@@ -293,6 +293,7 @@ fn inventory_ingress_is_retained_while_global_fifo_advances() {
             sequence: FifoSequence::new(1),
             event: WorldEvent::Inventory(InventoryEvent::Authority(InventoryAuthority::Server)),
         },
+        None,
     )
     .unwrap();
     let mut stream = chunk_pipeline::WorldStream::new(WorldBootstrap {

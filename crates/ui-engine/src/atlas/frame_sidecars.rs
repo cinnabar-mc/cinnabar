@@ -7,7 +7,7 @@ use json_ui::{AsepriteSheet, parse_aseprite_sheet};
 use {
     super::{MAX_EXTRA, VANILLA_IN_PACKAGE},
     crate::sources::LocalPack,
-    resource_pack::MAX_PACK_TEXTURE_BYTES,
+    resource_pack::MAX_INLINE_TEXTURE_BYTES,
 };
 
 pub(super) type Frames = Arc<AsepriteSheet>;
@@ -75,7 +75,7 @@ impl FrameSidecars {
         Self::cache_lookup(&self.loaded, key, || {
             self.pack
                 .as_ref()
-                .and_then(|pack| pack.read_capped(&format!("{key}.json"), MAX_PACK_TEXTURE_BYTES))
+                .and_then(|pack| pack.read_capped(&format!("{key}.json"), MAX_INLINE_TEXTURE_BYTES))
                 .and_then(|bytes| parse(&bytes))
                 .or_else(|| self.local(key))
         })
@@ -103,13 +103,13 @@ impl FrameSidecars {
         (key.starts_with("textures/") || relative != key).then_some(())?;
         let root = self.vanilla.as_ref()?;
         let path = format!("{relative}.json");
-        (root.file_size(&path)? <= MAX_PACK_TEXTURE_BYTES).then_some(())?;
-        parse(&root.read(&path, MAX_PACK_TEXTURE_BYTES)?)
+        (root.file_size(&path)? <= MAX_INLINE_TEXTURE_BYTES).then_some(())?;
+        parse(&root.read(&path, MAX_INLINE_TEXTURE_BYTES)?)
     }
 }
 
 fn parse(bytes: &[u8]) -> Option<Frames> {
-    (bytes.len() as u64 <= MAX_PACK_TEXTURE_BYTES).then_some(())?;
+    (bytes.len() as u64 <= MAX_INLINE_TEXTURE_BYTES).then_some(())?;
     let text = pack_json::normalize_jsonc(bytes)?;
     let sheet = parse_aseprite_sheet(&serde_json::from_slice(&text).ok()?)?;
     let total = sheet.frames.iter().try_fold(0_i64, |sum, frame| {

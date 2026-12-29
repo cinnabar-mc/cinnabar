@@ -46,7 +46,7 @@ class AddAssetsTests(unittest.TestCase):
         path.write_bytes(content)
 
     def write_carriers(self):
-        """Stage just the required set, without optional audio or fonts."""
+        """Stage just the required set, without optional audio."""
         for relative in CARRIERS:
             self.write_local(relative, b"carrier")
 

@@ -45,6 +45,7 @@ mod gpu;
 pub(crate) mod node;
 pub(crate) mod shaderpack_source;
 use gpu::*;
+pub(crate) use gpu::{HandRigGpu, init_gpu};
 #[cfg(test)]
 mod tests;
 

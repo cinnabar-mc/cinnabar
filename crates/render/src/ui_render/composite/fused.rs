@@ -10,6 +10,12 @@ use bevy::render::render_resource::{
     PipelineCache, RenderPipeline, ShaderStages, TextureSampleType, TextureViewDimension,
 };
 
+/// Covers the entire UI layer for offscreen resolve comparisons.
+#[cfg(test)]
+pub(crate) fn full_tile_mask() -> (u32, &'static [u8]) {
+    (TILE_BINDING, UiTiles::FULL.bytes())
+}
+
 /// Fused composite pipelines per output format and each view's cached binding.
 #[derive(Resource)]
 pub(crate) struct FusedComposite {

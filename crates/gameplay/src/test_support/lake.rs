@@ -77,12 +77,13 @@ pub fn boat() -> SteeredVehicle {
     SteeredVehicle {
         runtime_id: 7,
         unique_id: -7,
-        body: OAK,
+        body: OAK.into(),
         position: [0.5, 62.6, 0.5],
         yaw: 0.0,
         velocity: [0.0; 3],
         seat: [0.0, -0.2, 0.0],
         revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+        placed_at: 0,
     }
 }
 
@@ -122,9 +123,9 @@ pub fn row(
     frame.samples
 }
 
-/// A server correction that agrees with the boat `sample` predicted.
+/// The least server correction of the boat `sample` predicted that still applies.
 #[must_use]
-pub fn agreeing_correction(sample: &PhysicsMovementSample) -> PlayerMovementCorrectionEvent {
+pub fn least_correction(sample: &PhysicsMovementSample) -> PlayerMovementCorrectionEvent {
     let boat = sample.processed.vehicle.expect("a rowed tick has a boat");
     PlayerMovementCorrectionEvent {
         position: boat.position,
@@ -134,7 +135,7 @@ pub fn agreeing_correction(sample: &PhysicsMovementSample) -> PlayerMovementCorr
         subject: MovementCorrectionSubject::Vehicle,
         on_ground: false,
         tick: sample.tick,
-        vehicle_angular_velocity: None,
+        vehicle_angular_velocity: Some(2.0e-4),
     }
 }
 

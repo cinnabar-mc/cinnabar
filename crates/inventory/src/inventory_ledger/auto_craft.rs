@@ -182,7 +182,6 @@ impl PlayerInventoryLedger {
         crafts: u8,
     ) -> Result<Submission, InventoryGestureError> {
         let personal_generation = self.gesture_preflight(true)?;
-        self.check_surfaces([Cell::Cursor, Cell::CreatedOutput])?;
         let output = recipe.output();
         let entry = self
             .negotiated_item_entry(output.network_id)
@@ -329,7 +328,6 @@ impl PlayerInventoryLedger {
             actions,
             groups,
             personal_generation,
-            requires_distinct_stack_ids: true,
             registry_bound_merge,
         })
     }

@@ -2,7 +2,8 @@ use super::*;
 use crate::committed_control::CommittedGameplayState;
 use std::sync::Arc;
 
-/// Applies queued actor writes through the gameplay authority consumer.
+/// Applies queued actor writes through the gameplay authority consumer and starts the next tick,
+/// which takes the actor data that waited for it.
 pub(super) fn apply_controls(
     world: &mut client_world::WorldAuthority,
     physics: &mut LocalPhysicsController,
@@ -24,6 +25,7 @@ pub(super) fn apply_controls(
         }
         .apply(control, &OpenWorld, |_| {});
     }
+    crate::movement::settle_server_writes(&mut movement, physics, &OpenWorld);
 }
 
 /// Commits sparse dimensions through the same actor path as server metadata.

@@ -1,7 +1,7 @@
 use super::*;
 
 /// Water three blocks deep above the floor for `z < 3`; dry floor beyond.
-struct SidePool;
+pub(super) struct SidePool;
 
 impl SidePool {
     fn water(block: [i32; 3]) -> bool {
@@ -122,6 +122,7 @@ fn a_replayed_server_sprint_ends_at_a_liquid_stop() {
     let mut replayed = delayed.state().unwrap().clone();
     assert_eq!(replayed.swim_amount, live_swim_amount);
     replayed.swim_amount = on_time.state().unwrap().swim_amount;
+    replayed.requested_movement = on_time.state().unwrap().requested_movement;
     assert_eq!(Some(&replayed), on_time.state());
     assert_eq!(delayed.latest_sneak_sprint(), Some((false, false)));
     assert_eq!(delayed.prediction_sync_posture(), Some((false, false)));
@@ -150,93 +151,62 @@ fn a_replayed_server_sprint_ends_at_a_liquid_stop() {
     assert_eq!(delayed.latest_sneak_sprint(), Some((false, false)));
 }
 
-/// A newer live sprint write survives the replay of an older delayed write that
-/// a liquid stop ended, in either arrival order.
+/// Two server sprints reach a swimmer, one stamped before a liquid stop and one after it. The tick
+/// they arrive before keeps the sprint they started, so in either order it outlives a rewind that
+/// replays the stop.
 #[test]
-fn a_newer_live_sprint_write_survives_an_older_stopped_replay() {
+fn a_server_sprint_stays_with_the_tick_it_arrived_before() {
     let sprint = client_world::MovementFlagUpdate {
         sprinting: Some(true),
         ..Default::default()
     };
-    for live_first in [false, true] {
+    for newer_first in [false, true] {
         let mut physics = LocalPhysicsController::default();
         let mut ticker = MovementTicker::default();
-        let (start, _) = swim_out_of_the_side(&mut physics, &mut ticker, None);
-        let latest = physics.state().unwrap().tick;
-        if live_first {
-            assert_eq!(physics.apply_server_movement_flags(latest, sprint), None);
-        }
-        let rewind = physics.apply_server_movement_flags(start, sprint).unwrap();
-        if !live_first {
-            assert_eq!(physics.apply_server_movement_flags(latest, sprint), None);
-        }
-        reconcile_timeline_rewind(&mut ticker, &mut physics, rewind, &SidePool).unwrap();
-        assert_eq!(
-            physics
-                .take_server_control_flags()
-                .and_then(|flags| flags.sprinting),
-            Some(true),
-            "live first {live_first}"
-        );
-        // The controls adopt that sprint as their request; the next tick keeps it
-        // without a held sprint control.
-        let adopted = MovementInput {
-            forward: 1.0,
-            sprinting: true,
-            ..MovementInput::default()
+        let (start, position) = swim_out_of_the_side(&mut physics, &mut ticker, None);
+        let latest = ticker.completed_tick();
+        let stamps = if newer_first {
+            [latest, start]
+        } else {
+            [start, latest]
         };
-        let frame = physics.advance(Duration::from_millis(50), adopted, &SidePool);
-        assert!(
-            frame.samples[0].processed.sprinting,
-            "live first {live_first}"
-        );
-    }
-}
-
-/// Sampling controls without a fixed tick keeps newer live authority above delayed replays.
-#[test]
-fn live_sprint_ownership_survives_zero_tick_frames_before_a_stopped_replay() {
-    let mut physics = LocalPhysicsController::default();
-    let mut ticker = MovementTicker::default();
-    let (start, _) = swim_out_of_the_side(&mut physics, &mut ticker, None);
-    let latest = ticker.completed_tick();
-    let sprint = client_world::MovementFlagUpdate {
-        sprinting: Some(true),
-        ..Default::default()
-    };
-    physics.apply_server_movement_flags(latest, sprint);
-    let mut locals = super::super::LocomotionState::default();
-    let mut speed = super::super::LocalMovementSpeedAuthority::default();
-    let mut effects = super::super::LocalMovementEffectTimeline::default();
-    speed.begin_session(7, 0);
-    for _ in 0..2 {
-        let mut frame = speed_frame(Default::default());
-        frame.delta = Duration::ZERO;
+        for stamp in stamps {
+            physics.defer_actor_data(stamp, sprint, None);
+        }
+        crate::movement::settle_server_writes(&mut ticker, &mut physics, &SidePool);
+        let mut locals = super::super::LocomotionState::default();
+        let mut speed = super::super::LocalMovementSpeedAuthority::default();
+        let mut effects = super::super::LocalMovementEffectTimeline::default();
+        speed.begin_session(7, 0);
         assert!(locals.advance(
-            frame,
+            speed_frame(Default::default()),
             &mut physics,
             &mut ticker,
             &mut effects,
             &mut speed,
             &SidePool,
         ));
+        assert_eq!(ticker.completed_tick(), latest + 1);
+        // Either write turns the live sprint on, and forward input alone keeps it.
+        assert!(physics.sample_at(latest + 1).unwrap().processed.sprinting);
+
+        let corrected = [position[0], position[1], position[2] + 0.01];
+        crate::movement::reconcile_prediction_correction(
+            &mut ticker,
+            &mut physics,
+            corrected,
+            start,
+            false,
+            [0.0; 3],
+            &SidePool,
+        )
+        .unwrap();
+        assert_eq!(
+            physics.latest_sneak_sprint(),
+            Some((false, true)),
+            "newer first {newer_first}"
+        );
     }
-    let rewind = physics.apply_server_movement_flags(start, sprint).unwrap();
-    for _ in 0..2 {
-        reconcile_timeline_rewind(&mut ticker, &mut physics, rewind, &SidePool).unwrap();
-        assert_eq!(physics.prediction_sync_posture(), Some((false, true)));
-        assert_eq!(physics.prediction_sync_flags().sprinting, Some(true));
-    }
-    assert_eq!(ticker.completed_tick(), latest);
-    assert!(locals.advance(
-        speed_frame(Default::default()),
-        &mut physics,
-        &mut ticker,
-        &mut effects,
-        &mut speed,
-        &SidePool,
-    ));
-    assert!(physics.sample_at(latest + 1).unwrap().processed.sprinting);
 }
 
 /// A replay result delivered to controls does not author a second server write.
@@ -317,6 +287,7 @@ fn unrecorded_failed_replayed_sprint_still_overlays_the_completed_posture() {
         let rewind = physics
             .apply_server_movement_flags(101, flags(|flags| flags.sprinting = Some(true)))
             .unwrap();
+        physics.note_edit(rewind, crate::movement::Edit::Noted);
         assert!(
             reconcile_timeline_rewind(&mut ticker, &mut physics, rewind, &VersionedFloor(2))
                 .is_err()
@@ -336,9 +307,8 @@ fn unrecorded_failed_replayed_sprint_still_overlays_the_completed_posture() {
             )
             .unwrap();
         } else {
-            let rewind = physics.queue_server_motion([0.1, 0.0, 0.0], 102).unwrap();
-            reconcile_timeline_rewind(&mut ticker, &mut physics, rewind, &VersionedFloor(1))
-                .unwrap();
+            physics.queue_server_motion([0.1, 0.0, 0.0], 102).unwrap();
+            crate::movement::settle_server_writes(&mut ticker, &mut physics, &VersionedFloor(1));
         }
         assert_eq!(physics.latest_sneak_sprint(), Some((false, true)));
         assert_eq!(physics.prediction_sync_posture(), Some((false, true)));
@@ -516,17 +486,19 @@ fn a_later_sprint_write_replaces_an_earlier_tick_flag() {
         let (mut physics, mut ticker) = walked_physics(0);
         let mut ticks = Vec::new();
         for index in 0..4 {
-            // The controls adopt an on-time sprint as their request.
-            let input = MovementInput {
-                sprinting: on_time && index >= 1,
-                ..forward_physics_input()
-            };
+            if index == 1 {
+                let flags = client_world::MovementFlagUpdate {
+                    sprinting: Some(on_time),
+                    ..Default::default()
+                };
+                assert_eq!(physics.apply_server_movement_flags(ticks[0], flags), None);
+            }
             let frame = physics.advance_with_context(
                 Duration::from_millis(50),
-                input,
+                forward_physics_input(),
                 PhysicsSampleContext {
                     input: crate::movement::TickInput {
-                        server_sprinting: (index == 1).then_some(on_time),
+                        server_sprinting: physics.unrecorded_live_sprinting(),
                         ..Default::default()
                     },
                     ..PhysicsSampleContext::default()
@@ -644,4 +616,145 @@ fn touch_crouch_does_not_toggle_in_water() {
         );
         assert_eq!(locals.latched_buttons(), (false, toggles), "tick {tick}");
     }
+}
+
+/// Water three blocks deep for `z < 3` and a single block deep beyond.
+struct Shelf;
+
+impl Shelf {
+    fn water(block: [i32; 3]) -> bool {
+        block[1] == 1 || SidePool::water(block)
+    }
+}
+
+impl CollisionWorld for Shelf {
+    fn registry_identity(&self) -> CollisionRegistryIdentity {
+        VersionedFloor(1).registry_identity()
+    }
+
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        VersionedFloor(1).collision_boxes(query)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<sim::BlockPhysicsSample, WorldQueryError> {
+        let mut sample = VersionedFloor(1).block_physics(block)?;
+        if Self::water(block) {
+            sample.layers[0].flags = sim::BlockPhysicsFlags::from_bits(
+                sample.layers[0].flags.bits() | sim::BlockPhysicsFlags::WATER.bits(),
+            )
+            .unwrap();
+            sample.layers[0].fluid_height_blocks = 1.0;
+        }
+        Ok(sample)
+    }
+
+    fn primary_is_air(
+        &self,
+        block: [i32; 3],
+    ) -> Result<Option<CollisionQuery<bool>>, WorldQueryError> {
+        Ok(Some(CollisionQuery {
+            value: block[1] >= 1 && !Self::water(block),
+            identity: self.block_physics(block)?.identity,
+        }))
+    }
+}
+
+/// The swim start senses water at the head height of the tick before last. A swimmer who
+/// stands up in water one block deep still has the lowered head of the swim on the next tick,
+/// so that tick can start swimming again, live and when a rewind replays it.
+#[test]
+fn a_swim_restarts_in_shallow_water_while_the_head_is_still_low() {
+    let mut physics = LocalPhysicsController::default();
+    let mut ticker = MovementTicker::default();
+    physics.reanchor_network_position([0.5, 2.620_01, 2.4], 100, true);
+    ticker.reset(7, 100, [0.5, 2.620_01, 2.4]);
+    ticker.set_source(MovementSource::Physics);
+    let mut tick = |physics: &mut LocalPhysicsController, input: MovementInput| {
+        // The sprint control is down on every tick that asks for a sprint.
+        let context = PhysicsSampleContext {
+            input: crate::movement::TickInput {
+                sprint_down: input.sprinting,
+                ..Default::default()
+            },
+            ..PhysicsSampleContext::default()
+        };
+        let frame = physics.advance_with_context(Duration::from_millis(50), input, context, &Shelf);
+        assert!(frame.blocked.is_none(), "blocked: {:?}", frame.blocked);
+        let sample = frame.samples[0].clone();
+        ticker.enqueue_completed_physics(sample.clone()).unwrap();
+        sample
+    };
+    let swim = MovementInput {
+        forward: 1.0,
+        movement_speed: Some(0.1),
+        ..MovementInput::default()
+    };
+    let start = MovementInput {
+        sprinting: true,
+        ..swim
+    };
+    tick(
+        &mut physics,
+        MovementInput {
+            jumping: true,
+            ..MovementInput::default()
+        },
+    );
+    let started = tick(
+        &mut physics,
+        MovementInput {
+            jumping: true,
+            ..start
+        },
+    );
+    assert_eq!(started.processed.mode, sim::MovementMode::Swimming);
+    let mut last = started;
+    while last.position[2] < 4.0 {
+        last = tick(&mut physics, swim);
+        assert_eq!(last.processed.mode, sim::MovementMode::Swimming);
+    }
+    let stood = tick(&mut physics, MovementInput::default());
+    assert_eq!(stood.processed.mode, sim::MovementMode::Walking);
+    let restarted = tick(&mut physics, start);
+    assert_eq!(restarted.processed.mode, sim::MovementMode::Swimming);
+    reconcile_candidate_physics_correction(
+        &mut ticker,
+        &mut physics,
+        last.position,
+        last.tick,
+        last.grounded_after_tick,
+        PhysicsCorrectionMode::ReplayIfRetained,
+        &Shelf,
+    )
+    .unwrap();
+    assert_eq!(
+        physics.sample_at(restarted.tick).unwrap().processed.mode,
+        sim::MovementMode::Swimming
+    );
+}
+
+/// Sneaking stops slowing the player on the very tick that starts in water, and slows again on
+/// the first one that starts dry, as recorded from a retail client while a pool fills and drains.
+#[test]
+fn a_sneaking_player_is_slowed_only_on_ticks_that_start_dry() {
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, 2.620_01, 6.0], 100, true);
+    let input = MovementInput {
+        forward: 1.0,
+        sneaking: true,
+        movement_speed: Some(0.1),
+        ..MovementInput::default()
+    };
+    let mut forward = |wet: bool| {
+        let tick = Duration::from_millis(50);
+        let frame = if wet {
+            physics.advance(tick, input, &Shelf)
+        } else {
+            physics.advance(tick, input, &VersionedFloor(1))
+        };
+        assert!(frame.blocked.is_none(), "blocked: {:?}", frame.blocked);
+        frame.samples[0].move_vector[1]
+    };
+    let vectors = [false, false, true, true, false, false].map(&mut forward);
+    assert_eq!(vectors, [0.3, 0.3, 1.0, 1.0, 0.3, 0.3]);
 }

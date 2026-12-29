@@ -30,6 +30,7 @@ struct EntityAliases {
 /// Particle bindings accompany the optional pack effect catalog without changing its carrier.
 #[derive(Default)]
 pub struct ActorEffectBindings {
+    revision: u64,
     entities: BTreeMap<Box<str>, EntityAliases>,
     controllers: BTreeMap<Box<str>, BTreeMap<Box<str>, Vec<EffectReference>>>,
     animations: BTreeMap<Box<str>, Vec<clips::ScheduledEffect>>,
@@ -38,6 +39,17 @@ pub struct ActorEffectBindings {
 }
 
 impl ActorEffectBindings {
+    /// Marks controller bindings dirty even when a replacement has the same number of aliases.
+    pub(crate) fn invalidate(&mut self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.revision = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Identifies the alias and controller definitions paired with an actor state.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Replaces the winning client entity's aliases, including an explicitly empty set.
     pub fn insert_entity(&mut self, root: &Value) {
         if let Some((entity, aliases)) = self.entity(root) {
@@ -55,6 +67,7 @@ impl ActorEffectBindings {
 
     /// The retained aliases of a client entity document beside the ones it names.
     fn entity(&mut self, root: &Value) -> Option<(&mut EntityAliases, EntityAliases)> {
+        self.invalidate();
         let description = &root["minecraft:client_entity"]["description"];
         let identifier = name(&description["identifier"])?;
         if self.entities.len() >= assets::MAX_ENTITY_ASSET_SYMBOLS
@@ -81,6 +94,7 @@ impl ActorEffectBindings {
 
     /// Replaces each controller definition's state effects in pack priority order.
     pub fn insert_controllers(&mut self, root: &Value) {
+        self.invalidate();
         for (identifier, controller) in root["animation_controllers"]
             .as_object()
             .into_iter()

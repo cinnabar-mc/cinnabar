@@ -9,8 +9,15 @@ struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2
     output.uv = uv;
     return output;
 }
-@fragment fn hand_fragment(input: VertexOut) -> @location(0) vec4<f32> {
+fn hand_color(input: VertexOut) -> vec4<f32> {
     let color = textureSample(skin, nearest, input.uv);
     if color.a == 0.0 { discard; }
     return color;
+}
+@fragment fn hand_fragment(input: VertexOut) -> @location(0) vec4<f32> {
+    return hand_color(input);
+}
+@fragment fn hand_mask_fragment(input: VertexOut) -> @location(0) vec4<f32> {
+    let color = hand_color(input);
+    return vec4(1.0);
 }

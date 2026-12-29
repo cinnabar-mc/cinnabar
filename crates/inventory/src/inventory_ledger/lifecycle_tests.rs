@@ -296,7 +296,6 @@ fn failed_transport_retries_each_control_and_mutation_without_duplicate_admissio
     runtime.inventory_transport_closed();
     assert!(!runtime.ledger().personal_inventory_desired_open());
     assert_eq!(runtime.ledger().pending_state(), None);
-    assert!(runtime.ledger().resync_required());
 }
 
 #[test]
@@ -859,7 +858,6 @@ fn transport_and_authority_teardown_discard_personal_work() {
     disconnected.transport_closed();
     assert!(disconnected.personal.is_none());
     assert_eq!(disconnected.pending_state(), None);
-    assert!(disconnected.resync_required());
 
     let mut unauthorized = ledger_with_slot_zero();
     acknowledge_personal_open(&mut unauthorized, 2);
@@ -899,7 +897,6 @@ fn close_ack_clears_unrestated_cursor_and_session_reset_drops_all_personal_work(
         server_initiated: true,
     }));
     assert_eq!(ledger.cursor_stack(), None);
-    assert!(ledger.resync_required());
 
     assert!(!ledger.request_personal_open(0));
     ledger.begin_session(2);

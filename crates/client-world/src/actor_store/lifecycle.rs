@@ -103,6 +103,7 @@ impl ActorStore {
                 retained_player_skin_bytes: 0,
                 players: HashMap::new(),
                 unlisted_players: HashMap::new(),
+                portraits: Default::default(),
                 ready_appearances: Default::default(),
             },
             skips: IngestSkips {
@@ -128,6 +129,7 @@ impl ActorStore {
                 tick_links: Default::default(),
                 max_actor_links: max_actors.min(MAX_TRACKED_ACTOR_LINKS),
                 local_vehicle: Default::default(),
+                drawn_mount: Default::default(),
                 seat_bindings: HashMap::new(),
                 seat_bases: HashMap::new(),
                 scratch: Default::default(),
@@ -262,8 +264,8 @@ impl ActorStore {
         self.animation.start_swing(runtime_id, ticks, ticks);
     }
 
-    /// Retains a remote actor's swing-length effects until the server removes them; the local
-    /// player's come from its own feed.
+    /// Retains a remote actor's swing and movement effects until the server removes them; the
+    /// local player's come from its own feed.
     pub(crate) fn apply_effect(&mut self, event: &protocol::ActorEffectEvent) {
         if event.dimension != self.dimension
             || self.remote_state_excluded_runtime_id == Some(event.actor_runtime_id)
@@ -281,6 +283,18 @@ impl ActorStore {
             protocol::ActorEffectAction::Unknown(_) => return,
         };
         actor.status.swing_effects.apply(event.effect_id, amplifier);
+        actor
+            .status
+            .movement_effects
+            .apply(event.effect_id, amplifier);
+        if let Some((speed, effect)) = actor
+            .status
+            .movement_speed
+            .as_mut()
+            .zip(crate::SpeedEffect::from_effect_id(event.effect_id))
+        {
+            speed.apply_speed_effect(effect, event.action, event.amplifier);
+        }
     }
 
     pub(crate) fn reset_java_equip(&mut self, runtime_id: u64) {
@@ -533,13 +547,14 @@ impl ActorStore {
         self.clear_links();
         self.roster.players.clear();
         self.roster.unlisted_players.clear();
+        self.roster.portraits = Default::default();
         self.synthetic.synthetic_local_uuid = None;
         self.synthetic.synthetic_local_skin = None;
         self.synthetic.local_skin_fingerprints.clear();
         self.synthetic.synthetic_local_skin_pending = false;
         self.roster.retained_player_skin_bytes = 0;
         self.animation.clear();
-        self.roster.ready_appearances = Default::default();
+        self.roster.ready_appearances.clear();
         self.items.clear();
         self.actions_this_tick = 0;
         self.local_feed.local_server_swings.clear();
@@ -576,8 +591,8 @@ impl ActorStore {
                 hurt_time: actor.status.hurt_time,
             })
             .or_else(|| self.vitals.pending_local_damage.take());
+        self.carry_local_flags(sequence);
         self.actors.clear();
-        self.replace_local_actor_lifetime(sequence);
         self.riding.seat_bindings.clear();
         self.effect_members = Default::default();
         self.unique_to_runtime.clear();
@@ -592,7 +607,7 @@ impl ActorStore {
         self.synthetic.synthetic_local_skin_pending = false;
         self.prune_unlisted_players();
         self.animation.clear();
-        self.roster.ready_appearances = Default::default();
+        self.roster.ready_appearances.clear();
         self.items.clear_actor_state();
         self.actions_this_tick = 0;
         self.notices.status_notices.clear();

@@ -16,7 +16,6 @@ pub const SHUTDOWN_WATCHDOG_FIRED_MARKER: &str = "CINNABAR_SHUTDOWN_WATCHDOG_FIR
 pub const TELEPORT_ACK: &str = "CINNABAR_TELEPORT_ACK";
 pub const STAGE_PROFILE: &str = "CINNABAR_STAGE_PROFILE";
 pub const STAGE_PROFILE_FRAMES: &str = "CINNABAR_STAGE_PROFILE_FRAMES";
-pub const TRANSPARENT_SORT_COMMITTED: &str = "CINNABAR_TRANSPARENT_SORT_COMMITTED";
 pub const VISIBILITY_SNAPSHOT: &str = "CINNABAR_VISIBILITY_SNAPSHOT";
 pub const WORLD_READY: &str = "CINNABAR_WORLD_READY";
 /// `0` keeps every world-stream poll on the frame thread, for same-binary comparisons.
@@ -63,10 +62,6 @@ pub const EXPECTATIONS: &[(&str, MarkerContract)] = &[
     (STAGE_PROFILE, MarkerContract::EnvironmentVariable),
     (STAGE_PROFILE_FRAMES, MarkerContract::EnvironmentVariable),
     (BUILD_COMMIT, MarkerContract::EnvironmentVariable),
-    (
-        TRANSPARENT_SORT_COMMITTED,
-        MarkerContract::LogOnlyDiagnostic,
-    ),
     (VISIBILITY_SNAPSHOT, MarkerContract::LogOnlyDiagnostic),
     (WORLD_READY, MarkerContract::LogOnlyDiagnostic),
     (WORLD_SERVICE, MarkerContract::EnvironmentVariable),

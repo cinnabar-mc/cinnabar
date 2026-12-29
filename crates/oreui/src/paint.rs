@@ -27,7 +27,7 @@ use super::theme::{
     Appearance, BODY, Bundle, EDGE, LETTER_SPACING, Rgba, Role, TEXT_DIMMEST, TEXT_SHADOW, Type,
 };
 use launcher::menu::{MenuAction, MenuField, view::SettingsFocusTarget};
-use ui::{FONT_DESIGN_PIXEL_TEXELS, IconRef};
+use ui::IconRef;
 use ui_engine::caret::TextSpot;
 use ui_engine::scroll::ScrollArea;
 use ui_engine::{
@@ -146,7 +146,7 @@ impl<'a> Canvas<'a> {
         solid_page: u16,
         originals: Option<&'a Originals>,
     ) -> Self {
-        let gui_pixel = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+        let gui_pixel = metrics.gui_scale / metrics.dpi_scale.get();
         Self {
             nodes,
             next,
@@ -191,8 +191,8 @@ impl<'a> Canvas<'a> {
         scale: f32,
         draw: impl FnOnce(&mut Self) -> Result<T, PaintError>,
     ) -> Result<T, PaintError> {
-        let text_scale =
-            UiScale::new_display(self.metrics.scale.get() * scale).map_err(PaintError::Geometry)?;
+        let text_scale = UiScale::display_clamped(self.metrics.scale.get() * scale)
+            .map_err(PaintError::Geometry)?;
         let previous = (self.rem, self.metrics.scale);
         self.rem *= scale;
         self.metrics.scale = text_scale;
@@ -243,23 +243,14 @@ impl<'a> Canvas<'a> {
         &mut self,
         action: MenuAction,
         track: Bounds,
-        thumb: Bounds,
+        thumb: Option<Bounds>,
     ) -> Result<(), PaintError> {
         let track = rect(track[0], track[1], track[2], track[3])?;
-        let thumb = match self.area.clip {
-            Some((_, clip)) => [
-                thumb[0].max(clip[0]),
-                thumb[1].max(clip[1]),
-                thumb[2].min(clip[2]),
-                thumb[3].min(clip[3]),
-            ],
-            None => thumb,
-        };
-        let thumb = if thumb[2] > thumb[0] && thumb[3] > thumb[1] {
-            Some(rect(thumb[0], thumb[1], thumb[2], thumb[3])?)
-        } else {
-            None
-        };
+        let thumb = thumb
+            .map(|thumb| self.clipped(thumb))
+            .filter(|thumb| thumb[2] > thumb[0] && thumb[3] > thumb[1])
+            .map(|thumb| rect(thumb[0], thumb[1], thumb[2], thumb[3]))
+            .transpose()?;
         self.slider_tracks.push((action, track, thumb));
         Ok(())
     }
@@ -524,16 +515,19 @@ impl<'a> Canvas<'a> {
         if let Some(source) = font.line_metrics() {
             request.wrap.snap_glyphs_to_device_pixels =
                 font.rendering() == assets::FontRendering::Coverage && !font.linear_sampling();
-            request.scale = UiScale::new_display(self.r(style.size) * 64.0 / source.em_64 as f32)
-                .map_err(PaintError::Geometry)?;
+            request.scale =
+                UiScale::display_clamped(self.r(style.size) * 64.0 / source.em_64 as f32)
+                    .map_err(PaintError::Geometry)?;
             let line = source.em_64 as f32 * style.line / style.size;
             let leading = (line - source.ascent_64 as f32 - source.descent_64 as f32) * 0.5;
-            request.line_height_64 = line.round() as u32;
-            request.baseline_64 =
-                (source.ascent_64 as f32 + leading).clamp(0.0, line).round() as u32;
+            request.line_height_64 = line.round().max(1.0) as u32;
+            request.baseline_64 = ((source.ascent_64 as f32 + leading)
+                .clamp(0.0, request.line_height_64 as f32)
+                .round() as u32)
+                .min(request.line_height_64);
             request.wrap.letter_spacing_64 = (self.r(LETTER_SPACING) * 64.0).round() as i32;
         } else {
-            request.scale = UiScale::new_display(self.metrics.scale.get() * text_factor(style))
+            request.scale = UiScale::display_clamped(self.metrics.scale.get() * text_factor(style))
                 .map_err(PaintError::Geometry)?;
         }
         Ok(request)

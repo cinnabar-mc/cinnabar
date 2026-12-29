@@ -26,7 +26,6 @@ fn cancelled_queued_withdrawal_keeps_the_existing_near_instance() {
                     key.chunk(),
                     HashMap::from([(key, 3)]),
                 )])),
-                retained: std::sync::Arc::new(HashSet::from([key])),
                 empty_far: std::sync::Arc::new(HashSet::new()),
             })),
             ..Default::default()
@@ -101,12 +100,14 @@ fn targetless_frames_leave_empty_proofs_for_the_next_target_to_replay() {
             centre: key.chunk(),
             horizon: 32,
             near: Arc::new(HashMap::from([(key.chunk(), HashMap::from([(key, 2)]))])),
-            retained: Arc::new(HashSet::from([key])),
             empty_far: Arc::new(HashSet::new()),
         }));
     frame(&mut app);
     let (revision, empty) = source.changed_empty(None).unwrap();
-    assert_eq!(empty, HashMap::from([(key, 2)]));
+    assert_eq!(
+        empty,
+        far_terrain::EmptyReceipts::All(HashMap::from([(key, 2)]))
+    );
     assert_eq!(
         app.world().resource::<TerrainCoverage>().source_revision,
         Some(revision)
@@ -179,7 +180,6 @@ fn near_and_far_handover_retain_allocations_and_publish_masks_together() {
             } else {
                 HashMap::new()
             }),
-            retained: Arc::new(HashSet::from([key])),
             empty_far: Arc::new(HashSet::new()),
         })
     };
@@ -327,11 +327,6 @@ fn changed_columns_leave_no_allocation_with_a_stale_drawer() {
             centre,
             horizon,
             near: Arc::new(near.clone()),
-            retained: Arc::new(
-                near.values()
-                    .flat_map(|keys| keys.keys().copied())
-                    .collect(),
-            ),
             empty_far: Arc::new(HashSet::new()),
         }))
     };
@@ -359,6 +354,10 @@ fn changed_columns_leave_no_allocation_with_a_stale_drawer() {
                 );
             }
         }
+    };
+    let near_drawn = |app: &App, column| {
+        let coverage = app.world().resource::<TerrainCoverage>();
+        coverage.state.owns_near(column)
     };
     let near_count = |app: &App| {
         let coverage = app.world().resource::<TerrainCoverage>();
@@ -433,10 +432,132 @@ fn changed_columns_leave_no_allocation_with_a_stale_drawer() {
     publish(&mut app);
     assert_eq!(near_count(&app), columns.len() - 1);
 
-    // A moved view decides every column, and turning far terrain off admits them all.
-    app.world_mut().resource_mut::<FarTerrainScene>().target = target(columns[0], 0, &near);
+    // A moved or resized view decides the columns it gains or loses, however far it goes. Far
+    // preparation running in between adds only columns that near terrain does not own.
+    for (centre, horizon, crossed, count) in [
+        (columns[0], 0, 15, 1),
+        (columns[1], 0, 2, 1),
+        (columns[2], 0, 2, 1),
+        (columns[5], 1, 8, 9),
+        (columns[6], 1, 6, 8),
+        (ChunkKey::new(0, 500, 500), 1, 9, 0),
+        (columns[0], 32, 16, 15),
+    ] {
+        let moved = target(centre, horizon, &near);
+        app.world_mut().resource_mut::<FarTerrainScene>().target = moved.clone();
+        let world = app.world_mut();
+        world.run_system_once(begin_terrain_coverage).unwrap();
+        world
+            .run_system_once(crate::far_terrain::gpu::prepare_far_terrain)
+            .unwrap();
+        let coverage = world.resource::<TerrainCoverage>();
+        let far = world.resource::<crate::far_terrain::FarTerrainGpu>();
+        let mut undecided = FastHashSet::default();
+        coverage.extend_undecided(
+            &mut undecided,
+            world.resource::<ChunkGpuArena>(),
+            moved.as_deref().unwrap(),
+            far.publication_revision(),
+        );
+        let applied = coverage.applied_target.as_deref().unwrap();
+        let moved = moved.as_deref().unwrap();
+        let (gained_or_lost, rest): (Vec<_>, Vec<_>) = undecided
+            .into_iter()
+            .partition(|column| applied.contains(*column) != moved.contains(*column));
+        assert_eq!(gained_or_lost.len(), crossed, "{centre:?} at {horizon}");
+        assert!(rest.iter().all(|column| !coverage.state.owns_near(*column)));
+        publish(&mut app);
+        assert_eq!(near_count(&app), count, "{centre:?} at {horizon}");
+    }
+
+    // Losing the far tile while the view moves reaches a staged column inside both views.
+    assert!(!near_drawn(&app, columns[3]));
+    let world = app.world_mut();
+    let mut scene = world.resource_mut::<FarTerrainScene>();
+    scene.target = target(columns[1], 32, &near);
+    scene.tiles = Arc::default();
+    world
+        .resource_mut::<crate::far_terrain::FarTerrainGpu>()
+        .invalidate_publication();
+    world
+        .run_system_once(crate::far_terrain::gpu::prepare_far_terrain)
+        .unwrap();
     publish(&mut app);
-    assert_eq!(near_count(&app), 1);
+    assert!(near_drawn(&app, columns[3]), "its near mesh is all it has");
+
+    // Turning far terrain off admits every column.
     app.world_mut().resource_mut::<FarTerrainScene>().target = None;
     publish(&mut app);
+}
+
+/// A mesh withdraws the empty proof it replaces, so once that mesh leaves, the older proof cannot
+/// keep a column near.
+#[test]
+fn a_replaced_empty_proof_does_not_outlive_its_mesh() {
+    use bevy::ecs::system::RunSystemOnce;
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let source = render_scene::terrain_publication::TerrainPublications::default();
+    source.retain(true, [(key.chunk(), vec![key])]);
+    source.record(key, 1, true);
+    let mut app = crate::chunk::tests::gpu_publication::noop_gpu_publication_app(
+        render_scene::ChunkUploadAcknowledgements::default(),
+        ChunkGpuRemovalQueue::default(),
+    );
+    let device = app.world().resource::<RenderDevice>().clone();
+    app.insert_resource(crate::far_terrain::FarTerrainGpu::new(&device))
+        .init_resource::<TerrainCoverage>();
+    let tile = far_terrain::TileKey {
+        level: 0,
+        x: 0,
+        z: 0,
+    };
+    let surface = far_terrain::SurfaceColumn::flat(16, [80; 3]);
+    let columns: Vec<_> = tile.columns().map(|pos| (pos, surface.clone())).collect();
+    let mesh = far_terrain::mesh_tile(&far_terrain::TileGrid::build(tile, &columns));
+    app.insert_resource(FarTerrainScene {
+        publications: Some(source),
+        tiles: Arc::from([Arc::new(mesh)]),
+        ..Default::default()
+    });
+    let frame = |app: &mut App, generation| {
+        let world = app.world_mut();
+        world.resource_mut::<FarTerrainScene>().target =
+            Some(Arc::new(far_terrain::TerrainTarget {
+                centre: key.chunk(),
+                horizon: 32,
+                near: Arc::new(HashMap::from([(
+                    key.chunk(),
+                    HashMap::from([(key, generation)]),
+                )])),
+                empty_far: Arc::new(HashSet::new()),
+            }));
+        world.run_system_once(begin_terrain_coverage).unwrap();
+        world
+            .run_system_once(crate::far_terrain::gpu::prepare_far_terrain)
+            .unwrap();
+        world.run_system_once(publish_terrain_coverage).unwrap();
+        let coverage = world.resource::<TerrainCoverage>();
+        coverage.state.owns_near(key.chunk())
+    };
+    assert!(frame(&mut app, 1), "air needs only its proof");
+
+    let mut allocation = crate::chunk::tests::retirement_test_allocation();
+    allocation.generation = 2;
+    allocation.gpu.key = key;
+    allocation.gpu.generation = 2;
+    let world = app.world_mut();
+    let entity = world.spawn(allocation.gpu.clone()).id();
+    let mut arena = world.resource_mut::<ChunkGpuArena>();
+    arena.allocations.insert(entity, allocation);
+    let mut coverage = world.resource_mut::<TerrainCoverage>();
+    coverage.publish_full(key, 2);
+    assert!(frame(&mut app, 2), "the mesh draws");
+
+    let world = app.world_mut();
+    let mut arena = world.resource_mut::<ChunkGpuArena>();
+    arena.pending_removals.insert(entity);
+    world.entity_mut(entity).remove::<GpuChunkAllocation>();
+    let mut coverage = world.resource_mut::<TerrainCoverage>();
+    coverage.invalidate_column(key.chunk());
+    assert!(!frame(&mut app, 3), "nothing near is left to draw");
 }

@@ -105,6 +105,12 @@ pub trait ParticleWorld {
     /// `(block_light, sky_light)` in `0..=15` at a block cell; dark when unloaded.
     fn light(&self, block: [i32; 3]) -> (u8, u8);
 
+    /// Equal stamps for a cell guarantee equal light across draws, including world replacement.
+    /// Without a stamp, samples can only be shared within one draw.
+    fn light_revision(&self, _block: [i32; 3]) -> Option<[u64; 3]> {
+        None
+    }
+
     fn fluid(&self, block: [i32; 3]) -> Fluid;
 
     /// Exact primary block identity at the cell, or `None` when unavailable.

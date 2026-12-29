@@ -21,10 +21,6 @@ fn cold_queue_admission_is_bounded_and_never_computes_inline() {
     }
     assert_eq!(queue.queued.len(), MAX_SKIN_PREPARATIONS_PER_PASS);
     assert_eq!(queue.entries.len(), MAX_SKIN_PREPARATIONS_PER_PASS);
-    assert_eq!(
-        queue.source_bytes,
-        sources[0].byte_len() * MAX_SKIN_PREPARATIONS_PER_PASS
-    );
     assert!(queue.entries.values().all(|entry| entry.outcome.is_none()));
 }
 
@@ -154,7 +150,6 @@ fn a_full_ready_population_can_admit_a_replacement_without_retiring_its_old_appe
     let sources = sources(crate::MAX_ANIMATED_ACTORS + 1);
     let mut queue = SkinPreparationQueue::default();
     for source in &sources[..crate::MAX_ANIMATED_ACTORS] {
-        queue.source_bytes += source.byte_len();
         queue.entries.insert(
             Arc::as_ptr(source) as usize,
             Entry {
@@ -202,7 +197,7 @@ fn mesh_budget_rejection_is_ready_and_never_requeues_unchanged_sources() {
     }
     assert_eq!(queue.mesh_bytes, 0);
     assert!(queue.allocations.is_empty());
-    assert_eq!(queue.source_bytes, source.byte_len());
+    assert_eq!(queue.entries.len(), 1);
 }
 
 #[test]
@@ -279,4 +274,36 @@ fn a_skin_that_replaces_animations_never_lends_them_to_others_on_the_same_model(
     }
     assert_eq!(queue.get(&zombie).unwrap().2.len(), 1);
     assert!(queue.get(&plain).unwrap().2.is_empty());
+}
+
+/// A refused source leaves its player undrawn, so a crowd's models are admitted at any total size.
+#[test]
+fn a_crowd_of_large_models_is_admitted_in_full() {
+    // Sources share one atlas, so the crowd names 256 MiB without allocating it.
+    let atlas: Arc<[u8]> = vec![0; 1024 * 1024].into();
+    let sources: Vec<_> = (0..256)
+        .map(|_| {
+            Arc::new(SkinGeometrySource {
+                resource_patch: "patch".into(),
+                geometry_data: "model".into(),
+                animations: Arc::from([render_api::SkinAnimation {
+                    kind: render_api::SkinAnimationKind::Body128,
+                    width: 512,
+                    height: 512,
+                    rgba8: Arc::clone(&atlas),
+                    frames: 4,
+                    blinking: false,
+                }]),
+            })
+        })
+        .collect();
+    let mut queue = SkinPreparationQueue::default();
+    for batch in sources.chunks(MAX_SKIN_PREPARATIONS_PER_PASS) {
+        for source in batch {
+            assert!(!queue.request_replacing(source, None));
+        }
+        assert_eq!(queue.queued.len(), batch.len());
+        queue.queued.clear();
+    }
+    assert_eq!(queue.entries.len(), sources.len());
 }

@@ -157,6 +157,11 @@ pub enum SettingsFilter {
 }
 
 impl SettingsFilter {
+    /// Whether a query or filter replaces the selected settings category with results.
+    pub fn search_active(self, query: &str) -> bool {
+        self != Self::All || !query.trim().is_empty()
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::All => "Search results",

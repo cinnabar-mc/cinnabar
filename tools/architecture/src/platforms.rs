@@ -20,8 +20,8 @@ use crate::{
     read,
 };
 
-/// A platform a crate declares in `[package.metadata.cinnabar] platform-specific`, which CI
-/// reads to decide which runners a change needs.
+/// A platform a crate declares in `[package.metadata.cinnabar] platform-specific`: code there
+/// that pull requests, tested on Linux only, don't check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Platform {
     Macos,

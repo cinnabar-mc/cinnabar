@@ -22,10 +22,19 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     )
 }
 
+/// Atomically replaces the file at `to`, waiting out the locks [`rename_no_replace`] does.
+pub fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
+    retry_transient(
+        || std::fs::rename(from, to),
+        is_transient_lock,
+        std::thread::sleep,
+    )
+}
+
 /// Runs `attempt` until it succeeds, fails with an error `transient` rejects, or the next wait
 /// would take the total past [`TRANSIENT_RETRY_BUDGET`], then returns that last result. Waits
 /// start at [`FIRST_RETRY_DELAY`], double up to [`MAX_RETRY_DELAY`] and go through `sleep`.
-fn retry_transient<T>(
+pub(crate) fn retry_transient<T>(
     mut attempt: impl FnMut() -> io::Result<T>,
     transient: impl Fn(&io::Error) -> bool,
     mut sleep: impl FnMut(Duration),
@@ -44,19 +53,11 @@ fn retry_transient<T>(
     }
 }
 
-/// Whether Windows refused the rename because another process holds a handle in the tree.
-#[cfg(windows)]
-fn is_transient_lock(error: &io::Error) -> bool {
-    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
-    error.raw_os_error().is_some_and(|code| {
-        code == ERROR_ACCESS_DENIED as i32 || code == ERROR_SHARING_VIOLATION as i32
-    })
-}
-
-/// Other platforms rename regardless of open handles, so no error is transient.
-#[cfg(not(windows))]
-fn is_transient_lock(_: &io::Error) -> bool {
-    false
+/// Whether Windows refused the rename because another process holds a handle in the tree: access
+/// denied, a sharing violation or a lock violation. Other platforms rename regardless of open
+/// handles, so there no error is transient outside tests.
+pub(crate) fn is_transient_lock(error: &io::Error) -> bool {
+    cfg!(any(windows, test)) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]

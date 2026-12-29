@@ -8,10 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/discovery"
 	"github.com/hashimthearab/rust-mcbe/core/localworld"
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/p2p"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 )
@@ -47,10 +45,10 @@ func resolveLocalLANTarget(ctx context.Context, target localworld.ConnectionTarg
 	}
 	owned = false
 	return &resolvedUpstreamTarget{
-		address: strconv.FormatUint(id, 10), local: signaling, offline: true,
+		address: strconv.FormatUint(id, 10), localServer: target.LANAddress, local: signaling, offline: true,
 		// BDS explicitly advertises offline LAN login and returns an identityless
 		// LAN answer. HTTP, external endpoints and online identities stay strict.
-		network:    minecraft.NetherNet{Signaling: signaling, Dialer: nethernet.Dialer{API: localNetherNetAPI(), AllowIdentitylessServer: true}},
+		network:    lanNetwork(signaling),
 		clientData: func(client *login.ClientData) { client.Nonce = data.Nonce },
 	}, nil
 }

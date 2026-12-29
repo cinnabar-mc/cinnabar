@@ -1,3 +1,5 @@
+use std::collections::btree_map::Entry;
+
 use super::*;
 
 // `world` and `protocol` may not depend on each other, so their dimension IDs are matched here.
@@ -48,28 +50,17 @@ impl WorldAuthority {
     )]
     pub fn apply_dimension_heights(&mut self, heights: &[DimensionHeightDiagnostic]) {
         for height in heights {
-            let name_already_defined = self
-                .dimensions
-                .dimension_ranges
-                .values()
-                .any(|(name, _)| name.as_ref() == height.name.as_ref());
-            let admitted = definition_dimension(height)
-                .zip(definition_range(height))
-                .filter(|(dimension, _)| {
-                    name_already_defined
-                        || self.dimensions.dimension_ranges.contains_key(dimension)
-                        || self.dimensions.frozen_dimension_ranges.contains(dimension)
-                        || self.dimensions.dimension_ranges.len() < MAX_DIMENSION_DEFINITIONS
-                });
-            if let Some((dimension, range)) = admitted {
+            let definition = definition_dimension(height).zip(definition_range(height));
+            if let Some((dimension, range)) = definition {
                 // Vanilla keeps the first named definition and constructs each dimension once.
-                if !name_already_defined
+                if !self.dimensions.dimension_names.contains(&height.name)
                     && !self.dimensions.frozen_dimension_ranges.contains(&dimension)
+                    && let Entry::Vacant(entry) = self.dimensions.dimension_ranges.entry(dimension)
                 {
+                    entry.insert((Arc::clone(&height.name), range));
                     self.dimensions
-                        .dimension_ranges
-                        .entry(dimension)
-                        .or_insert_with(|| (Arc::clone(&height.name), range));
+                        .dimension_names
+                        .insert(Arc::clone(&height.name));
                 }
             } else {
                 self.dimensions.dimension_range_skips =
@@ -86,6 +77,26 @@ impl WorldAuthority {
                 }
             }
         }
+    }
+
+    /// Returns the active custom range only if this packet carries its accepted definition.
+    pub fn committing_custom_range(
+        &self,
+        heights: &[DimensionHeightDiagnostic],
+    ) -> Option<DimensionRange> {
+        let dimension = self.current_dimension;
+        if vanilla_dimension_range(dimension).is_some() {
+            return None;
+        }
+        let (name, range) = self.dimensions.dimension_ranges.get(&dimension)?;
+        heights
+            .iter()
+            .any(|height| {
+                height.dimension == dimension
+                    && height.name == *name
+                    && definition_range(height) == Some(*range)
+            })
+            .then_some(*range)
     }
 
     /// Counts well-formed dimension definitions outside supported bounds.
@@ -262,23 +273,26 @@ mod tests {
         assert_eq!(authority.dimension_range(1).unwrap().sub_chunk_count, 16);
     }
 
+    /// Every custom ID can hold a dimension, whether one packet or several define them.
     #[test]
-    fn custom_dimension_ranges_are_bounded_and_duplicates_preserve_the_first() {
+    fn every_custom_dimension_registers_and_duplicates_preserve_the_first() {
         let mut authority = authority();
-        let heights = (1000..)
-            .take(MAX_DIMENSION_DEFINITIONS + 1)
+        let ids = 1000..=i32::from(u16::MAX);
+        let heights = ids
+            .clone()
             .map(|dimension| definition(&format!("example:{dimension}"), dimension, 0, 256))
             .collect::<Vec<_>>();
-        authority.apply_dimension_heights(&heights);
-        assert_eq!(
-            authority.dimensions.dimension_ranges.len(),
-            MAX_DIMENSION_DEFINITIONS
+        let (first, rest) = heights.split_at(100);
+        authority.apply_dimension_heights(first);
+        authority.apply_dimension_heights(rest);
+        assert!(
+            ids.clone()
+                .all(|id| authority.dimension_range(id).is_some())
         );
-        assert_eq!(authority.dimension_range_skip_count(), 1);
         authority.apply_dimension_heights(&[definition("example:1000", 1000, -128, 384)]);
         assert_eq!(authority.dimension_range(1000).unwrap().base_sub_chunk_y, 0);
         assert_eq!(authority.dimension_range(1000).unwrap().sub_chunk_count, 16);
-        assert_eq!(authority.dimension_range_skip_count(), 1);
+        assert_eq!(authority.dimension_range_skip_count(), 0);
     }
 
     #[test]

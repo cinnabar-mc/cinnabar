@@ -140,6 +140,7 @@ fn all_air_response_retains_heightmaps_and_limited_header_replaces_upper_evidenc
     let key = ChunkKey::new(0, 0, 0);
     let base = vanilla_dimension_range(0).unwrap().base_sub_chunk_y;
     let metadata = SubChunkDiagnostic {
+        cache_reply_id: 0,
         payload_present: false,
         heightmap: HeightmapDiagnostic {
             kind: 1,

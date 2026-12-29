@@ -89,12 +89,29 @@ mod tests {
     }
 
     #[test]
-    fn antialiasing_rejects_non_power_of_two_persisted_values_and_resets_with_video() {
-        let mut settings = SettingsOptions::decode(br#"{"values":{"msaa":3}}"#).unwrap();
-        assert_eq!(
-            settings.get(index()),
-            ui::DEFAULT_ANTI_ALIASING_SAMPLES as i32
-        );
+    fn only_valid_saved_msaa_counts_override_single_sampling() {
+        for (values, expected) in [
+            ("{}", 1),
+            (r#"{"msaa":2}"#, 2),
+            (r#"{"msaa":3}"#, 1),
+            (r#"{"msaa":16}"#, 1),
+        ] {
+            let bytes = format!(r#"{{"values":{values}}}"#);
+            let settings = SettingsOptions::decode(bytes.as_bytes()).unwrap();
+            assert_eq!(settings.get(index()), expected, "{values}");
+            let saved = serde_json::to_value(&settings).unwrap();
+            assert_eq!(
+                saved["values"]["msaa"].as_i64(),
+                (expected == 2).then_some(2)
+            );
+        }
+    }
+
+    #[test]
+    fn msaa_slider_snaps_to_the_nearest_stop_and_resets_with_video() {
+        let mut settings = SettingsOptions::default();
+        settings.set(index(), 3);
+        assert_eq!(settings.get(index()), 2);
         settings.set(index(), 7);
         assert_eq!(settings.get(index()), 8);
         settings.reset_group(super::super::SettingsGroup::Video);

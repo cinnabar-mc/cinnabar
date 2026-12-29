@@ -222,6 +222,21 @@ fn tagged_entry(identifier: &str, tag: &str, wearable: Option<&str>) -> ItemRegi
 }
 
 /// Resends the current registry with one existing item's declarations replaced.
+/// Refuses every sent request, oldest first.
+fn reject_pending(ledger: &mut PlayerInventoryLedger) {
+    while let Some(request_id) = ledger.pending_request_id() {
+        ledger.apply(&InventoryEvent::Response(
+            protocol::ItemStackResponseEvent {
+                responses: std::sync::Arc::from([protocol::StackResponse {
+                    status: protocol::StackResponseStatus::Rejected,
+                    request_id,
+                    containers: std::sync::Arc::from([]),
+                }]),
+            },
+        ));
+    }
+}
+
 fn resend(ledger: &mut PlayerInventoryLedger, entry: &ItemRegistryEntry) {
     assert!(ledger.negotiated_item_entry(entry.network_id).is_some());
     let entries: Vec<_> = ledger
@@ -511,7 +526,7 @@ fn registry_role_changes_retire_unsent_quick_moves_and_restore_the_source() {
 }
 
 #[test]
-fn a_role_change_after_transport_requires_authoritative_recovery() {
+fn a_role_change_after_transport_waits_for_the_answer_then_routes_by_the_new_role() {
     let entry = tagged_entry("custom:ruby_ingot", "minecraft:trim_materials", None);
     let mut ledger = ledger(&entry, 0);
     open(&mut ledger, protocol::WINDOW_TYPE_SMITHING_TABLE);
@@ -520,14 +535,11 @@ fn a_role_change_after_transport_requires_authoritative_recovery() {
 
     let replacement = tagged_entry(&entry.identifier, "minecraft:trim_templates", None);
     resend(&mut ledger, &replacement);
-    assert_eq!(ledger.pending_request_count(), 0);
-    assert!(ledger.pending_batch().unwrap().is_none());
+    assert_eq!(ledger.pending_request_count(), 1);
+    assert!(ledger.target_stack(InventoryTarget::Craft(52)).is_some());
+    reject_pending(&mut ledger);
     assert!(ledger.target_stack(InventoryTarget::Craft(52)).is_none());
-    assert!(ledger.resync_required());
-    assert_eq!(
-        ledger.begin_quick_move(InventoryTarget::Player(SOURCE_SLOT)),
-        Err(InventoryGestureError::ResyncRequired)
-    );
+    assert_quick_move(&mut ledger, &replacement, InventoryTarget::Craft(53));
 }
 
 #[test]
@@ -624,20 +636,16 @@ fn assert_station_route_refresh(
             }
 
             resend(&mut ledger, replacement);
+            if transported {
+                assert!(ledger.target_stack(old_target).is_some(), "{identifier}");
+                reject_pending(&mut ledger);
+            }
             assert_eq!(ledger.pending_request_count(), 0, "{identifier}");
             assert!(ledger.pending_batch().unwrap().is_none());
             assert!(ledger.target_stack(old_target).is_none());
-            if transported {
-                assert!(ledger.resync_required());
-                assert_eq!(
-                    ledger.begin_quick_move(InventoryTarget::Player(SOURCE_SLOT)),
-                    Err(InventoryGestureError::ResyncRequired),
-                );
-            } else {
-                assert_eq!(ledger.displayed_stack(SOURCE_SLOT), Some(&source));
-                assert!(!ledger.resync_required());
-                assert_quick_move(&mut ledger, replacement, new_target);
-            }
+            assert_eq!(ledger.displayed_stack(SOURCE_SLOT), Some(&source));
+            assert!(!ledger.resync_required());
+            assert_quick_move(&mut ledger, replacement, new_target);
         }
     }
 }

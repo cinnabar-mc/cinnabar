@@ -71,26 +71,32 @@ fn missing_core_layout(root: &Path) -> InstallLayout {
 fn failed_automatic_replacement_cannot_return_to_the_old_pause_menu() {
     let mut player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
 
-    failed_automatic_replacement(&mut player_runtime, true, false, "transfer.example.net");
+    failed_automatic_replacement(&mut player_runtime, true, false, REMOTE);
 }
 
 #[test]
 fn failed_automatic_replacement_from_gameplay_reopens_the_launcher() {
     let mut player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
 
-    failed_automatic_replacement(&mut player_runtime, false, false, "transfer.example.net");
+    failed_automatic_replacement(&mut player_runtime, false, false, REMOTE);
 }
 
 #[test]
-fn reconnect_after_a_failed_loopback_transfer_still_checks_the_server_key() {
+fn reconnect_after_a_failed_remote_to_loopback_transfer_still_checks_the_server_key() {
     let mut player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
-    failed_automatic_replacement(&mut player_runtime, false, false, "127.0.0.1");
+    failed_automatic_replacement(&mut player_runtime, false, false, ("127.0.0.1", false));
+}
+
+#[test]
+fn a_transfer_between_loopback_servers_and_its_retry_skip_the_key_check() {
+    let mut player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
+    failed_automatic_replacement(&mut player_runtime, false, false, ("127.0.0.1", true));
 }
 
 #[test]
 fn failed_remote_transfer_from_a_local_world_offers_retry_after_teardown() {
     let mut player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
-    failed_automatic_replacement(&mut player_runtime, false, true, "transfer.example.net");
+    failed_automatic_replacement(&mut player_runtime, false, true, REMOTE);
 }
 
 #[test]
@@ -119,6 +125,7 @@ fn explicit_disconnect_discards_queued_terminal_events_and_closes_the_old_receiv
             target: client_session::SessionTransferTarget {
                 host: "old.example.net".to_owned(),
                 port: 19132,
+                loopback: false,
             },
             decode_error_count: 0,
         })
@@ -327,12 +334,15 @@ fn a_core_that_exits_early_fails_the_join_promptly() {
     );
 }
 
+/// A transfer host, and whether the core found both servers on this device.
+const REMOTE: (&str, bool) = ("transfer.example.net", false);
+
 /// A failed replacement retires the old session and keeps retry and dismissal in the launcher.
 fn failed_automatic_replacement(
     player_runtime: &mut client_state::PlayerRuntime,
     from_settings: bool,
     from_local_world: bool,
-    host: &str,
+    (host, loopback): (&str, bool),
 ) {
     use bridge::contract::{NETHERNET_SIGNALING_HTTP, NETHERNET_TARGET_PREFIX};
     use client_session::connection::core_target;
@@ -373,6 +383,7 @@ fn failed_automatic_replacement(
     client_world.connection.transfer_notice = Some(TransferNotice {
         host: host.to_owned(),
         port: 19132,
+        loopback,
     });
     let mut runtime = UiRuntime::new(old_generation);
     let _ = runtime.open_chat(player_runtime);
@@ -424,9 +435,11 @@ fn failed_automatic_replacement(
     menu.activate(MenuAction::Reconnect);
     let retry = menu.take_join_intent().unwrap();
     assert_eq!(retry.address, format!("{host}:19132"));
+    let signaling = format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/");
+    let checked = if loopback { "" } else { &signaling };
     assert_eq!(
         core_target(&retry.address, retry.requires_server_trust),
-        format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/{host}:19132")
+        format!("{checked}{host}:19132")
     );
     menu.show_join_failure(failure);
     menu.activate(MenuAction::AddBack);

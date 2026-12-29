@@ -72,7 +72,8 @@ impl Messages {
             }
             TitleAction::SetDurations => return,
         };
-        *slot = Some(bounded(&title.text));
+        // Whole, as the graphical client reports it: a server can lay out a full HUD in one title.
+        *slot = Some(title.text.to_string());
     }
 
     /// The first retained message numbered above `after` that contains `matches`.
@@ -168,5 +169,15 @@ pub(crate) mod tests {
         messages.report(&mut state);
         assert_eq!(state["hud"]["title"], Value::Null);
         assert_eq!(state["hud"]["action_bar"], Value::Null);
+    }
+
+    #[test]
+    fn a_long_title_is_reported_whole() {
+        let mut messages = Messages::default();
+        let hud = "a".repeat(MAX_CHARS) + "last row";
+        assert!(messages.receive(&title(TitleAction::SetSubtitle, &hud)));
+        let mut state = json!({});
+        messages.report(&mut state);
+        assert_eq!(state["hud"]["subtitle"], hud);
     }
 }

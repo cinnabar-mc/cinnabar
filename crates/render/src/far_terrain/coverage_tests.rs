@@ -634,7 +634,6 @@ fn partial_summary_builds_never_prove_unknown_columns_or_replace_their_fallback(
             section.chunk(),
             HashMap::from([(section, 1), (pending, 1)]),
         )])),
-        retained: std::sync::Arc::new(HashSet::from([section, pending])),
         empty_far: std::sync::Arc::new(empty_columns),
     };
     near.publish(&target, &HashMap::from([(section, 1)]), |column| {

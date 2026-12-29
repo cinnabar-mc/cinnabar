@@ -35,7 +35,7 @@ pub fn prepare_block_mutation(
         if update.layer == 0
             && let Some(next) = pinned_facts(mode, update.runtime_id)
         {
-            let secondary = if !next.can_contain_liquid_source
+            let secondary = if (next.air || !next.can_contain_liquid_source)
                 && pinned_facts(mode, layers[1]).is_some_and(|facts| facts.water)
             {
                 Some(air)

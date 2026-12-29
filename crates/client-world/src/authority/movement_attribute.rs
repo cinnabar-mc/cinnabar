@@ -250,6 +250,19 @@ impl MovementSpeedAttribute {
         }
     }
 
+    /// Whether `other` gives the same speed through the same modifiers, however either was
+    /// installed.
+    #[must_use]
+    pub fn same_value(&self, other: &Self) -> bool {
+        Self {
+            installed: None,
+            ..*self
+        } == Self {
+            installed: None,
+            ..*other
+        }
+    }
+
     fn has_modifiers(&self) -> bool {
         self.other_modifiers || self.totals != TotalFactors::EMPTY
     }
