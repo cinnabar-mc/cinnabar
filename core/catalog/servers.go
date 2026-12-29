@@ -111,6 +111,9 @@ func loadServersLayout(ctx context.Context, discovery *service.Discovery, tokens
 	if err := discovery.Environment(env); err != nil {
 		return nil, nil, fmt.Errorf("resolve layout service: %w", err)
 	}
+	if env.ServiceURI.Scheme != "https" || env.ServiceURI.Host == "" || env.ServiceURI.User != nil {
+		return nil, nil, errors.New("layout service must be an absolute https URL") // requests carry the service token
+	}
 	client := env.New(tokens)
 	tab, err := client.Layout(ctx, id)
 	return client, tab, err
@@ -136,10 +139,16 @@ type layoutRow struct {
 	wide   Image // screen-shaped art, a last resort for the 10:3 banner
 }
 
+// detailLayoutID returns the layout a link names when the layout client accepts its id.
+func detailLayoutID(link layout.Link) (string, bool) {
+	id, linked := link.LayoutID()
+	return id, linked && !strings.ContainsAny(id, "/?#")
+}
+
 // complete fills what row leaves empty from other, a duplicate listing of the same experience.
 func (row *layoutRow) complete(other layoutRow) {
 	row.server.complete(other.server)
-	if _, linked := row.page.LayoutID(); !linked {
+	if _, linked := detailLayoutID(row.page); !linked {
 		row.page = other.page
 	}
 	if row.wide.URL == "" {
@@ -160,7 +169,7 @@ func layoutRows(tab *layout.Layout) (rows []layoutRow, private map[string]bool) 
 					continue
 				}
 				if !strings.EqualFold(experience.Mode, "Public") {
-					if experience.Mode != "" {
+					if experience.Mode != "" { // a missing mode says nothing, so the blob may still list it
 						private[GatheringTargetPrefix+experience.ID.String()] = true
 					}
 					continue
@@ -171,15 +180,16 @@ func layoutRows(tab *layout.Layout) (rows []layoutRow, private map[string]bool) 
 				row := newLayoutRow(group, experience)
 				if index, seen := listed[row.server.Address]; seen {
 					rows[index].complete(row)
-				} else if row.server.Name != "" {
+				} else {
 					listed[row.server.Address] = len(rows)
 					rows = append(rows, row)
 				}
 			}
 		}
 	}
-	for address := range listed {
-		delete(private, address)
+	rows = slices.DeleteFunc(rows, func(row layoutRow) bool { return row.server.Name == "" })
+	for _, row := range rows {
+		delete(private, row.server.Address)
 	}
 	return rows, private
 }
@@ -223,11 +233,13 @@ func newLayoutRow(group string, experience layout.Experience) layoutRow {
 	}
 }
 
-// layoutImage returns the first image with a usable address.
+// layoutImage returns the first image with a usable address, at its largest usable size.
 func layoutImage(images ...layout.Image) Image {
 	for _, image := range images {
-		if address := image.URL(); validArtworkURL(address) {
-			return Image{URL: address}
+		for _, size := range []*layout.ImageURL{image.Full, image.Half, image.Quarter} {
+			if size != nil && validArtworkURL(size.URL) {
+				return Image{URL: size.URL}
+			}
 		}
 	}
 	return Image{}
@@ -249,6 +261,9 @@ func layoutGames(activities []layout.Activity) []Game {
 
 // complete fills what server leaves empty from other, a second description of the same experience.
 func (server *FeaturedServer) complete(other FeaturedServer) {
+	if server.Name == "" {
+		server.Name = other.Name
+	}
 	if server.Caption == "" {
 		server.Caption = other.Caption
 	}
@@ -322,7 +337,7 @@ func loadDetailPages(ctx context.Context, layouts *layout.Client, rows []layoutR
 	)
 	for i := range rows {
 		server := &rows[i].server
-		id, linked := rows[i].page.LayoutID()
+		id, linked := detailLayoutID(rows[i].page)
 		if !linked || server.Description != "" && server.Background.URL != "" {
 			continue
 		}

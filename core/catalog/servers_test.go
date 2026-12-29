@@ -15,6 +15,7 @@ import (
 
 	playfab "github.com/df-mc/go-playfab/v2/catalog"
 	"github.com/sandertv/gophertunnel/minecraft/service"
+	"github.com/sandertv/gophertunnel/minecraft/service/layout"
 )
 
 func TestDiscoveryKeepsBothGroupsAndCompleteArtworkRoles(t *testing.T) {
@@ -307,7 +308,10 @@ func TestServersTabKeepsADuplicatesDetailLink(t *testing.T) {
 		return `{"$type":"ExperienceListFab","variant":"` + variant + `","pagedExperiences":{"experiences":[{"experienceId":"` + arenaID + `","mode":"Public","title":{"value":"Arena"}` + link + `}]}}`
 	}
 	featured, grid := fab("hero", ""), fab("grid", `,"linksTo":{"type":"layout","id":"pdp"}`)
-	for name, fabs := range map[string]string{"featured first": featured + "," + grid, "grid first": grid + "," + featured} {
+	unusable := fab("hero", `,"linksTo":{"type":"layout","id":"bad%2Fid"}`)
+	for name, fabs := range map[string]string{
+		"featured first": featured + "," + grid, "grid first": grid + "," + featured, "unusable link first": unusable + "," + grid,
+	} {
 		t.Run(name, func(t *testing.T) {
 			services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
 				tabPath:  answer(http.StatusOK, `{"result":{"layoutStructure":{"body":{"fabs":[`+fabs+`]}}}}`),
@@ -339,6 +343,60 @@ func TestServersTabFallbackHidesPrivateExperiences(t *testing.T) {
 	}
 	if len(servers) != 1 || servers[0].Name != "Desert" {
 		t.Fatalf("servers = %+v, want only Desert", servers)
+	}
+}
+
+// tabWith answers the Servers tab request with a layout of the given fabs.
+func tabWith(fabs string) func(*http.Request) (int, string) {
+	return answer(http.StatusOK, `{"result":{"layoutStructure":{"body":{"fabs":[`+fabs+`]}}}}`)
+}
+
+// A featured listing without a name takes one from its duplicate and stays featured; one nothing names
+// is left out.
+func TestServersTabKeepsANamelessListingFeatured(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+		tabPath: tabWith(`{"$type":"ExperienceListFab","variant":"hero","pagedExperiences":{"experiences":[{"experienceId":"` + arenaID + `","mode":"Public"},{"experienceId":"` + caveID + `","mode":"Public"}]}},
+{"$type":"ExperienceListFab","variant":"grid","pagedExperiences":{"experiences":[{"experienceId":"` + desertID + `","mode":"Public","title":{"value":"Desert"}},{"experienceId":"` + arenaID + `","mode":"Public","title":{"value":"Arena"}}]}}`),
+		blobPath: answer(http.StatusOK, discoveryBlob()),
+	}}
+	servers, err := services.load(t, fixedTokens{})
+	if err != nil || !slices.Equal(serverNames(servers, "featured"), []string{"Arena"}) || !slices.Equal(serverNames(servers, "creator"), []string{"Desert"}) {
+		t.Fatalf("servers = %+v, err = %v", servers, err)
+	}
+}
+
+// A listing without a mode is not listed from the layout, but does not hide the blob's entry either.
+func TestServersTabMissingModeLeavesTheBlobEntry(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+		tabPath:  tabWith(`{"$type":"ExperienceListFab","variant":"hero","pagedExperiences":{"experiences":[{"experienceId":"` + arenaID + `","mode":"Public","title":{"value":"Arena"}},{"experienceId":"` + desertID + `","title":{"value":"Unmoded"}}]}}`),
+		blobPath: answer(http.StatusOK, discoveryBlob(discoveryItem(desertID, "Desert", "Dry."))),
+	}}
+	servers, err := services.load(t, fixedTokens{})
+	if err != nil || !slices.Equal(serverNames(servers, "featured"), []string{"Arena"}) || !slices.Equal(serverNames(servers, "creator"), []string{"Desert"}) {
+		t.Fatalf("servers = %+v, err = %v", servers, err)
+	}
+}
+
+// An insecure size does not hide a usable smaller one.
+func TestLayoutImageTriesEverySize(t *testing.T) {
+	insecure, secure := &layout.ImageURL{URL: "http://insecure.test/full.png"}, &layout.ImageURL{URL: "https://cdn.example.test/half.png"}
+	if got := layoutImage(layout.Image{Full: insecure, Half: secure}); got.URL != secure.URL {
+		t.Fatalf("image = %+v", got)
+	}
+}
+
+// The service token is never sent to a layout endpoint that is not https; the blob is used instead.
+func TestServersTabRefusesAnInsecureLayoutEndpoint(t *testing.T) {
+	services := &fakeServices{responses: map[string]func(*http.Request) (int, string){
+		tabPath: answer(http.StatusOK, serversTabFixture), blobPath: answer(http.StatusOK, discoveryBlob(discoveryItem(desertID, "Desert", "Dry."))),
+	}}
+	discovery := &service.Discovery{ServiceEnvironments: map[string]map[string]json.RawMessage{
+		"layout":     {"prod": json.RawMessage(`{"serviceUri":"http://layout.example.test"}`)},
+		"gatherings": {"prod": json.RawMessage(`{"serviceUri":"https://gatherings.example.test"}`)},
+	}}
+	servers, err := serversTab(context.Background(), discovery, fixedTokens{}, &http.Client{Transport: services})
+	if err == nil || len(servers) != 1 || servers[0].Name != "Desert" || slices.Contains(services.requests, "POST "+tabPath) {
+		t.Fatalf("servers = %+v, requests = %v, err = %v", servers, services.requests, err)
 	}
 }
 
