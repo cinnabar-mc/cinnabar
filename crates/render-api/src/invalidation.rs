@@ -22,6 +22,12 @@ impl Stamp {
         Self(NonZeroU64::MIN.saturating_add(NEXT.fetch_add(1, Ordering::Relaxed)))
     }
 
+    /// The value to key by where a stamp itself cannot, unique in this process.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+
     /// Marks the owner changed.
     pub fn bump(&mut self) {
         *self = Self::fresh();
