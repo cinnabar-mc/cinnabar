@@ -294,6 +294,7 @@ fn the_first_supplied_set_that_this_build_made_skips_setup() {
 
     supply(&bundle, "old");
     let copied = chosen();
+    assert!(!needs_preparation(&copied));
     assert!(copied.compiled_assets.starts_with(&documents));
     assert!(copied.vanilla_pack_dir().starts_with(&documents));
 
