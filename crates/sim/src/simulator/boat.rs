@@ -149,6 +149,13 @@ impl BoatState {
         }
     }
 
+    /// Restores the next move of a boat that stayed in place between rides.
+    pub fn resume_motion(&mut self, last: &Self) {
+        self.velocity = last.velocity;
+        self.angular_velocity = last.angular_velocity;
+        self.slowdown = last.slowdown;
+    }
+
     /// Collision box at the current position.
     #[must_use]
     pub fn collision_box(&self) -> Aabb {

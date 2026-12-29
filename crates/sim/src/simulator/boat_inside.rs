@@ -40,9 +40,23 @@ pub(super) fn after_move(
             }
             _ => return Ok(()),
         };
+        if !layers[0].flags.contains(BlockPhysicsFlags::WATER) {
+            return Ok(());
+        }
         // The top of a column does not push boats.
         let above = [block[0], block[1] + 1, block[2]];
-        if !environment::probes_air(world, above, identity)? {
+        let air = match world.primary_is_air(above)? {
+            Some(query) => {
+                identity.merge_in_place(&query.identity)?;
+                query.value
+            }
+            None => {
+                let sample = world.block_physics(above)?;
+                identity.merge_in_place(&sample.identity)?;
+                sample.primary().flags == BlockPhysicsFlags::PASSABLE
+            }
+        };
+        if !air {
             let (step, limit) = push[1];
             let pushed = velocity[1] + step;
             velocity[1] = if step > 0.0 {
@@ -77,16 +91,16 @@ fn touches_water(
     body: Aabb,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<bool, WorldQueryError> {
+    let probe = crate::world::liquid_probe_bounds(body, true);
     let cells = (
-        environment::block_at(body.min)?,
-        environment::block_at(body.max)?,
+        environment::block_at(probe.min)?,
+        environment::block_at(probe.max)?,
     );
     let mut touches = false;
-    visit(world, cells, identity, |block, layers, _| {
+    visit(world, cells, identity, |_, layers, _| {
         touches |= layers
             .iter()
-            .any(|facts| facts.flags.contains(BlockPhysicsFlags::WATER))
-            && crate::fluid::liquid_contact(body, block, true);
+            .any(|facts| facts.flags.contains(BlockPhysicsFlags::WATER));
         Ok(())
     })?;
     Ok(touches)

@@ -45,6 +45,24 @@ impl CollisionWorld for Blocks {
     }
 }
 
+/// Physics stops at the eastern chunk boundary and has no palette material lookup.
+struct PhysicsOnly<'a>(&'a Blocks);
+
+impl CollisionWorld for PhysicsOnly<'_> {
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        self.0.collision_boxes(query)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
+        if block[0] >= 16 {
+            return Err(WorldQueryError::UnloadedChunk(world::ChunkKey::new(
+                0, 1, 0,
+            )));
+        }
+        self.0.block_physics(block)
+    }
+}
+
 fn facts(
     flags: BlockPhysicsFlags,
     surface_response: SurfaceResponse,
@@ -64,7 +82,7 @@ fn surface(surface_response: SurfaceResponse) -> BlockPhysicsFacts {
     facts(BlockPhysicsFlags::default(), surface_response, 1.0)
 }
 
-fn step(world: &Blocks, state: &BoatState) -> BoatState {
+fn step(world: &impl CollisionWorld, state: &BoatState) -> BoatState {
     let live = BoatBuoyancy::Live { wave_draw: 1.0 };
     tick_boat(world, state, [0.0; 2], live).unwrap().state
 }
@@ -94,6 +112,16 @@ fn honey_slows_a_boat_once_per_cell() {
         velocity_inside([(SIDE, honey), (OTHER_SIDE, honey)]),
         fallen([x * 0.4 * 0.4, y.max(-0.12), z * 0.4 * 0.4])
     );
+}
+
+#[test]
+fn honey_at_the_chunk_edge_does_not_probe_water_outside_the_hull() {
+    let blocks = Blocks([([14, 10, 8], surface(SurfaceResponse::Honey))].into());
+    let mut boat = BoatState::at_rest(OAK, [15.3, START[1], START[2]], 0.0);
+    assert_eq!(boat.collision_box().max.x, 16.0);
+    boat.velocity = [-0.1, -0.2, 0.0];
+    let next = step(&PhysicsOnly(&blocks), &boat);
+    assert_eq!(next.velocity, fallen([-0.1 * 0.4, -0.12, 0.0]));
 }
 
 #[test]
@@ -129,6 +157,22 @@ fn bubble_columns_push_a_boat_only_below_their_top() {
             fallen([x, pushed, z])
         );
     }
+}
+
+#[test]
+fn bubbles_require_water_and_a_non_air_block_above_even_without_material_ids() {
+    let column = facts(BlockPhysicsFlags::WATER, SurfaceResponse::BubbleUp, 1.0);
+    let above = [SIDE[0], SIDE[1] + 1, SIDE[2]];
+    let mut boat = BoatState::at_rest(OAK, START, 0.0);
+    boat.velocity = VELOCITY;
+    let velocity = |blocks: &Blocks| step(&PhysicsOnly(blocks), &boat).velocity;
+    let mut blocks = Blocks([(SIDE, column)].into());
+    assert_eq!(velocity(&blocks), fallen(VELOCITY));
+    blocks.0.insert(above, column);
+    let [x, y, z] = VELOCITY;
+    assert_eq!(velocity(&blocks), fallen([x, y + 0.06, z]));
+    blocks.0.insert(SIDE, surface(SurfaceResponse::BubbleUp));
+    assert_eq!(velocity(&blocks), fallen(VELOCITY));
 }
 
 #[test]
