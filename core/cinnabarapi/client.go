@@ -47,12 +47,14 @@ var (
 // TokenSource mints a Minecraft multiplayer token bound to key.
 type TokenSource func(ctx context.Context, key *ecdsa.PublicKey) (string, error)
 
-// Config is the client identity the hello carries; Visible may change live.
+// Config is the client identity the hello carries; Visible, Server and Placed may change live.
 type Config struct {
 	ClientVersion string `json:"client_version"`
 	ClientBuild   uint64 `json:"client_build"`
 	Channel       string `json:"channel"`
 	Visible       bool   `json:"visible"`
+	Server        string `json:"server"` // directory ID being played; empty for anything unlisted
+	Placed        bool   `json:"placed"` // the play began from a partner or sponsored row
 }
 
 // Release is a release recorded on the connection's channel.
@@ -64,7 +66,9 @@ type Options struct {
 	Base      string
 	Token     TokenSource
 	OnRelease func(Release)
-	Logger    *slog.Logger
+	// OnServersChanged receives each newly published server directory revision.
+	OnServersChanged func(revision uint64)
+	Logger           *slog.Logger
 	// delay overrides the reconnect backoff in tests.
 	delay  func(failures int) time.Duration
 	random func(int64) int64
@@ -78,6 +82,7 @@ type Client struct {
 	url        string
 	token      TokenSource
 	onRelease  func(Release)
+	onServers  func(uint64)
 	logger     *slog.Logger
 	delay      func(int) time.Duration
 	wake       chan struct{}
@@ -118,8 +123,9 @@ type session struct {
 	emotes          map[string]receivedEmote                        // guarded by Client.mu
 	conn            *websocket.Conn
 	out             chan outgoingFrame
-	dirty           chan struct{} // visibility changed
+	dirty           chan struct{} // visibility or the played server changed
 	visible         bool          // what the server holds; written only by the writer
+	played          played        // what the server holds; written only by the writer
 	nextID          uint32
 	pending         map[uint32]chan lookupReply // guarded by Client.mu
 	closed          chan struct{}
@@ -164,13 +170,14 @@ func New(ctx context.Context, options Options) *Client {
 	c := &Client{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		url: socketURL(base), token: options.Token, onRelease: options.OnRelease,
-		logger: logger, delay: delay, random: random, parameters: defaults(), wake: make(chan struct{}, 1),
+		onServers: options.OnServersChanged,
+		logger:    logger, delay: delay, random: random, parameters: defaults(), wake: make(chan struct{}, 1),
 	}
 	go c.run()
 	return c
 }
 
-// Configure sets the hello identity; a new version or channel reconnects, visibility is sent live.
+// Configure sets the hello identity; a new version or channel reconnects, the rest is sent live.
 func (c *Client) Configure(config Config) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -191,10 +198,7 @@ func (c *Client) Configure(config Config) {
 			c.reconnect()
 		}
 	case c.live != nil:
-		select {
-		case c.live.dirty <- struct{}{}:
-		default:
-		}
+		c.live.markDirty()
 	}
 }
 
@@ -377,7 +381,7 @@ func (c *Client) session(ctx context.Context, config Config) (bool, string, erro
 	s.ownedCosmetics = append([]string(nil), c.ownedCosmetics...)
 	s.modLibrary = append([]bridgecontract.CinnabarModEntry(nil), c.modLibrary...)
 	c.live = s
-	if c.config.Visible != config.Visible {
+	if c.config.Visible != config.Visible || c.config.played() != s.played {
 		s.dirty <- struct{}{}
 	}
 	c.mu.Unlock()
@@ -500,6 +504,10 @@ func (c *Client) read(ctx context.Context, s *session) error {
 			c.mu.Unlock()
 		case typeRelease:
 			c.release(msg)
+		case typeServersChanged:
+			if c.onServers != nil {
+				c.onServers(msg.Revision)
+			}
 		case typeCosmeticOwnership:
 			c.mu.Lock()
 			s.ownedCosmetics = admittedOwnership(msg.OwnedCosmetics)
@@ -521,7 +529,7 @@ func (c *Client) read(ctx context.Context, s *session) error {
 	}
 }
 
-// write serializes lookups, coalesced visibility changes and keepalives on one goroutine.
+// write serializes lookups, coalesced visibility and play changes and keepalives on one goroutine.
 func (c *Client) write(ctx context.Context, stop context.CancelFunc, s *session) {
 	ticker := time.NewTicker(time.Duration(s.parameters.PingIntervalMS) * time.Millisecond)
 	defer ticker.Stop()
@@ -538,12 +546,19 @@ func (c *Client) write(ctx context.Context, stop context.CancelFunc, s *session)
 			frame.payload = c.emotePayload(s)
 		case <-s.dirty:
 			c.mu.Lock()
-			visible := c.config.Visible
+			config := c.config
 			c.mu.Unlock()
+			visible := config.Visible
 			if visible == s.visible {
-				continue
+				if frame.payload = s.playPayload(config); frame.payload == nil {
+					continue
+				}
+				break
 			}
 			s.visible = visible
+			// The API forgets the play on every visibility change and refuses one while hidden.
+			s.played = played{}
+			s.markDirty()
 			c.mu.Lock()
 			s.loadoutSent = false
 			c.mu.Unlock()

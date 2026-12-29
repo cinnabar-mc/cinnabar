@@ -8,15 +8,17 @@ client secret is needed. Setting the override to `0` disables presence entirely.
 
 With the Discord desktop app running and activity sharing enabled, presence shows menus (also while
 joining, so the in-world card is not held behind Discord's update rate limit),
-`Playing on host:port`, `Singleplayer: <world>`, or a Realm, friend's world or experience without
-its identifier, plus the original app icon served from GitHub. On a featured server the server's
-own logo sits in the card's corner. The timer counts the current session in game and the launch
+`Playing on <name>` for a featured, listed or well-known public server, `Playing on a server` for
+any other, `Singleplayer: <world>`, or a Realm, friend's world or experience without its
+identifier, plus the original app icon served from GitHub. A named server's own logo sits in the
+card's corner. The timer counts the current session in game and the launch
 otherwise. Updates run over local IPC, reconnect automatically and follow Discord's rate limit. The
-card never shows account details, Realm IDs or friend XUIDs.
+card never shows account details, server addresses, Realm IDs or friend XUIDs.
 
-While you play on a server, an experience, a friend's world or your own hosted world, Discord
-friends can join you from your profile or a chat invite. The destination travels only in Discord's
-join secret, and the joining client accepts only addresses it would itself publish. A friend's world
+While you play on a featured or listed server, an experience, a friend's world or your own hosted
+world, Discord friends can join you from your profile or a chat invite. The destination travels only
+in Discord's join secret; for a listed network it is the listing's public address. Any other server
+sends Discord no address, join secret or party ID, so friends join it another way. A friend's world
 still needs the joiner to see it through Xbox, as in vanilla. Realms and Flat worlds are not
 joinable. Cinnabar registers itself with Discord on each launch (`discord-<id>` in
 `HKCU\Software\Classes` on Windows, a `.desktop` handler on Linux, Discord's `games` folder on
