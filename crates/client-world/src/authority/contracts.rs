@@ -138,6 +138,8 @@ pub enum CommittedControlEvent {
         movement: Option<MovementSpeedAttribute>,
         /// Movement state arrived or was replaced, even when no prediction model is available.
         movement_received: bool,
+        /// A new actor starts with these attributes. One that changes dimension keeps its own.
+        replacement: bool,
         underwater: Option<f64>,
         lava: Option<f64>,
         modifiers: MovementModifiers,

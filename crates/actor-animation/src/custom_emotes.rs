@@ -65,6 +65,12 @@ impl CustomEmotePose {
     }
 }
 
+/// The render-only model an emote draws in place of `skin`; `None` when it keeps the original.
+#[must_use]
+pub fn custom_emote_skin(skin: &Arc<assets::SkinGeometry>) -> Option<Arc<assets::SkinGeometry>> {
+    articulated::model(skin).map(|model| model.geometry)
+}
+
 /// Samples original authored channels before the native skeleton composition.
 /// Pass the same render-time phase twice for an already-interpolated local body;
 /// otherwise pass the two fixed-tick phases that the render alpha interpolates.

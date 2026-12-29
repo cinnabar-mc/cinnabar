@@ -18,6 +18,22 @@ pub struct ActorLifeObservation {
     pub life: ActorLife,
 }
 
+/// One posed model point and the columns of its linear transform.
+#[derive(Clone, Debug)]
+pub struct BonePose {
+    pub name: Arc<str>,
+    pub parent: Option<Arc<str>>,
+    pub pivot: [f64; 3],
+    pub axes: [[f32; 3]; 3],
+}
+
+/// One visible body in the renderer publication, indexed by runtime ID.
+#[derive(Clone, Debug)]
+pub struct BodyPose {
+    pub player: bool,
+    pub bones: Vec<BonePose>,
+}
+
 /// A retained combat event and its actor life captured by the owning authority.
 #[derive(Clone, Copy, Debug)]
 pub struct RecordedCombatObservation {
@@ -56,6 +72,8 @@ pub struct ModuleObservations {
     /// `MAX_OBSERVED_ACTORS` other actors, so a grant's prefix is its kinds' nearest actors.
     pub actors: Arc<[ObservedActor]>,
     pub combat: Arc<[RecordedCombatObservation]>,
+    /// Main-pass bodies still in the same life at callback dispatch.
+    pub actor_bones: Option<Arc<std::collections::HashMap<u64, BodyPose>>>,
     /// Every admitted actor in the current dimension, sorted by runtime ID; shared by every mod
     /// in one frame.
     pub actor_lives: Arc<Vec<ActorLifeObservation>>,

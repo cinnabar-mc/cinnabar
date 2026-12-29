@@ -313,7 +313,7 @@ impl<'a> PaletteWorld<'a> {
                     )?;
                     self.primary_runtime_id(neighbour)
                 })?,
-                None => self.block_collision_shapes(
+                None => self.block_fallback_pick_shapes(
                     block,
                     physics,
                     Aabb::new(offset, offset + Vec3::ONE),

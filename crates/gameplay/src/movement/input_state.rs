@@ -14,6 +14,8 @@ pub struct TickInput {
     pub locks: protocol::ClientInputLocks,
     /// Sprint control after the hold/toggle setting, before sprint admission.
     pub sprint_down: bool,
+    /// The sprint flag stays reported without its control, as while a dimension loads.
+    pub kept_sprint: bool,
     /// Sneak control after the hold/toggle setting, before forced-pose admission.
     pub sneak_down: bool,
     /// The sneak control is held while it acts as the toggle-sneak control:
