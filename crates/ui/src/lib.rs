@@ -1,6 +1,7 @@
 //! Vendor-independent user-interface primitives.
 
 mod action;
+mod boss_bars;
 mod chat;
 mod geometry;
 mod gui_scale;
@@ -19,6 +20,10 @@ pub mod settings_state;
 mod text;
 
 pub use action::{PointerPhase, TOUCH_DRAG_DISTANCE, UiAction, UiLimits};
+pub use boss_bars::{
+    BossAction, BossBarDiagnostics, BossBarEvent, BossBarStore, BossBarView, BossColor,
+    BossOverlay, BossStyle, MAX_BOSS_BARS, MAX_BOSS_RETAINED_TEXT_BYTES,
+};
 pub use chat::{
     ChatApplyResult, ChatAutocompleteAction, ChatAutocompleteApply, ChatAutocompleteDelta,
     ChatAutocompleteError, ChatAutocompleteRequest, ChatAutocompleteResponse,
@@ -46,12 +51,10 @@ pub use model::{
     UiTransform, UiTree, UiVertex, UiVisual, UiWorldProjection,
 };
 pub use scoreboard::{
-    BossAction, BossBarDiagnostics, BossBarEvent, BossBarStore, BossBarView, BossColor,
-    BossOverlay, BossStyle, DisplaySlot, MAX_BOSS_BARS, MAX_BOSS_RETAINED_TEXT_BYTES,
-    MAX_OBJECTIVES, MAX_RETAINED_UI_TEXT_FIELD_BYTES, MAX_SCOREBOARD_RETAINED_TEXT_BYTES,
-    MAX_SCORES, RetainedUiApply, RetainedUiSequenceError, ScoreAction, ScoreEntry, ScoreIdentity,
-    ScoreOwner, ScoreRenderType, ScoreRow, ScoreSortOrder, ScoreboardDiagnostics, ScoreboardEvent,
-    ScoreboardProjection, ScoreboardStore,
+    DisplaySlot, MAX_OBJECTIVES, MAX_RETAINED_UI_TEXT_FIELD_BYTES,
+    MAX_SCOREBOARD_RETAINED_TEXT_BYTES, MAX_SCORES, RetainedUiApply, RetainedUiSequenceError,
+    ScoreAction, ScoreEntry, ScoreIdentity, ScoreOwner, ScoreRenderType, ScoreRow, ScoreSortOrder,
+    ScoreboardDiagnostics, ScoreboardEvent, ScoreboardProjection, ScoreboardStore,
 };
 pub use settings::{
     ANTI_ALIASING_SAMPLE_COUNTS, AntiAliasingSupport, CURRENT_SETTINGS_SCHEMA,
