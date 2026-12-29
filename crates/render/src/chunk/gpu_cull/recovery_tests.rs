@@ -481,6 +481,63 @@ fn recovery_table(hardware: bool) {
     );
 }
 
+/// An unchanged GPU-culled view publishes neither uniforms nor draw order again.
+#[test]
+fn unchanged_culled_view_skips_uniform_and_order_uploads() {
+    let mut app = terrain_app(true, false, false).unwrap();
+    let uniforms = Rc::new(Cell::new(0_usize));
+    let orders = Rc::new(Cell::new(0_usize));
+    let (seen_uniforms, seen_orders) = (Rc::clone(&uniforms), Rc::clone(&orders));
+    let _count = crate::gpu_allocation::inject(move |label, _| {
+        let count = match label {
+            "terrain cull uniform upload" => &seen_uniforms,
+            "terrain cull order upload" => &seen_orders,
+            _ => return false,
+        };
+        count.set(count.get() + 1);
+        false
+    });
+    // Cleanup clears the live routing after Render, so inspect the view captured there.
+    let culled = |app: &App| {
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<CulledView>()
+            .0
+            .is_some()
+    };
+    for _ in 0..8 {
+        frame(&mut app);
+    }
+    assert!(culled(&app), "the view is not GPU-culled");
+    assert!(
+        uniforms.get() > 0 && orders.get() > 0,
+        "nothing was published"
+    );
+
+    uniforms.set(0);
+    orders.set(0);
+    for _ in 0..4 {
+        frame(&mut app);
+        assert!(culled(&app), "the view is not GPU-culled");
+    }
+    assert_eq!(
+        (uniforms.get(), orders.get()),
+        (0, 0),
+        "identical frames uploaded (uniforms, orders) again"
+    );
+
+    let world = app.world_mut();
+    for mut transform in world
+        .query_filtered::<&mut Transform, With<Camera3d>>()
+        .iter_mut(world)
+    {
+        transform.translation.x += 0.5;
+    }
+    frame(&mut app);
+    assert!(culled(&app), "the view is not GPU-culled");
+    assert!(uniforms.get() > 0, "a moved camera kept stale uniforms");
+}
+
 /// A failed publication withdraws shader-pack expansion and camera and shadow draws together.
 #[test]
 fn failed_publication_withdraws_shaderpack_work() {

@@ -273,7 +273,11 @@ impl GpuCullFeedback {
         }
         let sample = self.sample.as_mut().expect("sample storage was ensured");
         sample.context = self.calibration.as_ref().and(self.context.clone());
-        sample.weights = work.map(|work| work.snapshot());
+        if let Some(work) = work {
+            work.snapshot_into(sample.weights.get_or_insert_default());
+        } else {
+            sample.weights = None;
+        }
         sample.view = view;
         sample.frame = self.admission.frame;
         sample.slots = slots;

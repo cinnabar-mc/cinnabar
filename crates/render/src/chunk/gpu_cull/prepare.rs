@@ -74,6 +74,8 @@ pub(in crate::chunk) struct GpuCull {
     pub(super) kernels: CullKernels,
     pub(super) submission: GpuCullSubmission,
     storage: Option<CullStorage>,
+    /// Bytes last staged successfully into each of the current storage's view buffers.
+    uploaded_views: [Option<CullViewUniform>; super::model::PHASE_COUNT],
     pub(super) ready: bool,
     failed: crate::gpu_allocation::FailedRequests<u32>,
     args: Option<Buffer>,
@@ -98,6 +100,7 @@ impl GpuCull {
             kernels: CullKernels::new(device.wgpu_device()),
             submission,
             storage: None,
+            uploaded_views: default(),
             ready: false,
             failed: default(),
             args: None,
@@ -123,6 +126,7 @@ impl GpuCull {
         self.draw_counts = Some(Buffer::from(storage.draw_counts.clone()));
         self.draw_offsets = Some(Buffer::from(storage.draw_offsets.clone()));
         self.storage = Some(storage);
+        self.uploaded_views = default();
         self.bind_groups = None;
         self.raster = None;
         self.table.mark_all_dirty();
@@ -133,6 +137,7 @@ impl GpuCull {
     pub(super) fn invalidate_publication(&mut self, device: &RenderDevice, queue: &RenderQueue) {
         self.table = default();
         self.order = default();
+        self.uploaded_views = default();
         self.failed = default();
         self.ready = false;
         self.bind_groups = None;
@@ -295,9 +300,10 @@ pub(super) fn prepare_gpu_cull(
     mut cull: ResMut<GpuCull>,
     frame: Res<GpuCullFrame>,
     mut feedback: ResMut<super::feedback::GpuCullFeedback>,
-    (views, fog): (
+    (views, fog, recovery): (
         Query<CullViewComponents>,
         Option<Res<visibility::fog::FogCulledViews>>,
+        Option<Res<super::super::recovery::TerrainGpuRecovery>>,
     ),
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -307,7 +313,7 @@ pub(super) fn prepare_gpu_cull(
         .as_deref()
         .map(|profiler| profiler.time(RuntimeStage::IndirectPreparation));
     let cull = &mut *cull;
-    if !cull.ready {
+    if !cull.ready || recovery.as_ref().is_some_and(|recovery| recovery.waiting()) {
         return;
     }
     let Some(view) = frame.view else {
@@ -389,6 +395,10 @@ pub(super) fn prepare_gpu_cull(
             };
             uniform.order[2] = cull.raster_orders[0].len() as u32;
         }
+        let uploaded = &mut cull.uploaded_views[phase as usize];
+        if uploaded.as_ref().map(bytemuck::bytes_of) == Some(bytemuck::bytes_of(&uniform)) {
+            continue;
+        }
         if crate::gpu_allocation::terrain_write(
             &device,
             "terrain cull uniform upload",
@@ -397,8 +407,10 @@ pub(super) fn prepare_gpu_cull(
         )
         .is_err()
         {
+            *uploaded = None;
             return;
         }
+        *uploaded = Some(uniform);
     }
     let pyramid_id = cull.pyramid.as_ref().map(|prepared| prepared.depth);
     if cull.bind_groups.is_none() || cull.bound_pyramid != pyramid_id {
@@ -409,30 +421,32 @@ pub(super) fn prepare_gpu_cull(
         ));
         cull.bound_pyramid = pyramid_id;
     }
-    if crate::gpu_allocation::terrain_write(
-        &device,
-        "terrain cull order upload",
-        storage.enabled.size(),
-        || {
-            if cull.raster_enabled {
-                cull.order
-                    .set_visible_prefix(&cull.raster_orders[1], cull.table.records().len());
-                for (index, order) in cull.raster_orders.iter().enumerate() {
-                    storage.write_stream_order(&queue, index as u32, 0, order);
-                }
-            } else {
-                cull.order.update(
-                    cull.table.records(),
-                    eye_sub_chunk(extracted.world_from_view.translation()),
-                );
-                if let Some((first, slots)) = cull.order.take_stale() {
+    if !cull.raster_enabled {
+        cull.order.update(
+            cull.table.records(),
+            eye_sub_chunk(extracted.world_from_view.translation()),
+        );
+    }
+    if (cull.raster_enabled || cull.order.needs_upload())
+        && crate::gpu_allocation::terrain_write(
+            &device,
+            "terrain cull order upload",
+            storage.enabled.size(),
+            || {
+                if cull.raster_enabled {
+                    cull.order
+                        .set_visible_prefix(&cull.raster_orders[1], cull.table.records().len());
+                    for (index, order) in cull.raster_orders.iter().enumerate() {
+                        storage.write_stream_order(&queue, index as u32, 0, order);
+                    }
+                } else if let Some((first, slots)) = cull.order.take_stale() {
                     storage.write_order(&queue, first, slots);
                 }
-            }
-        },
-    )
-    .is_err()
+            },
+        )
+        .is_err()
     {
+        cull.order.mark_stale();
         return;
     }
     cull.prepared_view = Some(view.entity);

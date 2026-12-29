@@ -79,13 +79,11 @@ pub(super) struct SubmittedWork<'a> {
 impl SubmittedWork<'_> {
     /// Copies weights while the corresponding decision frame is reserved; slot reuse cannot
     /// substitute a newer generation's ranges when the readback eventually completes.
-    pub(super) fn snapshot(&self) -> Vec<[u64; STREAM_COUNT]> {
-        self.order
-            .iter()
-            .map(|&slot| {
-                self.records[slot as usize].submitted_indices(self.camera, self.index_counts)
-            })
-            .collect()
+    pub(super) fn snapshot_into(&self, weights: &mut Vec<[u64; STREAM_COUNT]>) {
+        weights.clear();
+        weights.extend(self.order.iter().map(|&slot| {
+            self.records[slot as usize].submitted_indices(self.camera, self.index_counts)
+        }));
     }
 }
 
@@ -225,13 +223,14 @@ mod snapshot_tests {
             ..Default::default()
         })
         .unwrap()];
-        let captured = SubmittedWork {
+        let mut captured = Vec::new();
+        SubmittedWork {
             records: &records,
             order: &[0],
             camera,
             index_counts: indices,
         }
-        .snapshot();
+        .snapshot_into(&mut captured);
         let args = reference_args(&records, &[0], camera, indices, |_| true);
         let expected: [u64; STREAM_COUNT] = std::array::from_fn(|stream| {
             args[stream]
@@ -249,5 +248,16 @@ mod snapshot_tests {
             records[0].submitted_indices(camera, indices),
             [0; STREAM_COUNT]
         );
+        let (_, allocations) = test_alloc::count(|| {
+            SubmittedWork {
+                records: &records,
+                order: &[0],
+                camera,
+                index_counts: indices,
+            }
+            .snapshot_into(&mut captured);
+        });
+        assert_eq!(allocations, 0);
+        assert_eq!(captured, [[0; STREAM_COUNT]]);
     }
 }
