@@ -97,13 +97,13 @@ class WorkflowTests(unittest.TestCase):
         metadata = json.dumps({"packages": [{"name": name, "version": "1.0.0"} for name in names]})
         with tempfile.TemporaryDirectory() as directory:
             cargo, exported = Path(directory, "cargo"), Path(directory, "env")
-            cargo.write_text(f"#!/bin/sh\nif [ \"$1\" = metadata ]; then echo '{metadata}'; else echo \"$@\"; fi\n")
+            cargo.write_text(f"#!/bin/sh\nif [ \"$1\" = metadata ]; then echo '{metadata}'; else printf '%s\\n' \"$@\"; fi\n")
             cargo.chmod(0o755)
             env = os.environ | {"PATH": f"{directory}:{os.environ['PATH']}", "GITHUB_ENV": str(exported),
                                 "TESTS": filterset}
             self.run_step("Choose the test packages", env)
             env |= dict(line.split("=", 1) for line in exported.read_text().splitlines())
-            return self.run_step("Test Rust doc examples", env).split()
+            return self.run_step("Test Rust doc examples", env).splitlines()
 
     def test_pull_request_doctests_use_the_test_builds_packages(self):
         """`ui-snapshot` has no library, which Cargo rejects unless an anchor with one is selected too."""
