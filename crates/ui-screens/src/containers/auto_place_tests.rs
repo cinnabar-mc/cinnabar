@@ -370,7 +370,8 @@ fn screen_cells_list_a_slot_with_a_nested_control_once() {
         "controls":[{"icon":{"type":"button","layer":-1,"size":[8,8]}}]}}
     ]}}"#;
     assert_eq!(frame_of(behind).hits[0].name, "icon");
-    for source in [COVERED, full_cover.as_str(), behind] {
+    let oversized = behind.replace("[8,8]", "[24,24]");
+    for source in [COVERED, full_cover.as_str(), behind, oversized.as_str()] {
         let mut frame = frame_of(source);
         for region in std::sync::Arc::make_mut(&mut frame.hits) {
             region.collection = Some("hotbar_items".into());

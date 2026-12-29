@@ -68,43 +68,41 @@ impl ScreenLayout {
             })
             .collect();
         let mut listed = Vec::new();
+        let mut tried = vec![false; regions.len()];
         (0..slots.len()).filter_map(move |position| {
-            let (index, slot, bounds) = slots[position];
+            let (_, slot, area) = slots[position];
             if listed.contains(&slot) {
+                return None;
+            }
+            // Document order visits the slot before its children. A lower-layer child can
+            // extend beyond the button, so choose the box before looking for an exposed point.
+            let &(index, _, bounds) = slots
+                .iter()
+                .filter(|&&(_, key, other)| key == slot && overlaps(area, other))
+                .min_by_key(|&&(other, _, _)| regions[other].order)?;
+            if std::mem::replace(&mut tried[index], true) {
                 return None;
             }
             let press = press_point(regions, &boxes, index, bounds)
                 .or_else(|| {
                     // A later region for this slot can take the press inside the outer box.
-                    slots[position + 1..]
-                        .iter()
-                        .find_map(|&(other, key, child)| {
-                            if key != slot || !overlaps(child, bounds) {
-                                return None;
-                            }
-                            let shared = [
-                                child[0].max(bounds[0]),
-                                child[1].max(bounds[1]),
-                                child[2].min(bounds[2]),
-                                child[3].min(bounds[3]),
-                            ];
-                            press_point(regions, &boxes, other, shared)
-                        })
+                    slots.iter().find_map(|&(other, key, child)| {
+                        if other <= index || key != slot || !overlaps(child, bounds) {
+                            return None;
+                        }
+                        let shared = [
+                            child[0].max(bounds[0]),
+                            child[1].max(bounds[1]),
+                            child[2].min(bounds[2]),
+                            child[3].min(bounds[3]),
+                        ];
+                        press_point(regions, &boxes, other, shared)
+                    })
                 })?
                 .map(f64::from);
-            // Paint order decides the press target. Document order visits the slot before
-            // its children, even when a pack puts the icon on a lower layer than the button.
-            let (_, _, outer) = slots
-                .iter()
-                .filter(|&&(_, key, [left, top, right, bottom])| {
-                    key == slot
-                        && (left..right).contains(&press[0])
-                        && (top..bottom).contains(&press[1])
-                })
-                .min_by_key(|&&(other, _, _)| regions[other].order)?;
             listed.push(slot);
             let (_, (collection, row)) = slot;
-            Some((collection, row, *outer, press))
+            Some((collection, row, bounds, press))
         })
     }
 
