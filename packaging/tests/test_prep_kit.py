@@ -104,6 +104,14 @@ class PrepKitTests(unittest.TestCase):
             sorted(f"prep-kit/{file}" for file in ["bin/assetc", *LISTED]),
         )
 
+    def test_an_app_that_links_the_compiler_ships_only_the_listed_files(self):
+        """iOS runs no helper executables, and an unlisted one would break its code signature."""
+        resources = self.temp / "local"
+        result = bash('stage_resources "$1"', str(resources))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(files_below(resources / "prep-kit"), sorted(LISTED))
+        self.assertTrue((resources / "assets/block-physics-v2259.bin").is_file())
+
     def test_shared_notices_match_sources_and_are_required_in_each_installer(self):
         """Keep licenses and source notices together in every payload."""
         codec = json.loads((ROOT / "assets/bedrock-target.json").read_text())["codec_crate"]
@@ -182,10 +190,16 @@ class PrepKitTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return root, resources / "prep-kit"
 
-    def check_payload(self, platform, root):
+    def check_payload(self, platform, root, *, env=None):
+        # POSIX mode skips BASH_ENV and can add unrelated diagnostics to the checker output.
+        checker_env = {**os.environ, "CINNABAR_SOURCE_ROOT": str(ROOT), **(env or {})}
+        checker_env.pop("POSIXLY_CORRECT", None)
+        if "SHELLOPTS" in checker_env:
+            options = checker_env["SHELLOPTS"].split(":")
+            checker_env["SHELLOPTS"] = ":".join(option for option in options if option != "posix")
         return subprocess.run(
             ["bash", str(ROOT / "packaging/check-payload.sh"), platform, str(root)],
-            env={**os.environ, "CINNABAR_SOURCE_ROOT": str(ROOT)},
+            env=checker_env,
             capture_output=True,
             text=True,
         )
@@ -204,12 +218,32 @@ class PrepKitTests(unittest.TestCase):
         result = self.check_payload(HOST, root)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("prep kit satisfies its compiler", result.stdout)
+        with self.subTest("failed allowlist write"):
+            # Fail even after writing the full list, so missing entries cannot mask the error.
+            failure = self.temp / "fail-allowlist.sh"
+            failure.write_text("""printf() {
+    builtin printf "$@" || return
+    case "${2-}" in AppRun|Applications) return 46 ;; esac
+}
+""")
+            result = self.check_payload(HOST, root, env={"BASH_ENV": str(failure)})
+            self.assertEqual(result.returncode, 46, result.stderr)
+            self.assertEqual(result.stdout, "")
         verifier = root / ("usr/bin/cinnabar-cxb" if HOST == "linux" else "Cinnabar.app/Contents/MacOS/cinnabar-cxb")
         verifier.unlink()
         result = self.check_payload(HOST, root)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing file", result.stderr)
         self.assertIn("cinnabar-cxb", result.stderr)
+        extra = verifier.with_name("cinnabar-[c]xb")
+        extra.touch()
+        result = self.check_payload(HOST, root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr.splitlines(), [
+            f"unexpected file in {HOST} artifact: {extra.relative_to(root).as_posix()}",
+            f"missing file in {HOST} artifact: {verifier.relative_to(root).as_posix()}",
+        ])
+        extra.unlink()
         verifier.write_text("")
         (kit / LISTED[-1]).unlink()
         result = self.check_payload(HOST, root)

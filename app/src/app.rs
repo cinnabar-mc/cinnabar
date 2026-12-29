@@ -136,7 +136,7 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
     crate::game_frame::configure_world(app);
     crate::audio::configure(app);
     app.add_plugins(client_interaction::ClientInteractionPlugin)
-        .init_resource::<crate::melee::MeleeTarget>()
+        .init_session_resource::<crate::melee::MeleeTarget>()
         .init_session_resource::<client_presentation::server_camera::ServerCameraInstructions>()
         .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
         .add_systems(
@@ -320,9 +320,8 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         && selected_assets.source == AssetPathSource::Default
     {
         concat!(
-            "load required menu assets (run `make assets` and packaging/ios/add-assets.py at this ",
-            "build's commit, then install the -assets.ipa or copy its assets to Documents/data ",
-            "as described in docs/ios.md)"
+            "load required menu assets (in the Files app, delete data/assets from Cinnabar's folder, ",
+            "then reopen the app to prepare them again)"
         )
     } else {
         "load required menu assets"

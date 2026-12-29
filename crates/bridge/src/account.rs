@@ -290,6 +290,9 @@ pub struct Events {
     /// The newest release the Cinnabar API announced on the client's channel.
     #[serde(default)]
     pub cinnabar_release: Option<crate::CinnabarRelease>,
+    /// The newest server directory revision the Cinnabar API announced; zero before any.
+    #[serde(default)]
+    pub cinnabar_servers_revision: u64,
 }
 
 /// Asks whether to trust the NetherNet server at `url`, answered with [`answer_server_trust`].

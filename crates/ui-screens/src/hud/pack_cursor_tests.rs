@@ -29,6 +29,10 @@ fn engine(controls: &Value) -> FormEngine {
 /// The painted visuals of the crosshair overlay and of the HUD of `controls` over it, once the
 /// server's title is `title`.
 fn paint(controls: &Value, title: &str) -> [Vec<UiVisual>; 2] {
+    paint_with_title_hidden(controls, title, false)
+}
+
+fn paint_with_title_hidden(controls: &Value, title: &str, hidden: bool) -> [Vec<UiVisual>; 2] {
     let engine = engine(controls);
     let model = HudModel {
         title_text: Some(title.to_owned()),
@@ -40,7 +44,12 @@ fn paint(controls: &Value, title: &str) -> [Vec<UiVisual>; 2] {
         page: 0,
         uv: [0, 0, 4, 4],
     };
-    let mut screens = HudScreens::default();
+    let mut screens = HudScreens {
+        hidden: ui::mod_hud::HiddenElements::from_elements(
+            hidden.then_some(ui::mod_hud::VanillaElement::Title),
+        ),
+        ..Default::default()
+    };
     let mut layouts = TextLayoutCache::new(32, 1024 * 1024);
     let mut nodes: Vec<UiNode> = Vec::new();
     let mut next = 1;
@@ -281,4 +290,14 @@ fn only_a_hud_with_a_cursor_copies_its_shared_tree() {
         pack_cursor::drop_fixed(&mut tree);
         assert_eq!(Arc::ptr_eq(&tree, &shared), !copies, "{controls}");
     }
+}
+
+#[test]
+fn a_suppressed_title_cursor_cannot_cancel_the_crosshair() {
+    let controls = json!([{"hud_title_text":{"type":"panel","size":[16,16],
+        "controls":[{"cursor":cursor(16., 0., while_hide())}]}}]);
+    assert!(!shows_crosshair(&controls, "hide"));
+    assert!(holds_crosshair(
+        &paint_with_title_hidden(&controls, "hide", true)[0]
+    ));
 }

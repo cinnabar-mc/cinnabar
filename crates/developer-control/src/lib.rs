@@ -9,6 +9,7 @@ pub mod input;
 pub mod protocol;
 pub mod recorder;
 pub mod server;
+pub mod sidecar;
 pub mod wav;
 
 /// Names the endpoint file a client should publish; unset leaves the control server off.
@@ -28,13 +29,23 @@ pub const ENDPOINT_DIR: &str = "developer-control";
 pub fn parse_size(value: &str) -> Option<[u32; 2]> {
     let (width, height) = value.trim().split_once(['x', 'X'])?;
     let size = [width.parse().ok()?, height.parse().ok()?];
-    size.iter()
-        .all(|&side| (16..=16_384).contains(&side))
-        .then_some(size)
+    valid_size(size).then_some(size)
+}
+
+/// Whether a window can take this physical size.
+pub fn valid_size(size: [u32; 2]) -> bool {
+    size.iter().all(|side| (16..=16_384).contains(side))
 }
 
 /// Whether a `host[:port]` address names this machine.
 pub fn is_loopback(address: &str) -> bool {
+    // A bare IPv6 address ends in what looks like a port.
+    if address
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+    {
+        return true;
+    }
     let host = match address.rsplit_once(':') {
         Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host,
         _ => address,
@@ -56,10 +67,11 @@ mod tests {
             "localhost:19132",
             "[::1]:19132",
             "[::1]",
+            "::1",
         ] {
             assert!(super::is_loopback(address), "{address}");
         }
-        for address in ["zeqa.net:19132", "10.0.0.2:19132"] {
+        for address in ["zeqa.net:19132", "10.0.0.2:19132", "2001:db8::1", "::2"] {
             assert!(!super::is_loopback(address), "{address}");
         }
     }

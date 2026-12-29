@@ -717,7 +717,7 @@ fn down_from_play_reads_each_part_of_the_details() {
         .world()
         .resource::<UiPresentationResource>()
         .visible_menu_actions()
-        .find(|action| matches!(action, MenuAction::PlayFeatured(_)))
+        .find(|action| matches!(action, MenuAction::PlayCatalog(_)))
         .expect("the details draw a Play button");
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();

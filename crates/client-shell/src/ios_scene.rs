@@ -95,9 +95,14 @@ pub(crate) fn safe_area_insets() -> Option<UIEdgeInsets> {
     })
 }
 
-pub(crate) fn configure(app: &mut App) {
-    // UIKit looks up the delegate by its Objective-C name during UIApplicationMain.
+/// Registers the class that UIKit looks up by its Objective-C name when the scene connects, so
+/// whoever starts the application must call this first.
+pub fn register_delegate() {
     GameSceneDelegate::class();
+}
+
+pub(crate) fn configure(app: &mut App) {
+    register_delegate();
     app.add_systems(First, register_window);
 }
 

@@ -15,6 +15,16 @@ pub(super) fn render() -> String {
             page.push('\n');
         }};
     }
+    section!("Container screens",
+        mod_api::MAX_SCREEN_CELLS => "Visible slots per snapshot.",
+        mod_api::MAX_SCREEN_COLLECTION_BYTES => "Bytes per slot collection name.",
+        mod_api::MAX_PLAYER_MOD_CALLS => "Shared player-mod host calls per callback, including screen reads."
+    );
+    section!("Environment",
+        mod_api::MAX_IMPORT_WRITES => "Shared setter calls per callback.",
+        mod_api::presentation::MAX_HIDDEN_VISUALS => "Names per hidden visual list, including duplicates.",
+        mod_api::presentation::MAX_VISUAL_NAME_BYTES => "UTF-8 bytes per visual name.",
+    );
     section!("Gameplay requests",
         mod_api::MAX_USE_ITEM_CALLS => "Attempts to call act.use-item per callback, including refusals."
     );
@@ -33,6 +43,9 @@ pub(super) fn render() -> String {
         mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL => "Guest fuel shared by all chat-message handlers per frame."
     );
     section!("Execution and packages",
+        mod_api::MAX_HUD_ELEMENT_NAMES => "Names per named HUD read or replacement.",
+        mod_api::MAX_HUD_ELEMENT_NAME_BYTES => "UTF-8 bytes per HUD element name.",
+        mod_api::MAX_IMPORT_WRITES => "Shared callback allowance for import writes and named HUD reads.",
         mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",
         mod_api::TOTAL_MOD_FRAME_FUEL => "Frame fuel shared by all local mods, including actual world-entry use.",
         mod_host::WORLD_ENTRY_FRAME_FUEL => "One frame callback per observed world session, subject to shared admission.",
@@ -45,6 +58,13 @@ pub(super) fn render() -> String {
         mod_host::package::MAX_PACKAGE_BYTES => "Indexed directory package bytes.",
         mod_host::MAX_LABEL_BYTES => "Plain label bytes.",
         mod_api::MAX_MOD_ID_BYTES => "Declared stable mod ID bytes.",
+        mod_api::storage::MAX_DOCUMENT_NAME_BYTES => "Bytes per document name.",
+        mod_api::storage::MAX_DOCUMENT_BYTES => "Bytes per document.",
+        mod_api::storage::MAX_DOCUMENTS => "Documents per mod.",
+        mod_api::storage::MAX_STORAGE_BYTES => "Total document bytes per mod.",
+        mod_api::storage::MAX_STORAGE_FILE_BYTES => "Encoded document file bytes including headers.",
+        mod_api::storage::MAX_STORAGE_REQUESTS => "Outstanding storage requests per instance.",
+        mod_api::storage::MAX_STORAGE_CALLS => "Storage calls including polls per callback.",
         mod_api::MAX_SETTINGS_BYTES => "Settings JSON bytes.",
         mod_api::MAX_PACKET_LINK_BYTES => "Bytes of one `packet-link` publication.",
         mod_api::files::MAX_PATH_BYTES => "Bytes per output folder or file path.",
@@ -171,6 +191,7 @@ pub(super) fn render() -> String {
     section!("Requests and camera",
         mod_api::MAX_CAMERA_DELTA_RADIANS => "Accumulated rotation per axis per callback, in radians.",
         mod_api::MAX_ENTITY_REACH_BLOCKS => "Local actor attack reach in blocks.",
+        mod_api::HOTBAR_SLOT_COUNT => "Selectable hotbar slots, numbered from zero.",
         mod_api::MAX_INVENTORY_REQUESTS => "Inventory requests per callback.",
         mod_api::MAX_RIG_SIDE_BLOCKS => "Absolute rig side offset in blocks.",
         mod_api::MAX_RIG_VERTICAL_BLOCKS => "Absolute rig vertical offset in blocks.",

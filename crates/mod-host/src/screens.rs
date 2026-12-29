@@ -134,6 +134,16 @@ impl ModHost {
         }
     }
 
+    /// Whether this active component imports the slot read.
+    pub fn reads_screen_cells(&self) -> bool {
+        self.is_active() && self.instance.reads_cells()
+    }
+
+    /// Supplies the drawn slots before dispatching the corresponding screen events.
+    pub fn set_screen_cells(&mut self, cells: Option<crate::ScreenCells>) {
+        self.instance.set_cells(cells);
+    }
+
     /// The modifiers held with the events about to be dispatched (`screen.held-modifiers`).
     pub fn set_held_modifiers(&mut self, held: KeyModifiers) {
         self.instance.set_held_modifiers(held);

@@ -4,6 +4,22 @@
 
 These are Cinnabar sandbox and API limits. Counts apply per mod unless stated otherwise. Bytes count UTF-8 or encoded data, not characters. Fuel measures guest execution; host imports have separate allowances. Handle errors and spread work across callbacks.
 
+## Container screens
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::MAX_SCREEN_CELLS` | 1024 | Visible slots per snapshot. |
+| `mod_api::MAX_SCREEN_COLLECTION_BYTES` | 256 | Bytes per slot collection name. |
+| `mod_api::MAX_PLAYER_MOD_CALLS` | 1024 | Shared player-mod host calls per callback, including screen reads. |
+
+## Environment
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::MAX_IMPORT_WRITES` | 8 | Shared setter calls per callback. |
+| `mod_api::presentation::MAX_HIDDEN_VISUALS` | 16 | Names per hidden visual list, including duplicates. |
+| `mod_api::presentation::MAX_VISUAL_NAME_BYTES` | 32 | UTF-8 bytes per visual name. |
+
 ## Gameplay requests
 
 | Constant | Value | Scope |
@@ -31,6 +47,9 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 
 | Constant | Value | Scope |
 | --- | ---: | --- |
+| `mod_api::MAX_HUD_ELEMENT_NAMES` | 32 | Names per named HUD read or replacement. |
+| `mod_api::MAX_HUD_ELEMENT_NAME_BYTES` | 32 | UTF-8 bytes per HUD element name. |
+| `mod_api::MAX_IMPORT_WRITES` | 8 | Shared callback allowance for import writes and named HUD reads. |
 | `mod_host::FRAME_FUEL` | 1000000 | Fuel for one personal-mod frame. |
 | `mod_api::TOTAL_MOD_FRAME_FUEL` | 2000000 | Frame fuel shared by all local mods, including actual world-entry use. |
 | `mod_host::WORLD_ENTRY_FRAME_FUEL` | 4000000 | One frame callback per observed world session, subject to shared admission. |
@@ -43,6 +62,13 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_host::package::MAX_PACKAGE_BYTES` | 16777216 | Indexed directory package bytes. |
 | `mod_host::MAX_LABEL_BYTES` | 256 | Plain label bytes. |
 | `mod_api::MAX_MOD_ID_BYTES` | 128 | Declared stable mod ID bytes. |
+| `mod_api::storage::MAX_DOCUMENT_NAME_BYTES` | 128 | Bytes per document name. |
+| `mod_api::storage::MAX_DOCUMENT_BYTES` | 524288 | Bytes per document. |
+| `mod_api::storage::MAX_DOCUMENTS` | 128 | Documents per mod. |
+| `mod_api::storage::MAX_STORAGE_BYTES` | 8388608 | Total document bytes per mod. |
+| `mod_api::storage::MAX_STORAGE_FILE_BYTES` | 8405640 | Encoded document file bytes including headers. |
+| `mod_api::storage::MAX_STORAGE_REQUESTS` | 8 | Outstanding storage requests per instance. |
+| `mod_api::storage::MAX_STORAGE_CALLS` | 32 | Storage calls including polls per callback. |
 | `mod_api::MAX_SETTINGS_BYTES` | 16384 | Settings JSON bytes. |
 | `mod_api::MAX_PACKET_LINK_BYTES` | 65536 | Bytes of one `packet-link` publication. |
 | `mod_api::files::MAX_PATH_BYTES` | 128 | Bytes per output folder or file path. |
@@ -190,6 +216,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | --- | ---: | --- |
 | `mod_api::MAX_CAMERA_DELTA_RADIANS` | 0.25 | Accumulated rotation per axis per callback, in radians. |
 | `mod_api::MAX_ENTITY_REACH_BLOCKS` | 6 | Local actor attack reach in blocks. |
+| `mod_api::HOTBAR_SLOT_COUNT` | 9 | Selectable hotbar slots, numbered from zero. |
 | `mod_api::MAX_INVENTORY_REQUESTS` | 4 | Inventory requests per callback. |
 | `mod_api::MAX_RIG_SIDE_BLOCKS` | 2 | Absolute rig side offset in blocks. |
 | `mod_api::MAX_RIG_VERTICAL_BLOCKS` | 2 | Absolute rig vertical offset in blocks. |

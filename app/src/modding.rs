@@ -465,6 +465,7 @@ fn install(app: &mut App, mut hosts: Vec<ModHost>) {
     app.insert_resource(crate::environment::ModEnvironment {
         weather: host.weather_override(),
         fog: host.fog_suppression(),
+        hidden_visuals: host.hidden_visuals(),
     });
     let mut runtime = ModRuntime::new(host, metadata);
     for (host, metadata) in hosts {
@@ -514,8 +515,14 @@ fn configure_systems(app: &mut App, watching: bool) {
         .add_systems(Last, gameplay::capture_camera)
         .add_systems(Update, mod_frame_start());
     app.add_systems(Update, mod_frame_drive());
-    app.add_systems(Update, inventory::apply_inventory_requests.after(drive_mod))
-        .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
+    session_scope::SessionScopeExt::init_session_resource::<inventory::DeferredSelection>(app);
+    app.add_systems(
+        Update,
+        inventory::apply_inventory_requests
+            .after(drive_mod)
+            .before(crate::hotbar::flush_hotbar_selection),
+    )
+    .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
 /// The mod frame begins before world reconciliation and the chat flush, whose teleports and lines
@@ -766,6 +773,9 @@ mod tests {
             .insert_resource(client_state::PlayerRuntime(
                 ::player_state::PlayerState::new(1),
             ))
+            .init_resource::<client_interaction::item_use::ItemUseRuntime>()
+            .init_resource::<client_interaction::movement::MovementTicker>()
+            .init_resource::<client_state::ScreenFocus>()
             .insert_resource(ButtonInput::<KeyCode>::default());
         let window = app
             .world_mut()
@@ -821,7 +831,7 @@ mod gameplay;
 mod input;
 mod terrain_surfaces;
 use crate::interaction_override as interaction;
-mod inventory;
+pub(crate) mod inventory;
 mod module_observations;
 pub(crate) mod render;
 mod screens;

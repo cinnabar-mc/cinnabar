@@ -45,6 +45,13 @@ interface hud {
     set-hidden-elements: func(elements: list<vanilla-element>) -> result<_, string>;
     /// The current state of every vanilla element, in enum order.
     read-elements: func() -> result<list<element-state>, string>;
+    /// Replaces this mod's named hiding requests. The enum set remains independent.
+    /// Unknown names reject the whole call. An empty list clears only the named set.
+    set-hidden-element-names: func(names: list<string>) -> result<_, string>;
+    /// Vanilla visibility and drawn bounds before mod hiding, in HUD GUI units.
+    record named-element-state { name: string, visible: bool, bounds: option<rect> }
+    /// Returns one state per requested name in order. Unknown names reject the whole call.
+    read-named-elements: func(names: list<string>) -> result<list<named-element-state>, string>;
 }
 
 /// Native item and effect facts from the pinned tables and the installation's food definitions.
@@ -554,6 +561,34 @@ interface settings {
     save: func(json: string) -> result<_, string>;
 }
 
+/// Private byte documents. Requests return per-instance IDs and run in submission order.
+/// Grants: `settings`.
+interface storage {
+    /// Progress or successful result of a request.
+    variant completion {
+        /// Poll again in a later callback.
+        pending,
+        /// Sorted names returned by list.
+        names(list<string>),
+        /// The bytes returned by read, possibly empty.
+        data(list<u8>),
+        /// The document to read or remove did not exist.
+        missing,
+        /// The write or removal succeeded.
+        done,
+    }
+    /// Request the sorted, lowercase document names.
+    %list: func() -> result<u32, string>;
+    /// Request one document by case-insensitive ASCII name.
+    read: func(name: string) -> result<u32, string>;
+    /// Stage an atomic replacement after this callback succeeds.
+    write: func(name: string, data: list<u8>) -> result<u32, string>;
+    /// Request deletion of one document.
+    remove: func(name: string) -> result<u32, string>;
+    /// Consume a completed request or error. A new request stays pending through this callback.
+    poll: func(request: u32) -> result<completion, string>;
+}
+
 /// Output folders in the player's home folder. A mod only writes: it cannot read, list, rename
 /// or delete files. Requests run in order in the background once the callback succeeds, and
 /// queued ones may be lost if the client exits. Limits are the constants in `mod_api::files`.
@@ -615,7 +650,8 @@ interface input {
         gameplay: bool,
         panel-open: bool,
         /// Physical non-repeat edges, including while this owner edits a native field;
-        /// pointer buttons use MouseLeft/MouseRight/MouseMiddle.
+        /// mouse buttons 1 through 8 use MouseLeft, MouseRight, MouseMiddle, MouseBack,
+        /// MouseForward, Mouse6, Mouse7 and Mouse8, in that order.
         keys-pressed: list<string>,
         /// Physical keys held this frame, including reserved ones, in physical-name order.
         /// Truncated to MAX_CONTROL_KEYS when more are held.
@@ -672,8 +708,8 @@ interface input {
     }
     /// A page of the player's current chords, in settings order. Total is at most
     /// MAX_INPUT_BINDINGS; entries has at most MAX_INPUT_BINDINGS_PER_READ rows.
-    /// Only keyboard keys and MouseLeft/MouseRight/MouseMiddle are observable here; mouse
-    /// axes, additional buttons, gamepads and built-in touch controls are not in keys-held.
+    /// Only keyboard keys and bindable mouse buttons are observable here.
+    /// Mouse axes, gamepads and built-in touch controls are absent from keys-held.
     record bindings { revision: u64, total: u32, entries: list<action-binding> }
     /// Requires controls authority and shares read-controls' callback read allowance.
     /// Offset is 0 through total, and limit is 1 through MAX_INPUT_BINDINGS_PER_READ.
@@ -686,7 +722,7 @@ interface input {
     /// A change to one action's keyboard and mouse assignment, as the player can make it in
     /// the Controls settings. Gamepad, touch and macro assignments are never changed.
     variant binding-change {
-        /// Assigns one physical key or MouseLeft/MouseRight/MouseMiddle, named exactly as in
+        /// Assigns one physical key or mouse button, named exactly as in
         /// controls.keys-held, replacing the action's keyboard and mouse assignment.
         assign(string),
         /// Leaves the action without a keyboard or mouse assignment.
@@ -823,7 +859,7 @@ interface chat-handling {
 }
 
 /// Local presentation only; no world mutation or outbound packets.
-/// Grants: `environment` for weather, time and fog; `fullbright` for lighting.
+/// Grants: `environment` for weather, time, fog and hidden visuals; `fullbright` for lighting.
 interface environment {
     /// Local visual weather target; none restores tracked server weather.
     enum weather { clear, rain, thunder }
@@ -838,9 +874,14 @@ interface environment {
     flags fog-mediums { air, water, lava, powder-snow }
     /// Retained local fog suppression: the view skips the distance fog of each listed medium, and
     /// the empty set restores native fog. Loaded mods' requests combine. Blindness and darkness
-    /// bring the native fog back while active, and server boss fog still applies. Requires the
+    /// bring the native fog back while visible, and server boss fog still applies. Requires the
     /// environment grant.
     set-fog-suppression: func(mediums: fog-mediums) -> result<_, string>;
+
+    /// Replace this mod's retained set of hidden local visuals. Names are nausea, blindness,
+    /// darkness, night-vision and movement-speed-fov. Unknown names reject the whole request.
+    /// Sets combine across mods. An empty list clears this mod's set. Requires environment.
+    set-hidden-visuals: func(names: list<string>) -> result<_, string>;
 }
 
 /// Explicit local gameplay capabilities; no raw packet access.
@@ -1053,7 +1094,7 @@ interface render {
 /// `ui/<name>.json` files `mod.toml` indexes, in the mod's own namespace; they resolve only
 /// against the vanilla catalog, as a client part's modal templates do. Every
 /// mutation errs when the `screen` permission is denied.
-/// Grants: `screen` for mutations; layout, held-modifiers and elapsed-seconds need no grant.
+/// Grants: `screen` for cells and mutations; layout, held-modifiers and elapsed-seconds need no grant.
 interface screen {
     use cinnabar:server-experience/ui@1.5.0.{value, gui-size};
 
@@ -1063,6 +1104,16 @@ interface screen {
         y: f64,
         width: f64,
         height: f64,
+    }
+
+    /// A drawn slot identified by its JSON-UI collection and zero-based row.
+    record cell {
+        collection: string,
+        index: u32,
+        bounds: rect,
+        /// The x and y of a point in `bounds` where a pointer press reaches the slot: the
+        /// centre, unless another control covers it.
+        press: tuple<f64, f64>,
     }
 
     /// The open container screen as laid out for this frame.
@@ -1090,6 +1141,10 @@ interface screen {
 
     /// The open container screen's layout; none while no container screen is up.
     layout: func() -> option<screen-layout>;
+
+    /// Visible slots in GUI units after scrolling and clipping. Empty under a view.
+    /// None without the screen grant, an open container or a bounded snapshot.
+    cells: func() -> option<list<cell>>;
     /// Draws `template` beside every container screen, laid out over the whole root but drawn
     /// and hit only outside `gui` and the exclusions; none removes it.
     set-overlay: func(template: option<string>) -> result<_, string>;
@@ -1111,12 +1166,17 @@ interface screen {
     elapsed-seconds: func() -> f64;
 }
 
-/// Vanilla inventory requests a player mod asks for; each is one the vanilla screens can make,
-/// and the server checks it. Every function errs without the `inventory` permission. Requests
-/// are sent after the callback returns, at most `MAX_INVENTORY_REQUESTS` per callback.
+/// Inventory requests use the player's normal hotbar and screen controls. Every function
+/// errs without the `inventory` permission. Up to `MAX_INVENTORY_REQUESTS` requests can
+/// be staged per callback and commit only when it succeeds.
 /// Grants: `inventory`.
 interface inventory {
     use cinnabar:session/items@0.1.0.{item-key};
+
+    /// Selects a hotbar slot (0..8) during focused gameplay before hand actions.
+    /// Each request counts toward the inventory limit. Only the last accepted selection
+    /// in a successful callback applies. Selecting the current slot does nothing.
+    select-hotbar: func(slot: u8) -> result<_, string>;
 
     /// Exchanges player inventory cell `slot` (0..35, hotbar first) with the offhand.
     /// Requires focused gameplay and inventory authority; occupied equipment must admit the
@@ -1540,6 +1600,7 @@ world extension {
     import events;
     import panel;
     import settings;
+    import storage;
     import files;
     import render;
     import budget;

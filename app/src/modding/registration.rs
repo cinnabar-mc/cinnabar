@@ -372,13 +372,17 @@ impl Watcher {
             authority: Mutex::new(None),
         })
     }
-    /// Publishes every surviving settings writer, including environment-loaded instances.
+    /// Publishes the files of every surviving settings writer, including environment-loaded instances.
     fn remember_companions(&self, runtime: Option<&ModRuntime>) {
         *self.companions.lock().expect("mod settings owners") = runtime
             .into_iter()
             .flat_map(|runtime| {
-                (0..runtime.hosts.host_count()).filter_map(|index| {
-                    runtime.hosts.host(index).settings_path().map(PathBuf::from)
+                (0..runtime.hosts.host_count()).flat_map(|index| {
+                    let host = runtime.hosts.host(index);
+                    [host.settings_path(), host.documents_path()]
+                        .into_iter()
+                        .flatten()
+                        .map(PathBuf::from)
                 })
             })
             .collect();

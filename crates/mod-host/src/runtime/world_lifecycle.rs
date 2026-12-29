@@ -30,6 +30,7 @@ impl State {
             presentation,
             facts: _,
             files: _,
+            storage: _,
             pending: _,
             writes: _,
             grants: _,
@@ -59,12 +60,13 @@ impl State {
             calls: _,
             output: _,
             inventory,
-            events: _,
+            events,
             imports_clock: _,
             clock: _,
             touch: _,
             packet_link: _,
         } = self;
+        events.cells = None;
         environment.revoke();
         terrain.local = None;
         terrain.changes = Default::default();

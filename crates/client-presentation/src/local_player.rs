@@ -9,9 +9,11 @@ use bevy::prelude::{
 use semantic_input::PerspectiveMode;
 use sim::WorldCollisionIdentity;
 
+mod interaction_origin;
 mod rounded_position;
 mod sleeping;
 
+pub use interaction_origin::{FrozenInteractionOrigin, InteractionOriginSnapshot};
 use rounded_position::RoundedPosition;
 
 use crate::camera::{
@@ -44,14 +46,19 @@ pub enum LocalPlayerFrameError {
     PoseGenerationExhausted,
 }
 
-/// The ray picks follow: the look vector of the angles the client reports, not the exact
-/// camera orientation.
-fn aim_direction(rotation: Quat) -> Vec3 {
+/// The `[yaw, pitch]` in Bedrock degrees that `rotation` looks along, as the client reports it.
+#[must_use]
+pub fn bedrock_aim(rotation: Quat) -> [f32; 2] {
     let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
-    let direction = sim::view_direction(
-        -pitch.to_degrees(),
+    [
         sim::wrap_degrees(180.0 - yaw.to_degrees()),
-    );
+        -pitch.to_degrees(),
+    ]
+}
+
+/// The look vector picks follow for a `[yaw, pitch]`, with the look table's rounding.
+fn look_vector([yaw, pitch]: [f32; 2]) -> Vec3 {
+    let direction = sim::view_direction(pitch, yaw);
     Vec3::new(direction.x as f32, direction.y as f32, direction.z as f32)
 }
 
@@ -158,6 +165,16 @@ pub struct LocalPlayerFrameCarrier {
 
 impl LocalPlayerFrameCarrier {
     pub fn publish(&mut self, sample: LocalPlayerFrameSample) -> Result<(), LocalPlayerFrameError> {
+        self.publish_picking(sample, |aim| aim)
+    }
+
+    /// Publishes a frame that picks along what `pick_aim` makes of its `[yaw, pitch]`. Picks
+    /// follow the look vector of those angles, not the exact camera orientation.
+    pub fn publish_picking(
+        &mut self,
+        sample: LocalPlayerFrameSample,
+        pick_aim: impl FnOnce([f32; 2]) -> [f32; 2],
+    ) -> Result<(), LocalPlayerFrameError> {
         if !sample.pose.translation.is_finite()
             || !sample.pose.rotation.is_finite()
             || !sample.pose.scale.is_finite()
@@ -191,7 +208,7 @@ impl LocalPlayerFrameCarrier {
             eye: sample.eye,
             feet: sample.feet,
             rotation,
-            direction: aim_direction(rotation),
+            direction: look_vector(pick_aim(bedrock_aim(rotation))),
         };
         self.pose_generation = pose_generation;
         self.snapshot = Some(snapshot);
@@ -456,142 +473,6 @@ impl CameraPose {
     #[must_use]
     pub const fn transform(&self) -> &Transform {
         &self.transform
-    }
-}
-
-/// One immutable eye ray and its complete simulation/publication identity.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FrozenInteractionOrigin {
-    session_generation: SessionGeneration,
-    actor_session_id: u64,
-    fifo_sequence: FifoSequence,
-    physics_tick: PhysicsTick,
-    pose_generation: PoseGeneration,
-    perspective: PerspectiveMode,
-    world_collision_identity: WorldCollisionIdentity,
-    origin: Vec3,
-    direction: Vec3,
-    freeform: bool,
-}
-
-impl FrozenInteractionOrigin {
-    #[must_use]
-    pub const fn session_generation(&self) -> SessionGeneration {
-        self.session_generation
-    }
-
-    #[must_use]
-    pub const fn actor_session_id(&self) -> u64 {
-        self.actor_session_id
-    }
-
-    #[must_use]
-    pub const fn fifo_sequence(&self) -> FifoSequence {
-        self.fifo_sequence
-    }
-
-    #[must_use]
-    pub const fn physics_tick(&self) -> PhysicsTick {
-        self.physics_tick
-    }
-
-    #[must_use]
-    pub const fn pose_generation(&self) -> PoseGeneration {
-        self.pose_generation
-    }
-
-    #[must_use]
-    pub const fn perspective(&self) -> PerspectiveMode {
-        self.perspective
-    }
-
-    #[must_use]
-    pub const fn world_collision_identity(&self) -> &WorldCollisionIdentity {
-        &self.world_collision_identity
-    }
-
-    #[must_use]
-    pub const fn origin(&self) -> Vec3 {
-        self.origin
-    }
-
-    #[must_use]
-    pub const fn direction(&self) -> Vec3 {
-        self.direction
-    }
-
-    /// Whether a finger aims this ray instead of the crosshair.
-    #[must_use]
-    pub const fn freeform(&self) -> bool {
-        self.freeform
-    }
-}
-
-/// Frame-frozen interaction/outbound ray. Absence is authoritative after a
-/// correction, session replacement, dimension replacement, or unavailable
-/// completed physics frame.
-#[derive(Resource, Debug, Default, Clone, PartialEq)]
-pub struct InteractionOriginSnapshot(Option<FrozenInteractionOrigin>);
-
-impl InteractionOriginSnapshot {
-    /// Assists only the frozen interaction direction, preserving its authority and eye origin.
-    pub fn assist_direction(&mut self, direction: Vec3) {
-        if let Some(ray) = self.0.as_mut()
-            && let Some(direction) = direction.try_normalize()
-            && direction.is_finite()
-        {
-            ray.direction = direction;
-        }
-    }
-
-    /// Aims the frozen interaction along a finger instead of the crosshair.
-    pub fn aim_freeform(&mut self, direction: Vec3) {
-        self.assist_direction(direction);
-        if let Some(ray) = self.0.as_mut() {
-            ray.freeform = true;
-        }
-    }
-
-    pub fn publish_from_local_player_frame(&mut self, carrier: &LocalPlayerFrameCarrier) {
-        self.0 = carrier.snapshot().map(|frame| FrozenInteractionOrigin {
-            session_generation: frame.session_generation(),
-            actor_session_id: frame.actor_session_id(),
-            fifo_sequence: frame.fifo_sequence(),
-            physics_tick: frame.physics_tick(),
-            pose_generation: frame.pose_generation(),
-            perspective: frame.perspective(),
-            world_collision_identity: frame.world_collision_identity().clone(),
-            origin: frame.eye(),
-            direction: frame.direction(),
-            freeform: false,
-        });
-    }
-
-    #[must_use]
-    pub const fn outbound_ray(&self) -> Option<&FrozenInteractionOrigin> {
-        self.0.as_ref()
-    }
-
-    #[must_use]
-    pub fn outbound_ray_for_authority(
-        &self,
-        session_generation: SessionGeneration,
-        fifo_sequence: FifoSequence,
-        physics_tick: PhysicsTick,
-        pose_generation: PoseGeneration,
-        world_collision_identity: &WorldCollisionIdentity,
-    ) -> Option<&FrozenInteractionOrigin> {
-        self.0.as_ref().filter(|ray| {
-            ray.session_generation == session_generation
-                && ray.fifo_sequence == fifo_sequence
-                && ray.physics_tick == physics_tick
-                && ray.pose_generation == pose_generation
-                && &ray.world_collision_identity == world_collision_identity
-        })
-    }
-
-    pub fn invalidate(&mut self) {
-        self.0 = None;
     }
 }
 
@@ -939,7 +820,10 @@ pub fn publish_local_player_frame(
         feet: view.feet_translation(),
         rotation: view.rotation(),
     };
-    if carrier.publish(sample).is_err() {
+    if carrier
+        .publish_picking(sample, |live| local_physics.frame_aim(live))
+        .is_err()
+    {
         carrier.reset(LocalPlayerFrameReset::Correction);
     } else if let Some(frame) = carrier.snapshot() {
         receipt.finish(camera_proof, frame.pose_generation());

@@ -90,6 +90,17 @@ impl LocalPhysicsController {
                 .is_some_and(|recorded| recorded.same_value(attribute))
     }
 
+    /// Notes a changed speed attribute stamped with the newest tick or one ahead of it. The frame
+    /// that is still to run keeps the former, the newest frame the latter.
+    pub(crate) fn note_live_speed(&mut self, tick: u64) {
+        let writes = &mut self.corrections.writes;
+        match self.state.as_ref() {
+            Some(state) if tick > state.tick => writes.unsettle_attributes(),
+            Some(_) => writes.await_attribute(),
+            None => {}
+        }
+    }
+
     /// Records a server speed edit stamped `tick` on the retained ticks after it. Attributes
     /// replace the edits their first tick kept, while effects join them.
     ///

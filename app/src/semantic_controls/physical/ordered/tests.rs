@@ -14,7 +14,7 @@ fn mod_reservations_remove_ordered_mouse_edges_and_preserve_other_controls() {
         .init_resource::<SemanticTouchTargets>()
         .init_resource::<PendingDeviceFrame>()
         .insert_resource(crate::semantic_controls::ReservedControls {
-            keys: vec!["MouseRight".into(), "KeyW".into()],
+            keys: vec!["MouseRight".into(), "Mouse8".into(), "KeyW".into()],
             scroll: true,
         })
         .add_systems(Update, collect_raw_input);
@@ -33,7 +33,7 @@ fn mod_reservations_remove_ordered_mouse_edges_and_preserve_other_controls() {
             PrimaryWindow,
         ))
         .id();
-    for button in [MouseButton::Right, MouseButton::Left] {
+    for button in [MouseButton::Right, MouseButton::Other(7), MouseButton::Left] {
         for state in [ButtonState::Pressed, ButtonState::Released] {
             app.world_mut().write_message(WindowEvent::MouseButtonInput(
                 bevy::input::mouse::MouseButtonInput {

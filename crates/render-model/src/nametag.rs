@@ -1,4 +1,4 @@
-//! World-space actor name tags: screen-aligned billboards of backing plates and rasterized text,
+//! World-space actor name tags: billboards of backing plates and rasterized text,
 //! laid out in font pixels as the vanilla name-tag renderer does.
 use std::{ops::Range, sync::Arc};
 
@@ -29,34 +29,29 @@ pub fn nametag_line_left(width_px: f32) -> f32 {
 pub fn nametag_line_backgrounds(
     widths_px: impl ExactSizeIterator<Item = f32>,
 ) -> impl Iterator<Item = [f32; 4]> {
-    line_backgrounds(widths_px, NAMETAG_LINE_PITCH_PX - 1.0, true)
-}
-
-/// Java label plates have one pixel of side padding and vertical bounds -1 through 8.
-/// Multiline tags retain the shared line pitch and one centered plate per line.
-pub fn java_nametag_line_backgrounds(
-    widths_px: impl ExactSizeIterator<Item = f32>,
-) -> impl Iterator<Item = [f32; 4]> {
-    line_backgrounds(widths_px, 8.0, false)
-}
-
-/// Builds centered line plates with the requested bottom bound and narrow-line policy.
-fn line_backgrounds(
-    widths_px: impl ExactSizeIterator<Item = f32>,
-    bottom_px: f32,
-    skip_narrow_single: bool,
-) -> impl Iterator<Item = [f32; 4]> {
     let multiline = widths_px.len() > 1;
     widths_px.enumerate().filter_map(move |(index, width)| {
         let half = -nametag_line_left(width);
         let top = NAMETAG_LINE_PITCH_PX * index as f32 - NAMETAG_BACKGROUND_PADDING_PX;
-        (!skip_narrow_single || multiline || half > 0.0).then_some([
+        (multiline || half > 0.0).then_some([
             -(half + NAMETAG_BACKGROUND_PADDING_PX),
             top,
             half + NAMETAG_BACKGROUND_PADDING_PX,
-            NAMETAG_LINE_PITCH_PX * index as f32 + bottom_px,
+            top + NAMETAG_LINE_PITCH_PX,
         ])
     })
+}
+
+/// One actor plate spanning every row, including blank spacer rows.
+#[must_use]
+pub fn nametag_background(widest_px: f32, rows: usize) -> [f32; 4] {
+    let edge = -nametag_line_left(widest_px) + NAMETAG_BACKGROUND_PADDING_PX;
+    [
+        -edge,
+        -NAMETAG_BACKGROUND_PADDING_PX,
+        edge,
+        8.0 + NAMETAG_LINE_PITCH_PX * rows.saturating_sub(1) as f32,
+    ]
 }
 
 /// The `text` value of a mod annotation glyph: drawn as any glyph, but nametag styles keep
@@ -69,8 +64,8 @@ pub const NAMETAG_ANNOTATION_TEXT: u32 = 2;
 pub struct NametagRecord {
     /// World point the tag's font-pixel origin hangs at.
     pub anchor: [f32; 3],
-    /// Nonzero for glyphs, which write depth only in the tested pass; 0 for a backing plate.
-    /// Mod annotation glyphs use [`NAMETAG_ANNOTATION_TEXT`].
+    /// Nonzero for glyphs, which write depth only in the tested pass; 0 for a backing plate and
+    /// for shadows that must not write it. Mod annotation glyphs use [`NAMETAG_ANNOTATION_TEXT`].
     pub text: u32,
     /// `[x0, y0, x1, y1]` in font pixels; +x is the viewer's right, +y is down.
     pub rect: [f32; 4],
@@ -86,11 +81,55 @@ pub struct NametagRecord {
     pub runtime_id: u64,
     /// What 32-bit rounding took from `anchor`, for drawing only.
     pub anchor_remainder: [f32; 3],
-    /// Fills the record to the shader's 16-byte stride.
-    pub padding: u32,
+    /// Packed billboard angles for multiline text, or zero for camera-aligned labels.
+    pub facing: u32,
 }
 
+/// Bedrock's cubic angle approximation, shared with primitive text.
+pub const TEXT_ACOS_LINEAR: f32 = 0.87266463;
+pub const TEXT_ACOS_CUBIC: f32 = -0.698_131_7;
+pub const TEXT_HORIZONTAL_ZERO: f32 = 0.0001;
+
 impl NametagRecord {
+    /// Face the eye from the unlifted anchor, using the same angles as primitive text.
+    /// Store signed fractions of pi in the existing spare word of each GPU record.
+    #[must_use]
+    pub fn billboard_facing(direction: glam::Vec3) -> u32 {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let length = direction.length();
+        if !length.is_finite() || length == 0.0 {
+            return 0;
+        }
+        let nonzero = |v| if v == 0.0 { TEXT_HORIZONTAL_ZERO } else { v };
+        let horizontal = glam::Vec2::new(nonzero(direction.x), nonzero(direction.z)).normalize();
+        let acos = |t: f32| TEXT_ACOS_CUBIC * t * t * t - TEXT_ACOS_LINEAR * t + FRAC_PI_2;
+        let yaw = acos(-horizontal.y) * -horizontal.x.signum();
+        let dot = glam::Vec2::new(direction.x, direction.z).dot(horizontal) / length;
+        let pitch = acos(dot) * direction.y.signum();
+        let pack = |v: f32| (v * (i16::MAX as f32 / PI)).round() as i16 as u16 as u32;
+        // Reserve zero for ordinary screen-aligned names.
+        (pack(yaw) | (pack(pitch) << 16)).max(1)
+    }
+
+    /// Whether this record tests depth on a plane tilted away from the camera's. Coplanar quads
+    /// there interpolate slightly different depths, so one that writes depth can reject the next.
+    #[must_use]
+    pub fn tilted_depth(&self) -> bool {
+        self.depth_tested != 0 && self.facing != 0
+    }
+
+    /// This glyph's drop shadow, `offset` font pixels right and down. It keeps the glyph's depth
+    /// state, except that a [tilted](Self::tilted_depth) shadow never writes depth.
+    #[must_use]
+    pub fn shadow(&self, offset: f32) -> Self {
+        Self {
+            rect: self.rect.map(|edge| edge + offset),
+            color: [0., 0., 0., self.color[3] * 0.8],
+            text: if self.tilted_depth() { 0 } else { self.text },
+            ..*self
+        }
+    }
+
     /// Evaluates a software label fragment, rejecting low atlas coverage before color opacity.
     /// Flat plates ignore the supplied texel; sampled RGB is already in the desired color space.
     /// Fully transparent cosmetic fragments leave both scene color and alpha untouched.
@@ -104,8 +143,8 @@ impl NametagRecord {
         (color[3] > 0.0).then_some(color)
     }
 
-    /// Builds the screen-aligned world quad from the camera's world rotation, as in the shader.
-    /// Local X follows camera-right and local Y follows camera-down, in font pixels.
+    /// Builds the world quad from the camera's world rotation, as in the shader.
+    /// Multiline actors supply their own axes. Other labels follow the camera.
     /// Returns `None` for non-finite geometry or a camera rotation that is not normalized.
     #[must_use]
     pub fn world_corners(&self, camera_rotation: glam::Quat) -> Option<[[f32; 3]; 4]> {
@@ -114,8 +153,14 @@ impl NametagRecord {
         if !anchor.is_finite() || !camera_rotation.is_finite() || !camera_rotation.is_normalized() {
             return None;
         }
-        let right = camera_rotation * Vec3::X;
-        let up = camera_rotation * Vec3::Y;
+        let (right, up) = if self.facing == 0 {
+            (camera_rotation * Vec3::X, camera_rotation * Vec3::Y)
+        } else {
+            let angle = |word: u32| word as i16 as f32 * (std::f32::consts::PI / i16::MAX as f32);
+            let (sy, cy) = angle(self.facing).sin_cos();
+            let (sp, cp) = angle(self.facing >> 16).sin_cos();
+            (Vec3::new(-cy, 0.0, sy), Vec3::new(sy * sp, cp, cy * sp))
+        };
         let [x0, y0, x1, y1] = self.rect;
         let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|[x, y]| {
             (anchor
@@ -226,6 +271,42 @@ mod tests {
             ..scene(1, 7)
         };
         assert_ne!(label, scene(1, 7));
+    }
+
+    #[test]
+    fn multiline_facing_uses_the_eye_before_lift_and_keeps_vertical_views_finite() {
+        for eye in [
+            Vec3::X,
+            -Vec3::X,
+            Vec3::Y,
+            -Vec3::Y,
+            Vec3::Z,
+            -Vec3::Z,
+            Vec3::new(1., 1., 2.),
+        ] {
+            let record = NametagRecord {
+                rect: [-10., -1., 10., 18.],
+                facing: NametagRecord::billboard_facing(eye),
+                line_lift: 0.125,
+                ..Default::default()
+            };
+            assert_ne!(record.facing, 0);
+            let corners = record.world_corners(Quat::IDENTITY).unwrap();
+            assert_eq!(
+                Some(corners),
+                record.world_corners(Quat::from_rotation_x(0.5))
+            );
+            let [a, b, _, d] = corners.map(Vec3::from_array);
+            let normal = (b - a).cross(a - d).normalize();
+            // The cubic approximation is exact on axes but differs from acos off axis.
+            let expected = if eye == Vec3::new(1., 1., 2.) {
+                Vec3::new(0.2782, 0.2407, 0.9299)
+            } else {
+                eye
+            };
+            assert!(normal.abs_diff_eq(expected, 0.001), "{eye:?} {normal:?}");
+        }
+        assert_eq!(NametagRecord::billboard_facing(Vec3::ZERO), 0);
     }
 
     #[test]
@@ -352,10 +433,7 @@ mod tests {
     #[test]
     fn fractional_line_widths_keep_the_full_right_padding() {
         for width in [2.5, 3.5, 40.5, 41.5] {
-            let [plate] = java_nametag_line_backgrounds([width].into_iter())
-                .collect::<Vec<_>>()
-                .try_into()
-                .unwrap();
+            let plate = nametag_background(width, 1);
             let left = nametag_line_left(width);
             assert_eq!(plate[0], left - 1.0);
             assert!(plate[2] >= left + width);
@@ -375,11 +453,7 @@ mod tests {
             .map(Vec3::from_array);
         assert_eq!(corners[1] - corners[0], Vec3::new(0.026_666_67, 0.0, 0.0));
         assert_eq!(corners[3] - corners[0], Vec3::new(0.0, -0.026_666_67, 0.0));
-        let plates: Vec<_> = java_nametag_line_backgrounds([41.0, 12.0].into_iter()).collect();
-        assert_eq!(plates, [[-21.0, -1.0, 21.0, 8.0], [-7.0, 9.0, 7.0, 18.0]]);
-        assert_eq!(
-            java_nametag_line_backgrounds([1.0].into_iter()).collect::<Vec<_>>(),
-            [[-1.0, -1.0, 1.0, 8.0]]
-        );
+        assert_eq!(nametag_background(41.0, 2), [-21.0, -1.0, 21.0, 18.0]);
+        assert_eq!(nametag_background(1.0, 1), [-1.0, -1.0, 1.0, 8.0]);
     }
 }

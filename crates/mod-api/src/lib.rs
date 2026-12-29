@@ -1,6 +1,13 @@
 //! Guest SDK for player mods, generated from the same `extension` WIT contract used by the host.
 //! A server Experience's client part uses `experience-sdk`'s `client` feature instead.
 
+/// Maximum visible slots in one screen snapshot.
+pub const MAX_SCREEN_CELLS: usize = 1024;
+/// Maximum UTF-8 bytes in a slot collection name.
+pub const MAX_SCREEN_COLLECTION_BYTES: usize = 256;
+/// Shared call allowance for player-mod imports per callback.
+pub const MAX_PLAYER_MOD_CALLS: usize = 1024;
+
 /// Maximum use-item attempts per callback, including refused calls.
 pub const MAX_USE_ITEM_CALLS: u32 = 1;
 
@@ -53,6 +60,13 @@ pub use handler_limits::{
     TOTAL_CHAT_SEND_HANDLER_FUEL, TOTAL_TELEPORT_HANDLER_FUEL,
 };
 
+/// Maximum names per named HUD read or replacement.
+pub const MAX_HUD_ELEMENT_NAMES: usize = 32;
+/// Maximum UTF-8 bytes per HUD element name.
+pub const MAX_HUD_ELEMENT_NAME_BYTES: usize = 32;
+/// Shared callback budget for writes and named HUD reads.
+pub const MAX_IMPORT_WRITES: u32 = 8;
+
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
 /// Shared gameplay snapshot and camera reads per callback.
@@ -86,6 +100,8 @@ pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
 pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
 /// State one publication through `packet-link` may carry.
 pub const MAX_PACKET_LINK_BYTES: usize = 64 * 1024;
+/// Physical slots available to inventory selection requests.
+pub const HOTBAR_SLOT_COUNT: u8 = 9;
 /// Inventory requests one player-mod callback may make.
 pub const MAX_INVENTORY_REQUESTS: usize = 4;
 
@@ -212,6 +228,7 @@ pub use observations::{
 pub mod presentation;
 
 pub mod files;
+pub mod storage;
 
 /// Most `facts` reads one callback may make, separate from player-state reads. Enough to resolve
 /// every inventory, armour and offhand item and every status effect in one callback; one more
