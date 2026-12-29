@@ -47,7 +47,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `render_depth` | Scene depth | Lets render passes read scene depth |
 | `world_draw` | World drawing | Retained world geometry |
 | `entity_observe` | Entity observation | Session-authorized actor observations for drawing |
-| `entity_highlight` | Entity highlights | Drawing attached to authorized actors |
+| `entity_highlight` | Entity highlights | Drawing attached to authorized actors and masks of the first-person hand and held item |
 | `render_through_walls` | Through walls | Elevated drawing and protected world observations |
 | `render_material` | Drawing materials | Procedural drawing materials |
 | `render_post` | Post effects | Scene post effects over retained drawing and masks |
