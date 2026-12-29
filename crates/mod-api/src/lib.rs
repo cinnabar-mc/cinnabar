@@ -228,6 +228,7 @@ pub use observations::{
 pub mod presentation;
 
 pub mod files;
+pub mod storage;
 
 /// Most `facts` reads one callback may make, separate from player-state reads. Enough to resolve
 /// every inventory, armour and offhand item and every status effect in one callback; one more

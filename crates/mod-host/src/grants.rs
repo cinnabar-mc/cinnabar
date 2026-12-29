@@ -170,7 +170,7 @@ grants! {
     /// Allows local physics snapshots and ordinary one-shot jump input requests.
     #[permission("Movement", true)]
     pub movement: bool,
-    /// Allows the selected component's bounded companion settings file.
+    /// Allows the selected component's bounded settings file and private byte documents.
     #[permission("Settings file", false)]
     pub settings: bool,
     /// Slash commands whose argument names a new home-folder subfolder to write files in.
