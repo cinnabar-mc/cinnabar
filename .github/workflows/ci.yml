@@ -218,7 +218,7 @@ jobs:
       # Whole-workspace builds match the cached features, so only affected crates are linted.
       - name: Lint Rust workspace
         if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo gate-clippy
       - name: Lint shipped and off-by-default features
         if: ${{ !cancelled() }}
         run: |
@@ -379,9 +379,11 @@ jobs:
           name: build-timings-linux-tests
           path: target/cargo-timings/cargo-timing.html
           if-no-files-found: warn
+      # The same packages as the test build, so this compiles no more crates. Only the affected ones
+      # would build dependencies with other features, and Cargo rejects a selection without a library.
       - name: Test Rust doc examples
         if: ${{ !cancelled() }}
-        run: cargo test --doc --workspace --locked
+        run: cargo test --doc $TEST_PACKAGES --locked
       # The shared cache store drops linked test binaries, so macOS saves after the tests. One of them
       # builds an example in the checkout, and the save refuses new entries beside tracked sources.
       - name: Remove test output from the examples

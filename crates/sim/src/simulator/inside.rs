@@ -11,7 +11,7 @@ use super::{
     environment::{self, SampledEnvironment, StuckContact},
 };
 
-const COBWEB: [f32; 3] = [0.25, 0.05, 0.25];
+pub(super) const COBWEB: [f32; 3] = [0.25, 0.05, 0.25];
 const WEAVING_COBWEB: [f32; 3] = [0.5, 0.25, 0.5];
 /// Height below the feet at which a body looks for the block it stands on.
 const STAND_ON_DEPTH: f32 = 0.2;
@@ -20,11 +20,11 @@ const STAND_ON_MAX_VERTICAL: f32 = 0.1;
 /// Restitution ignores descents below the ordinary gravity step.
 const MIN_REBOUND_SPEED: f32 = 0.080_000_12;
 const BED_RESTITUTION: f32 = 0.75;
-const HONEY_HORIZONTAL: f32 = 0.4;
-const HONEY_MIN_VERTICAL: f32 = -0.12;
+pub(super) const HONEY_HORIZONTAL: f32 = 0.4;
+pub(super) const HONEY_MIN_VERTICAL: f32 = -0.12;
 /// Per-cell bubble-column impulse: (step, limit) at the surface, then inside the column.
-const BUBBLE_UP: [(f32, f32); 2] = [(0.1, 1.8), (0.06, 0.7)];
-const BUBBLE_DOWN: [(f32, f32); 2] = [(-0.03, -0.9), (-0.03, -0.3)];
+pub(super) const BUBBLE_UP: [(f32, f32); 2] = [(0.1, 1.8), (0.06, 0.7)];
+pub(super) const BUBBLE_DOWN: [(f32, f32); 2] = [(-0.03, -0.9), (-0.03, -0.3)];
 
 /// This tick's move multiplier from the blocks the body is stuck in.
 pub(super) fn stuck_multiplier(contact: StuckContact, input: &MovementInput) -> Option<[f32; 3]> {

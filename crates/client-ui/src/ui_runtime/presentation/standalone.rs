@@ -168,7 +168,8 @@ mod tests {
                     geometry: Default::default(),
                 };
                 // Anything narrower is one of the borders' edges.
-                let rem = frame.metrics.gui_scale * ui::oreui_theme::GUI_PIXELS_PER_REM;
+                let rem = screen.accessibility_metrics(frame.metrics).gui_scale
+                    * ui::oreui_theme::GUI_PIXELS_PER_REM;
                 ui_engine::engine::screen::Screen::paint(screen, input, frame)?;
                 Ok(oreui::test_support::solids(frame.nodes)
                     .into_iter()
@@ -186,11 +187,11 @@ mod tests {
     #[test]
     fn category_icons_follow_every_percentage_of_their_native_size() {
         use ui::{GuiScaleModifier, GuiScalePercent};
-        // Odd native scales round the 24-texel art down at 100%.
-        for (physical, native) in [([1920, 1080], 48.0), ([1366, 768], 24.0)] {
+        // Odd native scales round the 24-texel art down at 100%; menus also keep a readable floor.
+        for (physical, native, floor) in [([1920, 1080], 48.0, 24.0), ([1366, 768], 24.0, 16.0)] {
             for percent in [1, 50, 75, 99, 100, 101, 125, 200] {
                 let modifier = GuiScaleModifier::Percent(GuiScalePercent::new(percent).unwrap());
-                let expected = native * f32::from(percent) / 100.0;
+                let expected = (native * f32::from(percent) / 100.0).max(floor);
                 let side = settings_icon_side(physical, modifier);
                 assert!(
                     (side - expected).abs() < 0.01,

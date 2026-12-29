@@ -88,7 +88,7 @@ impl HudModel {
             )?;
             self.style_last_layer(start, &layer.style);
         }
-        self.finish(|_, _, indices, batches| admit(indices, batches))
+        self.finish(None, |_, _, indices, batches| admit(indices, batches))
     }
 }
 

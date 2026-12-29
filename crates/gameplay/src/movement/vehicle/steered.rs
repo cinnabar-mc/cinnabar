@@ -137,11 +137,12 @@ impl VehicleState {
     pub(super) fn resume(&mut self, last: &Self, moved: bool) {
         if let (Self::Boat(state), Self::Boat(last)) = (self, last) {
             state.paddles = last.paddles;
-            (state.velocity, state.angular_velocity) = if moved {
-                ([0.0; 3], 0.0)
+            if moved {
+                state.velocity = [0.0; 3];
+                state.angular_velocity = 0.0;
             } else {
-                (last.velocity, last.angular_velocity)
-            };
+                state.resume_motion(last);
+            }
         }
     }
 
