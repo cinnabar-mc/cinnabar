@@ -632,15 +632,21 @@ fn marketplace_expanded_grants_keep_the_old_version_until_the_new_one_is_enabled
     assert!(!successor.exists());
     fs::remove_dir(&documents).unwrap();
     fs::write(&documents, b"previous").unwrap();
+    let mut acknowledgements = Vec::new();
     super::marketplace::enable::<Fixture>(
         &next,
         &config,
         "enable-new".into(),
         &guard,
         3000,
-        &mut |_| Ok(Permit(Arc::new(AtomicBool::new(true)))),
+        &mut |receipt| {
+            acknowledgements.push(receipt.clone());
+            Ok(Permit(Arc::new(AtomicBool::new(true))))
+        },
     )
     .unwrap();
+    assert_eq!(acknowledgements.len(), 2);
+    assert_ne!(acknowledgements[0], acknowledgements[1]);
     assert!(!old.exists());
     assert_eq!(Fixture::registered(&config)[0].component(), next);
     assert!(!documents.exists());
@@ -690,15 +696,15 @@ fn settings_update(save_on_start: bool) {
     if save_on_start {
         fs::write(config.join("save-on-start"), b"").unwrap();
     }
-    let mut acknowledgements = 0;
+    let mut acknowledgements = Vec::new();
     let message = super::marketplace::install::<Fixture>(
         download,
         &config,
         "replace".into(),
         3000,
-        &mut |_| {
-            acknowledgements += 1;
-            if acknowledgements == 1 {
+        &mut |receipt| {
+            acknowledgements.push(receipt.clone());
+            if acknowledgements.len() == 1 {
                 fs::write(Fixture::settings_companion(&old), b"exact final settings").unwrap();
                 let next = installed(&mods)
                     .into_iter()
@@ -714,6 +720,8 @@ fn settings_update(save_on_start: bool) {
         },
     );
     assert!(message.starts_with("Updated"), "{message}");
+    assert_eq!(acknowledgements.len(), 2);
+    assert_ne!(acknowledgements[0], acknowledgements[1]);
     let next = Fixture::registered(&config).remove(0).0;
     assert_eq!(
         fs::read(Fixture::settings_companion(&next)).unwrap(),

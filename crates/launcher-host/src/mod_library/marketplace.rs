@@ -38,7 +38,8 @@ pub(crate) fn install<B: Backend>(
                     .iter()
                     .any(|entry| same_path(entry.component(), target))
                 {
-                    B::forget(registration, target, request.clone()).map_err(anyhow::Error::msg)?;
+                    B::forget(registration, target, format!("{request}-clear"))
+                        .map_err(anyhow::Error::msg)?;
                 }
                 Ok(())
             })
@@ -54,7 +55,7 @@ pub(crate) fn install<B: Backend>(
                         previous_entry,
                         &target,
                         &manifest,
-                        request.clone(),
+                        &request,
                         retire_runtime,
                     )?;
                 }
@@ -89,10 +90,14 @@ fn migrate<B: Backend>(
     previous: &B::Registered,
     target: &Path,
     manifest: &crate::marketplace::Manifest,
-    request: String,
+    request: &str,
     retire_runtime: &mut impl FnMut(&B::Receipt) -> Result<B::Permit, String>,
 ) -> Result<(), String> {
-    let receipt = B::pause_marketplace(registration, previous.component(), request.clone())?;
+    let receipt = B::pause_marketplace(
+        registration,
+        previous.component(),
+        format!("{request}-migrate"),
+    )?;
     let result = (|| {
         let permit = retire_runtime(&receipt)?;
         B::confirm(&receipt, registration)?;
@@ -105,7 +110,13 @@ fn migrate<B: Backend>(
         copy_settings::<B>(previous.component(), target)?;
         B::confirm(&receipt, registration)?;
         permit.confirm()?;
-        B::replace_marketplace(registration, Some(previous), target, manifest, request)
+        B::replace_marketplace(
+            registration,
+            Some(previous),
+            target,
+            manifest,
+            format!("{request}-replace"),
+        )
     })();
     if let Err(error) = result {
         B::resume_marketplace(registration, &receipt)
@@ -158,7 +169,8 @@ pub(super) fn retire<B: Backend>(
             .any(|entry| same_path(entry.component(), successor))
     });
     let receipt = if let Some(successor) = transfer {
-        let pause = B::pause_marketplace(registration, previous, request.clone())?;
+        // Retirement matches applied registrations by request ID. A pause cannot acknowledge removal.
+        let pause = B::pause_marketplace(registration, previous, format!("{request}-pause"))?;
         let prepare_removal = (|| {
             let permit = retire_runtime(&pause)?;
             B::confirm(&pause, registration)?;
@@ -209,16 +221,17 @@ pub(super) fn enable<B: Backend>(
             .ok_or("Missing signed release.")?;
         B::validate_source(&bytes)?;
         B::validate_marketplace(&bytes, &manifest)?;
-        for previous in guard
+        for (index, previous) in guard
             .predecessors(target, now)
             .into_iter()
             .filter(|path| path.exists())
+            .enumerate()
         {
             retire::<B>(
                 &previous,
                 Some(target),
                 registration,
-                request.clone(),
+                format!("{request}-{index:x}"),
                 guard,
                 retire_runtime,
             )?;
