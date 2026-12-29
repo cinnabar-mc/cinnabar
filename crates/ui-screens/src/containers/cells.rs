@@ -19,13 +19,19 @@ impl ScreenLayout {
     /// it rather than by the whole screen.
     pub fn cells(self, frame: &EngineFrame) -> Vec<(InventoryCellHit, [f32; 2])> {
         let mut cells = Vec::new();
-        let hits = reachable(frame, |region| {
-            region.collection.as_ref()?;
-            region.collection_index?;
-            self.region_hit(region)
-        });
-        for (hit, point, _) in hits {
-            if !cells.iter().any(|(known, _)| *known == hit) {
+        let regions = &frame.hits;
+        let boxes: Vec<_> = regions.iter().map(drawn_box).collect();
+        for (index, region) in regions.iter().enumerate() {
+            if !region.enabled || region.collection.is_none() || region.collection_index.is_none() {
+                continue;
+            }
+            let Some(hit) = self.region_hit(region) else {
+                continue;
+            };
+            if !cells.iter().any(|(known, _)| *known == hit)
+                && let Some(bounds) = boxes[index]
+                && let Some(point) = press_point(regions, &boxes, index, bounds)
+            {
                 cells.push((hit, point));
             }
         }
@@ -45,25 +51,48 @@ impl ScreenLayout {
             .iter()
             .filter_map(|region| self.disabled_slot(region))
             .collect();
-        // Every trade offer has the same collection rows, so the hit tells its slots apart.
+        let regions = &frame.hits;
+        let boxes: Vec<_> = regions.iter().map(drawn_box).collect();
+        let slots: Vec<_> = regions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, region)| {
+                let bounds = boxes[index].filter(|_| region.enabled)?;
+                let hit = self.region_hit(region)?;
+                let row = self.disabled_slot(region).or_else(|| {
+                    let row = (region.collection.as_deref()?, region.collection_index?);
+                    (hit.is_item_cell() && !disabled.contains(&row)).then_some(row)
+                })?;
+                // Every trade offer has the same collection rows, so the hit tells its slots apart.
+                Some((index, (hit, row), bounds))
+            })
+            .collect();
         let mut listed = Vec::new();
-        reachable(frame, move |region| {
-            let hit = self.region_hit(region)?;
-            let row = self.disabled_slot(region).or_else(|| {
-                let row = (region.collection.as_deref()?, region.collection_index?);
-                (hit.is_item_cell() && !disabled.contains(&row)).then_some(row)
-            })?;
-            Some((hit, row))
-        })
-        .filter(move |(slot, ..)| {
-            let new = !listed.contains(slot);
-            if new {
-                listed.push(*slot);
+        (0..slots.len()).filter_map(move |position| {
+            let (index, slot, bounds) = slots[position];
+            if listed.contains(&slot) {
+                return None;
             }
-            new
-        })
-        .map(|((_, (collection, index)), press, bounds)| {
-            (collection, index, bounds, press.map(f64::from))
+            let press = press_point(regions, &boxes, index, bounds).or_else(|| {
+                // A later region for this slot can take the press inside the outer box.
+                slots[position + 1..]
+                    .iter()
+                    .find_map(|&(other, key, child)| {
+                        if key != slot || !overlaps(child, bounds) {
+                            return None;
+                        }
+                        let shared = [
+                            child[0].max(bounds[0]),
+                            child[1].max(bounds[1]),
+                            child[2].min(bounds[2]),
+                            child[3].min(bounds[3]),
+                        ];
+                        press_point(regions, &boxes, other, shared)
+                    })
+            })?;
+            listed.push(slot);
+            let (_, (collection, row)) = slot;
+            Some((collection, row, bounds, press.map(f64::from)))
         })
     }
 
@@ -82,40 +111,33 @@ impl ScreenLayout {
     }
 }
 
-/// Visits the exposed regions `pick` names, with a verified press point and their drawn box.
-fn reachable<'a, T>(
-    frame: &'a EngineFrame,
-    pick: impl Fn(&'a HitRegion) -> Option<T>,
-) -> impl Iterator<Item = (T, [f32; 2], [f64; 4])> {
-    let regions = &frame.hits;
-    let boxes: Vec<_> = regions.iter().map(drawn_box).collect();
-    regions
+/// An exposed point in `bounds` where the frame routes a press to `regions[index]`.
+fn press_point(
+    regions: &[HitRegion],
+    boxes: &[Option<[f64; 4]>],
+    index: usize,
+    bounds: [f64; 4],
+) -> Option<[f32; 2]> {
+    // `press_region` takes the last region in draw order that is not a bare panel.
+    let covers: Vec<_> = regions
         .iter()
-        .enumerate()
-        .filter_map(move |(index, region)| {
-            if !region.enabled {
+        .zip(boxes)
+        .skip(index + 1)
+        .filter(|(other, _)| other.kind != HitKind::Panel || other.pressed.is_some())
+        .filter_map(|(_, other)| *other)
+        .filter(|other| overlaps(*other, bounds))
+        .collect();
+    exposed_points(bounds, &covers)
+        .into_iter()
+        .find_map(|point| {
+            #[allow(clippy::cast_possible_truncation, reason = "GUI coordinates are small")]
+            let gui = [point[0] as f32, point[1] as f32];
+            let [x, y] = gui.map(f64::from);
+            if !(bounds[0]..bounds[2]).contains(&x) || !(bounds[1]..bounds[3]).contains(&y) {
                 return None;
             }
-            let picked = pick(region)?;
-            let bounds = boxes[index]?;
-            // `press_region` takes the last region in draw order that is not a bare panel.
-            let covers: Vec<[f64; 4]> = regions
-                .iter()
-                .zip(&boxes)
-                .skip(index + 1)
-                .filter(|(other, _)| other.kind != HitKind::Panel || other.pressed.is_some())
-                .filter_map(|(_, other)| *other)
-                .filter(|other| overlaps(*other, bounds))
-                .collect();
-            let reached = exposed_points(bounds, &covers)
-                .into_iter()
-                .find_map(|point| {
-                    #[allow(clippy::cast_possible_truncation, reason = "GUI coordinates are small")]
-                    let gui = [point[0] as f32, point[1] as f32];
-                    let top = hit_test(regions, [f64::from(gui[0]), f64::from(gui[1])])?;
-                    std::ptr::eq(top, region).then_some(gui)
-                });
-            Some((picked, reached?, bounds))
+            let top = hit_test(regions, [x, y])?;
+            std::ptr::eq(top, &regions[index]).then_some(gui)
         })
 }
 
