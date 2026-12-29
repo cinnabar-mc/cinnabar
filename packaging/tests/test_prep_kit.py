@@ -210,6 +210,15 @@ class PrepKitTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing file", result.stderr)
         self.assertIn("cinnabar-cxb", result.stderr)
+        extra = verifier.with_name("cinnabar-[c]xb")
+        extra.touch()
+        result = self.check_payload(HOST, root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr.splitlines(), [
+            f"unexpected file in {HOST} artifact: {extra.relative_to(root).as_posix()}",
+            f"missing file in {HOST} artifact: {verifier.relative_to(root).as_posix()}",
+        ])
+        extra.unlink()
         verifier.write_text("")
         (kit / LISTED[-1]).unlink()
         result = self.check_payload(HOST, root)
