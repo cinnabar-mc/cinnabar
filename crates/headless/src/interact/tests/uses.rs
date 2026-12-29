@@ -343,11 +343,13 @@ fn refused_planting_does_not_throw_a_seed_snowball() -> Result<()> {
 fn a_seed_on_an_empty_bucket_uses_the_planting_target() -> Result<()> {
     for with_block in [true, false] {
         let (mut rig, held_block) = wheat_seed_item("minecraft:bucket", with_block)?;
+        rig.place("minecraft:water", [0, 1, 1])?;
         rig.place("minecraft:farmland", [0, 0, 2])?;
         let click = only_block_click(&mut rig, 19.)?;
         assert_eq!((click.position, click.face), ([0, 0, 2], 1));
         assert!(click.predicted_success);
         assert_eq!(click.item.block_runtime_id, held_block);
+        assert_eq!(rig.block([0, 1, 1]), Some("minecraft:water"));
         assert_eq!(rig.block([0, 1, 2]), Some("minecraft:wheat"));
         assert_eq!(rig.count(), 2);
     }
