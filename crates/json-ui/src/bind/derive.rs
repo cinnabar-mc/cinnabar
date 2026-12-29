@@ -114,36 +114,63 @@ impl BindState {
         result
     }
 
-    /// Whether this label uses the current HUD value, directly or through other controls.
-    pub fn text_derives_from(&self, key: &str, kind: crate::HudText, current: &str) -> bool {
-        let Some(tree) = self.tree.as_deref() else {
-            return false;
-        };
-        let hash = key_hash(KEY_ROOT, key.as_bytes());
-        let Some(label) = super::reuse::find(tree, hash) else {
-            return false;
-        };
-        let Some(text) = label.src.prop("text").and_then(serde_json::Value::as_str) else {
-            return false;
-        };
-        if text.starts_with('#') {
-            return label
-                .memory
-                .hud_inputs
-                .get(text)
-                .is_some_and(|inputs| inputs.supplies(kind, current));
+    /// Join the draws to their text sources with one walk of the bound controls.
+    pub fn hud_text_draws(
+        &self,
+        draws: &[crate::DrawNode],
+        kind: crate::HudText,
+        current: &str,
+    ) -> Vec<usize> {
+        fn collect(
+            node: &super::Node,
+            kind: crate::HudText,
+            current: &str,
+            keys: &mut HashSet<u64>,
+        ) {
+            if supplies(node, kind, current) {
+                keys.insert(node.key);
+            }
+            for child in &node.children {
+                collect(child, kind, current, keys);
+            }
         }
-        label
-            .scope
-            .factory_text
-            .as_ref()
-            .is_some_and(|inputs| inputs.supplies(kind, current))
-            && label
-                .src
-                .prop(crate::hud::TEXT_SOURCE)
-                .and_then(serde_json::Value::as_u64)
-                .is_some_and(|bits| bits & u64::from(kind.source_bit()) != 0)
+        let mut keys = HashSet::new();
+        if let Some(tree) = self.tree.as_deref() {
+            collect(tree, kind, current, &mut keys);
+        }
+        draws
+            .iter()
+            .enumerate()
+            .filter_map(|(index, draw)| {
+                (matches!(&draw.draw, crate::Draw::Text { text, .. } if !text.is_empty())
+                    && keys.contains(&key_hash(KEY_ROOT, draw.key.as_bytes())))
+                .then_some(index)
+            })
+            .collect()
     }
+}
+
+fn supplies(label: &super::Node, kind: crate::HudText, current: &str) -> bool {
+    let Some(text) = label.src.prop("text").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    if text.starts_with('#') {
+        return label
+            .memory
+            .hud_inputs
+            .get(text)
+            .is_some_and(|inputs| inputs.supplies(kind, current));
+    }
+    label
+        .scope
+        .factory_text
+        .as_ref()
+        .is_some_and(|inputs| inputs.supplies(kind, current))
+        && label
+            .src
+            .prop(crate::hud::TEXT_SOURCE)
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|bits| bits & u64::from(kind.source_bit()) != 0)
 }
 
 /// Numbers `control`'s subtree in tree order, gathering its names and bindings.

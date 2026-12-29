@@ -439,9 +439,9 @@ impl CachedScreen {
         })
     }
 
-    /// Whether the label drawn at `key` derives from the current HUD text.
-    pub fn text_derives_from(&self, key: &str, kind: json_ui::HudText, current: &str) -> bool {
-        self.binding.text_derives_from(key, kind, current)
+    /// Labels drawing the current channel, in paint order.
+    pub fn hud_text_draws(&self, kind: json_ui::HudText, current: &str) -> Vec<usize> {
+        self.binding.hud_text_draws(self.nodes(), kind, current)
     }
 
     /// Indices in the current draw list paired with the boss rows they show.

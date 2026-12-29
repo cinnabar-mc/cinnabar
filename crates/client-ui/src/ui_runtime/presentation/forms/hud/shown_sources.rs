@@ -182,3 +182,60 @@ fn removing_the_first_boss_preserves_the_other_painted_rows_until_rebuild() {
         [2, 3]
     );
 }
+
+#[test]
+fn a_new_title_can_format_to_the_same_visible_label() {
+    let mut fixture = Fixture::with(
+        json!([]),
+        json!([{"heading":{"type":"label","text":"#text","localize":false,"bindings":[
+            {"binding_name":"#hud_title_text_string"},
+            {"binding_type":"view","source_property_name":"#formatted","target_property_name":"#text"},
+            {"binding_type":"view","source_property_name":"((#hud_title_text_string - 'red.') - 'blue.')",
+                "target_property_name":"#formatted"}
+        ]}}]),
+    );
+    for (seq, raw) in [(1, "red.Score"), (2, "blue.Score")] {
+        let now = 100 * seq;
+        fixture.hud().set_title(raw.into(), seq, now);
+        let shown = fixture.draw(now);
+        assert!(
+            fixture.presentation.screens.hud.hud.nodes().iter().any(
+                |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "Score")
+            )
+        );
+        assert_eq!(shown.title.as_deref(), Some(raw));
+    }
+}
+
+#[test]
+fn repeated_fade_samples_share_one_source_scan_on_a_label_heavy_hud() {
+    let controls = (0..500)
+        .map(|i| {
+            json!({(format!("caption{i}")):{
+                "type":"label","text":"Status","localize":false
+            }})
+        })
+        .collect();
+    let mut fixture = Fixture::with(json!(["@hud.stay"]), Value::Array(controls));
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert!(fixture.draw(100).actionbar.is_some());
+    assert!(
+        fixture
+            .presentation
+            .screens
+            .hud
+            .hud
+            .nodes()
+            .iter()
+            .filter(
+                |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "Status")
+            )
+            .count()
+            >= 501
+    );
+    for now in (1_120..1_580).step_by(20) {
+        assert!(fixture.tick(now).actionbar.is_some());
+    }
+    assert_eq!(fixture.tick(1_700).actionbar, None);
+    assert_eq!(fixture.presentation.hud.hud_cache.shown.source_scans, 1);
+}

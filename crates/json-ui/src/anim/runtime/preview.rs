@@ -1,6 +1,6 @@
 //! Read-only observation of retained animation state.
 
-use super::{AnimKind, Animator, Component, ControlAnims, NodeAnim, State, under};
+use super::{AnimKind, Animator, Component, ControlAnims, NodeAnim, State};
 use std::sync::Arc;
 
 impl NodeAnim {
@@ -14,14 +14,14 @@ impl NodeAnim {
     }
 
     /// A sibling may remove an ancestor shared with a static label.
-    pub fn can_remove(&self, key: &str) -> bool {
+    pub fn can_remove_any(&self, ancestors: &std::collections::HashSet<&str>) -> bool {
         self.controls().any(|control| {
             control
                 .graph
                 .nodes
                 .iter()
                 .filter_map(|node| control.ancestor_key(node.destroy_at_end.as_deref()?))
-                .any(|root| under(key, root))
+                .any(|root| ancestors.contains(root))
         })
     }
 }

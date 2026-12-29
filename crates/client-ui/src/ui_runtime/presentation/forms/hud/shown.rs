@@ -18,6 +18,8 @@ pub(super) struct Cache {
     events: u64,
     hidden: HiddenElements,
     channels: [Option<Sample>; 6],
+    #[cfg(test)]
+    source_scans: usize,
     bar_draws: Option<Vec<(usize, usize)>>,
     bars: Vec<ui::BossBarView>,
 }
@@ -25,6 +27,7 @@ pub(super) struct Cache {
 struct Sample {
     text: Arc<str>,
     at: f64,
+    sources: Sources,
     visible_label: Option<usize>,
     record: json_ui::AnimationRecord,
 }
@@ -68,11 +71,23 @@ impl Cache {
         {
             return sample.visible_label.is_some();
         }
-        let (visible_label, record) =
-            painted.sample(kind, bounded_text(text, protocol::MAX_UI_TEXT_BYTES));
+        // Animation time changes visibility, not the bindings or removal targets.
+        let sources = slot
+            .take()
+            .filter(|sample| Arc::ptr_eq(text, &sample.text))
+            .map(|sample| sample.sources)
+            .unwrap_or_else(|| {
+                #[cfg(test)]
+                {
+                    self.source_scans += 1;
+                }
+                painted.sources(kind, bounded_text(text, protocol::MAX_UI_TEXT_BYTES))
+            });
+        let (visible_label, record) = painted.sample(&sources);
         *slot = Some(Sample {
             text: Arc::clone(text),
             at: painted.now,
+            sources,
             visible_label,
             record,
         });
@@ -88,51 +103,61 @@ struct Painted<'a> {
     now: f64,
 }
 
+/// Indices in one painted layout. Only the source labels and timers that can remove
+/// them need sampling while the same server message is fading.
+struct Sources {
+    labels: Vec<usize>,
+    timers: Vec<usize>,
+}
+
 impl Painted<'_> {
-    /// A current layout with no label hides the request. Only the factory instance
-    /// and labels deriving their text from its binding can keep a request visible.
-    fn sample(&self, kind: HudText, current: &str) -> (Option<usize>, json_ui::AnimationRecord) {
-        let mut labels = Vec::new();
+    fn sources(&self, kind: HudText, current: &str) -> Sources {
+        let labels = self.screens.hud.hud_text_draws(kind, current);
+        let draws = self.screens.hud.nodes();
+        let mut ancestors = std::collections::HashSet::new();
+        for &index in &labels {
+            let key = draws[index].key.as_str();
+            ancestors.insert(key);
+            ancestors.extend(key.match_indices('/').map(|(i, _)| &key[..i]));
+        }
         let mut timers = Vec::new();
-        for index in 0..self.screens.hud.nodes().len() {
-            let Some(node) = self.screens.shown_hud_draw(index, self.hidden) else {
-                continue;
-            };
-            if let Some(anim) = node.anim.as_deref() {
-                timers.push((node, anim));
-            }
-            // A pack may format the label. Its source identifies the channel.
-            if let Draw::Text { text, .. } = &node.draw
-                && !text.is_empty()
-                && self.screens.hud.text_derives_from(&node.key, kind, current)
-            {
-                labels.push((index, node));
+        if !labels.is_empty() {
+            for (index, draw) in draws.iter().enumerate() {
+                if let Some(anim) = draw.anim.as_deref()
+                    && anim.can_remove_any(&ancestors)
+                {
+                    timers.push(index);
+                }
             }
         }
-        if labels.is_empty() {
+        Sources { labels, timers }
+    }
+
+    fn sample(&self, sources: &Sources) -> (Option<usize>, json_ui::AnimationRecord) {
+        let shown = |&index: &usize| self.screens.shown_hud_draw(index, self.hidden);
+        if !sources.labels.iter().any(|index| shown(index).is_some()) {
             return (None, Default::default());
         }
-        // Sample removals from outside the label's factory too, but ignore unrelated timers.
-        timers.retain(|(_, anim)| labels.iter().any(|(_, label)| anim.can_remove(&label.key)));
+        let timers = sources.timers.iter().filter_map(shown);
         let mut animator = self
             .live
             .map(|live| {
                 live.preview_for(
                     timers
-                        .iter()
-                        .map(|&(node, _)| node)
-                        .chain(labels.iter().map(|&(_, node)| node)),
+                        .clone()
+                        .chain(sources.labels.iter().filter_map(shown)),
                 )
             })
             .unwrap_or_default();
         animator.record();
         // Another child may finish an animation that removes the entire instance.
-        for (node, _) in timers {
+        for node in timers {
             node.lasts(&mut animator, self.now, Some(self.screens.clocks()));
         }
-        let visible_label = labels.into_iter().find_map(|(index, node)| {
-            node.lasts(&mut animator, self.now, Some(self.screens.clocks()))
-                .then_some(index)
+        let visible_label = sources.labels.iter().copied().find(|index| {
+            shown(index).is_some_and(|node| {
+                node.lasts(&mut animator, self.now, Some(self.screens.clocks()))
+            })
         });
         (visible_label, animator.finish_record())
     }

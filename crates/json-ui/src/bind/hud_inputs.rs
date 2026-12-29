@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, sync::Arc};
 /// Only properties that actually contain server text need an entry.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Inputs {
+    /// Only the last writer may refresh these sources without replacing the value.
+    pub(super) writer: Option<usize>,
     pub(super) boss_rows: Vec<usize>,
     texts: Vec<(HudText, Arc<str>)>,
 }
@@ -57,6 +59,10 @@ impl Inputs {
         result
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.texts.is_empty() && self.boss_rows.is_empty()
+    }
+
     pub(super) fn supplies(&self, kind: HudText, current: &str) -> bool {
         self.texts
             .iter()
@@ -67,7 +73,7 @@ impl Inputs {
 impl Retained {
     /// An ordinary write replaces a prior HUD source even when both values look identical.
     pub(super) fn write_inputs(&mut self, target: &str, inputs: Inputs) {
-        if inputs.texts.is_empty() && inputs.boss_rows.is_empty() {
+        if inputs.is_empty() {
             self.hud_inputs.remove(target);
         } else {
             self.hud_inputs.insert(target.to_owned(), inputs);
