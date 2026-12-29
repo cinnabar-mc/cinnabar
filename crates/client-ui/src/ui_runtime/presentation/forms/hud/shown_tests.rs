@@ -110,6 +110,14 @@ impl Fixture {
         &mut self.runtime.session.hud
     }
 
+    fn bars(&mut self) -> Option<&[ui::BossBarView]> {
+        self.presentation.shown_boss_bars(
+            &self.player,
+            &self.runtime,
+            self.runtime.hud().presentation_millis(),
+        )
+    }
+
     /// Ticks the UI to `now` and draws it, returning what readers see.
     fn draw(&mut self, now: u64) -> ShownTexts {
         self.hud().expire(now);
@@ -128,7 +136,8 @@ impl Fixture {
     /// Ticks the UI to `now` without drawing it.
     fn tick(&mut self, now: u64) -> ShownTexts {
         self.hud().expire(now);
-        self.presentation.shown_texts(&self.player, &self.runtime)
+        self.presentation
+            .shown_texts(&self.player, &self.runtime, now)
     }
 }
 
@@ -394,7 +403,7 @@ fn retained_text_observations_allocate_nothing_on_settled_frames() {
         for _ in 0..8 {
             let shown = fixture
                 .presentation
-                .shown_texts(&fixture.player, &fixture.runtime);
+                .shown_texts(&fixture.player, &fixture.runtime, 750);
             assert_eq!(shown, expected);
         }
     });
@@ -442,12 +451,7 @@ fn death_and_panels_hide_both_texts_and_bars_without_dropping_the_text() {
     fixture.hud().set_actionbar("Status".into(), 1, 100);
     let visible = fixture.draw(100);
     assert_eq!(visible.actionbar.as_deref(), Some("Status"));
-    let bars = |fixture: &mut Fixture| {
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .is_some()
-    };
+    let bars = |fixture: &mut Fixture| fixture.bars().is_some();
 
     fixture.presentation.hud_frame_mut().death_screen = true;
     assert_eq!(fixture.tick(110), ShownTexts::default());
@@ -480,12 +484,7 @@ fn hiding_the_hud_suppresses_retained_and_new_texts_until_restored() {
         .presentation
         .set_chat_settings_snapshot((Arc::new(settings.clone()), None));
     fixture.hud().set_title("Arena".into(), 2, 150);
-    assert!(
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .is_none()
-    );
+    assert!(fixture.bars().is_none());
     assert_eq!(fixture.tick(150), ShownTexts::default());
     assert_eq!(fixture.draw(160), ShownTexts::default());
     settings.set(SettingId::HideHud.index(), 0);
@@ -493,12 +492,7 @@ fn hiding_the_hud_suppresses_retained_and_new_texts_until_restored() {
         .presentation
         .set_chat_settings_snapshot((Arc::new(settings), None));
     let restored = fixture.draw(170);
-    assert!(
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .is_some()
-    );
+    assert!(fixture.bars().is_some());
     assert_eq!(restored.actionbar.as_deref(), Some("Status"));
     assert_eq!(restored.title.as_deref(), Some("Arena"));
 }
@@ -622,12 +616,7 @@ fn chat_covers_a_topmost_only_hud_without_discarding_the_labels() {
     assert!(fixture.draw(100).actionbar.is_some());
     fixture.runtime.session.chat_focused = true;
     assert_eq!(fixture.tick(110), ShownTexts::default());
-    assert!(
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .is_none()
-    );
+    assert!(fixture.bars().is_none());
     fixture.runtime.session.chat_focused = false;
     assert!(fixture.tick(120).actionbar.is_some());
 }
@@ -651,10 +640,7 @@ fn the_pack_selects_boss_rows_even_when_their_titles_match() {
     );
     show_bosses(&mut fixture);
     fixture.draw(100);
-    let bars = fixture
-        .presentation
-        .shown_boss_bars(&fixture.player, &fixture.runtime)
-        .unwrap();
+    let bars = fixture.bars().unwrap();
     assert_eq!(bars.len(), 1);
     assert_eq!(bars[0].target_entity_id, 2);
 }
@@ -671,12 +657,7 @@ fn inventory_covers_a_topmost_only_hud_until_it_closes() {
     assert!(before.actionbar.is_some());
     fixture.runtime.session.inventory_open = true;
     assert_eq!(fixture.tick(110), ShownTexts::default());
-    assert!(
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .is_none()
-    );
+    assert!(fixture.bars().is_none());
     fixture.runtime.session.inventory_open = false;
     assert_eq!(fixture.tick(120), before);
 }
@@ -766,23 +747,14 @@ fn a_standalone_boss_binding_reads_row_zero_unless_its_element_is_hidden() {
     );
     show_bosses(&mut fixture);
     fixture.draw(100);
-    let bars = fixture
-        .presentation
-        .shown_boss_bars(&fixture.player, &fixture.runtime)
-        .unwrap();
+    let bars = fixture.bars().unwrap();
     assert_eq!(bars.len(), 1);
     assert_eq!(bars[0].target_entity_id, 1);
     fixture
         .presentation
         .mod_ui_mut()
         .set_hidden_hud_elements(HiddenElements::from_elements([VanillaElement::BossBars]));
-    assert!(
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(fixture.bars().unwrap().is_empty());
 }
 
 #[test]
@@ -858,13 +830,7 @@ fn a_child_can_remove_a_boss_row_with_a_static_label() {
     );
     show_bosses(&mut fixture);
     fixture.draw(100);
-    let count = |fixture: &mut Fixture| {
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .unwrap()
-            .len()
-    };
+    let count = |fixture: &mut Fixture| fixture.bars().unwrap().len();
     assert_eq!(count(&mut fixture), 1);
     fixture.tick(800);
     assert_eq!(count(&mut fixture), 0);

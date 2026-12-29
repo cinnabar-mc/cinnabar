@@ -518,6 +518,7 @@ fn local_facts_reach_a_granted_mod_without_a_destination_identity() {
                 let scope = gameplay.action_scope(&ui).filter(|_| readers.player);
                 assert_eq!(scope, live);
                 let display = super::super::presentation_facts::Snapshots::default().display(
+                    0,
                     scope,
                     &player,
                     &ui,

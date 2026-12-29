@@ -299,7 +299,9 @@ pub(super) fn drive_mod(
     }
     let world_observation = gameplay.world_observation(&ui);
     let scope = gameplay.action_scope(&ui);
+    let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let display = snapshots.display(
+        now_millis,
         scope.filter(|_| readers.player),
         &player_runtime,
         &ui,
@@ -469,10 +471,7 @@ pub(super) fn drive_mod(
         let host = extension.hosts.host_mut(index);
         terrain.watching_blocks |= host.has_block_watches();
         for message in host.take_local_messages() {
-            ui.push_local_chat_line(
-                message.into(),
-                u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX),
-            );
+            ui.push_local_chat_line(message.into(), now_millis);
         }
     }
 

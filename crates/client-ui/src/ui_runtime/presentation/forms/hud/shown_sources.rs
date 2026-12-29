@@ -77,10 +77,7 @@ fn a_boss_name_forwarded_by_a_panel_keeps_its_row() {
     );
     show_bosses(&mut fixture);
     fixture.draw(100);
-    let bars = fixture
-        .presentation
-        .shown_boss_bars(&fixture.player, &fixture.runtime)
-        .unwrap();
+    let bars = fixture.bars().unwrap();
     assert_eq!(bars.len(), 1);
     assert_eq!(bars[0].target_entity_id, 2);
 }
@@ -96,13 +93,7 @@ fn transparent_locked_labels_show_neither_server_text_nor_boss_names() {
     show_bosses(&mut fixture);
     fixture.hud().set_actionbar("Ready".into(), 1, 100);
     assert_eq!(fixture.draw(100).actionbar, None);
-    assert!(
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(fixture.bars().unwrap().is_empty());
 }
 
 #[test]
@@ -149,10 +140,7 @@ fn only_painted_boss_rows_survive_transparent_tints() {
                 .any(|node| matches!(&node.draw, json_ui::Draw::Solid {color} if color[3] == 0))
         );
         assert_eq!(draws.iter().filter(|node| matches!(&node.draw, json_ui::Draw::Sprite {texture, ..} if texture == "textures/ui/white")).count(), 2);
-        let bars = fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .unwrap();
+        let bars = fixture.bars().unwrap();
         assert_eq!(bars.len(), 1, "animated={animated}");
         assert_eq!(bars[0].target_entity_id, 3);
     }
@@ -175,10 +163,7 @@ fn removing_the_first_boss_preserves_the_other_painted_rows_until_rebuild() {
         .session
         .boss_bars
         .retain_actors(|id| id != 1);
-    let bars = fixture
-        .presentation
-        .shown_boss_bars(&fixture.player, &fixture.runtime)
-        .unwrap();
+    let bars = fixture.bars().unwrap();
     assert_eq!(
         bars.iter()
             .map(|bar| bar.target_entity_id)
@@ -259,14 +244,7 @@ fn an_external_timer_can_remove_a_standalone_boss_label_before_repaint() {
     fixture.draw(100);
     for (now, expected) in [(100, 1), (200, 1), (800, 0)] {
         fixture.tick(now);
-        assert_eq!(
-            fixture
-                .presentation
-                .shown_boss_bars(&fixture.player, &fixture.runtime)
-                .unwrap()
-                .len(),
-            expected
-        );
+        assert_eq!(fixture.bars().unwrap().len(), expected);
     }
 }
 
@@ -279,13 +257,7 @@ fn a_finished_boss_animation_needs_no_more_preview_allocations() {
                 "binding_name":"#bossName"}]}}]),
     );
     show_bosses(&mut fixture);
-    let count = |fixture: &mut Fixture| {
-        fixture
-            .presentation
-            .shown_boss_bars(&fixture.player, &fixture.runtime)
-            .unwrap()
-            .len()
-    };
+    let count = |fixture: &mut Fixture| fixture.bars().unwrap().len();
     fixture.draw(100);
     assert_eq!(count(&mut fixture), 1);
     fixture.draw(900);
@@ -331,10 +303,7 @@ fn a_literal_boss_label_uses_its_standalone_visibility_binding() {
     );
     show_bosses(&mut fixture);
     fixture.draw(100);
-    let bars = fixture
-        .presentation
-        .shown_boss_bars(&fixture.player, &fixture.runtime)
-        .unwrap();
+    let bars = fixture.bars().unwrap();
     assert_eq!(bars.len(), 1);
     assert_eq!(bars[0].target_entity_id, 1);
 }
@@ -360,4 +329,27 @@ fn a_rebind_can_switch_the_source_of_an_unchanged_label() {
     assert_eq!(fixture.presentation.screens.hud.hud.passes, passes);
     assert_eq!(second.title.as_deref(), Some("Arena"));
     assert_eq!(second.tip, None);
+}
+
+#[test]
+fn display_time_advances_when_a_minimized_window_skips_ui_preparation() {
+    let mut fixture = Fixture::new(json!(["@hud.stay"]));
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    fixture.hud().set_title("Arena".into(), 2, 100);
+    // No layout yet, so the default timers apply.
+    assert_eq!(
+        fixture
+            .presentation
+            .shown_texts(&fixture.player, &fixture.runtime, 5_100),
+        ShownTexts::default()
+    );
+
+    let mut fixture = Fixture::new(json!(["@hud.stay"]));
+    fixture.hud().set_actionbar("Status".into(), 1, 100);
+    assert!(fixture.draw(100).actionbar.is_some());
+    let shown = fixture
+        .presentation
+        .shown_texts(&fixture.player, &fixture.runtime, 1_700);
+    assert_eq!(shown.actionbar, None);
+    assert_eq!(fixture.runtime.hud().presentation_millis(), 100);
 }

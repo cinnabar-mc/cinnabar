@@ -206,6 +206,7 @@ impl UiPresentationRuntime {
         &mut self,
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
+        now_millis: u64,
     ) -> Option<&[ui::BossBarView]> {
         if !self.shows_gameplay_hud(player, runtime) {
             return None;
@@ -219,7 +220,7 @@ impl UiPresentationRuntime {
             screens: &self.screens.hud,
             hidden: self.screens.mod_ui.hidden_hud_elements(),
             live: animator.as_deref(),
-            now: semantic::seconds(runtime.hud().presentation_millis()),
+            now: semantic::seconds(now_millis),
         };
         let cache = &mut hud.shown;
         cache.refresh(&painted);
@@ -261,6 +262,7 @@ impl UiPresentationRuntime {
         &mut self,
         player: &player_state::PlayerState,
         runtime: &UiRuntime,
+        now_millis: u64,
     ) -> ShownTexts {
         if !self.shows_gameplay_hud(player, runtime) {
             return ShownTexts::default();
@@ -273,13 +275,14 @@ impl UiPresentationRuntime {
             screens: &self.screens.hud,
             hidden: self.screens.mod_ui.hidden_hud_elements(),
             live: animator.as_deref(),
-            now: semantic::seconds(hud.presentation_millis()),
+            now: semantic::seconds(now_millis),
         };
         let cache = &mut self.hud.hud_cache.shown;
         cache.refresh(&painted);
         let creation_id = model.actionbar_creation_id;
-        let mut shown = |kind, model: &Option<Timed>, request: Option<&TimedText>, timed: bool| {
+        let mut shown = |kind, model: &Option<Timed>, request: Option<&TimedText>| {
             let request = request.filter(|request| !request.text.is_empty())?;
+            let timed = request.visible_at(now_millis);
             let current = painted_from(model, request)
                 && (kind != HudText::ActionBar || creation_id == Some(request.fifo_sequence));
             // Timer expiry drops the popup factory request at the next build. An
@@ -297,29 +300,19 @@ impl UiPresentationRuntime {
             HudText::ActionBar,
             &model.actionbar,
             hud.actionbar_request(),
-            hud.actionbar().is_some(),
         );
-        let tip = shown(
-            HudText::Tip,
-            &model.tip,
-            hud.tip_request(),
-            hud.tip().is_some(),
-        );
+        let tip = shown(HudText::Tip, &model.tip, hud.tip_request());
         let [popup, jukebox] = semantic::popups(player, runtime);
-        let popup = shown(HudText::Popup, &model.popup, popup, hud.popup().is_some());
-        let jukebox_popup = shown(
-            HudText::JukeboxPopup,
-            &model.jukebox_popup,
-            jukebox,
-            hud.jukebox_popup().is_some(),
-        );
+        let popup = shown(HudText::Popup, &model.popup, popup);
+        let jukebox_popup = shown(HudText::JukeboxPopup, &model.jukebox_popup, jukebox);
         // Packs may keep a label on the latest title after its own control is gone.
+        let title = hud.title().filter(|text| text.visible_at(now_millis));
         let title_model = &model.title;
         let mut latest = |kind, text: Option<&Arc<str>>, model: &Option<String>, timed| {
             let text = text.filter(|text| !text.is_empty())?;
             let current = model.as_deref() == Some(bounded_text(text, protocol::MAX_UI_TEXT_BYTES));
             let current = current
-                && hud.title().is_none_or(|title| {
+                && title.is_none_or(|title| {
                     title_model
                         .as_ref()
                         .is_some_and(|painted| painted.creation_id == title.fifo_sequence)
@@ -336,13 +329,14 @@ impl UiPresentationRuntime {
                 HudText::Title,
                 hud.latest_title(),
                 &model.title_text,
-                hud.title().is_some(),
+                title.is_some(),
             ),
             subtitle: latest(
                 HudText::Subtitle,
                 hud.latest_subtitle(),
                 &model.subtitle_text,
-                hud.subtitle().is_some(),
+                hud.subtitle()
+                    .is_some_and(|text| text.visible_at(now_millis)),
             ),
             actionbar,
             tip,
