@@ -31,15 +31,16 @@ pub use prediction::{
     MotionOverlay, PredictionError, PredictionHistory, ReplayResult, retained_tick_index,
 };
 pub use simulator::{
-    AxisCollisions, BoatBody, BoatBuoyancy, BoatFloat, BoatPaddles, BoatState, BoatTick,
-    ControlledTickResult, DEFAULT_LIQUID_MOVEMENT_SPEED, DEFAULT_MOVEMENT_SPEED, JUMP_DELAY_TICKS,
-    MAX_BLOCK_SAMPLES_PER_TICK, MovementEffects, MovementEnvironment, MovementInput, MovementMode,
-    NORMAL_GRAVITY, PLAYER_NETWORK_OFFSET, PlayerState, ProcessedControls, RiptideLaunch,
-    SNEAKING_HEIGHT_CHANGE_VERSION, SPRINT_SPEED_MULTIPLIER, SimulationError, Simulator,
-    SneakProfile, TickResult, VerticalPhysics, boat_paddle_power, crawls_in_low_spaces,
-    descends_through_block, mover_collision_boxes_with_provenance, pose_fits,
-    sample_actor_liquid_submersion, sample_liquid_submersion, sample_water_head, sneak_factor,
-    tick_boat,
+    AxisCollisions, BoatBody, BoatBuoyancy, BoatPaddles, BoatRecord, BoatState, BoatTick,
+    ControlledTickResult, DEFAULT_LIQUID_MOVEMENT_SPEED, DEFAULT_MOVEMENT_SPEED, FloatDecision,
+    HorseAttributes, HorseBuoyancy, HorseInput, HorseState, HorseTick, JUMP_DELAY_TICKS, KeptBody,
+    MAX_BLOCK_SAMPLES_PER_TICK, MountBody, MountJump, MountTravel, MovementEffects,
+    MovementEnvironment, MovementInput, MovementMode, NORMAL_GRAVITY, PLAYER_NETWORK_OFFSET,
+    PlayerState, ProcessedControls, RiptideLaunch, SNEAKING_HEIGHT_CHANGE_VERSION,
+    SPRINT_SPEED_MULTIPLIER, SimulationError, Simulator, SneakProfile, TickResult, VerticalPhysics,
+    boat_paddle_power, crawls_in_low_spaces, descends_through_block,
+    mover_collision_boxes_with_provenance, pose_fits, sample_actor_liquid_submersion,
+    sample_liquid_submersion, sample_water_head, sneak_factor, tick_boat, tick_horse,
 };
 
 pub use world::{
@@ -49,8 +50,8 @@ pub use world::{
     CollisionSnapshot, CollisionWorld, DEFAULT_SURFACE_FRICTION, DoorFacing, DoorState,
     FlowBlockFacts, LenientCollisionBoxes, LenientSkipCounts, MAX_COLLISION_IDENTITY_CHUNKS,
     MAX_COLLISION_QUERY_EXTENT, MoverColliders, OverlayHit, PaletteWorld, ParticleCollisionScan,
-    ParticleCollisionScratch, PhysicsLayers, PistonPush, ProvenancedCollider, RegistryError,
-    SurfaceResponse, TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry,
-    TerrainSample, TerrainSampleError, TerrainSampler, TerrainShape, TerrainShapeBinding,
-    TerrainShapeOverride, TerrainState, WorldCollisionIdentity, WorldQueryError, free_drop,
+    ParticleCollisionScratch, PhysicsLayers, ProvenancedCollider, RegistryError, SurfaceResponse,
+    TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry, TerrainSample,
+    TerrainSampleError, TerrainSampler, TerrainShape, TerrainShapeBinding, TerrainShapeOverride,
+    TerrainState, WorldCollisionIdentity, WorldQueryError, free_drop,
 };

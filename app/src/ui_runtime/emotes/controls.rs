@@ -4,8 +4,6 @@ use bevy::{
     prelude::{KeyCode, Query},
 };
 
-use client_state::SemanticInputSnapshot;
-use semantic_input::Action;
 use ui::UiAction;
 
 /// Keeps D-pad selection inside an already-open wheel.
@@ -20,14 +18,6 @@ pub(super) fn directional_navigation(pads: &Query<&Gamepad>) -> bool {
         .into_iter()
         .any(|button| pad.just_pressed(button))
     })
-}
-
-/// Movement and gameplay actions interrupt emote playback.
-pub(super) fn should_stop_emote(input: &SemanticInputSnapshot) -> bool {
-    input.raw_movement().iter().any(|axis| *axis != 0.0)
-        || [Action::Jump, Action::Attack, Action::Use, Action::Sneak]
-            .iter()
-            .any(|action| input.phase(*action).held)
 }
 
 /// Maps the number keys to the wheel's selectable slots.

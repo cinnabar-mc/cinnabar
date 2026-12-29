@@ -66,9 +66,13 @@ impl WorldStream {
         self.authority.pop_primitive_shapes()
     }
 
-    /// Delivers each server-started item cooldown once in network order.
-    pub fn pop_item_cooldown(&mut self) -> Option<client_world::ingestion::ItemCooldownEvent> {
-        self.authority.pop_item_cooldown()
+    /// Delivers each server-started item cooldown received before sequence `before` once, in
+    /// network order.
+    pub fn pop_item_cooldown(
+        &mut self,
+        before: u64,
+    ) -> Option<client_world::ingestion::ItemCooldownEvent> {
+        self.authority.pop_item_cooldown(before)
     }
 
     pub fn set_publication_allowance(&mut self, allowance: PublicationAllowance) {
@@ -234,6 +238,10 @@ impl WorldStream {
     /// Advances elapsed tick state, evaluating animation once for this rendered frame.
     pub fn advance_actor_interpolation_frame(&mut self, ticks: u32) {
         self.authority.advance_actor_interpolation_frame(ticks)
+    }
+    /// Records the fraction of a tick this frame draws the advanced actors at.
+    pub fn note_drawn_actor_frame(&mut self, partial_tick: f32) {
+        self.authority.note_drawn_frame(partial_tick)
     }
     /// Re-evaluates visuals without a tick if the local view changed since the last advance.
     pub fn refresh_local_view(&mut self) {
@@ -415,6 +423,10 @@ impl WorldStream {
             queued_decode_jobs: self.decode.pending_decode.len(),
             in_flight_decode_jobs: self.decode.in_flight_decode_jobs,
             completed_decode_results,
+            decode_errors: self
+                .stats
+                .decode_errors
+                .saturating_add(self.authority.terrain().skipped_block_entities()),
             pending_retry_requests: self.requests.queued_retry_count(),
             awaiting_sub_chunk_responses: self.requests.deadlines.len(),
             ..self.stats

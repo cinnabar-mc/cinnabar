@@ -164,11 +164,12 @@ pub(crate) fn advance_local_physics(
             .item_use
             .as_deref()
             .and_then(|item_use| item_use.movement_modifier()),
-        hold: (session.dimension_transfer.active() || session.respawn.input_held()).then(|| {
-            gameplay::movement::PhysicsFrameHold {
-                registry: collisions.registry(stream.network_id_mode()).identity(),
-                withhold_input: session.respawn.input_held(),
-            }
+        hold: (session.joining
+            || session.dimension_transfer.active()
+            || session.respawn.input_held())
+        .then(|| gameplay::movement::PhysicsFrameHold {
+            registry: collisions.registry(stream.network_id_mode()).identity(),
+            withhold_input: session.respawn.input_held(),
         }),
     };
     let spectating = settings
@@ -455,26 +456,25 @@ mod tests {
             .resource_mut::<super::LocalViewPose>()
             .set_rotation(session_world::bedrock_camera_rotation(30.0, 80.0));
         let before = send_frame(&mut world, 1).remove(0);
-        world.resource_scope(
-            |world, mut ticker: bevy::prelude::Mut<super::MovementTicker>| {
-                let mut physics = world.resource_mut::<super::LocalPhysicsController>();
-                if corrected {
-                    let [x, y, z] = before.position;
-                    let outcome = gameplay::movement::reconcile_prediction_correction(
-                        &mut ticker,
-                        &mut physics,
-                        [x + 0.5, y, z],
-                        before.tick,
-                        true,
-                        [0.0; 3],
-                        &Air,
-                    );
-                    assert_eq!(outcome, Ok(None), "it waits for the next tick");
-                }
-                assert!(physics.start_server_movement_lerp(start, true, Default::default(), &Air));
-                physics.set_server_movement_lerp_rotation([30.0, 170.0]);
-            },
-        );
+        world.resource_scope(|world, ticker: bevy::prelude::Mut<super::MovementTicker>| {
+            let mut physics = world.resource_mut::<super::LocalPhysicsController>();
+            if corrected {
+                let [x, y, z] = before.position;
+                let recorded = gameplay::movement::record_prediction_correction(
+                    &ticker,
+                    &mut physics,
+                    gameplay::movement::PhysicsAnchor {
+                        network_position: [x + 0.5, y, z],
+                        tick: before.tick,
+                        on_ground: true,
+                        velocity: Some([0.0; 3]),
+                    },
+                );
+                assert_eq!(recorded, Ok(true), "it waits for the next tick");
+            }
+            assert!(physics.start_server_movement_lerp(start, true, Default::default(), &Air));
+            physics.set_server_movement_lerp_rotation([30.0, 170.0]);
+        });
         frames
             .iter()
             .flat_map(|&ticks| send_frame(&mut world, ticks))

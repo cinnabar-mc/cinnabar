@@ -333,14 +333,6 @@ impl MenuRuntime {
             ));
             return;
         }
-        if self.nav.screen == MenuScreen::DressingRoom
-            && self.skins.dressing_room.cosmetic_filter_open
-        {
-            self.activate(MenuAction::DressingRoom(
-                launcher::dressing_room::Action::ToggleCosmeticFilter,
-            ));
-            return;
-        }
         if self.nav.screen == MenuScreen::Settings
             && self.content.global_resources.settings.is_some()
         {

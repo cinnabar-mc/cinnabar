@@ -74,7 +74,7 @@ func TestSessionHandlerPlaysOnlyWithAllowedPeers(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
-			conn, err := target.network.DialContext(ctx, address)
+			conn, err := handler.server.prepared.hopNetwork(target, address).DialContext(ctx, address)
 			if conn != nil {
 				_ = conn.Close()
 			}

@@ -583,18 +583,19 @@ fn foreign_storage_windows_are_fenced_and_matching_window_ignores_descriptors() 
 }
 
 #[test]
-fn local_close_with_held_cursor_and_unknown_player_inventory_requires_authority() {
+fn local_close_with_held_cursor_and_unknown_player_inventory_keeps_the_cursor() {
     let mut ledger = ready(27, 800);
     let request = ledger.begin_storage_click(2).unwrap();
     ledger.mark_transport_enqueued(10);
     ledger.apply(&accepted_storage_take(request));
     assert!(ledger.cursor_stack().is_some());
     ledger.request_storage_close();
-    assert!(ledger.resync_required());
-    ledger.apply(&player_content());
-    assert!(ledger.resync_required());
+    assert!(
+        ledger.cursor_stack().is_some(),
+        "nothing returned the stack"
+    );
     ledger.apply(&cursor_content());
-    assert!(!ledger.resync_required());
+    assert!(ledger.cursor_stack().is_none());
 }
 
 /// A storage gesture whose admitted prediction awaits its response, followed
@@ -666,13 +667,6 @@ fn accepted_response_reconciles_then_finishes_the_deferred_close() {
         None,
         "the last pending resolution completed the close"
     );
-    assert!(
-        ledger.resync_required(),
-        "a stack held out of a closed window needs authoritative restatement"
-    );
-    ledger.apply(&player_content());
-    ledger.apply(&cursor_content());
-    assert!(!ledger.resync_required());
 }
 
 #[test]
@@ -712,9 +706,6 @@ fn timed_out_closing_state_settles_on_the_server_close() {
     }));
     assert_eq!(ledger.storage_generation(), None);
     assert!(ledger.pending_request_id().is_none());
-    assert!(ledger.resync_required());
-    ledger.apply(&player_content());
-    ledger.apply(&cursor_content());
     assert!(!ledger.resync_required());
 }
 
@@ -743,7 +734,6 @@ fn authoritative_close_settles_a_closing_window_immediately() {
     }));
 
     assert_eq!(ledger.storage_generation(), None);
-    assert!(ledger.resync_required());
     ledger.apply(&response(request, StackResponseStatus::Accepted));
     assert_eq!(
         ledger.cursor_stack().map(|stack| stack.stack_network_id),
@@ -755,37 +745,26 @@ fn authoritative_close_settles_a_closing_window_immediately() {
     assert!(!ledger.resync_required());
 }
 
-/// A menu may close its window before rejecting the click without restating any cells.
+/// A menu may close its window before rejecting the click without restating any cells. BDS
+/// answers a destination it cannot validate with its own result code.
 #[test]
-fn late_rejection_of_a_request_abandoned_by_a_server_close_lifts_its_recovery() {
-    let (mut ledger, request) = closing_with_pending(960);
-    ledger.apply(&InventoryEvent::Close(ContainerCloseEvent {
-        container: ContainerIdentity::window(1),
-        window_type: 0,
-        server_initiated: true,
-    }));
-    assert!(ledger.resync_required());
-
-    ledger.apply(&response(request, StackResponseStatus::Rejected));
-    assert!(!ledger.resync_required());
-    assert_eq!(ledger.cursor_stack(), None);
-}
-
-/// Every error result answers an abandoned request, not only the generic error code.
-#[test]
-fn a_specific_error_code_lifts_an_abandoned_request_recovery() {
-    let (mut ledger, request) = closing_with_pending(960);
-    ledger.apply(&InventoryEvent::Close(ContainerCloseEvent {
-        container: ContainerIdentity::window(1),
-        window_type: 0,
-        server_initiated: true,
-    }));
-    assert!(ledger.resync_required());
-
-    // BDS answers a destination it cannot validate with its own result code.
-    ledger.apply(&response(request, StackResponseStatus::Unknown(50)));
-    assert!(!ledger.resync_required());
-    assert_eq!(ledger.cursor_stack(), None);
+fn late_rejection_of_a_request_dropped_by_a_server_close_changes_nothing() {
+    for status in [
+        StackResponseStatus::Rejected,
+        StackResponseStatus::Unknown(50),
+    ] {
+        let (mut ledger, request) = closing_with_pending(960);
+        ledger.apply(&InventoryEvent::Close(ContainerCloseEvent {
+            container: ContainerIdentity::window(1),
+            window_type: 0,
+            server_initiated: true,
+        }));
+        ledger.apply(&response(request, status));
+        assert_eq!(ledger.cursor_stack(), None);
+        ledger.apply(&open(1, 0));
+        ledger.apply(&content(1, 961, 27));
+        assert!(ledger.begin_storage_click(2).is_ok());
+    }
 }
 
 #[test]
@@ -814,38 +793,21 @@ fn replacing_the_window_clears_a_closing_state_immediately() {
 }
 
 #[test]
-fn server_close_with_held_cursor_requires_player_and_cursor_in_both_orders() {
-    for player_first in [true, false] {
-        let mut ledger = ready(27, 801);
-        let request = ledger.begin_storage_click(2).unwrap();
-        ledger.mark_transport_enqueued(10);
-        ledger.apply(&accepted_storage_take(request));
-        assert!(ledger.cursor_stack().is_some());
-
-        ledger.apply(&InventoryEvent::Close(ContainerCloseEvent {
-            container: ContainerIdentity::window(1),
-            window_type: 0,
-            server_initiated: true,
-        }));
-        assert!(ledger.resync_required());
-
-        if player_first {
-            ledger.apply(&player_content());
-            assert!(
-                ledger.resync_required(),
-                "cursor authority is still missing"
-            );
-            ledger.apply(&cursor_content());
-        } else {
-            ledger.apply(&cursor_content());
-            assert!(
-                ledger.resync_required(),
-                "player authority is still missing"
-            );
-            ledger.apply(&player_content());
-        }
-        assert!(!ledger.resync_required());
-    }
+fn server_close_keeps_a_held_cursor_until_the_server_restates_it() {
+    let mut ledger = ready(27, 801);
+    let request = ledger.begin_storage_click(2).unwrap();
+    ledger.mark_transport_enqueued(10);
+    ledger.apply(&accepted_storage_take(request));
+    ledger.apply(&InventoryEvent::Close(ContainerCloseEvent {
+        container: ContainerIdentity::window(1),
+        window_type: 0,
+        server_initiated: true,
+    }));
+    assert!(ledger.cursor_stack().is_some());
+    ledger.apply(&player_content());
+    assert!(ledger.cursor_stack().is_some());
+    ledger.apply(&cursor_content());
+    assert!(ledger.cursor_stack().is_none());
 }
 
 /// A retired chest request changes neither shared player backing nor a reopened chest.
@@ -924,39 +886,6 @@ fn retired_chest_request_never_touches_backing_or_the_next_chest() {
             .is_none()
     );
     assert_eq!(ledger.pending_state(), None);
-}
-
-/// A cursor refresh retires the earlier abandonment before another window closes.
-#[test]
-fn late_rejection_ignores_refreshed_abandonment() {
-    for reject_earlier_first in [false, true] {
-        let (mut ledger, a) = closing_with_pending(960);
-        let close = InventoryEvent::Close(ContainerCloseEvent {
-            container: ContainerIdentity::window(1),
-            window_type: 0,
-            server_initiated: true,
-        });
-        ledger.apply(&close);
-        ledger.apply(&cursor_content());
-        assert!(!ledger.resync_required());
-        ledger.apply(&open(1, 0));
-        ledger.apply(&content(1, 961, 27));
-        let b = ledger.begin_storage_click(2).unwrap();
-        assert!(ledger.mark_transport_enqueued(20));
-        ledger.apply(&close);
-        if reject_earlier_first {
-            ledger.apply(&response(a, StackResponseStatus::Rejected));
-            assert!(ledger.resync_required(), "B still needs an answer");
-        }
-        ledger.apply(&response(b, StackResponseStatus::Rejected));
-        assert!(
-            !ledger.resync_required(),
-            "A was already refreshed before B"
-        );
-        ledger.apply(&open(1, 0));
-        ledger.apply(&content(1, 962, 27));
-        assert!(ledger.begin_storage_click(2).is_ok());
-    }
 }
 
 /// A rejected menu click leaves the original stack's authoritative metadata intact.

@@ -93,21 +93,53 @@ fn perspective_and_hotbar_can_share_a_key_across_remaps_reset_and_reload() {
     }
 }
 
+/// Phones and tablets start with top chat and Bedrock input, computers with bottom chat and Java's.
 #[test]
-fn chat_position_defaults_to_bottom_persists_and_resets_only_with_chat() {
+fn chat_defaults_follow_the_platform() {
+    use super::chat::ChatDefaults;
+    use render_api::DevicePlatform::{Android, Computer, Ios};
+
+    for (platform, mobile) in [(Computer, false), (Android, true), (Ios, true)] {
+        let expected = ChatDefaults {
+            top: mobile,
+            bedrock_input: mobile,
+        };
+        assert_eq!(ChatDefaults::for_platform(platform), expected);
+    }
+}
+
+/// Missing values load the platform's chat defaults and Reset Chat Settings restores them.
+#[test]
+fn untouched_and_reset_chat_use_the_platform_defaults() {
+    let mobile = cfg!(any(target_os = "android", target_os = "ios"));
+    let chat = |settings: &SettingsOptions| (settings.chat_at_top(), settings.bedrock_chat_input());
+    assert_eq!(chat(&SettingsOptions::default()), (mobile, mobile));
+
     let mut settings = SettingsOptions::decode(br#"{"values":{}}"#).unwrap();
-    assert!(!settings.chat_at_top());
-    let index = SETTINGS_OPTIONS
-        .iter()
-        .position(|option| option.name == CHAT_POSITION_OPTION.name)
-        .unwrap();
-    settings.set(index, CHAT_POSITION_OPTION.max);
-    let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
-    assert!(saved.chat_at_top());
-    saved.reset_group(SettingsGroup::Video);
-    assert!(saved.chat_at_top());
-    saved.reset_group(SettingsGroup::Chat);
-    assert!(!saved.chat_at_top());
+    assert_eq!(chat(&settings), (mobile, mobile));
+    settings.set(CHAT_POSITION_OPTION.id.index(), i32::from(!mobile));
+    settings.set(CHAT_INPUT_OPTION.id.index(), i32::from(!mobile));
+    assert_eq!(chat(&settings), (!mobile, !mobile));
+
+    assert!(settings.reset_group(SettingsGroup::Chat));
+    let reloaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(chat(&reloaded), (mobile, mobile));
+}
+
+/// Saved chat choices load as saved, whether or not they match the platform's defaults.
+#[test]
+fn saved_chat_choices_survive_reload_and_other_resets() {
+    for (top, bedrock) in [(false, false), (false, true), (true, false), (true, true)] {
+        let stored = serde_json::json!({"values": {
+            "cinnabar_chat_position": i32::from(top),
+            "cinnabar_chat_input": i32::from(bedrock),
+        }});
+        let mut settings = SettingsOptions::decode(&serde_json::to_vec(&stored).unwrap()).unwrap();
+        settings.reset_group(SettingsGroup::Video);
+        let saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(saved.chat_at_top(), top);
+        assert_eq!(saved.bedrock_chat_input(), bedrock);
+    }
 }
 
 #[test]

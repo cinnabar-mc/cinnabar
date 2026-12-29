@@ -127,7 +127,11 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
             PlayerInputFlags::STOP_SNEAKING
         };
     }
-    let previous_sprinting = sample.input.server_sprinting.unwrap_or(previous.sprinting);
+    let previous_sprinting = sample
+        .processed
+        .sprinting_before
+        .or(sample.input.server_sprinting)
+        .unwrap_or(previous.sprinting);
     if sample.processed.sprinting != previous_sprinting {
         flags |= if sample.processed.sprinting {
             PlayerInputFlags::START_SPRINTING
@@ -137,6 +141,9 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
     }
     if sample.processed.refused_sprint {
         flags |= PlayerInputFlags::START_SPRINTING | PlayerInputFlags::STOP_SPRINTING;
+    }
+    if sample.processed.refused_glide {
+        flags |= PlayerInputFlags::START_GLIDING | PlayerInputFlags::STOP_GLIDING;
     }
     if sample.input_mode.persists_sneak() {
         flags |= PlayerInputFlags::PERSIST_SNEAK;

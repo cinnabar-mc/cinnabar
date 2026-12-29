@@ -49,11 +49,11 @@ require (
 
 replace github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261222212546-c8bf836f11a7
 
-replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261227030417-ff44f5937ee4
+replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261228085802-c1abf8038c34
 
 replace (
 	github.com/pion/dtls/v4 => github.com/lunar-bedrock/dtls/v4 v4.0.3-0.20261227004118-37775bf2245d
-	github.com/pion/ice/v5 => github.com/lunar-bedrock/ice/v5 v5.0.0-20261227025425-36d6594d8c19
+	github.com/pion/ice/v5 => github.com/lunar-bedrock/ice/v5 v5.0.0-20261228084008-fac14e548b1c
 	github.com/pion/sctp => github.com/lunar-bedrock/sctp v1.12.2-0.20261227004122-a5fba84d5898
 	github.com/pion/turn/v6 => github.com/lunar-bedrock/turn/v6 v6.0.0-20261213213509-5b27251cf78a
 	github.com/pion/webrtc/v5 => github.com/lunar-bedrock/webrtc/v5 v5.0.0-20261227005140-93466294744b

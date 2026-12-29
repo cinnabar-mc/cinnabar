@@ -375,21 +375,15 @@ fn tiny_launcher_text_keeps_rendering_after_resize() {
     view.screen = launcher::menu::MenuScreen::Settings;
     presentation.set_menu_view(Some(view));
     for physical in [[1280, 720], [254, 124], [1, 1], [1280, 720]] {
-        let result = presentation.build(
-            &player,
-            &runtime,
-            0,
-            physical,
-            ui::DpiScale::new(1.0).unwrap(),
-        );
-        if physical == [1, 1] {
-            assert!(
-                result.is_err(),
-                "unfit screen geometry rejects only this frame"
-            );
-            continue;
-        }
-        let input = result.unwrap();
+        let input = presentation
+            .build(
+                &player,
+                &runtime,
+                0,
+                physical,
+                ui::DpiScale::new(1.0).unwrap(),
+            )
+            .unwrap();
         assert_eq!(input.viewport_size, physical);
         if physical == [1280, 720] {
             assert!(!input.vertices.is_empty());
@@ -475,4 +469,81 @@ fn six_pixel_glyph_in_one_pixel_label_still_has_a_layout() {
         "ink stays inside the one-pixel control"
     );
     super::super::forms::snapshot::write(&input, "overflowing-glyph-clipped");
+}
+
+#[test]
+fn hud_paints_and_maps_pointers_at_fractional_player_scales() {
+    use ui::{DpiScale, GuiScaleModifier, GuiScalePercent};
+
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(PlayerGameMode::Survival);
+    let runtime = UiRuntime::new(1);
+    let physical = [1280, 720];
+    for dpi in [DpiScale::MIN, 1.0, 2.0, DpiScale::MAX] {
+        let mut presentation = hud_presentation(None, SafeArea::ZERO);
+        presentation.hud_frame_mut().held_item_icon = Some(ui::IconRef {
+            color_mask: None,
+            page: 0,
+            uv: [0, 0, 1, 1],
+            glint: false,
+        });
+        for (tick, percent) in [1, 2, 50, 100, 150, 200].into_iter().enumerate() {
+            let percent = GuiScalePercent::new(percent).unwrap();
+            presentation.set_gui_scale_modifier(GuiScaleModifier::Percent(percent));
+            let input = presentation
+                .build(
+                    &player,
+                    &runtime,
+                    tick as u64,
+                    physical,
+                    DpiScale::new(dpi).unwrap(),
+                )
+                .unwrap();
+            assert!(!input.vertices.is_empty(), "{percent:?} at DPI {dpi}");
+            assert!(
+                input
+                    .vertices
+                    .iter()
+                    .all(|vertex| vertex.position.iter().all(|x| x.is_finite()))
+            );
+            let effective = 2.0 * f32::from(percent.get()) / 100.0;
+            let [x, y] = presentation
+                .hud_gui_point([60.0 / dpi, 120.0 / dpi], physical, dpi)
+                .unwrap();
+            assert!((x * effective - 60.0).abs() < 1e-3 && (y * effective - 120.0).abs() < 1e-3);
+        }
+    }
+}
+
+#[test]
+fn oversized_hud_keeps_painting_and_mapping_pointers_in_a_small_window() {
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    let mut presentation = hud_presentation(None, SafeArea::ZERO);
+    let physical = [320, 240];
+    presentation.set_gui_scale_modifier(GuiScaleModifier::Percent(
+        GuiScalePercent::new(200).unwrap(),
+    ));
+    assert_eq!(
+        presentation.hud_gui_viewport(physical, 1.0),
+        Some([160.0, 120.0])
+    );
+    assert_eq!(
+        presentation.hud_gui_point([160.0, 220.0], physical, 1.0),
+        Some([80.0, 110.0]),
+    );
+
+    presentation.hud_frame_mut().sleep.observe(true, 0);
+    let input = presentation
+        .build(
+            &player_state::PlayerState::new(1),
+            &UiRuntime::new(1),
+            5_000,
+            physical,
+            ui::DpiScale::new(1.0).unwrap(),
+        )
+        .unwrap();
+    assert!(!input.vertices.is_empty(), "the sleep tint still paints");
 }

@@ -10,9 +10,9 @@ fn reported_size(physics: &mut LocalPhysicsController, actor: &LocalActor) -> [f
     size.expect("due prediction sync")
 }
 
-/// A current-tick correction retains the resize accepted after its captured tick.
+/// The server ending a pose leaves the body its size, through corrections too.
 #[test]
-fn pose_size_regression_current_correction_keeps_live_resize() {
+fn a_pose_the_server_ends_keeps_the_body_size() {
     let mut physics = due_physics();
     let actor = local_actor();
     physics.apply_server_movement_flags(
@@ -45,8 +45,8 @@ fn pose_size_regression_current_correction_keeps_live_resize() {
             ..Default::default()
         },
     );
-    let standing = [1.0, sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32];
-    assert_eq!(reported_size(&mut physics, &actor), standing);
+    let gliding = [1.0, sim::PLAYER_WIDTH as f32, sim::PLAYER_WIDTH as f32];
+    assert_eq!(reported_size(&mut physics, &actor), gliding);
     for _ in 0..2 {
         let plan = physics
             .apply_correction(
@@ -57,19 +57,18 @@ fn pose_size_regression_current_correction_keeps_live_resize() {
                     velocity: Some(sample.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();
         assert!(plan.replayed_samples.is_empty());
         assert_eq!(physics.prediction_sync_flags().gliding, Some(false));
-        assert_eq!(reported_size(&mut physics, &actor), standing);
+        assert_eq!(reported_size(&mut physics, &actor), gliding);
     }
 }
 
-/// Zero-tick corrections retain both explicit requests and later local ownership changes.
+/// Zero-tick corrections and poses the server writes keep the size it set.
 #[test]
-fn pose_size_regression_current_correction_keeps_dimension_owner() {
+fn pose_size_regression_current_correction_keeps_the_server_size() {
     for height in [0.6, 1.5] {
         for horizontal in [false, true] {
             let mut physics = due_physics();
@@ -102,16 +101,7 @@ fn pose_size_regression_current_correction_keeps_dimension_owner() {
                     },
                 );
             }
-            let expected = [
-                1.0,
-                sim::PLAYER_WIDTH as f32,
-                if horizontal {
-                    sim::PLAYER_WIDTH as f32
-                } else {
-                    height
-                },
-            ];
-            assert_eq!(physics.prediction_sync_explicit_size(), !horizontal);
+            let expected = [1.0, sim::PLAYER_WIDTH as f32, height];
             assert_eq!(reported_size(&mut physics, &actor), expected);
             for _ in 0..2 {
                 physics
@@ -123,15 +113,9 @@ fn pose_size_regression_current_correction_keeps_dimension_owner() {
                             velocity: Some(sample.velocity),
                         },
                         crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                        None,
                         &OpenWorld,
                     )
                     .unwrap();
-                assert_eq!(
-                    physics.prediction_sync_explicit_size(),
-                    !horizontal,
-                    "height={height}, horizontal={horizontal}",
-                );
                 assert_eq!(reported_size(&mut physics, &actor), expected);
             }
         }
@@ -167,10 +151,7 @@ fn server_pose_resize_and_replay_keep_the_level_sneak_profile() {
                 ..Default::default()
             },
         );
-        assert_eq!(
-            reported_size(&mut physics, &actor),
-            [1.0, sim::PLAYER_WIDTH as f32, sim::PLAYER_WIDTH as f32]
-        );
+        assert_eq!(reported_size(&mut physics, &actor), expected);
         physics.advance(simulation_clock::TICK_DURATION, crouch, &OpenWorld);
         assert_eq!(physics.mode(), sim::MovementMode::Walking);
         assert_eq!(reported_size(&mut physics, &actor), expected);
@@ -185,7 +166,6 @@ fn server_pose_resize_and_replay_keep_the_level_sneak_profile() {
                         velocity: Some(anchor.velocity),
                     },
                     crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &OpenWorld,
                 )
                 .unwrap();

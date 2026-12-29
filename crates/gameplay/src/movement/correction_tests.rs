@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::integration_tests::{
-    VersionedFloor, VersionedWall, evidence_context, forward_physics_input,
+    VersionedFloor, VersionedWall, assert_replayed_state, evidence_context, forward_physics_input,
 };
 use super::{
     CorrectionShape, LocalPhysicsController, MovementSource, MovementTicker, PhysicsCorrectionMode,
@@ -163,130 +163,60 @@ fn corrections_update_authority_immediately_and_smooth_only_the_presented_pose()
     );
 }
 
-/// Axis collisions describe the motion that produced a position, so they cannot
-/// be reconstructed from a corrected anchor alone. A server correction that
-/// moves the player repudiates that motion, and now that retained collisions
-/// gate the discrete ladder-climb branch, carrying stale flags across such a
-/// correction would apply an upward impulse the server never sanctioned.
+/// A correction replaces position, velocity and ground contact and leaves the collision flags of
+/// the last move alone, wherever it puts the player and whatever became of the sent input or the
+/// terrain.
 #[test]
-fn a_position_changing_correction_clears_retained_axis_collisions() {
-    let world = VersionedWall(1);
-    let (physics, frame) = collided_prediction(&world);
-    let corrected_tick = physics.state().unwrap().tick;
-    for corrected in [[4.0, 2.620_01, 0.0], [0.0, 2.620_01, 4.0]] {
-        let mut moved = physics.clone();
-        let mut ticker = ticker_with_samples(frame.samples.clone());
-        reconcile_candidate_physics_correction(
-            &mut ticker,
-            &mut moved,
-            corrected,
-            corrected_tick,
-            true,
-            PhysicsCorrectionMode::ReplayIfRetained,
-            &world,
-        )
-        .unwrap();
-        assert!(
-            !moved.state().unwrap().collisions.z,
-            "an X/Z-changing correction must not retain repudiated collisions"
-        );
+fn a_position_correction_keeps_the_axis_collisions() {
+    let predicted_world = ChunkVersionedWall(1);
+    let (physics, frame) = collided_prediction(&predicted_world);
+    let tick = physics.state().unwrap().tick;
+    let predicted = frame.samples.last().unwrap().position;
+    for sent in [false, true] {
+        for position in [predicted, [4.0, 2.620_01, 0.0], [0.0, 2.620_01, 4.0]] {
+            let mut ticker = ticker_with_samples(frame.samples.clone());
+            if sent {
+                for identity in admit_all(&mut ticker) {
+                    assert!(ticker.acknowledge_physics_send(identity));
+                }
+            }
+            for world in [
+                Some(ChunkVersionedWall(1)),
+                Some(ChunkVersionedWall(2)),
+                None,
+            ] {
+                let (mut physics, mut ticker) = (physics.clone(), ticker.clone());
+                let mode = PhysicsCorrectionMode::ReplayIfRetained;
+                let outcome = match &world {
+                    Some(world) => reconcile_candidate_physics_correction(
+                        &mut ticker,
+                        &mut physics,
+                        position,
+                        tick,
+                        true,
+                        mode,
+                        world,
+                    ),
+                    None => reconcile_candidate_physics_correction(
+                        &mut ticker,
+                        &mut physics,
+                        position,
+                        tick,
+                        true,
+                        mode,
+                        &EvictedWorld,
+                    ),
+                };
+                outcome.unwrap();
+                assert!(ticker.physics_is_authorized());
+                assert!(
+                    physics.state().unwrap().collisions.z,
+                    "{position:?}, sent: {sent}, loaded: {}",
+                    world.is_some()
+                );
+            }
+        }
     }
-}
-
-/// A matching prediction is not server-confirmed until its packet has actually
-/// crossed the transport boundary.
-#[test]
-fn a_predicted_but_unsent_tick_does_not_preserve_retained_axis_collisions() {
-    let world = VersionedWall(1);
-    let (mut physics, frame) = collided_prediction(&world);
-    let corrected_tick = physics.state().unwrap().tick;
-    let confirmed = frame
-        .samples
-        .iter()
-        .find(|sample| sample.tick == corrected_tick)
-        .expect("the correction tick is retained")
-        .position;
-    let mut ticker = ticker_with_samples(frame.samples);
-
-    reconcile_candidate_physics_correction(
-        &mut ticker,
-        &mut physics,
-        confirmed,
-        corrected_tick,
-        true,
-        PhysicsCorrectionMode::ReplayIfRetained,
-        &world,
-    )
-    .unwrap();
-
-    assert!(
-        !physics.state().unwrap().collisions.z,
-        "a pending outbox sample is not proof that the server received the position"
-    );
-}
-
-/// Exact sent position plus unchanged, currently queryable collision identity
-/// confirms the motion that produced the retained flags.
-#[test]
-fn an_actually_sent_tick_with_unchanged_identity_preserves_retained_axis_collisions() {
-    let world = ChunkVersionedWall(1);
-    let (mut physics, frame) = collided_prediction(&world);
-    let corrected_tick = physics.state().unwrap().tick;
-    let confirmed = frame
-        .samples
-        .iter()
-        .find(|sample| sample.tick == corrected_tick)
-        .unwrap()
-        .position;
-    let mut ticker = ticker_with_samples(frame.samples);
-    let identities = admit_all(&mut ticker);
-    assert!(
-        identities
-            .into_iter()
-            .all(|identity| ticker.acknowledge_physics_send(identity))
-    );
-
-    reconcile_candidate_physics_correction(
-        &mut ticker,
-        &mut physics,
-        confirmed,
-        corrected_tick,
-        true,
-        PhysicsCorrectionMode::ReplayIfRetained,
-        &world,
-    )
-    .unwrap();
-
-    assert!(
-        physics.state().unwrap().collisions.z,
-        "an exact actually-sent correction with current identity should preserve collision flags"
-    );
-}
-
-#[test]
-fn command_queue_admission_without_socket_send_does_not_confirm_collisions() {
-    let world = ChunkVersionedWall(1);
-    let (mut physics, frame) = collided_prediction(&world);
-    let corrected_tick = physics.state().unwrap().tick;
-    let confirmed = frame.samples.last().unwrap().position;
-    let mut ticker = ticker_with_samples(frame.samples);
-    admit_all(&mut ticker);
-
-    reconcile_candidate_physics_correction(
-        &mut ticker,
-        &mut physics,
-        confirmed,
-        corrected_tick,
-        true,
-        PhysicsCorrectionMode::ReplayIfRetained,
-        &world,
-    )
-    .unwrap();
-
-    assert!(
-        !physics.state().unwrap().collisions.z,
-        "command admission is not proof of a successful downstream socket write"
-    );
 }
 
 #[test]
@@ -319,37 +249,6 @@ fn socket_acknowledgements_are_current_session_unique_and_fifo() {
     assert!(ticker.acknowledge_physics_send(identities[1]));
     assert_eq!(ticker.sent_physics_packet_count(), 2);
     assert_eq!(ticker.queues.sent_history.len(), 2);
-}
-
-#[test]
-fn newest_same_position_with_changed_identity_clears_retained_axis_collisions() {
-    let predicted_world = ChunkVersionedWall(1);
-    let (mut physics, frame) = collided_prediction(&predicted_world);
-    let corrected_tick = physics.state().unwrap().tick;
-    let confirmed = frame.samples.last().unwrap().position;
-    let mut ticker = ticker_with_samples(frame.samples);
-    let identities = admit_all(&mut ticker);
-    assert!(
-        identities
-            .into_iter()
-            .all(|identity| ticker.acknowledge_physics_send(identity))
-    );
-
-    reconcile_candidate_physics_correction(
-        &mut ticker,
-        &mut physics,
-        confirmed,
-        corrected_tick,
-        true,
-        PhysicsCorrectionMode::ReplayIfRetained,
-        &ChunkVersionedWall(2),
-    )
-    .unwrap();
-
-    assert!(
-        !physics.state().unwrap().collisions.z,
-        "a stale sent identity cannot authorize retained collisions"
-    );
 }
 
 struct EvictedWorld;
@@ -398,36 +297,6 @@ impl CollisionWorld for ChunkVersionedWall {
     }
 }
 
-#[test]
-fn unavailable_current_chunk_clears_retained_axis_collisions_without_disconnect() {
-    let predicted_world = ChunkVersionedWall(1);
-    let (mut physics, frame) = collided_prediction(&predicted_world);
-    let corrected_tick = physics.state().unwrap().tick;
-    let confirmed = frame.samples.last().unwrap().position;
-    let mut ticker = ticker_with_samples(frame.samples);
-    let identities = admit_all(&mut ticker);
-    assert!(
-        identities
-            .into_iter()
-            .all(|identity| ticker.acknowledge_physics_send(identity))
-    );
-
-    reconcile_candidate_physics_correction(
-        &mut ticker,
-        &mut physics,
-        confirmed,
-        corrected_tick,
-        true,
-        PhysicsCorrectionMode::ReplayIfRetained,
-        &EvictedWorld,
-    )
-    .unwrap();
-
-    assert!(ticker.physics_is_authorized());
-    assert!(physics.is_active());
-    assert!(!physics.state().unwrap().collisions.z);
-}
-
 struct ClimbableWall(VersionedWall);
 
 impl CollisionWorld for ClimbableWall {
@@ -465,39 +334,6 @@ fn a_correction_without_velocity_keeps_the_ladder_climb() {
     assert!(next.blocked.is_none(), "{:?}", next.blocked);
     let climbed = physics.state().unwrap().position.y - corrected_y;
     assert!((climbed - 0.2).abs() < 1.0e-6, "{climbed}");
-}
-
-#[test]
-fn transport_restore_does_not_confirm_a_tick_before_send_success() {
-    let world = VersionedWall(1);
-    let (mut physics, frame) = collided_prediction(&world);
-    let corrected_tick = physics.state().unwrap().tick;
-    let confirmed = frame.samples.last().unwrap().position;
-    let mut ticker = ticker_with_samples(frame.samples);
-    assert!(
-        flush_player_auth_inputs(
-            &mut ticker,
-            usize::MAX,
-            Some(evidence_context()),
-            |_identity, _packet| Err("full"),
-        )
-        .is_err()
-    );
-    ticker.note_full_restore();
-
-    reconcile_candidate_physics_correction(
-        &mut ticker,
-        &mut physics,
-        confirmed,
-        corrected_tick,
-        true,
-        PhysicsCorrectionMode::ReplayIfRetained,
-        &world,
-    )
-    .unwrap();
-
-    assert!(ticker.physics_is_authorized());
-    assert!(!physics.state().unwrap().collisions.z);
 }
 
 #[test]
@@ -692,7 +528,7 @@ fn knockback_overlays_evolve_identically_through_a_confirming_correction() {
     let build_twin = |world: &VersionedWall| {
         let mut physics = LocalPhysicsController::default();
         physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);
-        physics.advance_with_context(
+        let frame = physics.advance_with_context(
             Duration::from_millis(100),
             forward_physics_input(),
             PhysicsSampleContext::default(),
@@ -700,17 +536,17 @@ fn knockback_overlays_evolve_identically_through_a_confirming_correction() {
         );
         // Pending for the next tick: a newer impulse supersedes nothing here.
         physics.queue_server_motion([0.5, 6.0, 0.125], 103);
-        physics
+        (physics, ticker_with_samples(frame.samples))
     };
     let world = VersionedWall(1);
-    let mut corrected = build_twin(&world);
-    let mut untouched = build_twin(&world);
+    let (mut corrected, mut ticker) = build_twin(&world);
+    let (mut untouched, _) = build_twin(&world);
     let network_position = corrected.network_position().unwrap();
     let tick = corrected.state().unwrap().tick;
     let on_ground = corrected.state().unwrap().on_ground;
 
     let reconciled = reconcile_committed_correction(
-        &mut ticker_with_samples([]),
+        &mut ticker,
         &mut corrected,
         network_position,
         tick,
@@ -719,7 +555,16 @@ fn knockback_overlays_evolve_identically_through_a_confirming_correction() {
         &world,
     )
     .expect("a confirming correction cannot fault");
-    assert_eq!(reconciled, None);
+    assert!(
+        matches!(
+            reconciled,
+            Some(PhysicsCorrectionOutcome::Replayed {
+                replayed_ticks: 0,
+                ..
+            })
+        ),
+        "only the impulse asks for a rewind, and no tick follows it: {reconciled:?}"
+    );
 
     let corrected_frame = corrected.advance_with_context(
         Duration::from_millis(50),
@@ -924,8 +769,6 @@ fn a_correction_restores_the_server_velocity_even_when_the_position_matches() {
             ..
         })
     ));
-    let retained = physics.retained_state(corrected.tick).unwrap();
-    assert_eq!(retained.velocity, sim::Vec3::new(0.0, 0.5, 0.0));
     assert!(
         physics.state().unwrap().position.y > uncorrected_final.y + 0.5,
         "the replay must follow the restored upward motion"
@@ -1032,7 +875,7 @@ fn a_late_server_motion_replays_from_its_tick_into_current_prediction() {
     let after = late.state().unwrap();
     assert_eq!(after.tick, 103);
     assert!(after.position.x > before.x + 0.3, "{:?}", after.position);
-    assert_eq!(Some(after), on_time.state());
+    assert_replayed_state(&late, &on_time);
 }
 
 /// A motion older than the replay horizon clamps to the oldest retained frame.
@@ -1070,7 +913,7 @@ fn review_wall_jump_correction_keeps_ordinary_upward_momentum() {
     )
     .unwrap();
     assert_eq!(physics.state().unwrap().velocity.y, retained.velocity.y);
-    assert!(!physics.state().unwrap().collisions.z);
+    assert!(physics.state().unwrap().collisions.z);
 }
 
 /// Replayed and snapped corrections keep an action flag latched for the next tick, as vanilla's

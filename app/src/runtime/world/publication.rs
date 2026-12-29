@@ -31,6 +31,9 @@ use {
     session_world::visibility::AppMetrics,
 };
 
+#[cfg(test)]
+mod tests;
+
 const MISSING_PUBLICATION_PERMIT_ERROR: &str =
     "world stream produced a render update without the required publication permit";
 
@@ -305,7 +308,9 @@ pub(crate) fn drive_world_stream(
                         if urgent {
                             ChunkUploadPriority::urgent()
                         } else {
-                            ChunkUploadPriority::from_camera(key, camera_position)
+                            ChunkUploadPriority::new(
+                                stream.removal_distance_squared(key, camera_position.to_array()),
+                            )
                         },
                         ChunkUploadToken {
                             generation,

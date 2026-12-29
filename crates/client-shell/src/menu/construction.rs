@@ -143,9 +143,8 @@ impl MenuRuntime {
                 gui_scale_preference: gui_scale
                     .filter(|scale| *scale > 0)
                     .map(|scale| scale.clamp(1, 4)),
-                gui_scale_offset: saved_video_settings.gui_scale_offset,
-                gui_scale_display_offset: saved_video_settings.gui_scale_offset,
-                gui_scale_choices: initial.gui_scale_choices,
+                gui_scale: saved_video_settings.gui_scale,
+                desktop_scale: None,
                 fullscreen: saved_video_settings.fullscreen,
                 fullscreen_change: saved_video_settings.fullscreen.then_some(true),
                 video_settings_writer: None,
@@ -224,6 +223,7 @@ impl MenuRuntime {
                 player_skin,
                 dressing_room: initial.dressing_room,
                 dressing_room_worker: None,
+                focused_cosmetic: None,
                 skin_update_pending: false,
                 skin_outbound: None,
                 skin_packet_pending: None,

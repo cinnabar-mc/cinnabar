@@ -156,6 +156,8 @@ pub struct LocalMovementEffectTimeline {
     session_generation: u64,
     last_sequence: Option<u64>,
     active: [Option<ActiveEffect>; TRACKED_EFFECT_COUNT],
+    /// The strength and remaining ticks of every known effect in force, by wire id.
+    in_force: std::collections::BTreeMap<i32, (i32, Option<u32>)>,
     diagnostics: MovementEffectDiagnostics,
     recent_mining: [(MiningEffects, MiningEffects); super::MAX_LOCAL_PHYSICS_TICKS_PER_FRAME],
     recent_tick_count: usize,
@@ -167,8 +169,15 @@ impl LocalMovementEffectTimeline {
         self.session_generation = session_generation;
         self.last_sequence = None;
         self.active = [None; TRACKED_EFFECT_COUNT];
+        self.in_force.clear();
         self.diagnostics = MovementEffectDiagnostics::default();
         self.begin_frame();
+    }
+
+    /// Whether the client knows the effect and the action of `event`. Any other changes nothing.
+    pub(crate) fn takes(event: &ActorEffectEvent) -> bool {
+        Effect::from_wire(event.effect_id).is_some()
+            && !matches!(event.action, ActorEffectAction::Unknown(_))
     }
 
     pub fn apply(&mut self, session_generation: u64, sequence: u64, event: ActorEffectEvent) {
@@ -182,6 +191,22 @@ impl LocalMovementEffectTimeline {
             return;
         }
         self.last_sequence = Some(sequence);
+        if !Self::takes(&event) {
+            self.diagnostics.unknown_effect_or_action =
+                self.diagnostics.unknown_effect_or_action.saturating_add(1);
+            return;
+        }
+        let remaining = u32::try_from(event.duration_ticks).ok();
+        match event.action {
+            ActorEffectAction::Add | ActorEffectAction::Update if remaining != Some(0) => {
+                self.in_force
+                    .insert(event.effect_id, (event.amplifier, remaining));
+            }
+            ActorEffectAction::Unknown(_) => {}
+            _ => {
+                self.in_force.remove(&event.effect_id);
+            }
+        }
 
         let Some(effect) = TrackedEffect::from_protocol_id(event.effect_id) else {
             self.diagnostics.unknown_effect_or_action =
@@ -214,11 +239,15 @@ impl LocalMovementEffectTimeline {
                         sequence,
                     });
             }
-            ActorEffectAction::Unknown(_) => {
-                self.diagnostics.unknown_effect_or_action =
-                    self.diagnostics.unknown_effect_or_action.saturating_add(1);
-            }
+            ActorEffectAction::Unknown(_) => {}
         }
+    }
+
+    /// The strength of an effect in force, whether or not movement reads it.
+    pub(crate) fn strength(&self, effect_id: i32) -> Option<i32> {
+        self.in_force
+            .get(&effect_id)
+            .map(|(amplifier, _)| *amplifier)
     }
 
     /// Wire amplifiers of the effects that scale destroy speed.
@@ -272,7 +301,7 @@ impl LocalMovementEffectTimeline {
         }
     }
 
-    fn current_snapshot(&self) -> MovementEffects {
+    pub(crate) fn current_snapshot(&self) -> MovementEffects {
         MovementEffects {
             jump_boost: self.active[TrackedEffect::JumpBoost.index()]
                 .map(|effect| effect.amplifier),
@@ -289,6 +318,13 @@ impl LocalMovementEffectTimeline {
     }
 
     fn consume_successful_tick(&mut self) {
+        self.in_force.retain(|_, (_, remaining)| {
+            let Some(remaining) = remaining else {
+                return true;
+            };
+            *remaining = remaining.saturating_sub(1);
+            *remaining > 0
+        });
         let before = self.mining_effects();
         for active in &mut self.active {
             let Some(effect) = active else {
@@ -378,6 +414,31 @@ mod tests {
         timeline.apply(1, 4, event);
         timeline.begin_session(2);
         assert!(timeline.snapshot().is_empty());
+    }
+
+    /// Servers can send any id, so one no client knows is not kept, and changes nothing a rewind
+    /// is asked for.
+    #[test]
+    fn an_unknown_effect_is_never_in_force() {
+        let mut timeline = LocalMovementEffectTimeline::default();
+        timeline.begin_session(1);
+        for (sequence, effect_id) in (1..).zip([-1, 1_000, i32::MAX, Effect::Speed.wire_value()]) {
+            let event = ActorEffectEvent {
+                dimension: 0,
+                actor_runtime_id: 1,
+                action: ActorEffectAction::Add,
+                effect_id,
+                amplifier: 1,
+                particles: false,
+                ambient: false,
+                duration_ticks: -1,
+                tick: 90,
+            };
+            timeline.apply(1, sequence, event);
+            let known = Effect::from_wire(effect_id).is_some();
+            assert_eq!(timeline.strength(effect_id), known.then_some(1));
+        }
+        assert_eq!(timeline.in_force.len(), 1);
     }
 
     #[test]

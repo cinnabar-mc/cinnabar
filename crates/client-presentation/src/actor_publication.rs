@@ -620,7 +620,11 @@ pub fn prepare_actor_render_frame(
                 .append_models(&mut pending.batch, hand_light, (step.partial_tick, glint))
                 .then_some(fov)
         });
-    if params.hand_scene.model_layers() != model_fov {
+    let player_models = hand_source.as_ref().map_or(0, |source| source.models.len());
+    if params.hand_scene.model_layers() != model_fov
+        || params.hand_scene.player_model_count != player_models
+    {
+        params.hand_scene.player_model_count = player_models;
         params.hand_scene.set_model_layers(model_fov);
     }
     let retained_source = hand_keyed.as_ref().is_some_and(|keyed| keyed.retained);

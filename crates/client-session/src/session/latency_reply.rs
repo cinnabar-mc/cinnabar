@@ -12,12 +12,21 @@ impl<P> NetworkHandle<P> {
 
     /// Retains one committed echo until the outbound FIFO has room.
     pub fn send_latency_reply(&self, creation_time: u64) -> Result<(), BatchSendError> {
+        self.send_control_reply(|| Some(protocol::network_stack_latency_reply(creation_time)))
+    }
+
+    /// Sends the reply `build` returns in the order of the control it answers, retaining it like a
+    /// latency echo. `Full` leaves `build` uncalled, so it may end the action it answers.
+    pub fn send_control_reply(
+        &self,
+        build: impl FnOnce() -> Option<protocol::Packet>,
+    ) -> Result<(), BatchSendError> {
         let mut pending = self
             .pending_latency_reply
             .lock()
             .expect("latency reply lock");
         self.flush_latency_reply_locked(&mut pending)?;
-        *pending = Some(protocol::network_stack_latency_reply(creation_time));
+        *pending = build();
         match self.flush_latency_reply_locked(&mut pending) {
             Err(BatchSendError::Full) => Ok(()),
             result => result,
@@ -156,6 +165,28 @@ mod tests {
             .unwrap();
         assert_probe(&mut receiver, 4);
         assert_eq!(handle.pending_command_count(), 0);
+    }
+
+    /// Building a reply may consume the state it answers, so a refused one must stay unbuilt.
+    #[test]
+    fn a_reply_is_built_only_once_it_can_be_kept() {
+        let (handle, mut receiver) = handle();
+        handle
+            .send_packet(protocol::network_stack_latency_reply(1))
+            .unwrap();
+        handle.send_latency_reply(2).unwrap();
+        assert!(matches!(
+            handle.send_control_reply(|| panic!("the queue refused this reply")),
+            Err(BatchSendError::Full)
+        ));
+        assert_probe(&mut receiver, 1);
+        handle
+            .send_control_reply(|| Some(protocol::network_stack_latency_reply(3)))
+            .unwrap();
+        assert_probe(&mut receiver, 2);
+        handle.send_control_reply(|| None).unwrap();
+        assert!(!handle.has_pending_latency_reply());
+        assert_probe(&mut receiver, 3);
     }
 
     /// A full frame submits its reserved delimiter without losing the retained reply.

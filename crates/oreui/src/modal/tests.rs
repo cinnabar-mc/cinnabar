@@ -15,7 +15,9 @@ fn option_modal() -> Modal<'static> {
                 picture: None,
                 selected: false,
                 enabled: true,
-                action: Some(MenuAction::SettingsScale(-1)),
+                action: Some(MenuAction::SettingsScale(
+                    ui::GuiScalePercent::new(75).unwrap(),
+                )),
             },
             MenuItem {
                 label: "100%",
@@ -23,7 +25,7 @@ fn option_modal() -> Modal<'static> {
                 picture: None,
                 selected: true,
                 enabled: true,
-                action: Some(MenuAction::SettingsScale(0)),
+                action: Some(MenuAction::SettingsScale(ui::GuiScalePercent::DEFAULT)),
             },
         ],
         body: Cow::Borrowed(""),
@@ -109,8 +111,10 @@ fn gamepad_picker_keeps_back_dismissal_but_hides_the_pointer_close_button() {
         assert!(hits.iter().any(|(action, bounds)| {
             *action == close && bounds.contains(ui::UiPoint::new(1.0, 1.0).unwrap())
         }));
-        assert!(focus.contains(&MenuAction::SettingsScale(-1)));
-        assert!(focus.contains(&MenuAction::SettingsScale(0)));
+        assert!(focus.contains(&MenuAction::SettingsScale(
+            ui::GuiScalePercent::new(75).unwrap()
+        )));
+        assert!(focus.contains(&MenuAction::SettingsScale(ui::GuiScalePercent::DEFAULT)));
     }
 }
 
@@ -135,7 +139,7 @@ fn account_list_modal(labels: &[String]) -> Modal<'_> {
         buttons: vec![(
             "Add account".into(),
             Variant::Primary,
-            Some(MenuAction::SettingsScale(0)),
+            Some(MenuAction::SettingsScale(ui::GuiScalePercent::DEFAULT)),
         )],
         close: Some(MenuAction::DismissDialog),
     }
@@ -163,7 +167,7 @@ fn short_viewports_keep_at_least_one_whole_focused_row_and_fit_panel() {
     );
     let tray = hits
         .iter()
-        .find(|(action, _)| *action == MenuAction::SettingsScale(0))
+        .find(|(action, _)| *action == MenuAction::SettingsScale(ui::GuiScalePercent::DEFAULT))
         .expect("tray button hit")
         .1;
     assert!(tray.max().y() <= size[1], "tray overflowed: {tray:?}");

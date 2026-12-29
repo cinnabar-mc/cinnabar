@@ -23,9 +23,11 @@ const STANDARD_CATALOG_MODELS: [&str; 2] =
     ["geometry.humanoid.custom", "geometry.humanoid.customSlim"];
 /// The catalog model a model-free source names; `None` inside means the default model applies.
 type CatalogKey = Option<Box<str>>;
-// A pending replacement may coexist with one fully ready appearance per admitted player.
+// A pending replacement may coexist with one fully ready appearance per admitted player. Sources
+// have no byte bound: the roster already holds them, and a refused one leaves its player undrawn.
 const MAX_SOURCES: usize = super::super::MAX_ANIMATED_ACTORS * 2;
-const SOURCE_BYTES: usize = protocol::MAX_PLAYER_LIST_SKIN_BYTES * 2;
+/// Source bytes each worker memo keeps for sharing equal content; past it the oldest are evicted.
+pub(crate) const MAX_MEMO_SOURCE_BYTES: usize = 64 * 1024 * 1024;
 const MESH_BYTES: usize = render_model::MAX_ACTOR_CATALOG_VERTEX_BYTES * 2;
 
 #[derive(Debug)]
@@ -79,7 +81,6 @@ pub(crate) struct SkinPreparationQueue {
     in_flight: usize,
     cancelled: Arc<AtomicBool>,
     frame: u64,
-    source_bytes: usize,
     mesh_bytes: usize,
 }
 
@@ -99,7 +100,6 @@ impl Default for SkinPreparationQueue {
             in_flight: 0,
             cancelled: Arc::new(AtomicBool::new(false)),
             frame: 0,
-            source_bytes: 0,
             mesh_bytes: 0,
         }
     }
@@ -156,7 +156,6 @@ impl SkinPreparationQueue {
             if entry.seen >= oldest || entry.outcome.is_none() || entry.in_flight_references > 0 {
                 return true;
             }
-            self.source_bytes -= entry.source.byte_len();
             if let Some(id) = entry.allocation {
                 let allocation = self
                     .allocations
@@ -191,9 +190,7 @@ impl SkinPreparationQueue {
             entry.seen = self.frame;
             return entry.outcome.is_some();
         }
-        if self.entries.len() >= MAX_SOURCES
-            || self.source_bytes.saturating_add(source.byte_len()) > SOURCE_BYTES
-        {
+        if self.entries.len() >= MAX_SOURCES {
             return false;
         }
         // Only an already prepared catalog model resolves here; cold ones take the worker path.
@@ -220,9 +217,8 @@ impl SkinPreparationQueue {
         false
     }
 
-    /// Charges a new pending entry against the retained source budget.
+    /// Retains a new pending entry.
     fn admit(&mut self, source: &Arc<SkinGeometrySource>) {
-        self.source_bytes += source.byte_len();
         self.entries.insert(
             Arc::as_ptr(source) as usize,
             Entry {

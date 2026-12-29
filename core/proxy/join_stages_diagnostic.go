@@ -97,10 +97,12 @@ func withDiagnosticDialStages(ctx context.Context, network minecraft.Network, di
 		}
 		return network
 	case localNetherNetNetwork:
-		network.Dialer = withDiagnosticNegotiation(ctx, network.Dialer)
-		return network
-	case minecraft.NetherNet: // LAN discovery, which offers no way to see its offer or gathering start
-		network.Dialer.Log = joinprofile.StageLogger(ctx, network.Dialer.Log, netherNetStages)
+		if network.status == nil {
+			// LAN discovery exposes neither the offer nor the start of gathering.
+			network.Dialer.Log = joinprofile.StageLogger(ctx, network.Dialer.Log, netherNetStages)
+		} else {
+			network.Dialer = withDiagnosticNegotiation(ctx, network.Dialer)
+		}
 		return network
 	case scopedNetherNetNetwork:
 		network.logger = joinprofile.StageLogger(ctx, network.logger, netherNetStages)

@@ -417,7 +417,6 @@ impl PlayerInventoryLedger {
             }
             CreativeDestination::Drop => None,
         };
-        self.check_surfaces(std::iter::once(Cell::CreatedOutput).chain(target))?;
         if let Some(target) = target
             && self.view().get(target).is_some()
         {
@@ -486,7 +485,6 @@ impl PlayerInventoryLedger {
                 },
             ],
             personal_generation,
-            requires_distinct_stack_ids: true,
             registry_bound_merge: false,
         })
     }
