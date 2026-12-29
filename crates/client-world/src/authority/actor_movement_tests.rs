@@ -77,29 +77,50 @@ fn movement(x: Option<f32>, forced: bool) -> ActorMoveEvent {
 }
 
 #[test]
-fn forced_actor_move_interpolates_below_half_a_block_and_snaps_at_the_boundary() {
-    for player in [false, true] {
-        for x in [f32::from_bits(0.5_f32.to_bits() - 1), 0.5] {
-            let mut authority = authority(player, true);
+fn a_teleported_player_eases_below_half_a_block_and_snaps_from_there() {
+    for x in [f32::from_bits(0.5_f32.to_bits() - 1), 0.5] {
+        let mut authority = authority(true, true);
+        authority
+            .apply_ordered_event(
+                WorldEvent::Actor(ActorEvent::Move(movement(Some(x), true))),
+                Some(2),
+            )
+            .unwrap();
+        if x < 0.5 {
+            assert_eq!(authority.actor(2).unwrap().position[0], 0.0);
+            authority.advance_actor_interpolation_ticks(1);
+            assert_eq!(authority.actor(2).unwrap().position[0], x * (1.0 / 3.0));
+        } else {
+            assert_eq!(authority.actor(2).unwrap().position[0], x);
+        }
+    }
+}
+
+/// A teleport moves any other actor a third of the way per tick, near or far, with or without
+/// terrain at its target.
+#[test]
+fn a_teleported_mob_eases_over_any_distance() {
+    for loaded in [false, true] {
+        for x in [0.3, 9.0, 300.0] {
+            let mut authority = authority(false, loaded);
             authority
                 .apply_ordered_event(
                     WorldEvent::Actor(ActorEvent::Move(movement(Some(x), true))),
                     Some(2),
                 )
                 .unwrap();
-            if x < 0.5 {
-                assert_eq!(authority.actor(2).unwrap().position[0], 0.0);
-                authority.advance_actor_interpolation_ticks(1);
-                assert_eq!(authority.actor(2).unwrap().position[0], x * (1.0 / 3.0));
-            } else {
-                assert_eq!(authority.actor(2).unwrap().position[0], x);
-            }
+            assert!(!authority.actor(2).unwrap().teleported);
+            assert_eq!(authority.actor(2).unwrap().position[0], 0.0);
+            authority.advance_actor_interpolation_ticks(1);
+            assert_eq!(authority.actor(2).unwrap().position[0], x * (1.0 / 3.0));
+            authority.advance_actor_interpolation_ticks(2);
+            assert_eq!(authority.actor(2).unwrap().position[0], x);
         }
     }
 }
 
 #[test]
-fn minecart_late_base_preserves_spawn_origin_and_half_block_teleport_boundary() {
+fn minecart_late_base_preserves_spawn_origin_through_a_teleport() {
     for late in [false, true] {
         let mut authority = authority(false, true);
         let registry = || {
@@ -156,12 +177,8 @@ fn minecart_late_base_preserves_spawn_origin_and_half_block_teleport_boundary() 
         authority
             .apply_ordered_event(WorldEvent::Actor(ActorEvent::Move(movement)), Some(4))
             .unwrap();
+        authority.advance_actor_interpolation_ticks(3);
         let actor = authority.actor(2).unwrap();
-        assert!(
-            actor.teleported,
-            "half-block movement must snap, late {late}"
-        );
-        assert_eq!(actor.interpolation_ticks_remaining, 0);
         assert_eq!(actor.native_position()[1].to_bits(), (-31.5_f32).to_bits());
     }
 }
@@ -169,7 +186,7 @@ fn minecart_late_base_preserves_spawn_origin_and_half_block_teleport_boundary() 
 #[test]
 fn ordinary_moves_snap_only_when_the_target_column_is_absent() {
     for loaded in [false, true] {
-        let mut authority = authority(false, loaded);
+        let mut authority = authority(true, loaded);
         authority
             .apply_ordered_event(
                 WorldEvent::Actor(ActorEvent::Move(movement(Some(1.0), false))),
@@ -185,7 +202,7 @@ fn ordinary_moves_snap_only_when_the_target_column_is_absent() {
 
 #[test]
 fn partial_forced_updates_measure_from_the_latest_decoded_target() {
-    let mut authority = authority(false, true);
+    let mut authority = authority(true, true);
     authority
         .apply_ordered_event(
             WorldEvent::Actor(ActorEvent::Move(movement(Some(1.0), false))),

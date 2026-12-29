@@ -386,12 +386,14 @@ fn cosmetic_swipe_does_not_jump_to_the_pressed_tile() {
         .resource::<UiPresentationResource>()
         .menu_action_bounds(action)
         .unwrap();
-    let filter = app
+    let tabs = app
         .world()
         .resource::<UiPresentationResource>()
-        .menu_action_bounds(MenuAction::DressingRoom(Action::ToggleCosmeticFilter))
+        .menu_action_bounds(MenuAction::DressingRoom(Action::SetCosmeticCategory(
+            launcher::dressing_room::CosmeticCategory::Head,
+        )))
         .unwrap();
-    let delta = initial.min().y() - filter.min().y() + initial.height() * 0.5;
+    let delta = initial.min().y() - tabs.max().y() + initial.height() * 0.5;
     app.world_mut()
         .resource_mut::<UiPresentationResource>()
         .scroll_menu(

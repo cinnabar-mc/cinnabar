@@ -49,6 +49,8 @@ pub struct RasterState {
     pub actor_fragment: Option<&'static str>,
     /// Optional separate module holding the fragment entry point.
     pub fragment_source: Option<String>,
+    /// Optional blend replacing the actor material's own in the actor raster fixture.
+    pub actor_blend: Option<wgpu::BlendState>,
     /// Optional dissolve companion, rendered with its independent coverage parameter.
     pub actor_companion: Option<render_model::ActorMaterial>,
     /// Optional material class words for the actor raster fixture; zeros bind when absent.
@@ -86,6 +88,7 @@ impl Default for RasterState {
             clear_color: CLEAR_COLOR,
             actor_fragment: None,
             fragment_source: None,
+            actor_blend: None,
             actor_companion: None,
             actor_class: None,
             depth_target: None,

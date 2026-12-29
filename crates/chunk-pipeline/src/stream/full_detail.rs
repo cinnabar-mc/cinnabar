@@ -362,7 +362,7 @@ impl WorldStream {
         }
     }
 
-    /// Relights and remeshes every section a column already holds.
+    /// Relights every section a column already holds and remeshes those not yet published as air.
     fn refresh_full_detail_column(&mut self, column: ChunkKey) {
         let keys: Vec<SubChunkKey> = self
             .residency
@@ -371,7 +371,9 @@ impl WorldStream {
             .chain(self.residency.known_air.column(column))
             .copied()
             .collect();
-        self.mark_changed_sources(keys, Instant::now());
+        self.mark_unchanged_sources(keys, Instant::now());
+        // Removals queued while the column was far may still await credit.
+        self.prioritize_air_column(column);
         self.note_near_drawn(column);
     }
 

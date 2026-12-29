@@ -155,7 +155,7 @@ fn oversized_compressed_sources_and_declared_members_are_rejected() {
         parse_skin_pack(&vec![0; resource_pack::MAX_ARCHIVE_BYTES + 1]),
         Err(SkinImportError::TooLarge)
     ));
-    let oversized = vec![0; resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1];
+    let oversized = vec![0; resource_pack::MAX_INLINE_TEXTURE_BYTES as usize + 1];
     let bytes = archive(&[
         ("manifest.json", &manifest()),
         (

@@ -14,8 +14,7 @@ impl MenuRuntime {
             ),
             SettingId::GuiScale => {
                 self.display.gui_scale_preference = None;
-                self.display.gui_scale_offset = defaults.gui_scale_offset;
-                self.display.gui_scale_display_offset = defaults.gui_scale_offset;
+                self.display.gui_scale = defaults.gui_scale;
             }
             _ => {
                 let before = self.preferences.session_overrides.len();
@@ -64,8 +63,7 @@ impl MenuRuntime {
         {
             let defaults = launcher_host::video_settings::SavedVideoSettings::default();
             self.display.gui_scale_preference = None;
-            self.display.gui_scale_offset = defaults.gui_scale_offset;
-            self.display.gui_scale_display_offset = defaults.gui_scale_offset;
+            self.display.gui_scale = defaults.gui_scale;
             if SettingId::FullScreen
                 .definition()
                 .reset_group

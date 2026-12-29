@@ -48,8 +48,8 @@ pub(super) fn draw(
     let list = [
         left,
         list_top,
-        (right + canvas.r(SCROLLBAR_GUTTER)).min(width),
-        height - space(canvas, 2),
+        (right + canvas.r(SCROLLBAR_GUTTER)).min(width).max(left),
+        (height - space(canvas, 2)).max(list_top),
     ];
     let region = canvas.begin_focus_region(
         focus::CONTENT,
@@ -247,5 +247,22 @@ mod tests {
             assert!(offered.contains(&MenuAction::Replays(Action::Open(index))));
             assert!(offered.contains(&MenuAction::Replays(Action::Delete(index))));
         }
+    }
+
+    #[test]
+    fn the_library_paints_in_a_short_window_at_200_percent_scale() {
+        let view = MenuView::new(true, "Test".into());
+        let metrics = ui_engine::text_metrics::TextMetrics::for_modifier(
+            ui::DpiScale::new(1.0).unwrap(),
+            ui::DesktopGuiScale::for_window([640, 120]),
+            ui::GuiScaleModifier::Percent(
+                ui::GuiScalePercent::new(ui::GuiScalePercent::MAX).unwrap(),
+            ),
+        );
+        paint(Default::default(), |canvas| {
+            canvas.metrics = metrics;
+            canvas.rem = metrics.gui_scale * crate::theme::GUI_PIXELS_PER_REM;
+            draw(canvas, &view, [640.0, 120.0]).unwrap();
+        });
     }
 }

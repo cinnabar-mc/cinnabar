@@ -654,9 +654,13 @@ pub(crate) fn hover_text(
         "§f"
     };
     let mut text = format!("{italic}{color}{}§r", name.as_deref().unwrap_or_default());
-    for line in display.lore {
+    for line in display.lore.iter() {
+        // A label lays out no more than this, so later lines could never show.
+        if text.len() >= ui::UiLimits::MAX_LAYOUT_TEXT_BYTES {
+            break;
+        }
         text.push_str("\n§5§o");
-        text.push_str(&line);
+        text.push_str(line);
     }
     text.push_str("§r§r");
     text

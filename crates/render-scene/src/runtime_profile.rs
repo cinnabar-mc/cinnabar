@@ -309,7 +309,8 @@ impl RuntimeStageProfiler {
     }
 
     /// Whether either aggregate profiling or gameplay attribution needs stage spans.
-    fn active(&self) -> bool {
+    #[must_use]
+    pub fn active(&self) -> bool {
         self.state.enabled || self.state.slow.is_some()
     }
 

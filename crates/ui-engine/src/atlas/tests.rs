@@ -329,7 +329,7 @@ fn large_local_images_publish_metadata_without_reading_on_the_requesting_thread(
     let root = Arc::new(MemoryPack::default());
     let key = "textures/ui/large_local";
     let mut encoded = png(2, 3);
-    encoded.resize(MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    encoded.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     root.write(&format!("{key}.png"), encoded);
     let mut atlas = ServerAtlas::new(&[], None, 1).with_fallbacks(Some(root), None);
     LOCAL_READS.with(|reads| reads.borrow_mut().clear());
@@ -378,7 +378,7 @@ fn large_noise() -> (image::RgbaImage, Vec<u8>) {
         .write_to(&mut encoded, image::ImageFormat::Png)
         .unwrap();
     let encoded = encoded.into_inner();
-    assert!(encoded.len() as u64 > resource_pack::MAX_PACK_TEXTURE_BYTES);
+    assert!(encoded.len() as u64 > resource_pack::MAX_INLINE_TEXTURE_BYTES);
     (pixels, encoded)
 }
 
@@ -438,7 +438,7 @@ fn ui_images_larger_than_the_small_texture_limit_remain_readable() {
 #[test]
 fn small_winning_source_remains_readable_above_large_lower_layers_at_the_budget_boundary() {
     let mut large = png(1, 1);
-    large.resize(MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    large.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     let source = source(Arc::from(large.clone())).unwrap();
     let key = "textures/ui/winning";
     let lower = [(format!("{key}.png"), large)];
@@ -543,7 +543,7 @@ fn a_host_without_workers_completes_large_images_inline() {
     let root = Arc::new(MemoryPack::default());
     let local = "textures/ui/large_local";
     let mut encoded = png(2, 3);
-    encoded.resize(MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    encoded.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     root.write(&format!("{local}.png"), encoded);
     let mut atlas = ServerAtlas::new(&[], None, 1)
         .with_fallbacks(Some(root), None)

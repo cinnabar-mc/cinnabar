@@ -38,6 +38,7 @@ anyhow.workspace = true
 base64 = "0.22"
 bridge = { path = "../bridge" }
 bytes.workspace = true
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

@@ -13,6 +13,7 @@ use bevy::{
 use meshing::{ChunkBiomeTintIdentity, ChunkMesh, PackedBiomeRecord};
 use render_api::{PublicationAllowance, PublicationServiceConfig};
 use render_model::DroppedItemSprite;
+use render_scene::DroppedItemScene;
 use std::{sync::Arc, time::Instant};
 use world::SubChunkKey;
 use {
@@ -25,7 +26,6 @@ use {
         ChunkRenderQueue, ChunkUploadAcknowledgements, ChunkUploadPriority, ChunkUploadToken,
     },
 };
-use {render_model::MAX_DROPPED_ITEM_INSTANCES, render_scene::DroppedItemScene};
 
 #[derive(Resource, Default)]
 struct QueuedItemWitness(usize);
@@ -375,12 +375,13 @@ fn terrain_handoff_prunes_unreferenced_keys_and_resets_sessions() {
 }
 
 #[test]
-fn terrain_and_ordinary_items_share_the_gpu_instance_capacity() {
+fn terrain_and_ordinary_items_grow_the_gpu_instance_buffer() {
+    let count = 1_025;
     let mut app = fixture();
     app.world_mut().resource_mut::<DroppedItemScene>().publish(
         1,
         Arc::from([]),
-        &vec![instance(); MAX_DROPPED_ITEM_INSTANCES],
+        &vec![instance(); count],
         &[],
         &[],
         1.0,
@@ -395,11 +396,11 @@ fn terrain_and_ordinary_items_share_the_gpu_instance_capacity() {
                     visible: true,
                     transitions: Arc::from([])
                 };
-                MAX_DROPPED_ITEM_INSTANCES
+                count
             ],
         );
     settle_publication_noop_frame(&mut app);
-    assert_eq!(draw_count(&app), MAX_DROPPED_ITEM_INSTANCES);
+    assert_eq!(draw_count(&app), 2 * count);
     app.world_mut().resource_mut::<DroppedItemScene>().clear();
     settle_publication_noop_frame(&mut app);
     assert_eq!(draw_count(&app), 0);
@@ -471,4 +472,46 @@ fn a_settled_item_is_neither_extracted_nor_uploaded_until_it_changes() {
     }
     lit.block_level = 2;
     assert!(frame(&mut app, lit) > first);
+}
+
+#[test]
+fn failed_instance_growth_keeps_the_first_drops_and_retries_the_same_scene() {
+    let mut world = super::upload_tests::item_world();
+    let mut prepare = IntoSystem::into_system(prepare_items);
+    prepare.initialize(&mut world);
+    let original = &world.resource::<ItemGpu>().instance_buffer;
+    let capacity = original.size() as usize / size_of::<GpuItemInstance>();
+    let original = original.id();
+    let mut copies = vec![instance(); capacity + 1];
+    copies[0].world_from_item[0][3] = 10.0;
+    world.resource_mut::<DroppedItemScene>().publish(
+        1,
+        Arc::from([DroppedItemModel::Sprite(DroppedItemSprite {
+            width: 1,
+            height: 1,
+            rgba8: Arc::from([255; 4]),
+        })]),
+        &copies,
+        &[],
+        &[],
+        1.0,
+    );
+    {
+        let _failure = crate::gpu_allocation::inject(|label, _| label == "dropped item instances");
+        prepare.run((), &mut world).unwrap();
+        let gpu = world.resource::<ItemGpu>();
+        assert_eq!(gpu.instance_buffer.id(), original);
+        assert_eq!(gpu.draws.len(), capacity);
+        assert_eq!(gpu.instance_scratch[0].rows[0][3], 10.0);
+    }
+    for _ in 0..crate::gpu_allocation::MIN_RETRY_FRAMES {
+        prepare.run((), &mut world).unwrap();
+    }
+    let gpu = world.resource::<ItemGpu>();
+    assert_eq!(gpu.draws.len(), copies.len());
+    let grown = gpu.instance_buffer.id();
+    assert_ne!(grown, original);
+    world.resource_mut::<DroppedItemScene>().instances = Arc::from(&copies[..1]);
+    prepare.run((), &mut world).unwrap();
+    assert_eq!(world.resource::<ItemGpu>().instance_buffer.id(), grown);
 }

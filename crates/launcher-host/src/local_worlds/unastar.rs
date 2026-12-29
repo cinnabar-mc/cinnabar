@@ -49,6 +49,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CAPABILITIES_BYTES: usize = 16 * 1024;
 const FLAT: &str = "super_flat";
 const BEDROCK: &str = "bedrock";
+const JAVA: &str = "java";
 
 #[derive(Debug, Deserialize)]
 struct Capabilities {
@@ -63,8 +64,23 @@ struct Capabilities {
     transports: Vec<String>,
 }
 
-/// Managed releases must support both world types regardless of the save being opened.
-fn validate_managed(binary: &Path, cancel: &Cancel) -> Result<(), WorldError> {
+impl Capabilities {
+    /// Generator names must match the server's spelling exactly.
+    fn supports(&self, kind: &str) -> bool {
+        self.generators.iter().any(|name| name == kind)
+    }
+
+    /// The Infinite default follows launcher preference, regardless of the server's list order.
+    fn normal_generator(&self) -> &'static str {
+        [JAVA, BEDROCK]
+            .into_iter()
+            .find(|kind| self.supports(kind))
+            .unwrap_or(FLAT)
+    }
+}
+
+/// Returns the Infinite default for a compatible build that can still open Bedrock and Flat saves.
+fn validate_managed(binary: &Path, cancel: &Cancel) -> Result<&'static str, WorldError> {
     let binary =
         std::path::absolute(binary).map_err(|error| failed(format!("locate Unastar: {error}")))?;
     let scratch = binary.parent().expect("managed release directory");
@@ -74,13 +90,12 @@ fn validate_managed(binary: &Path, cancel: &Cancel) -> Result<(), WorldError> {
         || build.game_version != protocol::GAME_VERSION
         || !build.runtime_data
         || !build.transports.iter().any(|name| name == BDS_TRANSPORT)
-        || ![BEDROCK, FLAT]
-            .into_iter()
-            .all(|kind| build.generators.iter().any(|name| name == kind))
+        || !build.supports(BEDROCK)
+        || !build.supports(FLAT)
     {
         return Err(failed("Unastar --capabilities does not match this client"));
     }
-    Ok(())
+    Ok(build.normal_generator())
 }
 
 /// Older builds ignore arguments and may write a default config unless its parent is absent.
@@ -118,8 +133,8 @@ pub(super) struct UnastarRunner {
     sibling: PathBuf,
     runtime: PathBuf,
     generator: Option<String>,
-    /// Whether each probed local build has the Bedrock generator and needs runtime data.
-    local_builds: FileCache<(bool, bool)>,
+    /// Infinite default and runtime data requirement for each local executable.
+    local_builds: FileCache<(&'static str, bool)>,
 }
 
 impl UnastarRunner {
@@ -171,14 +186,14 @@ impl UnastarRunner {
     }
 
     /// Unastar uses this choice only when the save has no generator record.
-    fn generator_kind(&self, generator: Generator, bedrock: bool) -> &str {
+    fn generator_kind(&self, generator: Generator, normal: &'static str) -> &str {
         if generator == Generator::Flat {
             return FLAT;
         }
-        if let Some(kind) = self.generator.as_deref().filter(|kind| !kind.is_empty()) {
-            return kind;
-        }
-        if bedrock { BEDROCK } else { FLAT }
+        self.generator
+            .as_deref()
+            .filter(|kind| !kind.is_empty())
+            .unwrap_or(normal)
     }
 
     /// Data requirements apply to every generator, including Flat and explicit overrides.
@@ -190,15 +205,11 @@ impl UnastarRunner {
         let (binary, pending) = self.binary(cancel)?;
         create_private_dir(&self.runtime)
             .map_err(|error| failed(format!("prepare Unastar runtime: {error}")))?;
-        let (bedrock, required) = if pending.is_some() {
-            // Provisioning already checked both capabilities.
-            (true, true)
+        let (normal, required) = if let Some(managed) = &pending {
+            (managed.normal_generator, true)
         } else {
             let probe = || match probe_capabilities(&binary, &self.runtime, cancel, PROBE_TIMEOUT) {
-                Ok(build) => Ok(Some((
-                    build.generators.iter().any(|kind| kind == BEDROCK),
-                    build.runtime_data,
-                ))),
+                Ok(build) => Ok(Some((build.normal_generator(), build.runtime_data))),
                 Err(_) if cancel.is_cancelled() => Err(WorldError::Cancelled),
                 Err(error) => {
                     tracing::warn!(
@@ -209,13 +220,12 @@ impl UnastarRunner {
             };
             self.local_builds
                 .get_or_check(&binary, probe)?
-                .unwrap_or_default()
+                .unwrap_or((FLAT, false))
         };
-        let kind = self.generator_kind(generator, bedrock);
         let mut command = Command::new(binary);
         self.provision
             .configure_data(&mut command, required, cancel)?;
-        Ok((command, kind, pending))
+        Ok((command, self.generator_kind(generator, normal), pending))
     }
 
     /// The child changes working directories before reading its environment.

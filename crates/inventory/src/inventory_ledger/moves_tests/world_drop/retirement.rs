@@ -40,7 +40,7 @@ fn close_ack_between_drop_answers_does_not_restore_a_deleted_owner() {
     );
     assert_eq!(
         (restored.count, restored.stack_network_id, next),
-        (4, 0, Err(InventoryGestureError::ResyncRequired))
+        (4, 0, Err(InventoryGestureError::AwaitingIdentity))
     );
     assert!(ledger.resync_required());
 }
@@ -124,7 +124,7 @@ fn unknown_retired_source_recovers_from_fresh_authority() {
     ledger.apply(&response(legacy, StackResponseStatus::Rejected, None));
     assert_eq!(
         ledger.begin_world_drop(2, Some(1)),
-        Err(InventoryGestureError::ResyncRequired)
+        Err(InventoryGestureError::AwaitingIdentity)
     );
     let replacement = digested(stack(8, 202, 7));
     refresh_player(&mut ledger, replacement.clone());
@@ -208,7 +208,7 @@ fn dependent_world_history_survives_retirement_in_both_reply_orders() {
         assert_eq!(ledger.displayed_stack(3), Some(&other));
         assert_eq!(
             ledger.begin_world_drop(2, Some(1)),
-            Err(InventoryGestureError::ResyncRequired)
+            Err(InventoryGestureError::AwaitingIdentity)
         );
     }
 }
@@ -306,9 +306,9 @@ fn storage_retirement_preserves_admitted_world_successors() {
     }
 }
 
-/// Retirement also tracks a pending empty source instead of assuming it was authoritative empty.
+/// A slot rolled back to a retired empty source stays empty, and the swapped stack stays usable.
 #[test]
-fn empty_predecessor_rollback_stays_unverified_after_retirement() {
+fn empty_predecessor_rollback_leaves_the_swapped_stack_usable() {
     let mut ledger = known_ledger(&[
         (2, digested(stack(6, 100, 5))),
         (20, digested(stack(8, 200, 3))),
@@ -337,10 +337,7 @@ fn empty_predecessor_rollback_stays_unverified_after_retirement() {
             .map(|held| (held.count, held.stack_network_id)),
         Some((3, 200))
     );
-    assert_eq!(
-        ledger.begin_world_drop(20, Some(1)),
-        Err(InventoryGestureError::ResyncRequired)
-    );
+    assert!(ledger.begin_world_drop(20, Some(1)).is_ok());
 }
 
 /// Losing the last alias owner through a reset or teardown marks retained backing unverified.
@@ -361,10 +358,12 @@ fn reset_and_teardown_never_leave_a_retired_alias_in_backing() {
                 .map(|held| (held.count, held.stack_network_id)),
             Some((4, 0))
         );
-        assert_eq!(
-            ledger.begin_world_drop(2, Some(1)),
-            Err(InventoryGestureError::ResyncRequired)
-        );
+        if transport {
+            assert_eq!(
+                ledger.begin_world_drop(2, Some(1)),
+                Err(InventoryGestureError::AwaitingIdentity)
+            );
+        }
     }
 }
 
@@ -479,7 +478,7 @@ fn server_authority_transition_requires_assigned_backing_identities() {
     assert_eq!(ledger.displayed_stack(2), Some(&original));
     assert_eq!(
         ledger.begin_world_drop(2, Some(1)),
-        Err(InventoryGestureError::ResyncRequired)
+        Err(InventoryGestureError::AwaitingIdentity)
     );
     let assigned = digested(stack(6, 101, 5));
     refresh_player(&mut ledger, assigned.clone());
@@ -540,11 +539,11 @@ fn explicit_rollback_recovery_survives_authority_changes() {
                 .map(|held| (held.count, held.stack_network_id)),
             Some((4, 0))
         );
-        assert_eq!(
-            ledger.begin_world_drop(2, Some(1)),
-            Err(InventoryGestureError::ResyncRequired)
-        );
     }
+    assert_eq!(
+        ledger.begin_world_drop(2, Some(1)),
+        Err(InventoryGestureError::AwaitingIdentity)
+    );
     refresh_player(&mut ledger, digested(stack(6, 101, 5)));
     ledger.begin_world_drop(2, Some(1)).unwrap();
     let (packet, _) = ledger.pending_batch().unwrap().unwrap();
@@ -571,6 +570,6 @@ fn accepted_alias_keeps_transport_but_requires_recovery_on_rollback() {
     );
     assert_eq!(
         ledger.begin_world_drop(2, Some(1)),
-        Err(InventoryGestureError::ResyncRequired)
+        Err(InventoryGestureError::AwaitingIdentity)
     );
 }

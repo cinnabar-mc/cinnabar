@@ -35,7 +35,6 @@ pub const MAX_ITEM_SPRITE_SIDE: u32 = assets::texture::policy::MAX_TEXTURE_SIDE;
 pub const MIN_ITEM_ATLAS_SIDE: u32 = 32;
 /// Cap on GPU layers, including the reserved white layer.
 pub const MAX_ITEM_LAYERS: usize = 512;
-pub const MAX_DROPPED_ITEM_INSTANCES: usize = 1_024;
 pub const MAX_DYNAMIC_ITEM_VERTICES: usize = 65_536;
 /// Distinct block and sky light pairs that dynamic geometry can be drawn with.
 pub const DYNAMIC_LIGHT_LEVELS: usize = 16 * 16;

@@ -450,7 +450,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                 self.ingress_position = self.delivered_position();
                 return Ok(WorldIngress::Event(event));
             }
-            if let Some(ready) = self
+            if let Some((ready, cache_reply_id)) = self
                 .blob_cache
                 .as_mut()
                 .expect("enabled path owns a resolver")
@@ -461,7 +461,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                     .as_ref()
                     .expect("enabled path owns a resolver")
                     .popped_trace_origin();
-                let event = match ready {
+                let mut event = match ready {
                     ResolverReady::Packet(packet) => {
                         // A reconstructed LevelChunk hands its rebuilt payload on as is, as
                         // the uncached lane does, rather than through an owned copy.
@@ -496,6 +496,15 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                         return Ok(WorldIngress::LevelChunk(event, payload));
                     }
                 };
+                if cache_reply_id != 0
+                    && let WorldEvent::SubChunks(batch) = &mut event
+                {
+                    for entry in &mut batch.entries {
+                        if let Some(diagnostics) = &mut entry.diagnostics {
+                            diagnostics.cache_reply_id = cache_reply_id;
+                        }
+                    }
+                }
                 if matches!(event, WorldEvent::ChangeDimension(_)) {
                     self.reset_blob_cache_pending();
                 }

@@ -1,7 +1,7 @@
 //! Installed-pack image lookup with bounded worker reads for large sources, or inline reads when
 //! the host has no workers.
 
-use super::{IMAGE_EXTENSIONS, MAX_EXTRA, MAX_PACK_TEXTURE_BYTES, ServerAtlas, Source, source};
+use super::{IMAGE_EXTENSIONS, MAX_EXTRA, MAX_INLINE_TEXTURE_BYTES, ServerAtlas, Source, source};
 use crate::sources::LocalPack;
 
 /// Tries extensions in precedence order; with `defer_large` it stops before reading a large file
@@ -20,7 +20,7 @@ pub(super) fn read(
         if len > resource_pack::MAX_FILE_BYTES {
             continue;
         }
-        if defer_large && len > MAX_PACK_TEXTURE_BYTES {
+        if defer_large && len > MAX_INLINE_TEXTURE_BYTES {
             return (None, false);
         }
         if len > limit {
@@ -29,7 +29,7 @@ pub(super) fn read(
         #[cfg(test)]
         super::LOCAL_READS.with(|reads| reads.borrow_mut().push(path.clone()));
         let limit = if defer_large {
-            limit.min(MAX_PACK_TEXTURE_BYTES)
+            limit.min(MAX_INLINE_TEXTURE_BYTES)
         } else {
             limit
         };
@@ -82,7 +82,7 @@ impl ServerAtlas {
             .borrow()
             .values()
             .flatten()
-            .filter(|source| source.bytes.len() as u64 > MAX_PACK_TEXTURE_BYTES)
+            .filter(|source| source.bytes.len() as u64 > MAX_INLINE_TEXTURE_BYTES)
             .map(|source| source.bytes.len())
             .sum();
         let pack: usize = self.pack.as_ref().map_or(0, |pack| {
@@ -90,13 +90,13 @@ impl ServerAtlas {
                 .borrow()
                 .values()
                 .flatten()
-                .filter(|source| source.bytes.len() as u64 > MAX_PACK_TEXTURE_BYTES)
+                .filter(|source| source.bytes.len() as u64 > MAX_INLINE_TEXTURE_BYTES)
                 .map(|source| source.bytes.len())
                 .sum()
         });
         render_model::MAX_UI_NATIVE_SHEET_BYTES
             .saturating_sub(extra + pack)
-            .max(MAX_PACK_TEXTURE_BYTES as usize)
+            .max(MAX_INLINE_TEXTURE_BYTES as usize)
             .min(resource_pack::MAX_FILE_BYTES as usize) as u64
     }
 

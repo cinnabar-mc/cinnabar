@@ -217,6 +217,39 @@ fn leaving_a_world_caps_menus_and_hidden_runs_keep_the_requested_limit() {
     }
 }
 
+/// The menu ceiling once dragged a report's gameplay rates down and hid its slowest frames.
+#[test]
+fn menu_and_loading_frames_stay_out_of_the_gameplay_report() {
+    let (mut app, _) = pacing_app((None, false), FrameRateLimit::Unlimited);
+    let profiler = render_scene::RuntimeStageProfiler::for_gameplay(false, None);
+    app.insert_resource(profiler.clone());
+    let frames = |app: &mut App, count: usize, main: u64| {
+        for _ in 0..count {
+            profiler.begin_frame(true, false);
+            app.update();
+            profiler.record(
+                render_scene::RuntimeStage::MainFrame,
+                Instant::now(),
+                Duration::from_millis(main),
+            );
+        }
+    };
+    app.insert_resource(session_world::ClientWorld::default());
+    frames(&mut app, 7, 6);
+    app.insert_resource(playing_world());
+    // Gameplay starts during the first of these, which also finished loading.
+    frames(&mut app, 4, 2);
+    app.insert_resource(session_world::ClientWorld::default());
+    frames(&mut app, 5, 6);
+    profiler.begin_frame(true, false);
+
+    let recent = profiler.recent_performance().unwrap();
+    let main = recent.main_non_tick.unwrap();
+    assert_eq!(main.frames, 3, "only whole gameplay frames count");
+    assert_eq!(main.times.p99, Duration::from_millis(2));
+    assert_eq!(recent.between_updates.unwrap().frames, 3);
+}
+
 #[test]
 fn unsaved_frame_rate_settings_leave_gameplay_unlimited() {
     let video = launcher::menu::settings_options::SettingsOptions::default()

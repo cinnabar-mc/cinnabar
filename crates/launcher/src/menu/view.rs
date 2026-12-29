@@ -464,6 +464,7 @@ pub struct MenuView {
     pub touch_available: bool,
     /// The touch-control draft is open, though a popup may cover it.
     pub touch_editor_open: bool,
+    pub website_link: super::settings_support::WebsiteLinkView,
     pub touch_layout: super::settings_options::touch_layout::TouchLayoutView,
     pub server_tab: MenuServerTab,
     pub profile_tab: super::ProfileTab,
@@ -490,10 +491,8 @@ pub struct MenuView {
     pub death_presentation: super::death::DeathPresentation,
     /// Ordinary death controls have completed their delay and may accept input.
     pub death_controls_visible: bool,
-    pub gui_scale_offset: i8,
-    /// The unclamped modifier, or None while a fixed scale overrides it.
-    pub gui_scale_modifier: Option<i8>,
-    pub gui_scale_choices: Vec<ui::DesktopGuiScaleChoice>,
+    pub gui_scale_percent: ui::GuiScalePercent,
+    pub gui_scale_modified: bool,
     pub fullscreen: bool,
     pub render_mode: ui::RenderMode,
     /// Names of the discovered shader packs that [`super::RendererChoice::ShaderPack`] indexes.
@@ -580,6 +579,8 @@ pub struct SettingsSliderPointer {
     pub option: u16,
     pub fraction: f32,
     pub mouse_input: bool,
+    /// The window-logical track held by a GUI-scale drag through layout changes.
+    pub captured_track: Option<ui::UiRect>,
 }
 
 /// A control's complete layout bounds, retained even outside a scroll viewport.
@@ -766,6 +767,7 @@ impl MenuView {
             touch_input: false,
             touch_available: crate::TOUCH_PRIMARY,
             touch_editor_open: false,
+            website_link: Default::default(),
             touch_layout: Default::default(),
             server_tab: MenuServerTab::Featured,
             profile_tab: super::ProfileTab::default(),
@@ -787,9 +789,8 @@ impl MenuView {
             death_loading: false,
             death_presentation: super::death::DeathPresentation::default(),
             death_controls_visible: true,
-            gui_scale_offset: 0,
-            gui_scale_modifier: Some(0),
-            gui_scale_choices: ui::DesktopGuiScale::for_window([1, 1]).choices().collect(),
+            gui_scale_percent: ui::GuiScalePercent::DEFAULT,
+            gui_scale_modified: false,
             fullscreen: false,
             render_mode: ui::RenderMode::Vanilla,
             shader_packs: std::sync::Arc::from([]),

@@ -3,7 +3,8 @@
 use world::{ChunkKey, SubChunk, SubChunkKey};
 
 use super::{
-    PaletteWorld, PhysicsLayers, SurfaceResponse, WorldCollisionIdentity, WorldQueryError,
+    BlockPhysicsFacts, PaletteWorld, PhysicsLayers, SurfaceResponse, WorldCollisionIdentity,
+    WorldQueryError,
 };
 
 /// Which sides of the swept cells can have owners in this section.
@@ -148,6 +149,23 @@ impl<'world> PaletteWorld<'world> {
         Ok(BlockLayers::new(loaded, [x, y, z], air))
     }
 
+    /// The physics of `runtime_id` placed at `block`. A moving block bounces as the slime it
+    /// carries.
+    pub(super) fn facts_at(
+        &self,
+        runtime_id: u32,
+        block: [i32; 3],
+    ) -> Result<BlockPhysicsFacts, WorldQueryError> {
+        let mut facts = self
+            .registry
+            .movement_facts(runtime_id)
+            .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })?;
+        if self.carries_slime(runtime_id, block) {
+            facts.surface_response = SurfaceResponse::MovedSlime;
+        }
+        Ok(facts)
+    }
+
     /// Keeps the common one- and two-layer reads on the stack.
     pub(super) fn read_layers(
         &self,
@@ -157,11 +175,7 @@ impl<'world> PaletteWorld<'world> {
         let revision =
             self.column_revision(ChunkKey::new(self.dimension, block[0] >> 4, block[2] >> 4))?;
         let layers = self.layers_at(block, &mut SectionCache::default())?;
-        let facts = |runtime_id| {
-            self.registry
-                .movement_facts(runtime_id)
-                .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })
-        };
+        let facts = |runtime_id| self.facts_at(runtime_id, block);
         let sample = match layers.len() {
             1 => PhysicsLayers::Single(facts(layers.get(0).expect("primary layer"))?),
             2 => PhysicsLayers::Pair([
