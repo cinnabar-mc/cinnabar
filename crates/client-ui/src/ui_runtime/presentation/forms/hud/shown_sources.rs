@@ -310,10 +310,12 @@ fn a_literal_boss_label_uses_its_standalone_visibility_binding() {
 
 #[test]
 fn a_rebind_can_switch_the_source_of_an_unchanged_label() {
+    // The level triggers a rebind. Write it to the same target so the title
+    // overwrites it before layout, leaving no changed level property behind.
     let mut fixture = Fixture::with(
         json!([]),
         json!([{"heading":{"type":"label","text":"#text","localize":false,"bindings":[
-            {"binding_name":"#level_number"},
+            {"binding_name":"#level_number","binding_name_override":"#text"},
             {"binding_name":"#hud_title_text_string","binding_name_override":"#text"},
             {"binding_name":"#tip_text","binding_name_override":"#text","binding_condition":"once"}
         ]}}]),
@@ -323,10 +325,16 @@ fn a_rebind_can_switch_the_source_of_an_unchanged_label() {
     let first = fixture.draw(100);
     assert_eq!(first.title, None);
     assert_eq!(first.tip.as_deref(), Some("Arena"));
-    let passes = fixture.presentation.screens.hud.hud.passes;
+    let screen = &fixture.presentation.screens.hud.hud;
+    let generation = screen.binding_generation();
+    let nodes = Arc::downgrade(screen.shared_nodes().unwrap());
+    let passes = screen.passes;
     fixture.hud().set_experience(12, 0.3);
     let second = fixture.draw(116);
-    assert_eq!(fixture.presentation.screens.hud.hud.passes, passes);
+    let screen = &fixture.presentation.screens.hud.hud;
+    assert_ne!(screen.binding_generation(), generation);
+    assert_eq!(screen.passes, passes);
+    assert!(nodes.ptr_eq(&Arc::downgrade(screen.shared_nodes().unwrap())));
     assert_eq!(second.title.as_deref(), Some("Arena"));
     assert_eq!(second.tip, None);
 }
