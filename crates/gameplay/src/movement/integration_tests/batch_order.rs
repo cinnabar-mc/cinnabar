@@ -143,6 +143,33 @@ fn an_attribute_equal_to_its_stamped_tick_is_a_repeat() {
     assert!(!physics.recorded_speed_matches(0, &walking));
 }
 
+/// A speed changed on the newest tick suspends the comparison from the next tick on, whether or
+/// not a rewind comes in between, while one ahead of every tick suspends it at once.
+#[test]
+fn a_speed_changed_on_the_newest_tick_outlives_a_rewind_before_the_next() {
+    let walking = attribute(f64::from(0.1_f32), 0.1, None);
+    for (stamp, at_once) in [(104, false), (105, true)] {
+        let (mut physics, mut ticker) = walked_physics(2);
+        physics.retime_movement_speed(101, MovementSpeedUpdate::Attribute(walking));
+        for _ in 0..2 {
+            let sample = run_one_tick(&mut physics, &WORLD);
+            ticker.enqueue_completed_physics(sample).unwrap();
+        }
+        let rewind = |ticker: &mut MovementTicker, physics: &mut LocalPhysicsController| {
+            crate::movement::reconcile_timeline_rewind(ticker, physics, 101, &WORLD).unwrap();
+        };
+        rewind(&mut ticker, &mut physics);
+        assert!(physics.recorded_speed_matches(102, &walking));
+        physics.note_live_speed(stamp);
+        assert_eq!(!physics.recorded_speed_matches(102, &walking), at_once);
+        rewind(&mut ticker, &mut physics);
+        assert!(physics.recorded_speed_matches(102, &walking));
+        let sample = run_one_tick(&mut physics, &WORLD);
+        ticker.enqueue_completed_physics(sample).unwrap();
+        assert_eq!(!physics.recorded_speed_matches(102, &walking), !at_once);
+    }
+}
+
 /// Repeating a sprint stop for one tick leaves a sprint the client started after it alone.
 #[test]
 fn a_repeated_sprint_stop_keeps_the_sprint_started_after_it() {
