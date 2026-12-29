@@ -608,25 +608,31 @@ def trusted_artifacts(listed, run_of, env):
             yield artifact
 
 
-def artifacts(env, name):
-    """Yield trusted artifacts for a compatible prefix, including older unsuffixed names.
+def artifacts(env, name, newest=False):
+    """List trusted artifacts for a compatible prefix, including older unsuffixed names; newest first.
 
-    GitHub lists the newest first, among thousands that other jobs keep for months. Every job shares
-    the repository's hourly API limit, so pages are read only as needed, up to one made wholly before
-    the retention.
+    The repository keeps thousands of other artifacts for months, and every job shares its hourly API
+    limit, so reading ends at a page made wholly before the retention or, for only the `newest`, before
+    the one found. GitHub orders pages by ID, and an artifact with a lower ID can be created up to an
+    hour later, so the next page can still hold a newer one.
     """
     repo = env["GITHUB_REPOSITORY"]
     oldest = (datetime.now(timezone.utc) - ARTIFACT_RETENTION).strftime("%Y-%m-%dT%H:%M:%SZ")
+    found = []
     for page in itertools.count(1):
         listed = json.loads(command("gh", "api", f"repos/{repo}/actions/artifacts?per_page=100&page={page}"))
         recent = [entry for entry in listed["artifacts"] if entry["created_at"] >= oldest]
         if not recent:
-            return
-        yield from trusted_artifacts(
+            return sorted(found, key=lambda artifact: artifact["created_at"], reverse=True)
+        trusted = trusted_artifacts(
             [entry for entry in recent if entry["name"] == name or entry["name"].startswith(name + "-")],
             lambda run_id: json.loads(command("gh", "api", f"repos/{repo}/actions/runs/{run_id}")),
             env,
         )
+        if newest:
+            trusted = list(itertools.islice(trusted, 1))
+            oldest = max([oldest, *(artifact["created_at"] for artifact in trusted)])
+        found += trusted
 
 
 def restore_artifact(env):
@@ -635,16 +641,16 @@ def restore_artifact(env):
     name = env["CACHE_PREFIX"].rstrip("-")
     download = Path(env["RUNNER_TEMP"]) / f"{name}.zip"
     try:
-        found = next(artifacts(env, name), None)
-        if found is None:
+        found = artifacts(env, name, newest=True)
+        if not found:
             print(f"No trusted artifact named {name}; building without a cache")
             return
         with open(download, "wb") as output:
             subprocess.run(["gh", "api", f"repos/{env['GITHUB_REPOSITORY']}/actions/artifacts/"
-                            f"{found['id']}/zip"], stdout=output, check=True)
+                            f"{found[0]['id']}/zip"], stdout=output, check=True)
         with zipfile.ZipFile(download) as zipped, zipped.open(zipped.namelist()[0]) as stream:
             unpack(paths, stream)
-        print(f"Restored artifact {found['id']} ({found['size_in_bytes']} bytes) for {name}")
+        print(f"Restored artifact {found[0]['id']} ({found[0]['size_in_bytes']} bytes) for {name}")
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, tarfile.TarError,
             zipfile.BadZipFile) as error:
         # A partial extraction could pair fresh fingerprints with truncated outputs.
@@ -688,7 +694,7 @@ def prune_artifacts(env):
     """Retire predecessors only after the uploaded archive is visible as a trusted artifact."""
     Path(env["CACHE_ARCHIVE"]).unlink(missing_ok=True)
     name, keep = env["CACHE_PREFIX"].rstrip("-"), int(env["CACHE_ARTIFACT_ID"])
-    found = list(artifacts(env, name))
+    found = artifacts(env, name)
     replacement = next((entry for entry in found if entry["id"] == keep), None)
     if replacement is None:
         # A newer validated upload may already have retired this one.

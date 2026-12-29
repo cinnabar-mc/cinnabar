@@ -4,7 +4,6 @@ import contextlib
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
-import itertools
 import json
 import os
 from pathlib import Path
@@ -832,8 +831,8 @@ class ProvenanceTests(unittest.TestCase):
         return {"name": name, "expired": False, "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "workflow_run": {"id": int(trusted)}}
 
-    def list_artifacts(self, pages, limit=None):
-        """Take up to `limit` artifacts from a paged listing; return them and the API paths requested."""
+    def list_artifacts(self, pages, **options):
+        """Return the artifacts found in a paged listing, and the API paths requested."""
         requests = []
 
         def api(*arguments):
@@ -845,18 +844,27 @@ class ProvenanceTests(unittest.TestCase):
 
         env = {**self.ENV, "GITHUB_REPOSITORY": self.REPOSITORY}
         with patch.object(cache, "command", side_effect=api):
-            return list(itertools.islice(cache.artifacts(env, "compiler"), limit)), requests
+            return cache.artifacts(env, "compiler", **options), requests
 
     def test_restores_stop_at_the_newest_trusted_artifact(self):
         """Every job restores, so reading the whole listing each time would exhaust the API limit."""
         newest, older = self.listed(2), self.listed(3)
-        found, requests = self.list_artifacts([[self.listed(1, "other"), newest, older], [self.listed(4)]], limit=1)
+        pages = [[self.listed(1, "other"), newest, older], [self.listed(4)], [self.listed(5)]]
+        found, requests = self.list_artifacts(pages, newest=True)
         self.assertEqual(found, [newest])
-        self.assertEqual(len(requests), 2, requests)
+        self.assertEqual(len(requests), 3, requests)
+
+    def test_restores_find_a_newer_artifact_on_a_later_page(self):
+        """GitHub orders pages by ID, which can disagree with the creation time across a page boundary."""
+        newest = self.listed(2)
+        pages = [[self.listed(1, "other"), self.listed(3)], [newest, self.listed(4)], [self.listed(5)], [self.listed(6)]]
+        found, requests = self.list_artifacts(pages, newest=True)
+        self.assertEqual(found[0], newest)
+        self.assertEqual(sum("artifacts?" in request for request in requests), 3, requests)
 
     def test_restores_look_past_untrusted_artifacts(self):
         trusted = self.listed(2)
-        found, _ = self.list_artifacts([[self.listed(1, trusted=False)], [trusted]], limit=1)
+        found, _ = self.list_artifacts([[self.listed(1, trusted=False)], [trusted]], newest=True)
         self.assertEqual(found, [trusted])
 
     def test_listing_ends_once_a_page_predates_the_retention(self):
