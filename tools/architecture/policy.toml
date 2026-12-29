@@ -518,7 +518,7 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "video-encode"
 path = "crates/video-encode"
-allowed_dependencies = []
+allowed_dependencies = ["test-time"]
 
 [[crates]]
 name = "render-api"

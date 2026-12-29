@@ -16,6 +16,29 @@ use {
     session_world::ClientWorld,
 };
 
+/// Both personal and paired requests affect the same local camera.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct VisualRequests<'w> {
+    personal: Option<Res<'w, crate::environment::ModEnvironment>>,
+    paired: Option<Res<'w, crate::environment::ClientPartEnvironment>>,
+}
+
+impl VisualRequests<'_> {
+    /// An absent runtime contributes no overrides.
+    fn hidden(&self) -> mod_api::presentation::HiddenVisuals {
+        self.personal
+            .as_ref()
+            .map(|env| env.hidden_visuals)
+            .unwrap_or_default()
+            .union(
+                self.paired
+                    .as_ref()
+                    .map(|env| env.hidden_visuals)
+                    .unwrap_or_default(),
+            )
+    }
+}
+
 /// Borrows the semantic frame, HUD effects and movement speed for this frame's FOV inputs.
 pub(crate) fn collect_fov_inputs(
     input: Res<client_state::SemanticInputSnapshot>,
@@ -37,12 +60,15 @@ pub(crate) fn collect_fov_inputs(
     );
 }
 
-/// Samples the local actor after tick preparation and clears death time when it leaves or recovers.
-pub(crate) fn collect_death_fov_inputs(
+/// Samples what is final only after mods and actor ticks ran: this frame's hidden visuals and the
+/// local actor's death time, which clears when the actor leaves or recovers.
+pub(crate) fn collect_late_fov_inputs(
     world: Option<Res<ClientWorld>>,
     partial_tick: Option<Res<client_presentation::actor_publication::ActorFramePartialTick>>,
-    inputs: ResMut<CameraFovInputs>,
+    requests: VisualRequests,
+    mut inputs: ResMut<CameraFovInputs>,
 ) {
+    inputs.hide_movement_speed_fov = requests.hidden().movement_speed_fov;
     client_presentation::camera::actor_effects::collect_death_fov_inputs(
         world.as_deref().and_then(|world| world.stream()),
         partial_tick,
@@ -138,12 +164,14 @@ pub(crate) fn update_screen_overlays(
     vision: ResMut<VisionEffects>,
     overlays: ResMut<ScreenOverlays>,
     mut head_cache: Local<HeadMediumCache>,
+    requests: VisualRequests,
 ) {
     // Registry contents can change in place (session custom blocks), so any write since this
     // system last ran drops the cached probe.
     let registry_changed = collisions
         .as_ref()
         .is_some_and(|collisions| collisions.is_changed());
+    let hidden = requests.hidden();
     client_presentation::camera::presentation::update_screen_overlays(
         &player_runtime,
         time,
@@ -162,6 +190,12 @@ pub(crate) fn update_screen_overlays(
             .as_deref()
             .map(|value| value as &dyn client_presentation::observations::CollisionLookup),
         (&mut head_cache, registry_changed),
+        client_presentation::camera::presentation::HiddenEffects {
+            nausea: hidden.nausea,
+            blindness: hidden.blindness,
+            darkness: hidden.darkness,
+            night_vision: hidden.night_vision,
+        },
         portal,
         medium,
         vision,

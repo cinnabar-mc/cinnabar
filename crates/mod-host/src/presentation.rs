@@ -10,6 +10,15 @@ mod transfer;
 pub use transfer::Chunk;
 pub(crate) use transfer::Pending;
 
+/// Identity of committed drawing and local environment values in a bundle snapshot.
+pub(crate) type PresentationKey = (
+    u64,
+    Option<u32>,
+    Option<[f32; 2]>,
+    mod_render::FogSuppression,
+    mod_api::presentation::HiddenVisuals,
+);
+
 /// Portable post effect inputs. The receiver composes its own sandboxed shader.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +42,7 @@ pub struct Output {
     pub time: Option<u32>,
     pub weather: Option<[f32; 2]>,
     pub fog: mod_render::FogSuppression,
+    pub hidden_visuals: mod_api::presentation::HiddenVisuals,
     pub masks: Vec<mod_render::masks::Mask>,
 }
 
@@ -105,6 +115,7 @@ pub struct Receiver {
     pub time: Option<u32>,
     pub weather: Option<[f32; 2]>,
     pub fog: mod_render::FogSuppression,
+    pub hidden_visuals: mod_api::presentation::HiddenVisuals,
     /// Stale held references, snapshot references and mask members discarded at completion.
     pub stale_references: u64,
 }
@@ -155,6 +166,7 @@ impl Receiver {
         self.time = None;
         self.weather = None;
         self.fog = Default::default();
+        self.hidden_visuals = Default::default();
         self.revision = mod_render::next_owner();
     }
 
@@ -238,7 +250,8 @@ impl Receiver {
                 || (input.primitives.is_empty()
                     && input.time.is_none()
                     && input.weather.is_none()
-                    && input.fog == Default::default()),
+                    && input.fog == Default::default()
+                    && input.hidden_visuals == Default::default()),
             "world drawing denied"
         );
         ensure!(
@@ -443,6 +456,7 @@ impl Receiver {
         self.time = input.time;
         self.weather = input.weather;
         self.fog = input.fog;
+        self.hidden_visuals = input.hidden_visuals;
         self.stale_references = self
             .stale_references
             .saturating_add(stale_references as u64);

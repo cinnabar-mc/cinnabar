@@ -551,6 +551,9 @@ impl<H: Worker> Live<H> {
         crate::environment::ClientPartEnvironment {
             time: parts().find_map(|part| part.time),
             weather: parts().find_map(|part| part.weather),
+            hidden_visuals: parts().fold(Default::default(), |set, part| {
+                part.hidden_visuals.union(set)
+            }),
             fog: parts().fold(Default::default(), |fog, part| part.fog.union(fog)),
         }
     }

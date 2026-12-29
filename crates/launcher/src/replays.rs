@@ -29,6 +29,63 @@ pub enum VideoFormat {
     Portrait,
 }
 
+/// Size and rate of an exported replay video.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VideoOutput {
+    pub size: [u32; 2],
+    pub fps: u32,
+}
+
+impl VideoOutput {
+    const DEFAULT_FPS: u32 = 30;
+    const MAX_FPS: u32 = 60;
+    const MIN_SIDE: u32 = 16;
+    const MAX_SHORT_SIDE: u32 = 1080;
+    const MAX_LONG_SIDE: u32 = 1920;
+}
+
+impl From<VideoFormat> for VideoOutput {
+    fn from(format: VideoFormat) -> Self {
+        Self {
+            size: match format {
+                VideoFormat::Landscape => [1280, 720],
+                VideoFormat::Portrait => [720, 1280],
+            },
+            fps: Self::DEFAULT_FPS,
+        }
+    }
+}
+
+/// Parses `landscape`, `portrait` or `WIDTHxHEIGHT`, each with an optional `@FPS`. Sides are
+/// even, as the encoder needs, and at most 1920 by 1080 either way up.
+impl std::str::FromStr for VideoOutput {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, ()> {
+        let (shape, fps) = match value.split_once('@') {
+            Some((shape, fps)) => (shape, fps.parse().map_err(|_| ())?),
+            None => (value, Self::DEFAULT_FPS),
+        };
+        let size = match shape {
+            "landscape" => Self::from(VideoFormat::Landscape).size,
+            "portrait" => Self::from(VideoFormat::Portrait).size,
+            _ => {
+                let (width, height) = shape.split_once('x').ok_or(())?;
+                [
+                    width.parse().map_err(|_| ())?,
+                    height.parse().map_err(|_| ())?,
+                ]
+            }
+        };
+        let [short, long] = [size[0].min(size[1]), size[0].max(size[1])];
+        let valid = (1..=Self::MAX_FPS).contains(&fps)
+            && size.iter().all(|side| side.is_multiple_of(2))
+            && (Self::MIN_SIDE..=Self::MAX_SHORT_SIDE).contains(&short)
+            && long <= Self::MAX_LONG_SIDE;
+        valid.then_some(Self { size, fps }).ok_or(())
+    }
+}
+
 /// A drawer over the scene; opening one closes the other.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Panel {
@@ -149,6 +206,32 @@ mod tests {
         assert_eq!(clock(Duration::ZERO), "0:00.0");
         assert_eq!(clock(Duration::from_millis(9_999)), "0:09.9");
         assert_eq!(clock(Duration::from_millis(75_250)), "1:15.2");
+    }
+
+    #[test]
+    fn video_outputs_parse_shapes_sizes_and_rates_within_bounds() {
+        for (value, size, fps) in [
+            ("landscape", [1280, 720], 30),
+            ("portrait", [720, 1280], 30),
+            ("portrait@60", [720, 1280], 60),
+            ("1080x1920@60", [1080, 1920], 60),
+            ("1920x1080", [1920, 1080], 30),
+        ] {
+            assert_eq!(value.parse(), Ok(VideoOutput { size, fps }), "{value}");
+        }
+        for value in [
+            "",
+            "square",
+            "1080x1920@0",
+            "1080x1920@61",
+            "1080x1920@",
+            "1081x1920",
+            "1920x1920",
+            "1080x1922",
+            "8x1920",
+        ] {
+            assert_eq!(value.parse::<VideoOutput>(), Err(()), "{value}");
+        }
     }
 
     #[test]
