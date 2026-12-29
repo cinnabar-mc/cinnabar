@@ -285,8 +285,7 @@ impl Simulator {
         for moved in [bounced_by, raised].into_iter().flatten() {
             sampled.identity.merge_in_place(&moved)?;
         }
-        let mut liquid_position = next.position;
-        if let Some(from) = input.eased_from {
+        let liquid_position = if let Some(from) = input.eased_from {
             let left = sample(
                 world,
                 from,
@@ -301,22 +300,24 @@ impl Simulator {
             };
             if let Some(left) = &left {
                 sampled.identity.merge_in_place(&left.identity)?;
-                liquid_position = from;
             }
-            let left = left.map(|left| left.movement).unwrap_or_default();
-            sampled.movement.in_water = left.in_water;
-            sampled.movement.in_lava = left.in_lava;
-        }
+            sampled.movement.in_water = left.as_ref().is_some_and(|left| left.movement.in_water);
+            sampled.movement.in_lava = left.as_ref().is_some_and(|left| left.movement.in_lava);
+            left.map(|_| from)
+        } else {
+            Some(next.position)
+        };
         fall::sense_liquid(&mut next.fall_distance, &sampled.movement);
         // Mounts do not climb.
         sampled.movement.on_climbable &= next.mount.is_none();
         let shallow_water = if input.riptide.is_some_and(RiptideLaunch::is_supported)
             && next.on_ground
             && sampled.movement.in_water
+            && let Some(position) = liquid_position
         {
             let head = water::sample_water_head(
                 world,
-                liquid_position,
+                position,
                 input.liquid_attach_height.unwrap_or(crate::PLAYER_HEIGHT),
             )?;
             sampled.identity.merge_in_place(&head.identity)?;
@@ -359,13 +360,17 @@ impl Simulator {
             && input.travel() == MovementMode::Swimming
             && let Some(attach_height) = input.liquid_attach_height
         {
-            if sampled.block_samples == MAX_BLOCK_SAMPLES_PER_TICK {
-                return Err(crate::WorldQueryError::QueryExtentExceeded.into());
+            if let Some(position) = liquid_position {
+                if sampled.block_samples == MAX_BLOCK_SAMPLES_PER_TICK {
+                    return Err(crate::WorldQueryError::QueryExtentExceeded.into());
+                }
+                let head = water::sample_water_head(world, position, attach_height)?;
+                sampled.identity.merge_in_place(&head.identity)?;
+                sampled.block_samples += 1;
+                Some(head.value)
+            } else {
+                Some(false)
             }
-            let head = water::sample_water_head(world, liquid_position, attach_height)?;
-            sampled.identity.merge_in_place(&head.identity)?;
-            sampled.block_samples += 1;
-            Some(head.value)
         } else {
             None
         };

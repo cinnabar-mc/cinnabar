@@ -160,7 +160,7 @@ impl LocalPhysicsController {
             input.jumping = physical_jump_held || self.jump.jump_pulse_pending;
             // A Normal-mode MovePlayer ease steps before travel; rendering eases from the
             // position this tick started at.
-            let mut movement_lerp = self.easing.movement_lerp;
+            let movement_lerp = self.easing.movement_lerp;
             let mut eased_rotation = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
             if rotation_changed {
                 turn(&mut input, &mut context, rotation);
@@ -346,7 +346,7 @@ impl LocalPhysicsController {
                     state.velocity = velocity;
                     before = position;
                     entry_velocity = [velocity.x as f32, velocity.y as f32, velocity.z as f32];
-                    self.easing.movement_lerp = movement_lerp.take();
+                    self.easing.movement_lerp = movement_lerp;
                     self.easing.network_height = previous_height;
                 }
                 eased_rotation = None;

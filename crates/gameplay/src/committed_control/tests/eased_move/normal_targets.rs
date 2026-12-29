@@ -287,6 +287,59 @@ fn an_unloaded_target_preserves_the_active_ease_and_sent_positions() {
     assert_eq!(sent[2].position, target);
 }
 
+/// A wait holds both remaining steps when replay starts on the unloaded tick.
+#[test]
+fn a_rewind_into_a_terrain_wait_preserves_the_remaining_ease() {
+    let (mut movement, mut physics, _, _) = owners();
+    let y = physics.network_position().unwrap()[1];
+    let target = [24.5, y, 0.5];
+    apply(&mut movement, &mut physics, normal_move(target));
+    let first = advance(&mut physics, 1).remove(0);
+    assert_near(first.position, [8.5, y, 0.5]);
+    let tick = first.tick;
+    movement.enqueue_completed_physics(first).unwrap();
+
+    let wait = physics
+        .advance(
+            simulation_clock::TICK_DURATION,
+            sim::MovementInput::default(),
+            &ColumnEdge,
+        )
+        .samples
+        .remove(0);
+    assert!(wait.input.terrain_wait.is_some());
+    assert_near(wait.position, [8.5, y, 0.5]);
+    movement.enqueue_completed_physics(wait).unwrap();
+    let resumed = advance(&mut physics, 1).remove(0);
+    assert_near(resumed.position, [16.5, y, 0.5]);
+    movement.enqueue_completed_physics(resumed).unwrap();
+
+    let corrected = [6.5, y, 0.5];
+    let outcome = crate::movement::reconcile_physics_anchor(
+        &mut movement,
+        &mut physics,
+        PhysicsAnchor {
+            network_position: corrected,
+            tick,
+            on_ground: true,
+            velocity: Some([0.0; 3]),
+        },
+        PhysicsCorrectionMode::ReplayIfRetained,
+        &Floor,
+    )
+    .unwrap();
+    assert_eq!(
+        outcome,
+        PhysicsCorrectionOutcome::Replayed {
+            corrected_tick: tick,
+            replayed_ticks: 2
+        }
+    );
+    assert_near(physics.sample_at(tick + 1).unwrap().position, corrected);
+    assert_near(physics.network_position().unwrap(), [15.5, y, 0.5]);
+    assert_near(advance(&mut physics, 1)[0].position, target);
+}
+
 /// Every eased height retains its native bits through sampling, replay and packet encoding.
 #[test]
 fn eased_packet_height_is_exact_in_live_replayed_and_sent_positions() {

@@ -1,6 +1,6 @@
 use sim::{
     Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, FlowBlockFacts, MovementInput,
-    PaletteWorld, PlayerState, Simulator, SurfaceResponse, Vec3,
+    MovementMode, PaletteWorld, PlayerState, Simulator, SurfaceResponse, Vec3,
 };
 use world::{BlockUpdate, ChunkKey, ChunkStore, SubChunkKey};
 
@@ -224,7 +224,45 @@ fn an_eased_body_feels_the_liquid_it_leaves_without_its_current() {
         Simulator::default()
             .tick(&mut player, input, &world)
             .unwrap();
-        assert_eq!(player.velocity.x > 0.0, flows, "{from:?} to {to:?}");
+        if flows {
+            assert!(player.velocity.x > 0.0, "{from:?} to {to:?}");
+        } else {
+            assert_eq!(player.velocity.x, 0.0, "{from:?} to {to:?}");
+            assert_eq!(player.velocity.z, 0.0, "{from:?} to {to:?}");
+        }
         assert_eq!(player.velocity.y as f32, falls, "{from:?} to {to:?}");
     }
+}
+
+/// Water at the destination cannot enable a swimming jump from an unloaded origin.
+#[test]
+fn an_unloaded_ease_origin_keeps_the_swimmers_head_dry() {
+    let registry = registry();
+    let mut store = ChunkStore::new();
+    store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
+    store
+        .update_block(
+            SubChunkKey::new(0, 0, 0, 0),
+            BlockUpdate::new(8, 1, 8, 0, WATER),
+            AIR,
+        )
+        .unwrap();
+    let world = PaletteWorld::for_movement(&store, &registry, 0);
+    let mut player = PlayerState::new(Vec3::new(8.5, 1.0, 8.5));
+    player.on_ground = true;
+    player.swim_amount = 1.0;
+    player.swim_pose_active = true;
+    let input = MovementInput {
+        eased_from: Some(Vec3::new(40.5, 1.0, 8.5)),
+        mode: MovementMode::Swimming,
+        jumping: true,
+        jump_pressed: true,
+        liquid_attach_height: Some(0.5),
+        ..MovementInput::default()
+    };
+    let result = Simulator::default()
+        .tick_with_controls(&mut player, input, &world)
+        .unwrap();
+    assert!(!result.jump_initiated);
+    assert_eq!(player.jump_delay, 0);
 }
