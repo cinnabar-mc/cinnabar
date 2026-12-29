@@ -405,3 +405,52 @@ fn powder_snow_uses_authoritative_passable_slowing_without_a_guessed_cube() {
     assert!(tick.movement.y.abs() < 0.4);
     assert!(tick.movement.z.abs() < 0.4);
 }
+
+/// Vanilla's positions and velocities for a player who walks off a lone slime block.
+#[test]
+fn slime_slows_the_body_until_none_of_it_is_over_the_block() {
+    use sim::{CollisionRegistry, PaletteWorld};
+    use world::{BlockUpdate, ChunkKey, ChunkStore, SubChunkKey};
+
+    let mut registry = CollisionRegistry::new();
+    registry.register(0, []).unwrap();
+    registry
+        .register_physics(
+            1,
+            [Aabb::new(Vec3::ZERO, Vec3::ONE)],
+            0.8,
+            1.0,
+            1.0,
+            0.0,
+            BlockPhysicsFlags::default(),
+            SurfaceResponse::Slime,
+        )
+        .unwrap();
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let mut store = ChunkStore::new();
+    for (x, z) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+        store.mark_chunk_loaded(ChunkKey::new(0, x, z)).unwrap();
+    }
+    store
+        .update_block(key, BlockUpdate::new(0, 1, 0, 0, 1), 0)
+        .unwrap();
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let mut state = PlayerState::new(Vec3::new(0.5, 2.0, f64::from(1.007_831_5_f32)));
+    state.velocity = Vec3::new(0.0, f64::from(-0.0784_f32), f64::from(0.017_939_845_f32));
+    state.on_ground = true;
+    let input = MovementInput {
+        forward: 1.0,
+        ..MovementInput::default()
+    };
+    for (z, velocity) in [
+        (1.123_771_3, 0.026_313_86),
+        (1.248_085_1, 0.028_214_436),
+        (1.374_299_6, 0.068_913_095),
+    ] {
+        Simulator::default()
+            .tick(&mut state, input, &world)
+            .unwrap();
+        assert!((state.position.z as f32 - z).abs() < 1e-6, "{state:?}");
+        assert_eq!(state.velocity.z as f32, velocity);
+    }
+}

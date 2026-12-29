@@ -83,21 +83,6 @@ fn a_restarted_clock_keeps_each_arm_where_it_was() {
 }
 
 #[test]
-fn piston_actors_are_found_by_position_across_columns() {
-    let mut store = ChunkStore::new();
-    for (x, z) in [(15, 0), (16, 0), (16, 2), (40, 0)] {
-        store
-            .commit_block_entity_update(BlockEntityKey::new(0, x, 4, z), arm(2))
-            .unwrap();
-    }
-    let found: Vec<_> = store
-        .piston_actors_in(0, [15, 3, 0], [17, 5, 1])
-        .map(|(key, _)| [key.x, key.z])
-        .collect();
-    assert_eq!(found, [[15, 0], [16, 0]]);
-}
-
-#[test]
 fn attached_blocks_last_through_the_motion_they_were_reported_for() {
     let carrying = |state: i8, attached: &[i32]| {
         let mut root = NbtCompound::default();

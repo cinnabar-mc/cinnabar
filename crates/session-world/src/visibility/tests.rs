@@ -153,6 +153,85 @@ fn publishing_touches_only_entities_whose_visibility_flipped() {
     assert!(writes.is_empty());
 }
 
+/// An equal result still replaces the old one, whose record of camera neighbours is stale.
+#[test]
+fn an_equal_result_is_adopted_without_writes() {
+    let [first, second] = [0, 1].map(|x| SubChunkKey::new(0, x, 0, 0));
+    let mut cache = CaveVisibilityCache {
+        visible: [first, second].into_iter().collect(),
+        next_visible: [second, first].into_iter().collect(),
+        initialized: true,
+        ..Default::default()
+    };
+    cache.publish(true, |_, _| panic!("nothing flipped"));
+    assert!(cache.visible.iter().eq([second, first]));
+}
+
+/// A section shown only for being next to the camera is hidden as soon as the camera leaves it.
+#[test]
+fn leaving_an_unreached_neighbour_hides_its_entity_without_a_new_search() {
+    let mut stream = WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 42,
+        local_player_unique_id: 1,
+        player_position: [8.0, 72.0, 8.0],
+        world_spawn_position: [8, 72, 8],
+        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+        block_network_ids_are_hashes: false,
+    });
+    let mut payload = vec![1, 2];
+    let sections = protocol::vanilla_dimension_range(0)
+        .unwrap()
+        .sub_chunk_count;
+    payload.extend(std::iter::repeat_n(0xff, sections - 1));
+    payload.push(0);
+    // Air columns; the last touches the first only at a corner, so no path reaches it.
+    let columns = [(0, 0), (-1, 0), (1, 1)];
+    for (sequence, (x, z)) in (1..).zip(columns) {
+        stream
+            .submit(
+                sequence,
+                protocol::WorldEvent::LevelChunk(protocol::LevelChunkEvent {
+                    dimension: 0,
+                    x,
+                    z,
+                    mode: protocol::LevelChunkMode::LimitedRequests { highest: 0 },
+                    payload: payload.clone(),
+                }),
+            )
+            .unwrap();
+    }
+    let keys = columns.map(|(x, z)| SubChunkKey::new(0, x, 4, z));
+    test_time::eventually("air columns load", || {
+        stream.poll([8.0, 72.0, 8.0], 0);
+        keys.iter()
+            .all(|key| stream.has_sub_chunk_connectivity(*key))
+    });
+    let entity = |index: u32| Entity::from_raw_u32(index + 1).unwrap();
+    let mut cache = CaveVisibilityCache {
+        rendered: keys.into_iter().zip((0..).map(entity)).collect(),
+        visible_rendered: keys.len(),
+        ..Default::default()
+    };
+    cache.scratch.set_outward_only(true);
+    let mut writes = Vec::new();
+    let mut step = |camera, writes: &mut Vec<_>| {
+        let rebuilt = stream.update_cave_visible_sub_chunks(
+            camera,
+            &mut cache.rebuild,
+            &mut cache.scratch,
+            &mut cache.visible,
+            &mut cache.next_visible,
+        );
+        cache.publish(rebuilt, |entity, visible| writes.push((entity, visible)));
+        (rebuilt, cache.visible_rendered)
+    };
+    assert_eq!(step(keys[0], &mut writes), (true, 3));
+    assert!(writes.is_empty());
+    assert_eq!(step(keys[1], &mut writes), (false, 2));
+    assert_eq!(writes, [(entity(2), false)]);
+}
+
 /// Particle instance building shares the cave cache's current, loaded-section rule.
 #[test]
 fn particles_draw_when_cave_results_are_stale_unknown_or_touch_a_visible_section() {

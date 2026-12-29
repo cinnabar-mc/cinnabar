@@ -2,6 +2,14 @@
 
 use super::{Arc, Fixture, MenuScreen, MenuView};
 
+/// Wears an item as if the player had just chosen it.
+fn equip(wardrobe: &mut launcher::dressing_room::DressingRoomView, item: cosmetics::Item) {
+    wardrobe
+        .selected_cosmetics
+        .insert(item.descriptor().slot.clone(), Some(item.id().into()));
+    wardrobe.inspected_cosmetic = Some(item);
+}
+
 /// Shows an anonymous wardrobe with the first original cosmetic equipped.
 pub(super) fn wardrobe() -> Fixture {
     let mut view = MenuView::new(true, "Player".into());
@@ -11,18 +19,19 @@ pub(super) fn wardrobe() -> Fixture {
     render_model::hats::fixture::devil_horns();
     render_model::hats::fixture::shoulder_parrot();
     render_model::hats::fixture::dragon_wings();
-    Arc::make_mut(&mut view.dressing_room).section =
-        launcher::dressing_room::DressingRoomSection::Cosmetics;
-    Arc::make_mut(&mut view.dressing_room)
-        .selected_cosmetics
-        .insert(item.descriptor().slot.clone(), Some(item.id().into()));
+    let wardrobe = Arc::make_mut(&mut view.dressing_room);
+    wardrobe.section = launcher::dressing_room::DressingRoomSection::Cosmetics;
+    equip(wardrobe, item);
     Fixture::Menu(Box::new(view))
 }
 
-/// Shows free and unowned items together without account data.
+/// Shows free and unowned collections together, describing an unowned item.
 pub(super) fn locked_cosmetics() -> Fixture {
-    let fixture = wardrobe();
-    render_model::hats::fixture::locked_bunny();
+    let mut fixture = wardrobe();
+    let locked = render_model::hats::fixture::locked_bunny();
+    if let Fixture::Menu(view) = &mut fixture {
+        Arc::make_mut(&mut view.dressing_room).inspected_cosmetic = Some(locked);
+    }
     fixture
 }
 
@@ -35,23 +44,14 @@ pub(super) fn cosmetic_category(category: launcher::dressing_room::CosmeticCateg
     fixture
 }
 
-/// Shows the anchored category choices with a selected filter.
-pub(super) fn cosmetic_filter() -> Fixture {
-    let mut fixture = cosmetic_category(launcher::dressing_room::CosmeticCategory::Head);
-    if let Fixture::Menu(view) = &mut fixture {
-        Arc::make_mut(&mut view.dressing_room).cosmetic_filter_open = true;
-    }
-    fixture
-}
-
 /// Shows the catalog gallery with the original devil horns selected.
 pub(super) fn devil_horns() -> Fixture {
     let mut fixture = wardrobe();
     if let Fixture::Menu(view) = &mut fixture {
-        let item = render_model::hats::fixture::devil_horns();
-        Arc::make_mut(&mut view.dressing_room)
-            .selected_cosmetics
-            .insert(item.descriptor().slot.clone(), Some(item.id().into()));
+        equip(
+            Arc::make_mut(&mut view.dressing_room),
+            render_model::hats::fixture::devil_horns(),
+        );
     }
     fixture
 }
@@ -60,10 +60,10 @@ pub(super) fn devil_horns() -> Fixture {
 pub(super) fn dragon_wings() -> Fixture {
     let mut fixture = devil_horns();
     if let Fixture::Menu(view) = &mut fixture {
-        let item = render_model::hats::fixture::dragon_wings();
-        Arc::make_mut(&mut view.dressing_room)
-            .selected_cosmetics
-            .insert(item.descriptor().slot.clone(), Some(item.id().into()));
+        equip(
+            Arc::make_mut(&mut view.dressing_room),
+            render_model::hats::fixture::dragon_wings(),
+        );
     }
     fixture
 }
@@ -72,13 +72,10 @@ pub(super) fn dragon_wings() -> Fixture {
 pub(super) fn parrot() -> Fixture {
     let mut fixture = dragon_wings();
     if let Fixture::Menu(view) = &mut fixture {
-        let item = render_model::hats::fixture::shoulder_parrot();
         let wardrobe = Arc::make_mut(&mut view.dressing_room);
         wardrobe.section = launcher::dressing_room::DressingRoomSection::Cosmetics;
         wardrobe.cosmetic_category = launcher::dressing_room::CosmeticCategory::Pet;
-        wardrobe
-            .selected_cosmetics
-            .insert(item.descriptor().slot.clone(), Some(item.id().into()));
+        equip(wardrobe, render_model::hats::fixture::shoulder_parrot());
     }
     fixture
 }

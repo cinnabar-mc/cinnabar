@@ -205,6 +205,115 @@ fn held_equipment_ignores_compound_order_but_keeps_value_changes() {
     );
 }
 
+/// A server may restate an item with its fields in another order. The frames that follow must
+/// not sort them again.
+#[test]
+fn a_reordered_restatement_is_compared_once() {
+    use sha2::{Digest, Sha256};
+    let mode = Some(PlayerGameMode::Survival);
+    let held = |reverse: bool, damage: i32| {
+        let extra_data = held_compound(reverse, damage);
+        protocol::NetworkItemStack {
+            network_id: 7,
+            count: 1,
+            nbt_digest: Sha256::digest(&extra_data).into(),
+            extra_data,
+            ..protocol::NetworkItemStack::empty()
+        }
+    };
+    let mut session = InventorySession::new(1);
+    session.publish_local_runtime_id(1, 42).unwrap();
+    replace_held_stack(&mut session, held(false, 2));
+    replace_offhand_stack(&mut session, held(false, 2));
+    session.queue_local_hotbar_selection(2, mode);
+    assert!(session.clear_pending_hotbar_selection(2));
+    session.acknowledge_offhand_equipment();
+
+    let restate =
+        |session: &mut InventorySession, sequence: u64, stack: protocol::NetworkItemStack| {
+            let mainhand = InventoryEvent::Slot(InventorySlotEvent {
+                identity: protocol::SlotIdentity {
+                    container: ContainerIdentity::window(0),
+                    slot: 2,
+                },
+                stack: stack.clone(),
+                storage_item: None,
+            });
+            let offhand = InventoryEvent::Content(InventoryContentEvent {
+                container: ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+                slots: Arc::from([stack]),
+                storage_item: protocol::NetworkItemStack::empty(),
+            });
+            for (offset, event) in [mainhand, offhand].into_iter().enumerate() {
+                session
+                    .enqueue_inventory_event(1, sequence + offset as u64, event)
+                    .unwrap();
+            }
+            session.drain_pending_inventory();
+        };
+    let unchanged = |session: &InventorySession| {
+        [
+            session
+                .changed_held_equipment_packet(mode)
+                .unwrap()
+                .is_none(),
+            session
+                .changed_offhand_equipment_packet()
+                .unwrap()
+                .is_none(),
+        ]
+    };
+    restate(&mut session, 1, held(true, 2));
+    let (settled, allocations) = test_alloc::count(|| unchanged(&session));
+    assert_eq!(settled, [true; 2]);
+    assert_eq!(allocations, 0);
+    restate(&mut session, 3, held(true, 4));
+    assert_eq!(unchanged(&session), [false; 2]);
+}
+
+/// A changed held item waits to be announced; other slots' updates must not compare it each time.
+#[test]
+fn unrelated_updates_do_not_each_compare_a_changed_held_item() {
+    use sha2::{Digest, Sha256};
+    let stack = |extra_data: Arc<[u8]>| protocol::NetworkItemStack {
+        network_id: 7,
+        count: 1,
+        nbt_digest: Sha256::digest(&extra_data).into(),
+        extra_data,
+        ..protocol::NetworkItemStack::empty()
+    };
+    let mut session = InventorySession::new(1);
+    session.publish_local_runtime_id(1, 42).unwrap();
+    replace_held_stack(&mut session, stack(held_compound(false, 2)));
+    session.queue_local_hotbar_selection(2, Some(PlayerGameMode::Survival));
+    assert!(session.clear_pending_hotbar_selection(2));
+
+    let mut sequence = 0;
+    let mut drain = |session: &mut InventorySession, updates: usize| {
+        for _ in 0..updates {
+            sequence += 1;
+            let update = InventoryEvent::Slot(InventorySlotEvent {
+                identity: protocol::SlotIdentity {
+                    container: ContainerIdentity::window(0),
+                    slot: 20,
+                },
+                stack: stack(Arc::from([])),
+                storage_item: None,
+            });
+            session
+                .enqueue_inventory_event(1, sequence, update)
+                .unwrap();
+        }
+        test_alloc::count(|| session.drain_pending_inventory()).1
+    };
+    drain(&mut session, 9);
+    let unchanged = [1, 9].map(|updates| drain(&mut session, updates));
+    replace_held_stack(&mut session, stack(held_compound(false, 4)));
+    let changed = [1, 9].map(|updates| drain(&mut session, updates));
+    assert!(changed[0] > unchanged[0], "the change is compared");
+    assert_eq!(changed[1] - unchanged[1], changed[0] - unchanged[0]);
+}
+
 #[test]
 fn held_equipment_resends_same_slot_count_changes_and_depletion() {
     let mut session = InventorySession::new(1);

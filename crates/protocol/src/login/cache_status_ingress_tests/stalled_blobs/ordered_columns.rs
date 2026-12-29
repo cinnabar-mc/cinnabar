@@ -1,6 +1,8 @@
 use super::*;
-use bedrock_protocol_1_26_70::packets::BlockActorData;
-use bedrock_protocol_1_26_70::types::BlockPos;
+use bedrock_protocol_1_26_70::packets::{BlockActorData, PlayerList};
+use bedrock_protocol_1_26_70::types::{
+    ActorUniqueID, BlockPos, PlayerListData, SerializedSkinRef, SkinImage,
+};
 
 /// Builds a full cached column with an inline tail that must survive until both bodies arrive.
 fn full_column(x: i32, body: &[u8], biome: &[u8]) -> Packet {
@@ -353,5 +355,79 @@ fn cached_column_recovery_preserves_input_at_ordinary_byte_capacity() {
     assert!(poll_ingress(&mut session).is_pending());
     assert!(session.pending_ordinary.is_none());
     assert_eq!(session.blob_cache_stats().ordinary_ready_bytes, 0);
+    assert_eq!(session.blob_cache_stats().ordinary_backpressure, 0);
+}
+
+/// Lists `players` players, each with a one-mebibyte skin.
+fn roster(players: i64) -> Packet {
+    let side = render_api::MAX_STANDARD_SKIN_SIDE;
+    let image_bytes = Bytes::from(vec![7; (side * side * 4) as usize]);
+    Packet::new(PlayerList {
+        entries: (0..players)
+            .map(|player| PlayerListData::AddEntry {
+                play_fab_id: Default::default(),
+                action: Default::default(),
+                uuid: Default::default(),
+                actor_unique_id: ActorUniqueID(player),
+                player_name: Default::default(),
+                xbl_xuid: Default::default(),
+                platform_online_id: Default::default(),
+                build_platform: Default::default(),
+                serialized_skin: Box::new(SerializedSkinRef {
+                    is_persona: true,
+                    image_data: SkinImage {
+                        width: wire::U32LE(side),
+                        height: wire::U32LE(side),
+                        image_bytes: image_bytes.clone(),
+                    },
+                    ..Default::default()
+                }),
+                is_teacher: false,
+                is_host: false,
+                is_sub_client: false,
+                player_color: Default::default(),
+            })
+            .collect(),
+    })
+}
+
+/// A roster larger than the ordinary lane keeps every skin, even behind a blocked column.
+#[test]
+fn cached_session_delivers_a_roster_larger_than_the_ordinary_lane() {
+    const PLAYERS: usize = 65;
+    let roster = roster(PLAYERS as i64);
+    let packets = [
+        roster.clone(),
+        full_column(4, b"body", b"biome"),
+        block_entity_update(4, 0),
+        roster,
+    ];
+    let (mut session, send, _expires) = session(&packets, 0);
+    for _ in 0..2 {
+        let Poll::Ready(WorldIngress::Event(WorldEvent::Actor(crate::ActorEvent::PlayerList(
+            list,
+        )))) = poll_ingress(&mut session)
+        else {
+            panic!("the roster must arrive without waiting for the missing bodies");
+        };
+        assert_eq!(list.entries.len(), PLAYERS);
+        assert!(list.entries.iter().all(|entry| matches!(
+            entry,
+            crate::PlayerListEntry::Add {
+                skin: crate::PlayerSkin::Packed(_),
+                ..
+            }
+        )));
+    }
+    assert!(poll_ingress(&mut session).is_pending());
+    send_packets(&send, &[body_response(b"body"), body_response(b"biome")]);
+    assert!(matches!(
+        poll_ingress(&mut session),
+        Poll::Ready(WorldIngress::LevelChunk(..))
+    ));
+    assert!(matches!(
+        poll_ingress(&mut session),
+        Poll::Ready(WorldIngress::Event(WorldEvent::BlockEntityUpdate(_)))
+    ));
     assert_eq!(session.blob_cache_stats().ordinary_backpressure, 0);
 }

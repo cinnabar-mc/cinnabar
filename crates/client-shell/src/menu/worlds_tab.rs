@@ -20,7 +20,6 @@ use {
     },
 };
 
-use launcher::menu::worlds_tab::world_card;
 use launcher::menu::{auth::AuthState, view::MenuProfile, worlds_tab::LocalWorldAction};
 use launcher_host::local_worlds::Host;
 
@@ -183,16 +182,7 @@ impl MenuRuntime {
         if view.screen != before {
             self.load_local_text(&view);
         }
-        let cards = worlds
-            .menu()
-            .worlds()
-            .iter()
-            .map(|world| launcher::menu::LocalWorldCard {
-                thumbnail: worlds.thumbnail(&world.id),
-                ..world_card(world)
-            })
-            .collect();
-        self.set_local_worlds(cards);
+        worlds.sync_cards(&mut self.worlds.local_worlds);
         if let Some(index) = self.take_local_world_request() {
             worlds.input(Input::Select(index));
             worlds.input(Input::Play);

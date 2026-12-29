@@ -78,7 +78,11 @@ fn release_and_select(world: &mut World, release: bool) {
 }
 
 /// Runs one complete desktop batch through the production ordered pre-physics adapter.
-fn ordered_frame(world: &mut World, events: semantic_input::DesktopEvents, mouse_buttons: Vec<u8>) {
+pub(super) fn ordered_frame(
+    world: &mut World,
+    events: semantic_input::DesktopEvents,
+    mouse_buttons: Vec<u8>,
+) {
     let snapshot = world
         .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
         .route_and_finalize(semantic_input::DeviceFrame {

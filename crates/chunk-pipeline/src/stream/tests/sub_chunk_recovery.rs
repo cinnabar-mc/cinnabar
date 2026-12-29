@@ -281,3 +281,128 @@ fn recovery_cursor_resumes_after_its_column_is_evicted() {
         assert_eq!(stream.outstanding_sub_chunk_count(), index);
     }
 }
+
+/// A late data reply can settle its own generation during backoff, once.
+#[test]
+fn late_terrain_during_backoff_completes_only_the_missing_slot() {
+    let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(2);
+    let abandoned = abandon(&mut stream, initial, Instant::now());
+    stream.request_due_sub_chunk_recoveries(abandoned);
+    let key = keys[0];
+    let decoded = world::DecodedSubChunk::decode(
+        key,
+        include_bytes!("../../../../world/fixtures/uniform_non_air.bin"),
+        &RAW_IDS,
+    );
+    stream.record_sub_chunk_reply_admission(
+        2,
+        &protocol::SubChunkReplyAdmissionEvent {
+            cache_reply_id: 0,
+            dimension: key.dimension,
+            positions: vec![[key.x, key.y, key.z]],
+        },
+    );
+    apply_sub_chunk_result(&mut stream, key, PreparedSubChunkResult::Decoded(decoded));
+    assert!(stream.authority.terrain().is_sub_chunk_loaded(key));
+    assert!(!stream.authority.terrain().is_chunk_loaded(key.chunk()));
+    apply_sub_chunk_result(&mut stream, key, PreparedSubChunkResult::AllAir);
+    assert!(stream.authority.terrain().sub_chunk(key).is_some());
+    stream.request_due_sub_chunk_recoveries(abandoned + SUB_CHUNK_RECOVERY_DELAY);
+    let retry = stream.pop_next_request().unwrap();
+    assert_eq!(retry.keys().collect::<Vec<_>>(), keys[1..]);
+    apply_sub_chunk_result(&mut stream, keys[1], PreparedSubChunkResult::AllAir);
+    assert!(stream.authority.terrain().is_chunk_loaded(key.chunk()));
+    assert!(stream.requests.recoveries.is_empty());
+}
+
+/// Runs reply admission before the worker supplies the decoded result.
+fn submit_air_reply(stream: &mut WorldStream, sequence: u64, key: SubChunkKey) {
+    stream
+        .submit(
+            sequence,
+            WorldEvent::SubChunks(SubChunkBatchEvent {
+                dimension: key.dimension,
+                entries: vec![SubChunkEntryEvent {
+                    diagnostics: None,
+                    position: [key.x, key.y, key.z],
+                    result: SubChunkResult::AllAir,
+                }],
+            }),
+        )
+        .unwrap();
+}
+
+/// Admitted late terrain waits for decode, and eviction before commit still wins.
+#[test]
+fn late_air_cancels_recovery_only_for_the_surviving_generation() {
+    for evict in [false, true] {
+        let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(1);
+        let abandoned = abandon(&mut stream, initial, Instant::now());
+        let key = keys[0];
+        stream.request_due_sub_chunk_recoveries(abandoned);
+        submit_air_reply(&mut stream, 2, key);
+        stream.request_due_sub_chunk_recoveries(abandoned + SUB_CHUNK_RECOVERY_DELAY);
+        assert!(stream.pop_next_request().is_none());
+        if evict {
+            stream.evict_column(key.chunk());
+        }
+        complete_pending_decode_jobs(&mut stream);
+        assert_eq!(
+            stream.authority.terrain().is_chunk_loaded(key.chunk()),
+            !evict
+        );
+        assert!(stream.requests.recoveries.is_empty());
+        assert!(stream.requests.deadlines.is_empty());
+    }
+}
+
+/// A coordinate-only reply cannot settle backoff while a replaced write could still answer.
+#[test]
+fn replaced_column_keeps_recovery_for_ambiguous_late_air() {
+    for biome in [1, 2] {
+        let (mut stream, keys, old) = stream_with_unsent_sub_chunks(1);
+        let key = keys[0];
+        let now = Instant::now();
+        acknowledge_request_sent(&mut stream, &old, now);
+        stream
+            .submit(
+                2,
+                request_level_chunk_event(
+                    0,
+                    0,
+                    0,
+                    LevelChunkMode::LimitedRequests { highest: 1 },
+                    biome,
+                ),
+            )
+            .unwrap();
+        complete_pending_decode_jobs(&mut stream);
+        let replacement = stream.pop_next_request().unwrap();
+        let abandoned = abandon(&mut stream, replacement, now);
+        stream.request_due_sub_chunk_recoveries(abandoned);
+        submit_air_reply(&mut stream, 3, key);
+        complete_pending_decode_jobs(&mut stream);
+        assert!(!stream.authority.terrain().is_chunk_loaded(key.chunk()));
+        stream.request_due_sub_chunk_recoveries(abandoned + SUB_CHUNK_RECOVERY_DELAY);
+        let retry = stream.pop_next_request().unwrap();
+        assert_eq!(retry.keys().collect::<Vec<_>>(), keys);
+        apply_sub_chunk_result(&mut stream, key, PreparedSubChunkResult::AllAir);
+        assert!(stream.authority.terrain().is_chunk_loaded(key.chunk()));
+    }
+}
+
+/// Timeouts in a previous recovery round belong to the same column.
+#[test]
+fn a_second_backoff_still_accepts_its_own_late_reply() {
+    let (mut stream, keys, initial) = stream_with_unsent_sub_chunks(1);
+    let abandoned = abandon(&mut stream, initial, Instant::now());
+    stream.request_due_sub_chunk_recoveries(abandoned);
+    let due = abandoned + SUB_CHUNK_RECOVERY_DELAY;
+    stream.request_due_sub_chunk_recoveries(due);
+    let retry = stream.pop_next_request().unwrap();
+    abandon(&mut stream, retry, due);
+    submit_air_reply(&mut stream, 2, keys[0]);
+    complete_pending_decode_jobs(&mut stream);
+    assert!(stream.authority.terrain().is_chunk_loaded(keys[0].chunk()));
+    assert!(stream.requests.recoveries.is_empty());
+}

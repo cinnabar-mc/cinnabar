@@ -376,3 +376,18 @@ fn ability_axes_noclip_does_not_exempt_hunger_or_enable_air_sprint() {
     assert!(!facts.spectator && !facts.can_fly);
     assert!(facts.sprint_blocked && facts.swim_hunger_blocked);
 }
+
+/// Without food a creative player still sprints and swims, but a spectator does neither.
+#[test]
+fn an_empty_stomach_stops_spectators_but_not_creative_players() {
+    for (mode, blocked) in [
+        (protocol::PlayerGameMode::Creative, false),
+        (protocol::PlayerGameMode::Spectator, true),
+    ] {
+        let mut player = player_state::PlayerState::new(7);
+        player.facts.publish_bootstrap_game_modes(mode, mode, false);
+        let facts = super::super::super::local_facts::read(Some(&player), &AbilityWall, false);
+        assert_eq!(facts.sprint_blocked, blocked, "{mode:?}");
+        assert_eq!(facts.swim_hunger_blocked, blocked, "{mode:?}");
+    }
+}

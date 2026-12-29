@@ -24,7 +24,7 @@ pub(super) struct DepthGpu {
     pub(super) samples: u32,
 }
 #[derive(Resource)]
-pub(super) struct HandGpu {
+pub(crate) struct HandGpu {
     pub(super) device: wgpu::Device,
     pub(super) device_observation: DeviceObservation,
     pub(super) projection: Buffer,
@@ -37,7 +37,7 @@ pub(super) struct HandGpu {
     failed_depth: crate::gpu_allocation::FailedRequests<([u32; 2], u32)>,
     pub(super) bind_group: Option<BindGroup>,
     pub(super) token: Option<ViewmodelToken>,
-    pub(super) pipeline: Option<CachedRenderPipelineId>,
+    pub(crate) pipeline: Option<CachedRenderPipelineId>,
     pub(super) pipeline_variants: [Option<CachedRenderPipelineId>; HAND_VARIANTS],
     pub(super) vertex_count: u32,
 }

@@ -21,7 +21,7 @@ pub struct StandardSkin {
     pub width: u32,
     pub height: u32,
     pub rgba8: SkinRgba8,
-    /// The skin's cape image when it carries a valid one; counts toward the skin byte budget.
+    /// The skin's cape image when it carries a valid one.
     pub cape: Option<CapeImage>,
     /// The skin's own model inputs when it may name a non-default geometry.
     pub geometry: Option<Arc<SkinGeometrySource>>,

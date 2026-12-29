@@ -83,6 +83,7 @@ fn pack_edits_hold_the_form_until_the_worker_answers() {
         id: "id0".to_owned(),
         message: "world is open".to_owned(),
     });
+    assert!(menu.apply(Event::Listed(menu.worlds().to_vec())).is_empty());
     assert!(!menu.busy());
     assert_eq!(menu.view().pack_error.as_deref(), Some("world is open"));
     assert_eq!(menu.view().packs.unwrap().resource.len(), 2);

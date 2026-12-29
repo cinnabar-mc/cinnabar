@@ -46,6 +46,15 @@ impl FreeRanges {
         self.by_size.insert((freed.end - freed.start, freed.start));
     }
 
+    /// The hole that freeing `freed`, which is allocated, would leave.
+    pub(in crate::chunk) fn merged(&self, freed: Range<u32>) -> Range<u32> {
+        let before = self.by_start.range(..freed.start).next_back();
+        let start = before
+            .filter(|&(_, &end)| end == freed.start)
+            .map_or(freed.start, |(&start, _)| start);
+        start..self.by_start.get(&freed.end).copied().unwrap_or(freed.end)
+    }
+
     /// The smallest hole that holds `required` items from an `alignment`-aligned start, the
     /// lowest such hole among equal sizes, as `(hole start, aligned start)`. Best fit keeps
     /// larger contiguous ranges for large uploads.

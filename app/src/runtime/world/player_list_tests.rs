@@ -50,7 +50,7 @@ fn player_list_marker_refreshes_known_names_without_a_ui_event() {
         ui.session.player_roster.xuids().collect::<Vec<_>>(),
         ["2535400000000007"]
     );
-    assert!(ui.session.player_roster.rows()[0].skin.is_none());
+    assert!(ui.session.player_roster.rows()[0].portrait.is_none());
     let skin = render_api::StandardSkin {
         width: 64,
         height: 64,
@@ -63,7 +63,7 @@ fn player_list_marker_refreshes_known_names_without_a_ui_event() {
             2,
             WorldEvent::Actor(ActorEvent::Skin {
                 uuid: [7; 16],
-                skin: PlayerSkin::Standard(skin.clone()),
+                skin: PlayerSkin::Standard(skin),
             }),
         )
         .unwrap();
@@ -73,7 +73,7 @@ fn player_list_marker_refreshes_known_names_without_a_ui_event() {
         vec![CommittedControlEvent::PlayerListChanged { sequence: 2 }]
     );
     refresh_player_list_cache_for_controls(&stream, &mut ui, &controls);
-    assert_eq!(ui.session.player_roster.rows()[0].skin, Some(skin));
+    assert!(ui.session.player_roster.rows()[0].portrait.is_some());
     let (changed, allocations) =
         test_alloc::count(|| refresh_player_list_cache_for_controls(&stream, &mut ui, &controls));
     assert!(!changed);

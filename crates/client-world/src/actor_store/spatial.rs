@@ -67,10 +67,14 @@ impl ActorSnapshot {
         if let Some(bounds) = self.shulker_box_at(position) {
             return Some(bounds);
         }
-        let defaults = self.entity_fact.collision.unwrap_or([
-            DEFAULT_ACTOR_COLLISION_WIDTH,
-            DEFAULT_ACTOR_COLLISION_HEIGHT,
-        ]);
+        let defaults = if self.is_falling_block() {
+            [FALLING_BLOCK_SIZE; 2]
+        } else {
+            self.entity_fact.collision.unwrap_or([
+                DEFAULT_ACTOR_COLLISION_WIDTH,
+                DEFAULT_ACTOR_COLLISION_HEIGHT,
+            ])
+        };
         let width = self.scaled_collision_dimension(ActorDataKey::Width, defaults[0])?;
         let height = self.scaled_collision_dimension(ActorDataKey::Height, defaults[1])?;
         let half_width = width * 0.5;

@@ -159,6 +159,28 @@ fn riptide_partial_water_contact_blocks_gliding_in_live_input_and_replay() {
     }
 }
 
+/// A server size write sizes the body at once, so the next tick already senses water with it.
+#[test]
+fn a_server_body_height_decides_the_next_liquid_contact() {
+    for (height, water) in [(0.6, true), (1.8, false)] {
+        let (mut physics, mut ticker) = controller(0.6);
+        let anchor = advance(&mut physics, &mut ticker, false);
+        assert!(!physics.in_water());
+        let mut dimensions = client_world::ExplicitDimensions::for_spawn(1);
+        dimensions.record(
+            &protocol::ActorMetadata {
+                key: protocol_ids::ActorDataKey::Height.wire_value(),
+                value: protocol::ActorMetadataValue::Float(height),
+            },
+            1,
+        );
+        physics.note_server_dimensions(dimensions);
+        advance(&mut physics, &mut ticker, false);
+        assert_eq!(physics.in_water(), water);
+        assert_replay(&mut physics, &mut ticker, &anchor);
+    }
+}
+
 #[test]
 fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate() {
     let (mut physics, mut ticker) = controller(0.6);
@@ -182,7 +204,13 @@ fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate()
         } else {
             sim::PLAYER_HEIGHT
         };
-        assert_eq!(frame.input.liquid_contact_height, Some(height));
+        assert_eq!(
+            frame
+                .input
+                .liquid_contact_height
+                .map(|height| height as f32),
+            Some(height as f32)
+        );
         if !sample.processed.spinning {
             assert!(index > 0, "the launch must start a retained spin");
             break;
@@ -203,7 +231,7 @@ fn riptide_liquid_probe_changes_at_start_and_expiry_without_a_stale_glide_gate()
             .unwrap()
             .input
             .liquid_contact_height,
-        Some(sim::PLAYER_HEIGHT)
+        Some((sim::PLAYER_HEIGHT as f32).into())
     );
     assert_replay(&mut physics, &mut ticker, &anchor.unwrap());
 }

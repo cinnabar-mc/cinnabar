@@ -188,6 +188,27 @@ impl InventorySession {
         }
     }
 
+    /// Takes over the bytes of announced stacks the server restated with their fields in another
+    /// order, so the comparison every frame makes finds them unchanged at once.
+    pub(crate) fn adopt_restated_equipment(&mut self) {
+        let adopt = |announced: &mut protocol::NetworkItemStack,
+                     current: &protocol::NetworkItemStack| {
+            if !std::sync::Arc::ptr_eq(&announced.extra_data, &current.extra_data)
+                && protocol::held_items_match(announced, current)
+            {
+                announced.extra_data = std::sync::Arc::clone(&current.extra_data);
+                announced.nbt_digest = current.nbt_digest;
+            }
+        };
+        let (slot, mainhand) = &mut self.announced_hotbar;
+        if let Some(current) = self.inventory_ledger.backing_stack(*slot) {
+            adopt(mainhand, current);
+        }
+        if let Some(current) = self.known_offhand_stack() {
+            adopt(&mut self.announced_offhand, &current);
+        }
+    }
+
     /// Resolves offhand authority, preserving unknown separately from known empty.
     fn known_offhand_stack(&self) -> Option<protocol::NetworkItemStack> {
         match self

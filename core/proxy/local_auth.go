@@ -3,7 +3,9 @@ package proxy
 import (
 	"context"
 	"crypto/ecdsa"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"sync/atomic"
 	"time"
@@ -125,6 +127,21 @@ func localHopDialer(target *resolvedUpstreamTarget, address string, dialer minec
 		dialer.TokenSource = account
 		dialer.IdentityData = login.IdentityData{}
 	}
+	if dialer.TokenSource != nil {
+		clearSelfSignedID(&dialer.ClientData)
+	}
 	target.loginTokens, _ = dialer.TokenSource.(service.TokenSource)
 	return dialer
+}
+
+// clearSelfSignedID sends the empty SelfSignedId of a signed-in retail client.
+// The dialer derives a value for an empty field, so the claim is overridden instead.
+func clearSelfSignedID(data *login.ClientData) {
+	extra := maps.Clone(data.ExtraData)
+	if extra == nil {
+		extra = make(map[string]json.RawMessage, 1)
+	}
+	extra["SelfSignedId"] = json.RawMessage(`""`)
+	data.ExtraData = extra
+	sortClaims(data, "SelfSignedId")
 }

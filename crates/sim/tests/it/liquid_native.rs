@@ -147,6 +147,32 @@ fn swimming_dive_steers_before_vertical_water_drag_without_gravity() {
     assert_eq!(output.velocity.y, native_float(0xbd8b_4396));
 }
 
+/// A teleport suppresses the travel of its tick, but the look still steers a swimmer. A vanilla
+/// server reports the same speed for that tick.
+#[test]
+fn a_teleported_swimmer_is_still_steered_by_the_look() {
+    for (mode, jumping, speed) in [
+        (MovementMode::Swimming, false, -0.005_228_050_5),
+        (MovementMode::Swimming, true, 0.04),
+        (MovementMode::Walking, false, 0.0),
+    ] {
+        let start = Vec3::new(0.5, 5.0, 0.5);
+        let mut state = PlayerState::new(start);
+        let input = MovementInput {
+            mode,
+            jumping,
+            pitch_degrees: 5.0,
+            skip_travel: true,
+            ..MovementInput::default()
+        };
+        let output = Simulator::default()
+            .tick(&mut state, input, &Submerged)
+            .unwrap();
+        assert_eq!(output.position, start);
+        assert_eq!(output.velocity.y as f32, speed, "{mode:?}, {jumping}");
+    }
+}
+
 #[test]
 fn ordinary_water_sneak_adds_downward_motion_before_drag_and_gravity() {
     // Sneaking in water adds the descent input,

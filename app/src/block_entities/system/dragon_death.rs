@@ -12,8 +12,10 @@ pub(super) fn update_without_atlas(
 ) {
     let mut submissions = Vec::new();
     if let Some(stream) = stream {
-        let mut rays = stream.authority().dragon_death_rays(partial_tick);
-        rays.retain(|ray| super::owner_is_near(ray.owner_position, camera, entity_distance));
+        let rays = stream
+            .authority()
+            .dragon_death_rays(partial_tick)
+            .filter(|ray| super::owner_is_near(ray.owner_position, camera, entity_distance));
         submit(&mut submissions, rays, camera, |runtime, position| {
             let actor = stream.authority().actor(runtime)?;
             stream.solved_light_at(actor.brightness_sample_position(position))

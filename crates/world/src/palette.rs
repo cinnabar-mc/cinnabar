@@ -411,6 +411,32 @@ impl PalettedStorage {
         Self::new(0, Vec::new(), vec![runtime_id])
     }
 
+    /// Packs resolved cells in first-appearance order, retaining live counts for later edits.
+    pub(crate) fn from_runtime_ids(values: &[u32; BLOCKS_PER_SUB_CHUNK]) -> Self {
+        let first = values[0];
+        if values.iter().all(|&value| value == first) {
+            return Self::uniform(first);
+        }
+        let mut palette = vec![first];
+        let mut counts = vec![0_u16];
+        let mut others = HashMap::new();
+        let mut cells = [0_u32; BLOCKS_PER_SUB_CHUNK];
+        for (cell, &value) in cells.iter_mut().zip(values) {
+            if value != first {
+                *cell = *others.entry(value).or_insert_with(|| {
+                    palette.push(value);
+                    counts.push(0);
+                    (palette.len() - 1) as u32
+                });
+            }
+            counts[*cell as usize] += 1;
+        }
+        let bits = bits_for_palette_len(palette.len());
+        let mut storage = Self::new(bits, pack_cells(bits, &cells, |index| index), palette);
+        storage.edits = Some(PaletteEdits::new(counts));
+        storage
+    }
+
     /// Repeats one value over every Y of each column, given in `x << 4 | z` order, with the
     /// palette in first-appearance order and the narrowest index width.
     pub(crate) fn from_columns(columns: &[u32; SUB_CHUNK_SIDE * SUB_CHUNK_SIDE]) -> Self {
@@ -540,19 +566,10 @@ impl PalettedStorage {
             .packed_cells
             .fetch_add(BLOCKS_PER_SUB_CHUNK, std::sync::atomic::Ordering::Relaxed);
         self.bits_per_index = bits_for_palette_len(palette.len());
-        let mut words = vec![0; word_count(self.bits_per_index)];
-        if self.bits_per_index != 0 {
-            let bits = usize::from(self.bits_per_index);
-            for (word, cells) in words
-                .iter_mut()
-                .zip(cells.chunks(packing(self.bits_per_index).per_word))
-            {
-                for (slot, &cell) in cells.iter().enumerate() {
-                    *word |= palette_indices[cell as usize] << (slot * bits);
-                }
-            }
-        }
-        self.words = words.into_boxed_slice();
+        self.words = pack_cells(self.bits_per_index, &cells, |id| {
+            palette_indices[id as usize]
+        })
+        .into_boxed_slice();
         self.palette = Palette::new(palette);
         self.edits = palette_counts
             .iter()
@@ -694,6 +711,23 @@ fn bits_for_palette_len(palette_len: usize) -> u8 {
         .into_iter()
         .find(|&bits| bits == 16 || palette_len <= 1_usize << bits)
         .expect("16-bit palettes cover every sub-chunk block")
+}
+
+/// Packs one layer using its final palette indices, leaving word and tail padding zero.
+fn pack_cells(
+    bits: u8,
+    cells: &[u32; BLOCKS_PER_SUB_CHUNK],
+    index: impl Fn(u32) -> u32,
+) -> Vec<u32> {
+    let mut words = vec![0; word_count(bits)];
+    if bits != 0 {
+        for (word, cells) in words.iter_mut().zip(cells.chunks(packing(bits).per_word)) {
+            for (slot, &cell) in cells.iter().enumerate() {
+                *word |= index(cell) << (slot * usize::from(bits));
+            }
+        }
+    }
+    words
 }
 
 fn write_palette_index(words: &mut [u32], bits_per_index: u8, linear: usize, index: usize) {

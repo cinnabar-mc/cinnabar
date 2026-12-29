@@ -1,5 +1,5 @@
 use crate::chunk::*;
-use render_scene::{ChunkUploadAcknowledgements, ChunkUploadBudget};
+use render_scene::{ChunkRenderInstance, ChunkUploadAcknowledgements, ChunkUploadBudget};
 
 /// Returns whether retirement capacity deferred a resident removal this frame.
 /// The independent zero-byte operation allowance is not retirement pressure.
@@ -45,15 +45,8 @@ pub(super) fn prepare_publication_removals(
             retirement_pressure = true;
             continue;
         }
-        arena.record_transparent_model_change(entity, None);
-        arena
-            .allocations
-            .remove(&entity)
-            .expect("pending removal retains its arena allocation");
-        arena.transparent_liquids.forget(entity, allocation_key);
+        retire_resident(arena, retirement);
         physically_removed_keys.insert(allocation_key);
-        assert!(arena.retirement_budget.try_reserve(1, bytes));
-        arena.retired_allocations.push(retirement);
         arena.pending_removals.remove(&entity);
         zero_byte_operations = zero_byte_operations.saturating_add(1);
     }
@@ -108,6 +101,58 @@ pub(super) fn prepare_publication_removals(
         debug_assert!(retired);
     }
     retirement_pressure
+}
+
+/// Stops drawing a resident at once and retires its ranges. The retirement budget must have room
+/// for it.
+pub(super) fn withdraw_resident(
+    arena: &mut ChunkGpuArena,
+    commands: &mut Commands,
+    coverage: Option<&mut crate::chunk::TerrainCoverage>,
+    resident: RetiredArenaAllocation,
+) {
+    commands
+        .entity(resident.entity)
+        .remove::<GpuChunkAllocation>();
+    if let Some(coverage) = coverage {
+        coverage.invalidate_column(resident.identity.key.chunk());
+    }
+    retire_resident(arena, resident);
+}
+
+/// Moves a resident allocation behind the GPU completion fence that frees its ranges. The
+/// retirement budget must have room for it.
+fn retire_resident(arena: &mut ChunkGpuArena, resident: RetiredArenaAllocation) {
+    let (entity, key) = (resident.entity, resident.identity.key);
+    arena.record_transparent_model_change(entity, None);
+    arena
+        .allocations
+        .remove(&entity)
+        .expect("a retiring resident keeps its arena allocation");
+    arena.transparent_liquids.forget(entity, key);
+    assert!(
+        arena
+            .retirement_budget
+            .try_reserve(1, resident.owned_bytes())
+    );
+    arena.retired_allocations.push(resident);
+}
+
+/// Room for `instance` once the resident it replaces is withdrawn, or none when that would not
+/// make enough. Keeping both would leave the replacement waiting forever. The section goes undrawn
+/// until the GPU frees the ranges, so the room must stay reserved for it.
+pub(super) fn room_once_withdrawn(
+    arena: &ChunkGpuArena,
+    resident: &RetiredArenaAllocation,
+    instance: &ChunkRenderInstance,
+    required: GeometryStreamCounts,
+) -> Option<ReservedRoom> {
+    let biome_words = if biome_record_is_fallback(&instance.biome) {
+        0
+    } else {
+        instance.biome.words().len() as u32
+    };
+    ReservedRoom::once_retired(arena, resident, required, biome_words)
 }
 
 #[cfg(test)]

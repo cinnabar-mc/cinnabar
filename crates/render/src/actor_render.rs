@@ -429,6 +429,18 @@ fn prepare_actor_resources(
             })
             .flatten();
         if let Some(prepared) = prepared {
+            // Routing can edit material bits even when the source instances are shared.
+            let unchanged = gpu.frame_generation != u64::MAX
+                && gpu.instance_count != 0
+                && prepared.previous.is_empty()
+                && prepared.current.is_empty()
+                && bytemuck::cast_slice::<_, u8>(&gpu.instances)
+                    == bytemuck::cast_slice::<_, u8>(&prepared.instances);
+            let bytes = if unchanged {
+                0
+            } else {
+                std::mem::size_of_val(&*prepared.instances) + prepared.uploaded_bytes()
+            };
             #[cfg(feature = "tracy")]
             let _span = bevy::log::info_span!(
                 "actor.frame_upload",
@@ -438,42 +450,45 @@ fn prepare_actor_resources(
                 bone_bytes = prepared.uploaded_bytes(),
                 bone_writes = prepared.previous.len() + prepared.current.len(),
                 compacted = prepared.compacted,
-                bytes = std::mem::size_of_val(&*rig.instances) + prepared.uploaded_bytes(),
+                bytes,
             )
             .entered();
-            let uploaded = gpu_allocation::checked(
-                &uploads.device,
-                "actor instance and bone upload",
-                (std::mem::size_of_val(&*prepared.instances) + prepared.uploaded_bytes()) as u64,
-                || {
-                    uploads.write_generated(
-                        1 + prepared.previous.len() + prepared.current.len(),
-                        |index| {
-                            if index == 0 {
-                                return (
-                                    &*gpu.instance_buffer,
-                                    0,
-                                    bytemuck::cast_slice::<ActorGpuInstance, u8>(
-                                        &prepared.instances,
-                                    ),
-                                );
-                            }
-                            let (current, offset, bytes) = gpu.bones.write_at(&prepared, index - 1);
-                            let buffer = if current {
-                                &gpu.current_bone_buffer
-                            } else {
-                                &gpu.previous_bone_buffer
-                            };
-                            (
-                                &**buffer,
-                                offset + if current { gpu.current_bone_offset } else { 0 },
-                                bytes,
-                            )
-                        },
-                    );
-                },
-            );
-            if uploaded.is_none() {
+            let uploaded = unchanged
+                || gpu_allocation::checked(
+                    &uploads.device,
+                    "actor instance and bone upload",
+                    bytes as u64,
+                    || {
+                        uploads.write_generated(
+                            1 + prepared.previous.len() + prepared.current.len(),
+                            |index| {
+                                if index == 0 {
+                                    return (
+                                        &*gpu.instance_buffer,
+                                        0,
+                                        bytemuck::cast_slice::<ActorGpuInstance, u8>(
+                                            &prepared.instances,
+                                        ),
+                                    );
+                                }
+                                let (current, offset, bytes) =
+                                    gpu.bones.write_at(&prepared, index - 1);
+                                let buffer = if current {
+                                    &gpu.current_bone_buffer
+                                } else {
+                                    &gpu.previous_bone_buffer
+                                };
+                                (
+                                    &**buffer,
+                                    offset + if current { gpu.current_bone_offset } else { 0 },
+                                    bytes,
+                                )
+                            },
+                        );
+                    },
+                )
+                .is_some();
+            if !uploaded {
                 gpu.bones.recycle(prepared.previous, prepared.current);
                 gpu.bones.clear();
                 gpu.instance_count = 0;

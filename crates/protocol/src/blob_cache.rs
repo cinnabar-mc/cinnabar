@@ -66,8 +66,8 @@ pub const MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS: usize = 2_048;
 /// Ordinary decoded work is retained independently from cache transactions. At its quota,
 /// bounded raw read-ahead receives missing bodies while retaining later ordinary packets.
 pub const MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS: usize = 64;
-/// The transport retains at most 16 MiB of deferred raw packet data. Two frames of headroom cover
-/// decoded container allocation overhead without coupling ordinary traffic to cache limits.
+/// Accounted bytes the ordinary lane retains before read-ahead takes over. A single packet larger
+/// than this, such as a full roster's skins, may exceed it once.
 pub const MAX_CLIENT_BLOB_ORDINARY_READY_BYTES: usize = 32 * 1024 * 1024;
 /// Cinnabar's maximum aggregate payload bytes allocated while reconstructing one cached packet.
 ///
@@ -372,6 +372,7 @@ enum PendingPacket {
 #[derive(Debug)]
 struct PendingTransaction {
     packet: PendingPacket,
+    cache_reply_id: u64,
     hashes: Vec<u64>,
     unique_hashes: Vec<u64>,
     owned_hashes: Vec<u64>,
@@ -391,6 +392,7 @@ struct PendingBlob {
 #[derive(Debug)]
 struct ReadyTransaction {
     value: ResolverReady,
+    cache_reply_id: u64,
     columns: Vec<ColumnKey>,
     accounted_bytes: usize,
     sequence: u64,

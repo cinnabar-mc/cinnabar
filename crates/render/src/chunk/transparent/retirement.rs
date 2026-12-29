@@ -130,7 +130,9 @@ impl TransparentRetirementBudget {
         let Some(next_bytes) = self.bytes.checked_add(bytes) else {
             return false;
         };
-        if next_items > self.max_items || next_bytes > self.max_bytes {
+        // An allocation larger than the whole budget takes any room left, or it could never retire.
+        let oversized = bytes > self.max_bytes && self.bytes < self.max_bytes;
+        if next_items > self.max_items || (next_bytes > self.max_bytes && !oversized) {
             return false;
         }
         self.items = next_items;

@@ -408,10 +408,9 @@ type ChangedAllocations<'w, 's> = Query<
 #[allow(clippy::too_many_arguments)]
 fn upload_direct_occlusion(
     mut occlusion: ResMut<DirectOcclusion>,
-    mut hidden: ResMut<ChunkHiddenEntities>,
+    hidden: Res<ChunkHiddenEntities>,
     changed: ChangedAllocations,
     mut removed: RemovedComponents<GpuChunkAllocation>,
-    mut removed_instances: RemovedComponents<ChunkRenderInstance>,
     biome_tints: Res<ChunkBiomeTints>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -425,14 +424,11 @@ fn upload_direct_occlusion(
     occlusion.suppress_publication();
     occlusion.skip_view = None;
     occlusion.skipped.clear();
-    for entity in removed_instances.read() {
-        hidden.hidden.remove(&entity);
-    }
     occlusion.sync_records(
         &changed,
         removed.read(),
         biome_tints.table_identity(),
-        &mut hidden,
+        &hidden,
     );
     occlusion.ready = occlusion.upload(&device, &queue).is_ok();
     // Readbacks mapped by the previous frame's device poll.
@@ -921,26 +917,24 @@ fn select_visibility(
 pub(super) fn install(render_app: &mut SubApp, device: &RenderDevice) {
     let worker_device = device.clone();
     crate::deferred_resource::install(render_app, move || DirectOcclusion::new(&worker_device));
-    render_app
-        .init_resource::<ChunkHiddenEntities>()
-        .add_systems(ExtractSchedule, super::prepare::extract_hidden_chunks)
-        .add_systems(
-            Render,
-            (
-                upload_direct_occlusion
-                    .after(super::super::plugin::publication_schedule::ChunkPublicationStage::ModelSort)
-                    .before(select_visibility)
-                    .before(RenderSystems::Queue),
-                select_visibility
-                    .after(RenderSystems::PrepareViews)
-                    .before(RenderSystems::Queue),
-                prepare_direct_occlusion
-                    .in_set(RenderSystems::PrepareResources)
-                    .after(prepare_gpu_chunks)
-                    .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
-                submit_direct_occlusion.in_set(crate::device_poll::FrameSubmissions),
-            ).run_if(bevy::prelude::resource_exists::<DirectOcclusion>),
-        );
+    render_app.add_systems(
+        Render,
+        (
+            upload_direct_occlusion
+                .after(super::super::plugin::publication_schedule::ChunkPublicationStage::ModelSort)
+                .before(select_visibility)
+                .before(RenderSystems::Queue),
+            select_visibility
+                .after(RenderSystems::PrepareViews)
+                .before(RenderSystems::Queue),
+            prepare_direct_occlusion
+                .in_set(RenderSystems::PrepareResources)
+                .after(prepare_gpu_chunks)
+                .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
+            submit_direct_occlusion.in_set(crate::device_poll::FrameSubmissions),
+        )
+            .run_if(bevy::prelude::resource_exists::<DirectOcclusion>),
+    );
     install_graph(render_app.world_mut());
 }
 

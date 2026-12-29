@@ -1,13 +1,13 @@
 use render_model::{
-    DroppedItemInstance, ItemMeshVertex, MAX_DROPPED_ITEM_INSTANCES, MAX_DYNAMIC_ITEM_VERTICES,
-    WHITE_LAYER, dropped_item_transform,
+    DroppedItemInstance, ItemMeshVertex, MAX_DYNAMIC_ITEM_VERTICES, WHITE_LAYER,
+    dropped_item_transform,
 };
 
 use super::*;
 use render_model::OPAQUE_WHITE;
 
 #[test]
-fn publish_caps_instances_and_keeps_models_until_the_revision_changes() {
+fn publish_keeps_all_instances_and_keeps_models_until_the_revision_changes() {
     let mut scene = DroppedItemScene::default();
     let model = DroppedItemModel::Sprite(DroppedItemSprite {
         width: 1,
@@ -23,7 +23,7 @@ fn publish_caps_instances_and_keeps_models_until_the_revision_changes() {
         overlay_rgba8: 0,
         glint: false,
     };
-    let many = vec![instance; MAX_DROPPED_ITEM_INSTANCES + 5];
+    let many = vec![instance; 1_025];
     let vertex = ItemMeshVertex {
         glint_scale: [0.0; 2],
         position: [0.0; 3],
@@ -34,7 +34,7 @@ fn publish_caps_instances_and_keeps_models_until_the_revision_changes() {
     };
     let lines = vec![vertex; MAX_DYNAMIC_ITEM_VERTICES + 2];
     scene.publish(1, Arc::from([model]), &many, &lines, &[], f32::NAN);
-    assert_eq!(scene.instance_count(), MAX_DROPPED_ITEM_INSTANCES);
+    assert_eq!(scene.instance_count(), many.len());
     assert_eq!(scene.dynamic.len() % 3, 0);
     assert!(scene.dynamic.len() <= MAX_DYNAMIC_ITEM_VERTICES);
     assert_eq!(scene.daylight, 1.0);
