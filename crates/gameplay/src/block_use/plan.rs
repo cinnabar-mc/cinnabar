@@ -35,8 +35,6 @@ pub struct UseFacts<'a> {
     /// Whether the held item's cooldown has run out.
     pub ready: bool,
     pub seed: Option<&'a ItemSeed>,
-    /// Whether an air-use fallback can equip this item.
-    pub equips_armor: bool,
     /// Keeps a held repeat from using the block it just placed.
     pub skip_interaction: bool,
 }
@@ -52,19 +50,22 @@ impl<'a> UseFacts<'a> {
         seed: Option<&'a ItemSeed>,
     ) -> Option<Self> {
         let facts = &player.facts;
-        let inventory = player.inventory.ledger();
         Some(Self {
             abilities: facts.game_mode_capabilities()?,
             can_eat: facts.player_game_mode() == Some(PlayerGameMode::Creative)
                 || facts
                     .hunger()
                     .is_some_and(|hunger| hunger.current() < hunger.maximum()),
-            traits: inventory.item_facts().get(item.network_id()).traits,
+            traits: player
+                .inventory
+                .ledger()
+                .item_facts()
+                .get(item.network_id())
+                .traits,
             pose,
             rotation,
             ready,
             seed,
-            equips_armor: seed.is_some() && inventory.armor_equip_slot(item).is_some(),
             skip_interaction: false,
         })
     }
@@ -74,7 +75,7 @@ impl<'a> UseFacts<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsePlan {
     pub outcome: LocalUse,
-    /// The block click owns the press even if it predicts no success.
+    /// The clicked block's own use owns the press, so the held item's use skips it.
     pub takes_press: bool,
     pub destination: [i32; 3],
     /// The `(position, layer, store id)` cells to show at once; `None` leaves them to the server.
@@ -252,9 +253,8 @@ impl UseScene<'_, '_> {
             outcome = LocalUse::Nothing;
         }
         // An interactive block can own the press without a locally predicted result.
-        let block_owns_press = block_takes_use_press(surroundings.clicked, facts.pose.sneaking);
-        let can_use_held =
-            ready && caps.can_build && outcome == LocalUse::Nothing && !block_owns_press;
+        let takes_press = block_takes_use_press(surroundings.clicked, facts.pose.sneaking);
+        let can_use_held = ready && caps.can_build && outcome == LocalUse::Nothing && !takes_press;
         let planted = seed
             .filter(|_| can_use_held && holding)
             .and_then(|seed| self.planted(seed, observed));
@@ -297,15 +297,9 @@ impl UseScene<'_, '_> {
             palette.primary_runtime_id(*position).ok()?;
         }
         let bucket = identifier.is_some_and(has_bucket_name);
-        // A refused planting can still send the passive air click. It must not trigger an
-        // independent air use such as throwing, eating or equipping the item.
-        let seed_owns_press = seed.is_some()
-            && (facts.equips_armor
-                || crate::item_use::classify(world.item_use_profile(item.network_id()), false, 0)
-                    .is_some());
         Some(UsePlan {
             outcome,
-            takes_press: block_owns_press || seed_owns_press,
+            takes_press,
             destination,
             cells,
             repeats_while_held: if seed.is_some() {

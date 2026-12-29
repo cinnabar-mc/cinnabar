@@ -279,16 +279,17 @@ fn wheat_seed_item(identifier: &str, with_block: bool) -> Result<(Rig, u32)> {
         3,
         vec![entry(HELD, identifier, Some(wheat_seed_components()))],
     )?;
-    let held_block = if with_block {
-        let mode = rig.terrain.authority.network_id_mode();
-        rig.physics
-            .block_default_runtime_id(mode, "minecraft:wheat")
-            .unwrap()
-    } else {
-        0
-    };
+    let held_block = if with_block { wheat_block(&rig) } else { 0 };
     rig.set_held_block(held_block);
     Ok((rig, held_block))
+}
+
+/// The runtime id of wheat's default state, as a server puts it on a seed stack.
+fn wheat_block(rig: &Rig) -> u32 {
+    let mode = rig.terrain.authority.network_id_mode();
+    rig.physics
+        .block_default_runtime_id(mode, "minecraft:wheat")
+        .unwrap()
 }
 
 #[test]
@@ -324,17 +325,53 @@ fn refused_planting_never_pours_or_swaps_a_seed_bucket() -> Result<()> {
     Ok(())
 }
 
+/// Only a planted crop takes the press from an edible seed; a refused one is still eaten.
 #[test]
-fn refused_planting_does_not_throw_a_seed_snowball() -> Result<()> {
+fn an_edible_seed_is_eaten_only_when_it_does_not_plant() -> Result<()> {
     for with_block in [true, false] {
-        let (mut rig, held_block) = wheat_seed_item("minecraft:snowball", with_block)?;
-        rig.place_stone([0, 0, 2])?;
-        let click = only_block_click(&mut rig, 19.)?;
-        assert_eq!((click.position, click.face), ([0, 0, 2], 1));
-        assert!(!click.predicted_success);
-        assert_eq!(click.item.block_runtime_id, held_block);
-        assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
-        assert_eq!(rig.count(), 3);
+        for (ground, plants) in [("minecraft:stone", false), ("minecraft:farmland", true)] {
+            let edible = ItemComponents {
+                food: true,
+                food_can_always_eat: Some(false),
+                use_animation: Some("eat".into()),
+                use_duration_ticks: Some(32),
+                use_modifiers_present: true,
+                use_movement_modifier_bits: Some(0.35_f64.to_bits()),
+                ..wheat_seed_components()
+            };
+            let mut rig = rig(3, vec![entry(HELD, "minecraft:carrot", Some(edible))])?;
+            let held_block = if with_block { wheat_block(&rig) } else { 0 };
+            rig.set_held_block(held_block);
+            assert!(
+                rig.terrain.authority.item_use_profile(HELD).kind.is_some(),
+                "the fixture must be edible"
+            );
+            let hungry = protocol::ActorAttribute {
+                name: "minecraft:player.hunger".into(),
+                min: 0.,
+                max: 20.,
+                current: 10.,
+                default: None,
+                modifiers: [].into(),
+            };
+            assert!(
+                rig.terrain
+                    .items
+                    .player
+                    .facts
+                    .apply_hunger_attribute(&hungry)
+            );
+            rig.place(ground, [0, 0, 2])?;
+            let click = if plants {
+                only_block_click(&mut rig, 19.)?
+            } else {
+                rig.click(19.)?.0
+            };
+            assert_eq!(click.predicted_success, plants);
+            assert_eq!(click.item.block_runtime_id, held_block);
+            assert_eq!(rig.terrain.interactions.item_use.is_using(), !plants);
+            assert_eq!(rig.count(), if plants { 2 } else { 3 });
+        }
     }
     Ok(())
 }
