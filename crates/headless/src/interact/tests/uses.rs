@@ -255,8 +255,8 @@ fn a_bucket_yields_to_the_clicked_blocks_own_use() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn seeds_plant_their_crop_on_farmland() -> Result<()> {
+/// Three seeds, optionally carrying the crop's block state as Dragonfly sends it.
+fn wheat_seeds(with_block: bool) -> Result<Rig> {
     let seed = ItemSeed {
         crop_result: "minecraft:wheat".into(),
         plant_at: ["minecraft:farmland".into()].into(),
@@ -271,12 +271,67 @@ fn seeds_plant_their_crop_on_farmland() -> Result<()> {
         3,
         vec![entry(HELD, "minecraft:wheat_seeds", Some(components))],
     )?;
-    rig.place("minecraft:farmland", [0, 0, 2])?;
+    if with_block {
+        let mode = rig.terrain.authority.network_id_mode();
+        let wheat = rig
+            .physics
+            .block_default_runtime_id(mode, "minecraft:wheat")
+            .unwrap();
+        rig.set_held_block(wheat);
+    }
+    Ok(rig)
+}
+
+#[test]
+fn seeds_plant_their_crop_on_farmland() -> Result<()> {
+    for with_block in [false, true] {
+        let mut rig = wheat_seeds(with_block)?;
+        rig.place("minecraft:farmland", [0, 0, 2])?;
+        let (click, _) = rig.click(19.)?;
+        assert_eq!((click.position, click.face), ([0, 0, 2], 1));
+        assert!(click.predicted_success);
+        assert_eq!(rig.block([0, 1, 2]), Some("minecraft:wheat"));
+        let wheat = rig.block_id([0, 1, 2]).unwrap();
+        assert_eq!(
+            click.item.block_runtime_id,
+            if with_block { wheat } else { 0 }
+        );
+        assert_eq!(rig.count(), 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn seeds_with_a_crop_block_still_require_farmland() -> Result<()> {
+    let mut rig = wheat_seeds(true)?;
+    rig.place_stone([0, 0, 2])?;
     let (click, _) = rig.click(19.)?;
-    assert_eq!((click.position, click.face), ([0, 0, 2], 1));
+    assert!(!click.predicted_success);
+    assert_eq!(rig.count(), 3);
+    assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
+    Ok(())
+}
+
+#[test]
+fn a_stack_carrying_a_different_block_still_places_that_block() -> Result<()> {
+    let mut rig = wheat_seeds(false)?;
+    rig.set_held_block(rig.stone()?);
+    rig.place_stone([0, 0, 2])?;
+    let (click, _) = rig.click(19.)?;
     assert!(click.predicted_success);
-    assert_eq!(rig.block([0, 1, 2]), Some("minecraft:wheat"));
+    assert_eq!(rig.block([0, 1, 2]), Some("minecraft:stone"));
     assert_eq!(rig.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn seeds_with_a_crop_block_yield_to_chest_interaction() -> Result<()> {
+    let mut rig = wheat_seeds(true)?;
+    rig.place("minecraft:chest", [0, 1, 2])?;
+    let (click, _) = rig.click(0.)?;
+    assert!(click.predicted_success);
+    assert_eq!(rig.count(), 3);
+    assert_eq!(rig.block([0, 1, 1]), Some("minecraft:air"));
     Ok(())
 }
 

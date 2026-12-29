@@ -3,8 +3,8 @@
 use super::{
     HeldPlacementInventory, LocalUse, PlacementContext, UsePose, UseSurroundings, VesselUse,
     VesselWorld, block_takes_use_press, candle_cake, eaten_cake, held_block_store_id,
-    paired_item_block, paired_item_fits, predicted_placement, predicted_toggle, repeats_while_held,
-    seed_planting_cell, surroundings::placement_fact,
+    paired_item_block, paired_item_fits, placement_cell, predicted_placement, predicted_toggle,
+    repeats_while_held, seed_planting_cell, surroundings::placement_fact,
 };
 use crate::{
     interaction_authority::FrozenBlockObservation, mining::FrozenMiningSelection,
@@ -154,22 +154,34 @@ impl UseScene<'_, '_> {
             world.held_edit_item(item, protocol::ItemBlockList::CanPlaceOn, target.runtime_id);
         let surroundings =
             UseSurroundings::observe(world, collisions, palette, observed, facts.pose);
+        // Dragonfly includes the crop on the seed stack. Keep it on the wire, but let
+        // the seed component decide whether the click plants, even on a refused face.
+        let stack_block = held_block_store_id(world, item.block_runtime_id());
+        let seed = facts.seed.filter(|seed| {
+            item.block_runtime_id() == 0
+                || stack_block.and_then(|block| collisions.block_identifier(mode, block))
+                    == Some(seed.crop_result.as_ref())
+        });
         // Marker authority follows the cell an edit fills, not the clicked block.
-        let edit_cell = surroundings.destination(target.position, target.face).0;
+        let edit_cell = if seed.is_some() {
+            placement_cell(target.position, target.face)
+        } else {
+            surroundings.destination(target.position, target.face).0
+        };
         let caps = facts.abilities.for_edit(held, self.markers_at(edit_cell));
         // Brushing is item use rather than a block edit, so markers do not gate it.
         let item_caps = facts.abilities.for_edit(held, EditMarkers::default());
         let mut outcome =
             LocalUse::resolve(item, target.position, target.face, &surroundings, &caps)
                 .or_cake(&surroundings, holding);
-        if !ready && outcome != LocalUse::Interact {
+        if (!ready || seed.is_some()) && outcome != LocalUse::Interact {
             outcome = LocalUse::Nothing;
         }
         // Doors and beds place through item use. Success starts the placement repeat delay.
         let paired = identifier
-            .filter(|_| item.block_runtime_id() == 0)
+            .filter(|_| seed.is_none() && item.block_runtime_id() == 0)
             .and_then(|identifier| paired_item_block(collisions, mode, identifier));
-        let placed_block = paired.or_else(|| held_block_store_id(world, item.block_runtime_id()));
+        let placed_block = paired.or(stack_block.filter(|_| seed.is_none()));
         let build_height = self.build_height();
         // Stacking placements fill the clicked cell rather than `edit_cell`, so admission is
         // read again at the placement's own cell.
@@ -241,17 +253,8 @@ impl UseScene<'_, '_> {
         if facts.skip_interaction && outcome == LocalUse::Interact {
             outcome = LocalUse::Nothing;
         }
-        // Seed items plant through their own use rather than as block items.
-        let planted = facts
-            .seed
-            .filter(|_| {
-                ready
-                    && caps.can_build
-                    && outcome == LocalUse::Nothing
-                    && placement.is_none()
-                    && item.block_runtime_id() == 0
-                    && holding
-            })
+        let planted = seed
+            .filter(|_| ready && caps.can_build && outcome == LocalUse::Nothing && holding)
             .and_then(|seed| self.planted(seed, observed));
         if planted.is_some() {
             outcome = LocalUse::Place;
@@ -296,18 +299,17 @@ impl UseScene<'_, '_> {
         for (position, _, _) in cells.iter().flatten() {
             palette.primary_runtime_id(*position).ok()?;
         }
+        let bucket = identifier.is_some_and(has_bucket_name);
         Some(UsePlan {
             outcome,
             takes_press,
             destination,
             cells,
-            repeats_while_held: repeats_while_held(
-                item,
-                identifier.is_some_and(has_bucket_name),
-                outcome,
-                surroundings.clicked,
-                facts.traits,
-            ),
+            repeats_while_held: if seed.is_some() {
+                !bucket && outcome != LocalUse::Nothing
+            } else {
+                repeats_while_held(item, bucket, outcome, surroundings.clicked, facts.traits)
+            },
             placed_block,
             left_over,
         })

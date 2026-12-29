@@ -1,4 +1,4 @@
-//! Planting with a `minecraft:seed` item, which places a crop without being a block item.
+//! Planting with a `minecraft:seed` item, with or without its crop on the stack.
 
 use assets::facts::pack::PackBlock;
 

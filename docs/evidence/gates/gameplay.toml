@@ -151,6 +151,14 @@ summary = "Planting on undeclared solid blocks and legacy names such as grass is
 closes_when = "Both work and match captures."
 
 [[gap]]
+id = "gameplay-seed-stack-prediction"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/plan.rs"]
+summary = "Planting, refused clicks and held use with the crop block on the seed stack lack a matched retail comparison."
+closes_when = "Packet bodies, order, timing and visible cells match retail for these seed stacks."
+
+[[gap]]
 id = "gameplay-placement-families"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

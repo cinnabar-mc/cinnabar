@@ -29,6 +29,7 @@ State lookup uses an index built when the collision registry loads.
 | Lightning rods | Point along the clicked face. |
 | End rods | Top and bottom clicks use the clicked face, side clicks its opposite. Against another rod on the same axis they point the opposite way to it. |
 | Leaves | Set the persistent bit. |
+| Seeds | When the stack carries no block or carries the declared crop, check the planting face, soil and adjacent air cell. A refused planting leaves the cell and stack unchanged. A different held block keeps its own placement rules. |
 | Doors | Resolve lower and upper cells together, with the door rotation and upper-half hinge. Require two air cells and floor support. Hinge neighbors are limited to known air, stone and doors. |
 | Levers | Wall clicks choose the attachment direction; floor/ceiling clicks choose the axis by yaw. Preserve the open bit. |
 | Ordinary signs | Top clicks select the matching standing sign and one of 16 rotations. Side clicks select the matching wall sign and clicked face. |
