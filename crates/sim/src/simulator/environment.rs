@@ -200,7 +200,12 @@ pub(super) fn sample(
         player.max.component_max(liquid_player.max),
     );
     crate::world::validate_collision_query(contact)?;
-    world.ensure_movement_origin(position + Vec3::new(0.0, origin_height, 0.0))?;
+    let origin = Vec3::new(
+        f64::from(position.x as f32),
+        f64::from(position.y as f32 + origin_height as f32),
+        f64::from(position.z as f32),
+    );
+    world.ensure_movement_origin(origin)?;
     let min = block_at(contact.min)?;
     let max = inclusive_max_block_at(contact.max)?;
     let support = block_below(position)?;

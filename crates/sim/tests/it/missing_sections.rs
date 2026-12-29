@@ -195,3 +195,20 @@ fn other_worlds_do_not_fill_missing_sections() {
     let other = PaletteWorld::new(&store, &registry, 0, Default::default());
     assert!(other.primary_runtime_id(block).is_err());
 }
+
+/// Reconstructing eye height in f32 keeps exact section boundaries in the section above.
+#[test]
+fn eye_origin_at_exact_section_boundary_waits_for_the_upper_section() {
+    let registry = registry(true);
+    for (loaded_section, network_y) in [(3, 64.0_f32), (4, 80.0_f32)] {
+        let store = column([loaded_section]);
+        let feet = f64::from(network_y - PLAYER_NETWORK_OFFSET);
+        let mut state = PlayerState::new(Vec3::new(8.5, feet, 8.5));
+        let world = overworld(&store, &registry);
+        let result = Simulator::default().tick(&mut state, MovementInput::default(), &world);
+        assert!(
+            matches!(result, Err(WorldQueryError::UnloadedChunk(_))),
+            "network_y {network_y}: {result:?}"
+        );
+    }
+}
