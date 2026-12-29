@@ -357,6 +357,7 @@ impl ChunkStore {
             self.reserve_actor_replacement(key.chunk(), Some(key), block_entities.entities())?;
         let changed = self.commit_sub_chunk(key, sub_chunk)?;
         self.replace_sub_chunk_block_entities(key, block_entities, column_bytes);
+        self.forget_removed_lids();
         self.apply_reserved_revision(key.chunk(), actor_revision);
         Ok(changed)
     }
@@ -470,6 +471,7 @@ impl ChunkStore {
             .sum();
         chunk.block_entities = Arc::new(replacement);
         self.remove_empty_chunk(key);
+        self.forget_removed_lids();
         self.apply_reserved_revision(key, actor_revision);
         Ok(())
     }
@@ -487,6 +489,7 @@ impl ChunkStore {
             self.reserve_actor_replacement(key.chunk(), Some(key), std::iter::empty())?;
         let changed = self.remove_sub_chunk(key)?;
         self.clear_sub_chunk_block_entities(key);
+        self.forget_removed_lids();
         self.apply_reserved_revision(key.chunk(), actor_revision);
         Ok(changed)
     }
@@ -665,6 +668,7 @@ impl ChunkStore {
                 retired.push(chunk);
             }
         }
+        self.forget_removed_lids();
         (removed, retired)
     }
 

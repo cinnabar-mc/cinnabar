@@ -183,6 +183,7 @@ impl PaletteWorld<'_> {
             self.registry.physics(id).is_some_and(|block| {
                 block.random_offset.is_none()
                     && block.door.is_none()
+                    && !block.shulker_box
                     && !matches!(
                         block.selection_context,
                         SelectionContext::MovingBlock | SelectionContext::PistonArm

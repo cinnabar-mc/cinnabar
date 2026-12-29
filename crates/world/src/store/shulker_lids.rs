@@ -9,7 +9,8 @@ use crate::{BlockEntityKey, Chunk, ChunkKey, CollisionRevisionError, ShulkerLid}
 mod tests;
 
 impl ChunkStore {
-    /// Opens or closes the lid of the shulker box at `key`, and reports whether it turned.
+    /// Opens or closes the lid of the shulker box at `key`, and reports whether it turned. An
+    /// error leaves the lid as it was.
     pub fn turn_shulker_lid(
         &mut self,
         key: BlockEntityKey,
@@ -22,9 +23,10 @@ impl ChunkStore {
         if turned == lid {
             return Ok(false);
         }
+        let revision = self.reserve_actor_change(key.chunk(), true)?;
         self.set_lid(key, turned);
         self.open_lids.insert(key);
-        self.revise_columns([key.chunk()])?;
+        self.apply_reserved_revision(key.chunk(), revision);
         Ok(true)
     }
 
@@ -52,6 +54,12 @@ impl ChunkStore {
             !lid.rests_shut(tick)
         });
         changed
+    }
+
+    /// Forgets the open lids whose box is no longer stored.
+    pub(super) fn forget_removed_lids(&mut self) {
+        let chunks = &self.chunks;
+        self.open_lids.retain(|key| lid(chunks, *key).is_some());
     }
 
     /// Re-anchors every open lid for a clock that restarts from `from` at `tick`.

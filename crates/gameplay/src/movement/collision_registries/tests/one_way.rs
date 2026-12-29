@@ -92,3 +92,55 @@ fn border_blocks_collide_over_their_whole_column_in_both_runtime_id_spaces() {
         }
     }
 }
+
+/// Only boxes the registry marks stretch with their lid.
+#[test]
+fn shulker_boxes_stretch_with_their_lid_in_both_runtime_id_spaces() {
+    let protocol = active_content_registry_protocol();
+    let records = assets::read_registry_for_protocol(BREG_V2259, protocol).unwrap();
+    let registries = bind(
+        BREG_V2259,
+        &synthetic_preg(protocol, BREG_V2259, &records),
+        protocol,
+    )
+    .unwrap();
+    let mut root = world::NbtCompound::default();
+    root.insert("id", world::NbtValue::String("ShulkerBox".into()));
+    root.insert("facing", world::NbtValue::Byte(1));
+    let actor = world::BlockEntityNbt::decode_prefix(&root.encode_root().unwrap())
+        .unwrap()
+        .0;
+    let key = world::BlockEntityKey::new(0, 5, 5, 5);
+    for (name, top) in [
+        ("minecraft:undyed_shulker_box", 6.5),
+        ("minecraft:red_shulker_box", 6.5),
+        ("minecraft:stone", 6.0),
+    ] {
+        let record = records
+            .iter()
+            .find(|record| record.name.as_ref() == name)
+            .unwrap();
+        for (mode, id) in [
+            (assets::NetworkIdMode::Sequential, record.sequential_id),
+            (assets::NetworkIdMode::Hashed, record.network_hash),
+        ] {
+            let mut store = world::ChunkStore::new();
+            store.mark_chunk_loaded(key.chunk()).unwrap();
+            let update = world::BlockUpdate::new(5, 5, 5, 0, id);
+            store
+                .update_block(key.sub_chunk(), update, air_id(&records, mode))
+                .unwrap();
+            store
+                .commit_block_entity_update(key, actor.clone())
+                .unwrap();
+            store.turn_shulker_lid(key, true).unwrap();
+            store.set_simulation_tick(40).unwrap();
+            let world = sim::PaletteWorld::for_movement(&store, registries.registry(mode), 0);
+            let above =
+                sim::Aabb::new(sim::Vec3::new(5.2, 5.2, 5.2), sim::Vec3::new(5.8, 7.0, 5.8));
+            let found = world.collision_boxes(above).unwrap().value;
+            assert_eq!(found.len(), 1, "{name} {mode:?}");
+            assert_eq!(found[0].max.y, top, "{name} {mode:?}");
+        }
+    }
+}

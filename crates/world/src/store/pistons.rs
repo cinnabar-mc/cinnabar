@@ -108,18 +108,18 @@ impl ChunkStore {
         self.revise_columns(columns)
     }
 
-    /// Gives each loaded column a new collision revision, allocating every one first.
-    pub(super) fn revise_columns(
+    /// Gives each loaded column a new collision revision, allocating every one first. A column
+    /// without authority retires the collision snapshot instead.
+    fn revise_columns(
         &mut self,
         columns: impl IntoIterator<Item = ChunkKey>,
     ) -> Result<(), CollisionRevisionError> {
         let revisions = columns
             .into_iter()
-            .filter(|column| self.collision_revisions.contains_key(column))
-            .map(|column| Ok((column, self.collision_revision_allocator.allocate()?)))
+            .map(|column| Ok((column, self.reserve_actor_change(column, true)?)))
             .collect::<Result<Vec<_>, CollisionRevisionError>>()?;
         for (column, revision) in revisions {
-            self.apply_reserved_revision(column, Some(revision));
+            self.apply_reserved_revision(column, revision);
         }
         Ok(())
     }

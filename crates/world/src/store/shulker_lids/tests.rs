@@ -1,4 +1,9 @@
-use crate::{BlockEntityKey, BlockEntityNbt, ChunkStore, NbtCompound, NbtValue};
+use std::sync::Arc;
+
+use crate::{
+    BlockEntityKey, BlockEntityNbt, ChunkStore, CollisionRevisionError, DecodedBlockEntities,
+    NbtCompound, NbtValue,
+};
 
 /// A shulker box facing `facing`, whose custom name tells updates apart.
 fn shulker_box(facing: i8, name: &str) -> BlockEntityNbt {
@@ -116,4 +121,77 @@ fn a_clock_that_restarts_keeps_how_far_the_lid_is_open() {
     let next = reach(&store, key, 16);
     store.set_simulation_tick(0).unwrap();
     assert_eq!(reach(&store, key, 1), next);
+}
+
+/// A failed turn must leave nothing behind, or the same event finds the lid already turned.
+#[test]
+fn an_exhausted_revision_space_leaves_the_lid_shut_and_the_event_repeatable() {
+    let (mut store, key) = stored_box();
+    let snapshot = store.collision_snapshot();
+    let allocator = Arc::clone(&store.collision_revision_allocator);
+    store.collision_revision_allocator =
+        Arc::new(crate::collision_revision::CollisionRevisionAllocator::with_next(0));
+    assert_eq!(
+        store.turn_shulker_lid(key, true),
+        Err(CollisionRevisionError::Exhausted)
+    );
+    assert_eq!(store.open_shulker_lid(key), None);
+    assert!(store.open_lids.is_empty());
+    assert!(Arc::ptr_eq(&snapshot, &store.collision_snapshot()));
+    store.collision_revision_allocator = allocator;
+    assert_eq!(store.turn_shulker_lid(key, true), Ok(true));
+    assert!(store.open_shulker_lid(key).is_some());
+}
+
+/// A box can arrive before its column has a revision that would retire the snapshot.
+#[test]
+fn a_lid_retires_the_snapshot_of_a_column_without_authority() {
+    let mut store = ChunkStore::new();
+    let key = BlockEntityKey::new(0, 1, 2, 3);
+    store.set_simulation_tick(10).unwrap();
+    store
+        .commit_block_entity_update(key, shulker_box(1, "a"))
+        .unwrap();
+    assert_eq!(store.collision_revision(key.chunk()), None);
+    let shut = store.collision_snapshot();
+    assert!(store.turn_shulker_lid(key, true).unwrap());
+    let open = store.collision_snapshot();
+    assert_eq!(shut.open_shulker_lid(key), None);
+    assert_eq!(open.open_shulker_lid(key), store.open_shulker_lid(key));
+    assert_eq!(reach(&open, key, 40), 0.5);
+    store.set_simulation_tick(12).unwrap();
+    store.set_simulation_tick(0).unwrap();
+    let restarted = store.collision_snapshot();
+    assert_eq!(reach(&restarted, key, 1), reach(&store, key, 1));
+    assert_ne!(reach(&restarted, key, 1), reach(&open, key, 1));
+}
+
+/// However a box leaves the store, its lid leaves the open ones with it.
+#[test]
+fn a_box_that_leaves_the_store_takes_its_lid_along() {
+    let removals: [fn(&mut ChunkStore, BlockEntityKey); 4] = [
+        |store, key| {
+            store.evict_chunk(key.chunk());
+        },
+        |store, key| {
+            store.apply_all_air(key.sub_chunk()).unwrap();
+        },
+        |store, key| {
+            let empty = DecodedBlockEntities::decode_level_chunk_tail(key.chunk(), 0..16, &[0]);
+            store
+                .commit_chunk_block_entities(key.chunk(), empty)
+                .unwrap();
+        },
+        |store, key| {
+            store.remove_block_entity(key).unwrap();
+        },
+    ];
+    for (index, remove) in removals.into_iter().enumerate() {
+        let (mut store, key) = stored_box();
+        store.turn_shulker_lid(key, true).unwrap();
+        assert_eq!(store.open_lids.len(), 1);
+        remove(&mut store, key);
+        assert!(store.block_entity(key).is_none(), "removal {index}");
+        assert!(store.open_lids.is_empty(), "removal {index}");
+    }
 }

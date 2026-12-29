@@ -33,6 +33,16 @@ impl CollisionRegistry {
         block.include_offset_halo(&mut self.offset_halo);
         true
     }
+
+    /// Marks a block whose box stretches with the lid of the shulker box actor in its cell.
+    /// Returns whether the id is registered.
+    pub fn set_shulker_box(&mut self, runtime_id: u32) -> bool {
+        let Some(block) = Arc::make_mut(&mut self.blocks).get_mut(runtime_id) else {
+            return false;
+        };
+        block.shulker_box = true;
+        true
+    }
 }
 
 impl PaletteWorld<'_> {
@@ -90,7 +100,7 @@ impl PaletteWorld<'_> {
                     .moving_block_collision(position)
                     .map_or(Cow::Borrowed(&[][..]), |shape| Cow::Owned(vec![shape])));
             }
-            if let Some(stretched) = self.stretched_shulker_box(position) {
+            if let Some(stretched) = self.stretched_shulker_box(position, physics) {
                 return Ok(Cow::Owned(vec![stretched]));
             }
             return Ok(Cow::Borrowed(&physics.shapes));
@@ -108,10 +118,20 @@ impl PaletteWorld<'_> {
         ]))
     }
 
-    /// The box of the shulker box at `position` while its lid reaches out of the cell.
-    fn stretched_shulker_box(&self, [x, y, z]: [i32; 3]) -> Option<Aabb> {
+    /// The box of the shulker box at `position` while its lid reaches out of the cell. `None`
+    /// unless `physics` is that of the cell's primary block: the actor can outlive a predicted
+    /// break, and water shares its cell.
+    fn stretched_shulker_box(&self, position: [i32; 3], physics: &BlockPhysics) -> Option<Aabb> {
+        if !physics.shulker_box {
+            return None;
+        }
+        let [x, y, z] = position;
         let key = world::BlockEntityKey::new(self.dimension, x, y, z);
         let lid = self.store.open_shulker_lid(key)?;
+        let primary = self.primary_runtime_id(position).ok()?;
+        if !std::ptr::eq(self.registry.physics(primary)?, physics) {
+            return None;
+        }
         let reach = f64::from(lid.reach_at(self.tick()));
         let direction = lid.direction()?.map(f64::from);
         let mut stretched = Aabb::new(Vec3::ZERO, Vec3::ONE);
