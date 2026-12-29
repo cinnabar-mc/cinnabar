@@ -59,7 +59,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `items` | Items | Reading the session's items (`player-mod` packages) |
 | `recipes` | Recipes | Reading the session's recipes (`player-mod` packages) |
 | `keys` | Keys | Delivering a package's declared keys |
-| `inventory` | Inventory requests | Offhand exchanges, creative takes and recipe fills |
+| `inventory` | Inventory requests | Hotbar selection during focused gameplay, offhand exchanges, creative takes and recipe fills |
 | `block_highlights` | Block highlights | A packet mod's full-block highlights in its render frame |
 | `packets` | Session packets | Reading, changing and dropping every session packet, in a packet mod or an ordinary mod's packet callbacks |
 | `wasi` | WASI runtime | WASI clocks, randomness and captured output for a packet mod; never files or network |

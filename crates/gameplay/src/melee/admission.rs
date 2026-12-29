@@ -102,6 +102,24 @@ pub fn predict_held_break(
     mining.predict_held(movement, input, frame.on_ground, frame.authority)
 }
 
+/// Retry a latched press after movement drains. Held mining already advanced this frame,
+/// and a full outbound queue must leave the press available for a later attempt.
+pub fn resume_attack_press(
+    runtime: &mut MeleeRuntime,
+    mining: &mut SurvivalMiningRuntime,
+    swings: &mut SwingTracker,
+    movement: &mut MovementTicker,
+    frame: AttackFrame<'_>,
+    effects: AttackEffects<
+        impl FnMut(Vec<protocol::Packet>) -> Result<(), BatchSendError>,
+        impl Fn(u64) -> i32,
+        impl FnMut(u8, i32) -> Option<i32>,
+        impl FnMut([i32; 3]),
+    >,
+) -> AttackAdmission {
+    admit(runtime, mining, swings, movement, frame, effects, false)
+}
+
 /// Attempts one ordered press once, preserving only accepted mining work.
 pub fn admit_attack_press(
     runtime: &mut MeleeRuntime,
@@ -116,7 +134,7 @@ pub fn admit_attack_press(
         impl FnMut([i32; 3]),
     >,
 ) -> AttackAdmission {
-    let result = admit(runtime, mining, swings, movement, frame, effects, false);
+    let result = resume_attack_press(runtime, mining, swings, movement, frame, effects);
     if runtime.press_pending() {
         runtime.cancel_press();
     }

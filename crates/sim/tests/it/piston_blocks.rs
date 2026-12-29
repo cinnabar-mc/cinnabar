@@ -328,6 +328,38 @@ fn landing_on_a_moved_slime_block_bounces() {
     assert_eq!(rebound("minecraft:stone"), -0.0784);
 }
 
+/// A landing asks the cell at the lower corner of the moving block's collision, which the slime
+/// has already left while it is pushed along a positive axis.
+#[test]
+fn slime_pushed_along_a_positive_axis_bounces_only_once_it_has_arrived() {
+    let registry = registry();
+    for (facing, attached, offset, feet, tick, bounces) in [
+        (EAST, 5, 1, 5.5, 1, false),
+        (EAST, 5, 1, 6.5, 2, false),
+        (EAST, 5, 1, 6.5, 3, true),
+        (WEST, 3, -1, 2.5, 1, true),
+        (WEST, 3, -1, 2.5, 3, true),
+    ] {
+        let mut store = store(facing);
+        report(
+            &mut store,
+            EXPANDING,
+            &[[attached, 4, 4]],
+            [offset, 0, 0],
+            "minecraft:slime",
+        );
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        let mut player = PlayerState::new(Vec3::new(feet, 5.024_459_838_867_188, 4.5));
+        player.velocity.y = f64::from(-0.227_688_48_f32);
+        player.tick = tick - 1;
+        Simulator::default()
+            .tick(&mut player, MovementInput::default(), &world)
+            .unwrap();
+        let expected = if bounces { 0.153_003_75 } else { -0.0784 };
+        assert_eq!(player.velocity.y as f32, expected, "{facing} at {tick}");
+    }
+}
+
 /// Only slime at rest slows the body on it.
 #[test]
 fn a_moved_slime_block_slows_no_one_standing_on_it() {

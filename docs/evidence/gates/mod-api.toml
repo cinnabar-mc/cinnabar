@@ -328,6 +328,13 @@ summary = "Private document persistence and marketplace transfer lack live deskt
 closes_when = "A live mod reads its saved bytes after restart and update, reports a write failure and loses the documents on removal."
 
 [[gap]]
+id = "mod-api-hotbar-selection"
+kind = "unverified"
+paths = ["app/src/modding/inventory.rs", "app/src/hotbar/ordered.rs"]
+summary = "Mod hotbar selection lacks live acceptance for equipment announcements, same-frame attacks and use, and interruption of active item use."
+closes_when = "Live comparisons match player input for packet bodies, order and timing, including reselecting the current slot."
+
+[[gap]]
 id = "mod-api-actor-bones"
 kind = "unverified"
 paths = ["app/src/modding/actor_bones.rs", "crates/mod-host/src/player_state/bones.rs"]

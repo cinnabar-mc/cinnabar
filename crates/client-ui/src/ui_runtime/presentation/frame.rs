@@ -633,7 +633,7 @@ fn redraw_changed(
     (viewport, render_viewport): (UiRect, UiRenderViewport),
     (effects, models): (
         TextEffects<'_>,
-        [&std::sync::Mutex<super::gui_models::hud_model::HudModel>; 3],
+        super::gui_models::hud_model::SkinnedModels<'_>,
     ),
 ) -> Result<Option<Redraw>, UiPresentationError> {
     let (Some(last), Some(previous)) = (last, previous) else {
