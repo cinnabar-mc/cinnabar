@@ -21,14 +21,14 @@ impl PlayerInventoryLedger {
 
     /// The backing off-hand epoch remains available during a pending screen move.
     pub const fn authoritative_offhand_revision(&self) -> Option<u64> {
-        self.offhand.revision()
+        self.offhand.revision
     }
 
     /// Captures an inventory or offhand stack for prediction after admission.
     pub fn ammunition_source(&self, target: InventoryTarget) -> Option<AmmunitionSource> {
         let revision = match target {
             InventoryTarget::Player(slot) => self.authoritative_slot_revision(slot)?,
-            InventoryTarget::Offhand => self.offhand.revision()?,
+            InventoryTarget::Offhand => self.offhand.revision?,
             _ => return None,
         };
         let stack = self.confirmed.get(target.cell())?.stack.clone();
@@ -68,9 +68,7 @@ impl PlayerInventoryLedger {
                     *known = true;
                 }
             }
-            Cell::Offhand => {
-                self.offhand.note_write();
-            }
+            Cell::Offhand => self.offhand.note_write(),
             _ => {}
         }
     }
@@ -216,7 +214,7 @@ mod tests {
         let change = change(&ledger, 0);
         let hand = protocol::ItemUseHand::Offhand;
         let old = ledger.offhand_for_use().unwrap().1;
-        ledger.apply(&event);
+        assert!(ledger.apply_sequenced(&event, 2));
         assert!(!ledger.settle_hand_change(hand, 0, old, &change));
         let current = ledger.offhand_for_use().unwrap().1;
         assert!(ledger.settle_hand_change(hand, 0, current, &change));

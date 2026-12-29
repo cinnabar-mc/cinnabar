@@ -79,6 +79,7 @@ title = "Scoreboard"
 status = "open"
 paths = [
     "crates/ui/src/scoreboard.rs",
+    "crates/ui/src/boss_bars.rs",
     "crates/client-ui/src/ui_runtime/scoreboard_adapter.rs",
     "crates/client-ui/src/ui_runtime/presentation/forms/engine_tests/scoreboard_pack.rs",
 ]
@@ -194,6 +195,13 @@ gate = "P5.1-UI"
 paths = ["crates/pack-json/src/lang.rs", "crates/protocol/src/raw_text.rs", "crates/client-packs/src/glyph_sheets.rs"]
 summary = "Layered pack translations with mixed placeholders and private-use icons lack matching retail chat and form captures."
 closes_when = "Chat and form captures agree on substitutions, spacing and icon color."
+
+[[gap]]
+id = "ui-menu-icon-glyphs"
+kind = "unverified"
+paths = ["core/catalog/servers.go", "crates/oreui/src/play_servers.rs"]
+summary = "Private-use icons in Servers tab captions draw as missing-glyph boxes in offline snapshots, and the signed-in menu is unchecked."
+closes_when = "The icons draw in the signed-in Servers tab."
 
 [[gap]]
 id = "ui-glyph-sampling"
@@ -673,7 +681,7 @@ closes_when = "A live server passes each."
 id = "ui-scoreboard-acceptance"
 kind = "unverified"
 gate = "P5.4-SCOREBOARD"
-paths = ["crates/client-ui/src/ui_runtime/presentation/retained_hud.rs", "crates/ui/src/scoreboard.rs"]
+paths = ["crates/client-ui/src/ui_runtime/presentation/retained_hud.rs", "crates/ui/src/scoreboard.rs", "crates/ui/src/boss_bars.rs"]
 summary = "Objective, score and boss-bar lifecycles, order, display slots and stacking lack full acceptance; packs that reuse only row templates get Java rows, and pack-restyled sidebars have no retail comparison."
 closes_when = "Both match."
 

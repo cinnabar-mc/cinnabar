@@ -39,7 +39,7 @@ impl PlayerInventoryLedger {
             )),
             Cell::Offhand => {
                 // The experiment widens direct placement, not shift-click auto-equipping.
-                (!self.offhand.parity()
+                (!self.offhand_parity()
                     && equipment_admission(facts, stack.network_id).offhand != Some(true))
                 .then_some(0)
             }
