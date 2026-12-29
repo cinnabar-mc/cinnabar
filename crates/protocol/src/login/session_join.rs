@@ -212,6 +212,10 @@ pub(super) async fn send_connect(
             login.skin.as_ref(),
             login.settings,
         ),
+        signed_in_client_random_id: login
+            .settings
+            .signed_in_client_random_id
+            .map(ClientRandomId::get),
     };
     frames
         .send(crate::session_wire::encode_connect(&request).map_err(bridge_error)?)

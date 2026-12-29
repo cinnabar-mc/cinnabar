@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,7 +45,7 @@ type sessionServer struct {
 	selectTarget  func(ctx context.Context, kind, value string) (string, error) // nil rejects targeted Connects
 	dialTarget    func(ctx context.Context, address string) (*resolvedUpstreamTarget, error)
 	device        *device.Profile // nil keeps the client's claimed device
-	loginDeviceID login.DeviceID  // empty claims authcache.LoginDeviceID
+	loginDeviceID login.DeviceID  // claimed by signed-in logins; empty claims authcache.LoginDeviceID
 	delay         *PacketDelay
 	logger        *slog.Logger
 
@@ -449,15 +451,17 @@ func chooseSessionPacks(offers []sessionOffer, entries []sessionStackEntry, requ
 // sessionDownstream is the login a Connect asks the core to make upstream.
 type sessionDownstream struct {
 	identity    login.IdentityData
-	clientData  login.ClientData
+	clientData  login.ClientData // as an offline login claims it
+	signedIn    signedInClaims   // what a login with an account claims instead
 	clientCache bool
 	resolve     func(context.Context) (*resolvedUpstreamTarget, error) // nil uses the core's selection
 }
 
 // sessionJoinDownstream lets a session narrow the core's static upstream blob-cache opt-in to the
-// client's answer and replace the shared target selection with its own target.
+// client's answer, replace the shared target selection with its own target and claim other IDs once signed in.
 type sessionJoinDownstream interface {
 	sessionClientCache() bool
+	sessionSignedInClaims() signedInClaims
 	sessionResolveTarget() func(context.Context) (*resolvedUpstreamTarget, error)
 }
 
@@ -465,6 +469,9 @@ func (downstream *sessionDownstream) IdentityData() login.IdentityData { return 
 func (downstream *sessionDownstream) ClientData() login.ClientData     { return downstream.clientData }
 func (downstream *sessionDownstream) Proto() minecraft.Protocol        { return minecraft.DefaultProtocol }
 func (downstream *sessionDownstream) sessionClientCache() bool         { return downstream.clientCache }
+func (downstream *sessionDownstream) sessionSignedInClaims() signedInClaims {
+	return downstream.signedIn
+}
 func (downstream *sessionDownstream) sessionResolveTarget() func(context.Context) (*resolvedUpstreamTarget, error) {
 	return downstream.resolve
 }
@@ -496,11 +503,11 @@ func refuseSessionConnect(raw net.Conn, framed *streamnet.FramedConn, cause erro
 	return err
 }
 
-// newDownstream claims the server's device and its login device ID for request.
+// newDownstream claims the server's device for request, and its login device ID once signed in.
 func (server *sessionServer) newDownstream(request sessionConnectRequest) (*sessionDownstream, error) {
 	downstream, err := newSessionDownstream(request, server.device)
 	if err == nil && server.device != nil && server.loginDeviceID != "" {
-		downstream.clientData.DeviceID = server.loginDeviceID
+		downstream.signedIn.deviceID = server.loginDeviceID
 	}
 	return downstream, err
 }
@@ -514,6 +521,8 @@ func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile
 	if err := json.Unmarshal(request.ClientData, &clientData); err != nil {
 		return nil, fmt.Errorf("%w: client data: %v", errMalformedSession, err)
 	}
+	canonicalizeClaims(&clientData)
+	signedIn := signedInClaims{clientRandomID: request.SignedInClientRandomID}
 	if claimed != nil {
 		switch claimed.OS {
 		case protocol.DeviceOSX, protocol.DeviceWin10, protocol.DeviceWin32, protocol.DeviceLinux:
@@ -542,7 +551,7 @@ func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile
 		if clientData.DeviceID == "" {
 			return nil, fmt.Errorf("%w: core device ID is empty", errMalformedSession)
 		}
-		clientData.DeviceID = authcache.LoginDeviceID(*claimed)
+		signedIn.deviceID = authcache.LoginDeviceID(*claimed)
 		clientData.SelfSignedID = ""
 		clientData.MarkClaims("SelfSignedId")
 	}
@@ -557,6 +566,7 @@ func newSessionDownstream(request sessionConnectRequest, claimed *device.Profile
 	return &sessionDownstream{
 		identity:    authcache.OfflineIdentity(profile, clientData.ThirdPartyName),
 		clientData:  clientData,
+		signedIn:    signedIn,
 		clientCache: request.ClientCache,
 	}, nil
 }
@@ -570,6 +580,33 @@ func sortClaims(data *login.ClientData, names ...string) {
 	order := append(slices.Clone(data.ClaimOrder), names...)
 	slices.Sort(order)
 	data.ClaimOrder = slices.Compact(order)
+}
+
+// modelledClaims names the claims login.ClientData has a field for.
+var modelledClaims = func() []string {
+	var names []string
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[login.ClientData]()) {
+		switch name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name {
+		case "-":
+		case "":
+			names = append(names, field.Name)
+		default:
+			names = append(names, name)
+		}
+	}
+	return names
+}()
+
+// canonicalizeClaims renames modelled claims a client spelled in another case. They decode into the same field
+// but would be written next to the claim the core sets, and a server may then read either.
+func canonicalizeClaims(data *login.ClientData) {
+	for at, name := range data.ClaimOrder {
+		known := slices.IndexFunc(modelledClaims, func(claim string) bool { return strings.EqualFold(claim, name) })
+		if known >= 0 && modelledClaims[known] != name {
+			delete(data.ExtraData, name)
+			data.ClaimOrder[at] = modelledClaims[known]
+		}
+	}
 }
 
 // clientDataRefusalKey names the screen for client data that failed validation: an invalid skin

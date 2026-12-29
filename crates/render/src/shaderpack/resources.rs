@@ -648,7 +648,7 @@ impl<'a> ConstantBuilder<'a> {
         if let Some(found) = self.keys.get(&Key::Lightmap) {
             return Ok(*found);
         }
-        let side = super::lightmap::LIGHTMAP_SIDE;
+        let side = render_model::LIGHTMAP_SIDE;
         let texture = self.texture(
             "shader pack lightmap",
             TextureFormat::Rgba8Unorm,

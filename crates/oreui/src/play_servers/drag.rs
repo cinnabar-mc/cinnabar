@@ -1,4 +1,5 @@
 //! Header clicks disclose rows; captured drags commit one stable section move on release.
+//! A mouse grabs the whole header, a finger only its grip.
 
 use launcher::menu::server_list::{ServerGroup, ServerListAction};
 use ui::UiPoint;
@@ -31,6 +32,8 @@ pub(super) fn handle(canvas: &mut Canvas<'_>, b: Bounds, color: Rgba) -> Result<
 struct Section {
     group: ServerGroup,
     header: Bounds,
+    /// Where a finger grabs the section.
+    grip: Bounds,
     bottom: f32,
 }
 
@@ -75,10 +78,17 @@ impl DragState {
         self.touched = true;
     }
 
-    pub(in super::super) fn section(&mut self, group: ServerGroup, header: Bounds, bottom: f32) {
+    pub(in super::super) fn section(
+        &mut self,
+        group: ServerGroup,
+        header: Bounds,
+        grip: Bounds,
+        bottom: f32,
+    ) {
         self.sections.push(Section {
             group,
             header,
+            grip,
             bottom,
         });
     }
@@ -128,18 +138,22 @@ impl DragState {
         })
     }
 
-    /// Returns pointer ownership, a release action, and edge-scroll pixels.
+    /// Returns pointer ownership, a release action, and edge-scroll pixels. `touch` limits
+    /// what a new press can grab.
     fn pointer(
         &mut self,
         point: Option<UiPoint>,
-        held: bool,
-        pressed: bool,
+        (held, pressed): (bool, bool),
+        touch: bool,
         seconds: f64,
     ) -> (bool, Option<MenuAction>, f32) {
         if pressed
             && self.capture.is_none()
             && let Some(point) = point.filter(|p| self.viewport.is_some_and(|v| contains(v, *p)))
-            && let Some(section) = self.sections.iter().find(|s| contains(s.header, point))
+            && let Some(section) = self
+                .sections
+                .iter()
+                .find(|s| contains(if touch { s.grip } else { s.header }, point))
         {
             self.capture = Some(Capture {
                 group: section.group,
@@ -163,7 +177,11 @@ impl DragState {
         capture.dragging |= distance >= 36.0;
         if !held {
             let action = if capture.dragging {
+                // Unlisted sections may sit in between, so a drop in place must save nothing.
+                let listed = self.sections.iter().map(|section| section.group);
+                let next = listed.skip_while(|group| *group != capture.group).nth(1);
                 self.destination(capture)
+                    .filter(|(before, _)| *before != next)
                     .map(|(before, _)| ServerListAction::MoveBefore(capture.group, before))
             } else {
                 self.sections
@@ -201,12 +219,14 @@ impl super::super::OreUiScreen {
     }
 
     /// Section capture suppresses click activation until release, including outside the list;
-    /// also returns how far to scroll the list toward the dragged row.
+    /// also returns how far to scroll the list toward the dragged row. A `touch` press off the
+    /// grip is not captured, so it can scroll the list or tap the header.
     pub fn server_list_pointer(
         &mut self,
         screen: Option<MenuScreen>,
         pointer: Option<UiPoint>,
-        (held, pressed): (bool, bool),
+        buttons: (bool, bool),
+        touch: bool,
         seconds: f64,
     ) -> (bool, Option<MenuAction>, f32) {
         let state = &mut self.transitions.server_list;
@@ -214,6 +234,6 @@ impl super::super::OreUiScreen {
             state.cancel();
             return (false, None, 0.0);
         }
-        state.pointer(pointer, held, pressed, seconds)
+        state.pointer(pointer, buttons, touch, seconds)
     }
 }

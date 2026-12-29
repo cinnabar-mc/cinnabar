@@ -212,6 +212,8 @@ impl ColumnSubChunkSet {
 
     /// Reports whether the current column existed at a captured membership generation.
     pub(super) fn existed_at(&self, column: ChunkKey, generation: u64) -> bool {
+        #[cfg(test)]
+        AGE_CHECKS.set(AGE_CHECKS.get() + 1);
         self.ordered_columns
             .get(&column)
             .is_some_and(|created| *created <= generation)
@@ -270,6 +272,7 @@ impl Extend<SubChunkKey> for ColumnSubChunkSet {
 #[cfg(test)]
 thread_local! {
     static VISITED_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static AGE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Exposes the stored key and counts actual iterator visits in deterministic tests.
@@ -277,6 +280,12 @@ fn visited_key(key: &SubChunkKey) -> &SubChunkKey {
     #[cfg(test)]
     VISITED_KEYS.set(VISITED_KEYS.get() + 1);
     key
+}
+
+/// Starts a fresh count of column ages compared on this test thread.
+#[cfg(test)]
+pub(super) fn take_age_checks() -> usize {
+    AGE_CHECKS.replace(0)
 }
 
 /// Starts a fresh count of keys visited by residency queries on this test thread.

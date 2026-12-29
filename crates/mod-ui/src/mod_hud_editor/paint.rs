@@ -10,16 +10,22 @@ impl HudEditor {
         if !self.open {
             return;
         }
-        let px = paint_frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+        let metrics = paint_frame.metrics;
+        let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let content = paint_frame.content;
         let viewport = [f64::from(content[0] / px), f64::from(content[1] / px)];
         if viewport[0] < 220. || viewport[1] < 120. {
             self.finish(false);
             return;
         }
-        if self.viewport != viewport {
+        // Only the toolbar uses menu pixels. Draft placements stay in gameplay GUI pixels.
+        let floor =
+            ui::oreui_theme::minimum_gui_scale(metrics.native_gui_scale, metrics.dpi_scale.get());
+        let toolbar_scale = f64::from((floor / metrics.gui_scale).max(1.));
+        if self.viewport != viewport || self.toolbar_scale != toolbar_scale {
             self.data_dirty = true;
             self.viewport = viewport;
+            self.toolbar_scale = toolbar_scale;
             self.catalog = None;
             self.frame = None;
             self.cancel_pointer_input();
@@ -41,7 +47,7 @@ impl HudEditor {
         };
         let result = renderer.draw(art, paint_frame, |env, root| {
             if self.catalog.is_none() {
-                let catalog = match template::catalog(&self.draft, viewport) {
+                let catalog = match template::catalog(&self.draft, viewport, toolbar_scale) {
                     Ok(catalog) => catalog,
                     Err(error) => {
                         tracing::warn!(%error, "HUD editor template rejected");

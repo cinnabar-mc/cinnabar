@@ -645,6 +645,12 @@ impl Instance {
         state.touch.revoke();
     }
 
+    /// Whether this frame committed an ordinary use tap without a physical hold.
+    pub(super) fn use_tap_requested(&self) -> bool {
+        let state = self.store.data();
+        self.is_active() && state.item_use_policy.tap && !state.act_disabled()
+    }
+
     /// Reads the committed use pulse before output collection, without consuming it.
     pub(super) fn use_pulse_requested(&self) -> bool {
         self.is_active() && self.store.data().item_use_policy.pulse

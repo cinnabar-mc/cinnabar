@@ -533,23 +533,24 @@ fn touch_editor_resize_reflows_defaults_without_losing_custom_history() {
     assert!(original[0] > moved[0]);
 }
 
-/// An untouched native preview keeps even a partially clipped control at its authored origin.
-fn assert_factory_layout(p: &UiPresentationRuntime) {
-    let base = p.screens.touch.base.as_ref().unwrap();
+/// An untouched editor must match the controls as fitted and hit-tested in gameplay.
+fn assert_factory_layout(p: &UiPresentationRuntime, gameplay: &EngineFrame, size: [u32; 2]) {
+    let window = size.map(|side| side as f32);
     for &(name, id) in CONTROLS {
         if !crosshair_placeable(id) {
             continue;
         }
-        let hit = base
+        let hit = gameplay
             .hits
             .iter()
             .find(|hit| control_id(hit.pressed.as_deref()) == Some(id))
             .unwrap();
+        let bounds = region_bounds(gameplay, hit, window, id).unwrap().bounds;
         let expected = [
-            base.origin[0] + hit.rect.x as f32 * base.scale,
-            base.origin[1] + hit.rect.y as f32 * base.scale,
-            hit.rect.w as f32 * base.scale,
-            hit.rect.h as f32 * base.scale,
+            bounds.min[0] * window[0],
+            bounds.min[1] * window[1],
+            (bounds.max[0] - bounds.min[0]) * window[0],
+            (bounds.max[1] - bounds.min[1]) * window[1],
         ];
         let actual = p.touch_editor_bounds(name).unwrap();
         assert!(
@@ -562,16 +563,21 @@ fn assert_factory_layout(p: &UiPresentationRuntime) {
 /// Large measured controls preserve factory bounds and do not become custom on Save or Reset.
 #[test]
 fn touch_editor_opens_and_resizes_with_tall_desktop_geometry() {
-    for initial in [[720, 1600], [1280, 720]] {
+    let size = [720, 1600];
+    let mut gameplay = crate::test_support::mini_engine_presentation();
+    gameplay.set_touch_control_mode(TouchControlMode::Crosshair);
+    paint_overlay(&mut gameplay, &UiRuntime::new(1), size);
+    let frame = gameplay.screens.touch.frame.as_ref().unwrap();
+    for initial in [size, [1280, 720]] {
         for reset in [false, true] {
             let Some((mut p, runtime, _)) = setup(initial) else {
                 return;
             };
-            paint_overlay(&mut p, &runtime, [720, 1600]);
-            paint(&mut p, &runtime, [720, 1600]);
-            assert_factory_layout(&p);
+            paint_overlay(&mut p, &runtime, size);
+            paint(&mut p, &runtime, size);
+            assert_factory_layout(&p, frame, size);
             let actual = p.touch_editor_bounds("joystick").unwrap();
-            assert!((actual[2] - 1600. / 3.).abs() < 0.1);
+            assert!((actual[2] - size[0] as f32 / 3.).abs() < 0.1);
             p.screens
                 .touch
                 .editor
@@ -582,12 +588,12 @@ fn touch_editor_opens_and_resizes_with_tall_desktop_geometry() {
                 .unwrap();
             if reset {
                 drag(&mut p, "jump", [-60., 60.], true);
-                paint(&mut p, &runtime, [720, 1600]);
+                paint(&mut p, &runtime, size);
                 let [x, y, w, h] = p.touch_editor_action_bounds("hud.reset").unwrap();
                 p.touch_editor_pointer([x + w / 2., y + h / 2.], true, true);
                 p.touch_editor_pointer([x + w / 2., y + h / 2.], false, false);
-                paint(&mut p, &runtime, [720, 1600]);
-                assert_factory_layout(&p);
+                paint(&mut p, &runtime, size);
+                assert_factory_layout(&p, frame, size);
             }
             p.touch_editor_key("Enter", Default::default());
             assert_eq!(

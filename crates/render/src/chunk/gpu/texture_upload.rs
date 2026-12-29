@@ -52,7 +52,9 @@ pub(in crate::chunk) fn build_chunk_texture_assets(
             supported = device_limits.max_sampled_textures_per_shader_stage,
             supported_group_entries = device_limits.max_bindings_per_bind_group,
             required = crate::material_shader::CHUNK_SAMPLED_TEXTURE_BINDINGS,
-            "chunk renderer requires sRGB and native leaf views of each texture page"
+            supported_samplers = device_limits.max_samplers_per_shader_stage,
+            required_samplers = crate::material_shader::CHUNK_SAMPLER_COUNT,
+            "chunk renderer requires both atlas views and the filtered lightmap"
         );
         return None;
     }
@@ -330,14 +332,14 @@ fn gpu_mask_reference(assets: &assets::RuntimeAssets, raw: u32) -> u32 {
 mod tests {
     use super::*;
 
-    /// Ordinary carrier uploads fit the five-page sRGB and native-leaf views, two samplers,
-    /// and the biome table at binding 26.
+    /// The terrain limit includes the shared lightmap without changing carrier uploads.
     #[test]
-    fn vanilla_carrier_keeps_its_binding_limits_and_upload_bytes() {
+    fn vanilla_carrier_uploads_fit_alongside_the_lightmap() {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
             required_limits: wgpu::Limits {
-                max_sampled_textures_per_shader_stage: 10,
-                max_samplers_per_shader_stage: 2,
+                max_sampled_textures_per_shader_stage:
+                    crate::material_shader::CHUNK_SAMPLED_TEXTURE_BINDINGS,
+                max_samplers_per_shader_stage: crate::material_shader::CHUNK_SAMPLER_COUNT,
                 max_bindings_per_bind_group: 27,
                 ..Default::default()
             },

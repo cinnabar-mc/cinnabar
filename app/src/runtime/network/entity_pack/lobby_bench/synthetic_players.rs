@@ -9,13 +9,62 @@ use render_api::StandardSkin;
 use {super::*, client_presentation::actor_publication::publish_actor_render_frame};
 
 const WARM_UP_FRAMES: u64 = 60;
-const SAMPLE_FRAMES: u64 = 600;
 
-/// Adds anonymous, visible vanilla player rigs without a socket, account, or captured session.
-fn add_players(world: &mut World, players: u64) {
+/// Columns of loaded ground to each side of the origin.
+const GROUND_COLUMNS: i32 = 4;
+
+/// Loads stone below the crowd and open air around it, so each terrain proof walks the whole line
+/// of sight as it does in a lobby.
+fn add_open_ground(world: &mut World) -> u64 {
+    let stone = assets::read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap()
+    .iter()
+    .find(|record| record.name.as_ref() == "minecraft:stone")
+    .unwrap()
+    .sequential_id;
+    let base = protocol::vanilla_dimension_range(0)
+        .unwrap()
+        .base_sub_chunk_y;
+    let ground = 64 / world::SUB_CHUNK_SIDE as i32;
+    let mut payload = [8, 0].repeat((ground - 1 - base) as usize);
+    payload.extend_from_slice(&[8, 1, 1]);
+    write_varint(&mut payload, u64::from(stone) * 2);
     let mut client = world.resource_mut::<session_world::ClientWorld>();
     let stream = client.stream_mut().unwrap();
     let mut sequence = 0;
+    for x in -GROUND_COLUMNS..GROUND_COLUMNS {
+        for z in -GROUND_COLUMNS..GROUND_COLUMNS {
+            sequence += 1;
+            stream
+                .submit(
+                    sequence,
+                    WorldEvent::LevelChunk(protocol::LevelChunkEvent {
+                        dimension: 0,
+                        x,
+                        z,
+                        mode: protocol::LevelChunkMode::Inline {
+                            count: (ground - base) as usize,
+                        },
+                        payload: payload.clone(),
+                    }),
+                )
+                .unwrap();
+            drain_through(stream, [0.0, 64.0, -12.0], sequence);
+        }
+    }
+    let sky = world::SubChunkKey::new(0, 0, ground, 0);
+    assert!(stream.collision_store().is_sub_chunk_loaded(sky));
+    world.init_resource::<session_world::visibility::CaveVisibilityCache>();
+    sequence
+}
+
+/// Adds anonymous, visible vanilla player rigs without a socket, account, or captured session.
+fn add_players(world: &mut World, mut sequence: u64, players: u64) -> u64 {
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
     for index in 0..players {
         let mut pixels = vec![200; render_model::STANDARD_SKIN_BYTES];
         pixels[..3].copy_from_slice(&index.to_le_bytes()[..3]);
@@ -77,6 +126,7 @@ fn add_players(world: &mut World, players: u64) {
             .unwrap();
         drain_through(stream, [0.0, 64.0, -12.0], sequence);
     }
+    sequence
 }
 
 /// Moves every player at the simulation cadence while keeping the same camera and population.
@@ -218,6 +268,8 @@ fn completed_tick(world: &World) -> u64 {
 
 /// Measures a fixed synthetic lobby; installed carriers are optional local test inputs.
 /// `CINNABAR_LOBBY_MOBS` adds walking vanilla mobs; `CINNABAR_RENDER_PACK` layers a server pack.
+/// `CINNABAR_LOBBY_GROUND` loads terrain, so actors pay for occlusion; `CINNABAR_LOBBY_FPS` and
+/// `CINNABAR_LOBBY_FRAMES` set the frame rate and the frames measured.
 #[test]
 #[ignore = "offline performance evidence; needs installed carriers"]
 fn synthetic_player_lobby_bench() {
@@ -238,6 +290,13 @@ fn synthetic_player_lobby_bench() {
     let players = env_count("CINNABAR_LOBBY_PLAYERS", 64);
     let mobs = env_count("CINNABAR_LOBBY_MOBS", 0);
     let moving = std::env::var_os("CINNABAR_LOBBY_MOVING").is_some();
+    let fps = env_count("CINNABAR_LOBBY_FPS", 60);
+    assert!(fps > 0, "CINNABAR_LOBBY_FPS must be at least 1");
+    let frame_time = Duration::from_secs_f64(1.0 / fps as f64);
+    let frames = env_count("CINNABAR_LOBBY_FRAMES", 600);
+    // Whole ticks that have come due before a frame, whatever the frame rate.
+    let ticks_before =
+        |frame: u64| (frame * u64::from(simulation_clock::TICKS_PER_SECOND)).div_ceil(fps);
     let capture = Capture {
         bootstrap: WorldBootstrap {
             dimension: 0,
@@ -251,8 +310,10 @@ fn synthetic_player_lobby_bench() {
         packets: Vec::new(),
     };
     let (mut world, _, _) = build_world(&capture, pack.as_deref(), false);
-    add_players(&mut world, players);
-    let mut sequence = add_mobs(&mut world, players * 2, mobs);
+    let ground =
+        std::env::var_os("CINNABAR_LOBBY_GROUND").map_or(0, |_| add_open_ground(&mut world));
+    let sequence = add_players(&mut world, ground, players);
+    let mut sequence = add_mobs(&mut world, sequence, mobs);
     let mut camera = world.query_filtered::<
         &mut bevy::prelude::Transform,
         bevy::prelude::With<client_presentation::camera::FlyCamera>,
@@ -271,13 +332,14 @@ fn synthetic_player_lobby_bench() {
     let mut wall: [Series; 2] = Default::default();
     let mut cpu: [Series; 2] = Default::default();
     let mut stages: [[Series; 4]; 2] = Default::default();
-    for index in 0..WARM_UP_FRAMES + SAMPLE_FRAMES {
-        if moving && index.is_multiple_of(3) {
-            let tick = index / 3 + 1;
-            sequence = move_players(&mut world, sequence, players, tick);
-            sequence = move_mobs(&mut world, sequence, mobs, tick);
+    for index in 0..WARM_UP_FRAMES + frames {
+        if moving {
+            for tick in ticks_before(index) + 1..=ticks_before(index + 1) {
+                sequence = move_players(&mut world, sequence, players, tick);
+                sequence = move_mobs(&mut world, sequence, mobs, tick);
+            }
         }
-        clock += FRAME;
+        clock += frame_time;
         world
             .resource_mut::<Time<Real>>()
             .update_with_instant(clock);
@@ -310,7 +372,8 @@ fn synthetic_player_lobby_bench() {
     }
     let drawn = world.resource::<ActorRenderFrame>().rig.instances.len();
     eprintln!(
-        "PLAYER_LOBBY_BENCH players={players} mobs={mobs} moving={moving} frames={SAMPLE_FRAMES} drawn={drawn} tick_frames={} other_frames={}",
+        "PLAYER_LOBBY_BENCH players={players} mobs={mobs} moving={moving} fps={fps} ground={} frames={frames} drawn={drawn} tick_frames={} other_frames={}",
+        ground > 0,
         wall[0].0.len(),
         wall[1].0.len(),
     );

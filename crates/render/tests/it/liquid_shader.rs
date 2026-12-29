@@ -22,6 +22,8 @@ fn assert_uv_close(actual: [f32; 2], expected: [f32; 2], context: &str) {
 
 #[test]
 fn liquid_shader_parses_validates_and_uses_shared_address_contract() {
+    // The depth-writing variant omits the water tint but still needs light coordinates.
+    shader_source::composed(SHADER, &["DEPTH_WRITING_LIQUID"]);
     let shader = shader_for_naga();
     let module = naga::front::wgsl::parse_str(&shader).expect("parse liquid WGSL");
     naga::valid::Validator::new(
