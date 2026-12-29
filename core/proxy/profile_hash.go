@@ -31,18 +31,17 @@ func claimProfileHash(ctx context.Context, data *login.ClientData, account *auth
 	sortClaims(data, "ProfileHash")
 }
 
-// claimPersona claims the persona hash when dialer signs in with an account. Only the join's first such
-// login waits for it; later hops claim the same value.
+// claimPersona claims the persona hash when dialer signs in with an account. Only an account's first login in
+// a join waits for it; its later hops claim the same value.
 func (connections *preparedConnections) claimPersona(ctx context.Context, target *resolvedUpstreamTarget, dialer *minecraft.Dialer) {
 	account, ok := dialer.TokenSource.(*authcache.Account)
 	if !ok || connections.profileHash == nil {
 		return
 	}
 	read := connections.profileHash
-	if known := target.profileHash; known != nil {
-		read = func(*authcache.Account, context.Context) (string, error) { return *known, nil }
+	if known := target.profileHash; target.profileAccount == account {
+		read = func(*authcache.Account, context.Context) (string, error) { return known, nil }
 	}
 	claimProfileHash(ctx, &dialer.ClientData, account, read, connections.logger)
-	hash := dialer.ClientData.ProfileHash
-	target.profileHash = &hash
+	target.profileHash, target.profileAccount = dialer.ClientData.ProfileHash, account
 }

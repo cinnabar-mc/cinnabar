@@ -9,7 +9,10 @@ use super::{
     CaveVisibilityScratch, CaveVisibilityWork, CaveVisibleSet, ConnectivityGrid, SubChunkKey,
     camera::CAMERA_PROOF_BUDGET,
     fill_visible, fill_visible_with_limit,
-    incremental::{RetainedUpdate, SUPERSET_UPDATE_LIMIT, extend_unproven, update_incrementally},
+    incremental::{
+        CELLS_PER_INLINE_EXIT, RetainedUpdate, SUPERSET_UPDATE_LIMIT, extend_unproven,
+        update_incrementally,
+    },
 };
 
 #[cfg(test)]
@@ -17,9 +20,6 @@ mod tests;
 
 /// Each direction buffers one message; the owner permits only one outstanding search.
 const CHANNEL_CAPACITY: usize = 1;
-
-/// The small-search threshold is based on the cost of an initial grid copy.
-const CELLS_PER_INLINE_EXIT: usize = 8;
 
 /// Full-search receipts, independent of the frame on which a result is published.
 #[derive(Clone, Copy, Debug, Default)]

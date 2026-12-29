@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use super::{MenuCatalog, MenuRuntime};
-use launcher::menu::MenuList;
 #[cfg(test)]
 use launcher::menu::view::{JoinStage, ServerDetails, ServerTrustPrompt};
 use launcher::menu::view::{MenuHome, MenuProfile, MenuServerCard, SavedServer};
+use launcher::menu::{MenuList, server_list::ServerGroup};
 
 use launcher_host::account_control::{AccountControl, AccountEvent};
 
@@ -131,12 +131,15 @@ impl MenuRuntime {
         }
         self.sync_lan_worlds(control);
         if let Some(featured) = control.featured() {
-            let selected = self
+            let picked = self
                 .catalog
                 .feeds
-                .selected_featured
-                .and_then(|index| self.catalog.featured.get(index))
-                .map(|card| card.address.clone());
+                .selected_server
+                .filter(|row| row.group != ServerGroup::Saved)
+                .map(|row| {
+                    let server = self.catalog.server_rows().catalog_server(row);
+                    (row.group, server.map(|card| card.address.clone()))
+                });
             self.catalog.feeds.details.extend(
                 featured
                     .iter()
@@ -145,20 +148,9 @@ impl MenuRuntime {
             self.catalog
                 .featured
                 .replace(featured.into_iter().map(|(card, _)| card).collect());
-            if let Some(address) = selected {
-                self.catalog.feeds.selected_featured = self
-                    .catalog
-                    .featured
-                    .iter()
-                    .position(|card| card.address == address);
-            }
-            if self
-                .catalog
-                .feeds
-                .selected_featured
-                .is_some_and(|index| index >= self.catalog.featured.len())
-            {
-                self.catalog.feeds.selected_featured = None;
+            if let Some((group, address)) = picked {
+                self.catalog.feeds.selected_server = address
+                    .and_then(|address| self.catalog.server_rows().find_catalog(group, &address));
             }
         }
         if std::mem::take(&mut self.catalog.feeds.profile_refresh_requested) {
@@ -268,11 +260,10 @@ impl MenuRuntime {
         self.nav.visible
             && !self.is_connecting()
             && self.nav.screen == launcher::menu::MenuScreen::Servers
-            && self.catalog.feeds.selected_saved.is_none()
             && self
                 .catalog
-                .featured
-                .get(self.catalog.feeds.selected_featured.unwrap_or(0))
+                .server_rows()
+                .shown_catalog_server()
                 .is_some_and(|server| !launcher::menu::pingable(&server.address))
     }
 }
@@ -292,7 +283,7 @@ fn ping_targets<'a>(addresses: impl IntoIterator<Item = &'a str>) -> Arc<[String
 
 #[cfg(test)]
 mod tests {
-    use launcher::menu::MenuAction;
+    use launcher::menu::{MenuAction, server_list::ServerRow};
     use {
         super::*,
         launcher::menu::auth::AuthState,
@@ -332,7 +323,9 @@ mod tests {
         };
         let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
         menu.catalog.featured = vec![card("first.test:19132"), card("picked.test:19132")].into();
-        menu.catalog.feeds.selected_featured = Some(1);
+        menu.catalog
+            .feeds
+            .select(ServerRow::new(ServerGroup::Featured, 1));
         let previous = menu.view();
         let mut control = Catalog(Some(vec![
             (
@@ -345,19 +338,26 @@ mod tests {
             (card("first.test:19132"), ServerDetails::default()),
         ]));
         menu.sync_account_control(&mut control);
-        assert_eq!(menu.catalog.feeds.selected_featured, Some(0));
+        assert_eq!(
+            menu.catalog.feeds.selected_server,
+            Some(ServerRow::new(ServerGroup::Creator, 0)),
+            "the pick follows its server into the section that lists it now"
+        );
         assert_eq!(previous.featured[1].address, "picked.test:19132");
-        assert_eq!(previous.feeds.selected_featured, Some(1));
+        assert_eq!(
+            previous.feeds.selected_server,
+            Some(ServerRow::new(ServerGroup::Featured, 1))
+        );
         assert!(!previous.featured.shares_storage(&menu.view().featured));
         assert!(previous.realms.shares_storage(&menu.view().realms));
         assert!(previous.friends.shares_storage(&menu.view().friends));
         assert_eq!(
-            menu.catalog.featured[menu.catalog.feeds.selected_featured.unwrap()].address,
+            menu.catalog.featured[menu.catalog.feeds.selected_server.unwrap().index].address,
             "picked.test:19132"
         );
         control.0 = Some(vec![(card("first.test:19132"), ServerDetails::default())]);
         menu.sync_account_control(&mut control);
-        assert_eq!(menu.catalog.feeds.selected_featured, None);
+        assert_eq!(menu.catalog.feeds.selected_server, None);
         assert_eq!(previous.featured.len(), 2);
     }
 
@@ -493,9 +493,24 @@ mod tests {
         assert!(!menu.experience_counts_visible());
         menu.enter(launcher::menu::MenuScreen::Servers);
         assert!(menu.experience_counts_visible());
-        menu.catalog.feeds.selected_saved = Some(0);
-        assert!(!menu.experience_counts_visible());
-        menu.catalog.feeds.selected_saved = None;
+        let mut menu_with_saved = |saved: Vec<SavedServer>, picked| {
+            menu.catalog.servers = saved.into();
+            menu.catalog.feeds.selected_server = picked;
+            menu.experience_counts_visible()
+        };
+        let home = SavedServer {
+            name: "Home".into(),
+            address: "home.test".into(),
+            favorite: false,
+            last_joined_unix: 0,
+        };
+        assert!(
+            !menu_with_saved(vec![home.clone()], None),
+            "the first saved server shows by default"
+        );
+        let experience = ServerRow::new(ServerGroup::Featured, 0);
+        assert!(menu_with_saved(vec![home], Some(experience)));
+        assert!(menu_with_saved(Vec::new(), None));
         menu.nav.visible = false;
         assert!(!menu.experience_counts_visible());
         menu.nav.visible = true;

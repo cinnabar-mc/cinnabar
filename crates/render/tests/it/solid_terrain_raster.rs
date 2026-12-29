@@ -224,7 +224,7 @@ fn culled_solid_runs_match_the_two_sided_discard_path_from_every_side() {
                 crate::material_shader::BIOME_QUERY_TABLES_BINDING,
                 query_tables.as_entire_binding(),
             ),
-            (27, lightmap.as_entire_binding()),
+            (27, wgpu::BindingResource::TextureView(&lightmap)),
             (
                 material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[0],
                 wgpu::BindingResource::TextureView(&atlas),

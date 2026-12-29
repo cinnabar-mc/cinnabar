@@ -137,7 +137,11 @@ pub(in super::super) struct Paced {
     frame: u64,
     slot: u64,
     tier: AnimationTier,
+    /// High always samples new ticks and snapshots. Other tiers can draw the new tick's pose pair.
+    fresh: Option<(u64, Option<u64>)>,
     state: u64,
+    /// The actor snapshot and rig revisions behind `state`; absent when snapshots are untracked.
+    source: Option<(u64, rig_map::Stamp)>,
     java: bool,
 }
 
@@ -220,17 +224,32 @@ impl ActorRenderFrame<'_> {
                 request => request,
             };
         }
+        let remote = match request {
+            layers::Request::Remote(revision) => Some(revision),
+            _ => None,
+        };
+        let source = remote
+            .or_else(|| actors.snapshot_revision(id))
+            .map(|snapshot| (snapshot, state.presentation_revision));
+        let paced = &mut frame.cache.lock().unwrap().paced;
+        let digest = || pose_state(actor, state, context);
+        let known = paced.filter(|last| source.is_some() && last.source == source);
         let drawn = Paced {
             java: request == layers::Request::Java,
             frame: pacing.lod.frame,
             slot: tier.slot(id, &pacing.lod),
             tier,
-            state: pose_state(actor, state, context, tier, request),
+            fresh: (tier == AnimationTier::High).then_some((state.completed_tick, remote)),
+            state: known.map_or_else(digest, |last| last.state),
+            source,
         };
-        let last = frame.cache.lock().unwrap().paced.replace(drawn);
-        if last.is_some_and(|last| {
+        debug_assert_eq!(drawn.state, digest(), "a reused pose digest went stale");
+        #[cfg(test)]
+        tests::REUSED_DIGESTS.set(tests::REUSED_DIGESTS.get() + usize::from(known.is_some()));
+        if paced.replace(drawn).is_some_and(|last| {
             last.frame.wrapping_add(1) == drawn.frame
                 && last.java == drawn.java
+                && last.fresh == drawn.fresh
                 && last.state == drawn.state
                 && last.tier == drawn.tier
                 && last.slot == drawn.slot
@@ -297,21 +316,8 @@ fn subject(
 
 /// Digests the discrete state that changes a pose at once: actor flags such as sneaking,
 /// swimming and gliding, sleep, resets, and held and worn items.
-fn pose_state(
-    actor: &dyn AnimatedActor,
-    state: &ActorRigState,
-    context: &ActorTickContext,
-    tier: AnimationTier,
-    request: layers::Request,
-) -> u64 {
+fn pose_state(actor: &dyn AnimatedActor, state: &ActorRigState, context: &ActorTickContext) -> u64 {
     let mut hasher = DefaultHasher::new();
-    // High always samples new ticks and snapshots. Other tiers can draw the new tick's pose pair.
-    if tier == AnimationTier::High {
-        state.completed_tick.hash(&mut hasher);
-        if let layers::Request::Remote(revision) = request {
-            revision.hash(&mut hasher);
-        }
-    }
     // Summed, since the metadata map has no fixed order.
     actor
         .metadata()

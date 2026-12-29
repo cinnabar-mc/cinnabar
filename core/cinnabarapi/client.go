@@ -132,10 +132,12 @@ type outgoingFrame struct {
 	signIn  context.Context
 }
 
-// LookupResult contains matches in each requested identifier namespace.
+// LookupResult contains matches in each requested identifier namespace. Contributors repeats the
+// XUIDs and UUIDs among them that belong to contributors.
 type LookupResult struct {
 	Cinnabar      []string
 	CinnabarUUIDs []string
+	Contributors  []string
 }
 
 type lookupReply struct {
@@ -216,7 +218,7 @@ func (c *Client) Lookup(ctx context.Context, xuids, uuids []string) (LookupResul
 		return LookupResult{}, ErrRateLimited
 	}
 	c.mu.Unlock()
-	found := LookupResult{Cinnabar: []string{}, CinnabarUUIDs: []string{}}
+	found := LookupResult{Cinnabar: []string{}, CinnabarUUIDs: []string{}, Contributors: []string{}}
 	for len(xuids)+len(uuids) > 0 {
 		limit := min(p.LookupBatchMax, p.LookupBucketCapacity)
 		nx := min(len(xuids), limit)
@@ -227,6 +229,7 @@ func (c *Client) Lookup(ctx context.Context, xuids, uuids []string) (LookupResul
 		}
 		found.Cinnabar = append(found.Cinnabar, part.Cinnabar...)
 		found.CinnabarUUIDs = append(found.CinnabarUUIDs, part.CinnabarUUIDs...)
+		found.Contributors = append(found.Contributors, part.Contributors...)
 		xuids, uuids = xuids[nx:], uuids[nu:]
 	}
 	return found, nil
@@ -507,7 +510,7 @@ func (c *Client) read(ctx context.Context, s *session) error {
 			c.receiveEmote(s, msg)
 		case typeLookupResult:
 			c.logger.Debug("Cinnabar API lookup result received", "found", len(msg.Cinnabar), "found_uuids", len(msg.CinnabarUUIDs))
-			c.answer(s, msg.ID, lookupReply{result: LookupResult{Cinnabar: msg.Cinnabar, CinnabarUUIDs: msg.CinnabarUUIDs}})
+			c.answer(s, msg.ID, lookupReply{result: LookupResult{Cinnabar: msg.Cinnabar, CinnabarUUIDs: msg.CinnabarUUIDs, Contributors: msg.Contributors}})
 		case typeError:
 			err := ErrUnavailable
 			if msg.Code == codeRateLimited {

@@ -262,11 +262,10 @@ impl WorldAuthority {
     /// Samples one actor's shadow volume source at the render frame's interpolation fraction.
     pub fn actor_shadow_caster(
         &self,
-        runtime_id: u64,
+        actor: &ActorSnapshot,
         partial_tick: f32,
     ) -> Option<crate::ActorShadowCaster> {
-        self.actors
-            .shadow_caster(self.actors.get(runtime_id)?, partial_tick)
+        self.actors.shadow_caster(actor, partial_tick)
     }
 
     /// Sets the view `[pitch, yaw]` (degrees) that camera-facing billboard rigs sample per tick.

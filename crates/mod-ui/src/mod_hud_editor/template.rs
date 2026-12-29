@@ -8,7 +8,7 @@ fn named(name: &str, value: Value) -> Value {
 /// Defines bounded editor chrome through the native rectangle renderer.
 fn rect(size: [f64; 2], offset: [f64; 2], color: [f64; 4]) -> Value {
     json!({"type":"custom","renderer":"cinnabar_rounded_rectangle","radius":0,
-        "size":size,"offset":offset,"color":color,"anchor_from":"top_left","anchor_to":"top_left"})
+        "size":size,"max_size":["100%","100%"],"offset":offset,"color":color,"anchor_from":"top_left","anchor_to":"top_left"})
 }
 /// Creates a literal, clipped editor label using the active carrier font.
 fn label(style: EditorStyle, text: &str, size: [f64; 2], offset: [f64; 2]) -> Value {
@@ -25,7 +25,11 @@ fn button(action: &str, size: [f64; 2], offset: [f64; 2], controls: Vec<Value>) 
 }
 
 /// Builds stable card previews and a bounded grid with editor controls.
-pub(super) fn catalog(hud: &Hud, viewport: [f64; 2]) -> Result<Catalog, String> {
+pub(super) fn catalog(
+    hud: &Hud,
+    viewport: [f64; 2],
+    toolbar_scale: f64,
+) -> Result<Catalog, String> {
     let style = EditorStyle::default();
     let color = |value: [f32; 4]| value.map(f64::from);
     let mut controls = vec![named("shade", rect(viewport, [0.; 2], [0., 0., 0., 0.32]))];
@@ -46,7 +50,7 @@ pub(super) fn catalog(hud: &Hud, viewport: [f64; 2]) -> Result<Catalog, String> 
     }
     controls.push(named(
         "grid",
-        json!({"type":"panel","size":viewport,"controls":lines,
+        json!({"type":"panel","size":viewport,"max_size":viewport,"controls":lines,
         "bindings":[{"binding_name":"#grid_visible","binding_name_override":"#visible"}]}),
     ));
     for axis in 0..2 {
@@ -152,66 +156,12 @@ pub(super) fn catalog(hud: &Hud, viewport: [f64; 2]) -> Result<Catalog, String> 
             }
         }
     }
-    let actions = [
-        ("save", "Save"),
-        ("cancel", "Cancel"),
-        ("undo", "Undo"),
-        ("redo", "Redo"),
-        ("reset", "Reset"),
-        ("grid", "#grid_label"),
-        ("snap", "#snap_label"),
-    ];
-    let slot = 53_f64.min((viewport[0] - 8.).max(0.) / actions.len() as f64);
-    let width = actions.len() as f64 * slot + 8.;
-    let x = ((viewport[0] - width) * 0.5).max(0.);
-    let y = viewport[1] - 32.;
-    let mut toolbar = vec![named(
-        "surface",
-        rect([width, 28.], [0.; 2], [0.055, 0.065, 0.08, 0.97]),
-    )];
-    for (index, (action, text)) in actions.into_iter().enumerate() {
-        let mut textnode = label(style, text, [(slot - 4.).max(0.), 12.], [4., 7.]);
-        if matches!(action, "grid" | "snap") {
-            textnode["bindings"] = json!([{"binding_name":text}]);
-        }
-        let mut control = button(
-            &format!("hud.{action}"),
-            [slot, 24.],
-            [4. + index as f64 * slot, 2.],
-            vec![named("text", textnode)],
-        );
-        if matches!(action, "undo" | "redo") {
-            control["bindings"] = json!([
-                {"binding_name":format!("#hud_can_{action}"),"binding_name_override":"#enabled"},
-                {"binding_name":format!("#hud_{action}_alpha"),"binding_name_override":"#alpha"}]);
-        }
-        toolbar.push(named(action, control));
-    }
-    controls.push(named(
-        "toolbar",
-        json!({"type":"panel","size":[width,28.],"offset":[x,y],
-        "anchor_from":"top_left","anchor_to":"top_left","controls":toolbar}),
-    ));
-    let line = |text: &str, up: f64| {
-        label(
-            style,
-            text,
-            [390_f64.min(viewport[0] - 12.), 12.],
-            [((viewport[0] - 390.) * 0.5).max(6.), viewport[1] - up],
-        )
-    };
-    let mut caption = line("#editor_label", 61.);
-    caption["text_alignment"] = json!("center");
-    caption["bindings"] = json!([{"binding_name":"#editor_label"}]);
-    controls.push(named("selection_label", caption));
-    controls.push(named(
-        "help",
-        line(
-            "Drag / Shift bypasses snapping / Enter saves / Esc cancels",
-            46.,
-        ),
-    ));
-    let definition = json!({"namespace":"cinnabar_hud_editor","layout":{"type":"panel","size":["100%","100%"],"controls":controls}}).to_string();
+    append_toolbar(&mut controls, viewport, toolbar_scale);
+    // At small HUD scales the virtual viewport exceeds JSON-UI's default maximum size.
+    let definition = json!({"namespace":"cinnabar_hud_editor","layout":{
+        "type":"panel","size":viewport,"max_size":viewport,"controls":controls
+    }})
+    .to_string();
     let catalog = Catalog::from_files([
         ("ui/_global_variables.json", b"{}".as_slice()),
         (
@@ -229,4 +179,72 @@ pub(super) fn catalog(hud: &Hud, viewport: [f64; 2]) -> Result<Catalog, String> 
         ));
     }
     Ok(catalog)
+}
+
+/// Lays out the toolbar in menu pixels and converts it to the draft's coordinate system.
+fn append_toolbar(controls: &mut Vec<Value>, viewport: [f64; 2], scale: f64) {
+    let viewport = viewport.map(|side| side / scale);
+    let units = |x: f64, y: f64| [x * scale, y * scale];
+    let mut style = EditorStyle::default();
+    style.text_scale *= scale as f32;
+    let actions = [
+        ("save", "Save"),
+        ("cancel", "Cancel"),
+        ("undo", "Undo"),
+        ("redo", "Redo"),
+        ("reset", "Reset"),
+        ("grid", "#grid_label"),
+        ("snap", "#snap_label"),
+    ];
+    let slot = 53_f64.min((viewport[0] - 8.).max(0.) / actions.len() as f64);
+    let width = actions.len() as f64 * slot + 8.;
+    let size = units(width, 28.);
+    let x = ((viewport[0] - width) * 0.5).max(0.);
+    let y = viewport[1] - 32.;
+    let mut toolbar = vec![named(
+        "surface",
+        rect(size, [0.; 2], [0.055, 0.065, 0.08, 0.97]),
+    )];
+    for (index, (action, text)) in actions.into_iter().enumerate() {
+        let mut textnode = label(style, text, units((slot - 4.).max(0.), 12.), units(4., 7.));
+        if matches!(action, "grid" | "snap") {
+            textnode["bindings"] = json!([{"binding_name":text}]);
+        }
+        let mut control = button(
+            &format!("hud.{action}"),
+            units(slot, 24.),
+            units(4. + index as f64 * slot, 2.),
+            vec![named("text", textnode)],
+        );
+        if matches!(action, "undo" | "redo") {
+            control["bindings"] = json!([
+                {"binding_name":format!("#hud_can_{action}"),"binding_name_override":"#enabled"},
+                {"binding_name":format!("#hud_{action}_alpha"),"binding_name_override":"#alpha"}]);
+        }
+        toolbar.push(named(action, control));
+    }
+    controls.push(named(
+        "toolbar",
+        json!({"type":"panel","size":size,"max_size":size,"offset":units(x,y),
+        "anchor_from":"top_left","anchor_to":"top_left","controls":toolbar}),
+    ));
+    let line = |text: &str, up: f64| {
+        label(
+            style,
+            text,
+            units(390_f64.min(viewport[0] - 12.), 12.),
+            units(((viewport[0] - 390.) * 0.5).max(6.), viewport[1] - up),
+        )
+    };
+    let mut caption = line("#editor_label", 61.);
+    caption["text_alignment"] = json!("center");
+    caption["bindings"] = json!([{"binding_name":"#editor_label"}]);
+    controls.push(named("selection_label", caption));
+    controls.push(named(
+        "help",
+        line(
+            "Drag / Shift bypasses snapping / Enter saves / Esc cancels",
+            46.,
+        ),
+    ));
 }

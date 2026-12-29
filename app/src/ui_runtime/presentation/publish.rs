@@ -10,6 +10,7 @@ use {super::*, client_presentation::camera::CameraSettingsAuthority};
 
 use launcher::menu::settings_options::SettingId;
 use ui::mod_presentation::NametagVisibility;
+use ui_screens::contributor_badge;
 #[cfg(test)]
 mod camera_hand_tests;
 mod commit;
@@ -717,6 +718,7 @@ pub(crate) fn prepare_ui_runtime(
             };
             let clip_from_world = clip_from_view * transform.to_matrix().inverse();
             let rotation = transform.rotation();
+            let sparkle = contributor_badge::frame(now_millis / contributor_badge::STEP_MILLIS);
             let mut admit = |tag: &mut nametags::NametagAnchor| {
                 if spectator
                     .as_deref()
@@ -739,12 +741,15 @@ pub(crate) fn prepare_ui_runtime(
                     return false;
                 }
                 let player = facts.player;
+                let roster = &runtime.session.player_roster;
+                let identity = authority.actor_player_roster_identity(tag.runtime_id());
                 tag.set_cinnabar_badge(
-                    authority
-                        .actor_player_roster_identity(tag.runtime_id())
-                        .is_some_and(|(xuid, uuid)| {
-                            runtime.session.player_roster.has_badge(xuid, uuid)
-                        }),
+                    identity.is_some_and(|(xuid, uuid)| roster.has_badge(xuid, uuid)),
+                );
+                tag.set_contributor_frame(
+                    identity
+                        .is_some_and(|(xuid, uuid)| roster.contributor_badge(xuid, uuid))
+                        .then_some(sparkle),
                 );
                 tag.set_annotation(mod_presentation.nametag(tag.runtime_id(), player).cloned());
 

@@ -283,7 +283,10 @@ pub(crate) fn render_at(
             material_shader::BIOME_QUERY_TABLES_BINDING,
             query.as_entire_binding(),
         ),
-        (LIGHTMAP_BINDING, lightmap.as_entire_binding()),
+        (
+            LIGHTMAP_BINDING,
+            wgpu::BindingResource::TextureView(&lightmap),
+        ),
     ]
     .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
     .to_vec();

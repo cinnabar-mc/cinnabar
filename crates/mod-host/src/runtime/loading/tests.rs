@@ -163,6 +163,7 @@ fn loading_gap_clears_actor_presentation_before_deferred_destination_callbacks()
 /// Stages each non-drawing world producer through the same imports used by guests.
 fn stage_world_output(state: &mut State) -> Result<()> {
     use cinnabar::extension::{
+        act::Host as _,
         camera::{self, Host as _},
         environment::{Host as _, Weather},
         events::Host as _,
@@ -229,6 +230,7 @@ fn stage_world_output(state: &mut State) -> Result<()> {
     state.pulse_attack()?.unwrap();
     state.set_block_mining(true)?.unwrap();
     state.pulse_use()?.unwrap();
+    state.use_item()?.unwrap();
     state.fill_recipe(7)?.unwrap();
     state.request_command("/fixture".into())?.unwrap();
     state.play_sound("fixture".into(), 1.0, 1.0)?.unwrap();
@@ -264,6 +266,7 @@ fn assert_no_world_output(host: &mut crate::ModHost) {
     assert!(host.camera_view_tilt().is_none());
     assert_eq!(host.take_interaction(), crate::InteractionOutput::default());
     assert!(!host.use_pulse_requested());
+    assert!(!host.use_tap_requested());
     assert!(host.take_inventory_requests().is_empty());
     assert!(host.take_commands().is_empty());
     assert!(host.take_sounds().is_empty());
@@ -294,6 +297,7 @@ fn loading_gap_fences_all_world_producers_for_frames_and_events() {
             fullbright: true,
             camera: true,
             item_use: true,
+            act: true,
             movement: true,
             interaction: true,
             inventory: true,
@@ -310,6 +314,7 @@ fn loading_gap_fences_all_world_producers_for_frames_and_events() {
     assert_eq!(host.time_override(), Some(1200));
     assert!(host.attack_pulse_requested());
     assert!(host.use_pulse_requested());
+    assert!(host.use_tap_requested());
     assert!(host.camera_view_tilt().is_some());
     host.bind_drawing_world(session(), false);
     assert_no_world_output(&mut host);

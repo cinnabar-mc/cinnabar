@@ -8,13 +8,20 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/sandertv/gophertunnel/minecraft/service"
 	"github.com/sandertv/gophertunnel/minecraft/service/persona"
 )
 
-const maxPersonaProfiles = 8 << 20 // one answer holding every persona slot
+const (
+	maxPersonaProfiles = 8 << 20           // one answer holding every persona slot
+	selectionSlot      = "personaProfile"  // names the last used persona
+	defaultPersonaSlot = "personaProfile3" // claimed when the selection names no persona, as in retail
+)
+
+var personaSlots = []string{"personaProfile1", "personaProfile2", defaultPersonaSlot, "personaProfile4", "personaProfile5"}
 
 // ProfileHash returns the persona service's hash of the account's last used persona, which retail claims
 // at login even while a classic skin is worn. It is empty when the account has no persona. One
@@ -55,22 +62,39 @@ func (s *Account) ProfileHash(ctx context.Context) (string, error) {
 func discoverProfileHash(ctx context.Context, tokens service.TokenSource) (string, error) {
 	discovery, err := service.Default(ctx)
 	if err != nil {
-		return "", fmt.Errorf("discover persona service: %w", err)
+		return "", serviceFailure("discover persona service", err)
 	}
 	env := new(persona.Environment)
 	if err := discovery.Environment(env); err != nil {
-		return "", fmt.Errorf("resolve persona service: %w", err)
+		return "", serviceFailure("resolve persona service", err)
 	}
 	return fetchProfileHash(ctx, authHTTPClient, env.ServiceURI, tokens)
 }
 
+// serviceFailure reports only the class of a failed service request, since its response may name the account.
+func serviceFailure(operation string, err error) error {
+	reason := OAuthFailureReason(err)
+	if answer := (*service.ResponseError)(nil); errors.As(err, &answer) {
+		reason = fmt.Sprintf("http_%d", answer.StatusCode)
+	}
+	return fmt.Errorf("%s: %s", operation, reason)
+}
+
+// lastUsedPersona returns the persona slot a selection names in either of its spellings, or the default one.
+func lastUsedPersona(selection string) string {
+	if number, ok := strings.CutPrefix(selection, "persona_profile_persona"); ok {
+		selection = selectionSlot + number
+	}
+	if slices.Contains(personaSlots, selection) {
+		return selection
+	}
+	return defaultPersonaSlot
+}
+
 // fetchProfileHash asks base for every persona slot and returns the hash of the last used one.
 func fetchProfileHash(ctx context.Context, client *http.Client, base *url.URL, tokens service.TokenSource) (string, error) {
-	const active = "personaProfile" // names the last used slot; the numbered ones hold the personas
 	target := base.JoinPath("/api/v1.0/appearance/retrieve")
-	target.RawQuery = url.Values{"profilenames": {
-		active + "1", active + "2", active + "3", active + "4", active + "5", active,
-	}}.Encode()
+	target.RawQuery = url.Values{"profilenames": append(slices.Clone(personaSlots), selectionSlot)}.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return "", err
@@ -83,7 +107,7 @@ func fetchProfileHash(ctx context.Context, client *http.Client, base *url.URL, t
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return "", err
+		return "", serviceFailure("read persona profiles", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -95,7 +119,7 @@ func fetchProfileHash(ctx context.Context, client *http.Client, base *url.URL, t
 			Hash       string `json:"profileHash"`
 			Collection struct {
 				App []struct {
-					LastUsed string `json:"lastUsedPersonaSlot"`
+					LastUsed *string `json:"lastUsedPersonaSlot"`
 				} `json:"universalApp"`
 			} `json:"personaCollection"`
 		} `json:"result"`
@@ -103,14 +127,14 @@ func fetchProfileHash(ctx context.Context, client *http.Client, base *url.URL, t
 	if err := json.NewDecoder(io.LimitReader(response.Body, maxPersonaProfiles)).Decode(&answer); err != nil {
 		return "", errors.New("decode persona profiles")
 	}
-	hashes, last := map[string]string{}, ""
+	hashes, selection := map[string]string{}, ""
 	for _, profile := range answer.Result {
 		hashes[profile.Slot] = profile.Hash
 		for _, app := range profile.Collection.App {
-			if number, ok := strings.CutPrefix(app.LastUsed, "persona_profile_persona"); ok && profile.Slot == active {
-				last = active + number
+			if app.LastUsed != nil && profile.Slot == selectionSlot {
+				selection = *app.LastUsed
 			}
 		}
 	}
-	return hashes[last], nil
+	return hashes[lastUsedPersona(selection)], nil
 }

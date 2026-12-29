@@ -103,7 +103,7 @@ fn velocity_pixel(
         wgpu::BufferUsages::UNIFORM,
     );
     let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
-    let bindings = [
+    let mut bindings = [
         (0, &view),
         (1, &instances),
         (2, &vertices),
@@ -111,13 +111,17 @@ fn velocity_pixel(
         (4, &previous_bones),
         (5, &current_bones),
         (8, &class),
-        (20, &lightmap),
         (22, &motion),
         (23, &rendered_bones),
     ]
     .map(|(binding, buffer)| wgpu::BindGroupEntry {
         binding,
         resource: buffer.as_entire_binding(),
+    })
+    .to_vec();
+    bindings.push(wgpu::BindGroupEntry {
+        binding: 20,
+        resource: wgpu::BindingResource::TextureView(&lightmap),
     });
     let pixels = gpu.render(
         source,

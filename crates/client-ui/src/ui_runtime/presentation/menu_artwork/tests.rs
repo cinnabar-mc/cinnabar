@@ -660,6 +660,7 @@ fn mod_icons_are_packed_from_memory_on_the_mods_tab() {
 
 #[test]
 fn saved_avatars_only_take_spare_server_artwork_slots() {
+    use launcher::menu::server_list::{ServerGroup, ServerRow};
     use launcher::menu::{MenuScreen, MenuServerCard, MenuView, SavedServer, ServerDetails};
     let mut view = MenuView::new(true, "Fixture".into());
     view.screen = MenuScreen::Servers;
@@ -678,6 +679,7 @@ fn saved_avatars_only_take_spare_server_artwork_slots() {
             ..Default::default()
         },
     );
+    view.feeds.select(ServerRow::new(ServerGroup::Featured, 0));
     for index in 0..MAX_ARTWORKS {
         let address = format!("saved-{index}.test");
         std::sync::Arc::make_mut(&mut view.feeds.server_avatars)

@@ -1,7 +1,10 @@
 //! Saved-server drafts and persistence feedback.
 
 use super::MenuRuntime;
-use launcher::menu::view::SavedServer;
+use launcher::menu::{
+    server_list::{ServerGroup, ServerRow},
+    view::SavedServer,
+};
 
 impl MenuRuntime {
     /// Builds the endpoint while keeping a typed port or NetherNet target intact.
@@ -66,7 +69,9 @@ impl MenuRuntime {
             self.catalog.servers.len() - 1
         };
         // The server just saved replaces whichever one was selected before.
-        self.catalog.feeds.select_saved(saved);
+        self.catalog
+            .feeds
+            .select(ServerRow::new(ServerGroup::Saved, saved));
         self.catalog.retain_saved_avatars();
         if let Some(external) = &mut self.external {
             external.preferences_dirty = true;
