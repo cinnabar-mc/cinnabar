@@ -123,9 +123,11 @@ impl Snapshot {
                 equipment: reads
                     .equipment
                     .then(|| equipment(&actor.kind, hands, armor)),
-                effects: key.effects.map(|entries| {
+                effects: key.effects.and_then(|entries| {
                     entries
-                        .map(|(effect_id, ambient)| ActorEffect { effect_id, ambient })
+                        .map(|(effect_id, ambient)| {
+                            (effect_id != 0).then_some(ActorEffect { effect_id, ambient })
+                        })
                         .collect()
                 }),
             };

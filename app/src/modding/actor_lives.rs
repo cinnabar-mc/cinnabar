@@ -138,6 +138,25 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn malformed_effect_entries_are_unknown_but_zero_metadata_is_empty() {
+        use crate::modding::actor_details::Snapshot;
+        let mut stream = stream();
+        let mut cache = Snapshot::default();
+        let kind = protocol::ActorKind::Entity {
+            identifier: "minecraft:bee".into(),
+        };
+        spawn(&mut stream, 1, 2, kind, [0.; 3]);
+        for (sequence, word) in [(2, 1), (3, 19 << 8), (4, 0)] {
+            effects(&mut stream, sequence, 2, word);
+            let rows = cache.capture(stream.authority(), all_reads()).unwrap();
+            assert_eq!(
+                rows[&2].effects.as_ref().map(Vec::len),
+                (word == 0).then_some(0)
+            );
+        }
+    }
+
     /// Frozen rows survive hand, armor, registry and metadata updates and ID reuse.
     #[test]
     fn actor_details_reuse_only_unchanged_rows() {
