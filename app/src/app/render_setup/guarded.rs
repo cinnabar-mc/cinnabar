@@ -274,6 +274,8 @@ pub(super) fn render_plugin(
         &policy.into_inner(),
     );
     log(format_args!("{reason}"));
+    #[cfg(windows)]
+    super::direct_display::configure(app, &creation);
     app.insert_resource(RendererSelection {
         adapters: listed.into_inner(),
         chosen: info,
