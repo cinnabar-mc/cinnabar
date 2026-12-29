@@ -296,13 +296,13 @@ impl EventLog {
     }
 }
 
-/// The name alone: a full path, in either platform's spelling, holds the user's home folder.
+/// The name alone: a full path holds the user's home folder. Elsewhere than on Windows a
+/// Windows path is one long name with its folders inside, while a lone backslash is ordinary.
 fn file_name(video: &Path) -> String {
-    let path = video.to_string_lossy();
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .to_owned()
+    let name = video.file_name().unwrap_or_default().to_string_lossy();
+    let windows_path = name.starts_with(r"\\") || name.get(1..3) == Some(r":\");
+    let last = name.rsplit('\\').next().filter(|_| windows_path);
+    last.unwrap_or(&name).to_owned()
 }
 
 /// Where `video`'s sidecars go.

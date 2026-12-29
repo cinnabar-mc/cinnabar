@@ -20,10 +20,10 @@ use bevy::{prelude::*, render::render_resource::TextureFormat, time::TimeUpdateS
 use developer_control::{
     clock::{FixedStepClock, RealTimePacer},
     protocol::RecordSettings,
-    recorder::{Frame, FrameSink, Recorder, Summary, VideoSettings},
+    recorder::{Frame, FrameSink, Recorder, Summary, VideoSettings, mux_audio},
     server::Reply,
     sidecar::{Outcome, SidecarPaths},
-    wav::{WavWriter, samples_for_frame},
+    wav::{WavFile, WavWriter, samples_for_frame},
 };
 use serde_json::{Value, json};
 use video_encode::{Encoder, PixelLayout};
@@ -306,15 +306,15 @@ fn begin(
     })?;
     let wav = settings
         .audio_path()
-        .map(|path| {
-            WavWriter::create(&path, CAPTURE_CHANNELS, client_audio::audio::OUTPUT_RATE)
-                .map_err(|error| format!("{}: {error}", path.display()))
-        })
+        .map(|path| WavFile::open(&path).map_err(|error| format!("{}: {error}", path.display())))
         .transpose()?;
     SidecarPaths::of(&settings.path)
         .clear(&settings.path)
         .map_err(|error| format!("remove the earlier recording: {error}"))?;
     let audio = wav
+        .map(|wav| wav.begin(CAPTURE_CHANNELS, client_audio::audio::OUTPUT_RATE))
+        .transpose()
+        .map_err(|error| format!("start the audio file: {error}"))?
         .zip(world.get_non_send_mut::<AudioDevice>())
         .map(|(wav, mut device)| AudioCapture {
             mixer: Mutex::new(device.start_capture()),
@@ -589,40 +589,51 @@ impl Recording {
             .as_ref()
             .map(|recorder| recorder.settings().clone());
         let scheduled = self.next_index;
-        let completed = complete_recording(failure, audio, |wav| {
-            recorder
-                .ok_or_else(|| "the recording had no encoder".to_owned())?
-                .finish(scheduled, wav)
-        });
+        let Completion {
+            summary,
+            wav,
+            mut errors,
+        } = complete_recording(
+            failure,
+            audio,
+            || {
+                recorder
+                    .ok_or_else(|| "the recording had no encoder".to_owned())?
+                    .finish(scheduled)
+            },
+            mux_audio,
+        );
         let dropped = self.delivery.dropped.load(Ordering::Relaxed);
         let manifests = self
             .evidence
             .take()
             .zip(settings.as_ref())
             .map(|(evidence, settings)| {
-                let summary = completed.as_ref().ok().map(|(summary, _)| summary);
+                let summary = summary.as_ref();
                 let outcome = Outcome {
                     encoder: summary.map_or(settings.encoder, |summary| summary.encoder),
                     size: summary
                         .and_then(|summary| summary.size)
                         .unwrap_or(evidence.size()),
-                    frames: summary.map_or(scheduled, |summary| summary.frames),
+                    frames: summary.map_or(0, |summary| summary.frames),
                     dropped_frames: dropped,
                     filled_frames: summary.map_or(0, |summary| summary.filled),
-                    complete: summary.is_some(),
+                    complete: errors.is_empty(),
                 };
                 evidence.write(&settings.path, outcome)
             });
-        let (manifests, (summary, wav)) = match (manifests.transpose(), completed) {
-            (Ok(manifests), Ok(completed)) => (manifests, completed),
-            (Err(error), Ok((summary, _))) => {
-                return Err(format!(
-                    "{error}; the video is at {}",
-                    summary.path.display()
-                ));
-            }
-            (Ok(_), Err(error)) => return Err(error),
-            (Err(manifest), Err(error)) => return Err(format!("{error}; {manifest}")),
+        let manifests = manifests.transpose().unwrap_or_else(|error| {
+            errors.push(error);
+            // The video itself may be fine, so say where it is.
+            errors.extend(
+                summary
+                    .as_ref()
+                    .map(|summary| format!("the video is at {}", summary.path.display())),
+            );
+            None
+        });
+        let Some(summary) = summary.filter(|_| errors.is_empty()) else {
+            return Err(errors.join("; "));
         };
         if settings.is_some_and(|settings| settings.encoder != summary.encoder) {
             warn!("developer recording: the hardware encoder failed to start; used software");
@@ -653,12 +664,21 @@ impl Recording {
     }
 }
 
-/// Joins the encoder even after capture or audio failure and retains every completion error.
+/// What finishing left: the encoder's measurements survive every other failure.
+struct Completion {
+    summary: Option<Summary>,
+    wav: Option<PathBuf>,
+    errors: Vec<String>,
+}
+
+/// Joins the encoder even after capture or audio failure, then muxes what audio there is into
+/// the video it left.
 fn complete_recording(
     failure: Option<String>,
     audio: Result<Option<PathBuf>, String>,
-    finish: impl FnOnce(Option<&Path>) -> Result<Summary, String>,
-) -> Result<(Summary, Option<PathBuf>), String> {
+    finish: impl FnOnce() -> Result<Summary, String>,
+    mux: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Completion {
     let mut errors: Vec<_> = failure.into_iter().collect();
     let wav = match audio {
         Ok(path) => path,
@@ -667,14 +687,24 @@ fn complete_recording(
             None
         }
     };
-    let result = finish(wav.as_deref());
-    if let Err(error) = &result {
-        errors.push(error.clone());
+    let summary = match finish() {
+        Ok(summary) => Some(summary),
+        Err(error) => {
+            errors.push(error);
+            None
+        }
+    };
+    if let Some(summary) = &summary {
+        errors.extend(summary.interrupted.clone());
+        if let Some(wav) = &wav {
+            errors.extend(mux(&summary.path, wav).err());
+        }
     }
-    if !errors.is_empty() {
-        return Err(errors.join("; "));
+    Completion {
+        summary,
+        wav,
+        errors,
     }
-    result.map(|summary| (summary, wav))
 }
 
 #[cfg(test)]

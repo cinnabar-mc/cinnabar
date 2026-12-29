@@ -359,7 +359,7 @@ pub(crate) mod tests {
     /// Adds an automatic export to `app` and cancels it while it prepares, by closing the window or
     /// pressing Escape.
     pub(crate) fn cancel_automatic_export(app: &mut App, directory: &std::path::Path, close: bool) {
-        let window = add_export(app, directory, Some(VideoFormat::Landscape));
+        let window = add_export(app, directory, Some(VideoFormat::Landscape.into()));
         if close {
             app.world_mut()
                 .write_message(WindowCloseRequested { window });
@@ -373,7 +373,7 @@ pub(crate) mod tests {
     fn add_export(
         app: &mut App,
         directory: &std::path::Path,
-        request: Option<VideoFormat>,
+        request: Option<VideoOutput>,
     ) -> Entity {
         app.insert_resource(Playback {
             export_request: request,

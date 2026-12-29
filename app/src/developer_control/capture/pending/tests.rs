@@ -175,3 +175,54 @@ fn a_requested_size_waits_for_the_camera_even_when_the_window_has_it() {
     assert!(outcome.is_empty(), "started before the camera had the size");
     assert_eq!(settled(&world), 0);
 }
+
+/// Starting then would record for a controller that was already told, or decided, it failed.
+#[test]
+fn a_start_that_becomes_ready_after_its_deadline_still_fails() {
+    let long_ago = Instant::now().checked_sub(TIMEOUT).unwrap();
+    let (mut world, outcome) = pending(Some(Encoder::Software), long_ago);
+    render_at(&mut world, PORTRAIT);
+    world.resource_mut::<PendingRecording>().settled = SETTLED_UPDATES - 1;
+    advance(&mut world);
+    let error = outcome.try_recv().unwrap().unwrap_err();
+    assert!(error.contains("in time"), "{error}");
+    assert!(!world.contains_resource::<Recording>());
+    assert_eq!(window_size(&mut world), Some(WINDOW));
+}
+
+/// A folder that refuses deletions still lets its files be overwritten.
+#[cfg(unix)]
+#[test]
+fn a_failed_start_keeps_the_earlier_audio() {
+    use std::os::unix::fs::PermissionsExt;
+    if video_encode::find_ffmpeg().is_err() {
+        eprintln!("missing tool: ffmpeg");
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let video = directory.path().join("clip.mp4");
+    let wav = video.with_extension("wav");
+    std::fs::write(&video, "earlier").unwrap();
+    std::fs::write(&wav, "earlier audio").unwrap();
+    let restrict = |mode| {
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    restrict(0o555);
+    if std::fs::write(directory.path().join("probe"), "").is_ok() {
+        restrict(0o755);
+        eprintln!("missing fixture: a user that folder permissions apply to");
+        return;
+    }
+    let mut world = World::new();
+    world.insert_non_send(client_audio::named_audio::AudioDevice::disabled());
+    let settings: RecordSettings =
+        serde_json::from_value(serde_json::json!({ "path": video })).unwrap();
+    let outcome = begin(&mut world, &settings, Encoder::Software, WINDOW, None);
+    restrict(0o755);
+    let error = outcome.unwrap_err();
+    assert_eq!(std::fs::read_to_string(&wav).unwrap(), "earlier audio");
+    assert_eq!(std::fs::read_to_string(&video).unwrap(), "earlier");
+    let device = world.non_send::<client_audio::named_audio::AudioDevice>();
+    assert!(!device.is_capturing());
+    assert!(error.contains("earlier recording"), "{error}");
+}

@@ -112,8 +112,10 @@ pub(super) fn advance(world: &mut World) {
     } else {
         0
     };
+    let expired = pending.since.elapsed() >= TIMEOUT;
     let outcome = match (pending.chosen, window) {
-        (Some(encoder), Some(size)) if pending.settled == SETTLED_UPDATES => {
+        // Late readiness does not count: the controller may have given up on the reply.
+        (Some(encoder), Some(size)) if !expired && pending.settled == SETTLED_UPDATES => {
             if encoder == Encoder::Software && pending.settings.encoder != EncoderChoice::Libx264 {
                 warn!(
                     "developer recording: no working {:?} encoder; using software",
@@ -128,13 +130,13 @@ pub(super) fn advance(world: &mut World) {
                 pending.restore_size,
             )
         }
-        _ if pending.since.elapsed() < TIMEOUT => {
+        _ if !expired => {
             world.insert_resource(pending);
             return;
         }
         (None, _) => Err("the encoder probe did not finish".to_owned()),
         (Some(_), _) => Err(format!(
-            "the window did not settle at {:?} and renders at {:?}; launch the client headless",
+            "the window did not settle at {:?} in time and renders at {:?}; launch the client headless",
             pending.size.or(window).map(|size| size.to_array()),
             rendered_size(world).map(|size| size.to_array()),
         )),

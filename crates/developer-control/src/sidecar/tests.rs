@@ -129,11 +129,18 @@ fn a_server_pack_version_keeps_only_its_numbers() {
 
 #[test]
 fn both_sidecars_name_the_video_without_its_folder() {
-    for path in [
-        "/Users/someone/clips/clip.mp4",
-        r"C:\Users\someone\clips\clip.mp4",
-        "clip.mp4",
-    ] {
+    let mut paths = vec![
+        ("/Users/someone/clips/clip.mp4", "clip.mp4"),
+        (r"C:\Users\someone\clips\clip.mp4", "clip.mp4"),
+        (r"/repo/C:\Users\someone\clip.mp4", "clip.mp4"),
+        (r"\\host\someone\clip.mp4", "clip.mp4"),
+        ("clip.mp4", "clip.mp4"),
+        ("clips/r\u{e9}sum\u{e9}.mp4", "r\u{e9}sum\u{e9}.mp4"),
+    ];
+    if cfg!(unix) {
+        paths.push((r"clips/weird\name.mp4", r"weird\name.mp4"));
+    }
+    for (path, name) in paths {
         let video = Path::new(path);
         let manifest = Manifest::new(
             video,
@@ -147,7 +154,7 @@ fn both_sidecars_name_the_video_without_its_folder() {
             serde_json::to_value(manifest).unwrap(),
             serde_json::to_value(log).unwrap(),
         ] {
-            assert_eq!(document["video"], "clip.mp4", "{path}");
+            assert_eq!(document["video"], name, "{path}");
         }
     }
 }

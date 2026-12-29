@@ -165,6 +165,7 @@ fn screenshot_during_stalled_recording(
                     frames: frames.iter().map(|frame| frame.copies).sum(),
                     size: None,
                     filled: 0,
+                    interrupted: None,
                 })
             },
         )
@@ -220,6 +221,7 @@ fn fixed_clock_captures_never_overtake_a_parked_frame() {
                 frames: count,
                 size: None,
                 filled: 0,
+                interrupted: None,
             })
         },
     )
@@ -349,6 +351,7 @@ fn recorded_frame(
                     frames,
                     size: Some([1080, 1920]),
                     filled: 0,
+                    interrupted: None,
                 }
             })
         },
@@ -407,8 +410,48 @@ fn a_recording_without_a_finished_video_fails_and_is_never_verified() {
         let manifest = read_json(&paths.manifest);
         assert_eq!(manifest["complete"], false);
         assert_eq!(manifest["verified_realtime"], false);
+        assert_eq!(manifest["frames"], 0, "there is no video to hold any");
         assert!(paths.events.is_file());
     }
+}
+
+/// A lost readback fails the recording, but its manifest still describes the video there is.
+#[test]
+fn an_incomplete_manifest_keeps_what_the_encoder_measured() {
+    let directory = tempfile::tempdir().unwrap();
+    let recorder = developer_control::recorder::Recorder::with_encoder(
+        developer_control::recorder::VideoSettings {
+            path: directory.path().join("clip.mp4"),
+            fps: 60,
+            codec: video_encode::Codec::H264,
+            encoder: video_encode::Encoder::VideoToolbox,
+        },
+        |settings, frames, _| {
+            frames.iter().for_each(drop);
+            Ok(developer_control::recorder::Summary {
+                path: settings.path.clone(),
+                encoder: video_encode::Encoder::Software,
+                frames: 9,
+                size: Some([640, 480]),
+                filled: 2,
+                interrupted: None,
+            })
+        },
+    )
+    .unwrap();
+    let (mut recording, paths) = recorded_frame(&directory.path().join("clip.mp4"), Ok);
+    recording.delivery.sink = recorder.sink();
+    recording.recorder = Some(recorder);
+    recording.next_index = 12;
+    recording.delivery.fail("the readback failed".to_owned());
+    assert_eq!(recording.finalize().unwrap_err(), "the readback failed");
+    let manifest = read_json(&paths.manifest);
+    assert_eq!(manifest["complete"], false);
+    assert_eq!(manifest["verified_realtime"], false);
+    assert_eq!(manifest["encoder"], "libx264");
+    assert_eq!(manifest["frames"], 9);
+    assert_eq!(manifest["filled_frames"], 2);
+    assert_eq!(manifest["resolution"]["width"], 640);
 }
 
 /// A world finishing a stopped recording whose encoder waits for `gate`.
