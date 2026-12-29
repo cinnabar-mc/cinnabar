@@ -57,6 +57,7 @@ fn listed_destinations_match_however_they_are_written() {
     for address in [
         "join.example.org",
         "JOIN.example.org:19132",
+        "join.example.org:019132",
         " play.example.org:25565 ",
         "play.example.org.",
         "203.0.113.7:19133",
@@ -84,6 +85,19 @@ fn suffixes_ignore_addresses_and_prefer_the_longest() {
     assert_eq!(id("203.0.113.9"), None);
     assert_eq!(id("eu.games.example.net"), Some("games"));
     assert_eq!(id("eu.example.net"), Some("network"));
+}
+
+/// Listings can share a host, so the one at the very endpoint wins over one that only names it.
+#[test]
+fn an_exact_endpoint_beats_a_host_alias_listed_before_it() {
+    let mut network = entry("network", "a.example");
+    network["match_hosts"] = json!(["shared.example"]);
+    let mut games = entry("games", "shared.example");
+    games["join_port"] = json!(19140);
+    let listed = directory(json!([network, games]), json!([]), json!([]));
+    let id = |address| listed.find(address).map(|server| server.id.as_str());
+    assert_eq!(id("shared.example:19140"), Some("games"));
+    assert_eq!(id("shared.example:19132"), Some("network"));
 }
 
 /// One bad entry must not cost the rest, and an unknown relationship can't be disclosed.

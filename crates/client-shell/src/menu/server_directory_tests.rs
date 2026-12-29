@@ -11,7 +11,7 @@ use launcher_host::account_control::{AccountControl, AccountEvent};
 use std::sync::Arc;
 
 /// One server listed as a partner and as popular.
-fn directory() -> ServerDirectory {
+pub(super) fn directory() -> ServerDirectory {
     let body = serde_json::json!({
         "revision": 1,
         "servers": [{
@@ -70,9 +70,21 @@ fn a_refreshed_directory_keeps_the_pick_and_joins_the_ping_list() {
         *menu.catalog.refresh_ping_targets(),
         ["play.example.org:19132"]
     );
+    let pong = || bridge::ServerPing {
+        address: "play.example.org:19132".into(),
+        online: true,
+        ..Default::default()
+    };
+    menu.catalog.apply_ping(pong());
+    assert!(menu.catalog.feeds.pings.contains_key(&pong().address));
     menu.sync_account_control(&mut Delivery(Some(ServerDirectory::default())));
     assert_eq!(menu.catalog.feeds.selected_server, None);
     assert!(menu.catalog.refresh_ping_targets().is_empty());
+    menu.catalog.apply_ping(pong());
+    assert!(
+        menu.catalog.feeds.pings.is_empty(),
+        "a delisted server keeps no pong, not even a late one"
+    );
 }
 
 /// A menu whose directory lists one server as a partner and as popular.

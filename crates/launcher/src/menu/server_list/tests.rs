@@ -460,4 +460,17 @@ fn partners_are_never_selected_for_the_player() {
     assert_eq!(view.server_rows().shown(), Some(popular));
     assert_eq!(view.server_rows().badge(popular).as_deref(), Some("#1"));
     assert_eq!(view.server_rows().relationship(popular), None);
+
+    view.feeds.directory = listing(&[]);
+    let find = |group| view.server_rows().find_catalog(group, "organic:19132");
+    assert_eq!(
+        find(Popular),
+        None,
+        "a lost pick never becomes a sponsored one"
+    );
+    assert_eq!(
+        find(Partner),
+        Some(partner),
+        "a partner the player picked stays"
+    );
 }

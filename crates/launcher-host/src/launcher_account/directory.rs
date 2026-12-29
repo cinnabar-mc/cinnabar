@@ -2,6 +2,7 @@
 //! against it so that only a listed server's ID ever reaches the core.
 
 use std::{
+    io::Read,
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -28,6 +29,8 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(60);
 /// Fetches spent waiting for the edge to serve an announced revision.
 const CATCH_UP_FETCHES: u32 = 3;
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+/// Escaping at most doubles a JSON body when it is stored as a string beside its tag.
+const MAX_CACHE_BYTES: u64 = 2 * MAX_BODY_BYTES as u64 + 4096;
 
 /// Where the player is, kept on this device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,9 +51,27 @@ pub(super) struct DirectoryState {
     pub(super) wake: Option<Sender<()>>,
     announced: u64,
     played: Option<(String, bool, bool)>,
+    /// The listing whose play is in progress, which ends when the destination is withdrawn.
+    playing: Option<String>,
+    /// Wakes the worker that reports play.
+    report: Option<Sender<()>>,
 }
 
 impl DirectoryState {
+    /// A state that wakes `report` when what may be reported changes.
+    pub(super) fn reporting(report: Sender<()>) -> Self {
+        Self {
+            report: Some(report),
+            ..Self::default()
+        }
+    }
+
+    /// Replaces the directory with the one in `body`.
+    #[cfg(test)]
+    pub(super) fn list(&mut self, body: &str) {
+        self.directory = Arc::new(ServerDirectory::parse(body.as_bytes()).unwrap());
+    }
+
     /// The newest directory, delivered once per change.
     pub(super) fn take(&mut self) -> Option<Arc<ServerDirectory>> {
         std::mem::take(&mut self.unread).then(|| Arc::clone(&self.directory))
@@ -67,6 +88,7 @@ impl DirectoryState {
         }
     }
 
+    /// Records where the player is. A change is reported at once, so an opt-out never waits.
     pub(super) fn set_played(&mut self, played: Option<Played<'_>>) {
         let current = self
             .played
@@ -79,25 +101,28 @@ impl DirectoryState {
         if current != played {
             self.played =
                 played.map(|played| (played.address.to_owned(), played.placed, played.in_world));
+            if self.played.is_none() {
+                self.playing = None;
+            }
+            if let Some(report) = &self.report {
+                let _ = report.try_send(());
+            }
         }
     }
 
     /// `config` naming the listed server being played, if any. A destination becomes something
-    /// that is sent only here, and only a directory ID can come out. A connecting player keeps
-    /// the ID already `sent`, so changing servers within one network does not end the play.
-    pub(super) fn describe(
-        &self,
-        mut config: CinnabarApiConfig,
-        sent: Option<&CinnabarApiConfig>,
-    ) -> CinnabarApiConfig {
+    /// that is sent only here, and only a directory ID can come out. Connecting continues the play
+    /// in progress, so changing servers within one network does not end it, but never starts one.
+    pub(super) fn describe(&mut self, mut config: CinnabarApiConfig) -> CinnabarApiConfig {
         let listed = self
             .played
             .as_ref()
             .and_then(|(address, placed, in_world)| {
                 let server = self.directory.find(address)?;
-                let continues = sent.is_some_and(|sent| sent.server == server.id);
+                let continues = self.playing.as_ref() == Some(&server.id);
                 (*in_world || continues).then(|| (server.id.clone(), *placed))
             });
+        self.playing = listed.as_ref().map(|(id, _)| id.clone());
         (config.server, config.placed) = listed.unwrap_or_default();
         config
     }
@@ -112,8 +137,18 @@ struct Cached {
 
 impl Cached {
     fn load(path: &Path) -> Option<(Self, ServerDirectory)> {
-        let bytes = std::fs::read(path).ok()?;
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(path).ok()?;
+        file.take(MAX_CACHE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > MAX_CACHE_BYTES {
+            return None;
+        }
         let cached: Self = serde_json::from_slice(&bytes).ok()?;
+        if cached.body.len() > MAX_BODY_BYTES {
+            return None;
+        }
         let directory = ServerDirectory::parse(cached.body.as_bytes()).ok()?;
         Some((cached, directory))
     }
@@ -270,4 +305,4 @@ async fn fetch(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

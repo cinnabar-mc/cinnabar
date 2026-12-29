@@ -66,7 +66,8 @@ pub enum Destination {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Target {
     pub destination: Destination,
-    /// Sent only inside Discord's join secret, never in the visible card.
+    /// Sent only inside Discord's join secret, never in the visible card. The party ID is derived
+    /// from it, so it must never be a private server's address.
     pub join: Option<String>,
     /// A featured server's own art, shown in the card's corner.
     pub badge: Option<Badge>,

@@ -159,7 +159,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         }
         "discord.settings.allowJoins" => "Autoriser à rejoindre via Discord",
         "discord.settings.allowJoins.description" => {
-            "Permettre à vos amis Discord de vous rejoindre via la carte d'activité"
+            "Permettre à vos amis Discord de rejoindre vos mondes et les serveurs publics. Les serveurs privés ne sont jamais partagés"
         }
         "discord.settings.timestamp" => "Afficher le temps écoulé",
         "discord.settings.timestamp.description" => {
@@ -564,7 +564,7 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "discord.settings.allowJoins" => "Allow Discord joins",
         "discord.settings.allowJoins.description" => {
-            "Let Discord friends join through the activity card and send join requests"
+            "Let Discord friends join your worlds and public servers, or ask to. Private servers are never shared"
         }
         "discord.settings.timestamp" => "Show elapsed time",
         "discord.settings.timestamp.description" => {

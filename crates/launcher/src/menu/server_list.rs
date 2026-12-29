@@ -399,11 +399,15 @@ impl<'a> ServerRows<'a> {
             .find_map(|group| self.group(group).next())
     }
 
-    /// The row of the server at `address`, in `group` while it is still listed there. It leaves
-    /// saved servers out.
+    /// The row of the server at `address`, in `group` while it is still listed there, else in
+    /// another section that may be selected for the player. It leaves saved servers out.
     pub fn find_catalog(self, group: ServerGroup, address: &str) -> Option<ServerRow> {
         std::iter::once(group)
-            .chain(ServerGroup::ALL)
+            .chain(
+                ServerGroup::ALL
+                    .into_iter()
+                    .filter(|group| group.auto_selects()),
+            )
             .filter(|group| *group != ServerGroup::Saved)
             .flat_map(|group| self.group(group))
             .find(|row| {

@@ -182,7 +182,9 @@ impl LauncherAccount {
         let (home_wake, home_changes) = bounded(1);
         let (profile_refresh, profile_requests) = bounded(1);
         let (lan_wake, lan_changes) = bounded(1);
+        let (report, reports) = bounded(1);
         let snapshot = Arc::new(Mutex::new(Snapshot {
+            directory: directory::DirectoryState::reporting(report),
             lan_wake: Some(lan_wake),
             catalogs: CatalogSchedule::new(catalog_wake),
             feed_wake: Some(feed_wake.clone()),
@@ -204,7 +206,7 @@ impl LauncherAccount {
         let cinnabar_rosters = cinnabar_players::start(socket_dir.clone(), Arc::clone(&snapshot));
         let shared = Arc::clone(&snapshot);
         let dir = socket_dir.clone();
-        thread::spawn(move || poll_events(&dir, &shared, &requests));
+        thread::spawn(move || poll_events(&dir, &shared, &requests, &reports));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
         thread::spawn(move || pings::poll(&dir, &shared, &until));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
@@ -378,7 +380,13 @@ fn wait_catalog(stop: &Receiver<()>, changes: &Receiver<()>) -> bool {
     }
 }
 
-fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests: &Receiver<()>) {
+/// Polls until `requests`, which asks for a sign-out, closes. `reports` ends a wait early.
+fn poll_events(
+    socket_dir: &std::path::Path,
+    shared: &Mutex<Snapshot>,
+    requests: &Receiver<()>,
+    reports: &Receiver<()>,
+) {
     let Some(runtime) = runtime() else {
         return;
     };
@@ -396,12 +404,15 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
         } else {
             EVENT_INTERVAL
         };
-        match requests.recv_timeout(interval) {
-            Ok(()) => {
-                let _ = runtime.block_on(bridge::sign_out(socket_dir));
-            }
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+        crossbeam_channel::select! {
+            recv(requests) -> request => match request {
+                Ok(()) => {
+                    let _ = runtime.block_on(bridge::sign_out(socket_dir));
+                }
+                Err(_) => return,
+            },
+            recv(reports) -> _ => {}
+            default(interval) => {}
         }
         let presence = shared
             .lock()
@@ -425,9 +436,9 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
             }
         }
         let cinnabar = {
-            let snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+            let mut snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
             let config = snapshot.cinnabar_api.clone();
-            config.map(|config| snapshot.directory.describe(config, sent_cinnabar.as_ref()))
+            config.map(|config| snapshot.directory.describe(config))
         };
         if let Some(config) = &cinnabar
             && sent_cinnabar.as_ref() != Some(config)
@@ -439,9 +450,8 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
                 )
                 .await
             });
-            if matches!(sent, Ok(Ok(()))) {
-                sent_cinnabar = Some(config.clone());
-            }
+            // A lost reply leaves unknown what the core holds, so the next state is always sent.
+            sent_cinnabar = matches!(sent, Ok(Ok(()))).then(|| config.clone());
         }
         let generation = auth_generation(shared);
         if let Ok(events) = runtime.block_on(bridge::poll_events(socket_dir)) {

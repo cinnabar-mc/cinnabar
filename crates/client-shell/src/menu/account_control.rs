@@ -22,7 +22,21 @@ pub(super) struct PingTargets {
 }
 
 impl MenuCatalog {
-    /// Updates ping addresses when a server list changes.
+    /// Every address a server row joins, featured and directory rows first.
+    pub(super) fn listed_addresses(&self) -> impl Iterator<Item = &str> {
+        let rows = self.server_rows();
+        let directory = [ServerGroup::Partner, ServerGroup::Popular]
+            .into_iter()
+            .flat_map(move |group| rows.group(group))
+            .filter_map(move |row| rows.catalog_server(row));
+        self.featured
+            .iter()
+            .chain(directory)
+            .map(|server| server.address.as_str())
+            .chain(self.servers.iter().map(|server| server.address.as_str()))
+    }
+
+    /// Updates ping addresses when a server list changes, dropping the pongs of removed servers.
     pub(super) fn refresh_ping_targets(&mut self) -> Arc<[String]> {
         let saved_changed = !self.ping_targets.saved.shares_storage(&self.servers);
         let directory = &self.feeds.directory;
@@ -30,18 +44,11 @@ impl MenuCatalog {
             || !Arc::ptr_eq(&self.ping_targets.directory, directory)
             || !self.ping_targets.featured.shares_storage(&self.featured)
         {
-            let rows = self.server_rows();
-            let listed = [ServerGroup::Partner, ServerGroup::Popular]
-                .into_iter()
-                .flat_map(|group| rows.group(group))
-                .filter_map(|row| rows.catalog_server(row));
-            self.ping_targets.addresses = ping_targets(
-                self.featured
-                    .iter()
-                    .chain(listed)
-                    .map(|server| server.address.as_str())
-                    .chain(self.servers.iter().map(|server| server.address.as_str())),
-            );
+            let addresses = ping_targets(self.listed_addresses());
+            self.feeds
+                .pings
+                .retain(|address, _| addresses.contains(address));
+            self.ping_targets.addresses = addresses;
             self.ping_targets.featured = self.featured.clone();
             self.ping_targets.saved = self.servers.clone();
             self.ping_targets.directory = Arc::clone(&self.feeds.directory);

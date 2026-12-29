@@ -1,19 +1,11 @@
 use super::*;
 use std::io::{Read, Write};
 
-fn body(revision: u64) -> String {
-    serde_json::json!({
-        "revision": revision,
-        "servers": [{
-            "id": "islands", "name": "Islands", "summary": "Explore",
-            "join_host": "play.example.org", "join_port": 19132,
-            "match_hosts": ["play.example.org"], "match_suffixes": ["islands.example"],
-            "experience_ids": ["islands-1"]
-        }],
-        "placements": [], "popular": ["islands"]
-    })
-    .to_string()
-}
+/// One listed server.
+pub(in crate::launcher_account) const ISLANDS: &str = r#"{"revision":1,"placements":[],"popular":["islands"],
+    "servers":[{"id":"islands","name":"Islands","summary":"Explore","join_host":"play.example.org",
+    "join_port":19132,"match_hosts":["play.example.org"],"match_suffixes":["islands.example"],
+    "experience_ids":["islands-1"]}]}"#;
 
 fn config() -> CinnabarApiConfig {
     CinnabarApiConfig {
@@ -27,10 +19,8 @@ fn config() -> CinnabarApiConfig {
 }
 
 fn state(address: &str, placed: bool, in_world: bool) -> DirectoryState {
-    let mut state = DirectoryState {
-        directory: Arc::new(ServerDirectory::parse(body(1).as_bytes()).unwrap()),
-        ..Default::default()
-    };
+    let mut state = DirectoryState::default();
+    state.list(ISLANDS);
     state.set_played(Some(Played {
         address,
         placed,
@@ -50,11 +40,11 @@ fn only_a_listed_id_ever_leaves_the_matcher() {
         "realm_id/7",
         "friend_xuid/2535400000000000",
     ] {
-        let sent = state(address, false, true).describe(config(), None);
+        let sent = state(address, false, true).describe(config());
         assert_eq!(sent, config(), "{address}");
         assert!(!serde_json::to_string(&sent).unwrap().contains(address));
     }
-    let sent = state("eu.islands.example:19140", true, true).describe(config(), None);
+    let sent = state("eu.islands.example:19140", true, true).describe(config());
     assert_eq!((sent.server.as_str(), sent.placed), ("islands", true));
     assert!(
         !serde_json::to_string(&sent)
@@ -63,28 +53,47 @@ fn only_a_listed_id_ever_leaves_the_matcher() {
     );
 }
 
-/// Withdrawing the destination, as opting out does, ends the play in the next message.
+/// Withdrawing the destination, as opting out does, wakes the worker and ends the play for good:
+/// a later connection to the same server is a new one.
 #[test]
-fn a_withdrawn_destination_ends_the_play() {
-    let mut state = state("play.example.org", false, true);
-    let sent = state.describe(config(), None);
-    assert_eq!(sent.server, "islands");
+fn a_withdrawn_destination_ends_the_play_at_once() {
+    let (report, reports) = crossbeam_channel::bounded(1);
+    let mut state = DirectoryState::reporting(report);
+    state.list(ISLANDS);
+    let played = |in_world| Played {
+        address: "play.example.org",
+        placed: false,
+        in_world,
+    };
+    state.set_played(Some(played(true)));
+    assert!(reports.try_recv().is_ok());
+    assert_eq!(state.describe(config()).server, "islands");
+    state.set_played(Some(played(true)));
+    assert!(reports.try_recv().is_err(), "nothing changed");
     state.set_played(None);
-    assert_eq!(state.describe(config(), Some(&sent)), config());
+    assert!(reports.try_recv().is_ok());
+    state.set_played(Some(played(false)));
+    assert_eq!(state.describe(config()), config());
 }
 
 /// Networks move players between their own servers often, which must not restart the play.
 #[test]
 fn connecting_keeps_a_play_but_never_starts_one() {
-    let connecting = state("eu.islands.example", false, false);
-    assert_eq!(connecting.describe(config(), None), config());
-    let sent = CinnabarApiConfig {
-        server: "islands".into(),
-        ..config()
+    let mut state = state("eu.islands.example", false, false);
+    assert_eq!(state.describe(config()), config());
+    let mut at = |address, in_world| {
+        state.set_played(Some(Played {
+            address,
+            placed: false,
+            in_world,
+        }));
+        state.describe(config()).server
     };
-    assert_eq!(connecting.describe(config(), Some(&sent)), sent);
-    let elsewhere = state("other.example", false, false);
-    assert_eq!(elsewhere.describe(config(), Some(&sent)), config());
+    assert_eq!(at("play.example.org", true), "islands");
+    assert_eq!(at("eu.islands.example", false), "islands");
+    assert_eq!(at("eu.islands.example", true), "islands");
+    assert_eq!(at("other.example", false), "");
+    assert_eq!(at("play.example.org", false), "");
 }
 
 /// Serves one canned response per request and returns the requests.
@@ -121,7 +130,7 @@ fn response(status: &str, body: &str) -> String {
 #[tokio::test]
 async fn responses_are_revalidated_and_failures_keep_the_last_one() {
     let (origin, server) = serve(vec![
-        response("200 OK", &body(1)),
+        response("200 OK", ISLANDS),
         response("304 Not Modified", ""),
         response("503 Service Unavailable", ""),
         response("200 OK", "{}"),
@@ -143,6 +152,14 @@ async fn responses_are_revalidated_and_failures_keep_the_last_one() {
     assert!(requests[1].contains("if-none-match: \"r1\""));
     std::fs::write(&path, b"damaged").unwrap();
     assert_eq!(Cached::load(&path), None);
+    let mut padded = cached.clone();
+    padded.body.push_str(&" ".repeat(MAX_BODY_BYTES));
+    store(&path, &padded).unwrap();
+    assert_eq!(
+        Cached::load(&path),
+        None,
+        "larger than any admitted response"
+    );
 }
 
 /// A notice fetches at once and waits out a stale edge, but not forever.

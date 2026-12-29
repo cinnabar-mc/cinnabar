@@ -7,7 +7,7 @@ use super::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::{net::IpAddr, num::NonZeroU16};
+use std::{collections::HashMap, net::IpAddr, num::NonZeroU16};
 
 /// Most partner rows shown; checked against the pinned API schema.
 pub const MAX_PARTNERS: usize = 3;
@@ -170,20 +170,24 @@ impl ServerDirectory {
             revision: document.revision,
             ..Self::default()
         };
+        let mut admitted = HashMap::new();
         for entry in document.servers {
             let server = serde_json::from_value(entry)
                 .ok()
                 .and_then(DirectoryServer::admit)
-                .filter(|server| directory.position(&server.id).is_none());
+                .filter(|server| !admitted.contains_key(&server.id));
             match server {
-                Some(server) => directory.servers.push(server),
+                Some(server) => {
+                    admitted.insert(server.id.clone(), directory.servers.len());
+                    directory.servers.push(server);
+                }
                 None => directory.skipped += 1,
             }
         }
         for placement in document.placements {
             let placed = serde_json::from_value::<Placement>(placement)
                 .ok()
-                .and_then(|row| Some((directory.position(&row.server_id)?, row.relationship)));
+                .and_then(|row| Some((*admitted.get(&row.server_id)?, row.relationship)));
             match placed {
                 Some(row) if directory.partners.len() < MAX_PARTNERS => {
                     directory.partners.push(row);
@@ -192,7 +196,7 @@ impl ServerDirectory {
             }
         }
         for id in document.popular {
-            match id.as_str().and_then(|id| directory.position(id)) {
+            match id.as_str().and_then(|id| admitted.get(id).copied()) {
                 Some(index) if directory.popular.len() < MAX_POPULAR => {
                     directory.popular.push(index);
                 }
@@ -200,10 +204,6 @@ impl ServerDirectory {
             }
         }
         Ok(directory)
-    }
-
-    fn position(&self, id: &str) -> Option<usize> {
-        self.servers.iter().position(|server| server.id == id)
     }
 
     /// The partner row at `index`, in the API's order.
@@ -253,14 +253,26 @@ impl ServerDirectory {
         if !valid_host(&host) {
             return None;
         }
-        let endpoint = format!("{host}:{port}");
-        let exact = self.servers.iter().find(|server| {
-            server.card.address.eq_ignore_ascii_case(&endpoint)
-                || server
-                    .match_hosts
-                    .iter()
-                    .any(|known| known.eq_ignore_ascii_case(&host))
-        });
+        // Read as a number, because a saved address may spell it with leading zeros.
+        let endpoint = port
+            .parse::<u16>()
+            .ok()
+            .map(|port| format!("{host}:{port}"));
+        let joins = |server: &&DirectoryServer| {
+            endpoint
+                .as_ref()
+                .is_some_and(|endpoint| server.card.address.eq_ignore_ascii_case(endpoint))
+        };
+        let names = |server: &&DirectoryServer| {
+            let mut hosts = server.match_hosts.iter();
+            hosts.any(|known| known.eq_ignore_ascii_case(&host))
+        };
+        // Two listings may share a host, so the one at this very endpoint comes first.
+        let servers = self.servers.iter();
+        let exact = servers
+            .clone()
+            .find(joins)
+            .or_else(|| servers.clone().find(names));
         if exact.is_some() || host.parse::<IpAddr>().is_ok() {
             return exact;
         }

@@ -63,10 +63,10 @@ fn resolve_server_badge(address: &str) -> Option<rich_presence::Badge> {
     None
 }
 
-/// Where a join to `address` plays and the address a Discord invite joins. Servers (by endpoint
-/// with a port), experiences and friends' worlds are joinable; a friend's world still needs the
-/// joiner to see it through Xbox. Realms carry no invite, a local world's comes from its host
-/// (see `crate::menu::MenuRuntime::hosted_world_address`), and no identifier is ever shown on the card.
+/// Where a join to `address` plays and, for experiences and friends' worlds, the address a Discord
+/// invite joins; a friend's world still needs the joiner to see it through Xbox. A server's
+/// endpoint can be private, so only `crate::menu::MenuRuntime::session_presence` adds an invite,
+/// and only to a public one. Realms carry none, and no identifier is ever shown on the card.
 pub fn presence_target(address: &str, local_world: bool) -> rich_presence::Target {
     use bridge::ConnectTarget;
     use rich_presence::{Destination, Target};
@@ -83,7 +83,7 @@ pub fn presence_target(address: &str, local_world: bool) -> rich_presence::Targe
     }
     let address = address.trim();
     let (destination, join) = match launcher_host::launcher_core::target_for(address) {
-        ConnectTarget::Server(endpoint) => (Destination::Server(endpoint.clone()), Some(endpoint)),
+        ConnectTarget::Server(endpoint) => (Destination::Server(endpoint), None),
         ConnectTarget::Gathering(_) => (Destination::Experience, Some(address.to_owned())),
         ConnectTarget::Friend(_) => (Destination::FriendWorld, Some(address.to_owned())),
         ConnectTarget::Realm(_) => (Destination::Realm, None),
@@ -102,10 +102,14 @@ pub fn presence_target(address: &str, local_world: bool) -> rich_presence::Targe
     }
 }
 
-/// Accepts only destinations Cinnabar itself makes joinable.
+/// Accepts only destinations Cinnabar can make joinable, spelled as it publishes them.
 pub(crate) fn invite_destination(address: &str) -> Option<rich_presence::Destination> {
     let target = presence_target(address, false);
-    (target.join.as_deref() == Some(address)).then_some(target.destination)
+    let published = match &target.destination {
+        rich_presence::Destination::Server(endpoint) => Some(endpoint),
+        _ => target.join.as_ref(),
+    };
+    (published.map(String::as_str) == Some(address)).then_some(target.destination)
 }
 
 #[cfg(test)]
@@ -121,18 +125,17 @@ mod tests {
             badge,
             max_players: None,
         };
-        let server = |endpoint: &str| {
-            joinable(
-                Destination::Server(endpoint.to_owned()),
-                endpoint,
-                resolve_server_badge(endpoint),
-            )
-        };
         let private = |destination, badge| Target {
             destination,
             join: None,
             badge,
             max_players: None,
+        };
+        let server = |endpoint: &str| {
+            private(
+                Destination::Server(endpoint.to_owned()),
+                resolve_server_badge(endpoint),
+            )
         };
         assert_eq!(
             presence_target(" play.example.net ", false),
