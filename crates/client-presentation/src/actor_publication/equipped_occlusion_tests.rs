@@ -835,6 +835,8 @@ fn measured_equipment_lasts_until_it_changes() {
         ..Default::default()
     };
     for (held, resolutions) in [(true, 1), (true, 0), (false, 1), (false, 0)] {
+        // Each tick proves the player against the wall again, which measures the equipment.
+        stream.advance_actor_interpolation_ticks(1);
         if !held && resolutions == 1 {
             stream
                 .submit(
