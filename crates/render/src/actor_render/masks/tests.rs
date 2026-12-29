@@ -2,6 +2,7 @@ use super::*;
 use crate::actor_render::tests::allocation_fault_tests::{draw_frame, fixture, publication};
 use bevy::{camera::Viewport, prelude::UVec2};
 
+mod hand_replay;
 #[path = "reservation_tests.rs"]
 mod reservation_tests;
 mod viewport_raster;
@@ -55,6 +56,7 @@ fn mask_raster_viewport_clips_to_attachments_and_handles_empty_views() {
 /// A whole-silhouette mask of one actor.
 fn coverage_of(identity: &render_model::ActorRenderIdentity) -> mod_render::masks::Mask {
     mod_render::masks::Mask {
+        subjects: Default::default(),
         position: None,
         handle: DrawingHandle {
             owner: 1,
@@ -228,6 +230,7 @@ fn mask_selection_suppresses_failed_actor_uploads_and_recovers() {
     assert_eq!(draw_frame(&mut app, &control).len(), 1);
     let identity = &control.rig.manifest[0].identity;
     let mut mask = mod_render::masks::Mask {
+        subjects: Default::default(),
         position: None,
         handle: DrawingHandle {
             owner: 1,
@@ -346,6 +349,8 @@ fn production_mask_shaders_validate_for_opaque_blended_and_msaa_cutout_coverage(
     for defines in [
         vec![],
         vec!["MASK_BLEND"],
+        vec!["HAND_LAYER_MASK"],
+        vec!["HAND_LAYER_MASK", "MASK_LAYER_SELECTED"],
         vec!["ALPHA_TO_COVERAGE"],
         vec!["MASK_DISSOLVE"],
         vec!["MASK_DISSOLVE", "MASK_DISSOLVE_MSAA"],
@@ -598,6 +603,7 @@ fn masks_split_shared_coverage_after_membership_changes() {
         })
         .collect();
     let mut first = mod_render::masks::Mask {
+        subjects: Default::default(),
         position: None,
         handle: DrawingHandle {
             owner: 1,
@@ -676,6 +682,7 @@ fn attachment_pressure_preserves_fitting_groups_and_shares_owner_turns() {
         .into_iter()
         .enumerate()
         .map(|(i, owner)| mod_render::masks::Mask {
+            subjects: Default::default(),
             position: None,
             handle: DrawingHandle {
                 owner,
@@ -721,6 +728,7 @@ fn hidden_local_body_is_available_to_translated_masks_without_main_pass_draws() 
     assert!(gpu.spans.is_empty());
     assert!(!gpu.mask_spans.is_empty());
     let mask = mod_render::masks::Mask {
+        subjects: Default::default(),
         handle: DrawingHandle {
             owner: 1,
             generation: 1,
@@ -786,6 +794,7 @@ fn removing_the_last_mask_retires_its_attachment_before_preparation_idles() {
         spawn_revision: identity.spawn_revision.get(),
     };
     let mask = mod_render::masks::Mask {
+        subjects: Default::default(),
         position: None,
         handle: DrawingHandle {
             owner: 1,
@@ -838,4 +847,52 @@ fn removing_the_last_mask_retires_its_attachment_before_preparation_idles() {
     assert_eq!(masks.attachment_bytes, 0);
     assert!(!world.run_system_once(masks_due).unwrap());
     assert!(!world.run_system_once(masks_retained).unwrap());
+}
+
+#[test]
+fn hand_masks_share_only_identical_subjects_and_drop_last_frames_draws() {
+    let mut app = fixture();
+    let frame = publication(1, &[20], 1);
+    let mut arm = coverage_of(&frame.rig.manifest[0].identity);
+    arm.entities.clear();
+    arm.subjects.hand = true;
+    let mut item = arm.clone();
+    item.handle.slot += 1;
+    item.subjects = Subjects {
+        hand: false,
+        item: true,
+    };
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let view = world
+        .query_filtered::<Entity, bevy::prelude::With<ExtractedView>>()
+        .single(world)
+        .unwrap();
+    let depth = test_depth(world.resource::<RenderDevice>(), 64, 1);
+    world.entity_mut(view).insert(depth);
+    world.init_resource::<render_scene::ModRenderScene>();
+    assert!(hand::requested(world, view).is_none());
+    world.resource_mut::<render_scene::ModRenderScene>().masks =
+        vec![arm.clone(), item.clone()].into();
+    draw_frame(&mut app, &frame);
+    let world = app.sub_app(RenderApp).world();
+    let masks = world.resource::<MaskGpu>();
+    let target = &masks.targets[&(view, arm.handle)];
+    assert_ne!(
+        target.view.id(),
+        masks.targets[&(view, item.handle)].view.id()
+    );
+    assert_eq!(target.remaining_vertices, MAX_MASK_VERTICES);
+    let capture = hand::requested(world, view).unwrap();
+    let _ = capture.set(hand::Frame {
+        layer_vertices: MAX_MASK_VERTICES + 1,
+        ..default()
+    });
+    assert!(capture.get().unwrap().vertices().unwrap() > target.remaining_vertices);
+    draw_frame(&mut app, &frame);
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    assert!(hand::requested(world, view).unwrap().get().is_none());
+    world.resource_mut::<render_scene::ModRenderScene>().masks =
+        vec![coverage_of(&frame.rig.manifest[0].identity)].into();
+    draw_frame(&mut app, &frame);
+    assert!(hand::requested(app.sub_app(RenderApp).world(), view).is_none());
 }

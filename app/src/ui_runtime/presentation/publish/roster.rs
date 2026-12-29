@@ -10,6 +10,9 @@ pub(super) fn rows(
     stream: Option<&chunk_pipeline::WorldStream>,
 ) -> HashMap<[u8; 16], RowPresentation> {
     let mut rows = HashMap::<_, RowPresentation>::new();
+    if presentation.roster.is_empty() && presentation.display_names.is_empty() {
+        return rows;
+    }
     let Some(stream) = stream else { return rows };
     // Two live actors can share a UUID; the roster profile names the one its row belongs to.
     let player_uuid = |id| {

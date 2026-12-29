@@ -149,9 +149,13 @@ pub struct DrawingSession {
 
 /// Retained union selections per component, including empty selections.
 pub const MAX_MASKS: usize = 8;
+/// Named subjects accepted by a mask in addition to actor tokens.
+pub const MAX_MASK_SUBJECTS: usize = 2;
+/// UTF-8 bytes per subject name.
+pub const MAX_MASK_SUBJECT_BYTES: usize = 32;
 /// Distinct actors selected by one mask.
 pub const MAX_MASK_ENTITIES: usize = 32;
-/// Actor vertices admitted to one selection, including equipment.
+/// Vertex work per mask, including equipment and first-person occluders.
 pub const MAX_MASK_VERTICES: u64 = 262_144;
 /// Total attachment bytes across masks and views, including MSAA resolve targets.
 pub const MAX_MASK_ATTACHMENT_BYTES: u64 = 256 * 1024 * 1024;

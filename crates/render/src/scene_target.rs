@@ -60,7 +60,13 @@ impl SceneTarget {
         samples: u32,
     ) -> Option<Self> {
         let encoded_format = format.remove_srgb_suffix();
-        let view_formats = (format != encoded_format).then_some([format]);
+        // Some Vulkan resolves use the image format even when the attachment view is sRGB.
+        let (storage, alternate) = if samples == 2 {
+            (format, encoded_format)
+        } else {
+            (encoded_format, format)
+        };
+        let view_formats = (storage != alternate).then_some([alternate]);
         let bytes = u64::from(size.width)
             * u64::from(size.height)
             * u64::from(samples)
@@ -73,7 +79,7 @@ impl SceneTarget {
                     mip_level_count: 1,
                     sample_count: samples,
                     dimension: TextureDimension::D2,
-                    format: encoded_format,
+                    format: storage,
                     usage: TextureUsages::RENDER_ATTACHMENT
                         | match samples {
                             1 => TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
@@ -85,7 +91,10 @@ impl SceneTarget {
                     view_formats: view_formats.as_ref().map_or(&[], |formats| formats),
                 })
             })?;
-        let encoded = texture.create_view(&TextureViewDescriptor::default());
+        let encoded = texture.create_view(&TextureViewDescriptor {
+            format: Some(encoded_format),
+            ..default()
+        });
         let linear = texture.create_view(&TextureViewDescriptor {
             format: Some(format),
             ..default()

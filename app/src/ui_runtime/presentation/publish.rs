@@ -82,6 +82,7 @@ pub(crate) struct PublishExtras<'w, 's> {
     physics: Res<'w, client_interaction::movement::LocalPhysicsController>,
     publication: Option<ResMut<'w, client_runtime::publication::PublicationController>>,
     upload_budget: Option<ResMut<'w, render_scene::ChunkUploadBudget>>,
+    icons: Local<'s, item_icons::IconFrames>,
     /// The runtime revisions the last HUD capture read.
     captured: Local<'s, consumed::ConsumedTicks<2>>,
     /// The runtime revisions the last dressing of the player model read.
@@ -149,6 +150,7 @@ pub(crate) fn prepare_ui_runtime(
         physics,
         publication,
         upload_budget,
+        mut icons,
         mut captured,
         mut dressed,
         mut dressed_presentation,
@@ -502,17 +504,23 @@ pub(crate) fn prepare_ui_runtime(
             now_millis,
         )
     });
-    let icon_frames = ItemIconFrames(std::array::from_fn(|slot| {
-        client_world.stream().and_then(|stream| {
+    let icon_frames = icons.read(
+        client_world
+            .stream()
+            .map(|stream| stream.authority().item_presentation_generation()),
+        movement.completed_tick(),
+        [player_runtime.last_changed(), item_use.last_changed()],
+        system_ticks.this_run(),
+        |slot| {
             item_use.inventory_animation_frame(
                 &player_runtime,
-                stream,
+                client_world.stream()?,
                 &runtime,
-                slot as u8,
+                slot,
                 movement.completed_tick(),
             )
-        })
-    }));
+        },
+    );
     // When the local player's first-person rig is drawing near-camera, it owns the hand; the
     // static empty-hand scene and the HUD's CPU hand/item carriers are retired so nothing
     // double-draws.
@@ -920,5 +928,4 @@ fn beacon_level(
     })
 }
 
-#[cfg(test)]
 mod item_icons;

@@ -94,6 +94,11 @@ impl ColumnScan {
         self.block_entities = Arc::downgrade(&entities);
     }
 
+    /// Only columns with drawable cells need per-frame placement and visibility.
+    pub(super) fn active(&self) -> bool {
+        self.has_portals || self.entities.iter().any(|entity| entity.template.is_some())
+    }
+
     /// Empty columns bypass the section walk on every frame.
     pub(super) fn portals(&self) -> impl Iterator<Item = &PortalCell> {
         self.has_portals
@@ -119,6 +124,26 @@ pub(in crate::block_entities) struct ColumnWindow {
 }
 
 impl ColumnWindow {
+    /// Preserves submission order while bypassing empty columns in a settled window.
+    pub(super) fn keys<'a>(
+        &self,
+        dimension: i32,
+        active: Option<&'a [world::ChunkKey]>,
+    ) -> impl Iterator<Item = world::ChunkKey> + use<'a> {
+        let [xs, zs] = self.columns.clone();
+        active.into_iter().flatten().copied().chain(
+            active
+                .is_none()
+                .then_some(xs)
+                .into_iter()
+                .flatten()
+                .flat_map(move |x| {
+                    zs.clone()
+                        .map(move |z| world::ChunkKey::new(dimension, x, z))
+                }),
+        )
+    }
+
     /// Loaded columns of the window outside the eye's near reach whose scans `is_stale`
     /// reports out of date, in scan order.
     pub(in crate::block_entities) fn stale_distant<'a>(
@@ -127,27 +152,11 @@ impl ColumnWindow {
         store: &'a world::ChunkStore,
         is_stale: impl Fn(world::ChunkKey, &Chunk) -> bool + 'a,
     ) -> impl Iterator<Item = world::ChunkKey> + 'a {
-        let [xs, zs] = self.columns.clone();
-        xs.flat_map(move |x| {
-            zs.clone()
-                .map(move |z| world::ChunkKey::new(dimension, x, z))
-        })
-        .filter(move |key| {
+        self.keys(dimension, None).filter(move |key| {
             !is_near_column(self.eye_column, key.x, key.z)
                 && store.chunk(*key).is_some_and(|chunk| is_stale(*key, chunk))
         })
     }
-}
-
-/// Whether a frame may skip its column pass: `window` matches the last settled one, so the
-/// terrain revision proves every scan current, and no scan holds a portal or block entity to
-/// submit.
-pub(super) fn idle<'a>(
-    settled: Option<&ColumnWindow>,
-    window: &ColumnWindow,
-    mut scans: impl Iterator<Item = &'a ColumnScan>,
-) -> bool {
-    settled == Some(window) && scans.all(|scan| !scan.has_portals && scan.entities.is_empty())
 }
 
 /// Maximum distant-column rescans per frame; near edits bypass this streaming budget.

@@ -21,7 +21,16 @@ pub enum MaskError {
     Invalid,
 }
 
-/// One admitted selection. Coverage is the union of the body's admitted equipment layers.
+/// Camera-local draws retained independently of actor incarnations.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct Subjects {
+    pub hand: bool,
+    pub item: bool,
+}
+
+/// One admitted union of actors and named subjects.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Mask {
     pub position: Option<[f32; 3]>,
@@ -29,6 +38,8 @@ pub struct Mask {
     pub session: DrawingSession,
     pub depth: MaskDepth,
     pub entities: Vec<MaskEntity>,
+    #[serde(default)]
+    pub subjects: Subjects,
     pub style: Option<mod_api::drawing::MaskStyle>,
 }
 
@@ -225,6 +236,7 @@ impl MaskStore {
             session,
             depth,
             entities: Vec::new(),
+            subjects: Subjects::default(),
             style: None,
         });
         Ok(handle)
@@ -260,6 +272,36 @@ impl MaskStore {
         let entities: Vec<_> = selected.into_keys().collect();
         if self.current()[index].entities != entities {
             self.staged()[index].entities = entities;
+        }
+        Ok(())
+    }
+
+    /// Stages a complete named selection only after validating every name.
+    pub fn set_subjects(
+        &mut self,
+        handle: DrawingHandle,
+        names: &[String],
+    ) -> Result<(), MaskError> {
+        use mod_api::drawing::{MAX_MASK_SUBJECT_BYTES, MAX_MASK_SUBJECTS};
+        self.admit(MaskDepth::Test)?;
+        let index = self.index(handle)?;
+        self.admit(self.current()[index].depth)?;
+        if names.len() > MAX_MASK_SUBJECTS {
+            return Err(MaskError::BudgetExceeded);
+        }
+        let mut subjects = Subjects::default();
+        for name in names {
+            if name.len() > MAX_MASK_SUBJECT_BYTES {
+                return Err(MaskError::BudgetExceeded);
+            }
+            match name.as_str() {
+                "first-person-hand" => subjects.hand = true,
+                "first-person-item" => subjects.item = true,
+                _ => return Err(MaskError::Invalid),
+            }
+        }
+        if self.current()[index].subjects != subjects {
+            self.staged()[index].subjects = subjects;
         }
         Ok(())
     }
