@@ -37,7 +37,9 @@ pub use crafting::{
 pub use crafting_authority::CraftingPreview;
 pub use furnace_recipes::{FurnaceRecipeIter, FurnaceRecipes};
 pub use grindstone::{GrindstoneItem, GrindstoneOutcome, evaluate_grindstone};
-pub use ingress::{InventoryAuthorityEvent, InventoryIngressError, SequencedInventoryEvent};
+pub use ingress::{
+    AppliedInventoryEvent, InventoryAuthorityEvent, InventoryIngressError, SequencedInventoryEvent,
+};
 pub use inventory_ledger::{PlayerInventoryLedger, PlayerInventorySlot};
 pub use inventory_router::{
     EquipmentRoute, EquipmentRouteResult, InventoryEquipmentRouter, InventoryRouterError,

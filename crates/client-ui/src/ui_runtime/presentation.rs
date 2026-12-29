@@ -297,6 +297,8 @@ struct PlayerPreviewState {
     equipment_catalog: Option<Arc<assets::RuntimeEquipmentCatalog>>,
     preview_equipment_selection: player_preview::selection::EquipmentSelection,
     player_preview_pixels: Option<player_preview::PlayerPreviewRasters>,
+    /// The preview page the rasters are drawn on, once one was needed.
+    preview_canvas: Option<render_model::UiPageCanvas>,
     preview_dirty: bool,
     player_preview_icon: Option<IconRef>,
 }
