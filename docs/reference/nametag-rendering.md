@@ -37,8 +37,10 @@ with the first slot. Fragmented cells are repacked before records capture their 
 Only lines that fit the scene and atlas contribute to the lift. Camera distance
 controls visibility and score range. Sneaking labels draw a depth-tested plate and dim text.
 The NameplateDepthTested flag also enables depth testing, with full-opacity text.
-Sneaking text alpha is `32 / 255`; depth-tested text writes depth. Labels have no depth
-bias, and sampled atlas coverage must exceed `0.1` before text alpha and cosmetic
+Sneaking text alpha is `32 / 255`; depth-tested text writes depth. A cosmetic shadow on a
+tilted depth-tested label tests depth without writing it, and draws before every glyph
+of the label, because coplanar tilted quads interpolate slightly different depths.
+Labels have no depth bias, and sampled atlas coverage must exceed `0.1` before text alpha and cosmetic
 opacity are applied. Tags stay within the server's nameplate render distance,
 including its boundary; the default is 64 blocks, independent of sneaking.
 A named actor is eligible when always-show actor data is nonzero or the shared

@@ -41,6 +41,64 @@ fn only_multiline_actor_text_turns_with_the_eye_and_all_rows_share_its_plane() {
     }
 }
 
+/// Tilted coplanar quads interpolate different depths, so no shadow of a turned label may write the
+/// depth that its glyphs test. Camera-aligned labels share one depth and keep their record order.
+#[test]
+fn turned_sneaking_labels_draw_shadows_before_any_glyph_writes_depth() {
+    let mut actor = placed_actor(1, Vec3::new(1.0, 0.0, -5.0));
+    actor.metadata.insert(
+        0,
+        ActorMetadataValue::Flags(1 << ActorFlag::Sneaking.wire_value()),
+    );
+    let boards = ui::ScoreboardStore::default();
+    let camera = view(Vec3::new(-2., 1., 0.));
+    let counter = Arc::new(ui::mod_presentation::Spans {
+        spans: [ui::mod_presentation::Span {
+            text: "2".into(),
+            color: [1.; 4],
+        }]
+        .into(),
+        position: ui::mod_presentation::SpanPosition::Above,
+    });
+    for (name, counter, turned) in [
+        ("AB", None, false),
+        ("AB", Some(counter), true),
+        ("AB\n \nAB", None, true),
+    ] {
+        let mut tag = extract_nametag(&actor, camera, None, name.into(), &boards, 1.0).unwrap();
+        tag.cinnabar_badge = true;
+        tag.set_annotation(counter, camera);
+        assert!(tag.depth_tested);
+        let plain = scene(&[tag]);
+        let mut styled = plain.clone();
+        let style = ui::mod_presentation::NametagStyle {
+            shadow: true,
+            border_color: Some([1.; 4]),
+            ..Default::default()
+        };
+        style_scene(&mut styled, &style, None);
+        let glyphs: Vec<_> = plain.records.iter().filter(|r| r.text != 0).collect();
+        assert!(glyphs.len() > 1);
+        assert_eq!(styled.records.len(), 5 + 2 * glyphs.len());
+        assert_eq!(styled.labels[0].records, 0..styled.records.len());
+        let (ink, shadows): (Vec<&NametagRecord>, Vec<&NametagRecord>) = styled.records[5..]
+            .iter()
+            .partition(|record| record.color[..3] != [0.; 3]);
+        assert_eq!(ink, glyphs);
+        assert_eq!(shadows.len(), glyphs.len());
+        for (shadow, glyph) in shadows.iter().zip(&glyphs) {
+            assert_eq!(shadow.rect, glyph.rect.map(|edge| edge + 1.0));
+            assert_eq!(shadow.color[3], glyph.color[3] * 0.8);
+            assert_ne!(shadow.depth_tested, 0);
+            assert_eq!(shadow.text, if turned { 0 } else { glyph.text });
+        }
+        let writes: Vec<_> = styled.records.iter().map(|r| r.text != 0).collect();
+        let quads = 5 + if turned { glyphs.len() } else { 0 };
+        assert!(writes[..quads].iter().all(|writes| !writes), "{name:?}");
+        assert!(writes[quads..].iter().all(|writes| *writes), "{name:?}");
+    }
+}
+
 #[test]
 fn third_person_labels_sort_by_camera_depth_instead_of_viewer_distance() {
     let camera = NametagView {

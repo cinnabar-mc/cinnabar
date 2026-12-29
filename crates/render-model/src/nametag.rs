@@ -64,8 +64,8 @@ pub const NAMETAG_ANNOTATION_TEXT: u32 = 2;
 pub struct NametagRecord {
     /// World point the tag's font-pixel origin hangs at.
     pub anchor: [f32; 3],
-    /// Nonzero for glyphs, which write depth only in the tested pass; 0 for a backing plate.
-    /// Mod annotation glyphs use [`NAMETAG_ANNOTATION_TEXT`].
+    /// Nonzero for glyphs, which write depth only in the tested pass; 0 for a backing plate and
+    /// for shadows that must not write it. Mod annotation glyphs use [`NAMETAG_ANNOTATION_TEXT`].
     pub text: u32,
     /// `[x0, y0, x1, y1]` in font pixels; +x is the viewer's right, +y is down.
     pub rect: [f32; 4],
@@ -109,6 +109,25 @@ impl NametagRecord {
         let pack = |v: f32| (v * (i16::MAX as f32 / PI)).round() as i16 as u16 as u32;
         // Reserve zero for ordinary screen-aligned names.
         (pack(yaw) | (pack(pitch) << 16)).max(1)
+    }
+
+    /// Whether this record tests depth on a plane tilted away from the camera's. Coplanar quads
+    /// there interpolate slightly different depths, so one that writes depth can reject the next.
+    #[must_use]
+    pub fn tilted_depth(&self) -> bool {
+        self.depth_tested != 0 && self.facing != 0
+    }
+
+    /// This glyph's drop shadow, `offset` font pixels right and down. It keeps the glyph's depth
+    /// state, except that a [tilted](Self::tilted_depth) shadow never writes depth.
+    #[must_use]
+    pub fn shadow(&self, offset: f32) -> Self {
+        Self {
+            rect: self.rect.map(|edge| edge + offset),
+            color: [0., 0., 0., self.color[3] * 0.8],
+            text: if self.tilted_depth() { 0 } else { self.text },
+            ..*self
+        }
     }
 
     /// Evaluates a software label fragment, rejecting low atlas coverage before color opacity.
