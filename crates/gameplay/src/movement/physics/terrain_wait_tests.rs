@@ -259,8 +259,7 @@ fn missing_terrain_holds_the_analogue_vector_and_not_the_aim() {
         let [pitch, yaw] = snapshot.interact_rotation;
         assert!((pitch - 30.0).abs() < 0.05 && (yaw - 35.0).abs() < 0.05);
         assert!(ticker.publish_interaction_aim(snapshot.tick, None));
-        let untargeted = *ticker.pending_snapshots().last().unwrap();
-        assert_eq!(untargeted.interact_rotation, [30.0, 35.0]);
+        assert_eq!(*ticker.pending_snapshots().last().unwrap(), snapshot);
     }
 }
 

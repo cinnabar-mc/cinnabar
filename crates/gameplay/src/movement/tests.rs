@@ -142,10 +142,8 @@ fn interaction_direction_changes_only_its_unsent_tick_and_survives_action_facing
     assert_eq!([wire.pitch, wire.yaw], [20.0, 80.0]);
     assert_eq!(changed.head_yaw, before.head_yaw);
     assert_eq!(changed.camera_orientation, before.camera_orientation);
-    assert_eq!(ticker.queues.outbox[1].snapshot, next);
     assert!(ticker.publish_interaction_aim(102, None));
-    let idle = ticker.queues.outbox[1].snapshot;
-    assert_eq!(idle.interact_rotation, [idle.pitch, idle.yaw]);
+    assert_eq!(ticker.queues.outbox[1].snapshot, next);
 }
 
 /// Ticker with ticks 101 and 102 queued and a release held behind 101.

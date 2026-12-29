@@ -378,7 +378,7 @@ impl MovementTicker {
         }
         // A tick without terrain launches nothing, so an admitted launch outlives its receipt.
         if identity.session_generation.get() == self.session_generation
-            && pending.sample.waiting_facing.is_none()
+            && !pending.sample.waited_for_terrain
         {
             self.confirm_riptide_input_written(identity.tick.get());
         }

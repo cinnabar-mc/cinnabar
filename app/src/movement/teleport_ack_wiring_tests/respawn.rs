@@ -55,7 +55,7 @@ fn local_death_without_respawn_search_withholds_input_across_dimensions() {
 }
 
 /// Loads empty air around the origin, from sea level up to y 96.
-fn stream_of_air() -> WorldStream {
+pub(in crate::movement) fn stream_of_air() -> WorldStream {
     let mut stream = fixture_stream_in_dimension(0);
     let slots = protocol::vanilla_dimension_range(0)
         .unwrap()

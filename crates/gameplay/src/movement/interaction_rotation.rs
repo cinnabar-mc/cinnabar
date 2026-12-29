@@ -6,7 +6,7 @@ use super::MovementTicker;
 const DEGREES_PER_RADIAN: f32 = 57.295_776;
 
 /// Converts a finite, nonzero ray into interaction pitch and yaw.
-fn from_direction([x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
+pub(super) fn from_direction([x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
     let horizontal = (x * x + z * z).sqrt();
     if ![x, y, z, horizontal].into_iter().all(f32::is_finite) || (horizontal == 0.0 && y == 0.0) {
         return None;
@@ -48,14 +48,9 @@ impl MovementTicker {
         )
     }
 
-    /// Publishes assisted aim for one unsent tick; a policy without a target uses actor facing,
-    /// or the live facing of a tick that waited for terrain.
+    /// Publishes assisted aim for one unsent tick; a policy without a target keeps the aim the
+    /// tick was queued with.
     pub fn publish_interaction_aim(&mut self, tick: u64, direction: Option<[f32; 3]>) -> bool {
-        let rotation = match direction.map(from_direction) {
-            Some(Some(rotation)) => Some(rotation),
-            Some(None) => return false,
-            None => None,
-        };
         let Some(sample) = self
             .queues
             .outbox
@@ -64,9 +59,12 @@ impl MovementTicker {
         else {
             return false;
         };
-        sample.snapshot.interact_rotation = rotation
-            .or(sample.waiting_facing)
-            .unwrap_or([sample.snapshot.pitch, sample.snapshot.yaw]);
+        if let Some(direction) = direction {
+            let Some(rotation) = from_direction(direction) else {
+                return false;
+            };
+            sample.snapshot.interact_rotation = rotation;
+        }
         true
     }
 }

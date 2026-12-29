@@ -17,7 +17,7 @@ use semantic_input::Action;
 use {
     client_presentation::{
         camera::{AutoFly, CameraSettingsAuthority, SpectatorCamera},
-        local_player::LocalViewPose,
+        local_player::{InteractionOriginSnapshot, LocalViewPose},
     },
     client_state::{PlayerRuntime, RuntimeSettings, SemanticInputSnapshot},
     session_world::ClientWorld,
@@ -44,12 +44,13 @@ pub(crate) struct MovementSettings<'w> {
 }
 
 /// Reads the interaction owners whose item use shapes movement and whose waiting work keeps a
-/// player getting off its mount seated.
+/// player getting off its mount seated, and the ray the last drawn frame left for clicks.
 #[derive(SystemParam)]
 pub(crate) struct InteractionOwners<'w> {
     item_use: Option<Res<'w, client_interaction::item_use::ItemUseRuntime>>,
     melee: Option<Res<'w, client_interaction::melee::MeleeRuntime>>,
     block_use: Option<Res<'w, client_interaction::block_use::BlockUseRuntime>>,
+    origin: Option<Res<'w, InteractionOriginSnapshot>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -143,6 +144,11 @@ pub(crate) fn advance_local_physics(
         yaw,
         pitch,
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
+        interaction_aim: interaction
+            .origin
+            .as_deref()
+            .and_then(InteractionOriginSnapshot::outbound_ray)
+            .map(|ray| ray.direction().to_array()),
         input_mode,
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),

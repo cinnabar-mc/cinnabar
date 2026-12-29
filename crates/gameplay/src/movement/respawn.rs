@@ -44,7 +44,7 @@ impl MovementTicker {
             self.fail_physics_authority(&fault);
             return Err(fault);
         }
-        self.snapshot(&completed);
+        self.snapshot(&completed, None);
         Ok(())
     }
 }

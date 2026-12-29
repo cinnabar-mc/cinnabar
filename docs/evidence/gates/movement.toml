@@ -227,6 +227,14 @@ summary = "A correction after a teleport that turned the player from 90 degrees 
 closes_when = "Recordings of turning teleports match exactly."
 
 [[gap]]
+id = "movement-interact-rotation-lag"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["app/src/movement/runtime_system.rs", "crates/gameplay/src/movement/interaction_rotation.rs"]
+summary = "Interaction rotation reports the last drawn frame, whose camera turns with the mouse and does not blend from the previous tick's rotation, and the first tick after a server reset or correction reports its own aim; neither is compared with retail 1.26.70 packets."
+closes_when = "Retail and client inputs recorded over the same turns, teleports and corrections match."
+
+[[gap]]
 id = "movement-sprint-stop-acceptance"
 kind = "unverified"
 gate = "P3-MOVEMENT"
