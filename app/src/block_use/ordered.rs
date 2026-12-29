@@ -72,6 +72,7 @@ pub(crate) fn press(
         if let Some(actor) = actor_use::prepare(
             &context,
             &input.context.origin,
+            &player,
             &selection,
             &pick,
             &state,

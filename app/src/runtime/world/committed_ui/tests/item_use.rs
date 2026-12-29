@@ -23,6 +23,7 @@ fn use_frame(tick: u64, held: bool) -> UseFrame {
         ..Default::default()
     };
     UseFrame {
+        hand: protocol::ItemUseHand::Mainhand,
         riptide: None,
         riptide_facing: Default::default(),
         tick,

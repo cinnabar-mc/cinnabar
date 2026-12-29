@@ -11,6 +11,7 @@ pub(super) fn start_eating(world: &mut World) {
         world.resource::<UiRuntimeResource>(),
     );
     let frame = gameplay::item_use::UseFrame {
+        hand: protocol::ItemUseHand::Mainhand,
         riptide: None,
         riptide_facing: Default::default(),
         tick: 101,

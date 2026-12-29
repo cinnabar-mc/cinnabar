@@ -201,6 +201,7 @@ fn frogspawn_rejects_unsupported_liquid_targets() {
             );
             let packets = use_packets(
                 (&observed, record.sequential_id),
+                None,
                 [0.5, 65.62, 0.5],
                 ItemUseTrigger::PlayerInput,
                 outcome,
@@ -628,6 +629,7 @@ fn successful_uses_swing_before_their_always_sent_transaction() {
     let kinds = |local_use| {
         use_packets(
             (&observed, observed.target.runtime_id),
+            None,
             [0.5, 65.62, 0.5],
             ItemUseTrigger::PlayerInput,
             local_use,
@@ -652,6 +654,7 @@ fn successful_uses_swing_before_their_always_sent_transaction() {
     assert_eq!(kinds(LocalUse::Nothing), ["InventoryTransactionPacket"]);
     let guarded = use_packets(
         (&observed, observed.target.runtime_id),
+        None,
         [0.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::Place,
@@ -762,6 +765,7 @@ fn first_success_starts_before_swing_and_repeat_keeps_only_transaction() {
     let kinds = |start, trigger| {
         use_packets(
             (&observed, 9),
+            None,
             [2.5, 65.62, 0.5],
             trigger,
             LocalUse::Place,
@@ -789,6 +793,7 @@ fn first_success_starts_before_swing_and_repeat_keeps_only_transaction() {
     );
     let failed = use_packets(
         (&observed, 9),
+        None,
         [2.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::Nothing,
@@ -839,6 +844,7 @@ fn held_block_uses_repeat_for_any_hand() {
         crate::interaction_authority::FrozenBlockObservation::fixture([2, 63, 0], 3, empty);
     let packets = use_packets(
         (&observed, 9),
+        None,
         [2.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::Interact,
@@ -1105,4 +1111,53 @@ fn a_finger_pick_is_trimmed_by_its_intercept() {
     assert!(!observed.in_pick_range(position, reach));
     observed.ray.freeform = true;
     assert!(observed.in_pick_range(position, reach));
+}
+
+#[test]
+fn offhand_placement_keeps_the_failed_main_click_and_sends_one_delta() {
+    use protocol::test_support::transactions::observe_transaction;
+    let mut observed = crate::interaction_authority::FrozenBlockObservation::fixture(
+        [2, 63, 0],
+        1,
+        verified(network_item(2, 77)),
+    );
+    observed.selection.slot = 3;
+    let mut main = observed.selection.clone();
+    main.item = verified(network_item(9, 0));
+    let request = protocol::next_legacy_request_id().unwrap();
+    let change =
+        super::HeldPlacementInventory::default().prepare_change(&observed.selection, request);
+    let packets = use_packets(
+        (&observed, 9),
+        Some(&main),
+        [0.5, 65.62, 0.5],
+        ItemUseTrigger::PlayerInput,
+        LocalUse::Place,
+        None,
+        Some(change),
+        42,
+        |_| true,
+        101,
+    );
+    assert_eq!(packets.len(), 3);
+    let first = observe_transaction(&packets[0]).unwrap();
+    let last = observe_transaction(&packets[2]).unwrap();
+    let a = first.item_use().unwrap();
+    let b = last.item_use().unwrap();
+    assert_eq!(
+        (a.slot, a.item.network_id, a.predicted_success),
+        (3, 9, false)
+    );
+    assert_eq!(
+        (b.slot, b.item.network_id, b.predicted_success),
+        (0, 2, true)
+    );
+    assert_eq!(a.position, b.position);
+    assert_eq!(a.click_position, b.click_position);
+    assert!(first.actions.is_empty());
+    assert_eq!(last.actions.len(), 1);
+    assert_eq!(
+        last.actions[0].container_id,
+        Some(protocol::OFFHAND_WINDOW_ID as i8)
+    );
 }

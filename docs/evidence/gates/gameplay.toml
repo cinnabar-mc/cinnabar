@@ -111,6 +111,14 @@ summary = "Boats and rafts take the liquid hit even over blocks whose own use de
 closes_when = "Those blocks win the hit and boat use is predicted."
 
 [[gap]]
+id = "gameplay-offhand-parity"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/plan.rs", "crates/gameplay/src/item_use/selection.rs", "crates/protocol/src/interaction.rs", "docs/reference/held-block-placement.md"]
+summary = "Experimental off-hand use lacks a matched retail comparison of transaction bytes, hand priority, ordering, timing and corrections for placement, actor interactions and sustained uses."
+closes_when = "Matched retail and Cinnabar inputs agree on both hands, resulting slots, corrections and packet sequences with the toggle on and off."
+
+[[gap]]
 id = "gameplay-suspended-item-uses"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

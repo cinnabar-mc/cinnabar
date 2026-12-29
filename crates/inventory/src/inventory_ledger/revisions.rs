@@ -194,6 +194,33 @@ mod tests {
         })
     }
 
+    #[test]
+    fn offhand_parity_consumption_never_writes_hotbar_zero_or_a_restated_stack() {
+        let mut ledger = PlayerInventoryLedger::default();
+        ledger.apply(&pearl_slot(0, 3));
+        let InventoryEvent::Slot(slot) = pearl_slot(0, 3) else {
+            unreachable!()
+        };
+        let event = InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+            slots: vec![slot.stack].into(),
+            storage_item: NetworkItemStack::empty(),
+        });
+        ledger.apply(&event);
+        assert!(ledger.offhand_for_use().is_none());
+        ledger.set_offhand_parity(true);
+        let change = change(&ledger, 0);
+        let hand = protocol::ItemUseHand::Offhand;
+        let old = ledger.offhand_for_use().unwrap().1;
+        ledger.apply(&event);
+        assert!(!ledger.settle_hand_change(hand, 0, old, &change));
+        let current = ledger.offhand_for_use().unwrap().1;
+        assert!(ledger.settle_hand_change(hand, 0, current, &change));
+        assert_eq!(ledger.offhand_for_use().unwrap().0.count, 2);
+        assert_eq!(ledger.backing_stack(0).unwrap().count, 3);
+        assert!(!ledger.settle_hand_change(hand, 0, current, &change));
+    }
+
     /// Builds one admitted decrement for a known backing stack.
     fn change(ledger: &PlayerInventoryLedger, slot: u8) -> protocol::PredictedSlotChange {
         let stack = ledger

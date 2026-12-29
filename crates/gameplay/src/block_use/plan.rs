@@ -106,6 +106,25 @@ impl UsePlan {
         Some(inventory.prepare_swap(selected, result, request_id))
     }
 
+    /// A failed alternative must not suppress the original click.
+    pub fn handles_press(&self) -> bool {
+        self.takes_press || self.outcome != LocalUse::Nothing
+    }
+
+    /// Only a main-hand miss can fall through. Interactive blocks and a usable held item
+    /// retain priority, including when a block was targeted with a bow or food.
+    pub fn fallback_hand(
+        &self,
+        player: &PlayerState,
+        world: &WorldAuthority,
+        main: &FrozenMiningSelection,
+    ) -> Option<(FrozenMiningSelection, u64)> {
+        if self.handles_press() {
+            return None;
+        }
+        crate::item_use::selection::fallback_selection(player, world, main)
+    }
+
     /// A successful item use starts its cooldown only if something remains in hand.
     pub fn starts_cooldown(&self, change: Option<&PredictedSlotChange>) -> bool {
         match self.outcome {

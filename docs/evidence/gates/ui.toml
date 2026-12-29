@@ -280,7 +280,7 @@ id = "ui-offhand-swap"
 kind = "unverified"
 gate = "P5.1-UI"
 paths = ["app/src/ui_runtime/interaction/inventory.rs", "crates/gameplay/src/movement/outbox.rs"]
-summary = "Off-hand swapping remains unverified with client-authoritative inventory, creative or spectator mode, mounted or dead players, empty hands, touch or controller input and the offhand_parity experiment."
+summary = "Keyboard swaps and direct inventory moves work on a local 26.70 server with offhand_parity on and off, but matched retail checks, other inventory authorities, creative and spectator modes, mounted and dead players, touch and controller input remain open."
 closes_when = "Matched retail runs confirm the input flags, packet order and resulting slots for each case."
 
 [[gap]]

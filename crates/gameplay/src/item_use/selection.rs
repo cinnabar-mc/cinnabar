@@ -5,6 +5,7 @@ use assets::item_use::ItemProjectileRole;
 use client_world::WorldAuthority;
 use inventory::{PlayerInventorySlot, inventory_ledger::InventoryTarget};
 use player_state::PlayerState;
+use protocol::ItemUseHand;
 use protocol_ids::Enchantment;
 
 /// Reads explicit animation facts first, then the admitted retail consumption profile.
@@ -34,7 +35,17 @@ pub fn selected_riptide_use(
     world: &WorldAuthority,
     wet: bool,
 ) -> Option<RiptideUse> {
-    let stack = player.selected_backing_stack()?;
+    riptide_use(player, world, wet, ItemUseHand::Mainhand)
+}
+
+/// Checks the stack that will actually send the release.
+pub fn riptide_use(
+    player: &PlayerState,
+    world: &WorldAuthority,
+    wet: bool,
+    hand: ItemUseHand,
+) -> Option<RiptideUse> {
+    let stack = hand_stack(player, hand)?;
     if !player
         .inventory
         .item_facts()
@@ -71,6 +82,62 @@ pub fn selected_brush(player: &PlayerState, world: &WorldAuthority) -> bool {
         == Some(assets::facts::BRUSH_IDENTIFIER)
 }
 
+/// Freezes the secondary hand while retaining the selected hotbar index for reselection checks.
+/// The protocol maps the off-hand transaction to its own container and slot zero.
+pub fn verified_offhand(player: &PlayerState, slot: u8) -> Option<(FrozenMiningSelection, u64)> {
+    let (stack, revision) = player.inventory.ledger().offhand_for_use()?;
+    if stack.is_empty()
+        || player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator)
+    {
+        return None;
+    }
+    let item = protocol::VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()?;
+    Some((FrozenMiningSelection { slot, item }, revision))
+}
+
+/// Block and actor interactions share the same priority for the selected item.
+pub fn fallback_selection(
+    player: &PlayerState,
+    world: &WorldAuthority,
+    main: &FrozenMiningSelection,
+) -> Option<(FrozenMiningSelection, u64)> {
+    let offhand = verified_offhand(player, main.slot)?;
+    if selected_air_use(player, world).is_some()
+        || player
+            .inventory
+            .ledger()
+            .armor_equip_slot(&main.item)
+            .is_some()
+    {
+        return None;
+    }
+    Some(offhand)
+}
+
+/// Preserve server offers and blocked interactions. An item-specific off-hand offer can win
+/// when the selected item has no interaction of its own.
+pub fn actor_selection(
+    player: &PlayerState,
+    world: &WorldAuthority,
+    actor: &client_world::ActorSnapshot,
+    main: &FrozenMiningSelection,
+) -> (
+    ItemUseHand,
+    protocol::VerifiedNetworkItemStack,
+    client_world::ActorUseDecision,
+) {
+    let decision = world.actor_use(actor, &main.item);
+    if !decision.outcome.takes_press()
+        && let Some((secondary, _)) = fallback_selection(player, world, main)
+    {
+        let alternative = world.actor_use(actor, &secondary.item);
+        if alternative.outcome == client_world::ActorUseOutcome::Interacts || main.item.is_empty() {
+            return (ItemUseHand::Offhand, secondary.item, alternative);
+        }
+    }
+    (ItemUseHand::Mainhand, main.item.clone(), decision)
+}
+
 /// The selected stack's authoritative air use, if supported.
 pub fn selected_air_use(player: &PlayerState, world: &WorldAuthority) -> Option<AirUse> {
     selected_air_use_with_projectile(player, world, None)
@@ -84,6 +151,25 @@ pub fn selected_air_use_with_projectile(
 ) -> Option<AirUse> {
     let stack = player.selected_backing_stack()?;
     air_use_for_stack(stack, world, projectile_override)
+        .or_else(|| parity_shield(player, world, stack))
+}
+
+/// In an experimental world a shield is raised by holding Use, until release.
+fn parity_shield(
+    player: &PlayerState,
+    world: &WorldAuthority,
+    stack: &protocol::NetworkItemStack,
+) -> Option<AirUse> {
+    (player.inventory.ledger().offhand_parity()
+        && world.item_identifier(stack.network_id).as_deref()
+            == Some(assets::gui_item::SHIELD_IDENTIFIER))
+    .then(|| AirUse::Hold {
+        shooter: None,
+        max_ticks: assets::item_use::LONG_WEAPON_USE_TICKS,
+        needs: Needs::Nothing,
+        slowdown: assets::item_use::DEFAULT_USE_MOVEMENT_MODIFIER,
+        cooldown: world.item_use_profile(stack.network_id).cooldown,
+    })
 }
 
 /// Classifies one admitted stack without choosing between backing and presented inventory.
@@ -133,8 +219,18 @@ pub fn consume_ticks(player: &PlayerState, world: &WorldAuthority) -> Option<u32
 
 /// Whether the known state meets `needs`.
 pub fn needs_met(player: &PlayerState, world: &WorldAuthority, needs: Needs) -> bool {
+    hand_needs_met(player, world, needs, ItemUseHand::Mainhand)
+}
+
+/// Checks ammunition against the weapon in the hand that starts the use.
+pub fn hand_needs_met(
+    player: &PlayerState,
+    world: &WorldAuthority,
+    needs: Needs,
+    hand: ItemUseHand,
+) -> bool {
     if matches!(needs, Needs::Arrow | Needs::ArrowOrOffhandRocket)
-        && let Some(shooter) = selected_shooter(player)
+        && let Some(shooter) = selected_shooter(player, hand)
     {
         return shooter.ammunition.is_empty()
             || player.facts.instabuild() == Some(true)
@@ -178,9 +274,16 @@ fn backing_offhand(player: &PlayerState) -> Option<&protocol::NetworkItemStack> 
     }
 }
 
+fn hand_stack(player: &PlayerState, hand: ItemUseHand) -> Option<&protocol::NetworkItemStack> {
+    match hand {
+        ItemUseHand::Mainhand => player.selected_backing_stack(),
+        ItemUseHand::Offhand => Some(player.inventory.ledger().offhand_for_use()?.0),
+    }
+}
+
 /// Reads the component for the authoritative hand, including a registry replacement.
-fn selected_shooter(player: &PlayerState) -> Option<&protocol::ItemShooter> {
-    let id = player.selected_backing_stack()?.network_id;
+fn selected_shooter(player: &PlayerState, hand: ItemUseHand) -> Option<&protocol::ItemShooter> {
+    let id = hand_stack(player, hand)?.network_id;
     player
         .inventory
         .ledger()
@@ -250,7 +353,17 @@ pub fn loading_projectile(
     world: &WorldAuthority,
     creative: bool,
 ) -> Option<LoadingProjectile> {
-    if let Some(shooter) = selected_shooter(player) {
+    hand_projectile(player, world, creative, ItemUseHand::Mainhand)
+}
+
+/// Reads projectile components and Infinity from the weapon that owns the charge.
+pub fn hand_projectile(
+    player: &PlayerState,
+    world: &WorldAuthority,
+    creative: bool,
+    hand: ItemUseHand,
+) -> Option<LoadingProjectile> {
+    if let Some(shooter) = selected_shooter(player, hand) {
         if !shooter.starts_held_draw() {
             return None;
         }
@@ -258,7 +371,7 @@ pub fn loading_projectile(
         let source = target.filter(|_| !creative).and_then(|target| {
             let ledger = player.inventory.ledger();
             if let InventoryTarget::Player(slot) = target
-                && let Some(weapon) = player.selected_backing_stack()
+                && let Some(weapon) = hand_stack(player, hand)
                 && protocol::item_enchantment_level(
                     &weapon.extra_data,
                     i16::from(Enchantment::Infinity.wire_value()),
@@ -302,6 +415,74 @@ pub fn loading_projectile(
 }
 
 impl ItemUseRuntime {
+    /// The hand whose use must be maintained through release and inventory corrections.
+    pub fn using_offhand(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.hand == ItemUseHand::Offhand)
+    }
+
+    /// Progress events follow the item being eaten, even when the hotbar holds a different item.
+    pub fn progress_selection(&self, player: &PlayerState) -> Option<FrozenMiningSelection> {
+        if self.using_offhand() {
+            return Some(verified_offhand(player, player.selected_hotbar_slot()?)?.0);
+        }
+        crate::mining::verified_selection(player)
+    }
+
+    /// Keeps the active hand across a pending gesture without starting from a speculative stack.
+    pub fn air_selection(
+        &self,
+        player: &PlayerState,
+        world: &WorldAuthority,
+        selection: Option<FrozenMiningSelection>,
+        revision: Option<u64>,
+        primary: Option<AirUse>,
+    ) -> (
+        ItemUseHand,
+        Option<FrozenMiningSelection>,
+        Option<u64>,
+        Option<AirUse>,
+    ) {
+        if self.using_offhand()
+            && (selection.is_none() || player.inventory.ledger().offhand_pending())
+        {
+            return (ItemUseHand::Offhand, None, None, None);
+        }
+        match self.secondary_air_use(player, world, selection.as_ref(), primary) {
+            Some((stack, epoch, action)) => {
+                (ItemUseHand::Offhand, Some(stack), Some(epoch), action)
+            }
+            None => (ItemUseHand::Mainhand, selection, revision, primary),
+        }
+    }
+
+    /// Chooses the off-hand only after the main hand declines a use. A held use stays
+    /// with its original hand even when the other hand gains an action.
+    fn secondary_air_use(
+        &self,
+        player: &PlayerState,
+        world: &WorldAuthority,
+        main: Option<&FrozenMiningSelection>,
+        primary: Option<AirUse>,
+    ) -> Option<(FrozenMiningSelection, u64, Option<AirUse>)> {
+        let main = main?;
+        if !self.using_offhand() && (self.is_using() || self.armor_use || primary.is_some()) {
+            return None;
+        }
+        let (stack, _) = player.inventory.ledger().offhand_for_use()?;
+        let action =
+            air_use_for_stack(stack, world, None).or_else(|| parity_shield(player, world, stack));
+        if action.is_none()
+            && !self.using_offhand()
+            && (!main.item.is_empty() || stack.block_runtime_id != 0)
+        {
+            return None;
+        }
+        let (selection, revision) = verified_offhand(player, main.slot)?;
+        Some((selection, revision, action))
+    }
+
     /// Resolves a charge prediction against the currently selected authoritative stack.
     pub fn selected_projectile(
         &self,
@@ -339,7 +520,14 @@ impl ItemUseRuntime {
         else {
             return false;
         };
-        let PlayerInventorySlot::Present(stack) = selected.state else {
+        let stack = if self.using_offhand() {
+            let Some((stack, _)) = player.inventory.ledger().offhand_for_use() else {
+                return false;
+            };
+            stack
+        } else if let PlayerInventorySlot::Present(stack) = selected.state {
+            stack
+        } else {
             return false;
         };
         if selected.slot != active.slot || stack.network_id != active.item.network_id() {
@@ -348,13 +536,16 @@ impl ItemUseRuntime {
         let item = world.and_then(|world| world.canonical_item_stack(stack));
         // A predicted crossbow charge or discharge wins over the server's stack, read against
         // the same backing stack air use reads.
-        let charged = self.selected_projectile(player).map_or_else(
-            || {
-                item.as_ref()
-                    .is_some_and(|item| item.charged_projectile.is_some())
-            },
-            |projectile| projectile.is_some(),
-        );
+        let charged = (!self.using_offhand())
+            .then(|| self.selected_projectile(player))
+            .flatten()
+            .map_or_else(
+                || {
+                    item.as_ref()
+                        .is_some_and(|item| item.charged_projectile.is_some())
+                },
+                |projectile| projectile.is_some(),
+            );
         let exempt = item.as_ref().is_some_and(|item| {
             matches!(
                 item.identifier.as_deref(),

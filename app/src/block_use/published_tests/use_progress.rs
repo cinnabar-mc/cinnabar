@@ -11,6 +11,7 @@ fn eating_app() -> (App, client_session::CapturedPackets) {
         world.resource::<UiRuntimeResource>(),
     );
     let frame = gameplay::item_use::UseFrame {
+        hand: protocol::ItemUseHand::Mainhand,
         riptide: None,
         riptide_facing: Default::default(),
         tick: 101,

@@ -221,6 +221,7 @@ pub struct PlayerInventoryLedger {
     personal_writes: u8,
     armor_known: [bool; cells::ARMOR_CELLS],
     offhand_revision: Option<u64>,
+    offhand_parity: bool,
     slot_revisions: [u64; PLAYER_INVENTORY_SLOT_COUNT],
     item_registry: Option<std::sync::Arc<BTreeMap<i32, ItemRegistryEntry>>>,
     item_facts: std::sync::Arc<crate::SessionItemFacts>,
@@ -270,6 +271,7 @@ impl Default for PlayerInventoryLedger {
             personal_writes: 0,
             armor_known: [false; cells::ARMOR_CELLS],
             offhand_revision: None,
+            offhand_parity: false,
             slot_revisions: [0; PLAYER_INVENTORY_SLOT_COUNT],
             item_registry: None,
             item_facts: Default::default(),
@@ -319,6 +321,30 @@ impl PlayerInventoryLedger {
                     .map(|held| &held.stack)
             })
         })
+    }
+
+    /// Installs the level toggle at bootstrap. A new session starts with ordinary slot rules.
+    pub fn set_offhand_parity(&mut self, enabled: bool) {
+        self.offhand_parity = enabled;
+    }
+
+    /// Whether this level permits use of items in the secondary hand.
+    pub fn offhand_parity(&self) -> bool {
+        self.offhand_parity
+    }
+
+    /// A pending screen move hides the off-hand stack until the server answers.
+    pub fn offhand_pending(&self) -> bool {
+        self.cell_pending(Cell::Offhand)
+    }
+
+    /// The stack and write epoch eligible for an experimental off-hand action.
+    pub fn offhand_for_use(&self) -> Option<(&NetworkItemStack, u64)> {
+        if !self.offhand_parity || self.offhand_pending() {
+            return None;
+        }
+        let held = self.confirmed.get(Cell::Offhand)?;
+        Some((&held.stack, self.offhand_revision?))
     }
 
     pub fn begin_session(&mut self, session_generation: u64) {

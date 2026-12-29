@@ -184,6 +184,7 @@ impl ItemUseRuntime {
             _ => (0, assets::item_use::DEFAULT_USE_MOVEMENT_MODIFIER),
         };
         self.active = Some(ActiveUse {
+            hand: frame.hand,
             selection,
             started_tick: frame.tick,
             max_ticks,

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 enum Held {
     Key(u16),
     Mouse(u8),
+    SwapOffhand,
 }
 
 /// How much of the selected stack one drop press throws.
@@ -32,6 +33,7 @@ pub struct Controls {
     released: BTreeSet<Held>,
     look: Option<Look>,
     drops: Vec<Throw>,
+    swap_offhand: bool,
     sequence: u64,
 }
 
@@ -52,8 +54,10 @@ fn resolve(control: &Control) -> Result<Held> {
             "key.sneak" => Action::Sneak,
             "key.attack" => Action::Attack,
             "key.use" => Action::Use,
+            "key.swapOffhand" => return Ok(Held::SwapOffhand),
             _ => bail!("unsupported binding {name}"),
         },
+        Control::Key(name) if name == "KeyF" => return Ok(Held::SwapOffhand),
         Control::Mouse(MouseButton::Left) => Action::Attack,
         Control::Mouse(MouseButton::Right) => Action::Use,
         Control::Mouse(_) | Control::Key(_) => bail!("expected a gameplay binding"),
@@ -96,6 +100,7 @@ fn split<'a>(controls: impl IntoIterator<Item = &'a Held>) -> (Vec<u16>, Vec<u8>
         match *control {
             Held::Key(usage) => keys.push(usage),
             Held::Mouse(button) => buttons.push(button),
+            Held::SwapOffhand => {}
         }
     }
     (keys, buttons)
@@ -118,6 +123,7 @@ impl Controls {
             self.released.clear();
             self.look = None;
             self.drops.clear();
+            self.swap_offhand = false;
             return Ok(());
         }
         let drops = take_drops(&mut plan.tap);
@@ -176,6 +182,11 @@ impl Controls {
         }
     }
 
+    /// Both the physical key and the binding name report the same one-tick edge.
+    pub fn take_offhand_swap(&mut self) -> bool {
+        std::mem::take(&mut self.swap_offhand)
+    }
+
     /// Takes the drop presses made since the last tick.
     pub fn take_drops(&mut self) -> Vec<Throw> {
         std::mem::take(&mut self.drops)
@@ -195,6 +206,7 @@ impl Controls {
         let (keys, mouse_buttons) = split(self.held.keys());
         let (keys_pressed, mouse_pressed) = split(&self.pressed);
         let (keys_released, mouse_released) = split(&self.released);
+        self.swap_offhand = self.pressed.contains(&Held::SwapOffhand);
         self.pressed.clear();
         self.released.clear();
         let keyboard = KeyboardMouseFrame {
@@ -235,6 +247,49 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offhand_swap_f_and_binding_share_a_single_edge() -> Result<()> {
+        let mut controls = Controls::default();
+        let mut rotation = [0.; 2];
+        for name in ["KeyF", "key.swapOffhand"] {
+            let press = InputCommand {
+                hold: vec![name.into()],
+                ..Default::default()
+            };
+            controls.apply(&press, rotation)?;
+            controls.frame(&mut rotation)?;
+            assert!(controls.take_offhand_swap());
+            controls.apply(&press, rotation)?;
+            controls.frame(&mut rotation)?;
+            assert!(!controls.take_offhand_swap());
+            controls.apply(
+                &InputCommand {
+                    release_all: true,
+                    ..Default::default()
+                },
+                rotation,
+            )?;
+        }
+        let tap = InputCommand {
+            press: vec!["KeyF".into(), "key.swapOffhand".into()],
+            ..Default::default()
+        };
+        controls.apply(&tap, rotation)?;
+        controls.frame(&mut rotation)?;
+        assert!(controls.take_offhand_swap());
+        assert!(!controls.take_offhand_swap());
+        controls.apply(&tap, rotation)?;
+        controls.apply(
+            &InputCommand {
+                release_control: true,
+                ..Default::default()
+            },
+            rotation,
+        )?;
+        assert!(!controls.take_offhand_swap());
+        Ok(())
+    }
 
     #[test]
     fn invalid_command_cannot_partially_release_movement() -> Result<()> {

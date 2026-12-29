@@ -6,6 +6,7 @@ use protocol::PredictedSlotChange;
 #[derive(Debug, Default)]
 pub struct HeldPlacementInventory {
     slots: [Option<PlacementStack>; protocol::HOTBAR_SLOT_COUNT as usize],
+    offhand: Option<PlacementStack>,
 }
 
 #[derive(Debug)]
@@ -46,6 +47,26 @@ impl HeldPlacementInventory {
         })
     }
 
+    /// A bucket can change item before the server restates the off-hand slot. Hotbar
+    /// scrolling changes the selection index but never the identity of this prediction.
+    pub fn offhand_selection(
+        &self,
+        server: &FrozenMiningSelection,
+        revision: u64,
+    ) -> FrozenMiningSelection {
+        let item = self
+            .offhand
+            .as_ref()
+            .filter(|prediction| {
+                prediction.server.item == server.item && prediction.revision == revision
+            })
+            .map_or(&server.item, |prediction| &prediction.item);
+        FrozenMiningSelection {
+            slot: server.slot,
+            item: item.clone(),
+        }
+    }
+
     /// Builds a placement delta without committing it before transport accepts the transaction.
     pub fn prepare_change(
         &self,
@@ -81,7 +102,22 @@ impl HeldPlacementInventory {
         revision: u64,
         change: PredictedSlotChange,
     ) {
-        if let Some(slot) = self.slots.get_mut(usize::from(server.slot)) {
+        self.commit_hand(protocol::ItemUseHand::Mainhand, server, revision, change);
+    }
+
+    /// The off-hand slot has its own write revision, independent of hotbar slot zero.
+    pub fn commit_hand(
+        &mut self,
+        hand: protocol::ItemUseHand,
+        server: FrozenMiningSelection,
+        revision: u64,
+        change: PredictedSlotChange,
+    ) {
+        let slot = match hand {
+            protocol::ItemUseHand::Mainhand => self.slots.get_mut(usize::from(server.slot)),
+            protocol::ItemUseHand::Offhand => Some(&mut self.offhand),
+        };
+        if let Some(slot) = slot {
             *slot = Some(PlacementStack {
                 server,
                 revision,
@@ -108,6 +144,24 @@ mod tests {
             slot: 2,
             item: VerifiedNetworkItemStack::try_new(stack, digest).unwrap(),
         }
+    }
+
+    #[test]
+    fn offhand_vessel_prediction_follows_the_hand_until_a_server_write() {
+        let mut inventory = HeldPlacementInventory::default();
+        let mut server = selected(1);
+        let change =
+            inventory.prepare_swap(&server, 32, protocol::next_legacy_request_id().unwrap());
+        inventory.commit_hand(
+            protocol::ItemUseHand::Offhand,
+            server.clone(),
+            1,
+            change.clone(),
+        );
+        assert_eq!(inventory.selection(&server, 1), server);
+        server.slot = 0;
+        assert_eq!(inventory.offhand_selection(&server, 1).item, change.to);
+        assert_eq!(inventory.offhand_selection(&server, 2), server);
     }
 
     #[test]
@@ -203,6 +257,7 @@ mod tests {
         assert_eq!(selection.item.count(), 2);
         assert!(inventory.predicted_selection(&server, 2).is_none());
         let mut frame = crate::item_use::UseFrame {
+            hand: protocol::ItemUseHand::Mainhand,
             riptide_facing: Default::default(),
             riptide: None,
             tick: 1,
@@ -253,6 +308,7 @@ mod tests {
         inventory.commit(server.clone(), 1, change);
         air.observe_press(true);
         let outcome = air.step(&crate::item_use::UseFrame {
+            hand: protocol::ItemUseHand::Mainhand,
             riptide_facing: Default::default(),
             riptide: None,
             tick: 1,

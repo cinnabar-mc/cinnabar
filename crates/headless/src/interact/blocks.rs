@@ -159,15 +159,23 @@ impl Interactions {
         let Some(actor) = scene.world.actor(hit.runtime_id) else {
             return Ok(());
         };
-        let decision = scene.world.actor_use(actor, &selection.item);
-        let packet = protocol::use_actor_packet(protocol::ActorUseRequest {
-            actor_runtime_id: hit.runtime_id,
-            action: protocol::ActorUseAction::Interact,
-            selected_slot: selection.slot,
-            selected_item: selection.item,
-            player_position: press.state.position,
-            hit_position: hit.point,
-        })
+        let (hand, selected_item, decision) = gameplay::item_use::selection::actor_selection(
+            &scene.items.player,
+            scene.world,
+            actor,
+            &selection,
+        );
+        let packet = protocol::use_actor_packet_in_hand(
+            protocol::ActorUseRequest {
+                actor_runtime_id: hit.runtime_id,
+                action: protocol::ActorUseAction::Interact,
+                selected_slot: selection.slot,
+                selected_item,
+                player_position: press.state.position,
+                hit_position: hit.point,
+            },
+            hand,
+        )
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         match scene.net.send_inventory_packets(vec![packet]) {
             Ok(()) => {
@@ -188,8 +196,8 @@ impl Interactions {
         press: &Press,
         mut observed: FrozenBlockObservation,
     ) -> Result<()> {
-        let server = observed.selection.clone();
-        let revision = scene
+        let mut server = observed.selection.clone();
+        let mut revision = scene
             .items
             .player
             .inventory
@@ -197,9 +205,27 @@ impl Interactions {
             .authoritative_slot_revision(server.slot)
             .unwrap_or(0);
         observed.selection = self.blocks.inventory.selection(&server, revision);
-        let Some(plan) = self.plan(scene, press, &observed) else {
+        let Some(mut plan) = self.plan(scene, press, &observed) else {
             return Ok(());
         };
+        let mut hand = protocol::ItemUseHand::Mainhand;
+        let mut main_miss = None;
+        if let Some((secondary, epoch)) =
+            plan.fallback_hand(&scene.items.player, scene.world, &observed.selection)
+        {
+            let mut other = observed.clone();
+            other.selection = self.blocks.inventory.offhand_selection(&secondary, epoch);
+            if let Some(fallback) = self.plan(scene, press, &other)
+                && fallback.handles_press()
+            {
+                main_miss = Some(observed.selection);
+                observed = other;
+                plan = fallback;
+                server = secondary;
+                revision = epoch;
+                hand = protocol::ItemUseHand::Offhand;
+            }
+        }
         let change = if plan.outcome == LocalUse::Place && press.clock.survival {
             let Some(request) = protocol::next_legacy_request_id() else {
                 return Ok(());
@@ -240,6 +266,7 @@ impl Interactions {
             .then_some(plan.destination);
         let packets = use_packets(
             (&observed, wire_block),
+            main_miss.as_ref(),
             press.state.position,
             PRESS,
             plan.outcome,
@@ -249,6 +276,9 @@ impl Interactions {
             |tick| self.swings.try_swing_before_tick(tick, effects),
             tick,
         );
+        if packets.is_empty() {
+            return Ok(());
+        }
         let result = scene.net.send_inventory_packets(packets);
         if result == Err(BatchSendError::Closed) {
             bail!("network worker stopped");
@@ -281,6 +311,7 @@ impl Interactions {
         // The use starts before its tick simulates, so that tick moves at the use's speed.
         if plan.outcome == LocalUse::UseItem
             && self.item_use.start_use_on(
+                hand,
                 observed.selection.clone(),
                 profile.ticks.unwrap_or_default(),
                 profile.movement,
@@ -300,8 +331,10 @@ impl Interactions {
                 .player
                 .inventory
                 .ledger_mut()
-                .settle_use_slot_change(server.slot, revision, &change);
-            self.blocks.inventory.commit(server, revision, change);
+                .settle_hand_change(hand, server.slot, revision, &change);
+            self.blocks
+                .inventory
+                .commit_hand(hand, server, revision, change);
         }
         for (position, layer, block) in plan.cells.into_iter().flatten() {
             scene.predict_block(position, layer, block)?;

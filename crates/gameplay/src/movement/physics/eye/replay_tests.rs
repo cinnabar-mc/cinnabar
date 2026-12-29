@@ -125,6 +125,7 @@ fn release(
         advance(physics, ticker, controls(pose, 0), world);
         let tick = ticker.completed_tick();
         let frame = UseFrame {
+            hand: protocol::ItemUseHand::Mainhand,
             riptide_facing: Default::default(),
             riptide: Some(RiptideUse {
                 level: 3,

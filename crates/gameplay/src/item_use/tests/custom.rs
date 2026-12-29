@@ -669,3 +669,84 @@ fn custom_use_rejected_release_keeps_the_original_draw_progress() {
         );
     }
 }
+
+#[test]
+fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
+    use crate::item_use::selection::{hand_needs_met, hand_projectile};
+    use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent, ItemUseHand};
+    let registry = shooter_registry(true, false, true, false);
+    let world = shooter_world(registry.clone());
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    player.inventory.set_local_selected_slot(0);
+    let ledger = player.inventory.ledger_mut();
+    ledger.apply_registry(&registry);
+    for (window, network_id) in [
+        (protocol::PLAYER_INVENTORY_WINDOW_ID, 15001),
+        (protocol::OFFHAND_WINDOW_ID, 15000),
+    ] {
+        let stack = NetworkItemStack {
+            network_id,
+            count: 1,
+            stack_network_id: network_id,
+            ..NetworkItemStack::empty()
+        };
+        ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity::window(window),
+            slots: Arc::from([stack]),
+            storage_item: NetworkItemStack::empty(),
+        }));
+    }
+    let mut runtime = ItemUseRuntime::default();
+    let main = || Some(selection(0, 15001));
+    assert_eq!(
+        runtime
+            .air_selection(&player, &world, main(), Some(1), None)
+            .0,
+        ItemUseHand::Mainhand
+    );
+    player.inventory.ledger_mut().set_offhand_parity(true);
+    let primary = frame(1, true).air_use;
+    assert_eq!(
+        runtime
+            .air_selection(&player, &world, main(), Some(1), primary)
+            .0,
+        ItemUseHand::Mainhand
+    );
+    let (hand, selected, revision, action) =
+        runtime.air_selection(&player, &world, main(), Some(1), None);
+    assert_eq!(hand, ItemUseHand::Offhand);
+    let Some(AirUse::Hold { needs, .. }) = action else {
+        panic!("expected the secondary shooter")
+    };
+    assert!(hand_needs_met(&player, &world, needs, hand));
+    assert!(hand_projectile(&player, &world, false, hand).is_some());
+    assert!(hand_projectile(&player, &world, false, ItemUseHand::Mainhand).is_none());
+    let mut input = UseFrame {
+        hand,
+        selection: selected,
+        inventory_revision: revision,
+        air_use: action,
+        ..frame(10, true)
+    };
+    runtime.observe_press(true);
+    assert!(runtime.step(&input).started);
+    assert!(runtime.vetoes_build_action(&player, Some(&world)));
+    assert_eq!(
+        runtime
+            .air_selection(&player, &world, main(), Some(1), primary)
+            .0,
+        hand
+    );
+    let pending = runtime.air_selection(&player, &world, None, None, None);
+    assert_eq!(pending, (hand, None, None, None));
+    input.tick += 1;
+    input.selection = pending.1;
+    assert!(runtime.step(&input).packets.is_empty());
+    assert!(runtime.using_offhand());
+    input.tick += 1;
+    input.held = false;
+    assert!(runtime.step(&input).released);
+}

@@ -774,6 +774,7 @@ pub fn held_block_store_id(stream: &impl crate::GameplayWorld, item_block: i32) 
 #[allow(clippy::too_many_arguments)]
 pub fn use_packets(
     (observed, block_network_id): (&FrozenBlockObservation, u32),
+    main_miss: Option<&crate::mining::FrozenMiningSelection>,
     player_position: [f32; 3],
     trigger: ItemUseTrigger,
     local_use: LocalUse,
@@ -783,7 +784,41 @@ pub fn use_packets(
     mut try_swing: impl FnMut(u64) -> bool,
     tick: u64,
 ) -> Vec<protocol::Packet> {
-    let mut packets = Vec::with_capacity(3);
+    let request = |hand, selection: &crate::mining::FrozenMiningSelection| BlockUseRequest {
+        hand,
+        block_position: observed.target.position,
+        face: observed.target.face,
+        selected_slot: selection.slot,
+        selected_item: selection.item.clone(),
+        player_position,
+        relative_hit: observed.target.relative_hit,
+        block_runtime_id: u64::from(block_network_id),
+    };
+    // Server-only interactions still get the first chance to consume the click. Both
+    // transactions use the same hit and enter the transport as a single ordered batch.
+    let mut packets = Vec::with_capacity(3 + usize::from(main_miss.is_some()));
+    let hand = if let Some(main) = main_miss {
+        let Ok(miss) = protocol::click_block_transaction_packet(
+            request(protocol::ItemUseHand::Mainhand, main),
+            trigger,
+            false,
+            None,
+        ) else {
+            return Vec::new();
+        };
+        packets.push(miss);
+        protocol::ItemUseHand::Offhand
+    } else {
+        protocol::ItemUseHand::Mainhand
+    };
+    let Ok(packet) = protocol::click_block_transaction_packet(
+        request(hand, &observed.selection),
+        trigger,
+        local_use != LocalUse::Nothing,
+        change,
+    ) else {
+        return Vec::new();
+    };
     if local_use != LocalUse::Nothing
         && let Some(destination) = start_destination
     {
@@ -797,22 +832,7 @@ pub fn use_packets(
     if let Some(source) = local_use.swing().filter(|_| try_swing(tick)) {
         packets.push(protocol::swing_arm_packet(local_runtime_id, source));
     }
-    let request = BlockUseRequest {
-        hand: protocol::ItemUseHand::Mainhand,
-        block_position: observed.target.position,
-        face: observed.target.face,
-        selected_slot: observed.selection.slot,
-        selected_item: observed.selection.item.clone(),
-        player_position,
-        relative_hit: observed.target.relative_hit,
-        block_runtime_id: u64::from(block_network_id),
-    };
-    let predicted = local_use != LocalUse::Nothing;
-    if let Ok(packet) =
-        protocol::click_block_transaction_packet(request, trigger, predicted, change)
-    {
-        packets.push(packet);
-    }
+    packets.push(packet);
     packets
 }
 

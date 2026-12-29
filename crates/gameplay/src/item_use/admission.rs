@@ -12,11 +12,14 @@ impl ItemUseRuntime {
             .deferred_selection
             .as_ref()
             .zip(current)
-            .is_some_and(|(made_with, current)| made_with != current);
+            .is_some_and(|((hand, made_with), current)| {
+                *hand != frame.hand || made_with != current
+            });
         if frame.press_consumed || reselected {
             self.cancel_pending_input();
         } else if self.pending.deferred_selection.is_none() {
-            self.pending.deferred_selection = current.cloned();
+            self.pending.deferred_selection =
+                current.cloned().map(|selection| (frame.hand, selection));
             if current.is_none() {
                 // As in `step`, an unverified item spends the press but arms the held button.
                 self.pending.latched_press = false;
@@ -59,9 +62,11 @@ pub fn step_and_send(
         frame.selection.as_ref(),
         frame.riptide_facing,
     );
-    if let Some(expected) = &runtime.pending.deferred_selection {
+    if let Some((hand, expected)) = &runtime.pending.deferred_selection {
         match &frame.selection {
-            Some(current) if current != expected => runtime.cancel_pending_input(),
+            Some(current) if *hand != frame.hand || current != expected => {
+                runtime.cancel_pending_input()
+            }
             None if !runtime.release.is_captured() => return false,
             _ => {}
         }
@@ -114,7 +119,10 @@ pub fn step_and_send(
             // retries from the hold, still behind the repeat's own gates, such as yielding to an
             // interactive block.
             if outcome.used && runtime.pending.latched_press {
-                runtime.pending.deferred_selection = frame.selection.clone();
+                runtime.pending.deferred_selection = frame
+                    .selection
+                    .clone()
+                    .map(|selection| (frame.hand, selection));
             }
             if outcome.released {
                 runtime.release = ReleaseState::Captured(runtime.release.tick(frame.tick));

@@ -166,6 +166,7 @@ pub(super) fn maintain_block_use(
         if actor_use::produce(
             &mut context,
             &mut runtime,
+            &player_runtime,
             &selection,
             &pick,
             &state,

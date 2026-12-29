@@ -75,7 +75,7 @@ impl CrossbowPredictions {
     }
 
     pub(super) fn air_use(&self, frame: &UseFrame) -> Option<AirUse> {
-        if !is_crossbow(frame.air_use) {
+        if frame.hand == protocol::ItemUseHand::Offhand || !is_crossbow(frame.air_use) {
             return frame.air_use;
         }
         let Some(selection) = &frame.selection else {
@@ -118,8 +118,10 @@ impl super::ItemUseRuntime {
         else {
             return;
         };
-        self.crossbows
-            .predict(selection, Some(revision), Some(projectile.role));
+        if frame.hand == protocol::ItemUseHand::Mainhand {
+            self.crossbows
+                .predict(selection, Some(revision), Some(projectile.role));
+        }
         self.consume_ammunition(frame);
     }
 

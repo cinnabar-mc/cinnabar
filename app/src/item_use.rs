@@ -6,7 +6,7 @@
 
 use client_interaction::item_use::ItemUseRuntime;
 use gameplay::item_use::selection::{
-    loading_projectile, needs_met, selected_air_use_with_projectile, selected_riptide_use,
+    hand_needs_met, hand_projectile, selected_air_use_with_projectile,
 };
 
 use bevy::{

@@ -27,6 +27,7 @@ pub const RIPTIDE_CHARGE_TICKS: u64 = 10;
 
 #[derive(Debug, Clone, PartialEq)]
 struct ActiveUse {
+    hand: protocol::ItemUseHand,
     selection: FrozenMiningSelection,
     started_tick: u64,
     max_ticks: u32,
@@ -75,6 +76,7 @@ struct RiptideRelease {
 /// A throw's locally consumed stack, shown until the server restates the slot.
 #[derive(Debug, Clone, PartialEq)]
 struct PredictedStack {
+    hand: protocol::ItemUseHand,
     slot: u8,
     /// The server's stack when the throw was predicted.
     server: VerifiedNetworkItemStack,
@@ -99,6 +101,7 @@ pub struct ArmorEquip {
 /// One unsent tick's view of the use input and the selected stack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UseFrame {
+    pub hand: protocol::ItemUseHand,
     pub riptide: Option<RiptideUse>,
     /// Effective action facing at this frame; non-Riptide item use ignores it.
     pub riptide_facing: RiptideFacing,
@@ -139,7 +142,7 @@ pub struct PendingUseInput {
     /// The latched press is a mod's use pulse rather than a physical press.
     pulse: bool,
     /// A rejected click retries only while its verified selection remains current.
-    deferred_selection: Option<FrozenMiningSelection>,
+    deferred_selection: Option<(protocol::ItemUseHand, FrozenMiningSelection)>,
     /// Only this owner's rejected batch may retry a published tick.
     rejected_swing_tick: Option<(
         u64,
@@ -563,6 +566,11 @@ impl ItemUseRuntime {
         let Some(active) = &self.active else {
             return false;
         };
+        if active.hand != frame.hand && frame.selection.is_some() {
+            self.stop_active_use();
+            self.riptide_release = None;
+            return false;
+        }
         let mut selection = match &frame.selection {
             Some(_)
                 if active.release_selection_changed(
@@ -604,6 +612,7 @@ impl ItemUseRuntime {
             return false;
         }
         let release_cooldown = active.release_cooldown;
+        let hand = active.hand;
         let ready = draw.is_none_or(|draw| draw.ready(elapsed, frame.charge_projectile.is_some()));
         if completed {
             if loading && ready {
@@ -620,7 +629,10 @@ impl ItemUseRuntime {
             })
         });
         self.stop_active_use();
-        if let Ok(packet) = protocol::release_item_packet(held_request(&selection, frame)) {
+        if let Ok(packet) = protocol::release_item_packet(HeldItemRequest {
+            hand,
+            ..held_request(&selection, frame)
+        }) {
             outcome.packets.push(packet);
             outcome.released = true;
             if ready {
@@ -736,6 +748,7 @@ impl ItemUseRuntime {
                 }) =>
             {
                 active_use = Some(ActiveUse {
+                    hand: frame.hand,
                     selection: selection.clone(),
                     started_tick: frame.tick,
                     max_ticks,
@@ -752,6 +765,7 @@ impl ItemUseRuntime {
                 if !frame.creative {
                     let to = selection.item.less_one(legacy_request_id);
                     predicted_stack = frame.selection.as_ref().map(|server| PredictedStack {
+                        hand: frame.hand,
                         slot: selection.slot,
                         server: server.item.clone(),
                         stack: to.clone(),
@@ -818,7 +832,7 @@ impl ItemUseRuntime {
             if let Some(change) = armor_change {
                 self.armor_change = Some(change);
             }
-            if fired {
+            if fired && frame.hand == protocol::ItemUseHand::Mainhand {
                 self.crossbows
                     .predict(&selection, frame.inventory_revision, None);
             }
@@ -850,10 +864,11 @@ impl ItemUseRuntime {
     /// The selected stack with an unconfirmed throw applied; `None` when nothing is held.
     fn displayed_selection(&mut self, frame: &UseFrame) -> Option<FrozenMiningSelection> {
         let server = frame.selection.as_ref()?;
-        let predicted = self
-            .predicted
-            .as_ref()
-            .filter(|predicted| predicted.slot == server.slot && predicted.server == server.item);
+        let predicted = self.predicted.as_ref().filter(|predicted| {
+            predicted.hand == frame.hand
+                && predicted.slot == server.slot
+                && predicted.server == server.item
+        });
         let selection = match predicted {
             Some(predicted) => FrozenMiningSelection {
                 slot: server.slot,
@@ -934,7 +949,7 @@ impl ActiveUse {
 
 fn held_request(selection: &FrozenMiningSelection, frame: &UseFrame) -> HeldItemRequest {
     HeldItemRequest {
-        hand: protocol::ItemUseHand::Mainhand,
+        hand: frame.hand,
         selected_slot: selection.slot,
         selected_item: selection.item.clone(),
         player_position: frame.position,

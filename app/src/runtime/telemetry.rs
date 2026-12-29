@@ -166,7 +166,9 @@ pub(crate) fn send_player_auth_inputs(
         return;
     }
     let session = movement.interaction_authority_identity().0;
-    let use_selection = gameplay::mining::verified_selection(&player_runtime);
+    let use_selection = item_use
+        .as_deref()
+        .and_then(|runtime| runtime.progress_selection(&player_runtime));
     let use_animation =
         use_selection
             .as_ref()
