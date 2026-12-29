@@ -891,54 +891,70 @@ fn unordered_mod_selection_rechecks_light_block_obstruction_after_movement() {
 #[test]
 fn unordered_mod_selection_resumes_the_skipped_actor_press_once_after_movement() {
     use protocol::test_support::packets::equipment;
-    let (mut world, mut captured) = selection_fixture();
-    world.init_resource::<crate::modding::inventory::DeferredSelection>();
-    older_tick(&mut world);
-    let input = hold(&mut world, &mut Default::default(), vec![], vec![2]);
-    assert!(input.ordered.is_none());
-    world
-        .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
-        .unwrap();
-    let before = world
-        .resource_ref::<client_state::PlayerRuntime>()
-        .last_changed();
-    for _ in 0..3 {
-        assert!(crate::modding::inventory::drain_deferred_selection(
-            &mut world, true
-        ));
-        assert_eq!(
+    for release_while_waiting in [false, true] {
+        let (mut world, mut captured) = selection_fixture();
+        let mut router = Default::default();
+        world.init_resource::<crate::modding::inventory::DeferredSelection>();
+        older_tick(&mut world);
+        let input = hold(&mut world, &mut router, vec![], vec![2]);
+        assert!(input.ordered.is_none());
+        world
+            .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
+            .unwrap();
+        let before = world
+            .resource_ref::<client_state::PlayerRuntime>()
+            .last_changed();
+        for _ in 0..3 {
+            assert!(crate::modding::inventory::drain_deferred_selection(
+                &mut world, true
+            ));
+            assert_eq!(
+                world
+                    .resource_ref::<client_state::PlayerRuntime>()
+                    .last_changed(),
+                before
+            );
+        }
+        world
+            .run_system_cached(crate::block_use::produce_block_use)
+            .unwrap();
+        assert!(captured.drain().is_empty());
+        assert!(world.resource::<BlockUseRuntime>().press_pending());
+        if release_while_waiting {
             world
-                .resource_ref::<client_state::PlayerRuntime>()
-                .last_changed(),
-            before
+                .run_system_cached(crate::item_use::produce_item_use)
+                .unwrap();
+            hold(&mut world, &mut router, vec![], vec![]);
+            world
+                .run_system_cached(crate::block_use::produce_block_use)
+                .unwrap();
+            assert!(world.resource::<BlockUseRuntime>().press_pending());
+            assert!(captured.drain().is_empty());
+        }
+        flush_movement(&mut world);
+        world
+            .run_system_cached(crate::item_use::produce_item_use)
+            .unwrap();
+        assert!(!world.resource::<BlockUseRuntime>().press_pending());
+        let packets = captured.drain();
+        let selection = packets
+            .iter()
+            .position(|p| equipment(p).is_some_and(|report| report.selected_slot == 1))
+            .unwrap();
+        let hands: Vec<_> = packets
+            .iter()
+            .enumerate()
+            .filter_map(|(index, packet)| {
+                observe_transaction(packet)?
+                    .actor_use()
+                    .map(|actor| (index, actor.slot))
+            })
+            .collect();
+        assert!(
+            matches!(hands.as_slice(), [(index, 1)] if *index > selection),
+            "{hands:?}"
         );
     }
-    world
-        .run_system_cached(crate::block_use::produce_block_use)
-        .unwrap();
-    assert!(captured.drain().is_empty());
-    flush_movement(&mut world);
-    world
-        .run_system_cached(crate::item_use::produce_item_use)
-        .unwrap();
-    let packets = captured.drain();
-    let selection = packets
-        .iter()
-        .position(|p| equipment(p).is_some_and(|report| report.selected_slot == 1))
-        .unwrap();
-    let hands: Vec<_> = packets
-        .iter()
-        .enumerate()
-        .filter_map(|(index, packet)| {
-            observe_transaction(packet)?
-                .actor_use()
-                .map(|actor| (index, actor.slot))
-        })
-        .collect();
-    assert!(
-        matches!(hands.as_slice(), [(index, 1)] if *index > selection),
-        "{hands:?}"
-    );
 }
 
 #[test]

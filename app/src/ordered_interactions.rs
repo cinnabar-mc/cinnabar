@@ -109,13 +109,14 @@ pub(crate) fn is_blocked(runtime: Option<&InteractionRuntime>) -> bool {
 
 /// Keeps held placement behind accepted work and edges waiting for camera publication.
 pub(crate) fn pending(world: &World) -> bool {
+    let Some(runtime) = world.get_resource::<InteractionRuntime>() else {
+        // Unordered use observes its press before waiting for the selected hand.
+        return false;
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if selection_pending(world) {
         return true;
     }
-    let Some(runtime) = world.get_resource::<InteractionRuntime>() else {
-        return false;
-    };
     runtime.maintenance_pending(world.resource::<SemanticInputSnapshot>())
         || accepted_work_pending(world)
 }
@@ -320,14 +321,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
                     .expect("unordered selection carrier");
                 if phase == DispatchPhase::AfterMovement {
                     crate::melee::resume_unordered_press(world);
-                    // The earlier block-use pass retired tick picks while the hand was fenced.
-                    // Resume only a fresh press, never a held repeat.
-                    if snapshot
-                        .as_ref()
-                        .is_some_and(|input| input.phases[Action::Use as usize].pressed)
-                    {
-                        crate::block_use::resume_unordered_press(world);
-                    }
+                    crate::block_use::resume_unordered_press(world);
                 }
             }
         }
