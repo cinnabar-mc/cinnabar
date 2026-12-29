@@ -17,7 +17,7 @@ use ui::mod_presentation::{
 
 // The guest-facing limits in `mod-api` are the ones the shared presentation types enforce.
 const _: () = assert!(
-    MAX_PRESENTATION_WRITES == MAX_IMPORT_WRITES
+    MAX_PRESENTATION_WRITES == mod_api::MAX_IMPORT_WRITES
         && mod_api::presentation::MAX_ANNOTATIONS == MAX_ANNOTATIONS
         && mod_api::presentation::MAX_ANNOTATION_SPANS
             == ui::mod_presentation::MAX_ANNOTATION_SPANS
