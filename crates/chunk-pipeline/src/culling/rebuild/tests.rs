@@ -499,9 +499,9 @@ fn a_kept_neighbour_stays_visible_after_the_camera_leaves_it() {
         assert!(test.step(key(0), &graph));
         assert!(test.allows(diagonal));
         if kept {
-            let keys = [diagonal].into_iter();
-            let visible = &mut test.visible;
-            test.scratch.keep_visible(visible, false, 1, keys);
+            let mut columns = crate::culling::KeptColumns::default();
+            columns.insert(diagonal.chunk(), 0..2);
+            test.scratch.keep_columns(&mut test.visible, &columns);
         }
         assert!(!test.step(key(4), &graph));
         assert_eq!(test.allows(diagonal), kept);

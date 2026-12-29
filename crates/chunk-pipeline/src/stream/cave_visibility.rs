@@ -32,11 +32,8 @@ impl WorldStream {
         );
         // Far air is not in the graph, so a column leaving near terrain can be cut off from the
         // camera while the renderer still draws it.
-        let revision = self.leaving_revision();
-        if rebuilt || scratch.keeps_stale(revision) {
-            let shown = if rebuilt { replacement } else { visible };
-            scratch.keep_visible(shown, rebuilt, revision, self.leaving_sections());
-        }
+        let shown = if rebuilt { replacement } else { visible };
+        scratch.keep_columns(shown, self.leaving_columns());
         rebuilt
     }
 

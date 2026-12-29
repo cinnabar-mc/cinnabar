@@ -16,6 +16,7 @@ pub(crate) use grid::ConnectivityGrid;
 pub(crate) use incremental::update_visible;
 pub use rebuild::{CaveRebuildStats, CaveVisibilityRebuild};
 pub use visible_set::CaveVisibleSet;
+pub(crate) use visible_set::KeptColumns;
 
 use grid::Slot;
 
@@ -115,8 +116,6 @@ pub struct CaveVisibilityScratch {
     superset_updates: Option<u32>,
     /// An incomplete traversal cannot be extended. Keep all loaded keys visible until replaced.
     unproven: bool,
-    /// The revision of the sections last given to [`Self::keep_visible`].
-    kept_revision: u64,
 }
 
 impl CaveVisibilityScratch {
@@ -238,26 +237,13 @@ impl CaveVisibilityScratch {
         }
     }
 
-    /// Whether `revision` of the kept sections still has to join a set the last update extended.
-    pub(crate) const fn keeps_stale(&self, revision: u64) -> bool {
-        self.kept_revision != revision
-    }
-
-    /// Shows `keys` whatever the search found. Unless the search just filled `visible`, it may
-    /// still hold keys kept before, so it is a superset until the next one replaces it.
-    pub(crate) fn keep_visible(
-        &mut self,
-        visible: &mut CaveVisibleSet,
-        searched: bool,
-        revision: u64,
-        keys: impl Iterator<Item = SubChunkKey>,
-    ) {
-        self.kept_revision = revision;
-        if !searched {
-            self.mark_superset();
-        }
-        self.added_visible
-            .extend(keys.filter(|key| visible.keep(*key)));
+    /// Shows exactly `kept` whole, besides what searches find, from this update on.
+    pub(crate) fn keep_columns(&mut self, visible: &mut CaveVisibleSet, kept: &KeptColumns) {
+        visible.keep(
+            kept.clone(),
+            &mut self.added_visible,
+            &mut self.removed_visible,
+        );
     }
 
     /// Newly visible keys from the latest incremental update, without scanning resident keys.

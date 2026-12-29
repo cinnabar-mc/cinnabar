@@ -28,9 +28,7 @@ pub(super) struct FullDetail {
     handoffs: BTreeMap<ChunkKey, Handoff>,
     /// Every handoff, plus withdrawn columns until the renderer has given up their meshes, which
     /// it still draws while they fade.
-    leaving: BTreeSet<ChunkKey>,
-    /// The connectivity generation of the latest change to `leaving`.
-    leaving_revision: u64,
+    leaving: crate::culling::KeptColumns,
     /// The radius changed and its scan has not visited every column yet.
     limit_changing: bool,
     scan: Option<DetailScan>,
@@ -165,50 +163,40 @@ impl WorldStream {
         self.full_detail.limit_changing
     }
 
-    /// Changes whenever [`Self::leaving_sections`] does.
-    pub(super) const fn leaving_revision(&self) -> u64 {
-        self.full_detail.leaving_revision
+    /// Columns the renderer may still draw on their way out of near terrain.
+    pub(super) const fn leaving_columns(&self) -> &crate::culling::KeptColumns {
+        &self.full_detail.leaving
     }
 
-    /// Every section, meshed yet or not, of columns the renderer may still draw on their way out.
-    pub(super) fn leaving_sections(&self) -> impl Iterator<Item = SubChunkKey> + '_ {
-        self.full_detail
-            .leaving
-            .iter()
-            .flat_map(|column| self.column_heights(*column))
-    }
-
-    /// Every section height of `column`, loaded or not.
-    fn column_heights(&self, column: ChunkKey) -> impl Iterator<Item = SubChunkKey> + use<> {
-        self.dimension_range(column.dimension)
-            .into_iter()
-            .flat_map(move |range| {
-                (0..range.sub_chunk_count).map(move |offset| {
-                    SubChunkKey::from_chunk(column, range.base_sub_chunk_y + offset as i32)
-                })
-            })
+    /// Every section height of a dimension, loaded or not.
+    fn section_heights(&self, dimension: i32) -> std::ops::Range<i32> {
+        self.dimension_range(dimension).map_or(0..0, |range| {
+            let base = range.base_sub_chunk_y;
+            base..base.saturating_add(i32::try_from(range.sub_chunk_count).unwrap_or(i32::MAX))
+        })
     }
 
     /// Starts or ends the protection of a column on its way out of near terrain.
     fn set_leaving(&mut self, column: ChunkKey, leaving: bool) {
         let changed = if leaving {
-            self.full_detail.leaving.insert(column)
+            let heights = self.section_heights(column.dimension);
+            self.full_detail.leaving.insert(column, heights)
         } else {
-            self.full_detail.leaving.remove(&column)
+            self.full_detail.leaving.remove(column)
         };
         if changed {
             self.bump_connectivity_generation();
-            self.full_detail.leaving_revision = self.residency.connectivity_generation;
         }
     }
 
     /// Ends a withdrawn column's protection once the renderer has acknowledged every removal,
     /// which it does only after the meshes have faded.
     pub(super) fn note_mesh_acknowledged(&mut self, column: ChunkKey) {
-        if self.full_detail.leaving.contains(&column)
+        if self.full_detail.leaving.contains(column)
             && !self.full_detail.handoffs.contains_key(&column)
             && self
-                .column_heights(column)
+                .section_heights(column.dimension)
+                .map(|y| SubChunkKey::from_chunk(column, y))
                 .all(|key| self.mesh.revisions.dirty(key).is_none())
         {
             self.set_leaving(column, false);
