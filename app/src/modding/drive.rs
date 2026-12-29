@@ -6,6 +6,7 @@ use super::*;
 #[derive(SystemParam)]
 pub(super) struct ModObservation<'w, 's> {
     pointer: ResMut<'w, super::pointer::Pending>,
+    fresh_press: Option<ResMut<'w, input::FreshPress>>,
     environment: Option<ResMut<'w, crate::environment::ModEnvironment>>,
     action_filter: Local<'s, semantic_input::action_filter::ActionFilterState>,
     action_scope: Local<'s, Option<(u64, i32)>>,
@@ -59,6 +60,7 @@ pub(super) fn drive_mod(
 ) {
     let ModObservation {
         mut pointer,
+        fresh_press,
         mut environment,
         mut action_filter,
         mut action_scope,
@@ -322,7 +324,7 @@ pub(super) fn drive_mod(
         .observe_hud(hud_viewport, hud_elements, label_metrics);
     let panel_layout = presentation.mod_ui().mod_panel_layout();
     let panel_press = presentation.mod_ui().mod_panel_press();
-    let fresh_press = extension.fresh_press.take();
+    let fresh_press = fresh_press.and_then(|mut press| press.0.take());
     for index in 0..extension.hosts.host_count() {
         let owner = extension.panel_ui_owner(index);
         let host = extension.hosts.host_mut(index);

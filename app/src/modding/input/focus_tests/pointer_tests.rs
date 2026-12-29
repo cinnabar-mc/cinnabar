@@ -34,7 +34,7 @@ fn press_then_move(from: Vec2, to: Vec2) -> (Option<PanelUiOwner>, Vec<String>) 
     let runtime = app.world().resource::<ModRuntime>();
     let events = &runtime.controls.events;
     (
-        runtime.fresh_press,
+        app.world().resource::<FreshPress>().0,
         events.iter().map(|event| event.id.clone()).collect(),
     )
 }
@@ -44,7 +44,8 @@ fn button_app() -> (App, Entity) {
     let (mut app, window) = personal_panel_app_with_fixture(&fixture_with_panel(
         r#"{"controls":[{"kind":"button","id":"copy","label":"Copy"}]}"#,
     ));
-    app.add_message::<WindowEvent>();
+    app.add_message::<WindowEvent>()
+        .init_resource::<FreshPress>();
     (app, window)
 }
 

@@ -24,6 +24,17 @@ use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource, upda
 #[cfg(test)]
 use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
 
+/// The panel whose declared control received a new press in this frame's input.
+#[derive(Default, Resource)]
+pub(super) struct FreshPress(pub(super) Option<mod_ui::PanelUiOwner>);
+
+/// A press in one session never counts in the next.
+impl session_scope::SessionScoped for FreshPress {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 /// Physical messages and shared services routed while a personal panel owns input.
 #[derive(SystemParam)]
 pub(super) struct PanelInput<'w> {
@@ -35,6 +46,7 @@ pub(super) struct PanelInput<'w> {
     scroll: Option<ResMut<'w, AccumulatedMouseScroll>>,
     wheel_events: Option<Res<'w, Messages<MouseWheel>>>,
     reserved: Option<ResMut<'w, super::ReservedControls>>,
+    fresh_press: Option<ResMut<'w, FreshPress>>,
     #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
     isolation: Option<Res<'w, crate::developer_control::cursor_isolation::Isolation>>,
 }
@@ -185,6 +197,7 @@ pub(super) fn prepare_mod_input(
         mut scroll,
         wheel_events,
         mut reserved,
+        mut fresh_press,
         #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
         isolation,
     } = input;
@@ -203,6 +216,9 @@ pub(super) fn prepare_mod_input(
     if let Some(reserved) = reserved.as_mut() {
         reserved.keys.clear();
         reserved.scroll = false;
+    }
+    if let Some(press) = fresh_press.as_mut() {
+        press.0 = None;
     }
     let mut extension = extension.filter(|runtime| !runtime.suspended);
     if let Some(extension) = extension.as_mut() {
@@ -662,8 +678,11 @@ pub(super) fn prepare_mod_input(
                 scroll.as_deref(),
                 &mut events,
             );
-            if !absorbed && press.is_some_and(Vec2::is_finite) {
-                extension.fresh_press = presentation
+            if !absorbed
+                && press.is_some_and(Vec2::is_finite)
+                && let Some(fresh_press) = fresh_press.as_mut()
+            {
+                fresh_press.0 = presentation
                     .mod_ui()
                     .mod_panel_press()
                     .map(|(owner, _)| owner);
