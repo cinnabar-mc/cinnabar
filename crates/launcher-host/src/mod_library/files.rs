@@ -56,8 +56,8 @@ pub(super) fn publish_component(mods: &Path, name: &str, bytes: &[u8]) -> Result
 /// selection before taking each file. Another mod may share only one of the companions, so each
 /// is judged by its own path.
 ///
-/// Every file moves into a hidden directory before any is deleted. A locked file therefore puts
-/// the others back, leaving the mod installed with its data so the removal can be retried.
+/// Staging failures roll back before deletion. Once the component is gone, any cleanup
+/// failure reports where to find the remaining data.
 pub(super) fn remove<B: Backend>(
     path: &Path,
     registration: &Path,
@@ -85,7 +85,7 @@ pub(super) fn remove<B: Backend>(
     let mut moved = Vec::new();
     let result = (|| {
         let files = [Some(path), settings.as_deref(), documents.as_deref()];
-        for (index, file) in files.into_iter().flatten().enumerate() {
+        for file in files.into_iter().flatten() {
             B::confirm(receipt, registration)?;
             permit.confirm()?;
             match fs::symlink_metadata(file) {
@@ -98,7 +98,9 @@ pub(super) fn remove<B: Backend>(
                 }
                 Err(error) => return Err(failed(error)),
             }
-            let staged = staging.path().join(index.to_string());
+            // Keep each name recognizable if removal stops before cleanup finishes.
+            let name = file.file_name().ok_or("Missing mod file name.")?;
+            let staged = staging.path().join(name);
             fs::rename(file, &staged).map_err(failed)?;
             moved.push((staged, file));
         }
@@ -108,9 +110,18 @@ pub(super) fn remove<B: Backend>(
     if let Err(error) = result {
         return Err(rollback_removal(staging, &moved, error));
     }
-    staging
-        .close()
-        .map_err(|error| format!("Removed the mod, but could not delete its saved data: {error}"))
+    finish_removal(staging)
+}
+
+/// Give the player a usable path even when cleanup fails after the library entry is gone.
+fn finish_removal(staging: tempfile::TempDir) -> Result<(), String> {
+    let directory = staging.keep();
+    fs::remove_dir_all(&directory).map_err(|error| {
+        format!(
+            "Mod removed. Check {} for remaining saved data. Cleanup failed: {error}",
+            directory.display()
+        )
+    })
 }
 
 /// Puts staged files back without replacing anything that appeared during removal.
@@ -144,14 +155,35 @@ fn restore_staged(staged: &Path, file: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_staged_companion_reports_its_recovery_directory() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let staging = tempfile::tempdir_in(root.path()).unwrap();
+        let directory = staging.path().to_owned();
+        let companion = directory.join("guest.wasm.documents");
+        fs::write(&companion, b"private").unwrap();
+        let lock = fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&companion)
+            .unwrap();
+        let error = finish_removal(staging).unwrap_err();
+        drop(lock);
+        assert!(error.contains(&directory.display().to_string()), "{error}");
+        assert_eq!(fs::read(companion).unwrap(), b"private");
+    }
+
     #[test]
     fn rollback_keeps_a_replacement_and_restores_other_files() {
         let root = tempfile::tempdir().unwrap();
         let staging = tempfile::tempdir_in(root.path()).unwrap();
         let component = root.path().join("guest.wasm");
         let companion = root.path().join("guest.settings.json");
-        let original_component = staging.path().join("0");
-        let original_companion = staging.path().join("1");
+        let original_component = staging.path().join("guest.wasm");
+        let original_companion = staging.path().join("guest.settings.json");
         fs::write(&original_component, b"original component").unwrap();
         fs::write(&original_companion, b"original companion").unwrap();
         fs::write(&companion, b"new companion").unwrap();

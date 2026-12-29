@@ -40,7 +40,17 @@ Up to eight requests may be outstanding, including unconsumed results. Another r
 
 Use visible ASCII names of up to 128 bytes. Letter case is ignored, so `Notes` and `notes` replace the same value. The [output folder](#output-folders) name restrictions apply to each name, and separators are forbidden. Each document can hold 512 KiB. The component may keep 128 documents totaling at most 8 MiB. See the [limits](../reference/limits.md) for the SDK constants.
 
-The host stores all names and bytes in one file beside the component, named after its whole file name with `.documents` added, such as `notes.wasm.documents`. Components that differ only by extension share a settings file but never documents. The file follows the same marketplace transfers as settings. Reinstalling at the same path reuses surviving companions. Removing the mod through the library deletes its documents, and its settings unless another mod uses that file. If one of the files is locked, the mod and its data stay installed so you can remove it again. Move both files when moving the component yourself.
+The host keeps all document names and bytes in one file beside the component or package directory. Move both companion files when you move the mod yourself.
+
+| Mod | Settings | Documents |
+| --- | --- | --- |
+| Component file `notes.wasm` | `notes.settings.json` | `notes.wasm.documents` |
+| Package directory `notes` | `notes.settings.json` | `notes.package.documents` |
+
+Components that differ only by extension share a settings file but keep separate documents. Marketplace updates transfer documents along with settings. Reinstalling at the same path reuses surviving companions.
+
+Removing a mod through the library also removes its documents and any settings it alone uses. If a locked file prevents removal, close the program using it and try again. If the mod is already gone when cleanup fails, the error gives the path to the hidden recovery folder. After an interrupted removal, look beside the mod for a folder starting with `.removing-`. Files there keep their original names. Check them before deleting the folder.
+
 
 ## Writing settings that survive your own updates
 
