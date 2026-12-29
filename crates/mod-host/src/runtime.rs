@@ -713,6 +713,11 @@ impl Instance {
         &mut self.store.data_mut().terrain.columns.committed
     }
 
+    /// Borrows the live subscriptions while a callback may be suspended.
+    pub(super) fn block_changes(&mut self) -> &mut crate::terrain_changes::Changes {
+        &mut self.store.data_mut().terrain.changes
+    }
+
     pub(super) fn terrain_subscriptions(&self) -> usize {
         self.store.data().terrain.subscriptions.len()
     }

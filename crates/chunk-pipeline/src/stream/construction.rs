@@ -124,6 +124,7 @@ impl WorldStream {
                 decode_tx,
                 decode_rx,
             },
+            block_observers: Default::default(),
             predictions: prediction::DeferredPredictions::default(),
             lighting: lighting::Lighting::new(),
             fatal_error: None,
