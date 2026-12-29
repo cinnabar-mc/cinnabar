@@ -10,7 +10,7 @@ use ui::DpiScale;
 use crate::test_support::engine_presentation;
 use crate::ui_runtime::presentation::UiPresentationRuntime;
 use crate::ui_runtime::{SequencedUiEvent, UiRuntime};
-use launcher::menu::settings_options::{CHAT_POSITION_OPTION, SettingsOptions};
+use launcher::menu::settings_options::{CHAT_INPUT_OPTION, CHAT_POSITION_OPTION, SettingsOptions};
 
 fn option_index() -> usize {
     launcher::menu::settings_options::SETTINGS_OPTIONS
@@ -124,13 +124,14 @@ fn chat_position_switch_repositions_retained_hud_and_focused_history() {
         )
         .unwrap();
     let mut settings = SettingsOptions::default();
+    settings.set(CHAT_INPUT_OPTION.id.index(), CHAT_INPUT_OPTION.min);
     for top in [false, true, false] {
         settings.set(
             option_index(),
             if top {
                 CHAT_POSITION_OPTION.max
             } else {
-                CHAT_POSITION_OPTION.default
+                CHAT_POSITION_OPTION.min
             },
         );
         presentation.set_chat_settings_snapshot((Arc::new(settings.clone()), None));

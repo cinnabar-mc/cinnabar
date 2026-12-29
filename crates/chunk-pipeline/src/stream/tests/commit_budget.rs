@@ -175,3 +175,50 @@ fn commit_observer_sees_each_sequence_as_it_commits() {
     apply_spent_slice(&mut stream);
     assert!(OBSERVED.lock().unwrap().contains(&2));
 }
+
+/// A burst of live block changes must commit at once but start light work only for its final
+/// blocks, after the drain.
+#[test]
+fn an_ingress_drain_dispatches_urgent_work_once_at_its_end() {
+    let mut stream = WorldStream::new(WorldBootstrap {
+        local_player_unique_id: 1,
+        dimension: 0,
+        local_player_runtime_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    });
+    let key = SubChunkKey::new(0, 0, 0, 0);
+    let place = |stream: &mut WorldStream, sequence: u64| {
+        let update = BlockUpdateEvent {
+            dimension: 0,
+            position: [sequence as i32, 0, 0],
+            layer: 0,
+            network_id: 1,
+        };
+        stream
+            .submit(sequence, WorldEvent::BlockUpdates(vec![update]))
+            .unwrap();
+        assert_eq!(
+            stream.committed_sequence(),
+            sequence,
+            "commits stay immediate"
+        );
+    };
+    stream.begin_ingress();
+    for sequence in 1..=3 {
+        place(&mut stream, sequence);
+        assert!(stream.budget.urgent_work_due);
+        assert!(stream.lighting.jobs.in_flight.is_empty());
+    }
+    stream.finish_ingress();
+    assert!(!stream.budget.urgent_work_due);
+    let dispatched = stream.lighting.jobs.in_flight.contains_key(&key);
+    assert!(dispatched, "the drain ends by starting the relight");
+    place(&mut stream, 4);
+    assert!(
+        !stream.budget.urgent_work_due,
+        "outside a drain a commit starts its own work"
+    );
+}

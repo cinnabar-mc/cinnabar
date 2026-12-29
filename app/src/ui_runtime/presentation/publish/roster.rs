@@ -9,6 +9,9 @@ pub(super) fn annotations(
     presentation: &Presentation,
     stream: Option<&chunk_pipeline::WorldStream>,
 ) -> HashMap<[u8; 16], Arc<Spans>> {
+    if presentation.roster.is_empty() {
+        return HashMap::new();
+    }
     let Some(authority) = stream.map(|stream| stream.authority()) else {
         return HashMap::new();
     };

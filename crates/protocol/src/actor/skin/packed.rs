@@ -10,17 +10,19 @@ use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use render_api::{
     CapeImage, SkinAnimation, SkinAnimationKind, SkinGeometrySource, SkinRgba8, StandardSkin,
 };
+use sha2::{Digest, Sha256};
 
 /// One player's whole appearance, compressed. Clones share one allocation.
 #[derive(Clone)]
 pub struct PackedSkin(Arc<Packed>);
 
-#[derive(PartialEq, Eq)]
 struct Packed {
     layout: Layout,
     unpacked_bytes: usize,
     /// Every section of `layout`, in order, as one deflate stream.
     stream: Box<[u8]>,
+    /// SHA-256 of `stream`, so comparing skins reads neither stream.
+    digest: [u8; 32],
 }
 
 /// Shapes of the compressed sections.
@@ -82,10 +84,11 @@ impl PackedSkin {
                     .collect(),
             }),
         };
-        let stream = stream.finish().expect("writing into a Vec").into();
+        let stream: Box<[u8]> = stream.finish().expect("writing into a Vec").into();
         Self(Arc::new(Packed {
             layout,
             unpacked_bytes,
+            digest: Sha256::digest(&stream).into(),
             stream,
         }))
     }
@@ -189,10 +192,14 @@ impl fmt::Debug for PackedSkinId {
     }
 }
 
-/// Equal skins pack to equal bytes, so neither is unpacked.
+/// Equal skins pack to equal bytes, so neither is unpacked. Servers list unchanged players again
+/// by the hundred, so this stays independent of the skins' sizes.
 impl PartialEq for PackedSkin {
     fn eq(&self, other: &Self) -> bool {
-        self.ptr_eq(other) || self.0 == other.0
+        self.ptr_eq(other)
+            || (self.0.digest == other.0.digest
+                && self.0.unpacked_bytes == other.0.unpacked_bytes
+                && self.0.layout == other.0.layout)
     }
 }
 

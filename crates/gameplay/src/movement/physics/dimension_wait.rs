@@ -2,53 +2,63 @@
 
 use super::*;
 
-/// The flags the player's own actions own, as consecutive ticks held them while loading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct WaitedFlags {
+/// One flag the player's own actions own, as consecutive ticks held it while loading.
+#[derive(Debug, Clone, Copy)]
+struct WaitedFlag {
     first: u64,
     last: u64,
-    sprinting: bool,
-    sneaking: bool,
-    poses: crate::movement::PoseFlags,
+    held: bool,
 }
 
+impl WaitedFlag {
+    /// Leaves out a write that only repeats the waited tick following `tick`. Vanilla compares a
+    /// late write with the tick it names, not with what the player does by now.
+    fn news(self, tick: u64, write: Option<bool>) -> Option<bool> {
+        let named = tick
+            .checked_add(1)
+            .is_some_and(|next| (self.first..=self.last).contains(&next));
+        write.filter(|value| !named || *value != self.held)
+    }
+}
+
+/// The flags the player's own actions own: sprint, sneak, glide, swim and crawl.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WaitedFlags([WaitedFlag; 5]);
+
 impl WaitedFlags {
-    /// Joins the wait on this tick to an unbroken one before it with the same flags.
-    fn after(self, before: Option<Self>) -> Self {
-        let unbroken = |before: &Self| {
-            let same = Self {
-                first: self.first,
-                last: self.last,
-                ..*before
-            };
-            before.last.checked_add(1) == Some(self.first) && same == self
-        };
-        let first = before
-            .filter(unbroken)
-            .map_or(self.first, |held| held.first);
-        Self { first, ..self }
+    /// The flags `held` on `tick`, each joined to an unbroken wait `before` it that held the same.
+    fn on(tick: u64, held: [bool; 5], before: Option<Self>) -> Self {
+        Self(std::array::from_fn(|index| {
+            let held = held[index];
+            let first = before
+                .map(|before| before.0[index])
+                .filter(|flag| flag.held == held && flag.last.checked_add(1) == Some(tick))
+                .map_or(tick, |flag| flag.first);
+            WaitedFlag {
+                first,
+                last: tick,
+                held,
+            }
+        }))
     }
 
-    /// Leaves out what a server write stamped before a waited tick only repeats. Vanilla compares
-    /// a late write with the tick it names, not with what the player does by now.
+    /// Leaves out what a server write stamped before a waited tick only repeats. Stamp zero names
+    /// no tick, so such a write stays.
     pub(super) fn without_echo(
         self,
         tick: u64,
         flags: client_world::MovementFlagUpdate,
     ) -> client_world::MovementFlagUpdate {
-        if !tick
-            .checked_add(1)
-            .is_some_and(|next| (self.first..=self.last).contains(&next))
-        {
+        if tick == 0 {
             return flags;
         }
-        let news = |write: Option<bool>, held: bool| write.filter(|value| *value != held);
+        let [sprint, sneak, glide, swim, crawl] = self.0;
         client_world::MovementFlagUpdate {
-            sprinting: news(flags.sprinting, self.sprinting),
-            sneaking: news(flags.sneaking, self.sneaking),
-            gliding: news(flags.gliding, self.poses.gliding),
-            swimming: news(flags.swimming, self.poses.swimming),
-            crawling: news(flags.crawling, self.poses.crawling),
+            sprinting: sprint.news(tick, flags.sprinting),
+            sneaking: sneak.news(tick, flags.sneaking),
+            gliding: glide.news(tick, flags.gliding),
+            swimming: swim.news(tick, flags.swimming),
+            crawling: crawl.news(tick, flags.crawling),
             ..flags
         }
     }
@@ -70,15 +80,15 @@ impl LocalPhysicsController {
             // Loading cannot retain a collision snapshot of absent terrain.
             // Later corrections therefore snap these ticks instead of replaying
             // ordinary gravity through a stationary loading interval.
-            self.retained.clear_worlds();
+            self.retained.history = PredictionHistory::new(self.retained.history_capacity)
+                .expect("local physics history capacity is non-zero");
             self.retained.sample_history.clear();
             self.replayed_speed = None;
-            self.retained.rewind_pending = None;
             self.posture.live_posture = Default::default();
             self.retained.controller_history.clear();
             self.motion.motion_ticks.clear();
             self.motion.motion_anchor = None;
-            self.corrections.deferred_corrections = Default::default();
+            self.corrections.writes.forget_frames();
             self.jump.previous_jump_held = false;
             self.jump.jump_edge_pending = false;
             self.input_edges = Default::default();
@@ -145,16 +155,18 @@ impl LocalPhysicsController {
                 break;
             };
             state.tick = tick;
-            self.waited_flags = Some(
-                WaitedFlags {
-                    first: tick,
-                    last: tick,
-                    sprinting: self.modes.sprinting(),
-                    sneaking: self.modes.sneaking(),
-                    poses: self.modes.pose_flags(),
-                }
-                .after(self.waited_flags),
-            );
+            let poses = self.modes.pose_flags();
+            self.waited_flags = Some(WaitedFlags::on(
+                tick,
+                [
+                    self.modes.sprinting(),
+                    self.modes.sneaking(),
+                    poses.gliding,
+                    poses.swimming,
+                    poses.crawling,
+                ],
+                self.waited_flags,
+            ));
             effects.commit_successful_tick();
             self.prediction_sync.tick();
             frame.completed_ticks += 1;
@@ -174,13 +186,11 @@ impl LocalPhysicsController {
         if frame.completed_ticks > 0 {
             // Only a held tick consumes a server impulse or a teleport's skipped travel.
             state.velocity = Vec3::ZERO;
-            self.server_motions.clear();
+            self.corrections.writes.forget_frames();
             self.skip_travel_pending = false;
         }
-        // The hold can end before the terrain arrives, and never resumes the earlier controls.
-        match &mut self.held_controls {
-            Some(held) => held.release_controls(),
-            None => self.hold_neutral_controls(neutral),
+        if self.held_controls.is_none() {
+            self.hold_neutral_controls(neutral);
         }
         self.clock.dropped_tick_count = self
             .clock

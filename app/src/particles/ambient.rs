@@ -95,6 +95,14 @@ impl AmbientParticles {
         system: &mut ParticleSystem,
     ) {
         let due = self.due_ticks(elapsed);
+        self.diagnostics.enabled = bevy::log::tracing::enabled!(
+            target: "cinnabar::ambient_leaves",
+            bevy::log::Level::DEBUG
+        );
+        if due == 0 {
+            self.diagnostics.idle(elapsed);
+            return;
+        }
         let leaf_effect_present = ParticleEffect::ALL.iter().any(|effect| {
             assets::facts::presentation::is_leaf_particle(*effect)
                 && system.has_effect(effect.identifier())
@@ -108,11 +116,7 @@ impl AmbientParticles {
             || system.has_effect(ENDER_CHEST_EFFECT)
             || portal::effects_present(system);
         let view_valid = valid_view(view);
-        self.diagnostics.enabled = bevy::log::tracing::enabled!(
-            target: "cinnabar::ambient_leaves",
-            bevy::log::Level::DEBUG
-        );
-        if due == 0 || !effect_present || !view_valid {
+        if !effect_present || !view_valid {
             self.report(elapsed, due, leaf_effect_present, view_valid, system);
             return;
         }

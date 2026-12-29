@@ -164,6 +164,17 @@ impl PublicationPermitSlot {
             .take()
     }
 
+    /// Stops the pending payload from holding back others while it waits to upload.
+    pub fn release_live_payload(&self) {
+        let slot = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(permit) = &slot.permit {
+            permit.release_live_payload();
+        }
+    }
+
     /// Returns a failed upload's permit unless this slot is occupied or completed.
     pub fn restore(&self, permit: PublicationPermit) -> Result<(), PublicationPermit> {
         let mut slot = self

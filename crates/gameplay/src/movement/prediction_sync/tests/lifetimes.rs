@@ -201,7 +201,6 @@ fn sync_lifetime_network_dimensions_replace_a_synthetic_actor() {
                 velocity: Some(anchor.velocity),
             },
             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &OpenWorld,
         )
         .unwrap();
@@ -377,7 +376,6 @@ fn sync_lifetime_replacement_reseeds_controlled_mount_moving() {
                         velocity: Some(anchor.velocity),
                     },
                     crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &OpenWorld,
                 )
                 .unwrap();
@@ -555,7 +553,6 @@ fn sync_lifetime_replacement_mode_clear_survives_replay() {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();
@@ -767,7 +764,30 @@ fn sync_lifetime_dimension_change_keeps_sprint_and_glide() {
             Some(2),
         )
         .unwrap();
+    world
+        .apply_ordered_event(
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Attributes(
+                protocol::ActorAttributesUpdateEvent {
+                    dimension: 0,
+                    runtime_id: 7,
+                    tick: 0,
+                    attributes: [protocol::ActorAttribute {
+                        name: protocol_ids::Attribute::Movement.wire_name().into(),
+                        min: 0.0,
+                        max: f32::MAX,
+                        current: 0.26,
+                        default: Some(0.2),
+                        modifiers: [].into(),
+                    }]
+                    .into(),
+                },
+            )),
+            Some(2),
+        )
+        .unwrap();
     apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    let running = speed.reported_current();
+    assert!(running.is_some_and(|value| (value - 0.26).abs() < 1.0e-6));
     let kept = |physics: &LocalPhysicsController| {
         let flags = physics.prediction_sync_flags();
         (flags.sprinting, flags.gliding, physics.pose_flags())
@@ -785,6 +805,7 @@ fn sync_lifetime_dimension_change_keeps_sprint_and_glide() {
     );
     apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
     assert_eq!(kept(&physics), before);
+    assert_eq!(speed.reported_current(), running);
 }
 
 /// Creating a body preserves accepted effects and values retained after skipped updates.
@@ -948,7 +969,6 @@ fn sync_lifetime_multiple_replacements_keep_mode_end() {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();

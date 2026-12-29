@@ -1,7 +1,7 @@
 use protocol::WindowKind;
-use ui::UiPoint;
+use ui::{DpiScale, UiPoint};
 
-use super::{HudGeometry, UiPresentationRuntime};
+use super::{GuiGeometry, UiPresentationRuntime};
 use ui_screens::container_actions::InventoryCellHit;
 
 /// Which inventory screen is drawn.
@@ -67,7 +67,7 @@ impl UiPresentationRuntime {
         physical_size: [u32; 2],
         dpi_scale: f32,
     ) -> Option<[f32; 2]> {
-        let geometry = self.hud_geometry(physical_size, dpi_scale)?;
+        let geometry = self.inventory_geometry(physical_size, dpi_scale)?;
         Some(gui_point(point, geometry, self.safe_area))
     }
 
@@ -78,7 +78,7 @@ impl UiPresentationRuntime {
         physical_size: [u32; 2],
         dpi_scale: f32,
     ) -> Option<UiPoint> {
-        let geometry = self.hud_geometry(physical_size, dpi_scale)?;
+        let geometry = self.inventory_geometry(physical_size, dpi_scale)?;
         UiPoint::new(
             gui[0] * geometry.scale + self.safe_area.left(),
             gui[1] * geometry.scale + self.safe_area.top(),
@@ -88,8 +88,19 @@ impl UiPresentationRuntime {
 
     /// The size in GUI px of the area container screens fill.
     pub fn inventory_gui_size(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<[f32; 2]> {
-        self.hud_geometry(physical_size, dpi_scale)
+        self.inventory_geometry(physical_size, dpi_scale)
             .map(|geometry| [geometry.gui_width, geometry.gui_height])
+    }
+
+    /// Container layout and input use the engine's virtual-pixel scale.
+    fn inventory_geometry(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<GuiGeometry> {
+        let dpi = DpiScale::new(dpi_scale).ok()?;
+        GuiGeometry::new(
+            physical_size,
+            dpi_scale,
+            self.safe_area,
+            dpi.physical_to_logical(self.effective_gui_scale(physical_size)),
+        )
     }
 
     /// The cells the open screen lets a pointer press, each with a GUI point that presses it,
@@ -145,7 +156,7 @@ impl UiPresentationRuntime {
     }
 }
 
-fn gui_point(point: UiPoint, geometry: HudGeometry, safe_area: ui::SafeArea) -> [f32; 2] {
+fn gui_point(point: UiPoint, geometry: GuiGeometry, safe_area: ui::SafeArea) -> [f32; 2] {
     [
         (point.x() - safe_area.left()) / geometry.scale,
         (point.y() - safe_area.top()) / geometry.scale,
@@ -168,9 +179,92 @@ mod tests {
     #[test]
     fn gui_points_leave_out_the_dpi_scale_and_safe_area() {
         let safe = SafeArea::new(20.0, 10.0, 0.0, 0.0).unwrap();
-        let geometry = HudGeometry::new([1920, 1080], 2.0, safe, 2.0).unwrap();
+        let geometry = GuiGeometry::new([1920, 1080], 2.0, safe, 1.0).unwrap();
         let point = UiPoint::new(420.0, 210.0).unwrap();
         assert_eq!(gui_point(point, geometry, safe), [400.0, 200.0]);
+    }
+
+    #[test]
+    fn visible_inventory_slots_remain_hittable_in_a_narrow_viewport() {
+        use crate::test_support::{inventory_session, undrawn_container};
+        use ui::{DpiScale, GuiScaleModifier, GuiScalePercent};
+
+        let mut player = player_state::PlayerState::new(1);
+        let mut runtime = inventory_session(&mut player);
+        runtime.toggle_inventory(&mut player, None);
+        let mut presentation = undrawn_container();
+        presentation.set_gui_scale_modifier(GuiScaleModifier::Percent(
+            GuiScalePercent::new(200).unwrap(),
+        ));
+
+        let physical = [360, 400];
+        for dpi in [1.0, 2.0] {
+            presentation.set_safe_area(SafeArea::new(2.0, 3.0, 0.0, 0.0).unwrap());
+            presentation
+                .build(&player, &runtime, 0, physical, DpiScale::new(dpi).unwrap())
+                .unwrap();
+            assert_eq!(
+                presentation.hud_gui_viewport(physical, dpi),
+                Some([180.0 - dpi, 200.0 - 1.5 * dpi]),
+            );
+            let (hit, gui) = presentation.inventory_screen_cells()[0];
+            let [x, y] = presentation.engine_container_logical_point(gui).unwrap();
+            let point = UiPoint::new(x, y).unwrap();
+            assert_eq!(
+                presentation.inventory_window_point(gui, physical, dpi),
+                Some(point)
+            );
+            let pointer_gui = presentation
+                .inventory_gui_point(point, physical, dpi)
+                .unwrap();
+            assert_eq!(presentation.engine_container_hit(pointer_gui), Some(hit));
+            assert_eq!(
+                presentation.inventory_gui_size(physical, dpi),
+                Some([180.0 - dpi, 200.0 - 1.5 * dpi]),
+            );
+        }
+    }
+
+    #[test]
+    fn minimum_percentage_keeps_json_ui_and_inventory_points_proportional() {
+        use crate::test_support::{inventory_session, undrawn_container};
+        use ui::{GuiScaleModifier, GuiScalePercent};
+
+        let mut player = player_state::PlayerState::new(1);
+        let mut runtime = inventory_session(&mut player);
+        runtime.toggle_inventory(&mut player, None);
+        let mut presentation = undrawn_container();
+        presentation.set_gui_scale_modifier(GuiScaleModifier::Percent(
+            GuiScalePercent::new(GuiScalePercent::MIN).unwrap(),
+        ));
+        let safe = SafeArea::new(2.0, 3.0, 0.0, 0.0).unwrap();
+        presentation.set_safe_area(safe);
+
+        for (physical, dpi) in [([720, 480], 4.0), ([720, 480], 8.0), ([1440, 960], 8.0)] {
+            let gui_pixel = presentation.effective_gui_scale(physical) / dpi;
+            presentation
+                .build(&player, &runtime, 0, physical, DpiScale::new(dpi).unwrap())
+                .unwrap();
+            let frame = presentation.engine_container_frame().unwrap();
+            assert!((frame.scale - gui_pixel).abs() < 1e-7, "DPI {dpi}");
+            let (hit, gui) = presentation.inventory_screen_cells()[0];
+            let point = UiPoint::new(
+                safe.left() + gui[0] * gui_pixel,
+                safe.top() + gui[1] * gui_pixel,
+            )
+            .unwrap();
+            let window = presentation.engine_container_logical_point(gui).unwrap();
+            assert!((window[0] - point.x()).abs() < 1e-5);
+            assert!((window[1] - point.y()).abs() < 1e-5);
+            let converted = presentation
+                .inventory_gui_point(point, physical, dpi)
+                .unwrap();
+            assert_eq!(presentation.engine_container_hit(converted), Some(hit));
+            assert_eq!(
+                presentation.inventory_window_point(gui, physical, dpi),
+                Some(point)
+            );
+        }
     }
 
     #[test]

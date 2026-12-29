@@ -101,6 +101,7 @@ fn boat_at(hull: f64) -> Dismount {
         vehicle: Vec3::new(0.5, hull + BOAT_ORIGIN, 0.5),
         vehicle_motion: Vec3::ZERO,
         seat: Vec3::new(0.5, hull - SEAT_DEPTH, 0.5),
+        seated: Vec3::new(0.5, hull - SEAT_DEPTH, 0.5),
         rider_width: PLAYER_WIDTH,
         rider_height: PLAYER_HEIGHT,
     }

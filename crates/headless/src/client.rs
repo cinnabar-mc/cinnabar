@@ -54,7 +54,12 @@ impl Client {
     pub fn state(&self) -> Value {
         match &self.session {
             Some(session) => session.state(self.physics.as_ref()),
-            None => json!({"in_world":false, "session_active":false, "driven":false}),
+            None => json!({
+                "in_world": false,
+                "session_active": false,
+                "driven": false,
+                "primitive_shapes": {"shapes": 0, "skipped_entries": 0},
+            }),
         }
     }
 

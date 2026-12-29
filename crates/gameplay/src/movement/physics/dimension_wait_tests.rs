@@ -229,13 +229,13 @@ fn loading_discards_previous_movement_and_deferred_corrections() {
     );
     assert_eq!(moved.samples.len(), 1);
     assert_ne!(physics.state().unwrap().requested_movement, Vec3::ZERO);
-    physics.defer_prediction_correction(crate::movement::PhysicsAnchor {
+    physics.record_correction(crate::movement::PhysicsAnchor {
         network_position: [20.0, 80.0, 30.0],
         tick: 500,
         on_ground: true,
         velocity: Some([0.0; 3]),
     });
-    assert!(physics.has_pending_prediction_corrections());
+    assert!(physics.rewind_is_due());
     physics.advance_dimension_wait(
         Duration::from_millis(50),
         0.0,
@@ -244,7 +244,7 @@ fn loading_discards_previous_movement_and_deferred_corrections() {
         &mut NoMovementEffects,
     );
     assert_eq!(physics.state().unwrap().requested_movement, Vec3::ZERO);
-    assert!(!physics.has_pending_prediction_corrections());
+    assert!(!physics.rewind_is_due());
 }
 
 /// The tick a teleport keeps from travelling passes while the client loads, so the first tick
@@ -308,7 +308,6 @@ fn loading_preserves_climber_authority_until_a_server_clear_or_contact_scan() {
                             velocity: None,
                         },
                         PhysicsCorrectionMode::Snap,
-                        None,
                         &EmptyWorld,
                     )
                     .unwrap();
@@ -380,6 +379,44 @@ fn a_late_echo_from_before_a_wait_does_not_restart_a_sprint() {
                 .and_then(|flags| flags.sprinting),
             adopted,
             "stamp {stamp} value {value}"
+        );
+    }
+}
+
+/// Each flag remembers its own ticks, and stamp zero names none of them.
+#[test]
+fn an_echo_filter_keeps_flags_apart_and_unstamped_writes() {
+    let sprint = |value| client_world::MovementFlagUpdate {
+        sprinting: Some(value),
+        ..Default::default()
+    };
+    for (start, stamp, adopted) in [(100, 100, None), (0, 1, None), (0, 0, Some(true))] {
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position([0.5, 72.0, 0.5], start, false);
+        physics.modes.adopt_actor_flags(sprint(true));
+        for sneaking in [false, false, true] {
+            physics
+                .modes
+                .adopt_actor_flags(client_world::MovementFlagUpdate {
+                    sneaking: Some(sneaking),
+                    ..Default::default()
+                });
+            physics.advance_dimension_wait(
+                simulation_clock::TICK_DURATION,
+                0.0,
+                PhysicsSampleContext::default(),
+                registry(),
+                &mut NoMovementEffects,
+            );
+        }
+        physics.modes.adopt_actor_flags(sprint(false));
+        physics.apply_server_movement_flags(stamp, sprint(true));
+        assert_eq!(
+            physics
+                .take_server_control_flags()
+                .and_then(|flags| flags.sprinting),
+            adopted,
+            "wait after {start}, stamp {stamp}"
         );
     }
 }
