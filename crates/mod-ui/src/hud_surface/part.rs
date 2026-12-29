@@ -460,7 +460,11 @@ mod tests {
         assert_eq!(part.rect, Some([30., 20., 40., 20.]));
         assert_eq!(part.screen.passes, 1);
         assert_eq!(part.paints, 1);
+        // Texture invalidation keeps the layout. Only the screen should own its draw nodes.
+        let laid = part.laid.unwrap();
         part.screen.invalidate_textures();
-        assert!(part.laid.unwrap().upgrade().is_none());
+        assert!(laid.upgrade().is_some());
+        drop(part.screen);
+        assert!(laid.upgrade().is_none());
     }
 }
