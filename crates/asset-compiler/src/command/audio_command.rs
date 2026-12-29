@@ -33,7 +33,7 @@ pub(super) fn compile_audio_assets_command(
     source_manifest: &Path,
     out: &Path,
     report: &Path,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<String, Box<dyn std::error::Error>> {
     let manifest_bytes = read_bounded_with_limit(
         source_manifest,
         MAX_SOURCE_MANIFEST_BYTES,
@@ -57,12 +57,11 @@ pub(super) fn compile_audio_assets_command(
     report_bytes.push(b'\n');
     validate_output_bundle(out, report)?;
     write_output_bundle(&[(out, &compiled.bytes), (report, &report_bytes)])?;
-    println!(
+    Ok(format!(
         "compiled {} definitions and {} alternatives to {} and {}",
         report_data.counts.definitions,
         report_data.counts.alternatives,
         out.display(),
         report.display()
-    );
-    Ok(())
+    ))
 }

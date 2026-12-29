@@ -112,7 +112,7 @@ fn font_input(sources: &Sources, manifest: &str) -> Result<String, Box<dyn Error
 
 /// Every checkout-relative file a kit-mode run reads, sorted; installers ship exactly these,
 /// at the same paths below the kit.
-pub(super) fn kit_files(sources: &Sources) -> Result<Vec<String>, Box<dyn Error>> {
+pub(crate) fn kit_files(sources: &Sources) -> Result<Vec<String>, Box<dyn Error>> {
     // Every run pins the pack through the vanilla manifest; the setup window reads the UI font's.
     let mut files = BTreeSet::from([VANILLA_MANIFEST.to_owned(), FONT_MANIFEST.to_owned()]);
     for carrier in CARRIERS {
@@ -200,6 +200,14 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    /// The carriers to rebuild, by name.
+    pub(super) fn stale_names(&self) -> Vec<String> {
+        self.stale
+            .iter()
+            .map(|carrier| carrier.name.to_owned())
+            .collect()
+    }
+
     pub(super) fn needs_java_font(&self) -> bool {
         self.java_font.as_ref().is_some_and(Result::is_err)
     }

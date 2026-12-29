@@ -43,7 +43,7 @@ explicit paths. Missing runtime executables fail staging.
 Installers also ship the bundled Cinnangles Sans font at `<resources>/fonts/`, so first-run setup can
 draw before any download.
 
-The prep kit at `<resources>/prep-kit/` holds `bin/assetc` and each file
+The prep kit at `<resources>/prep-kit/` holds `bin/assetc` (except on iOS, whose app links it) and each file
 `packaging/common/prep-kit-files.txt` lists, at its checkout path. `assetc kit-files` generates that
 list; an asset-compiler test fails when it is stale, and `check-payload.sh` plans a first run with
 the shipped compiler against the shipped kit.
