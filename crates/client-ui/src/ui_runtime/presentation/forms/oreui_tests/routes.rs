@@ -372,7 +372,7 @@ fn oreui_sliders_and_text_fields_press_silently() {
         MenuAction::AddName,
         MenuAction::SearchSettings,
         MenuAction::SettingsOption(slider, 1),
-        MenuAction::SettingsScale(0),
+        MenuAction::SettingsScale(ui::GuiScalePercent::DEFAULT),
         MenuAction::ShaderOptions(Action::Element {
             screen: 1,
             index: 0,

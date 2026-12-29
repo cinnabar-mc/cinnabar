@@ -40,7 +40,11 @@ fn exported(
     profile: &Profile,
 ) -> Result<String, String> {
     transfer
-        .export(directory.to_owned(), profile.clone())
+        .export(
+            directory.to_owned(),
+            profile.clone(),
+            Some(ui::DesktopGuiScale::for_window([1920, 1080])),
+        )
         .unwrap();
     match finish(transfer) {
         Outcome::Exported(result) => result,
@@ -63,7 +67,7 @@ fn profile() -> Profile {
         settings,
         video: SavedVideoSettings {
             fullscreen: true,
-            gui_scale_offset: -1,
+            gui_scale: ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(75).unwrap()),
         },
     }
 }
@@ -89,6 +93,7 @@ fn an_exported_file_keeps_only_portable_settings() {
     let path = directory.join(file_name(1));
     let (mut transfer, opened) = transfer(move || Ok(Some(path.clone().into())));
     let mut source = profile();
+    source.video.gui_scale = ui::GuiScaleModifier::LegacyOffset(-1);
     source.settings.set_macro_command(0, "/login private");
     source.settings.toggle_catalog_pin("play.example.test");
     assert_eq!(
@@ -168,7 +173,7 @@ fn presses_while_busy_start_nothing() {
     assert!(transfer.busy());
     assert!(transfer.poll().is_none());
     transfer.import().unwrap();
-    transfer.export(directory.clone(), profile()).unwrap();
+    transfer.export(directory.clone(), profile(), None).unwrap();
     drop(release);
     assert!(matches!(finish(&mut transfer), Outcome::Checked(Ok(None))));
     assert!(transfer.poll().is_none());
@@ -257,6 +262,8 @@ fn video_settings_need_every_field_with_its_type() {
         json!({ "fullscreen": true }),
         json!({ "gui_scale_offset": 1 }),
         json!({ "fullscreen": 1, "gui_scale_offset": 1 }),
+        json!({ "fullscreen": true, "gui_scale_percent": null, "gui_scale_offset": -1 }),
+        json!({ "fullscreen": true, "gui_scale_percent": 100, "gui_scale_offset": null }),
         json!({ "fullscreen": true, "gui_scale_offset": 900 }),
     ] {
         let mut document = document();
@@ -264,4 +271,44 @@ fn video_settings_need_every_field_with_its_type() {
         let error = rejection(&document);
         assert!(error.contains("video settings"), "{error}");
     }
+}
+
+#[test]
+fn version_one_imports_both_gui_scale_formats() {
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    let mut file = document();
+    for value in 1..=200 {
+        file["video"] =
+            json!({"fullscreen": true, "gui_scale_percent": value, "gui_scale_offset": -1});
+        let video = decode(&serde_json::to_vec(&file).unwrap()).unwrap().video;
+        assert_eq!(
+            video.gui_scale,
+            GuiScaleModifier::Percent(GuiScalePercent::new(value).unwrap())
+        );
+        assert_eq!(
+            serde_json::to_value(video).unwrap(),
+            json!({"fullscreen": true, "gui_scale_percent": value})
+        );
+    }
+    for offset in [0, -1] {
+        file["video"] = json!({"fullscreen": true, "gui_scale_offset": offset});
+        let video = decode(&serde_json::to_vec(&file).unwrap()).unwrap().video;
+        assert_eq!(video.gui_scale, GuiScaleModifier::LegacyOffset(offset));
+        assert_eq!(serde_json::to_value(video).unwrap(), file["video"]);
+    }
+    for invalid in [
+        json!(0),
+        json!(201),
+        json!(100.5),
+        json!("100"),
+        json!(null),
+    ] {
+        file["video"] = json!({"fullscreen": true, "gui_scale_percent": invalid});
+        assert!(rejection(&file).contains("video settings"));
+    }
+    file["video"] = json!({"fullscreen": true, "gui_scale_percent": 201, "gui_scale_offset": 0});
+    assert!(rejection(&file).contains("video settings"));
+    file["video"] = json!({"gui_scale_percent": 100});
+    assert!(rejection(&file).contains("video settings"));
 }

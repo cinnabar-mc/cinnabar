@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn external_account_actions_never_start_native_helpers() {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-    menu.use_external_services(vec![], 1);
+    menu.use_external_services(vec![], ui::GuiScaleModifier::LegacyOffset(1));
     assert_eq!(menu.view().screen, MenuScreen::Home);
     menu.activate(MenuAction::StartSignIn);
     assert_eq!(menu.take_account_intent(), Some(AccountIntent::SignIn));
@@ -44,7 +44,7 @@ fn external_account_actions_never_start_native_helpers() {
 #[test]
 fn external_menu_refuses_service_targets_and_keeps_addressed_join_intent() {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-    menu.use_external_services(vec![], 0);
+    menu.use_external_services(vec![], ui::GuiScaleModifier::LegacyOffset(0));
     for address in [
         format!("{}1", bridge::contract::REALM_TARGET_PREFIX),
         format!("{}1", launcher::menu::FRIEND_ADDRESS_PREFIX),
@@ -66,7 +66,7 @@ fn external_menu_refuses_service_targets_and_keeps_addressed_join_intent() {
 #[test]
 fn external_preferences_emit_only_edits_and_surface_storage_failures() {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-    menu.use_external_services(vec![], 0);
+    menu.use_external_services(vec![], ui::GuiScaleModifier::LegacyOffset(0));
     assert!(menu.take_external_preferences().is_none());
     menu.catalog.servers.push(SavedServer {
         name: "Fixture".into(),
@@ -77,10 +77,13 @@ fn external_preferences_emit_only_edits_and_surface_storage_failures() {
     menu.save_servers();
     let (servers, offset) = menu.take_external_preferences().unwrap();
     assert_eq!(servers.len(), 1);
-    assert_eq!(offset, 0);
+    assert_eq!(offset, ui::GuiScaleModifier::LegacyOffset(0));
     assert!(menu.take_external_preferences().is_none());
-    menu.display.gui_scale_offset = -1;
-    assert_eq!(menu.take_external_preferences().unwrap().1, -1);
+    menu.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(-1);
+    assert_eq!(
+        menu.take_external_preferences().unwrap().1,
+        ui::GuiScaleModifier::LegacyOffset(-1)
+    );
     assert!(menu.take_external_preferences().is_none());
     for screen in [MenuScreen::Home, MenuScreen::Settings, MenuScreen::Servers] {
         menu.nav.screen = screen;
@@ -98,7 +101,7 @@ fn external_preferences_emit_only_edits_and_surface_storage_failures() {
 #[test]
 fn external_retry_survives_transport_loss_but_not_an_account_change() {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-    menu.use_external_services(vec![], 0);
+    menu.use_external_services(vec![], ui::GuiScaleModifier::LegacyOffset(0));
     let profile = MenuProfile {
         gamertag: "Fixture".into(),
         ..MenuProfile::unavailable()
@@ -132,7 +135,7 @@ fn external_retry_survives_transport_loss_but_not_an_account_change() {
 fn external_preferences_publish_pin_edits() {
     use launcher::menu::settings_options::SettingId;
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-    menu.use_external_services(vec![], 0);
+    menu.use_external_services(vec![], ui::GuiScaleModifier::LegacyOffset(0));
     menu.activate(MenuAction::Navigate(MenuScreen::Settings));
     menu.activate(MenuAction::SettingsFavorite(SettingId::Gamma));
     menu.sync_user_settings(None);
@@ -141,7 +144,7 @@ fn external_preferences_publish_pin_edits() {
     assert!(menu.take_external_preferences().is_none());
     let (saved, _) = menu.settings_snapshot();
     let mut reopened = MenuRuntime::new(true, 2, "Fixture".into());
-    reopened.use_external_services(vec![], 0);
+    reopened.use_external_services(vec![], ui::GuiScaleModifier::LegacyOffset(0));
     reopened.restore_external_favorites(&saved);
     assert!(reopened.settings_snapshot().0.favorite(SettingId::Gamma));
     assert!(reopened.take_external_preferences().is_none());

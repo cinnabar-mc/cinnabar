@@ -103,26 +103,40 @@ impl UiPresentationRuntime {
             })
     }
 
-    /// The GUI-scale stop a captured pointer at `point` selects, clamping to the end modifiers
-    /// beyond the track. `captured_track` replaces the live track so a relayout after each step
-    /// cannot move the stops under a held pointer.
+    /// Visible bounds of the painted GUI-scale thumb.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn gui_scale_slider_thumb(&self) -> Option<ui::UiRect> {
+        self.projections
+            .oreui_slider_tracks
+            .iter()
+            .find_map(|(action, _, thumb)| match action {
+                launcher::menu::MenuAction::SettingsScale(_) => *thumb,
+                _ => None,
+            })
+    }
+
+    /// The unrounded pointer position on the original track, clamped to its endpoints.
+    pub fn gui_scale_drag_fraction(
+        &self,
+        point: ui::UiPoint,
+        captured_track: Option<ui::UiRect>,
+    ) -> Option<f32> {
+        let track = captured_track.or_else(|| self.gui_scale_slider_track())?;
+        let width = track.width();
+        (width > 0.0 && point.x().is_finite())
+            .then(|| ((point.x() - track.min().x()) / width).clamp(0.0, 1.0))
+    }
+
+    /// The percentage selected by the pointer, using the original track through a relayout.
     pub fn gui_scale_drag_action(
         &self,
         point: ui::UiPoint,
         captured_track: Option<ui::UiRect>,
     ) -> Option<launcher::menu::MenuAction> {
-        let live = self.gui_scale_slider_track()?;
-        let track = captured_track.unwrap_or(live);
-        let choices = &self.menu.menu_view.as_ref()?.gui_scale_choices;
-        let width = track.width();
-        if choices.len() <= 1 || width <= 0.0 || !point.x().is_finite() {
-            return None;
-        }
-        let fraction = ((point.x() - track.min().x()) / width).clamp(0.0, 1.0);
-        let step = (fraction * (choices.len() - 1) as f32).round() as usize;
-        choices
-            .get(step)
-            .map(|choice| launcher::menu::MenuAction::SettingsScale(choice.offset))
+        let fraction = self.gui_scale_drag_fraction(point, captured_track)?;
+        Some(launcher::menu::MenuAction::SettingsScale(
+            ui::GuiScalePercent::from_fraction(fraction),
+        ))
     }
 
     /// A captured setting follows its full track horizontally until the pointer releases.

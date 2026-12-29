@@ -1233,6 +1233,11 @@ exports = [
     "tracing",
 ]
 
+# Browser preferences use the scale types from the launcher menu without a direct UI dependency.
+[[reexport_allowances]]
+path = "crates/launcher/src/lib.rs"
+exports = ["ui::GuiScaleModifier", "ui::GuiScalePercent"]
+
 # Admitted wire records for consumers that may not depend on `protocol`: `chunk-pipeline`
 # production and `player-state`. Remove an export when neither names it.
 [[reexport_allowances]]

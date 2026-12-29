@@ -127,20 +127,25 @@ pub(super) fn draw(
     {
         return shader_catalog::preview(canvas, view, size, preview);
     }
-    let [width, height] = if view.settings_options.extra_large_ui() {
-        [36.0, 28.0]
+    // Twice the optimal GUI scale leaves 37.6rem by 25rem in the smallest window that offers it,
+    // so only smaller windows shrink a percentage. Extra Large UI's added pixel needs a narrower
+    // fit, which still leaves room for the Settings heading.
+    let width = if view.settings_options.extra_large_ui() {
+        36.8
     } else {
-        [40.0, 32.0]
+        37.6
     };
     let scale = (size[0] / canvas.r(width))
-        .min(size[1] / canvas.r(height))
+        .min(size[1] / canvas.r(24.0))
         .min(1.0);
-    if canvas.r(scale) < 1.0 {
+    let rem = canvas.r(scale);
+    if !(scale.is_finite() && scale > 0.0 && rem.is_finite() && rem > 0.0) {
         return Err(PaintError::Geometry(ui::GeometryError::OutOfRange));
     }
     canvas.with_scale(scale, |canvas| {
         draw_fitted(canvas, view, size, translate, gamerpic, description)
     })?;
+    gui_scale::draw_drag(canvas, view, size)?;
     if resources::draw_picker(canvas, view, size)? {
         return Ok(());
     }
