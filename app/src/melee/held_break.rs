@@ -125,7 +125,7 @@ pub(super) fn allows_start(
     if context
         .deferred
         .as_deref()
-        .is_some_and(|selection| selection.pending())
+        .is_some_and(crate::modding::inventory::DeferredSelection::pending)
     {
         return false;
     }

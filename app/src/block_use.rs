@@ -107,6 +107,15 @@ pub(crate) fn produce_block_use(
     }
 }
 
+/// Admits the press skipped before movement, using the retained frame pick.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn resume_unordered_press(world: &mut bevy::prelude::World) {
+    if world.contains_resource::<PhysicsCollisionRegistries>() {
+        crate::ordered_interactions::run_cached(world, maintain_block_use, ())
+            .expect("deferred block press resources");
+    }
+}
+
 mod held;
 use held::maintain_block_use;
 

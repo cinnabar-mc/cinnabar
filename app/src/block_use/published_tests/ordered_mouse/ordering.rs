@@ -658,6 +658,7 @@ fn unordered_mod_selection_announces_equipment_before_the_same_frame_throw() {
         .publish_player_game_mode(protocol::PlayerGameMode::Creative);
     item_use_tests::hold_snowball(&mut world);
     item_use_tests::set_air_stack(&mut world, 1, 300, 16, std::sync::Arc::from([]));
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
     older_tick(&mut world);
     let input = hold(&mut world, &mut Default::default(), vec![], vec![2]);
     assert!(input.ordered.is_none());
@@ -719,5 +720,58 @@ fn ordered_mouse_mod_selection_yields_to_explicit_reselection_of_the_current_slo
             .drain()
             .iter()
             .all(|p| protocol::test_support::packets::equipment(p).is_none())
+    );
+}
+
+#[test]
+fn unordered_mod_selection_resumes_the_skipped_actor_press_once_after_movement() {
+    use protocol::test_support::packets::equipment;
+    let (mut world, mut captured) = selection_fixture();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    older_tick(&mut world);
+    let input = hold(&mut world, &mut Default::default(), vec![], vec![2]);
+    assert!(input.ordered.is_none());
+    world
+        .run_system_cached_with(crate::modding::inventory::apply_selection, 1)
+        .unwrap();
+    let before = world
+        .resource_ref::<client_state::PlayerRuntime>()
+        .last_changed();
+    for _ in 0..3 {
+        assert!(crate::modding::inventory::drain_deferred_selection(
+            &mut world, true
+        ));
+        assert_eq!(
+            world
+                .resource_ref::<client_state::PlayerRuntime>()
+                .last_changed(),
+            before
+        );
+    }
+    world
+        .run_system_cached(crate::block_use::produce_block_use)
+        .unwrap();
+    assert!(captured.drain().is_empty());
+    flush_movement(&mut world);
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    let packets = captured.drain();
+    let selection = packets
+        .iter()
+        .position(|p| equipment(p).is_some_and(|report| report.selected_slot == 1))
+        .unwrap();
+    let hands: Vec<_> = packets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, packet)| {
+            observe_transaction(packet)?
+                .actor_use()
+                .map(|actor| (index, actor.slot))
+        })
+        .collect();
+    assert!(
+        matches!(hands.as_slice(), [(index, 1)] if *index > selection),
+        "{hands:?}"
     );
 }

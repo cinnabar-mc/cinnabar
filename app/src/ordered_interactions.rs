@@ -318,6 +318,15 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             if !crate::modding::inventory::drain_deferred_selection(world, active) && active {
                 run_cached(world, crate::hotbar::flush_hotbar_selection, ())
                     .expect("unordered selection carrier");
+                // The earlier block-use pass retired tick picks while the hand was fenced.
+                // Resume only a fresh press, never a held repeat.
+                if phase == DispatchPhase::AfterMovement
+                    && snapshot
+                        .as_ref()
+                        .is_some_and(|input| input.phases[Action::Use as usize].pressed)
+                {
+                    crate::block_use::resume_unordered_press(world);
+                }
             }
         }
         return;

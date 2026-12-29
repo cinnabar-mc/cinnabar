@@ -48,6 +48,45 @@ impl DeferredSelection {
     }
 
     /// Discard superseded choices before deciding whether later hand actions must wait.
+    fn take_ready(
+        &mut self,
+        scope: Option<(u64, i32)>,
+        player: &player_state::PlayerState,
+        item_use: &ItemUseRuntime,
+        movement: &MovementTicker,
+    ) -> Option<u8> {
+        let selection = self.0.as_ref()?;
+        if scope != Some(selection.scope)
+            || player.selected_hotbar_slot() != selection.replaces
+            || player.inventory.hotbar_choice_revision() != selection.choice_revision
+            || selection.replaces.unwrap_or(0) == selection.slot
+        {
+            self.0 = None;
+            return None;
+        }
+        // A hand edge can flush the equipment packet immediately. Keep it behind every
+        // older tick, including one that could not enter the outbound queue last frame.
+        if movement.newest_unsent_sample().is_some()
+            || crate::ordered_interactions::release_pending(item_use, movement)
+        {
+            return None;
+        }
+        self.0.take().map(|selection| selection.slot)
+    }
+
+    /// Keep Bevy's player change tick intact until an actual slot change is ready.
+    fn settle_tracked(
+        &mut self,
+        scope: Option<(u64, i32)>,
+        player: &mut ResMut<client_state::PlayerRuntime>,
+        item_use: &mut ResMut<ItemUseRuntime>,
+        movement: &MovementTicker,
+    ) {
+        if let Some(slot) = self.take_ready(scope, player, item_use, movement) {
+            crate::hotbar::ordered::select_slot(player, item_use, slot);
+        }
+    }
+
     fn settle(
         &mut self,
         scope: Option<(u64, i32)>,
@@ -55,26 +94,9 @@ impl DeferredSelection {
         item_use: &mut ItemUseRuntime,
         movement: &MovementTicker,
     ) {
-        let Some(selection) = self.0.as_ref() else {
-            return;
-        };
-        if scope != Some(selection.scope)
-            || player.selected_hotbar_slot() != selection.replaces
-            || player.inventory.hotbar_choice_revision() != selection.choice_revision
-            || selection.replaces.unwrap_or(0) == selection.slot
-        {
-            self.0 = None;
-            return;
+        if let Some(slot) = self.take_ready(scope, player, item_use, movement) {
+            crate::hotbar::ordered::select_slot(player, item_use, slot);
         }
-        // A hand edge can flush the equipment packet immediately. Keep it behind every
-        // older tick, including one that could not enter the outbound queue last frame.
-        if movement.newest_unsent_sample().is_some()
-            || crate::ordered_interactions::release_pending(item_use, movement)
-        {
-            return;
-        }
-        crate::hotbar::ordered::select_slot(player, item_use, selection.slot);
-        self.0 = None;
     }
 }
 
@@ -111,7 +133,7 @@ fn settle_deferred_selection(
     world: Option<Res<ClientWorld>>,
 ) -> bool {
     let scope = observed_scope(world.as_deref());
-    deferred.settle(scope, &mut player, &mut item_use, &movement);
+    deferred.settle_tracked(scope, &mut player, &mut item_use, &movement);
     deferred.0.is_some()
 }
 
@@ -141,7 +163,7 @@ pub(super) fn apply_inventory_requests(
             (0..runtime.hosts.host_count())
                 .filter_map(|index| runtime.hosts.host(index).inventory_owner())
         }));
-        deferred.settle(scope, &mut player_runtime, &mut item_use, &movement);
+        deferred.settle_tracked(scope, &mut player_runtime, &mut item_use, &movement);
     }
     let Some(mut extension) = extension else {
         return;

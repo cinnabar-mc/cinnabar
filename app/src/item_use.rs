@@ -294,7 +294,7 @@ fn produce_use(
         || context
             .deferred
             .as_deref()
-            .is_some_and(|selection| selection.pending());
+            .is_some_and(crate::modding::inventory::DeferredSelection::pending);
     if admitted && waiting && !runtime.is_releasing(held) {
         return;
     }
