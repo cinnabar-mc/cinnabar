@@ -19,11 +19,11 @@ use std::{
 use bevy::{
     app::MainScheduleOrder,
     ecs::schedule::ScheduleLabel,
-    prelude::{First, Fixed, FixedUpdate, Last, PreUpdate, Real, ResMut, Time, Update},
+    prelude::{First, Fixed, FixedUpdate, Last, PreUpdate, Real, Time, Update},
 };
 use bevy::{
     ecs::schedule::MainThreadExecutor,
-    prelude::{App, Plugin, Res, Resource, World},
+    prelude::{App, Plugin, Res, ResMut, Resource, World},
     render::{
         Render, RenderApp, RenderSystems,
         pipelined_rendering::RenderExtractApp,
@@ -545,7 +545,7 @@ impl InputPacer {
         render: &mut World,
         inner: &mut dyn FnMut(&mut World, &mut World),
     ) {
-        if let Some(reflex) = main.get_resource::<ReflexPacing>() {
+        if let Some(mut reflex) = main.get_resource_mut::<ReflexPacing>() {
             reflex.end();
         }
         let ready = self.clock.now();
@@ -596,7 +596,7 @@ impl InputPacer {
         // The render thread can retire the surface during sleep. Hold no pacer lock here.
         let driver_paced = main
             .get_resource_mut::<ReflexPacing>()
-            .is_some_and(|mut reflex| reflex.admit(pacing, admission.frame));
+            .is_some_and(|mut reflex| reflex.admit(pacing, admission.frame, self.clock.as_ref()));
         let profiler = main.get_resource::<RuntimeStageProfiler>();
         if let Some(profiler) = profiler {
             if profiler.enabled()
@@ -627,6 +627,8 @@ impl InputPacer {
             );
         }
         if driver_paced {
+            // Slightly early driver wakes must not bank future software slots.
+            self.state().cadence = None;
             if let Some(profiler) = profiler {
                 profiler.record(
                     RuntimeStage::InputPacingWait,
@@ -833,9 +835,9 @@ fn track_feeding_work(render_world: &mut World) {
         .subscribe(move || pacer.render_work_finished());
 }
 
-fn mark_update_start(pacer: Res<InputPacer>, reflex: Option<Res<ReflexPacing>>) {
+fn mark_update_start(pacer: Res<InputPacer>, reflex: Option<ResMut<ReflexPacing>>) {
     pacer.update_started();
-    if let Some(reflex) = reflex {
+    if let Some(mut reflex) = reflex {
         reflex.start();
     }
 }

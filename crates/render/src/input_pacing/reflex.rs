@@ -7,14 +7,24 @@ use bevy::{
     render::{
         Render, RenderSystems,
         renderer::{FrameSubmission, RenderAdapter, render_system},
-        view::window::{ExtractedWindow, SurfaceData},
+        view::window::{ExtractedWindow, SurfaceData, create_surfaces, need_surface_configuration},
     },
     window::PrimaryWindow,
 };
 use render_api::ReflexMode;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 use wgpu::{ReflexError, ReflexHandle, ReflexMarker, ReflexSleepMode};
 
-use super::FramePacing;
+use super::{FramePacing, PacingClock};
+
+/// A stalled driver should not cost another full timeout on each software frame.
+const TIMEOUT_BACKOFF: Duration = Duration::from_secs(1);
 
 /// Uses the final rate after the menu, VRR and player ceilings have been combined.
 fn sleep_mode(pacing: FramePacing) -> ReflexSleepMode {
@@ -30,19 +40,14 @@ fn sleep_mode(pacing: FramePacing) -> ReflexSleepMode {
 }
 
 /// Non-owning operations shared by input admission and the render tail.
-trait Driver: Clone {
-    fn same(&self, other: &Self) -> bool;
+trait Driver: Send + Sync {
     fn mode(&self) -> ReflexSleepMode;
     fn configure(&self, mode: ReflexSleepMode) -> Result<(), ReflexError>;
     fn sleep(&self) -> Result<(), ReflexError>;
-    fn mark(&self, id: u64, marker: ReflexMarker);
+    fn mark(&self, id: u64, marker: ReflexMarker) -> Result<(), ReflexError>;
 }
 
 impl Driver for ReflexHandle {
-    fn same(&self, other: &Self) -> bool {
-        self.is_same_surface(other)
-    }
-
     fn mode(&self) -> ReflexSleepMode {
         self.reflex_sleep_mode()
     }
@@ -55,162 +60,205 @@ impl Driver for ReflexHandle {
         self.reflex_sleep()
     }
 
-    fn mark(&self, id: u64, marker: ReflexMarker) {
-        // A resize can revoke a frame between markers.
-        let _ = self.set_reflex_marker(id, marker);
+    fn mark(&self, id: u64, marker: ReflexMarker) -> Result<(), ReflexError> {
+        self.set_reflex_marker(id, marker)
     }
 }
 
-/// A submission must keep the exact surface and ID that admitted its input.
-struct Frame<H> {
-    handle: H,
+/// Each configuration has a separate lifetime, even when Bevy reuses the same surface.
+struct Endpoint {
+    driver: Box<dyn Driver>,
+    active: AtomicBool,
+}
+
+impl Endpoint {
+    /// Only the render world can retire this configuration.
+    fn new(driver: impl Driver + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            driver: Box::new(driver),
+            active: AtomicBool::new(true),
+        })
+    }
+
+    fn active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+}
+
+/// A submission keeps the configuration and ID that admitted its input.
+struct Frame {
+    endpoint: Arc<Endpoint>,
     id: u64,
 }
 
-impl<H: Driver> Frame<H> {
-    /// Marks the first input sample after the event loop returns.
-    fn start(&self) {
-        self.handle.mark(self.id, ReflexMarker::SimulationStart);
-        self.handle.mark(self.id, ReflexMarker::InputSample);
-    }
-
-    /// Closes simulation before waiting for the render world.
-    fn end(&self) {
-        self.handle.mark(self.id, ReflexMarker::SimulationEnd);
+impl Frame {
+    /// A broken span must not tag a later drawable.
+    fn mark(&self, marker: ReflexMarker) -> bool {
+        self.endpoint.active() && self.endpoint.driver.mark(self.id, marker).is_ok()
     }
 
     /// A drawable kept across frames must lose its old ID if admission changes.
-    fn begin_submit(
-        frame: Option<Self>,
-        current: &H,
-        texture: Option<&wgpu::SurfaceTexture>,
-    ) -> Option<Self> {
-        let frame = frame.filter(|frame| frame.handle.same(current));
-        if let Some(frame) = &frame {
-            frame.handle.mark(frame.id, ReflexMarker::RenderSubmitStart);
-        }
-        if let Some(texture) = texture {
-            texture.set_reflex_frame_id(frame.as_ref().map_or(0, |frame| frame.id));
-        }
+    fn begin_submit(frame: Option<Self>, texture: Option<&wgpu::SurfaceTexture>) -> Option<Self> {
+        let texture = texture?;
+        let frame = frame.filter(|frame| frame.mark(ReflexMarker::RenderSubmitStart));
+        texture.set_reflex_frame_id(frame.as_ref().map_or(0, |frame| frame.id));
         frame
     }
 
     /// Close on the submitting thread, before Bevy presents the image.
-    fn end_submit(self, submission: &FrameSubmission)
-    where
-        H: Send + 'static,
-    {
-        submission.after_submit(move || self.handle.mark(self.id, ReflexMarker::RenderSubmitEnd));
-    }
-}
-
-struct Endpoint<H> {
-    handle: H,
-    enabled: bool,
-    unsupported: bool,
-}
-
-impl<H: Driver> Endpoint<H> {
-    /// Retains a negative driver response only until the surface changes.
-    fn replace(slot: &mut Option<Self>, handle: Option<&H>) {
-        if let (Some(current), Some(handle)) = (slot.as_ref(), handle)
-            && current.handle.same(handle)
-        {
-            return;
-        }
-        if let Some(old) = slot.as_ref()
-            && old.enabled
-        {
-            let _ = old.handle.configure(ReflexSleepMode::OFF);
-        }
-        *slot = handle.map(|handle| Self {
-            handle: handle.clone(),
-            enabled: false,
-            unsupported: false,
+    fn end_submit(self, submission: &FrameSubmission) {
+        submission.after_submit(move || {
+            self.mark(ReflexMarker::RenderSubmitEnd);
         });
-    }
-
-    /// A failed or cancelled sleep leaves admission to the ordinary pacer.
-    fn admit(&mut self, pacing: FramePacing, handed: u64) -> Option<Frame<H>> {
-        if self.unsupported {
-            return None;
-        }
-        let mode = sleep_mode(pacing);
-        if !mode.is_enabled() && !self.enabled {
-            return None;
-        }
-        if let Err(error) = self.apply(mode) {
-            if error != ReflexError::SurfaceUnconfigured {
-                self.unsupported = true;
-                if self.enabled {
-                    let _ = self.handle.configure(ReflexSleepMode::OFF);
-                    self.enabled = false;
-                }
-            }
-            return None;
-        }
-        self.enabled.then(|| Frame {
-            handle: self.handle.clone(),
-            id: handed + 1,
-        })
-    }
-
-    /// Another surface on the same DX12 device can change the mode.
-    fn apply(&mut self, mode: ReflexSleepMode) -> Result<(), ReflexError> {
-        if !mode.is_enabled() || self.handle.mode() != mode {
-            self.handle.configure(mode)?;
-        }
-        self.enabled = mode.is_enabled();
-        if self.enabled {
-            self.handle.sleep()?;
-        }
-        Ok(())
     }
 }
 
 /// Process-wide availability for the active primary window.
 #[derive(Resource, Default)]
 pub struct ReflexPacing {
-    endpoint: Option<Endpoint<ReflexHandle>>,
-    frame: Option<Frame<ReflexHandle>>,
+    endpoint: Option<Arc<Endpoint>>,
+    // Keep the previous driver until OFF succeeds, even if the window has changed.
+    enabled: Option<Arc<Endpoint>>,
+    unsupported: bool,
+    retry_at: Option<Instant>,
+    frame: Option<Frame>,
 }
 
 impl ReflexPacing {
     /// Whether the current surface can offer the Video selector.
     pub fn available(&self) -> bool {
+        self.current().is_some()
+    }
+
+    /// Timeout backoff pauses admission without hiding the selector.
+    fn current(&self) -> Option<&Arc<Endpoint>> {
         self.endpoint
             .as_ref()
-            .is_some_and(|endpoint| !endpoint.unsupported)
+            .filter(|endpoint| !self.unsupported && endpoint.active())
+    }
+
+    /// Retains a negative response only for the configuration that returned it.
+    fn replace(&mut self, endpoint: Option<&Arc<Endpoint>>) {
+        if let (Some(current), Some(next)) = (&self.endpoint, endpoint)
+            && Arc::ptr_eq(current, next)
+        {
+            return;
+        }
+        self.endpoint = endpoint.cloned();
+        self.unsupported = false;
+        self.retry_at = None;
+    }
+
+    /// A revoked handle has no driver left to disable. A live one can retry next frame.
+    fn disable(&mut self) -> bool {
+        if let Some(enabled) = &self.enabled {
+            match enabled.driver.configure(ReflexSleepMode::OFF) {
+                Ok(()) => {}
+                // During an in-place configure this error is temporary until the next extraction.
+                Err(ReflexError::SurfaceUnconfigured)
+                    if self
+                        .endpoint
+                        .as_ref()
+                        .is_none_or(|current| !Arc::ptr_eq(current, enabled)) => {}
+                Err(_) => return false,
+            }
+            self.enabled = None;
+        }
+        true
     }
 
     /// Only a successful driver wait replaces software admission.
-    pub(super) fn admit(&mut self, pacing: FramePacing, handed: u64) -> bool {
-        self.frame = self
-            .endpoint
-            .as_mut()
-            .and_then(|endpoint| endpoint.admit(pacing, handed));
-        self.frame.is_some()
+    pub(super) fn admit(
+        &mut self,
+        pacing: FramePacing,
+        handed: u64,
+        clock: &dyn PacingClock,
+    ) -> bool {
+        self.frame = None;
+        let Some(endpoint) = self
+            .current()
+            .filter(|_| pacing.reflex != ReflexMode::Off)
+            .cloned()
+        else {
+            self.disable();
+            return false;
+        };
+        // DX12 surfaces can share a device. Finish cleanup before enabling a replacement.
+        if self
+            .enabled
+            .as_ref()
+            .is_some_and(|old| !Arc::ptr_eq(old, &endpoint))
+            && !self.disable()
+        {
+            return false;
+        }
+        if self.retry_at.is_some_and(|retry| clock.now() < retry) {
+            return false;
+        }
+        self.retry_at = None;
+        let mode = sleep_mode(pacing);
+        let result = if self.enabled.is_none() || endpoint.driver.mode() != mode {
+            endpoint.driver.configure(mode)
+        } else {
+            Ok(())
+        };
+        let result = result.and_then(|()| {
+            self.enabled.get_or_insert_with(|| endpoint.clone());
+            if !endpoint.active() {
+                return Err(ReflexError::SurfaceUnconfigured);
+            }
+            endpoint.driver.sleep()
+        });
+        match result {
+            Ok(()) if endpoint.active() => {
+                self.frame = Some(Frame {
+                    endpoint,
+                    id: handed + 1,
+                });
+                return true;
+            }
+            Ok(()) | Err(ReflexError::SurfaceUnconfigured) => {}
+            Err(ReflexError::Timeout) => self.retry_at = Some(clock.now() + TIMEOUT_BACKOFF),
+            Err(_) => {
+                self.unsupported = true;
+                self.disable();
+            }
+        }
+        false
     }
 
     /// Begins the frame admitted at the preceding handoff.
-    pub(super) fn start(&self) {
-        if let Some(frame) = &self.frame {
-            frame.start();
-        }
+    pub(super) fn start(&mut self) {
+        self.frame = self.frame.take().filter(|frame| {
+            frame.mark(ReflexMarker::SimulationStart) && frame.mark(ReflexMarker::InputSample)
+        });
     }
 
-    /// Finishes the current update before extraction hands its ID to rendering.
-    pub(super) fn end(&self) {
-        if let Some(frame) = &self.frame {
-            frame.end();
-        }
+    /// Finishes the update before extraction hands its ID to rendering.
+    pub(super) fn end(&mut self) {
+        self.frame = self
+            .frame
+            .take()
+            .filter(|frame| frame.mark(ReflexMarker::SimulationEnd));
     }
 }
 
 #[derive(Resource, Default)]
 struct RenderReflex {
-    surface: Option<(ReflexHandle, bool)>,
-    frame: Option<Frame<ReflexHandle>>,
+    surface: Option<ReflexHandle>,
+    endpoint: Option<Arc<Endpoint>>,
+    frame: Option<Frame>,
+}
+
+impl RenderReflex {
+    /// Invalidate both the extracted frame and any concurrent admission on the old swap chain.
+    fn withdraw(&mut self) {
+        if let Some(endpoint) = self.endpoint.take() {
+            endpoint.active.store(false, Ordering::Release);
+        }
+        self.surface = None;
+        self.frame = None;
+    }
 }
 
 /// Exchanges owned values while both worlds are on the main thread.
@@ -221,28 +269,34 @@ pub(super) fn install(render: &mut SubApp) {
     render.init_resource::<RenderReflex>().add_systems(
         Render,
         (
-            begin_submit.before(render_system),
+            withdraw_before_configure
+                .after(RenderSystems::ExtractCommands)
+                .before(create_surfaces)
+                .run_if(need_surface_configuration),
+            begin_submit
+                .in_set(RenderSystems::Render)
+                .before(render_system),
             end_submit
+                .in_set(RenderSystems::Render)
                 .after(render_system)
                 .before(crate::FrameSubmissions),
-        )
-            .in_set(RenderSystems::Render),
+        ),
     );
     render.set_extract(move |main, render| {
         let mut pacing = main.resource_mut::<ReflexPacing>();
         let mut current = render.resource_mut::<RenderReflex>();
         current.frame = pacing.frame.take();
-        let handle = current
-            .surface
-            .as_ref()
-            .filter(|(_, supported)| *supported)
-            .map(|(handle, _)| handle);
-        Endpoint::replace(&mut pacing.endpoint, handle);
+        pacing.replace(current.endpoint.as_ref());
         extract(main, render);
     });
 }
 
-/// Checks identity after both early and late acquisition, including same-window repairs.
+/// Bevy clears the repair request while configuring the surface in place.
+fn withdraw_before_configure(mut current: ResMut<RenderReflex>) {
+    current.withdraw();
+}
+
+/// Late acquisition follows resource uploads. Start the graph span only with a drawable.
 fn begin_submit(
     mut current: ResMut<RenderReflex>,
     windows: Query<(&SurfaceData, &ExtractedWindow), With<PrimaryWindow>>,
@@ -251,26 +305,26 @@ fn begin_submit(
     let Some((surface, window)) = windows
         .single()
         .ok()
+        .filter(|(data, _)| !data.needs_reconfiguration())
         .and_then(|(data, window)| data.surface().map(|surface| (surface, window)))
     else {
-        current.surface = None;
-        current.frame = None;
+        current.withdraw();
         return;
     };
     let handle = surface.reflex_handle();
     if current
         .surface
         .as_ref()
-        .is_none_or(|(known, _)| !known.is_same_surface(&handle))
+        .is_none_or(|known| !known.is_same_surface(&handle))
     {
+        current.withdraw();
         let caps = surface.reflex_capabilities(&adapter);
-        current.surface = Some((handle.clone(), caps.supported && caps.markers && caps.boost));
+        if caps.supported && caps.markers && caps.boost {
+            current.endpoint = Some(Endpoint::new(handle.clone()));
+        }
+        current.surface = Some(handle);
     }
-    current.frame = Frame::begin_submit(
-        current.frame.take(),
-        &handle,
-        window.swap_chain_texture.as_deref(),
-    );
+    current.frame = Frame::begin_submit(current.frame.take(), window.swap_chain_texture.as_deref());
 }
 
 /// Bevy may submit inline or in the render tail after returning the world.

@@ -514,7 +514,7 @@ closes_when = "Displayed-frame captures on reference hardware pass."
 
 [[gap]]
 id = "rendering-reflex"
-kind = "unverified"
+kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
 paths = ["crates/render/src/input_pacing/reflex.rs", "app/src/frame_pacing.rs"]
 summary = "NVIDIA Reflex pacing, marker timing and recovery after surface replacement lack DX12 and Vulkan hardware captures."
