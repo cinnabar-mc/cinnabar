@@ -150,9 +150,17 @@ impl EquipmentRuntime {
         icons: Option<StagedSessionIcons>,
         locations: Vec<Option<ActorArtworkLocation>>,
     ) {
+        self.poses.resolved.clear();
         self.poses.attachments.forget_sprites();
-        self.meshes
-            .retain(|key, _| !matches!(key, MeshKey::Session(_) | MeshKey::SessionBlock(_)));
+        self.meshes.retain(|key, rig| {
+            if matches!(key, MeshKey::Session(_) | MeshKey::SessionBlock(_)) {
+                if let Some(rig) = rig {
+                    self.mesh_slots.owners.remove(rig);
+                }
+                return false;
+            }
+            true
+        });
         let mut layer = SessionLayer::default();
         let mut item_use = (*self.item_facts.base_item_use).clone();
         let mut item_attack = (*self.item_facts.base_item_attack).clone();

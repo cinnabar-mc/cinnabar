@@ -68,8 +68,19 @@ pub(super) fn attach(
                     }
                 });
             let animation = owner.zip(stream.authority().actor_rig(runtime_id).map(|rig| {
-                let mut rig = if local_rig {
+                let mut rig = if local_rig
+                    || (rig.held_item_scale.is_none() && rig.visibility.hide_held_items.is_none())
+                {
                     rig
+                } else if let Some(layers) =
+                    frame_layers.as_deref().filter(|_| input.java.is_none())
+                {
+                    // Native roots, style and held-item gates read the same sample.
+                    actor_animation::ActorRigSnapshot {
+                        held_item_scale: layers.held_item_scale,
+                        visibility: layers.visibility,
+                        ..rig
+                    }
                 } else {
                     render_frame
                         .as_mut()

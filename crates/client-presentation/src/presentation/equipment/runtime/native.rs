@@ -282,6 +282,20 @@ impl EquipmentRuntime {
             .is_some_and(|pack| pack.native_items.contains_key(identifier))
     }
 
+    /// The stage that identifies the selected native sprite independently of the use clock.
+    pub(crate) fn native_hand_frame(
+        &self,
+        item: &WornItem,
+        input: AttachableAnimationInput<'_>,
+    ) -> Option<u32> {
+        let kind = self
+            .pack
+            .as_ref()?
+            .native_items
+            .get(item.identifier.as_ref())?;
+        Some(kind.frame(item, input))
+    }
+
     /// Generates the selected native sprite, falling back to the matching startup item frame.
     pub(super) fn held_mesh_with_use(
         &mut self,

@@ -40,6 +40,7 @@ pub(super) mod placement_cache;
 mod push;
 mod reach;
 mod readiness;
+mod resolved;
 mod routing;
 mod session;
 mod shield;
@@ -174,6 +175,8 @@ struct ItemFacts {
 struct MeshSlots {
     /// Next startup item mesh index; session icons use their own range.
     next: u32,
+    /// Sprite and block mesh provenance for shield and trim composition.
+    owners: BTreeMap<EntityRigId, MeshKey>,
     maps: Option<[EntityRigId; maps::MAP_MESH_COUNT]>,
     /// Retired pack slots, reused only after replacement geometry is queued.
     free: Vec<EntityRigId>,
@@ -183,6 +186,7 @@ struct MeshSlots {
 #[derive(Default)]
 struct PoseCaches {
     memo: PoseMemo,
+    resolved: resolved::Draws,
     attachments: placement_cache::PlacementCache,
     /// Storage for the controllers of the held model being drawn; empty between models.
     held: Vec<modern::HeldDraw>,
@@ -249,6 +253,7 @@ impl EquipmentRuntime {
     /// Releases poses no recent frame drew.
     pub fn begin_frame(&mut self) {
         self.poses.memo.begin_frame();
+        self.poses.resolved.retain(self.poses.memo.frame);
         self.poses.attachments.retain(self.poses.memo.frame);
     }
 
@@ -754,6 +759,9 @@ impl EquipmentRuntime {
         }
         let entry = self.build_mesh(key, placement_index, placement);
         self.meshes.insert(key, entry);
+        if let Some(rig) = entry {
+            self.mesh_slots.owners.insert(rig, key);
+        }
         entry
     }
 

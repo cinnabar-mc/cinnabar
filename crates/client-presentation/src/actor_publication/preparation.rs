@@ -496,11 +496,8 @@ pub fn advance_actor_frame(
         canonical_local.and_then(|presentation| {
             let stream = client_world.stream.as_ref()?;
             let equipment = equipment.as_deref_mut()?;
-            let equipment_input = local_equipment(
-                stream,
-                stream.local_player_runtime_id(),
-                &input.local_equipment,
-            );
+            // Hand selection reads the captured stacks. Pose flags come from the live owner.
+            let equipment_input = &input.local_equipment;
             let (consume_ticks, item_animation) = hand_use(stream, step.partial_tick);
             let item_animation =
                 item_animation.map(|input| actor_animation::AttachableAnimationInput {
@@ -511,7 +508,7 @@ pub fn advance_actor_frame(
             let key = super::hand_reuse::ReuseKey::new(
                 stream,
                 &presentation,
-                &equipment_input,
+                equipment_input,
                 equipment,
                 (consume_ticks, item_animation),
                 (step.partial_tick, aspect, java_mode, hand_reuse.session),
@@ -519,8 +516,8 @@ pub fn advance_actor_frame(
             let mut inputs = hand::HandInputs {
                 stream,
                 presentation,
-                equipment_input: &equipment_input,
-                owner_equipment: &equipment_input,
+                equipment_input,
+                owner_equipment: equipment_input,
                 consume_ticks,
                 item_animation,
                 alpha: step.partial_tick,

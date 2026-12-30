@@ -26,9 +26,13 @@ impl EquipmentRuntime {
                     scale: transform.scale.map(|value| value.get()),
                 }),
             EquipmentCategory::Shield => {
-                let slot = if off_hand { "off_hand" } else { "main_hand" };
+                let pose = if off_hand {
+                    "wield_third_person@off_hand"
+                } else {
+                    "wield_third_person@main_hand"
+                };
                 binding
-                    .pose(&format!("wield_third_person@{slot}"))
+                    .pose(pose)
                     .and_then(|pose| pose.bones.first())
                     .map(|bone| {
                         let channel = |value: Option<[assets::ItemDisplayScalar; 3]>, rest: f32| {
@@ -483,125 +487,164 @@ impl EquipmentRuntime {
         };
         let shows_trim =
             accepts_trim(item, binding) && selected.as_ref().is_none_or(|worn| worn.layer.trimmed);
-        let texture = selected
-            .as_ref()
-            .and_then(|selected| selected.texture(binding))
-            .unwrap_or(&binding.texture.identifier);
-        let Some((artwork, texture_index, location)) = self.draw_artwork(texture, &source) else {
-            return;
-        };
-        let geometry_identifier = selected
-            .as_ref()
-            .and_then(types::WornRender::geometry)
-            .unwrap_or(&binding.geometry.identifier);
-        let direct = self.armor_geometry_for(geometry_identifier, from_pack);
-        let external = if direct.is_none()
-            && binding.geometry.resolution == EntityDependencyResolution::External
+        let cache_slot = (body.input.identity.runtime_id, layer);
+        let selection = resolved::Selection::new(
+            body,
+            &source,
+            selected
+                .as_ref()
+                .map(|draw| (draw.geometry, draw.layer.source, draw.layer.trimmed)),
+        );
+        let mut external = None;
+        let (mesh, map) = if let Some(hit) =
+            self.poses
+                .resolved
+                .armor(cache_slot, selection, bones, self.poses.memo.frame)
         {
-            if let Some(animation) = animation {
-                match self.external_armor_model(
-                    geometry_identifier,
-                    (item, equipment, animation, slot),
-                    body,
-                    bones,
-                ) {
-                    Ok(None) => return,
-                    Ok(model) => model,
-                    Err(()) => None,
+            hit
+        } else {
+            let texture = selected
+                .as_ref()
+                .and_then(|selected| selected.texture(binding))
+                .unwrap_or(&binding.texture.identifier);
+            let Some((artwork, texture_index, location)) = self.draw_artwork(texture, &source)
+            else {
+                return;
+            };
+            let geometry_identifier = selected
+                .as_ref()
+                .and_then(types::WornRender::geometry)
+                .unwrap_or(&binding.geometry.identifier);
+            let direct = self.armor_geometry_for(geometry_identifier, from_pack);
+            let cacheable = direct.is_some();
+            external = if direct.is_none()
+                && binding.geometry.resolution == EntityDependencyResolution::External
+            {
+                if let Some(animation) = animation {
+                    match self.external_armor_model(
+                        geometry_identifier,
+                        (item, equipment, animation, slot),
+                        body,
+                        bones,
+                    ) {
+                        Ok(None) => return,
+                        Ok(model) => model,
+                        Err(()) => None,
+                    }
+                } else {
+                    None
                 }
             } else {
                 None
-            }
-        } else {
-            None
-        };
-        let geometry = direct
-            .map(|geometry| (geometry_identifier, geometry))
-            .or_else(|| {
-                external
-                    .as_ref()
-                    .map(|model| (model.identifier.as_ref(), Arc::clone(&model.geometry)))
-            })
-            .or_else(|| {
+            };
+            let geometry = direct
+                .map(|geometry| (geometry_identifier, geometry))
+                .or_else(|| {
+                    external
+                        .as_ref()
+                        .map(|model| (model.identifier.as_ref(), Arc::clone(&model.geometry)))
+                })
+                .or_else(|| {
+                    if from_pack
+                        || selected.is_some()
+                        || !matches!(
+                            binding.category,
+                            EquipmentCategory::Armor { slot: admitted }
+                                | EquipmentCategory::ArmorAndHeld { slot: admitted }
+                                if admitted == slot
+                        )
+                        || binding.geometry.resolution != EntityDependencyResolution::External
+                    {
+                        return None;
+                    }
+                    // Native external models keep a static startup mesh without its owner scripts.
+                    catalog
+                        .bindings_for(&item.identifier)
+                        .iter()
+                        .rev()
+                        .find_map(|fallback| {
+                            self.armor_geometry_for(&fallback.geometry.identifier, false)
+                                .map(|geometry| (fallback.geometry.identifier.as_ref(), geometry))
+                        })
+                });
+            let Some((geometry_identifier, geometry)) = geometry else {
+                // An external family may have no model for this owner. Keep its admitted startup draw.
                 if from_pack
-                    || selected.is_some()
-                    || !matches!(
-                        binding.category,
-                        EquipmentCategory::Armor { slot: admitted }
-                            | EquipmentCategory::ArmorAndHeld { slot: admitted }
-                            if admitted == slot
-                    )
-                    || binding.geometry.resolution != EntityDependencyResolution::External
+                    && let Some(index) = source.startup
+                    && let Some(catalog) = self.catalog.as_ref().map(Arc::clone)
                 {
-                    return None;
+                    self.push_armor(
+                        body,
+                        bones,
+                        body_geometry,
+                        (slot, layer),
+                        item,
+                        pack::BindingSource {
+                            catalog,
+                            from_pack: false,
+                            index,
+                            startup: Some(index),
+                        },
+                        (equipment, animation, profile),
+                        layers,
+                    );
                 }
-                // Native external models keep a static startup mesh without its owner scripts.
-                catalog
-                    .bindings_for(&item.identifier)
-                    .iter()
-                    .rev()
-                    .find_map(|fallback| {
-                        self.armor_geometry_for(&fallback.geometry.identifier, false)
-                            .map(|geometry| (fallback.geometry.identifier.as_ref(), geometry))
-                    })
-            });
-        let Some((geometry_identifier, geometry)) = geometry else {
-            // An external family may have no model for this owner. Keep its admitted startup draw.
-            if from_pack
-                && let Some(index) = source.startup
-                && let Some(catalog) = self.catalog.as_ref().map(Arc::clone)
+                return;
+            };
+            if selected.is_some()
+                && geometry_identifier != binding.geometry.identifier.as_ref()
+                && self.rigs.selected.insert(geometry.rig)
             {
-                self.push_armor(
-                    body,
+                let assets = if from_pack {
+                    &self.pack.as_ref().unwrap().assets
+                } else {
+                    &self.assets
+                };
+                if let Some(index) = find_geometry_index(assets, geometry_identifier)
+                    && let Some(mesh) =
+                        render_model::equipment_geometry(assets, index as usize, geometry.rig)
+                {
+                    self.pending.push(mesh);
+                }
+            }
+            let geometry = bones
+                .bends
+                .then(|| self.folded_armor(&geometry))
+                .flatten()
+                .unwrap_or(geometry);
+            let map = Arc::clone(
+                self.worn
+                    .armor_maps
+                    .entry((body_geometry, geometry.rig))
+                    .or_insert_with(|| geometry.on_body(&bones.names).into()),
+            );
+            let resolved = (
+                resolved::Mesh {
+                    rig: geometry.rig,
+                    location,
+                    artwork,
+                    texture: texture_index,
+                },
+                map,
+            );
+            if cacheable {
+                self.poses.resolved.remember_armor(
+                    cache_slot,
+                    selection,
                     bones,
-                    body_geometry,
-                    (slot, layer),
-                    item,
-                    pack::BindingSource {
-                        catalog,
-                        from_pack: false,
-                        index,
-                        startup: Some(index),
-                    },
-                    (equipment, animation, profile),
-                    layers,
+                    &resolved,
+                    self.poses.memo.frame,
                 );
             }
-            return;
+            resolved
         };
-        if selected.is_some()
-            && geometry_identifier != binding.geometry.identifier.as_ref()
-            && self.rigs.selected.insert(geometry.rig)
-        {
-            let assets = if from_pack {
-                &self.pack.as_ref().unwrap().assets
-            } else {
-                &self.assets
-            };
-            if let Some(index) = find_geometry_index(assets, geometry_identifier)
-                && let Some(mesh) =
-                    render_model::equipment_geometry(assets, index as usize, geometry.rig)
-            {
-                self.pending.push(mesh);
-            }
-        }
-        let geometry = bones
-            .bends
-            .then(|| self.folded_armor(&geometry))
-            .flatten()
-            .unwrap_or(geometry);
-        let map = Arc::clone(
-            self.worn
-                .armor_maps
-                .entry((body_geometry, geometry.rig))
-                .or_insert_with(|| geometry.on_body(&bones.names).into()),
-        );
         let tint = binding.color_mask_rgb(item.dye_rgb).map_or(0, pack_tint);
         let posed = selected
             .as_ref()
             .or_else(|| external.as_ref().and_then(|model| model.render.as_ref()));
         let poses = self.poses.armor_poses(body, layer, map, posed);
-        let mut presentation = layer_presentation(body, layer, geometry.rig, poses, location, tint);
+        let mut presentation =
+            layer_presentation(body, layer, mesh.rig, poses, mesh.location, tint);
         let legacy = profile == render_api::CombatVisuals::Legacy112;
         if legacy {
             presentation.submission.material = presentation
@@ -630,8 +673,8 @@ impl EquipmentRuntime {
                 trims::WornSource {
                     catalog: Arc::clone(catalog),
                     binding: index,
-                    artwork,
-                    texture: texture_index,
+                    artwork: mesh.artwork,
+                    texture: mesh.texture,
                 },
             );
         }
@@ -780,14 +823,7 @@ impl EquipmentRuntime {
                     paired: false,
                     hidden: &layer.hidden_bones,
                     scale: evaluated.axis_scale.map(|axis| axis * evaluated.scale),
-                    alpha: placement_cache::alpha(
-                        body,
-                        animation.rig.render,
-                        &evaluated,
-                        geometry_index,
-                        local.len(),
-                        input.frame_alpha,
-                    ),
+                    alpha: Some(input.frame_alpha),
                 },
                 |_, index| {
                     let local = &local[index];

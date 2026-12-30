@@ -594,6 +594,7 @@ impl HandCache {
             self.native_shown = None;
         } else if let Some(item) = main
             && Some(item.identifier.as_ref()) == rig.main_hand_equipped
+            && self.native_shown.as_ref() != Some(item)
         {
             self.native_shown = Some(item.clone());
         }
@@ -602,6 +603,7 @@ impl HandCache {
         }
         if let (Some(item), Some(equipped)) = (main, rig.java_equipped)
             && is_held(item, equipped)
+            && self.shown.as_ref() != Some(item)
         {
             self.shown = Some(item.clone());
         }
@@ -694,7 +696,9 @@ pub(super) fn hand_source(
     );
     let retained_equipment = ActorEquipmentInput {
         main: main.clone(),
-        ..equipment_input.clone()
+        off: equipment_input.off.clone(),
+        is_local_player: equipment_input.is_local_player,
+        ..Default::default()
     };
     let main_attachable_input = super::hand::attachable_hand_input(
         &retained_equipment,
@@ -749,31 +753,32 @@ pub(super) fn hand_source(
         let icon_fallback = main_selection
             .as_ref()
             .is_some_and(|selected| selected.uses_icon_fallback());
-        let attachable =
-            (!icon_fallback && retained == selected && java_draws_attachable(&item.identifier))
-                .then(|| {
-                    item_animation?;
-                    let use_ticks = if uses_offhand(item_animation.as_ref()) {
-                        0
-                    } else {
-                        use_clock(rig.hand[1].use_ticks, alpha, item_animation.as_ref()).0
-                    };
-                    let main_attachable_input = actor_animation::AttachableAnimationInput {
-                        animation_frame: java_bow_frame(use_ticks),
-                        ..main_attachable_input
-                    };
-                    cache.native_pose.apply(&mut inputs);
-                    let layer = equipment.first_person_selected_attachable(
-                        &inputs.presentation.submission,
-                        item,
-                        main_selection.as_ref()?,
-                        actor,
-                        &rig,
-                        main_attachable_input,
-                        Some(hand),
-                    );
-                    layer.ok()
-                });
+        let attachable = (main_selection.as_ref()?.has_model()
+            && retained == selected
+            && java_draws_attachable(&item.identifier))
+        .then(|| {
+            item_animation?;
+            let use_ticks = if uses_offhand(item_animation.as_ref()) {
+                0
+            } else {
+                use_clock(rig.hand[1].use_ticks, alpha, item_animation.as_ref()).0
+            };
+            let main_attachable_input = actor_animation::AttachableAnimationInput {
+                animation_frame: java_bow_frame(use_ticks),
+                ..main_attachable_input
+            };
+            cache.native_pose.apply(&mut inputs);
+            let layer = equipment.first_person_selected_attachable(
+                &inputs.presentation.submission,
+                item,
+                main_selection.as_ref()?,
+                actor,
+                &rig,
+                main_attachable_input,
+                Some(hand),
+            );
+            layer.ok()
+        });
         let mut layer = attachable.flatten().or_else(|| {
             let input = item_animation
                 .map(|input| {
@@ -820,7 +825,7 @@ pub(super) fn hand_source(
                 super::hand::attachable_hand_input(equipment_input, owner_equipment, input, true);
             let selected = equipment.select_held_item(item, actor, &rig, input, true);
             icon_fallback = selected.uses_icon_fallback();
-            if icon_fallback {
+            if !selected.has_model() {
                 return None;
             }
             cache.native_pose.apply(&mut inputs);

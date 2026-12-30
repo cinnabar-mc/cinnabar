@@ -139,7 +139,7 @@ impl PlacementCache {
                 .zip(local)
                 .all(|(a, b)| local_equal(*a, *b))
             && entry.owner.as_ref().is_none_or(|known| {
-                known.alpha == alpha.map(f32::to_bits)
+                (known.alpha.is_none() || known.alpha == alpha.map(f32::to_bits))
                     && known
                         .poses
                         .iter()
@@ -200,7 +200,11 @@ impl PlacementCache {
                 scale: scale.map(f32::to_bits),
                 paired,
                 owner: follows.then(|| OwnerFrame {
-                    alpha: alpha.map(f32::to_bits),
+                    // Matching endpoints and controller models keep this decision valid.
+                    // Fixed roots need neither a parent search nor a scan of the owner's poses.
+                    alpha: alpha
+                        .filter(|_| owner_changing(body, owner_layers))
+                        .map(f32::to_bits),
                     poses: owner.map(Arc::clone),
                 }),
                 poses: poses.clone(),
@@ -298,29 +302,6 @@ pub(super) fn owner_changing(
         })
 }
 
-/// Parent interpolation depends on frame time only for an attachment following changing owner
-/// bones: the body's, or those of a controller model in `owner_layers` a root may follow.
-pub(super) fn alpha(
-    body: &ActorRigSubmission,
-    owner_layers: &[actor_animation::RenderTextureLayer],
-    rig: &actor_animation::AttachableRigSnapshot<'_>,
-    geometry: u32,
-    count: usize,
-    alpha: f32,
-) -> Option<f32> {
-    (owner_changing(body, owner_layers)
-        && (0..count).any(|index| {
-            matches!(
-                rig.bone_parent(geometry, index),
-                Some(
-                    actor_animation::AttachableBoneParent::OwnerNamed(_)
-                        | actor_animation::AttachableBoneParent::BindingExpression
-                )
-            )
-        }))
-    .then_some(alpha)
-}
-
 /// Inputs after controller evaluation. Material, placement and glint still come from this draw.
 enum LayerPlan {
     Held(
@@ -380,11 +361,10 @@ impl PoseCaches {
             .attachments
             .layers
             .get_mut(&(body.input.identity.runtime_id, layer))?;
-        let LayerPlan::Held(index, _, Some(draw)) = &entry.plan else {
+        let LayerPlan::Held(index, display, Some(draw)) = &entry.plan else {
             return None;
         };
         if *index != hand
-            || !entry.follows(body)
             || draw.identifier != item.identifier
             || draw.metadata != item.metadata
             || draw.grip != item.grip
@@ -394,6 +374,16 @@ impl PoseCaches {
             || draw.enchanted != item.has_glint()
         {
             return None;
+        }
+        if !entry.follows(body) {
+            use render_model::equipment::attach_to_bone;
+            let previous = attach_to_bone(*body.input.previous_bones.get(hand)?, *display)?;
+            let current = attach_to_bone(*body.input.current_bones.get(hand)?, *display)?;
+            entry.result = self.memo.share(body, layer, [&[previous], &[current]]);
+            entry.owner = [
+                body.input.previous_bones.clone(),
+                body.input.current_bones.clone(),
+            ];
         }
         entry.frame = self.memo.frame;
         let mut layer = layer_presentation(

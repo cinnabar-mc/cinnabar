@@ -113,7 +113,7 @@ impl EquipmentRuntime {
         hand: JavaHand,
         input: actor_animation::AttachableAnimationInput<'_>,
     ) -> Option<FirstPersonItem> {
-        let (mesh, location, block, span) = self.held_mesh_with_use(item, input)?;
+        let (mesh, location, block, span) = self.hand_mesh(item, input)?;
         let camera = Self::java_item_camera(hand, block, item, input.main_hand_scale());
         let rest = [rest_bone([0.0; 3])];
         let poses = self

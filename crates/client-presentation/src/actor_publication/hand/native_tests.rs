@@ -292,6 +292,7 @@ pub(super) fn fixture_with_files(
                 entities.source_manifest_sha256(),
                 &[sprite],
                 &[
+                    "minecraft:apple",
                     "minecraft:bow",
                     "minecraft:compass",
                     "minecraft:diamond_sword",

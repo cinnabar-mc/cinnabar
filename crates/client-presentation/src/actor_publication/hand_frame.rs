@@ -62,13 +62,12 @@ pub(super) fn prepare(
         canonical_local.as_ref().and_then(|presentation| {
             let stream = stream?;
             let equipment = equipment.as_deref_mut()?;
-            let equipment_input = local_equipment(stream, local_runtime_id, &input.local_equipment);
             let (consume_ticks, item_animation) = hand_use;
             let motion = hand_motion.map_or(Mat4::IDENTITY, hand_motion_matrix);
             let reuse_key = super::hand_reuse::ReuseKey::new(
                 stream,
                 presentation,
-                &equipment_input,
+                &input.local_equipment,
                 equipment,
                 hand_use,
                 (partial_tick, aspect, java_mode, session),
@@ -95,6 +94,7 @@ pub(super) fn prepare(
                     source
                 });
             }
+            let equipment_input = local_equipment(stream, local_runtime_id, &input.local_equipment);
             let key = hand::source_key(stream, consume_ticks, item_animation, partial_tick);
             let samples_item_scale = stream
                 .authority()

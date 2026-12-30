@@ -491,36 +491,43 @@ pub(super) fn vanilla_hand_source(
             return None;
         }
         let mut icon_fallback = false;
-        let modern = item_animation.and_then(|mut render_input| {
-            render_input.frame_alpha = alpha;
-            let render_input =
-                attachable_hand_input(equipment_input, owner_equipment, render_input, index == 1);
-            let actor = stream.authority().actor(runtime_id)?;
-            let selection;
-            let (selected, selected_input) = if let Some(retained) =
-                main_selection.filter(|_| index == 0)
-            {
-                retained
-            } else {
-                selection = equipment.select_held_item(item, actor, &rig, render_input, java_mode);
-                (&selection, render_input)
-            };
-            icon_fallback = selected.uses_icon_fallback();
-            if icon_fallback {
-                return None;
-            }
-            let layer = equipment.first_person_selected_attachable(
-                &presentation.submission,
-                item,
-                selected,
-                actor,
-                &rig,
-                selected_input,
-                None,
-            );
-            hidden_items[index] = matches!(layer, Err(Undrawn::Hidden));
-            layer.ok()
-        });
+        // A camera-only pair has already ruled out an authored definition in either hand.
+        let modern = item_animation
+            .filter(|_| !unposed)
+            .and_then(|mut render_input| {
+                render_input.frame_alpha = alpha;
+                let render_input = attachable_hand_input(
+                    equipment_input,
+                    owner_equipment,
+                    render_input,
+                    index == 1,
+                );
+                let actor = stream.authority().actor(runtime_id)?;
+                let selection;
+                let (selected, selected_input) =
+                    if let Some(retained) = main_selection.filter(|_| index == 0) {
+                        retained
+                    } else {
+                        selection =
+                            equipment.select_held_item(item, actor, &rig, render_input, java_mode);
+                        (&selection, render_input)
+                    };
+                icon_fallback = selected.uses_icon_fallback();
+                if !selected.has_model() {
+                    return None;
+                }
+                let layer = equipment.first_person_selected_attachable(
+                    &presentation.submission,
+                    item,
+                    selected,
+                    actor,
+                    &rig,
+                    selected_input,
+                    None,
+                );
+                hidden_items[index] = matches!(layer, Err(Undrawn::Hidden));
+                layer.ok()
+            });
         if hidden_items[index] {
             return None;
         }
@@ -833,7 +840,9 @@ fn unmasked_source(
     let rendered = ActorEquipmentInput {
         main: cache
             .native_displayed_main(rig.main_hand_equipped, inputs.equipment_input.main.as_ref()),
-        ..inputs.equipment_input.clone()
+        off: inputs.equipment_input.off.clone(),
+        is_local_player: inputs.equipment_input.is_local_player,
+        ..Default::default()
     };
     if rendered.main.as_ref().map(|item| &item.identifier)
         != inputs

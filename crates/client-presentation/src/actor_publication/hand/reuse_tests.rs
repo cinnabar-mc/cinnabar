@@ -10,6 +10,10 @@ struct Frames {
     stream: WorldStream,
     entities: Arc<assets::RuntimeEntityAssets>,
     input: ActorEquipmentInput,
+    hand_use: (
+        Option<u32>,
+        Option<actor_animation::AttachableAnimationInput<'static>>,
+    ),
     params: SystemState<super::super::ActorFramePublication<'static, 'static>>,
 }
 
@@ -70,6 +74,7 @@ impl Frames {
             stream,
             entities,
             input,
+            hand_use: (None, None),
             params,
         }
     }
@@ -111,7 +116,7 @@ impl Frames {
                 predicted_eye: Some([0.0, 65.62, 0.0]),
                 predicted_feet: Some([0.0, 64.0, 0.0]),
                 local_equipment: (self.input.clone()).into(),
-                uses_offhand: false,
+                uses_offhand: self.hand_use.1.is_some_and(|timing| timing.off_hand),
                 swing_progress: swing,
                 renders_game: true,
                 hide_hand: false,
@@ -120,7 +125,7 @@ impl Frames {
                 custom_emote: None,
             },
             |_| {},
-            |_, _| (None, None),
+            |_, _| self.hand_use,
             self.params.get_mut(&mut self.world).unwrap(),
         );
     }
@@ -142,6 +147,14 @@ impl Frames {
             None,
             self.params.get_mut(&mut self.world).unwrap(),
         );
+    }
+
+    /// Geometry admissions reused across readiness frames, including fresh authored poses.
+    fn hits(&self) -> u64 {
+        self.world
+            .resource::<super::super::ActorFrameState>()
+            .hand_reuse
+            .readiness_hits
     }
 
     fn kept(&self) -> u64 {
@@ -684,7 +697,7 @@ fn a_swinging_hand_is_sampled_once_and_draws_the_same() {
             early.swing_frame(millis, swing.clone(), true);
             late.swing_frame(millis, swing, false);
             let context = format!("{main:?} {visuals:?} frame {frame}");
-            if main == Some("minecraft:diamond_sword") && matches!(frame, 3 | 5) {
+            if main == Some("minecraft:diamond_sword") && frame >= 2 {
                 assert_eq!(hits(&early), before_hits + 1, "{context}");
             }
             if frame >= 2 {
@@ -704,5 +717,107 @@ fn a_swinging_hand_is_sampled_once_and_draws_the_same() {
             assert_eq!(drawn.previous_bones, expected.previous_bones, "{context}");
             assert_eq!(drawn.current_bones, expected.current_bones, "{context}");
         }
+    }
+}
+
+/// The actual readiness owner must keep the sword usable while the second hand is animated.
+#[test]
+fn enchanted_sword_admission_survives_a_totem_and_an_authored_shield() {
+    for java in [false, true] {
+        let mut frames = Frames::new(Some("minecraft:diamond_sword"));
+        let mut user = ui::UserSettings::default();
+        user.gameplay.default_perspective = semantic_input::PerspectiveMode::FirstPerson;
+        user.video.java_animations = java;
+        frames
+            .world
+            .resource_mut::<crate::camera::CameraSettingsAuthority>()
+            .replace(2, &user)
+            .unwrap();
+        frames.input.main.as_mut().unwrap().enchanted = true;
+        frames.hand_use.1 = Some(actor_animation::AttachableAnimationInput {
+            first_person: true,
+            is_local_player: true,
+            ..Default::default()
+        });
+        for name in ["minecraft:totem_of_undying", "minecraft:shield"] {
+            let mut off = frames.input.main.clone().unwrap();
+            off.identifier = name.into();
+            off.grip = assets::item::grip::builtin_item_grip(name);
+            off.enchanted = false;
+            if name == "minecraft:shield" {
+                off.shield_pattern = Some(Arc::new(render_api::ShieldPattern {
+                    base: 15,
+                    layers: Arc::from([]),
+                }));
+            }
+            frames.input.off = Some(off);
+            let before = frames.reuses();
+            frames.frame(3, None);
+            assert_eq!(
+                frames.reuses(),
+                before,
+                "a changed stack must be reselected"
+            );
+            let hits = frames.hits();
+            frames.ready(4, None);
+            let state = frames.world.resource::<super::super::ActorFrameState>();
+            let source = state.hand_source.as_ref().unwrap();
+            assert!(state.hand_is_active());
+            assert_eq!(frames.hits(), hits + 1, "{name}, java={java}");
+            let sword = &source.items[0].as_ref().unwrap().0.presentation.submission;
+            assert_eq!(
+                sword.material.glint.texture,
+                render_model::GlintTexture::Item
+            );
+            let (layer, atlas) = source.items[1].as_ref().unwrap();
+            if name == "minecraft:shield" {
+                assert!(layer.ordinary_block.is_none());
+                assert_eq!(&atlas.rgba8.range(0, 3)[..], assets::banner::color_rgb(15));
+            } else {
+                assert_eq!(frames.reuses(), before + 1);
+            }
+            frames.finish(None);
+        }
+    }
+}
+
+/// Use timing moves the acting sprite while both ordinary meshes remain admitted.
+#[test]
+fn eating_updates_either_grip_and_reloading_artwork_invalidates_the_source() {
+    for off_hand in [false, true] {
+        let mut frames = Frames::new(Some("minecraft:apple"));
+        frames.input.off = frames.input.main.clone();
+        let mut poses = Vec::new();
+        for elapsed in [2, 3, 4] {
+            frames.hand_use = (
+                Some(32),
+                Some(actor_animation::AttachableAnimationInput {
+                    first_person: true,
+                    is_local_player: true,
+                    off_hand,
+                    use_elapsed_ticks: Some(elapsed),
+                    frame_alpha: 0.5,
+                    max_use_ticks: 32,
+                    ..Default::default()
+                }),
+            );
+            frames.ready(4, None);
+            let state = frames.world.resource::<super::super::ActorFrameState>();
+            let source = state.hand_source.as_ref().unwrap();
+            let layer = &source.items[usize::from(off_hand)].as_ref().unwrap().0;
+            poses.push(layer.presentation.submission.input.current_bones[0]);
+            frames.finish(None);
+        }
+        assert_ne!(poses[0], poses[2]);
+        assert_eq!((frames.reuses(), frames.hits()), (2, 2));
+        let artwork = frames
+            .world
+            .resource::<render_scene::ActorArtworkResource>()
+            .clone();
+        frames.world.insert_resource(artwork);
+        frames.frame(4, None);
+        assert_eq!((frames.reuses(), frames.hits()), (2, 2), "artwork reload");
+        frames.frame(4, None);
+        assert_eq!((frames.reuses(), frames.hits()), (3, 3));
     }
 }

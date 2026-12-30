@@ -91,7 +91,7 @@ impl EquipmentRuntime {
         profile: render_api::CombatVisuals,
         input: actor_animation::AttachableAnimationInput<'_>,
     ) -> Option<FirstPersonItem> {
-        let mesh = self.held_mesh_with_use(item, input)?;
+        let mesh = self.hand_mesh(item, input)?;
         self.first_person_item_from_mesh(body, item, hand, profile, input, mesh, |runtime| {
             runtime.held_mesh_dimensions(item, input)
         })
@@ -274,8 +274,53 @@ impl EquipmentRuntime {
             let (mesh, location, span) = self.held_icon_mesh(item)?;
             (mesh, location, false, span)
         } else {
-            self.held_mesh_with_use(item, input)?
+            self.hand_mesh(item, input)?
         };
+        let poses = self.offhand_poses(body, item, block, icon, input, consume)?;
+        Some(FirstPersonItem {
+            ordinary_block: Some(block),
+            presentation: push::held_glint(
+                layer_presentation(body, LAYER_OFF_HAND, mesh, poses, location, 0),
+                item,
+                span,
+            ),
+            camera_space: true,
+            alpha_mode: self.first_person_alpha_mode(item, block),
+            emitted_light: self.first_person_emitted_light(item, block),
+            overlays: Vec::new(),
+            pack_model: false,
+            java_camera: None,
+            java_normal_axis: bevy::math::Vec3::Z,
+        })
+    }
+
+    /// Repositions the retained offhand sprite using its own physics clock.
+    pub(crate) fn update_offhand_pose(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        input: actor_animation::AttachableAnimationInput<'_>,
+        consume: Option<(f32, f32, f32)>,
+        layer: &mut FirstPersonItem,
+    ) -> Option<bool> {
+        let poses = self.offhand_poses(body, item, layer.ordinary_block?, false, input, consume)?;
+        let draw = &mut layer.presentation.submission.input;
+        let unchanged = Arc::ptr_eq(&draw.previous_bones, &poses[0])
+            && Arc::ptr_eq(&draw.current_bones, &poses[1]);
+        [draw.previous_bones, draw.current_bones] = poses;
+        Some(unchanged)
+    }
+
+    /// Both initial and retained offhand draws apply consumption to the rest grip.
+    fn offhand_poses(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        block: bool,
+        icon: bool,
+        input: actor_animation::AttachableAnimationInput<'_>,
+        consume: Option<(f32, f32, f32)>,
+    ) -> Option<[RenderPose; 2]> {
         let equipped = item.grip.upright().unwrap_or(false);
         let bone = if block {
             super::super::first_person::offhand_pose(equipped, true)?
@@ -292,21 +337,7 @@ impl EquipmentRuntime {
             .poses
             .memo
             .share(body, FIRST_PERSON_OFFHAND_LAYER, [&[bone], &[bone]]);
-        Some(FirstPersonItem {
-            ordinary_block: Some(block),
-            presentation: push::held_glint(
-                layer_presentation(body, LAYER_OFF_HAND, mesh, poses, location, 0),
-                item,
-                span,
-            ),
-            camera_space: true,
-            alpha_mode: self.first_person_alpha_mode(item, block),
-            emitted_light: self.first_person_emitted_light(item, block),
-            overlays: Vec::new(),
-            pack_model: false,
-            java_camera: None,
-            java_normal_axis: bevy::math::Vec3::Z,
-        })
+        Some(poses)
     }
 
     /// Places a custom item's ordinary icon in the native offhand pose.
