@@ -98,7 +98,10 @@ impl WheelLayout {
 #[derive(Default)]
 pub struct EmoteScreen {
     screen: CachedScreen,
-    wheel: WheelLayout,
+    /// The layouts of the wheel and of the equip popup.
+    wheels: [WheelLayout; 2],
+    /// Whether the last frame drew the equip popup.
+    equipping: bool,
     frame: Option<EngineFrame>,
     pointer: Option<UiPoint>,
     input_mode: InputMode,
@@ -191,7 +194,7 @@ impl EmoteScreen {
         } else {
             instructions(
                 self.input_mode,
-                self.wheel.slot_count(),
+                self.wheels[0].slot_count(),
                 input.catalog_page,
                 input.equipping,
                 input.settings,
@@ -216,6 +219,7 @@ impl EmoteScreen {
         let mut renderers = [];
         let mut translated_frame = frame.with_renderers(&mut renderers);
         translated_frame.translate = &translate;
+        self.equipping = input.equipping;
         let screen = &mut self.screen;
         self.frame = engine.draw(art, &mut translated_frame, |env, root| {
             screen.render_with(
@@ -246,7 +250,7 @@ impl EmoteScreen {
                     f64::from((point.y() - frame.origin[1]) / frame.scale),
                 ];
                 let rect = [region.rect.x, region.rect.y, region.rect.w, region.rect.h];
-                return match self.wheel {
+                return match self.wheels[usize::from(self.equipping)] {
                     WheelLayout::Tiles => slot_at(rect, point),
                     WheelLayout::Slices(_) => wheel.slice_at_rect(rect, point),
                 }
@@ -279,9 +283,9 @@ impl EmoteScreen {
         self.input_mode = mode;
     }
 
-    /// The layout of the current packs' wheel.
-    pub fn wheel_layout(&self) -> WheelLayout {
-        self.wheel
+    /// The layouts of the current packs' wheel and of their equip popup, in that order.
+    pub fn wheel_layout(&self) -> [WheelLayout; 2] {
+        self.wheels
     }
 
     pub fn frame(&self) -> Option<&EngineFrame> {
@@ -293,11 +297,15 @@ impl EmoteScreen {
         self.pointer = None;
     }
 
-    /// Reads which wheel the packs now supply, before any input can reach its slots.
+    /// Reads which wheels the packs now supply, before any input can reach their slots.
     pub fn pack_changed(&mut self, engine: &FormEngine) {
-        let screen = json_ui::resolve(engine.catalog(), EMOTE_SCREEN, &context(engine.context()));
-        let wheel = screen.control.as_ref().and_then(find_wheel);
-        self.wheel = wheel.map_or_else(WheelLayout::default, WheelLayout::of);
+        let context = context(engine.context());
+        let layout = |reference| {
+            let screen = json_ui::resolve(engine.catalog(), reference, &context).control;
+            screen.as_ref().and_then(find_wheel).map(WheelLayout::of)
+        };
+        let wheel = layout(EMOTE_SCREEN).unwrap_or_default();
+        self.wheels = [wheel, layout(EMOTE_EQUIP_POPUP).unwrap_or(wheel)];
     }
 }
 

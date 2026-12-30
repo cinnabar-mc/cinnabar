@@ -216,7 +216,7 @@ fn a_four_slot_wheel_never_reaches_the_slots_it_hides() {
     let mut state = EmoteState::default();
     state.open();
     state.hover_slot(Some(6));
-    state.set_wheel_layout(WheelLayout::Slices(4));
+    state.set_wheel_layout([WheelLayout::Slices(4); 2]);
     assert_eq!(state.selected_slot(), None);
     let clockwise = [([0, -1], 0), ([1, 0], 1), ([0, 1], 2), ([-1, 0], 3)];
     let straight_across = [([1, 0], 1), ([0, -1], 0), ([0, 1], 2), ([-1, 0], 3)];
@@ -234,9 +234,28 @@ fn a_four_slot_wheel_never_reaches_the_slots_it_hides() {
         clips[4..].iter().copied().map(Some).collect::<Vec<_>>()
     );
     assert!(state.display_slots()[4..].iter().all(Option::is_none));
-    state.set_wheel_layout(WheelLayout::Tiles);
+    state.set_wheel_layout([WheelLayout::Tiles; 2]);
     state.open();
     assert_eq!(state.activate_slot(4, 0), Some(clips[4]));
+}
+
+#[test]
+fn a_slot_picked_on_a_larger_popup_is_not_selected_on_the_smaller_wheel() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    for leave in [UiAction::Cancel, UiAction::Accept] {
+        let mut state = EmoteState::default();
+        state.set_wheel_layout([WheelLayout::Slices(4), WheelLayout::Slices(8)]);
+        state.open();
+        state.change_emotes();
+        state.activate_slot(0, 0);
+        state.hover_slot(Some(7));
+        assert_eq!(state.selected_slot(), Some(7));
+        state.handle_action(leave, 0);
+        assert!(state.is_open() && !state.is_equipping());
+        assert_eq!(state.selected_slot(), None);
+        state.handle_action(UiAction::Navigate([1, 0]), 0);
+        assert_eq!(state.selected_slot(), Some(1));
+    }
 }
 
 #[test]
