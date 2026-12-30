@@ -20,6 +20,10 @@ pub mod text {
     pub const PAGE: &str = "Restore the settings on this page to their defaults.";
     pub const KEEPS_MAPPINGS: &str =
         "Restore this page's settings to their defaults. Mappings have their own reset.";
+    pub const KEEPS_PRIVACY: &str =
+        "Restore this page's settings to their defaults. Privacy choices stay as they are.";
+    pub const KEEPS_PACKS: &str =
+        "Restore this page's settings to their defaults. Your resource packs stay as they are.";
     pub const VIDEO: &str =
         "Restore every Video tab to its defaults. Appearance and Shaders stay as they are.";
     pub const EVERYTHING: &str = "All settings";
@@ -40,6 +44,12 @@ pub fn french(key: &str) -> Option<&'static str> {
         text::PAGE => "Rétablir les valeurs par défaut des réglages de cette page.",
         text::KEEPS_MAPPINGS => {
             "Rétablir les valeurs par défaut des réglages de cette page. Les attributions ont leur propre réinitialisation."
+        }
+        text::KEEPS_PRIVACY => {
+            "Rétablir les valeurs par défaut des réglages de cette page. Les choix de confidentialité ne changent pas."
+        }
+        text::KEEPS_PACKS => {
+            "Rétablir les valeurs par défaut des réglages de cette page. Vos packs de ressources ne changent pas."
         }
         text::VIDEO => {
             "Rétablir les valeurs par défaut de tous les onglets Vidéo. Apparence et Shaders ne changent pas."
@@ -64,10 +74,16 @@ pub enum SettingsGroup {
     Section(SettingSection),
     /// The settings of one Video tab.
     VideoTab(VideoTab),
-    /// Every setting but what the player shares and how the app updates, so that a broad reset
-    /// never turns sharing back on or changes the release channel.
     All,
 }
+
+/// Categories that only their own page resets, so that no other reset turns sharing back on or
+/// changes the release channel.
+const KEPT_SECTIONS: [SettingSection; 3] = [
+    SettingSection::Privacy,
+    SettingSection::Discord,
+    SettingSection::Updates,
+];
 
 impl SettingsGroup {
     pub const VIDEO: Self = Self::Section(SettingSection::Video);
@@ -77,19 +93,24 @@ impl SettingsGroup {
     pub const CHAT: Self = Self::Section(SettingSection::Chat);
     pub const DISCORD: Self = Self::Section(SettingSection::Discord);
 
-    /// Whether this group's reset restores `option`.
-    pub fn contains(self, option: &SettingDefinition) -> bool {
+    /// Whether `option` has a row on this group's page.
+    pub fn shows(self, option: &SettingDefinition) -> bool {
         let mut panels = option.section.iter().map(|(panel, _)| panel);
         match self {
             Self::Section(section) => panels.any(|panel| panel.section() == section),
             Self::VideoTab(tab) => panels.any(|panel| panel.video_tab() == Some(tab)),
-            Self::All => !panels.any(|panel| {
-                matches!(
-                    panel.section(),
-                    SettingSection::Privacy | SettingSection::Discord | SettingSection::Updates
-                )
-            }),
+            Self::All => true,
         }
+    }
+
+    /// Whether this group's reset restores `option`, which is every setting it shows but those
+    /// that also belong to one of the [`KEPT_SECTIONS`].
+    pub fn contains(self, option: &SettingDefinition) -> bool {
+        self.shows(option)
+            && KEPT_SECTIONS
+                .map(Self::Section)
+                .into_iter()
+                .all(|kept| self == kept || !kept.shows(option))
     }
 
     /// Returns the settings restored by this group, in registry order.
@@ -148,7 +169,7 @@ pub enum UndoAction {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Removed {
     values: Vec<OptionPreference>,
-    /// Mappings are valid only as a device's whole set, so each reset device returns whole.
+    /// Mappings are valid only as a device's whole set, so a device that lost any returns whole.
     keys: Vec<(bool, BTreeMap<String, u16>)>,
     /// The Graphics API revision before the reset, when the reset covered that setting.
     graphics_api_revision: Option<u64>,
@@ -157,7 +178,12 @@ pub struct Removed {
 impl Removed {
     /// Whether the reset found every setting and mapping already at its default.
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.keys.iter().all(|(_, keys)| keys.is_empty())
+        self.values.is_empty() && self.keys.is_empty()
+    }
+
+    /// The saved choices it removed.
+    pub fn choices(&self) -> &[OptionPreference] {
+        &self.values
     }
 }
 
@@ -187,14 +213,15 @@ impl SettingsOptions {
         }
         for gamepad in [false, true] {
             if reset.includes_mappings(gamepad) {
-                let keys = self.keys.clone();
+                let before = self.keys.clone();
                 self.reset_bindings(gamepad);
-                removed.keys.push((
-                    gamepad,
-                    keys.into_iter()
-                        .filter(|(name, _)| !self.keys.contains_key(name))
-                        .collect(),
-                ));
+                let keys: BTreeMap<_, _> = before
+                    .into_iter()
+                    .filter(|(name, _)| !self.keys.contains_key(name))
+                    .collect();
+                if !keys.is_empty() {
+                    removed.keys.push((gamepad, keys));
+                }
             }
         }
         removed
@@ -479,12 +506,9 @@ mod tests {
                 .is_empty()
         );
         for option in SETTINGS_OPTIONS {
-            let kept = option.section.iter().any(|(panel, _)| {
-                matches!(
-                    panel.section(),
-                    SettingSection::Privacy | SettingSection::Discord | SettingSection::Updates
-                )
-            });
+            let kept = KEPT_SECTIONS
+                .iter()
+                .any(|section| SettingsGroup::Section(*section).shows(option));
             let expected = if kept { &before } else { &defaults };
             assert_eq!(
                 options.option_preference(option.id.index()),
@@ -517,6 +541,47 @@ mod tests {
             for option in other.options() {
                 assert_eq!(options.value(option.id), before.value(option.id));
             }
+        }
+    }
+
+    /// General also shows the badge that tells others you use this client. Its reset once turned
+    /// that back on for a player who had opted out.
+    #[test]
+    fn only_privacy_resets_a_privacy_choice_shown_elsewhere() {
+        let id = SettingId::CinnabarVisible;
+        let general = SettingsGroup::Section(SettingSection::General);
+        assert!(general.shows(&id.definition()));
+        let mut options = SettingsOptions::default();
+        for id in [id, SettingId::PauseMenuOnFocusLost] {
+            change(&mut options, id);
+        }
+        let opted_out = options.value(id);
+        for group in [general, SettingsGroup::All] {
+            options.reset(Reset::Settings(group));
+            assert_eq!(options.value(id), opted_out, "{group:?}");
+        }
+        assert!(!options.modified(SettingId::PauseMenuOnFocusLost));
+        options.reset(Reset::Settings(SettingsGroup::Section(
+            SettingSection::Privacy,
+        )));
+        assert!(!options.modified(id));
+    }
+
+    /// Undo once cleared a device's mappings although the reset had found them at their defaults.
+    #[test]
+    fn undo_leaves_mappings_the_reset_did_not_touch() {
+        let mut options = SettingsOptions::default();
+        change(&mut options, SettingId::Gamma);
+        let removed = options.reset(Reset::Settings(SettingsGroup::All));
+        assert!(options.unbind_key(0));
+        let pad = super::super::BindingId::Jump.row(true).unwrap();
+        assert!(options.remap(pad, semantic_input::PhysicalControl::GamepadButton(3)));
+        let later = options.clone();
+        options.undo_reset(&removed);
+        assert!(options.modified(SettingId::Gamma));
+        for row in [0, pad] {
+            assert!(options.key_modified(row));
+            assert_eq!(options.key_control(row), later.key_control(row));
         }
     }
 
@@ -606,6 +671,8 @@ mod tests {
             text::DISMISS,
             text::PAGE,
             text::KEEPS_MAPPINGS,
+            text::KEEPS_PRIVACY,
+            text::KEEPS_PACKS,
             text::VIDEO,
             text::EVERYTHING,
             text::ALL,

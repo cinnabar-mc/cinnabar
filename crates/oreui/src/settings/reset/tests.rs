@@ -66,6 +66,17 @@ fn each_page_resets_itself_and_only_general_resets_everything() {
     assert!(!offers(&appearance, reset(SettingsGroup::VIDEO)));
     let general = settings_view("general_forced_index");
     assert!(offers(&general, reset(SettingsGroup::All)));
+    for (page, section) in [
+        ("general_forced_index", SettingSection::General),
+        ("creator_forced_index", SettingSection::Creator),
+        (
+            "global_texture_pack_forced_index",
+            SettingSection::GlobalTexturePack,
+        ),
+    ] {
+        let group = SettingsGroup::Section(section);
+        assert!(offers(&settings_view(page), reset(group)), "{page}");
+    }
     // Resetting this page could change the release channel.
     let updates = settings_view("cinnabar_updates_index");
     let group = SettingsGroup::Section(SettingSection::Updates);
@@ -90,6 +101,27 @@ fn counts_follow_the_page_and_the_whole_of_settings() {
     let (_, text) = screen(&view, size);
     assert!(text.contains("Modified(1)"), "{text}");
     assert!(!text.contains("Modified(2)"), "{text}");
+}
+
+/// A page counts what it shows, even a Privacy choice that its own reset leaves alone.
+#[test]
+fn every_page_with_settings_counts_its_changes() {
+    for (page, id) in [
+        ("general_forced_index", SettingId::CinnabarVisible),
+        ("cinnabar_updates_index", SettingId::ModAutoUpdate),
+        (
+            "global_texture_pack_forced_index",
+            SettingId::CustomPackHotbar,
+        ),
+        ("creator_forced_index", SettingId::CopyCoordinateUi),
+        ("cinnabar_privacy_index", SettingId::CountServerPlay),
+    ] {
+        let mut view = settings_view(page);
+        let default = id.definition().default;
+        set(&mut view, id, 1 - default);
+        let (_, text) = screen(&view, [1280.0, 4000.0]);
+        assert_eq!(text.matches("Modified(1)").count(), 2, "{page}: {text}");
+    }
 }
 
 /// The count names exactly the rows that pressing it lists.

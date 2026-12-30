@@ -759,13 +759,13 @@ impl Content<'_, '_> {
                 let action = |value| MenuAction::SettingsOption(index as u16, value);
                 let vsync = self.view.vsync_enabled();
                 let label = |value| slider_label(id, value, vsync, &|key| self.word(key));
-                let [shown, widest] = [value, stops.last().copied().unwrap_or(value)].map(label);
+                let ends = [stops.first(), stops.last()].map(|end| label(*end.unwrap_or(&value)));
                 star = self.slider_row(sliders::Slider {
                     id,
                     title: &title,
                     description: &description,
-                    shown,
-                    widest,
+                    shown: label(value),
+                    ends,
                     current: action(value),
                     fraction: slider_fraction(&stops, value),
                     marks: slider_marks(id, &stops),

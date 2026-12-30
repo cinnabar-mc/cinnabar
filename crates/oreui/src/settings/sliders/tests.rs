@@ -16,6 +16,10 @@ struct Row {
 
 fn row(view: &MenuView, id: SettingId, width: f32) -> Row {
     let mut track = None;
+    let translate = |key: &str| {
+        (key == "options.msaa.description")
+            .then(|| "How smooth the edges of blocks and other shapes look while you play.".into())
+    };
     let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
         let mut content = Content {
             canvas,
@@ -23,7 +27,7 @@ fn row(view: &MenuView, id: SettingId, width: f32) -> Row {
             span: [100.0, 100.0 + width],
             column_width: width,
             y: 100.0,
-            translate: &|_| None,
+            translate: &translate,
             nested: false,
         };
         content.option(id).unwrap();
@@ -133,16 +137,22 @@ fn typing_shows_the_draft_its_unit_and_the_range() {
     }
 }
 
-/// A longer value once wrapped the help text and moved the rail away from the pointer.
+/// A longer value once wrapped the help text and moved the rail away from the pointer. The
+/// longest is Unlimited at one end of the frame rate, but Off at the other end of MSAA.
 #[test]
 fn no_value_moves_the_rail_while_it_is_dragged() {
-    let id = SettingId::MaxFramerate;
     let mut view = MenuView::new(true, "Player".into());
-    for width in [240.0, 320.0, 400.0, 480.0, 560.0, 800.0] {
-        set(&mut view, id, 60);
-        let short = row(&view, id, width).track;
-        set(&mut view, id, FRAME_RATE_UNLIMITED);
-        assert_eq!(row(&view, id, width).track, short, "{width}");
+    for (id, values) in [
+        (SettingId::MaxFramerate, [60, FRAME_RATE_UNLIMITED]),
+        (SettingId::Msaa, [1, 8]),
+    ] {
+        for width in (240..=800).step_by(4) {
+            let [first, last] = values.map(|value| {
+                set(&mut view, id, value);
+                row(&view, id, width as f32).track
+            });
+            assert_eq!(first, last, "{id:?} at {width}");
+        }
     }
 }
 

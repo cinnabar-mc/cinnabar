@@ -106,6 +106,21 @@ fn a_digit_typed_over_a_focused_slider_opens_its_readout() {
     assert_eq!(frame_rate(&menu), 90);
 }
 
+/// The readout keeps focus after Enter or Tab, where typing again once did nothing.
+#[test]
+fn a_digit_typed_over_a_focused_readout_opens_it_again() {
+    let mut menu = menu();
+    menu.activate(READOUT);
+    menu.edit_text("60");
+    menu.activate_focused();
+    assert_eq!(menu.view().focused_action, Some(READOUT));
+    assert!(menu.type_slider_value("9"));
+    menu.edit_text("9");
+    menu.edit_text("5");
+    menu.activate_focused();
+    assert_eq!(frame_rate(&menu), 95);
+}
+
 #[test]
 fn the_gui_scale_can_be_typed() {
     let mut menu = menu();

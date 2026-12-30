@@ -2,7 +2,7 @@
 
 use super::super::focus;
 use super::super::icons::Icon;
-use super::super::theme::{self};
+use super::super::theme;
 use super::super::widgets::Variant;
 use super::{Content, bar::Offer, localization, services};
 use launcher::menu::{
@@ -36,6 +36,10 @@ pub(super) fn row(content: &mut Content<'_, '_>, group: SettingsGroup) -> Result
         SettingsGroup::Section(
             SettingSection::KeyboardAndMouse | SettingSection::ControllerAndSwitch,
         ) => (page, text::KEEPS_MAPPINGS.to_owned()),
+        SettingsGroup::Section(SettingSection::General) => (page, text::KEEPS_PRIVACY.to_owned()),
+        SettingsGroup::Section(SettingSection::GlobalTexturePack) => {
+            (page, text::KEEPS_PACKS.to_owned())
+        }
         SettingsGroup::ACCESSIBILITY => described("options.accessibility.resetSettings"),
         SettingsGroup::AUDIO => described("options.sound.resetSettings"),
         SettingsGroup::CHAT => described("chat.settings.reset"),

@@ -1,4 +1,5 @@
 mod favorite_star_tests;
+mod typed_value_tests;
 
 use bevy::{
     input::{

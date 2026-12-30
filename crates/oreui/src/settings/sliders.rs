@@ -32,9 +32,9 @@ pub(super) struct Slider<'a> {
     pub(super) title: &'a str,
     pub(super) description: &'a str,
     pub(super) shown: String,
-    /// The widest value, whose room the help text never takes, so that no value wraps it anew and
-    /// moves the rail under the pointer.
-    pub(super) widest: String,
+    /// The first and last stops' values. The help text never takes the wider one's room, so that
+    /// no value wraps it anew and moves the rail under the pointer.
+    pub(super) ends: [String; 2],
     pub(super) stops: Vec<MenuAction>,
     /// The live value, which may sit between two stops.
     pub(super) current: MenuAction,
@@ -61,8 +61,11 @@ impl Content<'_, '_> {
         });
         let description = range.as_deref().unwrap_or(slider.description);
         let readout = self.readout_width(&slider, typing)?;
-        let reserved = readout
-            .max(self.canvas.measure(&slider.widest, BODY)? + self.canvas.r(READOUT_PADDING));
+        let mut reserved = readout;
+        for end in &slider.ends {
+            let width = self.canvas.measure(end, BODY)? + self.canvas.r(READOUT_PADDING);
+            reserved = reserved.max(width);
+        }
         let width = (right - left - reserved - self.canvas.r(1.6)).max(1.0);
         // Keeps the rail in place when the range takes more or fewer lines than the help.
         let [help, shown] = [

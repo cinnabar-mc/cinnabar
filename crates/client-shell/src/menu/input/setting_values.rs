@@ -35,22 +35,29 @@ impl MenuRuntime {
         true
     }
 
-    /// Opens the focused slider's readout when a digit is typed over the slider.
-    pub(super) fn type_slider_value(&mut self, text: &str) -> bool {
-        if text.is_empty()
-            || !text.bytes().all(|byte| byte.is_ascii_digit())
+    /// The focused slider or readout, when `text` is a digit that starts typing its value.
+    pub(super) fn typed_slider(&self, text: Option<&str>) -> Option<SettingId> {
+        let digits = text.filter(|text| !text.is_empty())?;
+        if !digits.bytes().all(|byte| byte.is_ascii_digit())
             || self.nav.screen != MenuScreen::Settings
             || self.input_owner() != MenuInputOwner::Screen
             || self.preferences.settings.dropdown.is_some()
         {
-            return false;
+            return None;
         }
-        let slider = self
-            .focused_action()
-            .and_then(MenuAction::settings_slider_row)
-            .and_then(|row| SETTINGS_OPTIONS.get(usize::from(row)))
-            .filter(|option| matches!(option.kind, SettingKind::Slider | SettingKind::Host));
-        slider.is_some_and(|option| self.open_setting_value(MenuField::SettingValue(option.id)))
+        match self.focused_action()? {
+            MenuAction::SettingsValue(id) => Some(id),
+            action => SETTINGS_OPTIONS
+                .get(usize::from(action.settings_slider_row()?))
+                .filter(|option| matches!(option.kind, SettingKind::Slider | SettingKind::Host))
+                .map(|option| option.id),
+        }
+    }
+
+    /// Opens the focused slider's readout when a digit is typed over it.
+    pub(super) fn type_slider_value(&mut self, text: &str) -> bool {
+        self.typed_slider(Some(text))
+            .is_some_and(|id| self.open_setting_value(MenuField::SettingValue(id)))
     }
 
     /// Closes an open readout and applies its number; one without a number changes nothing.

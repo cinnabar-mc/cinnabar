@@ -615,7 +615,8 @@ fn creator(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         "menu.creator.tab.title",
         "",
     )?;
-    options(content, SettingPanel::CreatorCoordinates)
+    options(content, SettingPanel::CreatorCoordinates)?;
+    reset::row(content, SettingsGroup::Section(SettingSection::Creator))
 }
 
 /// Exposes the existing chat preferences and their shared reset route in the launcher.

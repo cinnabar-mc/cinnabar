@@ -26,7 +26,8 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<Option<Bounds>, Pain
         title: &title,
         description: &description,
         shown: format_number(&format, i32::from(percent.get())),
-        widest: format_number(&format, i32::from(GuiScalePercent::MAX)),
+        ends: [GuiScalePercent::MIN, GuiScalePercent::MAX]
+            .map(|percent| format_number(&format, i32::from(percent))),
         stops: (GuiScalePercent::MIN..=GuiScalePercent::MAX)
             .map(|percent| MenuAction::SettingsScale(GuiScalePercent::clamped(percent)))
             .collect(),

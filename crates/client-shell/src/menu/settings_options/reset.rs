@@ -21,10 +21,28 @@ pub(in crate::menu) struct UndoableReset {
     removed: Removed,
     /// Saved choices that lay beneath the session overrides it dropped.
     overrides: Vec<OptionPreference>,
-    video: SavedVideoSettings,
-    gui_scale_preference: Option<u8>,
+    /// The window mode, if the reset changed it.
+    fullscreen: Option<bool>,
+    /// The GUI scale and its fixed override, if the reset changed either.
+    gui_scale: Option<(ui::GuiScaleModifier, Option<u8>)>,
     /// The Graphics API revision, and the restart the player had put off.
     restart: (u64, Option<u64>),
+}
+
+impl UndoableReset {
+    /// The saved choice the reset replaced for the option at `index`.
+    fn saved(&self, index: usize) -> Option<OptionPreference> {
+        self.overrides
+            .iter()
+            .chain(self.removed.choices())
+            .find(|preference| preference.index() == index)
+            .copied()
+    }
+
+    /// Whether the reset replaced a saved Graphics API.
+    fn replaced_graphics_api(&self) -> bool {
+        self.saved(SettingId::GraphicsApi.index()).is_some()
+    }
 }
 
 impl MenuRuntime {
@@ -85,49 +103,71 @@ impl MenuRuntime {
         self.apply_reset(Reset::Settings(group));
     }
 
-    /// Restores the defaults `reset` covers and offers to undo it if anything changed.
+    /// Restores the defaults `reset` covers and offers to undo it. A reset that changes nothing
+    /// leaves the previous offer.
     pub(in crate::menu) fn apply_reset(&mut self, reset: Reset) {
         let restart = (
             self.preferences.settings_options.graphics_api_revision(),
             self.preferences.settings.renderer.answered,
         );
-        let video = self.video_preferences();
-        let gui_scale_preference = self.display.gui_scale_preference;
         let (overrides, removed) = self.clear_settings(reset);
-        self.restore_display(reset, SavedVideoSettings::default(), None);
-        self.preferences.settings.dropdown = None;
-        self.preferences.settings.key_remap = None;
-        let changed = !removed.is_empty()
-            || !overrides.is_empty()
-            || self.video_preferences() != video
-            || self.display.gui_scale_preference != gui_scale_preference;
-        self.preferences.undo = changed.then_some(UndoableReset {
+        let undo = UndoableReset {
             reset,
             removed,
             overrides,
-            video,
-            gui_scale_preference,
+            fullscreen: self.reset_fullscreen(reset),
+            gui_scale: self.reset_gui_scale(reset),
             restart,
-        });
-    }
-
-    /// Sets the window mode and GUI scale, which the host stores, where `reset` covers them.
-    fn restore_display(
-        &mut self,
-        reset: Reset,
-        video: SavedVideoSettings,
-        gui_scale_preference: Option<u8>,
-    ) {
-        if reset.restores(SettingId::GuiScale) {
-            self.display.gui_scale_preference = gui_scale_preference;
-            self.display.gui_scale = video.gui_scale;
+        };
+        self.preferences.settings.dropdown = None;
+        self.preferences.settings.key_remap = None;
+        if !undo.replaced_graphics_api() {
+            // The same restart still waits, under a new revision.
+            let revision = self.preferences.settings_options.graphics_api_revision();
+            self.renumber_restart_answer(restart.0, revision);
         }
-        if reset.restores(SettingId::FullScreen) {
-            self.activate_settings(MenuAction::SettingsFullscreen(video.fullscreen));
+        if !undo.removed.is_empty()
+            || !undo.overrides.is_empty()
+            || undo.fullscreen.is_some()
+            || undo.gui_scale.is_some()
+        {
+            self.preferences.undo = Some(undo);
         }
     }
 
-    /// Takes the last reset back, or stops offering to.
+    /// Leaves fullscreen if `reset` covers it, and returns the mode that replaced.
+    fn reset_fullscreen(&mut self, reset: Reset) -> Option<bool> {
+        let default = SavedVideoSettings::default().fullscreen;
+        let before = self.display.fullscreen;
+        let changed = reset.restores(SettingId::FullScreen) && before != default;
+        if changed {
+            self.activate_settings(MenuAction::SettingsFullscreen(default));
+        }
+        changed.then_some(before)
+    }
+
+    /// Restores the default GUI scale if `reset` covers it, and returns the scale that replaced.
+    fn reset_gui_scale(&mut self, reset: Reset) -> Option<(ui::GuiScaleModifier, Option<u8>)> {
+        let before = (self.display.gui_scale, self.display.gui_scale_preference);
+        let changed =
+            reset.restores(SettingId::GuiScale) && (before.1.is_some() || !before.0.is_default());
+        if changed {
+            self.display.gui_scale = SavedVideoSettings::default().gui_scale;
+            self.display.gui_scale_preference = None;
+        }
+        changed.then_some(before)
+    }
+
+    /// Keeps a restart put off when its Graphics API revision changes but its change does not.
+    fn renumber_restart_answer(&mut self, from: u64, to: u64) {
+        let answered = &mut self.preferences.settings.renderer.answered;
+        if *answered == Some(from) {
+            *answered = Some(to);
+        }
+    }
+
+    /// Takes the last reset back, or stops offering to. Later edits stay, except to what the reset
+    /// itself replaced.
     pub(in crate::menu) fn answer_undo(&mut self, action: UndoAction) {
         let Some(undo) = self.preferences.undo.take() else {
             return;
@@ -135,23 +175,55 @@ impl MenuRuntime {
         if action == UndoAction::Dismiss {
             return;
         }
-        let options = Arc::make_mut(&mut self.preferences.settings_options);
-        options.undo_reset(&undo.removed);
-        let (revision, answered) = undo.restart;
-        if options.graphics_api_revision() == revision {
-            self.preferences.settings.renderer.answered = answered;
+        self.undo_choices(&undo);
+        if let Some(fullscreen) = undo.fullscreen {
+            self.activate_settings(MenuAction::SettingsFullscreen(fullscreen));
         }
-        for preference in undo.overrides {
-            let overridden = |later: &OptionPreference| later.index() == preference.index();
-            if !self.preferences.session_overrides.iter().any(overridden) {
-                self.preferences.session_overrides.push(preference);
-            }
+        if let Some((gui_scale, fixed)) = undo.gui_scale {
+            self.display.gui_scale = gui_scale;
+            self.display.gui_scale_preference = fixed;
         }
-        self.restore_display(undo.reset, undo.video, undo.gui_scale_preference);
         self.preferences.settings.slider_selected = None;
         self.preferences.settings.dropdown = None;
         self.preferences.settings_dirty = true;
         self.preferences.settings_apply = true;
+    }
+
+    /// Restores the choices a reset replaced, beneath any session override in force now.
+    fn undo_choices(&mut self, undo: &UndoableReset) {
+        let options = Arc::make_mut(&mut self.preferences.settings_options);
+        let current = options.graphics_api_revision();
+        let in_force: Vec<_> = self
+            .preferences
+            .session_overrides
+            .iter()
+            .filter_map(|preference| options.option_preference(preference.index()))
+            .collect();
+        options.undo_reset(&undo.removed);
+        for preference in in_force {
+            options.restore_option_preference(preference);
+        }
+        let returned = options.graphics_api_revision();
+        let overrides = &mut self.preferences.session_overrides;
+        for preference in overrides.iter_mut() {
+            if let Some(saved) = undo.saved(preference.index()) {
+                *preference = saved;
+            }
+        }
+        for preference in &undo.overrides {
+            if !overrides
+                .iter()
+                .any(|later| later.index() == preference.index())
+            {
+                overrides.push(*preference);
+            }
+        }
+        let (revision, answered) = undo.restart;
+        if !undo.replaced_graphics_api() {
+            self.renumber_restart_answer(current, returned);
+        } else if returned == revision {
+            self.preferences.settings.renderer.answered = answered;
+        }
     }
 }
 
@@ -404,5 +476,142 @@ mod tests {
         assert_eq!(menu.preferences.settings_options.value(gamma), 90);
         menu.set_session_option(gamma, None);
         assert_eq!(menu.preferences.settings_options.value(gamma), 20);
+    }
+
+    /// Undo once returned the window mode and GUI scale to where they were before the reset, even
+    /// if the reset had not changed them.
+    #[test]
+    fn undo_keeps_later_edits_to_what_the_reset_left_alone() {
+        let mut menu = MenuRuntime::new(true, 2, "Steve".into());
+        menu.activate(MenuAction::Navigate(launcher::menu::MenuScreen::Settings));
+        menu.set_gui_scale_percent(ui::GuiScalePercent::DEFAULT);
+        menu.set_named_option(SettingId::FieldOfView, 80);
+        reset(&mut menu, SettingsGroup::All);
+        let percent = ui::GuiScalePercent::new(150).unwrap();
+        menu.activate(MenuAction::SettingsScale(percent));
+        menu.activate(MenuAction::SettingsFullscreen(true));
+        assert!(Arc::make_mut(&mut menu.preferences.settings_options).unbind_key(0));
+        menu.activate(UNDO);
+        let view = menu.view();
+        assert_eq!(view.settings_options.value(SettingId::FieldOfView), 80);
+        assert_eq!(view.gui_scale_percent, percent);
+        assert!(view.fullscreen);
+        assert!(view.settings_options.key_modified(0));
+    }
+
+    #[test]
+    fn a_reset_that_changes_nothing_keeps_the_earlier_offer() {
+        let mut menu = changed();
+        reset(&mut menu, SettingsGroup::VIDEO);
+        reset(&mut menu, SettingsGroup::CHAT);
+        assert_eq!(
+            menu.view().settings.undo,
+            Some(Reset::Settings(SettingsGroup::VIDEO))
+        );
+        menu.activate(UNDO);
+        assert_eq!(
+            menu.preferences
+                .settings_options
+                .value(SettingId::FieldOfView),
+            80
+        );
+    }
+
+    /// Windows settings that run Vulkan while a chosen DirectX 12 waits for a restart.
+    fn waiting() -> MenuRuntime {
+        use launcher::{
+            graphics_backend::{Backend, Platform},
+            menu::settings_options::restart::RendererState,
+        };
+        let mut menu = MenuRuntime::new(true, 2, "Steve".into())
+            .with_renderer_state(Some(RendererState::new(Backend::Vulkan, None, 0, false)));
+        Arc::make_mut(&mut menu.preferences.settings_options).set_platform(Platform::Windows);
+        menu.activate(MenuAction::Navigate(launcher::menu::MenuScreen::Settings));
+        menu.activate(MenuAction::SettingsOption(
+            SettingId::GraphicsApi.index() as u16,
+            Backend::Dx12 as i32 + 1,
+        ));
+        menu
+    }
+
+    /// Undoing a sound reset once asked again about a restart put off in the meantime.
+    #[test]
+    fn undoing_an_unrelated_reset_keeps_a_restart_put_off() {
+        use launcher::menu::settings_options::restart::RestartAction;
+        const LATER: MenuAction = MenuAction::SettingsRestart(RestartAction::Later);
+        let mut menu = waiting();
+        menu.set_named_option(SettingId::MainVolume, 30);
+        reset(&mut menu, SettingsGroup::AUDIO);
+        assert!(menu.view().unanswered_restart().is_some());
+        menu.activate(LATER);
+        menu.activate(UNDO);
+        assert_eq!(
+            menu.preferences
+                .settings_options
+                .value(SettingId::MainVolume),
+            30
+        );
+        assert!(menu.view().pending_restart().is_some());
+        assert_eq!(menu.view().unanswered_restart(), None);
+        // A choice made between a reset and its undo keeps its own answer.
+        reset(&mut menu, SettingsGroup::AUDIO);
+        menu.activate(MenuAction::SettingsOption(
+            SettingId::GraphicsApi.index() as u16,
+            launcher::graphics_backend::Backend::Gl as i32 + 1,
+        ));
+        menu.activate(LATER);
+        menu.activate(UNDO);
+        assert!(menu.view().pending_restart().is_some());
+        assert_eq!(menu.view().unanswered_restart(), None);
+    }
+
+    /// Resetting Video renumbers a waiting return to Auto, which once asked about it again.
+    #[test]
+    fn a_reset_that_keeps_the_graphics_api_keeps_its_restart_put_off() {
+        use launcher::{
+            graphics_backend::{Backend, Platform},
+            menu::settings_options::restart::{RendererState, RestartAction},
+        };
+        let vulkan = Some(Backend::Vulkan);
+        let mut menu = MenuRuntime::new(true, 2, "Steve".into())
+            .with_renderer_state(Some(RendererState::new(Backend::Vulkan, vulkan, 0, false)));
+        Arc::make_mut(&mut menu.preferences.settings_options).set_platform(Platform::Windows);
+        menu.activate(MenuAction::Navigate(launcher::menu::MenuScreen::Settings));
+        menu.activate(MenuAction::SettingsResetOption(SettingId::GraphicsApi));
+        menu.activate(MenuAction::SettingsRestart(RestartAction::Later));
+        menu.set_named_option(SettingId::FieldOfView, 80);
+        reset(&mut menu, SettingsGroup::VIDEO);
+        for undone in [false, true] {
+            if undone {
+                menu.activate(UNDO);
+            }
+            assert!(menu.view().pending_restart().is_some(), "undone: {undone}");
+            assert_eq!(menu.view().unanswered_restart(), None, "undone: {undone}");
+        }
+    }
+
+    /// A camera script that hid the hand after a reset once made Undo forget the saved choice.
+    #[test]
+    fn undo_restores_the_saved_choice_beneath_a_later_override() {
+        let id = SettingId::HideHand;
+        for beneath in [false, true] {
+            let mut menu = changed();
+            menu.set_named_option(id, 1);
+            if beneath {
+                // An override that the reset itself drops hides the same saved choice.
+                menu.set_session_option(id, Some(0));
+            }
+            reset(&mut menu, SettingsGroup::VIDEO);
+            menu.set_session_option(id, Some(0));
+            menu.activate(UNDO);
+            assert_eq!(
+                menu.preferences.settings_options.value(id),
+                0,
+                "the override in force stays"
+            );
+            assert_eq!(menu.persistent_settings().value(id), 1);
+            menu.set_session_option(id, None);
+            assert_eq!(menu.preferences.settings_options.value(id), 1);
+        }
     }
 }

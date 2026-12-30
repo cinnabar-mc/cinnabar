@@ -154,9 +154,9 @@ impl MenuView {
             .count()
     }
 
-    /// How many of `group`'s settings differ from their defaults.
+    /// How many of the settings `group` shows differ from their defaults.
     pub fn modified_in(&self, group: SettingsGroup) -> usize {
-        self.count_modified(group.options())
+        self.count_modified(SETTINGS_OPTIONS.iter().filter(|option| group.shows(option)))
     }
 
     /// How many of one device's mappings, command macros included, differ from their defaults.
@@ -173,7 +173,7 @@ impl MenuView {
 
     /// Everything the Modified filter lists.
     pub fn modified_total(&self) -> usize {
-        self.count_modified(SETTINGS_OPTIONS.iter())
+        self.modified_in(SettingsGroup::All)
             + self.modified_mappings(false)
             + self.modified_mappings(true)
     }

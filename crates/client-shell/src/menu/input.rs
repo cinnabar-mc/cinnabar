@@ -71,7 +71,6 @@ pub struct GuiScaleDrag {
     server_list_touch: Option<u64>,
     scroll_touch: Option<u64>,
     menu_touch: Option<u64>,
-    #[cfg(target_os = "ios")]
     outside_field_tap: Option<(u64, u64)>,
     editor_touch: Option<touch_editor::Capture>,
     editor_mode: bool,
@@ -535,7 +534,7 @@ pub fn drive_menu_input(
     crate::physical_input::release_cursor(&mut cursor);
     // The join request popup takes the keyboard from any box focused beneath it.
     if menu.join_request_prompted() {
-        menu.text.field = None;
+        menu.leave_field();
     }
     let native_settings = presentation.uses_oreui_settings();
     let cursor_position = window.cursor_position();
@@ -698,7 +697,7 @@ pub fn drive_menu_input(
         &presentation,
         pointer,
         pointer_pressed,
-        pointer_just_pressed,
+        pointer_just_pressed && !on_scrollbar,
         gui_scale_drag.touch_slider.is_some() || gui_scale_drag.touch_holds_gui_scale(),
         native_settings,
     );
@@ -881,9 +880,10 @@ pub fn drive_menu_input(
                 if input.repeat => {}
             KeyCode::Space if input.repeat && !menu.has_focused_field() => {}
             KeyCode::Escape => gui_scale_drag.back_from_input(&mut menu, &mut presentation),
-            // A Menu Cancel key goes back like Escape unless a field takes typed keys.
+            // A Menu Cancel key goes back like Escape unless a field or slider takes typed keys.
             key if !input.repeat
                 && !menu.has_focused_field()
+                && menu.typed_slider(input.text.as_deref()).is_none()
                 && crate::menu::settings_options::control_bindings::menu_cancel_key(
                     Some(&*menu),
                     key,

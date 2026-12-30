@@ -20,6 +20,8 @@ pub(super) struct SettingsInput {
     pub(super) actions: Vec<MenuAction>,
     pub(super) geometry: SettingsFocusGeometry,
     pub(super) slider_drag: Option<u16>,
+    /// The stop a held slider was grabbed on, until the pointer reaches another one.
+    pub(super) slider_rest: Option<MenuAction>,
     pub(super) shader_slider_drag: Option<(u32, u16, u16)>,
 }
 

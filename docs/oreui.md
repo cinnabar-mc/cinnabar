@@ -7,9 +7,10 @@ Press Ctrl+F to search. Select a result’s path to jump to its category, or adj
 Hover over a setting or focus it to reveal its star. On touchscreens the star is always visible.
 Select the star to add the setting to Favorites. Saved stars stay gold until you select them again.
 Modified (N) counts the changed settings and bindings and lists them, each with an arrow to
-restore its default. Each category and Video tab resets on its own, and General resets
-everything except Privacy, Discord and update choices. A bar offers to undo the last reset
-until you dismiss it or leave Settings.
+restore its default. Each category except Updates, and each Video tab, resets on its own.
+General also resets everything except Privacy, Discord and update choices, and only Privacy
+resets its own choices where another page shows them too. A bar offers to undo the last reset
+that changed something until you dismiss it or leave Settings.
 Press the value beside a slider, or type digits while the slider has focus, to enter an exact
 number. Enter or leaving the box applies it, and Escape cancels.
 Favorites live in the `.cinnabar-favorites` directory
