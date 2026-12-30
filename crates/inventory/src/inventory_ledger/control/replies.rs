@@ -65,7 +65,9 @@ impl PlayerInventoryLedger {
                 self.controls
                     .personal
                     .confirmed
-                    .filter(|window| window.window_id == window_id)
+                    .filter(|window| {
+                        super::super::helpers::same_window_id(window.window_id, window_id)
+                    })
                     .map(|window| window.generation)
             })
             .unwrap_or_else(|| {
@@ -127,7 +129,9 @@ impl PlayerInventoryLedger {
         for kind in [ControlKind::Personal, ControlKind::Storage] {
             let Some(window) = self.controls.state(kind).server_window().filter(|window| {
                 window.virtual_session_id.is_none()
-                    && close.container.window_id == Some(window.window_id)
+                    && close.container.window_id.is_some_and(|id| {
+                        super::super::helpers::same_window_id(id, window.window_id)
+                    })
                     && close.window_type == window.window_type
             }) else {
                 continue;

@@ -907,7 +907,11 @@ fn raw_window_id(value: u8) -> Result<i32, InventoryPacketError> {
 }
 
 fn raw_window_id_varint(value: i32) -> Result<i32, InventoryPacketError> {
-    Ok(value)
+    if matches!(value, 128..=255) {
+        Ok(i32::from(i8::from_ne_bytes([value as u8])))
+    } else {
+        Ok(value)
+    }
 }
 
 fn raw_container_slot(value: ContainerEnumName) -> Result<u8, InventoryPacketError> {
@@ -920,6 +924,9 @@ fn raw_window_type(value: u8) -> Result<i8, InventoryPacketError> {
 
 #[cfg(test)]
 mod empty_slot_tests;
+
+#[cfg(test)]
+mod high_bit_window_tests;
 
 #[cfg(test)]
 mod tests {

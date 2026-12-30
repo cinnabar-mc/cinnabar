@@ -397,12 +397,16 @@ impl PlayerInventoryLedger {
         if matches!(self.personal, Some(super::PersonalWindow::Open { .. })) {
             return;
         }
-        // Servers may repeat an open without sending the already-known chest contents again.
+        // Servers and menu plugins (e.g. InvMenu hoppers/containers) may repeat an open
+        // without sending the already-known container contents again.
         if self.storage.as_ref().is_some_and(|storage| {
             !storage.closing
-                && storage.kind == protocol::WindowKind::Storage
+                && storage.kind != protocol::WindowKind::Lectern
                 && storage.window_id != protocol::DYNAMIC_STORAGE_WINDOW_ID
-                && open.container.window_id == Some(storage.window_id)
+                && open
+                    .container
+                    .window_id
+                    .is_some_and(|id| super::helpers::same_window_id(id, storage.window_id))
                 && open.window_type == storage.window_type
                 && open.position == storage.position
                 && open.runtime_entity_id == storage.actor_unique_id
@@ -422,10 +426,16 @@ impl PlayerInventoryLedger {
             open.runtime_entity_id,
             None,
         );
-        // A named window shows its fixed cells before any content arrives.
-        if let Some(protocol::OpenCells::Named { lengths, .. }) = kind.open_cells() {
-            self.confirmed
-                .ensure_storage(lengths.iter().copied().min().unwrap_or(0));
+        // Fixed-size storage and named windows show their cells before any content arrives.
+        match kind.open_cells() {
+            Some(protocol::OpenCells::Named { lengths, .. }) => {
+                self.confirmed
+                    .ensure_storage(lengths.iter().copied().min().unwrap_or(0));
+            }
+            Some(protocol::OpenCells::Generic(&[fixed])) => {
+                self.confirmed.ensure_storage(fixed);
+            }
+            Some(protocol::OpenCells::Generic(_)) | None => {}
         }
         if cancelled {
             self.request_storage_close();

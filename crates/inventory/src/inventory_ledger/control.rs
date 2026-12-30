@@ -129,7 +129,9 @@ impl WindowControls {
                 ControlRequest::Close(window) => {
                     match (target.virtual_session_id, window.virtual_session_id) {
                         (Some(a), Some(b)) => a == b,
-                        (None, None) => window.window_id == target.window_id,
+                        (None, None) => {
+                            super::helpers::same_window_id(window.window_id, target.window_id)
+                        }
                         _ => false,
                     }
                 }
@@ -146,7 +148,9 @@ impl WindowControls {
                 self.state(*kind).sent.is_some_and(|sent| {
                     matches!(sent.request, ControlRequest::Close(window)
                         if window.virtual_session_id.is_none()
-                            && close.container.window_id == Some(window.window_id)
+                            && close.container.window_id.is_some_and(|id| {
+                                super::helpers::same_window_id(id, window.window_id)
+                            })
                             && (close.window_type == window.window_type
                                 || close.window_type == protocol::NO_CONTAINER_WINDOW_TYPE))
                 })

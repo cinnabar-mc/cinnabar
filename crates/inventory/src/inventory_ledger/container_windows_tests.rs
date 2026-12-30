@@ -1,0 +1,123 @@
+use std::sync::Arc;
+
+use protocol::{
+    ContainerIdentity, ContainerOpenEvent, InventoryContentEvent, InventoryEvent,
+    InventorySlotEvent, NetworkItemStack, SlotIdentity, VirtualContainerOpenEvent,
+};
+
+use super::*;
+
+#[test]
+fn high_bit_windows_and_generic_containers_open_and_reject_oob_slots() {
+    // 1. Mismatched high-bit wire IDs (-126 from u8=130 vs +130 from VarUInt=130).
+    let mut ledger = ledger_with_slot_zero();
+    ledger.apply(&InventoryEvent::Open(ContainerOpenEvent {
+        container: ContainerIdentity::window(-126),
+        window_type: GENERIC_STORAGE_WINDOW_TYPE,
+        position: [0, 64, 0],
+        runtime_entity_id: -1,
+    }));
+    let mut slots = vec![NetworkItemStack::empty(); SMALL_STORAGE_SLOT_COUNT];
+    slots[0] = stack(55, 4);
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(130),
+        slots: Arc::from(slots),
+        storage_item: NetworkItemStack::empty(),
+    }));
+    assert_eq!(ledger.storage_slot_count(), Some(SMALL_STORAGE_SLOT_COUNT));
+    assert_eq!(ledger.storage_stack(0), Some(&stack(55, 4)));
+
+    // An out-of-range InventorySlot after InventoryContent must be skipped, never resize 27 -> 54.
+    let skips_before = ledger.skipped_unknown_containers();
+    ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity::window(130),
+            slot: 30,
+        },
+        stack: stack(56, 1),
+        storage_item: None,
+    }));
+    assert_eq!(ledger.storage_slot_count(), Some(SMALL_STORAGE_SLOT_COUNT));
+    assert_eq!(ledger.skipped_unknown_containers(), skips_before + 1);
+
+    // 2. Fixed-size OpenCells::Generic (Hopper) pre-allocates 5 cells but waits for content/slot.
+    let mut hopper = ledger_with_slot_zero();
+    hopper.apply(&InventoryEvent::Open(ContainerOpenEvent {
+        container: ContainerIdentity::window(4),
+        window_type: protocol::WINDOW_TYPE_HOPPER,
+        position: [1, 64, 1],
+        runtime_entity_id: -1,
+    }));
+    assert_eq!(hopper.storage_slot_count(), None);
+    assert!(!hopper.screen_accepts_gestures());
+    hopper.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity::window(4),
+            slot: 2,
+        },
+        stack: stack(66, 1),
+        storage_item: None,
+    }));
+    assert_eq!(hopper.storage_slot_count(), Some(5));
+    assert!(hopper.screen_accepts_gestures());
+    assert_eq!(hopper.storage_stack(2), Some(&stack(66, 1)));
+
+    // 3. Chest populated only via InventorySlot without prior InventoryContent opens cleanly,
+    // while slots past MAX_GENERIC_STORAGE_SLOTS are skipped.
+    let mut slot_chest = ledger_with_slot_zero();
+    slot_chest.apply(&InventoryEvent::Open(ContainerOpenEvent {
+        container: ContainerIdentity::window(5),
+        window_type: GENERIC_STORAGE_WINDOW_TYPE,
+        position: [2, 64, 2],
+        runtime_entity_id: -1,
+    }));
+    slot_chest.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity::window(5),
+            slot: u16::try_from(protocol::MAX_GENERIC_STORAGE_SLOTS).unwrap(),
+        },
+        stack: stack(76, 1),
+        storage_item: None,
+    }));
+    assert_eq!(slot_chest.storage_slot_count(), None);
+    slot_chest.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity::window(5),
+            slot: 3,
+        },
+        stack: stack(77, 2),
+        storage_item: None,
+    }));
+    assert_eq!(
+        slot_chest.storage_slot_count(),
+        Some(SMALL_STORAGE_SLOT_COUNT)
+    );
+    assert_eq!(slot_chest.storage_stack(3), Some(&stack(77, 2)));
+
+    // 4. Closing storage ignores late slot updates without resizing.
+    let closing_skips = ledger.skipped_unknown_containers();
+    ledger.begin_storage_click(0).unwrap();
+    assert!(ledger.mark_transport_enqueued(10));
+    ledger.request_storage_close();
+    ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity::window(130),
+            slot: 1,
+        },
+        stack: stack(88, 1),
+        storage_item: None,
+    }));
+    assert_eq!(ledger.skipped_unknown_containers(), closing_skips + 1);
+    assert!(ledger.storage_stack(1).is_none());
+
+    // 5. High-bit virtual containers admit signed window IDs (-126 from wire 130).
+    let mut virtual_ledger = ledger_with_slot_zero();
+    virtual_ledger.apply(&InventoryEvent::VirtualOpen(VirtualContainerOpenEvent {
+        container: ContainerIdentity::window(-126),
+        session_id: 7,
+        title: Arc::from("Menu"),
+        slots: Arc::from(vec![stack(91, 1)]),
+    }));
+    assert_eq!(virtual_ledger.virtual_container_title(), Some("Menu"));
+    assert_eq!(virtual_ledger.storage_stack(0), Some(&stack(91, 1)));
+}

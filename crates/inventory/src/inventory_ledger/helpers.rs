@@ -206,6 +206,14 @@ pub(super) const fn valid_raw_window_id(window_id: i32) -> bool {
     matches!(window_id, -128..=255)
 }
 
+/// Compares container window IDs while treating signed `i8` and unsigned `u8` forms identically.
+pub(super) const fn same_window_id(left: i32, right: i32) -> bool {
+    left == right
+        || (matches!(left, -128..=255)
+            && matches!(right, -128..=255)
+            && (left as u8) == (right as u8))
+}
+
 pub(super) const fn valid_storage_window_id(window_id: i32) -> bool {
     window_id != 0 && valid_raw_window_id(window_id)
 }
