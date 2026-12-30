@@ -129,7 +129,7 @@ impl Layer {
             let blink = f32::from(closed(now));
             (self.image.uv_offset(0.0, blink) * self.image.frames as f32) as u32
         } else {
-            let now = clock.steps_until(0, 1, |now| self.next_scroll(now));
+            let now = clock.steps_until(0, 1, next_scroll);
             self.scroll_index(now)
         };
         let side = self.art.width / self.columns;
@@ -139,32 +139,38 @@ impl Layer {
         icon
     }
 
-    /// Keep the actor's floating-point frame selection, including at long session times.
+    /// The cell a scrolling strip draws at `millis`.
     fn scroll_index(&self, millis: u64) -> u32 {
-        let offset = self.image.uv_offset((millis as f64 / 1_000.0) as f32, 0.0);
+        let offset = self.image.uv_offset(life_seconds(millis), 0.0);
         (offset * self.image.frames as f32) as u32
     }
+}
 
-    /// Bracket the next cell change, then find its first millisecond without copying the
-    /// actor's playback rate. A scrolling strip has at least two equally timed cells.
-    fn next_scroll(&self, now: u64) -> Option<u64> {
-        let current = self.scroll_index(now);
-        let mut span = 1;
-        while self.scroll_index(now.checked_add(span)?) == current {
-            span = span.checked_mul(2)?;
-        }
-        let mut low = now + span / 2;
-        let mut high = now + span;
-        while high - low > 1 {
-            let mid = low + (high - low) / 2;
-            if self.scroll_index(mid) == current {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        Some(high)
+/// Keep the actor's floating-point frame selection, including at long session times.
+fn life_seconds(millis: u64) -> f32 {
+    (millis as f64 / 1_000.0) as f32
+}
+
+/// Bracket the next frame, then find its first millisecond without copying the actor's playback
+/// rate. The count is not wrapped: a short strip can return to its cell within one bracket.
+fn next_scroll(now: u64) -> Option<u64> {
+    let played = |millis| SkinAnimation::frames_played(life_seconds(millis));
+    let current = played(now);
+    let mut span = 1;
+    while played(now.checked_add(span)?) == current {
+        span = span.checked_mul(2)?;
     }
+    let mut low = now + span / 2;
+    let mut high = now + span;
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        if played(mid) == current {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    Some(high)
 }
 
 /// Tiles long strips before fitting them to the art page, preserving every frame boundary.
@@ -208,4 +214,53 @@ fn grid(image: &SkinAnimation) -> Option<(Artwork, u32)> {
         },
     };
     Some((art, columns))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// After days of play, rounding leaves some frames shorter than the search's last bracket.
+    /// Holding past one would skip it.
+    #[test]
+    fn a_two_frame_scroll_holds_only_until_its_next_frame_after_days_of_play() {
+        let image = SkinAnimation {
+            kind: SkinAnimationKind::Body32,
+            width: 1,
+            height: 2,
+            rgba8: Arc::from([255; 8]),
+            frames: 2,
+            blinking: false,
+        };
+        let (art, columns) = grid(&image).unwrap();
+        let layer = Layer {
+            key: String::new(),
+            art,
+            vertices: Vec::new(),
+            image,
+            columns,
+        };
+        let icon = IconRef {
+            color_mask: None,
+            page: 0,
+            uv: [0; 4],
+            glint: false,
+        };
+        let next_frame = |now: u64| {
+            let clock = FrameClock::new(now);
+            let shown = layer.frame(icon, &clock);
+            let change = (now + 1..)
+                .find(|&ms| layer.frame(icon, &FrameClock::new(ms)) != shown)
+                .unwrap();
+            assert!(clock.holds_at(change - 1), "from {now}: early");
+            assert!(!clock.holds_at(change), "from {now}: past {change}");
+            change
+        };
+        assert_eq!(next_frame(262_144_010), 262_144_141);
+        for start in [0, 262_144_000] {
+            for now in start..start + 1_000 {
+                next_frame(now);
+            }
+        }
+    }
 }
