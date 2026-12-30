@@ -27,7 +27,6 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/lanworlds"
 	"github.com/hashimthearab/rust-mcbe/core/proxy"
 	"github.com/hashimthearab/rust-mcbe/core/xboxpresence"
-	"github.com/sandertv/gophertunnel/minecraft/realms"
 	"github.com/sandertv/gophertunnel/minecraft/service/gatherings"
 	"golang.org/x/oauth2"
 )
@@ -318,42 +317,14 @@ func (s *Service) joinGathering(ctx context.Context, account *authcache.Account,
 	if err != nil {
 		return "", fmt.Errorf("launcher: join gathering: %w", err)
 	}
-	target, err := gatheringTarget(address)
+	target, err := proxy.GatheringTarget(address)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("launcher: %w", err)
 	}
 	info := address.DestinationInfo
 	s.logger.Info("gathering joined", "experience", id, "protocol", address.NetworkProtocol,
 		"server_id", info.ServerID, "world_id", info.WorldID, "scenario_id", info.ScenarioID)
 	return target, nil
-}
-
-// gatheringTarget names the signaling the assignment selects, as gophertunnel's
-// realms.Networks.Experience reads it: HTTP signaling probed at host:port for NETHERNET, and JSON-RPC
-// signaling to the NetherNet ID for NETHERNET_JSONRPC. DEFAULT names a RakNet server and is refused.
-func gatheringTarget(address *gatherings.Address) (string, error) {
-	if address == nil {
-		return "", errors.New("launcher: gathering returned no address")
-	}
-	switch protocol := realms.ParseNetworkProtocol(string(address.NetworkProtocol)); protocol {
-	case realms.NetworkProtocolDefault, "":
-		return "", errors.New("launcher: gathering assigned a RakNet server, which is no longer supported")
-	case realms.NetworkProtocolNetherNet:
-		host := strings.TrimSpace(address.IPv4Address)
-		if host == "" || address.Port == 0 {
-			return "", fmt.Errorf("launcher: %s assignment has no host or port", protocol)
-		}
-		return bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingHTTP + "/" +
-			net.JoinHostPort(host, strconv.Itoa(int(address.Port))), nil
-	case realms.NetworkProtocolNetherNetJSONRPC:
-		id := strings.TrimSpace(address.NetherNetID)
-		if id == "" {
-			return "", errors.New("launcher: NetherNet assignment has no NetherNet ID")
-		}
-		return bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingJSONRPC + "/" + id, nil
-	default:
-		return "", fmt.Errorf("launcher: unsupported gathering network protocol %q", address.NetworkProtocol)
-	}
 }
 
 // SignOut deletes the cached Microsoft tokens and reports the signed-out state. The running

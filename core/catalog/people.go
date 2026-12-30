@@ -43,10 +43,7 @@ func friendPeople(ctx context.Context, people *social.Client) ([]Person, error) 
 	}
 	result := make([]Person, 0, len(users))
 	for _, user := range users {
-		gamertag := strings.TrimSpace(user.GamerTag)
-		if gamertag == "" {
-			gamertag = strings.TrimSpace(user.DisplayName)
-		}
+		gamertag := friendName(user)
 		if user.XUID == "" || gamertag == "" {
 			continue
 		}
@@ -68,4 +65,9 @@ func friendPeople(ctx context.Context, people *social.Client) ([]Person, error) 
 		return cmp.Compare(strings.ToLower(a.Gamertag), strings.ToLower(b.Gamertag))
 	})
 	return result[:min(len(result), MaxPeople)], nil
+}
+
+// friendName falls back to the profile display name for accounts without a gamertag.
+func friendName(user social.User) string {
+	return cmp.Or(strings.TrimSpace(user.GamerTag), strings.TrimSpace(user.DisplayName))
 }

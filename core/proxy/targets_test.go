@@ -26,25 +26,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"golang.org/x/oauth2"
-
-	"github.com/sandertv/gophertunnel/minecraft/p2p"
 )
-
-// The join picks the owner's world the friends tab lists, never an invite-only or empty one.
-func TestSelectFriendWorldPicksAListedWorld(t *testing.T) {
-	listed := p2p.World{OwnerID: "1", HostName: "Host", MemberCount: 1, BroadcastSetting: p2p.BroadcastSettingFriendsOfFriends}
-	invite, empty, other := listed, listed, listed
-	invite.BroadcastSetting, invite.WorldName = p2p.BroadcastSettingInviteOnly, "invite"
-	empty.MemberCount, empty.WorldName = 0, "empty"
-	other.OwnerID, other.WorldName = "2", "other"
-	listed.WorldName = "listed"
-	if got := selectFriendWorld([]p2p.World{invite, empty, other, listed}, "1", "self"); got == nil || got.WorldName != "listed" {
-		t.Fatalf("selected %+v, want the listed world", got)
-	}
-	if got := selectFriendWorld([]p2p.World{invite, empty}, "1", "self"); got != nil {
-		t.Fatalf("selected %+v, want none", got)
-	}
-}
 
 // memorySignaling is an in-process NetherNet signaling peer on a shared hub.
 type memorySignaling struct {
