@@ -372,14 +372,14 @@ impl Drop for Run {
     }
 }
 
-/// Kills and reaps the fixture child if the test panics before waiting on it, so no live client
-/// or monitor process leaks across test cleanup.
+/// Kills and reaps an unwaited fixture child and joins its stdout drainer on drop.
 struct FixtureChild {
     child: Option<Child>,
     draining: Option<std::thread::JoinHandle<()>>,
 }
 
 impl FixtureChild {
+    /// Takes responsibility for cleanup as soon as the fixture starts.
     fn new(child: Child) -> Self {
         Self {
             child: Some(child),
@@ -387,6 +387,7 @@ impl FixtureChild {
         }
     }
 
+    /// Stops the client while leaving its exit status for `wait`.
     fn kill(&mut self) -> std::io::Result<()> {
         self.child
             .as_mut()
@@ -394,6 +395,7 @@ impl FixtureChild {
             .kill()
     }
 
+    /// Closes stdin and returns the exit status after stdout drains.
     fn wait(&mut self) -> std::io::Result<ExitStatus> {
         let mut child = self.child.take().expect("fixture child still active");
         drop(child.stdin.take());

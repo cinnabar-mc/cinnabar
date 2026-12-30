@@ -200,7 +200,7 @@ fn connect(stdout: ChildStdout) {
 /// Connects and says hello, unless a crash already took the in-process report: then the
 /// monitor never hears of this client and so reports nothing of its own.
 fn introduce() -> Result<(), String> {
-    let client = open_connection().map_err(|error| error.to_string())?;
+    let (client, session) = open_connection().map_err(|error| error.to_string())?;
     if ROUTE
         .compare_exchange(CONNECTING, CLAIMED, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
@@ -210,7 +210,7 @@ fn introduce() -> Result<(), String> {
     if let Some(pid) = PID.get() {
         super::handler::allow_dumps_by(*pid);
     }
-    if !say_hello(&client) {
+    if !deliver_hello(&client, &session.token, &session.hello) {
         ROUTE.store(IN_PROCESS, Ordering::Release);
         return Err("the hello was not delivered".to_owned());
     }
@@ -224,42 +224,33 @@ fn introduce() -> Result<(), String> {
 /// Connects again after a dump, which ends the server's side of a connection, so later faults
 /// and hangs still reach the monitor; false when that failed.
 pub(super) fn reconnect() -> bool {
-    let Ok(client) = open_connection() else {
+    let Ok((client, session)) = open_connection() else {
         return false;
     };
     if let Some(pid) = PID.get() {
         super::handler::allow_dumps_by(*pid);
     }
-    if !say_hello(&client) {
-        return false;
-    }
-    CONNECTION.publish(client)
+    // The monitor keeps the first HELLO. Waiting for another reply could stall panic unwinding.
+    send_signed(&client, &session.token, protocol::HELLO, &session.hello)
+        && CONNECTION.publish(client)
 }
 
-/// Opens a replacement connection outside native crash handlers.
-fn open_connection() -> Result<minidumper::Client, minidumper::Error> {
+/// Returns the connection and the session whose token authenticates its messages.
+fn open_connection() -> Result<(minidumper::Client, &'static Session), minidumper::Error> {
     let session = SESSION
         .get()
         .ok_or(minidumper::Error::ProtocolError("no crash monitor session"))?;
-    minidumper::Client::with_name(protocol::socket_name(&session.socket))
+    let client = minidumper::Client::with_name(protocol::socket_name(&session.socket))?;
+    Ok((client, session))
 }
 
-/// Reintroduces this session on a newly opened connection.
-fn say_hello(client: &minidumper::Client) -> bool {
-    SESSION
-        .get()
-        .is_some_and(|session| deliver_hello(client, &session.token, &session.hello))
-}
-
-/// Sends `hello` under `token` on `client`, then confirms the monitor processed it outside macOS
-/// so an immediate termination cannot drop `HELLO` while it sits unread in the socket buffer.
+/// Confirms the initial HELLO on Windows and Linux before reporting the connection ready.
+/// On Windows, `TerminateProcess` can discard unread socket data.
 fn deliver_hello(client: &minidumper::Client, token: &Token, hello: &[u8]) -> bool {
     if !send_signed(client, token, protocol::HELLO, hello) {
         return false;
     }
-    // Windows resets AF_UNIX sockets without draining unread data on TerminateProcess, and Linux
-    // sockets can queue HELLO before the monitor's poll loop accepts it; macOS already completes
-    // a round-trip in `Client::with_name` and tests a monitor that stalls inside `HELLO`.
+    // On macOS, `Client::with_name` completes a connection round-trip before HELLO is sent.
     #[cfg(not(target_os = "macos"))]
     if client.ping().is_err() {
         return false;
@@ -396,6 +387,7 @@ pub(super) fn send_on(client: &minidumper::Client, kind: u32, payload: &[u8]) ->
         .is_some_and(|session| send_signed(client, &session.token, kind, payload))
 }
 
+/// Returns whether the token-prefixed message was sent, without waiting for a reply.
 fn send_signed(client: &minidumper::Client, token: &Token, kind: u32, payload: &[u8]) -> bool {
     let length = TOKEN_BYTES + payload.len();
     if payload.len() <= STACK_MESSAGE_BYTES {
@@ -623,8 +615,7 @@ mod tests {
         assert!(path.as_os_str().len() < unix::sun_path_capacity());
     }
 
-    /// `deliver_hello` waits for the monitor to process `HELLO` before returning, so an immediate
-    /// termination cannot drop the introduction while it sits unread in the socket buffer.
+    /// The client must still be waiting while the monitor handles its initial HELLO.
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn deliver_hello_waits_for_the_monitor_to_process_hello() {
@@ -704,6 +695,7 @@ mod tests {
         });
 
         assert_eq!(entered_rx.recv_timeout(test_time::DEFAULT_TIMEOUT), Ok(()));
+        assert_eq!(done_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
         let _ = release_tx.send(());
 
         let (delivered, processed_at_return) = done_rx
