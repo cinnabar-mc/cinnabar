@@ -251,7 +251,7 @@ impl PackedBiomeRecord {
             if slots[..slot].contains(relative) {
                 continue;
             }
-            match self.payload_at(*relative).filter(|_| *relative != 0) {
+            match (*relative != 0).then(|| self.payload_at(*relative)).flatten() {
                 Some(payload) => {
                     let palette_len = (payload[0] >> PALETTE_LEN_SHIFT) & PALETTE_LEN_MASK;
                     indices.extend_from_slice(&payload[payload.len() - palette_len as usize..]);
@@ -364,7 +364,7 @@ fn packed_word_count(bits: usize) -> Option<usize> {
     if bits == 0 {
         return Some(0);
     }
-    let values_per_word = 32_usize.checked_div(bits)?;
+    let values_per_word = 32_usize.checked_div(bits).filter(|&count| count > 0)?;
     Some(BLOCKS_PER_SUB_CHUNK.div_ceil(values_per_word))
 }
 
@@ -404,5 +404,19 @@ fn packed_payload_tint_index(payload: &[u32], x: u8, y: u8, z: u8) -> Option<u32
 impl Default for PackedBiomeRecord {
     fn default() -> Self {
         Self::fallback()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_word_count_rejects_bit_widths_wider_than_a_word() {
+        assert_eq!(packed_word_count(0), Some(0));
+        assert_eq!(packed_word_count(1), Some(BLOCKS_PER_SUB_CHUNK / 32));
+        assert_eq!(packed_word_count(32), Some(BLOCKS_PER_SUB_CHUNK));
+        assert_eq!(packed_word_count(33), None);
+        assert_eq!(packed_word_count(BITS_MASK as usize), None);
     }
 }
