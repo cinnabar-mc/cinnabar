@@ -357,6 +357,13 @@ fn encoded_message_fixture_binds_only_its_caption() {
 
 #[test]
 fn hud_factory_keeps_the_server_caption_across_refreshes() {
+    for remap in [false, true] {
+        assert_hud_factory_decodes_caption(remap);
+    }
+}
+
+/// Checks both an override of the default row and a factory using a different template.
+fn assert_hud_factory_decodes_caption(remap: bool) {
     let builtin = builtin();
     let mut pack = builtin.clone();
     let files = crate::test_support::hover_chat::files();
@@ -365,6 +372,16 @@ fn hud_factory_keeps_the_server_caption_across_refreshes() {
             .iter()
             .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
     );
+    if remap {
+        pack.insert(builtin.lookup("hud", "chat_grid_item").unwrap().clone());
+        pack.overlay_text(
+            "ui/hud_screen.json",
+            &json!({"namespace":"hud","chat_panel":{
+                "factory":{"name":"chat_item_factory","control_ids":{"chat_item":"@hover.row"}}
+            }})
+            .to_string(),
+        );
+    }
     prefer_builtin(&mut pack, &builtin);
     let context = json_ui::Context::empty();
     let root = json_ui::resolve(&pack, "hud.java_chat", &context)

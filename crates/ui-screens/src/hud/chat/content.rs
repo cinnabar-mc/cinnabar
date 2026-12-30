@@ -4,6 +4,40 @@ use json_ui::{Catalog, ControlScope, RawControl};
 
 use super::Rules;
 
+/// Retains the message template chosen by the pack's chat panel while the
+/// built-in factory continues to own placement and message lifetime.
+pub(super) fn factory_row(catalog: &Catalog) -> Option<RawControl> {
+    let context = crate::menu_screens::retail_context();
+    let panel = json_ui::resolve(catalog, "hud.chat_panel", &context).control?;
+    let factory = panel
+        .find(&|control| {
+            control.factory.as_ref().is_some_and(|factory| {
+                factory.name.as_deref() == Some("chat_item_factory")
+                    && factory.control_ids.contains_key("chat_item")
+            })
+        })?
+        .factory
+        .as_ref()?;
+    let template = factory.control_ids.get("chat_item")?;
+    if template.namespace == "hud" && template.name == "chat_grid_item" {
+        return None;
+    }
+    catalog.lookup(&template.namespace, &template.name)?;
+    Some(RawControl {
+        owner_ns: "hud".to_owned(),
+        definition_scope: None,
+        name: "chat_grid_item".to_owned(),
+        base: Some(template.to_string()),
+        props: factory
+            .variables
+            .iter()
+            .map(|(name, value)| (format!("${}", name.trim_start_matches('$')), value.clone()))
+            .collect(),
+        children: Vec::new(),
+        has_controls: false,
+    })
+}
+
 /// Snapshots pack definitions before suppression and gives retained message roots
 /// that scope. Shared template overrides then affect content without changing the shell.
 pub(super) fn isolate(

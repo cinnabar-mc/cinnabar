@@ -23,7 +23,8 @@ pub(super) fn prefer_builtin(catalog: &mut Catalog, builtin: &Catalog) -> Vec<Ra
         return Vec::new();
     };
     let overlay_ref = ControlRef::parse(reference, "hud");
-    let mut message_row = authored_content(catalog, builtin, "hud", "chat_grid_item");
+    let mut message_row = content::factory_row(catalog)
+        .or_else(|| authored_content(catalog, builtin, "hud", "chat_grid_item"));
     let mut message_text = authored_content(catalog, builtin, "chat", "messages_text");
     let content_scope = content::isolate(catalog, &mut message_row, &mut message_text);
     let empty = screen
