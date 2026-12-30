@@ -130,6 +130,7 @@ pub(crate) fn write_bag(
     components: &Components,
     key: &str,
     own: &mut BTreeMap<String, crate::predicate::Scalar>,
+    mut on_write: impl FnMut(&str),
 ) {
     use crate::predicate::Scalar;
     // A toggle's component names its grid collection in its bag at creation.
@@ -154,6 +155,7 @@ pub(crate) fn write_bag(
             Value::String(text) => Scalar::Text(text.clone()),
             _ => continue,
         };
+        on_write(name);
         own.insert(name.clone(), scalar);
     }
 }

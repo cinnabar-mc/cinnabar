@@ -38,6 +38,7 @@ type Snapshot<K, V> = Option<(K, V)>;
 /// One projection per source. A new session cannot inherit the previous session's rows.
 #[derive(Default)]
 pub(super) struct Snapshots {
+    display: mod_host::display::DisplayCache,
     effects: Snapshot<(u64, u64), Vec<i32>>,
     font: Weak<assets::RuntimeFontCatalog>,
     icons: Option<Weak<client_ui::ui_runtime::presentation::ServerUiPack>>,
@@ -75,6 +76,28 @@ impl Snapshots {
         cached(&mut self.effects, key, || {
             ui.invisible_effects(presentation).collect()
         })
+    }
+
+    /// What the client shows in a live session, whatever owns input.
+    /// Sample animations at the frame time even if a minimized window skipped UI preparation.
+    pub(super) fn display(
+        &mut self,
+        now_millis: u64,
+        scope: Option<(u64, i32)>,
+        player: &player_state::PlayerState,
+        ui: &UiRuntimeResource,
+        presentation: &mut UiPresentationResource,
+    ) -> Option<Arc<mod_host::display::Display>> {
+        let texts = scope.map(|_| presentation.shown_texts(player, ui, now_millis));
+        self.display.capture(
+            scope,
+            texts.unwrap_or_default(),
+            scope.and_then(|_| presentation.shown_boss_bars(player, ui, now_millis)),
+            ui.server_forms().active().map(|entry| {
+                let id = entry.identity;
+                (id.session, id.form_id, id.revision, &entry.json)
+            }),
+        )
     }
 
     /// The presentation change tick also covers scoreboard owner renames.

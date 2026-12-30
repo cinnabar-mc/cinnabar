@@ -17,6 +17,7 @@ mod declarations;
 mod derive;
 pub(crate) mod feed;
 mod grid;
+mod hud_inputs;
 mod native;
 mod output;
 mod pages;
@@ -61,7 +62,7 @@ pub trait ControlLibrary {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> BTreeMap<String, Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<ResolvedControl> {
         let _ = (key, vars);
         self.resolve(reference)
@@ -73,7 +74,7 @@ pub trait ControlLibrary {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> BTreeMap<String, Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<Arc<ResolvedControl>> {
         self.resolve_with(reference, key, vars).map(Arc::new)
     }
@@ -231,6 +232,24 @@ fn bind_with(
 /// The collection a `collection_details` binding names, for hit regions.
 pub(crate) const COLLECTION_NAME_KEY: &str = "#collection_name";
 
+/// The row attached to a child, or none when it inherits its enclosing cursor.
+fn attached_index(src: &Src, grid: bool) -> Option<i64> {
+    if src.prop("ignoreCollectionItem").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let index = src
+        .prop("collection_index")
+        .and_then(Value::as_i64)
+        .map(|index| index as i32 as i64)
+        .filter(|index| *index != -1);
+    let index = match (index, grid) {
+        (Some(index), _) => index,
+        (None, true) => return None,
+        (None, false) => -1,
+    };
+    Some(index)
+}
+
 /// The collection cursors and inherited bags a control is created under.
 #[derive(Clone, Debug)]
 struct Scope {
@@ -244,6 +263,8 @@ struct Scope {
     display_text: Option<Arc<str>>,
     /// The parent's `property_bag_for_children`.
     for_children: Arc<Bag>,
+    child_inputs: Option<Arc<BTreeMap<String, u8>>>,
+    factory_text: Option<Arc<hud_inputs::Inputs>>,
     /// The parent's layout-key hash.
     parent_key: u64,
     /// The nearest retained ancestor's key hash.
@@ -269,6 +290,8 @@ impl Default for Scope {
             values: Arc::default(),
             display_text: None,
             for_children: Arc::default(),
+            child_inputs: None,
+            factory_text: None,
             parent_key: state::KEY_ROOT,
             retained_parent: state::KEY_ROOT,
             retained_incarnation: None,
@@ -456,6 +479,7 @@ impl<'a> Binder<'a> {
             memory.custom_instance = Some(state::new_custom_instance());
         }
         let mut own = if created {
+            memory.seed_inputs(control, &scope);
             let mut own = declaration.bags.own(&scope.for_children);
             for (name, value) in scope.values.iter() {
                 own.entry(name.clone()).or_insert_with(|| value.clone());
@@ -469,6 +493,9 @@ impl<'a> Binder<'a> {
         };
         memory.creation_inputs = Arc::clone(&scope.values);
         if let Some(values) = self.data.controls.get(src.name()) {
+            memory
+                .hud_inputs
+                .retain(|name, _| !values.contains_key(name));
             own.extend(
                 values
                     .iter()
@@ -476,10 +503,21 @@ impl<'a> Binder<'a> {
             );
         }
         // Component bag writes stand until a binding the screen answers replaces them.
-        crate::component::write_bag(control, &self.data.components, &scope.layout_key, &mut own);
+        crate::component::write_bag(
+            control,
+            &self.data.components,
+            &scope.layout_key,
+            &mut own,
+            |name| {
+                memory.hud_inputs.remove(name);
+            },
+        );
         let published = self.state.published.remove(&key);
         let had_published = published.is_some();
         if let Some(published) = published {
+            memory
+                .hud_inputs
+                .retain(|name, _| !published.contains_key(name));
             own.extend(published);
         }
         let mut native = Native {
@@ -549,6 +587,7 @@ impl<'a> Binder<'a> {
             child_scope.retained_incarnation = child_scope.incarnation;
         }
         child_scope.for_children = for_children;
+        child_scope.inherit_inputs(control);
         child_scope.parent_collection =
             collection_name(control).map(|name| (name.to_owned(), control.is_grid()));
         let builds = child_scope.shows_contents(&src, &native);
@@ -595,19 +634,7 @@ impl<'a> Binder<'a> {
     /// Without a `collection_index`, panel children use `-1` and grid cells keep the enclosing index.
     fn attach_item(&self, src: &Src, scope: &mut Scope) -> Option<String> {
         let (collection, grid) = scope.parent_collection.take()?;
-        if src.prop("ignoreCollectionItem").and_then(Value::as_bool) == Some(true) {
-            return None;
-        }
-        let index = src
-            .prop("collection_index")
-            .and_then(Value::as_i64)
-            .map(|index| index as i32 as i64)
-            .filter(|index| *index != -1);
-        let index = match (index, grid) {
-            (Some(index), _) => index,
-            (None, true) => return None,
-            (None, false) => -1,
-        };
+        let index = attached_index(src, grid)?;
         // A factory or grid instance already entered its own list; a collection panel's child inside a
         // factory item reads that item's own list when one is registered, else the shared one.
         let entered = scope
@@ -744,7 +771,9 @@ impl<'a> Binder<'a> {
         if let Some(resolved) = self.resolved.get(reference) {
             return resolved.clone();
         }
-        let resolved = self.lib.resolve_shared(reference, "", &BTreeMap::new);
+        let resolved = self
+            .lib
+            .resolve_shared(reference, "", &crate::FactoryVars::default);
         self.resolved.insert(reference.clone(), resolved.clone());
         resolved
     }

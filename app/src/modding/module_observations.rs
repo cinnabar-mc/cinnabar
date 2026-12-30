@@ -614,6 +614,7 @@ impl ModuleObserver {
             Instant::now(),
         );
         let modules = ModuleObservations {
+            display: None,
             world_time: gameplay.world_time(world),
             motion,
             vitals,
