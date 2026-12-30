@@ -181,6 +181,52 @@ fn moving_armor_shares_one_new_pose_per_matching_pair() {
     }
 }
 
+/// Folds follow joints the authored bones do not, on shared and on separate endpoints.
+#[test]
+fn folded_armor_follows_a_joint_that_moves_alone() {
+    let (mut runtime, mut body, _) = block_fixture();
+    let names = ["rightArm", "rightArm.cinnabar_elbow"].map(Box::<str>::from);
+    let armor = ArmorGeometry {
+        rig: EntityRigId(0),
+        index: 0,
+        names: names.to_vec(),
+        pivots: vec![[0.3, 1.375, 0.0], [0.3, 1.0625, 0.0]],
+        binding_expressions: vec![false; 2],
+        folded: vec![actor_animation::custom_emotes::worn::FoldedBone {
+            source: 0,
+            limb: "rightarm",
+            joint: "rightarm.cinnabar_elbow".into(),
+            offset: -0.3125,
+            copied: Box::default(),
+        }],
+    };
+    let folded: ArmorBoneMap = armor.on_body(&names).into();
+    let authored: ArmorBoneMap = folded_armor::ArmorBones::authored([Some(0)]).into();
+    let limb = body.input.current_bones[0];
+    body.input.current_bones = Arc::from([limb, limb]);
+    body.input.previous_bones = Arc::clone(&body.input.current_bones);
+    let mut pose = |body: &ActorRigSubmission, map: &ArmorBoneMap| {
+        runtime
+            .poses
+            .armor_poses(body, LAYER_HELMET, Arc::clone(map), None)
+    };
+    let expected =
+        |bones: &[RenderBoneTransform]| [bones[0], folded.folds[0].pose(bones, &bones[..1])];
+
+    assert_eq!(pose(&body, &authored)[0].as_ref(), &[limb]);
+    let still = pose(&body, &folded);
+    assert!(Arc::ptr_eq(&still[0], &still[1]));
+    assert_eq!(still[0].as_ref(), &expected(&body.input.current_bones));
+
+    Arc::make_mut(&mut body.input.current_bones)[1].translation_scale[0] += 0.5;
+    let bent = pose(&body, &folded);
+    assert_eq!(bent[0].as_ref(), &expected(&body.input.previous_bones));
+    assert_eq!(bent[1].as_ref(), &expected(&body.input.current_bones));
+    assert_ne!(bent[0][1], bent[1][1], "only the fold moves");
+    assert!(Arc::ptr_eq(&bent[1], &pose(&body, &folded)[1]));
+    assert_eq!(pose(&body, &authored)[1].as_ref(), &[limb]);
+}
+
 #[test]
 fn a_new_grip_keeps_the_sign_of_zero_across_frames() {
     let (mut runtime, body, _) = block_fixture();

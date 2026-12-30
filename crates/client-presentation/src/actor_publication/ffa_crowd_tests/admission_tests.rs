@@ -195,3 +195,74 @@ fn a_live_line_emote_hat_or_cape_changes_only_its_wearers_wall_proof() {
         PLAYERS as usize
     );
 }
+
+/// Gives the farthest player a model of their own, whose joints a dance can bend.
+fn jointed_skin(id: u64) -> protocol::PlayerSkin {
+    let mut skin = skin(id, false);
+    if id == PLAYERS
+        && let protocol::PlayerSkin::Standard(skin) = &mut skin
+    {
+        let limbs = folded_armour_tests::LIMBS;
+        let bones = format!(
+            r#"{limbs},{{"name":"head","parent":"body","pivot":[0,24,0]}},
+            {{"name":"rightItem","parent":"rightArm","pivot":[-6,15,1]}}"#
+        );
+        skin.geometry = Some(Arc::new(render_api::SkinGeometrySource {
+            resource_patch: r#"{"geometry":{"default":"geometry.jointed"}}"#.into(),
+            geometry_data: folded_armour_tests::geometry("geometry.jointed", &bones).into(),
+            animations: Arc::from([]),
+        }));
+    }
+    skin
+}
+
+/// A dancer wears the folded model, so no standing assembly may replay during or just after it.
+#[test]
+fn a_dance_swaps_replayed_armor_for_the_folded_model_and_back() {
+    let id = PLAYERS;
+    let arena = || Arena::with_skins(pack_files(), jointed_skin);
+    let (mut warm, mut cold) = (arena(), arena());
+    let sessions = [&warm, &cold].map(|arena| arena.stream.authority().actor_session_id());
+    let authored = render_model::equipment_rig_id(
+        render_model::find_geometry_index(&warm.entities, "geometry.fixture.armor").unwrap(),
+    );
+    let folded = render_model::folded_equipment_rig_id(authored);
+    let emote = cosmetics::test_support::playback_emote();
+    for (dancing, rig) in [(false, authored), (true, folded), (false, authored)] {
+        let mut replays = 0;
+        for frame in 0..3_u8 {
+            for arena in [&mut warm, &mut cold] {
+                let actor = arena.stream.authority().actor(id).unwrap();
+                let dance = RemoteEmote {
+                    runtime_id: id,
+                    spawn_revision: actor.spawn_revision,
+                    emote,
+                    elapsed: 0.1 + f64::from(frame) * 0.05,
+                };
+                arena.caches.remote_emotes = dancing.then_some(dance).into_iter().collect();
+            }
+            cold.caches.scratch.invalidate_assemblies();
+            let expected = cold.draw(0.5, Some(1000), None, 0);
+            let actual = warm.draw(0.5, Some(1000), None, 0);
+            assert_same_draws(&actual, &expected, sessions);
+            let armor: Vec<_> = actual
+                .batch
+                .submissions
+                .iter()
+                .map(|draw| &draw.input)
+                .filter(|input| {
+                    input.identity.runtime_id == id && is_armor_layer(input.identity.layer)
+                })
+                .map(|input| input.rig)
+                .collect();
+            assert_eq!(armor, [rig; ARMOR.len()], "dancing: {dancing}");
+            let replayed = actual.replayed.contains(&id);
+            assert!(
+                frame > 0 || !replayed,
+                "dancing: {dancing} replayed the last assembly"
+            );
+            replays += usize::from(replayed);
+        }
+        assert_eq!(replays > 0, !dancing, "dancing: {dancing}");
+    }
+}

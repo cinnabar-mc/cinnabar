@@ -155,6 +155,14 @@ impl Arena {
 
     /// Uses the same scene and equipment events with the supplied controller definitions.
     fn with_pack(files: Vec<(Box<str>, Vec<u8>)>) -> Self {
+        Self::with_skins(files, |id| skin(id, false))
+    }
+
+    /// [`Self::with_pack`] with a skin chosen for each player.
+    fn with_skins(
+        files: Vec<(Box<str>, Vec<u8>)>,
+        skin_of: impl Fn(u64) -> protocol::PlayerSkin,
+    ) -> Self {
         let pack = pack_entity_compiler::compile_actor_pack(files)
             .unwrap()
             .unwrap();
@@ -181,7 +189,7 @@ impl Arena {
         );
         // A server pack owns the player rig, while equipment stays built in.
         equipment.set_pack_layer(Some((Arc::clone(&entities), None, Vec::new())));
-        let mut stream = crowd_world(&entities, PLAYERS, |id| skin(id, false), |id| feet(id, 0));
+        let mut stream = crowd_world(&entities, PLAYERS, skin_of, |id| feet(id, 0));
         stream.set_actor_camera_position(Vec3::Y.to_array());
         stream.set_actor_camera_rotation([0.0, 180.0]);
         let entries: Vec<_> = protocol::vanilla_item_registry()
