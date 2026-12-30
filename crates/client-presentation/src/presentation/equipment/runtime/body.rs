@@ -134,14 +134,16 @@ impl EquipmentRuntime {
                 paired: false,
                 hidden: &selected.hidden_bones,
                 scale,
-                alpha: placement_cache::alpha(
-                    body,
-                    animation.rig.render,
-                    &evaluated,
-                    geometry_index,
-                    local.len(),
-                    input.frame_alpha,
-                ),
+                alpha: || {
+                    placement_cache::alpha(
+                        body,
+                        animation.rig.render,
+                        &evaluated,
+                        geometry_index,
+                        local.len(),
+                        input.frame_alpha,
+                    )
+                },
             },
             |_, index| {
                 if selected.hidden_bones.contains(&(index as u32)) {

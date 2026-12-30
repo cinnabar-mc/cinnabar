@@ -74,6 +74,7 @@ impl EquipmentRuntime {
         {
             return;
         }
+        self.poses.layout = Arc::new(());
         self.block_entities.held = prepared.clone();
         self.worn.frame_reaches.clear();
         self.pending.extend(prepared.geometries.iter().cloned());

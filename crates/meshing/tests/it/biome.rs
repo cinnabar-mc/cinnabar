@@ -111,6 +111,21 @@ fn neighbourhood_record_samples_all_cross_chunk_slots_without_flattening() {
 }
 
 #[test]
+fn tint_indices_list_every_biome_a_blend_can_reach_once() {
+    let mut halo: [Option<Arc<world::BiomeStorage>>; BIOME_NEIGHBOUR_SLOT_COUNT] =
+        std::array::from_fn(|_| None);
+    halo[biome_neighbour_index(0, 0).unwrap()] = Some(uniform_storage(10));
+    halo[biome_neighbour_index(1, 0).unwrap()] = Some(uniform_storage(20));
+    halo[biome_volume_index(0, 1, 0).unwrap()] = Some(uniform_storage(10));
+    let record = PackedBiomeRecord::from_neighbourhood(&halo, |id| id + 1_000);
+    assert_eq!(record.tint_indices(), [1_000, 1_010, 1_020]);
+
+    let striped = PackedBiomeRecord::from_storage(&striped_storage(3, 11), |id| id);
+    assert_eq!(striped.tint_indices(), [0, 3, 11]);
+    assert_eq!(PackedBiomeRecord::fallback().tint_indices(), [0]);
+}
+
+#[test]
 fn every_horizontal_boundary_and_corner_uses_its_exact_neighbour_slot() {
     let halo = std::array::from_fn(|slot| Some(uniform_storage(slot as i32 + 1)));
     let record = PackedBiomeRecord::from_neighbourhood(&halo, |id| id);

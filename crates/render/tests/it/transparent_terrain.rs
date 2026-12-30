@@ -1,12 +1,16 @@
 //! Sorted and direct water draws and model draws through the shared transparent pipeline
 //! produce the pixels of the liquid and model programs it composes, drawn in the same order
 //! through their own pipelines.
-use crate::{chunk_constants, gpu_snapshot, material_shader, shader_source, solid_terrain_raster};
-use bevy::math::Vec3;
+use crate::{
+    chunk_constants, gpu_snapshot, material_shader, shader_source, solid_terrain_raster,
+    water_sheet_topology,
+};
+use bevy::math::{Mat4, Vec3};
 use gpu_snapshot::Gpu;
 use meshing::liquid::{TRANSPARENT_WATER_DRAW_FLAG, TRANSPARENT_WATER_RECORD_FLAG};
 use meshing::{Face, PackedLiquidQuad, PackedModelDrawRef, PackedModelRef};
 use render::PackedTransparentDrawRef;
+use std::ops::Range;
 
 const SIDE: u32 = 128;
 const WATER_QUADS: u32 = 2;
@@ -21,36 +25,54 @@ enum Quad {
     Model(u32),
 }
 
-struct Fixture {
+/// The packed terrain a [`Fixture`] binds, as uploads lay it out.
+pub(crate) struct Scene {
+    /// Section placement and stream bases, eight words a slot.
+    pub(crate) origins: Vec<u32>,
+    pub(crate) materials: Vec<u32>,
+    pub(crate) geometry: Vec<u32>,
+    /// Sorted water refs, two words each.
+    pub(crate) refs: Vec<u32>,
+    pub(crate) model_templates: Vec<u32>,
+    pub(crate) texture: wgpu::TextureView,
+    pub(crate) sampler: wgpu::SamplerDescriptor<'static>,
+}
+
+/// One indexed draw of a [`Fixture`]'s shared index buffer.
+pub(crate) struct IndexedDraw<'p> {
+    pub(crate) pipeline: &'p wgpu::RenderPipeline,
+    pub(crate) indices: Range<u32>,
+    pub(crate) base_vertex: i32,
+    pub(crate) instances: Range<u32>,
+}
+
+pub(crate) struct Fixture {
     group: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
     indices: wgpu::Buffer,
+    view: wgpu::Buffer,
 }
 
-impl Fixture {
-    fn new(gpu: &Gpu) -> Self {
-        let storage = wgpu::BufferUsages::STORAGE;
-        let uniform = wgpu::BufferUsages::UNIFORM;
+impl Scene {
+    /// Two water faces, each over a model face in the same block.
+    fn water_over_models(gpu: &Gpu) -> Self {
         // Liquid records, then model draw refs, model refs and lighting records.
         let draw_word = WATER_QUADS as usize * 4;
         let ref_word = draw_word + MODEL_QUADS as usize * 2;
         let light_word = ref_word + MODEL_QUADS as usize * 4;
         // Metadata slot 0 at the world origin, its liquid records from record 0 and their
         // lighting from the first lighting record.
-        let origins = gpu.words(&[0, 0, 0, 0, 0, 0, 0, light_word as u32 / 2], storage);
+        let origins = vec![0, 0, 0, 0, 0, 0, 0, light_word as u32 / 2];
         // Material 0 textures water, material 1 the models; neither animates.
-        let materials = gpu.words(
-            &[
-                crate::material_records::plain_material(0, 0, assets::NO_ANIMATION),
-                crate::material_records::plain_material(
-                    0,
-                    assets::MATERIAL_FLAG_ISOTROPIC,
-                    assets::NO_ANIMATION,
-                ),
-            ]
-            .concat(),
-            storage,
-        );
+        let materials = [
+            crate::material_records::plain_material(0, 0, assets::NO_ANIMATION),
+            crate::material_records::plain_material(
+                0,
+                assets::MATERIAL_FLAG_ISOTROPIC,
+                assets::NO_ANIMATION,
+            ),
+        ]
+        .concat();
         let mut geometry = Vec::new();
         for quad in 0..WATER_QUADS as u8 {
             // The last word names the record's origin slot, as the upload stamps it.
@@ -78,14 +100,12 @@ impl Fixture {
         geometry.extend(solid_terrain_raster::lighting_words(
             (WATER_QUADS + MODEL_QUADS) as usize,
         ));
-        let geometry = gpu.words(&geometry, storage);
         // Refs list the water records in reverse, so a ref slot and the record it names differ,
         // as they do in a sorted snapshot.
         let refs = (0..WATER_QUADS)
             .rev()
             .flat_map(|quad| bytemuck::cast::<_, [u32; 2]>(PackedTransparentDrawRef::new(quad, 0)))
             .collect::<Vec<_>>();
-        let refs = gpu.words(&refs, storage);
         // One template per model quad: a near-top face under the water of the same block.
         let mut templates = vec![MODEL_QUADS];
         for quad in 0..MODEL_QUADS {
@@ -123,7 +143,28 @@ impl Fixture {
             );
             templates.extend([1, 0]);
         }
-        let templates = gpu.words(&templates, storage);
+        Self {
+            origins,
+            materials,
+            geometry,
+            refs,
+            model_templates: templates,
+            texture: solid_terrain_raster::pattern_texture(gpu),
+            sampler: Default::default(),
+        }
+    }
+}
+
+impl Fixture {
+    /// Binds `scene` for every terrain program; [`Self::look`] then places the camera.
+    pub(crate) fn new(gpu: &Gpu, scene: &Scene) -> Self {
+        let storage = wgpu::BufferUsages::STORAGE;
+        let uniform = wgpu::BufferUsages::UNIFORM;
+        let origins = gpu.words(&scene.origins, storage);
+        let materials = gpu.words(&scene.materials, storage);
+        let geometry = gpu.words(&scene.geometry, storage);
+        let refs = gpu.words(&scene.refs, storage);
+        let templates = gpu.words(&scene.model_templates, storage);
         let empty = gpu.words(&[0; 64], storage);
         // Biome tint 0 is the fallback: a blue water tint at half opacity.
         let mut tint = [0.0_f32; 8 + assets::seasonal_foliage::SEASONAL_FOLIAGE_COUNT * 4];
@@ -139,15 +180,12 @@ impl Fixture {
         let lightmap = gpu.lightmap(bytemuck::cast_slice(
             &render_model::LightmapInputs::default().build(),
         ));
-        let eye = Vec3::new(1.0, 4.0, 1.0);
-        let world_from_view =
-            glam::camera::rh::view::look_at_mat4(eye, Vec3::new(1.0, 0.0, 1.0), Vec3::Z);
-        let clip_from_world =
-            glam::camera::rh::proj::directx::perspective_infinite_reverse(1.0, 1.0, 0.05)
-                * world_from_view;
-        let view = gpu.buffer(&gpu_snapshot::view(clip_from_world, eye), uniform);
-        let atlas = solid_terrain_raster::pattern_texture(gpu);
-        let sampler = gpu.device.create_sampler(&Default::default());
+        let view = gpu.buffer(
+            &gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO),
+            uniform | wgpu::BufferUsages::COPY_DST,
+        );
+        let atlas = &scene.texture;
+        let sampler = gpu.device.create_sampler(&scene.sampler);
         let point_light = gpu.disabled_point_light(&shader_source::standalone(
             include_str!("../../src/liquid.wesl"),
             &[],
@@ -229,11 +267,11 @@ impl Fixture {
             (0, view.as_entire_binding()),
             (2, origins.as_entire_binding()),
             (3, materials.as_entire_binding()),
-            (4, wgpu::BindingResource::TextureView(&atlas)),
-            (5, wgpu::BindingResource::TextureView(&atlas)),
-            (19, wgpu::BindingResource::TextureView(&atlas)),
-            (20, wgpu::BindingResource::TextureView(&atlas)),
-            (21, wgpu::BindingResource::TextureView(&atlas)),
+            (4, wgpu::BindingResource::TextureView(atlas)),
+            (5, wgpu::BindingResource::TextureView(atlas)),
+            (19, wgpu::BindingResource::TextureView(atlas)),
+            (20, wgpu::BindingResource::TextureView(atlas)),
+            (21, wgpu::BindingResource::TextureView(atlas)),
             (6, wgpu::BindingResource::Sampler(&sampler)),
             (7, empty.as_entire_binding()),
             (8, tints.as_entire_binding()),
@@ -246,23 +284,23 @@ impl Fixture {
             (15, atmosphere.as_entire_binding()),
             (
                 material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[0],
-                wgpu::BindingResource::TextureView(&atlas),
+                wgpu::BindingResource::TextureView(atlas),
             ),
             (
                 material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[1],
-                wgpu::BindingResource::TextureView(&atlas),
+                wgpu::BindingResource::TextureView(atlas),
             ),
             (
                 material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[2],
-                wgpu::BindingResource::TextureView(&atlas),
+                wgpu::BindingResource::TextureView(atlas),
             ),
             (
                 material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[3],
-                wgpu::BindingResource::TextureView(&atlas),
+                wgpu::BindingResource::TextureView(atlas),
             ),
             (
                 material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[4],
-                wgpu::BindingResource::TextureView(&atlas),
+                wgpu::BindingResource::TextureView(atlas),
             ),
             (
                 material_shader::NATIVE_LEAF_SAMPLER_BINDING,
@@ -286,19 +324,37 @@ impl Fixture {
             group,
             layout,
             indices: gpu.words(
-                &chunk_constants::STATIC_QUAD_INDICES,
+                &[
+                    &chunk_constants::STATIC_QUAD_INDICES[..],
+                    &water_sheet_topology::WATER_SHEET_INDICES[..],
+                ]
+                .concat(),
                 wgpu::BufferUsages::INDEX,
             ),
+            view,
         }
     }
 
+    /// Looks from `eye` towards `target` for every later draw.
+    pub(crate) fn look(&self, gpu: &Gpu, eye: Vec3, target: Vec3, up: Vec3) {
+        let clip_from_world =
+            glam::camera::rh::proj::directx::perspective_infinite_reverse(1.0, 1.0, 0.05)
+                * glam::camera::rh::view::look_at_mat4(eye, target, up);
+        gpu.queue.write_buffer(
+            &self.view,
+            0,
+            bytemuck::cast_slice(&gpu_snapshot::view(clip_from_world, eye)),
+        );
+    }
+
     /// The production blend, depth and cull state over `source`'s entry points.
-    fn pipeline(
+    pub(crate) fn pipeline(
         &self,
         gpu: &Gpu,
         source: &str,
         (vertex, fragment): (&str, &str),
         front_face: wgpu::FrontFace,
+        samples: u32,
     ) -> wgpu::RenderPipeline {
         let module = gpu
             .device
@@ -335,7 +391,10 @@ impl Fixture {
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                multisample: Default::default(),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(fragment),
@@ -361,17 +420,36 @@ impl Fixture {
         quads: &[Quad],
         select: impl Fn(Quad) -> (&'p wgpu::RenderPipeline, i32, u32),
     ) -> Vec<u8> {
+        let draws = quads.iter().map(|&quad| {
+            let (pipeline, base_vertex, first_instance) = select(quad);
+            IndexedDraw {
+                pipeline,
+                indices: 0..chunk_constants::STATIC_QUAD_INDICES.len() as u32,
+                base_vertex,
+                instances: first_instance..first_instance + 1,
+            }
+        });
+        self.render_draws(gpu, &draws.collect::<Vec<_>>(), 1)
+    }
+
+    /// Submits `draws` in order to a `samples`-sample target and reads the resolved pixels.
+    pub(crate) fn render_draws(
+        &self,
+        gpu: &Gpu,
+        draws: &[IndexedDraw<'_>],
+        samples: u32,
+    ) -> Vec<u8> {
         let size = wgpu::Extent3d {
             width: SIDE,
             height: SIDE,
             depth_or_array_layers: 1,
         };
-        let texture = |format, usage| {
+        let texture = |format, usage, sample_count| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
                 size,
                 mip_level_count: 1,
-                sample_count: 1,
+                sample_count,
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage,
@@ -382,10 +460,20 @@ impl Fixture {
         let colour = texture(
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            1,
         );
+        let multisampled = (samples > 1).then(|| {
+            texture(
+                wgpu::TextureFormat::Rgba8Unorm,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+                samples,
+            )
+            .create_view(&Default::default())
+        });
         let depth = texture(
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
+            samples,
         );
         let colour_view = colour.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
@@ -394,9 +482,9 @@ impl Fixture {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &colour_view,
+                    view: multisampled.as_ref().unwrap_or(&colour_view),
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target: multisampled.as_ref().map(|_| &colour_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: 0.12,
@@ -421,10 +509,13 @@ impl Fixture {
             });
             pass.set_bind_group(0, &self.group, &[]);
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            for &quad in quads {
-                let (pipeline, base_vertex, first_instance) = select(quad);
-                pass.set_pipeline(pipeline);
-                pass.draw_indexed(0..6, base_vertex, first_instance..first_instance + 1);
+            for draw in draws {
+                pass.set_pipeline(draw.pipeline);
+                pass.draw_indexed(
+                    draw.indices.clone(),
+                    draw.base_vertex,
+                    draw.instances.clone(),
+                );
             }
         }
         let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -462,6 +553,26 @@ impl Fixture {
     }
 }
 
+/// Moves the world lighting group's bindings beside the terrain's, where the fixture binds them.
+pub(crate) fn single_group(source: String) -> String {
+    source
+        .replace("@group(1) @binding(0)", "@group(0) @binding(27)")
+        .replace("@group(1) @binding(3)", "@group(0) @binding(31)")
+        .replace("@group(1) @binding(2)", "@group(0) @binding(28)")
+}
+
+/// A device with the renderer's raised storage-buffer limit, which both programs' buffers need.
+pub(crate) fn fixture_gpu(name: &str) -> Option<Gpu> {
+    Gpu::for_fixture_with_limits(
+        name,
+        wgpu::Features::empty(),
+        wgpu::Limits {
+            max_storage_buffers_per_shader_stage: render::required_vertex_storage_buffers(),
+            ..Default::default()
+        },
+    )
+}
+
 fn mismatches(a: &[u8], b: &[u8]) -> usize {
     a.as_chunks::<4>()
         .0
@@ -473,37 +584,28 @@ fn mismatches(a: &[u8], b: &[u8]) -> usize {
 
 #[test]
 fn shared_transparent_pipeline_draws_water_and_models_like_their_own_pipelines() {
-    // Both programs' storage buffers together exceed the default per-stage limit, which the
-    // renderer raises to the shared layout's count.
-    let Some(gpu) = Gpu::for_fixture_with_limits(
-        "shared transparent pipeline",
-        wgpu::Features::empty(),
-        wgpu::Limits {
-            max_storage_buffers_per_shader_stage: render::required_vertex_storage_buffers(),
-            ..Default::default()
-        },
-    ) else {
+    let Some(gpu) = fixture_gpu("shared transparent pipeline") else {
         return;
     };
-    let fixture = Fixture::new(&gpu);
-    let lightmap = |source: String| {
-        source
-            .replace("@group(1) @binding(0)", "@group(0) @binding(27)")
-            .replace("@group(1) @binding(3)", "@group(0) @binding(31)")
-            .replace("@group(1) @binding(2)", "@group(0) @binding(28)")
-    };
+    let fixture = Fixture::new(&gpu, &Scene::water_over_models(&gpu));
+    fixture.look(
+        &gpu,
+        Vec3::new(1.0, 4.0, 1.0),
+        Vec3::new(1.0, 0.0, 1.0),
+        Vec3::Z,
+    );
     // Encoded blending for ordinary views, linear output for HDR views.
     for defs in [&["NATIVE_GAMMA_BLEND"][..], &[]] {
         // Each family's own program, as its dedicated pipeline ran it before the merge.
-        let liquid = lightmap(format!(
+        let liquid = single_group(format!(
             "{}\n{LIQUID_REFERENCE}",
             shader_source::standalone(include_str!("../../src/liquid.wesl"), defs)
         ));
-        let model = lightmap(format!(
+        let model = single_group(format!(
             "{}\n{MODEL_REFERENCE}",
             shader_source::standalone(include_str!("../../src/model.wesl"), defs)
         ));
-        let shared = lightmap(shader_source::composed(
+        let shared = single_group(shader_source::composed(
             include_str!("../../src/transparent_terrain.wesl"),
             defs,
         ));
@@ -512,14 +614,22 @@ fn shared_transparent_pipeline_draws_water_and_models_like_their_own_pipelines()
             &liquid,
             ("reference_vertex", "fragment"),
             wgpu::FrontFace::Cw,
+            1,
         );
         let model = fixture.pipeline(
             &gpu,
             &model,
             ("reference_vertex", "fragment_blend"),
             wgpu::FrontFace::Ccw,
+            1,
         );
-        let shared = fixture.pipeline(&gpu, &shared, ("vertex", "fragment"), wgpu::FrontFace::Ccw);
+        let shared = fixture.pipeline(
+            &gpu,
+            &shared,
+            ("vertex", "fragment"),
+            wgpu::FrontFace::Ccw,
+            1,
+        );
 
         // Back to front: each block's model face, then the water face above it.
         let order = [
