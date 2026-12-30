@@ -20,7 +20,7 @@ const QUERY_ARGUMENTS: usize = 4;
 enum Source {
     Constant(f32),
     This,
-    Variable(usize),
+    Variable(u32),
     LoadTemp(u8),
     Query(u32, MolangQuery),
     Lane(u8),
@@ -43,12 +43,12 @@ enum Op {
     Binary(MolangOp, Source),
     Call(MolangFunction),
     CallQuery(u32, MolangQuery, u8),
-    StoreVariable(usize),
+    StoreVariable(u32),
     StoreTemp(u8),
-    Coalesce { source: Source, target: usize },
+    Coalesce { source: Source, target: u16 },
     Pop,
-    Jump(usize),
-    Branch { target: usize, truthy: bool },
+    Jump(u16),
+    Branch { target: u16, truthy: bool },
     Return,
 }
 
@@ -58,7 +58,7 @@ struct Instruction {
     pc: u16,
     height: u8,
     lane: u8,
-    cost: u8,
+    cost: u16,
     op: Op,
 }
 
@@ -66,7 +66,7 @@ struct Instruction {
 #[derive(Debug)]
 pub(super) struct Program {
     instructions: Box<[Instruction]>,
-    variables: Box<[usize]>,
+    variables: Box<[u32]>,
     temps: Box<[usize]>,
     queries: Box<[u32]>,
     final_height: u8,
@@ -78,12 +78,75 @@ pub(super) enum Outcome {
     Resume(usize),
 }
 
+impl Unary {
+    /// Shares the runtime operation and its exact floating-point semantics with the folder.
+    fn apply(self, value: f32) -> f32 {
+        match self {
+            Self::Negate => -value,
+            Self::Not => (value == 0.0) as u8 as f32,
+            Self::Truthy => (value != 0.0) as u8 as f32,
+            Self::Math(function) => pure_call(function, &[value]),
+        }
+    }
+}
+
+/// Numeric equality compares the operands without coercion, including unordered values.
+fn combine(operation: MolangOp, left: f32, right: f32) -> f32 {
+    match operation {
+        MolangOp::Equal => (left == right) as u8 as f32,
+        MolangOp::NotEqual => (left != right) as u8 as f32,
+        _ => arithmetic(&operation, left, right),
+    }
+}
+
 impl Program {
+    /// Completes a single bound read without constructing a lane file or operand stack.
+    /// A partial charge must resume at the original first opcode, including folded loads.
+    pub(super) fn direct(
+        &self,
+        evaluator: &Evaluator<'_>,
+        variables: &mut MolangVariables,
+        this: f32,
+        budget: &mut EvalBudget<'_>,
+        validated: Option<&Inputs>,
+    ) -> Option<MolangValue> {
+        let [
+            Instruction {
+                op: Op::Load(source),
+                cost,
+                ..
+            },
+        ] = &*self.instructions
+        else {
+            return None;
+        };
+        let cost = usize::from(*cost);
+        if budget.actor_left < cost || *budget.world_left < cost {
+            return None;
+        }
+        variables.clear_temporaries();
+        budget.actor_left -= cost;
+        *budget.world_left -= cost;
+        budget.used += cost;
+        Some(match *source {
+            Source::Constant(value) => MolangValue::Number(value),
+            Source::Variable(slot) => variables
+                .variable(slot as usize)
+                .unwrap_or(MolangValue::Number(0.0)),
+            Source::Query(symbol, binding) => validated
+                .and_then(|inputs| inputs.validated_query(evaluator, symbol))
+                .unwrap_or_else(|| evaluator.bound_query(symbol, Some(binding), &[])),
+            Source::This => MolangValue::Number(this),
+            Source::LoadTemp(_) => MolangValue::Number(0.0),
+            Source::Lane(_) => unreachable!("a load has no input lane"),
+        })
+    }
+
     /// Rejects dynamic strings/references before any query, budget charge or arithmetic runs.
     pub(super) fn accepts(&self, evaluator: &Evaluator<'_>, variables: &MolangVariables) -> bool {
         self.variables
             .iter()
-            .all(|slot| variables.numeric_variable(*slot).is_some())
+            .all(|slot| variables.numeric_variable(*slot as usize).is_some())
             && evaluator.query_history.is_none_or(|history| {
                 self.queries.iter().all(|symbol| {
                     history
@@ -108,29 +171,31 @@ impl Program {
         let mut live = 0u32;
         let mut lanes = [0.0; MAX_STACK_DEPTH as usize];
         let mut pc = 0;
+        // Bound queries cannot spend this allowance. Settle the exact executed prefix once,
+        // including the instruction that failed a store or the prefix before a generic tail.
+        let allowance = budget.actor_left.min(*budget.world_left);
+        let mut left = allowance;
         let outcome = loop {
             let Some(instruction) = self.instructions.get(pc) else {
                 debug_assert_eq!(self.final_height, 1);
-                break Outcome::Complete(lanes[0]);
+                break Ok(Outcome::Complete(lanes[0]));
             };
             let cost = usize::from(instruction.cost);
-            if budget.actor_left < cost || *budget.world_left < cost {
+            if left < cost {
                 stack.extend(
                     lanes[..usize::from(instruction.height)]
                         .iter()
                         .copied()
                         .map(MolangValue::Number),
                 );
-                break Outcome::Resume(usize::from(instruction.pc));
+                break Ok(Outcome::Resume(usize::from(instruction.pc)));
             }
-            budget.actor_left -= cost;
-            *budget.world_left -= cost;
-            budget.used += cost;
+            left -= cost;
             let lane = usize::from(instruction.lane);
             let source = |source| match source {
                 Source::Constant(value) => value,
                 Source::This => this,
-                Source::Variable(slot) => variables.numeric_variable(slot).unwrap(),
+                Source::Variable(slot) => variables.numeric_variable(slot as usize).unwrap(),
                 Source::LoadTemp(slot) => temps[usize::from(slot)],
                 Source::Query(symbol, binding) => validated
                     .and_then(|inputs| inputs.validated_query(evaluator, symbol))
@@ -142,28 +207,21 @@ impl Program {
             match instruction.op {
                 Op::Load(input) => lanes[lane] = source(input),
                 Op::Unary(operation, input) => {
-                    let value = source(input);
-                    lanes[lane] = match operation {
-                        Unary::Negate => -value,
-                        Unary::Not => (value == 0.0) as u8 as f32,
-                        Unary::Truthy => (value != 0.0) as u8 as f32,
-                        Unary::Math(function) => pure_call(function, &[value]),
-                    };
+                    lanes[lane] = operation.apply(source(input));
                 }
                 Op::Binary(operation, right) => {
-                    let right = source(right);
-                    let left = lanes[lane];
-                    lanes[lane] = match operation {
-                        MolangOp::Equal => (left == right) as u8 as f32,
-                        MolangOp::NotEqual => (left != right) as u8 as f32,
-                        _ => arithmetic(&operation, left, right),
-                    };
+                    lanes[lane] = combine(operation, lanes[lane], source(right));
                 }
                 Op::Call(function) => {
                     lanes[lane] = pure_call(function, &lanes[lane..lane + function.arity()]);
                 }
                 Op::StoreVariable(slot) => {
-                    variables.store(Place::Variable(slot), MolangValue::Number(lanes[lane]))?;
+                    if let Err(error) = variables.store(
+                        Place::Variable(slot as usize),
+                        MolangValue::Number(lanes[lane]),
+                    ) {
+                        break Err(error);
+                    }
                 }
                 Op::StoreTemp(slot) => {
                     live |= 1 << slot;
@@ -174,7 +232,7 @@ impl Program {
                     target,
                 } => {
                     let assigned = match input {
-                        Source::Variable(slot) => variables.get(Some(slot)),
+                        Source::Variable(slot) => variables.get(Some(slot as usize)),
                         Source::LoadTemp(slot) => {
                             (live & (1 << slot) != 0).then_some(temps[usize::from(slot)])
                         }
@@ -182,7 +240,7 @@ impl Program {
                     };
                     if let Some(value) = assigned {
                         lanes[lane] = value;
-                        pc = target;
+                        pc = usize::from(target);
                     }
                 }
                 Op::CallQuery(symbol, binding, arity) => {
@@ -194,15 +252,20 @@ impl Program {
                     lanes[lane] = evaluator.bound_query(symbol, Some(binding), args).number();
                 }
                 Op::Pop => {}
-                Op::Jump(target) => pc = target,
+                Op::Jump(target) => pc = usize::from(target),
                 Op::Branch { target, truthy } => {
                     if (lanes[lane] != 0.0) == truthy {
-                        pc = target;
+                        pc = usize::from(target);
                     }
                 }
-                Op::Return => break Outcome::Complete(lanes[lane]),
+                Op::Return => break Ok(Outcome::Complete(lanes[lane])),
             }
         };
+        let used = allowance - left;
+        budget.actor_left -= used;
+        *budget.world_left -= used;
+        budget.used += used;
+        let outcome = outcome?;
         // Expose final temporaries to effect capture and to a generic budget tail.
         while live != 0 {
             let index = live.trailing_zeros() as usize;

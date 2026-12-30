@@ -96,14 +96,35 @@ pub(super) fn sample_clips_reused<'a>(
     evaluator: &Evaluator<'a>,
     variables: &mut MolangVariables,
     bones: &[RuntimeBone],
+    channel_bones: ChannelBones<'a>,
+    clips: &[WeightedClip],
+    budget: &mut EvalBudget<'_>,
+) -> Result<PoseBuffer, EvalError> {
+    sample_clips_into(
+        evaluator,
+        variables,
+        bones,
+        channel_bones,
+        clips,
+        budget,
+        Vec::new(),
+    )
+}
+
+/// A tick can supply a retired endpoint even when a different worker produced it.
+pub(super) fn sample_clips_into<'a>(
+    evaluator: &Evaluator<'a>,
+    variables: &mut MolangVariables,
+    bones: &[RuntimeBone],
     mut channel_bones: ChannelBones<'a>,
     clips: &[WeightedClip],
     budget: &mut EvalBudget<'_>,
+    retired: Vec<LocalDelta>,
 ) -> Result<PoseBuffer, EvalError> {
     #[cfg(test)]
     work::sample();
     let assets = evaluator.assets;
-    let mut local = PoseBuffer::lease(bones.len());
+    let mut local = PoseBuffer::reuse(retired, bones.len());
     // Shortest-path blends sample each state into its own fresh pose before composing.
     let mut sides = clips
         .iter()

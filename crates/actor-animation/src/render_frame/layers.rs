@@ -261,6 +261,7 @@ impl ActorAnimationStore {
             previous: previous_scratch,
             current: current_scratch,
             layers: layer_cache,
+            pass,
             compositions,
             mask,
             mapped,
@@ -590,6 +591,7 @@ impl ActorAnimationStore {
                     .map(std::mem::take)
                     .unwrap_or_default(),
             },
+            pass.get_or_insert_with(Default::default),
         ) else {
             return Some(fallback());
         };

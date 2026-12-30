@@ -126,6 +126,7 @@ pub(super) fn costs(c: &mut Criterion) {
     let Some(assets) = installed_assets() else {
         return;
     };
+    tick_costs(c, &assets);
     let mut group = c.benchmark_group("frame_workers");
     group
         .sample_size(20)
@@ -157,6 +158,60 @@ pub(super) fn costs(c: &mut Criterion) {
                     })
                 });
                 assert_eq!(store.frame_fallbacks(), 0);
+            }
+        }
+    }
+    group.finish();
+}
+
+/// Isolates a fixed step and the extra local UI work from interpolation and world sampling.
+fn tick_costs(c: &mut Criterion, assets: &Arc<RuntimeEntityAssets>) {
+    let mut group = c.benchmark_group("actor_ticks");
+    group
+        .sample_size(30)
+        .warm_up_time(Duration::from_millis(500))
+        .measurement_time(Duration::from_secs(2));
+    for count in [1, 4, 8, 16] {
+        for workers in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap();
+            for (mode, local, hud) in [
+                ("remote", false, false),
+                ("first_person", true, false),
+                ("with_hud", true, true),
+            ] {
+                let (mut store, actors, _) = crowd(Arc::clone(assets), count, "player");
+                store.set_world_budget(MAX_MOLANG_OPS_PER_WORLD_TICK);
+                group.bench_function(BenchmarkId::new(format!("{mode}_{workers}"), count), |b| {
+                    b.iter_custom(|iterations| {
+                        pool.install(|| {
+                            let start = std::time::Instant::now();
+                            for _ in 0..iterations {
+                                store.advance_tick(
+                                    &actors,
+                                    None,
+                                    hud.then_some(1),
+                                    true,
+                                    false,
+                                    |actor| {
+                                        let first_person = local && actor.runtime_id == 1;
+                                        ActorTickContext {
+                                            is_local: first_person,
+                                            is_local_first_person: first_person,
+                                            is_local_player: first_person,
+                                            ..Default::default()
+                                        }
+                                    },
+                                );
+                                black_box(store.stats());
+                            }
+                            start.elapsed()
+                        })
+                    });
+                });
+                assert_eq!(store.stats().frozen_actors, 0);
             }
         }
     }

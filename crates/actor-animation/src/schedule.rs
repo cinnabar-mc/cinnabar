@@ -12,7 +12,7 @@ use super::store::recycle;
 use super::*;
 
 mod offscreen;
-use offscreen::{initially_admitted, out_of_view};
+use offscreen::{hold_culled, initially_admitted, out_of_view};
 mod warmups;
 
 /// What a rig does this tick once its motion has advanced.
@@ -330,7 +330,7 @@ impl ActorAnimationStore {
         let in_view = jobs.len();
         jobs.append(&mut offscreen_jobs);
         let parallel =
-            parallel && jobs.len() >= RIGS_PER_HELPER && rayon::current_num_threads() > 1;
+            parallel && jobs.len() >= MIN_PARALLEL_RIGS && rayon::current_num_threads() > 1;
         tick_scratch.ordered = recycle(ordered);
         tick_scratch.offscreen = recycle(offscreen_jobs);
         let catalogs = OwnedCatalogs {
@@ -379,7 +379,7 @@ impl ActorAnimationStore {
                     end += 1;
                 }
             }
-            if evaluating < RIGS_PER_HELPER {
+            if evaluating < MIN_PARALLEL_RIGS {
                 let end = end.max(next + 1);
                 for job in &mut jobs[next..end] {
                     if job.evaluates() && world_left > 0 {
@@ -490,7 +490,9 @@ impl TickJob<'_> {
 /// Returning rigs' warm-ups spend at most this fraction of the tick's remaining world budget.
 const RESUME_WARMUP_SHARE: usize = 4;
 
-/// Rigs each pool helper must have to itself to repay waking it.
+/// A small combat group can overlap the local rig's extra HUD evaluations with remote poses.
+const MIN_PARALLEL_RIGS: usize = 4;
+/// Additional helpers and previous-tick warmups still need a full batch.
 const RIGS_PER_HELPER: usize = 8;
 /// Helpers beside the calling thread; the world pool already holds most cores.
 pub const MAX_HELPERS: usize = 3;
@@ -635,7 +637,7 @@ impl Board {
 /// caller never waits for a helper that has not claimed a rig, so a busy pool costs it nothing.
 fn evaluate_concurrently(jobs: &mut [TickJob<'_>], evaluating: usize, catalogs: OwnedCatalogs) {
     let helpers = helper_count(evaluating, rayon::current_num_threads().saturating_sub(1));
-    evaluate_with_helpers(jobs, catalogs, Pass::Current, helpers);
+    evaluate_with_helpers(jobs, catalogs, Pass::Current, helpers.max(1));
 }
 
 /// Applies the existing per-run helper formula within the supplied available quota.
@@ -733,6 +735,7 @@ fn evaluate_job(
     }
     state.refresh_skin_drivers();
     state.bind_skin_clips(assets, layout);
+    let mut scratch = std::mem::take(&mut state.scratch);
     let result = evaluate_state(
         assets,
         layout,
@@ -744,7 +747,9 @@ fn evaluate_job(
         pass,
         None,
         hud::Output::Full,
+        scratch.get(),
     );
+    state.scratch = scratch;
     if catalogs.exempt == Some(actor.runtime_id()) {
         // A refresh replays UI inputs that already hold this tick's world writes.
         let world = result
@@ -812,24 +817,6 @@ fn hold_pose_history(state: &mut ActorRigState) {
     if let Some(frame) = state.render_frame.as_mut() {
         frame.hold_motion();
     }
-}
-
-/// Holds the pose of a rig outside the view. View facts its draws may still read stay live;
-/// the actor's own item facts hold with the pose until the rig animates again.
-fn hold_culled(
-    state: &mut ActorRigState,
-    context: &ActorTickContext,
-    advance_history: bool,
-    tick: u64,
-) {
-    state.query_context.combat_visuals = context.combat_visuals;
-    state.query_context.camera_rotation = context.camera_rotation;
-    state.query_context.camera_position = context.camera_position;
-    state.culled = true;
-    if advance_history {
-        hold_pose_history(state);
-    }
-    state.completed_tick = tick;
 }
 
 impl Ledger<'_> {
@@ -950,7 +937,9 @@ impl Ledger<'_> {
             let previous = state.render_frame.as_mut().filter(|_| !restart);
             super::render_frame::carry_motion_history(previous, next, self.advance_history);
         }
-        state.render_frame = evaluated.render_frame;
+        if let Some(old) = std::mem::replace(&mut state.render_frame, evaluated.render_frame) {
+            state.scratch.get().retire(old);
+        }
         skin_layers::carry(
             &state.skin.layers,
             &mut evaluated.skin_layers,
@@ -966,22 +955,21 @@ impl Ledger<'_> {
         );
         if let Some(mut render) = evaluated.render {
             render::carry_layer_poses(&state.render, &mut render, restart, self.advance_history);
-            state.render = render;
+            state.scratch.get().render = std::mem::replace(&mut state.render, render);
         }
         state.initialized = true;
-        if state.reset_pending {
-            state.previous.clone_from(&evaluated.pose);
-            state.current = evaluated.pose;
-            state.reset_pending = false;
+        let current = std::mem::replace(&mut state.current, evaluated.pose);
+        state.scratch.get().pose = if restart {
+            state.previous.clone_from(&state.current);
+            current
+        } else if self.advance_history {
+            std::mem::replace(&mut state.previous, current)
+        } else {
+            current
+        };
+        if std::mem::take(&mut state.reset_pending) {
             state.reset_generation = self.take_reset_generation();
             state.animation_epoch = self.tick;
-        } else if initial || resumed || view_changed {
-            state.previous.clone_from(&evaluated.pose);
-            state.current = evaluated.pose;
-        } else if self.advance_history {
-            state.previous = std::mem::replace(&mut state.current, evaluated.pose);
-        } else {
-            state.current = evaluated.pose;
         }
         if view_changed {
             state.reset_generation = self.take_reset_generation();

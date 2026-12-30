@@ -8,6 +8,11 @@ use super::*;
 pub(crate) mod frame;
 mod storage;
 
+thread_local! {
+    /// Nested captures return their bitmaps independently, without retaining script values.
+    static CAPTURE_MASKS: RefCell<Vec<Vec<u64>>> = const { RefCell::new(Vec::new()) };
+}
+
 /// One stored value. A string names its entry in the owning set's string table.
 #[derive(Clone, Copy, Debug, Default)]
 enum Slot {
@@ -71,6 +76,16 @@ impl Drop for MolangVariables {
 }
 
 impl MolangVariables {
+    /// Starts a fresh transaction from the source, bypassing the shared spare pool on reuse.
+    pub(crate) fn snapshot(&self, retired: &mut Option<Self>) -> Self {
+        let Some(mut copy) = retired.take() else {
+            return self.clone();
+        };
+        copy.clone_from(self);
+        copy.revision = 0;
+        copy
+    }
+
     /// Clears scratch values and string ownership while retaining their allocated buffers.
     pub(crate) fn reset(&mut self, seed: u64) {
         self.buffers.clear();
@@ -267,7 +282,9 @@ impl MolangVariables {
 
     /// Nested recording preserves the enclosing authored-write bitmap.
     pub(crate) fn begin_effects(&mut self) -> EffectsCapture {
-        self.begin_effects_in(Vec::new())
+        self.begin_effects_in(
+            CAPTURE_MASKS.with(|masks| masks.borrow_mut().pop().unwrap_or_default()),
+        )
     }
 
     /// Swaps in a recycled bitmap while the enclosing capture is suspended.
@@ -286,8 +303,16 @@ impl MolangVariables {
     /// Completed events restore their enclosing capture after retaining their effects.
     pub(crate) fn finish_effects(&mut self, capture: EffectsCapture) -> MolangEffects {
         let mut effects = MolangEffects::default();
-        self.finish_effects_in(capture, &mut effects);
+        self.finish_into(capture, &mut effects);
         effects
+    }
+
+    /// Replaces the journal while recycling its mask for the next capture on this worker.
+    pub(crate) fn finish_into(&mut self, capture: EffectsCapture, effects: &mut MolangEffects) {
+        let mask = self.finish_effects_in(capture, effects);
+        if mask.capacity() != 0 {
+            CAPTURE_MASKS.with(|masks| masks.borrow_mut().push(mask));
+        }
     }
 
     /// Replaces the previous effects and returns the inner capture's bitmap for reuse.

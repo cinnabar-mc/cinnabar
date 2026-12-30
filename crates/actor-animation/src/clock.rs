@@ -41,6 +41,23 @@ pub(super) struct ClipClocks {
 }
 
 impl ClipClocks {
+    /// Copies the old values into a retired tree when the ordered clip identities still match.
+    /// Topology changes replace the tree outright, avoiding per-key insertion and removal.
+    pub(super) fn copy_from(&mut self, previous: &Self) {
+        fn copy<K: Clone + Ord, V: Copy>(out: &mut BTreeMap<K, V>, source: &BTreeMap<K, V>) {
+            if out.len() == source.len() && out.keys().eq(source.keys()) {
+                for (target, value) in out.values_mut().zip(source.values()) {
+                    *target = *value;
+                }
+            } else {
+                out.clone_from(source);
+            }
+        }
+        copy(&mut self.times, &previous.times);
+        copy(&mut self.played, &previous.played);
+        copy(&mut self.delays, &previous.delays);
+    }
+
     /// Loop ends the clip's own clock just passed; `None` when its time has no clock.
     pub(super) fn restarts(&self, weighted: &WeightedClip) -> Option<f32> {
         self.times
@@ -133,12 +150,19 @@ pub(super) fn prepare(
     evaluator: &Evaluator<'_>,
     variables: &mut MolangVariables,
     previous: Option<&ClipClocks>,
+    mut clocks: ClipClocks,
     controllers: &[ControllerState],
     clips: &mut [WeightedClip],
     budget: &mut EvalBudget<'_>,
 ) -> Result<ClipClocks, EvalError> {
-    let mut clocks = previous.cloned().unwrap_or_default();
+    if let Some(previous) = previous {
+        clocks.copy_from(previous);
+    } else {
+        clocks = ClipClocks::default();
+    }
     clocks.retain(|(clip, started, basis), clock| {
+        // Only this evaluation's writes mark a retained key as already sampled.
+        clock.active = false;
         if *basis == Basis::Lifetime {
             return clips.iter().any(|weighted| {
                 weighted.clock == Basis::Lifetime
@@ -147,7 +171,6 @@ pub(super) fn prepare(
             });
         }
         if *basis == Basis::Direct {
-            clock.active = false;
             return true;
         }
         entered(controllers, *started)
@@ -167,7 +190,6 @@ pub(super) fn prepare(
     };
     clocks.played.retain(|key, _| plays(key));
     clocks.delays.retain(|key, _| plays(key));
-    let mut updated = std::collections::BTreeSet::new();
     for weighted in clips {
         budget.charge_work()?;
         let clip = evaluator
@@ -185,8 +207,8 @@ pub(super) fn prepare(
         }
         let delay = clocks.draw_delay(evaluator, variables, weighted, clip.symbol, budget)?;
         let retained = clip.anim_time_update.is_some() || weighted.clock == Basis::Direct;
-        if retained && !updated.insert(key) {
-            weighted.assign(clocks.get(&key).ok_or(EvalError::Invalid)?.time, delay);
+        if retained && let Some(clock) = clocks.get(&key).filter(|clock| clock.active) {
+            weighted.assign(clock.time, delay);
             continue;
         }
         let old = previous.and_then(|clocks| clocks.get(&key));

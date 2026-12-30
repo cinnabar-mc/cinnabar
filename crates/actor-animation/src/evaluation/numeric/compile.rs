@@ -23,7 +23,7 @@ pub(in crate::evaluation) fn compile(
 /// Compacts the expression's temporaries independently of the catalog's slot count.
 fn slot(layout: &VariableLayout, symbol: u32, temps: &mut Vec<usize>) -> Option<Source> {
     match layout.place(symbol)? {
-        Place::Variable(slot) => Some(Source::Variable(slot)),
+        Place::Variable(slot) => Some(Source::Variable(u32::try_from(slot).ok()?)),
         Place::Temporary(slot) => {
             let index = temps
                 .iter()
@@ -184,11 +184,15 @@ fn compile_expression(
     }
     let mut instructions = Vec::new();
     let mut offsets = vec![0; ops.len() + 1];
+    let mut block = 0;
     let mut variables = Vec::new();
     let mut queries = Vec::new();
     let mut pc = 0;
     while let Some(&op) = ops.get(pc) {
         offsets[pc] = instructions.len();
+        if targets[pc] {
+            block = instructions.len();
+        }
         let Some(height) = heights[pc] else {
             pc += 1;
             continue;
@@ -240,7 +244,7 @@ fn compile_expression(
                         height,
                         Op::Coalesce {
                             source,
-                            target: usize::from(branch.target),
+                            target: branch.target,
                         },
                     )
                 }
@@ -252,11 +256,11 @@ fn compile_expression(
                         call.arguments,
                     ),
                 ),
-                MolangOp::Jump(target) => (0, Op::Jump(usize::from(target))),
+                MolangOp::Jump(target) => (0, Op::Jump(target)),
                 MolangOp::JumpIfFalse(target) | MolangOp::JumpIfTrue(target) => (
                     height.checked_sub(1)?,
                     Op::Branch {
-                        target: usize::from(target),
+                        target,
                         truthy: matches!(op, MolangOp::JumpIfTrue(_)),
                     },
                 ),
@@ -265,20 +269,31 @@ fn compile_expression(
                 _ => return None,
             }
         };
-        instructions.push(Instruction {
+        let mut instruction = Instruction {
             pc: pc as u16,
             height,
             lane,
             cost,
             op: operation,
-        });
+        };
+        if let Some((length, value)) = fold(&instructions[block..], operation) {
+            let start = instructions.len() - length;
+            if let Some(first) = instructions.get(start) {
+                instruction.pc = first.pc;
+                instruction.height = first.height;
+                instruction.cost += instructions[start..].iter().map(|op| op.cost).sum::<u16>();
+                instructions.truncate(start);
+            }
+            instruction.op = Op::Load(Source::Constant(value));
+        }
+        instructions.push(instruction);
         pc += usize::from(cost);
     }
     offsets[ops.len()] = instructions.len();
     for instruction in &mut instructions {
         match &mut instruction.op {
             Op::Jump(target) | Op::Branch { target, .. } | Op::Coalesce { target, .. } => {
-                *target = offsets[*target]
+                *target = u16::try_from(offsets[usize::from(*target)]).ok()?
             }
             _ => {}
         }
@@ -294,6 +309,35 @@ fn compile_expression(
         queries: queries.into(),
         final_height: heights[ops.len()].unwrap_or(0),
     })
+}
+
+/// Consumes only adjacent constant loads in the same basic block. The replacement keeps
+/// the first load's entry point so a short budget can still stop inside the computation.
+fn fold(block: &[Instruction], op: Op) -> Option<(usize, f32)> {
+    let constant = |offset: usize| match block.get(block.len().checked_sub(offset)?)?.op {
+        Op::Load(Source::Constant(value)) => Some(value),
+        _ => None,
+    };
+    match op {
+        Op::Unary(operation, Source::Constant(value)) => Some((0, operation.apply(value))),
+        Op::Unary(operation, Source::Lane(_)) => Some((1, operation.apply(constant(1)?))),
+        Op::Binary(operation, Source::Constant(right)) => {
+            Some((1, combine(operation, constant(1)?, right)))
+        }
+        Op::Binary(operation, Source::Lane(_)) => {
+            Some((2, combine(operation, constant(2)?, constant(1)?)))
+        }
+        Op::Call(function) => {
+            let count = function.arity();
+            let mut args = [0.0; 3];
+            let args = args.get_mut(..count)?;
+            for (i, arg) in args.iter_mut().enumerate() {
+                *arg = constant(count - i)?;
+            }
+            Some((count, pure_call(function, args)))
+        }
+        _ => None,
+    }
 }
 
 /// Requires both incoming paths to address the same numeric lanes at their join.

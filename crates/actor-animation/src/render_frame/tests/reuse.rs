@@ -1102,3 +1102,29 @@ fn lifetime_queries_invalidate_stationary_layers_between_ticks() {
         previous = Some(sampled[0].color);
     }
 }
+
+/// A changing tint invalidates one layer while its output buffers remain reusable.
+#[test]
+fn warmed_changing_frame_tints_reuse_layer_storage() {
+    let (store, actor) = fixture();
+    let actors = HashMap::from([(actor.runtime_id, actor)]);
+    let mut storage = Vec::new();
+    for index in 1..=24 {
+        let alpha = index as f32 / 32.0;
+        let (layers, allocated) = test_alloc::measure(|| {
+            ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], alpha)
+                .into_layers_reusing(1, false, false, &mut storage)
+                .unwrap()
+        });
+        assert_eq!(layers.render[1].color, [alpha; 4]);
+        if index > 4 {
+            assert_eq!(
+                allocated,
+                test_alloc::Allocations::default(),
+                "frame {index}"
+            );
+        }
+        storage = layers.render.into_owned();
+    }
+    assert_eq!(store.frame_fallbacks(), 0);
+}

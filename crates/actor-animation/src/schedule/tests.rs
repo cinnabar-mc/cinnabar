@@ -651,3 +651,100 @@ fn culled_rigs_skip_the_full_context_and_split_ticks_match_whole_ones() {
         }
     }
 }
+
+/// Exercises the local world, menu and paper-doll evaluations with a live script and direct clip.
+#[test]
+fn warmed_local_ticks_reuse_transactional_outputs() {
+    let mut store = ActorAnimationStore::with_assets(crate::test_support::counting_random_assets());
+    let actor = TestActor::default();
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(LOCAL, actor)]);
+    let tick = |store: &mut ActorAnimationStore| {
+        store.advance_tick(&actors, None, Some(LOCAL), true, false, |_| {
+            ActorTickContext {
+                is_local: true,
+                is_local_first_person: true,
+                ..Default::default()
+            }
+        });
+    };
+    for _ in 0..16 {
+        tick(&mut store);
+    }
+    for count in 17..=48 {
+        let ((), allocations) = test_alloc::measure(|| tick(&mut store));
+        assert_eq!(
+            allocations,
+            test_alloc::Allocations::default(),
+            "tick {count}"
+        );
+        let state = store.rigs.values().next().unwrap();
+        assert_eq!(state.variables.number_at(2), Some(count as f32));
+        assert!(state.ui_pose.as_ref().is_some_and(|pose| !pose.is_empty()));
+        assert!(state.paper_doll_animation.is_some());
+    }
+    assert_eq!(store.stats().frozen_actors, 0);
+}
+
+/// A dedicated pool admits the four-actor run even when tests otherwise have one Rayon worker.
+#[test]
+fn four_rigs_match_serial_variable_and_pose_bits_across_refreshes() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let assets = crate::test_support::counting_random_assets();
+        let mut serial = ActorAnimationStore::with_assets(Arc::clone(&assets));
+        serial.schedule.serial = true;
+        let mut parallel = ActorAnimationStore::with_assets(assets);
+        let mut actors = HashMap::new();
+        for id in 1..=4 {
+            let actor = TestActor {
+                runtime_id: id,
+                unique_id: id as i64,
+                ..Default::default()
+            };
+            serial.insert(1, 0, &actor);
+            parallel.insert(1, 0, &actor);
+            actors.insert(id, actor);
+        }
+        for tick in 0..16 {
+            let context = |actor: &TestActor| ActorTickContext {
+                is_local: actor.runtime_id == LOCAL,
+                is_local_first_person: actor.runtime_id == LOCAL && tick % 3 == 0,
+                ..Default::default()
+            };
+            for store in [&mut serial, &mut parallel] {
+                store.advance_tick(&actors, None, Some(LOCAL), true, false, context);
+                if tick % 2 == 0 {
+                    store.refresh_local_view(&actors, LOCAL, context);
+                }
+            }
+            assert_eq!(fingerprint(&serial), fingerprint(&parallel));
+            for (a, b) in serial.rigs.values().zip(parallel.rigs.values()) {
+                for slot in 0..3 {
+                    assert_eq!(
+                        a.variables.number_at(slot).map(f32::to_bits),
+                        b.variables.number_at(slot).map(f32::to_bits)
+                    );
+                }
+                for (left, right) in a.current.iter().zip(&b.current) {
+                    assert_eq!(
+                        left.rotation.map(f32::to_bits),
+                        right.rotation.map(f32::to_bits)
+                    );
+                    assert_eq!(
+                        left.translation_scale.map(f32::to_bits),
+                        right.translation_scale.map(f32::to_bits)
+                    );
+                    assert_eq!(
+                        left.axis_scale.map(f32::to_bits),
+                        right.axis_scale.map(f32::to_bits)
+                    );
+                }
+            }
+        }
+        assert_eq!(parallel.stats().frozen_actors, 0);
+    });
+}

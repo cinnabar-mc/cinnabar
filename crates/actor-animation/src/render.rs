@@ -1,7 +1,7 @@
 pub(crate) mod cache;
 mod pass;
 
-use pass::Pass;
+pub(crate) use pass::Pass;
 
 use super::{evaluation::Evaluator, pose::sample_clips_reused, *};
 use assets::entity_render_pattern_matches as pattern_matches;
@@ -376,7 +376,15 @@ pub(super) fn evaluate_render(
     rig: RenderRig<'_>,
     budget: &mut EvalBudget<'_>,
 ) -> Result<RenderEvaluation, EvalError> {
-    evaluate_render_cached(evaluator, variables, rig, budget, None, Vec::new())
+    evaluate_render_cached(
+        evaluator,
+        variables,
+        rig,
+        budget,
+        None,
+        Vec::new(),
+        &mut Pass::default(),
+    )
 }
 
 /// Evaluates and poses selected layers, allowing established rigs to retain rest fallback.
@@ -387,9 +395,18 @@ pub(super) fn evaluate_posed_render(
     clips: &[super::tick::WeightedClip],
     locals: Option<&mut BTreeMap<u32, Vec<pose::LocalDelta>>>,
     require_complete: bool,
+    buffers: &mut tick::buffers::Buffers,
     budget: &mut EvalBudget<'_>,
 ) -> Result<RenderEvaluation, EvalError> {
-    let mut evaluated = evaluate_render(evaluator, variables, rig, budget)?;
+    let mut evaluated = evaluate_render_cached(
+        evaluator,
+        variables,
+        rig,
+        budget,
+        None,
+        std::mem::take(&mut buffers.render),
+        &mut buffers.pass,
+    )?;
     if let Some(layers) = evaluated.layers.as_mut() {
         let posed = pose_layers(
             evaluator,
@@ -415,9 +432,14 @@ pub(super) fn evaluate_render_cached(
     budget: &mut EvalBudget<'_>,
     mut cache: Option<&mut cache::RenderCache>,
     mut output: Vec<RenderTextureLayer>,
+    pass: &mut Pass,
 ) -> Result<RenderEvaluation, EvalError> {
     let assets = evaluator.assets;
-    output.clear();
+    // Frame samples already keep per-layer outputs in their own cache.
+    if cache.is_some() {
+        output.clear();
+    }
+    pass.begin(&mut output);
     let mut unresolved_artwork = false;
     let mut active = false;
     let mut no_draw = false;
@@ -430,7 +452,6 @@ pub(super) fn evaluate_render_cached(
         .map_or([1.0; 4], |_| {
             super::query::tint::default_render_color(evaluator.actor, evaluator.life_tick)
         });
-    let mut pass = Pass::default();
     for (index, layer) in assets.render_layers(rig.binding).iter().enumerate() {
         let status = if let Some(cache) = cache.as_deref_mut() {
             let evaluated = cache.sample(
@@ -440,7 +461,7 @@ pub(super) fn evaluate_render_cached(
                 rig,
                 layer,
                 actor_color,
-                &mut pass,
+                pass,
                 budget,
             )?;
             output.extend_from_slice(&evaluated.layers);
@@ -453,7 +474,7 @@ pub(super) fn evaluate_render_cached(
                 layer,
                 actor_color,
                 &mut output,
-                &mut pass,
+                pass,
                 budget,
             )?
         };
@@ -586,8 +607,9 @@ fn evaluate_layer(
     actor_color: [f32; 4],
     pass: &mut Pass,
     budget: &mut EvalBudget<'_>,
+    mut output: Vec<RenderTextureLayer>,
 ) -> Result<LayerOutput, EvalError> {
-    let mut output = Vec::new();
+    pass.retire_layers(&mut output);
     let status = evaluate_layer_into(
         evaluator,
         variables,
@@ -671,24 +693,18 @@ fn evaluate_layer_into(
             }
         },
     };
-    let hidden = pass.hidden_bones(
+    let visible = pass.hidden_bones(
         evaluator,
         layer,
         (geometry.unwrap_or(rig.geometry), bone_names),
         variables,
         budget,
     )?;
-    let visible = hidden.iter().any(|hidden| !hidden);
     if layer.unresolved_textures {
         unresolved_artwork |= visible;
         return Ok(layer_status(unresolved_artwork));
     }
-    let hidden_bones: Arc<[u32]> = hidden
-        .iter()
-        .enumerate()
-        .filter(|(_, hidden)| **hidden)
-        .map(|(index, _)| index as u32)
-        .collect();
+    let hidden_bones = pass.hidden_list(output.len());
     // Only colour-mask materials and multitextures dyeing their third texture read the actor's
     // change colour; other layers start white.
     let default_tint = if material_state
@@ -736,11 +752,12 @@ fn evaluate_layer_into(
         .slots
         .get(layer.first_slot as usize..layer.first_slot as usize + usize::from(layer.slot_count))
         .ok_or(EvalError::Invalid)?;
-    let mut selected_sources = Vec::with_capacity(slots.len());
+    // The draw consumes its base and the first two extra samplers. Later selectors still run.
+    let mut base = None;
+    let mut extra = [None; 2];
     let mut trimmed = false;
     for (texture_slot, slot) in slots.iter().enumerate() {
         // Later slots are samplers for this draw, not additional mesh layers.
-        let sampled = texture_slot == 0 || samplers.contains(&texture_slot);
         let candidates = render
             .candidates
             .get(
@@ -757,8 +774,13 @@ fn evaluate_layer_into(
             };
             if selected {
                 resolved = true;
-                if sampled {
-                    selected_sources.push((texture_slot, candidate.source));
+                if texture_slot == 0 {
+                    base = Some(candidate.source);
+                }
+                for (&slot, target) in samplers.iter().zip(&mut extra) {
+                    if slot == texture_slot {
+                        *target = Some(candidate.source);
+                    }
                 }
                 break;
             }
@@ -773,28 +795,22 @@ fn evaluate_layer_into(
             && let Some(candidate) = candidates.last()
         {
             (trimmed, resolved) = (true, true);
-            selected_sources.push((0, candidate.source));
+            base = Some(candidate.source);
         }
         // A live selector with no source is missing artwork, not a disabled controller.
         unresolved_artwork |= texture_slot == 0 && !resolved && visible;
     }
-    let source = |slot: usize| {
-        selected_sources
-            .iter()
-            .find(|(texture_slot, _)| *texture_slot == slot)
-            .map(|(_, source)| *source)
-    };
-    let Some(base) = source(0) else {
+    let Some(base) = base else {
         return Ok(layer_status(unresolved_artwork));
     };
     // A draw whose samplers do not all resolve is not drawn.
     let grouped = match samplers {
         [] => None,
-        [only] => match source(*only) {
+        [_] => match extra[0] {
             Some(second) => Some([second, second]),
             None => return Ok(layer_status(unresolved_artwork)),
         },
-        [first, second, ..] => match (source(*first), source(*second)) {
+        [_, _, ..] => match (extra[0], extra[1]) {
             (Some(first), Some(second)) => Some([first, second]),
             _ => return Ok(layer_status(unresolved_artwork)),
         },
@@ -817,7 +833,7 @@ fn evaluate_layer_into(
         color: tint,
         overlay,
         suppress_overlay: hurt && overlay[3] <= 0.0,
-        hidden_bones: Arc::clone(&hidden_bones),
+        hidden_bones,
         uv_anim,
         geometry,
         previous_pose: empty_pose(),

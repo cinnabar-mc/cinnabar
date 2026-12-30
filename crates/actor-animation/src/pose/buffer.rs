@@ -15,7 +15,15 @@ pub(crate) struct PoseBuffer(Vec<LocalDelta>);
 impl PoseBuffer {
     /// Starts a clean endpoint while retaining the previous sample's allocation.
     pub(crate) fn lease(len: usize) -> Self {
-        let mut local = take();
+        Self::reuse(Vec::new(), len)
+    }
+
+    /// Resets a retired tick pose or leases a frame-sized allocation when no pose retired.
+    pub(super) fn reuse(mut local: Vec<LocalDelta>, len: usize) -> Self {
+        if local.capacity() == 0 {
+            local = take();
+        }
+        local.clear();
         local.resize(len, LocalDelta::default());
         Self(local)
     }

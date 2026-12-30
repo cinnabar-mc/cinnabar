@@ -88,7 +88,7 @@ impl Harness {
             vec![(count + 1, count + 1)]
         };
         for (actor_limit, world_limit) in limits {
-            let run = |layout: &VariableLayout| {
+            let run = |layout: &VariableLayout, check_draw: bool| {
                 let actor = crate::tests::actor_with_metadata(HashMap::new());
                 let input = ActorTickInput::default();
                 let context = ActorTickContext::default();
@@ -129,7 +129,8 @@ impl Harness {
                     work_left: 13,
                     used: 0,
                     stack: Default::default(),
-                    static_draw: Some(crate::attachable::static_draw::Proof::default().prepared()),
+                    static_draw: check_draw
+                        .then(|| crate::attachable::static_draw::Proof::default().prepared()),
                 };
                 take_query_work();
                 let mut reads = ObservedInputs::new(&variables);
@@ -171,10 +172,16 @@ impl Harness {
                 )
             };
             assert_eq!(
-                run(&self.fast),
-                run(&self.generic),
+                run(&self.fast, true),
+                run(&self.generic, true),
                 "actor={actor_limit}, world={world_limit}, query={query:?}, this={this:?}"
             );
+            if self.fast.numeric[0]
+                .as_ref()
+                .is_some_and(|program| program.instructions.len() == 1)
+            {
+                assert_eq!(run(&self.fast, false), run(&self.generic, false));
+            }
         }
     }
 }
@@ -763,5 +770,102 @@ fn completed_pose_histories_match_the_generic_evaluator() {
                 assert_eq!(fast.frame_fallbacks(), generic.frame_fallbacks());
             }
         }
+    }
+}
+
+#[test]
+fn folded_math_and_direct_reads_preserve_charge_and_value_bits() {
+    use MolangOp::*;
+    for ops in [
+        vec![Push(scalar(-0.0))],
+        vec![LoadVariable(VARIABLE)],
+        vec![LoadVariable(TEMP)],
+        vec![LoadQuery(QUERY)],
+        vec![LoadThis],
+        vec![Push(scalar(5.0)), Push(scalar(-0.0)), Divide],
+        vec![Push(scalar(-1.0)), Call(MolangFunction::Sqrt), Truthy],
+        vec![
+            Push(scalar(1.0)),
+            Push(scalar(1.0)),
+            Push(scalar(2.0)),
+            Call(MolangFunction::InverseLerp),
+        ],
+        vec![
+            Push(scalar(-1.0)),
+            Push(scalar(2.0)),
+            Push(scalar(0.5)),
+            Call(MolangFunction::Ease(
+                assets::MolangEaseCurve::Elastic,
+                assets::MolangEaseMode::InOut,
+            )),
+            Push(scalar(3.0)),
+            Multiply,
+            Negate,
+        ],
+    ] {
+        let count = ops.len();
+        let harness = Harness::new(ops);
+        let instructions = &harness.fast.numeric[0].as_ref().unwrap().instructions;
+        assert_eq!(instructions.len(), 1);
+        assert_eq!(usize::from(instructions[0].cost), count);
+        for value in [
+            None,
+            Some(MolangValue::Number(-0.0)),
+            Some(MolangValue::String(Arc::from("x"))),
+            Some(MolangValue::ActorReference(1)),
+        ] {
+            let history = [(QUERY, MolangValue::Number(f32::from_bits(0xffc0_0123)))];
+            harness.compare_with(value, [f32::INFINITY, -0.0], true, Some(&history), false);
+        }
+    }
+}
+
+#[test]
+fn folds_stop_at_branch_joins_and_keep_assignment_masks() {
+    use MolangOp::*;
+    for branch in [JumpIfFalse(6), JumpIfTrue(6)] {
+        let harness = Harness::new(vec![
+            LoadThis,
+            branch,
+            Push(scalar(3.0)),
+            Push(scalar(4.0)),
+            Add,
+            Jump(9),
+            Push(scalar(1.0)),
+            Push(scalar(0.0)),
+            Divide,
+            Negate,
+            StoreVariable(TEMP),
+            LoadVariable(TEMP),
+            StoreVariable(VARIABLE),
+            LoadVariable(VARIABLE),
+            Return,
+        ]);
+        assert!(harness.fast.numeric[0].is_some());
+        for gate in [0.0, -0.0, 1.0, f32::NAN] {
+            harness.compare(MolangValue::Number(0.0), 0.0, gate, true);
+        }
+    }
+}
+
+#[test]
+fn loop_statements_stay_on_the_bounded_stack_machine() {
+    use MolangOp::*;
+    let harness = Harness::new(vec![
+        LoadThis,
+        LoopStart(7),
+        LoadVariable(TEMP),
+        Push(scalar(1.0)),
+        Add,
+        StoreVariable(TEMP),
+        LoopNext(2),
+        LoadVariable(TEMP),
+        StoreVariable(VARIABLE),
+        LoadVariable(VARIABLE),
+        Return,
+    ]);
+    assert!(harness.fast.numeric[0].is_none());
+    for count in [f32::NAN, -1.0, 0.0, 0.5, 1.0, 3.0] {
+        harness.compare(MolangValue::Number(7.0), 0.0, count, true);
     }
 }

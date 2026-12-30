@@ -499,6 +499,7 @@ pub(crate) struct FrameSamplingCache {
     previous: evaluation::variables::frame::FrameVariables,
     current: evaluation::variables::frame::FrameVariables,
     layers: render::cache::RenderCache,
+    pass: Option<Box<render::Pass>>,
     compositions: composition::Compositions,
     mask: Vec<[u8; 3]>,
     mapped: Vec<tick::WeightedClip>,

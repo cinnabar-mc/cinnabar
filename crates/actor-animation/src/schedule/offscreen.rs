@@ -117,3 +117,21 @@ impl Ledger<'_> {
         }
     }
 }
+
+/// Holds the pose of a rig outside the view. View facts its draws may still read stay live;
+/// the actor's own item facts hold with the pose until the rig animates again.
+pub(super) fn hold_culled(
+    state: &mut ActorRigState,
+    context: &ActorTickContext,
+    advance_history: bool,
+    tick: u64,
+) {
+    state.query_context.combat_visuals = context.combat_visuals;
+    state.query_context.camera_rotation = context.camera_rotation;
+    state.query_context.camera_position = context.camera_position;
+    state.culled = true;
+    if advance_history {
+        hold_pose_history(state);
+    }
+    state.completed_tick = tick;
+}
