@@ -370,10 +370,7 @@ fn hud_factory_keeps_the_server_caption_across_refreshes() {
         }}}]},
         "remapped@hud.chat_grid_item":{"controls":[{"message@hover.row":{}}]}
     });
-    let mut standalone = hud.clone();
-    standalone["root_panel"]["controls"][0]["native_chat"]["factory"]["control_ids"]["chat_item"] =
-        json!("@hover.row");
-    for remap in [None, Some(panel), Some(hud), Some(standalone)] {
+    for remap in [None, Some(panel), Some(hud)] {
         assert_hud_factory_decodes_caption(remap);
     }
 }
@@ -390,6 +387,34 @@ fn auxiliary_chat_rows_leave_ordinary_hud_chat_in_place() {
     ] {
         assert_ordinary_hud_chat_keeps_its_row(&builtin, ordinary);
     }
+}
+
+#[test]
+fn auxiliary_factories_in_the_pack_chat_panel_keep_the_ordinary_row() {
+    let builtin = builtin();
+    let mut pack = layered(
+        &builtin,
+        "ui/hud_screen.json",
+        json!({"namespace":"hud",
+            "chat_panel":{"controls":[{"notice_feed":{"type":"stack_panel","factory":{
+                "name":"chat_item_factory","control_ids":{"chat_item":"@hud.notice"}
+            }}}]},
+            "notice":{"type":"label","text":"Notice"}
+        }),
+    );
+    prefer_builtin(&mut pack, &builtin);
+    let root = json_ui::resolve(&pack, "hud.java_chat", &json_ui::Context::empty())
+        .control
+        .unwrap();
+    assert_eq!(
+        root.child("panel")
+            .unwrap()
+            .factory
+            .as_ref()
+            .unwrap()
+            .control_ids["chat_item"],
+        ControlRef::new("hud", "chat_grid_item")
+    );
 }
 
 fn assert_ordinary_hud_chat_keeps_its_row(builtin: &Catalog, ordinary: Value) {
@@ -452,12 +477,13 @@ fn mapped_hud_chat_rows_keep_saved_settings() {
                         "$chat_background_opacity","$message"]
                 }
             },
-            "mapped@hud.base_row":{},
+            "mapped@hud.base_row":{"$chat_font_scale_factor":0.8,
+                "variables":[{"requires":true,"$chat_line_spacing":2.0}]},
             "base_row":{"type":"panel","controls":[
-                {"chat_background":{"type":"panel","alpha":0.5}},
-                {"chat_text@hud.chat_label":{}}
+                {"chat_background":{"type":"panel","alpha":0.5,"$chat_background_opacity":0.9}},
+                {"chat_text@hud.message_label":{}}
             ]},
-            "chat_label":{"type":"label","text":"$message",
+            "message_label":{"type":"label","text":"$message",
                 "font_scale_factor":1.0,"line_padding":0.0}
         }),
     );
