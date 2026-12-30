@@ -62,6 +62,7 @@ impl ActorSnapshot {
             return 0.0;
         }
         self.scaled_collision_dimension(ActorDataKey::Width, DEFAULT_ACTOR_COLLISION_WIDTH)
+            .map(|width| width.max(crate::MIN_COLLISION_DIMENSION))
             .unwrap_or(0.0)
     }
 
