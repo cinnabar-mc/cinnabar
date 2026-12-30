@@ -317,16 +317,26 @@ mod persistence_tests {
     use std::fs;
 
     #[test]
-    fn old_chat_font_size_is_migrated_to_percentage() {
-        let mut saved = SettingsOptions::default();
-        saved.schema = 4;
-        saved.values.insert("chat_font_size".to_owned(), 15);
+    fn old_chat_font_size_is_migrated_and_preserved_after_reload() {
+        for legacy_value in [11, 15, 20] {
+            let mut saved = SettingsOptions::default();
+            saved.schema = 4;
+            saved
+                .values
+                .insert("chat_font_size".to_owned(), legacy_value);
 
-        let bytes = serde_json::to_vec(&saved).unwrap();
-        let restored = SettingsOptions::decode(&bytes).unwrap();
+            let bytes = serde_json::to_vec(&saved).unwrap();
+            let restored = SettingsOptions::decode(&bytes).unwrap();
 
-        assert_eq!(restored.value(SettingId::ChatFontSize), 150);
-        assert_eq!(restored.chat_font_scale(), 1.5);
+            let expected = legacy_value * 10;
+            assert_eq!(restored.value(SettingId::ChatFontSize), expected);
+
+            let saved_again = serde_json::to_vec(&restored).unwrap();
+            let reloaded = SettingsOptions::decode(&saved_again).unwrap();
+
+            assert_eq!(reloaded.value(SettingId::ChatFontSize), expected);
+            assert_eq!(reloaded.chat_font_scale(), f64::from(expected) / 100.0);
+        }
     }
 
     #[test]

@@ -162,7 +162,6 @@ pub struct HudScreens {
     crosshair_data: Arc<DataSource>,
     model_clocks: BTreeMap<String, f64>,
     hunger_animation: HungerAnimation,
-    chat_width: Option<f64>,
     /// The HUD context, kept while the engine context and placement stay.
     context: crate::hud_placement::PlacedContext,
     /// The HUD screen's last paint, reused while nothing it drew from changes.
@@ -278,13 +277,11 @@ impl HudScreens {
         &mut self,
         base: &Context,
         placement: crate::hud_placement::HudPlacement,
+        chat_width: f64,
     ) -> Context {
-        let base = match self.chat_width {
-            Some(width) => base
-                .clone()
-                .with_var("cinnabar_chat_width", serde_json::Value::from(width)),
-            None => base.clone(),
-        };
+        let base = base
+            .clone()
+            .with_var("cinnabar_chat_width", serde_json::Value::from(chat_width));
 
         self.context.get(&base, placement, |base, placement| {
             placement.placed(json_ui::hud_context(&base))
@@ -302,7 +299,6 @@ impl HudScreens {
         let data = match model {
             None => Arc::clone(&self.crosshair_data),
             Some((model, changes, opacity)) => {
-                self.chat_width = Some(320.0 * model.chat_text.max_width);
                 self.chat_color = model.chat_color;
                 self.chat_mention_color = model.chat_mention_color;
                 if self.chat_local_player != model.chat_local_player

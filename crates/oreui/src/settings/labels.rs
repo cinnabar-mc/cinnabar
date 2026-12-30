@@ -38,12 +38,12 @@ impl Content<'_, '_> {
             option.oreui_label.unwrap_or(option.label)
         };
         let title = if id == SettingId::ChatFontSize {
-            super::localization::locale_text(
-                "chat.settings.fontSize",
-                self.view.settings_options.language(),
-            )
-            .unwrap_or("Scale")
-            .to_owned()
+            let translated = self.word("chat.settings.fontSize");
+            translated
+                .split_once("%s")
+                .map_or(translated.clone(), |(prefix, _)| {
+                    prefix.trim_end().to_owned()
+                })
         } else {
             self.word(label_key)
         };

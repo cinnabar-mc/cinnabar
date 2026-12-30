@@ -46,7 +46,7 @@ fn texts(
         title_text: Some(title.to_owned()),
         ..Default::default()
     };
-    let context = screens.context(&Context::desktop(), placement);
+    let context = screens.context(&Context::desktop(), placement, 320.0);
     let data = screens.begin(
         Some((&model, HudChanges::ALL, 100)),
         &BTreeMap::new(),

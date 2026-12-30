@@ -52,7 +52,17 @@ impl UiPresentationRuntime {
             return true;
         }
         let placement = self.hud_placement();
-        let context = self.screens.hud.context(engine.context(), placement);
+        let chat_width = 320.0
+            * self
+                .screens
+                .chat
+                .settings
+                .options()
+                .chat_message_max_width();
+        let context = self
+            .screens
+            .hud
+            .context(engine.context(), placement, chat_width);
         engine
             .scene_settings(Reference::HudHudScreen.as_str(), &context)
             .renders(false)

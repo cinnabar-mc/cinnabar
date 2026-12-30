@@ -124,7 +124,12 @@ impl UiPresentationRuntime {
         let hidden = self.screens.mod_ui.hidden_hud_elements();
         self.screens.hud.hidden = hidden;
         let placement = self.hud_placement();
-        let context = self.screens.hud.context(renderer.context(), placement);
+        let options = self.screens.chat.settings.options();
+        let chat_width = 320.0 * options.chat_message_max_width();
+        let context = self
+            .screens
+            .hud
+            .context(renderer.context(), placement, chat_width);
         let reference = if crosshair {
             Reference::HudCrosshairHudCrosshairScreen.as_str()
         } else {
@@ -139,7 +144,6 @@ impl UiPresentationRuntime {
         let frame = &self.hud.hud_frame;
         let clock = &self.time.clock;
         let catalog = renderer.catalog();
-        let options = self.screens.chat.settings.options();
         let mut sidebar_shown = false;
         let mut position_shown = false;
         let model = if crosshair {

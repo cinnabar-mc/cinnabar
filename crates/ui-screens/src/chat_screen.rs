@@ -183,10 +183,9 @@ impl ChatScreen {
                 chat_width,
             ),
             |base, (placement, bedrock, chat_width)| {
-                let base = placement.placed(base).with_var(
-                    "cinnabar_chat_width",
-                    serde_json::Value::from(chat_width),
-                );
+                let base = placement
+                    .placed(base)
+                    .with_var("cinnabar_chat_width", serde_json::Value::from(chat_width));
                 crate::chat_position::with_input(base, bedrock)
             },
         );

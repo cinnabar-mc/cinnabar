@@ -841,7 +841,7 @@ fn chat_font_size_formats_translated_values_and_remains_editable() {
                 content.option(SettingId::ChatFontSize).unwrap();
             });
             let labels = rendered_text(&nodes);
-            assert!(labels.contains("Scale"), "{labels}");
+            assert!(labels.contains("Size:"), "{labels}");
             assert!(labels.contains(&format!("{}%", value)), "{labels}");
             assert!(!labels.contains("%s"));
             assert_eq!(labels.matches(&format!("{}%", value)).count(), 1);
