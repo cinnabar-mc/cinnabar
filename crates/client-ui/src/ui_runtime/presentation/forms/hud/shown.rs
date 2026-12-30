@@ -10,16 +10,18 @@ use ui_screens::text::bounded_text;
 
 use super::{UiPresentationRuntime, UiRuntime, semantic};
 
-/// A server text as readers follow it from one HUD layout to the next.
+/// The texts of one channel that readers follow from one HUD layout to the next.
 #[derive(Default)]
 pub(super) struct Channel {
     /// The text the last layout was built from. The pack may not draw it.
     request: Option<Arc<str>>,
-    /// The text last seen on the HUD. A label can keep it after a newer request.
-    drawn: Option<Arc<str>>,
+    /// Where `request` was last seen, or none before a label first holds it.
+    seen: Option<Presence>,
+    /// Replaced texts that labels may still hold, oldest first. The HUD has drawn no newer one.
+    replaced: Vec<Arc<str>>,
     /// The last layout has not been read.
     unread: bool,
-    /// A layout went by unread, so a label may hold a text that `drawn` does not know.
+    /// A request came and went unread, so labels may hold a text that is not in `replaced`.
     missed: bool,
     /// Nothing showed since the last layout, so a replaced text waits for the next one.
     ended: bool,
@@ -28,20 +30,39 @@ pub(super) struct Channel {
 impl Channel {
     /// Starts a layout that is built from `request`.
     pub(super) fn lay_out(&mut self, request: Option<&Arc<str>>) {
-        self.missed |= std::mem::replace(&mut self.unread, true);
         self.ended = false;
-        self.request = request.cloned();
+        let unread = std::mem::replace(&mut self.unread, true);
+        if self.request.as_ref().map(Arc::as_ptr) == request.map(Arc::as_ptr) {
+            return;
+        }
+        let old = std::mem::replace(&mut self.request, request.cloned());
+        if let Some(old) = old
+            && self.seen != Some(Presence::Gone)
+        {
+            // Without a reader nothing trims the list, so the labels are searched instead.
+            if unread {
+                self.missed = true;
+            } else {
+                self.replaced.retain(|text| *text != old);
+                self.replaced.push(old);
+            }
+        }
+        if let Some(request) = request {
+            self.replaced.retain(|text| text != request);
+        }
+        self.seen = None;
     }
 
     /// Forgets the text at once, whatever its label does.
     fn dismiss(&mut self) {
-        self.drawn = None;
+        self.seen = Some(Presence::Gone);
+        self.replaced.clear();
         self.missed = false;
         self.ended = true;
     }
 
-    /// The text on the HUD: the layout's own request once it is drawn, and until then the older
-    /// one its label still holds.
+    /// The text on the HUD: the layout's own request once it is drawn, and until then the newest
+    /// older one a label still draws.
     fn read(
         &mut self,
         cache: &mut Cache,
@@ -49,37 +70,35 @@ impl Channel {
         kind: HudText,
         latest: Option<&Arc<str>>,
     ) -> Option<Arc<str>> {
-        let current = self
-            .request
-            .as_ref()
-            .zip(latest)
-            .is_some_and(|(request, latest)| Arc::ptr_eq(request, latest));
-        if let Some(text) = &self.request
-            && (current || !self.ended)
-            && cache.presence(painted, kind, false, text) == Presence::Shown
-        {
-            (self.missed, self.ended) = (false, false);
-            self.drawn = Some(Arc::clone(text));
-            return self.drawn.clone();
-        }
-        if let Some(text) = &self.drawn {
-            let is_request = |request: &Arc<str>| Arc::ptr_eq(request, text);
-            let older = !self.request.as_ref().is_some_and(is_request);
-            match cache.presence(painted, kind, older, text) {
-                Presence::Shown if !self.ended => return self.drawn.clone(),
-                Presence::Shown | Presence::Hidden => {}
-                Presence::Gone => self.drawn = None,
+        self.unread = false;
+        if let Some(text) = &self.request {
+            let presence = cache.presence(painted, kind, text);
+            if presence != Presence::Gone || self.seen.is_some() {
+                self.seen = Some(presence);
+            }
+            let current = latest.is_some_and(|latest| Arc::ptr_eq(text, latest));
+            if presence == Presence::Shown && (current || !self.ended) {
+                self.replaced.clear();
+                (self.missed, self.ended) = (false, false);
+                return Some(Arc::clone(text));
             }
         }
-        if self.drawn.is_none() && !self.ended && std::mem::take(&mut self.missed) {
+        if std::mem::take(&mut self.missed) {
             for text in painted.screens.hud.hud_texts(kind) {
-                let presence = cache.presence(painted, kind, true, &text);
-                if presence != Presence::Gone {
-                    self.drawn = Some(text);
-                    if presence == Presence::Shown {
-                        return self.drawn.clone();
-                    }
-                    break;
+                if !self.replaced.contains(&text) {
+                    self.replaced.push(text);
+                }
+            }
+        }
+        for index in (0..self.replaced.len()).rev() {
+            match cache.presence(painted, kind, &self.replaced[index]) {
+                Presence::Shown if !self.ended => {
+                    self.replaced.drain(..index);
+                    return self.replaced.first().cloned();
+                }
+                Presence::Shown | Presence::Hidden => {}
+                Presence::Gone => {
+                    self.replaced.remove(index);
                 }
             }
         }
@@ -88,7 +107,7 @@ impl Channel {
     }
 }
 
-/// Whether a text is on the HUD, or its labels only wait behind something that hides them.
+/// Whether a text is on the HUD, or a label of it waits behind something that hides it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Presence {
     Shown,
@@ -107,8 +126,8 @@ pub(super) struct Cache {
     events: u64,
     binding_generation: u64,
     hidden: HiddenElements,
-    /// The labels of each channel's request and of the older text it may still draw.
-    channels: [[Option<Labels>; 2]; 6],
+    /// The labels of each channel's request and of the replaced texts it may still draw.
+    channels: [Vec<Labels>; 6],
     #[cfg(test)]
     source_scans: usize,
     bar_draws: Option<Vec<(usize, Sources)>>,
@@ -148,17 +167,9 @@ impl Cache {
         self.bar_draws = None;
     }
 
-    fn presence(
-        &mut self,
-        painted: &Painted<'_>,
-        kind: HudText,
-        older: bool,
-        text: &Arc<str>,
-    ) -> Presence {
-        let slot = &mut self.channels[kind as usize][usize::from(older)];
-        if let Some((previous, sources)) = slot
-            && Arc::ptr_eq(previous, text)
-        {
+    fn presence(&mut self, painted: &Painted<'_>, kind: HudText, text: &Arc<str>) -> Presence {
+        let known = &mut self.channels[kind as usize];
+        if let Some((_, sources)) = known.iter_mut().find(|(old, _)| Arc::ptr_eq(old, text)) {
             return sources.presence(painted);
         }
         #[cfg(test)]
@@ -169,8 +180,10 @@ impl Cache {
             .screens
             .hud
             .hud_text_draws(kind, bounded_text(text, protocol::MAX_UI_TEXT_BYTES));
-        let (_, sources) = slot.insert((Arc::clone(text), painted.sources(labels)));
-        sources.presence(painted)
+        let mut sources = painted.sources(labels);
+        let presence = sources.presence(painted);
+        known.push((Arc::clone(text), sources));
+        presence
     }
 }
 
@@ -193,12 +206,10 @@ impl Sources {
     fn presence(&mut self, painted: &Painted<'_>) -> Presence {
         if self.visible(painted) {
             Presence::Shown
-        } else if !self.draws.is_empty()
-            && self.draws.iter().all(|&index| {
-                let screens = painted.screens;
-                screens.shown_hud_draw(index, painted.hidden).is_none()
-            })
-        {
+        } else if self.draws.iter().any(|&index| {
+            let screens = painted.screens;
+            screens.shown_hud_draw(index, painted.hidden).is_none()
+        }) {
             Presence::Hidden
         } else {
             Presence::Gone
@@ -413,9 +424,6 @@ impl UiPresentationRuntime {
                 }
                 semantic::LayoutState::Invalidated => None,
             });
-        for channel in texts {
-            channel.unread = false;
-        }
         ShownTexts {
             title,
             subtitle,

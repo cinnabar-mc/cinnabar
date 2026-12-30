@@ -675,6 +675,69 @@ fn a_latched_title_returns_with_the_hud_that_still_draws_it() {
 }
 
 #[test]
+fn a_title_latched_out_of_sight_is_reported_once_the_hud_shows_it() {
+    // The title element is hidden while the pack latches the title.
+    let mut fixture = Fixture::with(json!([]), latched_title());
+    fixture.hide_title(true);
+    assert_eq!(fixture.draw(0).title, None);
+    fixture.hud().set_title("panel.Score".into(), 1, 100);
+    for now in [100, 116] {
+        assert_eq!(fixture.draw(now).title, None);
+    }
+    fixture.hud().set_title("other.Status".into(), 2, 200);
+    for now in [200, 216] {
+        assert_eq!(fixture.draw(now).title, None);
+    }
+    assert!(fixture.draws("panel.Score"));
+    fixture.hide_title(false);
+    for now in [300, 316, 60_000] {
+        let shown = fixture.draw(now).title;
+        assert_eq!(shown.as_deref(), Some("panel.Score"), "{now}");
+    }
+}
+
+#[test]
+fn a_title_latched_just_before_death_is_reported_after_it() {
+    let mut fixture = Fixture::with(json!([]), latched_title());
+    fixture.draw(0);
+    fixture.hud().set_title("panel.Score".into(), 1, 100);
+    fixture.draw(100);
+    // The player dies between the paint that shows the latched title and the next read.
+    fixture.paint(116);
+    fixture.presentation.hud_frame_mut().death_screen = true;
+    assert_eq!(fixture.tick(120).title, None);
+    fixture.hud().set_title("other.Status".into(), 2, 200);
+    assert_eq!(fixture.draw(200).title, None);
+    fixture.presentation.hud_frame_mut().death_screen = false;
+    for now in [300, 316] {
+        let shown = fixture.draw(now).title;
+        assert!(fixture.draws("panel.Score") && !fixture.draws("other.Status"));
+        assert_eq!(shown.as_deref(), Some("panel.Score"), "{now}");
+    }
+}
+
+#[test]
+fn a_title_that_fades_out_of_sight_does_not_end_the_latched_one() {
+    let mut banner = label("#hud_title_text_string");
+    banner["anims"] = json!(["@hud.stay"]);
+    let mut controls = latched_title();
+    let element = &mut controls[1]["hud_title_text"];
+    *element = json!({"type":"panel","controls":[{"latched":element.take()},{"banner":banner}]});
+    let mut fixture = latched_score(controls);
+    fixture.hide_title(true);
+    fixture.hud().set_title("other.Status".into(), 2, 200);
+    for now in [200, 216, 5_000] {
+        assert_eq!(fixture.draw(now).title, None, "{now}");
+    }
+    fixture.hide_title(false);
+    for now in [5_016, 9_000] {
+        let shown = fixture.draw(now).title;
+        assert_eq!(shown.as_deref(), Some("panel.Score"), "{now}");
+        assert!(fixture.draws("panel.Score"));
+    }
+}
+
+#[test]
 fn a_reader_that_starts_late_finds_the_latched_title() {
     for hidden in [false, true] {
         let mut fixture = Fixture::with(json!([]), latched_title());
