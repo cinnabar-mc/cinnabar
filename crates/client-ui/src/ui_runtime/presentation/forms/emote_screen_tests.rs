@@ -2,6 +2,7 @@
 
 use json_ui::InputMode;
 use launcher::menu::settings_options::EMOTE_SLOT_COUNT;
+use serde_json::json;
 use ui::{UiNode, UiPoint};
 use ui_engine::text_metrics::TextMetrics;
 use ui_screens::emote_screen::{EmoteHit, SLOT_CELLS, WheelLayout};
@@ -262,6 +263,25 @@ fn catalog_button_is_clickable_without_the_marketplace() {
     );
 }
 
+/// Applies a stack of server packs, lowest first, that each patch the vanilla emote controls.
+fn apply_pack(presentation: &mut UiPresentationRuntime, layers: &[serde_json::Value]) {
+    let dirs: Vec<_> = layers
+        .iter()
+        .map(|layer| {
+            let dir = super::super::pack_harness::scratch_dir("emote-wheel-pack");
+            std::fs::create_dir_all(dir.join("ui")).unwrap();
+            // Vanilla names each of these files after its namespace.
+            let file = format!("ui/{}.json", layer["namespace"].as_str().unwrap());
+            std::fs::write(dir.join(file), layer.to_string()).unwrap();
+            dir
+        })
+        .collect();
+    presentation.set_server_ui_pack(&super::super::pack_harness::dir_pack(&dirs));
+    for dir in dirs {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// A server pack's own wheel keeps its slices, even as many as Cinnabar's has slots.
 #[test]
 fn a_server_packs_own_wheel_keeps_its_slices() {
@@ -284,11 +304,7 @@ fn a_server_packs_own_wheel_keeps_its_slices() {
             "namespace": "persona_common",
             "emote_selection_wheel": { "$slice_count": slices, "state_controls": states },
         });
-        let dir = super::super::pack_harness::scratch_dir("emote-wheel-pack");
-        std::fs::create_dir_all(dir.join("ui")).unwrap();
-        std::fs::write(dir.join("ui/persona_common.json"), layout.to_string()).unwrap();
-        presentation.set_server_ui_pack(&super::super::pack_harness::dir_pack([&dir]));
-        std::fs::remove_dir_all(dir).unwrap();
+        apply_pack(&mut presentation, &[layout]);
         let layout = presentation.emote_wheel_layout();
         assert_eq!(layout, WheelLayout::Slices(slices), "known before drawing");
         assert!(!corner_drawn(&mut presentation));
@@ -310,5 +326,81 @@ fn a_server_packs_own_wheel_keeps_its_slices() {
         presentation.set_server_ui_pack(&Default::default());
         assert_eq!(presentation.emote_wheel_layout(), WheelLayout::Tiles);
         assert!(corner_drawn(&mut presentation));
+    }
+}
+
+/// A pack that replaces the slots but inherits the slice settings was authored over vanilla's
+/// four slices, so nothing may reach the corners it does not draw.
+#[test]
+fn a_pack_that_replaces_the_wheels_slots_inherits_vanillas_four_slices() {
+    let _catalog = cosmetics::test_support::catalog_lock();
+    let mut runtime = super::super::pack_harness::menu_runtime();
+    runtime.emotes_mut().open();
+    let names = ["pack_base", "pack_0", "pack_1", "pack_2", "pack_3"];
+    let slots = json!(names.map(|name| json!({ name: { "type": "panel" } })));
+    let states = json!(names.map(|name| json!({ "control_name": name })));
+    let wheel = |body| json!({ "namespace": "persona_common", "emote_selection_wheel": body });
+    let restyle = wheel(json!({ "inner_radius": 0.5 }));
+    let packs = [
+        vec![wheel(json!({ "controls": slots }))],
+        vec![wheel(
+            json!({ "controls": slots, "state_controls": states }),
+        )],
+        vec![wheel(json!({ "state_controls": states }))],
+        vec![json!({
+            "namespace": "persona_common",
+            "emote_wheel_panel": { "controls": [
+                { "wheel@persona_common.emote_selection_wheel": { "controls": slots } },
+            ] },
+        })],
+        // Only the slot picker's wheel is replaced; both share the slots.
+        vec![json!({
+            "namespace": "persona_popups",
+            "emote_wheel_content": { "controls": [
+                { "wheel@persona_common.emote_selection_wheel": { "controls": slots } },
+            ] },
+        })],
+        vec![restyle.clone(), wheel(json!({ "controls": slots }))],
+    ];
+    for layers in packs {
+        let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
+            return;
+        };
+        apply_pack(&mut presentation, &layers);
+        let layout = presentation.emote_wheel_layout();
+        assert_eq!(layout, WheelLayout::Slices(4), "{layers:?}");
+        draw(&mut presentation, &runtime);
+        let frame = presentation.emote_frame().unwrap();
+        let hit = frame
+            .hits
+            .iter()
+            .find(|hit| hit.widget.selection_wheel.is_some())
+            .unwrap();
+        let wheel = hit.widget.selection_wheel.as_ref().unwrap();
+        assert_eq!(wheel.slice_count, 4, "{layers:?}");
+        let inner_radius = if layers.len() == 2 { 0.5 } else { 0.35 };
+        assert_eq!(wheel.inner_radius, inner_radius, "lower layers stay");
+        // The blank upper-right corner belongs to the top slice, as on vanilla's own wheel.
+        let point = UiPoint::new(
+            frame.origin[0] + (hit.rect.x + hit.rect.w * 0.78) as f32 * frame.scale,
+            frame.origin[1] + (hit.rect.y + hit.rect.h * 0.2) as f32 * frame.scale,
+        )
+        .unwrap();
+        assert_eq!(presentation.hit_test_emote(point), Some(EmoteHit::Slot(0)));
+    }
+    // A pack that only restyles the wheel, or adds to it, keeps all eight slots.
+    for layer in [
+        restyle,
+        wheel(json!({ "modifications": [{
+            "array_name": "controls",
+            "operation": "insert_back",
+            "value": [{ "pack_art": { "type": "panel" } }],
+        }] })),
+    ] {
+        let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
+            return;
+        };
+        apply_pack(&mut presentation, &[layer]);
+        assert_eq!(presentation.emote_wheel_layout(), WheelLayout::Tiles);
     }
 }

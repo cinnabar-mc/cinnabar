@@ -19,7 +19,7 @@ use ui_engine::frame::EngineFrame;
 
 use crate::regions::window_rect;
 
-pub use layout::install;
+pub use layout::{install, replaced, uninstall};
 
 pub const EMOTE_SCREEN: &str = "persona_emote.emote_wheel_screen";
 pub const EMOTE_EQUIP_POPUP: &str = "persona_popups.popup_dialog__emote_equip_slot_editor";
@@ -140,7 +140,7 @@ impl EmoteScreen {
         let mut data = emote_data(&input, self.input_mode, self.wheel, &|key| {
             translate(key).map(|text| text.to_string())
         });
-        let context = context(engine);
+        let context = context(engine.context());
         let catalog = Arc::clone(engine.catalog());
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let language = frame.language;
@@ -256,10 +256,8 @@ impl EmoteScreen {
 
     /// Reads which wheel the packs now supply, before any input can reach its slots.
     pub fn pack_changed(&mut self, engine: &FormEngine) {
-        let screen = json_ui::resolve(engine.catalog(), EMOTE_SCREEN, &context(engine)).control;
-        let is_wheel =
-            |one: &ResolvedControl| one.control_type.as_deref() == Some("selection_wheel");
-        let wheel = screen.as_ref().and_then(|root| root.find(&is_wheel));
+        let screen = json_ui::resolve(engine.catalog(), EMOTE_SCREEN, &context(engine.context()));
+        let wheel = screen.control.as_ref().and_then(find_wheel);
         self.wheel = wheel.map_or_else(WheelLayout::default, |wheel| {
             WheelLayout::of(&SelectionWheelMeta::read(wheel))
         });
@@ -267,9 +265,14 @@ impl EmoteScreen {
 }
 
 /// The variables both screens resolve with. Change Emotes works without the Marketplace.
-fn context(engine: &FormEngine) -> json_ui::Context {
+fn context(base: &json_ui::Context) -> json_ui::Context {
     let store_disabled = json_ui::vanilla::Variable::StoreDisabled.key();
-    engine.context().clone().with_flag(store_disabled, false)
+    base.clone().with_flag(store_disabled, false)
+}
+
+/// The wheel the resolved emote `screen` shows.
+fn find_wheel(screen: &ResolvedControl) -> Option<&ResolvedControl> {
+    screen.find(&|one| one.control_type.as_deref() == Some("selection_wheel"))
 }
 
 /// The slot whose square tile covers `point` in the wheel at `[x, y, width, height]`.
