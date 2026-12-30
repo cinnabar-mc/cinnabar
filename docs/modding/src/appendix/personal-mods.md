@@ -293,6 +293,19 @@ Inventory requests also need the explicit inventory development switch. Reload
 narrows against the original authorization, so editing a manifest cannot add grants.
 The settings companion is `<package>.settings.json`, outside the indexed package.
 
+Players import a package as one component file:
+
+```sh
+cargo run -p mod-host --bin mod-host --locked -- pack --package PACKAGE_DIRECTORY my-mod.wasm
+```
+
+It embeds the manifest, templates and textures in the component's
+`cinnabar:extension/package@1` section, and the client checks them against the same
+manifest hashes. The file imports in **Settings → Mods** like any other component: the
+Mods list shows the manifest's permissions as requested, and each one stays off until the
+player allows it. The manifest hashes `mod.wasm` as packed, so add other custom sections
+to the component before computing its hash; only the asset sections below may follow.
+
 An overlay draws beside the active container, clipped away from its panels and
 excluded areas. A view hides the container's presentation without closing its
 server container. Escape returns to the container; closing the container closes
@@ -316,6 +329,7 @@ from executable bytes; directory packages retain their own lifecycle.
 | `cinnabar:extension/menu-title@1` | Single-line UTF-8 heading; `environment` |
 | `cinnabar:extension/notices@1` | UTF-8 copyright/license text |
 | `cinnabar:extension/icon@1` | PNG Mods-tab icon |
+| `cinnabar:extension/package@1` | `mod.toml`, templates and textures; the manifest's permissions |
 | `cinnabar:extension/mod-id@1` | Stable mod ID, such as `example.zoom`: 1 to `MAX_MOD_ID_BYTES` ASCII letters, digits and `_.:-` |
 
 [SDK constants](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/lib.rs) define byte/image limits.

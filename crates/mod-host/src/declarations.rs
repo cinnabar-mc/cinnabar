@@ -1,6 +1,8 @@
 //! A component's own requests and Mods-library metadata, read by parsing its sections only.
 
-use crate::{ModGrants, SourceKind, packet_mod::native_capabilities, read_source};
+use crate::{
+    ModGrants, SourceKind, package::embedded_manifest, packet_mod::native_capabilities, read_source,
+};
 use anyhow::{Result, anyhow, ensure};
 use std::{io::Cursor, path::Path, sync::Arc};
 use ui::mod_metadata::{MAX_VERSION_BYTES, ModMetadata};
@@ -18,6 +20,7 @@ const MAX_LICENSES_BYTES: usize = 128;
 
 /// What one component file declares about itself.
 pub struct Declarations {
+    /// Includes what an embedded package's manifest asks for.
     /// Absence means undeclared, rather than a request for every supported capability.
     /// A malformed request stays an error so it never reads as undeclared.
     pub requested: Result<Option<ModGrants>>,
@@ -59,6 +62,7 @@ pub(crate) fn bounded_declarations(bytes: &[u8]) -> Result<Declarations> {
     let mut native = native_capabilities::Metadata::default();
     let mut revision_updates = Vec::new();
     let mut ids = Vec::new();
+    let mut packages = Vec::new();
     for payload in Parser::new(0).parse_all(bytes) {
         let payload = payload?;
         if packet && depth == 0 {
@@ -109,6 +113,7 @@ pub(crate) fn bounded_declarations(bytes: &[u8]) -> Result<Declarations> {
             (mod_api::ICON_SECTION, _) => icons.push(data),
             (mod_api::REVISION_UPDATE_SECTION, _) => revision_updates.push(data),
             (mod_api::MOD_ID_SECTION, _) => ids.push(data),
+            (mod_api::PACKAGE_SECTION, _) => packages.push(data),
             _ => {}
         }
     }
@@ -127,6 +132,14 @@ pub(crate) fn bounded_declarations(bytes: &[u8]) -> Result<Declarations> {
         [] => Ok(None),
         [data] => requested(data).map(Some),
         _ => Err(anyhow!("duplicate requested grants section")),
+    };
+    let requested = match packages.as_slice() {
+        [data] => requested.and_then(|request| {
+            let mut request = request.unwrap_or_default();
+            request.include(&ModGrants::from_manifest(&embedded_manifest(data)?));
+            Ok(Some(request))
+        }),
+        _ => requested,
     };
     let declared_id = match ids.as_slice() {
         [data] => std::str::from_utf8(data)

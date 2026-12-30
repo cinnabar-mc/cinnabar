@@ -54,7 +54,7 @@ Treat a denial as a separate condition next to the player's own setting, as abov
 Servers address a mod by one stable ID, never by its file name or display name. The first of these that exists is used:
 
 1. the marketplace slug of a signed release;
-2. the `id` in a directory package's `mod.toml`;
+2. the `id` in a package's `mod.toml`;
 3. the ID the component declares: the official client mod's package name, or the `cinnabar:extension/mod-id@1` section described in [Single-file resources](../appendix/personal-mods.md#single-file-resources).
 
 A mod with none of these cannot be stopped by ID and always reads an empty module list. It still reads the shared features.
