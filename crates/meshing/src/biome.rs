@@ -251,7 +251,10 @@ impl PackedBiomeRecord {
             if slots[..slot].contains(relative) {
                 continue;
             }
-            match (*relative != 0).then(|| self.payload_at(*relative)).flatten() {
+            match (*relative != 0)
+                .then(|| self.payload_at(*relative))
+                .flatten()
+            {
                 Some(payload) => {
                     let palette_len = (payload[0] >> PALETTE_LEN_SHIFT) & PALETTE_LEN_MASK;
                     indices.extend_from_slice(&payload[payload.len() - palette_len as usize..]);
