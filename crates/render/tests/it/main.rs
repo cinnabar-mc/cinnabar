@@ -50,6 +50,7 @@ mod atmosphere;
 mod bamboo_overlay_depth;
 mod bamboo_shader;
 mod bamboo_texture_filtering;
+mod beacon_beam_fog;
 mod biome_lattice_packing;
 mod biome_shader;
 mod biome_tint_bounds;

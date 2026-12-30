@@ -1,6 +1,6 @@
 import bevy_render::view::View;
 import render::world_projection::camera_offset_clip;
-import render::lighting::{actor_lighting, actor_distance_fog, tint_to_gamma, tint_to_linear};
+import render::lighting::{actor_lighting, actor_distance_fog, tint_to_gamma, tint_to_linear, world_distance_fog};
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{cutout_alpha_2d};
 
@@ -175,6 +175,10 @@ fn block_entity_overlay(input: VertexOutput) -> @location(0) vec4<f32> {
         // lightmap in gamma like the solid pass.
         let gamma = tint_to_gamma(texel).rgb * input.color.rgb * input.native_lighting;
         return tint_to_linear(vec4(actor_distance_fog(gamma, input.world_position, view.world_position), alpha));
+    }
+    if (input.beam_tile.y > 0.0) {
+        let lit = texel.rgb * input.color.rgb;
+        return vec4(world_distance_fog(lit, input.world_position, view.world_position), alpha);
     }
     return vec4(texel.rgb * input.color.rgb, alpha);
 }
