@@ -319,7 +319,9 @@ impl CullRecord {
             })
             .count() as u32;
         [
-            solid_slots.min(MAX_SOLID_RUNS),
+            // Empty slots occupy no indices. Distinct runs need a nonempty skipped
+            // slot between them, independent of the camera.
+            solid_slots.div_ceil(2),
             u32::from(!self.cutout().is_empty()),
             u32::from(self.model_count != 0),
             u32::from(self.liquid_count != 0),

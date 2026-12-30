@@ -248,6 +248,7 @@ impl MenuRuntime {
         mut settings: SettingsOptions,
         video: SavedVideoSettings,
     ) {
+        self.preferences.undo = None;
         settings.adopt_runtime_state(&self.persistent_settings());
         for preference in &mut self.preferences.session_overrides {
             let index = preference.index();

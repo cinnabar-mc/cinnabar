@@ -652,9 +652,8 @@ impl GameplayContext<'_> {
             .block_interaction_ray_current(widen(origin.origin()), widen(origin.direction()), reach)
             .ok()??;
         let authority = stream.authority();
-        let actor = gameplay::melee::pick_actor_by(
-            authority.pick_candidates(),
-            |actor| authority.pick_hit_boxes(actor),
+        let actor = gameplay::melee::pick_world_actor(
+            authority,
             origin.origin().to_array(),
             origin.direction().to_array(),
             reach,
@@ -772,17 +771,18 @@ pub(super) fn current_target(
     let block_distance = observed.as_ref().map(|block| block.hit_distance());
     let aim = context.aim.as_deref()?;
     let authority = stream.authority();
-    let hit = gameplay::melee::pick_actor_by(
+    let hit = gameplay::melee::pick_observed_actors(
         authority
-            .pick_candidates()
+            .remote_actors()
             .filter(|actor| match aim.target.map(|target| target.kind) {
                 Some(client_presentation::aim_assist::TargetKind::Actor(lifetime)) => {
                     actor.runtime_id == lifetime.runtime_id
                 }
                 Some(client_presentation::aim_assist::TargetKind::Block { .. }) => false,
                 None => true,
-            }),
-        |actor| authority.pick_hit_boxes(actor),
+            })
+            .map(|actor| (actor, authority.pick_hit_boxes(actor))),
+        |actor| authority.ride_allows_pick(actor),
         ray_origin,
         ray.direction().to_array(),
         actor_reach,

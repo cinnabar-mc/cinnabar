@@ -60,6 +60,8 @@ impl TouchFoodHold<'_> {
 #[derive(SystemParam)]
 pub(crate) struct BlockUseContext<'w, 's> {
     food_hold: TouchFoodHold<'w>,
+    #[cfg(not(target_arch = "wasm32"))]
+    deferred: Option<Res<'w, crate::modding::inventory::DeferredSelection>>,
     input: Res<'w, SemanticInputSnapshot>,
     ordered: Option<Res<'w, crate::ordered_interactions::InteractionRuntime>>,
     frame: Res<'w, bevy::diagnostic::FrameCount>,
@@ -105,6 +107,17 @@ pub(crate) fn produce_block_use(
     } else {
         crate::ordered_interactions::run_cached(world, held::discard_tick_picks, ())
             .expect("block pick retirement resources");
+    }
+}
+
+/// Resume a latched press, never a held repeat, even if the button has since been released.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn resume_unordered_press(world: &mut bevy::prelude::World) {
+    if world.contains_resource::<PhysicsCollisionRegistries>()
+        && world.resource::<BlockUseRuntime>().press_pending()
+    {
+        crate::ordered_interactions::run_cached(world, maintain_block_use, ())
+            .expect("deferred block press resources");
     }
 }
 

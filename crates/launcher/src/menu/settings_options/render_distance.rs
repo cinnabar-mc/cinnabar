@@ -97,7 +97,7 @@ mod tests {
         let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
         loaded.set_render_distance_device(second);
         assert_eq!(loaded.value(SettingId::RenderDistance), i32::from(initial));
-        assert!(loaded.reset_group(SettingsGroup::Video));
+        assert!(loaded.reset_group(SettingsGroup::VIDEO));
         assert_eq!(loaded.value(SettingId::RenderDistance), i32::from(updated));
     }
 

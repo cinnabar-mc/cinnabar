@@ -344,6 +344,19 @@ pub(crate) fn drive_chat_keyboard_input(
     }
     let keyboard_events: Vec<_> = keyboard_messages.read().cloned().collect();
     chat_modifiers::capture_before_events(&mut modifiers, &keys, &keyboard_events);
+    // Keep the physical modifiers above, even when no press can open a screen this frame.
+    if keyboard_events.is_empty()
+        && pointer_presses.is_empty()
+        && mouse_buttons.get_just_pressed().next().is_none()
+        && frame.reads(|scene| scene == Scene::Gameplay)
+        && !runtime.inventory_open()
+        && !runtime.ui_focused(&player_runtime)
+        && !gamepads
+            .iter()
+            .any(|pad| pad.get_just_pressed().next().is_some())
+    {
+        return;
+    }
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     // Without pointer arrival events, use the physical modifier state for mouse presses.
     if pointer_presses.is_empty() {

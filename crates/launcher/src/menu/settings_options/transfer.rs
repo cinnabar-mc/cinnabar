@@ -83,6 +83,7 @@ impl SettingsOptions {
             touch_layout: _,
             touch_profiles: _,
             detected_hardware,
+            platform,
         } = current;
         self.retain_favorites_from(current);
         self.graphics_api_revision = graphics_api_revision.wrapping_add(u64::from(api_changed));
@@ -97,6 +98,7 @@ impl SettingsOptions {
             self.set(SettingId::CountServerPlay.index(), 0);
         }
         self.detected_hardware.clone_from(detected_hardware);
+        self.platform = *platform;
     }
 
     /// Restores local choices, including untouched defaults, before checking the final size.

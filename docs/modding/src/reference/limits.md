@@ -167,6 +167,10 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_OBSERVED_ACTORS` | 64 | Actors of each kind observed per callback, and the largest `read-actors-limited` limit. |
 | `mod_api::OBSERVED_ACTOR_RANGE_BLOCKS` | 128 | Radius of actor observations around the local feet, in blocks. |
 | `mod_api::MAX_OBSERVED_ACTOR_BOXES` | 8 | Boxes per observed actor. |
+| `mod_api::MAX_ACTOR_BONE_IDS` | 64 | Runtime IDs per body pose read. |
+| `mod_api::MAX_ACTOR_BONE_NAMES` | 128 | Exact name filters per body pose read. |
+| `mod_api::MAX_ACTOR_BONE_ROWS` | 2048 | Total bones per body pose read. |
+| `mod_api::MAX_ACTOR_BONE_BYTES` | 262144 | Canonical list data bytes per body pose read, input and output together. |
 | `mod_api::MAX_ACTOR_EFFECTS` | 8 | Visible effects per actor. |
 | `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life, equipment or effects lookup. |
 | `mod_api::MAX_COMBAT_READ_EVENTS` | 4 | Combat events per incremental read. |
@@ -218,6 +222,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | --- | ---: | --- |
 | `mod_api::MAX_CAMERA_DELTA_RADIANS` | 0.25 | Accumulated rotation per axis per callback, in radians. |
 | `mod_api::MAX_ENTITY_REACH_BLOCKS` | 6 | Local actor attack reach in blocks. |
+| `mod_api::HOTBAR_SLOT_COUNT` | 9 | Selectable hotbar slots, numbered from zero. |
 | `mod_api::MAX_INVENTORY_REQUESTS` | 4 | Inventory requests per callback. |
 | `mod_api::MAX_RIG_SIDE_BLOCKS` | 2 | Absolute rig side offset in blocks. |
 | `mod_api::MAX_RIG_VERTICAL_BLOCKS` | 2 | Absolute rig vertical offset in blocks. |

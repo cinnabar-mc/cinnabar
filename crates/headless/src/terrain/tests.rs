@@ -502,6 +502,165 @@ fn unknown_network_ids_resolve_to_air() -> Result<()> {
     Ok(())
 }
 
+/// The server only sends the ladder, and expects the client to keep the water in its cell.
+#[test]
+fn a_block_placed_into_water_keeps_it() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    load_air_column(&mut terrain, 0, 0)?;
+    let records = assets::read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )?;
+    let id = |name: &str| {
+        records
+            .iter()
+            .find(|record| record.name.as_ref() == name)
+            .expect("a vanilla block")
+            .sequential_id
+    };
+    let (water, ladder) = (id("minecraft:water"), id("minecraft:ladder"));
+    for network_id in [water, ladder] {
+        terrain.apply(
+            WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
+                dimension: 0,
+                position: [0; 3],
+                layer: 0,
+                network_id,
+            }]),
+            &physics,
+        )?;
+    }
+    let section = terrain
+        .authority
+        .terrain()
+        .sub_chunk_ref(SubChunkKey::new(0, 0, 0, 0))
+        .expect("a section with a ladder");
+    assert_eq!(section.runtime_id(0, 0, 0, 0), Some(ladder));
+    assert_eq!(section.runtime_id(1, 0, 0, 0), Some(water));
+    Ok(())
+}
+
+/// The network NBT of a block entity that only names the given coordinates.
+fn block_entity_nbt(coordinates: &[(u8, i32)]) -> Vec<u8> {
+    let mut nbt = vec![0x0a, 0x00];
+    for &(axis, value) in coordinates {
+        nbt.extend([0x03, 0x01, axis]);
+        let mut zigzag = ((value << 1) ^ (value >> 31)) as u32;
+        while zigzag >= 0x80 {
+            nbt.push(zigzag as u8 | 0x80);
+            zigzag >>= 7;
+        }
+        nbt.push(zigzag as u8);
+    }
+    nbt.push(0x00);
+    nbt
+}
+
+/// [`block_entity_nbt`] with all three coordinates.
+fn placed_block_entity([x, y, z]: [i32; 3]) -> Vec<u8> {
+    block_entity_nbt(&[(b'x', x), (b'y', y), (b'z', z)])
+}
+
+/// A live update of the block at `position` in the overworld.
+fn block_entity_update(position: [i32; 3], nbt: Vec<u8>) -> WorldEvent {
+    WorldEvent::BlockEntityUpdate(protocol::BlockEntityUpdateEvent {
+        dimension: 0,
+        position,
+        nbt,
+    })
+}
+
+/// An update that cannot be placed is counted and leaves the session running.
+#[test]
+fn a_block_entity_update_without_a_place_is_ignored() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    let place = [0; 3];
+    terrain.apply(
+        block_entity_update(place, placed_block_entity(place)),
+        &physics,
+    )?;
+    assert_eq!(terrain.ignored["BlockEntityUpdate"], 1, "terrain is absent");
+    load_air_column(&mut terrain, 0, 0)?;
+    // Every other cause meets a loaded column, which also answers for heights outside it.
+    for (ignored, position, nbt) in [
+        (2, place, block_entity_nbt(&[(b'x', 5)])),
+        (3, place, placed_block_entity([5, 0, 0])),
+        (4, [0, -65, 0], placed_block_entity([0, -65, 0])),
+        (5, [0, 320, 0], placed_block_entity([0, 320, 0])),
+    ] {
+        terrain.apply(block_entity_update(position, nbt), &physics)?;
+        assert_eq!(terrain.ignored["BlockEntityUpdate"], ignored);
+        let [x, y, z] = position;
+        let key = world::BlockEntityKey::new(0, x, y, z);
+        assert!(terrain.authority.terrain().block_entity(key).is_none());
+    }
+    Ok(())
+}
+
+/// Movement reads piston arms from the stored block entities, up to the edges of the height.
+#[test]
+fn a_block_entity_update_is_stored_in_loaded_terrain() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    load_air_column(&mut terrain, 0, 0)?;
+    for position in [[1, -64, 2], [3, 5, 4], [15, 319, 15]] {
+        let nbt = placed_block_entity(position);
+        terrain.apply(block_entity_update(position, nbt.clone()), &physics)?;
+        let [x, y, z] = position;
+        let stored = terrain
+            .authority
+            .terrain()
+            .block_entity(world::BlockEntityKey::new(0, x, y, z))
+            .expect("a stored block entity");
+        assert_eq!(stored.bytes(), nbt);
+    }
+    assert!(!terrain.ignored.contains_key("BlockEntityUpdate"));
+    Ok(())
+}
+
+/// A requested section carries its block entities after its blocks.
+#[test]
+fn a_requested_section_keeps_its_block_entities() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    terrain.column(
+        &LevelChunkEvent {
+            mode: LevelChunkMode::LimitedRequests { highest: 1 },
+            ..column()
+        },
+        &[],
+    )?;
+    terrain.dispatch(|_| Ok(()))?;
+    let position = [1, -63, 2];
+    let nbt = placed_block_entity(position);
+    // One layer filled with block 12, whose id is zigzag encoded.
+    let mut payload = vec![9, 1, -4_i8 as u8, 1, 24];
+    payload.extend_from_slice(&nbt);
+    terrain.apply(
+        WorldEvent::SubChunks(SubChunkBatchEvent {
+            dimension: 0,
+            entries: vec![SubChunkEntryEvent {
+                position: [0, -4, 0],
+                result: SubChunkResult::Success { payload },
+                diagnostics: None,
+            }],
+        }),
+        &physics,
+    )?;
+    let store = terrain.authority.terrain();
+    let section = store
+        .sub_chunk_ref(SubChunkKey::new(0, 0, -4, 0))
+        .expect("the requested section");
+    assert_eq!(section.runtime_id(0, 1, 1, 2), Some(12));
+    let stored = store
+        .block_entity(world::BlockEntityKey::new(0, 1, -63, 2))
+        .expect("a stored block entity");
+    assert_eq!(stored.bytes(), nbt);
+    Ok(())
+}
+
 /// Movement must meet an absent column as a wall instead of failing the query.
 #[test]
 fn an_unloaded_column_is_a_movement_barrier() -> Result<()> {
@@ -666,5 +825,25 @@ fn a_full_physics_queue_retains_the_unsent_input() -> Result<()> {
     terrain.step(&physics, &full)?;
     assert!(terrain.motion.ticker.has_unsent_inputs());
     assert!(terrain.motion.ticker.physics_is_authorized());
+    Ok(())
+}
+
+/// No reply names a section outside the dimension, so movement there must not wait for one.
+#[test]
+fn a_pending_column_is_open_outside_the_dimension() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    terrain.column(
+        &LevelChunkEvent {
+            mode: LevelChunkMode::LimitedRequests { highest: 1 },
+            ..column()
+        },
+        &[],
+    )?;
+    let world = collision_world(&terrain.authority, &physics);
+    for (y, open) in [(-65., true), (-64., false), (319., true), (320., true)] {
+        let origin = sim::Vec3::new(0.5, y, 0.5);
+        assert_eq!(world.ensure_movement_origin(origin).is_ok(), open, "y {y}");
+    }
     Ok(())
 }

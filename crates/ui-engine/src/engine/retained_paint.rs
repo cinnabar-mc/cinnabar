@@ -117,6 +117,7 @@ impl RetainedPaint {
     /// Drops the last paint, so the next one runs in full, and the keys resolved for its layout.
     pub fn forget(&mut self) {
         self.controls = Default::default();
+        self.required.clear();
         self.invalidate();
     }
 
@@ -125,11 +126,10 @@ impl RetainedPaint {
         self.controls.rebuilt
     }
 
-    /// A failed or incomplete paint cannot be replayed as a whole.
+    /// A failed or incomplete paint cannot replay. Its independently keyed texture requests can.
     pub(super) fn invalidate(&mut self) {
         self.last = None;
         self.transient = None;
-        self.required.clear();
     }
 
     pub(super) fn remember_transient(&mut self, animation: AnimationRecord, events: u64) {
@@ -196,7 +196,8 @@ impl RetainedPaint {
         base: Option<usize>,
     ) -> Option<EngineFrame> {
         let last = self.last.as_ref()?;
-        if last.base != base
+        if last.animation.waits_for_render()
+            || last.base != base
             || !last.layout.ptr_eq(&Arc::downgrade(&render.nodes))
             || !last.inputs.matches(frame, &art)
         {

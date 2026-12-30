@@ -35,17 +35,27 @@ fn title_page_stops_after_the_last_occupied_shelf() {
 #[test]
 fn shelf_growth_keeps_tall_images_and_their_clamped_gutter() {
     let side = render_model::UI_ART_PAGE_SIDE;
-    let mut page = Vec::new();
-    for (x, height) in [(1, 127), (4, 2)] {
-        let art = Artwork {
-            width: 2,
-            height,
-            pixels: vec![37; height as usize * 8],
-        };
-        copy_image(&mut page, side, [x, 1], &art, true);
+    let mut layout = PageLayout::default();
+    let images = [127, 2].map(|height| Artwork {
+        width: 2,
+        height,
+        pixels: vec![37; height as usize * 8],
+    });
+    for (x, art) in [1, 4].into_iter().zip(&images) {
+        layout.place(side, [x, 1], art, true);
     }
+    let page = layout.finish(side);
     let edge = (128 * side as usize + 3) * 4;
-    assert_eq!(&page[edge..edge + 4], &[37; 4]);
+    assert_eq!(&page.pixels()[edge..edge + 4], &[37; 4]);
+    let rows = (1 + images[0].height + GUTTER).next_power_of_two();
+    let mut expected = vec![0; (side * rows * 4) as usize];
+    for (x, art) in [1, 4].into_iter().zip(&images) {
+        for y in 1..=art.height + 1 {
+            let offset = ((y * side + x) * 4) as usize;
+            expected[offset..offset + 12].fill(37);
+        }
+    }
+    assert!(page.pixels() == expected);
 }
 
 #[test]

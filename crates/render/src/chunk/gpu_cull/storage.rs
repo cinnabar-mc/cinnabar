@@ -4,6 +4,7 @@ use super::model::{
     CullRecord, CullViewUniform, OFFSET_ENTRY_BYTES, PHASE_COUNT, STREAM_COUNT, args_words,
     cull_workgroup, draw_offset_bytes, enabled_words, group_count,
 };
+#[cfg(test)]
 use crate::queue_writes::ProfiledQueue as _;
 
 const RECORD_BYTES: u64 = size_of::<CullRecord>() as u64;
@@ -183,6 +184,7 @@ impl CullStorage {
     }
 
     /// Updates one phase's view after its allocation has succeeded.
+    #[cfg(test)]
     pub fn write_uniform(
         &self,
         queue: &wgpu::Queue,
@@ -196,12 +198,22 @@ impl CullStorage {
         );
     }
 
+    /// Locates a stream's ranks after the enabled bits in the shared storage buffer.
+    pub fn order_offset(&self, stream_order: u32, first: u32) -> u64 {
+        let word = u64::from(super::model::order_base(self.capacity))
+            + u64::from(stream_order) * u64::from(self.capacity)
+            + u64::from(first);
+        word * 4
+    }
+
     /// Writes the slots the count and emit kernels visit from rank `first` on.
+    #[cfg(test)]
     pub fn write_order(&self, queue: &wgpu::Queue, first: u32, slots: &[u32]) {
         self.write_stream_order(queue, 0, first, slots);
     }
 
     /// Writes one retained colour order without changing the other streams' ranks.
+    #[cfg(test)]
     pub fn write_stream_order(
         &self,
         queue: &wgpu::Queue,
@@ -212,10 +224,11 @@ impl CullStorage {
         if slots.is_empty() {
             return;
         }
-        let word = u64::from(super::model::order_base(self.capacity))
-            + u64::from(stream_order) * u64::from(self.capacity)
-            + u64::from(first);
-        queue.profiled_write_buffer(&self.enabled, word * 4, bytemuck::cast_slice(slots));
+        queue.profiled_write_buffer(
+            &self.enabled,
+            self.order_offset(stream_order, first),
+            bytemuck::cast_slice(slots),
+        );
     }
 }
 

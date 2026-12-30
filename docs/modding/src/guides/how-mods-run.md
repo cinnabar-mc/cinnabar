@@ -21,7 +21,7 @@ Input edges expire, while the latest layout and session changes wait for a callb
 
 ## Server policy
 
-A server can turn things off for its own connection. It sends complete snapshots; each newer one replaces the last, so anything it no longer lists is allowed again. A dimension change keeps the snapshot, and disconnecting or transferring to another server clears it. A policy only ever turns things off, and your mod's settings file, grants and registration are never changed by it.
+A server can turn things off for its own connection. It sends complete snapshots; each one received replaces the last, however its sender numbered it, so anything it no longer lists is allowed again. A dimension change keeps the snapshot, and disconnecting or transferring to another server clears it. A policy only ever turns things off, and your mod's settings file, grants and registration are never changed by it.
 
 A snapshot has three lists, and each is enforced differently:
 

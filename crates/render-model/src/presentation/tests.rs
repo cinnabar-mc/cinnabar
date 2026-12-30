@@ -99,9 +99,12 @@ fn selection_never_requests_an_unadvertised_mode_or_relies_on_fallback() {
 }
 
 #[test]
-fn unprobed_player_requests_start_on_fifo() {
+fn unprobed_requests_fall_back_to_fifo_when_immediate_is_unavailable() {
     assert_eq!(initial_present_mode(Synchronized), Fifo);
-    assert_eq!(initial_present_mode(LowLatency), Fifo);
+    assert_eq!(
+        initial_present_mode(LowLatency),
+        if cfg!(windows) { Immediate } else { Fifo }
+    );
     assert_eq!(initial_present_mode(TearFree), Fifo);
     assert_eq!(initial_present_mode(Unpaced), Immediate);
     let fifo_only = SurfacePresentModes::FIFO_ONLY;
@@ -264,5 +267,32 @@ fn vrr_preference_preserves_refresh_and_resolves_every_reported_state() {
                 );
             }
         }
+    }
+}
+
+/// A synchronized layer must not pass for FIFO while it shows Mailbox frames.
+#[test]
+fn metal_presentation_tells_mailbox_from_fifo_and_reports_asynchronous_delivery() {
+    let direct = modes(&[Immediate]);
+    let asynchronous = modes(&[Mailbox, Immediate]);
+    for (requested, supported, display_sync, mode, is_async) in [
+        (Fifo, asynchronous, true, Fifo, false),
+        (Mailbox, asynchronous, true, Mailbox, true),
+        (Immediate, asynchronous, false, Immediate, true),
+        (Fifo, direct, true, Fifo, false),
+        (Mailbox, direct, false, Immediate, false),
+        (Immediate, direct, false, Immediate, false),
+        // The layer still shows its previous mode.
+        (Mailbox, asynchronous, false, Immediate, true),
+        (Immediate, asynchronous, true, Fifo, false),
+    ] {
+        assert_eq!(
+            MetalPresentation::observe(requested, supported, display_sync),
+            MetalPresentation {
+                mode,
+                asynchronous: is_async
+            },
+            "{requested:?} {supported:?} {display_sync}"
+        );
     }
 }

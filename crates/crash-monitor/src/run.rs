@@ -12,6 +12,7 @@ use std::{
 use crash_report::{folder::Logs, report::Report};
 use launcher::install_layout::InstallLayout;
 use launcher_host::lifecycle::crash::{
+    self,
     heartbeat::{Heartbeat, Region},
     protocol::{self, HangWatch, Launch, Restart},
 };
@@ -380,7 +381,7 @@ fn show(layout: Option<&InstallLayout>, restart: &Restart, written: &Written) {
         Choice::Close => false,
         Choice::Unavailable => actions::native_dialog(&summary),
     };
-    if restarting && let Err(error) = actions::restart(restart) {
+    if restarting && let Err(error) = crash::relaunch(restart) {
         tracing::error!("restart failed: {error}");
     }
 }

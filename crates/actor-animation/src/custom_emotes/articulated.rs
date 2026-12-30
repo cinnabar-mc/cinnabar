@@ -235,7 +235,10 @@ fn descendant(source: &SkinGeometry, index: usize, leg: usize) -> bool {
 }
 
 /// Splits one cuboid at a joint while cropping its original texture faces.
-fn split(cube: &EntityGeometryCube, knee: f32) -> Option<(EntityGeometryCube, EntityGeometryCube)> {
+pub(super) fn split(
+    cube: &EntityGeometryCube,
+    knee: f32,
+) -> Option<(EntityGeometryCube, EntityGeometryCube)> {
     let bottom = cube.origin[1].get();
     let top = bottom + cube.size[1].get();
     if !(bottom < knee && knee < top) {
@@ -254,7 +257,7 @@ fn split(cube: &EntityGeometryCube, knee: f32) -> Option<(EntityGeometryCube, En
 }
 
 /// Resolves box or authored UVs to explicit face coordinates.
-fn faces(cube: &EntityGeometryCube) -> Option<EntityGeometryFaceUvs> {
+pub(super) fn faces(cube: &EntityGeometryCube) -> Option<EntityGeometryFaceUvs> {
     let [x, y, z] = cube.size.map(Scalar::get);
     let face = |uv: [f32; 2], size: [f32; 2]| -> Option<EntityGeometryFaceUv> {
         Some(EntityGeometryFaceUv {
@@ -273,7 +276,7 @@ fn faces(cube: &EntityGeometryCube) -> Option<EntityGeometryFaceUvs> {
                 east: face([u, v + z], [z, y]),
                 west: face([u + z + x, v + z], [z, y]),
                 up: face([u + z, v], [x, z]),
-                down: face([u + z + x, v], [x, z]),
+                down: face([u + z + x, v + z], [x, -z]),
             })
         }
         EntityGeometryUv::Faces(authored) => {

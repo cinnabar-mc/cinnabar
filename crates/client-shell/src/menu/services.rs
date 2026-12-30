@@ -125,6 +125,10 @@ pub fn sync_cinnabar_players(
     {
         runtime.session.player_roster.set_contributors(contributors);
     }
+    let unverified = account.0.cinnabar_unverified();
+    if !runtime.session.player_roster.unverified_are(&unverified) {
+        runtime.session.player_roster.set_unverified(unverified);
+    }
 }
 
 #[cfg(test)]

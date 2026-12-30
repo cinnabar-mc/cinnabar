@@ -35,6 +35,69 @@ fn runs(app: &App) -> u32 {
     app.world().resource::<Runs>().0
 }
 
+/// A hidden menu settles, but an input edge or a newly opened screen may never wait for a tick.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_quiet_menu_wakes_immediately_for_keys_clicks_and_screens() {
+    if launcher::TOUCH_PRIMARY {
+        return;
+    }
+    use crate::{menu::MenuRuntime, ui_resources::UiRuntimeResource};
+    let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<Touches>()
+        .init_resource::<Runs>()
+        .add_message::<KeyboardInput>()
+        .add_message::<KeyboardFocusLost>()
+        .insert_resource(MenuRuntime::new(false, 2, "Test".into()))
+        .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
+        .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+            1,
+        )))
+        .add_systems(Update, count.run_if(menu_input_due));
+    app.world_mut().spawn((
+        Window {
+            focused: true,
+            ..Default::default()
+        },
+        PrimaryWindow,
+    ));
+    for _ in 0..4 {
+        app.update();
+    }
+    let before = runs(&app);
+    app.update();
+    assert_eq!(runs(&app), before);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyE);
+    app.update();
+    assert_eq!(runs(&app), before + 1);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    app.update();
+    app.update();
+    let before = runs(&app);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    assert_eq!(runs(&app), before + 1);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+    app.update();
+    app.update();
+    let before = runs(&app);
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .set_visible(true);
+    app.update();
+    assert_eq!(runs(&app), before + 1);
+}
+
 /// Readers skip a frame without input and run on every frame that carries some.
 #[test]
 fn readers_run_only_on_frames_with_raw_input() {

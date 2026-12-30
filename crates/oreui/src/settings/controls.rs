@@ -174,6 +174,17 @@ pub(crate) fn toggle_at(
     )
 }
 
+/// A slider's stops and where its thumb rests.
+pub(super) struct Rail<'a> {
+    pub(super) actions: &'a [MenuAction],
+    /// The live value, which may sit between two stops.
+    pub(super) current: MenuAction,
+    pub(super) fraction: f32,
+    /// Where marks are drawn between the ends, as fractions of the rail.
+    pub(super) marks: &'a [f32],
+}
+
+/// Draws a rail whose thumb rests on stop `selected`, with a mark at each stop if `show_steps`.
 pub(super) fn slider(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
@@ -182,25 +193,53 @@ pub(super) fn slider(
     selected: usize,
     show_steps: bool,
 ) -> Result<(), PaintError> {
+    let Some(last) = actions.len().checked_sub(1) else {
+        return Ok(());
+    };
+    let selected = selected.min(last);
+    let fraction = |stop: usize| stop as f32 / last.max(1) as f32;
+    let marks: Vec<f32> = if show_steps {
+        (1..last).map(fraction).collect()
+    } else {
+        Vec::new()
+    };
+    rail(
+        canvas,
+        view,
+        b,
+        &Rail {
+            actions,
+            current: actions[selected],
+            fraction: fraction(selected),
+            marks: &marks,
+        },
+    )
+}
+
+/// Draws a slider's rail and thumb and takes presses on its stops.
+pub(super) fn rail(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    b: Bounds,
+    &Rail {
+        actions,
+        current,
+        fraction: resting,
+        marks,
+    }: &Rail<'_>,
+) -> Result<(), PaintError> {
     if actions.is_empty() {
         return Ok(());
     }
     let [start, end] = slider_travel(canvas, b);
     let half = start - b[0];
     let travel = end - start;
-    let selected_fraction = if actions.len() > 1 {
-        selected.min(actions.len() - 1) as f32 / (actions.len() - 1) as f32
-    } else {
-        0.0
-    };
     let index = actions[0].settings_slider_row();
     let pointer = view
         .settings
         .slider_pointer
         .filter(|pointer| Some(pointer.option) == index && pointer.fraction.is_finite());
-    let target = pointer.map_or(selected_fraction, |pointer| {
-        pointer.fraction.clamp(0.0, 1.0)
-    });
+    let target = pointer.map_or(resting, |pointer| pointer.fraction.clamp(0.0, 1.0));
     let fraction = match (canvas.transitions.as_deref_mut(), index) {
         (Some(transitions), Some(index))
             if pointer.is_some() && matches!(actions[0], MenuAction::SettingsScale(_)) =>
@@ -215,19 +254,20 @@ pub(super) fn slider(
         ),
         _ => target,
     };
-    let same =
-        |candidate: Option<MenuAction>| actions.iter().any(|action| Some(*action) == candidate);
+    // Focus on a value between two stops is still focus on this slider.
+    let same = |focus: MenuAction| {
+        actions.contains(&focus) || index.is_some() && focus.settings_slider_row() == index
+    };
     let state = Interaction {
-        action: actions.get(selected).copied(),
+        action: Some(current),
         hovered: (view.settings.slider_pointer.is_none()
             && index.is_some_and(|index| view.settings.slider_hovered == Some(index)))
             || pointer.is_some()
             || index.is_some_and(|index| view.settings.slider_selected == Some(index)),
         pressed: false,
-        focused: view.navigation_focus_visible && same(view.focused_action),
+        focused: view.navigation_focus_visible && view.focused_action.is_some_and(same),
     };
     let enabled = actions.len() > 1;
-    let marks = if show_steps { actions.len() } else { 0 };
     let thumb_bounds = if matches!(actions[0], MenuAction::SettingsScale(_))
         && pointer.is_some_and(|pointer| pointer.captured_track.is_some())
     {
@@ -238,7 +278,7 @@ pub(super) fn slider(
     if enabled {
         let track = [b[0] + half, b[1], b[2] - half, b[3]];
         canvas.slider_track(actions[0], track, thumb_bounds)?;
-        canvas.focus_target(actions[selected.min(actions.len() - 1)], track)?;
+        canvas.focus_target(current, track)?;
     }
     if actions.len() <= 1 {
         return Ok(());
@@ -270,12 +310,12 @@ pub(crate) fn slider_travel(canvas: &Canvas<'_>, b: Bounds) -> [f32; 2] {
 }
 
 /// Draws a slider rail filled up to `fraction` and its thumb in `state`; returns the thumb
-/// bounds. `marks` stops (more than two) draw their interior step ticks; the caller owns input.
+/// bounds. `marks` are the fractions of the rail that get a tick; the caller owns input.
 pub(crate) fn slider_face(
     canvas: &mut Canvas<'_>,
     b: Bounds,
     fraction: f32,
-    marks: usize,
+    marks: &[f32],
     state: Interaction,
     enabled: bool,
 ) -> Result<Bounds, PaintError> {
@@ -336,14 +376,12 @@ pub(crate) fn slider_face(
             )?;
         }
     }
-    if marks > 2 {
-        for index in 1..marks - 1 {
-            let x = b[0] + half + travel * index as f32 / (marks - 1) as f32;
-            canvas.fill(
-                [x, rail[1], x + edge, rail[3]],
-                if enabled { theme::BORDER } else { RAIL_OFF },
-            )?;
-        }
+    for mark in marks {
+        let x = start + travel * mark;
+        canvas.fill(
+            [x, rail[1], x + edge, rail[3]],
+            if enabled { theme::BORDER } else { RAIL_OFF },
+        )?;
     }
     let thumb_bounds = [centre - half, b[1], centre + half, b[3]];
     thumb(canvas, thumb_bounds, state, enabled, true)?;

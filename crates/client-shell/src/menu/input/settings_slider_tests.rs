@@ -1,4 +1,5 @@
 mod favorite_star_tests;
+mod typed_value_tests;
 
 use bevy::{
     input::{
@@ -237,8 +238,9 @@ fn accessibility_fixture() -> (App, Entity, SettingId, i32, ui::UiRect) {
 fn a_touched_slider_stays_held_while_its_row_is_scrolled_out_of_view() {
     let (mut app, window, ..) = accessibility_fixture();
     let index = SettingId::MaxFramerate.index() as u16;
-    let option = &SETTINGS_OPTIONS[usize::from(index)];
-    let value = (option.min + option.max) / 2 / option.step * option.step;
+    let stops = launcher::menu::settings_options::SettingsOptions::default()
+        .slider_stops(SettingId::MaxFramerate);
+    let value = stops[stops.len() / 2];
     let action = MenuAction::SettingsOption(index, value);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
@@ -1010,10 +1012,7 @@ fn native_slider_backspace_cancels_adjustment_before_page_navigation() {
     assert_eq!(after.settings.slider_selected, None);
     assert_eq!(after.screen, MenuScreen::Settings);
     assert_eq!(after.settings.section, before.settings.section);
-    assert_eq!(
-        after.settings.advanced_graphics,
-        before.settings.advanced_graphics
-    );
+    assert_eq!(after.settings.video_tab, before.settings.video_tab);
     assert_eq!(
         persisted(&app),
         before.settings_options.get(usize::from(gamma()))

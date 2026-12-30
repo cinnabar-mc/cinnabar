@@ -4,9 +4,7 @@ use super::input::command_macros::macro_editors;
 use super::input::fields::field_editor;
 #[cfg(feature = "developer-control")]
 use launcher::menu::MenuDialog;
-#[cfg(test)]
-use launcher::menu::settings_options::SettingId;
-use launcher::menu::settings_options::{SETTINGS_FILE, SettingsOptions};
+use launcher::menu::settings_options::{SETTINGS_FILE, SettingId, SettingsOptions};
 use {
     super::*, launcher::install_layout::InstallLayout, launcher::menu::MenuField,
     launcher::menu::view::MenuView,
@@ -135,6 +133,7 @@ impl MenuRuntime {
                 friend_query: field_editor(MenuField::FriendQuery),
                 settings_query: field_editor(MenuField::SettingsQuery),
                 storage_query: field_editor(MenuField::StorageQuery),
+                setting_value: field_editor(MenuField::SettingValue(SettingId::MaxFramerate)),
                 macro_commands: macro_editors(&settings_options),
                 editing: initial.editing,
             },
@@ -264,6 +263,7 @@ impl MenuRuntime {
                 settings_retry_at: None,
                 settings_apply: true,
                 session_overrides: Vec::new(),
+                undo: None,
                 transient_toggles: false,
                 touch_layout: Default::default(),
                 language_choices,

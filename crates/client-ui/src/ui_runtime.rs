@@ -4,6 +4,7 @@ pub mod anvil;
 pub mod bed;
 pub mod book_screen;
 mod boss;
+pub mod cartography;
 pub mod chat_completion;
 pub mod chat_send;
 pub mod credits;
@@ -694,6 +695,7 @@ impl UiRuntime {
         } else {
             self.session.screen.search_focused = false;
             self.session.screen.anvil_focused = false;
+            self.session.screen.cartography_focused = false;
         }
         UiAuthorityTransition {
             consumes_text: false,
@@ -714,6 +716,7 @@ impl UiRuntime {
         self.session.screen.inventory = None;
         self.session.screen.search_focused = false;
         self.session.screen.anvil_focused = false;
+        self.session.screen.cartography_focused = false;
         player_runtime
             .inventory
             .ledger_mut()

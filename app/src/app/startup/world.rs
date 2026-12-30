@@ -75,7 +75,11 @@ impl WorldPreparation {
                         input: Some(prepare),
                         worker: None,
                     })
-                    .add_systems(Last, poll.after(super::timing::log_presented_menu));
+                    .add_systems(
+                        Last,
+                        poll.after(super::timing::log_presented_menu)
+                            .run_if(bevy::prelude::resource_exists::<PendingWorld>),
+                    );
             }
         }
     }

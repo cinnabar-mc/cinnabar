@@ -6,6 +6,11 @@ use super::SettingsOptions;
 
 const MAX_LANGUAGE_NAMES_BYTES: u64 = 64 * 1024;
 
+/// Whether `language` is a French locale, the only one with built-in settings text.
+pub fn is_french(language: Option<&str>) -> bool {
+    language.is_some_and(|language| language.starts_with("fr"))
+}
+
 impl SettingsOptions {
     /// An absent choice follows the startup locale.
     pub fn language(&self) -> Option<&str> {
@@ -89,6 +94,19 @@ fn parse_choices(bytes: &[u8]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_french_locale_reads_built_in_french() {
+        for (language, french) in [
+            (Some("fr_FR"), true),
+            (Some("fr_CA"), true),
+            (Some("en_US"), false),
+            (Some("fi_FI"), false),
+            (None, false),
+        ] {
+            assert_eq!(is_french(language), french, "{language:?}");
+        }
+    }
 
     #[test]
     fn native_language_order_and_names_come_from_the_pack() {

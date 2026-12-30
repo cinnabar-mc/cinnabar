@@ -806,11 +806,19 @@ impl Canvas<'_> {
         } else {
             self.logical(&drawn.clip)
         };
+        // The animation has ticked. Invisible draws need no localization, font lookup or snapping.
+        let opacity = drawn.opacity * self.art.opacity_scale.unwrap_or(1.0).clamp(0.0, 1.0);
+        if drawn.hidden
+            || clip[2] <= clip[0]
+            || clip[3] <= clip[1]
+            || opacity <= 0.0
+            || self
+                .edit
+                .is_some_and(|edit| edit.placeholder == Some(node.key.as_str()))
+        {
+            return Ok(());
+        }
         if let Some(slot) = &slot
-            && !drawn.hidden
-            && drawn.opacity > 0.0
-            && clip[2] > clip[0]
-            && clip[3] > clip[1]
             && self.art.text_format.is_none()
             && self.edit.is_none()
             && drawn.transform.is_none()
@@ -859,17 +867,8 @@ impl Canvas<'_> {
             }
             None => dest,
         };
-        let opacity = drawn.opacity * self.art.opacity_scale.unwrap_or(1.0).clamp(0.0, 1.0);
-        if self
-            .edit
-            .is_some_and(|edit| edit.placeholder == Some(node.key.as_str()))
-            || drawn.hidden
-            || clip[2] <= clip[0]
-            || clip[3] <= clip[1]
-            // Custom renderers can use a point or line as their painting origin.
-            || (!matches!(&node.draw, Draw::Custom { .. })
-                && (dest[2] <= dest[0] || dest[3] <= dest[1]))
-            || opacity <= 0.0
+        // Custom renderers can use a point or line as their painting origin.
+        if !matches!(&node.draw, Draw::Custom { .. }) && (dest[2] <= dest[0] || dest[3] <= dest[1])
         {
             return Ok(());
         }

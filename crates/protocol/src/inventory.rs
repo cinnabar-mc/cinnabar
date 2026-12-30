@@ -98,7 +98,7 @@ mod registry_snapshot;
 pub use registry_snapshot::{RecipeRegistryError, RecipeRegistrySnapshot};
 pub use request::{
     ARMOR_SLOTS, AutoCraftIngredient, CRAFTING_INPUT_SLOTS, CREATED_OUTPUT_SLOT, CraftResult,
-    MAX_FILTER_STRINGS, MAX_STACK_REQUEST_ACTIONS, MAX_STACK_REQUEST_AMOUNT,
+    FilterTextOrigin, MAX_FILTER_STRINGS, MAX_STACK_REQUEST_ACTIONS, MAX_STACK_REQUEST_AMOUNT,
     PLAYER_INVENTORY_SLOTS, StackItemDescriptor, StackRequestAction, StackRequestContainer,
     StackRequestSlot, container_close_packet, item_stack_request_batch, item_stack_request_packet,
     item_stack_request_packet_filtered, open_inventory_packet,

@@ -416,6 +416,48 @@ pub(in crate::chunk) fn track_visible_transparent_chunks(
     );
 }
 
+/// Matches strictly increasing water keys against a unique, key-sorted list.
+#[derive(Default)]
+pub(in crate::chunk) struct WaterKeyCursor(usize);
+
+impl WaterKeyCursor {
+    /// Consecutive hits take one comparison. Double the search window across gaps
+    /// so a sparse view need not walk the entire resident water snapshot.
+    pub(in crate::chunk) fn find<T>(
+        &mut self,
+        items: &[T],
+        target: SubChunkKey,
+        mut key: impl FnMut(&T) -> SubChunkKey,
+    ) -> Option<usize> {
+        let rest = &items[self.0..];
+        let mut probe = 0_usize;
+        while let Some(item) = rest.get(probe) {
+            match key(item).cmp(&target) {
+                std::cmp::Ordering::Less => probe = 2 * probe + 1,
+                std::cmp::Ordering::Equal => {
+                    self.0 += probe + 1;
+                    return Some(self.0 - 1);
+                }
+                std::cmp::Ordering::Greater => break,
+            }
+        }
+        // The previous probe was strictly below the target. Exclude both probes.
+        let start = probe.div_ceil(2);
+        let window = &rest[start..probe.min(rest.len())];
+        self.0 += start;
+        match window.binary_search_by_key(&target, key) {
+            Ok(index) => {
+                self.0 += index + 1;
+                Some(self.0 - 1)
+            }
+            Err(index) => {
+                self.0 += index;
+                None
+            }
+        }
+    }
+}
+
 /// Visits `ordered` water once per key, choosing among duplicates the entity that
 /// `residents` holds as the key's current upload, else the first.
 pub(in crate::chunk) fn each_visible_key(

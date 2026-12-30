@@ -307,11 +307,49 @@ impl RetainedDraw {
         if moved && self.relayout(nodes, dirty).is_err() {
             return None;
         }
+        self.emit_dirty(nodes, effects, scratch)
+    }
+
+    /// Re-rolls only obfuscated text in the exact node list this draw last retained. The caller
+    /// must keep layout, palette and all other inputs fixed, and discard the draw on failure.
+    pub fn reroll_text(
+        &mut self,
+        nodes: &[UiNode],
+        effects: TextEffects<'_>,
+    ) -> Option<DrawUpdate> {
+        if nodes.len() != self.positions.len() || effects.palette.copied() != self.frame.palette {
+            return None;
+        }
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.dirty.clear();
+        scratch.dirty.extend(
+            self.placed
+                .iter()
+                .map(|place| obfuscated(&nodes[place.node])),
+        );
+        self.emit_dirty(nodes, effects, scratch)
+    }
+
+    /// Replaces the dirty emissions after placement, admitting their aggregate before drawing.
+    fn emit_dirty(
+        &mut self,
+        nodes: &[UiNode],
+        effects: TextEffects<'_>,
+        mut scratch: UpdateScratch,
+    ) -> Option<DrawUpdate> {
+        scratch.emitted.clear();
+        scratch.emitted.extend(
+            scratch
+                .dirty
+                .iter()
+                .enumerate()
+                .filter_map(|(position, &dirty)| dirty.then_some(position)),
+        );
         let mut counts = self.counts;
-        for (position, _) in dirty.iter().enumerate().filter(|(_, dirty)| **dirty) {
+        for &position in &scratch.emitted {
             counts = subtract(counts, self.placed[position].counts);
         }
-        for (position, _) in dirty.iter().enumerate().filter(|(_, dirty)| **dirty) {
+        for &position in &scratch.emitted {
             let place = &self.placed[position];
             let node = &nodes[place.node];
             let clip = draw_clip(node, place.inherited).ok()?;
@@ -325,11 +363,9 @@ impl RetainedDraw {
         scratch
             .emissions
             .resize_with(self.placed.len(), Scratch::default);
-        scratch.emitted.clear();
-        for (position, _) in dirty.iter().enumerate().filter(|(_, dirty)| **dirty) {
+        for &position in &scratch.emitted {
             self.emit(nodes, position, effects, &mut scratch.emissions[position])
                 .ok()?;
-            scratch.emitted.push(position);
         }
         self.counts = counts;
         let mut update = DrawUpdate {

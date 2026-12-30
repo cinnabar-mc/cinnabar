@@ -10,6 +10,7 @@ pub struct ActorAnimationStore {
     pub(super) pack: Option<PackCatalog>,
     pub(super) server_compiler: Option<ServerAnimationCompiler>,
     pub(super) rigs: RigMap,
+    pub(super) tick_scratch: TickScratch,
     /// Advances whenever the catalog snapshots and frame samples read may change.
     pub(super) catalog_revision: super::rig_map::Stamp,
     pub(super) skin_preparation: skin::SkinPreparationQueue,
@@ -29,6 +30,29 @@ pub struct ActorAnimationStore {
     pub(super) frame_fallbacks: std::sync::atomic::AtomicU64,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) schedule: schedule::TestSchedule,
+}
+
+/// Only empty allocations survive a tick. Jobs and their borrowed rig inputs never do.
+#[derive(Default)]
+pub(super) struct TickScratch {
+    pub(super) ordered: Vec<(ActorLifetimeId, &'static mut ActorRigState)>,
+    pub(super) visible: Vec<schedule::TickJob<'static>>,
+    pub(super) offscreen: Vec<schedule::TickJob<'static>>,
+}
+
+impl std::fmt::Debug for TickScratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TickScratch")
+    }
+}
+
+/// Reuses the allocation in place across lifetimes after dropping every borrowed element.
+pub(super) fn recycle<T, U>(mut storage: Vec<T>) -> Vec<U> {
+    storage.clear();
+    storage
+        .into_iter()
+        .map(|_| -> U { unreachable!() })
+        .collect()
 }
 
 #[derive(Debug)]
@@ -86,6 +110,7 @@ impl ActorAnimationStore {
             pack: None,
             server_compiler: None,
             rigs: RigMap::default(),
+            tick_scratch: TickScratch::default(),
             catalog_revision: super::rig_map::next_revision(),
             skin_preparation: skin::SkinPreparationQueue::default(),
             runtime_to_lifetime: HashMap::new(),
@@ -164,6 +189,7 @@ impl ActorAnimationStore {
             pack.layout.plans.clear();
         }
         self.rigs.clear();
+        self.tick_scratch = TickScratch::default();
         self.clip_effects.clear();
         self.skin_preparation = skin::SkinPreparationQueue::default();
         self.prewarm_skin_catalog();

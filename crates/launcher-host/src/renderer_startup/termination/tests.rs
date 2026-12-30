@@ -41,6 +41,22 @@ fn termination_fixture() {
             assert!(StartupGuard::open(Path::new(&root)).is_err());
             assert!(fullscreen.begin().is_err());
         }
+        "successor" => {
+            let lock = fs::File::options()
+                .write(true)
+                .open(Path::new(&root).join(super::super::LOCK_FILE))
+                .unwrap();
+            assert!(lock.try_lock().is_err(), "this startup holds the lease");
+            {
+                let _writing = active().unwrap();
+                assert!(!cancel_within(std::time::Duration::ZERO));
+                assert!(lock.try_lock().is_err(), "a stuck write keeps the lease");
+            }
+            assert!(cancel_within(std::time::Duration::ZERO));
+            // The guard is still alive here, as it is behind a stuck main thread.
+            lock.try_lock().unwrap();
+            assert!(guard.begin(attempt()).is_err());
+        }
         mode => {
             let signal = match mode {
                 "int" => libc::SIGINT,
@@ -58,7 +74,7 @@ fn termination_fixture() {
 #[test]
 fn handled_termination_cancels_startup_but_panics_remain_recoverable() {
     for ignored in [false, true] {
-        for mode in ["int", "term", "cancel", "panic"] {
+        for mode in ["int", "term", "cancel", "successor", "panic"] {
             let root = tempfile::tempdir().unwrap();
             // Repeated cancellations must never accumulate failed APIs.
             for _ in 0..2 {
@@ -102,7 +118,7 @@ fn handled_termination_cancels_startup_but_panics_remain_recoverable() {
                     status.unwrap().code(),
                     Some(match mode {
                         "int" | "term" => 130,
-                        "cancel" => 0,
+                        "cancel" | "successor" => 0,
                         _ => 101,
                     })
                 );

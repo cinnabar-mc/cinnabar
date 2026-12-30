@@ -1,6 +1,5 @@
 use crate::lightmap_texture;
-use crate::queue_writes::ProfiledQueue as _;
-use bevy::prelude::IntoScheduleConfigs;
+use bevy::prelude::{DetectChanges, IntoScheduleConfigs};
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
     ecs::{
@@ -10,14 +9,13 @@ use bevy::{
     prelude::{App, Commands, Handle, Res, ResMut, Resource, Shader, World},
     render::{
         Render, RenderApp, RenderSystems,
-        extract_resource::ExtractResourcePlugin,
         render_phase::{PhaseItem, RenderCommand, RenderCommandResult, TrackedRenderPass},
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
             BindingType, Buffer, BufferBindingType, BufferInitDescriptor, BufferSize, BufferUsages,
             PipelineCache, ShaderStages, ShaderType,
         },
-        renderer::{RenderDevice, RenderQueue},
+        renderer::RenderDevice,
     },
 };
 use render_model::{LightmapInputs, native_lightmap_texels};
@@ -187,10 +185,15 @@ pub(crate) fn install(app: &mut App) {
         return;
     }
     app.sub_app_mut(RenderApp)
-        .insert_resource(LightingInstalled);
-    app.add_plugins(ExtractResourcePlugin::<WorldLighting>::default());
-    app.add_plugins(ExtractResourcePlugin::<WorldFullbright>::default());
-    app.add_plugins(ExtractResourcePlugin::<WorldPointLight>::default());
+        .insert_resource(LightingInstalled)
+        .add_systems(
+            bevy::render::ExtractSchedule,
+            crate::extraction::resources!(
+                lighting: WorldLighting,
+                fullbright: WorldFullbright,
+                point: WorldPointLight,
+            ),
+        );
     const MATERIAL_SHADER: Handle<Shader> = uuid_handle!("40309d5a-76a4-4e3b-aed0-d5c76aa5d52e");
 
     const SHADER: Handle<Shader> = uuid_handle!("4562a3ce-92ab-46f2-823f-af9faf2cc5c8");
@@ -217,38 +220,40 @@ fn prepare(
         Res<WorldFullbright>,
         Res<WorldPointLight>,
     ),
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     gpu: Option<ResMut<LightmapGpu>>,
     atmosphere: Option<Res<crate::atmosphere_render::AtmosphereGpu>>,
 ) {
+    let device = &uploads.device;
     let inputs = world_lightmap_inputs(&input, &fullbright);
     if let Some(mut gpu) = gpu {
         if gpu.inputs != inputs {
             // Small changes to the sky or an effect can leave every byte unchanged.
             let texels = native_lightmap_texels(&light_table(inputs));
             if texels != gpu.texels {
-                lightmap_texture::upload(&queue, &gpu.view, &texels);
+                lightmap_texture::upload(&uploads.queue, &gpu.view, &texels);
                 gpu.texels = texels;
             }
             gpu.inputs = inputs;
         }
-        let point_light_uniform = PointLightUniform::from(*point_light);
-        if gpu.point_light_input != point_light_uniform {
-            queue.profiled_write_buffer(
-                &gpu.point_light,
-                0,
-                bytemuck::bytes_of(&point_light_uniform),
-            );
-            gpu.point_light_input = point_light_uniform;
+        if point_light.is_changed() || gpu.is_added() {
+            let point_light_uniform = PointLightUniform::from(*point_light);
+            if gpu.point_light_input != point_light_uniform {
+                uploads.write(
+                    &gpu.point_light,
+                    0,
+                    bytemuck::bytes_of(&point_light_uniform),
+                );
+                gpu.point_light_input = point_light_uniform;
+            }
         }
         if let Some(atmosphere) = atmosphere.as_deref()
             && gpu.atmosphere.id() != atmosphere.buffer.id()
         {
             gpu.atmosphere = atmosphere.buffer.clone();
             gpu.bind_group = bind_group(
-                &device,
+                device,
                 &cache,
                 &gpu.view,
                 &gpu.sampler,
@@ -261,7 +266,7 @@ fn prepare(
     let view = lightmap_texture::create(device.wgpu_device());
     let sampler = lightmap_texture::sampler(device.wgpu_device());
     let texels = native_lightmap_texels(&light_table(inputs));
-    lightmap_texture::upload(&queue, &view, &texels);
+    lightmap_texture::upload(&uploads.queue, &view, &texels);
     let atmosphere = atmosphere.map(|gpu| gpu.buffer.clone()).unwrap_or_else(|| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("fallback world atmosphere"),
@@ -277,7 +282,7 @@ fn prepare(
         contents: bytemuck::bytes_of(&point_light_uniform),
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     });
-    let bind_group = bind_group(&device, &cache, &view, &sampler, &atmosphere, &point_light);
+    let bind_group = bind_group(device, &cache, &view, &sampler, &atmosphere, &point_light);
     commands.insert_resource(LightmapGpu {
         view,
         sampler,

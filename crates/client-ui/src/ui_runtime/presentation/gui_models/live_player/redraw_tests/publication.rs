@@ -185,6 +185,35 @@ fn moving_an_undrawn_doll_repeats_the_hud() {
     assert!(!input.models.is_empty());
 }
 
+/// An obfuscated sidebar and the moving doll can update the same retained frame.
+#[test]
+fn a_glyph_roll_and_a_pose_change_share_one_publication_without_assembly() {
+    let mut session = Session::new();
+    let hud = serde_json::json!({"namespace":"hud","hud_screen":{"type":"screen","controls":[
+        {"doll":{"type":"custom","renderer":"hud_player_renderer","size":[48,56]}},
+        {"sidebar":{"type":"label","localize":false,"text":"§kSecret"}}
+    ]}});
+    session.presentation.set_server_ui_pack(&ServerUiPack {
+        ui_layers: vec![vec![
+            (
+                "ui/_ui_defs.json".into(),
+                br#"{"ui_defs":["ui/hud_screen.json"]}"#.to_vec(),
+            ),
+            ("ui/hud_screen.json".into(), hud.to_string().into_bytes()),
+        ]],
+        ..Default::default()
+    });
+    session.render(false).unwrap();
+    session.settle();
+    assert!(session.presentation.player_model_drawn());
+    let emitted = session.presentation.publication.redrawn_nodes;
+    session.sprint();
+    let (built, input) = session.publish();
+    assert!(!built);
+    assert!(session.presentation.publication.redrawn_nodes > emitted);
+    session.assert_matches_full_build(&input.unwrap(), "simultaneous glyph and pose updates");
+}
+
 /// A moving doll publishes new poses over the same draw buffers, as a full build would draw it.
 #[test]
 fn moving_a_drawn_doll_publishes_poses_without_building_the_hud() {

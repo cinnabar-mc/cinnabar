@@ -225,15 +225,32 @@ impl UiTiles {
         }
     }
 
-    /// One instance per visible grid cell, or zero when the whole layer is empty.
-    pub(super) fn sparse_instances(&self, extent: [u32; 2]) -> Option<u32> {
+    /// The uniform mask is followed by one four-byte instance per horizontal run.
+    /// Alternating bits produce the maximum of 32 runs on each of 64 rows.
+    pub(super) const BUFFER_BYTES: u64 = size_of::<Self>() as u64
+        + (Self::SIDE * (Self::SIDE / 2)) as u64 * size_of::<[u8; 4]>() as u64;
+
+    /// Converts occupied tiles into nonoverlapping half-open spans on coverage changes only.
+    pub(super) fn sparse_spans(&self, extent: [u32; 2]) -> Option<Vec<[u8; 4]>> {
         let [cols, rows] = extent.map(|n| n.div_ceil(Self::SIDE));
         if cols == 0 || rows == 0 || cols > Self::SIDE || rows > Self::SIDE {
             return None;
         }
-        let cells = cols * rows;
         let occupied = self.0.iter().map(|row| row.count_ones()).sum::<u32>();
-        (occupied * 100 <= cells * 35).then_some(if occupied == 0 { 0 } else { cells })
+        if occupied * 100 > cols * rows * 35 {
+            return None;
+        }
+        let mut spans = Vec::with_capacity(occupied as usize);
+        for (y, row) in self.0[..rows as usize].iter().enumerate() {
+            let mut bits = u64::from_le(*row) & (u64::MAX >> (Self::SIDE - cols));
+            while bits != 0 {
+                let start = bits.trailing_zeros();
+                let end = start + (bits >> start).trailing_ones();
+                spans.push([start as u8, end as u8, y as u8, 0]);
+                bits &= u64::MAX.checked_shl(end).unwrap_or_default();
+            }
+        }
+        Some(spans)
     }
 
     /// Pairs of rows form the composite uniform's 16-byte vectors.

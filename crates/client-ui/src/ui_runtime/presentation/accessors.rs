@@ -118,12 +118,15 @@ impl UiPresentationRuntime {
     ) -> Vec<nametags::NametagAnchor> {
         self.nametags.nametag_bounds.finish_frame();
         if tracing::enabled!(tracing::Level::DEBUG) {
-            let badges = anchors.iter().filter(|tag| tag.cinnabar_badge).count();
+            let badges = anchors
+                .iter()
+                .filter(|tag| tag.cinnabar_badge.is_some())
+                .count();
             let previous = self
                 .nametags
                 .nametag_anchors
                 .iter()
-                .filter(|tag| tag.cinnabar_badge)
+                .filter(|tag| tag.cinnabar_badge.is_some())
                 .count();
             if (anchors.len(), badges) != (self.nametags.nametag_anchors.len(), previous) {
                 tracing::debug!(
@@ -133,22 +136,78 @@ impl UiPresentationRuntime {
                 );
             }
         }
+        let previous = &self.nametags.nametag_anchors;
+        if self.nametags.published_style.is_some()
+            && (previous.len() != anchors.len()
+                || previous.iter().zip(&anchors).any(|(a, b)| {
+                    // Depth ordering distinguishes the two signed zeroes.
+                    a != b
+                        || a.view_depth.to_bits() != b.view_depth.to_bits()
+                        || a.camera_forward_y.to_bits() != b.camera_forward_y.to_bits()
+                }))
+        {
+            self.nametags.published_style = None;
+        }
         std::mem::replace(&mut self.nametags.nametag_anchors, anchors)
     }
 
     /// Selects the local actor identity for a separate own-tag cosmetic colour.
     /// Name tags only, which the UI frame never draws.
     pub fn set_nametag_local_actor(&mut self, runtime_id: Option<u64>) {
+        if self.nametags.nametag_local_actor != runtime_id {
+            self.nametags.published_style = None;
+        }
         self.nametags.nametag_local_actor = runtime_id;
     }
 
     /// The world-space tag quads for this frame's anchors.
     pub fn nametag_scene(&mut self) -> render_model::NametagScene {
+        let scene = self.nametag_scene_if_changed(None).expect("forced scene");
+        // A standalone caller need not have installed the result in the render destination.
+        self.nametags.published_style = None;
+        scene
+    }
+
+    /// Reuses the last scene only while its destination still holds the published atlas.
+    /// Pass `None` if the destination was replaced or the previous scene was not retained.
+    pub fn nametag_scene_if_changed(
+        &mut self,
+        previous_revision: Option<u64>,
+    ) -> Option<render_model::NametagScene> {
         let palette = self.formatting_palette().copied().unwrap_or_default();
         self.nametags.nametag_atlas.set_palette(palette);
+        let opacity = self
+            .gameplay_settings()
+            .value(launcher::menu::settings_options::SettingId::NametagBackgroundOpacity)
+            as f32
+            / 100.0;
         let (font, glyphs) = (&self.text.font, &self.images.session_glyphs);
         let dynamic_start = self.images.textures.dynamic_start();
         let style = self.screens.mod_ui.mod_nametag_style();
+        if previous_revision == Some(self.nametags.nametag_atlas.revision())
+            && self
+                .nametags
+                .published_style
+                .as_ref()
+                .is_some_and(|(previous, alpha)| previous.as_ref() == style && *alpha == opacity)
+            && self.nametags.nametag_atlas.reusable(font)
+        {
+            return None;
+        }
+        let tags = &mut self.nametags;
+        let appearance = nametags::retained::Appearance {
+            style: style.cloned(),
+            opacity,
+            local: tags.nametag_local_actor,
+        };
+        if tags.nametag_atlas.reusable(font)
+            && let Some(scene) =
+                tags.quads
+                    .place(&tags.nametag_anchors, &appearance, &mut tags.nametag_atlas)
+        {
+            tags.published_style = Some((appearance.style, opacity));
+            return Some(scene);
+        }
         let mut scene = nametags::build_nametag_scene(
             &self.nametags.nametag_anchors,
             style,
@@ -159,16 +218,15 @@ impl UiPresentationRuntime {
                 nametag_atlas::font_page(font, page).or_else(|| glyphs.page(dynamic_start, page))
             },
         );
-        let opacity = self
-            .gameplay_settings()
-            .value(launcher::menu::settings_options::SettingId::NametagBackgroundOpacity)
-            as f32
-            / 100.0;
+        self.nametags.published_style = Some((style.cloned(), opacity));
         nametags::style::background_opacity(&mut scene, opacity);
         if let Some(style) = style {
             nametags::style::style_scene(&mut scene, style, self.nametags.nametag_local_actor);
         }
-        scene
+        self.nametags
+            .quads
+            .remember(&self.nametags.nametag_anchors, appearance, &scene);
+        Some(scene)
     }
 
     /// The font drawing text now, even while a replacement is decoding.

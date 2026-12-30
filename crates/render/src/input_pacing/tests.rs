@@ -241,7 +241,7 @@ fn run_paced(main: &[Duration], render: &[Duration], enabled: bool, pacing: Fram
             extracted_at: now,
             rendered_at,
         });
-        handoff_pacer.render_started();
+        handoff_pacer.render_started(None);
         let finished = handoff_pacer.clone();
         handoff_clock.schedule(rendered_at, move || finished.render_finished());
         in_flight = Some(rendered_at);
@@ -488,7 +488,7 @@ fn a_completed_render_does_not_hide_the_cap_deadline() {
             let render_clock = clock.clone();
             let render_pacer = pacer.clone();
             pacer.handoff(&mut main, &mut World::new(), &mut |_, _| {
-                render_pacer.render_started();
+                render_pacer.render_started(None);
                 let finished = render_pacer.clone();
                 render_clock.schedule(render_clock.now() + ms(1.0), move || {
                     finished.render_finished()
@@ -527,7 +527,7 @@ fn cpu_render_completion_does_not_admit_input_behind_a_gpu_backlog() {
         let mut main = World::new();
         main.init_resource::<FramePacing>();
         pacer.handoff(&mut main, &mut World::new(), &mut |_, _| {
-            finished.render_started();
+            finished.render_started(None);
             let finished = finished.clone();
             render_clock.schedule(render_clock.base + ms(1.0), move || {
                 finished.render_finished()
@@ -583,7 +583,7 @@ fn drawable_wait_does_not_inflate_gpu_feeding_work() {
     let clock = FakeClock::new();
     let pacer = InputPacer::new(clock.clone(), true);
     for _ in 0..HISTORY {
-        pacer.render_started();
+        pacer.render_started(None);
         pacer.surface_started();
         clock.advance(ms(7.0));
         pacer.surface_finished();
@@ -628,6 +628,52 @@ fn early_and_late_drawable_waits_are_measured_once() {
         app.sub_app_mut(RenderApp).world_mut().run_schedule(Render);
         assert_eq!(pacer.state().surface_elapsed, ms(7.0), "late {late}");
     }
+}
+
+#[test]
+fn backend_recovery_resumes_gpu_timing_without_losing_cpu_render_frames() {
+    use bevy::ecs::system::RunSystemOnce;
+    let clock = FakeClock::new();
+    let pacer = InputPacer::new(clock.clone(), true);
+    let mut world = World::new();
+    world.insert_resource(pacer.clone());
+    track_feeding_work(&mut world);
+    for (backend, samples) in [
+        (wgpu::Backend::Vulkan, 0),
+        (wgpu::Backend::Dx12, 1),
+        (wgpu::Backend::Vulkan, 1),
+    ] {
+        world.insert_resource(RenderAdapterInfo::new(wgpu::AdapterInfo::new(
+            wgpu::DeviceType::DiscreteGpu,
+            backend,
+        )));
+        world.run_system_once(mark_render_start).unwrap();
+        world.run_system_once(mark_surface_start).unwrap();
+        clock.advance(ms(4.0));
+        world.run_system_once(mark_surface_end).unwrap();
+        clock.advance(ms(1.0));
+        world
+            .resource::<crate::device_poll::FrameSubmitted>()
+            .notify();
+        if backend == wgpu::Backend::Dx12 {
+            pacer.gpu_submitted();
+            pacer.gpu_frame_completed(pacer.rendering_frame(), clock.now(), ms(1.0));
+        }
+        assert_eq!(pacer.models_gpu(), backend == wgpu::Backend::Dx12);
+        world.run_system_once(mark_render_end).unwrap();
+        let state = pacer.state();
+        assert_eq!(state.model.render_work.len, samples);
+        assert_eq!(state.model.render.len as u64, state.rendering);
+        assert_eq!(
+            state.surface_elapsed,
+            if backend == wgpu::Backend::Dx12 {
+                ms(4.0)
+            } else {
+                Duration::ZERO
+            }
+        );
+    }
+    assert_eq!(pacer.state().model.render_work.samples[0], ms(1.0));
 }
 
 /// Render-bound frames slower than the cadence keep the just-in-time sample.
@@ -678,11 +724,64 @@ fn quantiles_pick_the_ranked_sample_of_the_held_window() {
         }
         let mut sorted = held.clone();
         sorted.sort_unstable();
-        for rank in [0, MEDIAN, HISTORY - 1] {
+        for rank in 0..HISTORY {
             let expected = (held.len() >= MIN_SAMPLES).then(|| sorted[rank * held.len() / HISTORY]);
             assert_eq!(history.quantile(rank), expected, "step {step}, rank {rank}");
         }
     }
+}
+
+#[test]
+fn retained_ranks_drop_old_samples_when_a_slowdown_or_speedup_restarts_training() {
+    let mut history = History::default();
+    for _ in 0..HISTORY + 3 {
+        history.record(ms(1.0));
+    }
+    for _ in 1..SUSTAINED {
+        history.record(ms(4.0));
+        assert_eq!(history.quantile(MEDIAN), Some(ms(1.0)));
+    }
+    history.record(ms(4.0));
+    assert_eq!(history.quantile(MEDIAN), None);
+    for _ in SUSTAINED..MIN_SAMPLES {
+        history.record(ms(4.0));
+    }
+    assert_eq!(history.quantile(0), Some(ms(4.0)));
+    history.record(ms(0.5));
+    assert_eq!(history.quantile(MEDIAN), None);
+    for _ in 1..MIN_SAMPLES {
+        history.record(ms(0.5));
+    }
+    assert_eq!(history.quantile(HISTORY - 1), Some(ms(0.5)));
+}
+
+#[test]
+fn uncapped_admission_needs_no_fallback_clock_and_drops_the_previous_slot() {
+    struct NoWaitClock(Instant, AtomicU64);
+    impl PacingClock for NoWaitClock {
+        fn now(&self) -> Instant {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0
+        }
+        fn wait_until(&self, _: Instant, _: bool, _: &WakeSignal, _: &mut dyn FnMut() -> bool) {
+            panic!("uncapped frame waited");
+        }
+    }
+    let clock = Arc::new(NoWaitClock(Instant::now(), AtomicU64::new(0)));
+    let pacer = InputPacer::new(clock.clone(), true);
+    pacer.state().cadence = Some(Cadence::new(FrameRate::from_hz(60).unwrap(), 0));
+    let mut main = World::new();
+    main.init_resource::<FramePacing>();
+    let before = clock.1.load(Ordering::Relaxed);
+    pacer.pace_unpipelined(&main);
+    assert_eq!(clock.1.load(Ordering::Relaxed), before);
+    assert!(pacer.state().cadence.is_none());
+    pacer.handoff(&mut main, &mut World::new(), &mut |_, _| {});
+    assert_eq!(
+        clock.1.load(Ordering::Relaxed) - before,
+        2,
+        "handoff boundaries only"
+    );
 }
 
 // Submission and GPU backpressure run in the render frame tail, after the render schedule's
@@ -702,7 +801,7 @@ fn render_completion_counts_the_frame_tail_on_the_render_thread() {
     let submitted = world
         .resource::<crate::device_poll::FrameSubmitted>()
         .clone();
-    pacer.render_started();
+    pacer.render_started(None);
     clock.advance(ms(2.0));
     // The frame's poll in the tail: its submission, then the GPU wait.
     let poll = clock.clone();
@@ -737,7 +836,7 @@ fn render_completion_without_a_render_thread_tail_is_immediate() {
     let mut world = World::new();
     world.insert_resource(pacer.clone());
     world.insert_resource(RenderFrameTail::default());
-    pacer.render_started();
+    pacer.render_started(None);
     clock.advance(ms(2.0));
     world.run_system_once(mark_render_end).unwrap();
     assert_eq!(pacer.state().finished, 1);

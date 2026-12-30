@@ -17,8 +17,10 @@ mod registry;
 mod replays;
 mod roster;
 mod server_forms;
+mod settings_restart;
 mod settings_screens;
 mod settings_transfer;
+mod settings_values;
 pub use settings_screens::settings;
 mod shader_options;
 mod shader_pack;
@@ -158,6 +160,7 @@ pub enum Fixture {
 const SIZE: [u32; 2] = [1280, 720];
 const GUI_SCALE: u8 = 2;
 const SMALL_SIZE: [u32; 2] = [360, 240];
+const SMALL_SETTINGS_SIZE: [u32; 2] = [640, 360];
 /// Fits an expanded card above two collapsed ones.
 const TALL_SIZE: [u32; 2] = [1280, 900];
 /// Keeps the first hotbar rows visible below the keyboard options.
@@ -182,6 +185,8 @@ pub fn states() -> impl Iterator<Item = &'static State> {
         .chain(settings_screens::FAR_TERRAIN_STATES)
         .chain(settings_screens::WORLD_STATES)
         .chain(settings_screens::PAGE_STATES)
+        .chain(settings_restart::STATES)
+        .chain(settings_values::STATES)
         .chain(server_forms::STATES)
         .chain(hud_hotbar::STATES)
         .chain(touch_editor::STATES)

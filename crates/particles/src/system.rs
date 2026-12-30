@@ -326,6 +326,9 @@ impl ParticleSystem {
         &mut self,
         mut transform: impl FnMut(u64) -> Option<([f32; 3], [[f32; 3]; 3])>,
     ) {
+        if !self.bookkeeping.has_bound() {
+            return;
+        }
         for emitter in &mut self.emitters {
             if !emitter.follows_actor() {
                 continue;
@@ -349,6 +352,9 @@ impl ParticleSystem {
         &mut self,
         mut transform: impl FnMut(&super::actor::ActorAttachment) -> super::actor::ActorAttachmentUpdate,
     ) {
+        if !self.bookkeeping.has_attachments() {
+            return;
+        }
         for emitter in &mut self.emitters {
             if !emitter.follows_actor() {
                 continue;
@@ -489,9 +495,16 @@ impl ParticleSystem {
         while remaining > 1e-6 {
             let step = remaining.min(MAX_STEP);
             remaining -= step;
-            self.step(step, world);
+            if self.emitters.is_empty() {
+                // Empty steps still advance the seed used by the next spawn.
+                self.seed = self.seed.wrapping_add(1);
+            } else {
+                self.step(step, world);
+            }
         }
-        self.enforce_budget();
+        if !self.emitters.is_empty() {
+            self.enforce_budget();
+        }
     }
 
     /// Advances lifetimes and accounts for removals before admitting nested effects.
@@ -578,6 +591,16 @@ mod tests {
         let mut system = ParticleSystem::default();
         assert!(system.register_effect(EFFECT.as_bytes()));
         system
+    }
+
+    #[test]
+    fn empty_substeps_preserve_the_next_spawn_seed() {
+        let mut fast = ParticleSystem::default();
+        let mut reference = ParticleSystem::default();
+        fast.tick(MAX_STEP * 2.0, &EmptyWorld);
+        reference.step(MAX_STEP, &EmptyWorld);
+        reference.step(MAX_STEP, &EmptyWorld);
+        assert_eq!(fast.seed, reference.seed);
     }
 
     fn request(name: &str, x: f32) -> SpawnRequest {

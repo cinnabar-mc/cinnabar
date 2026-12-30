@@ -19,9 +19,14 @@ struct Tween {
 }
 
 impl Tween {
-    /// Eased progress at `now`: exactly 1 once the duration has elapsed.
+    /// When the displayed value reaches its target.
+    fn end(&self) -> f64 {
+        self.began + self.duration
+    }
+
+    /// Eased progress at `now`: exactly 1 from [`Self::end`] on, even where that sum rounded.
     fn progress(&self, now: f64) -> f64 {
-        let t = if self.duration > 0.0 {
+        let t = if now < self.end() {
             (now - self.began) / self.duration
         } else {
             1.0
@@ -47,7 +52,7 @@ impl Tween {
 
     /// Whether the displayed value has reached its target by `now`.
     fn settled(&self, now: f64) -> bool {
-        self.from == self.to || now >= self.began + self.duration
+        self.from == self.to || now >= self.end()
     }
 }
 
@@ -191,6 +196,14 @@ impl SurfaceTransitions {
         self.tweens.values().any(|tween| !tween.settled(self.now))
     }
 
+    /// When each value still moving reaches its target, on the caller's clock.
+    pub(crate) fn ends(&self) -> impl Iterator<Item = f64> + '_ {
+        self.tweens
+            .values()
+            .filter(move |tween| !tween.settled(self.now))
+            .map(Tween::end)
+    }
+
     /// The world backdrop `surface`'s reserved bindings request, each at its displayed value.
     pub(crate) fn world_backdrop(&self, surface: &Surface) -> Backdrop {
         Backdrop::read(|property| {
@@ -286,6 +299,30 @@ mod tests {
         assert_eq!(written(&transitions), value(Scalar::Num(0.0)));
         assert!(!transitions.active());
         assert!(!transitions.advance(&surface, 13.0, true));
+    }
+
+    /// A caller that paints at the reported end must see the target, not a rounding error short.
+    #[test]
+    fn a_moving_value_reaches_its_target_at_the_end_it_reports() {
+        let mut surface = surface(SurfaceValue::Number(0.0), linear(0.2, None));
+        for millis in 1_001..1_101 {
+            let began = f64::from(millis) / 1_000.0;
+            let mut transitions = SurfaceTransitions::default();
+            surface
+                .bindings
+                .insert("#value".into(), SurfaceValue::Number(0.0));
+            transitions.advance(&surface, began, true);
+            assert_eq!(transitions.ends().next(), None);
+            surface
+                .bindings
+                .insert("#value".into(), SurfaceValue::Number(1.0));
+            transitions.advance(&surface, began, true);
+            let end = transitions.ends().next().unwrap();
+            assert!((end - began - 0.2).abs() < 1e-9);
+            transitions.advance(&surface, end, true);
+            assert_eq!(written(&transitions), value(Scalar::Num(1.0)));
+            assert_eq!(transitions.ends().next(), None);
+        }
     }
 
     #[test]

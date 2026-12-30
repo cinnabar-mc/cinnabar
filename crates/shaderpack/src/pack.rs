@@ -37,7 +37,7 @@ pub struct TranslateConfig {
     /// satisfies (such as `= false`) are translated with `options` as they are. For tooling
     /// and coverage runs.
     pub force_disabled: bool,
-    /// Emulate fused dot accumulation when the backend cannot guarantee binary32 FMA.
+    /// Emulate fused dot accumulation with integers, for CPU adapters that do not fuse `fma`.
     #[serde(default)]
     pub software_fused_dot: bool,
 }

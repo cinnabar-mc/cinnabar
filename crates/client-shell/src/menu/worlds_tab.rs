@@ -35,7 +35,7 @@ pub(super) struct LocalWorldsUi {
         std::collections::BTreeMap<launcher::local_worlds::options::WorldOption, ui::ChatEditor>,
     /// The world being joined, for the loading screen's connect stage.
     joining: Option<String>,
-    world_id: Option<String>,
+    pub(super) world_id: Option<String>,
     /// The joined world runs on the dedicated server, which the core hosts for Xbox friends.
     hosted: bool,
     /// The open world's player limit, as its server reported it.

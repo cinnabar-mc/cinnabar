@@ -185,11 +185,7 @@ impl AdaptiveFrameLatency {
     /// The actual fixed-refresh interval, without substituting a software frame cap.
     fn refresh(&self) -> Option<render_model::FrameRate> {
         self.context
-            .filter(|context| {
-                context.active
-                    && context.display.vrr != VrrStatus::Active
-                    && matches!(context.mode, PresentMode::Fifo | PresentMode::FifoRelaxed)
-            })
+            .filter(|context| context.active && context.display.vrr != VrrStatus::Active)
             .and_then(|context| {
                 context
                     .display
@@ -294,15 +290,20 @@ where
         .into_configs()
 }
 
+type DeliveryInputs<'w, 's> = (
+    Query<'w, 's, (Entity, &'static Window), With<PrimaryWindow>>,
+    MessageReader<'w, 's, WindowOccluded>,
+    Option<Res<'w, crate::FramePacing>>,
+);
+
 /// Invalidates measurements when the primary window's delivery context changes.
 fn extract_context(
-    windows: Extract<Query<(Entity, &Window), With<PrimaryWindow>>>,
-    mut events: Extract<MessageReader<WindowOccluded>>,
+    mut inputs: Extract<DeliveryInputs>,
     mut occluded: Local<(Option<Entity>, bool)>,
     mut adaptive: ResMut<AdaptiveFrameLatency>,
     policy: Res<PresentModePolicy>,
-    pacing: Extract<Option<Res<crate::FramePacing>>>,
 ) {
+    let (windows, events, pacing) = &mut *inputs;
     let primary = windows.single().ok();
     let entity = primary.map(|(entity, _)| entity);
     if occluded.0 != entity {
@@ -313,23 +314,31 @@ fn extract_context(
             occluded.1 = event.occluded;
         }
     }
-    let context = primary.map(|(entity, window)| Context {
-        window: entity,
-        size: [window.physical_width(), window.physical_height()],
-        mode: window.present_mode,
-        display: *policy
-            .frame_latency
-            .display
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        cap: pacing.as_deref().and_then(|pacing| pacing.rate),
-        active: window.focused
-            && window.visible
-            && !occluded.1
-            && window.physical_width() != 0
-            && window.physical_height() != 0
-            && policy.preference().intent() == render_model::PresentationIntent::Synchronized,
-    });
+    // Only FIFO uses display evidence. Still drain occlusion events while uncapped.
+    let context = primary
+        .filter(|(_, window)| {
+            matches!(
+                window.present_mode,
+                PresentMode::Fifo | PresentMode::FifoRelaxed
+            )
+        })
+        .map(|(entity, window)| Context {
+            window: entity,
+            size: [window.physical_width(), window.physical_height()],
+            mode: window.present_mode,
+            display: *policy
+                .frame_latency
+                .display
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            cap: pacing.as_deref().and_then(|pacing| pacing.rate),
+            active: window.focused
+                && window.visible
+                && !occluded.1
+                && window.physical_width() != 0
+                && window.physical_height() != 0
+                && policy.preference().intent() == render_model::PresentationIntent::Synchronized,
+        });
     if adaptive.context != context {
         adaptive.context = context;
         adaptive.model = FrameLatencyPolicy::default();

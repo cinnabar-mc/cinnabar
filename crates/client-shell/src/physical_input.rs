@@ -6,8 +6,23 @@ use bevy::{
 };
 use semantic_input::{KeyboardKey, ScrollUnit};
 
-/// Bevy key codes for every desktop key that has a HID usage.
-pub const DESKTOP_KEYS: &[(KeyCode, KeyboardKey)] = &[
+// Keep binding enumeration and direct lookup on the same mapping.
+macro_rules! desktop_keys {
+    ($(($code:path, $key:path)),* $(,)?) => {
+        /// Bevy key codes for every desktop key that has a HID usage.
+        pub const DESKTOP_KEYS: &[(KeyCode, KeyboardKey)] = &[$(($code, $key)),*];
+
+        /// The semantic key a Bevy key code reports.
+        pub fn keyboard_key(key: KeyCode) -> KeyboardKey {
+            match key {
+                $($code => $key,)*
+                _ => KeyboardKey::Unidentified,
+            }
+        }
+    };
+}
+
+desktop_keys![
     (KeyCode::KeyA, KeyboardKey::KeyA),
     (KeyCode::KeyD, KeyboardKey::KeyD),
     (KeyCode::KeyB, KeyboardKey::KeyB),
@@ -128,14 +143,6 @@ pub const DESKTOP_KEYS: &[(KeyCode, KeyboardKey)] = &[
     (KeyCode::AltRight, KeyboardKey::AltRight),
     (KeyCode::SuperRight, KeyboardKey::SuperRight),
 ];
-
-/// The semantic key a Bevy key code reports.
-pub fn keyboard_key(key: KeyCode) -> KeyboardKey {
-    DESKTOP_KEYS
-        .iter()
-        .find_map(|(candidate, semantic)| (*candidate == key).then_some(*semantic))
-        .unwrap_or(KeyboardKey::Unidentified)
-}
 
 /// Converts a desktop key to the USB usage used by settings and gameplay.
 pub fn keyboard_usage(key: KeyCode) -> Option<u16> {

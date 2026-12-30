@@ -1,6 +1,9 @@
 //! Authored controller-state particle aliases, resolved against each client entity.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 mod clips;
 pub use clips::ClipEffect;
@@ -33,6 +36,8 @@ pub struct ActorEffectBindings {
     revision: u64,
     entities: BTreeMap<Box<str>, EntityAliases>,
     controllers: BTreeMap<Box<str>, BTreeMap<Box<str>, Vec<EffectReference>>>,
+    /// Empty overrides still occupy a catalog slot, but never participate in frame lookups.
+    empty_controllers: BTreeSet<Box<str>>,
     animations: BTreeMap<Box<str>, Vec<clips::ScheduledEffect>>,
     /// Authored fragments whose locator or initialization expression is not supported.
     pub unsupported: u64,
@@ -103,8 +108,10 @@ impl ActorEffectBindings {
             let Some(identifier) = name_str(identifier) else {
                 continue;
             };
-            if self.controllers.len() >= assets::MAX_ENTITY_CONTROLLERS
+            if self.controllers.len() + self.empty_controllers.len()
+                >= assets::MAX_ENTITY_CONTROLLERS
                 && !self.controllers.contains_key(identifier)
+                && !self.empty_controllers.contains(identifier)
             {
                 self.unsupported += 1;
                 continue;
@@ -131,10 +138,24 @@ impl ActorEffectBindings {
                         None => self.unsupported += 1,
                     }
                 }
-                states.insert(state.into(), effects);
+                if !effects.is_empty() {
+                    states.insert(state.into(), effects);
+                }
             }
-            self.controllers.insert(identifier.into(), states);
+            if states.is_empty() {
+                self.controllers.remove(identifier);
+                self.empty_controllers.insert(identifier.into());
+            } else {
+                self.empty_controllers.remove(identifier);
+                self.controllers.insert(identifier.into(), states);
+            }
         }
+    }
+
+    /// Whether walking the active rigs could find any controller particle placements.
+    #[must_use]
+    pub fn has_controller_effects(&self) -> bool {
+        !self.controllers.is_empty() && !self.entities.is_empty()
     }
 }
 
@@ -201,10 +222,13 @@ impl ActorEffectBindings {
         controller: &str,
         state: &str,
     ) -> impl Iterator<Item = ActorEffect<'a>> + 'a {
-        let aliases = self.entities.get(entity);
-        self.controllers
+        let effects = self
+            .controllers
             .get(controller)
-            .and_then(|states| states.get(state))
+            .and_then(|states| states.get(state));
+        // Most active controller states have no particles to resolve.
+        let aliases = effects.and_then(|_| self.entities.get(entity));
+        effects
             .into_iter()
             .flatten()
             .filter_map(move |effect| effect.resolve(aliases?))

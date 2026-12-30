@@ -8,6 +8,9 @@ use launcher::menu::{
 use render_api::HardwareTier;
 use ui_engine::engine::screen::PaintError;
 
+/// Follows the hardware tier wherever Ultra asks more than the device is built for.
+pub(super) const ULTRA_ADVICE: &str = "Ultra may run slowly on this device.";
+
 /// Cells per row, widest first, before each preset takes a row of its own.
 const COLUMNS: [usize; 3] = [VideoPreset::ALL.len(), 3, 2];
 
@@ -22,7 +25,10 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         "Choose a graphics preset. {} is the default. Changes to preset settings show Custom.",
         VideoPreset::Balanced.label()
     );
-    let hardware = hardware_caption(content.view.settings_options.detected_hardware());
+    let hardware = hardware_caption(
+        content.view.settings_options.detected_hardware(),
+        &content.word(ULTRA_ADVICE),
+    );
     let [left, right] = content.inset();
     let width = (right - left).max(1.0);
     let columns = columns(content, width)?;
@@ -108,15 +114,23 @@ fn columns(content: &mut Content<'_, '_>, width: f32) -> Result<usize, PaintErro
 }
 
 /// Names the tier that sizes Quality and Ultra. Only a named adapter counts as detected.
-fn hardware_caption(hardware: &DetectedHardware) -> String {
+///
+/// The advice about Ultra shows whatever is selected: dragging a slider below can end the Ultra
+/// preset, and a line that came and went with it would move that slider.
+fn hardware_caption(hardware: &DetectedHardware, ultra_advice: &str) -> String {
     let tier = match hardware.tier {
         HardwareTier::Low => "Low",
         HardwareTier::Mid => "Mid",
         HardwareTier::High => "High",
     };
-    match &hardware.adapter {
+    let detected = match &hardware.adapter {
         Some(adapter) => format!("Detected hardware: {tier} tier — {adapter}"),
         None => format!("Hardware tier: {tier}"),
+    };
+    if hardware.tier == HardwareTier::High {
+        detected
+    } else {
+        format!("{detected}. {ultra_advice}")
     }
 }
 

@@ -413,3 +413,42 @@ fn direct_water_draw_covers_transparent_records_at_base_vertex_zero() {
     allocation.has_transparent_liquid = false;
     assert!(transparent_liquid_direct_draw_command(&allocation).is_none());
 }
+
+/// The ref count sorting and diagnostics read must stay per face when one sheet is drawn.
+#[test]
+fn eligible_water_draws_one_sheet_without_changing_its_ref_count() {
+    let identity = TransparentAllocationIdentity::new(
+        SubChunkKey::new(0, 0, 0, 0),
+        1,
+        16..1040,
+        1040..1552,
+        6,
+    );
+    let mut allocation = super::transparent::resident_transparent_allocation(
+        &identity,
+        ChunkBiomeTintIdentity::new(1, 1),
+    );
+    let arguments = |command: DrawIndexedIndirectArgs| {
+        (
+            command.first_index..command.first_index + command.index_count,
+            command.base_vertex,
+            command.first_instance,
+            command.instance_count,
+        )
+    };
+    let faces = transparent_liquid_direct_draw_command(&allocation).unwrap();
+    let first_record = faces.first_instance;
+    assert_eq!(
+        direct_water_draw(&allocation).map(arguments),
+        Some((0..6, 0, first_record, 256))
+    );
+    allocation.eligible_water_sheet = true;
+    assert_eq!(
+        direct_water_draw(&allocation).map(arguments),
+        Some((6..216, 0, first_record, 1))
+    );
+    assert_eq!(
+        transparent_liquid_direct_draw_command(&allocation).map(arguments),
+        Some(arguments(faces))
+    );
+}

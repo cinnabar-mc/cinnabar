@@ -193,6 +193,7 @@ fn joining(mode: NetworkIdMode) -> Result<(Session, impl Sized)> {
             hud_rules: Default::default(),
             death_rules: Default::default(),
             crafting_rules: Default::default(),
+            offhand_parity: false,
             packs: 0,
             terrain_before_spawn: true,
             level_identity: None,

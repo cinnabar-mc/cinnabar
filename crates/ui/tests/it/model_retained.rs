@@ -536,6 +536,8 @@ fn obfuscated_text_is_emitted_again_for_each_seed_like_a_full_build() {
     };
     let mut draw =
         RetainedDraw::build(&nodes, viewport(), scale, SafeArea::ZERO, effects(0)).unwrap();
+    let mut glyphs =
+        RetainedDraw::build(&nodes, viewport(), scale, SafeArea::ZERO, effects(0)).unwrap();
     let mut last = nodes.clone();
     let mut rebuilt = false;
     for seed in 1..64 {
@@ -551,7 +553,16 @@ fn obfuscated_text_is_emitted_again_for_each_seed_like_a_full_build() {
             .expect("§k text keeps the retained list");
         assert_eq!(update.emitted, 1, "only the §k label is emitted again");
         rebuilt |= update.rebuilt;
+        let reroll = glyphs.reroll_text(&nodes, effects(seed)).unwrap();
+        assert_eq!(reroll, update, "only the same ranges change at seed {seed}");
         let expected = full_at(seed);
+        let patched = glyphs.draw_list();
+        assert_eq!(
+            patched.vertices, expected.vertices,
+            "glyph vertices at {seed}"
+        );
+        assert_eq!(patched.indices, expected.indices, "glyph indices at {seed}");
+        assert_eq!(patched.batches, expected.batches, "glyph batches at {seed}");
         let actual = draw.draw_list();
         assert_eq!(actual.vertices, expected.vertices, "seed {seed}");
         assert_eq!(actual.indices, expected.indices, "seed {seed}");

@@ -14,11 +14,14 @@ pub mod keybindings;
 pub mod language;
 pub mod layout;
 pub mod macro_modifier;
+pub mod notes;
 pub mod persistence;
 pub mod render_distance;
 pub mod render_resolution;
 pub mod reset;
+pub mod restart;
 pub mod runtime;
+pub mod sliders;
 pub mod touch_control_mode;
 pub mod touch_layout;
 pub mod transfer;
@@ -114,6 +117,8 @@ pub struct SettingsOptions {
     touch_profiles: touch_layout::TouchProfiles,
     #[serde(skip)]
     detected_hardware: video_presets::DetectedHardware,
+    #[serde(skip)]
+    platform: crate::graphics_backend::Platform,
 }
 
 impl Default for SettingsOptions {
@@ -135,6 +140,7 @@ impl Default for SettingsOptions {
             touch_layout: Default::default(),
             touch_profiles: Default::default(),
             detected_hardware: Default::default(),
+            platform: crate::graphics_backend::Platform::current(),
         }
     }
 }
@@ -223,7 +229,7 @@ impl SettingsOptions {
         };
         let value = self.saved_or_default(definition);
         if definition.id == SettingId::GraphicsApi
-            && !graphics_api::visible(value as usize, crate::graphics_backend::Platform::current())
+            && !graphics_api::visible(value as usize, self.platform)
         {
             return 0;
         }

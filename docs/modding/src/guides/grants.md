@@ -30,8 +30,8 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `clock` | Clock | `clock.read-local-time` |
 | `environment` | Environment | Visual time and weather overrides, local fog suppression, hidden effect visuals, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
-| `players` | Player poses | Remote player rows, equipment and visible effects; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection`; per-actor presentation rows for players |
-| `entities` | Entities | Non-player actor rows, equipment and visible effects; per-actor presentation rows for other actors |
+| `players` | Player poses | Player body bones (including your own in third person), remote player rows, equipment and visible effects; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection`; per-actor presentation rows for players |
+| `entities` | Entities | Non-player bodies, bones, equipment and visible effects; per-actor presentation rows for other actors |
 | `hud` | HUD | HUD surfaces, [vanilla HUD visibility and bounds](presentation.md#vanilla-hud-elements), nametag style and rules, display names, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
 | `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
 | `controls` | Controls | Physical keyboard and mouse button state, reservations, binding reads and edits, text input, touch buttons, the panel, chat-action clicks, [clipboard writes on a panel press or field submission](input.md#copying-text) |
@@ -59,7 +59,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `items` | Items | Reading the session's items (`player-mod` packages) |
 | `recipes` | Recipes | Reading the session's recipes (`player-mod` packages) |
 | `keys` | Keys | Delivering a package's declared keys |
-| `inventory` | Inventory requests | Offhand exchanges, creative takes and recipe fills |
+| `inventory` | Inventory requests | Hotbar selection during focused gameplay, offhand exchanges, creative takes and recipe fills |
 | `block_highlights` | Block highlights | A packet mod's full-block highlights in its render frame |
 | `packets` | Session packets | Reading, changing and dropping every session packet, in a packet mod or an ordinary mod's packet callbacks |
 | `wasi` | WASI runtime | WASI clocks, randomness and captured output for a packet mod; never files or network |

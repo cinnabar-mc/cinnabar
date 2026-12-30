@@ -502,6 +502,7 @@ mod tests {
             has_transparent_liquid: false,
             depth_liquid_range: None,
             order_independent_liquid: false,
+            eligible_water_sheet: false,
             metadata_index: slot,
         };
         ArenaAllocation {

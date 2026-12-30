@@ -132,6 +132,7 @@ pub(crate) struct BlockEntityRuntime {
     /// The window whose last pass left every column in range current.
     settled: Option<columns::ColumnWindow>,
     active_columns: Vec<ChunkKey>,
+    frustum: culling::Frustum,
     frame: u64,
     blocks: HashMap<u32, Option<Arc<BlockInfo>>>,
     layouts: TextLayoutCache,
@@ -173,6 +174,7 @@ impl BlockEntityRuntime {
             rescans: columns::RescanOrder::default(),
             settled: None,
             active_columns: Vec::new(),
+            frustum: Default::default(),
             frame: 0,
             blocks: HashMap::new(),
             layouts: TextLayoutCache::new(TEXT_CACHE_ENTRIES, TEXT_CACHE_BYTES),
@@ -284,24 +286,6 @@ fn block_info(
         .clone()
 }
 
-/// The portal surface `runtime_id` draws, if any.
-fn portal_kind(
-    collisions: &PhysicsCollisionRegistries,
-    mode: assets::NetworkIdMode,
-    runtime_id: u32,
-) -> Option<BlockEntityKind> {
-    let backing = assets::facts::BlockEntityFacts::pinned().for_registry(
-        runtime_id,
-        mode,
-        collisions.breg_sha256(),
-    )?;
-    match backing.entity.renderer {
-        assets::facts::BlockEntityRenderer::EndPortal => Some(BlockEntityKind::EndPortal),
-        assets::facts::BlockEntityRenderer::EndGateway => Some(BlockEntityKind::EndGateway),
-        _ => None,
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_block_entity_scene(
     client_world: Res<ClientWorld>,
@@ -395,6 +379,8 @@ pub(crate) fn update_block_entity_scene(
                 |key: SubChunkKey| stream.has_sub_chunk_connectivity(key),
             )
         });
+    let mut frustum = std::mem::take(&mut runtime.frustum);
+    frustum.begin(clip_from_world);
     let mut work = culling::BlockEntityWork::default();
     let mut occlusion_budget = meshing::occlusion::OcclusionBudget::default();
     let occlusion_eye = culled_camera
@@ -445,7 +431,7 @@ pub(crate) fn update_block_entity_scene(
         });
 
     runtime.books.begin(clock.ticks);
-    let mut readers = Vec::new();
+    let readers = || book_readers(stream, eye);
     let mut submissions = std::mem::take(&mut runtime.submissions);
     runtime.frame = runtime.frame.wrapping_add(1);
     let frame_stamp = runtime.frame;
@@ -510,7 +496,7 @@ pub(crate) fn update_block_entity_scene(
                         chunk_key,
                         chunk,
                         |id| {
-                            portal_kind(&collisions, mode, id).or_else(|| {
+                            portals::portal_kind(&collisions, mode, id).or_else(|| {
                                 piston_arms::resting(runtime, &collisions, mode, id)
                                     .or_else(|| bed::resting(runtime, &collisions, mode, id))
                             })
@@ -568,7 +554,7 @@ pub(crate) fn update_block_entity_scene(
             eye,
             |kind, block| {
                 let bounds = culling::kind_bounds(&scene, kind, block);
-                work.admit(culling.as_ref(), clip_from_world, bounds)
+                work.admit(culling.as_ref(), &mut frustum, bounds)
             },
             |position| stream.light_level_at(position),
         );
@@ -588,7 +574,7 @@ pub(crate) fn update_block_entity_scene(
             }
             // Hidden entities keep animations, map requests and canvases without geometry.
             let bounds = culling::bounds(&scene, template, [x, y, z]);
-            let mut hidden = !work.admit(culling.as_ref(), clip_from_world, bounds);
+            let mut hidden = !work.admit(culling.as_ref(), &mut frustum, bounds);
             if !hidden
                 && let Some(bounds) = bounds.filter(|bounds| bounds.occludable)
                 && let Some(eye) = occlusion_eye
@@ -604,12 +590,6 @@ pub(crate) fn update_block_entity_scene(
                     |_, key| cave.is_visible(key) && cave.rendered.contains_key(&key),
                 );
                 work.prepared -= u32::from(hidden);
-            }
-            if matches!(template, Template::EnchantTable)
-                && runtime.books.ticking()
-                && readers.is_empty()
-            {
-                readers = book_readers(stream, eye);
             }
             let context = FrameContext {
                 stream,
@@ -684,6 +664,8 @@ pub(crate) fn update_block_entity_scene(
     }
     #[cfg(feature = "tracy")]
     drop(prepare_zone);
+    frustum.finish();
+    runtime.frustum = frustum;
     runtime.lids.finish();
     runtime.books.finish();
     if let Some(active) = active {
@@ -778,8 +760,8 @@ struct FrameContext<'a> {
     delta_seconds: f32,
     now_seconds: f64,
     font: &'a RuntimeFontCatalog,
-    /// Eye-level positions of every player who could read an enchanting table's book.
-    readers: &'a [Vec3],
+    /// Samples player eyes only when an enchanting book needs a tick.
+    readers: &'a dyn Fn() -> Vec<Vec3>,
 }
 
 /// Yaw that turns a front-toward--Z model to face `eye` from `position`.

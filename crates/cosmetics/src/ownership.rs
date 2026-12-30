@@ -25,6 +25,8 @@ pub fn set_ownership(xuid: &str, ids: &[String]) {
     }
     let mut ownership = OWNERSHIP.write().unwrap_or_else(|error| error.into_inner());
     *ownership = Ownership::from_session(xuid, ids);
+    drop(ownership);
+    crate::emotes::ownership_changed();
 }
 
 /// Returns paid ownership from the current authenticated session; free ownership stays in the catalog.

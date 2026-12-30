@@ -47,7 +47,6 @@ impl Default for FrameReuse {
 }
 
 /// The captured publication values a build reads besides its revisioned inputs.
-#[derive(PartialEq)]
 pub(in crate::ui_runtime::presentation) struct CapturedInputs {
     skin: Option<Arc<[u8]>>,
     /// The pose is `None` while neither the preview nor the hands show, as nothing draws it.
@@ -167,7 +166,8 @@ impl UiPresentationRuntime {
                 if let Some(cause) = built.inputs.change_besides_pose(inputs) {
                     return build(cause);
                 }
-                let same_pose = built.inputs == *inputs;
+                // Skin bytes and all other fields have already been compared above.
+                let same_pose = built.inputs.preview.1 == inputs.preview.1;
                 match &built.player_model {
                     // Only the hand rasters and a preview raster show the pose without the model.
                     None if same_pose || (self.gui_models.enabled && !inputs.hands_shown()) => {
@@ -196,23 +196,36 @@ impl UiPresentationRuntime {
         reuse
     }
 
+    /// The new draw-only seed when obfuscated text is the only outstanding clock change.
+    pub(super) fn pending_glyph_seed(&self, now_millis: u64) -> Option<u64> {
+        let built = self.publication.built_frame.as_ref()?;
+        let last = built.clock.glyph_seed?;
+        let seed = now_millis / built.clock.glyph_step();
+        (seed != last).then_some(seed)
+    }
+
+    /// Keeps every other deadline anchored to the last actual frame build.
+    pub(super) fn remember_glyph_seed(&mut self, seed: u64) {
+        if let Some(built) = &mut self.publication.built_frame {
+            built.clock.glyph_seed = Some(seed);
+        }
+    }
+
     /// Collects finished background work a build reads; whether any arrived, waits or still
     /// needs builds to finish.
     fn collect_async_work(&mut self) -> bool {
         // Evaluated in full: each poll installs what it collected, as the build would.
         let artwork = self.menu.menu_artwork_loader.poll();
         let images = self.poll_server_ui_images();
-        let decodes = self
-            .engine
-            .as_deref()
-            .is_some_and(ui_engine::engine::FormEngine::texture_completions_waiting);
-        let portraits = self.player_list_portraits_waiting();
         artwork
-            | images
-            | decodes
-            | portraits
-            | self.projections.preparing_inventory
-            | self.images.session_icons.packing()
+            || images
+            || self.projections.preparing_inventory
+            || self.images.session_icons.packing()
+            || self.player_list_portraits_waiting()
+            || self
+                .engine
+                .as_deref_mut()
+                .is_some_and(|engine| engine.textures.atlas_mut().completions_waiting())
     }
 
     /// Records the frame just built from `inputs` for later repeats.

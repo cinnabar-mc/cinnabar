@@ -185,7 +185,7 @@ class PlanTests(unittest.TestCase):
         old = [artifact("other-", "2025-12-31") for _ in range(20)]
         self.artifacts += old
         self.assertTrue(self.warmed(steps()))
-        self.assertEqual(self.pages_read, 2)
+        self.assertEqual(self.pages_read, (len(plan.WARM_CACHES) + 1) // 2)
         self.artifacts, self.pages_read = old, 0
         self.assertFalse(self.warmed(steps()))
         self.assertEqual(self.pages_read, 1)

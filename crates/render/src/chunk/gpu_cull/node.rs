@@ -45,7 +45,11 @@ pub(in crate::chunk) type DrawGpuCulledCommands<const STREAM: usize, const LATE:
 impl<P: PhaseItem, const STREAM: usize, const LATE: bool> RenderCommand<P>
     for DrawGpuCulled<STREAM, LATE>
 {
-    type Param = (SRes<ChunkGpuArena>, Option<SRes<GpuCull>>);
+    type Param = (
+        SRes<ChunkGpuArena>,
+        Option<SRes<GpuCull>>,
+        Option<SRes<crate::gpu_timing::GpuTimestamps>>,
+    );
     type ViewQuery = OpaqueChunkViewQuery;
     type ItemQuery = ();
 
@@ -53,7 +57,7 @@ impl<P: PhaseItem, const STREAM: usize, const LATE: bool> RenderCommand<P>
         _item: &P,
         (view_entity, view_offset): ROQueryItem<'w, '_, Self::ViewQuery>,
         _item_query: Option<ROQueryItem<'w, '_, Self::ItemQuery>>,
-        (arena, cull): SystemParamItem<'w, '_, Self::Param>,
+        (arena, cull, timestamps): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
         let arena = arena.into_inner();
@@ -80,22 +84,35 @@ impl<P: PhaseItem, const STREAM: usize, const LATE: bool> RenderCommand<P>
             CullStream::Model => &arena.model_index_buffer,
             _ => &arena.index_buffer,
         };
-        pass.set_bind_group(0, bind_group, &[view_offset.offset]);
-        pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
-        pass.set_vertex_buffer(0, draws.offsets.slice(..));
-        let args_offset = u64::from(args_region(draws.capacity, phase, stream)) * 4;
-        match draws.submission {
-            GpuCullSubmission::Count => pass.multi_draw_indexed_indirect_count(
-                draws.args,
-                args_offset,
-                draws.counts,
-                u64::from(count_index(phase, stream)) * 4,
-                max_draw_count,
-            ),
-            GpuCullSubmission::Fixed => {
-                pass.multi_draw_indexed_indirect(draws.args, args_offset, max_draw_count);
-            }
-        }
+        // Only early draws belong to the opaque pass. Late draws have their own pass timer.
+        let timestamps = if LATE {
+            None
+        } else {
+            timestamps.map(|timestamps| timestamps.into_inner())
+        };
+        crate::gpu_timing::time_draw(
+            timestamps,
+            pipeline::opaque::STREAM_STAGES[STREAM],
+            pass,
+            move |pass| {
+                pass.set_bind_group(0, bind_group, &[view_offset.offset]);
+                pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+                pass.set_vertex_buffer(0, draws.offsets.slice(..));
+                let args_offset = u64::from(args_region(draws.capacity, phase, stream)) * 4;
+                match draws.submission {
+                    GpuCullSubmission::Count => pass.multi_draw_indexed_indirect_count(
+                        draws.args,
+                        args_offset,
+                        draws.counts,
+                        u64::from(count_index(phase, stream)) * 4,
+                        max_draw_count,
+                    ),
+                    GpuCullSubmission::Fixed => {
+                        pass.multi_draw_indexed_indirect(draws.args, args_offset, max_draw_count);
+                    }
+                }
+            },
+        );
         RenderCommandResult::Success
     }
 }
@@ -213,6 +230,11 @@ type LateCullQuery = (
     Option<&'static MainPassResolutionOverride>,
 );
 
+/// Only a load followed by a store is a no-op when the pass emits no draws.
+fn preserves_attachment<T>(ops: &wgpu::Operations<T>) -> bool {
+    matches!(ops.load, wgpu::LoadOp::Load) && ops.store == wgpu::StoreOp::Store
+}
+
 /// Retests hidden terrain against the opaque depth and draws newly visible ranges.
 pub(crate) fn late_cull(
     world: &World,
@@ -249,7 +271,7 @@ pub(crate) fn late_cull(
         SectionSpan::claim(world, "late cull dispatch"),
         SectionSpan::claim(world, "late cull draws"),
     ];
-    let raster_depth = crate::scene_sampling::view_depth(depth).clone();
+    let raster_depth = crate::scene_sampling::view_depth(depth);
     let (colour, depth) = scene_target.world_attachments(
         target,
         depth,
@@ -280,7 +302,7 @@ pub(crate) fn late_cull(
     if let Some(raster) = &cull.raster {
         raster.encode(
             encoder,
-            &raster_depth,
+            raster_depth,
             cull.slot_count(),
             cull.raster_viewport,
             (
@@ -289,28 +311,55 @@ pub(crate) fn late_cull(
             ),
         );
     }
-    if let Some(prepared) = pyramid {
-        within_span(spans[0].as_ref(), encoder, |encoder| {
-            cull.kernels.encode_pyramid(
-                encoder,
-                &prepared.pyramid,
-                &prepared.bindings,
-                compute_pass_timestamps(world, RuntimeStage::GpuCullHiz),
-            );
+    let hiz_time = pyramid.and_then(|_| compute_pass_timestamps(world, RuntimeStage::GpuCullHiz));
+    let late_time = compute_pass_timestamps(world, RuntimeStage::GpuCullLate);
+    if let Some(prepared) = pyramid
+        && hiz_time.is_none()
+        && late_time.is_none()
+        && spans[0].is_none()
+        && spans[1].is_none()
+    {
+        // A dispatch boundary orders mip writes before sampling. Separate passes are
+        // only needed when recording independent timing intervals.
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("terrain hi-z and late cull"),
+            timestamp_writes: None,
+        });
+        cull.kernels
+            .dispatch_pyramid(&mut pass, &prepared.pyramid, &prepared.bindings);
+        cull.kernels
+            .dispatch_cull(&mut pass, &groups[1], cull.slot_count());
+    } else {
+        if let Some(prepared) = pyramid {
+            within_span(spans[0].as_ref(), encoder, |encoder| {
+                cull.kernels.encode_pyramid(
+                    encoder,
+                    &prepared.pyramid,
+                    &prepared.bindings,
+                    hiz_time,
+                );
+            });
+        }
+        within_span(spans[1].as_ref(), encoder, |encoder| {
+            cull.kernels
+                .encode_cull(encoder, &groups[1], cull.slot_count(), late_time);
         });
     }
-    within_span(spans[1].as_ref(), encoder, |encoder| {
-        cull.kernels.encode_cull(
-            encoder,
-            &groups[1],
-            cull.slot_count(),
-            compute_pass_timestamps(world, RuntimeStage::GpuCullLate),
-        );
-    });
     cull.encode_feedback(
         encoder,
         world.resource::<super::feedback::GpuCullFeedback>(),
     );
+    let bounds = cull.table.draw_bounds();
+    if (matches!(viewport, Some(None)) || bounds == [0; STREAM_COUNT])
+        && colour.resolve_target.is_none()
+        && preserves_attachment(&colour.ops)
+        && depth.depth_ops.as_ref().is_none_or(preserves_attachment)
+        && depth.stencil_ops.as_ref().is_none_or(preserves_attachment)
+        && timestamps.is_none()
+        && spans[2].is_none()
+    {
+        return Ok(());
+    }
     within_span(spans[2].as_ref(), encoder, |encoder| {
         let pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("terrain late cull pass"),
@@ -329,7 +378,12 @@ pub(crate) fn late_cull(
         let draw_functions = world.resource::<DrawFunctions<Opaque3d>>();
         let mut draw_functions = draw_functions.write();
         draw_functions.prepare(world);
-        for (draw_function, pipeline) in view.late_draws.into_iter().zip(view.pipelines) {
+        for ((draw_function, pipeline), bound) in
+            view.late_draws.into_iter().zip(view.pipelines).zip(bounds)
+        {
+            if bound == 0 {
+                continue;
+            }
             let item = <Opaque3d as bevy::render::render_phase::BinnedPhaseItem>::new(
                 Opaque3dBatchSetKey {
                     draw_function,
@@ -354,4 +408,19 @@ pub(crate) fn late_cull(
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn empty_late_draws_must_keep_clears_and_discards() {
+    let mut ops = wgpu::Operations {
+        load: wgpu::LoadOp::Load,
+        store: wgpu::StoreOp::Store,
+    };
+    assert!(preserves_attachment(&ops));
+    ops.store = wgpu::StoreOp::Discard;
+    assert!(!preserves_attachment(&ops));
+    ops.store = wgpu::StoreOp::Store;
+    ops.load = wgpu::LoadOp::Clear(0.0_f32);
+    assert!(!preserves_attachment(&ops));
 }

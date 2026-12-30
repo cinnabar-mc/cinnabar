@@ -318,7 +318,7 @@ fn icicle_states_draw_the_attached_shell_and_crossed_planes() {
                 "{} in {mode:?}",
                 record.canonical_state
             );
-            assert_ne!(template.flags & MODEL_TEMPLATE_FLAG_SPELEOTHEM, 0);
+            assert_eq!(template.flags & MODEL_TEMPLATE_FLAG_SPELEOTHEM, 0);
             templates.insert(template_id);
             let quads = &compiled.model_quads[template.quad_start as usize..]
                 [..template.quad_count as usize];
@@ -354,11 +354,7 @@ fn icicle_states_draw_the_attached_shell_and_crossed_planes() {
                 "{}",
                 record.canonical_state
             );
-            let offset = runtime.model_random_offset(template_id).unwrap();
-            assert_eq!(
-                offset.axes.map(|axis| axis.range),
-                [[-0.125, 0.125], [0.0, 0.0], [-0.125, 0.125]]
-            );
+            assert_eq!(runtime.model_random_offset(template_id), None);
         }
     }
     assert_eq!((attached, unattached), (10, 10));

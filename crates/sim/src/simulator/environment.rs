@@ -184,9 +184,11 @@ pub(super) fn sample_primary(
 }
 
 /// Samples the current body and preceding liquid-sensing pose, without sweeping motion.
+/// `origin_height` is how far above the feet the mover keeps its own position.
 pub(super) fn sample(
     world: &(impl CollisionWorld + ?Sized),
     position: Vec3,
+    origin_height: f64,
     width: f64,
     height: f64,
     liquid_contact_height: Option<f64>,
@@ -198,7 +200,12 @@ pub(super) fn sample(
         player.max.component_max(liquid_player.max),
     );
     crate::world::validate_collision_query(contact)?;
-    world.ensure_movement_origin(position)?;
+    let origin = Vec3::new(
+        f64::from(position.x as f32),
+        f64::from(position.y as f32 + origin_height as f32),
+        f64::from(position.z as f32),
+    );
+    world.ensure_movement_origin(origin)?;
     let min = block_at(contact.min)?;
     let max = inclusive_max_block_at(contact.max)?;
     let support = block_below(position)?;
@@ -316,7 +323,7 @@ pub(super) fn sample(
 }
 
 /// Vanilla keeps the default friction over air, such as with the feet probe past a block edge.
-fn probes_air(
+pub(super) fn probes_air(
     world: &(impl CollisionWorld + ?Sized),
     block: [i32; 3],
     identity: &mut WorldCollisionIdentity,
@@ -409,7 +416,7 @@ pub(super) struct StuckContact {
 }
 
 impl StuckContact {
-    fn of(layers: &[crate::BlockPhysicsFacts]) -> Self {
+    pub(super) fn of(layers: &[crate::BlockPhysicsFacts]) -> Self {
         let mut contact = Self::default();
         for facts in layers {
             if facts.flags.contains(BlockPhysicsFlags::COBWEB) {
@@ -492,8 +499,8 @@ fn active_surface_response(
         {
             SurfaceResponse::None
         }
-        // Carpets only redirect the jump probe.
-        SurfaceResponse::Carpet => SurfaceResponse::None,
+        // Carpets only redirect the jump probe, and lily pads only slow boats.
+        SurfaceResponse::Carpet | SurfaceResponse::LilyPad => SurfaceResponse::None,
         response => response,
     }
 }

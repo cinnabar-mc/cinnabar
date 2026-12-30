@@ -5,10 +5,9 @@ use client_shell::menu::MenuClipboard;
 
 /// Drain every host once. If several callbacks finish together, load order breaks the tie.
 pub(super) fn apply(
-    runtime: Option<ResMut<super::ModRuntime>>,
+    mut runtime: ResMut<super::ModRuntime>,
     mut worker: Local<Option<std::thread::JoinHandle<()>>>,
 ) {
-    let Some(mut runtime) = runtime else { return };
     let mut first = None;
     for host in runtime.hosts.iter_mut() {
         first = first.or(host.take_clipboard_write());

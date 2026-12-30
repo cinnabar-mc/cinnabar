@@ -26,10 +26,18 @@ fn paint(
     (animator.finish_record(), drawn)
 }
 
-/// Runs `node` for `frames` of 5 ms, holding fades when `hold`, beside an animator painting every
-/// frame; every frame must show what painting it would. Returns the frames that painted.
+/// [`paints_on`] while the display's refresh is unknown.
 fn paints(node: &DrawNode, frames: u32, hold: bool) -> Vec<u32> {
+    paints_on(node, frames, hold, Animator::HUD_STEP_MILLIS)
+}
+
+/// Runs `node` for `frames` of 5 ms on a display sampled every `step` ms, holding fades when
+/// `hold`, beside an animator painting every frame; every frame must show what painting it would.
+/// Returns the frames that painted.
+fn paints_on(node: &DrawNode, frames: u32, hold: bool, step: u64) -> Vec<u32> {
     let (mut held, mut every_frame) = (Animator::new(), Animator::new());
+    held.set_hud_step_millis(step);
+    every_frame.set_hud_step_millis(step);
     let mut last = None;
     let mut paints = Vec::new();
     for frame in 0..frames {
@@ -80,12 +88,14 @@ fn a_held_fade_paints_only_when_its_alpha_moves() {
 
 /// Fast frames would otherwise each find a short fade at another alpha.
 #[test]
-fn a_held_fade_moves_about_sixty_times_a_second() {
+fn a_held_fade_moves_once_per_display_sample() {
     let nodes = image(r#""start": { "anim_type": "alpha", "from": 1, "to": 0, "duration": 0.5 }"#);
     let node = node(&nodes, "image");
-    let held = paints(node, 130, true);
-    assert!((31..=34).contains(&held.len()), "{held:?}");
-    assert_eq!(held.last(), Some(&100), "the fade ends on time");
+    for (step, expected) in [(16, 31..=34), (8, 62..=65)] {
+        let held = paints_on(node, 130, true, step);
+        assert!(expected.contains(&held.len()), "every {step} ms: {held:?}");
+        assert_eq!(held.last(), Some(&100), "the fade ends on time");
+    }
     assert!(paints(node, 130, false).len() > 100);
 }
 
@@ -109,9 +119,9 @@ fn a_held_fade_destroys_its_control_on_time() {
     assert_eq!(hidden_at(true), hidden_at(false));
 }
 
-/// Another running animation still paints every frame beside a held fade.
+/// Continuous motion uses the HUD cadence independently of a stationary fade.
 #[test]
-fn a_held_fade_does_not_hold_other_animations() {
+fn a_held_fade_and_a_slide_replay_between_motion_samples() {
     let nodes = image(r#""start": { "anim_type": "alpha", "from": 1, "to": 1, "duration": 1 }"#);
     assert_eq!(paints(node(&nodes, "image"), 100, true), [0]);
     let nodes = draws(
@@ -121,12 +131,12 @@ fn a_held_fade_does_not_hold_other_animations() {
             "anims": ["@audit.start", "@audit.slide"] }"#,
         "image",
     );
-    assert_eq!(paints(node(&nodes, "image"), 100, true).len(), 100);
+    assert_eq!(paints(node(&nodes, "image"), 100, true).len(), 62);
 }
 
-/// Custom renderers read the opacity itself, so their fades change every frame.
+/// Custom renderers read the opacity itself, even between changes of the rounded alpha.
 #[test]
-fn a_custom_draw_never_holds_its_fade() {
+fn a_custom_draw_repeats_only_until_its_raw_opacity_moves() {
     let nodes = draws(
         r#""start": { "anim_type": "alpha", "from": 1, "to": 0, "duration": 1 },
         "image": { "type": "custom", "renderer": "heart_renderer", "size": [10, 10],
@@ -137,5 +147,8 @@ fn a_custom_draw_never_holds_its_fade() {
     animator.hold_fades();
     animator.record();
     node(&nodes, "image").animate(&mut animator, 1.0, None, None);
-    assert!(animator.finish_record().playing());
+    let record = animator.finish_record();
+    assert!(animator.can_replay(&record));
+    assert!(animator.replay(&record, 1.007));
+    assert!(!animator.replay(&record, 1.008));
 }

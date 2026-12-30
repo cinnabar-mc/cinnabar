@@ -320,6 +320,7 @@ impl ContainerScreen {
         let edit = screen
             .search_caret
             .or(screen.anvil_caret)
+            .or(screen.cartography_caret)
             .or(screen.book.as_ref().and_then(|book| book.caret))
             .as_ref()
             .map(crate::menu_caret::feedback);
@@ -859,7 +860,7 @@ fn station_cell<'a>(
         Cell::Output => {
             if matches!(
                 ledger.window_kind(),
-                Some(protocol::WindowKind::Trade { .. })
+                Some(protocol::WindowKind::Trade { .. } | protocol::WindowKind::Cartography)
             ) {
                 return frame.recipe_output.map_or((None, None, None), |output| {
                     (Some(&output.stack), output.icon, output.durability)
