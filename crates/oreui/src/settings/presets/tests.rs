@@ -150,6 +150,33 @@ fn detected_hardware_is_named_below_the_preset_help() {
     }
 }
 
+/// The advice is joined to the hardware line, which the shared label resolver never sees.
+#[test]
+fn french_players_read_the_ultra_advice_in_french() {
+    let mut view = MenuView::new(true, "Player".into());
+    let options = Arc::make_mut(&mut view.settings_options);
+    options.set_language("fr_FR");
+    options.set_detected_hardware(DetectedHardware {
+        tier: HardwareTier::Low,
+        adapter: None,
+    });
+    let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+        let mut content = Content {
+            canvas,
+            view: &view,
+            span: [100.0, 900.0],
+            column_width: 800.0,
+            y: 100.0,
+            translate: &|_| None,
+            nested: false,
+        };
+        draw(&mut content).unwrap();
+    });
+    let painted: String = texts(&nodes).into_iter().map(|(text, _)| text).collect();
+    assert!(painted.contains("surcetappareil."), "{painted}");
+    assert!(!painted.contains("Ultramayrunslowly"), "{painted}");
+}
+
 #[test]
 fn selection_caption_is_derived_and_description_stays_below_the_choices() {
     let mut view = MenuView::new(true, "Player".into());

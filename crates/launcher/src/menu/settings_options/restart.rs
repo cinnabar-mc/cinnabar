@@ -1,6 +1,6 @@
 //! Restart-only settings: what this launch chose and whether a saved choice still waits.
 
-use super::{SettingId, SettingsOptions};
+use super::{SettingId, SettingsOptions, language::is_french};
 use crate::graphics_backend::{Backend, Platform};
 
 /// English restart text, which is also its localization key.
@@ -36,10 +36,10 @@ pub fn french(key: &str) -> Option<&'static str> {
 
 /// Restart text in the player's language.
 pub fn localized(key: &'static str, language: Option<&str>) -> &'static str {
-    language
-        .filter(|language| language.starts_with("fr"))
-        .and_then(|_| french(key))
-        .unwrap_or(key)
+    match french(key) {
+        Some(text) if is_french(language) => text,
+        _ => key,
+    }
 }
 
 /// The renderer this launch settled on and the saved choice it read.

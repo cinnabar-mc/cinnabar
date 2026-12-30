@@ -1,6 +1,7 @@
 //! Built-in settings text shared by rows, sidebar categories and choice pickers.
 
-use launcher::menu::settings_options::{custom_key_label, notes, restart};
+use super::presets;
+use launcher::menu::settings_options::{custom_key_label, language::is_french, notes, restart};
 use ui_engine::engine::screen::Translate;
 
 /// Resolves settings text with the French additions, active catalog and English fallback.
@@ -16,9 +17,11 @@ pub(super) fn word(key: &str, language: Option<&str>, translate: Translate<'_>) 
 
 /// Returns built-in text only when the selected locale belongs to its language.
 pub(super) fn locale_text(key: &str, language: Option<&str>) -> Option<&'static str> {
-    language
-        .filter(|language| language.starts_with("fr"))
-        .and_then(|_| french_text(key))
+    if is_french(language) {
+        french_text(key)
+    } else {
+        None
+    }
 }
 
 /// Returns built-in French settings text for supported localization keys.
@@ -123,6 +126,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         notes::NO_TEARING_ON_WINDOWS => {
             "Peut limiter les IPS sur certains PC. Non offre la latence la plus faible."
         }
+        presets::ULTRA_ADVICE => "Ultra peut être lent sur cet appareil.",
         notes::RECORDING_SESSION => {
             "Les nouvelles sessions sont enregistrées. Les enregistrements grossissent pendant que vous jouez : désactivez cette option une fois terminé."
         }

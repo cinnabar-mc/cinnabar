@@ -641,6 +641,23 @@ fn hidden_choice_labels_do_not_match() {
     }
 }
 
+/// Android has several graphics APIs but no DirectX.
+#[test]
+fn directx_names_find_the_graphics_api_only_where_directx_is_offered() {
+    let mut view = settings_view("video_forced_index");
+    for (platform, offered) in [(Platform::Windows, true), (Platform::Android, false)] {
+        std::sync::Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        for (query, expected) in [("dx12", offered), ("d3d12", offered), ("vulkan", true)] {
+            assert_eq!(
+                located(&mut view, query)
+                    .contains(&(SettingPanel::VideoRenderer, SettingId::GraphicsApi)),
+                expected,
+                "{query} on {platform:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn panel_headings_find_their_settings() {
     let mut view = settings_view("accessibility_forced_index");
