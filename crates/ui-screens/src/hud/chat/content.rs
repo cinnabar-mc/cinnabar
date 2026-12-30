@@ -17,15 +17,18 @@ pub(super) fn factory_row(
     let context = crate::menu_screens::retail_context();
     let default = ControlRef::new("hud", "chat_grid_item");
     let panel = json_ui::resolve(catalog, "hud.chat_panel", &context).control;
-    let mapped = |template: &ControlRef| {
-        template != &default
+    let mapped = |template: &ControlRef, factory: &Factory| {
+        factory.control_name.is_none()
+            && template != &default
             && catalog
                 .lookup(&template.namespace, &template.name)
                 .is_some()
     };
     if let Some((template, factory)) = panel.as_ref().and_then(|panel| {
         panel
-            .find(&|control| message_factory(control).is_some_and(|(target, _)| mapped(target)))
+            .find(&|control| {
+                message_factory(control).is_some_and(|(target, factory)| mapped(target, factory))
+            })
             .and_then(message_factory)
     }) {
         return Some((template.clone(), factory.variables.clone()));
@@ -36,19 +39,19 @@ pub(super) fn factory_row(
     if find_pack_factory(&hud, &|target, _| target == &default).is_some() {
         return None;
     }
-    let (template, factory) =
-        find_pack_factory(&hud, &|target, _| mapped(target) && chat.contains(target)).or_else(
-            || {
-                find_pack_factory(&hud, &|target, factory| {
-                    mapped(target)
-                        && reads_chat_text(
-                            catalog,
-                            target,
-                            &super::with_vars(context.clone(), &factory.variables),
-                        )
-                })
-            },
-        )?;
+    let (template, factory) = find_pack_factory(&hud, &|target, factory| {
+        mapped(target, factory) && chat.contains(target)
+    })
+    .or_else(|| {
+        find_pack_factory(&hud, &|target, factory| {
+            mapped(target, factory)
+                && reads_chat_text(
+                    catalog,
+                    target,
+                    &super::with_vars(context.clone(), &factory.variables),
+                )
+        })
+    })?;
     Some((template.clone(), factory.variables.clone()))
 }
 
@@ -57,7 +60,11 @@ fn message_factory(control: &ResolvedControl) -> Option<(&ControlRef, &Factory)>
     if factory.name.as_deref() != Some("chat_item_factory") {
         return None;
     }
-    Some((factory.control_ids.get("chat_item")?, factory))
+    let target = factory
+        .control_name
+        .as_ref()
+        .or_else(|| factory.control_ids.get("chat_item"))?;
+    Some((target, factory))
 }
 
 fn find_pack_factory<'a>(
@@ -117,15 +124,33 @@ pub(super) fn remap_factory(
             .and_then(|ids| ids.get_mut("chat_item"))
     {
         *item = Value::String(format!("chat_item@{template}"));
-        if !vars.is_empty() {
-            let names = vars
-                .keys()
-                .map(|name| format!("${}", name.trim_start_matches('$')));
+        // These settings come from each HUD factory item and take precedence over pack defaults.
+        let captures = vars
+            .iter()
+            .map(|(name, value)| (name.trim_start_matches('$'), value))
+            .filter(|(name, _)| {
+                !matches!(
+                    *name,
+                    "chat_item_lifetime"
+                        | "chat_font_type"
+                        | "chat_font_scale_factor"
+                        | "chat_line_spacing"
+                        | "chat_background_opacity"
+                )
+            })
+            .map(|(name, value)| (format!("${name}"), value.clone()))
+            .collect::<Vec<_>>();
+        if !captures.is_empty() {
             factory.insert(
                 "factory_variables".to_owned(),
-                Value::Array(names.clone().map(Value::String).collect()),
+                Value::Array(
+                    captures
+                        .iter()
+                        .map(|(name, _)| Value::String(name.clone()))
+                        .collect(),
+                ),
             );
-            control.props.extend(names.zip(vars.values().cloned()));
+            control.props.extend(captures);
         }
         return true;
     }

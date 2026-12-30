@@ -381,15 +381,26 @@ fn hud_factory_keeps_the_server_caption_across_refreshes() {
 #[test]
 fn auxiliary_chat_rows_leave_explicit_ordinary_hud_chat_in_place() {
     let builtin = builtin();
+    for ordinary in [
+        json!({"ordinary@hud.chat_panel":{}}),
+        json!({"ordinary":{"type":"stack_panel","factory":{
+            "name":"chat_item_factory","control_name":"@hud.chat_grid_item"
+        }}}),
+    ] {
+        assert_ordinary_hud_chat_keeps_its_row(&builtin, ordinary);
+    }
+}
+
+fn assert_ordinary_hud_chat_keeps_its_row(builtin: &Catalog, ordinary: Value) {
     let mut pack = layered(
-        &builtin,
+        builtin,
         "ui/hud_screen.json",
         json!({"namespace":"hud",
             "root_panel":{"controls":[
                 {"notice_feed":{"type":"stack_panel","factory":{
                     "name":"chat_item_factory","control_ids":{"chat_item":"@hud.notice"}
                 }}},
-                {"ordinary@hud.chat_panel":{}}
+                ordinary
             ]},
             "notice":{"type":"label","bindings":[
                 {"binding_type":"collection","binding_collection_name":"chat_text_grid",
@@ -398,7 +409,7 @@ fn auxiliary_chat_rows_leave_explicit_ordinary_hud_chat_in_place() {
             ]}
         }),
     );
-    prefer_builtin(&mut pack, &builtin);
+    prefer_builtin(&mut pack, builtin);
     let context = json_ui::Context::empty();
     let chat = json_ui::resolve(&pack, "hud.java_chat", &context)
         .control
@@ -429,12 +440,18 @@ fn mapped_hud_chat_rows_keep_saved_settings() {
         &builtin,
         "ui/hud_screen.json",
         json!({"namespace":"hud",
-            "chat_panel":{"factory":{
-                "name":"chat_item_factory","control_ids":{"chat_item":"@hud.mapped"}
-            }},
+            "chat_panel":{
+                "$chat_font_scale_factor":0.8,"$chat_line_spacing":2.0,
+                "$chat_background_opacity":0.9,"$message":"Message",
+                "factory":{
+                    "name":"chat_item_factory","control_ids":{"chat_item":"@hud.mapped"},
+                    "factory_variables":["$chat_font_scale_factor","$chat_line_spacing",
+                        "$chat_background_opacity","$message"]
+                }
+            },
             "mapped":{"type":"panel","controls":[
                 {"chat_background":{"type":"panel","alpha":0.5}},
-                {"chat_text":{"type":"label","text":"Message",
+                {"chat_text":{"type":"label","text":"$message",
                     "font_scale_factor":1.0,"line_padding":0.0}}
             ]}
         }),
@@ -467,6 +484,7 @@ fn mapped_hud_chat_rows_keep_saved_settings() {
     let text = bound.find(&|control| control.name == "chat_text").unwrap();
     assert_eq!(background.properties["alpha"], 0.25);
     assert_eq!(text.properties["font_scale_factor"], 1.5);
+    assert_eq!(text.properties["text"], "Message");
     assert!((text.properties["line_padding"].as_f64().unwrap() - 0.749).abs() < 1e-6);
 }
 
