@@ -248,7 +248,7 @@ use transparent::model::{
     TransparentModelStagedSort, TransparentModelWorkerResult,
     take_transparent_model_upload_batches, transparent_model_subchunk_center,
 };
-use transparent::planar::{classify_planar_water, direct_water_draw};
+use transparent::planar::{WaterSheetPlane, classify_planar_water, direct_water_draw};
 use transparent::residents::{TransparentLiquidResidents, select_sorted_residents};
 #[cfg(test)]
 use transparent::retirement::transparent_retirement_can_arm;

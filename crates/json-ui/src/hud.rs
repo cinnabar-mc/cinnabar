@@ -157,6 +157,12 @@ pub fn hud_context(base: &Context) -> Context {
         .with_flag("compress_hud_width", false)
 }
 
+/// Internal source of a factory label whose text was substituted during resolution.
+pub(crate) const TEXT_SOURCE: &str = "__hud_text_source";
+/// Source bits for the control's own bag, including intermediate view properties.
+pub(crate) const BAG_TEXT_SOURCES: &str = "__hud_bag_text_sources";
+/// Source bits for properties a factory panel passes on to its descendants.
+pub(crate) const CHILD_TEXT_SOURCES: &str = "__hud_child_text_sources";
 const TITLE_CLOCK: &str = "hud_title_text";
 const ACTIONBAR_CLOCK: &str = "hud_actionbar_text";
 const ITEM_NAME_CLOCK: &str = "item_name_text";
@@ -166,6 +172,65 @@ const POPUP_CLOCK: &str = "popup_item_text";
 const JUKEBOX_CLOCK: &str = "popup_jukebox_text";
 /// The tip text's own fade clock, named by `hud_tip_text`'s `$destroy_id`.
 const TIP_CLOCK: &str = "popup_tip_text";
+
+/// The globals the controller answers with server texts, for any control to bind.
+const TITLE_BINDING: &str = "#hud_title_text_string";
+const SUBTITLE_BINDING: &str = "#hud_subtitle_text_string";
+const TIP_BINDING: &str = "#tip_text";
+const ITEM_BINDING: &str = "#item_text";
+const JUKEBOX_BINDING: &str = "#jukebox_text";
+
+/// One server text, as the HUD controller hands it to the templates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudText {
+    Title,
+    Subtitle,
+    ActionBar,
+    Tip,
+    Popup,
+    JukeboxPopup,
+}
+
+impl HudText {
+    /// The global this text is bound from; the action bar only reaches its own instance.
+    pub fn binding(self) -> Option<&'static str> {
+        match self {
+            Self::Title => Some(TITLE_BINDING),
+            Self::Subtitle => Some(SUBTITLE_BINDING),
+            Self::ActionBar => None,
+            Self::Tip => Some(TIP_BINDING),
+            Self::Popup => Some(ITEM_BINDING),
+            Self::JukeboxPopup => Some(JUKEBOX_BINDING),
+        }
+    }
+
+    /// The server text supplied by this controller property, if any.
+    pub(crate) fn from_binding(name: &str) -> Option<Self> {
+        match name {
+            TITLE_BINDING => Some(Self::Title),
+            SUBTITLE_BINDING => Some(Self::Subtitle),
+            TIP_BINDING => Some(Self::Tip),
+            ITEM_BINDING => Some(Self::Popup),
+            JUKEBOX_BINDING => Some(Self::JukeboxPopup),
+            _ => None,
+        }
+    }
+
+    /// Factory expressions may combine several channels in one resolved label.
+    pub(crate) fn source_bit(self) -> u8 {
+        1 << (self as u8)
+    }
+
+    /// Only the HUD controller's own creation supplies these variables.
+    pub(crate) fn factory_channel(clock: &str, variable: &str) -> Option<Self> {
+        match (clock, variable) {
+            (TITLE_CLOCK, "title_text") => Some(Self::Title),
+            (TITLE_CLOCK, "subtitle_text") => Some(Self::Subtitle),
+            (ACTIONBAR_CLOCK, "actionbar_text") => Some(Self::ActionBar),
+            _ => None,
+        }
+    }
+}
 
 /// When the title, action bar, and item name were last set, the clocks their
 /// fades read at paint time (so a re-send does not re-bind the screen).
@@ -410,7 +475,7 @@ fn hotbar_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) 
 fn text_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
     titles(data, model);
     if let Some(tip) = &model.tip {
-        data.set_global("#tip_text", Scalar::Text(tip.text.clone()));
+        data.set_global(TIP_BINDING, Scalar::Text(tip.text.clone()));
         // The tip text's own factory: its `$destroy_id` names the instance the
         // fade removes, and the clock restarts that fade on a re-send.
         data.set_factory(
@@ -440,14 +505,14 @@ fn text_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
             .var("show_text_background", Value::Bool(true))
     };
     if let Some(popup) = &model.popup {
-        data.set_global("#item_text", Scalar::Text(popup.text.clone()));
+        data.set_global(ITEM_BINDING, Scalar::Text(popup.text.clone()));
         item_text.push(popup_request("item_text", POPUP_CLOCK));
     } else if let Some(item) = &model.item_name {
-        data.set_global("#item_text", Scalar::Text(item.text.clone()));
+        data.set_global(ITEM_BINDING, Scalar::Text(item.text.clone()));
         item_text.push(item_request("item_text", ITEM_NAME_CLOCK));
     }
     if let Some(popup) = &model.jukebox_popup {
-        data.set_global("#jukebox_text", Scalar::Text(popup.text.clone()));
+        data.set_global(JUKEBOX_BINDING, Scalar::Text(popup.text.clone()));
         item_text.push(popup_request("jukebox_text", JUKEBOX_CLOCK));
     }
     if !item_text.is_empty() {
@@ -611,7 +676,7 @@ mod tests;
 
 fn titles(data: &mut DataSource, model: &HudModel) {
     data.set_global(
-        "#hud_title_text_string",
+        TITLE_BINDING,
         Scalar::Text(model.title_text.clone().unwrap_or_else(|| {
             model
                 .title
@@ -620,7 +685,7 @@ fn titles(data: &mut DataSource, model: &HudModel) {
         })),
     );
     data.set_global(
-        "#hud_subtitle_text_string",
+        SUBTITLE_BINDING,
         Scalar::Text(model.subtitle_text.clone().unwrap_or_else(|| {
             model
                 .title

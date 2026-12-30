@@ -1065,10 +1065,13 @@ fn video_render_resolution_slider_edits_every_integer_percentage() {
 #[test]
 fn max_framerate_slider_marks_unlimited_when_vsync_is_active() {
     use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE, SettingId};
-    use render_api::VsyncMode::{Off, OffNoTearing, On};
+    use render_api::VsyncMode::{Off, On};
     let index = SettingId::MaxFramerate.index();
     let size = [1280.0, 720.0];
     let mut view = settings_view("video_forced_index");
+    // iOS ignores the saved choice.
+    Arc::make_mut(&mut view.settings_options)
+        .set_platform(launcher::graphics_backend::Platform::Linux);
     let offsets = centered_option(&view, index, size);
     for (value, saved, forced, caption) in [
         (
@@ -1078,7 +1081,6 @@ fn max_framerate_slider_marks_unlimited_when_vsync_is_active() {
             format!("{MAX_FIXED_FRAME_RATE} FPS"),
         ),
         (FRAME_RATE_UNLIMITED, Off, None, "Unlimited".into()),
-        (FRAME_RATE_UNLIMITED, OffNoTearing, None, "Unlimited".into()),
         (FRAME_RATE_UNLIMITED, On, None, "Unlimited (VSync)".into()),
         (FRAME_RATE_UNLIMITED, On, Some(false), "Unlimited".into()),
         (

@@ -72,7 +72,7 @@ fn compare(
     for (reference, extra) in templates {
         let vars = || {
             let mut scope = crate::bind::factory_scope(current);
-            scope.extend(extra.clone());
+            scope.extend(&extra, current.factory.as_ref());
             scope
         };
         let (Some(cell), Some(original_cell)) = (

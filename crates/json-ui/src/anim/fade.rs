@@ -59,7 +59,7 @@ impl Fade {
 
 /// The alpha the painter gives a colour at `opacity`, or none when it skips the draw. It must
 /// round as the painter does; frame-reuse checks in debug builds compare whole frames.
-fn painted(color: u8, opacity: f32) -> Option<u8> {
+pub(super) fn painted(color: u8, opacity: f32) -> Option<u8> {
     (opacity > 0.0).then(|| (f32::from(color) * opacity.clamp(0.0, 1.0)).round() as u8)
 }
 

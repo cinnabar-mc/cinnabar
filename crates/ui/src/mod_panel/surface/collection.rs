@@ -146,11 +146,11 @@ impl SurfaceCollection {
                 transitions: Default::default(),
             };
             values.validate_bindings()?;
-            if item
-                .values
-                .values()
-                .any(|value| value.item().is_some() || value.projection().is_some())
-            {
+            if item.values.values().any(|value| {
+                value.player_head().is_some()
+                    || value.item().is_some()
+                    || value.projection().is_some()
+            }) {
                 return Err("surface collection items bind plain values only".into());
             }
             if item.values.keys().any(|key| {

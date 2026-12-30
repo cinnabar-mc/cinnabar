@@ -680,7 +680,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             has_transparent_liquid: instance.has_transparent_liquid,
             depth_liquid_range,
             order_independent_liquid: planar_water.order_independent,
-            eligible_water_sheet: planar_water.sheet,
+            water_sheet: planar_water.sheet,
             metadata_index,
         };
         commands.entity(entity).insert(gpu.clone());

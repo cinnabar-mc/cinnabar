@@ -22,7 +22,7 @@ mod text;
 pub use action::{PointerPhase, TOUCH_DRAG_DISTANCE, UiAction, UiLimits};
 pub use boss_bars::{
     BossAction, BossBarDiagnostics, BossBarEvent, BossBarStore, BossBarView, BossColor,
-    BossOverlay, BossStyle, MAX_BOSS_BARS, MAX_BOSS_RETAINED_TEXT_BYTES,
+    BossOverlay, BossStyle, MAX_BOSS_BARS, MAX_BOSS_RETAINED_TEXT_BYTES, MAX_SHOWN_BOSS_BARS,
 };
 pub use chat::{
     ChatApplyResult, ChatAutocompleteAction, ChatAutocompleteApply, ChatAutocompleteDelta,
@@ -40,8 +40,9 @@ pub use geometry::{
 pub use gui_scale::{DesktopGuiScale, GuiScaleModifier, GuiScalePercent};
 pub use hud::{
     BoundedStat, HudExperience, HudPlayerStatus, HudStore, HudViewNode, HudViewRole, LoadingStage,
-    MAX_TOAST_RETAINED_BYTES, MAX_TOASTS, ShownToast, StandingToast, TOAST_DISPLAY_MILLIS,
-    TOAST_SLIDE_IN_MILLIS, TOAST_SLIDE_OUT_MILLIS, TimedText, TitleDurations, Toast, ToastPress,
+    MAX_TOAST_RETAINED_BYTES, MAX_TOASTS, ShownTexts, ShownToast, StandingToast,
+    TOAST_DISPLAY_MILLIS, TOAST_SLIDE_IN_MILLIS, TOAST_SLIDE_OUT_MILLIS, TimedText, TitleDurations,
+    Toast, ToastPress,
 };
 pub use icon::IconRef;
 pub use model::{

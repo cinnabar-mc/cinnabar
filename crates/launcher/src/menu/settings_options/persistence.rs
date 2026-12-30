@@ -63,6 +63,10 @@ impl SettingsOptions {
         if saved.schema < 3 {
             saved.keep_platform_render_resolution();
         }
+        if let Some(choice) = saved.values.get_mut(SettingId::Vsync.name()) {
+            // Clamping to the last choice would turn the retired Off (no tearing) into On.
+            *choice = render_api::VsyncMode::from_value(*choice) as i32;
+        }
         saved.favorites.retain_known();
         let mut validated = Self {
             favorites: std::mem::take(&mut saved.favorites),

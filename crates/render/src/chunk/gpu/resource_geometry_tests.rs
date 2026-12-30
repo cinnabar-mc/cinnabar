@@ -388,7 +388,7 @@ fn reload_merges_full_water_only_over_one_biome() {
         .unwrap();
         let allocation = &candidate.arena.allocations.values().next().unwrap().gpu;
         assert!(allocation.order_independent_liquid);
-        assert_eq!(allocation.eligible_water_sheet, merges);
+        assert_eq!(allocation.water_sheet.is_some(), merges);
     }
 }
 
@@ -557,7 +557,7 @@ fn model_sort_app() -> (App, Entity, TransparentModelSortKey) {
         has_transparent_liquid: false,
         depth_liquid_range: None,
         order_independent_liquid: false,
-        eligible_water_sheet: false,
+        water_sheet: None,
         metadata_index: 0,
     };
     app.world_mut().entity_mut(entity).insert(allocation);
@@ -838,7 +838,7 @@ fn model_groups_app(
             has_transparent_liquid: false,
             depth_liquid_range: None,
             order_independent_liquid: false,
-            eligible_water_sheet: false,
+            water_sheet: None,
             metadata_index: index as u32,
         };
         let entity = app.world_mut().spawn((instance, gpu.clone())).id();

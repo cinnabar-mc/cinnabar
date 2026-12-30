@@ -21,6 +21,7 @@ use crate::ui_runtime::{UiRuntime, presentation::frame_clock::FrameClock};
 
 mod elements;
 mod semantic;
+mod shown;
 use elements::Drawn;
 pub(in crate::ui_runtime::presentation) use elements::HudElements;
 pub(in crate::ui_runtime::presentation) use semantic::SemanticHud;
@@ -48,8 +49,6 @@ const CHAT_BACKGROUND_OPACITY: f64 = 0.5;
 const MAX_CHAT_LINES: usize = 50;
 /// The selected-item label shows for two seconds after the selection changes.
 const ITEM_NAME_MILLIS: u64 = 2_000;
-/// Display cap for stacked boss bars; the retained store holds more.
-const MAX_BOSS_BARS: usize = 8;
 
 /// Whether server popups may show: spectators never see them, and a mode not yet known allows them.
 fn popups_allowed(mode: Option<protocol::PlayerGameMode>) -> bool {
@@ -90,6 +89,52 @@ impl UiPresentationRuntime {
         }
     }
 
+    /// The base HUD and its observations share visibility. Panels always hide the crosshair.
+    fn hud_suppressed(&self, crosshair: bool) -> bool {
+        self.hud_hidden_by_setting()
+            || self.hud.hud_frame.death_screen
+            || self.screens.mod_ui.mod_panel_open()
+                && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
+    }
+
+    /// A retained layout may be covered by another scene. Use the frame's scene policy
+    /// before checking the HUD renderer's additional chat restriction.
+    fn shows_gameplay_hud(
+        &mut self,
+        player: &player_state::PlayerState,
+        runtime: &UiRuntime,
+    ) -> bool {
+        use crate::ui_runtime::scene_stack::Scene;
+        if self.hud_suppressed(false)
+            || !runtime
+                .scenes_in(player, self.scene_host(), &self.screen_settings())
+                .visible_iter(false)
+                .any(|scene| scene == Scene::Hud)
+        {
+            return false;
+        }
+        if !runtime.chat_focused() {
+            return true;
+        }
+        let Some(renderer) = self.engine.as_deref() else {
+            return true;
+        };
+        let placement = self.hud_placement();
+        let context = self.screens.hud.context(renderer.context(), placement);
+        renderer
+            .scene_settings(Reference::HudHudScreen.as_str(), &context)
+            .renders(false)
+    }
+
+    fn hud_hidden_by_setting(&self) -> bool {
+        self.screens
+            .chat
+            .settings
+            .options()
+            .value(SettingId::HideHud)
+            != 0
+    }
+
     /// Draw the gameplay HUD screen, or its crosshair overlay screen, through
     /// the engine; `Ok(false)` when the engine is not loaded.
     #[allow(clippy::too_many_arguments)]
@@ -107,17 +152,7 @@ impl UiPresentationRuntime {
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(false);
         };
-        if self
-            .screens
-            .chat
-            .settings
-            .options()
-            .value(SettingId::HideHud)
-            != 0
-            || self.hud.hud_frame.death_screen
-            || self.screens.mod_ui.mod_panel_open()
-                && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
-        {
+        if self.hud_suppressed(crosshair) {
             self.hud.hud_elements.hide_all();
             return Ok(true);
         }
@@ -300,6 +335,9 @@ impl UiPresentationRuntime {
                 &drawn_elements,
                 effects.map(|bounds| bounds.map(|edge| edge / px)),
             );
+            if drawn.is_some() {
+                self.hud.hud_cache.layout = semantic::LayoutState::Painted;
+            }
             // Touch selects hotbar slots through the HUD's own laid-out cells.
             self.screens.touch.hud = drawn;
         }

@@ -40,6 +40,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "event_read_tests.rs"]
+mod event_read_tests;
+
 /// The guest frame, counted from one, on which the changing guest changes its label.
 const CHANGE: u32 = 5;
 
@@ -185,6 +188,18 @@ fn load(guest: &str, grants: ModGrants, connection: u64) -> ModHost {
     .unwrap();
     assert!(host.is_active());
     host
+}
+
+fn live_world() -> WorldStream {
+    WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    })
 }
 
 /// Puts the UI's session in the live world `stream` serves, as mods observe one.
@@ -447,16 +462,7 @@ fn an_idle_mod_leaves_the_presentation_unchanged() {
 /// Reading a live world's sidebar for the mod leaves the presentation unchanged too.
 #[test]
 fn an_idle_mod_in_a_live_world_leaves_the_presentation_unchanged() {
-    let stream = WorldStream::new(protocol::WorldBootstrap {
-        dimension: 0,
-        local_player_runtime_id: 1,
-        local_player_unique_id: 1,
-        player_position: [0.0; 3],
-        world_spawn_position: [0; 3],
-        air_network_id: 0,
-        block_network_ids_are_hashes: false,
-    });
-    let mut app = app_in(&label_guest(""), hud(), Some(stream));
+    let mut app = app_in(&label_guest(""), hud(), Some(live_world()));
     let observed = |gameplay: GameplayContext, ui: Res<UiRuntimeResource>| {
         gameplay.world_observation(&ui).is_some()
     };
@@ -486,34 +492,46 @@ fn local_facts_reach_a_granted_mod_without_a_destination_identity() {
     let mut app = view(Some(stream));
     app.insert_resource(crate::session::SessionController::default());
     for granted in [true, false] {
-        let observe = move |gameplay: GameplayContext,
-                            ui: Res<UiRuntimeResource>,
-                            player: Res<client_state::PlayerRuntime>| {
-            let world = gameplay.world_observation(&ui);
-            assert_eq!(world, None);
-            let readers = Readers {
-                player: granted,
-                ..Default::default()
+        let observe =
+            move |gameplay: GameplayContext,
+                  ui: Res<UiRuntimeResource>,
+                  player: Res<client_state::PlayerRuntime>,
+                  mut presentation: ResMut<UiPresentationResource>| {
+                let world = gameplay.world_observation(&ui);
+                assert_eq!(world, None);
+                let readers = Readers {
+                    player: granted,
+                    ..Default::default()
+                };
+                let (modules, _) = ModuleObserver::default().capture(
+                    &gameplay,
+                    &ui,
+                    world.as_ref(),
+                    &player,
+                    None,
+                    &readers,
+                    mod_host::module_observations::ModuleObservations::default(),
+                );
+                let snapshot = gameplay.player_state(granted, &player, &ui);
+                let live = snapshot.map(|snapshot| (snapshot.session, snapshot.dimension));
+                assert_eq!(live.is_some(), granted);
+                let scope = gameplay.action_scope(&ui).filter(|_| readers.player);
+                assert_eq!(scope, live);
+                let display = super::super::presentation_facts::Snapshots::default().display(
+                    0,
+                    scope,
+                    &player,
+                    &ui,
+                    presentation.bypass_change_detection(),
+                );
+                assert_eq!(display.is_some(), granted);
+                assert_eq!(modules.attributes.map(|r| (r.session, r.dimension)), live);
+                assert_eq!(modules.abilities.map(|r| (r.session, r.dimension)), live);
+                assert_eq!(
+                    modules.movement_states.map(|r| (r.session, r.dimension)),
+                    live
+                );
             };
-            let (modules, _) = ModuleObserver::default().capture(
-                &gameplay,
-                &ui,
-                world.as_ref(),
-                &player,
-                None,
-                &readers,
-                mod_host::module_observations::ModuleObservations::default(),
-            );
-            let snapshot = gameplay.player_state(granted, &player, &ui);
-            let live = snapshot.map(|snapshot| (snapshot.session, snapshot.dimension));
-            assert_eq!(live.is_some(), granted);
-            assert_eq!(modules.attributes.map(|r| (r.session, r.dimension)), live);
-            assert_eq!(modules.abilities.map(|r| (r.session, r.dimension)), live);
-            assert_eq!(
-                modules.movement_states.map(|r| (r.session, r.dimension)),
-                live
-            );
-        };
         app.world_mut().run_system_once(observe).unwrap();
     }
 }

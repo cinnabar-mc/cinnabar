@@ -157,6 +157,11 @@ impl<K: Copy + PartialEq> SceneStack<K> {
     /// then every draws-last scene. `frequent_only` is the per-frame pass that
     /// also skips menu and low-frequency scenes.
     pub fn visible(&self, frequent_only: bool) -> Vec<K> {
+        self.visible_iter(frequent_only).collect()
+    }
+
+    /// Walks the same paint order without allocating a list for visibility probes.
+    pub fn visible_iter(&self, frequent_only: bool) -> impl Iterator<Item = K> + '_ {
         let count = self.scenes.len();
         let highest = |test: fn(&ScreenSettings) -> bool| {
             (1..count)
@@ -166,25 +171,24 @@ impl<K: Copy + PartialEq> SceneStack<K> {
         };
         let top = highest(|settings| !settings.force_render_below);
         let bottom = highest(|settings| !settings.render_game_behind);
-        let mut out = Vec::new();
-        for (start, draws_last) in [(bottom, false), (0, true)] {
-            for (index, scene) in self.scenes.iter().enumerate().skip(start) {
-                let settings = &scene.settings;
-                let hidden = index < top && settings.render_only_when_topmost;
-                let skip = if frequent_only {
-                    settings.is_showing_menu
-                        || settings.low_frequency_rendering
-                        || hidden
-                        || settings.screen_draws_last != draws_last
-                } else {
-                    hidden || settings.screen_draws_last != draws_last
-                };
-                if !skip {
-                    out.push(scene.key);
-                }
-            }
-        }
-        out
+        [(bottom, false), (0, true)]
+            .into_iter()
+            .flat_map(move |(start, draws_last)| {
+                self.scenes
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .filter_map(move |(index, scene)| {
+                        let settings = &scene.settings;
+                        let hidden = index < top && settings.render_only_when_topmost;
+                        let infrequent =
+                            settings.is_showing_menu || settings.low_frequency_rendering;
+                        (settings.screen_draws_last == draws_last
+                            && !hidden
+                            && !(frequent_only && infrequent))
+                            .then_some(scene.key)
+                    })
+            })
     }
 
     /// Scenes an input event reaches, topmost first: down through scenes that

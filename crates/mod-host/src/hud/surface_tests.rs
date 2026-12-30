@@ -487,3 +487,47 @@ fn named_elements_commit_independently_and_survive_until_revoked() {
     state.hud.revoke();
     assert!(state.hud.hidden_elements().is_empty());
 }
+
+#[test]
+fn player_heads_require_both_grants_commit_and_expire_with_the_world() {
+    let head = json!({"#face":{"player_head":7}});
+    let mut denied = state(ModGrants {
+        entities: true,
+        ..hud()
+    });
+    assert!(!set(&mut denied, surface(head.clone())));
+    assert!(set(&mut denied, surface(json!({}))));
+    let patch = json!({"binding_changes":head}).to_string();
+    assert!(
+        surface::update(&mut denied, patch.clone())
+            .unwrap()
+            .is_err()
+    );
+    let mut allowed = state(ModGrants {
+        players: true,
+        ..hud()
+    });
+    assert!(!set(
+        &mut allowed,
+        surface(json!({"#face":{"player_head":0}}))
+    ));
+    assert!(
+        surface::set(&mut allowed, surface(head.clone()))
+            .unwrap()
+            .is_ok()
+    );
+    assert!(allowed.hud.surface.is_none());
+    allowed.hud.rollback();
+    allowed.hud.commit();
+    assert!(allowed.hud.surface.is_none());
+    assert!(set(&mut allowed, surface(head)));
+    let current = |s: &State| s.hud.surface.as_ref().unwrap().bindings["#face"].player_head();
+    assert_eq!(current(&allowed), Some(7));
+    allowed.hud.clear_world_projections();
+    assert_eq!(current(&allowed), None);
+    assert!(surface::update(&mut allowed, patch).unwrap().is_ok());
+    allowed.hud.commit();
+    assert_eq!(current(&allowed), Some(7));
+    allowed.hud.revoke();
+    assert!(allowed.hud.surface.is_none());
+}

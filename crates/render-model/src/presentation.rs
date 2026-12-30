@@ -4,12 +4,13 @@
 //! | Intent | Mode, best first |
 //! | --- | --- |
 //! | Synchronized (VSync On) | FIFO |
-//! | LowLatency (VSync Off, `--no-vsync` flag) | Immediate, Mailbox, FIFO |
-//! | TearFree (VSync Off (no tearing)) | Mailbox, Immediate, FIFO |
+//! | LowLatency (VSync Off, `--no-vsync` flag) on macOS | Mailbox, Immediate, FIFO |
+//! | LowLatency elsewhere | Immediate, Mailbox, FIFO |
 //! | Unpaced (hidden developer surfaces only) | Immediate, Mailbox, FIFO |
 //!
-//! Low latency prefers Immediate: on some Windows setups Mailbox throughput is bounded at
-//! display refresh × frame latency, so it is the explicit tear-free choice instead.
+//! Metal offers Mailbox from macOS 14. It renders as freely as Immediate but hands the window
+//! server one frame per refresh, not every frame. On some Windows setups Mailbox throughput is
+//! bounded at display refresh × frame latency, so Immediate comes first elsewhere.
 
 use render_api::{FrameRateLimit, VrrPreference};
 
@@ -25,10 +26,8 @@ const VRR_ERROR_MARGIN_NANOS: u64 = 100_000;
 pub enum PresentationIntent {
     /// Display-paced, tear-free delivery.
     Synchronized,
-    /// Uncapped, freshest frames: prefers Immediate, accepting tearing.
+    /// Uncapped, freshest frames, accepting tearing.
     LowLatency,
-    /// Unpaced but tear-free where possible: prefers Mailbox.
-    TearFree,
     /// Diagnostic only: a hidden developer surface never reaches a display, so it never waits
     /// for one. No setting selects it.
     Unpaced,
@@ -148,10 +147,10 @@ impl FromIterator<PresentModeKind> for SurfacePresentModes {
 }
 
 /// Modes to try, best first; each list ends in FIFO.
-const fn preference_order(intent: PresentationIntent) -> &'static [PresentModeKind] {
+const fn preference_order(intent: PresentationIntent, macos: bool) -> &'static [PresentModeKind] {
     match intent {
         PresentationIntent::Synchronized => &[PresentModeKind::Fifo],
-        PresentationIntent::TearFree => &[
+        PresentationIntent::LowLatency if macos => &[
             PresentModeKind::Mailbox,
             PresentModeKind::Immediate,
             PresentModeKind::Fifo,
@@ -164,16 +163,20 @@ const fn preference_order(intent: PresentationIntent) -> &'static [PresentModeKi
     }
 }
 
+/// The mode this platform tries first, whether or not a surface supports it.
+#[must_use]
+pub const fn preferred_present_mode(intent: PresentationIntent) -> PresentModeKind {
+    preference_order(intent, cfg!(target_os = "macos"))[0]
+}
+
 /// On Windows the first surface can already request Immediate with a FIFO fallback.
 /// Avoid a second swap chain when the probe confirms the low-latency choice.
 #[must_use]
 pub const fn initial_present_mode(intent: PresentationIntent) -> PresentModeKind {
     match intent {
-        PresentationIntent::Unpaced => preference_order(intent)[0],
-        PresentationIntent::LowLatency if cfg!(windows) => preference_order(intent)[0],
-        PresentationIntent::Synchronized
-        | PresentationIntent::LowLatency
-        | PresentationIntent::TearFree => PresentModeKind::Fifo,
+        PresentationIntent::Unpaced => preferred_present_mode(intent),
+        PresentationIntent::LowLatency if cfg!(windows) => preferred_present_mode(intent),
+        PresentationIntent::Synchronized | PresentationIntent::LowLatency => PresentModeKind::Fifo,
     }
 }
 
@@ -183,7 +186,14 @@ pub fn select_present_mode(
     intent: PresentationIntent,
     supported: SurfacePresentModes,
 ) -> PresentModeKind {
-    preference_order(intent)
+    first_supported(
+        preference_order(intent, cfg!(target_os = "macos")),
+        supported,
+    )
+}
+
+fn first_supported(order: &[PresentModeKind], supported: SurfacePresentModes) -> PresentModeKind {
+    order
         .iter()
         .copied()
         .find(|mode| supported.contains(*mode))
@@ -210,10 +220,7 @@ pub fn frame_rate_target(
     } else {
         requested
     };
-    let ceiling = (matches!(
-        intent,
-        PresentationIntent::LowLatency | PresentationIntent::TearFree
-    ) && display.vrr == VrrStatus::Active)
+    let ceiling = (intent == PresentationIntent::LowLatency && display.vrr == VrrStatus::Active)
         .then_some(display.refresh)
         .flatten()
         .map(|refresh| vrr_ceiling(refresh, None));
