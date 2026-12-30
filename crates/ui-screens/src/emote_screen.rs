@@ -295,7 +295,6 @@ fn context(base: &json_ui::Context) -> json_ui::Context {
     base.clone()
         .with_flag(store_disabled, false)
         .with_var("cinnabar_emote_grid", grid)
-        .with_var("cinnabar_emote_choice_size", layout::choice_size())
 }
 
 /// The wheel the resolved emote `screen` shows.
@@ -495,6 +494,58 @@ mod tests {
             ] {
                 assert_eq!(instructions(mode, EMOTE_SLOT_COUNT, &settings), expected);
             }
+        }
+    }
+
+    #[test]
+    fn a_full_page_fills_the_pickers_rows_at_every_size() {
+        let mut catalog = json_ui::Catalog::default();
+        let common = r#"{
+            "namespace": "common",
+            "button": {
+                "type": "button",
+                "size": [10, 10],
+                "button_mappings": [{
+                    "from_button_id": "button.menu_select",
+                    "to_button_id": "$pressed_button_name",
+                    "mapping_type": "pressed"
+                }]
+            },
+            "empty_panel": { "type": "panel" }
+        }"#;
+        catalog.overlay_text("ui/common.json", common);
+        install(&mut catalog);
+        let context = context(&crate::menu_screens::retail_context());
+        let choices = json_ui::resolve(&catalog, "cinnabar_emotes.choices", &context).control;
+        let listed = CollectionItem::default().with("#emote_listed", Scalar::Bool(true));
+        let mut data = DataSource::new();
+        data.set_collection("cinnabar_emotes", vec![listed; PICKER_PAGE_SIZE]);
+        let library = json_ui::CatalogLibrary {
+            catalog: &catalog,
+            context: &context,
+        };
+        let bound = json_ui::bind(&choices.unwrap(), &data, &library);
+        let env = json_ui::LayoutEnv {
+            text: &crate::test_support::FixedText,
+            textures: &crate::test_support::NoTextures,
+        };
+        for side in (60..=240).map(f64::from) {
+            let laid = json_ui::layout(&bound, [side; 2], &env);
+            let hits = json_ui::hit_regions(&laid);
+            let cells: Vec<_> = hits
+                .iter()
+                .filter(|hit| hit.pressed.as_deref() == Some(CHOICE_BUTTON))
+                .map(|hit| {
+                    let rect = hit.rect;
+                    let middle = [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0];
+                    let cell = middle.map(|at| (at / side * 3.0).floor() as usize);
+                    (hit.collection_index.unwrap(), cell)
+                })
+                .collect();
+            let expected: Vec<_> = (0..PICKER_PAGE_SIZE)
+                .map(|index| (index, [index % PICKER_COLUMNS, index / PICKER_COLUMNS]))
+                .collect();
+            assert_eq!(cells, expected, "{side} units wide");
         }
     }
 

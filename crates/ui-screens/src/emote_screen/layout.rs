@@ -3,9 +3,7 @@
 use json_ui::{Catalog, ResolvedControl, SelectionWheelMeta};
 use serde_json::{Value, json};
 
-use super::{
-    EMOTE_PICKER_SCREEN, EMOTE_SCREEN, PICKER_COLUMNS, PICKER_ROWS, SLOT_CELLS, context, find_wheel,
-};
+use super::{EMOTE_PICKER_SCREEN, EMOTE_SCREEN, SLOT_CELLS, context, find_wheel};
 use crate::menu_screens::retail_context;
 
 /// The vanilla wheel [`install`] extends.
@@ -29,12 +27,6 @@ const LAYOUT: &str = include_str!("layout.json");
 pub fn install(catalog: &mut Catalog) {
     catalog.overlay_text("ui/cinnabar_emotes.json", LAYOUT);
     catalog.overlay_text("ui/cinnabar_emote_wheel.json", &wheel_overlay().to_string());
-}
-
-/// The size of one choice in the picker's grid.
-pub(super) fn choice_size() -> Value {
-    let part = |count: usize| format!("{}%", 100.0 / count as f64);
-    json!([part(PICKER_COLUMNS), part(PICKER_ROWS)])
 }
 
 /// Extends vanilla's four-slot wheel, leaving the slots it authors as they are.

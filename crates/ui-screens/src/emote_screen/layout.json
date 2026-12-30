@@ -287,7 +287,7 @@
   },
 
   "choice@common.button": {
-    "size": "$cinnabar_emote_choice_size",
+    "size": ["default", "default"],
     "$pressed_button_name": "button.cinnabar_emotes_choice",
     "bindings": [
       {
