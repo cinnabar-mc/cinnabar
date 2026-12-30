@@ -1010,10 +1010,7 @@ fn native_slider_backspace_cancels_adjustment_before_page_navigation() {
     assert_eq!(after.settings.slider_selected, None);
     assert_eq!(after.screen, MenuScreen::Settings);
     assert_eq!(after.settings.section, before.settings.section);
-    assert_eq!(
-        after.settings.advanced_graphics,
-        before.settings.advanced_graphics
-    );
+    assert_eq!(after.settings.video_tab, before.settings.video_tab);
     assert_eq!(
         persisted(&app),
         before.settings_options.get(usize::from(gamma()))

@@ -370,6 +370,16 @@ mod tests {
     use launcher::menu::{MenuAction, settings_support::SupportAction};
     use std::sync::Mutex;
 
+    /// An Auto launch; the report never reads it.
+    fn renderer_state() -> launcher::menu::settings_options::restart::RendererState {
+        launcher::menu::settings_options::restart::RendererState::new(
+            launcher::graphics_backend::Backend::Vulkan,
+            None,
+            0,
+            false,
+        )
+    }
+
     /// Builds the report systems with a captured clipboard, and `menu` when given.
     fn report_app(menu: Option<MenuRuntime>) -> (App, Arc<Mutex<Vec<String>>>) {
         let copied = Arc::new(Mutex::new(Vec::new()));
@@ -551,6 +561,7 @@ mod tests {
                          rule: Intel(R) UHD Graphics 620 (Dx12): Intel drivers older than \
                          31.0.101.3430 are avoided; skipped Intel(R) UHD Graphics 620 (Vulkan)"
                     .into(),
+                state: renderer_state(),
             })
             .insert_resource(crate::present_mode::DisplayRefresh(
                 render_model::DisplayTiming {
@@ -628,6 +639,7 @@ mod tests {
                 adapters: vec![info.clone()],
                 chosen: info,
                 reason: String::new(),
+                state: renderer_state(),
             });
             let text = sample(&mut world).text(None);
             let expected = format!("\n{heading}: {expected}\n");

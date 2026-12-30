@@ -36,6 +36,7 @@ mod presence_targets;
 mod reconnect;
 mod renderer;
 mod replays;
+mod restart;
 mod saved_servers;
 pub mod screen_focus;
 #[cfg(test)]
@@ -743,6 +744,7 @@ impl MenuRuntime {
             MenuAction::SettingsStorage(action) => self.activate_storage(action),
             MenuAction::SettingsSupport(action) => self.activate_support(action),
             MenuAction::SettingsTransfer(action) => self.activate_settings_transfer(action),
+            MenuAction::SettingsRestart(action) => self.activate_restart(action),
             MenuAction::SettingsSection(section) => self.activate_settings_section(section),
             MenuAction::SettingsSearchSection(section) => {
                 self.focus_pointer(MenuAction::SettingsSection(section));
@@ -770,7 +772,6 @@ impl MenuRuntime {
             | MenuAction::SettingsResetKey(_)
             | MenuAction::SettingsMacroCommand(_)
             | MenuAction::SettingsResetChat
-            | MenuAction::SettingsAdvancedGraphics
             | MenuAction::TouchLayout(_)
             | MenuAction::EditTouchControls) => self.activate_settings(action),
             MenuAction::Respawn => {

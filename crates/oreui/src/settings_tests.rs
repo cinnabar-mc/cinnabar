@@ -691,7 +691,6 @@ fn settings_sliders_reach_both_limits_and_choose_the_nearest_stop() {
         ("accessibility_forced_index", "hud_text_background_opacity"),
     ] {
         let mut view = settings_view(section);
-        view.settings.advanced_graphics = section == "video_forced_index";
         if name == "nametag_background_opacity" {
             view.settings.video_tab = VideoTab::Hud;
         }
@@ -915,42 +914,41 @@ fn settings_header_reads_the_active_pack_language() {
 #[test]
 fn graphics_api_shows_only_platform_backends_and_explains_restart() {
     use launcher::{graphics_backend::Platform, menu::settings_options::graphics_api};
-    let mut view = settings_view("video_forced_index");
-    view.settings.video_tab = VideoTab::Display;
-    view.settings.advanced_graphics = true;
     let index = option_index(graphics_api::OPTION.name) as u16;
-    let (_, hits, nodes) = super::review_tests::paint(HashMap::new(), |canvas| {
-        settings::draw(
-            canvas,
-            &view,
-            [1280.0, 720.0],
-            &|_| None,
-            None,
-            &mut Default::default(),
-        )
-        .unwrap();
-    });
-    let actions: Vec<_> = hits
-        .iter()
-        .filter_map(|(action, _)| match action {
-            MenuAction::SettingsOption(option, value) if *option == index => Some(*value),
-            _ => None,
-        })
-        .collect();
-    if Platform::current().backends().len() == 1 {
-        assert!(actions.is_empty());
-    } else {
+    for platform in [Platform::Windows, Platform::Android, Platform::Linux] {
+        let mut view = settings_view("video_forced_index");
+        view.settings.video_tab = VideoTab::Display;
+        std::sync::Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        let (_, hits, nodes) = super::review_tests::paint(HashMap::new(), |canvas| {
+            settings::draw(
+                canvas,
+                &view,
+                [1280.0, 720.0],
+                &|_| None,
+                None,
+                &mut Default::default(),
+            )
+            .unwrap();
+        });
+        let actions: Vec<_> = hits
+            .iter()
+            .filter_map(|(action, _)| match action {
+                MenuAction::SettingsOption(option, value) if *option == index => Some(*value),
+                _ => None,
+            })
+            .collect();
+        if platform.backends().len() == 1 {
+            assert!(actions.is_empty());
+            continue;
+        }
         for choice in 0..graphics_api::CHOICES.len() {
-            let available = choice == 0
-                || graphics_api::backend(choice)
-                    .is_some_and(|backend| Platform::current().backends().contains(&backend));
             assert_eq!(
                 actions.contains(&(choice as i32)),
-                available,
-                "choice {choice}"
+                graphics_api::visible(choice, platform),
+                "choice {choice} on {platform:?}"
             );
         }
-        assert!(nodes.iter().any(|node| matches!(node.visual(), ui::UiVisual::Text { layout, .. } if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>().contains("Restart required"))));
+        assert!(nodes.iter().any(|node| matches!(node.visual(), ui::UiVisual::Text { layout, .. } if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>().contains("apply after a restart"))));
     }
 }
 

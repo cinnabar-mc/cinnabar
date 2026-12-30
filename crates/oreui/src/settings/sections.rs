@@ -75,7 +75,8 @@ pub(super) const fn panel_heading(panel: SettingPanel) -> &'static str {
         SettingPanel::VideoPerformance => "Frame rate & rendering",
         SettingPanel::VideoCamera => "Perspective",
         SettingPanel::VideoHud => "Interface",
-        SettingPanel::VideoAdvanced | SettingPanel::GeneralAdvanced => "options.cinnabar.advanced",
+        SettingPanel::VideoRenderer => "Renderer",
+        SettingPanel::GeneralAdvanced => "options.cinnabar.advanced",
         SettingPanel::Appearance
         | SettingPanel::Audio
         | SettingPanel::Keyboard
@@ -137,23 +138,7 @@ fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         {
             continue;
         }
-        let heading = panel_heading(panel);
-        if panel == SettingPanel::VideoAdvanced {
-            let expanded = content.view.settings.advanced_graphics;
-            let title = content.word(heading);
-            super::services::action_row_text(
-                content,
-                &title,
-                "",
-                &content.word(if expanded { "Hide" } else { "Show" }),
-                Some(MenuAction::SettingsAdvancedGraphics),
-            )?;
-            if !expanded {
-                continue;
-            }
-        } else {
-            content.heading(heading, "")?;
-        }
+        content.heading(panel_heading(panel), "")?;
         options(content, panel)?;
     }
     if tab == VideoTab::Overview {

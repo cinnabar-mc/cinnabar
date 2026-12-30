@@ -10,8 +10,8 @@ use super::device::{
     request_device, requested_adapter_name,
 };
 use super::selection::{
-    AutoPolicy, Candidate, VideoFallback, matches_request, probe_backend, rank, summary, try_apis,
-    try_candidates, with_recovery, with_video_fallback,
+    AutoPolicy, Candidate, ProbedAdapters, VideoFallback, matches_request, probe_backend, rank,
+    summary, try_apis, try_candidates, with_recovery, with_video_fallback,
 };
 use crate::app::startup::world::WorldReady;
 use anyhow::{Context, Result};
@@ -28,7 +28,10 @@ use bevy::{
         settings::{RenderCreation, WgpuSettings},
     },
 };
-use launcher::graphics_backend::{Backend, Platform, candidates};
+use launcher::{
+    graphics_backend::{Backend, Platform, candidates},
+    menu::settings_options::restart::RendererState,
+};
 use launcher_host::renderer_startup::StartupGuard;
 use session_world::FatalError;
 
@@ -74,6 +77,8 @@ pub(crate) struct RendererSelection {
     pub chosen: wgpu::AdapterInfo,
     /// The requested API, the API in use, why, and which other choices were ruled out.
     pub reason: String,
+    /// What Settings needs to tell whether a saved API still waits for a restart.
+    pub state: RendererState,
 }
 
 impl session_scope::ProcessScoped for RendererSelection {}
@@ -132,8 +137,9 @@ pub(super) fn render_plugin(
     let crashed = guard.recovery.crashed_choice();
     let automatic = candidates(defaults, &supported, None, None, &[]);
     let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
+    let probed = std::cell::RefCell::new(ProbedAdapters::default());
     let policy = std::cell::RefCell::new(AutoPolicy::default());
-    let ((creation, chosen, info), fallback) = with_video_fallback(
+    let ((creation, chosen, info, selected), fallback) = with_video_fallback(
         environment.is_some(),
         video,
         crashed,
@@ -214,6 +220,7 @@ pub(super) fn render_plugin(
                             if !matches_request(&candidate, requested_name.as_deref(), software) {
                                 continue;
                             }
+                            probed.borrow_mut().add(&candidate);
                             policy.borrow_mut().apply(&mut candidate, platform, explicit);
                             failures.extend(candidate.driver_rule.clone());
                             found.push(candidate);
@@ -234,6 +241,7 @@ pub(super) fn render_plugin(
                 try_candidates(adapters, guard, explicit, |candidate| {
                     policy.borrow_mut().trying(&candidate);
                     let backend = candidate.backend;
+                    let selected = candidate.identity.clone();
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
                     let info = adapter.get_info();
@@ -250,7 +258,7 @@ pub(super) fn render_plugin(
                         ));
                     }
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
-                        .map(|creation| (creation, backend, info))
+                        .map(|creation| (creation, backend, info, selected))
                 })
                 })
                 .with_context(|| {
@@ -276,10 +284,15 @@ pub(super) fn render_plugin(
     log(format_args!("{reason}"));
     #[cfg(windows)]
     super::direct_display::configure(app, &creation);
+    let mut state = RendererState::new(chosen, video, graphics_api_revision, environment.is_some());
+    probed
+        .into_inner()
+        .describe(platform, &selected, &mut state);
     app.insert_resource(RendererSelection {
         adapters: listed.into_inner(),
         chosen: info,
         reason,
+        state,
     });
     install_recovery(
         app,

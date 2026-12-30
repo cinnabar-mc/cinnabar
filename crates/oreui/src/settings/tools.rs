@@ -7,6 +7,7 @@ impl Content<'_, '_> {
             SettingId::FullScreen => self.view.fullscreen,
             SettingId::GuiScale => self.view.gui_scale_modified,
             SettingId::Vsync if self.view.vsync.forced.is_some() => false,
+            _ if self.view.setting_locked(id) => false,
             _ => self.view.settings_options.modified(id),
         }
     }
@@ -65,7 +66,7 @@ impl Content<'_, '_> {
             self.canvas.hit(reset, reset_slot)?;
             self.tool(reset_slot, reset, Icon::Reload)?;
         }
-        Ok(())
+        self.option_note(id)
     }
 
     fn tool(&mut self, b: Bounds, action: MenuAction, icon: Icon) -> Result<(), PaintError> {

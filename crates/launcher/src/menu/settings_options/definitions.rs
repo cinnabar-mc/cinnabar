@@ -648,7 +648,7 @@ settings! {
     DynamicLights => "dynamic_lights", toggle("Dynamic Lights", false),
         [(SettingPanel::VideoGraphics, 5)], [SettingsGroup::Video], None, None;
     GraphicsApi => "graphics_api", dropdown("Graphics API", super::graphics_api::CHOICES, 0),
-        [(SettingPanel::VideoAdvanced, 0)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoRenderer, 0)], [SettingsGroup::Video], None, None;
     VerboseLogging => "verbose_logging", toggle("Verbose logging", false),
         [(SettingPanel::GeneralAdvanced, 0)], [], None, None;
     RecordNetworkSession => "record_network_session", toggle("Record network session", false),

@@ -222,6 +222,19 @@ pub fn form_context(model: &FormModel, base: &Context) -> Context {
     context
 }
 
+/// Changes a modal's `context` and `data` to the popup's one-button layout, whose only button is
+/// vanilla's middle one, labelled `label`. For the launcher's own notices: a server's modal form
+/// always shows both buttons.
+pub fn single_button_modal(context: Context, data: &mut DataSource, label: &str) -> Context {
+    data.set_global(
+        Binding::ModalMiddleButtonText.as_str(),
+        Scalar::Text(label.to_owned()),
+    );
+    context
+        .with_flag(Variable::TwoButtonsVisible.key(), false)
+        .with_flag(Variable::SingleButtonVisible.key(), true)
+}
+
 const PACK_TEXTURE_FS: &str = "InUserPackage";
 const DOWNLOADED_TEXTURE_FS: &str = "RawPath";
 

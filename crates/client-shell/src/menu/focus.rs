@@ -527,6 +527,22 @@ impl MenuRuntime {
                 ),
                 MenuAction::DismissDialog,
             ],
+            MenuDialog::SettingsRestart(prompt) => {
+                use launcher::menu::settings_options::restart::{
+                    RestartAction, RestartPrompt, can_relaunch,
+                };
+                let confirm = MenuAction::SettingsRestart(RestartAction::Confirm);
+                let later = MenuAction::SettingsRestart(RestartAction::Later);
+                match prompt {
+                    RestartPrompt::LeavingWorld => vec![confirm, MenuAction::DismissDialog],
+                    RestartPrompt::LeavingSettings
+                        if can_relaunch(self.preferences.settings_options.platform()) =>
+                    {
+                        vec![confirm, later]
+                    }
+                    RestartPrompt::LeavingSettings => vec![later],
+                }
+            }
             MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
             MenuDialog::DeathQuit => {
                 vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]
