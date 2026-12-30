@@ -224,6 +224,13 @@ summary = "The Realm leave endpoint follows community references; live leave, pe
 closes_when = "Each passes against the live service."
 
 [[gap]]
+id = "networking-realm-stories-opt-in"
+kind = "unverified"
+paths = ["core/proxy/disconnect_relay.go"]
+summary = "A Realm that requires the Stories opt-in only names it in the disconnect text; there is no in-client opt-in, and retail's prompt is uncompared."
+closes_when = "A member can opt in from the client as retail offers."
+
+[[gap]]
 id = "networking-friend-visible-presence"
 kind = "unverified"
 paths = ["core/xboxpresence", "docs/reference/xbox-presence.md"]
