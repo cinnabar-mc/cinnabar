@@ -12,6 +12,10 @@ use launcher::install_layout::InstallLayout;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalog;
+#[cfg(not(target_arch = "wasm32"))]
+mod profile;
+#[cfg(not(target_arch = "wasm32"))]
+pub use profile::ProfileSkinSync;
 
 /// Session-only fallback entries retain the identity supplied by the browser host.
 const SESSION_SKIN_ID_PREFIX: &str = "session:";

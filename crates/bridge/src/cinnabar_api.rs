@@ -1,4 +1,5 @@
 //! The core's optional Cinnabar API connection: identity, visibility and player lookups.
+use crate::contract::CinnabarProfileSkin;
 #[cfg(test)]
 use crate::valid_cinnabar_uuid;
 use crate::valid_cinnabar_xuid;
@@ -87,6 +88,20 @@ fn split_identities(identities: &[String]) -> (Vec<String>, Vec<String>) {
         .partition(|id| valid_cinnabar_xuid(id))
 }
 
+/// Replaces the profile skin independently of the nearby player exchange.
+pub async fn set_cinnabar_profile_skin(
+    socket_dir: &Path,
+    skin: &CinnabarProfileSkin,
+) -> Result<(), BridgeError> {
+    call::<Accepted, _>(
+        socket_dir,
+        crate::contract::METHOD_CINNABAR_PROFILE_SKIN,
+        Some(skin),
+    )
+    .await?;
+    Ok(())
+}
+
 /// Exchanges nearby watches and local playback with the core's nonblocking API connection.
 pub async fn sync_cinnabar_players(
     socket_dir: &Path,
@@ -162,6 +177,18 @@ mod tests {
         assert_eq!(library.xuid, "11");
         assert_eq!(library.mods.len(), 1);
         assert!(library.mods[0].pulled);
+    }
+
+    #[test]
+    fn profile_skin_keeps_the_classic_model_explicit() {
+        let skin = CinnabarProfileSkin {
+            png_base64: "iVBORw0KGgo=".into(),
+            slim: false,
+        };
+        assert_eq!(
+            serde_json::to_value(skin).unwrap(),
+            serde_json::json!({"png_base64": "iVBORw0KGgo=", "slim": false})
+        );
     }
 
     #[test]

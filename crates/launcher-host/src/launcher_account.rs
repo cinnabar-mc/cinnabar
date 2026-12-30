@@ -34,6 +34,7 @@ mod artwork;
 mod cinnabar_players;
 mod directory;
 mod feeds;
+mod profile_skin;
 mod shared_players;
 mod website_link;
 pub use directory::Played;
@@ -79,6 +80,7 @@ struct Snapshot {
     xbox_presence: bridge::XboxPresenceState,
     /// The Cinnabar API identity and visibility the events worker keeps the core configured with.
     cinnabar_api: Option<bridge::CinnabarApiConfig>,
+    profile_skin: profile_skin::Selection,
     directory: directory::DirectoryState,
     shared_players: shared_players::Exchange,
     /// Roster identifiers the API reports as Cinnabar players; replaced whole on change.
@@ -400,6 +402,7 @@ fn poll_events(
     let mut sent_presence = None;
     let mut presence_failed = false;
     let mut sent_cinnabar = None;
+    let mut sent_skin = None;
     let mut seen_release = None;
     loop {
         let joining = shared
@@ -442,24 +445,13 @@ fn poll_events(
                 presence_failed = true;
             }
         }
-        let cinnabar = {
-            let mut snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            let config = snapshot.cinnabar_api.clone();
-            config.map(|config| snapshot.directory.describe(config))
-        };
-        if let Some(config) = &cinnabar
-            && sent_cinnabar.as_ref() != Some(config)
-        {
-            let sent = runtime.block_on(async {
-                tokio::time::timeout(
-                    Duration::from_secs(2),
-                    bridge::configure_cinnabar_api(socket_dir, config),
-                )
-                .await
-            });
-            // A lost reply leaves unknown what the core holds, so the next state is always sent.
-            sent_cinnabar = matches!(sent, Ok(Ok(()))).then(|| config.clone());
-        }
+        profile_skin::sync(
+            &runtime,
+            socket_dir,
+            shared,
+            &mut sent_cinnabar,
+            &mut sent_skin,
+        );
         let generation = auth_generation(shared);
         if let Ok(events) = runtime.block_on(bridge::poll_events(socket_dir)) {
             if let Some(release) = new_release(&mut seen_release, events.cinnabar_release.as_ref())

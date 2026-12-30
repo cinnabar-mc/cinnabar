@@ -218,6 +218,9 @@ func (server *Server) serveOne(conn net.Conn) error {
 	if call.Method == bridgecontract.MethodCinnabarPlayers {
 		return server.serveCinnabarPlayers(conn, id, call.Params)
 	}
+	if call.Method == bridgecontract.MethodCinnabarProfileSkin {
+		return server.serveCinnabarProfileSkin(conn, id, call.Params)
+	}
 	if call.Method == bridgecontract.MethodCinnabarLink {
 		return server.serveWebsiteLink(conn, id, call.Params)
 	}

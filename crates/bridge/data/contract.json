@@ -92,6 +92,8 @@
     {"rust_name": "RPC_CINNABAR_RATE_LIMITED", "go_name": "RPCCinnabarRateLimited", "value": -32024, "rust_type": "i64", "doc": "Control error code for a Cinnabar lookup the API rate-limited."},
     {"rust_name": "METHOD_CINNABAR_API", "go_name": "MethodCinnabarAPI", "value": "cinnabar_api.v1", "rust_type": "str", "doc": "Control method for the Cinnabar API identity and visibility."},
     {"rust_name": "METHOD_CINNABAR_PLAYERS", "go_name": "MethodCinnabarPlayers", "value": "cinnabar_players.v1", "rust_type": "str", "doc": "Control method for nearby Cinnabar emotes and cosmetics."},
+    {"rust_name": "METHOD_CINNABAR_PROFILE_SKIN", "go_name": "MethodCinnabarProfileSkin", "value": "cinnabar_profile_skin.v1", "rust_type": "str", "doc": "Control method for replacing the local profile skin."},
+    {"rust_name": "CINNABAR_PROFILE_SKIN_MAX_BYTES", "go_name": "CinnabarProfileSkinMaxBytes", "value": 10240, "rust_type": "usize", "doc": "Maximum decoded size of a profile skin PNG."},
     {"rust_name": "METHOD_CINNABAR_LINK", "go_name": "MethodCinnabarLink", "value": "cinnabar_link.v1", "rust_type": "str", "doc": "Redeem a website code through the current verified game connection."},
     {"rust_name": "METHOD_CINNABAR_MODS", "go_name": "MethodCinnabarMods", "value": "cinnabar_mods.v1", "rust_type": "str", "doc": "Control method for the authenticated marketplace library."},
     {"rust_name": "CINNABAR_MODS_MAX_ENTRIES", "go_name": "CinnabarModsMaxEntries", "value": 100, "rust_type": "usize", "doc": "Maximum marketplace library selections; checked against the pinned API schema."},
@@ -386,6 +388,16 @@
         {"name": "version", "go_name": "Version", "type": "string", "doc": "App version; rolling channels reuse one across builds."},
         {"name": "build", "go_name": "Build", "type": "u64", "default": true, "doc": "Signed manifest build number; absent in older v1 notices."},
         {"name": "published_at", "go_name": "PublishedAt", "type": "string", "doc": "When the API recorded the release."}
+      ]
+    },
+    {
+      "rust_name": "CinnabarProfileSkin",
+      "go_name": "CinnabarProfileSkin",
+      "doc": "A still classic skin for the visible player's linked profile.",
+      "derive": ["Clone", "Debug", "Deserialize", "Eq", "PartialEq", "Serialize"],
+      "fields": [
+        {"name": "png_base64", "go_name": "PNGBase64", "type": "string", "doc": "PNG bytes in standard base64."},
+        {"name": "slim", "go_name": "Slim", "type": "bool", "doc": "Whether the skin uses slim arms."}
       ]
     },
     {
