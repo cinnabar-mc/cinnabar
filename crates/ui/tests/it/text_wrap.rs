@@ -334,7 +334,7 @@ fn glyph_sources_survive_format_codes_wrapping_and_generated_punctuation() {
     }
     let cut = layout(
         text,
-        5,
+        10,
         TextWrap {
             chop: WordChop::Hyphen,
             max_lines: Some(1),
@@ -343,6 +343,7 @@ fn glyph_sources_survive_format_codes_wrapping_and_generated_punctuation() {
     )
     .unwrap();
     assert!(cut.ellipsized());
+    assert!(cut.glyphs().len() >= 3);
     assert!(
         cut.glyphs()
             .iter()

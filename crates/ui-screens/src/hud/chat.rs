@@ -62,6 +62,15 @@ pub(super) fn prefer_builtin(catalog: &mut Catalog, builtin: &Catalog) -> Vec<Ra
         &mut message_text,
         factory_row.is_some(),
     );
+    let mapped_template = factory_row
+        .as_ref()
+        .zip(content_scope.as_ref())
+        .map(|((template, _), scope)| scope.reference(template));
+    if let Some(template) = &mapped_template
+        && let Some(row) = catalog.lookup_mut(&template.namespace, &template.name)
+    {
+        content::preserve_chat_settings_vars(row, true);
+    }
     let mut visibility = ROOTS
         .into_iter()
         .filter_map(|name| {
@@ -81,7 +90,7 @@ pub(super) fn prefer_builtin(catalog: &mut Catalog, builtin: &Catalog) -> Vec<Ra
         && let Some(original) = builtin.lookup("hud", "chat_grid_item")
     {
         content::retain_fallback_filters(row, original, &visibility[&ordinary_label]);
-        content::preserve_chat_settings_vars(row);
+        content::preserve_chat_settings_vars(row, false);
     }
     catalog.update_controls(|control| {
         if content_scope
@@ -105,9 +114,9 @@ pub(super) fn prefer_builtin(catalog: &mut Catalog, builtin: &Catalog) -> Vec<Ra
             }
             if reference.namespace == "hud"
                 && reference.name == "chat_panel"
-                && let (Some((template, vars)), Some(scope)) = (&factory_row, &content_scope)
+                && let (Some((_, vars)), Some(template)) = (&factory_row, &mapped_template)
             {
-                content::remap_factory(&mut control, &scope.reference(template), vars);
+                content::remap_factory(&mut control, template, vars);
             }
             collect_globals(&control, &mut global_names);
             catalog.insert(control);

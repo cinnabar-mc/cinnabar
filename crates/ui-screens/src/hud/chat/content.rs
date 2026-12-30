@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use json_ui::{Catalog, ControlRef, ControlScope, RawControl, ResolvedControl};
+use json_ui::{Catalog, ControlRef, ControlScope, Factory, RawControl, ResolvedControl};
 use serde_json::Value;
 
 use super::Rules;
@@ -17,40 +17,66 @@ pub(super) fn factory_row(
     let context = crate::menu_screens::retail_context();
     let default = ControlRef::new("hud", "chat_grid_item");
     let panel = json_ui::resolve(catalog, "hud.chat_panel", &context).control;
-    let row = |control: &ResolvedControl| {
-        let factory = control.factory.as_ref()?;
-        let template = factory.control_ids.get("chat_item")?;
-        if factory.name.as_deref() == Some("chat_item_factory")
-            && template != &default
+    let mapped = |template: &ControlRef| {
+        template != &default
             && catalog
                 .lookup(&template.namespace, &template.name)
                 .is_some()
-        {
-            return Some((template.clone(), factory.variables.clone()));
-        }
-        None
     };
-    if let Some(row) = panel
-        .as_ref()
-        .and_then(|panel| panel.find(&|control| row(control).is_some()))
-        .and_then(row)
-    {
-        return Some(row);
+    if let Some((template, factory)) = panel.as_ref().and_then(|panel| {
+        panel
+            .find(&|control| message_factory(control).is_some_and(|(target, _)| mapped(target)))
+            .and_then(message_factory)
+    }) {
+        return Some((template.clone(), factory.variables.clone()));
     }
     let hud = json_ui::resolve(catalog, "hud.hud_screen", &context).control?;
-    // Auxiliary factories also listen for chat items. Keep those in the pack's HUD
-    // unless their template inherits the chat row or consumes the chat text collection.
-    let source = hud.find(&|control| {
-        row(control).is_some_and(|(template, vars)| {
-            chat.contains(&template)
-                || reads_chat_text(
-                    catalog,
-                    &template,
-                    &super::with_vars(context.clone(), &vars),
-                )
+    // An ordinary factory placed by the pack takes priority over notification feeds
+    // that also subscribe to chat items. Skip the application's own chat placements.
+    if find_pack_factory(&hud, &|target, _| target == &default).is_some() {
+        return None;
+    }
+    let (template, factory) =
+        find_pack_factory(&hud, &|target, _| mapped(target) && chat.contains(target)).or_else(
+            || {
+                find_pack_factory(&hud, &|target, factory| {
+                    mapped(target)
+                        && reads_chat_text(
+                            catalog,
+                            target,
+                            &super::with_vars(context.clone(), &factory.variables),
+                        )
+                })
+            },
+        )?;
+    Some((template.clone(), factory.variables.clone()))
+}
+
+fn message_factory(control: &ResolvedControl) -> Option<(&ControlRef, &Factory)> {
+    let factory = control.factory.as_ref()?;
+    if factory.name.as_deref() != Some("chat_item_factory") {
+        return None;
+    }
+    Some((factory.control_ids.get("chat_item")?, factory))
+}
+
+fn find_pack_factory<'a>(
+    control: &'a ResolvedControl,
+    matches: &impl Fn(&ControlRef, &Factory) -> bool,
+) -> Option<(&'a ControlRef, &'a Factory)> {
+    if control.base.as_ref().is_some_and(|base| {
+        base.namespace == "hud" && matches!(base.name.as_str(), "java_chat" | "top_chat")
+    }) {
+        return None;
+    }
+    message_factory(control)
+        .filter(|(target, factory)| matches(target, factory))
+        .or_else(|| {
+            control
+                .children
+                .iter()
+                .find_map(|child| find_pack_factory(child, matches))
         })
-    })?;
-    row(source)
 }
 
 /// A standalone row declares its chat data through a collection binding.
@@ -136,12 +162,16 @@ pub(super) fn retain_fallback_filters(row: &mut RawControl, builtin: &RawControl
 }
 
 /// Keeps saved font, spacing and background settings on overridden HUD chat rows.
-pub(super) fn preserve_chat_settings_vars(control: &mut RawControl) {
+pub(super) fn preserve_chat_settings_vars(control: &mut RawControl, literals_only: bool) {
+    let set = |control: &mut RawControl, name: &str, value: &str| {
+        if !literals_only || control.props.get(name).is_some_and(Value::is_number) {
+            control
+                .props
+                .insert(name.to_owned(), Value::String(value.to_owned()));
+        }
+    };
     if control.name == "chat_background" {
-        control.props.insert(
-            "alpha".to_owned(),
-            serde_json::Value::String("$chat_background_opacity".to_owned()),
-        );
+        set(control, "alpha", "$chat_background_opacity");
     }
     if control.name == "chat_text"
         || control.name == "chat_label"
@@ -150,17 +180,11 @@ pub(super) fn preserve_chat_settings_vars(control: &mut RawControl) {
             .as_deref()
             .is_some_and(|base| base.ends_with("chat_label"))
     {
-        control.props.insert(
-            "font_scale_factor".to_owned(),
-            serde_json::Value::String("$chat_font_scale_factor".to_owned()),
-        );
-        control.props.insert(
-            "line_padding".to_owned(),
-            serde_json::Value::String("(($chat_line_spacing - 1) - .001)".to_owned()),
-        );
+        set(control, "font_scale_factor", "$chat_font_scale_factor");
+        set(control, "line_padding", "(($chat_line_spacing - 1) - .001)");
     }
     for child in &mut control.children {
-        preserve_chat_settings_vars(child);
+        preserve_chat_settings_vars(child, literals_only);
     }
 }
 
