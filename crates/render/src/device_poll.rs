@@ -23,12 +23,11 @@ use bevy::{
         },
     },
 };
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     collections::VecDeque,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
 };
 
 #[cfg(test)]
@@ -96,30 +95,30 @@ pub struct FrameSubmissions;
 
 /// Hooks run once each frame's last submission is made, before its poll may wait on the GPU.
 #[derive(Resource, Default, Clone)]
-pub(crate) struct FrameSubmitted(Arc<Mutex<Vec<SubmittedHook>>>);
+pub(crate) struct FrameSubmitted(Option<Arc<Vec<SubmittedHook>>>);
 
-type SubmittedHook = Box<dyn Fn() + Send + Sync>;
+type SubmittedHook = Arc<dyn Fn() + Send + Sync>;
 
 impl FrameSubmitted {
     /// Runs `hook` after every later frame's submission, where the frame's poll runs.
-    pub(crate) fn subscribe(&self, hook: impl Fn() + Send + Sync + 'static) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Box::new(hook));
+    pub(crate) fn subscribe(&mut self, hook: impl Fn() + Send + Sync + 'static) {
+        // A deferred poll keeps its frame's immutable subscriber list.
+        Arc::make_mut(self.0.get_or_insert_with(Default::default)).push(Arc::new(hook));
     }
 
-    /// Runs every subscribed hook.
+    /// Runs the subscriptions present when this frame was submitted.
     pub(crate) fn notify(&self) {
-        for hook in self.0.lock().unwrap_or_else(PoisonError::into_inner).iter() {
-            hook();
+        if let Some(hooks) = &self.0 {
+            for hook in hooks.iter() {
+                hook();
+            }
         }
     }
 }
 
-/// Polls issued so far; tests read it to prove there is exactly one per frame.
+/// Installation marker. Only tests count polls, to prove there is exactly one per frame.
 #[derive(Resource, Default, Debug, Clone)]
-pub(crate) struct DevicePolls(pub(crate) Arc<AtomicU64>);
+pub(crate) struct DevicePolls(#[cfg(test)] Arc<AtomicU64>);
 
 impl DevicePolls {
     #[cfg(test)]
@@ -140,13 +139,13 @@ pub struct FrameCompletion<'w> {
 impl FrameCompletion<'_> {
     /// Runs `callback` from a device poll once the GPU finishes this frame's submissions.
     pub fn on_frame_complete(&self, callback: impl FnOnce() + Send + 'static) {
-        self.work().on_frame_complete(callback);
+        on_completion(&self.queue, self.submission.as_deref(), callback);
     }
 
     /// Runs `work`, such as a `map_async` request for a buffer this frame writes, once this
     /// frame's command buffers are submitted.
     pub fn after_submit(&self, work: impl FnOnce() + Send + 'static) {
-        self.work().after_submit(work);
+        after_submission(self.submission.as_deref(), work);
     }
 
     /// An owned handle for helpers that register this work outside the system.
@@ -177,18 +176,36 @@ impl FrameWork {
 
     /// Runs `callback` from a device poll once the GPU finishes this frame's submissions.
     pub fn on_frame_complete(&self, callback: impl FnOnce() + Send + 'static) {
-        let queue = self.queue.clone();
-        self.after_submit(move || {
-            queue.on_submitted_work_done(callback);
-        });
+        on_completion(&self.queue, self.submission.as_ref(), callback);
     }
 
     /// Runs `work` once this frame's command buffers are submitted.
     pub fn after_submit(&self, work: impl FnOnce() + Send + 'static) {
-        match &self.submission {
-            Some(submission) => submission.after_submit(work),
-            None => work(),
-        }
+        after_submission(self.submission.as_ref(), work);
+    }
+}
+
+/// Borrow the frame state for registration. Only deferred callbacks need to retain the queue.
+fn on_completion(
+    queue: &RenderQueue,
+    submission: Option<&FrameSubmission>,
+    callback: impl FnOnce() + Send + 'static,
+) {
+    if let Some(submission) = submission {
+        let queue = queue.clone();
+        submission.after_submit(move || {
+            queue.on_submitted_work_done(callback);
+        });
+    } else {
+        queue.on_submitted_work_done(callback);
+    }
+}
+
+/// Register against the current submission without constructing an owned frame handle.
+fn after_submission(submission: Option<&FrameSubmission>, work: impl FnOnce() + Send + 'static) {
+    match submission {
+        Some(submission) => submission.after_submit(work),
+        None => work(),
     }
 }
 
@@ -273,7 +290,7 @@ pub(crate) fn poll_device(
     queue: Res<RenderQueue>,
     pending: Option<ResMut<PendingCommandBuffers>>,
     frames: Res<FramesInFlight>,
-    polls: Res<DevicePolls>,
+    #[cfg(test)] polls: Res<DevicePolls>,
     tail: Option<Res<RenderFrameTail>>,
     on_render_thread: Option<Res<FrameTailOnRenderThread>>,
     tail_submission: Option<Res<FrameSubmission>>,
@@ -290,7 +307,9 @@ pub(crate) fn poll_device(
         Some(state) => (None, Some((state.clone(), queue.clone()))),
         None => (submitted.or_else(|| queue.submit([])), None),
     };
-    let (device, frames, polls) = (device.wgpu_device().clone(), frames.clone(), polls.clone());
+    let (device, frames) = (device.wgpu_device().clone(), frames.clone());
+    #[cfg(test)]
+    let polls = polls.clone();
     let submitted_hooks = submitted_hooks.clone();
     let poll = move || {
         #[cfg(feature = "tracy")]
@@ -303,6 +322,7 @@ pub(crate) fn poll_device(
         if let Err(error) = frames.finish_frame(&device, submission) {
             warn!(?error, "could not poll the render device");
         }
+        #[cfg(test)]
         polls.0.fetch_add(1, Ordering::Relaxed);
     };
     match tail {

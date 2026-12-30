@@ -80,6 +80,7 @@ fn has_bolts(scene: Res<LightningScene>) -> bool {
 #[derive(Resource)]
 struct LightningGpu {
     record_buffer: Buffer,
+    uploaded: Vec<BoltRecord>,
     record_count: u32,
     bind_group: Option<BindGroup>,
     view_buffer_id: Option<BufferId>,
@@ -93,6 +94,7 @@ fn init_lightning_gpu(mut commands: Commands, render_device: Res<RenderDevice>) 
     });
     commands.insert_resource(LightningGpu {
         record_buffer,
+        uploaded: Vec::new(),
         record_count: 0,
         bind_group: None,
         view_buffer_id: None,
@@ -106,12 +108,12 @@ fn prepare_lightning_records(
 ) {
     let count = scene.records.len().min(MAX_BOLT_RECORDS);
     gpu.record_count = u32::try_from(count).expect("bounded bolt record count");
-    if count > 0 {
-        uploads.write(
-            &gpu.record_buffer,
-            0,
-            bytemuck::cast_slice::<BoltRecord, u8>(&scene.records[..count]),
-        );
+    let records = &scene.records[..count];
+    let bytes = bytemuck::cast_slice::<_, u8>(records);
+    if count > 0 && bytemuck::cast_slice::<_, u8>(&gpu.uploaded) != bytes {
+        uploads.write(&gpu.record_buffer, 0, bytes);
+        gpu.uploaded.clear();
+        gpu.uploaded.extend_from_slice(records);
     }
 }
 
@@ -490,5 +492,26 @@ mod tests {
             1
         );
         assert!(world.run_system_once(has_bolts).unwrap());
+        let prepare = |world: &mut World| {
+            world.run_system_once(prepare_lightning_records).unwrap();
+            world
+                .resource::<BufferUploadStaging>()
+                .stats()
+                .staged_writes
+        };
+        assert_eq!(prepare(world), 1);
+        world.resource_mut::<LightningScene>().records.clear();
+        assert_eq!(prepare(world), 1);
+        assert_eq!(world.resource::<LightningGpu>().record_count, 0);
+        world
+            .resource_mut::<LightningScene>()
+            .records
+            .push(bytemuck::Zeroable::zeroed());
+        assert_eq!(prepare(world), 1);
+        assert_eq!(world.resource::<LightningGpu>().record_count, 1);
+        world.resource_mut::<LightningScene>().records[0].intensity = 0.5;
+        assert_eq!(prepare(world), 2);
+        world.run_system_once(init_lightning_gpu).unwrap();
+        assert_eq!(prepare(world), 3);
     }
 }

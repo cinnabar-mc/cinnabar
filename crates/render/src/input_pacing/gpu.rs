@@ -29,11 +29,16 @@ impl GpuPacing {
     /// Records whether the display owns frame admission and drawable backpressure.
     pub(super) fn set_display_sync(&mut self, display_sync: bool) {
         if self.display_sync != display_sync {
-            self.execution = History::default();
-            self.pending.clear();
-            self.completed = None;
+            self.reset_feedback();
         }
         self.display_sync = display_sync;
+    }
+
+    /// Drops predictions from a previous clock while keeping submission IDs unique.
+    pub(super) fn reset_feedback(&mut self) {
+        self.execution = History::default();
+        self.pending.clear();
+        self.completed = None;
     }
 
     /// Records submission order with bounded storage even if completion feedback stops.

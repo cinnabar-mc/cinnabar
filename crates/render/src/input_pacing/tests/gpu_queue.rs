@@ -38,7 +38,7 @@ fn render_frames(load: Load, feedback: bool) -> Vec<Frame> {
         pacer.handoff(&mut world, &mut World::new(), &mut |_, _| {
             clock.advance_to(rendered);
             let start = clock.now();
-            pacer.render_started();
+            pacer.render_started(None);
             assert_eq!(pacer.rendering_frame(), index as u64 + 1);
             let settled = frames
                 .iter()

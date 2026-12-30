@@ -7,8 +7,8 @@ pub(crate) mod timing;
 
 use bevy::{
     prelude::{
-        App, ContainsEntity, Entity, IntoScheduleConfigs, Plugin, Query, Res, ResMut, Resource,
-        With,
+        App, ContainsEntity, DetectChangesMut, Entity, IntoScheduleConfigs, Plugin, Query, Res,
+        ResMut, Resource, With,
     },
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems, renderer::render_system,
@@ -63,7 +63,7 @@ impl Plugin for StartupPresentationPlugin {
 }
 
 /// The surface generation belonging to this extracted frame, even if main has advanced.
-#[derive(Default, Resource)]
+#[derive(Default, Resource, PartialEq)]
 struct ExtractedSurfaceEpoch(Option<u64>, Option<u64>);
 
 /// Snapshots generation while main-world window extraction is still exclusive.
@@ -71,8 +71,8 @@ fn extract_surface_epoch(
     feedback: Extract<Res<StartupPresentation>>,
     mut epoch: ResMut<ExtractedSurfaceEpoch>,
 ) {
-    epoch.0 = feedback.content_epoch();
-    epoch.1 = feedback.pending_mode_change();
+    let (surface, mode) = feedback.extraction_epochs();
+    epoch.set_if_neq(ExtractedSurfaceEpoch(surface, mode));
 }
 
 #[derive(Default, Resource)]
@@ -212,21 +212,28 @@ mod tests {
         let feedback = app.world().resource::<StartupPresentation>().clone();
         feedback.replace_content_surface(true);
         let original = feedback.content_epoch();
+        let mode = feedback.begin_mode_change();
         let mut main = MainWorld::default();
         main.insert_resource(feedback.clone());
         let mut render = World::new();
         render.insert_resource(main);
         render.init_resource::<ExtractedSurfaceEpoch>();
         render.run_system_once(extract_surface_epoch).unwrap();
+        render.clear_trackers();
+        render.run_system_once(extract_surface_epoch).unwrap();
+        assert!(!render.is_resource_changed::<ExtractedSurfaceEpoch>());
         feedback.replace_content_surface(false);
         feedback.replace_content_surface(true);
+        feedback.record_mode_frame(mode);
         assert_eq!(render.resource::<ExtractedSurfaceEpoch>().0, original);
+        assert_eq!(render.resource::<ExtractedSurfaceEpoch>().1, Some(mode));
         feedback.record_content_frame(
             render.resource::<ExtractedSurfaceEpoch>().0.unwrap(),
             web_time::Instant::now(),
         );
         assert!(!feedback.has_presented_content());
         render.run_system_once(extract_surface_epoch).unwrap();
+        assert_eq!(render.resource::<ExtractedSurfaceEpoch>().1, None);
         feedback.record_content_frame(
             render.resource::<ExtractedSurfaceEpoch>().0.unwrap(),
             web_time::Instant::now(),

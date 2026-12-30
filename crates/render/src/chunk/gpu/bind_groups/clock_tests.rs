@@ -2,6 +2,38 @@ use super::*;
 use bevy::ecs::system::RunSystemOnce;
 
 #[test]
+fn unchanged_clock_skips_uploads_until_the_buffer_or_clock_changes() {
+    use crate::upload_staging::BufferUploadStaging;
+    let (mut app, _) = crate::queue_review_support::app();
+    let world = app.world_mut();
+    let staging = BufferUploadStaging::new(world.resource());
+    world.insert_resource(staging);
+    world
+        .run_system_once(init_chunk_gpu_animation_clock)
+        .unwrap();
+    let prepare = |world: &mut World, clock| {
+        world.insert_resource(clock);
+        world
+            .run_system_once(prepare_chunk_animation_clock)
+            .unwrap();
+        world
+            .resource::<BufferUploadStaging>()
+            .stats()
+            .staged_writes
+    };
+    assert_eq!(prepare(world, ChunkAnimationClock::default()), 0);
+    let clock = ChunkAnimationClock::from_parts(5, 0.25);
+    assert_eq!(prepare(world, clock), 1);
+    assert_eq!(prepare(world, clock), 1);
+    let advanced = ChunkAnimationClock::from_parts(5, 0.5);
+    assert_eq!(prepare(world, advanced), 2);
+    world
+        .run_system_once(init_chunk_gpu_animation_clock)
+        .unwrap();
+    assert_eq!(prepare(world, advanced), 3);
+}
+
+#[test]
 fn animation_clock_updates_do_not_rebuild_or_reupload_texture_assets() {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let mut world = World::new();

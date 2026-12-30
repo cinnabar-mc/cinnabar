@@ -104,6 +104,8 @@ pub(crate) struct WeatherGpu {
     particle_buffer: Buffer,
     occlusion_buffer: Buffer,
     occlusion_generation: Option<u64>,
+    uploaded_layers: Vec<PrecipitationLayerRecord>,
+    uploaded_params: Option<WeatherParamsGpu>,
     layer_count: u32,
     max_particles: u32,
     _sheet: Texture,
@@ -162,6 +164,8 @@ fn init_weather_gpu(
         particle_buffer,
         occlusion_buffer,
         occlusion_generation: None,
+        uploaded_layers: Vec::new(),
+        uploaded_params: None,
         layer_count: 0,
         max_particles: 0,
         _sheet: sheet,
@@ -239,11 +243,13 @@ pub(crate) fn prepare_weather_records(
         upload_occlusion = gpu.occlusion_generation != Some(scene.occlusion_generation),
     )
     .entered();
-    uploads.write(
-        &gpu.record_buffer,
-        0,
-        bytemuck::cast_slice::<PrecipitationLayerRecord, u8>(&scene.layers[..count]),
-    );
+    let layers = &scene.layers[..count];
+    let bytes = bytemuck::cast_slice::<_, u8>(layers);
+    if bytemuck::cast_slice::<_, u8>(&gpu.uploaded_layers) != bytes {
+        uploads.write(&gpu.record_buffer, 0, bytes);
+        gpu.uploaded_layers.clear();
+        gpu.uploaded_layers.extend_from_slice(layers);
+    }
     if gpu.occlusion_generation != Some(scene.occlusion_generation) {
         gpu.occlusion_generation = Some(scene.occlusion_generation);
         uploads.write(
@@ -259,7 +265,10 @@ pub(crate) fn prepare_weather_records(
         grid: [origin_x, origin_z, 0, 0],
         light: weather_light(&lighting, &fullbright),
     };
-    uploads.write(&gpu.params_buffer, 0, bytemuck::bytes_of(&params));
+    if gpu.uploaded_params.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&params)) {
+        uploads.write(&gpu.params_buffer, 0, bytemuck::bytes_of(&params));
+        gpu.uploaded_params = Some(params);
+    }
 }
 
 struct WeatherPipelineSpecializer;
@@ -588,6 +597,24 @@ mod tests {
         let stats = world.resource::<BufferUploadStaging>().stats();
         assert_eq!(stats.staged_writes, 3);
         assert_eq!(stats.fallback_writes, 0);
+        let prepare = |world: &mut World| {
+            world.run_system_once(prepare_weather_records).unwrap();
+            world
+                .resource::<BufferUploadStaging>()
+                .stats()
+                .staged_writes
+        };
+        assert_eq!(prepare(world), 3);
+        world.resource_mut::<PrecipitationScene>().forward_offset[0] = -0.0;
+        assert_eq!(prepare(world), 4);
+        world.resource_mut::<PrecipitationScene>().layers[0].particle_count = 1;
+        assert_eq!(prepare(world), 5);
+        world
+            .resource_mut::<PrecipitationScene>()
+            .occlusion_generation += 1;
+        assert_eq!(prepare(world), 6);
+        world.run_system_once(init_weather_gpu).unwrap();
+        assert_eq!(prepare(world), 9);
     }
 
     /// Without layers the precipitation systems stage nothing, so the frame skips them.

@@ -38,17 +38,12 @@ fn composite_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec
     return vec4<f32>(corner * 2.0 - 1.0, 0.0, 1.0);
 }
 
-// Empty cells have zero area and launch no fragments.
+// Each instance covers a half-open run of occupied tiles in one row.
 @vertex
-fn tile_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4<f32> {
+fn tile_vertex(@builtin(vertex_index) vertex: u32, @location(0) span: vec4<u32>) -> @builtin(position) vec4<f32> {
     let size = textureDimensions(ui_layer, 0);
-    let columns = (size.x + TILE_SIDE - 1u) >> TILE_SHIFT;
-    let tile = vec2(instance % columns, instance / columns);
-    if !occupied_tile(tile) {
-        return vec4(0.0, 0.0, 0.0, 1.0);
-    }
-    let corner = vec2(vertex & 1u, vertex >> 1u);
-    let pixel = min((tile + corner) * TILE_SIDE, size);
+    let edge = vec2(select(span.x, span.y, (vertex & 1u) != 0u), span.z + (vertex >> 1u));
+    let pixel = min(edge * TILE_SIDE, size);
     let uv = vec2<f32>(pixel) / vec2<f32>(size);
     return vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
 }

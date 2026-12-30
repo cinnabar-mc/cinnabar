@@ -120,7 +120,7 @@ fn slot_growth_does_not_reupload_resident_tiles() {
 
 #[test]
 fn a_burst_reserves_once_and_continues_on_unchanged_frames() {
-    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    use bevy::prelude::{Schedule, World};
     let (device, queue) = device();
     let mut world = World::new();
     world.insert_resource(FarTerrainGpu::new(&device));
@@ -131,7 +131,10 @@ fn a_burst_reserves_once_and_continues_on_unchanged_frames() {
         tiles: tiles.clone(),
         ..Default::default()
     });
-    world.run_system_once(prepare_far_terrain).unwrap();
+    let mut schedule = Schedule::default();
+    schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    schedule.add_systems(prepare_far_terrain);
+    schedule.run(&mut world);
     let gpu = world.resource::<FarTerrainGpu>();
     assert_eq!(gpu.resident.len(), UPLOAD_TILES_PER_FRAME);
     assert!(gpu.slots as usize >= tiles.len());
@@ -139,7 +142,7 @@ fn a_burst_reserves_once_and_continues_on_unchanged_frames() {
     assert!(gpu.applied_tiles.is_none());
     let resources = (gpu.quads.id(), gpu.records.id(), gpu.colours.id());
     for _ in 0..3 {
-        world.run_system_once(prepare_far_terrain).unwrap();
+        schedule.run(&mut world);
     }
     let gpu = world.resource::<FarTerrainGpu>();
     assert_eq!(gpu.resident.len(), tiles.len());
@@ -148,8 +151,18 @@ fn a_burst_reserves_once_and_continues_on_unchanged_frames() {
         (gpu.quads.id(), gpu.records.id(), gpu.colours.id()),
         resources
     );
-    let (_, writes) = measure(|| world.run_system_once(prepare_far_terrain).unwrap());
+    world.clear_trackers();
+    let (_, writes) = measure(|| schedule.run(&mut world));
     assert_eq!(writes, (0, 0));
+    assert!(!world.is_resource_changed::<FarTerrainGpu>());
+    world
+        .resource_mut::<FarTerrainGpu>()
+        .invalidate_publication();
+    schedule.run(&mut world);
+    assert_eq!(
+        world.resource::<FarTerrainGpu>().resident.len(),
+        UPLOAD_TILES_PER_FRAME
+    );
 }
 
 /// An empty scene (far terrain off, or a shader pack drawing the world) gives back the grown

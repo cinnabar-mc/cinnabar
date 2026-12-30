@@ -19,7 +19,7 @@ mod tests;
 use bevy::prelude::{Entity, GlobalTransform, Mat4, Msaa, Mut, UVec4, Vec3, World, default};
 use bevy::{
     prelude::{App, Plugin, Resource},
-    render::{RenderApp, extract_resource::ExtractResourcePlugin},
+    render::RenderApp,
 };
 pub use passes::ModPassLabel;
 
@@ -57,7 +57,6 @@ fn install(app: &mut App) {
         composition::install_graph(app.sub_app_mut(RenderApp).world_mut());
         return;
     }
-    app.add_plugins(ExtractResourcePlugin::<ModRenderScene>::default());
     primitives::install(app);
     retained::install(app);
     app.sub_app_mut(RenderApp).insert_resource(Installed);

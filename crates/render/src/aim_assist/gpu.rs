@@ -1,6 +1,5 @@
 //! One retained uniform and two texture bindings implement target highlight drawing.
 
-use crate::queue_writes::ProfiledQueue as _;
 use bevy::prelude::IntoScheduleConfigs;
 #[cfg(test)]
 use bevy::prelude::System;
@@ -40,7 +39,7 @@ use bevy::{
             TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
             TextureViewDescriptor, TextureViewDimension, Variants, VertexState,
         },
-        renderer::{RenderDevice, RenderQueue},
+        renderer::RenderDevice,
         sync_world::MainEntity,
         view::{ExtractedView, ViewUniform, ViewUniformOffset, ViewUniforms},
     },
@@ -152,13 +151,13 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
 /// Only a changed texture identity, target pose, or view buffer incurs GPU preparation work.
 fn prepare(
     scene: Res<AimAssistHighlightScene>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     pipeline_cache: Res<PipelineCache>,
     pipeline: Res<HighlightPipeline>,
     view_uniforms: Res<ViewUniforms>,
     gpu: Option<ResMut<HighlightGpu>>,
 ) {
+    let device = &uploads.device;
     let Some(mut gpu) = gpu else { return };
     let gpu = &mut *gpu;
     let view = view_uniforms
@@ -178,7 +177,7 @@ fn prepare(
             };
             if let Some(source) = source {
                 let texture = device.create_texture_with_data(
-                    &queue,
+                    &uploads.queue,
                     &TextureDescriptor {
                         label: Some("aim highlight texture"),
                         size: Extent3d {
@@ -240,7 +239,7 @@ fn prepare(
     if let Some(target) = scene.target.filter(|_| gpu.selected.is_some()) {
         let record = target.record();
         if gpu.record != Some(record) {
-            queue.profiled_write_buffer(&gpu.record_buffer, 0, bytemuck::cast_slice(&record));
+            uploads.write(&gpu.record_buffer, 0, bytemuck::cast_slice(&record));
             gpu.record = Some(record);
             gpu.uniform_uploads += 1;
         }
@@ -483,7 +482,10 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for DrawHighlight<I> {
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use {crate::queue_review_support as fixture, render_scene::AimAssistHighlight};
+    use {
+        crate::queue_review_support as fixture, bevy::render::renderer::RenderQueue,
+        render_scene::AimAssistHighlight,
+    };
 
     /// A small NOOP fixture retains a real view binding and exercises upload bookkeeping.
     fn app() -> App {
