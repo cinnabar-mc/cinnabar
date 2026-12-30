@@ -20,6 +20,7 @@ mod server_forms;
 mod settings_restart;
 mod settings_screens;
 mod settings_transfer;
+mod settings_values;
 pub use settings_screens::settings;
 mod shader_options;
 mod shader_pack;
@@ -185,6 +186,7 @@ pub fn states() -> impl Iterator<Item = &'static State> {
         .chain(settings_screens::WORLD_STATES)
         .chain(settings_screens::PAGE_STATES)
         .chain(settings_restart::STATES)
+        .chain(settings_values::STATES)
         .chain(server_forms::STATES)
         .chain(hud_hotbar::STATES)
         .chain(touch_editor::STATES)

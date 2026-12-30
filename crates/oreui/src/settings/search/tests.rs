@@ -110,7 +110,7 @@ fn search_offers_recording_only_where_replays_can_open() {
 fn whitespace_query_keeps_the_selected_category() {
     let actions = actions("  ", &|_| None);
     assert!(actions.contains(&MenuAction::SettingsResetGroup(
-        launcher::menu::settings_options::SettingsGroup::Accessibility
+        launcher::menu::settings_options::SettingsGroup::ACCESSIBILITY
     )));
 }
 

@@ -5,7 +5,7 @@ use {
     crate::menu::MenuRuntime,
     launcher::menu::{
         MenuAction, MenuField,
-        settings_options::{SettingId, macro_row},
+        settings_options::{SettingId, macro_row, reset::Reset},
     },
 };
 
@@ -201,11 +201,9 @@ impl MenuRuntime {
                     return;
                 }
                 self.nav.dialog = None;
-                Arc::make_mut(&mut self.preferences.settings_options).reset_bindings(gamepad);
-                self.preferences.settings.key_remap = None;
-                self.preferences.settings_dirty = true;
-                self.preferences.settings_apply = true;
+                self.apply_reset(Reset::Mappings { gamepad });
             }
+            MenuAction::SettingsUndoReset(action) => self.answer_undo(action),
             MenuAction::SettingsKey(index) => self.preferences.settings.key_remap = Some(index),
             MenuAction::SettingsMacroCommand(slot) => {
                 self.focus_field(MenuField::MacroCommand(slot));

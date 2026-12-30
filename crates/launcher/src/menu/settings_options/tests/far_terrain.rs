@@ -50,7 +50,7 @@ fn far_terrain_current_choices_survive_save_and_video_reset() {
             loaded.user_settings().video.full_detail_distance_chunks,
             MAX_FULL_DETAIL_CHUNKS
         );
-        loaded.reset_group(SettingsGroup::Video);
+        loaded.reset_group(SettingsGroup::VIDEO);
         assert_eq!(
             loaded.user_settings().video.far_terrain,
             FarTerrainMode::Off

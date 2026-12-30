@@ -13,6 +13,7 @@ impl MenuAction {
                 super::settings_options::touch_layout::TouchLayoutAction::EnterCode,
             ) => Some(MenuField::TouchLayoutCode),
             Self::SettingsMacroCommand(slot) => Some(MenuField::MacroCommand(slot)),
+            Self::SettingsValue(id) => Some(MenuField::SettingValue(id)),
             Self::RealmMembership(realm_membership::Action::EditCode) => Some(MenuField::RealmCode),
             Self::AddName => Some(MenuField::Name),
             Self::AddAddress => Some(MenuField::Address),
@@ -29,5 +30,18 @@ impl MenuAction {
             }
             _ => None,
         }
+    }
+}
+
+impl MenuField {
+    /// Whether moving focus onto the field starts typing. A slider's readout waits for a press,
+    /// so that moving through a page of sliders does not open each one.
+    pub const fn edits_on_focus(self) -> bool {
+        !matches!(self, Self::SettingValue(_))
+    }
+
+    /// Whether the field takes digits only.
+    pub const fn digits_only(self) -> bool {
+        matches!(self, Self::Port | Self::SettingValue(_))
     }
 }

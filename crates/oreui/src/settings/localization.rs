@@ -1,7 +1,9 @@
 //! Built-in settings text shared by rows, sidebar categories and choice pickers.
 
 use super::presets;
-use launcher::menu::settings_options::{custom_key_label, language::is_french, notes, restart};
+use launcher::menu::settings_options::{
+    custom_key_label, language::is_french, notes, reset, restart, sliders,
+};
 use ui_engine::engine::screen::Translate;
 
 /// Resolves settings text with the French additions, active catalog and English fallback.
@@ -27,9 +29,6 @@ pub(super) fn locale_text(key: &str, language: Option<&str>) -> Option<&'static 
 /// Returns built-in French settings text for supported localization keys.
 pub(super) fn french_text(key: &str) -> Option<&'static str> {
     Some(match key {
-        "Restore Video and Appearance settings to their defaults." => {
-            "Rétablir les paramètres par défaut de Vidéo et Apparence."
-        }
         "Gameplay" => "Jeu",
         "Controls" => "Commandes",
         "Audio & Video" => "Audio et vidéo",
@@ -195,6 +194,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "FSR1 + Sharpness" => "FSR1 + netteté",
         "Chat Position" => "Position du chat",
         "Chat Position.description" => "Positionner le chat en bas ou en haut de l'écran",
+        "Chat Input.description" => {
+            "Écrivez dans la ligne de saisie de Java par-dessus le jeu, ou dans l’écran de chat complet de Bedrock"
+        }
+        "options.nametagBackgroundOpacity" => "Opacité de l’arrière-plan des noms",
+        "options.nametagBackgroundOpacity.description" => {
+            "Ajuste l’opacité de l’arrière-plan des noms. À 0 %, il est masqué."
+        }
         "Bottom" => "Bas",
         "Top" => "Haut",
         "hbui.Settings.category.controls" | "options.controls" | "options.group.input" => {
@@ -290,6 +296,9 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Même en mode Illimité, la VSync limite les IPS à la fréquence de l’écran. Cette limite s’applique aussi aux menus. Le VRR peut la réduire."
         }
         "options.vsync" => "VSync",
+        "options.vsync.description" => {
+            "Oui aligne les IPS sur votre écran et évite les déchirures. Non offre la latence la plus faible. Non (sans déchirure) évite les déchirures sans cette limite, si votre appareil le permet."
+        }
         "Off (no tearing)" => "Non (sans déchirure)",
         "Variable Refresh Rate" => "Fréquence de rafraîchissement variable",
         "Variable Refresh Rate.description" => {
@@ -522,7 +531,11 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.partyPrivacy" => "Confidentialité par défaut",
         "options.partyInviteSendPrivileges" => "Qui peut inviter dans votre groupe",
 
-        _ => return restart::french(key),
+        _ => {
+            return restart::french(key)
+                .or_else(|| reset::french(key))
+                .or_else(|| sliders::french(key));
+        }
     })
 }
 
@@ -555,6 +568,9 @@ pub(super) fn fallback(key: &str) -> &str {
             "VSync caps FPS at your display’s refresh rate, even on Unlimited. Menus also use this cap. VRR can lower it further."
         }
         "options.vsync" => "VSync",
+        "options.vsync.description" => {
+            "On matches FPS to your display and prevents tearing. Off has the lowest latency. Off (no tearing) avoids tearing without that limit where your device allows it."
+        }
         "Variable Refresh Rate.description" => {
             "Automatic uses display detection. Choose On if variable refresh is enabled in your display and system settings, or Off to disable the VRR frame cap."
         }
@@ -837,6 +853,7 @@ pub(super) fn fallback(key: &str) -> &str {
         "options.font_license.buttonLabel" => "View",
         "options.guiScale.optionName.name" => "UI scale modifier",
         "options.renderDistanceFormat" => "%s chunks",
+        "options.percent.format" => "%s%%",
         "options.framerateLimit.max" => "Unlimited",
         "options.guiScale.optionName.description" => {
             "Select the size of the HUD and other UI elements to make them easier to use on different devices"

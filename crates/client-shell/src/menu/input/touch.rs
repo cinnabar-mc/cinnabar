@@ -42,16 +42,19 @@ pub(super) fn drive(
     menu: &mut MenuRuntime,
     presentation: &UiPresentationRuntime,
     touches: &Touches,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] touch_events: &[TouchInput],
+    touch_events: &[TouchInput],
     capture: &mut GuiScaleDrag,
     native_settings: bool,
     server_list_owns_pointer: bool,
     scrolled: Option<u64>,
     now: f64,
 ) -> Option<(UiPoint, MenuField)> {
-    #[cfg(target_os = "ios")]
+    // A tap outside dismisses the iOS keyboard, and applies a readout's number everywhere.
+    let ends_outside = menu.text.field.is_some_and(|field| {
+        cfg!(target_os = "ios") || matches!(field, MenuField::SettingValue(_))
+    });
     if let Some(id) = capture.menu_touch
-        && menu.text.field.is_some()
+        && ends_outside
         && released_outside_field(
             &mut capture.outside_field_tap,
             touches,
@@ -69,7 +72,7 @@ pub(super) fn drive(
             },
         )
     {
-        menu.text.field = None;
+        menu.leave_field();
     }
     let mut caret_press = None;
     let press = |menu: &mut MenuRuntime, action, sound: bool| {
@@ -133,8 +136,9 @@ pub(super) fn drive(
                         })
                     && (!native_settings || thumb == Some(index))
                 {
-                    menu.capture_settings_slider(index);
-                    capture.touch_slider = Some((touch.id(), index));
+                    let rest =
+                        settings_pointer::grab_slider(menu, presentation, index, Some(position));
+                    capture.touch_slider = Some((touch.id(), index, rest));
                     capture.touch_press = None;
                 } else {
                     capture.touch_press = Some((touch.id(), action, position));
@@ -143,15 +147,15 @@ pub(super) fn drive(
             }
         }
     }
-    if let Some((id, index)) = capture.touch_slider {
+    if let Some((id, index, rest)) = capture.touch_slider {
         if let Some(touch) = touches.get_pressed(id).or_else(|| touches.get_released(id)) {
             let position = touch.position();
             if let Ok(point) = UiPoint::new(position.x, position.y)
-                && let Some(action @ launcher::menu::MenuAction::SettingsOption(_, value)) =
-                    presentation.settings_slider_drag_action(index, point)
+                && let Some(action) = presentation.settings_slider_drag_action(index, point)
             {
                 menu.nav.input_mode = MenuInputMode::Touch;
-                menu.set_option(index, value);
+                let rest = settings_pointer::drag_slider(menu, rest, action);
+                capture.touch_slider = Some((id, index, rest));
                 menu.preferences.settings.slider_pointer = presentation
                     .settings_slider_drag_fraction(index, point)
                     .map(|fraction| launcher::menu::view::SettingsSliderPointer {
@@ -259,7 +263,6 @@ pub(super) fn drive(
 }
 
 /// Only a completed tap outside the same focused field dismisses its keyboard.
-#[cfg(any(target_os = "ios", test))]
 fn released_outside_field(
     pending: &mut Option<(u64, u64)>,
     touches: &Touches,

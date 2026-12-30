@@ -7,7 +7,9 @@ use super::super::widgets::{self, Variant};
 use super::{Content, picker};
 use crate::images::{BASE_PACK_IMAGE, CHEVRON_DOWN_IMAGE, CHEVRON_UP_IMAGE, MISSING_PACK_IMAGE};
 use launcher::global_resources::{Action, Snapshot};
-use launcher::menu::{MenuAction, MenuView};
+use launcher::menu::{
+    MenuAction, MenuView, settings_options::SettingsGroup, settings_sections::SettingSection,
+};
 use ui_engine::engine::screen::PaintError;
 
 #[cfg(test)]
@@ -43,7 +45,12 @@ fn draw_sections(
     snapshot: &Snapshot,
     motion: &Resources,
 ) -> Result<(), PaintError> {
-    content.heading("menu.globalpacks", "Change how your worlds look.")?;
+    let group = SettingsGroup::Section(SettingSection::GlobalTexturePack);
+    content.counted_heading(
+        "menu.globalpacks",
+        "Change how your worlds look.",
+        content.view.modified_in(group),
+    )?;
     toolbar(content, snapshot)?;
     reveal(content, motion.pending_fraction, false, |content| {
         note(
@@ -59,6 +66,7 @@ fn draw_sections(
     {
         content.option(option.id)?;
     }
+    super::reset::row(content, group)?;
     content.y += content.canvas.r(1.2);
     accordion(
         content,
