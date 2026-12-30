@@ -21,6 +21,16 @@ pub(super) struct MenuDisplay {
 }
 
 impl MenuRuntime {
+    /// Whether the active window offers Reflex in Video settings.
+    pub fn reflex_available(&self) -> bool {
+        self.preferences.settings.renderer.reflex_available
+    }
+
+    /// Keeps capability changes separate from the saved choice.
+    pub fn set_reflex_available(&mut self, available: bool) {
+        self.preferences.settings.renderer.reflex_available = available;
+    }
+
     /// Publishes whether the driver or display holds frames at the refresh rate with VSync off.
     pub fn set_held_at_refresh(&mut self, held: bool) {
         self.display.vsync.held_at_refresh = held;

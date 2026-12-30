@@ -79,10 +79,13 @@ impl SettingsOptions {
             if let Some(value) = saved.values.get(option.name) {
                 if matches!(
                     option.id,
-                    SettingId::MaxFramerate | SettingId::GraphicsApi | SettingId::FarTerrain
+                    SettingId::MaxFramerate
+                        | SettingId::GraphicsApi
+                        | SettingId::FarTerrain
+                        | SettingId::Reflex
                 ) && !(option.min..=option.max).contains(value)
                 {
-                    // Clamping would pick one FPS, a graphics API or a far mode the user never chose.
+                    // Clamping could enable a mode the player never chose.
                     continue;
                 }
                 // Only slider input snaps to the nearest stop.

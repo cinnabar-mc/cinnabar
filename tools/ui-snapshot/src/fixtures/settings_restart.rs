@@ -120,6 +120,18 @@ pub(super) const STATES: &[State] = &[
         },
     },
     State {
+        name: "settings-reflex-en",
+        size: [1280, 960],
+        gui_scale: GUI_SCALE,
+        fixture: || reflex("en_US"),
+    },
+    State {
+        name: "settings-reflex-fr",
+        size: [1280, 960],
+        gui_scale: GUI_SCALE,
+        fixture: || reflex("fr_FR"),
+    },
+    State {
         name: "settings-performance-notes",
         size: [1280, 1900],
         gui_scale: GUI_SCALE,
@@ -156,6 +168,17 @@ fn waiting(platform: Platform, active: Backend, chosen: Backend) -> MenuView {
         value,
     ));
     view
+}
+
+/// Performance controls for a compatible Windows display.
+fn reflex(language: &str) -> Fixture {
+    let mut view = display(Platform::Windows, Backend::Dx12);
+    view.settings.video_tab = VideoTab::Performance;
+    view.settings.renderer.reflex_available = true;
+    let options = Arc::make_mut(&mut view.settings_options);
+    options.set_language(language);
+    options.set(SettingId::Reflex.index(), render_api::ReflexMode::On as i32);
+    menu(view)
 }
 
 /// The Performance tab with every value past its caution.
