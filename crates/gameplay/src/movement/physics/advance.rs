@@ -50,6 +50,21 @@ impl LocalPhysicsController {
             .due_ticks
             .min(MAX_LOCAL_PHYSICS_TICKS_PER_FRAME as u64) as usize;
 
+        // Aim settlement and history capacity also apply between ticks. Speed updates,
+        // travel inputs and controller history are consumed only by the first due tick.
+        let view_aim = [input.yaw_degrees as f32, context.pitch];
+        let mut rotation = self.easing.tick_aim(view_aim);
+        // One tick more than writes can name: a rewind to the oldest frame starts from it.
+        let retained_ticks = self
+            .corrections
+            .writes
+            .addressable_ticks(self.retained.history_capacity)
+            + 1;
+        self.retained.history.set_capacity(retained_ticks);
+        if allowed == 0 {
+            return frame;
+        }
+
         let physical_jump_held = input.jumping;
         let sprint_request = input.sprinting;
         let requested_movement_speed = input.movement_speed;
@@ -87,16 +102,7 @@ impl LocalPhysicsController {
         input.sneak_profile = self.modes.sneak_profile();
         input.can_stand_on_snow = context.mode_intent.can_stand_on_snow;
         let item_use_modifier = input.item_use_movement_modifier;
-        let view_aim = [input.yaw_degrees as f32, context.pitch];
-        let mut rotation = self.easing.tick_aim(view_aim);
         let mut rotation_changed = rotation != view_aim;
-        // One tick more than writes can name: a rewind to the oldest frame starts from it.
-        let retained_ticks = self
-            .corrections
-            .writes
-            .addressable_ticks(self.retained.history_capacity)
-            + 1;
-        self.retained.history.set_capacity(retained_ticks);
         for tick_index in 0..allowed {
             world.begin_tick(state.tick.saturating_add(1));
             // The frame repeats the size and flag writes accepted since the previous tick, so it

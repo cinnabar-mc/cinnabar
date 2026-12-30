@@ -51,6 +51,7 @@ support with `--capabilities`. It installs passing builds under
 `<user_data_root>/unastar/releases/<tag>-<sha256>/`. Only after the server signals
 readiness does the launcher record the newest build in `latest-protocol-<protocol>.json`.
 Failed updates leave the previous build available offline. No other backend opens the save.
+After a newer build replaces a working one, chat tells the host the new version once they load in.
 
 The launcher checks each binary's capabilities and the JAR's SHA-256 once per session, and
 again whenever the file changes. It tries to replace a damaged managed binary.

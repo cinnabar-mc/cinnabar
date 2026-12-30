@@ -49,7 +49,7 @@ impl Quads {
             let id = scene.records[label.records.start].runtime_id;
             let (tag, range) = self.labels.get_mut(&id).expect("label from this frame");
             let runs = tag.lines.len()
-                + usize::from(tag.cinnabar_badge)
+                + usize::from(tag.cinnabar_badge.is_some())
                 + tag.annotation.as_ref().map_or(0, |spans| spans.spans.len());
             let expected = plate + runs * text;
             if label.records.len() != expected {
@@ -109,7 +109,7 @@ impl Quads {
                 || (!Arc::ptr_eq(&old.lines, &tag.lines) && old.lines != tag.lines)
                 || old.annotation != tag.annotation
                 || old.cinnabar_badge != tag.cinnabar_badge
-                || old.contributor_frame != tag.contributor_frame
+                || old.sparkle != tag.sparkle
                 // Tilted depth-tested shadows have a different draw order and depth mask.
                 || (appearance.style.as_ref().is_some_and(|style| style.shadow)
                     && self.records[range.start].tilted_depth() != (tag.depth_tested && tag.facing != 0))

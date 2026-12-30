@@ -37,6 +37,7 @@ type cinnabarLookupResultV1 struct {
 	Cinnabar      []string `json:"cinnabar"`
 	CinnabarUUIDs []string `json:"cinnabar_uuids"`
 	Contributors  []string `json:"contributors"`
+	Unverified    []string `json:"unverified"`
 	CacheTTLMS    int64    `json:"cache_ttl_ms"`
 	Resolved      []string `json:"resolved"`
 	ResolvedUUIDs []string `json:"resolved_uuids"`
@@ -137,7 +138,10 @@ func (server *Server) serveCinnabarLookup(conn net.Conn, id uint64, raw json.Raw
 	if found.Contributors == nil {
 		found.Contributors = []string{}
 	}
-	return reply.ok(cinnabarLookupResultV1{SchemaVersion: 1, Cinnabar: found.Cinnabar, CinnabarUUIDs: found.CinnabarUUIDs, Contributors: found.Contributors, CacheTTLMS: api.CacheTTLMS(), Resolved: batch, ResolvedUUIDs: uuidBatch})
+	if found.Unverified == nil {
+		found.Unverified = []string{}
+	}
+	return reply.ok(cinnabarLookupResultV1{SchemaVersion: 1, Cinnabar: found.Cinnabar, CinnabarUUIDs: found.CinnabarUUIDs, Contributors: found.Contributors, Unverified: found.Unverified, CacheTTLMS: api.CacheTTLMS(), Resolved: batch, ResolvedUUIDs: uuidBatch})
 }
 
 // decodeStrict decodes exactly one object with no unknown fields.

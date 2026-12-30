@@ -927,6 +927,14 @@ summary = "End gateways stop boats in the End but let the horses the client move
 closes_when = "A retail recording rides a boat and a horse into a gateway in the End and matches this revision."
 
 [[gap]]
+id = "movement-miniature-actor-support"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/spatial.rs"]
+summary = "Ignoring solid actors with both scaled dimensions below the collision minimum lacks a matched retail recording."
+closes_when = "Walking through and falling onto boats scaled below and at the minimum match retail movement packets, order and timing."
+
+[[gap]]
 id = "movement-falling-block-motion"
 kind = "provisional"
 gate = "P3-MOVEMENT"

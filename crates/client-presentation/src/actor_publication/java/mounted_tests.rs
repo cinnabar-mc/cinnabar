@@ -35,7 +35,7 @@ fn mounted_remote_frame_matches_fixed_native_java_states() {
             ..source_rig
         };
         rig.java.body_yaw = [input[0], input[1]];
-        let pose = third_person_input(&rig, &actor, None, alpha, false);
+        let pose = third_person_input(&rig, &actor, None, false, alpha, false);
         degrees_near(body, expected[0]);
         degrees_near(head, expected[1]);
         assert!((pose.head_pitch - expected[2]).abs() < 1e-5);

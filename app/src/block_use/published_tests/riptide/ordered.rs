@@ -49,6 +49,7 @@ fn server_reconciliation_leaves_riptide_release_facing_to_the_input() {
     };
     let mut runtime = world.resource_mut::<ItemUseRuntime>();
     assert!(runtime.observe_riptide_release(
+        protocol::ItemUseHand::Mainhand,
         tick,
         false,
         Some(gameplay::item_use::RiptideUse {
@@ -123,6 +124,7 @@ fn observed_release() -> (World, client_session::CapturedPackets) {
         world
             .resource_mut::<ItemUseRuntime>()
             .observe_riptide_release(
+                protocol::ItemUseHand::Mainhand,
                 edge.tick,
                 false,
                 Some(gameplay::item_use::RiptideUse {

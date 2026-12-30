@@ -52,6 +52,18 @@ impl Manager {
         }
     }
 
+    /// Takes the running Rust BDS world's upgrade notice, for its joined host.
+    pub fn take_update_notice(&self) -> Option<String> {
+        let life = lock(&self.inner.life);
+        let unastar = life.state == WorldState::Running
+            && life
+                .world
+                .as_ref()
+                .is_some_and(|world| world.backend == Backend::Unastar);
+        let runner = self.inner.unastar.as_ref().filter(|_| unastar)?;
+        runner.take_update_notice()
+    }
+
     /// The open world as the core routes and hosts it.
     pub(crate) fn core_report(&self) -> LocalWorld {
         let life = lock(&self.inner.life);

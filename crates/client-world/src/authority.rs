@@ -131,7 +131,7 @@ struct BiomeTints {
 struct ServerRules {
     /// The server's fog stack, lowest first.
     server_fog: Arc<[Arc<str>]>,
-    /// The newest policy snapshot this connection received.
+    /// The last policy snapshot this connection received; its revision counts them.
     server_policy: ServerPolicy,
     /// Mods disabled by any snapshot since [`WorldAuthority::take_disabled_mods`].
     disabled_mods: BTreeSet<String>,

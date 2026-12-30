@@ -760,13 +760,9 @@ pub(crate) fn prepare_ui_runtime(
                 let identity = badges
                     .then(|| authority.actor_player_roster_identity(tag.runtime_id()))
                     .flatten();
-                tag.set_cinnabar_badge(
-                    identity.is_some_and(|(xuid, uuid)| roster.has_badge(xuid, uuid)),
-                );
-                tag.set_contributor_frame(
-                    identity
-                        .is_some_and(|(xuid, uuid)| roster.contributor_badge(xuid, uuid))
-                        .then_some(sparkle),
+                tag.set_badge(
+                    identity.and_then(|(xuid, uuid)| roster.badge(xuid, uuid)),
+                    sparkle,
                 );
 
                 nametag_presentation.nametag_intersects_view(tag, clip_from_world, rotation)

@@ -54,6 +54,14 @@ fn assert_walk(system: &ParticleSystem, seen: &mut Vec<Placement>) {
         }
     }
     assert_eq!(system.bookkeeping.effects, counts);
+    assert_eq!(
+        system.bookkeeping.has_bound(),
+        system.emitters.iter().any(|e| e.bound.is_some())
+    );
+    assert_eq!(
+        system.bookkeeping.has_attachments(),
+        system.emitters.iter().any(|e| e.actor_attachment.is_some())
+    );
     assert_eq!(system.live_particles(), particles);
     for &placement in seen.iter() {
         let expected = system
@@ -172,10 +180,22 @@ fn shared_pins_release_at_the_last_owner_and_empty_stops_release_before_tick() {
             ..request("a", 1)
         })
         .unwrap();
+    assert_walk(&system, &mut seen);
     system.update_actor_attachments(|_| ActorAttachmentUpdate::Pending);
     assert_eq!(system.atlas.placement_references(tile), 1);
     system.update_actor_attachments(|_| ActorAttachmentUpdate::Removed);
     assert_eq!(system.atlas.placement_references(tile), 0);
+    assert_walk(&system, &mut seen);
+    system.tick(0.1, &EmptyWorld);
+    assert_walk(&system, &mut seen);
+    system
+        .spawn(&SpawnRequest {
+            bound: Some((42, [0.0; 3])),
+            ..request("a", 1)
+        })
+        .unwrap();
+    assert_walk(&system, &mut seen);
+    system.clear();
     assert_walk(&system, &mut seen);
 }
 

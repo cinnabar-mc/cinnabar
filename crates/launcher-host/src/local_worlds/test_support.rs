@@ -459,6 +459,8 @@ pub(crate) struct FakeRunner {
     pub unclean: bool,
     /// Set when a start ran while an earlier instance was still alive.
     pub overlapped: std::sync::atomic::AtomicBool,
+    /// Reported once as the server's upgrade.
+    pub update_notice: Mutex<Option<String>>,
 }
 
 impl FakeRunner {
@@ -551,6 +553,10 @@ impl Runner for FakeRunner {
 
     fn host_grant(&self) -> HostGrant {
         self.host_grant.unwrap_or(HostGrant::WhenReady)
+    }
+
+    fn take_update_notice(&self) -> Option<String> {
+        lock(&self.update_notice).take()
     }
 }
 

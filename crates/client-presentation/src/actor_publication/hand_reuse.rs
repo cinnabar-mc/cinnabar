@@ -9,7 +9,7 @@ use super::hand::HandSource;
 use crate::presentation::{actors::ActorRigPresentation, equipment::ActorEquipmentInput};
 use chunk_pipeline::WorldStream;
 
-type AnimationKey = (u32, Option<u32>, u32, bool);
+type AnimationKey = (u32, Option<u32>, u32, bool, bool, Option<(u32, bool)>);
 
 /// Every input of a reusable source besides the frame fraction and the camera-space hand motion.
 #[derive(Debug)]
@@ -142,6 +142,8 @@ impl ReuseKey {
                         input.use_elapsed_ticks,
                         input.max_use_ticks,
                         input.hand_charged,
+                        input.off_hand,
+                        input.offhand_frame,
                     )
                 }),
             ),

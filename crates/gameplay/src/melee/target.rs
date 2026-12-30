@@ -100,6 +100,24 @@ pub fn pick_actor<'a>(
     )
 }
 
+/// Picks current simulation boxes, consulting passenger relationships only on ray hits.
+pub fn pick_world_actor(
+    world: &client_world::WorldAuthority,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<ActorHit> {
+    pick_observed_actors(
+        world
+            .remote_actors()
+            .map(|actor| (actor, world.pick_hit_boxes(actor))),
+        |actor| world.ride_allows_pick(actor),
+        origin,
+        direction,
+        reach,
+    )
+}
+
 /// Returns the nearest actor's persistent pick ID when it wins the current actor/block ray.
 pub fn actor_pick_unique_id(
     world: &client_world::WorldAuthority,
@@ -108,13 +126,7 @@ pub fn actor_pick_unique_id(
     range: TargetRange,
     block_distance: Option<f64>,
 ) -> Option<i64> {
-    let actor = pick_actor_by(
-        world.pick_candidates(),
-        |actor| world.pick_hit_boxes(actor),
-        origin,
-        direction,
-        f64::from(range.pick),
-    );
+    let actor = pick_world_actor(world, origin, direction, f64::from(range.pick));
     let Crosshair::Actor(hit) = classify(actor, block_distance, range) else {
         return None;
     };
@@ -194,34 +206,80 @@ pub(super) fn pick_placed_actor<'a, Boxes>(
 where
     Boxes: IntoIterator<Item = ([f32; 3], [f32; 3])>,
 {
+    nearest_intercept(
+        actors
+            .filter(|actor| can_pick(actor, origin))
+            .map(|actor| (actor, hit_boxes(actor))),
+        |_| true,
+        origin,
+        direction,
+        reach,
+    )
+}
+
+/// Picks ordered simulation boxes already paired with their actor. Only geometric hits need
+/// live admission checks. Rejected hits never occlude a later eligible actor.
+pub fn pick_observed_actors<'a, Boxes>(
+    actors: impl Iterator<Item = (&'a ActorSnapshot, Boxes)>,
+    eligible: impl Fn(&ActorSnapshot) -> bool,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<ActorHit>
+where
+    Boxes: IntoIterator<Item = Observed<([f32; 3], [f32; 3])>>,
+{
+    nearest_intercept(
+        actors.map(|(actor, boxes)| (actor, boxes.into_iter().map(Observed::into_inner))),
+        |actor| can_pick(actor, origin) && eligible(actor),
+        origin,
+        direction,
+        reach,
+    )
+}
+
+/// Inside exclusions use the current collision body even when the hit boxes are from a saved frame.
+fn can_pick(actor: &ActorSnapshot, origin: [f32; 3]) -> bool {
+    actor_is_pickable(actor)
+        && !(actor.is_unpickable_from_inside()
+            && actor.bounding_box().is_some_and(|(min, max)| {
+                (0..3).all(|axis| (min[axis]..=max[axis]).contains(&origin[axis]))
+            }))
+}
+
+/// Uses the first intersected box per actor and keeps actor order on equal squared distances.
+fn nearest_intercept<'a, Boxes>(
+    actors: impl Iterator<Item = (&'a ActorSnapshot, Boxes)>,
+    eligible: impl Fn(&ActorSnapshot) -> bool,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<ActorHit>
+where
+    Boxes: IntoIterator<Item = ([f32; 3], [f32; 3])>,
+{
     if !reach.is_finite() || reach < 0.0 {
         return None;
     }
     let direction = sim::normalize_direction(direction)?;
     let end = std::array::from_fn(|axis| origin[axis] + direction[axis] * reach as f32);
+    let bounds = segment_bounds(origin, end);
     actors
-        .filter(|actor| {
-            actor_is_pickable(actor)
-                && !(actor.is_unpickable_from_inside()
-                    && actor.bounding_box().is_some_and(|(min, max)| {
-                        (0..3).all(|axis| (min[axis]..=max[axis]).contains(&origin[axis]))
-                    }))
-        })
-        .filter_map(|actor| {
+        .filter_map(|(actor, boxes)| {
             let (point, _) =
-                pick_box_normalized(hit_boxes(actor), actor.entity_fact.pick_radius, origin, end)?;
+                pick_box_normalized(boxes, actor.entity_fact.pick_radius, origin, end, bounds)?;
+            if !eligible(actor) {
+                return None;
+            }
             let distance_squared = pick_distance_squared(origin, point);
-            Some((
-                ActorHit {
-                    runtime_id: actor.runtime_id,
-                    distance: f64::from(distance_squared.sqrt()),
-                    point,
-                },
-                distance_squared,
-            ))
+            Some((actor.runtime_id, point, distance_squared))
         })
-        .min_by(|(_, left), (_, right)| left.total_cmp(right))
-        .map(|(hit, _)| hit)
+        .min_by(|(_, _, left), (_, _, right)| left.total_cmp(right))
+        .map(|(runtime_id, point, squared)| ActorHit {
+            runtime_id,
+            point,
+            distance: f64::from(squared.sqrt()),
+        })
 }
 
 /// Measures an unclamped world-space block intercept with actor occlusion rounding.
@@ -369,7 +427,16 @@ fn pick_placed_box(
 ) -> Option<PickBoxHit> {
     let direction = sim::normalize_direction(direction)?;
     let end = std::array::from_fn(|axis| origin[axis] + direction[axis] * reach as f32);
-    pick_box_normalized(boxes, radius, origin, end)
+    pick_box_normalized(boxes, radius, origin, end, segment_bounds(origin, end))
+}
+
+/// Conservative per-axis extent for the float clipper. A rounded face fraction can reach
+/// one just beyond the endpoint, so reject only separations larger than twice the travel.
+fn segment_bounds(origin: [f32; 3], end: [f32; 3]) -> [[f32; 2]; 3] {
+    std::array::from_fn(|i| {
+        let extent = (end[i] - origin[i]).abs() * 2.0;
+        [origin[i] - extent, origin[i] + extent]
+    })
 }
 
 /// Clips a normalized pick segment against ordered boxes after single-precision inflation.
@@ -378,10 +445,14 @@ fn pick_box_normalized(
     radius: f32,
     origin: [f32; 3],
     end: [f32; 3],
+    bounds: [[f32; 2]; 3],
 ) -> Option<PickBoxHit> {
     boxes.into_iter().find_map(|(min, max)| {
         let min = min.map(|axis| axis - radius);
         let max = max.map(|axis| axis + radius);
+        if (0..3).any(|i| max[i] < bounds[i][0] || min[i] > bounds[i][1]) {
+            return None;
+        }
         let vector = |point: [f32; 3]| {
             sim::Vec3::new(
                 f64::from(point[0]),

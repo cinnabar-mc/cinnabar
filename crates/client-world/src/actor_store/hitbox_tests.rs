@@ -1,4 +1,4 @@
-use protocol_ids::ActorDataKey;
+use protocol_ids::{ActorDataKey, ActorFlag};
 use std::sync::Arc;
 
 use protocol::{ActorEvent, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadataValue};
@@ -347,6 +347,50 @@ fn pick_boxes_hold_the_completed_pose_while_presented_boxes_trail_it() {
     let feet = actor.interpolated_position(0.5).unwrap();
     let presented: Vec<_> = actor.hit_boxes_at(feet).into_inner().collect();
     assert_boxes_near(&presented, &[([10.5, 67.0, 20.5], [11.5, 69.0, 21.5])]);
+}
+
+#[test]
+fn miniature_boat_keeps_its_selection_box_without_supporting_players() {
+    let float = |key: ActorDataKey, value| ActorMetadata {
+        key: key.wire_value(),
+        value: ActorMetadataValue::Float(value),
+    };
+    let selection = ([-0.3, -0.9, -0.3], [0.3, 0.9, 0.3], [0.0, 0.9 - 0.375, 0.0]);
+    let ActorEvent::Spawn(mut event) = super::tests::entity_spawn(
+        8,
+        80,
+        "minecraft:boat",
+        Arc::from([
+            ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: ActorMetadataValue::Flags(1 << ActorFlag::Invisible.wire_value()),
+            },
+            float(ActorDataKey::Width, 0.6),
+            float(ActorDataKey::Height, 1.8),
+            float(ActorDataKey::Scale, 0.000_001),
+            hitbox_compound(&[selection]),
+        ]),
+    ) else {
+        unreachable!();
+    };
+    event.position = [0.0, 64.375, 0.0];
+    let mut store = ActorStore::new(1, 0);
+    store.apply(1, 1, ActorEvent::Spawn(event));
+    let selected = [([-0.3, 64.0, -0.3], [0.3, 65.8, 0.3])];
+
+    assert_boxes_near(&boxes(&store), &selected);
+    let colliders = store.movement_collider_snapshot(0, 0);
+    assert!(colliders.is_empty(), "{colliders:?}");
+
+    update(&mut store, 2, float(ActorDataKey::Scale, 0.5));
+    let restored = store.movement_collider_snapshot(0, 0);
+    assert_eq!(restored.len(), 1);
+    assert!(restored[0].collidable);
+    assert_boxes_near(
+        &[restored[0].bounds],
+        &[([-0.15, 64.0, -0.15], [0.15, 64.9, 0.15])],
+    );
+    assert_boxes_near(&boxes(&store), &selected);
 }
 
 #[test]

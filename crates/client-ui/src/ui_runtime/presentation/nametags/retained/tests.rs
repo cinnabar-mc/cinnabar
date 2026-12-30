@@ -117,8 +117,7 @@ fn a_missed_crowd_leaves_every_retained_label_in_place() {
 #[test]
 fn a_new_contributor_frame_invalidates_only_the_styled_scene() {
     let mut tag = anchor("Player\nScore");
-    tag.set_cinnabar_badge(true);
-    tag.set_contributor_frame(Some(0));
+    tag.set_badge(Some(Badge::Contributor), 0);
     let mut atlas = NametagAtlas::default();
     let font = ui_engine::test_support::fixture_font();
     let mut cache = Quads::default();
@@ -130,7 +129,7 @@ fn a_new_contributor_frame_invalidates_only_the_styled_scene() {
             .unwrap(),
         first
     );
-    tag.set_contributor_frame(Some(1));
+    tag.set_badge(Some(Badge::Contributor), 1);
     assert!(
         cache
             .place(std::slice::from_ref(&tag), &appearance(), &mut atlas)

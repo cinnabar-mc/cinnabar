@@ -107,3 +107,31 @@ fn additive_indices_form_one_contiguous_run_in_view_depth_order() {
     indices.sort_by(|&a, &b| z(a).total_cmp(&z(b)));
     assert_eq!(indices, [0, 1, 2, 3, 4, 5]);
 }
+
+#[test]
+fn retained_depth_order_rechecks_camera_turns_and_emission_ties() {
+    let mut system = ParticleSystem::default();
+    let effect = EFFECT.replace("particles_alpha", "particles_blend");
+    assert!(system.register_effect(effect.as_bytes()));
+    for x in [-0.5, 0.5] {
+        system.spawn(&SpawnRequest {
+            effect: "minecraft:quad".into(),
+            position: [x, 0.0, -4.0],
+            ..Default::default()
+        });
+    }
+    system.tick(0.02, &EmptyWorld);
+    for (turn, first) in [
+        (0.1, 0.5),
+        (0.2, 0.5),
+        (0.0, -0.5),
+        (-0.1, -0.5),
+        (0.1, 0.5),
+    ] {
+        let mut camera = view();
+        camera.forward = [turn, 0.0, -1.0];
+        let lists = system.build_draw(&camera, &EmptyWorld);
+        assert_eq!(lists.blend.len(), 2);
+        assert_eq!(lists.blend[0].center_light[0], first);
+    }
+}
