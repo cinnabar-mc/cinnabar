@@ -23,12 +23,15 @@ use windows_sys::Win32::{
 pub(crate) struct NativeCaptureReady(pub bool);
 
 #[derive(Default)]
-struct NativeBinding(Option<(HWND, RawHandleWrapper)>);
+struct NativeBinding {
+    window: Option<(HWND, RawHandleWrapper)>,
+    paint_only: bool,
+}
 
 impl Drop for NativeBinding {
     /// Removes the callback while the retained native window is still alive.
     fn drop(&mut self) {
-        if let Some((window, _)) = &self.0 {
+        if let Some((window, _)) = &self.window {
             // SAFETY: The retained handle keeps the window alive on its own thread.
             unsafe {
                 RemoveWindowSubclass(*window, Some(focus_proc), focus_proc as *const () as usize);
@@ -51,9 +54,6 @@ fn bind(
     mut binding: NonSendMut<NativeBinding>,
     mut ready: ResMut<NativeCaptureReady>,
 ) {
-    if driven.is_some() || binding.0.is_some() {
-        return;
-    }
     let Ok(raw) = windows.single() else {
         return;
     };
@@ -61,16 +61,32 @@ fn bind(
         return;
     };
     let window = handle.hwnd.get() as HWND;
-    // SAFETY: These queries only read window state.
-    let focus = unsafe {
-        NativeFocus::new(
-            GetActiveWindow() == window,
-            GetFocus() == window,
-            IsIconic(window) != 0,
-        )
+    let paint_only = driven.is_some();
+    if binding
+        .window
+        .as_ref()
+        .is_some_and(|(bound, _)| *bound == window)
+    {
+        if binding.paint_only == paint_only {
+            return;
+        }
+    } else {
+        *binding = NativeBinding::default();
+    }
+    let focus = if paint_only {
+        NativeFocus::PAINT_ONLY
+    } else {
+        // SAFETY: These queries only read window state.
+        unsafe {
+            NativeFocus::new(
+                GetActiveWindow() == window,
+                GetFocus() == window,
+                IsIconic(window) != 0,
+            )
+        }
     };
     // SAFETY: This runs on the event-loop thread, which owns the live window.
-    ready.0 = unsafe {
+    let installed = unsafe {
         SetWindowSubclass(
             window,
             Some(focus_proc),
@@ -78,13 +94,15 @@ fn bind(
             focus.0,
         ) != 0
     };
-    if !ready.0 {
+    ready.0 = installed && !paint_only;
+    if !installed {
         error!(
             "could not install native cursor focus handler: {}",
             std::io::Error::last_os_error()
         );
     }
-    binding.0 = Some((window, raw.clone()));
+    binding.window = Some((window, raw.clone()));
+    binding.paint_only = paint_only;
 }
 
 /// Releases desktop ownership once, inside the first native input-loss notification.
@@ -103,9 +121,9 @@ unsafe extern "system" fn focus_proc(
         WM_SIZE => Some((4, wparam == SIZE_MINIMIZED as usize)),
         _ => None,
     };
-    if let Some((bit, enabled)) = change {
-        let mut focus = NativeFocus(data);
-        let release = focus.change(bit, enabled);
+    if let Some((bit, enabled)) = change
+        && let Some((focus, release)) = NativeFocus(data).transition(bit, enabled)
+    {
         // Store the transition before ReleaseCapture can synchronously send another message.
         // SAFETY: Windows passed this live window and the ID `bind` registered.
         unsafe {
@@ -135,5 +153,8 @@ unsafe extern "system" fn focus_proc(
         }
     }
     // SAFETY: These are the unchanged arguments Windows passed to this callback.
-    unsafe { DefSubclassProc(window, message, wparam, lparam) }
+    let result = unsafe { DefSubclassProc(window, message, wparam, lparam) };
+    // SAFETY: The same event-loop thread handles paint after forwarding each message once.
+    unsafe { super::pointer_paint::after_message(window, message) };
+    result
 }

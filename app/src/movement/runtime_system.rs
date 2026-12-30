@@ -220,32 +220,33 @@ pub(crate) fn advance_local_physics(
     );
     // The client gets the player off a mount it places them beside before the frame's ticks;
     // the server moves riders off any other mount once it has the request.
-    let server_places_dismount = !frame.facts.client_places_dismount();
-    let interactions = gameplay::movement::SeatedInteractions {
-        attack_pressed: input.phase(Action::Attack).pressed,
-        attack_queued: interaction
-            .melee
-            .as_deref()
-            .is_some_and(|melee| melee.press_pending() || melee.has_queued_work(&movement_ticker)),
-        item_release: interaction
-            .item_use
-            .as_deref()
-            .is_some_and(|item_use| item_use.has_pending_release()),
-        block_use: interaction
-            .block_use
-            .as_deref()
-            .is_some_and(|block_use| block_use.press_pending()),
-    };
-    let got_off = network.as_deref().is_some_and(|network| {
-        locals.leave_mount(
-            &mut frame,
-            &mut physics,
-            &movement_ticker,
-            &world,
-            interactions,
-            |packet| network.send_inventory_packets(vec![packet]),
-        )
-    });
+    let riding = frame.facts.ride.is_some();
+    let server_places_dismount = riding && !frame.facts.client_places_dismount();
+    let got_off = riding
+        && network.as_deref().is_some_and(|network| {
+            let interactions = gameplay::movement::SeatedInteractions {
+                attack_pressed: input.phase(Action::Attack).pressed,
+                attack_queued: interaction.melee.as_deref().is_some_and(|melee| {
+                    melee.press_pending() || melee.has_queued_work(&movement_ticker)
+                }),
+                item_release: interaction
+                    .item_use
+                    .as_deref()
+                    .is_some_and(|item_use| item_use.has_pending_release()),
+                block_use: interaction
+                    .block_use
+                    .as_deref()
+                    .is_some_and(|block_use| block_use.press_pending()),
+            };
+            locals.leave_mount(
+                &mut frame,
+                &mut physics,
+                &movement_ticker,
+                &world,
+                interactions,
+                |packet| network.send_inventory_packets(vec![packet]),
+            )
+        });
     let world = if got_off {
         drop(world);
         let Some(world) = leave_local_mount(&mut client_world, &collisions, &physics) else {
@@ -282,7 +283,10 @@ pub(crate) fn advance_local_physics(
 /// [`gameplay::movement::frame_simulates_tick`] and the movement system both read that
 /// decision. The caller runs it before anything consumes tick-bound pick or item-use state.
 pub(crate) fn decide_frame_ticks(world: &mut bevy::prelude::World) {
-    if !world.contains_resource::<LocomotionState>() {
+    if !world
+        .get_resource::<LocomotionState>()
+        .is_some_and(|state| state.needs_tick_decision())
+    {
         return;
     }
     world.resource_scope(|world, mut locals: bevy::prelude::Mut<LocomotionState>| {

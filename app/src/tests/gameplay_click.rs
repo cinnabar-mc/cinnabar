@@ -41,6 +41,7 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
     configure_client_frame_schedule(&mut app);
     // The production RawInput/SemanticSample/UiAuthority/SemanticFinalize registrations.
     app.add_message::<bevy::input::mouse::MouseWheel>()
+        .add_message::<bevy::input::keyboard::KeyboardFocusLost>()
         .init_resource::<client_shell::ui_resources::FrameInputOwner>()
         .add_systems(
             Update,
@@ -62,7 +63,7 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
                 drive_chat_ui_actions,
                 drain_inventory_authority,
                 drive_chat_keyboard_input,
-                drive_menu_input,
+                drive_menu_input.run_if(client_shell::input_activity::menu_input_due),
                 drive_inventory_ui_actions,
                 // Connection and store drivers own no input and are left out.
                 client_shell::menu::screen_focus::publish_screen_focus,
@@ -146,6 +147,28 @@ fn click_phase(app: &mut App) -> semantic_input::ActionPhase {
 fn a_gameplay_click_reaches_attack_only_without_a_menu() {
     assert!(click_phase(&mut gameplay_app(false)).pressed);
     assert!(!click_phase(&mut gameplay_app(true)).pressed);
+}
+
+#[test]
+fn quiet_frames_keep_mouse_look_and_wake_the_menu_on_input() {
+    use bevy::input::keyboard::KeyCode;
+    let mut app = gameplay_app(false);
+    for _ in 0..4 {
+        app.update();
+    }
+    app.world_mut()
+        .resource_mut::<AccumulatedMouseMotion>()
+        .delta = bevy::math::Vec2::new(12.0, -3.0);
+    app.update();
+    assert_ne!(
+        app.world().resource::<SemanticInputSnapshot>().look_delta(),
+        [0.0; 2]
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    app.update();
+    assert!(app.world().resource::<MenuRuntime>().is_visible());
 }
 
 #[test]

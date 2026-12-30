@@ -623,6 +623,18 @@ pub(crate) fn attack_cue(
     }
 }
 
+/// Swing history reads the selected item's duration only for ticks in this frame.
+pub(crate) fn history_swing_duration(
+    effects: &LocalMovementEffectTimeline,
+    player: &client_state::PlayerRuntime,
+    world: &ClientWorld,
+) -> Option<u32> {
+    if effects.recent_tick_count() == 0 {
+        return None;
+    }
+    selected_attack_timing(player, world)?.swing_duration_ticks
+}
+
 /// Resolves selected-item component facts through the admitted registry and active catalog.
 pub(crate) fn selected_attack_timing<'a>(
     player: &client_state::PlayerRuntime,

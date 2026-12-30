@@ -327,12 +327,6 @@ pub(super) fn drive_mod(
         captured && !absorbed,
     );
     let chat_events = std::mem::take(&mut extension.chat_events);
-    let previous_cues = cues.as_ref().map_or_else(Vec::new, |feed| feed.0.clone());
-    let registrations: Vec<_> = extension
-        .metadata
-        .iter()
-        .map(|metadata| metadata.registration.clone())
-        .collect();
     let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
     let world_observation = gameplay.world_observation(&ui);
@@ -409,7 +403,7 @@ pub(super) fn drive_mod(
             pressed,
             controls: &controls,
             native_editing,
-            previous_cues: &previous_cues,
+            previous_cues: cues.as_ref().map_or(&[], |feed| feed.0.as_slice()),
             player_state: player_state.as_ref(),
             world_observation: world_observation.as_ref(),
             fps,
@@ -450,7 +444,7 @@ pub(super) fn drive_mod(
     let mut callback_failed = !callback_failures.is_empty();
     for (index, error) in callback_failures {
         if !extension.hosts.host(index).is_active()
-            && let Some(registered) = &registrations[index]
+            && let Some(registered) = &extension.metadata[index].registration
             && let Some(watcher) = watcher.as_ref()
         {
             watcher.quarantine(&registered.entry, error.clone());
@@ -542,7 +536,7 @@ pub(super) fn drive_mod(
     }
     if let Some((index, error)) = filter_error {
         callback_failed = true;
-        if let Some(registered) = &registrations[index]
+        if let Some(registered) = &extension.metadata[index].registration
             && let Some(watcher) = watcher.as_ref()
         {
             watcher.quarantine(&registered.entry, error.clone());

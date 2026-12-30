@@ -10,6 +10,10 @@ use crate::ui_runtime::idle_screens::{IdleScreenReaders, screen_readers_due};
 #[derive(bevy::prelude::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct OrdinaryInputSet;
 
+/// World carriers are installed atomically at startup or in Last, never between ingress readers.
+#[derive(bevy::prelude::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct WorldIngress;
+
 /// The production registration of the in-world inventory key, off-hand swap and held-book
 /// readers. They stay out of `RawInputReaders`: a world tap presses Use a few frames after its
 /// finger lifts, on a frame that may carry no raw input, and the reader must still see that press.
@@ -26,9 +30,20 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
     app.init_resource::<crate::ui_runtime::touch_pointer::UiTouchStarts>();
     if launcher::TOUCH_PRIMARY {
         crate::platform_devices::configure_hybrid_input(app);
+        app.add_systems(
+            bevy::prelude::PreUpdate,
+            crate::ui_runtime::touch_pointer::emulate_ui_pointer
+                .after(bevy::window::WindowEventSystems)
+                .before(bevy::input::InputSystems),
+        );
     }
     if cfg!(target_os = "android") {
         crate::platform_devices::configure_android_devices(app);
+        app.add_systems(
+            bevy::prelude::PreUpdate,
+            crate::ui_runtime::platform_back::press_mouse_back_for_platform_back
+                .after(bevy::input::InputSystems),
+        );
     }
     app.add_systems(
         bevy::prelude::Startup,
@@ -53,18 +68,13 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
             .chain()
             .in_set(ClientFrameSet::RawInput),
     )
-    .add_systems(
-        bevy::prelude::PreUpdate,
-        crate::ui_runtime::touch_pointer::emulate_ui_pointer
-            .after(bevy::window::WindowEventSystems)
-            .before(bevy::input::InputSystems)
-            .run_if(|| launcher::TOUCH_PRIMARY),
-    )
-    .add_systems(
-        bevy::prelude::PreUpdate,
-        crate::ui_runtime::platform_back::press_mouse_back_for_platform_back
-            .after(bevy::input::InputSystems)
-            .run_if(|| cfg!(target_os = "android")),
+    .configure_sets(
+        Update,
+        WorldIngress.run_if(
+            bevy::prelude::resource_exists::<
+                client_interaction::movement::PhysicsCollisionRegistries,
+            >,
+        ),
     )
     .add_systems(
         Update,
@@ -125,11 +135,7 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
     .add_systems(
         Update,
         reconcile_world_stream_before_physics
-            .run_if(
-                bevy::prelude::resource_exists::<
-                    client_interaction::movement::PhysicsCollisionRegistries,
-                >,
-            )
+            .in_set(WorldIngress)
             .after(receive_network_events)
             .before(drain_committed_ui_before_authority)
             .before(ClientFrameSet::UiAuthority)
@@ -145,11 +151,7 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
     .add_systems(
         Update,
         advance_dimension_transfer
-            .run_if(
-                bevy::prelude::resource_exists::<
-                    client_interaction::movement::PhysicsCollisionRegistries,
-                >,
-            )
+            .in_set(WorldIngress)
             .after(reconcile_world_stream_before_physics)
             .after(ClientFrameSet::UiAuthority)
             .before(ClientFrameSet::SemanticFinalize),
@@ -157,11 +159,7 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
     .add_systems(
         Update,
         drain_committed_ui_before_authority
-            .run_if(
-                bevy::prelude::resource_exists::<
-                    client_interaction::movement::PhysicsCollisionRegistries,
-                >,
-            )
+            .in_set(WorldIngress)
             .after(reconcile_world_stream_before_physics)
             .before(ClientFrameSet::UiAuthority),
     )

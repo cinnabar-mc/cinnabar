@@ -93,6 +93,14 @@ pub(crate) fn drive_world_stream(
         ..
     } = state;
     let active_session = client_world.stream().map(WorldStream::terrain_generation);
+    // After disconnect, retire the last terrain generation and any remaining crack
+    // snapshot once. Mutably borrowing an idle UI runtime would force a menu rebuild.
+    if active_session.is_none()
+        && rendered_session.is_none()
+        && ui_runtime.block_crack_snapshot().is_none()
+    {
+        return;
+    }
     if synchronize_terrain_generation(
         &mut rendered_session,
         active_session,
