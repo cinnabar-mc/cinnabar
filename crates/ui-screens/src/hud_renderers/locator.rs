@@ -93,6 +93,12 @@ fn project(view: LocatorView, position: [f32; 3]) -> Option<(f32, i8)> {
     ))
 }
 
+/// Native icon extent in GUI px: the server scale sizes a five-unit icon plus any bar height
+/// above three units, independent of the source texture's base size.
+fn icon_extent(size: f32, bar_height: f32) -> f32 {
+    size * 5.0 + (bar_height - 3.0).max(0.0)
+}
+
 /// Draws the background and markers at the inherited position, scale, alpha and clip.
 pub(super) fn paint(
     canvas: &mut Canvas<'_>,
@@ -126,21 +132,20 @@ pub(super) fn paint(
             }
         }
     }
+    let bar_height = (dest[3] - dest[1]) / px;
     for marker in &paint.markers {
         let Some((fraction, arrow)) = project(paint.view, marker.position) else {
             continue;
         };
         let texture = marker.texture.as_deref().unwrap_or(DOT);
-        let Some(meta) = canvas.textures().texture(texture) else {
+        if canvas.textures().texture(texture).is_none() {
             continue;
-        };
-        let size = marker
-            .size
-            .unwrap_or_else(|| meta.base_size.map(|side| side as f32));
+        }
+        let size = marker.size.unwrap_or([1.0; 2]);
         if !size.iter().all(|side| side.is_finite() && *side > 0.0) {
             continue;
         }
-        let [width, height] = size.map(|side| side * px);
+        let [width, height] = size.map(|side| icon_extent(side, bar_height) * px);
         let center = dest[0] + width * 0.5 + fraction * ((dest[2] - dest[0]) - width).max(0.0);
         let top = (dest[1] + dest[3] - height) * 0.5;
         paint_sprite(
@@ -233,5 +238,16 @@ mod tests {
             ),
             Some((0.5, -1))
         );
+    }
+
+    #[test]
+    fn distance_dot_extents_scale_from_the_bar_height() {
+        assert_eq!(icon_extent(1.0, 5.0), 7.0);
+        assert_eq!(icon_extent(0.6, 5.0), 5.0);
+        assert_eq!(icon_extent(0.2, 5.0), 3.0);
+        assert_eq!(icon_extent(0.5, 5.0), 4.5);
+        assert_eq!(icon_extent(2.0, 5.0), 12.0);
+        assert_eq!(icon_extent(1.0, 8.0), 10.0);
+        assert_eq!(icon_extent(1.0, 2.0), 5.0);
     }
 }
