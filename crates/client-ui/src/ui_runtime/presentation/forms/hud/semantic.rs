@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use json_ui::{Catalog, HudChanges, HudModel, HudSlot, HudTitle, Timed};
+use json_ui::{Catalog, HudChanges, HudModel, HudSlot, HudText, HudTitle, Timed};
 use launcher::menu::settings_options::{SettingId, SettingsOptions};
-use ui::{BossBarView, IconRef, TimedText};
+use ui::{BossBarView, IconRef, MAX_SHOWN_BOSS_BARS, TimedText};
 use ui_screens::text::bounded_text;
 
 use super::super::super::{HudFrame, bounded_visible_text, resolve_chat_line};
-use super::{ITEM_NAME_MILLIS, MAX_BOSS_BARS, MAX_CHAT_LINES, popups_allowed};
+use super::{ITEM_NAME_MILLIS, MAX_CHAT_LINES, popups_allowed};
 use crate::ui_runtime::{Translator, UiRuntime, presentation::frame_clock::FrameClock};
 
 mod components;
@@ -21,12 +21,25 @@ fn hud_durability(player: &player_state::PlayerState, durability: Option<f32>) -
         .filter(|_| player.facts.player_game_mode() != Some(protocol::PlayerGameMode::Creative))
 }
 
+/// A refresh precedes a fallible paint. Only the first layout gets the timer fallback.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LayoutState {
+    #[default]
+    Initial,
+    Painted,
+    Invalidated,
+}
+
 /// The current HUD model and the exact icon table its item references index.
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct SemanticHud {
     pub(super) model: HudModel,
+    pub(super) shown: super::shown::Cache,
+    /// The server texts readers follow across layouts, in [`HudText`] order.
+    pub(super) texts: [super::shown::Channel; 6],
     pub(in crate::ui_runtime::presentation) icons: Vec<IconRef>,
     session: Option<u64>,
+    pub(super) layout: LayoutState,
     catalog: Option<Arc<Catalog>>,
     language: [usize; 3],
     // Keep the language tables alive so their addresses cannot be reused under this key.
@@ -34,7 +47,7 @@ pub(in crate::ui_runtime::presentation) struct SemanticHud {
     chat_rows: Vec<u64>,
     chat_options: Option<(f64, char, char, bool)>,
     sidebar_key: Option<(u64, u64, bool)>,
-    bosses: Vec<BossBarView>,
+    pub(super) bosses: Vec<BossBarView>,
     world_text: components::WorldTextInput,
     /// Whether vanilla shows the position line this frame, ignoring a mod hiding it.
     position_shown: bool,
@@ -43,6 +56,15 @@ pub(in crate::ui_runtime::presentation) struct SemanticHud {
 }
 
 impl SemanticHud {
+    /// A session can supply a new model before its first layout succeeds.
+    pub(super) fn layout_for(&self, runtime: &UiRuntime) -> LayoutState {
+        if self.session == Some(runtime.session_id()) {
+            self.layout
+        } else {
+            LayoutState::Initial
+        }
+    }
+
     /// Whether vanilla showed the position line at the last refresh, ignoring a mod hiding it.
     pub(super) fn position_shown(&self) -> bool {
         self.position_shown
@@ -63,13 +85,22 @@ impl SemanticHud {
         hide_position: bool,
         catalog: &Arc<Catalog>,
     ) -> HudChanges {
-        let reset = self.session != Some(runtime.session_id())
+        let previous = self.layout_for(runtime);
+        self.layout = match previous {
+            LayoutState::Initial => LayoutState::Initial,
+            LayoutState::Painted | LayoutState::Invalidated => LayoutState::Invalidated,
+        };
+        // Repeat all bindings on retry, even if the model itself is unchanged.
+        let reset = previous != LayoutState::Painted
             || self
                 .catalog
                 .as_ref()
                 .is_none_or(|old| !Arc::ptr_eq(old, catalog));
         let language = runtime.text_generation();
         let language_changed = self.language != language;
+        if self.session != Some(runtime.session_id()) {
+            self.texts = Default::default();
+        }
         if reset {
             self.session = Some(runtime.session_id());
             self.catalog = Some(Arc::clone(catalog));
@@ -103,13 +134,13 @@ impl SemanticHud {
             || !runtime
                 .boss_bars()
                 .stacked_iter()
-                .take(MAX_BOSS_BARS)
+                .take(MAX_SHOWN_BOSS_BARS)
                 .eq(self.bosses.iter().cloned())
         {
             self.bosses = runtime
                 .boss_bars()
                 .stacked_iter()
-                .take(MAX_BOSS_BARS)
+                .take(MAX_SHOWN_BOSS_BARS)
                 .collect();
             self.model.boss_bars = self.bosses.iter().map(boss_model).collect();
             changes.boss_bars = true;
@@ -316,8 +347,11 @@ impl SemanticHud {
         frame: &HudFrame,
         clock: &FrameClock,
     ) -> bool {
+        for (channel, (_, latest)) in self.texts.iter_mut().zip(latest_texts(player, runtime)) {
+            channel.lay_out(latest.map(|(text, _)| text).filter(|text| !text.is_empty()));
+        }
         let visible = |text: &&TimedText| clock.before(text.expires_millis);
-        let popups = popups_allowed(player.facts.player_game_mode());
+        let [popup, jukebox] = popups(player, runtime);
         let title = runtime.hud().title().filter(visible);
         let subtitle = runtime.hud().subtitle().filter(visible);
         let mut changed = refresh_title(&mut self.model.title, title, subtitle);
@@ -342,10 +376,8 @@ impl SemanticHud {
         );
         changed |= refresh_timed(
             &mut self.model.jukebox_popup,
-            runtime
-                .hud()
-                .jukebox_popup()
-                .filter(|text| popups && visible(text))
+            jukebox
+                .filter(visible)
                 .map(|text| (text.text.as_ref(), text.started_millis)),
         );
         let item_name = runtime
@@ -354,15 +386,8 @@ impl SemanticHud {
             .zip(frame.selected_item_name.as_deref())
             .filter(|_| self.model.hotbar_visible && player.selected_hotbar_slot().is_some())
             .map(|(changed, name)| (bounded_visible_text(name), changed));
-        let popup = runtime
-            .hud()
-            .popup()
-            .filter(|text| popups && visible(text))
-            .filter(|text| {
-                runtime
-                    .selected_item_changed_millis()
-                    .is_none_or(|changed| text.started_millis >= changed)
-            })
+        let popup = popup
+            .filter(visible)
             .map(|text| (text.text.as_ref(), text.started_millis));
         changed |= refresh_timed(&mut self.model.popup, popup);
         changed |= refresh_timed(
@@ -462,6 +487,50 @@ impl SemanticHud {
     }
 }
 
+/// The popup and jukebox popup gameplay lets show: spectators see neither, and changing the
+/// selected item dismisses an earlier popup.
+pub(super) fn popups<'a>(
+    player: &player_state::PlayerState,
+    runtime: &'a UiRuntime,
+) -> [Option<&'a TimedText>; 2] {
+    if !popups_allowed(player.facts.player_game_mode()) {
+        return [None; 2];
+    }
+    let changed = runtime.selected_item_changed_millis();
+    let popup = runtime
+        .hud()
+        .popup_request()
+        .filter(|text| changed.is_none_or(|changed| text.started_millis >= changed));
+    [popup, runtime.hud().jukebox_popup_request()]
+}
+
+/// A server text and the millisecond its default timer ends.
+type LatestText<'a> = (&'a Arc<str>, u64);
+
+/// The latest text of each channel, in [`HudText`] order. An empty one still replaces the last.
+/// Packs may keep a label on the latest title after its own control is gone.
+pub(super) fn latest_texts<'a>(
+    player: &player_state::PlayerState,
+    runtime: &'a UiRuntime,
+) -> [(HudText, Option<LatestText<'a>>); 6] {
+    let hud = runtime.hud();
+    let [popup, jukebox] = popups(player, runtime);
+    let expires = |text: Option<&TimedText>| text.map_or(0, |text| text.expires_millis);
+    let request = |text: Option<&'a TimedText>| text.map(|text| (&text.text, text.expires_millis));
+    let title = hud.latest_title().map(|text| (text, expires(hud.title())));
+    let subtitle = hud
+        .latest_subtitle()
+        .map(|text| (text, expires(hud.subtitle())));
+    [
+        (HudText::Title, title),
+        (HudText::Subtitle, subtitle),
+        (HudText::ActionBar, request(hud.actionbar_request())),
+        (HudText::Tip, request(hud.tip_request())),
+        (HudText::Popup, request(popup)),
+        (HudText::JukeboxPopup, request(jukebox)),
+    ]
+}
+
 /// Replaces a cheap semantic value and reports whether its bindings need refreshing.
 fn replace<T: PartialEq>(value: &mut T, next: T) -> bool {
     if *value == next {
@@ -482,7 +551,7 @@ fn born(clock: &FrameClock, received_millis: u64) -> u64 {
 }
 
 /// Converts the HUD's millisecond clock to template seconds.
-fn seconds(millis: u64) -> f64 {
+pub(super) fn seconds(millis: u64) -> f64 {
     millis as f64 / 1_000.0
 }
 

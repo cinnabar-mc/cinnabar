@@ -26,7 +26,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 
 | Grant | Label | Admits |
 | --- | --- | --- |
-| `player_state` | Player status | `player-state` reads other than actor and player-head reads; also the `facts` interface |
+| `player_state` | Player status | The `facts` interface and all `player-state` reads except actor and player-head reads. Includes active HUD texts, boss bars and original server form content. |
 | `clock` | Clock | `clock.read-local-time` |
 | `environment` | Environment | Visual time and weather overrides, local fog suppression, hidden effect visuals, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |

@@ -342,6 +342,13 @@ summary = "Live acceptance of named body poses against the rendered frame is mis
 closes_when = "Compare pivots and axes with animated, scaled, baby, mounted, swimming and sneaking bodies, third-person skins and pack models far from the origin. Check culling, mask-only actors and life changes."
 
 [[gap]]
+id = "mod-api-display-observations"
+kind = "unverified"
+paths = ["crates/mod-host/src/display.rs", "app/src/modding/drive.rs"]
+summary = "Live acceptance of resolved HUD text, boss bars and active form reads across menus and world transitions is missing."
+closes_when = "A live component observes updates, expiry and dismissal, reads through a non-form menu and checks dimension and session changes without sending a response."
+
+[[gap]]
 id = "mod-api-player-heads"
 kind = "unverified"
 paths = ["crates/mod-ui/src/hud_surface/heads.rs", "crates/client-ui/src/ui_runtime/player_roster.rs"]

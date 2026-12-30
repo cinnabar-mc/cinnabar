@@ -185,7 +185,7 @@ impl<'a> FrameActors<'a> {
             return Ok(());
         }
         let rows = self.capture(hosts);
-        hosts.host_mut(index).observe_modules(rows)
+        hosts.host_mut(index).observe_event_actors(rows)
     }
 
     /// The rows for frame callbacks, or none once event callbacks stopped every reader.

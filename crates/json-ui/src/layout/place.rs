@@ -151,6 +151,18 @@ fn offset(
     offset
 }
 
+/// Whether layout may place the control by a size or offset animation. Paint moves an anchored one.
+pub(super) fn animates(control: &ResolvedControl) -> bool {
+    control
+        .properties
+        .get(GRAPH_KEY)
+        .and_then(|graph| AnimGraph::deserialize(graph).ok())
+        .is_some_and(|graph| {
+            graph.writes(AnimKind::Size)
+                || (graph.writes(AnimKind::Offset) && anchored_offset(control).is_none())
+        })
+}
+
 /// `use_anchored_offset`'s `#anchored_offset_value_x`/`_y` once either leaves
 /// zero; a centred control has none.
 fn anchored_offset(control: &ResolvedControl) -> Option<[f64; 2]> {
