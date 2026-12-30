@@ -23,6 +23,7 @@ pub(super) fn resident_transparent_allocation(
         has_transparent_liquid: true,
         depth_liquid_range: None,
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: identity.metadata_index,
     }
 }

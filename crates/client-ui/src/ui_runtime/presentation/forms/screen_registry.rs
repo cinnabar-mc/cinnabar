@@ -54,6 +54,11 @@ fn compose() -> ScreenRegistry {
     });
     catalog.layer_builtin(ui_screens::loading_screen::install_brand_layout);
     catalog.layer_builtin(ui_screens::disconnect_retry::install);
+    catalog.layer_builtin(ui_screens::emote_screen::install);
+    catalog.restore_before(ui_engine::engine::pack_catalog::CarrierRestore {
+        authored: ui_screens::emote_screen::replaced,
+        restore: ui_screens::emote_screen::uninstall,
+    });
     ui_screens::chat_screen::register(&mut registry);
     ui_screens::death_screen::register(&mut registry);
     oreui::OreUiScreen::register(&mut registry);

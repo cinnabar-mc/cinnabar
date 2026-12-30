@@ -287,6 +287,7 @@ fn mixed_allocation() -> GpuChunkAllocation {
         has_transparent_liquid: true,
         depth_liquid_range: Some(501..633),
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: 7,
     }
 }

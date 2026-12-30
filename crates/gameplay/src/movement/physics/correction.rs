@@ -87,7 +87,6 @@ impl LocalPhysicsController {
             corrections:
                 corrections @ PendingCorrections {
                     actor_position_pending: _,
-                    server_ground_pending: _,
                     writes: _,
                 },
             easing:
@@ -102,6 +101,7 @@ impl LocalPhysicsController {
             modes,
             last_environment,
             dimension_waiting: _,
+            waited_flags: _,
             held_controls,
             prediction_sync,
             vehicle: _,
@@ -210,6 +210,7 @@ impl LocalPhysicsController {
             let jump_edge_pending = self.jump.jump_edge_pending;
             let input_edges = self.input_edges;
             let modes = self.modes;
+            let waited_flags = std::mem::take(&mut self.waited_flags);
             // The spin and its counter, including one a server clear saved, are
             // flag state a spatial snap leaves alone.
             let spin = self.state.as_ref().map(|state| {
@@ -225,6 +226,8 @@ impl LocalPhysicsController {
             self.jump.jump_edge_pending = jump_edge_pending;
             self.input_edges = input_edges;
             self.modes = modes;
+            // The server can still repeat flags from before the snap.
+            self.waited_flags = waited_flags;
             self.posture.live_climber = previous_climber;
             if let (Some(state), Some(previous)) = (self.state.as_mut(), previous_state.as_ref()) {
                 state.keep_climber_contact(previous);
@@ -270,7 +273,7 @@ impl LocalPhysicsController {
             .as_ref()
             .expect("active correction checked for local state")
             .tick;
-        if tick > current_tick {
+        if tick > current_tick || !self.corrections.writes.follows_ride(tick) {
             return Err(PhysicsCorrectionError::NotRetained { tick });
         }
         if !self
@@ -301,6 +304,7 @@ impl LocalPhysicsController {
     ///
     /// The first frame starts from what it recorded and later ones from the replayed player,
     /// which becomes their record. A `correction` also becomes the reported position of `tick`.
+    /// No replay starts from a tick of a predicted ride or from before one.
     fn replay(
         &mut self,
         tick: u64,
@@ -313,6 +317,7 @@ impl LocalPhysicsController {
             .ok_or(PhysicsCorrectionError::NotRetained { tick })?
             .tick;
         if tick > newest
+            || !self.corrections.writes.follows_ride(tick)
             || !self
                 .retained
                 .sample_history
@@ -364,12 +369,11 @@ impl LocalPhysicsController {
         let prior_position = prior_state.as_ref().map(|state| state.position);
         let prior_sprinting = self.latest_sneak_sprint().map(|(_, sprinting)| sprinting);
         let prior_previous_position = self.view.previous_position;
-        // A target newer than the last tick has not started easing, so no replayed tick meets it.
-        let unstarted = self
-            .easing
-            .movement_lerp
-            .filter(movement_lerp::MovementLerp::is_retained);
-        let mut movement_lerp = self.easing.movement_lerp.filter(|_| unstarted.is_none());
+        // The replay takes up the ease its first tick started with. The live one stands.
+        let mut movement_lerp = controller_frames
+            .iter()
+            .find(|frame| frame.tick == tick + 1)
+            .and_then(|frame| frame.movement_lerp);
         let mut modes = start.modes;
         let mut movement_speed = start.speed;
         let mut eye = start.eye;
@@ -728,9 +732,6 @@ impl LocalPhysicsController {
         };
         self.retained.controller_history.truncate(first_frame);
         self.retained.controller_history.extend(controller_frames);
-        self.easing.movement_lerp = unstarted.or(movement_lerp);
-        // Replayed steps count down the turn too, and can end it before it lands.
-        self.easing.settle_aims();
         self.replayed_speed = Some(movement_speed);
         self.easing.network_height = network_height;
         // Without replayed ticks, no producer superseded the live size or its owner.
@@ -777,11 +778,6 @@ impl LocalPhysicsController {
         {
             position.apply(state);
             self.easing.network_height = Some(position.height);
-        }
-        if let (Some(on_ground), Some(state)) =
-            (self.corrections.server_ground_pending, self.state.as_mut())
-        {
-            state.on_ground = on_ground;
         }
         let state = self
             .state

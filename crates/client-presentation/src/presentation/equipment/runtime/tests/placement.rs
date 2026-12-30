@@ -72,7 +72,7 @@ fn a_following_placement_recomposes_without_copying_the_owners_skeleton() {
 #[test]
 fn held_body_reuses_equipment_and_rebinds_changed_inputs() {
     let (mut runtime, mut body, _) = block_fixture();
-    let map: ArmorBoneMap = Arc::from([Some(0)]);
+    let map: ArmorBoneMap = folded_armor::ArmorBones::authored([Some(0)]).into();
     let mut display = render_model::equipment::held_block_display_for_hand(false);
     let mut sample = |body: &ActorRigSubmission, display| {
         runtime.begin_frame();

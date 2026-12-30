@@ -116,7 +116,7 @@ exclude = ["crates/protocol/vendor/bedrock-protocol-1-26-70"]
 resolver = "3"
 
 [workspace.package]
-version = "0.4.5"
+version = "0.4.6"
 edition = "2024"
 rust-version = "1.100.0"
 
@@ -187,7 +187,8 @@ wit-component = "=0.247.0"
 wit-parser = "=0.247.0"
 
 
-# Keep Metal display-link delivery, bounded submissions and indirect validation on wgpu 31.0.1,
+# Keep Metal display-link delivery, asynchronous Immediate and Mailbox presentation, bounded
+# submissions and indirect validation on wgpu 31.0.1,
 # plus naga GLSL frontend fixes for Java shader packs: constant `?:` and indexing,
 # missing returns, scalar swizzles, atomics and barriers, SPIR-V `fma` NoContraction,
 # wrapping constant left shifts and standalone struct arrays with correct interface transfers.
@@ -214,13 +215,13 @@ wit-parser = "=0.247.0"
 minidump-writer = { git = "https://github.com/cinnabar-mc/minidump-writer", rev = "389d34092fb3323f2253010615eda402212e534f" }
 # Mobile input support; patches live on `cinnabar-v0.30`.
 winit = { git = "https://github.com/cinnabar-mc/winit", rev = "eeedd0616a1bb75077ab8e8ea41827ab1ffc0386" }
-naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "e9f3bcf486b943113f576a90651ba8cc7076a90e" }
-wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "e9f3bcf486b943113f576a90651ba8cc7076a90e" }
-wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "e9f3bcf486b943113f576a90651ba8cc7076a90e" }
-wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "e9f3bcf486b943113f576a90651ba8cc7076a90e" }
-wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "e9f3bcf486b943113f576a90651ba8cc7076a90e" }
+naga = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c2eddffec2ef344a64eb622016a8cbdd56a50da9" }
+wgpu = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c2eddffec2ef344a64eb622016a8cbdd56a50da9" }
+wgpu-core = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c2eddffec2ef344a64eb622016a8cbdd56a50da9" }
+wgpu-hal = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c2eddffec2ef344a64eb622016a8cbdd56a50da9" }
+wgpu-types = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c2eddffec2ef344a64eb622016a8cbdd56a50da9" }
 
-wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "e9f3bcf486b943113f576a90651ba8cc7076a90e" }
+wgpu-naga-bridge = { git = "https://github.com/cinnabar-mc/wgpu", rev = "c2eddffec2ef344a64eb622016a8cbdd56a50da9" }
 
 # Keep every Bevy crate on the same renderer fork revision. CI checks the locked graph.
 bevy = { git = "https://github.com/cinnabar-mc/bevy", rev = "9a6949e22f6f488a58794bc155914f469bae2c12" }

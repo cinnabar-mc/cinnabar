@@ -65,3 +65,49 @@ fn failed_growth_keeps_storage_without_publishing_partial_records() {
     assert!((0..8).any(|_| upload_records(&mut cull, &device, &queue).is_ok()));
     assert_eq!(cull.slot_count(), capacity + 11);
 }
+
+/// Each new buffer needs its own upload, including after an ambiguous failure.
+#[test]
+fn uniform_uploads_follow_phase_bytes_and_storage_lifetime() {
+    use CullPhase::{Early, Late};
+    use std::{cell::Cell, rc::Rc};
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let device = bevy::render::renderer::RenderDevice::from(device);
+    use crate::upload_staging::{BufferUploadStaging, FrameUploads};
+    let mut world = World::new();
+    world.insert_resource(BufferUploadStaging::new(&device));
+    world.insert_resource(device.clone());
+    world.insert_resource(RenderQueue::new(queue));
+    let mut state = bevy::ecs::system::SystemState::<FrameUploads>::new(&mut world);
+    let uploads = state.get(&world).unwrap();
+    let allocate = || CullStorage::new(device.wgpu_device(), 1, false);
+    let mut cull = GpuCull::new(&device, GpuCullSubmission::Fixed);
+    cull.install_storage(allocate());
+    let writes = Rc::new(Cell::new(0));
+    let count = writes.clone();
+    let _hook = crate::gpu_allocation::inject(move |_, _| {
+        count.set(count.get() + 1);
+        count.get() == 3
+    });
+    let view = CullViewUniform::default();
+    for phase in [Early, Late, Early, Late] {
+        cull.prepare_uniform(&uploads, phase, &view).unwrap();
+    }
+    assert_eq!(writes.get(), 2);
+    let mut changed = view;
+    changed.viewport[0] = -0.0;
+    assert!(cull.prepare_uniform(&uploads, Early, &changed).is_err());
+    cull.prepare_uniform(&uploads, Early, &view).unwrap();
+    cull.prepare_uniform(&uploads, Late, &view).unwrap();
+    assert_eq!(writes.get(), 4);
+    cull.prepare_uniform(&uploads, Early, &changed).unwrap();
+    cull.prepare_uniform(&uploads, Early, &changed).unwrap();
+    assert_eq!(writes.get(), 5);
+    cull.install_storage(allocate());
+    cull.prepare_uniform(&uploads, Early, &changed).unwrap();
+    assert_eq!(writes.get(), 6);
+    let stats = world.resource::<BufferUploadStaging>().stats();
+    // The injected failure is reported after its write, so the retry must overwrite it.
+    assert_eq!(stats.staged_writes, writes.get());
+    assert_eq!(stats.fallback_writes, 0);
+}

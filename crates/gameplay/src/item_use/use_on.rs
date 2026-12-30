@@ -10,13 +10,15 @@ impl ItemUseRuntime {
     /// Returns false and keeps the original timer if the same selection is already in use.
     pub fn start_use_on(
         &mut self,
+        hand: protocol::ItemUseHand,
         selection: FrozenMiningSelection,
         max_ticks: u32,
         slowdown: f64,
         tick: u64,
     ) -> bool {
         if self.active.as_ref().is_some_and(|active| {
-            active.selection.slot == selection.slot
+            active.hand == hand
+                && active.selection.slot == selection.slot
                 && active.selection.item.network_id() == selection.item.network_id()
         }) {
             return false;
@@ -26,6 +28,7 @@ impl ItemUseRuntime {
             self.stop_without_release();
         }
         self.active = Some(ActiveUse {
+            hand,
             selection,
             started_tick: tick,
             max_ticks,

@@ -84,6 +84,7 @@ struct Snapshot {
     /// Roster identifiers the API reports as Cinnabar players; replaced whole on change.
     cinnabar_players: Arc<std::collections::HashSet<String>>,
     cinnabar_contributors: Arc<std::collections::HashSet<String>>,
+    cinnabar_unverified: Arc<std::collections::HashSet<String>>,
     /// The `(session, revision)` roster last sent to the lookup worker.
     cinnabar_roster_key: Option<(u64, u64)>,
     account: Option<Account>,
@@ -293,6 +294,7 @@ impl LauncherAccount {
             if previous.map(|key| key.0) != Some(session) {
                 snapshot.cinnabar_players = Arc::default();
                 snapshot.cinnabar_contributors = Arc::default();
+                snapshot.cinnabar_unverified = Arc::default();
             }
             previous != key
         });
@@ -320,6 +322,11 @@ impl LauncherAccount {
     /// The reported players' XUIDs and UUIDs that belong to contributors.
     pub fn cinnabar_contributors(&self) -> Arc<std::collections::HashSet<String>> {
         self.with(|snapshot| Arc::clone(&snapshot.cinnabar_contributors))
+    }
+
+    /// The reported players' XUIDs and UUIDs whose build did not prove release CI made it.
+    pub fn cinnabar_unverified(&self) -> Arc<std::collections::HashSet<String>> {
+        self.with(|snapshot| Arc::clone(&snapshot.cinnabar_unverified))
     }
 
     /// The control endpoint directory this link polls.

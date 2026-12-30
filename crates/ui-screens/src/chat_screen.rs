@@ -103,7 +103,7 @@ pub struct ChatScreen {
     /// Logical px per virtual px, from the last frame.
     scale: f32,
     pointer: Option<UiPoint>,
-    /// The chat context, kept while the engine context, placement and input style stay.
+    /// The chat context, kept while the engine context, placement, input style and width stay.
     context: crate::hud_placement::PlacedContext<(crate::hud_placement::HudPlacement, bool, f64)>,
 }
 
@@ -174,18 +174,15 @@ impl ChatScreen {
         };
         self.history_revision = revision;
         let options = &self.settings.options;
-        let chat_width = 320.0 * options.chat_message_max_width();
         let context = self.context.get(
             engine.context(),
             (
                 crate::hud_placement::HudPlacement::from_settings(options),
                 options.bedrock_chat_input(),
-                chat_width,
+                options.chat_message_max_width(),
             ),
-            |base, (placement, bedrock, chat_width)| {
-                let base = placement
-                    .placed(base)
-                    .with_var("cinnabar_chat_width", serde_json::Value::from(chat_width));
+            |base, (placement, bedrock, width)| {
+                let base = crate::settings_chat::with_message_width(placement.placed(base), width);
                 crate::chat_position::with_input(base, bedrock)
             },
         );

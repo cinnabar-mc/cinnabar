@@ -304,8 +304,9 @@ fn switching_sessions_keeps_equipped_emotes_and_retires_playback() {
     let mut runtime = UiRuntime::new(1);
     runtime.emotes_mut().open();
     runtime.emotes_mut().change_emotes();
-    runtime.emotes_mut().activate_slot(0, 100);
     runtime.emotes_mut().activate_slot(2, 100);
+    runtime.emotes_mut().choose(0);
+    runtime.emotes_mut().change_emotes();
     runtime.emotes_mut().activate_slot(2, 100).unwrap();
     let slots = *runtime.emotes().slots();
     let revision = runtime.emotes().playback().unwrap().revision;

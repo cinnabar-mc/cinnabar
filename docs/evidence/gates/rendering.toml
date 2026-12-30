@@ -286,6 +286,30 @@ paths = ["crates/render/src/chunk/transparent"]
 summary = "Coalesced sorted water draws have no matched encoding-time or target-GPU measurement."
 closes_when = "A matched scene records both."
 
+[[gap]]
+id = "rendering-water-sheet"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/chunk/transparent/planar.rs"]
+summary = "Drawing a uniform ocean section as one sheet has no A/B frame timing on an RX 570."
+closes_when = "A matched ocean scene records the saving."
+
+[[gap]]
+id = "rendering-water-sheet-batches"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Instanced ocean tiles lack RX 570 frame and submission timings during steady views, turns and streaming."
+closes_when = "Matched runs compare draw counts, uploads and frame times against separate sheet draws."
+
+[[gap]]
+id = "rendering-water-sheet-comparison"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/liquid.wesl", "crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Single and batched ocean sheets have no version-matched retail comparison."
+closes_when = "Matched views above, below and across the surface agree with retail."
+
 # Far-from-spawn drawing and debug shapes
 [[gap]]
 id = "rendering-far-from-spawn"
@@ -495,6 +519,14 @@ gate = "P5.7-PARITY-PERF"
 paths = ["crates/render-model/src/frame_pacing.rs", "app/src/frame_pacing.rs"]
 summary = "Displayed cadence, input latency, reconfiguration stalls, macOS automatic VRR and fullscreen VSync-off cadence are unmeasured; hidden debug captures do not count."
 closes_when = "Displayed-frame captures on reference hardware pass."
+
+[[gap]]
+id = "rendering-reflex"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing/reflex.rs", "app/src/frame_pacing.rs"]
+summary = "NVIDIA Reflex pacing, marker timing and recovery after surface replacement lack DX12 and Vulkan hardware captures."
+closes_when = "Displayed runs compare input latency, frame intervals and driver markers with Reflex off, on and boosted, including FPS caps, VRR and resize."
 
 [[gap]]
 id = "rendering-refresh-hold-detection"
@@ -765,9 +797,9 @@ closes_when = "It fits in eight."
 [[gap]]
 id = "rendering-shader-pack-dx12"
 kind = "unverified"
-paths = ["crates/shaderpack/src/translate.rs"]
-summary = "DX12's integer-backed dot accumulation is unchecked for non-finite samples and only checked to flushing for subnormals."
-closes_when = "Hardware DX12 pack acceptance passes."
+paths = ["crates/render/src/shaderpack/loader.rs", "crates/shaderpack/src/transform/dot.rs"]
+summary = "Native dot products on DX12 GPUs have no frame-time or noise capture and may round twice, and WARP's integer-backed ones are unchecked for non-finite samples and only checked to flushing for subnormals."
+closes_when = "Hardware DX12 pack acceptance passes and WARP's integer-backed dots match on every sample."
 
 [[gap]]
 id = "rendering-shader-pack-transfers"

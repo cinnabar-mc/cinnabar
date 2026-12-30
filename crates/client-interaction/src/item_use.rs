@@ -1,4 +1,5 @@
 //! Bevy item-use authority and presentation observations.
+use assets::item_use::ItemUseAnimation::{Bow, Crossbow};
 use bevy::prelude::Resource;
 use chunk_pipeline::WorldStream;
 use client_ui::ui_runtime::UiRuntime;
@@ -82,16 +83,33 @@ impl ItemUseRuntime {
             .selected_stack()
             .map(|stack| stream.authority().item_use_profile(stack.network_id))
             .unwrap_or_default();
-        let firework = ui.local_offhand_stack(player_runtime).is_some_and(|stack| {
-            stream
-                .authority()
-                .item_use_profile(stack.network_id)
-                .projectile
-                == assets::item_use::ItemProjectileRole::Firework
+        let world = stream.authority();
+        let offhand = ui.local_offhand_stack(player_runtime);
+        let offhand_facts = offhand.map(|stack| world.item_use_profile(stack.network_id));
+        let firework = offhand_facts.is_some_and(|facts| {
+            facts.projectile == assets::item_use::ItemProjectileRole::Firework
+        });
+        let offhand_frame = offhand.zip(offhand_facts).and_then(|(stack, facts)| {
+            if !player_runtime.inventory.ledger().offhand_parity() {
+                return None;
+            }
+            let animation = facts.animation;
+            if !matches!(animation, Bow | Crossbow) {
+                return None;
+            }
+            let projectile = self
+                .offhand_projectile(player_runtime, stack)
+                .unwrap_or_else(|| {
+                    protocol::item_charged_projectile(&stack.extra_data)?;
+                    Some(world.canonical_item_stack(stack)?.charged_projectile_role)
+                });
+            let elapsed = use_elapsed_ticks.filter(|_| self.using_offhand());
+            let frame = held_animation_frame(animation, elapsed, max_use_ticks, projectile, false);
+            Some((frame, projectile.is_some()))
         });
         let animation_frame = held_animation_frame(
             use_facts.animation,
-            use_elapsed_ticks,
+            use_elapsed_ticks.filter(|_| !self.using_offhand()),
             max_use_ticks,
             projectile,
             firework,
@@ -99,11 +117,13 @@ impl ItemUseRuntime {
         actor_animation::AttachableAnimationInput {
             first_person: true,
             is_local_player: true,
+            off_hand: self.using_offhand(),
             frame_alpha,
             use_elapsed_ticks,
             max_use_ticks,
             hand_charged: charged,
             animation_frame,
+            offhand_frame,
             ..Default::default()
         }
     }

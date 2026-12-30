@@ -1,26 +1,260 @@
-//! Reset membership belongs to each registered setting.
+//! What each reset covers, and how one is taken back.
 
-use super::{SETTINGS_OPTIONS, SettingId, SettingsOptions};
+use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SettingsGroup {
-    Video,
-    Accessibility,
-    Audio,
-    Chat,
-    Discord,
+use super::{
+    OptionPreference, SETTINGS_OPTIONS, SettingDefinition, SettingId, SettingsOptions,
+    bindings::{EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, KEY_BINDINGS},
+    control_bindings::GAMEPAD_OFFSET,
+    layout::VideoTab,
+};
+use crate::menu::settings_sections::SettingSection;
+
+/// English reset text, which is also its localization key.
+pub mod text {
+    pub const MODIFIED: &str = "Modified";
+    pub const MODIFIED_COUNT: &str = "Modified (%1$s)";
+    pub const DONE: &str = "Reset to defaults: %1$s";
+    pub const UNDO: &str = "Undo";
+    pub const DISMISS: &str = "Dismiss";
+    pub const PAGE: &str = "Restore the settings on this page to their defaults.";
+    pub const KEEPS_MAPPINGS: &str =
+        "Restore this page's settings to their defaults. Mappings have their own reset.";
+    pub const KEEPS_PRIVACY: &str =
+        "Restore this page's settings to their defaults. Privacy choices stay as they are.";
+    pub const KEEPS_PACKS: &str =
+        "Restore this page's settings to their defaults. Your resource packs stay as they are.";
+    pub const VIDEO: &str =
+        "Restore every Video tab to its defaults. Appearance and Shaders stay as they are.";
+    pub const EVERYTHING: &str = "All settings";
+    pub const ALL: &str = "Reset all settings";
+    pub const ALL_DETAIL: &str = "Restore every setting, key and controller button. Privacy, Discord and update choices stay as they are.";
+    pub const ALL_QUESTION: &str = "Reset all settings?";
+    pub const ALL_CONSEQUENCE: &str = "Every setting, key and controller button returns to its default. Privacy, Discord and update choices, your language, favorites, macro commands and touch layouts stay as they are.";
 }
 
+/// `key`'s built-in French, the only language besides English our own settings text has.
+pub fn french(key: &str) -> Option<&'static str> {
+    Some(match key {
+        text::MODIFIED => "Modifiés",
+        text::MODIFIED_COUNT => "Modifiés (%1$s)",
+        text::DONE => "Valeurs par défaut rétablies : %1$s",
+        text::UNDO => "Annuler",
+        text::DISMISS => "Fermer",
+        text::PAGE => "Rétablir les valeurs par défaut des réglages de cette page.",
+        text::KEEPS_MAPPINGS => {
+            "Rétablir les valeurs par défaut des réglages de cette page. Les attributions ont leur propre réinitialisation."
+        }
+        text::KEEPS_PRIVACY => {
+            "Rétablir les valeurs par défaut des réglages de cette page. Les choix de confidentialité ne changent pas."
+        }
+        text::KEEPS_PACKS => {
+            "Rétablir les valeurs par défaut des réglages de cette page. Vos packs de ressources ne changent pas."
+        }
+        text::VIDEO => {
+            "Rétablir les valeurs par défaut de tous les onglets Vidéo. Apparence et Shaders ne changent pas."
+        }
+        text::EVERYTHING => "Tous les réglages",
+        text::ALL => "Réinitialiser tous les réglages",
+        text::ALL_DETAIL => {
+            "Rétablir tous les réglages, touches et boutons de manette. Les choix de confidentialité, de Discord et de mises à jour ne changent pas."
+        }
+        text::ALL_QUESTION => "Réinitialiser tous les réglages ?",
+        text::ALL_CONSEQUENCE => {
+            "Tous les réglages, touches et boutons de manette reprennent leur valeur par défaut. Vos choix de confidentialité, de Discord et de mises à jour, votre langue, vos favoris, vos commandes de macro et vos dispositions tactiles ne changent pas."
+        }
+        _ => return None,
+    })
+}
+
+/// Settings one reset restores. Membership follows the pages that show each setting.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettingsGroup {
+    /// One category's settings.
+    Section(SettingSection),
+    /// The settings of one Video tab.
+    VideoTab(VideoTab),
+    All,
+}
+
+/// Categories that only their own page resets, so that no other reset turns sharing back on or
+/// changes the release channel.
+const KEPT_SECTIONS: [SettingSection; 3] = [
+    SettingSection::Privacy,
+    SettingSection::Discord,
+    SettingSection::Updates,
+];
+
 impl SettingsGroup {
+    pub const VIDEO: Self = Self::Section(SettingSection::Video);
+    pub const APPEARANCE: Self = Self::Section(SettingSection::Appearance);
+    pub const ACCESSIBILITY: Self = Self::Section(SettingSection::Accessibility);
+    pub const AUDIO: Self = Self::Section(SettingSection::Sound);
+    pub const CHAT: Self = Self::Section(SettingSection::Chat);
+    pub const DISCORD: Self = Self::Section(SettingSection::Discord);
+
+    /// Whether `option` has a row on this group's page.
+    pub fn shows(self, option: &SettingDefinition) -> bool {
+        let mut panels = option.section.iter().map(|(panel, _)| panel);
+        match self {
+            Self::Section(section) => panels.any(|panel| panel.section() == section),
+            Self::VideoTab(tab) => panels.any(|panel| panel.video_tab() == Some(tab)),
+            Self::All => true,
+        }
+    }
+
+    /// Whether this group's reset restores `option`, which is every setting it shows but those
+    /// that also belong to one of the [`KEPT_SECTIONS`].
+    pub fn contains(self, option: &SettingDefinition) -> bool {
+        self.shows(option)
+            && KEPT_SECTIONS
+                .map(Self::Section)
+                .into_iter()
+                .all(|kept| self == kept || !kept.shows(option))
+    }
+
     /// Returns the settings restored by this group, in registry order.
-    pub fn options(self) -> impl Iterator<Item = &'static super::SettingDefinition> {
+    pub fn options(self) -> impl Iterator<Item = &'static SettingDefinition> {
         SETTINGS_OPTIONS
             .iter()
-            .filter(move |option| option.reset_group.contains(&self))
+            .filter(move |option| self.contains(option))
+    }
+}
+
+/// A reset that the player can undo.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reset {
+    Settings(SettingsGroup),
+    /// The controller's mappings, or the keyboard and mouse ones.
+    Mappings {
+        gamepad: bool,
+    },
+}
+
+impl Reset {
+    fn includes_mappings(self, gamepad: bool) -> bool {
+        match self {
+            Self::Settings(group) => group == SettingsGroup::All,
+            Self::Mappings { gamepad: device } => device == gamepad,
+        }
+    }
+
+    /// Whether it restores `id`.
+    pub fn restores(self, id: SettingId) -> bool {
+        matches!(self, Self::Settings(group) if group.contains(&id.definition()))
+    }
+
+    /// The page or list it restored, as an English caption or a catalog key.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Settings(SettingsGroup::Section(section)) => {
+                section.definition().tab_title.unwrap_or(section.title())
+            }
+            Self::Settings(SettingsGroup::VideoTab(tab)) => tab.label(),
+            Self::Settings(SettingsGroup::All) => text::EVERYTHING,
+            Self::Mappings { gamepad: false } => "menu.keyboardAndMouse.tab.mappings.title",
+            Self::Mappings { gamepad: true } => "menu.controller.tab.mappings.title",
+        }
+    }
+}
+
+/// An answer to the bar that offers to undo a reset.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UndoAction {
+    Undo,
+    Dismiss,
+}
+
+/// What one reset removed, so that undoing it restores exactly that.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Removed {
+    values: Vec<OptionPreference>,
+    /// Mappings are valid only as a device's whole set, so a device that lost any returns whole.
+    keys: Vec<(bool, BTreeMap<String, u16>)>,
+    /// The Graphics API revision before the reset, if the reset changed the API in use.
+    graphics_api_revision: Option<u64>,
+}
+
+impl Removed {
+    /// Whether the reset found every setting and mapping already at its default.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.keys.is_empty()
+    }
+
+    /// The saved choices it removed.
+    pub fn choices(&self) -> &[OptionPreference] {
+        &self.values
+    }
+
+    /// The Graphics API revision an undo returns to, if the reset changed the API in use.
+    pub fn graphics_api_revision(&self) -> Option<u64> {
+        self.graphics_api_revision
+    }
+}
+
+/// Row indices of one device's mappings, in display order.
+pub fn binding_rows(gamepad: bool) -> std::ops::Range<usize> {
+    if gamepad {
+        GAMEPAD_OFFSET..GAMEPAD_OFFSET + GAMEPAD_BINDINGS.len() + EXTRA_GAMEPAD.len()
+    } else {
+        0..KEY_BINDINGS.len() + EXTRA_KEYS.len()
     }
 }
 
 impl SettingsOptions {
+    /// Restores the defaults `reset` covers and returns what that removed.
+    pub fn reset(&mut self, reset: Reset) -> Removed {
+        let mut removed = Removed::default();
+        if let Reset::Settings(group) = reset {
+            let revision = self.graphics_api_revision;
+            removed.values = group
+                .options()
+                .filter_map(|option| self.option_preference(option.id.index()))
+                .filter(|preference| preference.value.is_some())
+                .collect();
+            self.reset_group(group);
+            removed.graphics_api_revision =
+                (self.graphics_api_revision != revision).then_some(revision);
+        }
+        for gamepad in [false, true] {
+            if reset.includes_mappings(gamepad) {
+                let before = self.keys.clone();
+                self.reset_bindings(gamepad);
+                let keys: BTreeMap<_, _> = before
+                    .into_iter()
+                    .filter(|(name, _)| !self.keys.contains_key(name))
+                    .collect();
+                if !keys.is_empty() {
+                    removed.keys.push((gamepad, keys));
+                }
+            }
+        }
+        removed
+    }
+
+    /// Puts back what a reset removed and keeps later edits to anything else. The Graphics API
+    /// revision returns too, so that no restart waits, unless the player chose an API since.
+    pub fn undo_reset(&mut self, removed: &Removed) {
+        let chosen = self.graphics_api();
+        for &preference in &removed.values {
+            self.restore_option_preference(preference);
+        }
+        for (gamepad, keys) in &removed.keys {
+            self.reset_bindings(*gamepad);
+            self.keys
+                .extend(keys.iter().map(|(name, code)| (name.clone(), *code)));
+        }
+        match removed.graphics_api_revision {
+            Some(before) if self.graphics_api_revision == before.wrapping_add(1) => {
+                self.graphics_api_revision = before;
+            }
+            _ if self.graphics_api() != chosen => {
+                self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
+            }
+            _ => {}
+        }
+    }
+
     /// Restores one group's defaults without changing bindings or unrelated settings.
     pub fn reset_group(&mut self, group: SettingsGroup) -> bool {
         let mut changed = false;
@@ -32,13 +266,11 @@ impl SettingsOptions {
 
     /// Removes the saved choice so the option follows its live default again.
     pub fn reset_one(&mut self, id: SettingId) -> bool {
-        let cleared = self.values.remove(id.name()).is_some();
-        if id == SettingId::GraphicsApi {
-            // Returning to Auto also restarts crash recovery.
+        if id == SettingId::GraphicsApi && self.graphics_api().is_some() {
+            // Returning to Auto also restarts crash recovery; a saved Auto is already there.
             self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
-            return true;
         }
-        cleared
+        self.values.remove(id.name()).is_some()
     }
 
     pub fn modified(&self, id: SettingId) -> bool {
@@ -49,12 +281,17 @@ impl SettingsOptions {
             .get(id.name())
             .is_some_and(|value| *value != self.option_default(&id.definition()))
     }
+
+    /// Whether command macro `slot` has a key or a command; neither has a default.
+    pub fn macro_modified(&self, slot: usize) -> bool {
+        self.macro_control(slot).is_some() || !self.macro_command(slot).is_empty()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::menu::settings_options::{SettingDefinition, SettingKind};
+    use crate::menu::settings_options::SettingKind;
 
     /// Changes a registry option without introducing another copy of its default.
     fn change(options: &mut SettingsOptions, id: SettingId) -> i32 {
@@ -72,6 +309,13 @@ mod tests {
         value
     }
 
+    /// As [`change`], skipping the settings that the host stores.
+    fn change_any(options: &mut SettingsOptions, option: &SettingDefinition) {
+        if !matches!(option.kind, SettingKind::Host) {
+            change(options, option.id);
+        }
+    }
+
     /// Saves and reloads the options as a restart would.
     fn reload(options: &SettingsOptions) -> SettingsOptions {
         SettingsOptions::decode(&serde_json::to_vec(options).unwrap()).unwrap()
@@ -80,7 +324,7 @@ mod tests {
     /// Render distance takes its default from the device and has its own coverage.
     #[test]
     fn explicit_defaults_outlive_a_default_change_until_reset() {
-        for option in SettingsGroup::Video.options().filter(|option| {
+        for option in SettingsGroup::VIDEO.options().filter(|option| {
             !matches!(option.kind, SettingKind::Host) && option.id != SettingId::RenderDistance
         }) {
             let mut options = SettingsOptions::default();
@@ -113,11 +357,11 @@ mod tests {
     #[test]
     fn every_group_reset_removes_its_saved_keys() {
         for group in [
-            SettingsGroup::Video,
-            SettingsGroup::Accessibility,
-            SettingsGroup::Audio,
-            SettingsGroup::Chat,
-            SettingsGroup::Discord,
+            SettingsGroup::VIDEO,
+            SettingsGroup::ACCESSIBILITY,
+            SettingsGroup::AUDIO,
+            SettingsGroup::CHAT,
+            SettingsGroup::DISCORD,
         ] {
             let mut options = SettingsOptions::default();
             for option in SETTINGS_OPTIONS {
@@ -182,17 +426,17 @@ mod tests {
     fn section_reset_restores_defaults_and_preserves_unrelated_settings() {
         for (group, member, unrelated) in [
             (
-                SettingsGroup::Video,
+                SettingsGroup::VIDEO,
                 SettingId::FieldOfView,
                 SettingId::MainVolume,
             ),
             (
-                SettingsGroup::Accessibility,
+                SettingsGroup::ACCESSIBILITY,
                 SettingId::HudTextBackgroundOpacity,
                 SettingId::FieldOfView,
             ),
             (
-                SettingsGroup::Audio,
+                SettingsGroup::AUDIO,
                 SettingId::MainVolume,
                 SettingId::ChatBackgroundOpacity,
             ),
@@ -245,5 +489,242 @@ mod tests {
             SettingsOptions::default().value(SettingId::Msaa)
         );
         assert!(!loaded.modified(SettingId::Msaa));
+    }
+
+    /// Reset All must not turn sharing back on or switch the release channel.
+    #[test]
+    fn resetting_everything_keeps_privacy_updates_and_personal_data() {
+        let mut options = SettingsOptions::default();
+        for option in SETTINGS_OPTIONS {
+            change_any(&mut options, option);
+        }
+        options.set_language("fr_FR");
+        options.toggle_favorite(SettingId::Gamma);
+        assert!(options.set_macro_command(0, "time set day"));
+        assert!(options.unbind_key(0));
+        let before = options.clone();
+        let defaults = SettingsOptions::default();
+        assert!(
+            !options
+                .reset(Reset::Settings(SettingsGroup::All))
+                .is_empty()
+        );
+        for option in SETTINGS_OPTIONS {
+            let kept = KEPT_SECTIONS
+                .iter()
+                .any(|section| SettingsGroup::Section(*section).shows(option));
+            let expected = if kept { &before } else { &defaults };
+            assert_eq!(
+                options.option_preference(option.id.index()),
+                expected.option_preference(option.id.index()),
+                "{:?}",
+                option.id
+            );
+        }
+        assert!(!options.key_modified(0));
+        assert_eq!(options.language(), Some("fr_FR"));
+        assert!(options.favorite(SettingId::Gamma));
+        assert_eq!(options.macro_command(0), "time set day");
+    }
+
+    /// Dark mode and the other Appearance settings once reset along with Video.
+    #[test]
+    fn video_and_appearance_reset_separately() {
+        for (group, other) in [
+            (SettingsGroup::VIDEO, SettingsGroup::APPEARANCE),
+            (SettingsGroup::APPEARANCE, SettingsGroup::VIDEO),
+        ] {
+            let mut options = SettingsOptions::default();
+            for option in group.options().chain(other.options()) {
+                change_any(&mut options, option);
+            }
+            let before = options.clone();
+            options.reset(Reset::Settings(group));
+            assert!(group.options().all(|option| !options.modified(option.id)));
+            assert!(other.options().count() > 1);
+            for option in other.options() {
+                assert_eq!(options.value(option.id), before.value(option.id));
+            }
+        }
+    }
+
+    /// General also shows the badge that tells others you use this client. Its reset once turned
+    /// that back on for a player who had opted out.
+    #[test]
+    fn only_privacy_resets_a_privacy_choice_shown_elsewhere() {
+        let id = SettingId::CinnabarVisible;
+        let general = SettingsGroup::Section(SettingSection::General);
+        assert!(general.shows(&id.definition()));
+        let mut options = SettingsOptions::default();
+        for id in [id, SettingId::PauseMenuOnFocusLost] {
+            change(&mut options, id);
+        }
+        let opted_out = options.value(id);
+        for group in [general, SettingsGroup::All] {
+            options.reset(Reset::Settings(group));
+            assert_eq!(options.value(id), opted_out, "{group:?}");
+        }
+        assert!(!options.modified(SettingId::PauseMenuOnFocusLost));
+        options.reset(Reset::Settings(SettingsGroup::Section(
+            SettingSection::Privacy,
+        )));
+        assert!(!options.modified(id));
+    }
+
+    /// Undo once cleared a device's mappings although the reset had found them at their defaults.
+    #[test]
+    fn undo_leaves_mappings_the_reset_did_not_touch() {
+        let mut options = SettingsOptions::default();
+        change(&mut options, SettingId::Gamma);
+        let removed = options.reset(Reset::Settings(SettingsGroup::All));
+        assert!(options.unbind_key(0));
+        let pad = super::super::BindingId::Jump.row(true).unwrap();
+        assert!(options.remap(pad, semantic_input::PhysicalControl::GamepadButton(3)));
+        let later = options.clone();
+        options.undo_reset(&removed);
+        assert!(options.modified(SettingId::Gamma));
+        for row in [0, pad] {
+            assert!(options.key_modified(row));
+            assert_eq!(options.key_control(row), later.key_control(row));
+        }
+    }
+
+    #[test]
+    fn a_video_tab_resets_only_what_it_shows() {
+        let mut options = SettingsOptions::default();
+        for id in [SettingId::FieldOfView, SettingId::MaxFramerate] {
+            change(&mut options, id);
+        }
+        options.reset(Reset::Settings(SettingsGroup::VideoTab(VideoTab::Camera)));
+        assert!(!options.modified(SettingId::FieldOfView));
+        assert!(options.modified(SettingId::MaxFramerate));
+    }
+
+    #[test]
+    fn undo_restores_the_exact_choices_and_keeps_later_edits() {
+        for reset in [
+            Reset::Settings(SettingsGroup::VIDEO),
+            Reset::Settings(SettingsGroup::All),
+            Reset::Mappings { gamepad: false },
+        ] {
+            let mut options = SettingsOptions::default();
+            change(&mut options, SettingId::FieldOfView);
+            // Saved but equal to its default, so only an exact undo keeps it a player choice.
+            options.set(
+                SettingId::Gamma.index(),
+                SettingId::Gamma.definition().default,
+            );
+            assert!(options.unbind_key(0));
+            let before = options.clone();
+            let removed = options.reset(reset);
+            assert!(!removed.is_empty(), "{reset:?}");
+            assert_ne!(options, before);
+            options.undo_reset(&removed);
+            assert_eq!(options, before, "{reset:?}");
+            let removed = options.reset(reset);
+            let volume = SettingId::DiscordPresence;
+            options.set(volume.index(), 0);
+            options.undo_reset(&removed);
+            assert_eq!(options.value(volume), 0, "{reset:?}");
+            assert_eq!(
+                options.value(SettingId::FieldOfView),
+                before.value(SettingId::FieldOfView)
+            );
+        }
+        let mut untouched = SettingsOptions::default();
+        assert!(
+            untouched
+                .reset(Reset::Settings(SettingsGroup::All))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn undoing_a_reset_leaves_the_restart_state_as_it_was() {
+        use crate::graphics_backend::{Backend, Platform};
+        use crate::menu::settings_options::restart::RendererState;
+        let api = SettingId::GraphicsApi.index();
+        let mut options = SettingsOptions::default();
+        options.set_platform(Platform::Windows);
+        options.set(api, Backend::Vulkan as i32 + 1);
+        let revision = options.graphics_api_revision();
+        let launch = RendererState::new(Backend::Vulkan, Some(Backend::Vulkan), revision, false);
+        let removed = options.reset(Reset::Settings(SettingsGroup::VIDEO));
+        assert!(options.pending_restart(&launch).is_some(), "back to Auto");
+        options.undo_reset(&removed);
+        assert_eq!(options.pending_restart(&launch), None);
+        assert_eq!(options.graphics_api_revision(), revision);
+        // An API chosen after the reset still waits for a restart when nothing replaces it.
+        options.reset_one(SettingId::GraphicsApi);
+        let launch =
+            RendererState::new(Backend::Dx12, None, options.graphics_api_revision(), false);
+        change(&mut options, SettingId::FieldOfView);
+        let removed = options.reset(Reset::Settings(SettingsGroup::VIDEO));
+        options.set(api, Backend::Vulkan as i32 + 1);
+        options.undo_reset(&removed);
+        assert!(options.pending_restart(&launch).is_some());
+    }
+
+    /// A second Video reset once advanced the revision, so undoing the first restarted recovery.
+    #[test]
+    fn a_reset_that_finds_nothing_leaves_the_earlier_undo_exact() {
+        use crate::graphics_backend::{Backend, Platform};
+        for choice in [0, Backend::Vulkan as i32 + 1] {
+            let mut options = SettingsOptions::default();
+            options.set_platform(Platform::Windows);
+            options.set(SettingId::GraphicsApi.index(), choice);
+            let before = options.clone();
+            let removed = options.reset(Reset::Settings(SettingsGroup::VIDEO));
+            let after = options.clone();
+            assert!(
+                options
+                    .reset(Reset::Settings(SettingsGroup::VIDEO))
+                    .is_empty()
+            );
+            assert_eq!(options, after, "{choice}");
+            options.undo_reset(&removed);
+            assert_eq!(options, before, "{choice}");
+        }
+    }
+
+    /// Recovery must see an API chosen after a reset, and then the Auto that undo returns to.
+    #[test]
+    fn undo_to_a_saved_auto_advances_past_a_later_api() {
+        use crate::graphics_backend::{Backend, Platform};
+        let api = SettingId::GraphicsApi.index();
+        let mut options = SettingsOptions::default();
+        options.set_platform(Platform::Windows);
+        options.set(api, 0);
+        let removed = options.reset(Reset::Settings(SettingsGroup::VIDEO));
+        options.set(api, Backend::Vulkan as i32 + 1);
+        let revision = options.graphics_api_revision();
+        options.undo_reset(&removed);
+        assert_eq!(options.graphics_api(), None);
+        assert_eq!(options.graphics_api_revision(), revision + 1);
+    }
+
+    #[test]
+    fn every_reset_text_has_french_with_the_same_values() {
+        for key in [
+            text::MODIFIED,
+            text::MODIFIED_COUNT,
+            text::DONE,
+            text::UNDO,
+            text::DISMISS,
+            text::PAGE,
+            text::KEEPS_MAPPINGS,
+            text::KEEPS_PRIVACY,
+            text::KEEPS_PACKS,
+            text::VIDEO,
+            text::EVERYTHING,
+            text::ALL,
+            text::ALL_DETAIL,
+            text::ALL_QUESTION,
+            text::ALL_CONSEQUENCE,
+        ] {
+            let french = french(key).unwrap();
+            assert_ne!(french, key);
+            assert_eq!(french.contains("%1$s"), key.contains("%1$s"), "{key}");
+        }
     }
 }

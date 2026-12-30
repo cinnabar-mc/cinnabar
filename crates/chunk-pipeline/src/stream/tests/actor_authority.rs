@@ -620,6 +620,7 @@ fn local_movement_authority_commits_in_fifo_order_and_accepts_zero_updates() {
                 dimension: 0,
                 movement: Some(value),
                 movement_received: true,
+                replacement: false,
                 underwater: None,
                 lava: None,
                 modifiers: client_world::MovementModifiers { air_drag: None, .. },
@@ -630,7 +631,7 @@ fn local_movement_authority_commits_in_fifo_order_and_accepts_zero_updates() {
 }
 
 #[test]
-fn movement_authority_skips_wrong_actor_dimension_and_invalid_values_then_clears_on_transfer() {
+fn movement_authority_skips_wrong_actor_dimension_and_invalid_values_and_survives_a_transfer() {
     let mut stream = WorldStream::new(WorldBootstrap {
         local_player_unique_id: 1,
         dimension: 0,
@@ -694,7 +695,7 @@ fn movement_authority_skips_wrong_actor_dimension_and_invalid_values_then_clears
             }),
         )
         .unwrap();
-    assert_eq!(stream.local_movement_speed(), None);
+    assert_eq!(stream.local_movement_speed(), Some(0.25));
 }
 
 #[test]

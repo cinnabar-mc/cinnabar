@@ -20,8 +20,13 @@ fn batched_requests_keep_ids_actions_and_filter_origins_separate_on_wire() {
     let second = consume(-5);
     let strings = [String::from("renamed")];
     let packet = item_stack_request_batch([
-        (-3, first.as_slice(), strings.as_slice()),
-        (-5, second.as_slice(), &[]),
+        (
+            -3,
+            first.as_slice(),
+            strings.as_slice(),
+            FilterTextOrigin::AnvilText,
+        ),
+        (-5, second.as_slice(), &[], FilterTextOrigin::AnvilText),
     ])
     .unwrap()
     .unwrap();
@@ -59,8 +64,8 @@ fn batched_requests_keep_ids_actions_and_filter_origins_separate_on_wire() {
 fn batch_preserves_prior_sparse_ids_without_admitting_future_ids() {
     let first = consume(-3);
     let packet = item_stack_request_batch([
-        (-3, first.as_slice(), &[][..]),
-        (-5, first.as_slice(), &[][..]),
+        (-3, first.as_slice(), &[][..], FilterTextOrigin::AnvilText),
+        (-5, first.as_slice(), &[][..], FilterTextOrigin::AnvilText),
     ])
     .unwrap()
     .unwrap();
@@ -75,8 +80,8 @@ fn batch_preserves_prior_sparse_ids_without_admitting_future_ids() {
     let future = consume(-5);
     assert!(
         item_stack_request_batch([
-            (-3, future.as_slice(), &[][..]),
-            (-5, future.as_slice(), &[][..])
+            (-3, future.as_slice(), &[][..], FilterTextOrigin::AnvilText),
+            (-5, future.as_slice(), &[][..], FilterTextOrigin::AnvilText)
         ])
         .is_err()
     );
@@ -85,4 +90,38 @@ fn batch_preserves_prior_sparse_ids_without_admitting_future_ids() {
 #[test]
 fn empty_batch_does_not_emit_a_packet() {
     assert!(item_stack_request_batch([]).unwrap().is_none());
+}
+
+#[test]
+fn cartography_text_origin_encodes_on_its_own_request() {
+    let actions = consume(-3);
+    let strings = [String::from("Map")];
+    let packet = item_stack_request_batch([
+        (
+            -3,
+            actions.as_slice(),
+            strings.as_slice(),
+            FilterTextOrigin::CartographyText,
+        ),
+        (
+            -5,
+            actions.as_slice(),
+            &[],
+            FilterTextOrigin::CartographyText,
+        ),
+    ])
+    .unwrap()
+    .unwrap();
+    let packets::Packet::ItemStackRequest(request) = *packet.data else {
+        panic!("request packet");
+    };
+    let decoded = ItemStackRequest::decode_exact(&request.encode_to_vec().unwrap()).unwrap();
+    assert_eq!(
+        decoded.requests[0].strings_to_filter_origin,
+        TextProcessingEventOrigin::CartographyText
+    );
+    assert_eq!(
+        decoded.requests[1].strings_to_filter_origin,
+        TextProcessingEventOrigin::Unknown
+    );
 }

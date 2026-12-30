@@ -39,11 +39,13 @@ impl SprintTrigger {
     }
 
     /// Updates the seven-tick forward latch and applies start/continuation conditions.
+    /// `flying` is the flight the tick starts with, which lets a double tap start in midair.
     pub(super) fn select(
         &mut self,
         was_sprinting: bool,
         previous_feet: Option<Vec3>,
         intent: ModeIntent,
+        flying: bool,
         observed: ModeObservation,
     ) -> SprintIntent {
         // Only sprint admission sees the direction projection; physics and wire axes stay intact.
@@ -72,7 +74,7 @@ impl SprintTrigger {
         if !was_sprinting
             && admission
             && !observed.sprint_down
-            && (observed.on_ground || observed.in_water || intent.can_fly || intent.spectator)
+            && (observed.on_ground || observed.in_water || flying)
             && !self.previous_forward
             && !self.previous_sneak
         {
@@ -165,8 +167,13 @@ mod tests {
         intent: ModeIntent,
         observed: ModeObservation,
     ) -> bool {
-        let SprintIntent { sustained, .. } =
-            trigger.select(was_sprinting, previous, intent, observed);
+        let SprintIntent { sustained, .. } = trigger.select(
+            was_sprinting,
+            previous,
+            intent,
+            intent.flight.is_flying(),
+            observed,
+        );
         if !sustained {
             trigger.clear_latch();
         }
@@ -248,7 +255,7 @@ mod tests {
                 expected
             );
         }
-        for (grounded, water, can_fly, expected) in [
+        for (grounded, water, flying, expected) in [
             (false, false, false, false),
             (true, false, false, true),
             (false, true, false, true),
@@ -260,7 +267,8 @@ mod tests {
             observed.on_ground = grounded;
             observed.in_water = water;
             let intent = ModeIntent {
-                can_fly,
+                can_fly: true,
+                flight: client_world::game_mode_capabilities::FlightAuthority::Mutable(flying),
                 ..Default::default()
             };
             assert!(!select(&mut trigger, false, None, intent, observed));

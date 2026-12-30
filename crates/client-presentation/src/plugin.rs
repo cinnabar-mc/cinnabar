@@ -4,6 +4,7 @@ use crate::actor_publication::{
     PreparedActorPublication,
 };
 use bevy::prelude::{App, Plugin};
+use session_scope::SessionScopeExt;
 
 /// Installs retained actor presentation state; the host sets frame ordering explicitly.
 pub struct ClientPresentationPlugin;
@@ -13,7 +14,7 @@ impl Plugin for ClientPresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActorFrameState>()
             .init_resource::<ActorFramePartialTick>()
-            .init_resource::<PreparedActorPublication>()
+            .init_session_resource::<PreparedActorPublication>()
             .init_resource::<CosmeticEmitterPlacements>()
             .init_resource::<GroundEffectWearers>();
     }

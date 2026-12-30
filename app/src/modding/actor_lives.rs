@@ -18,6 +18,7 @@ impl Lives {
     pub(super) fn publish(
         &mut self,
         authority: Option<&client_world::WorldAuthority>,
+        head_available: impl Fn(u64) -> bool,
     ) -> Arc<Vec<ActorLifeObservation>> {
         let rows = || {
             authority
@@ -26,6 +27,8 @@ impl Lives {
                 .take(MAX_ACTOR_LIVES)
                 .map(|(actor, life)| ActorLifeObservation {
                     runtime_id: actor.runtime_id,
+                    head_available: matches!(actor.kind, protocol::ActorKind::Player { .. })
+                        && head_available(actor.runtime_id),
                     player: matches!(actor.kind, protocol::ActorKind::Player { .. }),
                     life: mod_host::ActorLife {
                         life: life.life,
@@ -409,7 +412,7 @@ mod tests {
             );
         }
         let mut published = Lives::default();
-        let lives = published.publish(Some(stream.authority()));
+        let lives = published.publish(Some(stream.authority()), |_| false);
         assert_eq!(
             lives
                 .iter()
@@ -423,11 +426,11 @@ mod tests {
         let first = lives[0].life;
         assert!(Arc::ptr_eq(
             &lives,
-            &published.publish(Some(stream.authority()))
+            &published.publish(Some(stream.authority()), |_| false)
         ));
         drop(lives);
         let reused = Arc::as_ptr(&published.published);
-        published.publish(Some(stream.authority()));
+        published.publish(Some(stream.authority()), |_| false);
         assert_eq!(
             Arc::as_ptr(&published.published),
             reused,
@@ -447,13 +450,13 @@ mod tests {
             )
             .unwrap();
         let old = Arc::clone(&published.published);
-        let lives = published.publish(Some(stream.authority()));
+        let lives = published.publish(Some(stream.authority()), |_| false);
         assert!(!Arc::ptr_eq(&old, &lives));
         assert_eq!(old[0].life, first);
         assert_eq!(lives[0].runtime_id, 2);
         assert!(lives[0].life.dead);
         assert_ne!(lives[0].life.life, first.life, "a death starts a new life");
         drop(lives);
-        assert!(published.publish(None).is_empty());
+        assert!(published.publish(None, |_| false).is_empty());
     }
 }

@@ -127,8 +127,13 @@ jobs:
           # What ci.yml's preflight job runs.
           - lane: preflight-ci
             builds: |
-              -p devtool
+              -p devtool --no-default-features
               -p architecture
+          # check-web runs a native tool and checks the browser libraries for WebAssembly.
+          - lane: browser-ci
+            target: wasm32-unknown-unknown
+            builds: |
+              -p devtool
           # What ci.yml's Go tests run.
           - lane: go-fixtures-ci
             builds: |
@@ -138,11 +143,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: ${{ matrix.target }}
       - name: Restore Rust build cache
         id: rust-cache
         uses: ./.github/actions/build-cache
         with:
           lane: ${{ matrix.lane }}
+          cargo-outputs: ${{ matrix.target && format('{0}/debug', matrix.target) || '' }}
       # Built one at a time, as ci.yml does: together they would unify features differently.
       - name: Build
         env:
@@ -151,6 +159,11 @@ jobs:
           while read -r -a selection; do
             cargo build "${selection[@]}" --locked --message-format json-render-diagnostics
           done <<< "${BUILDS%$'\n'}" >> "$RUNNER_TEMP/cargo-units.jsonl"
+      - name: Warm the browser libraries
+        if: matrix.lane == 'browser-ci'
+        run: >-
+          cargo check --lib --target ${{ matrix.target }} -p web-client -p web-transport
+          --locked --message-format json-render-diagnostics >> "$RUNNER_TEMP/cargo-units.jsonl"
       - name: Save ${{ matrix.lane }} build cache
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: ./.github/actions/build-cache

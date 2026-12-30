@@ -85,10 +85,14 @@ pub const JAVA_HUD_PACK: [(&str, &str, &[u8]); 4] = [
 ];
 
 /// The built-in Java HUD pack's original images, by extensionless pack path.
-pub const JAVA_HUD_IMAGES: [(&str, &[u8]); 4] = [
+pub const JAVA_HUD_IMAGES: [(&str, &[u8]); 5] = [
     (
         crate::player_list::CINNABAR_BADGE,
         crate::player_list::CINNABAR_BADGE_PNG,
+    ),
+    (
+        crate::player_list::UNVERIFIED_BADGE,
+        crate::player_list::UNVERIFIED_BADGE_PNG,
     ),
     (
         crate::contributor_badge::CONTRIBUTOR_BADGE,
@@ -162,8 +166,8 @@ pub struct HudScreens {
     crosshair_data: Arc<DataSource>,
     model_clocks: BTreeMap<String, f64>,
     hunger_animation: HungerAnimation,
-    /// The HUD context, kept while the engine context and placement stay.
-    context: crate::hud_placement::PlacedContext,
+    /// The HUD context, kept while the engine context, placement and chat width stay.
+    context: crate::hud_placement::PlacedContext<(crate::hud_placement::HudPlacement, f64)>,
     /// The HUD screen's last paint, reused while nothing it drew from changes.
     hud_paint: RetainedHud,
     /// The crosshair overlay's last paint.
@@ -272,20 +276,23 @@ impl HudScreens {
     }
 
     /// The HUD screens' context: `base` with the HUD flags and `placement`'s chat and hotbar.
-    /// It is rebuilt only when `base` or the placement changes.
+    /// It is rebuilt only when `base`, placement or the chat width ratio changes.
     pub fn context(
         &mut self,
         base: &Context,
         placement: crate::hud_placement::HudPlacement,
-        chat_width: f64,
+        chat_width_ratio: f64,
     ) -> Context {
-        let base = base
-            .clone()
-            .with_var("cinnabar_chat_width", serde_json::Value::from(chat_width));
-
-        self.context.get(&base, placement, |base, placement| {
-            placement.placed(json_ui::hud_context(&base))
-        })
+        self.context.get(
+            base,
+            (placement, chat_width_ratio),
+            |base, (placement, width)| {
+                crate::settings_chat::with_message_width(
+                    placement.placed(json_ui::hud_context(&base)),
+                    width,
+                )
+            },
+        )
     }
 
     /// Binds retained semantic components while advancing the live scene and paint clocks.
@@ -591,8 +598,24 @@ impl HudScreens {
         self.crosshair_paint = RetainedHud::default();
     }
 
-    /// This frame's fade clocks.
-    #[cfg(any(test, feature = "test-support"))]
+    /// Apply the same element selection as the HUD painter to an original layout index.
+    /// A mod can change the hidden set without invalidating that layout.
+    pub fn shown_hud_draw(
+        &self,
+        index: usize,
+        hidden: ui::mod_hud::HiddenElements,
+    ) -> Option<&json_ui::DrawNode> {
+        if self
+            .element_map
+            .get(index)
+            .is_some_and(|element| hidden.contains(element))
+        {
+            return None;
+        }
+        self.hud.shown_draw(index)
+    }
+
+    /// The fade clocks of the last painted frame.
     pub fn clocks(&self) -> &BTreeMap<String, f64> {
         &self.clocks
     }

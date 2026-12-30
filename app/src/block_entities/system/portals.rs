@@ -10,6 +10,24 @@ use std::{
 };
 use world::{BLOCKS_PER_SUB_CHUNK, ChunkKey, SUB_CHUNK_SIDE, SubChunk};
 
+/// The portal surface `runtime_id` draws, if any.
+pub(super) fn portal_kind(
+    collisions: &super::PhysicsCollisionRegistries,
+    mode: assets::NetworkIdMode,
+    runtime_id: u32,
+) -> Option<BlockEntityKind> {
+    let backing = assets::facts::BlockEntityFacts::pinned().for_registry(
+        runtime_id,
+        mode,
+        collisions.breg_sha256(),
+    )?;
+    match backing.entity.renderer {
+        assets::facts::BlockEntityRenderer::EndPortal => Some(BlockEntityKind::EndPortal),
+        assets::facts::BlockEntityRenderer::EndGateway => Some(BlockEntityKind::EndGateway),
+        _ => None,
+    }
+}
+
 /// One portal or gateway surface cell.
 pub(super) type PortalCell = ([i32; 3], BlockEntityKind);
 

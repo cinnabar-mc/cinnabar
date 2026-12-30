@@ -1,5 +1,4 @@
 use super::{clock::AnimationClock, materials, pipeline};
-use crate::queue_writes::ProfiledQueue as _;
 use bevy::core_pipeline::core_3d::Transparent3d;
 use bevy::{
     prelude::*,
@@ -7,7 +6,7 @@ use bevy::{
         camera::ExtractedCamera,
         render_phase::{DrawFunctions, PhaseItemExtraIndex, ViewSortedRenderPhases},
         render_resource::*,
-        renderer::{RenderDevice, RenderQueue},
+        renderer::RenderDevice,
         sync_world::MainEntity,
         view::ExtractedView,
     },
@@ -103,8 +102,7 @@ pub(super) fn queue(
     scene: Res<ModRenderScene>,
     frame: Res<DrawingFrame>,
     panorama: Option<Res<render_scene::panorama::PanoramaScene>>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     mut pipeline: ResMut<pipeline::Pipeline>,
     mut gpu: ResMut<Gpu>,
@@ -114,6 +112,7 @@ pub(super) fn queue(
     functions: Res<DrawFunctions<Transparent3d>>,
     views: Query<(Entity, &MainEntity, &ExtractedView, &ExtractedCamera, &Msaa)>,
 ) {
+    let device = &*uploads.device;
     let resources: Vec<_> = scene
         .retained
         .iter()
@@ -194,11 +193,11 @@ pub(super) fn queue(
                 || {
                     let vertices = mesh::build(geometry);
                     if vertices.is_empty() {
-                        buffer(&device, GEOMETRY_LABEL, std::mem::size_of::<GpuVertex>())
+                        buffer(device, GEOMETRY_LABEL, std::mem::size_of::<GpuVertex>())
                     } else {
                         crate::gpu_allocation::buffer_with_data(
-                            &device,
-                            &queue,
+                            device,
+                            &uploads.queue,
                             GEOMETRY_LABEL,
                             bytemuck::cast_slice(&vertices),
                             BufferUsages::STORAGE,
@@ -302,7 +301,7 @@ pub(super) fn queue(
                 let Some(instance_buffer) = mod_render::GpuAllocation::new(
                     ledger,
                     std::mem::size_of::<GpuInstance>() as u64,
-                    || buffer(&device, LABEL, std::mem::size_of::<GpuInstance>()),
+                    || buffer(device, LABEL, std::mem::size_of::<GpuInstance>()),
                 ) else {
                     continue;
                 };
@@ -311,7 +310,7 @@ pub(super) fn queue(
                     std::mem::size_of::<CameraFrame>() as u64,
                     || {
                         crate::gpu_allocation::buffer(
-                            &device,
+                            device,
                             &BufferDescriptor {
                                 label: Some("mod drawing camera"),
                                 size: std::mem::size_of::<CameraFrame>() as u64,
@@ -353,7 +352,7 @@ pub(super) fn queue(
                 animation: [clock.phase, 0., 0., 0.],
             };
             if camera_frame != prepared.frame_uploaded {
-                queue.profiled_write_buffer(&prepared.frame, 0, bytemuck::bytes_of(&camera_frame));
+                uploads.write(&prepared.frame, 0, bytemuck::bytes_of(&camera_frame));
                 prepared.frame_uploaded = camera_frame;
             }
             let bytes = instances.len() * std::mem::size_of::<GpuInstance>();
@@ -372,8 +371,8 @@ pub(super) fn queue(
                         mapped_at_creation: false,
                     },
                     ledger,
-                    &device,
-                    &queue,
+                    device,
+                    &uploads.queue,
                 ) {
                     prepared.uploaded.clear();
                 } else {
@@ -386,7 +385,7 @@ pub(super) fn queue(
             }
             if instances != prepared.uploaded {
                 if !instances.is_empty() {
-                    queue.profiled_write_buffer(
+                    uploads.write(
                         prepared.buffer.as_ref().expect("admitted instance storage"),
                         0,
                         bytemuck::cast_slice(&instances),
@@ -406,7 +405,7 @@ pub(super) fn queue(
                         handle,
                         material,
                         key,
-                        &device,
+                        device,
                         &cache,
                         &pipeline.layout,
                         &mut compiles_left,

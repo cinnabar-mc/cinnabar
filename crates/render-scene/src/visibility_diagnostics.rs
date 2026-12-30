@@ -62,6 +62,13 @@ impl VisibilityKeySet {
     }
 }
 
+/// Both key sets belong to one generation shared by extraction and the selected view's probe.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct VisibilityInputKeys {
+    resident_mesh: VisibilityKeySet,
+    cave_visible: VisibilityKeySet,
+}
+
 #[derive(Resource, ExtractResource, Debug, Clone, Default, PartialEq, Eq)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct VisibilityDiagnosticsInput {
@@ -69,8 +76,7 @@ pub struct VisibilityDiagnosticsInput {
     startup_probe_enabled: bool,
     frame_generation: u64,
     witness_column: Option<ChunkKey>,
-    resident_mesh: VisibilityKeySet,
-    cave_visible: VisibilityKeySet,
+    keys: Option<Arc<VisibilityInputKeys>>,
 }
 
 impl VisibilityDiagnosticsInput {
@@ -81,15 +87,21 @@ impl VisibilityDiagnosticsInput {
             startup_probe_enabled: false,
             frame_generation: 0,
             witness_column: None,
-            resident_mesh: VisibilityKeySet {
-                keys: HashSet::new(),
-                overflowed: false,
-            },
-            cave_visible: VisibilityKeySet {
-                keys: HashSet::new(),
-                overflowed: false,
-            },
+            keys: None,
         }
+    }
+
+    /// Before the first enabled frame, both sets have the empty digest.
+    fn keys(&self) -> &VisibilityInputKeys {
+        const EMPTY: VisibilityKeySet = VisibilityKeySet {
+            keys: HashSet::new(),
+            overflowed: false,
+        };
+        static INITIAL: VisibilityInputKeys = VisibilityInputKeys {
+            resident_mesh: EMPTY,
+            cave_visible: EMPTY,
+        };
+        self.keys.as_deref().unwrap_or(&INITIAL)
     }
 
     #[must_use]
@@ -113,12 +125,12 @@ impl VisibilityDiagnosticsInput {
 
     #[must_use]
     pub fn resident_mesh(&self) -> Option<VisibilityKeyDigest> {
-        self.resident_mesh.digest()
+        self.keys().resident_mesh.digest()
     }
 
     #[must_use]
     pub fn cave_visible(&self) -> Option<VisibilityKeyDigest> {
-        self.cave_visible.digest()
+        self.keys().cave_visible.digest()
     }
 
     pub fn set_witness_column(&mut self, column: Option<ChunkKey>) {
@@ -134,10 +146,14 @@ impl VisibilityDiagnosticsInput {
             return;
         }
         self.frame_generation = self.frame_generation.wrapping_add(1).max(1);
-        self.resident_mesh =
-            VisibilityKeySet::from_keys(resident_mesh, MAX_VISIBILITY_DIAGNOSTIC_KEYS);
-        self.cave_visible =
-            VisibilityKeySet::from_keys(cave_visible, MAX_VISIBILITY_DIAGNOSTIC_KEYS);
+        let keys = VisibilityInputKeys {
+            resident_mesh: VisibilityKeySet::from_keys(
+                resident_mesh,
+                MAX_VISIBILITY_DIAGNOSTIC_KEYS,
+            ),
+            cave_visible: VisibilityKeySet::from_keys(cave_visible, MAX_VISIBILITY_DIAGNOSTIC_KEYS),
+        };
+        self.keys = (keys != VisibilityInputKeys::default()).then(|| Arc::new(keys));
     }
 }
 
@@ -276,35 +292,30 @@ impl VisibilityFrameProbe {
     pub fn complete(self) -> VisibilityDiagnosticSnapshot {
         let submitted_opaque = self.submitted.digest();
         let witness_column = self.input.witness_column;
+        let keys = self.input.keys();
         VisibilityDiagnosticSnapshot {
             frame_generation: self.input.frame_generation,
             camera: self.camera,
             pose_generation: render_api::PoseGeneration::new(self.generations.pose),
             view_generation: self.generations.view,
             witness_column,
-            resident_witness_subchunks: self.input.resident_mesh.column_count(witness_column),
+            resident_witness_subchunks: keys.resident_mesh.column_count(witness_column),
             frustum_witness_subchunks: self.frustum_visible_opaque.column_count(witness_column),
             submitted_witness_subchunks: self.submitted.column_count(witness_column),
             gpu_completed_witness_subchunks: None,
-            resident_mesh: self.input.resident_mesh.digest(),
-            cave_visible: self.input.cave_visible.digest(),
+            resident_mesh: keys.resident_mesh.digest(),
+            cave_visible: keys.cave_visible.digest(),
             frustum_visible_opaque: self.frustum_visible_opaque.digest(),
             submitted_opaque,
             gpu_completed_opaque: None,
-            resident_to_cave: self.input.resident_mesh.delta_to(&self.input.cave_visible),
-            resident_to_frustum: self
-                .input
-                .resident_mesh
-                .delta_to(&self.frustum_visible_opaque),
-            cave_to_frustum: self
-                .input
-                .cave_visible
-                .delta_to(&self.frustum_visible_opaque),
+            resident_to_cave: keys.resident_mesh.delta_to(&keys.cave_visible),
+            resident_to_frustum: keys.resident_mesh.delta_to(&self.frustum_visible_opaque),
+            cave_to_frustum: keys.cave_visible.delta_to(&self.frustum_visible_opaque),
             frustum_to_submitted: self.frustum_visible_opaque.delta_to(&self.submitted),
             submitted_to_gpu_completed: None,
             draw_mode: self.draw_mode,
-            resident_overflowed: self.input.resident_mesh.overflowed(),
-            cave_overflowed: self.input.cave_visible.overflowed(),
+            resident_overflowed: keys.resident_mesh.overflowed(),
+            cave_overflowed: keys.cave_visible.overflowed(),
             frustum_overflowed: self.frustum_visible_opaque.overflowed(),
             submitted_overflowed: self.submitted_overflowed,
         }
@@ -487,6 +498,29 @@ mod tests {
         assert!(independent.enabled());
         independent.advance([key(2)], []);
         assert_eq!(independent.frame_generation(), 1);
+    }
+
+    #[test]
+    fn extraction_and_probe_share_an_immutable_visibility_snapshot() {
+        let mut input = VisibilityDiagnosticsInput::new(true);
+        input.advance((0..4096).map(key), (0..2048).map(key));
+        let (snapshot, allocations) = test_alloc::count(|| {
+            let extracted = <VisibilityDiagnosticsInput as ExtractResource<
+                bevy::render::RenderApp,
+            >>::extract_resource(&input);
+            extracted.clone()
+        });
+        assert_eq!(allocations, 0);
+        assert_eq!(snapshot, input);
+
+        let (_, allocations) = test_alloc::count(|| input.advance([], []));
+        assert_eq!(allocations, 0);
+        assert_eq!(snapshot.frame_generation(), 1);
+        assert_eq!(snapshot.resident_mesh().unwrap().count, 4096);
+        assert_eq!(snapshot.cave_visible().unwrap().count, 2048);
+        assert_eq!(input.frame_generation(), 2);
+        assert_eq!(input.resident_mesh(), Some(VisibilityKeyDigest::default()));
+        assert_eq!(input.cave_visible(), Some(VisibilityKeyDigest::default()));
     }
 
     #[test]

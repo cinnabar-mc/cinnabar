@@ -21,7 +21,15 @@ pub(crate) fn configure_finish_system(app: &mut App) {
         // their session restart.
         .add_systems(
             Update,
-            (follow_server_transfer, recover_session_failure)
+            (
+                follow_server_transfer.run_if(|world: bevy::prelude::Res<ClientWorld>| {
+                    world.connection.transfer_notice.is_some()
+                }),
+                // A transfer can itself fail. Read the error after it has run.
+                recover_session_failure.run_if(
+                    |fatal: bevy::prelude::Res<session_world::FatalError>| fatal.0.is_some(),
+                ),
+            )
                 .chain_ignore_deferred()
                 .run_if(
                     bevy::prelude::resource_exists::<

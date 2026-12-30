@@ -46,6 +46,10 @@ impl CollisionRegistry {
                 })
             })
             .map_or(0, |row| row.network_hash);
+        view.unloaded_section_runtime_id = self
+            .unloaded_section_runtime_id
+            .and_then(|id| carrier.by_sequential_id(id))
+            .map(|row| row.network_hash);
         let blocks = Arc::make_mut(&mut view.blocks);
         blocks.hashes = Some(carrier.network_hashes().clone());
         blocks.dense_limit = 0;

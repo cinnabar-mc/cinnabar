@@ -82,6 +82,7 @@ struct VertexOutput {
     @location(1) @interpolate(flat) zenith_gamma: vec3<f32>,
     @location(2) @interpolate(flat) horizon_gamma: vec3<f32>,
     @location(3) @interpolate(flat) fog_gamma: vec3<f32>,
+    @location(4) @interpolate(flat) celestial_alpha: vec2<f32>,
 }
 
 // Converts uniform sky colours per vertex and keeps star vertices free of those transfers.
@@ -93,6 +94,8 @@ fn sky_vertex(position: vec4<f32>, star_alpha: f32) -> VertexOutput {
         out.zenith_gamma = tint_to_gamma(vec4(atmosphere.sky_zenith_rain.rgb, 1.0)).rgb;
         out.horizon_gamma = tint_to_gamma(vec4(atmosphere.sky_horizon_thunder.rgb, 1.0)).rgb;
         out.fog_gamma = tint_to_gamma(vec4(atmosphere.fog_color_start.rgb, 1.0)).rgb;
+        // Visibility is binary, so a hidden sprite can skip its entire projection.
+        out.celestial_alpha = vec2(celestial_visibility(0.0), celestial_visibility(180.0)) * celestial_weather_alpha();
     }
     return out;
 }
@@ -232,8 +235,7 @@ fn sample_sun(ray: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
     let mapping = celestial_uv(ray, direction, SUN_HALF_EXTENT);
     if (mapping.z == 0.0) { return vec4(0.0); }
     let sampled = textureSampleLevel(sun_texture, atmosphere_sampler, mapping.xy, 0.0);
-    let visible = celestial_visibility(0.0);
-    return vec4(tint_to_gamma(sampled).rgb, sampled.a * mapping.z * visible * celestial_weather_alpha());
+    return tint_to_gamma(sampled);
 }
 
 fn sample_moon(ray: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
@@ -244,8 +246,7 @@ fn sample_moon(ray: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
     let phase_row = phase / 4u;
     let atlas_uv = (vec2(f32(phase_column), f32(phase_row)) + mapping.xy) / vec2(4.0, 2.0);
     let sampled = textureSampleLevel(moon_phases_texture, atmosphere_sampler, atlas_uv, 0.0);
-    let visible = celestial_visibility(180.0);
-    return vec4(tint_to_gamma(sampled).rgb, sampled.a * mapping.z * visible * celestial_weather_alpha());
+    return tint_to_gamma(sampled);
 }
 
 // Native Stars fragment outputs vertexRGB*StarsColorRGB*vertexAlpha.
@@ -297,13 +298,14 @@ fn atmosphere_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     var colour = native_sky_colour(native_sky_fog_weight(ray), in.zenith_gamma, in.horizon_gamma);
 
-    let sun_direction = normalize(atmosphere.sun_direction_daylight.xyz);
-    let sun = sample_sun(ray, sun_direction);
-    colour = composite_celestial(colour, sun.rgb, sun.a);
-
-    let moon_direction = normalize(atmosphere.moon_direction_phase.xyz);
-    let moon = sample_moon(ray, moon_direction);
-    colour = composite_celestial(colour, moon.rgb, moon.a);
+    if (in.celestial_alpha.x > 0.0) {
+        let sun = sample_sun(ray, normalize(atmosphere.sun_direction_daylight.xyz));
+        colour = composite_celestial(colour, sun.rgb, sun.a * in.celestial_alpha.x);
+    }
+    if (in.celestial_alpha.y > 0.0) {
+        let moon = sample_moon(ray, normalize(atmosphere.moon_direction_phase.xyz));
+        colour = composite_celestial(colour, moon.rgb, moon.a * in.celestial_alpha.y);
+    }
 
     return sky_output(colour);
 }

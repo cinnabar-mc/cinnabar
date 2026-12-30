@@ -62,6 +62,7 @@ impl ActorSnapshot {
             return 0.0;
         }
         self.scaled_collision_dimension(ActorDataKey::Width, DEFAULT_ACTOR_COLLISION_WIDTH)
+            .map(|width| width.max(crate::MIN_COLLISION_DIMENSION))
             .unwrap_or(0.0)
     }
 
@@ -116,9 +117,11 @@ impl ActorStore {
     /// Records `(runtime_id, submerged)` breathing-point samples that hide shadows.
     pub(crate) fn set_breathing_liquids(&mut self, samples: &[(u64, bool)]) {
         for &(runtime_id, submerged) in samples {
-            if let Some(actor) = self.actors.get_mut(&runtime_id) {
+            self.actors.update(runtime_id, |actor| {
+                let changed = actor.status.breathing_submerged != Some(submerged);
                 actor.status.breathing_submerged = Some(submerged);
-            }
+                (changed, ())
+            });
         }
     }
 }

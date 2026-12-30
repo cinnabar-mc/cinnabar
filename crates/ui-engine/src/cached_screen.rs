@@ -148,6 +148,14 @@ impl CachedScreen {
         }
     }
 
+    /// Whether the last resolution found no root for this catalog and context.
+    /// A layout still binding its grid is not a missing root.
+    pub fn missing_root(&self) -> bool {
+        self.resolved
+            .as_ref()
+            .is_some_and(|screen| screen.tree.is_none())
+    }
+
     /// Whether the bound HUD has content for an extension to accompany.
     pub fn has_visible_content(&self) -> bool {
         self.laid.as_ref().is_some_and(|laid| {
@@ -437,6 +445,38 @@ impl CachedScreen {
                 .cloned()
                 .collect()
         })
+    }
+
+    /// A rebind may change the sources of a draw without changing its pixels.
+    pub fn binding_generation(&self) -> u64 {
+        self.binding.generation()
+    }
+
+    /// Labels drawing the current channel, in paint order.
+    pub fn hud_text_draws(&self, kind: json_ui::HudText, current: &str) -> Vec<usize> {
+        self.binding.hud_text_draws(self.nodes(), kind, current)
+    }
+
+    /// The channel texts the current labels hold, including any kept past a newer request.
+    pub fn hud_texts(&self, kind: json_ui::HudText) -> Vec<Arc<str>> {
+        self.binding.hud_texts(kind)
+    }
+
+    /// Indices in the current draw list paired with the boss rows they show.
+    pub fn boss_bar_draws(&self) -> Vec<(usize, usize)> {
+        self.binding.boss_bar_draws(self.nodes())
+    }
+
+    /// Read a draw from this layout only when its state gates permit painting.
+    pub fn shown_draw(&self, index: usize) -> Option<&json_ui::DrawNode> {
+        let laid = self.laid.as_ref()?;
+        let node = laid.render.nodes.get(index)?;
+        (!self.gated || node.shown(&laid.view)).then_some(node)
+    }
+
+    /// Identity for projections of the current draw list. Keep only a weak reference.
+    pub fn shared_nodes(&self) -> Option<&Arc<[json_ui::DrawNode]>> {
+        self.laid.as_ref().map(|laid| &laid.render.nodes)
     }
 
     /// The last laid-out draw nodes, in virtual px.

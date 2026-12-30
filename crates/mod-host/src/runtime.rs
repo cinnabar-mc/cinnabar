@@ -521,11 +521,7 @@ impl Instance {
         let guest = self.store.guest_mut();
         guest.data_mut().begin_callback();
         if fuel == FRAME_FUEL && !self.exports.requires_synchronous_frames() {
-            let epoch_yields = self
-                .callback_budget
-                .as_ref()
-                .is_none_or(|budget| budget.time.epoch_yields());
-            crate::execution::arm_resumable(guest, allowance, epoch_yields)?;
+            crate::execution::arm_unscheduled(guest, allowance)?;
         } else {
             crate::execution::arm(guest, allowance, fuel == LOAD_FUEL)?;
         }
@@ -848,9 +844,7 @@ impl Instance {
             "controls capability denied"
         );
         self.ui_generation = self.ui_generation.wrapping_add(1);
-        let controls = &mut self.store.data_mut().controls;
-        controls.panel = Some(Arc::new(bundle.panel.clone()));
-        controls.bundle = Some(bundle);
+        self.store.data_mut().controls.admit_bundle(bundle);
         Ok(())
     }
     /// Keeps the local catalog available when a component reload creates a fresh instance.

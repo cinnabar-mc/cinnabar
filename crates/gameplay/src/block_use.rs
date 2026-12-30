@@ -335,6 +335,19 @@ impl LocalUse {
     }
 }
 
+/// What the latest press has done so far, for the uses that may still follow it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum PressResult {
+    #[default]
+    Nothing,
+    /// The main hand's click may have acted in a way only the server knows.
+    ServerDecides,
+    /// A held repeat used a block.
+    RepeatUsedBlock,
+    /// A block interaction or placement consumed the press.
+    Consumed,
+}
+
 /// Press latch and the held-repeat schedule.
 #[derive(Debug, Default)]
 pub struct BlockUseRuntime {
@@ -350,8 +363,7 @@ pub struct BlockUseRuntime {
     slow_repeat: bool,
     /// Tick whose block interaction consumes the item-use press.
     interacted_tick: Option<u64>,
-    /// The latest press was consumed by a block interaction or placement.
-    press_consumed: bool,
+    press_result: PressResult,
     /// A target's claim on the pose survives a screen interrupting the hold.
     held_pose_suppressed: bool,
     position_authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
@@ -559,7 +571,25 @@ impl BlockUseRuntime {
     /// Whether the latest press went to the target's own use or placed something, so the held
     /// item's use skips it.
     pub const fn press_consumed(&self) -> bool {
-        self.press_consumed
+        matches!(self.press_result, PressResult::Consumed)
+    }
+
+    /// Whether the off hand's air use must wait for a new press.
+    pub fn holds_off_offhand(&self) -> bool {
+        self.press_result != PressResult::Nothing
+    }
+
+    /// Leaves the press to the main hand's click, unless the press is already consumed.
+    pub fn leave_press_to_server(&mut self) {
+        if self.press_result == PressResult::Nothing {
+            self.press_result = PressResult::ServerDecides;
+        }
+    }
+
+    /// Whether the off hand stays off blocks too for the rest of the hold. The server's answer
+    /// can change the clicked block so that the main hand's item no longer acts on it.
+    pub fn server_decides_press(&self) -> bool {
+        self.press_result == PressResult::ServerDecides
     }
 
     /// Withhold the held-item pose until the press resolves, and for the rest of
@@ -573,15 +603,19 @@ impl BlockUseRuntime {
         self.held_pose_suppressed = true;
     }
 
-    /// Retires the previous hold's pose suppression without changing item-use admission.
-    pub fn forget_held_pose_suppression(&mut self) {
+    /// A new press expired unsent: its hold keeps neither the previous pose suppression nor an
+    /// idle off hand. A consumed press still skips item use.
+    pub fn expire_press(&mut self) {
         self.held_pose_suppressed = false;
+        if !self.press_consumed() {
+            self.press_result = PressResult::Nothing;
+        }
     }
 
     /// A new press edge starts without the previous press's resolution.
     pub fn forget_press_resolution(&mut self) {
-        self.press_consumed = false;
-        self.forget_held_pose_suppression();
+        self.press_result = PressResult::Nothing;
+        self.held_pose_suppressed = false;
     }
 
     /// Records an attempt. As in vanilla, a failed repeat keeps its schedule, so it
@@ -599,8 +633,12 @@ impl BlockUseRuntime {
         self.rejected_tick = None;
         self.latched_press = false;
         if trigger == ItemUseTrigger::PlayerInput {
-            self.press_consumed = takes_press || local_use != LocalUse::Nothing;
-            self.held_pose_suppressed |= self.press_consumed;
+            self.press_result = if takes_press || local_use != LocalUse::Nothing {
+                PressResult::Consumed
+            } else {
+                PressResult::Nothing
+            };
+            self.held_pose_suppressed |= self.press_consumed();
             if local_use == LocalUse::Interact {
                 self.interacted_tick = Some(tick);
             }
@@ -609,6 +647,9 @@ impl BlockUseRuntime {
         }
         if local_use == LocalUse::Nothing {
             return;
+        }
+        if self.press_result == PressResult::Nothing {
+            self.press_result = PressResult::RepeatUsedBlock;
         }
         let moving = clock.speed.is_finite() && clock.speed > 0.0;
         self.last_use = Some(match trigger {
@@ -774,6 +815,7 @@ pub fn held_block_store_id(stream: &impl crate::GameplayWorld, item_block: i32) 
 #[allow(clippy::too_many_arguments)]
 pub fn use_packets(
     (observed, block_network_id): (&FrozenBlockObservation, u32),
+    main_miss: Option<&MainMiss>,
     player_position: [f32; 3],
     trigger: ItemUseTrigger,
     local_use: LocalUse,
@@ -783,7 +825,60 @@ pub fn use_packets(
     mut try_swing: impl FnMut(u64) -> bool,
     tick: u64,
 ) -> Vec<protocol::Packet> {
-    let mut packets = Vec::with_capacity(3);
+    let request =
+        |hand, (observed, block_network_id): (&FrozenBlockObservation, u32)| BlockUseRequest {
+            hand,
+            block_position: observed.target.position,
+            face: observed.target.face,
+            selected_slot: observed.selection.slot,
+            selected_item: observed.selection.item.clone(),
+            player_position,
+            relative_hit: observed.target.relative_hit,
+            block_runtime_id: u64::from(block_network_id),
+        };
+    // Server-only interactions still get the first chance to consume the click. Both
+    // transactions retain their own hit and enter the transport as one ordered batch.
+    let mut packets = Vec::with_capacity(3 + usize::from(main_miss.is_some()));
+    let hand = match main_miss {
+        None => protocol::ItemUseHand::Mainhand,
+        Some(miss) => {
+            let miss = match miss {
+                MainMiss::Block(hit, block) => Some(protocol::click_block_transaction_packet(
+                    request(protocol::ItemUseHand::Mainhand, (hit, *block)),
+                    trigger,
+                    false,
+                    None,
+                )),
+                // Like the air path, an empty hand or a held repeat clicks nothing.
+                MainMiss::Air(main) => {
+                    (trigger == ItemUseTrigger::PlayerInput && !main.item.is_empty()).then(|| {
+                        protocol::click_air_packet(
+                            protocol::HeldItemRequest {
+                                hand: protocol::ItemUseHand::Mainhand,
+                                selected_slot: main.slot,
+                                selected_item: main.item.clone(),
+                                player_position,
+                            },
+                            None,
+                        )
+                    })
+                }
+            };
+            match miss.transpose() {
+                Ok(miss) => packets.extend(miss),
+                Err(_) => return Vec::new(),
+            }
+            protocol::ItemUseHand::Offhand
+        }
+    };
+    let Ok(packet) = protocol::click_block_transaction_packet(
+        request(hand, (observed, block_network_id)),
+        trigger,
+        local_use != LocalUse::Nothing,
+        change,
+    ) else {
+        return Vec::new();
+    };
     if local_use != LocalUse::Nothing
         && let Some(destination) = start_destination
     {
@@ -797,22 +892,7 @@ pub fn use_packets(
     if let Some(source) = local_use.swing().filter(|_| try_swing(tick)) {
         packets.push(protocol::swing_arm_packet(local_runtime_id, source));
     }
-    let request = BlockUseRequest {
-        hand: protocol::ItemUseHand::Mainhand,
-        block_position: observed.target.position,
-        face: observed.target.face,
-        selected_slot: observed.selection.slot,
-        selected_item: observed.selection.item.clone(),
-        player_position,
-        relative_hit: observed.target.relative_hit,
-        block_runtime_id: u64::from(block_network_id),
-    };
-    let predicted = local_use != LocalUse::Nothing;
-    if let Ok(packet) =
-        protocol::click_block_transaction_packet(request, trigger, predicted, change)
-    {
-        packets.push(packet);
-    }
+    packets.push(packet);
     packets
 }
 
@@ -826,7 +906,7 @@ mod intention;
 pub use intention::{BuildIntention, PlacementTarget, orientation_sensitive};
 
 mod packets;
-pub use packets::HeldPlacementInventory;
+pub use packets::{HeldPlacementInventory, MainMiss, UseTargets};
 
 mod stopping;
 
@@ -842,7 +922,8 @@ pub(crate) use clicked::{candle_cake, eaten_cake};
 pub(crate) use vessel::{VesselUse, VesselWorld};
 
 mod seed;
-use seed::seed_planting_cell;
+pub use seed::item_seed;
+use seed::{seed_for_stack, seed_planting_cell};
 
 mod paired_item;
 use paired_item::{paired_item_block, paired_item_fits};

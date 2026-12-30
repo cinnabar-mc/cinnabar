@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn repeated_tags_skip_scene_work_until_their_inputs_change() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    let mut runtime =
+        super::super::super::UiPresentationRuntime::new(ui_engine::test_support::fixture_font())
+            .unwrap();
+    let mut settings = SettingsOptions::default();
+    settings.set(SettingId::NametagBackgroundOpacity.index(), 100);
+    runtime.set_chat_settings_snapshot((Arc::new(settings.clone()), None));
+    runtime.set_nametag_anchors(vec![anchor("A")]);
+    let first = runtime.nametag_scene_if_changed(None).unwrap();
+    let retained = Some(first.atlas_revision);
+    assert!(!first.records.is_empty());
+    runtime.set_nametag_anchors(vec![anchor("A")]);
+    assert!(runtime.nametag_scene_if_changed(retained).is_none());
+    assert_eq!(runtime.nametag_scene_if_changed(Some(0)).unwrap(), first);
+    settings.set(SettingId::NametagBackgroundOpacity.index(), 0);
+    runtime.set_chat_settings_snapshot((Arc::new(settings), None));
+    assert_ne!(runtime.nametag_scene_if_changed(retained).unwrap(), first);
+    let mut moved = anchor("A");
+    moved.position.x += 1.0;
+    runtime.set_nametag_anchors(vec![moved]);
+    let next = runtime.nametag_scene_if_changed(retained).unwrap();
+    assert_eq!(next.records[0].anchor[0], 1.0);
+    runtime.set_nametag_anchors(Vec::new());
+    assert!(
+        runtime
+            .nametag_scene_if_changed(retained)
+            .unwrap()
+            .records
+            .is_empty()
+    );
+}
+
+#[test]
 fn menu_preference_updates_nametag_scene_while_menu_is_closed() {
     use launcher::menu::settings_options::{SettingId, SettingsOptions};
     let mut runtime =

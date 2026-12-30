@@ -235,7 +235,8 @@ fn gravity_defaults_on_and_follows_only_explicit_flag_words() {
     assert_eq!(facts.movement_modifiers().air_drag, None);
 }
 
-/// Actor replacement clears movement facts without resetting the active session.
+/// Actor replacement clears movement flags and then attributes, without resetting the active
+/// session.
 #[test]
 fn replacement_clears_actor_movement_authority() {
     let mut facts = LocalPlayerFacts::new(4);
@@ -250,9 +251,12 @@ fn replacement_clears_actor_movement_authority() {
             ..Default::default()
         },
     };
-    facts.clear_actor_movement_authority(3);
+    facts.clear_actor_movement_flags(3);
+    facts.clear_movement_modifiers(3);
     assert!(facts.is_immobile());
-    facts.clear_actor_movement_authority(4);
+    facts.clear_actor_movement_flags(4);
+    assert_eq!(facts.movement_modifiers().air_drag, Some(2.0));
+    facts.clear_movement_modifiers(4);
     assert_eq!(facts.session_id(), 4);
     assert!(!facts.is_immobile());
     assert!(facts.has_gravity());

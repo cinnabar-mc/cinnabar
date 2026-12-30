@@ -9,7 +9,9 @@ use std::sync::Arc;
 use bevy::{prelude::Resource, render::extract_resource::ExtractResource};
 use render_api::SkinRgba8;
 
+pub mod draw_outcome;
 pub mod pipeline_readiness;
+pub use draw_outcome::ActorDrawOutcome;
 pub use pipeline_readiness::ActorPipelineReadiness;
 
 #[derive(Debug, Clone, Resource, ExtractResource)]

@@ -37,6 +37,7 @@ mod device_poll;
 pub mod device_settings;
 
 mod entity_shadow_render;
+mod extraction;
 pub use entity_shadow_render::EntityShadowRenderPlugin;
 mod far_terrain;
 pub use far_terrain::FarTerrainRenderPlugin;
@@ -55,7 +56,7 @@ pub use frame_boundary::{FrameEnd, FrameStart};
 #[cfg(not(target_arch = "wasm32"))]
 mod input_pacing;
 #[cfg(not(target_arch = "wasm32"))]
-pub use input_pacing::{FramePacing, InputPacingPlugin};
+pub use input_pacing::{FramePacing, InputPacingPlugin, ReflexPacing};
 
 mod lightning_render;
 mod media;

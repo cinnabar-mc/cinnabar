@@ -2,15 +2,6 @@ use super::{Bounds, Content, EDGE, MenuAction, PaintError, SettingId, TEXT, TEXT
 use crate::icons::{self, Icon};
 
 impl Content<'_, '_> {
-    pub(super) fn modified(&self, id: SettingId) -> bool {
-        match id {
-            SettingId::FullScreen => self.view.fullscreen,
-            SettingId::GuiScale => self.view.gui_scale_modified,
-            SettingId::Vsync if self.view.vsync.forced.is_some() => false,
-            _ => self.view.settings_options.modified(id),
-        }
-    }
-
     pub(super) fn option_with_tools(&mut self, id: SettingId) -> Result<(), PaintError> {
         let top = self.y;
         let right = self.span[1];
@@ -20,7 +11,7 @@ impl Content<'_, '_> {
         let inline = self.option_control(id)?;
         self.span[1] = right;
         self.row_background([left, top, right, self.y])?;
-        let modified = self.modified(id);
+        let modified = self.view.setting_modified(id);
         let split = if modified && inline.is_none() {
             (top + self.y) * 0.5
         } else {
@@ -65,7 +56,7 @@ impl Content<'_, '_> {
             self.canvas.hit(reset, reset_slot)?;
             self.tool(reset_slot, reset, Icon::Reload)?;
         }
-        Ok(())
+        self.option_note(id)
     }
 
     fn tool(&mut self, b: Bounds, action: MenuAction, icon: Icon) -> Result<(), PaintError> {

@@ -3,6 +3,7 @@
 use super::*;
 use launcher::local_worlds::options::{Control, WorldOption as O};
 use launcher::local_worlds::packs::WorldPack;
+use launcher::menu::settings_options::notes::simulation_distance;
 use launcher::menu::worlds_tab::PackRowControls;
 
 /// Paints every available option in the selected tab and returns the content's bottom.
@@ -111,10 +112,15 @@ pub(super) fn draw(
                     )?;
                     let valid = value.parse().is_ok_and(|value| id.accepts(value));
                     let range = format!("{min}–{max}");
+                    let note = (id == O::SimulationDistance)
+                        .then(|| value.parse().ok().and_then(simulation_distance))
+                        .flatten();
                     caption(
                         canvas,
                         &if valid && id == O::GenerationThreads {
                             format!("{range}. 0 picks a number for this device.")
+                        } else if valid && let Some(note) = note {
+                            format!("{range}. {}", note.text)
                         } else if valid {
                             range
                         } else {

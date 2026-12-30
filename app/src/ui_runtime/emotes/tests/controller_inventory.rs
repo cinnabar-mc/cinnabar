@@ -68,7 +68,7 @@ fn closing_emote_wheel_cannot_replay_controller_navigation_as_world_drop() {
             .world_mut()
             .resource_mut::<UiRuntimeResource>()
             .emotes_mut()
-            .hover_slot(Some(0));
+            .hover(Some(ui_screens::emote_screen::EmoteHit::Slot(0)));
         {
             let mut controller = h.app.world_mut().get_mut::<Gamepad>(pad).unwrap();
             controller.digital_mut().press(GamepadButton::DPadDown);

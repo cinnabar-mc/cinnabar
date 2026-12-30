@@ -15,7 +15,24 @@ pub struct ActorLifeObservation {
     pub runtime_id: u64,
     /// Player rows require the players grant; other actors require entities.
     pub player: bool,
+    pub head_available: bool,
     pub life: ActorLife,
+}
+
+/// One posed model point and the columns of its linear transform.
+#[derive(Clone, Debug)]
+pub struct BonePose {
+    pub name: Arc<str>,
+    pub parent: Option<Arc<str>>,
+    pub pivot: [f64; 3],
+    pub axes: [[f32; 3]; 3],
+}
+
+/// One visible body in the renderer publication, indexed by runtime ID.
+#[derive(Clone, Debug)]
+pub struct BodyPose {
+    pub player: bool,
+    pub bones: Vec<BonePose>,
 }
 
 /// A retained combat event and its actor life captured by the owning authority.
@@ -44,6 +61,7 @@ pub type ActorRows = std::collections::HashMap<u64, Arc<ActorDetails>>;
 /// Callback-scoped read-only facts captured by native owning adapters.
 #[derive(Clone, Default)]
 pub struct ModuleObservations {
+    pub display: Option<Arc<crate::display::Display>>,
     /// The server world clock, fenced to the session that set it.
     pub world_time: Option<WorldTimeObservation>,
     pub motion: Option<MotionObservation>,
@@ -56,6 +74,8 @@ pub struct ModuleObservations {
     /// `MAX_OBSERVED_ACTORS` other actors, so a grant's prefix is its kinds' nearest actors.
     pub actors: Arc<[ObservedActor]>,
     pub combat: Arc<[RecordedCombatObservation]>,
+    /// Main-pass bodies still in the same life at callback dispatch.
+    pub actor_bones: Option<Arc<std::collections::HashMap<u64, BodyPose>>>,
     /// Every admitted actor in the current dimension, sorted by runtime ID; shared by every mod
     /// in one frame.
     pub actor_lives: Arc<Vec<ActorLifeObservation>>,
@@ -285,6 +305,7 @@ pub(crate) mod tests {
     #[test]
     fn unsorted_repeated_or_oversized_lives_are_rejected() {
         let life = |runtime_id| ActorLifeObservation {
+            head_available: false,
             runtime_id,
             player: false,
             life: ActorLife {

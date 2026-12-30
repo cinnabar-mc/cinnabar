@@ -18,7 +18,8 @@ impl SettingsOptions {
         self.anti_aliasing_support
     }
 
-    /// Advances discrete MSAA stops and the existing integral sliders for keyboard input.
+    /// The value one keyboard step in `direction` from the current one: the next stop of a
+    /// slider with listed stops, or one step along the others.
     pub fn offset_value(&self, index: usize, direction: i32) -> i32 {
         let Some(option) = SETTINGS_OPTIONS.get(index) else {
             return 0;
@@ -26,12 +27,7 @@ impl SettingsOptions {
         let value = self.get(index);
         if option.id == SettingId::GraphicsApi {
             return (option.min..=option.max)
-                .filter(|choice| {
-                    super::graphics_api::visible(
-                        *choice as usize,
-                        crate::graphics_backend::Platform::current(),
-                    )
-                })
+                .filter(|choice| super::graphics_api::visible(*choice as usize, self.platform))
                 .filter(|choice| {
                     if direction > 0 {
                         *choice > value
@@ -42,16 +38,16 @@ impl SettingsOptions {
                 .min_by_key(|choice| choice.abs_diff(value))
                 .unwrap_or(value);
         }
-        if option.id != SettingId::Msaa {
+        if !matches!(option.id, SettingId::Msaa | SettingId::MaxFramerate) {
             return value.saturating_add(direction * option.step);
         }
-        let counts: Vec<_> = self.anti_aliasing_support.counts().collect();
-        let position = counts
-            .iter()
-            .position(|count| *count == value as u32)
-            .unwrap_or(0);
-        let next = (position as i32 + direction).clamp(0, counts.len() as i32 - 1);
-        counts[next as usize] as i32
+        let stops = self.slider_stops(option.id);
+        let next = if direction > 0 {
+            stops.iter().find(|stop| **stop > value)
+        } else {
+            stops.iter().rev().find(|stop| **stop < value)
+        };
+        next.copied().unwrap_or(value)
     }
 }
 
@@ -114,7 +110,7 @@ mod tests {
         assert_eq!(settings.get(index()), 2);
         settings.set(index(), 7);
         assert_eq!(settings.get(index()), 8);
-        settings.reset_group(super::super::SettingsGroup::Video);
+        settings.reset_group(super::super::SettingsGroup::VIDEO);
         assert_eq!(
             settings.get(index()),
             ui::DEFAULT_ANTI_ALIASING_SAMPLES as i32
@@ -153,7 +149,7 @@ mod tests {
         }
         let mut enabled = SettingsOptions::default();
         enabled.set(smaa, ui::SmaaMode::Smaa as i32);
-        assert!(enabled.reset_group(super::super::SettingsGroup::Video));
+        assert!(enabled.reset_group(super::super::SettingsGroup::VIDEO));
         assert_eq!(
             enabled.user_settings().video.smaa_mode,
             ui::DEFAULT_SMAA_MODE

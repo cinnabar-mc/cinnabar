@@ -10,6 +10,7 @@ WARM_CACHES = {
     "Save Rust build cache": "build-v1-rust-Linux-X64-ci-",
     "Save Go build cache": "build-v1-go-Linux-X64-ci-",
     "Save preflight-ci build cache": "build-v1-rust-Linux-X64-preflight-ci-",
+    "Save browser-ci build cache": "build-v1-rust-Linux-X64-browser-ci-",
     "Save go-fixtures-ci build cache": "build-v1-rust-Linux-X64-go-fixtures-ci-",
 }
 

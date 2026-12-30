@@ -1,6 +1,6 @@
-//! The single registry for persisted settings, reset membership and displayed rows.
+//! The single registry for persisted settings and displayed rows.
 
-use super::{layout::SettingPanel, reset::SettingsGroup};
+use super::layout::SettingPanel;
 use assets::audio_category::AudioCategory;
 
 /// Help text shared by the native and JSON-UI Video settings rows.
@@ -46,7 +46,6 @@ pub enum SettingKind {
 pub struct SettingDefinition {
     pub id: SettingId,
     pub section: &'static [(SettingPanel, u16)],
-    pub reset_group: &'static [SettingsGroup],
     pub volume: Option<AudioCategory>,
     pub oreui_label: Option<&'static str>,
     pub name: &'static str,
@@ -71,6 +70,21 @@ pub const VRR_CHOICES: &[SettingChoice] = &[
     SettingChoice {
         name: "vrr_radio_off",
         label: render_api::VrrPreference::Off.label(),
+    },
+];
+
+const REFLEX_CHOICES: &[SettingChoice] = &[
+    SettingChoice {
+        name: "reflex_radio_off",
+        label: "Off",
+    },
+    SettingChoice {
+        name: "reflex_radio_on",
+        label: "On",
+    },
+    SettingChoice {
+        name: "reflex_radio_boost",
+        label: "On + Boost",
     },
 ];
 
@@ -273,7 +287,7 @@ pub const MAX_FIXED_FRAME_RATE: i32 = 480;
 /// so moving it needs a schema migration.
 pub const FRAME_RATE_UNLIMITED: i32 = MAX_FIXED_FRAME_RATE + 1;
 
-/// Supplies the common persisted fields; the registry adds section and reset membership.
+/// Supplies the common persisted fields; the registry adds section membership.
 const fn option(
     id: SettingId,
     label: &'static str,
@@ -292,7 +306,6 @@ const fn option(
         step: 1,
         default,
         section: &[],
-        reset_group: &[],
         volume: None,
         oreui_label: None,
     }
@@ -402,7 +415,7 @@ const fn host(id: SettingId, label: &'static str) -> SettingDefinition {
 // Defaults are provisional until confirmed (`docs/evidence/gates/ui.toml`).
 macro_rules! settings {
     ($($id:ident => $name:literal, $kind:ident($($arg:expr),*),
-        [$($placement:expr),*], [$($reset:expr),*], $volume:expr, $label:expr;)+) => {
+        [$($placement:expr),*], $volume:expr, $label:expr;)+) => {
         /// A registered setting; string names are confined to serialization and UI contracts.
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
         pub enum SettingId { $($id,)+ }
@@ -425,11 +438,10 @@ macro_rules! settings {
             pub const fn definition(self) -> SettingDefinition { SETTINGS_OPTIONS[self.index()] }
         }
 
-        /// Settings and their section, reset and mixer membership share this table.
+        /// Settings and their section and mixer membership share this table.
         pub const SETTINGS_OPTIONS: &[SettingDefinition] = &[$(
             SettingDefinition {
-                section: &[$($placement),*], reset_group: &[$($reset),*],
-                volume: $volume, oreui_label: $label,
+                section: &[$($placement),*], volume: $volume, oreui_label: $label,
                 ..$kind(SettingId::$id, $($arg),*)
             },
         )+];
@@ -438,244 +450,246 @@ macro_rules! settings {
 
 settings! {
     MacroModifier => "macro_modifier", dropdown("Macro Modifier", super::macro_modifier::MacroModifier::CHOICES, super::macro_modifier::MacroModifier::Alt as i32),
-        [(SettingPanel::Keyboard, 5)], [], None, None;
+        [(SettingPanel::Keyboard, 5)], None, None;
     CinnabarChatPosition => "cinnabar_chat_position", dropdown("Chat Position", super::chat::CHAT_POSITIONS, super::chat::ChatDefaults::CURRENT.top as i32),
-        [(SettingPanel::Chat, 5)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 5)], None, None;
     CinnabarChatInput => "cinnabar_chat_input", dropdown("Chat Input", super::chat::CHAT_INPUTS, super::chat::ChatDefaults::CURRENT.bedrock_input as i32),
-        [(SettingPanel::Chat, 6)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 6)], None, None;
     ToastNotificationDuration => "toast_notification_duration", dropdown("options.notificationDuration.Toast", TOAST_DURATIONS, 0),
-        [(SettingPanel::AccessibilityUi, 1)], [SettingsGroup::Accessibility], None, None;
+        [(SettingPanel::AccessibilityUi, 1)], None, None;
     ChatMessageDuration => "chat_message_duration", dropdown("options.notificationDuration.Chat", CHAT_DURATIONS, 1),
-        [(SettingPanel::Chat, 12)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 12)], None, None;
     ControllerSensitivity => "controller_sensitivity", slider("options.sensitivity", 0, 100, 50),
-        [(SettingPanel::Controller, 0)], [], None, Some("options.controller.sensitivity.name");
+        [(SettingPanel::Controller, 0)], None, Some("options.controller.sensitivity.name");
     SpyglassGamepadDampening => "spyglass_gamepad_dampening", slider("options.spyglassdampen", 0, 100, 50),
-        [(SettingPanel::Controller, 1)], [], None, Some("options.spyglassdampen.name");
+        [(SettingPanel::Controller, 1)], None, Some("options.spyglassdampen.name");
     HudTextBackgroundOpacity => "hud_text_background_opacity", slider("options.hudTextBackgroundOpacity", 0, 100, 60),
-        [(SettingPanel::AccessibilityUi, 0)], [SettingsGroup::Accessibility], None, None;
+        [(SettingPanel::AccessibilityUi, 0)], None, None;
     ChatBackgroundOpacity => "chat_background_opacity", slider("options.chatBackgroundOpacity", 0, 100, 50),
-        [(SettingPanel::Chat, 1)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 1)], None, None;
     Darkness => "darkness", slider("options.darknessEffectModifier", 0, 100, 100),
-        [(SettingPanel::AccessibilityGameplay, 1)], [SettingsGroup::Accessibility], None, None;
+        [(SettingPanel::AccessibilityGameplay, 1)], None, None;
     ScreenDistortion => "screen_distortion", slider("options.screenDistortion", 0, 100, 100),
-        [(SettingPanel::AccessibilityGameplay, 2)], [SettingsGroup::Accessibility], None, None;
+        [(SettingPanel::AccessibilityGameplay, 2)], None, None;
     GlintStrength => "glint_strength", slider("options.glintStrength", 0, 100, 100),
-        [(SettingPanel::AccessibilityGameplay, 3)], [SettingsGroup::Accessibility], None, None;
+        [(SettingPanel::AccessibilityGameplay, 3)], None, None;
     GlintSpeed => "glint_speed", slider("options.glintSpeed", 0, 100, 100),
-        [(SettingPanel::AccessibilityGameplay, 4)], [SettingsGroup::Accessibility], None, None;
+        [(SettingPanel::AccessibilityGameplay, 4)], None, None;
     RenderDistance => "render_distance", slider("options.renderDistance", ui::MIN_RENDER_DISTANCE_CHUNKS as i32, render_api::MAX_VIEW_RADIUS_CHUNKS, ui::MIN_RENDER_DISTANCE_CHUNKS as i32),
-        [(SettingPanel::VideoPerformance, 3), (SettingPanel::VideoOverview, 1)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 4), (SettingPanel::VideoOverview, 1)], None, None;
     FarTerrain => "far_terrain_mode", dropdown("Far Terrain (LOD)", FAR_TERRAIN_CHOICES, render_api::far_terrain::FarTerrainMode::DEFAULT.index()),
-        [(SettingPanel::VideoPerformance, 4)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 5)], None, None;
     FullDetailDistance => "far_terrain_full_detail_distance", stepped_slider("Full-Detail Distance", render_api::far_terrain::FULL_DETAIL_AUTO as i32, render_api::far_terrain::MAX_FULL_DETAIL_CHUNKS as i32, render_api::far_terrain::FULL_DETAIL_AUTO as i32, render_api::far_terrain::FULL_DETAIL_STEP_CHUNKS as i32),
-        [(SettingPanel::VideoPerformance, 5)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 6)], None, None;
     ChunkOcclusionCulling => "chunk_occlusion_culling", toggle("Chunk Occlusion Culling", render_api::DEFAULT_CHUNK_OCCLUSION_CULLING),
-        [(SettingPanel::VideoPerformance, 9)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 10)], None, None;
     EntityDistance => "entity_distance", stepped_slider("Entity Distance", render_api::EntityDistance::MIN_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::STEP_PERCENT),
-        [(SettingPanel::VideoPerformance, 10)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 11)], None, None;
     MaxFramerate => "max_framerate", slider("options.framerateLimit", MIN_FIXED_FRAME_RATE, FRAME_RATE_UNLIMITED, FRAME_RATE_UNLIMITED),
-        [(SettingPanel::VideoPerformance, 0), (SettingPanel::VideoOverview, 3)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 0), (SettingPanel::VideoOverview, 3)], None, None;
     Msaa => "msaa", slider("options.msaa", ui::ANTI_ALIASING_SAMPLE_COUNTS[0] as i32, ui::ANTI_ALIASING_SAMPLE_COUNTS[ui::ANTI_ALIASING_SAMPLE_COUNTS.len() - 1] as i32, ui::DEFAULT_ANTI_ALIASING_SAMPLES as i32),
-        [(SettingPanel::VideoGraphics, 2)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoGraphics, 2)], None, None;
     Smaa => "smaa", dropdown("Spatial Anti-Aliasing", SMAA_CHOICES, ui::DEFAULT_SMAA_MODE as i32),
-        [(SettingPanel::VideoGraphics, 3)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoGraphics, 3)], None, None;
     MotionBlur => "motion_blur", dropdown("Motion Blur", MOTION_BLUR_CHOICES, ui::MotionBlurQuality::Off.index()),
-        [(SettingPanel::VideoAccessibility, 3)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoAccessibility, 3)], None, None;
     Vsync => "vsync", dropdown("options.vsync", VSYNC_CHOICES, render_api::VsyncMode::DEFAULT as i32),
-        [(SettingPanel::VideoPerformance, 1), (SettingPanel::VideoOverview, 4)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 1), (SettingPanel::VideoOverview, 4)], None, None;
     Vrr => "vrr", dropdown("Variable Refresh Rate", VRR_CHOICES, render_api::VrrPreference::Automatic as i32),
-        [(SettingPanel::VideoPerformance, 2)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 2)], None, None;
+    Reflex => "nvidia_reflex", dropdown("NVIDIA Reflex", REFLEX_CHOICES, render_api::ReflexMode::Off as i32),
+        [(SettingPanel::VideoPerformance, 3)], None, None;
     FieldOfView => "field_of_view", slider("options.fov", ui::MIN_FOV_DEGREES, ui::MAX_FOV_DEGREES, ui::DEFAULT_FOV_DEGREES),
-        [(SettingPanel::VideoCamera, 0), (SettingPanel::VideoOverview, 0)], [SettingsGroup::Video], None, Some("options.fov.name");
+        [(SettingPanel::VideoCamera, 0), (SettingPanel::VideoOverview, 0)], None, Some("options.fov.name");
     Gamma => "gamma", slider("options.gamma", 0, 100, 50),
-        [(SettingPanel::VideoGraphics, 1), (SettingPanel::VideoOverview, 2)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoGraphics, 1), (SettingPanel::VideoOverview, 2)], None, None;
     InterfaceOpacity => "interface_opacity", slider("options.hudOpacity", 0, 100, 100),
-        [(SettingPanel::VideoHud, 3)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoHud, 3)], None, None;
     CinnabarBedrockHotbar => "cinnabar_bedrock_hotbar", toggle("Bedrock Hotbar Position", true),
-        [(SettingPanel::VideoHud, 4)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoHud, 4)], None, None;
     DamageBob => "damage_bob", slider("options.damageBobbing", 0, 100, 100),
-        [(SettingPanel::VideoAccessibility, 1)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoAccessibility, 1)], None, None;
     PanoramaSpeed => "panorama_speed", slider("options.panoramaSpeed", 0, 100, 100),
-        [(SettingPanel::Appearance, 2)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::Appearance, 2)], None, None;
     HideHand => "hide_hand", toggle("options.hidehand", false),
-        [(SettingPanel::VideoHud, 5)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoHud, 5)], None, None;
     HidePaperdoll => "hide_paperdoll", toggle("options.hidepaperdoll", false),
-        [(SettingPanel::VideoHud, 6)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoHud, 6)], None, None;
     HideHud => "hide_hud", toggle("options.hidehud", false),
-        [(SettingPanel::VideoHud, 2)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoHud, 2)], None, None;
     ThirdPersonCrosshair => "third_person_crosshair", toggle("Third Person Crosshair", false),
-        [(SettingPanel::VideoCrosshair, 0)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoCrosshair, 0)], None, None;
     InvertCrosshair => "invert_crosshair", toggle("Invert Crosshair Colors", true),
-        [(SettingPanel::VideoCrosshair, 1)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoCrosshair, 1)], None, None;
     ScreenAnimations => "screen_animations", toggle("options.screenAnimations", true),
-        [(SettingPanel::Appearance, 1)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::Appearance, 1)], None, None;
     ClassicBoxSelection => "classic_box_selection", toggle("options.classic_box_selection", ui::DEFAULT_OUTLINE_SELECTION),
-        [(SettingPanel::VideoCrosshair, 2)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoCrosshair, 2)], None, None;
     IngamePlayerNames => "ingame_player_names", toggle("options.ingamePlayerNames", true),
-        [(SettingPanel::VideoCrosshair, 3)], [SettingsGroup::Video], None, Some("options.ingamePlayerNames.name");
+        [(SettingPanel::VideoCrosshair, 3)], None, Some("options.ingamePlayerNames.name");
     ViewBobbing => "view_bobbing", dropdown("options.viewBobbing", VIEW_BOBBING_CHOICES, ui::ViewBobbing::Full as i32),
-        [(SettingPanel::VideoAccessibility, 0)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoAccessibility, 0)], None, None;
     Animations => "animations", dropdown("Animations", ANIMATION_CHOICES, 1),
-        [(SettingPanel::VideoCamera, 3)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoCamera, 3)], None, None;
     CameraShake => "camera_shake", toggle("options.screenShake", true),
-        [(SettingPanel::AccessibilityGameplay, 0), (SettingPanel::VideoAccessibility, 2)], [SettingsGroup::Video, SettingsGroup::Accessibility], None, None;
+        [(SettingPanel::AccessibilityGameplay, 0), (SettingPanel::VideoAccessibility, 2)], None, None;
     TransparentLeaves => "transparent_leaves", toggle("options.transparentleaves", true),
-        [(SettingPanel::VideoClouds, 2)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoClouds, 2)], None, None;
     RenderClouds => "render_clouds", toggle("options.renderclouds", true),
-        [(SettingPanel::VideoClouds, 0)], [SettingsGroup::Video], None, Some("options.renderClouds");
+        [(SettingPanel::VideoClouds, 0)], None, Some("options.renderClouds");
     CloudDistance => "cloud_distance", slider("options.cloudDistance", 8, 128, 64),
-        [(SettingPanel::VideoClouds, 1)], [SettingsGroup::Video], None, Some("options.cloudDistance.name");
+        [(SettingPanel::VideoClouds, 1)], None, Some("options.cloudDistance.name");
     FancySkies => "fancy_skies", toggle("options.fancyskies", true),
-        [(SettingPanel::VideoClouds, 3)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoClouds, 3)], None, None;
     SmoothLighting => "smooth_lighting", toggle("options.smooth_lighting", true),
-        [(SettingPanel::VideoGraphics, 4)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoGraphics, 4)], None, None;
     FieldOfViewToggle => "field_of_view_toggle", toggle("options.fov.toggle", true),
-        [(SettingPanel::VideoCamera, 1)], [SettingsGroup::Video], None, Some("options.fov.toggle.name");
+        [(SettingPanel::VideoCamera, 1)], None, Some("options.fov.toggle.name");
     ThirdPerson => "third_person", dropdown("options.thirdperson", PERSPECTIVES, 0),
-        [(SettingPanel::VideoCamera, 2)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoCamera, 2)], None, None;
     GraphicsMode => "graphics_mode", dropdown("options.graphicsMode", GRAPHICS, 1),
-        [(SettingPanel::VideoGraphics, 0)], [SettingsGroup::Video], None, Some("menu.video.mode");
+        [(SettingPanel::VideoGraphics, 0)], None, Some("menu.video.mode");
     KeyboardMouseSensitivity => "keyboard_mouse_sensitivity", slider("options.sensitivity", 0, 100, (semantic_input::DEFAULT_LOOK_SENSITIVITY * 100.0) as i32),
-        [(SettingPanel::Keyboard, 0)], [], None, Some("options.sensitivity.Mouse.name");
+        [(SettingPanel::Keyboard, 0)], None, Some("options.sensitivity.Mouse.name");
     SpyglassMouseDampening => "spyglass_mouse_dampening", slider("options.spyglassdampen", 0, 100, 50),
-        [(SettingPanel::Keyboard, 1)], [], None, Some("options.spyglassdampen.name");
+        [(SettingPanel::Keyboard, 1)], None, Some("options.spyglassdampen.name");
     KeyboardMouseInvertYAxis => "keyboard_mouse_invert_y_axis", toggle("options.invertYAxis", false),
-        [(SettingPanel::Keyboard, 2)], [], None, Some("options.invertYAxis.name");
+        [(SettingPanel::Keyboard, 2)], None, Some("options.invertYAxis.name");
     MainVolume => "main_volume", slider("soundCategory.main", 0, 100, 100),
-        [(SettingPanel::Audio, 0)], [SettingsGroup::Audio], Some(AudioCategory::Master), None;
+        [(SettingPanel::Audio, 0)], Some(AudioCategory::Master), None;
     MusicVolume => "music_volume", slider("soundCategory.music", 0, 100, 100),
-        [(SettingPanel::Audio, 1)], [SettingsGroup::Audio], Some(AudioCategory::Music), None;
+        [(SettingPanel::Audio, 1)], Some(AudioCategory::Music), None;
     SoundVolume => "sound_volume", slider("soundCategory.sound", 0, 100, 100),
-        [(SettingPanel::Audio, 2)], [SettingsGroup::Audio], Some(AudioCategory::Sound), None;
+        [(SettingPanel::Audio, 2)], Some(AudioCategory::Sound), None;
     AmbientVolume => "ambient_volume", slider("soundCategory.ambient", 0, 100, 100),
-        [(SettingPanel::Audio, 3)], [SettingsGroup::Audio], Some(AudioCategory::Ambient), None;
+        [(SettingPanel::Audio, 3)], Some(AudioCategory::Ambient), None;
     BlockVolume => "block_volume", slider("soundCategory.block", 0, 100, 100),
-        [(SettingPanel::Audio, 4)], [SettingsGroup::Audio], Some(AudioCategory::Blocks), None;
+        [(SettingPanel::Audio, 4)], Some(AudioCategory::Blocks), None;
     HostileVolume => "hostile_volume", slider("soundCategory.hostile", 0, 100, 100),
-        [(SettingPanel::Audio, 5)], [SettingsGroup::Audio], Some(AudioCategory::Hostile), None;
+        [(SettingPanel::Audio, 5)], Some(AudioCategory::Hostile), None;
     NeutralVolume => "neutral_volume", slider("soundCategory.neutral", 0, 100, 100),
-        [(SettingPanel::Audio, 6)], [SettingsGroup::Audio], Some(AudioCategory::Neutral), None;
+        [(SettingPanel::Audio, 6)], Some(AudioCategory::Neutral), None;
     PlayerVolume => "player_volume", slider("soundCategory.player", 0, 100, 100),
-        [(SettingPanel::Audio, 7)], [SettingsGroup::Audio], Some(AudioCategory::Players), None;
+        [(SettingPanel::Audio, 7)], Some(AudioCategory::Players), None;
     RecordVolume => "record_volume", slider("soundCategory.record", 0, 100, 100),
-        [(SettingPanel::Audio, 8)], [SettingsGroup::Audio], Some(AudioCategory::Records), None;
+        [(SettingPanel::Audio, 8)], Some(AudioCategory::Records), None;
     WeatherVolume => "weather_volume", slider("soundCategory.weather", 0, 100, 100),
-        [(SettingPanel::Audio, 9)], [SettingsGroup::Audio], Some(AudioCategory::Weather), None;
+        [(SettingPanel::Audio, 9)], Some(AudioCategory::Weather), None;
     ControllerInvertYAxis => "controller_invert_y_axis", toggle("options.invertYAxis", false),
-        [(SettingPanel::Controller, 2)], [], None, Some("options.invertYAxis.name");
+        [(SettingPanel::Controller, 2)], None, Some("options.invertYAxis.name");
     SwapGamepadAbButtons => "swap_gamepad_ab_buttons", toggle("options.swapGamepadAB", false),
-        [(SettingPanel::Controller, 3)], [], None, None;
+        [(SettingPanel::Controller, 3)], None, None;
     SwapGamepadXyButtons => "swap_gamepad_xy_buttons", toggle("options.swapGamepadXY", false),
-        [(SettingPanel::Controller, 4)], [], None, None;
+        [(SettingPanel::Controller, 4)], None, None;
     CinnabarVisible => "cinnabar_visible", toggle("Show me as a Cinnabar player", true),
-        [(SettingPanel::GeneralNetwork, 0), (SettingPanel::Privacy, 0)], [], None, None;
+        [(SettingPanel::GeneralNetwork, 0), (SettingPanel::Privacy, 0)], None, None;
     CountServerPlay => "count_server_play", toggle("Count my play on listed servers", true),
-        [(SettingPanel::Privacy, 1)], [], None, None;
+        [(SettingPanel::Privacy, 1)], None, None;
     CinnabarBadges => "show_cinnabar_badges", toggle("Show Cinnabar badges", true),
-        [(SettingPanel::GeneralNetwork, 1)], [], None, None;
+        [(SettingPanel::GeneralNetwork, 1)], None, None;
     AutoUpdateEnabled => "auto_update_enabled", toggle("Check for updates automatically", super::super::updates::Preferences::DEFAULT.checks),
-        [(SettingPanel::Updates, 1)], [], None, None;
+        [(SettingPanel::Updates, 1)], None, None;
     InstallUpdatesOnQuit => "install_updates_on_quit", toggle("Install updates when I quit", super::super::updates::Preferences::DEFAULT.install_on_quit),
-        [(SettingPanel::Updates, 2)], [], None, None;
+        [(SettingPanel::Updates, 2)], None, None;
     UpdateChannel => "update_channel", dropdown("Update channel", UPDATE_CHANNEL_CHOICES, 0),
-        [(SettingPanel::Updates, 0)], [], None, None;
+        [(SettingPanel::Updates, 0)], None, None;
     ModUpdateChecks => "mod_update_checks", toggle("Check for mod updates", true),
-        [(SettingPanel::ModUpdates, 0)], [], None, None;
+        [(SettingPanel::ModUpdates, 0)], None, None;
     ModAutoUpdate => "mod_auto_update", toggle("Install mod updates automatically", true),
-        [(SettingPanel::ModUpdates, 1)], [], None, None;
+        [(SettingPanel::ModUpdates, 1)], None, None;
     FilterProfanity => "filter_profanity", toggle("options.filterProfanity", false),
-        [(SettingPanel::General, 0)], [], None, Some("options.filterProfanity.name");
+        [(SettingPanel::General, 0)], None, Some("options.filterProfanity.name");
     PauseMenuOnFocusLost => "pause_menu_on_focus_lost", toggle("options.pauseMenuOnFocusLost", false),
-        [(SettingPanel::GeneralPause, 0)], [], None, None;
+        [(SettingPanel::GeneralPause, 0)], None, None;
     RecordReplays => "record_replays", toggle("Background recording", false),
-        [(SettingPanel::Replays, 0)], [], None, None;
+        [(SettingPanel::Replays, 0)], None, None;
     CopyCoordinateUi => "copy_coordinate_ui", toggle("options.copyCoordinateUI", false),
-        [(SettingPanel::CreatorCoordinates, 0)], [], None, Some("options.copyCoordinateUI.name");
+        [(SettingPanel::CreatorCoordinates, 0)], None, Some("options.copyCoordinateUI.name");
     GuiAccessibilityScaling => "gui_accessibility_scaling", toggle("options.gui.accessibility.scaling", false),
-        [(SettingPanel::AccessibilityUi, 3), (SettingPanel::VideoHud, 1)], [SettingsGroup::Video, SettingsGroup::Accessibility], None, Some("options.guiAccessibilityScaling.name");
+        [(SettingPanel::AccessibilityUi, 3), (SettingPanel::VideoHud, 1)], None, Some("options.guiAccessibilityScaling.name");
     HideChat => "hide_chat", toggle("chat.settings.muteAll", false),
-        [(SettingPanel::Chat, 0)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 0)], None, None;
     ToggleEmoteChat => "toggle_emote_chat", toggle("chat.settings.muteEmotes", false),
-        [(SettingPanel::Chat, 10)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 10)], None, None;
     ToggleTts => "toggle_tts", toggle("chat.settings.tts", false),
-        [(SettingPanel::Chat, 11)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 11)], None, None;
     ChatColor => "chat_color", dropdown("chat.settings.chatColor", super::chat::CHAT_COLORS, 0),
-        [(SettingPanel::Chat, 7)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 7)], None, None;
     MentionsColor => "mentions_color", dropdown("chat.settings.mentionsColor", super::chat::MENTIONS_COLORS, 5),
-        [(SettingPanel::Chat, 8)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 8)], None, None;
     MentionsTarget => "mentions_target", dropdown("chat.settings.mentionsTarget", super::chat::MENTIONS_TARGETS, 1),
-        [(SettingPanel::Chat, 9)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 9)], None, None;
     ChatFontSize => "chat_font_size", slider("chat.settings.fontSize", 25, 200, 100),
-        [(SettingPanel::Chat, 2)], [SettingsGroup::Chat], None, None;
-    ChatLineSpacing => "chat_line_spacing", slider("chat.settings.lineSpacing", 0, 100, 0),
-        [(SettingPanel::Chat, 4)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 2)], None, None;
     ChatMessageMaxWidth => "chat_message_max_width", slider("chat.settings.chatWidth", 25, 200, 100),
-        [(SettingPanel::Chat, 3)], [SettingsGroup::Chat], None, None;
+        [(SettingPanel::Chat, 3)], None, None;
+    ChatLineSpacing => "chat_line_spacing", slider("chat.settings.lineSpacing", 0, 100, 0),
+        [(SettingPanel::Chat, 4)], None, None;
     AlwaysSprint => "always_sprint", toggle("Always Sprint", false),
-        [(SettingPanel::Keyboard, 3)], [], None, None;
+        [(SettingPanel::Keyboard, 3)], None, None;
     MouseWheelHotbarScrolling => "mouse_wheel_hotbar_scrolling", toggle("mouse_wheel_hotbar_scrolling", ui::DEFAULT_MOUSE_WHEEL_HOTBAR_SCROLLING),
-        [(SettingPanel::Keyboard, 4)], [], None, None;
+        [(SettingPanel::Keyboard, 4)], None, None;
     ShowExactServerPing => "show_exact_server_ping", toggle("options.showExactServerPing", false),
-        [(SettingPanel::VideoHud, 7)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoHud, 7)], None, None;
     OreuiDarkMode => "oreui_dark_mode", toggle("options.oreuiDarkMode", false),
-        [(SettingPanel::Appearance, 0)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::Appearance, 0)], None, None;
     F5SelfVisuals => "f5_self_visuals", toggle("options.f5SelfVisuals", false),
-        [(SettingPanel::Appearance, 4)], [SettingsGroup::Video], None, Some("options.f5SelfVisuals.name");
+        [(SettingPanel::Appearance, 4)], None, Some("options.f5SelfVisuals.name");
     ShowOtherPlayerCosmetics => "show_other_player_cosmetics", toggle("options.showOtherPlayerCosmetics", ui::DEFAULT_SHOW_OTHER_PLAYER_COSMETICS),
-        [(SettingPanel::Appearance, 5)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::Appearance, 5)], None, None;
     DiscordPresence => "discord_presence", toggle("Discord Rich Presence", true),
-        [(SettingPanel::Discord, 0)], [SettingsGroup::Discord], None, Some("discord.settings.enabled");
+        [(SettingPanel::Discord, 0)], None, Some("discord.settings.enabled");
     DiscordServerDetails => "discord_server_details", toggle("discord.settings.serverDetails", true),
-        [(SettingPanel::DiscordDetails, 0)], [SettingsGroup::Discord], None, None;
+        [(SettingPanel::DiscordDetails, 0)], None, None;
     DiscordPartySize => "discord_party_size", toggle("discord.settings.partySize", true),
-        [(SettingPanel::DiscordDetails, 1)], [SettingsGroup::Discord], None, None;
+        [(SettingPanel::DiscordDetails, 1)], None, None;
     DiscordAllowJoins => "discord_allow_joins", toggle("discord.settings.allowJoins", true),
-        [(SettingPanel::DiscordDetails, 2)], [SettingsGroup::Discord], None, None;
+        [(SettingPanel::DiscordDetails, 2)], None, None;
     DiscordTimestamp => "discord_timestamp", toggle("discord.settings.timestamp", true),
-        [(SettingPanel::DiscordDetails, 3)], [SettingsGroup::Discord], None, None;
+        [(SettingPanel::DiscordDetails, 3)], None, None;
     NativeSkyboxOffset => "native_skybox_offset", toggle("Bedrock Skybox Vertical Offset", assets::DEFAULT_NATIVE_SKYBOX_OFFSET),
-        [(SettingPanel::VideoClouds, 4)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoClouds, 4)], None, None;
     ShowCustomItemModels => "show_custom_item_models", toggle("Custom 3D Item Models", ui::DEFAULT_SHOW_CUSTOM_ITEM_MODELS),
-        [(SettingPanel::Appearance, 3)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::Appearance, 3)], None, None;
     FullScreen => "full_screen", host("options.fullscreen"),
-        [(SettingPanel::VideoDisplay, 0)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoDisplay, 0)], None, None;
     GuiScale => "gui_scale", host("options.guiScale.optionName"),
-        [(SettingPanel::AccessibilityUi, 2), (SettingPanel::VideoHud, 0)], [SettingsGroup::Video, SettingsGroup::Accessibility], None, None;
+        [(SettingPanel::AccessibilityUi, 2), (SettingPanel::VideoHud, 0)], None, None;
     RenderResolution => "render_resolution", slider("Render Resolution", ui::MIN_RENDER_SCALE_PERCENT as i32, ui::MAX_RENDER_SCALE_PERCENT as i32, ui::DEFAULT_RENDER_SCALE_PERCENT as i32),
-        [(SettingPanel::VideoPerformance, 6)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 7)], None, None;
     Upscaling => "render_scale_sharpen", dropdown("Upscaling", UPSCALING_CHOICES, render_api::UpscalingMode::DEFAULT as i32),
-        [(SettingPanel::VideoPerformance, 7)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 8)], None, None;
     DynamicResolution => "dynamic_resolution", toggle("Dynamic Resolution", false),
-        [(SettingPanel::VideoPerformance, 8)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 9)], None, None;
     DynamicLights => "dynamic_lights", toggle("Dynamic Lights", false),
-        [(SettingPanel::VideoGraphics, 5)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoGraphics, 5)], None, None;
     GraphicsApi => "graphics_api", dropdown("Graphics API", super::graphics_api::CHOICES, 0),
-        [(SettingPanel::VideoAdvanced, 0)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoRenderer, 0)], None, None;
     VerboseLogging => "verbose_logging", toggle("Verbose logging", false),
-        [(SettingPanel::GeneralAdvanced, 0)], [], None, None;
+        [(SettingPanel::GeneralAdvanced, 0)], None, None;
     RecordNetworkSession => "record_network_session", toggle("Record network session", false),
-        [(SettingPanel::GeneralAdvanced, 1)], [], None, None;
+        [(SettingPanel::GeneralAdvanced, 1)], None, None;
     TouchControlMode => "touch_control_mode", dropdown("options.controlMode.name", super::touch_control_mode::TOUCH_CONTROL_MODE_CHOICES, super::touch_control_mode::DEFAULT_TOUCH_CONTROL_MODE),
-        [(SettingPanel::Touch, 0)], [], None, None;
+        [(SettingPanel::Touch, 0)], None, None;
     TouchSensitivity => "touch_sensitivity", slider("Touch sensitivity", 0, 100, 50),
-        [(SettingPanel::Touch, 1)], [], None, None;
+        [(SettingPanel::Touch, 1)], None, None;
     TouchControlsOpacity => "touch_controls_opacity", slider("Touch Controls Opacity", ui::MIN_TOUCH_CONTROLS_OPACITY_PERCENT as i32, ui::MAX_TOUCH_CONTROLS_OPACITY_PERCENT as i32, ui::DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT as i32),
-        [(SettingPanel::Touch, 2)], [], None, None;
+        [(SettingPanel::Touch, 2)], None, None;
     NametagBackgroundOpacity => "nametag_background_opacity", slider("options.nametagBackgroundOpacity", 0, 100, 25),
-        [(SettingPanel::VideoCrosshair, 4)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoCrosshair, 4)], None, None;
     CustomPackHotbar => "custom_pack_hotbar", toggle("Resource Pack Hotbar", true),
-        [(SettingPanel::GlobalResources, 0)], [], None, None;
+        [(SettingPanel::GlobalResources, 0)], None, None;
     BorderlessFullscreen => "borderless_fullscreen", toggle("options.borderlessFullscreen", false),
-        [(SettingPanel::VideoDisplay, 1)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoDisplay, 1)], None, None;
     OpenPlainInventory => "open_plain_inventory", toggle("Open Plain Inventory", false),
-        [(SettingPanel::AccessibilityGameplay, 5)], [SettingsGroup::Accessibility], None, None;
+        [(SettingPanel::AccessibilityGameplay, 5)], None, None;
     TouchAutoJump => "touch_auto_jump", toggle("Auto-jump", false),
-        [(SettingPanel::Touch, 5)], [], None, None;
+        [(SettingPanel::Touch, 5)], None, None;
     TouchToggleSprint => "touch_toggle_sprint", toggle("Tap to toggle sprint", false),
-        [(SettingPanel::Touch, 3)], [], None, None;
+        [(SettingPanel::Touch, 3)], None, None;
     TouchToggleSneak => "touch_toggle_sneak", toggle("Tap to toggle crouch", false),
-        [(SettingPanel::Touch, 4)], [], None, None;
+        [(SettingPanel::Touch, 4)], None, None;
     RenderFog => "render_fog", toggle("options.renderFog", true),
-        [(SettingPanel::VideoClouds, 5)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoClouds, 5)], None, None;
 
 }

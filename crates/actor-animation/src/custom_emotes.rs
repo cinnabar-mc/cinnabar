@@ -23,6 +23,7 @@ struct AttachedPose<'a> {
 mod articulated;
 mod catalog;
 mod floor;
+pub mod worn;
 
 /// Render-only poses owned by this sample, including clothing/persona geometries.
 /// Feed `snapshot` into the ordinary *third-person* body publication path only.
@@ -62,6 +63,12 @@ impl CustomEmotePose {
         }
         original
     }
+}
+
+/// The render-only model an emote draws in place of `skin`; `None` when it keeps the original.
+#[must_use]
+pub fn custom_emote_skin(skin: &Arc<assets::SkinGeometry>) -> Option<Arc<assets::SkinGeometry>> {
+    articulated::model(skin).map(|model| model.geometry)
 }
 
 /// Samples original authored channels before the native skeleton composition.

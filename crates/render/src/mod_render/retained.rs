@@ -2,10 +2,7 @@
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
     prelude::*,
-    render::{
-        Render, RenderApp, RenderSystems, extract_resource::ExtractResourcePlugin,
-        render_phase::AddRenderCommand,
-    },
+    render::{Render, RenderApp, RenderSystems, render_phase::AddRenderCommand},
 };
 use render_scene::mod_scene::retained::DrawingFrame;
 pub(crate) mod clips;
@@ -23,11 +20,17 @@ const SHADER: Handle<Shader> = uuid_handle!("76e342a4-19e8-4592-813f-9b195ee8a15
 pub(super) fn install(app: &mut App) {
     crate::pipeline_warmup::register::<pipeline::Pipeline>(app);
     crate::pipeline_warmup::register_pending::<materials::Materials>(app);
-    app.add_plugins(ExtractResourcePlugin::<DrawingFrame>::default());
     app.add_systems(Update, crate::chunk::admit_depth_sampling);
     app.init_resource::<clock::AnimationClock>()
-        .add_plugins(ExtractResourcePlugin::<clock::AnimationClock>::default())
         .add_systems(Last, clock::advance);
+    app.sub_app_mut(RenderApp).add_systems(
+        bevy::render::ExtractSchedule,
+        crate::extraction::resources!(
+            scene: render_scene::ModRenderScene,
+            drawing: DrawingFrame,
+            clock: clock::AnimationClock,
+        ),
+    );
     load_internal_asset!(
         app,
         SHADER,

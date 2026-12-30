@@ -683,7 +683,7 @@ closes_when = "Their collision, selection, rendering and interaction match 26.70
 id = "world-icicles"
 kind = "unverified"
 paths = ["crates/pack-compiler/src/compiler/visuals/icicle.rs", "crates/asset-compiler/src/registry_policy/projection.rs"]
-summary = "Icicles project through pointed dripstone; their liquid-flow material, the random horizontal offset they inherit, and their rendering, collision and mining are unverified against retail."
+summary = "Icicles project through pointed dripstone; their liquid-flow material, rendering and mining are unverified against retail."
 closes_when = "A matched retail comparison settles each."
 
 [[gap]]
@@ -764,7 +764,7 @@ id = "world-block-entity-carrier"
 kind = "provisional"
 paths = ["crates/render-model/src/block_entity/mod.rs", "crates/render/src/block_entity"]
 summary = "The block-entity carrier and render pass are provisional across families, updates, animation and item contents."
-closes_when = "Banner and spawner visuals and frame costs, standing on an opening shulker lid and actor displacement timing match retail."
+closes_when = "Banner and spawner visuals and frame costs and actor displacement timing match retail."
 
 [[gap]]
 id = "world-block-entity-dimensions"

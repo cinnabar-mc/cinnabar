@@ -205,10 +205,13 @@ impl LocalMovementSpeedAuthority {
         self.pending_updates.push(MovementSpeedUpdate::Reset);
     }
 
-    /// Clears speed authority when the active session changes dimension.
+    /// Keeps the speed and its modifiers for the next dimension. Bedrock's player is the same
+    /// actor there, and the server need not send them again.
     pub fn replace_dimension(&mut self, session_id: u64, dimension: i32) {
         if session_id == self.session_id {
-            self.begin_session(session_id, dimension);
+            self.dimension = dimension;
+            self.last_sequence = None;
+            self.last_liquid_sequence = None;
         }
     }
 
@@ -494,9 +497,9 @@ impl LocalMovementSpeedAuthority {
         self.speed = speed;
     }
 
-    /// Stops sprint and folds accepted edits into loading's new prediction baseline.
-    pub(crate) fn stop_for_loading(&mut self) {
-        self.set_sprinting(false);
+    /// Folds accepted edits into loading's new prediction baseline. A sprint lasts until the
+    /// first tick that reads controls again.
+    pub(crate) fn rebase_for_loading(&mut self) {
         self.clear_pending();
     }
 }

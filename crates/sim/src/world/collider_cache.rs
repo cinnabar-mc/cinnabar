@@ -6,8 +6,8 @@ use assets::block_shapes::SelectionContext;
 use world::{ChunkKey, ChunkStore, SubChunkKey};
 
 use super::{
-    Aabb, CollisionRegistry, CollisionWorld, EXACT_COORDINATE, PaletteWorld, Vec3, WorldQueryError,
-    block_floor, validate_collision_query,
+    Aabb, ActorMover, CollisionRegistry, CollisionWorld, EXACT_COORDINATE, PaletteWorld, Vec3,
+    WorldQueryError, block_floor, validate_collision_query,
 };
 
 /// Scans one cache keeps: shallow and deep queries around both a body and its destination.
@@ -172,7 +172,7 @@ impl PaletteWorld<'_> {
     fn shows_only_stored_terrain(&self) -> bool {
         !self.unloaded_collision_barriers
             && self.actor_colliders.is_none()
-            && self.dimension_bottom.is_none()
+            && self.dimension_rows.is_none()
             && self.read_observation.is_none()
             && self.tick() == self.store.simulation_tick()
     }
@@ -183,6 +183,7 @@ impl PaletteWorld<'_> {
             self.registry.physics(id).is_some_and(|block| {
                 block.random_offset.is_none()
                     && block.door.is_none()
+                    && !block.shulker_box
                     && !matches!(
                         block.selection_context,
                         SelectionContext::MovingBlock | SelectionContext::PistonArm
@@ -233,6 +234,7 @@ impl PaletteWorld<'_> {
         };
         let mut has_piston = false;
         let _ = self.scan_terrain(
+            ActorMover::Player,
             bounds,
             cells,
             &mut |_| {

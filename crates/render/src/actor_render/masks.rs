@@ -149,6 +149,7 @@ pub(crate) struct MaskTarget {
     /// The placement with the companion depth the dissolve-colour pass samples.
     dissolve_binding: Option<BindGroup>,
     placement: Buffer,
+    uploaded_placement: [f32; 4],
     placement_binding: BindGroup,
     draws: Vec<Vec<(crate::actor::gpu::ActorDrawSpan, CachedRenderPipelineId)>>,
     subjects: Subjects,
@@ -234,6 +235,7 @@ impl MaskTarget {
             dissolve_view: dissolve.create_view(&default()),
             dissolve_binding: None,
             placement,
+            uploaded_placement: [0.0; 4],
             placement_binding,
             draws: Vec::new(),
             subjects: Subjects::default(),
@@ -478,17 +480,17 @@ pub(crate) fn prepare(
     scene: Option<Res<render_scene::ModRenderScene>>,
     gpu: Option<Res<ActorGpu>>,
     mut masks: ResMut<MaskGpu>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     views: Query<(Entity, &Msaa, &ViewDepthStencilTexture)>,
 ) {
     masks.hands.clear();
+    let device = &*uploads.device;
     let mut retired = Vec::new();
     let (Some(scene), Some(gpu)) = (scene, gpu) else {
         let old = std::mem::take(&mut masks.targets);
         if !old.is_empty() {
-            crate::device_poll::on_frame_complete(&queue, move || drop(old));
+            crate::device_poll::on_frame_complete(&uploads.queue, move || drop(old));
         }
         masks.attachment_bytes = 0;
         return;
@@ -568,7 +570,7 @@ pub(crate) fn prepare(
                     retired.push(old);
                 }
                 let Some(target) = MaskTarget::new(
-                    &device,
+                    device,
                     &cache,
                     depth,
                     mod_render::GpuReservation::ledger_for(
@@ -629,10 +631,13 @@ pub(crate) fn prepare(
                         .sum::<u64>();
             }
             let displacement = displacement(mask, &gpu);
-            queue.write_buffer(&target.placement, 0, bytemuck::cast_slice(&displacement));
+            if bytemuck::bytes_of(&target.uploaded_placement) != bytemuck::bytes_of(&displacement) {
+                uploads.write(&target.placement, 0, bytemuck::bytes_of(&displacement));
+                target.uploaded_placement = displacement;
+            }
             if target.dissolve_binding.is_none() {
                 target.dissolve_binding =
-                    gpu_allocation::checked(&device, "mask dissolve binding", 0, || {
+                    gpu_allocation::checked(device, "mask dissolve binding", 0, || {
                         device.create_bind_group(
                             "mask dissolve binding",
                             &cache.get_bind_group_layout(&mask_layout(Some(msaa.samples() > 1))),
@@ -664,7 +669,7 @@ pub(crate) fn prepare(
         }
     }
     if !retired.is_empty() {
-        crate::device_poll::on_frame_complete(&queue, move || drop(retired));
+        crate::device_poll::on_frame_complete(&uploads.queue, move || drop(retired));
     }
 }
 

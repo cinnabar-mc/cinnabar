@@ -655,19 +655,11 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         .expect("aligned arena layout and bounded biome offset produce a valid origin record");
         let (draws, model_layout) = partition.prepare(instance, texture_assets.assets());
         writes.collect_chunk(instance, draws, &plan, metadata_index, biome_words, origin);
-        // Ice and other transparent models interleave with the water's own face order.
-        let order_independent_liquid = instance.has_transparent_liquid
-            && transparent_model_draw_range.is_none()
-            && liquid_quads_are_order_independent(
-                instance
-                    .liquid_quads
-                    .get(
-                        ..instance
-                            .depth_liquid_start
-                            .map_or(instance.liquid_quads.len(), |start| start as usize),
-                    )
-                    .unwrap_or_default(),
-            );
+        let planar_water = classify_planar_water(
+            instance,
+            texture_assets.assets().materials(),
+            biome_tints.entries(),
+        );
         let gpu = GpuChunkAllocation {
             key: instance.key,
             generation: instance.generation,
@@ -687,7 +679,8 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             has_depth_liquid: instance.has_depth_liquid,
             has_transparent_liquid: instance.has_transparent_liquid,
             depth_liquid_range,
-            order_independent_liquid,
+            order_independent_liquid: planar_water.order_independent,
+            water_sheet: planar_water.sheet,
             metadata_index,
         };
         commands.entity(entity).insert(gpu.clone());

@@ -65,8 +65,8 @@ impl BoundsCache {
             return false;
         }
         let cached = self.entries.get_mut(&anchor.runtime_id).filter(|cached| {
-            cached.lines == anchor.lines
-                && cached.badge == anchor.cinnabar_badge
+            (Arc::ptr_eq(&cached.lines, &anchor.lines) || cached.lines == anchor.lines)
+                && cached.badge == anchor.cinnabar_badge.is_some()
                 && cached.annotation == anchor.annotation
         });
         // The first plate contains the ordinary label's unlifted anchor. An on-screen
@@ -91,7 +91,7 @@ impl BoundsCache {
                 anchor.runtime_id,
                 CachedBounds {
                     lines: Arc::clone(&anchor.lines),
-                    badge: anchor.cinnabar_badge,
+                    badge: anchor.cinnabar_badge.is_some(),
                     annotation: anchor.annotation.clone(),
                     measured,
                     seen: true,
@@ -136,7 +136,7 @@ fn measure_bounds(
     } else {
         0.0
     };
-    let badge_size = if anchor.cinnabar_badge {
+    let badge_size = if anchor.cinnabar_badge.is_some() {
         (name.ink_y_px[1] - name.ink_y_px[0]).max(0.0)
     } else {
         0.0
@@ -241,6 +241,12 @@ impl MeasuredBounds {
         let Some(base) = record.world_corners(rotation) else {
             return true;
         };
+        if self.lift == 0.0 {
+            return render_model::visibility_bounds::points_intersect_view(
+                clip,
+                base.map(Vec3::from_array),
+            );
+        }
         let Some(lifted) = (NametagRecord {
             line_lift: self.lift,
             ..record

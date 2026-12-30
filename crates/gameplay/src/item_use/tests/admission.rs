@@ -875,3 +875,59 @@ fn ordered_pending_input_is_not_consumed_by_accepted_use_maintenance() {
     );
     assert!(!runtime.has_work(false));
 }
+
+#[test]
+fn offhand_release_keeps_its_hand_but_identical_reselection_cancels_the_draw() {
+    for switched in [false, true] {
+        let mut runtime = ItemUseRuntime::default();
+        let mut use_frame = frame(100, true);
+        use_frame.hand = protocol::ItemUseHand::Offhand;
+        runtime.observe_press(true);
+        let admitted = runtime.step(&use_frame);
+        assert!(admitted.started && runtime.using_offhand());
+        let request = protocol::HeldItemRequest {
+            hand: protocol::ItemUseHand::Offhand,
+            selected_slot: 0,
+            selected_item: use_frame.selection.as_ref().unwrap().item.clone(),
+            player_position: use_frame.position,
+        };
+        let click = protocol::click_air_packet(request.clone(), None).unwrap();
+        assert_eq!(
+            protocol::encode(&admitted.packets[0]).unwrap(),
+            protocol::encode(&click).unwrap()
+        );
+        use_frame.held = false;
+        use_frame.tick += 10;
+        if switched {
+            use_frame.hand = protocol::ItemUseHand::Mainhand;
+        }
+        let released = runtime.step(&use_frame);
+        assert!(!runtime.is_using());
+        if switched {
+            assert!(released.packets.is_empty());
+        } else {
+            let expected = protocol::release_item_packet(request).unwrap();
+            assert_eq!(
+                protocol::encode(&released.packets[0]).unwrap(),
+                protocol::encode(&expected).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rejected_offhand_throw_cannot_retry_from_an_identical_hotbar_stack() {
+    let (full, _open) = AdmissionQueue::with_command_capacity(1);
+    let (ready, _open) = AdmissionQueue::with_command_capacity(2);
+    let mut runtime = ItemUseRuntime::default();
+    let mut swings = SwingTracker::default();
+    let mut held = item_frame(100, false, stack(0, SNOWBALL, 2), "minecraft:snowball");
+    held.hand = protocol::ItemUseHand::Offhand;
+    runtime.observe_press(true);
+    send_use(&mut runtime, &mut swings, &held, &full);
+    assert!(runtime.take_inventory_change().is_none());
+    held.hand = protocol::ItemUseHand::Mainhand;
+    send_use(&mut runtime, &mut swings, &held, &ready);
+    assert_eq!(ready.pending_command_count(), 0);
+    assert!(runtime.take_inventory_change().is_none());
+}

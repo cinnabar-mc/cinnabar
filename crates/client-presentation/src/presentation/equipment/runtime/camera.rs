@@ -213,14 +213,36 @@ impl EquipmentRuntime {
             off_hand: true,
             ..Default::default()
         };
-        let (mesh, location, block, span) = self.held_mesh_with_use(item, input)?;
+        self.first_person_offhand_with_use(body, item, false, input, None)
+    }
+
+    /// Renders the off-hand sprite with its own ranged frame and eat or drink motion.
+    pub(crate) fn first_person_offhand_with_use(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        icon: bool,
+        input: actor_animation::AttachableAnimationInput<'_>,
+        consume: Option<(f32, f32, f32)>,
+    ) -> Option<FirstPersonItem> {
+        let (mesh, location, block, span) = if icon {
+            let (mesh, location, span) = self.held_icon_mesh(item)?;
+            (mesh, location, false, span)
+        } else {
+            self.held_mesh_with_use(item, input)?
+        };
         let equipped = item.grip.upright().unwrap_or(false);
         let bone = if block {
-            super::super::first_person::offhand_pose(equipped, true)
+            super::super::first_person::offhand_pose(equipped, true)?
         } else {
-            let dimensions = self.held_mesh_dimensions(item, input)?;
-            offhand_sprite_bone(item, equipped, dimensions)
-        }?;
+            let dimensions = if icon {
+                self.held_icon_dimensions(item)?
+            } else {
+                self.held_mesh_dimensions(item, input)?
+            };
+            let bone = offhand_sprite_bone(item, equipped, dimensions)?;
+            super::super::display::offhand_consume(bone, consume)?
+        };
         let poses = self
             .poses
             .memo
@@ -247,28 +269,13 @@ impl EquipmentRuntime {
         body: &ActorRigSubmission,
         item: &WornItem,
     ) -> Option<FirstPersonItem> {
-        let (mesh, location, span) = self.held_icon_mesh(item)?;
-        let equipped = item.grip.upright().unwrap_or(false);
-        let dimensions = self.held_icon_dimensions(item)?;
-        let bone = offhand_sprite_bone(item, equipped, dimensions)?;
-        let poses = self
-            .poses
-            .memo
-            .share(body, FIRST_PERSON_OFFHAND_LAYER, [&[bone], &[bone]]);
-        Some(FirstPersonItem {
-            presentation: push::held_glint(
-                layer_presentation(body, LAYER_OFF_HAND, mesh, poses, location, 0),
-                item,
-                span,
-            ),
-            camera_space: true,
-            alpha_mode: self.first_person_alpha_mode(item, false),
-            emitted_light: 0,
-            overlays: Vec::new(),
-            pack_model: false,
-            java_camera: None,
-            java_normal_axis: bevy::math::Vec3::Z,
-        })
+        self.first_person_offhand_with_use(
+            body,
+            item,
+            true,
+            actor_animation::AttachableAnimationInput::default().for_hand(true),
+            None,
+        )
     }
 }
 

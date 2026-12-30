@@ -1,6 +1,5 @@
 //! Expression results and effects retained by a rig's isolated frame scratch.
 use super::*;
-use crate::render_frame::cache::Inputs;
 
 #[derive(Debug)]
 struct Expression {
@@ -281,7 +280,9 @@ impl Expressions {
             && cached.this == this.to_bits()
             && let Some(value) = &cached.value
         {
-            cached.effects.apply(variables)?;
+            if !cached.pure.pure() {
+                cached.effects.apply(variables)?;
+            }
             replay(cached.camera_read);
             occurrences.last_used = Some(slot);
             return Ok(value.clone());
@@ -334,7 +335,7 @@ impl Expressions {
             ..*evaluator
         };
         let result = if cached.pure.pure() {
-            tracked.run_observed(index, variables, this, budget, None)
+            tracked.run_with_inputs(index, variables, this, budget, None, Some(&cached.pure))
         } else {
             #[cfg(test)]
             RECORDED.with(|recorded| recorded.set(recorded.get() + 1));

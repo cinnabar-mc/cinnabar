@@ -79,6 +79,35 @@ fn a_growing_panel_without_draws_advances_until_it_settles() {
     }
 }
 
+/// At 2,000 publications per second only the motion samples, input and chain edges build.
+#[test]
+fn rapid_hud_motion_repeats_between_samples_without_hiding_input_or_the_end() {
+    let grow = json!({"from":[10,10],"to":[10,60],"duration":0.253});
+    let mut harness = Harness::new(|| growing_hud(&grow), FrameReuse::Skip).unwrap();
+    assert!(harness.frame());
+    assert_eq!(below(&harness), 10.0);
+    let before = harness.repeating.frames_built();
+    for ms in 1..=253 {
+        harness.now = 1000 + ms;
+        if ms == 83 {
+            harness.change(|_, runtime| {
+                runtime.session.hud.set_experience(17, 0.25);
+                true
+            });
+        }
+        let built = harness.frame();
+        if ms == 83 || ms == 253 {
+            assert!(built, "missed edge at {ms}");
+        }
+        assert!(!harness.frame(), "same clock at {ms}");
+    }
+    assert_eq!(below(&harness), 60.0);
+    let built = harness.repeating.frames_built() - before;
+    assert!((32..=35).contains(&built), "{built} builds");
+    harness.now += 1;
+    assert!(!harness.frame());
+}
+
 /// Waiting is not playing, so an idle HUD repeats; the repeats keep the animation alive to play.
 #[test]
 fn an_idle_hud_repeats_while_a_size_animation_waits_for_its_event() {

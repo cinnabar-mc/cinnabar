@@ -110,10 +110,10 @@ fn body_glyph_height(input: &render_model::UiRenderInput) -> f32 {
         .map_or(0.0, |(bits, _)| f32::from_bits(bits))
 }
 
-/// Measures a complete visible toggle, rather than a fragment clipped by the scroll viewport.
-fn native_toggle_height(app: &App, dpi: DpiScale) -> f32 {
+/// Picks a complete visible toggle, rather than a fragment clipped by the scroll viewport.
+fn native_toggle(app: &App) -> MenuAction {
     let presentation = app.world().resource::<UiPresentationResource>();
-    let (action, bounds) = client_ui::test_support::menu_hit_targets(presentation)
+    client_ui::test_support::menu_hit_targets(presentation)
         .iter()
         .filter(|(action, _)| {
             matches!(action, MenuAction::SettingsOption(index, _)
@@ -121,7 +121,17 @@ fn native_toggle_height(app: &App, dpi: DpiScale) -> f32 {
                 launcher::menu::settings_options::SettingKind::Toggle))
         })
         .max_by(|(_, left), (_, right)| left.height().total_cmp(&right.height()))
-        .expect("the initial native Settings category renders a toggle");
+        .expect("the initial native Settings category renders a toggle")
+        .0
+}
+
+/// Measures `toggle` alone, because help text makes some toggles taller than others.
+fn native_toggle_height(app: &App, toggle: MenuAction, dpi: DpiScale) -> f32 {
+    let presentation = app.world().resource::<UiPresentationResource>();
+    let (action, bounds) = client_ui::test_support::menu_hit_targets(presentation)
+        .iter()
+        .find(|(action, _)| *action == toggle)
+        .expect("the toggle stays on screen");
     let physical_centre = [
         (bounds.min().x() + bounds.max().x()) / 2.0 * dpi.get(),
         (bounds.min().y() + bounds.max().y()) / 2.0 * dpi.get(),
@@ -146,7 +156,8 @@ fn gui_scale_minimum_on_high_dpi_resizes_native_menu_text_controls_and_pointer()
             .resource_mut::<MenuRuntime>()
             .activate(MenuAction::Navigate(MenuScreen::Settings));
         let before = build_menu(&mut app, physical, dpi.get());
-        let before_toggle = native_toggle_height(&app, dpi);
+        let toggle = native_toggle(&app);
+        let before_toggle = native_toggle_height(&app, toggle, dpi);
         let before_pointer = app
             .world()
             .resource::<UiPresentationResource>()
@@ -165,7 +176,7 @@ fn gui_scale_minimum_on_high_dpi_resizes_native_menu_text_controls_and_pointer()
             "menu text at {physical:?} with a platform DPI of 2"
         );
         assert_eq!(
-            native_toggle_height(&app, dpi),
+            native_toggle_height(&app, toggle, dpi),
             before_toggle * menu_ratio,
             "menu controls at {physical:?} with a platform DPI of 2"
         );

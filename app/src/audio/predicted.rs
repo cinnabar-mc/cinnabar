@@ -52,6 +52,9 @@ pub(crate) fn drive_attack_cues(
     engine: ResMut<AudioEngine>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
 ) {
+    if cues.is_empty() {
+        return;
+    }
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));
@@ -74,13 +77,17 @@ pub(crate) fn drive_consume_audio(
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
     eating: bevy::prelude::MessageWriter<client_audio::audio::predicted::LocalEatingCue>,
 ) {
+    let Some(step) = item_use
+        .as_deref_mut()
+        .and_then(|runtime| runtime.take_consume_step())
+    else {
+        return;
+    };
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));
     client_audio::audio::predicted::drive_consume_audio(
-        item_use
-            .as_deref_mut()
-            .and_then(|item_use| item_use.take_consume_step()),
+        Some(step),
         client_audio::observations::WorldObservation {
             stream: world.stream(),
         },

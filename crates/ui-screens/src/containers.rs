@@ -320,6 +320,7 @@ impl ContainerScreen {
         let edit = screen
             .search_caret
             .or(screen.anvil_caret)
+            .or(screen.cartography_caret)
             .or(screen.book.as_ref().and_then(|book| book.caret))
             .as_ref()
             .map(crate::menu_caret::feedback);
@@ -366,10 +367,13 @@ impl ContainerScreen {
                 renderers.push(&mut **renderer);
             }
             let mut paint_frame = frame.with_renderers(&mut renderers);
+            let now = paint_frame.now;
             let draw = |env: &json_ui::LayoutEnv<'_>, root| {
                 ScreenCache::render(
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
-                )
+                )?;
+                let animator = &mut engine.animator();
+                cache.as_mut()?.animate(env, animator, now, Some(clocks))
             };
             let reusable = self.painted_hide == hide
                 && self
@@ -488,6 +492,8 @@ struct ScreenCache {
     layouts: usize,
     /// Controls those layouts placed rather than spliced, for cache tests.
     placed: usize,
+    /// Animated lengths ignored so far because they were not finite numbers.
+    non_finite: u64,
 }
 
 impl ScreenCache {
@@ -514,6 +520,46 @@ impl ScreenCache {
         if let Some(tree) = &self.tree {
             self.measures.forget_textures(tree);
         }
+    }
+
+    /// The screen just rendered under `env`, with its size and offset animations applied to layout
+    /// at `now`. It lays out once more only when one changed a length.
+    fn animate(
+        &mut self,
+        env: &json_ui::LayoutEnv,
+        animator: &mut json_ui::Animator,
+        now: f64,
+        clocks: Option<&std::collections::BTreeMap<String, f64>>,
+    ) -> Option<Arc<json_ui::FormRender>> {
+        let skipped = self.non_finite;
+        let changed =
+            self.measures
+                .sample_animations(animator, now, clocks, env, &mut self.non_finite);
+        if skipped == 0 && self.non_finite > 0 {
+            tracing::warn!(
+                target: "json_ui",
+                reference = self.reference,
+                "screen animation reached a length that is not finite; keeping the last one"
+            );
+        }
+        if changed {
+            let (view, layout, _) = self.laid.as_ref()?;
+            let (view, layout) = (view.clone(), *layout);
+            let tree = self.bound_tree()?;
+            let render =
+                json_ui::render_bound_gated(tree, layout.root(), env, &view, &mut self.measures);
+            self.placed += self.measures.placed();
+            // Cells and scroll state an animation newly shows bind next frame.
+            let grid_moved = self.binding.show_grid_cells(&render.report);
+            let scrolled =
+                self.binding.publish_scrolls(&render.report) && self.binding.observes_scroll();
+            if grid_moved || scrolled {
+                self.data = None;
+            }
+            self.layouts += 1;
+            self.laid = Some((view, layout, Arc::new(render)));
+        }
+        self.laid.as_ref().map(|(_, _, render)| Arc::clone(render))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -558,6 +604,7 @@ impl ScreenCache {
                 language: text.1,
                 layouts: 0,
                 placed: 0,
+                non_finite: 0,
             });
         }
         let cached = cache.as_mut()?;
@@ -859,7 +906,7 @@ fn station_cell<'a>(
         Cell::Output => {
             if matches!(
                 ledger.window_kind(),
-                Some(protocol::WindowKind::Trade { .. })
+                Some(protocol::WindowKind::Trade { .. } | protocol::WindowKind::Cartography)
             ) {
                 return frame.recipe_output.map_or((None, None, None), |output| {
                     (Some(&output.stack), output.icon, output.durability)

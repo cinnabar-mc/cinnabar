@@ -226,11 +226,11 @@ fn require_textures(
         Some(required) => {
             let rendered = dependencies::renderer_paths(&base, frame.renderers);
             let sources = dependencies::KeySources {
-                layout: Arc::as_ptr(&render.nodes).cast::<DrawNode>().addr(),
+                layout: Arc::downgrade(&render.nodes),
                 carrier: std::ptr::from_ref(textures.assets).addr(),
                 revision: textures.set.revision(&atlas),
             };
-            if !required.current(sources, &rendered) {
+            if !required.current(&sources, &rendered) {
                 let paths = dependencies::paths_with_rendered(&base, &rendered);
                 let keys = view(&atlas).atlas_keys(paths.into_iter());
                 required.remember(sources, &rendered, &keys);

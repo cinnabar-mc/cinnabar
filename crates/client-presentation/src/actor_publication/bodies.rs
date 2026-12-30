@@ -390,7 +390,7 @@ pub(super) fn sample<'a>(
                                 stream,
                                 &rig,
                                 actor,
-                                main,
+                                (main, local && input.uses_offhand),
                                 local,
                                 partial_tick,
                                 java_poses,

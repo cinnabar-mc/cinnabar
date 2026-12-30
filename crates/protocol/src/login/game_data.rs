@@ -68,6 +68,17 @@ pub struct StartupSettings {
     pub overworld_range: DimensionRange,
 }
 
+impl StartupSettings {
+    /// Only the current level toggle enables off-hand use, independently of pack or world history.
+    pub fn offhand_parity(&self) -> bool {
+        self.experiments
+            .iter()
+            .rev()
+            .find(|(name, _)| &**name == "offhand_parity")
+            .is_some_and(|(_, enabled)| *enabled)
+    }
+}
+
 /// The StartGame item registry and the facts its component data declares.
 #[derive(Clone, Debug)]
 pub struct StartupItems {

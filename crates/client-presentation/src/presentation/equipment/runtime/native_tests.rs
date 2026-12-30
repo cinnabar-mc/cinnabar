@@ -422,6 +422,15 @@ fn missing_weapon_stage_textures_use_animation_icons_and_loaded_offhand_dimensio
                     )
                     .unwrap();
                 assert_eq!((rig, location), (main.0, main.1));
+                let reloading = AttachableAnimationInput {
+                    offhand_frame: Some((2, false)),
+                    ..Default::default()
+                }
+                .for_hand(true);
+                assert_eq!(
+                    runtime.native_sprite_dimensions_with_use(&item, reloading),
+                    Some([sprites[2].width, sprites[2].height])
+                );
             }
         }
     }

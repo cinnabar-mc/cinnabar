@@ -65,6 +65,44 @@ fn always_show_nametags_do_not_require_show_name_flag() {
     }
 }
 
+/// A warm lobby keeps its lines while camera movement, score distance and eligibility remain live.
+#[test]
+fn crowd_reuses_text_and_matches_fresh_projection_through_visibility_changes() {
+    let stream = actor_stream(60, Some("7 wins".into()), 0);
+    let names = stream.authority().nametag_ui();
+    let boards = ui::ScoreboardStore::default();
+    let mut cache = NametagTextCache::default();
+    let project = |cache: &mut NametagTextCache, z: f32, players| {
+        project_nametags(
+            cache,
+            &boards,
+            names,
+            &Default::default(),
+            view(Vec3::Z * z),
+            None,
+            0.5,
+            players,
+            |_| true,
+        )
+    };
+    let first = project(&mut cache, 3.0, true);
+    assert_eq!(first.len(), 60);
+    cache.recycle_anchors(Vec::new());
+    let (moved, allocations) = test_alloc::count(|| project(&mut cache, 4.0, true));
+    assert_eq!(allocations, 0);
+    assert_eq!(moved, project(&mut NametagTextCache::default(), 4.0, true));
+    for (old, new) in first.iter().zip(&moved) {
+        assert!(Arc::ptr_eq(&old.lines, &new.lines));
+        assert_ne!(old.view_depth, new.view_depth);
+        assert_eq!(new.lines.len(), 2);
+    }
+    let far = project(&mut cache, 12.0, true);
+    assert_eq!(far, project(&mut NametagTextCache::default(), 12.0, true));
+    assert!(far.iter().all(|tag| tag.lines.len() == 1));
+    assert!(project(&mut cache, 4.0, false).is_empty());
+    assert_eq!(project(&mut cache, 4.0, true), moved);
+}
+
 #[test]
 fn projected_player_tags_follow_always_show_metadata_updates() {
     let mut stream = actor_stream(1, None, 0);

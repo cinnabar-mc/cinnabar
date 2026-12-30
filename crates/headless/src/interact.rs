@@ -156,6 +156,9 @@ impl Interactions {
         self.item_use
             .synchronize(scene.motion.ticker.session_generation());
         self.synchronize_swings(scene);
+        if scene.motion.controls.take_offhand_swap() && !scene.screen_open() {
+            scene.motion.ticker.mark_offhand_swap();
+        }
         for amount in scene.motion.controls.take_drops() {
             self.throw(scene, amount)?;
         }

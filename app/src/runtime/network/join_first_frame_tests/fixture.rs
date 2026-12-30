@@ -97,6 +97,7 @@ pub(super) fn bootstrap(
         hud_rules: Default::default(),
         death_rules: Default::default(),
         crafting_rules: Default::default(),
+        offhand_parity: false,
         packs,
         terrain_before_spawn: true,
         level_identity: None,

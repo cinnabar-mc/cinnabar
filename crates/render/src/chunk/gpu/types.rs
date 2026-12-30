@@ -25,6 +25,8 @@ pub(in crate::chunk) struct GpuChunkAllocation {
     /// Whether the transparent water blends the same in any face order and shares its
     /// sub-chunk with no transparent model; such water is drawn without a sort.
     pub(in crate::chunk) order_independent_liquid: bool,
+    /// The plane of a full, uniform water surface, fixed at upload.
+    pub(in crate::chunk) water_sheet: Option<WaterSheetPlane>,
     pub(in crate::chunk) metadata_index: u32,
 }
 
@@ -584,6 +586,20 @@ pub(in crate::chunk) fn depth_liquid_direct_draw_command(
 pub(in crate::chunk) fn transparent_liquid_direct_draw_command(
     allocation: &GpuChunkAllocation,
 ) -> Option<DrawIndexedIndirectArgs> {
+    let records = transparent_liquid_records(allocation)?;
+    Some(DrawIndexedIndirectArgs {
+        index_count: STATIC_QUAD_INDICES.len() as u32,
+        instance_count: records.end - records.start,
+        first_index: 0,
+        base_vertex: 0,
+        first_instance: records.start | TRANSPARENT_WATER_DRAW_FLAG | TRANSPARENT_WATER_RECORD_FLAG,
+    })
+}
+
+/// Addressable transparent records, excluding the section's depth-writing tail.
+pub(in crate::chunk) fn transparent_liquid_records(
+    allocation: &GpuChunkAllocation,
+) -> Option<Range<u32>> {
     if !allocation.has_transparent_liquid {
         return None;
     }
@@ -597,19 +613,8 @@ pub(in crate::chunk) fn transparent_liquid_direct_draw_command(
         .depth_liquid_range
         .as_ref()
         .map_or(liquid.end / 4, |depth| depth.start);
-    let instance_count = end.checked_sub(first_instance)?;
     // Every flagged instance must still name its record below both flag bits.
-    (instance_count != 0 && end <= TRANSPARENT_WATER_RECORD_FLAG).then_some(
-        DrawIndexedIndirectArgs {
-            index_count: STATIC_QUAD_INDICES.len() as u32,
-            instance_count,
-            first_index: 0,
-            base_vertex: 0,
-            first_instance: first_instance
-                | TRANSPARENT_WATER_DRAW_FLAG
-                | TRANSPARENT_WATER_RECORD_FLAG,
-        },
-    )
+    (first_instance < end && end <= TRANSPARENT_WATER_RECORD_FLAG).then_some(first_instance..end)
 }
 
 pub(in crate::chunk) fn depth_liquid_mdi_draw_command(

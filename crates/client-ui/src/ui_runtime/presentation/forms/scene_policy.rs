@@ -52,13 +52,12 @@ impl UiPresentationRuntime {
             return true;
         }
         let placement = self.hud_placement();
-        let chat_width = 320.0
-            * self
-                .screens
-                .chat
-                .settings
-                .options()
-                .chat_message_max_width();
+        let chat_width = self
+            .screens
+            .chat
+            .settings
+            .options()
+            .chat_message_max_width();
         let context = self
             .screens
             .hud

@@ -117,7 +117,9 @@ fn install(app: &mut App) {
                     .after(RenderSystems::ExtractCommands)
                     .before(RenderSystems::Queue),
                 prepare_items.in_set(RenderSystems::PrepareResources),
-                prepare_bind_group.in_set(RenderSystems::PrepareBindGroups),
+                prepare_bind_group
+                    .in_set(RenderSystems::PrepareBindGroups)
+                    .run_if(|gpu: Res<ItemGpu>| !gpu.draws.is_empty() || gpu.dynamic_count != 0),
                 queue_items
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),

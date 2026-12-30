@@ -1,6 +1,9 @@
 //! Built-in settings text shared by rows, sidebar categories and choice pickers.
 
-use launcher::menu::settings_options::custom_key_label;
+use super::presets;
+use launcher::menu::settings_options::{
+    custom_key_label, language::is_french, notes, reset, restart, sliders,
+};
 use ui_engine::engine::screen::Translate;
 
 /// Resolves settings text with the French additions, active catalog and English fallback.
@@ -16,17 +19,16 @@ pub(super) fn word(key: &str, language: Option<&str>, translate: Translate<'_>) 
 
 /// Returns built-in text only when the selected locale belongs to its language.
 pub(super) fn locale_text(key: &str, language: Option<&str>) -> Option<&'static str> {
-    language
-        .filter(|language| language.starts_with("fr"))
-        .and_then(|_| french_text(key))
+    if is_french(language) {
+        french_text(key)
+    } else {
+        None
+    }
 }
 
 /// Returns built-in French settings text for supported localization keys.
 pub(super) fn french_text(key: &str) -> Option<&'static str> {
     Some(match key {
-        "Restore Video and Appearance settings to their defaults." => {
-            "Rétablir les paramètres par défaut de Vidéo et Apparence."
-        }
         "Gameplay" => "Jeu",
         "Controls" => "Commandes",
         "Audio & Video" => "Audio et vidéo",
@@ -59,15 +61,78 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Sélectionnez l’étoile à côté d’un réglage pour le retrouver ici."
         }
         "No modified settings" => "Aucun réglage modifié",
-        "Show" => "Afficher",
-        "Hide" => "Masquer",
         "Search results" => "Résultats de recherche",
         "Controlled by the launch options. Remove the VSync override to change it here." => {
             "Désactivez le réglage VSync dans les options de lancement pour le modifier ici."
         }
-        super::labels::REFRESH_CAP_HINT => {
+        notes::REFRESH_CAP => {
             "Votre écran ou votre pilote graphique semble limiter les IPS à la fréquence de rafraîchissement même sans VSync."
         }
+        notes::REFRESH_CAP_ON_VULKAN => {
+            "Votre écran ou votre pilote graphique semble limiter les IPS à la fréquence de rafraîchissement même sans VSync. Essayez API graphique : Auto."
+        }
+        notes::RESTART => "Redémarrez pour passer à %1$s. %2$s est utilisé actuellement.",
+        notes::LOCKED_BY_ENVIRONMENT => {
+            "Défini par la variable d’environnement WGPU_BACKEND. %1$s est utilisé actuellement."
+        }
+        notes::OPENGL_ON_WINDOWS => {
+            "Attention : OpenGL sous Windows est expérimental et peut réduire les IPS ou causer des instabilités. Utilisez Auto sauf en cas de dépannage."
+        }
+        notes::GLES_ON_ANDROID => {
+            "Attention : OpenGL ES est plus lent et n’a pas le cache de shaders de Vulkan. Utilisez Auto sauf en cas de dépannage."
+        }
+        notes::VULKAN_ON_WINDOWS => {
+            "Attention : DirectX 12 (Auto) est recommandé sous Windows. Vulkan ne synchronise pas les images avec la carte graphique et peut réduire les IPS."
+        }
+        notes::DRIVER_RULE => {
+            "Attention : %1$s Mettez à jour votre pilote graphique ou utilisez Auto sauf en cas de dépannage."
+        }
+        notes::FAR_RENDER_DISTANCE => {
+            "Attention : garder autant de terrain en mémoire peut réduire les IPS ou causer des saccades."
+        }
+        notes::MSAA_8X => {
+            "Attention : le MSAA 8x utilise beaucoup plus de mémoire graphique pour un gain visuel minime par rapport à 4x."
+        }
+        notes::HIGH_RESOLUTION => {
+            "Attention : au-dessus des %1$s % recommandés pour votre matériel. Réduisez cette valeur pour plus d’IPS."
+        }
+        notes::CULLING_OFF => {
+            "Attention : désactiver cette option affiche le terrain et les grottes cachés, ce qui réduit les IPS."
+        }
+        notes::LOW_FRAME_RATE => {
+            "Attention : une limite inférieure à 30 IPS ralentit les menus et retarde les commandes."
+        }
+        notes::SHADER_PACK_DISABLES => "Désactivé tant qu’un pack de shaders est actif.",
+        notes::SHADER_PACK_BLOCKS_FAR_TERRAIN => "Désactivé par le pack de shaders actif.",
+        notes::NEEDS_FAR_TERRAIN => "Sans effet tant que le terrain lointain est désactivé.",
+        notes::FAR_TERRAIN_BLOCKED => {
+            "Sans effet : le pack de shaders actif désactive le terrain lointain."
+        }
+        notes::FAR_TERRAIN_NOT_REACHED => {
+            "Sans effet jusqu’à %1$s tronçons de distance d’affichage, où Auto n’active pas le terrain lointain."
+        }
+        notes::SHADER_PACK_STOPS_UPSCALING => {
+            "Sans effet à 100 % de résolution de rendu : le pack de shaders actif désactive la résolution dynamique."
+        }
+        notes::NEEDS_LOWER_RESOLUTION => {
+            "Sans effet à 100 % de résolution de rendu tant que la résolution dynamique est désactivée."
+        }
+        notes::VSYNC_REPLACES_VRR => "Sans effet tant que la VSync est activée.",
+        notes::VRR_CAP => {
+            "Limite les IPS juste sous la fréquence de rafraîchissement. À utiliser uniquement avec un écran G-SYNC ou FreeSync."
+        }
+        notes::NEEDS_CLOUDS => "Sans effet tant que les nuages sont désactivés.",
+        presets::ULTRA_ADVICE => "Ultra peut être lent sur cet appareil.",
+        notes::RECORDING_SESSION => {
+            "Les nouvelles sessions sont enregistrées. Les enregistrements grossissent pendant que vous jouez : désactivez cette option une fois terminé."
+        }
+        notes::HIGH_SIMULATION_DISTANCE => {
+            "Les valeurs élevées utilisent plus de processeur et de mémoire quand le monde tourne."
+        }
+        notes::SHADER_PACKS => {
+            "Les packs de shaders sont expérimentaux, réduisent les IPS et utilisent plus de mémoire graphique. Si un pack ne se charge pas, %1$s revient au rendu Vanilla."
+        }
+        "Renderer" => "Moteur de rendu",
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
         "options.cloudDistance.description" => {
@@ -126,6 +191,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "FSR1 + Sharpness" => "FSR1 + netteté",
         "Chat Position" => "Position du chat",
         "Chat Position.description" => "Positionner le chat en bas ou en haut de l'écran",
+        "Chat Input.description" => {
+            "Écrivez dans la ligne de saisie de Java par-dessus le jeu, ou dans l’écran de chat complet de Bedrock"
+        }
+        "options.nametagBackgroundOpacity" => "Opacité de l’arrière-plan des noms",
+        "options.nametagBackgroundOpacity.description" => {
+            "Ajuste l’opacité de l’arrière-plan des noms. À 0 %, il est masqué."
+        }
         "Bottom" => "Bas",
         "Top" => "Haut",
         "hbui.Settings.category.controls" | "options.controls" | "options.group.input" => {
@@ -189,6 +261,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.on" | "On" | "gui.yes" | "True" | "true" => "Oui",
         "options.off" | "Off" | "gui.no" | "False" | "false" => "Non",
         "Automatic" => "Automatique",
+        "On + Boost" => "Oui + Boost",
         "Latest Bedrock" => "Dernière version de Bedrock",
         "Low" => "Faible",
         "Medium" => "Moyen",
@@ -221,7 +294,9 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Même en mode Illimité, la VSync limite les IPS à la fréquence de l’écran. Cette limite s’applique aussi aux menus. Le VRR peut la réduire."
         }
         "options.vsync" => "VSync",
-        "Off (no tearing)" => "Non (sans déchirure)",
+        "options.vsync.description" => {
+            "Oui aligne les IPS sur votre écran et évite les déchirures. Non supprime cette limite pour une latence plus faible, mais peut causer des déchirures."
+        }
         "Variable Refresh Rate" => "Fréquence de rafraîchissement variable",
         "Variable Refresh Rate.description" => {
             "Automatique détecte le VRR. Choisissez Oui si le VRR est activé sur votre écran et dans le système, ou Non pour désactiver la limite liée au VRR."
@@ -453,7 +528,11 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.partyPrivacy" => "Confidentialité par défaut",
         "options.partyInviteSendPrivileges" => "Qui peut inviter dans votre groupe",
 
-        _ => return None,
+        _ => {
+            return restart::french(key)
+                .or_else(|| reset::french(key))
+                .or_else(|| sliders::french(key));
+        }
     })
 }
 
@@ -486,6 +565,9 @@ pub(super) fn fallback(key: &str) -> &str {
             "VSync caps FPS at your display’s refresh rate, even on Unlimited. Menus also use this cap. VRR can lower it further."
         }
         "options.vsync" => "VSync",
+        "options.vsync.description" => {
+            "On matches FPS to your display and prevents tearing. Off removes that limit for lower latency, but may cause tearing."
+        }
         "Variable Refresh Rate.description" => {
             "Automatic uses display detection. Choose On if variable refresh is enabled in your display and system settings, or Off to disable the VRR frame cap."
         }
@@ -770,6 +852,7 @@ pub(super) fn fallback(key: &str) -> &str {
         "options.font_license.buttonLabel" => "View",
         "options.guiScale.optionName.name" => "UI scale modifier",
         "options.renderDistanceFormat" => "%s chunks",
+        "options.percent.format" => "%s%%",
         "options.framerateLimit.max" => "Unlimited",
         "options.guiScale.optionName.description" => {
             "Select the size of the HUD and other UI elements to make them easier to use on different devices"

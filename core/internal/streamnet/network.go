@@ -30,7 +30,7 @@ func ListenSession(socketDir string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &rawEndpointListener{Listener: inner, cleanup: cleanup, lease: lease}, nil
+	return &rawEndpointListener{Listener: inner, cleanup: cleanup, lease: lease, session: true}, nil
 }
 
 func openEndpoint(socketDir string, names endpointNames) (net.Listener, func() error, io.Closer, error) {
@@ -97,8 +97,8 @@ func openEndpoint(socketDir string, names endpointNames) (net.Listener, func() e
 	return inner, cleanup, lease, nil
 }
 
-// localSocketBufferBytes lets one large batch cross a Unix socket in a single write; macOS
-// defaults to 8 KiB, which splits it and delays the frames queued behind it.
+// localSocketBufferBytes gives large batches room on Unix sockets and Windows
+// session TCP connections. Control TCP connections keep their default buffers.
 const localSocketBufferBytes = 4 << 20
 
 // tuneLocalConn disables Nagle on loopback TCP and enlarges Unix socket buffers. It is best
@@ -115,6 +115,7 @@ func tuneLocalConn(conn net.Conn) {
 
 type rawEndpointListener struct {
 	net.Listener
+	session bool
 	cleanup func() error
 	lease   io.Closer
 	once    sync.Once
@@ -127,6 +128,10 @@ func (listener *rawEndpointListener) Accept() (net.Conn, error) {
 		return nil, err
 	}
 	tuneLocalConn(conn)
+	if tcp, ok := conn.(*net.TCPConn); ok && listener.session {
+		_ = tcp.SetWriteBuffer(localSocketBufferBytes)
+		_ = tcp.SetReadBuffer(localSocketBufferBytes)
+	}
 	return conn, nil
 }
 

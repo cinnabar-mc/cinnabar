@@ -165,6 +165,22 @@ fn consent_owned(app: &App) -> bool {
 }
 
 #[test]
+fn a_new_offer_wakes_a_settled_service_on_the_arrival_frame() {
+    let mut app = join_app(State::Inert);
+    app.update();
+    app.update();
+    assert!(!consent_owned(&app));
+    app.world_mut()
+        .resource_mut::<UiRuntimeResource>()
+        .session
+        .experiences
+        .session
+        .state = State::Offered(offer());
+    app.update();
+    assert!(consent_owned(&app));
+}
+
+#[test]
 fn join_offer_opens_the_trusted_popup_and_owns_input_without_a_menu() {
     let mut app = join_app(State::Offered(offer()));
     app.update();
@@ -248,6 +264,108 @@ fn running_or_disabled_experiences_never_open_the_popup() {
                 .experience_prompt_visible()
         );
     }
+}
+
+/// A granted experience still polls every frame. Only new chrome or revocation wakes the HUD.
+#[test]
+fn steady_experience_chrome_preserves_ui_change_ticks() {
+    let grant = Grant {
+        offer: offer(),
+        session: "session".into(),
+        connection: "connection".into(),
+        subclient: 0,
+        wire: server_experience::negotiation::Wire::v1(),
+        expires_unix: u64::MAX,
+    };
+    let mut app = join_app(State::Granted(grant));
+    app.world_mut()
+        .resource_mut::<ExperienceService>()
+        .attempted = true;
+    let ticks = |app: &App| {
+        (
+            app.world()
+                .resource_ref::<UiRuntimeResource>()
+                .last_changed(),
+            app.world()
+                .resource_ref::<UiPresentationResource>()
+                .last_changed(),
+        )
+    };
+    app.update();
+    present(&mut app);
+    assert!(
+        app.world()
+            .resource::<UiPresentationResource>()
+            .mod_ui()
+            .has_experience_chrome()
+    );
+    let steady = ticks(&app);
+    app.update();
+    assert_eq!(ticks(&app), steady);
+    app.world_mut()
+        .resource_mut::<UiRuntimeResource>()
+        .session
+        .experiences
+        .session
+        .notice = Some("New status".into());
+    app.update();
+    let updated = ticks(&app);
+    assert_ne!(updated.1, steady.1);
+    app.update();
+    assert_eq!(ticks(&app), updated);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::F9);
+    app.update();
+    let revoked = ticks(&app);
+    assert_ne!(revoked.0, updated.0);
+    assert_ne!(revoked.1, updated.1);
+    assert!(
+        !app.world()
+            .resource::<UiPresentationResource>()
+            .mod_ui()
+            .has_experience_chrome()
+    );
+}
+
+/// The last closed template remains installed, without invalidating every following frame.
+#[test]
+fn cached_closed_experience_modal_preserves_presentation_tick() {
+    use bevy::ecs::system::RunSystemOnce;
+    use server_experience::screen;
+    use std::sync::Arc;
+
+    let mut app = join_app(State::Disabled);
+    let files = Arc::new(screen::Files {
+        namespace: "demo".into(),
+        templates: Default::default(),
+        textures: Vec::new(),
+    });
+    let mut follow = |open: bool| {
+        let files = Arc::clone(&files);
+        app.world_mut()
+            .run_system_once(move |mut presentation: ResMut<UiPresentationResource>| {
+                let mut modal = screen::Modal::default();
+                modal.open(open.then(|| "ui/terminal.json".into()));
+                follow_modal(
+                    &mut presentation,
+                    Some(mod_ui::experience_modal::ExperienceModal {
+                        bundle: "demo",
+                        files: &files,
+                        modal: &modal,
+                    }),
+                );
+                assert!(presentation.mod_ui().has_experience_modal());
+                assert_eq!(presentation.mod_ui().experience_modal_open(), open);
+                presentation.last_changed()
+            })
+            .unwrap()
+    };
+    let open = follow(true);
+    let closed = follow(false);
+    assert_ne!(open, closed);
+    assert_eq!(follow(false), closed);
+    assert_ne!(follow(true), closed);
 }
 
 #[test]

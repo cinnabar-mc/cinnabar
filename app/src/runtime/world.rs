@@ -441,7 +441,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
             // Movement flags drive physics, not the HUD; skip marking PlayerRuntime changed.
             let facts = &mut player_runtime.bypass_change_detection().facts;
             if replacement {
-                facts.clear_actor_movement_authority(clock.session_generation());
+                facts.clear_actor_movement_flags(clock.session_generation());
             }
             let previous = facts.is_immobile();
             facts.apply_local_movement_flags(clock.session_generation(), flags);
@@ -452,12 +452,18 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 );
             }
         }
-        if let CommittedControlEvent::LocalMovementSpeed { modifiers, .. } = control {
+        if let CommittedControlEvent::LocalMovementSpeed {
+            modifiers,
+            replacement,
+            ..
+        } = control
+        {
             // Movement modifiers drive physics, not the HUD; skip marking PlayerRuntime changed.
-            player_runtime
-                .bypass_change_detection()
-                .facts
-                .apply_movement_modifiers(clock.session_generation(), modifiers);
+            let facts = &mut player_runtime.bypass_change_detection().facts;
+            if replacement {
+                facts.clear_movement_modifiers(clock.session_generation());
+            }
+            facts.apply_movement_modifiers(clock.session_generation(), modifiers);
         }
         if respawn.consume_nonspatial_phase(
             clock.session_generation(),

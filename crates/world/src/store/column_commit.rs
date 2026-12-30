@@ -175,6 +175,7 @@ impl ChunkStore {
         }
         self.apply_reserved_revision(key, revision);
         self.moving_pistons.extend(moving);
+        self.forget_removed_lids();
         Ok(ApplyLevelChunk {
             block_changed: sources(block_changed),
             changed: sources(changed),
