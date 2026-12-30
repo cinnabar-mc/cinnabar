@@ -5,7 +5,8 @@ The defaults are keyboard B and controller D-pad Left. The wheel holds eight
 emotes in the tiles around its empty centre. Digits 1–4 play the top, right,
 bottom and left slots, which are vanilla's four; digits 5–8 play the corners
 clockwise from the top right. The pointer uses the tiles themselves. A server
-pack that supplies its own wheel keeps its slices and its radial hit test.
+pack that supplies its own wheel keeps its slices and its radial hit test, and
+keys and controllers reach only the slots it shows.
 
 Change Emotes, C or controller Y opens the picker: the wheel on the left and the
 owned emotes on the right, nine to a page. Each emote shows its animation, name

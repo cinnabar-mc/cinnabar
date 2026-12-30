@@ -190,6 +190,14 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
         .0
         .cursor_position()
         .and_then(|position| UiPoint::new(position.x, position.y).ok());
+    if let Some(wheel) = input
+        .presentation
+        .as_deref()
+        .map(|presentation| presentation.emote_wheel_layout())
+        .filter(|wheel| *wheel != input.runtime.emotes().wheel_layout())
+    {
+        input.runtime.emotes_mut().set_wheel_layout(wheel);
+    }
     let keyboard: Vec<_> = input.keyboard.read().cloned().collect();
     chat_modifiers::capture_before_events(&mut input.observed.modifiers, &input.keys, &keyboard);
     let mouse_toggled = input.mouse.get_just_pressed().any(|button| {

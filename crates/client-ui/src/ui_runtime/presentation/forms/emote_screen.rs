@@ -8,7 +8,7 @@ use crate::ui_runtime::UiRuntime;
 use ui_engine::engine::screen::PaintFrame;
 use ui_engine::frame::EngineFrame;
 use ui_engine::text_metrics::TextMetrics;
-use ui_screens::emote_screen::{EmoteHit, EmoteInput};
+use ui_screens::emote_screen::{EmoteHit, EmoteInput, WheelLayout};
 
 impl UiPresentationRuntime {
     pub(in super::super) fn append_emote_screen(
@@ -69,6 +69,11 @@ impl UiPresentationRuntime {
     /// Last active device; stationary cursor coordinates preserve modality.
     pub fn set_emote_input_mode(&mut self, mode: InputMode) {
         self.screens.emote.set_input_mode(mode);
+    }
+
+    /// Which slots the wheel last painted shows, and where.
+    pub fn emote_wheel_layout(&self) -> WheelLayout {
+        self.screens.emote.wheel_layout()
     }
 
     pub fn emote_frame(&self) -> Option<&EngineFrame> {

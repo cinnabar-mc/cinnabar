@@ -4,7 +4,7 @@ use json_ui::InputMode;
 use launcher::menu::settings_options::EMOTE_SLOT_COUNT;
 use ui::{UiNode, UiPoint};
 use ui_engine::text_metrics::TextMetrics;
-use ui_screens::emote_screen::{EMOTE_PREVIEW_COUNT, EmoteHit, PICKER_PAGE_SIZE};
+use ui_screens::emote_screen::{EMOTE_PREVIEW_COUNT, EmoteHit, PICKER_PAGE_SIZE, WheelLayout};
 
 use crate::ui_runtime::UiRuntime;
 use crate::ui_runtime::presentation::UiPresentationRuntime;
@@ -64,6 +64,7 @@ fn wheel_and_picker_show_every_slot_and_the_picker_every_choice() {
             })
             .expect("authored native selection wheel");
         assert_eq!(wheel, (EMOTE_SLOT_COUNT, Some(4)));
+        assert_eq!(presentation.emote_wheel_layout(), WheelLayout::Tiles);
         for slot in 0..EMOTE_SLOT_COUNT {
             assert!(presses(&presentation, EmoteHit::Slot(slot)), "slot {slot}");
         }
@@ -174,8 +175,18 @@ fn native_wheel_instruction_controls_follow_the_last_active_device() {
     let mut runtime = super::super::pack_harness::menu_runtime();
     runtime.emotes_mut().open();
     let settings = launcher::menu::settings_options::SettingsOptions::default();
-    let keyboard = ui_screens::emote_screen::instructions(InputMode::Mouse, false, &settings);
-    let gamepad = ui_screens::emote_screen::instructions(InputMode::Gamepad, false, &settings);
+    let keyboard = ui_screens::emote_screen::instructions(
+        InputMode::Mouse,
+        WheelLayout::Tiles,
+        false,
+        &settings,
+    );
+    let gamepad = ui_screens::emote_screen::instructions(
+        InputMode::Gamepad,
+        WheelLayout::Tiles,
+        false,
+        &settings,
+    );
     assert_ne!(keyboard, gamepad);
     presentation.set_emote_input_mode(InputMode::Mouse);
     let mouse_nodes = draw(&mut presentation, &runtime);
@@ -256,4 +267,53 @@ fn catalog_button_is_clickable_without_the_marketplace() {
         presentation.hit_test_emote(point),
         Some(EmoteHit::ChangeEmotes)
     );
+}
+
+/// A server pack's own wheel keeps its slices, even as many as Cinnabar's has slots.
+#[test]
+fn a_server_packs_own_wheel_keeps_its_slices() {
+    let _catalog = cosmetics::test_support::catalog_lock();
+    for slices in [4, EMOTE_SLOT_COUNT] {
+        let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
+            return;
+        };
+        let states: Vec<_> = std::iter::once("default_state".to_owned())
+            .chain((0..slices).map(|slice| format!("emote_slot_{slice}")))
+            .map(|name| serde_json::json!({ "control_name": name }))
+            .collect();
+        let layout = serde_json::json!({
+            "namespace": "persona_common",
+            "emote_selection_wheel": { "$slice_count": slices, "state_controls": states },
+        });
+        let dir = super::super::pack_harness::scratch_dir("emote-wheel-pack");
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::write(dir.join("ui/persona_common.json"), layout.to_string()).unwrap();
+        presentation.set_server_ui_pack(&super::super::pack_harness::dir_pack([&dir]));
+        std::fs::remove_dir_all(dir).unwrap();
+        let mut runtime = super::super::pack_harness::menu_runtime();
+        runtime.emotes_mut().open();
+        draw(&mut presentation, &runtime);
+        assert_eq!(
+            presentation.emote_wheel_layout(),
+            WheelLayout::Slices(slices)
+        );
+        // Halfway between up and right, near the rim: a corner tile of Cinnabar's own wheel.
+        let frame = presentation.emote_frame().unwrap();
+        let wheel = frame
+            .hits
+            .iter()
+            .find(|hit| hit.widget.selection_wheel.is_some())
+            .unwrap();
+        let point = UiPoint::new(
+            frame.origin[0] + (wheel.rect.x + wheel.rect.w * 0.78) as f32 * frame.scale,
+            frame.origin[1] + (wheel.rect.y + wheel.rect.h * 0.2) as f32 * frame.scale,
+        )
+        .unwrap();
+        let expected = if slices == 4 { 0 } else { 1 };
+        assert_eq!(
+            presentation.hit_test_emote(point),
+            Some(EmoteHit::Slot(expected)),
+            "{slices} slices"
+        );
+    }
 }

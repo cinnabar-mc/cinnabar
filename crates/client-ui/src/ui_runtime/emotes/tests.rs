@@ -274,3 +274,36 @@ fn fresh_defaults_follow_the_owned_catalog_and_refresh_without_fabricating_emote
     state.change_emotes();
     assert!(state.previewed().iter().all(Option::is_none));
 }
+
+#[test]
+fn a_four_slot_wheel_never_reaches_the_slots_it_hides() {
+    let _catalog = cosmetics::test_support::catalog_lock();
+    let clips: Vec<_> = (0..EMOTE_SLOT_COUNT)
+        .map(|index| {
+            cosmetics::test_support::emote(&format!("fixture:wheel_{index}"), "Clip", true)
+        })
+        .collect();
+    cosmetics::emotes::activate(&clips);
+    let mut state = EmoteState::default();
+    state.open();
+    state.hover(Some(EmoteHit::Slot(6)));
+    state.set_wheel_layout(WheelLayout::Slices(4));
+    assert_eq!(
+        state.selected_slot(),
+        None,
+        "the highlighted slot is hidden"
+    );
+    for (step, slot) in [([0, -1], 0), ([1, 0], 1), ([0, 1], 2), ([-1, 0], 3)] {
+        state.handle_action(UiAction::Navigate(step), 0);
+        assert_eq!(state.selected_slot(), Some(slot));
+    }
+    assert_eq!(state.activate_slot(4, 0), None);
+    assert!(state.is_open() && state.playback().is_none());
+    state.change_emotes();
+    assert_eq!(state.selected_slot(), Some(3));
+    state.cycle_slot(1);
+    assert_eq!(state.selected_slot(), Some(0));
+    state.set_wheel_layout(WheelLayout::Tiles);
+    state.open();
+    assert_eq!(state.activate_slot(4, 0), Some(clips[4]));
+}

@@ -32,7 +32,7 @@ fn instructions_name_the_controls_of_each_device_and_follow_button_swaps() {
             ),
         ] {
             assert_eq!(
-                instructions(mode, picking, &settings),
+                instructions(mode, WheelLayout::Tiles, picking, &settings),
                 expected,
                 "swap_ab={swap_ab}, swap_xy={swap_xy}"
             );

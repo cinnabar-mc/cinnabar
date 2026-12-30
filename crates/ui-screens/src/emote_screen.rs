@@ -4,7 +4,9 @@ mod layout;
 use std::{collections::HashMap, sync::Arc};
 
 use cosmetics::emotes::Item;
-use json_ui::{CollectionItem, DataSource, HitKind, InputMode, Scalar, ViewState};
+use json_ui::{
+    CollectionItem, DataSource, HitKind, InputMode, Scalar, SelectionWheelMeta, ViewState,
+};
 use launcher::menu::settings_options::{EMOTE_SLOT_COUNT, SettingsOptions, key_name};
 use semantic_input::PhysicalControl;
 use ui::{FONT_DESIGN_PIXEL_TEXELS, IconRef, UiPoint};
@@ -61,10 +63,39 @@ pub enum EmoteHit {
     Close,
 }
 
+/// How the wheel on screen arranges the slots it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WheelLayout {
+    /// Every slot, in the tiles of [`SLOT_CELLS`].
+    #[default]
+    Tiles,
+    /// A server pack's own wheel: this many slices, clockwise from the top.
+    Slices(usize),
+}
+
+impl WheelLayout {
+    fn of(wheel: &SelectionWheelMeta) -> Self {
+        if layout::is_tiled(wheel) {
+            Self::Tiles
+        } else {
+            Self::Slices(wheel.slice_count.clamp(1, EMOTE_SLOT_COUNT))
+        }
+    }
+
+    /// How many slots the wheel shows, counted from the first.
+    pub fn slot_count(self) -> usize {
+        match self {
+            Self::Tiles => EMOTE_SLOT_COUNT,
+            Self::Slices(count) => count,
+        }
+    }
+}
+
 /// The wheel's cached layout, last frame, pointer and input device.
 #[derive(Default)]
 pub struct EmoteScreen {
     screen: CachedScreen,
+    wheel: WheelLayout,
     frame: Option<EngineFrame>,
     pointer: Option<UiPoint>,
     input_mode: InputMode,
@@ -129,7 +160,12 @@ impl EmoteScreen {
             ..Default::default()
         };
         let translate = frame.translate;
-        let instructions = instructions(self.input_mode, input.picker.is_some(), input.settings);
+        let instructions = instructions(
+            self.input_mode,
+            self.wheel,
+            input.picker.is_some(),
+            input.settings,
+        );
         let data = emote_data(&input, self.input_mode, &instructions, &|key| {
             translate(key).map(|text| text.to_string())
         });
@@ -180,6 +216,14 @@ impl EmoteScreen {
                 &view,
             )
         })?;
+        if let Some(wheel) = self.frame.as_ref().and_then(|frame| {
+            frame
+                .hits
+                .iter()
+                .find_map(|hit| hit.widget.selection_wheel.as_ref())
+        }) {
+            self.wheel = WheelLayout::of(wheel);
+        }
         Ok(())
     }
 
@@ -198,11 +242,9 @@ impl EmoteScreen {
                     f64::from((point.y() - frame.origin[1]) / frame.scale),
                 ];
                 let rect = [region.rect.x, region.rect.y, region.rect.w, region.rect.h];
-                // A server pack that authors its own wheel keeps that wheel's slices.
-                return if wheel.slice_count == EMOTE_SLOT_COUNT {
-                    slot_at(rect, point)
-                } else {
-                    wheel.slice_at_rect(rect, point)
+                return match WheelLayout::of(wheel) {
+                    WheelLayout::Tiles => slot_at(rect, point),
+                    WheelLayout::Slices(_) => wheel.slice_at_rect(rect, point),
                 }
                 .map(EmoteHit::Slot);
             }
@@ -230,6 +272,11 @@ impl EmoteScreen {
         self.input_mode = mode;
     }
 
+    /// The layout of the wheel last painted.
+    pub fn wheel_layout(&self) -> WheelLayout {
+        self.wheel
+    }
+
     pub fn frame(&self) -> Option<&EngineFrame> {
         self.frame.as_ref()
     }
@@ -251,11 +298,16 @@ fn slot_at([x, y, width, height]: [f64; 4], point: [f64; 2]) -> Option<usize> {
 }
 
 /// Names the controls the wheel, or the picker, offers on the current input device.
-pub fn instructions(mode: InputMode, picking: bool, settings: &SettingsOptions) -> String {
+pub fn instructions(
+    mode: InputMode,
+    wheel: WheelLayout,
+    picking: bool,
+    settings: &SettingsOptions,
+) -> String {
     let button =
         |code| key_name(settings.swap_gamepad_control(PhysicalControl::GamepadButton(code)));
     match (mode, picking) {
-        (InputMode::Mouse, false) => format!("1–{EMOTE_SLOT_COUNT}: play. C: change"),
+        (InputMode::Mouse, false) => format!("1–{}: play. C: change", wheel.slot_count()),
         (InputMode::Gamepad, false) => {
             format!("D-pad/{}: play. {}: change", button(0), button(2))
         }

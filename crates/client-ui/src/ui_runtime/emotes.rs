@@ -4,6 +4,7 @@ use launcher::menu::settings_options::EMOTE_SLOT_COUNT;
 use ui::UiAction;
 use ui_screens::emote_screen::{
     EMOTE_PREVIEW_COUNT, EmoteHit, EmotePicker, PICKER_COLUMNS, PICKER_PAGE_SIZE, SLOT_CELLS,
+    WheelLayout,
 };
 
 /// The slots clockwise from the top.
@@ -35,6 +36,7 @@ enum Mode {
 pub struct EmoteState {
     slots: [Option<Item>; EMOTE_SLOT_COUNT],
     mode: Mode,
+    wheel: WheelLayout,
     /// The highlighted slot, which the picker fills.
     selected: Option<usize>,
     /// The highlighted choice on the picker's page.
@@ -55,6 +57,7 @@ impl Default for EmoteState {
         Self {
             slots,
             mode: Mode::Closed,
+            wheel: WheelLayout::default(),
             selected: None,
             focused: None,
             playback: None,
@@ -93,6 +96,14 @@ impl EmoteState {
     pub fn slots(&self) -> &[Option<Item>; EMOTE_SLOT_COUNT] {
         &self.slots
     }
+    pub fn wheel_layout(&self) -> WheelLayout {
+        self.wheel
+    }
+    /// Keeps selection and playback to the slots the wheel on screen shows.
+    pub fn set_wheel_layout(&mut self, wheel: WheelLayout) {
+        self.wheel = wheel;
+        self.selected = self.selected.filter(|slot| *slot < wheel.slot_count());
+    }
     pub fn selected_slot(&self) -> Option<usize> {
         self.selected
     }
@@ -105,7 +116,9 @@ impl EmoteState {
             };
         } else {
             self.selected = match hit {
-                Some(EmoteHit::Slot(slot)) => Some(slot).filter(|slot| *slot < self.slots.len()),
+                Some(EmoteHit::Slot(slot)) => {
+                    Some(slot).filter(|slot| *slot < self.wheel.slot_count())
+                }
                 _ => None,
             };
         }
@@ -122,7 +135,11 @@ impl EmoteState {
         self.focused = None;
         self.selected = self
             .selected
-            .or_else(|| self.slots.iter().position(Option::is_none))
+            .or_else(|| {
+                self.slots[..self.wheel.slot_count()]
+                    .iter()
+                    .position(Option::is_none)
+            })
             .or(Some(0));
         self.mode = Mode::Picker;
     }
@@ -155,7 +172,9 @@ impl EmoteState {
     }
     /// Moves the picker to another slot, clockwise for positive `steps`.
     pub fn cycle_slot(&mut self, steps: isize) {
-        if self.is_picking() {
+        if let (true, WheelLayout::Slices(count)) = (self.is_picking(), self.wheel) {
+            self.selected = Some(wrapping_step(self.selected.unwrap_or(0), steps, count));
+        } else if self.is_picking() {
             let place = CLOCKWISE
                 .iter()
                 .position(|slot| Some(*slot) == self.selected)
@@ -203,7 +222,7 @@ impl EmoteState {
 
     /// Plays the wheel's emote at `slot`, or points the picker at that slot.
     pub fn activate_slot(&mut self, slot: usize, now_millis: u64) -> Option<Item> {
-        if !self.is_open() || slot >= self.slots.len() {
+        if !self.is_open() || slot >= self.wheel.slot_count() {
             return None;
         }
         self.selected = Some(slot);
@@ -251,7 +270,7 @@ impl EmoteState {
                 if self.is_picking() {
                     self.move_focus(step);
                 } else {
-                    self.selected = Some(next_slot(self.selected, step));
+                    self.selected = Some(next_slot(self.wheel, self.selected, step));
                 }
             }
             _ => {}
@@ -334,9 +353,18 @@ fn wrapping_step(from: usize, steps: isize, count: usize) -> usize {
 }
 
 /// The slot one step from `from` around the wheel's grid, crossing its empty centre.
-fn next_slot(from: Option<usize>, step: [i8; 2]) -> usize {
+fn next_slot(wheel: WheelLayout, from: Option<usize>, step: [i8; 2]) -> usize {
     const CENTRE: [usize; 2] = [1, 1];
     let step = if step[1] != 0 { [0, step[1]] } else { step };
+    if let WheelLayout::Slices(count) = wheel {
+        let quarter = match step.map(i8::signum) {
+            [_, -1] => 0,
+            [_, 1] => 2,
+            [1, _] => 1,
+            _ => 3,
+        };
+        return (quarter * count + 2) / 4 % count;
+    }
     let advance = |cell: [usize; 2]| -> [usize; 2] {
         std::array::from_fn(|axis| {
             cell[axis]

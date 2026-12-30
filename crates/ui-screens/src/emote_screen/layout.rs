@@ -1,6 +1,6 @@
 //! Cinnabar's layers over the vanilla emote wheel, below server packs.
 
-use json_ui::Catalog;
+use json_ui::{Catalog, SelectionWheelMeta};
 use serde_json::{Value, json};
 
 use super::{PICKER_COLUMNS, PICKER_ROWS, SLOT_CELLS};
@@ -63,9 +63,17 @@ fn wheel_overlay() -> Value {
     })
 }
 
-/// The control the wheel shows while it highlights `slot`.
+/// Whether `wheel` is the one [`install`] extends, and not a server pack's own.
+pub(super) fn is_tiled(wheel: &SelectionWheelMeta) -> bool {
+    wheel.slice_count == SLOT_CELLS.len()
+        && wheel.state_controls.len() == 1 + SLOT_CELLS.len()
+        && (VANILLA_SLOTS..SLOT_CELLS.len())
+            .all(|slot| wheel.state_controls[1 + slot] == slot_state(slot))
+}
+
+/// The control the wheel shows while it highlights the corner `slot`.
 fn slot_state(slot: usize) -> String {
-    format!("emote_slot_{slot}")
+    format!("cinnabar_corner_slot_{slot}")
 }
 
 fn tile_size() -> Value {
