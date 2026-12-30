@@ -85,7 +85,8 @@ pub const ENTITY_BLOB_VERSION: u32 = 30;
 /// - `0x8000_0000..0xC000_0000`: equipment geometry, `0x8000_0000 + index`, where an index
 ///   below `PACK_EQUIPMENT_INDEX_BASE` is a vanilla entity-catalog geometry (skulls sit at
 ///   `0x00ff_0000`) and one at or above it is `PACK_EQUIPMENT_INDEX_BASE + ` a geometry index
-///   of the session's server-pack catalog.
+///   of the session's server-pack catalog. In both, `0x0800_0000` more names the same geometry
+///   cut to bend with a dancing body.
 /// - `0xC000_0000..0xE000_0000`: generated item meshes.
 /// - `0xE000_0000..`: player skins' own models; `u32::MAX` is the diagnostic rig.
 pub const PACK_RIG_ID_BASE: u32 = 0x4000_0000;
