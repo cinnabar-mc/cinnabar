@@ -327,6 +327,9 @@ impl Interactions {
             self.swings.defer_unadmitted_attempt(&attempted);
             return Ok(());
         }
+        if plan.server_decides {
+            self.blocks.leave_press_to_server();
+        }
         self.blocks.intention.record(
             false,
             plan.destination,

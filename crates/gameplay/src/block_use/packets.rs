@@ -129,6 +129,22 @@ impl HeldPlacementInventory {
         }
     }
 
+    /// The stack an air use from `hand` sends. A bucket the off hand emptied or filled is not
+    /// used again as it was; `selection` already carries a main-hand prediction.
+    pub fn air_use_selection(
+        &self,
+        hand: protocol::ItemUseHand,
+        selection: Option<FrozenMiningSelection>,
+        revision: Option<u64>,
+    ) -> Option<FrozenMiningSelection> {
+        match hand {
+            protocol::ItemUseHand::Mainhand => selection,
+            protocol::ItemUseHand::Offhand => {
+                selection.map(|server| self.offhand_selection(&server, revision.unwrap_or(0)))
+            }
+        }
+    }
+
     /// Builds a placement delta without committing it before transport accepts the transaction.
     pub fn prepare_change(
         &self,

@@ -243,3 +243,41 @@ fn ordered_frame_local_idle_frames_keep_the_runtime_at_every_drain() {
         "a later tap still reaches its transaction"
     );
 }
+
+/// The previous press was left to the server, and the next one expires behind its owed stop.
+/// The new hold may use the off hand again.
+#[test]
+fn ordered_mouse_expired_press_frees_the_off_hand() {
+    let (mut world, _) = mouse_fixture();
+    actor_use_tests::remove(&mut world);
+    item_use_tests::hold_air_item(&mut world, "minecraft:iron_sword", 1, [].into());
+    let eye = [4.5, 2.375, 8.5];
+    set_blocks(&mut world, eye, &[([4, 2, 6], "minecraft:chest")]);
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    frame_picks::retain(&mut world, eye, Quat::IDENTITY);
+    mouse_frame(&mut world, MouseButton::Right, &[]);
+
+    let (network, mut captured) =
+        NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(8);
+    world.insert_resource(network);
+    mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Pressed]);
+    captured.drain();
+    let mut runtime = world.resource_mut::<BlockUseRuntime>();
+    runtime.forget_press_resolution();
+    runtime.leave_press_to_server();
+
+    let filler = protocol::swing_arm_packet(42, protocol::SwingSource::Build);
+    let network = world.resource::<NetworkHandle<PackApplication>>();
+    for _ in 0..8 {
+        network.send_inventory_packet(filler.clone()).unwrap();
+    }
+    mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Released]);
+    let runtime = world.resource::<BlockUseRuntime>();
+    assert!(runtime.stopping());
+    assert!(runtime.server_decides_press());
+    mouse_frame(&mut world, MouseButton::Right, &[ButtonState::Pressed]);
+    let runtime = world.resource::<BlockUseRuntime>();
+    assert!(runtime.stopping(), "the press expired behind the stop");
+    assert!(!runtime.server_decides_press());
+    assert!(!runtime.holds_off_offhand());
+}

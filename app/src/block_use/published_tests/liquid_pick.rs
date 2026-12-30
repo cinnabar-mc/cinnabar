@@ -793,4 +793,40 @@ fn an_offhand_bucket_scoops_open_water_past_a_main_hand_block() {
     assert_eq!(uses[1], (ItemUseAction::ClickBlock, 300, true));
     let client = world.resource::<session_world::ClientWorld>();
     assert_eq!(water_cell(&world), client.stream().unwrap().air_block_id());
+
+    // With the main hand empty, a new press in the air uses the full bucket before the server
+    // restates the slot.
+    let empty = protocol::NetworkItemStack::empty;
+    world
+        .resource_mut::<client_state::PlayerRuntime>()
+        .inventory
+        .ledger_mut()
+        .apply(&protocol::InventoryEvent::Content(
+            protocol::InventoryContentEvent {
+                container: protocol::ContainerIdentity::window(
+                    protocol::PLAYER_INVENTORY_WINDOW_ID,
+                ),
+                slots: vec![empty(); usize::from(protocol::PLAYER_INVENTORY_SLOTS)].into(),
+                storage_item: empty(),
+            },
+        ));
+    // An air press waits for the movement before it.
+    super::riptide_tests::flush_and_acknowledge(&mut world);
+    let mut blocks = world.resource_mut::<BlockUseRuntime>();
+    blocks.forget_press_resolution();
+    blocks.intention = Default::default();
+    world
+        .resource_mut::<client_interaction::item_use::ItemUseRuntime>()
+        .observe_press(true);
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    let used: Vec<_> = captured
+        .drain()
+        .iter()
+        .filter_map(item_use)
+        .map(|used| used.item.network_id)
+        .collect();
+    assert!(!used.contains(&300), "{used:?}");
+    assert_eq!(used.last(), Some(&301), "{used:?}");
 }

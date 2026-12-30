@@ -88,6 +88,12 @@ sends its plain click before a usable off-hand item. This preserves menu items
 whose behavior only the server knows. Holding Use does not repeat that first
 click. If the send queue is full, a retry checks both original stacks.
 
+The off hand stays idle, on the block and in the air, when only the server knows whether the
+main-hand item acts on the block, such as an axe on a log, bone meal, a spawn egg or a boat.
+The main hand still sends its plain air click. Once a hold has used a block, held off-hand
+throws wait for a new press. These priorities are conservative and
+await a retail comparison.
+
 The off-hand transaction names slot zero in its own container. The selected hotbar
 index stays unchanged. Prediction commits only after transport admission and yields
 to a new inventory write. Pending moves cannot start a use from a speculative stack.

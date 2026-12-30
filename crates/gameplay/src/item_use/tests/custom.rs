@@ -713,7 +713,7 @@ fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
     let main = || Some(selection(0, 15001));
     assert_eq!(
         runtime
-            .air_selection(&player, &world, main(), Some(1), None)
+            .air_selection(&player, &world, main(), Some(1), None, false)
             .0,
         ItemUseHand::Mainhand
     );
@@ -721,12 +721,12 @@ fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
     let primary = frame(1, true).air_use;
     assert_eq!(
         runtime
-            .air_selection(&player, &world, main(), Some(1), primary)
+            .air_selection(&player, &world, main(), Some(1), primary, false)
             .0,
         ItemUseHand::Mainhand
     );
     let (hand, selected, revision, action, main_miss) =
-        runtime.air_selection(&player, &world, main(), Some(1), None);
+        runtime.air_selection(&player, &world, main(), Some(1), None, false);
     assert_eq!(hand, ItemUseHand::Offhand);
     let Some(AirUse::Hold { needs, .. }) = action else {
         panic!("expected the secondary shooter")
@@ -755,11 +755,11 @@ fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
     assert!(runtime.vetoes_build_action(&player, Some(&world)));
     assert_eq!(
         runtime
-            .air_selection(&player, &world, main(), Some(1), primary)
+            .air_selection(&player, &world, main(), Some(1), primary, false)
             .0,
         hand
     );
-    let pending = runtime.air_selection(&player, &world, None, None, None);
+    let pending = runtime.air_selection(&player, &world, None, None, None, false);
     // A hidden main-hand stack cannot hide the independently confirmed off-hand stack.
     assert_eq!(pending.0, hand);
     assert_eq!(pending.1, input.selection);
@@ -784,7 +784,7 @@ fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
         input.inventory_revision,
         input.air_use,
         input.main_miss,
-    ) = runtime.air_selection(&player, &world, None, None, None);
+    ) = runtime.air_selection(&player, &world, None, None, None, false);
     assert!(runtime.step(&input).packets.is_empty());
     assert!(!runtime.is_using());
 }
