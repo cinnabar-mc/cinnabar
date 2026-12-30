@@ -1,6 +1,7 @@
 //! Optional Discord desktop activity, with all IPC owned by the RPC worker.
 
 mod activity;
+mod ipc;
 mod join;
 mod launch;
 mod presence;
@@ -204,6 +205,9 @@ fn unix_seconds() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+
+#[cfg(test)]
+mod ipc_tests;
 
 #[cfg(test)]
 mod tests;
