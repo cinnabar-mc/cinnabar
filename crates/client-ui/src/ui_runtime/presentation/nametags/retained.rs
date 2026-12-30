@@ -78,7 +78,7 @@ impl Quads {
         self.order.clear();
         for (index, tag) in anchors.iter().enumerate() {
             let (old, range) = self.labels.get_mut(&tag.runtime_id)?;
-            if range.is_empty()
+            if range.start == range.end
                 || (!Arc::ptr_eq(&old.lines, &tag.lines) && old.lines != tag.lines)
                 || old.annotation != tag.annotation
                 || old.cinnabar_badge != tag.cinnabar_badge
