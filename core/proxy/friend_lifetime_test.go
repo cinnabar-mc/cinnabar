@@ -202,25 +202,41 @@ func TestFriendRealmUsesMemberXUIDAndPreservesRealmErrors(t *testing.T) {
 	}
 }
 
-func TestFriendExperienceJoinsTheAdvertisedWorld(t *testing.T) {
-	experience := p2p.World{ExperienceID: uuid.New(), ExperienceWorldID: uuid.New(), FriendID: "playfab"}
+func TestFriendExperienceUsesTheAdvertisedDestination(t *testing.T) {
+	const (
+		worldJoin      = "POST /api/v2.0/join/world/client"
+		friendJoin     = worldJoin + "?friendId=playfab"
+		experienceJoin = "POST /api/v2.0/join/experience"
+		jsonRPC        = `{"result":{"networkProtocol":"NETHERNET_JSONRPC","netherNetId":"888"}}`
+	)
+	experience := p2p.World{ExperienceID: uuid.New(), ExperienceWorldID: uuid.New(), FriendID: " playfab "}
+	noFriend, noWorld, idOnly := experience, experience, experience
+	noFriend.FriendID = ""
+	noWorld.ExperienceWorldID = uuid.Nil
+	idOnly.FriendID, idOnly.ExperienceWorldID = "", uuid.Nil
 	for _, tt := range []struct {
-		name, response, address string
+		name                       string
+		activity                   p2p.World
+		request, response, address string
 	}{
-		{"HTTP", `{"result":{"networkProtocol":"NETHERNET","ipV4Address":"localhost","port":19132,"netherNetId":"777"}}`, "localhost:19132"},
-		{"JSON-RPC", `{"result":{"networkProtocol":"NETHERNET_JSONRPC","netherNetId":"888"}}`, "888"},
-		{"missing", `{"result":null}`, ""},
-		{"invalid ID", `{"result":{"networkProtocol":"NETHERNET_JSONRPC","netherNetId":"bad"}}`, ""},
-		{"missing port", `{"result":{"networkProtocol":"NETHERNET","ipV4Address":"localhost"}}`, ""},
-		{"unsupported", `{"result":{"networkProtocol":"DEFAULT"}}`, ""},
+		{"HTTP", experience, friendJoin, `{"result":{"networkProtocol":"NETHERNET","ipV4Address":"localhost","port":19132,"netherNetId":"777"}}`, "localhost:19132"},
+		{"JSON-RPC", experience, friendJoin, jsonRPC, "888"},
+		{"no friend ID", noFriend, worldJoin, jsonRPC, "888"},
+		{"no world ID", noWorld, experienceJoin, jsonRPC, "888"},
+		{"experience only", idOnly, experienceJoin, jsonRPC, "888"},
+		{"missing", experience, friendJoin, `{"result":null}`, ""},
+		{"missing fallback assignment", idOnly, experienceJoin, `{"result":null}`, ""},
+		{"invalid ID", experience, friendJoin, `{"result":{"networkProtocol":"NETHERNET_JSONRPC","netherNetId":"bad"}}`, ""},
+		{"missing port", experience, friendJoin, `{"result":{"networkProtocol":"NETHERNET","ipV4Address":"localhost"}}`, ""},
+		{"unsupported", experience, friendJoin, `{"result":{"networkProtocol":"DEFAULT"}}`, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			fixture := &friendService{worlds: []p2p.World{testxbox.Peer(), experience}}
+			fixture := &friendService{worlds: []p2p.World{testxbox.Peer(), tt.activity}}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fixture.record(r.Method + " " + r.URL.Path)
+				fixture.record(r.Method + " " + r.URL.RequestURI())
 				var body struct{ ExperienceID, WorldID uuid.UUID }
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ExperienceID != experience.ExperienceID ||
-					body.WorldID != experience.ExperienceWorldID || r.URL.Query().Get("friendId") != experience.FriendID {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ExperienceID != tt.activity.ExperienceID ||
+					body.WorldID != tt.activity.ExperienceWorldID {
 					t.Errorf("join = %s %+v, err = %v", r.URL, body, err)
 				}
 				_, _ = io.WriteString(w, tt.response)
@@ -233,7 +249,7 @@ func TestFriendExperienceJoinsTheAdvertisedWorld(t *testing.T) {
 			}
 			trust, relay := new(denyingTrust), new(joinRelay)
 			target, err := services.resolveFriendTarget(t.Context(), "friend_xuid/456", nil, slog.Default(), trust, relay)
-			if got := fmt.Sprint(fixture.observed()); got != "[POST /api/v2.0/join/world/client]" {
+			if got := fmt.Sprint(fixture.observed()); got != "["+tt.request+"]" {
 				t.Fatalf("join requests = %s, err = %v", got, err)
 			}
 			if tt.address == "" {

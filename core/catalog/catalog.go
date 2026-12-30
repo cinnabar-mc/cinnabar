@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
+	"github.com/hashimthearab/rust-mcbe/core/internal/redact"
 	"github.com/sandertv/gophertunnel/minecraft/p2p"
 	"github.com/sandertv/gophertunnel/minecraft/realms"
 	"github.com/sandertv/gophertunnel/minecraft/service"
@@ -312,7 +314,7 @@ func FriendWorlds(ctx context.Context, client *xsapi.Client) ([]FriendWorld, err
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		client.Log().Warn("Xbox friends unavailable, excluding friends-only worlds")
+		client.Log().Warn("Xbox friends unavailable, excluding friends-only worlds", "error", redact.Error(err))
 	}
 	friends := make(map[string]string, len(users))
 	for _, user := range users {
@@ -344,15 +346,14 @@ func friendDestination(world *p2p.World, self string, friends map[string]string)
 	kind := FriendP2P
 	switch {
 	case world.RealmID != 0:
-		if world.RealmID < 0 || strings.TrimSpace(world.WorldName) == "" {
+		if world.RealmID < 1 || world.RealmID > math.MaxInt32 || strings.TrimSpace(world.WorldName) == "" {
 			return FriendWorld{}, false
 		}
 		kind = FriendRealm
-	case world.ExperienceID != uuid.Nil || world.ExperienceWorldID != uuid.Nil || world.FriendID != "":
-		if world.ExperienceID == uuid.Nil || world.ExperienceWorldID == uuid.Nil || strings.TrimSpace(world.FriendID) == "" {
-			return FriendWorld{}, false
-		}
+	case world.ExperienceID != uuid.Nil:
 		kind = FriendExperience
+	case world.ExperienceWorldID != uuid.Nil || world.FriendID != "":
+		return FriendWorld{}, false
 	}
 	isFriend := func(host string) bool {
 		_, ok := friends[host]
@@ -364,6 +365,9 @@ func friendDestination(world *p2p.World, self string, friends map[string]string)
 	card := Friend{
 		XUID: world.OwnerID, Gamertag: world.HostName, WorldName: world.WorldName,
 		Members: world.MemberCount, MaxMembers: world.MaxMemberCount,
+	}
+	if kind == FriendExperience {
+		card.WorldName = displayName(world.WorldName, "Featured Experience")
 	}
 	if id := world.HandleID(); id != uuid.Nil {
 		card.HandleID = id.String()
@@ -387,6 +391,9 @@ func friendDestination(world *p2p.World, self string, friends map[string]string)
 		return FriendWorld{}, false
 	}
 	card.XUID = strconv.FormatUint(id, 10)
+	if card.XUID == self {
+		return FriendWorld{}, false
+	}
 	return FriendWorld{Card: card, World: world, Kind: kind}, true
 }
 

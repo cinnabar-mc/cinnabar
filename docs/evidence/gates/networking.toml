@@ -129,7 +129,7 @@ closes_when = "Each passes live with session identity kept."
 id = "networking-friend-realm-experience-joins"
 kind = "unverified"
 paths = ["core/catalog/catalog.go", "core/proxy/targets.go"]
-summary = "Friend cards, friends-only filtering, Realm joins and Featured Experience JoinFriend assignments lack a live retail comparison."
+summary = "Friend cards, friends-only filtering, Realm joins and Featured Experience assignments via JoinFriend and JoinExperience lack a live retail comparison."
 closes_when = "Matched accounts see the same cards and join the same worlds with matching errors, packet bodies, order and timing."
 
 [[gap]]

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -65,6 +66,29 @@ func TestFriendCardsPreferRealmThenExperienceThenPeer(t *testing.T) {
 	}
 }
 
+func TestFriendExperienceCardsUseAvailableDetails(t *testing.T) {
+	for _, tt := range []struct {
+		name                  string
+		worldID               uuid.UUID
+		friendID, title, want string
+	}{
+		{"named world", uuid.New(), "playfab", " Adventure ", "Adventure"},
+		{"empty title", uuid.New(), "playfab", "", "Featured Experience"},
+		{"no friend ID", uuid.New(), "", "Adventure", "Adventure"},
+		{"no world ID", uuid.Nil, "playfab", "Adventure", "Adventure"},
+		{"experience only", uuid.Nil, "", "  ", "Featured Experience"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			world := p2p.World{WorldName: tt.title, ExperienceID: uuid.New(), ExperienceWorldID: tt.worldID, FriendID: tt.friendID}
+			xbl := activityClient(t, `{"people":[{"xuid":"456","displayName":"Player"}]}`, testxbox.Peer(), world)
+			cards, err := fetchFriends(t.Context(), xbl)
+			if err != nil || len(cards) != 1 || cards[0].WorldName != tt.want || cards[0].Gamertag != "Player" || cards[0].Address != "" {
+				t.Fatalf("cards = %+v, error = %v", cards, err)
+			}
+		})
+	}
+}
+
 func TestFriendsOnlyChecksHostInsteadOfActivityMember(t *testing.T) {
 	world := testxbox.Peer()
 	world.OwnerID = "789"
@@ -90,7 +114,7 @@ func TestFriendsOnlyChecksHostInsteadOfActivityMember(t *testing.T) {
 
 func TestRealmCardFallsBackToHostWithoutAnActivityOwner(t *testing.T) {
 	world := p2p.World{
-		OwnerID: "456", HostName: "Host", WorldName: "Realm", RealmID: 42, MemberCount: 1,
+		OwnerID: "456", HostName: "Host", WorldName: "Realm", RealmID: math.MaxInt32, MemberCount: 1,
 		BroadcastSetting: p2p.BroadcastSettingFriendsOfFriends,
 	}
 	dest, ok := friendDestination(&world, "123", nil)
@@ -99,13 +123,28 @@ func TestRealmCardFallsBackToHostWithoutAnActivityOwner(t *testing.T) {
 	}
 }
 
-// A partially advertised experience must not fall through to the host's P2P connection.
+func TestFriendCardsExcludeTheSignedInMember(t *testing.T) {
+	realm := testxbox.Peer()
+	realm.RealmID, realm.BroadcastSetting = 42, p2p.BroadcastSettingFriendsOfFriends
+	experience := p2p.World{OwnerID: "456", ExperienceID: uuid.New(), ExperienceWorldID: uuid.New(), FriendID: "playfab"}
+	client := testxbox.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/handles/query" {
+			testxbox.Activities(w, "123", realm, experience)
+			return
+		}
+		_, _ = io.WriteString(w, `{"people":[]}`)
+	}))
+	if cards, err := fetchFriends(t.Context(), client); err != nil || len(cards) != 0 {
+		t.Fatalf("own activity listed: %+v, error = %v", cards, err)
+	}
+}
+
+// A missing experience ID must not fall through to the host's P2P connection.
 func TestFriendCardsSkipUnjoinableActivitiesBeforeAValidWorld(t *testing.T) {
 	peer := testxbox.Peer()
 	peer.BroadcastSetting = p2p.BroadcastSettingFriendsOfFriends
-	noFriend, noWorld, noExperience := peer, peer, peer
-	noFriend.ExperienceID, noFriend.ExperienceWorldID = uuid.New(), uuid.New()
-	noWorld.ExperienceID, noWorld.FriendID = uuid.New(), "playfab"
+	negative, oversized, noExperience := peer, peer, peer
+	negative.RealmID, oversized.RealmID = -1, math.MaxInt32+1
 	noExperience.ExperienceWorldID, noExperience.FriendID = uuid.New(), "playfab"
 	blank, empty, invite, invalid := peer, peer, peer, peer
 	blank.RealmID, blank.WorldName = 7, " "
@@ -115,7 +154,7 @@ func TestFriendCardsSkipUnjoinableActivitiesBeforeAValidWorld(t *testing.T) {
 	peer.WorldName = "First"
 	second := peer
 	second.WorldName = "Second"
-	xbl := activityClient(t, `{"people":[]}`, noFriend, noWorld, noExperience, blank, empty, invite, invalid, peer, second)
+	xbl := activityClient(t, `{"people":[]}`, negative, oversized, noExperience, blank, empty, invite, invalid, peer, second)
 	cards, err := fetchFriends(t.Context(), xbl)
 	if err != nil || len(cards) != 1 || cards[0].WorldName != peer.WorldName || cards[0].Address != peer.SupportedConnections[0].Address() {
 		t.Fatalf("cards = %+v, error = %v", cards, err)

@@ -335,7 +335,12 @@ func (s targetServices) resolveFriendTarget(ctx context.Context, address string,
 		if err != nil {
 			return nil, err
 		}
-		assignment, err := client.JoinFriend(ctx, world.ExperienceID, world.ExperienceWorldID, world.FriendID)
+		var assignment *gatherings.Address
+		if world.ExperienceWorldID != uuid.Nil {
+			assignment, err = client.JoinFriend(ctx, world.ExperienceID, world.ExperienceWorldID, strings.TrimSpace(world.FriendID))
+		} else {
+			assignment, err = client.JoinExperience(ctx, world.ExperienceID)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("join friend's experience: %w", err)
 		}
