@@ -22,7 +22,7 @@ pub const MAX_ACTOR_BONE_NAMES: usize = 128;
 pub const MAX_ACTOR_BONE_ROWS: usize = 2048;
 /// Canonical list data bytes per body pose read, input and output together.
 pub const MAX_ACTOR_BONE_BYTES: usize = 256 * 1024;
-/// Roster entries available to surface images and IDs per availability read.
+/// Runtime IDs per player-head availability read.
 pub const MAX_PLAYER_HEADS: usize = 128;
 /// Visible effects packed into one actor's synced metadata.
 pub const MAX_ACTOR_EFFECTS: usize = 8;

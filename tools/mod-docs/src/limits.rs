@@ -153,7 +153,7 @@ pub(super) fn render() -> String {
         mod_api::MAX_ACTOR_BONE_NAMES => "Exact name filters per body pose read.",
         mod_api::MAX_ACTOR_BONE_ROWS => "Total bones per body pose read.",
         mod_api::MAX_ACTOR_BONE_BYTES => "Canonical list data bytes per body pose read, input and output together.",
-        mod_api::MAX_PLAYER_HEADS => "Player-list entries eligible for surface images and IDs per head read.",
+        mod_api::MAX_PLAYER_HEADS => "Runtime IDs per player-head read.",
         mod_api::MAX_ACTOR_EFFECTS => "Visible effects per actor.",
         mod_api::MAX_ACTOR_LIFE_READS => "Actor IDs per life, equipment or effects lookup.",
         mod_api::MAX_COMBAT_READ_EVENTS => "Combat events per incremental read.",

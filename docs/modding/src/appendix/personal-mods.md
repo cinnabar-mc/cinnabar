@@ -192,8 +192,8 @@ alpha, clipping, rounding and layer properties.
 
 This needs `players` plus `hud` for a HUD or `controls` for a panel.
 `player-state.read-player-heads` accepts up to `MAX_PLAYER_HEADS` IDs and returns
-a boolean for each, in order. The first `MAX_PLAYER_HEADS` listed players share
-cached faces with the player list, including hat pixels. A missing actor, an
+a boolean for each, in order. Surfaces share cached faces with the player list,
+including hat pixels. A missing actor, an
 unlisted player or an unusable skin gives false and draws nothing. The read
 reports source availability. A full atlas can still skip an image when no
 unprotected space remains. The host keeps the pixels private, follows skin
