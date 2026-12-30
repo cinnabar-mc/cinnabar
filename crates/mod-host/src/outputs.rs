@@ -131,8 +131,8 @@ impl ModHost {
 
     /// Records this mod's open panel's last pointer press on a declared control, which
     /// `panel.read-press` reports to later callbacks; none while the panel is not up.
-    pub fn observe_panel_press(&mut self, press: Option<ui::mod_hud::PanelPress>) {
-        self.instance.observe_panel_press(press);
+    pub fn observe_panel_press(&mut self, press: Option<ui::mod_hud::PanelPress>, fresh: bool) {
+        self.instance.observe_panel_press(press, fresh);
     }
 
     /// Installs the host label metrics `measure-text` uses; none reports them unavailable.

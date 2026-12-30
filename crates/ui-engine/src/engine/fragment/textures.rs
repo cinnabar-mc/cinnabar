@@ -37,6 +37,21 @@ pub struct CachedFragmentTextures {
 }
 
 impl CachedFragmentTextures {
+    /// Collects draw dependencies without making them resident, so callers can batch multiple
+    /// fragments before sampling their placements.
+    pub fn set_nodes(&mut self, nodes: &Arc<[DrawNode]>) {
+        let identity = Arc::downgrade(nodes);
+        let changed_nodes = !self
+            .nodes
+            .as_ref()
+            .is_some_and(|old| Weak::ptr_eq(old, &identity));
+        if changed_nodes {
+            self.paths = dependencies::retained_paths(nodes);
+            self.nodes = Some(identity);
+            self.source = None;
+        }
+    }
+
     /// Declares the fragment's paths to the enclosing screen's residency preparation.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.paths.iter().map(AsRef::as_ref)
@@ -60,15 +75,7 @@ impl FormEngine {
         cache: &mut CachedFragmentTextures,
         nodes: &Arc<[DrawNode]>,
     ) -> bool {
-        let identity = Arc::downgrade(nodes);
-        let changed_nodes = !cache
-            .nodes
-            .as_ref()
-            .is_some_and(|old| Weak::ptr_eq(old, &identity));
-        if changed_nodes {
-            cache.paths = dependencies::retained_paths(nodes);
-            cache.nodes = Some(identity);
-        }
+        cache.set_nodes(nodes);
         if cache.paths.is_empty() {
             cache.samples.clear();
             cache.keys.clear();
@@ -76,7 +83,7 @@ impl FormEngine {
         }
         let source = (self as *const _ as usize, self.textures.metadata_revision());
         let mut atlas = self.textures.lock();
-        if changed_nodes || cache.source != Some(source) {
+        if cache.source != Some(source) {
             let textures = Textures {
                 assets: &self.assets,
                 set: &self.textures,

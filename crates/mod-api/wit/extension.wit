@@ -220,7 +220,7 @@ interface presentation {
 }
 
 /// Read-only, session-bound facts about the local player's presented inventory and effects.
-/// Grants: `player_state` for local observations; actor reads instead require `players` or `entities` for their kind.
+/// Grants: `player_state` for local observations, `players` or `entities` for the corresponding actor kind. Player heads also require `hud` or `controls`.
 interface player-state {
     /// One presented item stack, retaining wire identity when a name is unavailable.
     record item {
@@ -394,6 +394,10 @@ interface player-state {
     /// without players or entities permission. An empty name list selects all bones.
     /// Exact names select in model order. Shares the actor read allowance. See MAX_ACTOR_BONE_* limits.
     read-actor-bones: func(runtime-ids: list<u64>, names: list<string>) -> result<list<option<list<actor-bone>>>, string>;
+    /// Whether each runtime ID has a usable player-head surface image, in request order.
+    /// Requires players and either hud or controls. At most MAX_PLAYER_HEADS IDs per call.
+    /// Shares the actor reads' MAX_PLAYER_STATE_READS allowance. Missing and unsupported skins return false.
+    read-player-heads: func(runtime-ids: list<u64>) -> result<list<bool>, string>;
     /// Incremental retained evidence, at most 4 entries per read. Requires player-state authority.
     /// Attack admission is outbound intent, NOT server confirmation; hurt carries NO attacker attribution.
     read-combat: func(after: u64, limit: u32) -> result<list<combat-event>, string>;
@@ -415,6 +419,21 @@ interface player-state {
     /// Requires player-state authority; none outside a connected session or before the server
     /// sets a time.
     read-world-time: func() -> result<option<world-time>, string>;
+    /// One nonempty resolved HUD channel, present while the HUD shows it. Text over
+    /// `MAX_DISPLAY_TEXT_BYTES` is cut to a UTF-8 prefix.
+    record display-text { kind: string, text: string }
+    /// A stacked bar with its signed target entity ID and current style.
+    record boss-bar { id: s64, title: string, progress: f32, color: string, overlay: string }
+    /// An active request identified by session, form ID and issue revision. JSON is capped at `MAX_OPEN_FORM_BYTES`.
+    record open-form { session: u64, form-id: u32, revision: u64, json: string, truncated: bool }
+    /// Changes with the display texts, bars, open form, session or dimension. None outside a world.
+    read-display-revision: func() -> result<option<u64>, string>;
+    /// Shown resolved title, subtitle, actionbar, tip, popup and jukebox-popup rows.
+    read-display-texts: func() -> result<list<display-text>, string>;
+    /// The bars the HUD draws, in first-show order, identified by target entity ID.
+    read-boss-bars: func() -> result<list<boss-bar>, string>;
+    /// Original server request, never edited answers. A truncated UTF-8 prefix may be invalid JSON.
+    read-open-form: func() -> result<option<open-form>, string>;
     /// A resolved sidebar label paired with its server-provided score.
     record sidebar-row { label: string, score: s32 }
     /// The currently resolved sidebar title and ordered rows.
@@ -685,6 +704,12 @@ interface input {
         /// Wheel notches this frame while this mod's panel owns input; positive scrolls up.
         wheel: f32,
     }
+    /// Requests plain text on the system clipboard with the controls grant. Only a frame
+    /// receiving a fresh pointer press on this panel's declared control or a field submit
+    /// may call once, including across suspension. Up to MAX_CLIPBOARD_BYTES of UTF-8.
+    /// Tabs, CR and LF are preserved. Other control characters are refused.
+    /// Success stages a write for callback completion. Platform failure is silent.
+    write-clipboard: func(text: string) -> result<_, string>;
     /// Current open container screen identity, requiring controls permission.
     /// None outside containers. Observation does not grant pointer ownership.
     read-container-screen: func() -> result<option<string>, string>;

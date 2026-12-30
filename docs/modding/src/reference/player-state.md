@@ -6,7 +6,7 @@
 
 Read-only, session-bound facts about the local player's presented inventory and effects.
 
-**Grants:** `player_state` for local observations; actor reads instead require `players` or `entities` for their kind.
+**Grants:** `player_state` for local observations, `players` or `entities` for the corresponding actor kind. Player heads also require `hud` or `controls`.
 
 ## Types
 
@@ -581,6 +581,73 @@ record world-time {
 | `time` | `s64` |  |
 | `daylight-cycle` | `bool` |  |
 
+<a id="type-display-text"></a>
+
+### `display-text`
+
+One nonempty resolved HUD channel, present while the HUD shows it. Text over
+`MAX_DISPLAY_TEXT_BYTES` is cut to a UTF-8 prefix.
+
+```wit
+record display-text {
+    kind: string,
+    text: string,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `kind` | `string` |  |
+| `text` | `string` |  |
+
+<a id="type-boss-bar"></a>
+
+### `boss-bar`
+
+A stacked bar with its signed target entity ID and current style.
+
+```wit
+record boss-bar {
+    id: s64,
+    title: string,
+    progress: f32,
+    color: string,
+    overlay: string,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `id` | `s64` |  |
+| `title` | `string` |  |
+| `progress` | `f32` |  |
+| `color` | `string` |  |
+| `overlay` | `string` |  |
+
+<a id="type-open-form"></a>
+
+### `open-form`
+
+An active request identified by session, form ID and issue revision. JSON is capped at `MAX_OPEN_FORM_BYTES`.
+
+```wit
+record open-form {
+    session: u64,
+    form-id: u32,
+    revision: u64,
+    json: string,
+    truncated: bool,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `u64` |  |
+| `form-id` | `u32` |  |
+| `revision` | `u64` |  |
+| `json` | `string` |  |
+| `truncated` | `bool` |  |
+
 <a id="type-sidebar-row"></a>
 
 ### `sidebar-row`
@@ -870,6 +937,18 @@ Exact names select in model order. Shares the actor read allowance. See MAX_ACTO
 
 Types: [`actor-bone`](player-state.md#type-actor-bone).
 
+<a id="read-player-heads"></a>
+
+### `read-player-heads`
+
+```wit
+read-player-heads: func(runtime-ids: list<u64>) -> result<list<bool>, string>;
+```
+
+Whether each runtime ID has a usable player-head surface image, in request order.
+Requires players and either hud or controls. At most MAX_PLAYER_HEADS IDs per call.
+Shares the actor reads' MAX_PLAYER_STATE_READS allowance. Missing and unsupported skins return false.
+
 <a id="read-combat"></a>
 
 ### `read-combat`
@@ -922,6 +1001,52 @@ Requires player-state authority; none outside a connected session or before the 
 sets a time.
 
 Types: [`world-time`](player-state.md#type-world-time).
+
+<a id="read-display-revision"></a>
+
+### `read-display-revision`
+
+```wit
+read-display-revision: func() -> result<option<u64>, string>;
+```
+
+Changes with the display texts, bars, open form, session or dimension. None outside a world.
+
+<a id="read-display-texts"></a>
+
+### `read-display-texts`
+
+```wit
+read-display-texts: func() -> result<list<display-text>, string>;
+```
+
+Shown resolved title, subtitle, actionbar, tip, popup and jukebox-popup rows.
+
+Types: [`display-text`](player-state.md#type-display-text).
+
+<a id="read-boss-bars"></a>
+
+### `read-boss-bars`
+
+```wit
+read-boss-bars: func() -> result<list<boss-bar>, string>;
+```
+
+The bars the HUD draws, in first-show order, identified by target entity ID.
+
+Types: [`boss-bar`](player-state.md#type-boss-bar).
+
+<a id="read-open-form"></a>
+
+### `read-open-form`
+
+```wit
+read-open-form: func() -> result<option<open-form>, string>;
+```
+
+Original server request, never edited answers. A truncated UTF-8 prefix may be invalid JSON.
+
+Types: [`open-form`](player-state.md#type-open-form).
 
 <a id="read-world"></a>
 

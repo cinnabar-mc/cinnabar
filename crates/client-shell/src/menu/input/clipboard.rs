@@ -25,6 +25,24 @@ impl MenuClipboard {
         }
     }
 
+    /// A write-only clipboard for the detached copy worker. On iOS the worker stays
+    /// busy until UIKit finishes, so at most one mod copy awaits the main queue.
+    pub fn background() -> Self {
+        Self {
+            reader: Box::new(|_| None),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            writer_override: Some(Box::new(|text| {
+                PlatformClipboard.write_text_in_background(text).is_ok()
+            })),
+            #[cfg(target_os = "ios")]
+            writer_override: Some(Box::new(|text| {
+                dispatch2::run_on_main(|main| copy_ios_text(main, &text))
+            })),
+            #[cfg(target_os = "android")]
+            writer_override: None,
+        }
+    }
+
     /// Passes the byte limit to the reader without changing the returned text.
     pub(super) fn read_text_bounded(&mut self, maximum_bytes: usize) -> Option<String> {
         (self.reader)(maximum_bytes)
@@ -42,13 +60,18 @@ impl MenuClipboard {
     /// Copies a redacted report even on phones without a text editing clipboard.
     #[must_use]
     pub fn write_performance_report(&mut self, text: String) -> bool {
+        self.write_plain_text("Performance report", text)
+    }
+
+    /// Copies plain text through the platform writer, including mobile pasteboards.
+    pub fn write_plain_text(&mut self, _label: &str, text: String) -> bool {
         #[cfg(target_os = "android")]
         if self.writer_override.is_none() {
-            return copy_android_text("Performance report", &text);
+            return copy_android_text(_label, &text);
         }
         #[cfg(target_os = "ios")]
         if self.writer_override.is_none() {
-            return copy_ios_report(&text);
+            return objc2::MainThreadMarker::new().is_some_and(|main| copy_ios_text(main, &text));
         }
         self.write_text(text)
     }
@@ -90,17 +113,15 @@ pub(in crate::menu) fn copy_android_text(label: &str, text: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// Writes on the UIKit thread without requesting access to the previous pasteboard contents.
+/// Writes without requesting access to the previous pasteboard contents.
 #[cfg(target_os = "ios")]
-fn copy_ios_report(text: &str) -> bool {
+fn copy_ios_text(_main: objc2::MainThreadMarker, text: &str) -> bool {
     use objc2_foundation::NSString;
     use objc2_ui_kit::UIPasteboard;
 
-    let Some(_main_thread) = objc2::MainThreadMarker::new() else {
-        return false;
-    };
     let board = UIPasteboard::generalPasteboard();
-    // SAFETY: The non-atomic string setter runs on the main thread and copies the string.
+    // SAFETY: Both report and mod copies use the main thread for this non-atomic
+    // setter. UIKit copies the string before the temporary is released.
     unsafe { board.setString(Some(&NSString::from_str(text))) };
     true
 }

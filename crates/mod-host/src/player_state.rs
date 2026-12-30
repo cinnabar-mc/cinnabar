@@ -26,6 +26,8 @@ pub(super) struct PlayerState {
     pub(super) imports_bones: bool,
     reads: u32,
     selected_slot_reads: u32,
+    display_reads: u32,
+    event_display: Option<Arc<crate::display::Display>>,
     split: split::SplitState,
     pub observations: crate::module_observations::ModuleObservations,
     pub world: Option<crate::WorldObservation>,
@@ -46,6 +48,8 @@ impl PlayerState {
             imports_bones: self.imports_bones,
             reads: 0,
             selected_slot_reads: 0,
+            display_reads: 0,
+            event_display: self.event_display.clone(),
             split: self.split.transaction(),
             observations: self.observations.clone(),
             world: self.world.clone(),
@@ -71,16 +75,21 @@ impl PlayerState {
         self.current_revision = None;
         self.reads = 0;
         self.selected_slot_reads = 0;
+        self.display_reads = 0;
         self.split.begin_frame();
     }
 
     /// Renews allowances scoped to one callback rather than one frame.
     pub fn begin_callback(&mut self) {
         self.selected_slot_reads = 0;
+        self.display_reads = 0;
     }
 
     /// Compares validated callback facts with the last snapshot imported by the guest.
     pub fn set_snapshot(&mut self, snapshot: Option<PlayerStateSnapshot>) -> Result<()> {
+        // Deferred screen events finish before observe_frame installs this snapshot.
+        // Only the live frame scope can authorize display reads from here onward.
+        self.event_display = None;
         self.split.begin_frame();
         let Some(snapshot) = snapshot else {
             self.snapshot = None;
@@ -109,11 +118,40 @@ impl PlayerState {
 
     /// Removes callback-only presentation data after successful dispatch or revocation.
     pub fn clear_presentation(&mut self) {
+        self.event_display = None;
         self.observations = Default::default();
         self.world = None;
         self.fps = None;
         self.sidebar = None;
         self.chat = Arc::default();
+    }
+
+    /// Screen events run before the frame installs a world or player snapshot.
+    pub fn set_event_display(
+        &mut self,
+        scope: Option<(u64, i32)>,
+        display: Option<Arc<crate::display::Display>>,
+    ) {
+        self.observations.display = None;
+        self.event_display = display.filter(|display| Some(display.scope) == scope);
+    }
+
+    /// Frame reads use the session carried by the world or the local player snapshot.
+    pub fn set_modules(&mut self, observations: crate::module_observations::ModuleObservations) {
+        self.observations = observations;
+    }
+
+    /// Only update the actor rows used by screen events. Other event inputs have
+    /// their own publication order and are replaced together at the next frame.
+    pub fn set_event_actors(
+        &mut self,
+        rows: crate::module_observations::ModuleObservations,
+    ) -> Result<()> {
+        crate::module_observations::validate(&rows)?;
+        self.observations.actor_lives = rows.actor_lives;
+        self.observations.actor_details = rows.actor_details;
+        self.observations.actor_bones = rows.actor_bones;
+        Ok(())
     }
 
     /// Advances an instance-scoped content revision without wrapping the counter.
@@ -196,6 +234,26 @@ pub(super) fn validate(snapshot: Option<&PlayerStateSnapshot>) -> Result<()> {
 }
 
 impl State {
+    /// Charge all display imports together, including cheap revision checks.
+    fn display(&mut self) -> Result<Result<Option<&crate::display::Display>, String>> {
+        let player = &mut self.player_state;
+        ensure!(
+            player.display_reads < mod_api::MAX_DISPLAY_READS,
+            "display read budget exhausted"
+        );
+        player.display_reads += 1;
+        if !self.grants.player_state {
+            return Ok(Err("player-state capability denied".into()));
+        }
+        Ok(Ok(player.event_display.as_deref().or_else(|| {
+            player
+                .observations
+                .display
+                .as_deref()
+                .filter(|display| Some(display.scope) == player.live_scope())
+        })))
+    }
+
     /// Charges the shared allowance and resolves only admitted IDs of a granted kind.
     fn read_admitted<T>(
         &mut self,
@@ -334,6 +392,24 @@ impl cinnabar::extension::player_state::Host for State {
         self.player_state.read_budget()?;
         Ok(bones::read(self, runtime_ids, names))
     }
+    fn read_player_heads(&mut self, runtime_ids: Vec<u64>) -> Result<Result<Vec<bool>, String>> {
+        self.player_state.read_budget()?;
+        if !self.grants.players || !(self.grants.hud || self.grants.controls) {
+            return Ok(Err("player head capability denied".into()));
+        }
+        if runtime_ids.len() > mod_api::MAX_PLAYER_HEADS {
+            return Ok(Err("player head read exceeds bounds".into()));
+        }
+        let lives = &self.player_state.observations.actor_lives;
+        Ok(Ok(runtime_ids
+            .into_iter()
+            .map(|id| {
+                lives
+                    .binary_search_by_key(&id, |row| row.runtime_id)
+                    .is_ok_and(|i| lives[i].player && lives[i].head_available)
+            })
+            .collect()))
+    }
     fn read_actor_lives(
         &mut self,
         runtime_ids: Vec<u64>,
@@ -468,6 +544,24 @@ impl cinnabar::extension::player_state::Host for State {
         }
         Ok(Ok(self.player_state.fps))
     }
+    fn read_display_revision(&mut self) -> Result<Result<Option<u64>, String>> {
+        Ok(self.display()?.map(|d| d.map(|display| display.revision)))
+    }
+    fn read_display_texts(&mut self) -> Result<Result<Vec<crate::DisplayText>, String>> {
+        Ok(self
+            .display()?
+            .map(|d| d.map_or_else(Vec::new, crate::display::Display::texts)))
+    }
+    fn read_boss_bars(&mut self) -> Result<Result<Vec<crate::BossBar>, String>> {
+        Ok(self
+            .display()?
+            .map(|d| d.map_or_else(Vec::new, crate::display::Display::bars)))
+    }
+    fn read_open_form(&mut self) -> Result<Result<Option<crate::OpenForm>, String>> {
+        Ok(self
+            .display()?
+            .map(|d| d.and_then(crate::display::Display::form)))
+    }
     fn read_sidebar(&mut self) -> Result<Result<Option<crate::SidebarSnapshot>, String>> {
         self.player_state.read_budget()?;
         if !self.grants.player_state {
@@ -595,3 +689,7 @@ impl cinnabar::extension::player_state::Host for State {
 #[cfg(test)]
 #[path = "player_state_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "display_tests.rs"]
+mod display_tests;

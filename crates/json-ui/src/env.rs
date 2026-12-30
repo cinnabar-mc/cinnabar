@@ -8,7 +8,7 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 use serde_json::Value;
 
-use crate::predicate::Operand;
+use crate::{hud::HudText, predicate::Operand};
 
 /// A stack of variable frames, cheap to clone and extend.
 #[derive(Clone, Debug, Default)]
@@ -18,8 +18,56 @@ pub struct Env {
 
 #[derive(Clone, Debug, Default)]
 struct Frame {
-    vars: BTreeMap<String, Value>,
+    vars: BTreeMap<String, Variable>,
     parent: Option<Arc<Frame>>,
+}
+
+/// A factory text keeps its channel when a pack passes it through local variables.
+#[derive(Clone, Debug)]
+struct Variable {
+    value: Value,
+    channels: u8,
+}
+
+/// Values supplied to a factory prototype, with the channels of captured aliases.
+#[derive(Clone, Debug, Default)]
+pub struct FactoryVars {
+    pub values: BTreeMap<String, Value>,
+    pub(crate) channels: serde_json::Map<String, Value>,
+}
+
+impl FactoryVars {
+    /// An item's own variable replaces inherited metadata. A whitelisted capture
+    /// overrides the item and keeps the channels of its declaration.
+    pub(crate) fn extend(
+        &mut self,
+        extra: &BTreeMap<String, Value>,
+        factory: Option<&crate::tree::Factory>,
+    ) {
+        for (name, value) in extra {
+            let key = name.trim_start_matches('$');
+            if !factory.is_some_and(|f| f.variables.contains_key(key)) {
+                self.channels.remove(key);
+            }
+            self.values.insert(name.clone(), value.clone());
+        }
+    }
+
+    pub(crate) fn install(self, env: &mut Env) {
+        for (name, value) in self.values {
+            let name = name.trim_start_matches('$');
+            if let Some(bits) = self
+                .channels
+                .get(name)
+                .and_then(Value::as_u64)
+                .and_then(|bits| u8::try_from(bits).ok())
+            {
+                env.declare(name.to_owned(), value, bits);
+            } else {
+                env.set(name, value);
+            }
+        }
+    }
 }
 
 impl Env {
@@ -30,8 +78,26 @@ impl Env {
     /// The nearest concrete `name`, else the nearest `name|default`; a `null`
     /// value counts as unset.
     pub fn get(&self, name: &str) -> Option<&Value> {
+        self.variable(name).map(|var| &var.value)
+    }
+
+    fn variable(&self, name: &str) -> Option<&Variable> {
         self.find(name, |value| !value.is_null())
             .or_else(|| self.find_default(name))
+    }
+
+    /// Keep the channels used by a label even after resolution folds its expression.
+    pub(crate) fn text_channels(&self, raw: &Value) -> u8 {
+        let Some(text) = raw.as_str() else { return 0 };
+        let channels = |name: &str| self.variable(name).map_or(0, |var| var.channels);
+        if let Some(name) = text.strip_prefix('$') {
+            return channels(name);
+        }
+        let mut bits = 0;
+        if text.starts_with('(') && text.contains('$') {
+            crate::predicate::visit_variables(text, |name| bits |= channels(name));
+        }
+        bits
     }
 
     /// The text `$name` contributes to a control key: the nearest concrete string (other
@@ -40,7 +106,7 @@ impl Env {
     fn key_text(&self, name: &str) -> Option<&str> {
         self.find(name, Value::is_string)
             .or_else(|| self.find_default(name))
-            .map(|value| match value {
+            .map(|var| match &var.value {
                 Value::String(text) => text.as_str(),
                 Value::Bool(true) => "true",
                 Value::Bool(false) => "false",
@@ -48,14 +114,14 @@ impl Env {
             })
     }
 
-    fn find_default(&self, name: &str) -> Option<&Value> {
+    fn find_default(&self, name: &str) -> Option<&Variable> {
         self.find(&format!("{name}|default"), |value| !value.is_null())
     }
 
-    fn find(&self, key: &str, accept: impl Fn(&Value) -> bool) -> Option<&Value> {
+    fn find(&self, key: &str, accept: impl Fn(&Value) -> bool) -> Option<&Variable> {
         let mut frame = self.top.as_deref();
         while let Some(current) = frame {
-            if let Some(value) = current.vars.get(key).filter(|value| accept(value)) {
+            if let Some(value) = current.vars.get(key).filter(|var| accept(&var.value)) {
                 return Some(value);
             }
             frame = current.parent.as_deref();
@@ -65,8 +131,25 @@ impl Env {
 
     /// Set `name` (without `$`, any `|default` suffix kept) in the top frame.
     pub fn set(&mut self, name: impl Into<String>, value: Value) {
+        let name = name.into();
+        let channels = Self::implicit_channels(&name);
+        self.declare(name, value, channels);
+    }
+
+    fn implicit_channels(name: &str) -> u8 {
+        match name {
+            "title_text" => HudText::Title.source_bit(),
+            "subtitle_text" => HudText::Subtitle.source_bit(),
+            "actionbar_text" => HudText::ActionBar.source_bit(),
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn declare(&mut self, name: String, value: Value, channels: u8) {
         let top = self.top.get_or_insert_with(Arc::default);
-        Arc::make_mut(top).vars.insert(name.into(), value);
+        Arc::make_mut(top)
+            .vars
+            .insert(name, Variable { value, channels });
     }
 
     /// A new, empty frame over this scope, for one control's declarations.
@@ -89,16 +172,35 @@ impl Env {
         }
     }
 
+    /// The values themselves travel in Factory::variables. Preserve the source
+    /// of each captured alias, including a literal shadowing a built-in name.
+    pub(crate) fn capture_channels(&self, vars: &mut FactoryVars, factory: &crate::tree::Factory) {
+        for name in factory.variables.keys() {
+            let bits = self.variable(name).map_or(0, |var| var.channels);
+            if bits != Self::implicit_channels(name) {
+                vars.channels.insert(name.clone(), Value::from(bits));
+            }
+        }
+    }
+
     /// Every variable in frames above `root`, nearest first per name.
-    pub(crate) fn above(&self, root: &Env) -> BTreeMap<String, Value> {
+    pub(crate) fn above(&self, root: &Env) -> FactoryVars {
         let stop = root.top.as_ref().map(Arc::as_ptr);
-        let mut vars = BTreeMap::new();
+        let mut vars = FactoryVars::default();
         let mut frame = self.top.as_ref();
         while let Some(current) = frame
             && Some(Arc::as_ptr(current)) != stop
         {
-            for (name, value) in &current.vars {
-                vars.entry(name.clone()).or_insert_with(|| value.clone());
+            for (name, var) in &current.vars {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    vars.values.entry(name.clone())
+                {
+                    entry.insert(var.value.clone());
+                    if var.channels != Self::implicit_channels(name) {
+                        vars.channels
+                            .insert(name.clone(), Value::from(var.channels));
+                    }
+                }
             }
             frame = current.parent.as_ref();
         }
@@ -421,7 +523,7 @@ mod tests {
         assert_eq!(child.get("name"), Some(&json!("child")));
         assert_eq!(parent.get("name"), Some(&json!("#title_text")));
         assert_eq!(child.get("title_size"), parent.get("title_size"));
-        assert_eq!(child.above(&parent).len(), 1);
+        assert_eq!(child.above(&parent).values.len(), 1);
     }
 
     // Any concrete value beats every default; among defaults the nearest wins.

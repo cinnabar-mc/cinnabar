@@ -122,6 +122,10 @@ impl MenuView {
         if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
             return false;
         }
+        // iOS surfaces offer only FIFO, so neither choice would do anything.
+        if matches!(id, SettingId::Vsync | SettingId::Vrr) && platform == Platform::Ios {
+            return false;
+        }
         // The browser build has no pacing or GPU timing to drive it.
         if id == SettingId::DynamicResolution && cfg!(target_arch = "wasm32") {
             return false;
@@ -317,7 +321,8 @@ mod tests {
         assert_eq!(view.modified_total(), 3 + mappings);
         view.vsync.forced = Some(true);
         let options = std::sync::Arc::make_mut(&mut view.settings_options);
-        options.set(SettingId::Vsync.index(), 2);
+        let default = render_api::VsyncMode::DEFAULT.enabled();
+        options.set(SettingId::Vsync.index(), i32::from(!default));
         assert_eq!(
             view.modified_in(SettingsGroup::VIDEO),
             2,
@@ -327,6 +332,31 @@ mod tests {
             .reset(Reset::Settings(SettingsGroup::VIDEO));
         assert_eq!(view.modified_in(SettingsGroup::VIDEO), 1, "fullscreen");
         assert_eq!(view.modified_total(), 2 + mappings);
+    }
+
+    /// A hidden row's saved choice must not linger in the Modified count.
+    #[test]
+    fn vsync_and_vrr_are_unavailable_only_on_ios() {
+        use crate::graphics_backend::Platform;
+        let mut view = MenuView::new(true, "Steve".into());
+        let default = render_api::VsyncMode::DEFAULT.enabled();
+        for (platform, offered) in [
+            (Platform::Windows, true),
+            (Platform::Linux, true),
+            (Platform::Android, true),
+            (Platform::Macos, true),
+            (Platform::Ios, false),
+        ] {
+            let options = std::sync::Arc::make_mut(&mut view.settings_options);
+            options.set_platform(platform);
+            options.set(SettingId::Vsync.index(), i32::from(!default));
+            options.set(SettingId::Vrr.index(), render_api::VrrPreference::On as i32);
+            for id in [SettingId::Vsync, SettingId::Vrr] {
+                assert_eq!(view.setting_available(id), offered, "{id:?} {platform:?}");
+            }
+            let modified = if offered { 2 } else { 0 };
+            assert_eq!(view.modified_total(), modified, "{platform:?}");
+        }
     }
 
     #[test]

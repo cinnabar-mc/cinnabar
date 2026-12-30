@@ -47,7 +47,7 @@ fn standalone_and_cached_factory_prototypes_resolve_with_the_requested_budget() 
         library: library(),
         cache: &cache,
     }
-    .resolve_shared(&reference, "", &BTreeMap::new)
+    .resolve_shared(&reference, "", &crate::FactoryVars::default)
     .unwrap();
     assert_eq!(count(&prior), 1_001);
     cache = cache.with_node_limit(17);
@@ -55,7 +55,10 @@ fn standalone_and_cached_factory_prototypes_resolve_with_the_requested_budget() 
         ("ordinary", json!("created"), "created"),
         ("null", Value::Null, "$title"),
     ] {
-        let vars = || BTreeMap::from([("$title".into(), value.clone())]);
+        let vars = || crate::FactoryVars {
+            values: BTreeMap::from([("$title".into(), value.clone())]),
+            ..Default::default()
+        };
         let cached = CachedLibrary {
             library: library(),
             cache: &cache,
@@ -75,7 +78,7 @@ fn standalone_and_cached_factory_prototypes_resolve_with_the_requested_budget() 
         library: library(),
         cache: &cache,
     }
-    .resolve_shared(&reference, "ordinary", &BTreeMap::new)
+    .resolve_shared(&reference, "ordinary", &crate::FactoryVars::default)
     .unwrap();
     assert_eq!(
         count(&smaller),

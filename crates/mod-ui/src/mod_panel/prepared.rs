@@ -105,6 +105,13 @@ impl PreparedOwner {
         self.screens[route.index].get_or_insert_with(|| route.screen())
     }
 
+    /// Makes every rendered route bind afresh, forgetting values its bindings held on to.
+    pub(super) fn restart_bindings(&mut self) {
+        for screen in self.screens.iter_mut().flatten() {
+            screen.restart_bindings();
+        }
+    }
+
     /// Reads an existing route cache without allocating or resolving anything.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn cached_screen(&self, route: &PreparedRoute) -> Option<&CachedScreen> {

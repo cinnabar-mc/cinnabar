@@ -87,12 +87,15 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 
 | Constant | Value | Scope |
 | --- | ---: | --- |
+| `mod_api::MAX_IMPORT_WRITES` | 8 | Standard import write allowance per callback. |
 | `mod_api::MAX_GAMEPLAY_READS` | 8 | Combined frame, movement, camera pose, projection, perspective and damage shake reads per callback. |
 | `mod_api::MAX_SELECTED_SLOT_READS` | 8 | Selected-slot reads per callback, apart from the player-state read allowance. |
 | `mod_api::MAX_INPUT_BINDINGS_PER_READ` | 16 | Physical binding entries copied per read. |
 | `mod_api::MAX_INPUT_BINDING_WRITES` | 8 | Actions whose player binding changes may await application at once. |
 | `mod_api::MAX_INPUT_BINDINGS` | 128 | Physical binding entries per settings snapshot. |
 | `mod_api::MAX_INPUT_ACTION_BYTES` | 32 | Bytes per stable binding action name. |
+| `mod_api::MAX_CLIPBOARD_BYTES` | 16384 | UTF-8 bytes per clipboard write. |
+| `mod_api::MAX_CLIPBOARD_WRITES` | 1 | Clipboard write attempts per callback, including refusals. |
 | `mod_api::MAX_CONTROL_KEYS` | 64 | Physical keys per held/admitted/pressed list, selection or reservation. Held and admitted lists truncate independently in physical-name order; above the cap, chord resolution can differ from the host gate. |
 | `mod_api::MAX_CONTROL_KEY_BYTES` | 32 | Bytes per physical key name. |
 | `ui::mod_panel::MAX_PANEL_BYTES` | 327680 | Whole personal panel JSON bytes. |
@@ -169,6 +172,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_ACTOR_BONE_NAMES` | 128 | Exact name filters per body pose read. |
 | `mod_api::MAX_ACTOR_BONE_ROWS` | 2048 | Total bones per body pose read. |
 | `mod_api::MAX_ACTOR_BONE_BYTES` | 262144 | Canonical list data bytes per body pose read, input and output together. |
+| `mod_api::MAX_PLAYER_HEADS` | 128 | Runtime IDs per player-head read. |
 | `mod_api::MAX_ACTOR_EFFECTS` | 8 | Visible effects per actor. |
 | `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life, equipment or effects lookup. |
 | `mod_api::MAX_COMBAT_READ_EVENTS` | 4 | Combat events per incremental read. |
@@ -179,6 +183,12 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES` | 256 | Bytes per attribute name. |
 | `mod_api::MAX_PLAYER_STATE_NAMES` | 32 | Names per ability or movement list. |
 | `mod_api::MAX_PLAYER_STATE_NAME_BYTES` | 32 | Bytes per ability, movement state or game mode name. |
+| `mod_api::MAX_DISPLAY_READS` | 8 | Display revision, text, boss bar and form reads combined per callback. |
+| `mod_api::MAX_DISPLAY_TEXTS` | 6 | Active HUD text rows. |
+| `mod_api::MAX_DISPLAY_TEXT_BYTES` | 65536 | Bytes per resolved HUD text. |
+| `mod_api::MAX_DISPLAY_BARS` | 8 | Boss bars the HUD draws. |
+| `mod_api::MAX_DISPLAY_BAR_TITLE_BYTES` | 16384 | Bytes per boss bar title. |
+| `mod_api::MAX_OPEN_FORM_BYTES` | 65536 | Bytes of original server form content. |
 | `mod_api::MAX_PLAYER_STATE_EFFECTS` | 32 | Effects per player snapshot. |
 | `mod_api::MAX_ITEM_IDENTIFIER_BYTES` | 128 | Item identifier bytes. |
 | `mod_api::MAX_TERRAIN_CALLS` | 8 | Terrain call attempts per callback. |

@@ -51,24 +51,21 @@ fn only_the_driver_capped_report_is_detected() {
     assert!(!detected(uncapped(), uncapped_borderless));
 }
 
-/// A surface with no unpaced mode can hold both VSync-off choices at refresh.
+/// A surface with no unpaced mode can hold VSync Off at refresh.
 #[test]
 fn fifo_fallback_can_hold_uncapped_frames_at_refresh() {
-    for intent in [PresentationIntent::LowLatency, PresentationIntent::TearFree] {
-        let request = RefreshCapRequest {
-            intent,
-            mode: PresentModeKind::Fifo,
-            ..uncapped()
-        };
-        assert!(detected(request, driver_capped()));
-        assert!(!detected(
-            RefreshCapRequest {
-                frame_cap: request.refresh,
-                ..request
-            },
-            driver_capped()
-        ));
-    }
+    let request = RefreshCapRequest {
+        mode: PresentModeKind::Fifo,
+        ..uncapped()
+    };
+    assert!(detected(request, driver_capped()));
+    assert!(!detected(
+        RefreshCapRequest {
+            frame_cap: request.refresh,
+            ..request
+        },
+        driver_capped()
+    ));
 }
 
 /// Each request below explains frames at the refresh rate without blaming the driver.
@@ -117,18 +114,11 @@ fn an_expected_refresh_cap_is_never_detected() {
     ] {
         assert!(!detected(request, driver_capped()), "{request:?}");
     }
-    for request in [
-        RefreshCapRequest {
-            intent: PresentationIntent::TearFree,
-            ..uncapped()
-        },
-        RefreshCapRequest {
-            frame_cap: hz(240),
-            ..uncapped()
-        },
-    ] {
-        assert!(detected(request, driver_capped()), "{request:?}");
-    }
+    let clear_cap = RefreshCapRequest {
+        frame_cap: hz(240),
+        ..uncapped()
+    };
+    assert!(detected(clear_cap, driver_capped()));
 }
 
 #[test]

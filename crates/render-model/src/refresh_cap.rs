@@ -40,10 +40,7 @@ impl RefreshCapRequest {
         let check_pacing = matches!(
             self.mode,
             PresentModeKind::Immediate | PresentModeKind::Fifo
-        ) && matches!(
-            self.intent,
-            PresentationIntent::LowLatency | PresentationIntent::TearFree
-        );
+        ) && self.intent == PresentationIntent::LowLatency;
         let clear = self.frame_cap.is_none_or(|cap| {
             u64::from(cap.millihertz()) * 100
                 > u64::from(refresh.millihertz()) * CAP_CLEARANCE_PERCENT

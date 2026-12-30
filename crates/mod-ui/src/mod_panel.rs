@@ -11,6 +11,8 @@ mod reveal;
 mod scrolling;
 pub(crate) mod surface;
 mod template;
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
 pub(crate) mod transitions;
 mod vector;
 mod widgets;
@@ -46,6 +48,7 @@ const SCREEN: &str = "cinnabar_personal.panel";
 pub(super) struct ModPanel {
     pub(super) owner: PanelUiOwner,
     embeds: crate::hud_surface::embed::Embeds,
+    heads: crate::hud_surface::heads::BoundHeads,
     panel: Panel,
     open: bool,
     catalog: Option<Arc<Catalog>>,
@@ -140,10 +143,15 @@ impl ModUi {
         panel: Option<&Panel>,
     ) -> Result<bool, String> {
         let Some(panel) = panel else {
-            return Ok(self
-                .mod_panel
-                .take_if(|panel| panel.owner == owner)
-                .is_some());
+            let Some(removed) = self.mod_panel.take_if(|panel| panel.owner == owner) else {
+                return Ok(false);
+            };
+            if !removed.heads.is_empty()
+                && let Some(prepared) = self.prepared_panel_ui.get_mut(&owner)
+            {
+                prepared.restart_bindings();
+            }
+            return Ok(true);
         };
         if self
             .mod_panel
@@ -168,6 +176,11 @@ impl ModUi {
             let data_changed = !same_shape || !data::same_values(&current.panel, panel);
             if current.owner != owner {
                 current.embeds = Default::default();
+                if !std::mem::take(&mut current.heads).is_empty()
+                    && let Some(previous) = self.prepared_panel_ui.get_mut(&current.owner)
+                {
+                    previous.restart_bindings();
+                }
             }
             if !same_shape {
                 let transitions = (current.owner == owner && current.open)
@@ -223,6 +236,7 @@ impl ModUi {
             self.mod_panel = Some(ModPanel {
                 owner,
                 embeds: Default::default(),
+                heads: Default::default(),
                 panel: panel.clone(),
                 open: false,
                 catalog: prepared.as_ref().map(|route| Arc::clone(&route.catalog)),
@@ -500,6 +514,20 @@ impl ModUi {
             panel.motion.write(Arc::make_mut(&mut panel.data));
             panel.motion_data_dirty = false;
         }
+        let surface = &panel.panel.surface;
+        let rebound = panel.heads.write(
+            &self.hud_surfaces.heads,
+            &mut panel.data,
+            surface,
+            self.panel_actor_authority.players,
+            surface.bindings.keys(),
+        );
+        if rebound.restart {
+            panel.screen.restart_bindings();
+            if let Some(owner) = self.prepared_panel_ui.get_mut(&panel.owner) {
+                owner.restart_bindings();
+            }
+        }
         self.local_player_identity.write(&mut panel.data);
         panel.resolve_items(icon);
         let data = Arc::clone(&panel.data);
@@ -708,6 +736,11 @@ fn out_of_render(panel: &mut ModPanel, paint_frame: &mut PaintFrame<'_>, rollbac
 }
 
 impl ModPanel {
+    /// The selected surface whose world references need resolving.
+    pub(crate) fn surface(&self) -> &ui::mod_panel::Surface {
+        &self.panel.surface
+    }
+
     /// Reuses mapped actions until layout, animation or the collection order changes.
     fn resolve_hits(&mut self, hits: &mut Arc<[json_ui::HitRegion]>) {
         if let Some(unique) = Arc::get_mut(hits) {
@@ -930,38 +963,6 @@ impl ModPanel {
     /// Whether native feedback or declared surface transitions rewrite published bindings.
     fn animated(&self) -> bool {
         self.panel.motion || !self.panel.surface.transitions.is_empty()
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl ModUi {
-    pub fn mod_panel_state(&self) -> Option<crate::test_support::ModPanelState<'_>> {
-        let panel = self.mod_panel.as_ref()?;
-        let screen = panel
-            .prepared
-            .as_ref()
-            .filter(|_| panel.edit.is_none())
-            .and_then(|route| {
-                self.prepared_panel_ui
-                    .get(&panel.owner)?
-                    .cached_screen(route)
-            })
-            .unwrap_or(&panel.screen);
-        Some(crate::test_support::ModPanelState {
-            catalog: panel.catalog.as_ref(),
-            frame: panel.frame.as_ref(),
-            passes: screen.passes,
-            #[cfg(feature = "test-support")]
-            resolves: screen.resolves,
-        })
-    }
-
-    /// Ink fits the panel's embedded HUD controls have computed.
-    #[cfg(test)]
-    pub(crate) fn mod_panel_embed_fits(&self) -> usize {
-        self.mod_panel
-            .as_ref()
-            .map_or(0, |panel| panel.embeds.fit_computations())
     }
 }
 

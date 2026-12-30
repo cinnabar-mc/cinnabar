@@ -97,7 +97,7 @@ pub use panorama::{MAX_PANORAMA_FACE_SIDE, PanoramaFaces, PanoramaView};
 pub use presentation::{
     DisplayTiming, FrameRateContext, MetalPresentation, PresentModeKind, PresentationIntent,
     SurfacePresentModes, VrrStatus, configured_present_mode, frame_rate_target,
-    initial_present_mode, select_present_mode, vrr_ceiling,
+    initial_present_mode, preferred_present_mode, select_present_mode, vrr_ceiling,
 };
 pub use refresh_cap::{RefreshCapFrames, RefreshCapMonitor, RefreshCapRequest};
 pub use ui::{

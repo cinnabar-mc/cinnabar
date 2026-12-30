@@ -29,6 +29,26 @@ impl FrameObservations {
 }
 
 impl crate::ModHost {
+    /// Supplies what the live session shows to event callbacks delivered before this frame's
+    /// observations. Finishing the frame releases it.
+    pub fn observe_display(
+        &mut self,
+        scope: Option<(u64, i32)>,
+        display: Option<Arc<crate::display::Display>>,
+    ) {
+        let state = self.instance.store.data_mut();
+        state.player_state.set_event_display(scope, display);
+    }
+
+    /// Event actors arrive after the screen's display has already been fenced to its world.
+    pub fn observe_event_actors(&mut self, rows: ModuleObservations) -> Result<()> {
+        self.instance
+            .store
+            .data_mut()
+            .player_state
+            .set_event_actors(rows)
+    }
+
     /// Whether a running component can consume the given kind of body pose.
     pub fn reads_actor_bones(&self, player: bool) -> bool {
         self.is_active()
@@ -49,7 +69,7 @@ impl crate::ModHost {
         {
             facts.actor_bones = None;
         }
-        self.instance.store.data_mut().player_state.observations = facts;
+        self.instance.publish_modules(facts);
     }
 }
 
@@ -158,8 +178,13 @@ impl Instance {
         observations: crate::module_observations::ModuleObservations,
     ) -> Result<()> {
         crate::module_observations::validate(&observations)?;
-        self.store.data_mut().player_state.observations = observations;
+        self.publish_modules(observations);
         Ok(())
+    }
+
+    /// Replaces event observations before the frame's player snapshot arrives.
+    fn publish_modules(&mut self, observations: ModuleObservations) {
+        self.store.data_mut().player_state.set_modules(observations);
     }
 
     /// Records the last laid-out HUD root and vanilla element states for later reads.
@@ -174,8 +199,13 @@ impl Instance {
     }
 
     /// Records this mod's open panel's last press on a declared control, for `panel.read-press`.
-    pub(crate) fn observe_panel_press(&mut self, press: Option<ui::mod_hud::PanelPress>) {
-        self.store.data_mut().controls.press = press.filter(|press| {
+    pub(crate) fn observe_panel_press(
+        &mut self,
+        press: Option<ui::mod_hud::PanelPress>,
+        fresh: bool,
+    ) {
+        let controls = &mut self.store.data_mut().controls;
+        controls.press = press.filter(|press| {
             press
                 .rect
                 .iter()
@@ -184,6 +214,7 @@ impl Instance {
                 && press.rect[2] >= 0.
                 && press.rect[3] >= 0.
         });
+        controls.fresh_press = fresh && controls.press.is_some();
     }
 
     /// Records where the host last laid out this mod's open panel, for `panel.read-layout`.
@@ -304,6 +335,12 @@ mod tests {
             let live = world.is_some() || snapshot.is_some();
             for (session, dimension) in [(7, 2), (6, 2), (7, 0)] {
                 let facts = ModuleObservations {
+                    display: crate::display::DisplayCache::default().capture(
+                        Some((session, dimension)),
+                        Default::default(),
+                        None,
+                        None,
+                    ),
                     attributes: Some(Arc::new(crate::Attributes {
                         session,
                         dimension,
@@ -328,6 +365,10 @@ mod tests {
                 let state = host.instance.store.data_mut();
                 state.player_state.set_snapshot(snapshot.clone()).unwrap();
                 let present = live && (session, dimension) == (7, 2);
+                assert_eq!(
+                    state.read_display_revision().unwrap().unwrap().is_some(),
+                    present
+                );
                 assert_eq!(state.read_attributes().unwrap().unwrap().is_some(), present);
                 assert_eq!(state.read_abilities().unwrap().unwrap().is_some(), present);
                 assert_eq!(

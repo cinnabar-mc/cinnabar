@@ -9,11 +9,30 @@ use render_scene::{BiomeTint, ChunkRenderInstance};
 /// Faces of a liquid surface that fills one layer of a section.
 const SURFACE_FACES: usize = world::SUB_CHUNK_SIDE * world::SUB_CHUNK_SIDE;
 
+/// The packed vertical inputs to a sheet vertex within its section.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::chunk) struct WaterSheetPlane {
+    block: u8,
+    height: u8,
+    inset: bool,
+}
+
+impl WaterSheetPlane {
+    /// A uniform sheet has the same plane at each corner of each face.
+    pub(in crate::chunk) fn from_top(top: PackedLiquidQuad) -> Self {
+        Self {
+            block: top.origin()[1],
+            height: top.heights()[0],
+            inset: top.has_top_height_inset(),
+        }
+    }
+}
+
 /// How one section's transparent water may be drawn without sorting its faces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::chunk) struct PlanarWater {
     pub(in crate::chunk) order_independent: bool,
-    pub(in crate::chunk) sheet: bool,
+    pub(in crate::chunk) sheet: Option<WaterSheetPlane>,
 }
 
 /// Classifies `instance`'s transparent water against the tables its shaders will read.
@@ -35,9 +54,10 @@ pub(in crate::chunk) fn classify_planar_water(
         && liquid_quads_are_order_independent(quads);
     PlanarWater {
         order_independent,
-        sheet: order_independent
+        sheet: (order_independent
             && is_uniform_surface(quads, &instance.liquid_lighting, materials)
-            && water_tint_is_uniform(&instance.biome, tints),
+            && water_tint_is_uniform(&instance.biome, tints))
+        .then(|| WaterSheetPlane::from_top(quads[0])),
     }
 }
 
@@ -94,21 +114,42 @@ fn water_tint_is_uniform(record: &PackedBiomeRecord, tints: &[BiomeTint]) -> boo
         })
 }
 
-/// The draw a section's record-addressed water submits: its static sheet when eligible, else one
-/// instance per face.
+/// Sheets share indices and take their first record directly or through one ref per section.
 pub(in crate::chunk) fn direct_water_draw(
     allocation: &GpuChunkAllocation,
+    extra: &PhaseItemExtraIndex,
+    committed: Option<&TransparentOrderedSnapshot>,
+    slot_refs: usize,
 ) -> Option<DrawIndexedIndirectArgs> {
-    let faces = transparent_liquid_direct_draw_command(allocation)?;
-    if !allocation.eligible_water_sheet {
-        return Some(faces);
-    }
+    let (first_instance, instance_count) = match extra {
+        PhaseItemExtraIndex::None => {
+            let faces = transparent_liquid_direct_draw_command(allocation)?;
+            if allocation.water_sheet.is_none() {
+                return Some(faces);
+            }
+            (faces.first_instance, 1)
+        }
+        PhaseItemExtraIndex::IndirectParametersIndex {
+            range,
+            batch_set_index: None,
+        } => {
+            allocation.water_sheet?;
+            let snapshot = committed?;
+            if (range.start as usize) < snapshot.refs().len() || range.is_empty() {
+                return None;
+            }
+            let refs =
+                transparent_draw_range_args(snapshot.buffer_slot(), slot_refs, range.clone())?;
+            (refs.first_instance, refs.instance_count)
+        }
+        _ => return None,
+    };
     Some(DrawIndexedIndirectArgs {
         index_count: WATER_SHEET_INDICES.len() as u32,
-        instance_count: 1,
-        // The sheet follows the quad in the shared index buffer.
+        instance_count,
         first_index: STATIC_QUAD_INDICES.len() as u32,
-        ..faces
+        base_vertex: 0,
+        first_instance,
     })
 }
 
@@ -236,7 +277,11 @@ mod tests {
     fn full_even_ocean_draws_as_a_sheet() {
         let merged = PlanarWater {
             order_independent: true,
-            sheet: true,
+            sheet: Some(WaterSheetPlane {
+                block: 15,
+                height: 227,
+                inset: false,
+            }),
         };
         let mut instance = ocean();
         assert_eq!(classify(&instance), merged);
@@ -297,7 +342,7 @@ mod tests {
                 classify(&instance),
                 PlanarWater {
                     order_independent: true,
-                    sheet: false
+                    sheet: None
                 },
                 "{name}"
             );
@@ -309,7 +354,7 @@ mod tests {
             classify(&iced),
             PlanarWater {
                 order_independent: false,
-                sheet: false
+                sheet: None
             }
         );
     }
@@ -322,10 +367,10 @@ mod tests {
                 ..Material::unvaried()
             };
             let water = classify_planar_water(&ocean(), &[material], &[BiomeTint::default()]);
-            assert_eq!(water.sheet, sheet, "{variation_count} variations");
+            assert_eq!(water.sheet.is_some(), sheet, "{variation_count} variations");
         }
         let water = classify_planar_water(&ocean(), &[], &[BiomeTint::default()]);
-        assert!(!water.sheet, "an unknown material");
+        assert!(water.sheet.is_none(), "an unknown material");
     }
 
     /// A record whose 27 sub-chunks cycle through biomes `0..count`.
@@ -384,7 +429,7 @@ mod tests {
             let mut instance = ocean();
             instance.biome = biomes(count);
             let water = classify_planar_water(&instance, &[Material::unvaried()], &tints);
-            assert_eq!(water.sheet, sheet, "{name}");
+            assert_eq!(water.sheet.is_some(), sheet, "{name}");
         }
     }
 
