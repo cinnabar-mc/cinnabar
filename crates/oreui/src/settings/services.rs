@@ -7,6 +7,7 @@ use launcher::menu::settings_sections::SettingSection;
 use launcher::menu::{
     MenuAction,
     auth::AuthState,
+    settings_options::SettingsGroup,
     settings_storage::{CATEGORIES, StorageAction, StorageFolder},
     settings_support::{SupportAction, SupportLink},
 };
@@ -518,11 +519,17 @@ pub(super) fn action_row_text(
 
 /// Touch-capable hosts expose the live touch preference instead of the desktop placeholder.
 fn touch(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading("menu.touch.tab.title", "menu.touch.tab.description")?;
+    let group = SettingsGroup::Section(SettingSection::Touch);
+    content.counted_heading(
+        "menu.touch.tab.title",
+        "menu.touch.tab.description",
+        content.view.modified_in(group),
+    )?;
     if content.view.touch_available {
         for option in launcher::menu::settings_options::layout::SettingPanel::Touch.options() {
             content.option(option.id)?;
         }
+        super::reset::row(content, group)?;
         touch_layout::draw(content)?;
     } else {
         content.label("", "hudScreen.controlCustomization.tooltip.notouch")?;

@@ -86,10 +86,10 @@ mod tests {
             options = loaded;
         }
         let previous = options.graphics_api_revision();
-        options.reset_group(super::super::SettingsGroup::Video);
+        options.reset_group(super::super::SettingsGroup::VIDEO);
         assert_ne!(options.graphics_api_revision(), previous);
         let previous = options.graphics_api_revision();
-        options.reset_group(super::super::SettingsGroup::Audio);
+        options.reset_group(super::super::SettingsGroup::AUDIO);
         assert_eq!(options.graphics_api_revision(), previous);
     }
 
@@ -115,7 +115,7 @@ mod tests {
             if let Some(backend) = backend(choice) {
                 assert_eq!(definition.name, backend.name());
             }
-            options.reset_group(super::super::SettingsGroup::Video);
+            options.reset_group(super::super::SettingsGroup::VIDEO);
             assert_eq!(options.graphics_api(), None);
         }
     }

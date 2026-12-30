@@ -237,8 +237,9 @@ fn accessibility_fixture() -> (App, Entity, SettingId, i32, ui::UiRect) {
 fn a_touched_slider_stays_held_while_its_row_is_scrolled_out_of_view() {
     let (mut app, window, ..) = accessibility_fixture();
     let index = SettingId::MaxFramerate.index() as u16;
-    let option = &SETTINGS_OPTIONS[usize::from(index)];
-    let value = (option.min + option.max) / 2 / option.step * option.step;
+    let stops = launcher::menu::settings_options::SettingsOptions::default()
+        .slider_stops(SettingId::MaxFramerate);
+    let value = stops[stops.len() / 2];
     let action = MenuAction::SettingsOption(index, value);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();

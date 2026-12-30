@@ -1,10 +1,11 @@
 use super::{MenuAction, MenuView, SettingsSliderPointer};
 use crate::menu::settings_options::{
-    SettingDefinition, SettingId,
+    COMMAND_MACRO_COUNT, SETTINGS_OPTIONS, SettingDefinition, SettingId, SettingsGroup,
     definitions::SettingChoice,
     graphics_api,
-    layout::VideoTab,
+    layout::{SettingPanel, VideoTab},
     notes,
+    reset::{Reset, binding_rows},
     restart::{PendingRestart, RendererState},
 };
 use crate::menu::{settings_sections::SettingSection, shader_pack_status::PackIssue};
@@ -27,6 +28,8 @@ pub struct SettingsInteraction {
     pub slider_selected: Option<u16>,
     pub key_remap: Option<u16>,
     pub renderer: RendererView,
+    /// The last reset, while the player can still undo it.
+    pub undo: Option<Reset>,
 }
 
 /// Launch and renderer facts that settings notes and the restart bar need.
@@ -107,6 +110,72 @@ impl MenuView {
                 .renderer
                 .launch
                 .is_some_and(|renderer| renderer.environment_locked)
+    }
+
+    /// Whether this device and host offer `id` at all.
+    pub fn setting_available(&self, id: SettingId) -> bool {
+        use crate::graphics_backend::Platform;
+        let platform = self.settings_options.platform();
+        if id == SettingId::BorderlessFullscreen && platform != Platform::Macos {
+            return false;
+        }
+        if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
+            return false;
+        }
+        // The browser build has no pacing or GPU timing to drive it.
+        if id == SettingId::DynamicResolution && cfg!(target_arch = "wasm32") {
+            return false;
+        }
+        id.definition()
+            .section
+            .iter()
+            .all(|(panel, _)| match panel {
+                SettingPanel::Touch => self.touch_available,
+                SettingPanel::Replays => self.replays.available,
+                SettingPanel::Updates => self.updates.active && !self.updates.managed,
+                _ => true,
+            })
+    }
+
+    /// Whether the player changed `id` from its default and can change it back.
+    pub fn setting_modified(&self, id: SettingId) -> bool {
+        match id {
+            SettingId::FullScreen => self.fullscreen,
+            SettingId::GuiScale => self.gui_scale_modified,
+            SettingId::Vsync if self.vsync.forced.is_some() => false,
+            _ if self.setting_locked(id) => false,
+            _ => self.settings_options.modified(id),
+        }
+    }
+
+    fn count_modified<'a>(&self, options: impl Iterator<Item = &'a SettingDefinition>) -> usize {
+        options
+            .filter(|option| self.setting_available(option.id) && self.setting_modified(option.id))
+            .count()
+    }
+
+    /// How many of `group`'s settings differ from their defaults.
+    pub fn modified_in(&self, group: SettingsGroup) -> usize {
+        self.count_modified(group.options())
+    }
+
+    /// How many of one device's mappings, command macros included, differ from their defaults.
+    pub fn modified_mappings(&self, gamepad: bool) -> usize {
+        let options = &self.settings_options;
+        let macros = if gamepad { 0 } else { COMMAND_MACRO_COUNT };
+        binding_rows(gamepad)
+            .filter(|row| options.key_modified(*row))
+            .count()
+            + (0..macros)
+                .filter(|slot| options.macro_modified(*slot))
+                .count()
+    }
+
+    /// Everything the Modified filter lists.
+    pub fn modified_total(&self) -> usize {
+        self.count_modified(SETTINGS_OPTIONS.iter())
+            + self.modified_mappings(false)
+            + self.modified_mappings(true)
     }
 
     /// The saved change that waits for a restart.
@@ -227,6 +296,37 @@ mod tests {
             view.unanswered_restart().is_some(),
             "a new change asks again"
         );
+    }
+
+    #[test]
+    fn modified_counts_follow_edits_and_resets() {
+        let mut view = MenuView::new(true, "Steve".into());
+        assert_eq!(view.modified_total(), 0);
+        view.fullscreen = true;
+        let options = std::sync::Arc::make_mut(&mut view.settings_options);
+        options.set(SettingId::FieldOfView.index(), 80);
+        options.set(SettingId::OreuiDarkMode.index(), 1);
+        assert!(options.unbind_key(0));
+        assert!(options.set_macro_command(0, "time set day"));
+        let display = SettingsGroup::VideoTab(VideoTab::Display);
+        assert_eq!(view.modified_in(display), 1);
+        assert_eq!(view.modified_in(SettingsGroup::VIDEO), 2);
+        assert_eq!(view.modified_in(SettingsGroup::APPEARANCE), 1);
+        let mappings = view.modified_mappings(false);
+        assert!(mappings >= 2, "the key and the macro");
+        assert_eq!(view.modified_total(), 3 + mappings);
+        view.vsync.forced = Some(true);
+        let options = std::sync::Arc::make_mut(&mut view.settings_options);
+        options.set(SettingId::Vsync.index(), 2);
+        assert_eq!(
+            view.modified_in(SettingsGroup::VIDEO),
+            2,
+            "a launch override cannot be reset"
+        );
+        std::sync::Arc::make_mut(&mut view.settings_options)
+            .reset(Reset::Settings(SettingsGroup::VIDEO));
+        assert_eq!(view.modified_in(SettingsGroup::VIDEO), 1, "fullscreen");
+        assert_eq!(view.modified_total(), 2 + mappings);
     }
 
     #[test]

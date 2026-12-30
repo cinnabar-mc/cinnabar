@@ -1,6 +1,10 @@
 //! Builds the launcher presentation from the active menu and account state.
 
-use {super::*, launcher::menu::auth::AuthState, launcher::menu::view::MenuView};
+use {
+    super::*,
+    launcher::menu::auth::AuthState,
+    launcher::menu::view::{MenuView, SettingsInteraction},
+};
 
 impl MenuRuntime {
     /// Presents current interaction state while retaining each owner's published list storage.
@@ -45,6 +49,7 @@ impl MenuRuntime {
             friend_query: self.text.friend_query.as_str().to_owned(),
             settings_query: self.text.settings_query.as_str().to_owned(),
             storage_query: self.text.storage_query.as_str().to_owned(),
+            setting_value: self.text.setting_value.as_str().to_owned(),
             caret: self.caret(),
             name: self.text.name.as_str().to_owned(),
             address: self.text.address.as_str().to_owned(),
@@ -105,7 +110,10 @@ impl MenuRuntime {
             editing: self.text.editing,
             local_worlds: self.worlds.local_worlds.clone(),
             local: self.local_view(),
-            settings: self.preferences.settings,
+            settings: SettingsInteraction {
+                undo: self.preferences.undo.as_ref().map(|undo| undo.reset),
+                ..self.preferences.settings
+            },
             settings_options: std::sync::Arc::clone(&self.preferences.settings_options),
             storage: std::sync::Arc::clone(&self.preferences.storage),
             settings_transfer: self.preferences.transfer.view(),

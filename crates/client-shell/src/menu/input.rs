@@ -15,6 +15,7 @@ mod preview;
 mod remapping;
 mod scroll;
 mod server_list;
+mod setting_values;
 mod settings_pointer;
 mod touch;
 mod touch_editor;
@@ -88,6 +89,9 @@ impl MenuRuntime {
 
     /// Focus `field` with its caret after the text, as a newly selected box.
     pub(super) fn focus_field(&mut self, field: MenuField) {
+        if self.text.field != Some(field) && self.open_setting_value(field) {
+            return;
+        }
         if field == MenuField::WebsiteCode && !self.website_code_editable() {
             self.text.field = None;
             return;
@@ -179,7 +183,7 @@ impl MenuRuntime {
             return;
         };
         // The port box takes number characters only, as vanilla's `NumberChars` text type.
-        let accepts = |character: &char| field != MenuField::Port || character.is_ascii_digit();
+        let accepts = |character: &char| !field.digits_only() || character.is_ascii_digit();
         self.edit_field(|editor| {
             let capacity = editor.remaining_insert_capacity();
             let mut insertion = String::new();
@@ -710,7 +714,7 @@ pub fn drive_menu_input(
         gui_scale_drag.captured = pointer_pressed;
         gui_scale_drag.gui_scale_track = presentation.gui_scale_slider_track();
         if native_settings && let Some(action) = menu.nav.hovered {
-            menu.text.field = None;
+            menu.leave_field();
             menu.focus_pointer(action);
         }
     }
@@ -928,8 +932,10 @@ pub fn drive_menu_input(
             KeyCode::Space if native_settings && !menu.has_focused_field() => {
                 select_focused(&mut menu, &presentation)
             }
-            _ if menu.has_focused_field() && !modifiers.shortcut() => {
-                if let Some(text) = input.text.as_deref() {
+            _ if !modifiers.shortcut() => {
+                if let Some(text) = input.text.as_deref()
+                    && (menu.has_focused_field() || menu.type_slider_value(text))
+                {
                     menu.edit_text(text);
                 }
             }

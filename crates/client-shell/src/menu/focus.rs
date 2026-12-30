@@ -48,7 +48,7 @@ impl MenuRuntime {
 
     /// Transfers editable-field ownership only after a settings slider captures input.
     pub(super) fn capture_settings_slider(&mut self, index: u16) {
-        self.text.field = None;
+        self.leave_field();
         self.focus_pointer(MenuAction::SettingsOption(
             index,
             self.preferences.settings_options.get(usize::from(index)),
@@ -64,10 +64,7 @@ impl MenuRuntime {
         let length = actions.len() as i32;
         self.nav.focused = (self.nav.focused as i32 + direction).rem_euclid(length) as usize;
         self.skins.focused_cosmetic = None;
-        match actions[self.nav.focused].text_field() {
-            Some(field) => self.focus_field(field),
-            None => self.text.field = None,
-        }
+        self.follow_focus(actions[self.nav.focused]);
         self.nav
             .navigation_focus
             .record_input(Some(actions[self.nav.focused]));
@@ -87,6 +84,9 @@ impl MenuRuntime {
     }
 
     pub fn activate_focused(&mut self) {
+        if self.commit_setting_value() {
+            return;
+        }
         let actions = self.focus_actions();
         // A modal can replace the controls while the old focus index remains.
         self.nav.focused = self.nav.focused.min(actions.len().saturating_sub(1));
@@ -295,10 +295,7 @@ impl MenuRuntime {
             .position(|action| same_control(*action, next))
         {
             self.nav.focused = index;
-            match next.text_field() {
-                Some(field) => self.focus_field(field),
-                None => self.text.field = None,
-            }
+            self.follow_focus(next);
             self.nav.navigation_focus.record_input(Some(next));
             self.preferences.settings_input.geometry.remember(next);
             self.retain_settings_slider_selection();

@@ -184,11 +184,12 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                 .settings
                 .slider_pointer
                 .is_some_and(|pointer| pointer.option == row)
+            || content.view.field == Some(MenuField::SettingValue(id))
             || id == SettingId::GuiScale
                 && matches!(content.view.pressed, Some(MenuAction::SettingsScale(_)));
-        if !content.option_available(id)
+        if !content.view.setting_available(id)
             || filter == SettingsFilter::Favorites && !content.view.settings_options.favorite(id)
-            || filter == SettingsFilter::Modified && !editing && !content.modified(id)
+            || filter == SettingsFilter::Modified && !editing && !content.view.setting_modified(id)
         {
             continue;
         }
@@ -272,8 +273,7 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         if panel == SettingPanel::Keyboard {
             for slot in 0..COMMAND_MACRO_COUNT {
                 if filter == SettingsFilter::Modified
-                    && options.macro_control(slot).is_none()
-                    && options.macro_command(slot).is_empty()
+                    && !options.macro_modified(slot)
                     && content.view.field != Some(MenuField::MacroCommand(slot))
                 {
                     continue;
@@ -292,6 +292,9 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                 }
             }
         }
+    }
+    if found && filter == SettingsFilter::Modified {
+        super::reset::all(content)?;
     }
     if !found && terms.is_empty() && filter == SettingsFilter::Favorites {
         content.label(

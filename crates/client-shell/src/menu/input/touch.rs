@@ -69,7 +69,7 @@ pub(super) fn drive(
             },
         )
     {
-        menu.text.field = None;
+        menu.leave_field();
     }
     let mut caret_press = None;
     let press = |menu: &mut MenuRuntime, action, sound: bool| {

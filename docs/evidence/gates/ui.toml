@@ -866,7 +866,7 @@ id = "ui-settings-live-input"
 kind = "unverified"
 gate = "P5.8-SETTINGS"
 paths = ["crates/client-shell/src/menu/input.rs"]
-summary = "Video tabs, search, favourites, resets, chat mentions and Storage lack live desktop input acceptance."
+summary = "Video tabs, search, favourites, resets, chat mentions and Storage lack live desktop input acceptance, and typed slider values lack it on desktop and mobile."
 closes_when = "Each passes."
 
 [[gap]]

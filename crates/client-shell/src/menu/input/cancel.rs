@@ -97,6 +97,9 @@ impl MenuRuntime {
             self.go_back();
             return;
         }
+        if self.cancel_setting_value() {
+            return;
+        }
         if self.nav.screen == launcher::menu::MenuScreen::Settings
             && !self.is_connecting()
             && self.preferences.touch_layout.close_preview()
