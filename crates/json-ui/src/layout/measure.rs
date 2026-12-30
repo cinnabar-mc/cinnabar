@@ -377,7 +377,8 @@ impl MeasureCache {
         }
     }
 
-    /// Samples at `now` the size and offset animations the tree's last ungated layout showed.
+    /// Samples at `now` the size and offset animations the tree's last layout showed, except those
+    /// a gated one shows only in some hover, press or focus states.
     /// Returns whether one changed a length: the same tree must then be laid out again, placing
     /// only those controls, their ancestors and whatever they resize or move. Lengths that are
     /// not finite are ignored and add to `skipped`.

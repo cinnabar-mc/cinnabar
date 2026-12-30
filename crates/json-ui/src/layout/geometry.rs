@@ -4,7 +4,7 @@
 //! A control's length only reaches measurements of that control and its ancestors: every
 //! other memo is keyed by the extent it was measured under.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, ops::Bound, sync::Arc};
 
 use super::measure::{self, Addresses, Key, Memo, PlaceKey};
 use super::reuse::ROOT;
@@ -101,6 +101,30 @@ pub(super) fn record(
         programs.insert(trail.into(), Program::new(own));
     } else {
         programs.remove(trail);
+    }
+}
+
+/// Stops the animations below the control at the end of `trail` that a culling layout reached
+/// through none of its `placed` children: hidden, or scrolled out of view.
+pub(super) fn hide_unplaced(
+    programs: &mut Programs,
+    trail: &[usize],
+    placed: impl Fn(usize) -> bool,
+) {
+    let below = (Bound::Excluded(trail), Bound::Unbounded);
+    let unplaced: Vec<_> = programs
+        .range::<[usize], _>(below)
+        .take_while(|(key, _)| key.starts_with(trail))
+        .filter(|(key, _)| !placed(key[trail.len()]))
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in unplaced {
+        match programs.get_mut(&key) {
+            Some(program) if program.driven => program.shown = false,
+            _ => {
+                programs.remove(&key);
+            }
+        }
     }
 }
 
