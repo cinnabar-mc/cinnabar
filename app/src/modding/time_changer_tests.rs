@@ -21,6 +21,9 @@ fn configured_time_changer_is_visual_only_offline() {
         .insert_resource(client_state::PlayerRuntime(
             ::player_state::PlayerState::new(1),
         ))
+        .init_resource::<client_interaction::item_use::ItemUseRuntime>()
+        .init_resource::<client_interaction::movement::MovementTicker>()
+        .init_resource::<client_state::ScreenFocus>()
         .insert_resource(ButtonInput::<KeyCode>::default());
     app.world_mut().spawn((Window::default(), PrimaryWindow));
     configure(&mut app, Some(Path::new(&path)));

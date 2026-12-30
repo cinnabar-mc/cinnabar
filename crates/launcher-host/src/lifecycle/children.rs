@@ -390,7 +390,7 @@ mod embedded;
 /// Marks every open socket close-on-exec before a spawn, so no child holds a listener or
 /// connection a C library opened without the flag (Tracy's listener would stall every capture).
 #[cfg(unix)]
-fn seal_inherited_sockets() {
+pub(super) fn seal_inherited_sockets() {
     use rustix::process::{Resource, getrlimit};
     let limit = getrlimit(Resource::Nofile)
         .current

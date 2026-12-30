@@ -6,13 +6,17 @@ use crate::{BridgeError, account::call};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// The hello identity and live visibility the core sends to the API.
+/// The hello identity, live visibility and listed server the core sends to the API.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct CinnabarApiConfig {
     pub client_version: String,
     pub client_build: u64,
     pub channel: String,
     pub visible: bool,
+    /// Directory ID of the listed server being played, never an address; empty for none.
+    pub server: String,
+    /// The play began from a partner row, so it earns the server no popularity.
+    pub placed: bool,
 }
 
 #[derive(Deserialize)]
@@ -33,6 +37,9 @@ pub struct CinnabarLookup {
     /// The reported XUIDs and UUIDs that belong to contributors.
     #[serde(default)]
     pub contributors: Vec<String>,
+    /// The reported XUIDs and UUIDs connected with a build that did not prove release CI made it.
+    #[serde(default)]
+    pub unverified: Vec<String>,
     pub resolved: Vec<String>,
     #[serde(default)]
     pub resolved_uuids: Vec<String>,
@@ -164,10 +171,12 @@ mod tests {
             client_build: 42,
             channel: "beta".into(),
             visible: true,
+            server: "islands".into(),
+            placed: true,
         };
         assert_eq!(
             serde_json::to_value(config).unwrap(),
-            serde_json::json!({"client_version": "0.1.18", "client_build": 42, "channel": "beta", "visible": true})
+            serde_json::json!({"client_version": "0.1.18", "client_build": 42, "channel": "beta", "visible": true, "server": "islands", "placed": true})
         );
     }
 

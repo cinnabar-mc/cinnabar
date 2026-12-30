@@ -81,6 +81,7 @@ impl MenuRuntime {
                     options.update_preferences().channel,
                     options.value(CINNABAR_VISIBILITY_OPTION.id) != 0,
                 );
+                account.set_played_server(self.played(in_session));
                 account.set_xbox_presence(xbox_presence::state(
                     in_session,
                     player_runtime.facts.world_default_game_mode(),
@@ -123,6 +124,10 @@ pub fn sync_cinnabar_players(
         .contributors_are(&contributors)
     {
         runtime.session.player_roster.set_contributors(contributors);
+    }
+    let unverified = account.0.cinnabar_unverified();
+    if !runtime.session.player_roster.unverified_are(&unverified) {
+        runtime.session.player_roster.set_unverified(unverified);
     }
 }
 

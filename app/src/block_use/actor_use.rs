@@ -12,6 +12,7 @@ pub(crate) struct ActorUse {
     packet: protocol::Packet,
     actor_runtime_id: u64,
     decision: client_world::ActorUseDecision,
+    direction: [f32; 3],
     tick: u64,
     due: std::time::Duration,
     clock: RepeatClock,
@@ -22,6 +23,7 @@ pub(crate) struct ActorUse {
 pub(super) fn prepare(
     context: &BlockUseContext,
     origin: &InteractionOriginSnapshot,
+    player: &client_state::PlayerRuntime,
     selection: &FrozenMiningSelection,
     pick: &FramePick,
     state: &gameplay::movement::UnsentSampleView,
@@ -54,19 +56,29 @@ pub(super) fn prepare(
     if matches!(refreshed.trimmed(state.position, reach), PickResult::Miss) {
         return None;
     }
-    let packet = protocol::use_actor_packet(protocol::ActorUseRequest {
-        actor_runtime_id: runtime_id,
-        action: protocol::ActorUseAction::Interact,
-        selected_slot: selection.slot,
-        selected_item: selection.item.clone(),
-        player_position: state.position,
-        hit_position: point,
-    })
+    let (hand, selected_item, decision) = gameplay::item_use::selection::actor_selection(
+        player,
+        stream.authority(),
+        actor,
+        selection,
+    );
+    let packet = protocol::use_actor_packet_in_hand(
+        protocol::ActorUseRequest {
+            actor_runtime_id: runtime_id,
+            action: protocol::ActorUseAction::Interact,
+            selected_slot: selection.slot,
+            selected_item,
+            player_position: state.position,
+            hit_position: point,
+        },
+        hand,
+    )
     .ok()?;
     Some(ActorUse {
         packet,
         actor_runtime_id: runtime_id,
-        decision: stream.authority().actor_use(actor, &selection.item),
+        decision,
+        direction: pick.direction.to_array(),
         tick: state.tick.saturating_add(1),
         due,
         clock,
@@ -77,6 +89,7 @@ pub(super) fn prepare(
 pub(crate) fn advance(
     context: &mut BlockUseContext,
     runtime: &mut BlockUseRuntime,
+    movement: &mut MovementTicker,
     attempt: &ActorUse,
 ) -> bool {
     let outcome = attempt.decision.outcome;
@@ -88,6 +101,7 @@ pub(crate) fn advance(
         .send_inventory_packets(vec![attempt.packet.clone()])
     {
         Ok(()) => {
+            movement.report_click_aim(attempt.tick, attempt.direction);
             if let Some(stream) = context.client_world.stream_mut() {
                 stream.commit_actor_use(attempt.decision);
             }
@@ -120,6 +134,8 @@ pub(crate) fn advance(
 pub(super) fn produce(
     context: &mut BlockUseContext,
     runtime: &mut BlockUseRuntime,
+    movement: &mut MovementTicker,
+    player: &client_state::PlayerRuntime,
     selection: &FrozenMiningSelection,
     pick: &FramePick,
     state: &gameplay::movement::UnsentSampleView,
@@ -134,6 +150,7 @@ pub(super) fn produce(
     let Some(attempt) = prepare(
         context,
         &context.origin,
+        player,
         selection,
         pick,
         state,
@@ -143,6 +160,6 @@ pub(super) fn produce(
     ) else {
         return false;
     };
-    advance(context, runtime, &attempt);
+    advance(context, runtime, movement, &attempt);
     true
 }

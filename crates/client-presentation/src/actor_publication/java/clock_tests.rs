@@ -230,3 +230,36 @@ fn hand_readiness_tracks_the_local_bow_fraction_and_reuses_unchanged_inputs() {
     timing.frame_alpha = 0.75;
     assert!(key != super::super::hand::source_key(&stream, None, Some(timing), 0.5));
 }
+
+#[test]
+fn an_offhand_use_leaves_the_main_sword_and_bow_idle() {
+    let mut stream = super::tests::head_stream();
+    let mut feed = super::tests::head_feed();
+    feed.item_use = client_world::LocalItemUse::Using;
+    stream.sync_local_player_pose(&feed);
+    stream.prepare_actor_appearance_fixture();
+    stream.advance_actor_interpolation_frame(1);
+    let rig = stream.authority().actor_rig(1).unwrap();
+    let actor = stream.authority().actor(1).unwrap();
+    assert!(actor.is_using_item());
+    for (item, held_right) in [("minecraft:iron_sword", JAVA_BLOCKING), (BOW, 1)] {
+        for off_hand in [false, true] {
+            let timing = actor_animation::AttachableAnimationInput {
+                is_local_player: true,
+                use_elapsed_ticks: Some(9),
+                off_hand,
+                ..Default::default()
+            };
+            let hand =
+                first_person_hand(&rig, Some(item), Some(item), None, 0.2, Some(&timing), true);
+            assert_eq!(hand.using.is_none(), off_hand, "{item}");
+            let body = third_person_input(&rig, actor, Some(item), off_hand, 0.2, true);
+            assert_eq!(
+                body.held_right,
+                if off_hand { 1 } else { held_right },
+                "{item}"
+            );
+            assert_eq!(body.aimed_bow, item == BOW && !off_hand, "{item}");
+        }
+    }
+}

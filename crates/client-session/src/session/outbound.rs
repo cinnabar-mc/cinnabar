@@ -79,6 +79,7 @@ pub(super) struct OutboundRuntime<O, P, F, W> {
 
 struct QueuedPacket {
     packet: Packet,
+    joining: bool,
     sub_chunk: Option<SubChunkRequestReceipt>,
     chat: Option<ChatPacketSend>,
     physics: Option<PhysicsSendIdentity>,
@@ -90,6 +91,7 @@ impl QueuedPacket {
     fn plain(packet: Packet) -> Self {
         Self {
             packet,
+            joining: false,
             sub_chunk: None,
             chat: None,
             physics: None,
@@ -165,8 +167,10 @@ where
                 physics_reanchor,
                 interaction,
             }) => {
+                // Initialization can split a frame or end the preceding batch during recovery.
                 frame.push(QueuedPacket {
                     packet,
+                    joining: outbound.initialization_pending(),
                     sub_chunk,
                     chat,
                     physics,
@@ -251,7 +255,11 @@ where
             }
             continue;
         }
-        let (preceding, packet) = finalize_interaction_packet(queued.packet, queued.interaction);
+        let (preceding, mut packet) =
+            finalize_interaction_packet(queued.packet, queued.interaction);
+        if queued.joining {
+            packet.suppress_joining_rotation();
+        }
         // Traces are formatted from the final packet and published only after the write.
         let line = queued
             .physics

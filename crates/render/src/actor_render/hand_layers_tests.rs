@@ -42,12 +42,16 @@ fn hand_layers_leave_the_scene_spans() {
     let hand = render_model::hand::HAND_LAYER_RUNTIME_ID;
     let manifest = [entry(7), entry(8), entry(hand), entry(hand)];
     let mut spans = vec![span(0, 1), span(1, 2), span(3, 1)];
-    let layers = split_spans(&mut spans, &manifest);
+    let mut layers = Vec::new();
+    split_spans(&mut spans, &manifest, &mut layers);
     assert_eq!(spans, [span(0, 1), span(1, 1)]);
     assert_eq!(layers, [span(2, 1), span(3, 1)]);
 
     let mut spans = vec![span(0, 2)];
-    assert!(split_spans(&mut spans, &manifest[..2]).is_empty());
+    let capacity = layers.capacity();
+    split_spans(&mut spans, &manifest[..2], &mut layers);
+    assert!(layers.is_empty());
+    assert_eq!(layers.capacity(), capacity);
     assert_eq!(spans, [span(0, 2)]);
 }
 

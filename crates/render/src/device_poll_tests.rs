@@ -237,6 +237,27 @@ fn a_frame_without_a_graph_submission_sends_its_staged_writes() {
     assert_eq!(*written, STAGED);
 }
 
+#[test]
+fn deferred_polls_keep_the_subscriptions_of_their_own_frame() {
+    let mut hooks = super::FrameSubmitted::default();
+    let empty = hooks.clone();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let first = calls.clone();
+    hooks.subscribe(move || {
+        first.fetch_add(1, Ordering::Relaxed);
+    });
+    let pending = hooks.clone();
+    let second = calls.clone();
+    hooks.subscribe(move || {
+        second.fetch_add(10, Ordering::Relaxed);
+    });
+    empty.notify();
+    pending.notify();
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    hooks.notify();
+    assert_eq!(calls.load(Ordering::Relaxed), 12);
+}
+
 /// Hooks see a frame whose graph submits nothing only after its fallback submission sends the
 /// staged writes, and before the poll records the frame.
 #[test]
@@ -246,8 +267,8 @@ fn frame_submitted_hooks_run_after_the_fallback_submission() {
     let frames = app.world().resource::<FramesInFlight>().clone();
     let seen = Arc::new(std::sync::Mutex::new(None));
     let (hook_queue, hook_seen) = (queue.clone(), Arc::clone(&seen));
-    app.world()
-        .resource::<super::FrameSubmitted>()
+    app.world_mut()
+        .resource_mut::<super::FrameSubmitted>()
         .subscribe(move || {
             let recorded = frames.0.lock().unwrap().len();
             *hook_seen.lock().unwrap() = Some((submission_marker(&hook_queue), recorded));
@@ -395,6 +416,48 @@ fn profiled_tail_app(
             .before(crate::runtime_profile_trace::after_graph),
     );
     app
+}
+
+/// Borrowed and retained completion handles register against the same deferred submission.
+#[test]
+fn borrowed_and_owned_callbacks_follow_the_frame_in_registration_order() {
+    use bevy::render::renderer::{FrameSubmission, FrameTailOnRenderThread, RenderFrameTail};
+    let (mut app, _) = crate::queue_review_support::app();
+    app.add_schedule(Render::base_schedule())
+        .init_resource::<PendingCommandBuffers>()
+        .init_resource::<RenderFrameTail>()
+        .init_resource::<FrameSubmission>()
+        .insert_resource(FrameTailOnRenderThread);
+    super::install(app.main_mut());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let register = move |completion: super::FrameCompletion| {
+        let owned = completion.work();
+        let event = |name| {
+            let record = record.clone();
+            move || record.lock().unwrap().push(name)
+        };
+        completion.after_submit(event("submit"));
+        owned.after_submit(event("owned submit"));
+        completion.on_frame_complete(event("complete"));
+        owned.on_frame_complete(event("owned complete"));
+    };
+    app.add_systems(
+        Render,
+        (
+            submit_frame_in_tail
+                .in_set(RenderSystems::Render)
+                .before(FrameSubmissions),
+            register.in_set(FrameSubmissions),
+        ),
+    );
+    app.world_mut().run_schedule(Render);
+    assert!(seen.lock().unwrap().is_empty());
+    app.world().resource::<RenderFrameTail>().run();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["submit", "owned submit", "complete", "owned complete"]
+    );
 }
 
 /// A deferred submit and poll belong to the tail. A headless frame has no presentation.

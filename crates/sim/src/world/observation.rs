@@ -37,11 +37,9 @@ impl PaletteWorld<'_> {
             return Ok(());
         }
         if !self.store.is_sub_chunk_loaded(key)
-            && self.unloaded_boundary_revision(key.chunk()).is_none()
+            && let Err(error) = self.unloaded_section_block(key)
         {
-            return self
-                .record_column_read(Err(WorldQueryError::UnloadedChunk(key.chunk())))
-                .map(|_| ());
+            return self.record_column_read(Err(error)).map(|_| ());
         }
         self.column_revision(key.chunk()).map(|_| ())
     }
@@ -127,6 +125,45 @@ mod tests {
                 world.is_air([15, 2, 15]).unwrap_or(false)
             });
         assert_eq!(observed, Err(WorldQueryError::UnloadedChunk(missing)));
+    }
+
+    /// Movement still knows what it meets in a missing section, so such a read is available.
+    #[test]
+    fn palette_observation_accepts_the_blocks_that_fill_missing_sections() {
+        const STAND_IN: u32 = 1;
+        let (store, mut registry) = fixture();
+        registry.register(STAND_IN, []).unwrap();
+        let column = ChunkKey::new(0, 0, 0);
+        // One row in the missing section above the loaded one, then one on each side of the height.
+        let rows = [20, -1, 32];
+        let observe = |registry: &CollisionRegistry, rows: &[i32]| {
+            PaletteWorld::for_movement(&store, registry, 0)
+                .with_dimension_rows(0..32)
+                .observe(|world| {
+                    rows.iter()
+                        .map(|&y| {
+                            let direct = world.primary_runtime_id([2, y, 2]).ok();
+                            (direct, world.is_air([2, y, 2]).ok())
+                        })
+                        .collect::<Vec<_>>()
+                })
+        };
+        assert_eq!(
+            observe(&registry, &rows),
+            Err(WorldQueryError::UnloadedChunk(column))
+        );
+        let air = (Some(0), Some(true));
+        assert_eq!(observe(&registry, &rows[1..]).unwrap().value, [air, air]);
+        registry.set_unloaded_section_runtime_id(STAND_IN);
+        let observed = observe(&registry, &rows).unwrap();
+        assert_eq!(observed.value, [(Some(STAND_IN), Some(false)), air, air]);
+        assert_eq!(
+            observed.identity,
+            WorldCollisionIdentity::single(
+                registry.identity(),
+                store.collision_revision(column).unwrap()
+            )
+        );
     }
 
     #[test]

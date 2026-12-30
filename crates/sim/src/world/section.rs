@@ -71,8 +71,8 @@ impl<'world> SectionCache<'world> {
 
 /// Every storage layer's runtime id at one block, borrowed from a [`SectionCache`].
 ///
-/// A block without palette storage (an absent or storage-free section, or an unloaded
-/// movement-boundary column) reads as one air layer.
+/// A block without palette storage (a storage-free section, or an unloaded one that movement
+/// fills) reads as one layer of `air`, which is the stand-in block in a section movement awaits.
 #[derive(Clone, Copy)]
 pub(super) struct BlockLayers<'a> {
     section: Option<&'a SubChunk>,
@@ -127,8 +127,7 @@ impl<'a> BlockLayers<'a> {
 impl<'world> PaletteWorld<'world> {
     /// Reads the layers of a loaded block through `section`.
     ///
-    /// An unloaded section reads as air only inside an unloaded movement-boundary column;
-    /// otherwise it fails with [`WorldQueryError::UnloadedChunk`] for its column.
+    /// An unloaded section reads as [`Self::unloaded_section_block`].
     pub(super) fn layers_at(
         &self,
         [x, y, z]: [i32; 3],
@@ -137,16 +136,38 @@ impl<'world> PaletteWorld<'world> {
         let key = SubChunkKey::new(self.dimension, x >> 4, y >> 4, z >> 4);
         let air = self.registry.air_runtime_id;
         let Some(loaded) = section.get(self, key) else {
-            if self.unloaded_boundary_revision(key.chunk()).is_some() {
-                return Ok(BlockLayers {
-                    section: None,
-                    local: [0; 3],
-                    air,
-                });
-            }
-            return Err(WorldQueryError::UnloadedChunk(key.chunk()));
+            return self.unloaded_section_block(key).map(|block| BlockLayers {
+                section: None,
+                local: [0; 3],
+                air: block,
+            });
         };
         Ok(BlockLayers::new(loaded, [x, y, z], air))
+    }
+
+    /// The block every cell of the unloaded `section` reads as.
+    ///
+    /// For movement, that is air inside an unloaded boundary column or outside the dimension's
+    /// height, and the registry's stand-in block elsewhere. Without either, it fails with
+    /// [`WorldQueryError::UnloadedChunk`] for the section's column.
+    pub(super) fn unloaded_section_block(
+        &self,
+        section: SubChunkKey,
+    ) -> Result<u32, WorldQueryError> {
+        let column = section.chunk();
+        if self.unloaded_collision_barriers {
+            let outside = self
+                .dimension_rows
+                .as_ref()
+                .is_some_and(|rows| !rows.contains(&(section.y * world::SUB_CHUNK_SIDE as i32)));
+            if outside || self.unloaded_boundary_revision(column).is_some() {
+                return Ok(self.registry.air_runtime_id);
+            }
+            if let Some(block) = self.registry.unloaded_section_runtime_id {
+                return Ok(block);
+            }
+        }
+        Err(WorldQueryError::UnloadedChunk(column))
     }
 
     /// The physics of `runtime_id` placed at `block`. A moving block bounces as the slime it

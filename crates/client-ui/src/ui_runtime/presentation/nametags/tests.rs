@@ -51,7 +51,7 @@ fn actor() -> ActorSnapshot {
 }
 
 /// Spawns nearby players in reverse distance order, optionally sharing synced score text.
-fn actor_stream(
+pub(in crate::ui_runtime::presentation) fn actor_stream(
     count: usize,
     score: Option<Arc<str>>,
     local_runtime_id: u64,
@@ -131,8 +131,9 @@ pub(in crate::ui_runtime::presentation) fn anchor(name: &str) -> NametagAnchor {
         text_alpha: 1.0,
         view_depth: 5.0,
         camera_forward_y: 0.0,
-        cinnabar_badge: false,
-        contributor_frame: None,
+        facing: 0,
+        cinnabar_badge: None,
+        sparkle: 0,
         annotation: None,
     }
 }
@@ -434,24 +435,21 @@ fn tag_anchor_follows_the_same_interpolated_feet_as_the_rig() {
 }
 
 #[test]
-fn multiline_lines_get_their_own_centred_backgrounds_before_their_glyphs() {
-    let anchor = anchor("AB\nA");
+fn multiline_labels_share_a_plate_sized_to_the_widest_line() {
+    let anchor = anchor("A\n \nABCD");
     let scene = scene(std::slice::from_ref(&anchor));
-    assert_eq!(scene.records.len(), 4);
-    let (plates, glyphs) = scene.records[..4].split_at(2);
-    for (index, (plate, glyph)) in plates.iter().zip(glyphs).enumerate() {
-        assert_eq!(plate.color, PLATE_COLOR);
-        assert_eq!(plate.text, 0);
-        assert_eq!(plate.rect[0], glyph.rect[0] - 1.0);
-        assert_eq!(plate.rect[0], -plate.rect[2]);
-        assert_eq!(plate.rect[1], NAMETAG_LINE_PITCH_PX * index as f32 - 1.0);
-        assert_eq!(plate.rect[3], NAMETAG_LINE_PITCH_PX * index as f32 + 8.0);
-        assert_eq!(glyph.rect[1], NAMETAG_LINE_PITCH_PX * index as f32);
-    }
-    assert!(
-        plates[1].rect[0] > plates[0].rect[0],
-        "the shorter line's background is narrower"
+    let (plate, glyphs) = scene.records.split_first().unwrap();
+    let first = glyphs.first().unwrap();
+    let last = glyphs.last().unwrap();
+    assert_eq!(plate.color, PLATE_COLOR);
+    assert_eq!(plate.text, 0);
+    assert_eq!(
+        plate.rect,
+        [last.rect[0] - 1.0, -1.0, 1.0 - last.rect[0], 28.0]
     );
+    assert!(last.rect[0] < first.rect[0]);
+    assert_eq!(first.rect[1], 0.0);
+    assert_eq!(last.rect[1], 2.0 * NAMETAG_LINE_PITCH_PX);
     assert!(
         scene
             .records
@@ -462,7 +460,7 @@ fn multiline_lines_get_their_own_centred_backgrounds_before_their_glyphs() {
         scene
             .records
             .iter()
-            .all(|record| record.line_lift == EXTRA_LINE_LIFT)
+            .all(|record| record.line_lift == 2.0 * EXTRA_LINE_LIFT)
     );
     assert!(
         glyphs
@@ -474,13 +472,12 @@ fn multiline_lines_get_their_own_centred_backgrounds_before_their_glyphs() {
 
 #[test]
 fn oversized_tags_render_a_prefix_within_the_scene_budget() {
-    let records_per_line = NAMETAG_RECORDS_PER_LINE;
-    let line_budget = MAX_NAMETAG_RECORDS / records_per_line;
+    let line_budget = MAX_NAMETAG_LINES;
     let tag = anchor(&"A\n".repeat(line_budget + 1));
     let scene = scene(&[tag]);
     assert!(!scene.records.is_empty());
     assert!(scene.records.len() <= MAX_NAMETAG_RECORDS);
-    assert_eq!(scene.records.len(), line_budget * records_per_line);
+    assert_eq!(scene.records.len(), 1 + line_budget);
     assert_eq!(
         scene
             .records
@@ -495,7 +492,7 @@ fn oversized_tags_render_a_prefix_within_the_scene_budget() {
             .iter()
             .filter(|record| record.depth_tested == 0)
             .count(),
-        line_budget * NAMETAG_RECORDS_PER_LINE
+        1 + line_budget
     );
     assert!(
         scene
@@ -510,24 +507,21 @@ fn nearest_tags_take_the_budget_before_farther_tags() {
     let mut first = anchor("AB");
     first.position.x = 1.0;
     first.view_depth = 2.0;
-    let first_records = NAMETAG_RECORDS_PER_LINE;
-    let remaining_lines = (MAX_NAMETAG_RECORDS - first_records) / NAMETAG_RECORDS_PER_LINE;
+    let first_records = SINGLE_LINE_RECORDS;
+    let remaining_lines = MAX_NAMETAG_LINES - first_records;
     let mut oversized = anchor(&"A\n".repeat(remaining_lines + 2));
     oversized.position.x = 2.0;
     oversized.depth_tested = true;
     oversized.sneaking = true;
     let scene = scene(&[oversized, first]);
-    assert_eq!(
-        scene.records.len(),
-        first_records + remaining_lines * NAMETAG_RECORDS_PER_LINE
-    );
+    assert_eq!(scene.records.len(), first_records + 1 + remaining_lines);
     assert_eq!(
         scene
             .records
             .iter()
             .filter(|record| record.depth_tested == 0)
             .count(),
-        NAMETAG_RECORDS_PER_LINE
+        SINGLE_LINE_RECORDS
     );
     assert_eq!(
         scene
@@ -549,7 +543,7 @@ fn sneaking_preserves_plate_opacity_and_selects_tested_glyphs() {
     let scene = scene(&[anchor]);
     assert!(scene.records.iter().all(|record| record.depth_tested != 0));
     assert_eq!(scene.records[0].color, PLATE_COLOR);
-    assert_eq!(scene.records.len(), NAMETAG_RECORDS_PER_LINE);
+    assert_eq!(scene.records.len(), SINGLE_LINE_RECORDS);
     assert_eq!(scene.records[1].color, [1.0, 1.0, 1.0, DIM_TEXT_ALPHA]);
     let drop = SNEAK_LABEL_DROP / render_model::NAMETAG_BLOCKS_PER_FONT_PIXEL;
     for (sneak, normal) in scene.records.iter().zip(&ordinary.records) {
@@ -1060,7 +1054,7 @@ fn long_server_tag_lines_render_bounded_utf8_prefixes() {
             bounded_text(&text, ui::UiLimits::MAX_TEXT_BYTES)
         );
         let scene = scene(&[tag]);
-        assert_eq!(scene.records.len(), NAMETAG_RECORDS_PER_LINE);
+        assert_eq!(scene.records.len(), SINGLE_LINE_RECORDS);
         assert!(scene.atlas[0].rgba8.iter().any(|&byte| byte != 0));
         assert!(scene.atlas[0].cell[2] <= NAMETAG_ATLAS_SIDE);
         assert!(scene.atlas[0].cell[3] <= NAMETAG_ATLAS_SIDE);
@@ -1084,7 +1078,7 @@ fn long_formatted_lines_keep_the_aggregate_multiline_budget() {
     for line in tag.lines.iter() {
         assert!(line.len() <= ui::UiLimits::MAX_TEXT_BYTES);
     }
-    assert_eq!(scene(&[tag]).records.len(), 2 * NAMETAG_RECORDS_PER_LINE);
+    assert_eq!(scene(&[tag]).records.len(), 3);
 }
 
 #[test]
@@ -1106,7 +1100,7 @@ fn wide_advance_lines_keep_a_prefix_instead_of_wrapping() {
     let text = "0".repeat(ui::UiLimits::MAX_TEXT_BYTES);
     assert!(text.len() > glyphs_per_line);
     let scene = scene_with_font(&[anchor(&text)], &font);
-    assert_eq!(scene.records.len(), NAMETAG_RECORDS_PER_LINE);
+    assert_eq!(scene.records.len(), SINGLE_LINE_RECORDS);
     assert!(scene.atlas[0].cell[2] <= NAMETAG_ATLAS_SIDE);
 }
 
@@ -1121,7 +1115,7 @@ fn oversized_glyph_ink_is_clipped_to_the_atlas_cell() {
         |_| true,
     );
     let scene = scene_with_font(&[anchor("0")], &font);
-    assert_eq!(scene.records.len(), NAMETAG_RECORDS_PER_LINE);
+    assert_eq!(scene.records.len(), SINGLE_LINE_RECORDS);
     assert_eq!(scene.atlas[0].cell[2..], [NAMETAG_ATLAS_SIDE; 2]);
     assert!(scene.atlas[0].rgba8.iter().any(|&byte| byte != 0));
 }
@@ -1134,7 +1128,7 @@ fn overlapping_cosmetic_keeps_ordinary_names_readable_but_hides_sneaking_names()
         tag.depth_tested = sneaking;
         tag.sneaking = sneaking;
         tag.text_alpha = if sneaking { DIM_TEXT_ALPHA } else { 1.0 };
-        tag.set_cinnabar_badge(true);
+        tag.set_badge(Some(Badge::Gem), 0);
         let scene = scene(&[tag]);
         // Sample opaque ink on each run with an opaque hat closer than the label plane.
         let hat = [0.2, 0.4, 0.6];

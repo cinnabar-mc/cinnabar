@@ -127,7 +127,7 @@ jobs:
           # What ci.yml's preflight job runs.
           - lane: preflight-ci
             builds: |
-              -p devtool
+              -p devtool --no-default-features
               -p architecture
           # check-web runs a native tool and checks the browser libraries for WebAssembly.
           - lane: browser-ci

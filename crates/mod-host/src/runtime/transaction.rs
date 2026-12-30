@@ -21,6 +21,7 @@ impl State {
             presentation: self.presentation.transaction(),
             facts: self.facts.transaction(),
             files: self.files.transaction(),
+            storage: self.storage.transaction(),
             pending: None,
             writes: 0,
             grants: self.grants.clone(),
@@ -88,6 +89,7 @@ impl State {
         state.presentation.begin();
         state.facts.begin();
         state.files.begin();
+        state.storage.begin();
         // A first read after a yield still observes the invocation's start time.
         state.clock = (state.grants.clock && state.imports_clock).then(local_time);
         state.events.elapsed = Some(state.events.started.elapsed().as_secs_f64());
@@ -112,6 +114,7 @@ impl State {
             presentation,
             facts,
             files,
+            storage,
             pending,
             writes: _,
             grants: _,
@@ -166,6 +169,7 @@ impl State {
         self.player_state.accept_reads(player_state);
         self.facts.accept_reads(facts);
         self.files.accept(files);
+        self.storage.accept(storage);
         // Drawing owns both tokens and staging, and must reconcile current actor lifetimes.
         self.render.accept(render);
         if !current_frame && let Some(screens) = &mut pending_screens {
@@ -244,6 +248,7 @@ fn commit_event_outputs(state: &mut State, drawing_committed: bool) {
     state.controls.commit();
     state.touch.commit();
     state.files.commit();
+    state.storage.commit();
     state.packet_link.commit();
     state.inventory.commit();
     state.environment.commit();

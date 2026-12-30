@@ -81,6 +81,9 @@ pub(super) fn tabs(
                 MenuAction::SettingsTab(item),
                 view.settings.video_tab == item,
             )?;
+            if view.tab_awaits_restart(item) {
+                super::restart::dot(canvas, [next - canvas.r(1.0), y + canvas.r(1.0)])?;
+            }
             x = next;
         }
         y += height;

@@ -3,7 +3,6 @@
 //! readbacks only for an unchanged view. Both paths test depth from static opaque terrain;
 //! asynchronous feedback admits work and never authorizes stale visibility after camera motion.
 
-use crate::queue_writes::ProfiledQueue as _;
 use render_scene::{ChunkBiomeTints, ChunkRenderInstance, RuntimeStageProfiler};
 
 use std::sync::{
@@ -202,6 +201,7 @@ pub(in crate::chunk) struct DirectOcclusion {
     capture_masks: bool,
     depth_pipelines: HashMap<CachedRenderPipelineId, CachedRenderPipelineId>,
     storage: Option<OcclusionStorage>,
+    uploaded_uniform: Option<CullViewUniform>,
     pub(super) ready: bool,
     failed: crate::gpu_allocation::FailedRequests<u32>,
     readbacks: Vec<wgpu::Buffer>,
@@ -297,6 +297,7 @@ impl DirectOcclusion {
             capture_masks: crate::gpu_timing::query_health_requested(),
             depth_pipelines: default(),
             storage: None,
+            uploaded_uniform: None,
             ready: false,
             failed: default(),
             readbacks: Vec::new(),
@@ -452,11 +453,11 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
     frame: Res<DirectOcclusionFrame>,
     allocations: Query<(&GpuChunkAllocation, &MainEntity)>,
     views: Query<CullViewComponents>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     draws: Res<DrawFunctions<Opaque3d>>,
 ) {
+    let device = &uploads.device;
     let occlusion = &mut *occlusion;
     occlusion.last_view = None;
     let Some(queued) = frame.view.filter(|_| occlusion.ready) else {
@@ -499,7 +500,7 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
     }
     occlusion.stats.skipped = occlusion.skipped.len() as u32;
     occlusion.stats.solid_drawn = solid.len() as u32;
-    if !queued.terrain_pass {
+    if !queued.terrain_pass || occlusion.table.slot_count() == 0 {
         return;
     }
     // Newly queued variants have no readable descriptor until the cache processes them.
@@ -516,7 +517,7 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
     prepare_pyramid(
         &mut occlusion.pyramid,
         &occlusion.kernels,
-        &device,
+        device,
         depth,
         *msaa,
     );
@@ -536,22 +537,28 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
             storage.capacity,
             occlusion.kernels.workgroup,
         );
+        if occlusion
+            .uploaded_uniform
+            .as_ref()
+            .is_none_or(|old| bytemuck::bytes_of(old) != bytemuck::bytes_of(&uniform))
         {
+            occlusion.uploaded_uniform = None;
             #[cfg(feature = "tracy")]
             let _span =
                 bevy::log::info_span!("terrain.occlusion_uniform_write", frame = occlusion.frame)
                     .entered();
             if crate::gpu_allocation::terrain_write(
-                &device,
+                device,
                 "terrain occlusion uniform upload",
                 std::mem::size_of_val(&uniform) as u64,
-                || queue.profiled_write_buffer(&storage.uniform, 0, bytemuck::bytes_of(&uniform)),
+                || uploads.write(&storage.uniform, 0, bytemuck::bytes_of(&uniform)),
             )
             .is_err()
             {
                 occlusion.bind_group = None;
                 return None;
             }
+            occlusion.uploaded_uniform = Some(uniform);
         }
         if occlusion
             .bind_group
@@ -851,12 +858,12 @@ fn encode_terrain_pass<'a>(
         return None;
     };
     let encoder = render_context.command_encoder();
-    occlusion
-        .kernels
-        .encode_pyramid(encoder, &prepared.pyramid, &prepared.bindings, None);
-    occlusion
-        .kernels
-        .encode_occlusion(encoder, group, plan.slots);
+    occlusion.kernels.encode_occlusion(
+        encoder,
+        Some((&prepared.pyramid, &prepared.bindings)),
+        group,
+        plan.slots,
+    );
     if let Some(slot) = plan.verdict {
         encoder.copy_buffer_to_buffer(
             &storage.occluded,

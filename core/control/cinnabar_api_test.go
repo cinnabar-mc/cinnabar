@@ -17,6 +17,7 @@ type fakeCinnabarAPI struct {
 	uuidLookups  chan []string
 	uuidAnswer   []string
 	contributors []string
+	unverified   []string
 	err          error
 	limit        int
 }
@@ -39,7 +40,7 @@ func (api *fakeCinnabarAPI) Lookup(_ context.Context, xuids, uuids []string) (ci
 	if api.uuidLookups != nil {
 		api.uuidLookups <- uuids
 	}
-	return cinnabarapi.LookupResult{Cinnabar: api.answer, CinnabarUUIDs: api.uuidAnswer, Contributors: api.contributors}, api.err
+	return cinnabarapi.LookupResult{Cinnabar: api.answer, CinnabarUUIDs: api.uuidAnswer, Contributors: api.contributors, Unverified: api.unverified}, api.err
 }
 
 func startCinnabarControl(t *testing.T, api CinnabarAPI) (string, *Server) {
@@ -77,7 +78,15 @@ func TestCinnabarConfigurationReachesTheConnection(t *testing.T) {
 	if got := <-api.configs; got != (cinnabarapi.Config{ClientVersion: "0.1.18", ClientBuild: 42, Channel: "beta", Visible: false}) {
 		t.Fatalf("config = %+v", got)
 	}
+	payload = exchange(t, dir, []byte(`{"jsonrpc":"2.0","id":1,"method":"cinnabar_api.v1","params":{"client_version":"0.1.18","channel":"beta","visible":true,"server":"islands","placed":true}}`))
+	if err := rpcError(t, payload); err != nil {
+		t.Fatalf("played server rejected: %s", payload)
+	}
+	if got := <-api.configs; got.Server != "islands" || !got.Placed {
+		t.Fatalf("played server = %+v", got)
+	}
 	for _, params := range []string{
+		`{"client_version":"0.1.18","channel":"beta","visible":true,"server":"play.example.org"}`,
 		`{"client_version":"0.1.18","channel":"beta"}`,
 		`{"client_version":"","channel":"beta","visible":true}`,
 		`{"client_version":"0.1.18","channel":"beta","visible":true,"extra":1}`,
@@ -163,12 +172,16 @@ func TestCinnabarReleaseAppearsInEvents(t *testing.T) {
 	if got := store.Events().CinnabarRelease; got == nil || *got != release {
 		t.Fatalf("release = %+v", got)
 	}
+	store.ObserveCinnabarServers(7)
+	if got := store.Events().CinnabarServersRevision; got != 7 {
+		t.Fatalf("server directory revision = %d", got)
+	}
 }
 
 // Mixed rosters reach the API with both arrays, and UUID matches come back separately.
 func TestCinnabarLookupPassesUUIDsThrough(t *testing.T) {
 	uuid := "00112233-4455-6677-8899-aabbccddeeff"
-	api := &fakeCinnabarAPI{lookups: make(chan []string, 1), uuidLookups: make(chan []string, 1), uuidAnswer: []string{uuid}, contributors: []string{uuid}}
+	api := &fakeCinnabarAPI{lookups: make(chan []string, 1), uuidLookups: make(chan []string, 1), uuidAnswer: []string{uuid}, contributors: []string{uuid}, unverified: []string{uuid}}
 	dir, _ := startCinnabarControl(t, api)
 	payload := exchange(t, dir, []byte(`{"jsonrpc":"2.0","id":1,"method":"cinnabar_lookup.v1","params":{"xuids":["11"],"uuids":["`+uuid+`"]}}`))
 	var answer struct {
@@ -180,6 +193,9 @@ func TestCinnabarLookupPassesUUIDsThrough(t *testing.T) {
 	}
 	if len(answer.Result.Contributors) != 1 || answer.Result.Contributors[0] != uuid {
 		t.Fatalf("contributors: %s", payload)
+	}
+	if len(answer.Result.Unverified) != 1 || answer.Result.Unverified[0] != uuid {
+		t.Fatalf("unverified: %s", payload)
 	}
 	if got := <-api.lookups; len(got) != 1 || got[0] != "11" {
 		t.Fatalf("forwarded XUIDs %v", got)

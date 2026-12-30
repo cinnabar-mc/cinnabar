@@ -266,6 +266,7 @@ impl ActorAnimationStore {
             mapped,
             retained,
             visibility: _,
+            layer_dependencies: _,
             paced: _,
         } = &mut *scratch;
         let ordinary_remote = !state.pack

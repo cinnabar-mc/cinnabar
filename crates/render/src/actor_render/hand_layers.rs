@@ -25,7 +25,7 @@ use render_model::ActorArtworkPageId;
 #[derive(Resource, Default)]
 pub(crate) struct HandLayers {
     /// Ordinary and multitexture page classes, placed at the hand.
-    materials: Option<[Buffer; 2]>,
+    materials: Option<([Buffer; 2], [MaterialClass; 2])>,
     /// One binding per artwork page the layers sample; empty draws nothing.
     pages: Vec<(ActorArtworkPageId, PageBinding, BindGroup)>,
 }
@@ -44,14 +44,18 @@ struct PageBinding {
 pub(super) fn split_spans(
     spans: &mut Vec<ActorDrawSpan>,
     manifest: &[render_model::ActorDrawManifestEntry],
-) -> Vec<ActorDrawSpan> {
+    hand: &mut Vec<ActorDrawSpan>,
+) {
+    hand.clear();
     let layers = manifest
         .iter()
         .rev()
         .take_while(|entry| entry.identity.runtime_id == render_model::hand::HAND_LAYER_RUNTIME_ID)
         .count();
+    if layers == 0 {
+        return;
+    }
     let first = (manifest.len() - layers) as u32;
-    let mut hand = Vec::new();
     spans.retain_mut(|span| {
         let end = span.first + span.count;
         if end <= first {
@@ -66,14 +70,12 @@ pub(super) fn split_spans(
         span.count = start - span.first;
         span.count != 0
     });
-    hand
 }
 
 /// Binds the layers' artwork with their placement in the widest view, which the hand draws in.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     pipeline: Res<ActorPipeline>,
     gpu: Res<ActorGpu>,
@@ -111,15 +113,18 @@ pub(super) fn prepare(
     let classes = [MaterialClass::NEUTRAL, MaterialClass::MULTITEXTURE]
         .map(|class| class.in_hand(world_from_hand, scale));
     let layers = &mut *layers;
-    if let Some(materials) = &layers.materials {
-        for (buffer, class) in materials.iter().zip(&classes) {
-            queue.write_buffer(buffer, 0, bytemuck::bytes_of(class));
+    if let Some((materials, uploaded)) = &mut layers.materials {
+        if bytemuck::bytes_of(uploaded) != bytemuck::bytes_of(&classes) {
+            uploads.write_generated(classes.len(), |index| {
+                (&materials[index], 0, bytemuck::bytes_of(&classes[index]))
+            });
+            *uploaded = classes;
         }
     } else {
         let [Some(neutral), Some(multitexture)] = classes.map(|class| {
             gpu_allocation::buffer_with_data(
-                &device,
-                &queue,
+                &uploads.device,
+                &uploads.queue,
                 "first-person model layer class",
                 bytemuck::bytes_of(&class),
                 BufferUsages::UNIFORM | BufferUsages::COPY_DST,
@@ -127,9 +132,9 @@ pub(super) fn prepare(
         }) else {
             return;
         };
-        layers.materials = Some([neutral, multitexture]);
+        layers.materials = Some(([neutral, multitexture], classes));
     }
-    let Some(materials) = &layers.materials else {
+    let Some((materials, _)) = &layers.materials else {
         return;
     };
     let layout = cache.get_bind_group_layout(&pipeline.artwork_layout).id();
@@ -157,7 +162,7 @@ pub(super) fn prepare(
             samplers: [gpu.sampler.id(), gpu.glint_sampler.id()],
         };
         bind_page(&mut layers.pages, used, span.page, key, || {
-            ArtworkBindings::new(&device, &cache, &pipeline, &gpu)
+            ArtworkBindings::new(&uploads.device, &cache, &pipeline, &gpu)
                 .expect("both glint sheets are bound")
                 .page("first-person model layer bind group", &page.view, material)
         });

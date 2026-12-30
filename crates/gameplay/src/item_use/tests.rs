@@ -106,6 +106,8 @@ fn selection(slot: u8, network_id: i32) -> FrozenMiningSelection {
 
 fn frame(tick: u64, held: bool) -> UseFrame {
     UseFrame {
+        main_miss: None,
+        hand: protocol::ItemUseHand::Mainhand,
         riptide_facing: Default::default(),
         riptide: None,
         tick,

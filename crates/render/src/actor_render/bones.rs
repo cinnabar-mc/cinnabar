@@ -90,42 +90,18 @@ impl Scratch {
 struct Slot {
     key: Key,
     range: Range<usize>,
+    sources: [u32; 2],
     reset: u64,
     route: ActorRigRoute,
 }
 
-/// The immutable source of the resident bytes and its remapped draw receipt.
-struct ResidentPose {
-    previous: Arc<[Matrix]>,
-    current: Arc<[Matrix]>,
+/// The last remapped receipt, reusable while the source manifest and slot layout match.
+struct ResidentManifest {
     source: Arc<[ActorDrawManifestEntry]>,
     projected: Arc<[ActorDrawManifestEntry]>,
 }
 
-impl ResidentPose {
-    /// Shared allocations prove exact matrix bytes even when publication numbers repeat.
-    fn matches(&self, frame: &ActorRigRenderFrame) -> bool {
-        Arc::ptr_eq(&self.previous, &frame.previous_bones)
-            && Arc::ptr_eq(&self.current, &frame.current_bones)
-            && (Arc::ptr_eq(&self.source, &frame.manifest)
-                || (self.source.len() == frame.manifest.len()
-                    && self
-                        .source
-                        .iter()
-                        .zip(frame.manifest.iter())
-                        .all(|(old, new)| {
-                            key(old) == key(new)
-                                && old.route == new.route
-                                && old.reset_generation == new.reset_generation
-                                && old.bone_count == new.bone_count
-                                && old.instance_index == new.instance_index
-                                && old.previous_bone_base == new.previous_bone_base
-                                && old.current_bone_base == new.current_bone_base
-                        })))
-    }
-}
-
-/// A single bounded mirror of the two GPU endpoint buffers, with no frame history.
+/// One bounded mirror and the immutable sources of its last successful preparation.
 #[derive(Default)]
 pub(super) struct BoneResidency {
     /// Resident allocations in the last publication's draw order.
@@ -134,8 +110,9 @@ pub(super) struct BoneResidency {
     positions: HashMap<Key, u32>,
     previous: Box<[Matrix]>,
     current: Box<[Matrix]>,
+    sources: [Option<std::sync::Weak<[Matrix]>>; 2],
     scratch: Scratch,
-    resident: Option<ResidentPose>,
+    resident: Option<ResidentManifest>,
     prepared: bool,
 }
 
@@ -147,6 +124,9 @@ pub(super) struct BoneFrame {
     pub current: render_model::FrameScratch<Range<usize>>,
     #[cfg(any(test, feature = "tracy"))]
     pub compacted: bool,
+    /// Endpoints accepted by identity without reading any matrix bytes.
+    #[cfg(test)]
+    shared: [bool; 2],
 }
 
 impl BoneFrame {
@@ -174,6 +154,7 @@ impl BoneResidency {
         self.slots.clear();
         self.positions.clear();
         self.resident = None;
+        self.sources = [None, None];
     }
 
     /// Validates and prepares one complete publication; skipped frames need no delta replay.
@@ -181,70 +162,105 @@ impl BoneResidency {
     pub fn prepare(
         &mut self,
         frame: &ActorRigRenderFrame,
-        edit: impl FnOnce(&mut [ActorGpuInstance]),
+        closing_mask_riders: &[u64],
     ) -> Option<BoneFrame> {
         self.prepared = true;
-        let reused = self
-            .resident
-            .as_ref()
-            .is_some_and(|pose| pose.matches(frame));
-        let _compact = if reused {
-            if frame.instances.len() != frame.manifest.len()
-                || !frame
-                    .instances
-                    .iter()
-                    .zip(frame.manifest.iter())
-                    .all(|(instance, entry)| valid_instance(frame, instance, entry))
-            {
-                self.clear();
-                self.scratch.discard_frame();
-                return None;
-            }
-            false
-        } else {
-            self.place(frame)?
+        let Some(layout) = validate(frame, &self.slots) else {
+            self.clear();
+            self.scratch.discard_frame();
+            return None;
         };
+        self.scratch.keys.clear();
+        self.scratch.assignments.clear();
+        self.scratch.occupied.clear();
+        self.scratch.holes.clear();
+        let _compacted = if layout.stable {
+            false
+        } else if let Some(compact) = self.place(frame) {
+            compact
+        } else {
+            self.clear();
+            self.scratch.discard_frame();
+            return None;
+        };
+        let direct = layout.stable && layout.direct;
         let mut previous = std::mem::take(&mut self.scratch.previous);
         let mut current = std::mem::take(&mut self.scratch.current);
-        previous.clear();
-        current.clear();
-        let instances = self
-            .scratch
-            .instances
-            .publish_with(&frame.instances, |projected| {
-                edit(projected);
-                for (instance, slot) in projected.iter_mut().zip(&self.slots) {
-                    instance.previous_bone_base = slot.range.start as u32;
-                    instance.current_bone_base = slot.range.start as u32;
+        #[cfg(test)]
+        let mut reused = [false; 2];
+        for (endpoint, (source, mirror, dirty)) in [
+            (&frame.previous_bones, &mut self.previous, &mut previous),
+            (&frame.current_bones, &mut self.current, &mut current),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            dirty.clear();
+            // A weak reference prevents address reuse without keeping the publication alive.
+            let old = &mut self.sources[endpoint];
+            let shared = old
+                .as_ref()
+                .is_some_and(|old| std::ptr::addr_eq(old.as_ptr(), Arc::as_ptr(source)));
+            if !shared {
+                *old = Some(Arc::downgrade(source));
+            }
+            if layout.stable && shared {
+                #[cfg(test)]
+                {
+                    reused[endpoint] = true;
                 }
-            });
-        if !reused {
-            for ((slot, entry), (_, force)) in self
-                .slots
-                .iter()
-                .zip(frame.manifest.iter())
-                .zip(self.scratch.assignments.iter())
+                dirty.finish_frame();
+                continue;
+            }
+            if direct
+                && mirror
+                    .get(..source.len())
+                    .is_some_and(|m| identical(m, source))
             {
+                dirty.finish_frame();
+                continue;
+            }
+            for (index, slot) in self.slots.iter().enumerate() {
                 update(
-                    &mut self.previous,
-                    &frame.previous_bones,
-                    entry.previous_bone_base as usize,
+                    mirror,
+                    source,
+                    slot.sources[endpoint] as usize,
                     slot.range.clone(),
-                    *force,
-                    &mut previous,
-                );
-                update(
-                    &mut self.current,
-                    &frame.current_bones,
-                    entry.current_bone_base as usize,
-                    slot.range.clone(),
-                    *force,
-                    &mut current,
+                    !layout.stable && self.scratch.assignments[index].1,
+                    dirty,
                 );
             }
+            dirty.finish_frame();
+            coalesce(dirty);
         }
-        // A movement or tick stamp can change the receipt without moving any matrices.
-        let manifest = if reused
+        let instances = if direct && !layout.routing {
+            self.scratch.instances.trim_for_len(0);
+            Arc::clone(&frame.instances)
+        } else {
+            self.scratch
+                .instances
+                .publish_with(&frame.instances, |projected| {
+                    if layout.routing {
+                        super::dissolve::instances(
+                            projected,
+                            &frame.manifest,
+                            &frame.rasters,
+                            closing_mask_riders,
+                        );
+                    }
+                    if !direct {
+                        for (instance, slot) in projected.iter_mut().zip(&self.slots) {
+                            instance.previous_bone_base = slot.range.start as u32;
+                            instance.current_bone_base = slot.range.start as u32;
+                        }
+                    }
+                })
+        };
+        let manifest = if direct {
+            self.resident = None;
+            self.scratch.manifest.trim_for_len(0);
+            Arc::clone(&frame.manifest)
+        } else if layout.stable
             && let Some(resident) = &self.resident
             && Arc::ptr_eq(&resident.source, &frame.manifest)
         {
@@ -260,18 +276,12 @@ impl BoneResidency {
                         entry.current_bone_base = slot.range.start as u32;
                     }
                 });
-            self.resident = Some(ResidentPose {
-                previous: Arc::clone(&frame.previous_bones),
-                current: Arc::clone(&frame.current_bones),
+            self.resident = Some(ResidentManifest {
                 source: Arc::clone(&frame.manifest),
                 projected: Arc::clone(&projected),
             });
             projected
         };
-        previous.finish_frame();
-        current.finish_frame();
-        coalesce(&mut previous);
-        coalesce(&mut current);
         self.scratch.finish_frame();
         Some(BoneFrame {
             instances,
@@ -279,35 +289,23 @@ impl BoneResidency {
             previous,
             current,
             #[cfg(any(test, feature = "tracy"))]
-            compacted: _compact,
+            compacted: _compacted,
+            #[cfg(test)]
+            shared: reused,
         })
     }
 
-    /// Returns whether fitting the validated manifest required relocating all live slots.
+    /// Reassigns changed publications while preserving every surviving allocation that fits.
     fn place(&mut self, frame: &ActorRigRenderFrame) -> Option<bool> {
-        if !validated_keys(frame, &mut self.scratch.keys) {
-            self.clear();
-            self.scratch.discard_frame();
-            return None;
-        }
-        let keys = &self.scratch.keys;
-        // Most publications keep the previous draw order, which needs no lookups at all.
-        let same_order = self.slots.len() == keys.len()
-            && self
-                .slots
-                .iter()
-                .zip(keys.iter())
-                .all(|(slot, key)| slot.key == *key);
+        let keys = &mut self.scratch.keys;
+        keys.extend(frame.manifest.iter().map(key));
         let assignments = &mut self.scratch.assignments;
-        assignments.clear();
-        for (index, (entry, key)) in frame.manifest.iter().zip(keys.iter()).enumerate() {
-            let old = if same_order {
-                self.slots.get(index)
-            } else {
-                self.positions
-                    .get(key)
-                    .map(|&position| &self.slots[position as usize])
-            };
+        let mut needs_placement = false;
+        for (entry, key) in frame.manifest.iter().zip(keys.iter()) {
+            let old = self
+                .positions
+                .get(key)
+                .map(|&position| &self.slots[position as usize]);
             let count = entry.bone_count as usize;
             let range = old
                 .filter(|slot| slot.range.len() == count)
@@ -317,35 +315,32 @@ impl BoneResidency {
                     || slot.route != entry.route
                     || slot.range.len() != count
             });
+            needs_placement |= range.is_none();
             assignments.push((range, dirty));
         }
-        if !same_order && !index_positions(&mut self.positions, keys) {
-            self.clear();
-            self.scratch.discard_frame();
+        if !index_positions(&mut self.positions, keys) {
             return None;
         }
         // Only this frame's survivors reserve space. Departed actors cannot cause admission loss.
         let occupied = &mut self.scratch.occupied;
-        occupied.clear();
         let holes = &mut self.scratch.holes;
-        holes.clear();
-        if assignments.iter().any(|(range, _)| range.is_none()) {
+        let mut compact = false;
+        if needs_placement {
             occupied.extend(assignments.iter().filter_map(|(range, _)| range.clone()));
             free_ranges(occupied, MAX_ACTOR_POSE_BONES, holes);
-        }
-        let mut compact = false;
-        for (entry, (range, dirty)) in frame.manifest.iter().zip(assignments.iter_mut()) {
-            if range.is_some() {
-                continue;
-            }
-            let count = entry.bone_count as usize;
-            if let Some(hole) = holes.iter_mut().find(|hole| hole.len() >= count) {
-                *range = Some(hole.start..hole.start + count);
-                hole.start += count;
-                *dirty = true;
-            } else {
-                compact = true;
-                break;
+            for (entry, (range, dirty)) in frame.manifest.iter().zip(assignments.iter_mut()) {
+                if range.is_some() {
+                    continue;
+                }
+                let count = entry.bone_count as usize;
+                if let Some(hole) = holes.iter_mut().find(|hole| hole.len() >= count) {
+                    *range = Some(hole.start..hole.start + count);
+                    hole.start += count;
+                    *dirty = true;
+                } else {
+                    compact = true;
+                    break;
+                }
             }
         }
         if compact {
@@ -369,13 +364,15 @@ impl BoneResidency {
                     range: range
                         .clone()
                         .expect("validated live set fits after compaction"),
+                    sources: [entry.previous_bone_base, entry.current_bone_base],
                     reset: entry.reset_generation,
                     route: entry.route,
                 }),
         );
-        let high = assignments
+        let high = self
+            .slots
             .iter()
-            .filter_map(|(range, _)| range.as_ref().map(|r| r.end))
+            .map(|slot| slot.range.end)
             .max()
             .unwrap_or(0);
         grow(&mut self.previous, high);
@@ -453,17 +450,27 @@ fn valid_instance(
             .is_some_and(|span| span.vertex_count != 0)
 }
 
-/// Rejects malformed ranges and lists each entry's owner in draw order.
-fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScratch<Key>) -> bool {
-    keys.clear();
+struct Layout {
+    stable: bool,
+    direct: bool,
+    routing: bool,
+}
+
+/// Checks all source ranges even when both immutable bone arrays were reused.
+fn validate(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<Layout> {
     if frame.instances.is_empty()
         || frame.instances.len() > MAX_ACTOR_RENDER_INSTANCES
         || frame.manifest.len() != frame.instances.len()
         || frame.previous_bones.len() != frame.current_bones.len()
         || frame.previous_bones.len() > MAX_ACTOR_POSE_BONES
     {
-        return false;
+        return None;
     }
+    let mut layout = Layout {
+        stable: slots.len() == frame.manifest.len(),
+        direct: true,
+        routing: false,
+    };
     let mut total = 0usize;
     for (index, (entry, instance)) in frame
         .manifest
@@ -472,16 +479,9 @@ fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScr
         .enumerate()
     {
         let count = entry.bone_count as usize;
-        let Some(next_total) = total.checked_add(count) else {
-            return false;
-        };
-        total = next_total;
-        let Some(previous_end) = (entry.previous_bone_base as usize).checked_add(count) else {
-            return false;
-        };
-        let Some(current_end) = (entry.current_bone_base as usize).checked_add(count) else {
-            return false;
-        };
+        total = total.checked_add(count)?;
+        let previous_end = (entry.previous_bone_base as usize).checked_add(count)?;
+        let current_end = (entry.current_bone_base as usize).checked_add(count)?;
         if count == 0
             || count > MAX_RENDER_BONES_PER_ACTOR
             || total > MAX_ACTOR_POSE_BONES
@@ -491,11 +491,20 @@ fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScr
             || current_end > frame.current_bones.len()
             || entry.route == ActorRigRoute::NoDraw
         {
-            return false;
+            return None;
         }
-        keys.push(key(entry));
+        layout.routing |= super::dissolve::needs_routing(entry, instance);
+        if layout.stable {
+            let slot = &slots[index];
+            layout.stable = slot.key == key(entry)
+                && slot.range.len() == count
+                && slot.reset == entry.reset_generation
+                && slot.route == entry.route
+                && slot.sources == [entry.previous_bone_base, entry.current_bone_base];
+            layout.direct &= slot.sources == [slot.range.start as u32; 2];
+        }
     }
-    true
+    Some(layout)
 }
 
 /// Records each owner's place in the draw order; false when two entries share one owner.
@@ -533,6 +542,11 @@ fn grow(mirror: &mut Box<[Matrix]>, high: usize) {
     *mirror = words.into_boxed_slice();
 }
 
+/// Compares GPU words exactly, including negative zero and NaN payloads.
+fn identical(a: &[Matrix], b: &[Matrix]) -> bool {
+    bytemuck::cast_slice::<_, u8>(a) == bytemuck::cast_slice::<_, u8>(b)
+}
+
 /// Copies changed bytes, preserving negative zero and every other exact matrix bit.
 fn update(
     mirror: &mut [Matrix],
@@ -544,14 +558,23 @@ fn update(
 ) {
     let source = &source[base..base + range.len()];
     let target = &mut mirror[range.clone()];
-    if force || bytemuck::cast_slice::<_, u8>(target) != bytemuck::cast_slice::<_, u8>(source) {
+    if force || !identical(target, source) {
         target.copy_from_slice(source);
-        dirty.push(range);
+        if let Some(last) = dirty.last_mut()
+            && last.end == range.start
+        {
+            last.end = range.end;
+        } else {
+            dirty.push(range);
+        }
     }
 }
 
 /// Combines adjacent changed allocations without uploading unchanged gaps.
 fn coalesce(ranges: &mut Vec<Range<usize>>) {
+    if ranges.len() < 2 {
+        return;
+    }
     ranges.sort_unstable_by_key(|range| range.start);
     let mut used = 0;
     for read in 0..ranges.len() {

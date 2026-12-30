@@ -79,8 +79,15 @@ impl SavedAvatars {
 }
 
 impl MenuCatalog {
-    /// Queues only the first advertised avatar, independently of later status changes.
+    /// Queues only the first advertised avatar, independently of later status changes. A pong for
+    /// a server no list holds any more is late and ignored.
     pub(super) fn apply_ping(&mut self, ping: bridge::ServerPing) {
+        if !self
+            .listed_addresses()
+            .any(|address| address == ping.address)
+        {
+            return;
+        }
         if let Some(url) = ping.avatar_url
             && !self.feeds.server_avatars.contains_key(&ping.address)
             && self

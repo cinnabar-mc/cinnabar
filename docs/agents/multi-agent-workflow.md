@@ -88,6 +88,24 @@ For PR work, run `cargo check --tests -p <touched-crate>`, push, and open the PR
 CI and code review are the merge gate and run in parallel. Do not repeat clippy,
 nextest, or `verify-affected` locally on top of PR CI.
 
+To run the gate's lint, or to lint the whole workspace in an already built checkout, use the alias
+from `.cargo/config.toml`:
+
+```sh
+cargo gate-clippy   # clippy --locked --workspace --all-targets -- -D warnings
+```
+
+Use it for every whole-workspace lint in a worktree, so each run reuses the artifacts of the last:
+
+- Clippy and `cargo check` share compiled dependencies but keep separate artifacts for workspace
+  crates. Clippy also reports compile errors, so a whole-workspace `cargo check` beside it only
+  checks those crates twice.
+- Dropping `-- -D warnings` rechecks every workspace crate, and so does the next gate run.
+- Arguments added to the alias go to Clippy, not Cargo. Limit jobs with `CARGO_BUILD_JOBS`, not `-j`.
+
+`cargo check` is still right for quick feedback while editing and for the focused
+`-p <touched-crate>` check above. The alias doesn't add a step before a PR.
+
 Before an authorized direct push to `main`, run:
 
 ```sh

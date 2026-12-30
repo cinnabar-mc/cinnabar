@@ -63,6 +63,7 @@ mod files_host;
 mod gameplay;
 #[path = "hud.rs"]
 mod hud;
+pub(crate) mod storage;
 pub use hud::HudTextMeasure;
 mod inventory;
 #[path = "item_use.rs"]
@@ -102,6 +103,7 @@ pub(crate) struct State {
     presentation: presentation_host::PresentationState,
     facts: facts_host::FactsState,
     files: files_host::FilesState,
+    storage: storage::Storage,
     pending: Option<String>,
     writes: u32,
     pub(crate) grants: ModGrants,
@@ -160,6 +162,7 @@ impl State {
             presentation: Default::default(),
             facts: Default::default(),
             files: Default::default(),
+            storage: Default::default(),
             pending: None,
             writes: 0,
             grants,
@@ -518,11 +521,7 @@ impl Instance {
         let guest = self.store.guest_mut();
         guest.data_mut().begin_callback();
         if fuel == FRAME_FUEL && !self.exports.requires_synchronous_frames() {
-            let epoch_yields = self
-                .callback_budget
-                .as_ref()
-                .is_none_or(|budget| budget.time.epoch_yields());
-            crate::execution::arm_resumable(guest, allowance, epoch_yields)?;
+            crate::execution::arm_unscheduled(guest, allowance)?;
         } else {
             crate::execution::arm(guest, allowance, fuel == LOAD_FUEL)?;
         }
@@ -637,6 +636,7 @@ impl Instance {
         state.hud.revoke();
         state.presentation = Default::default();
         state.files.revoke();
+        state.storage.revoke();
         state.player_state.revoke();
         state.terrain = Default::default();
         state.environment.revoke();

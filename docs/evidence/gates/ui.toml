@@ -204,6 +204,20 @@ summary = "Private-use icons in Servers tab captions draw as missing-glyph boxes
 closes_when = "The icons draw in the signed-in Servers tab."
 
 [[gap]]
+id = "ui-server-directory-live"
+kind = "unverified"
+paths = ["crates/launcher-host/src/launcher_account/directory.rs", "core/cinnabarapi/server_play.go"]
+summary = "The server directory, its change notices and play reports are tested against local fakes, not a signed-in client and the live service."
+closes_when = "A signed-in client shows a published change and its play is counted."
+
+[[gap]]
+id = "ui-server-directory-webp"
+kind = "defect"
+paths = ["crates/client-ui/src/ui_runtime/presentation/menu_artwork.rs"]
+summary = "Server directory artwork uploaded as WebP is not drawn, because the menu decodes no WebP."
+closes_when = "WebP directory artwork draws."
+
+[[gap]]
 id = "ui-glyph-sampling"
 kind = "defect"
 gate = "P5.1-UI"
@@ -284,11 +298,19 @@ summary = "Home clicks during a touch drag on the character or a simultaneous mo
 closes_when = "Matched runs confirm button activation, head tracking and drag release."
 
 [[gap]]
+id = "ui-offhand-first-person-use"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-interaction/src/item_use.rs", "crates/client-presentation/src/presentation/equipment/display.rs"]
+summary = "First-person off-hand eating and drinking mirror the main-hand motion, and ranged items use the off-hand draw and charge frames, pending a matched retail comparison."
+closes_when = "Matched first-person captures confirm hand placement and timing through use, release and correction."
+
+[[gap]]
 id = "ui-offhand-swap"
 kind = "unverified"
 gate = "P5.1-UI"
 paths = ["app/src/ui_runtime/interaction/inventory.rs", "crates/gameplay/src/movement/outbox.rs"]
-summary = "Off-hand swapping remains unverified with client-authoritative inventory, creative or spectator mode, mounted or dead players, empty hands, touch or controller input and the offhand_parity experiment."
+summary = "Keyboard swaps and direct inventory moves work on a local 26.70 server with offhand_parity on and off, but matched retail checks, other inventory authorities, creative and spectator modes, mounted and dead players, touch and controller input remain open."
 closes_when = "Matched retail runs confirm the input flags, packet order and resulting slots for each case."
 
 [[gap]]
@@ -846,6 +868,14 @@ gate = "P5.8-SETTINGS"
 paths = ["crates/client-shell/src/menu/input.rs"]
 summary = "Video tabs, search, favourites, resets, chat mentions and Storage lack live desktop input acceptance."
 closes_when = "Each passes."
+
+[[gap]]
+id = "ui-settings-restart"
+kind = "unverified"
+gate = "P5.8-SETTINGS"
+paths = ["crates/client-shell/src/menu/restart.rs", "crates/launcher-host/src/lifecycle/update.rs"]
+summary = "Restarting for a saved Graphics API lacks live acceptance on Windows, and reopening for one lacks it on Android."
+closes_when = "Each starts on the chosen API."
 
 [[gap]]
 id = "ui-chat-settings"

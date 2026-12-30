@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use cosmetics::emotes::Item;
 use json_ui::{DataSource, HitKind, InputMode, Scalar, ViewState};
-use launcher::menu::settings_options::{SettingsOptions, key_name};
+use launcher::menu::settings_options::{EMOTE_SLOT_COUNT, SettingsOptions, key_name};
 use semantic_input::PhysicalControl;
 use ui::{FONT_DESIGN_PIXEL_TEXELS, IconRef, UiPoint};
 use ui_engine::cached_screen::CachedScreen;
@@ -17,7 +17,11 @@ use crate::regions::window_rect;
 
 pub const EMOTE_SCREEN: &str = "persona_emote.emote_wheel_screen";
 pub const EMOTE_EQUIP_POPUP: &str = "persona_popups.popup_dialog__emote_equip_slot_editor";
-const EMOTE_PREVIEW_TEXTURE: &str = "textures/ui/cinnabar_emote_preview";
+
+/// The texture name the slice at `slot` binds, which resolves to that slice's own preview.
+fn preview_texture(slot: usize) -> String {
+    format!("textures/ui/cinnabar_emote_preview_{slot}")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmoteHit {
@@ -43,8 +47,8 @@ pub struct EmoteInput<'a> {
     pub equipping_emote: Option<Item>,
     pub selected_slot: Option<usize>,
     pub slots: &'a [Option<Item>],
-    /// The live player preview the occupied slots show.
-    pub preview: Option<IconRef>,
+    /// The live preview of each slot's own emote.
+    pub previews: [Option<IconRef>; EMOTE_SLOT_COUNT],
 }
 
 impl EmoteScreen {
@@ -56,9 +60,10 @@ impl EmoteScreen {
         frame: &mut PaintFrame<'_>,
     ) -> Result<(), PaintError> {
         let images: HashMap<_, _> = input
-            .preview
+            .previews
             .into_iter()
-            .map(|icon| (EMOTE_PREVIEW_TEXTURE.to_owned(), icon))
+            .enumerate()
+            .filter_map(|(slot, icon)| Some((preview_texture(slot), icon?)))
             .collect();
         let hovered = self.pointer.and_then(|point| {
             let frame = self.frame.as_ref()?;
@@ -85,7 +90,7 @@ impl EmoteScreen {
             ..Default::default()
         };
         let translate = frame.translate;
-        let mut data = emote_data(&input, input.preview.is_some(), self.input_mode, &|key| {
+        let mut data = emote_data(&input, self.input_mode, &|key| {
             translate(key).map(|text| text.to_string())
         });
         let context = engine
@@ -233,7 +238,6 @@ pub fn instructions(
 
 fn emote_data(
     state: &EmoteInput<'_>,
-    preview_ready: bool,
     input_mode: InputMode,
     translate: &impl Fn(&str) -> Option<String>,
 ) -> DataSource {
@@ -298,13 +302,9 @@ fn emote_data(
         data.set_indexed_global(
             index,
             "#image_is_valid",
-            Scalar::Bool(preview_ready && emote.is_some()),
+            Scalar::Bool(emote.is_some() && state.previews.get(index).is_some_and(Option::is_some)),
         );
-        data.set_indexed_global(
-            index,
-            "#emote_image",
-            Scalar::Text(EMOTE_PREVIEW_TEXTURE.to_owned()),
-        );
+        data.set_indexed_global(index, "#emote_image", Scalar::Text(preview_texture(index)));
         data.set_indexed_global(
             index,
             "#emote_image_file_system",

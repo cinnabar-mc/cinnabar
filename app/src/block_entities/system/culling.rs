@@ -10,6 +10,63 @@ use world::SubChunkKey;
 use super::super::describe::Template;
 use session_world::visibility::CaveVisibilityCache;
 
+/// Only the clip test is reusable. Cave visibility, terrain occlusion, animation and light
+/// can all change independently while the camera and the model's bounds stay fixed.
+#[derive(Default)]
+pub(super) struct Frustum {
+    matrix: Option<Mat4>,
+    tests: render_model::FrameScratch<(DrawBounds, bool)>,
+    next: usize,
+    #[cfg(test)]
+    evaluated: usize,
+}
+
+impl Frustum {
+    /// Starts in submission order. Camera changes discard all previous clip results.
+    pub(super) fn begin(&mut self, matrix: Option<Mat4>) {
+        if self.matrix != matrix {
+            self.tests.clear();
+            self.matrix = matrix;
+        }
+        self.next = 0;
+    }
+
+    /// Matches the actual world box, so edits, pack changes and reordered columns need no
+    /// separate revision tracking. A miss replaces only this candidate's slot.
+    fn intersects(&mut self, bounds: DrawBounds) -> bool {
+        let Some(matrix) = self.matrix else {
+            return true;
+        };
+        let index = self.next;
+        self.next += 1;
+        let slot = self.tests.get_mut(index);
+        if let Some((previous, visible)) = slot.as_deref()
+            && *previous == bounds
+        {
+            return *visible;
+        }
+        #[cfg(test)]
+        {
+            self.evaluated += 1;
+        }
+        let visible =
+            render_model::visibility_bounds::box_intersects_view(matrix, bounds.low, bounds.high);
+        if let Some(slot) = slot {
+            *slot = (bounds, visible);
+        } else if index < super::MAX_SUBMISSIONS {
+            // Hidden candidates can vastly outnumber submissions. Test overflow directly.
+            self.tests.push((bounds, visible));
+        }
+        visible
+    }
+
+    /// Drops entries for unloaded or out-of-range candidates and ages excess storage.
+    pub(super) fn finish(&mut self) {
+        self.tests.truncate(self.next);
+        self.tests.finish_frame();
+    }
+}
+
 /// One frame's block-entity preparation work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct BlockEntityWork {
@@ -24,14 +81,13 @@ impl BlockEntityWork {
     pub(super) fn admit(
         &mut self,
         culling: Option<&CaveCulling<'_, impl Fn(SubChunkKey) -> bool>>,
-        clip_from_world: Option<Mat4>,
+        frustum: &mut Frustum,
         bounds: Option<DrawBounds>,
     ) -> bool {
         let prepare = bounds.is_none_or(|bounds| {
             let DrawBounds { low, high, .. } = bounds;
-            clip_from_world.is_none_or(|matrix| {
-                render_model::visibility_bounds::box_intersects_view(matrix, low, high)
-            }) && !(bounds.occludable && culling.is_some_and(|culling| culling.hides(low, high)))
+            frustum.intersects(bounds)
+                && !(bounds.occludable && culling.is_some_and(|culling| culling.hides(low, high)))
         });
         self.candidates += 1;
         self.prepared += u32::from(prepare);

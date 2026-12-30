@@ -229,10 +229,21 @@ impl LocalPlayerFacts {
         self.mount_unique_id
     }
 
-    /// Retires actor-owned movement facts while retaining session permissions and abilities.
-    pub fn clear_actor_movement_authority(&mut self, session_id: u64) {
+    /// Retires actor-owned movement flags while retaining its attributes, session permissions and
+    /// abilities.
+    pub fn clear_actor_movement_flags(&mut self, session_id: u64) {
         if self.session_id == session_id {
-            self.movement = ActorMovementFacts::default();
+            self.movement = ActorMovementFacts {
+                modifiers: self.movement.modifiers,
+                ..ActorMovementFacts::default()
+            };
+        }
+    }
+
+    /// Retires the modifier attributes of a replaced actor.
+    pub fn clear_movement_modifiers(&mut self, session_id: u64) {
+        if self.session_id == session_id {
+            self.movement.modifiers = Default::default();
         }
     }
 

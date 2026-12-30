@@ -84,13 +84,14 @@ impl WorldAuthority {
             }
             WorldEvent::WorldSpawn(update) => self.world_spawn = update.position,
             WorldEvent::ServerFog(identifiers) => self.server.server_fog = identifiers,
-            WorldEvent::ServerPolicy(policy) => {
-                if policy.revision > self.server.server_policy.revision {
-                    self.server
-                        .disabled_mods
-                        .extend(policy.disabled_mods.iter().cloned());
-                    self.server.server_policy = policy;
-                }
+            WorldEvent::ServerPolicy(mut policy) => {
+                // Snapshots arrive in order, but servers behind one proxy each number their
+                // own, so count them here: comparing theirs could keep a lifted denial.
+                policy.revision = self.server.server_policy.revision + 1;
+                self.server
+                    .disabled_mods
+                    .extend(policy.disabled_mods.iter().cloned());
+                self.server.server_policy = policy;
             }
             WorldEvent::SetTime(update) => {
                 let sequence = sequence.expect("sequenced SetTime commits through submit");

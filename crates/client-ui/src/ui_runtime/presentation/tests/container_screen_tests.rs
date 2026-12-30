@@ -347,7 +347,12 @@ fn screens() -> Vec<(
         screen(
             "cartography_table",
             |player_runtime| opened(player_runtime, WINDOW_TYPE_CARTOGRAPHY, 0),
-            vec![Craft(12), Craft(13), CraftOutput],
+            vec![
+                Craft(12),
+                Craft(13),
+                CraftOutput,
+                Widget(W::CartographyName),
+            ],
         ),
         screen(
             "stonecutter",

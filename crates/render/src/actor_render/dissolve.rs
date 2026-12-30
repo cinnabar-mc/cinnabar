@@ -27,11 +27,21 @@ impl SortedDraws {
         {
             if let Some(actor) = pair_owner(span, manifest) {
                 pairs.entry(actor).or_default().push(index);
+            } else if pairs.is_empty() {
+                let start = self.indices.len();
+                self.indices.push(index);
+                self.ranges.push(start..start + 1);
             }
         }
+        // Ordinary actors have no coupled layers. Only replay the suffix starting
+        // at the first pair, whose later layers must follow it immediately.
+        let Some(first) = pairs.values().map(|indices| indices[0]).min() else {
+            return;
+        };
         for (index, span) in spans
             .iter()
             .enumerate()
+            .skip(first)
             .filter(|(_, span)| super::phase::sorted(span.material, &span.raster))
         {
             let start = self.indices.len();
@@ -48,13 +58,18 @@ impl SortedDraws {
     }
 }
 
+/// Ignores routing and shading flags when identifying a dissolve depth producer.
+fn depth_producer(material: u32) -> bool {
+    material & assets::EntityRenderMaterialState::KIND_MASK
+        == assets::EntityRenderMaterial::DissolveDepth as u32
+}
+
 /// Identifies sorted depth masks and the companion color layers routed with them.
 fn pair_owner(
     span: &ActorDrawSpan,
     manifest: &[ActorDrawManifestEntry],
 ) -> Option<ActorRenderIdentity> {
-    (span.material & assets::EntityRenderMaterialState::KIND_MASK
-        == assets::EntityRenderMaterial::DissolveDepth as u32
+    (depth_producer(span.material)
         || span.material & crate::actor::material::LATE_DISSOLVE_COLOR != 0)
         .then(|| {
             manifest
@@ -70,6 +85,12 @@ fn owner(identity: ActorRenderIdentity) -> ActorRenderIdentity {
         layer: 0,
         ..identity
     }
+}
+
+/// Only a closing layer or a dissolve depth producer can change any instance's route.
+pub(super) fn needs_routing(entry: &ActorDrawManifestEntry, instance: &ActorGpuInstance) -> bool {
+    entry.identity.layer == render_model::ACTOR_LAYER_CLOSING_MASK
+        || depth_producer(instance.material)
 }
 
 /// Routes closing depth-only layers out of the opaque pass, and ahead of them the other sorted
@@ -123,8 +144,7 @@ fn route_closing_layers(
         .iter()
         .zip(manifest)
         .filter(|(instance, _)| {
-            instance.material & assets::EntityRenderMaterialState::KIND_MASK
-                == assets::EntityRenderMaterial::DissolveDepth as u32
+            depth_producer(instance.material)
                 && super::phase::sorted(
                     instance.material,
                     &crate::actor::material::instance_raster(rasters, instance),

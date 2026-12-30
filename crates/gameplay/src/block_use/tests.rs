@@ -15,6 +15,7 @@ mod brush;
 mod classification;
 mod edible_planting;
 mod held_placement;
+mod offhand;
 mod repeat_clock;
 mod respawn_anchor;
 
@@ -201,6 +202,7 @@ fn frogspawn_rejects_unsupported_liquid_targets() {
             );
             let packets = use_packets(
                 (&observed, record.sequential_id),
+                None,
                 [0.5, 65.62, 0.5],
                 ItemUseTrigger::PlayerInput,
                 outcome,
@@ -628,6 +630,7 @@ fn successful_uses_swing_before_their_always_sent_transaction() {
     let kinds = |local_use| {
         use_packets(
             (&observed, observed.target.runtime_id),
+            None,
             [0.5, 65.62, 0.5],
             ItemUseTrigger::PlayerInput,
             local_use,
@@ -652,6 +655,7 @@ fn successful_uses_swing_before_their_always_sent_transaction() {
     assert_eq!(kinds(LocalUse::Nothing), ["InventoryTransactionPacket"]);
     let guarded = use_packets(
         (&observed, observed.target.runtime_id),
+        None,
         [0.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::Place,
@@ -762,6 +766,7 @@ fn first_success_starts_before_swing_and_repeat_keeps_only_transaction() {
     let kinds = |start, trigger| {
         use_packets(
             (&observed, 9),
+            None,
             [2.5, 65.62, 0.5],
             trigger,
             LocalUse::Place,
@@ -789,6 +794,7 @@ fn first_success_starts_before_swing_and_repeat_keeps_only_transaction() {
     );
     let failed = use_packets(
         (&observed, 9),
+        None,
         [2.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::Nothing,
@@ -839,6 +845,7 @@ fn held_block_uses_repeat_for_any_hand() {
         crate::interaction_authority::FrozenBlockObservation::fixture([2, 63, 0], 3, empty);
     let packets = use_packets(
         (&observed, 9),
+        None,
         [2.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::Interact,

@@ -154,36 +154,45 @@ pub(crate) fn send_player_auth_inputs(
         );
         return;
     }
-    let trace = bridge::latency_trace::active();
-    let evidence_context = input
-        .snapshot()
-        .zip(local_frame.snapshot())
-        .zip(client_world.stream())
-        .map(|((input, frame), stream)| {
-            let third_person = frame.perspective() != semantic_input::PerspectiveMode::FirstPerson;
-            let camera_distance = frame.pose().translation.distance(frame.eye());
-            let camera_fallback =
-                third_person && camera_distance <= render_api::CAMERA_NEAR_PLANE_BLOCKS;
-            let camera_blocked = third_person
-                && !camera_fallback
-                && camera_distance + render_api::CAMERA_NEAR_PLANE_BLOCKS
-                    < THIRD_PERSON_RADIUS_BLOCKS;
-            PhysicsTickEvidenceContext {
-                fifo_sequence: frame.fifo_sequence().get(),
-                pose_generation: frame.pose_generation().get(),
-                dimension: stream.current_dimension(),
-                perspective: frame.perspective(),
-                camera_blocked,
-                camera_fallback,
-                local_avatar_visible: third_person,
-                look_delta: input.look_delta,
-                outbound_authorized: movement.physics_is_authorized(),
-                outbox_depth: movement.pending_count(),
-                outbox_drops: movement.dropped_tick_count(),
-                free_camera_packet_count: movement.sent_free_camera_packet_count(),
-            }
-        });
-    let use_selection = gameplay::mining::verified_selection(&player_runtime);
+    let sending = movement.has_unsent_inputs();
+    let trace = sending.then(bridge::latency_trace::active).flatten();
+    let evidence_context = sending
+        .then(|| {
+            input
+                .snapshot()
+                .zip(local_frame.snapshot())
+                .zip(client_world.stream())
+                .map(|((input, frame), stream)| {
+                    let third_person =
+                        frame.perspective() != semantic_input::PerspectiveMode::FirstPerson;
+                    let camera_distance = frame.pose().translation.distance(frame.eye());
+                    let camera_fallback =
+                        third_person && camera_distance <= render_api::CAMERA_NEAR_PLANE_BLOCKS;
+                    let camera_blocked = third_person
+                        && !camera_fallback
+                        && camera_distance + render_api::CAMERA_NEAR_PLANE_BLOCKS
+                            < THIRD_PERSON_RADIUS_BLOCKS;
+                    PhysicsTickEvidenceContext {
+                        fifo_sequence: frame.fifo_sequence().get(),
+                        pose_generation: frame.pose_generation().get(),
+                        dimension: stream.current_dimension(),
+                        perspective: frame.perspective(),
+                        camera_blocked,
+                        camera_fallback,
+                        local_avatar_visible: third_person,
+                        look_delta: input.look_delta,
+                        outbound_authorized: movement.physics_is_authorized(),
+                        outbox_depth: movement.pending_count(),
+                        outbox_drops: movement.dropped_tick_count(),
+                        free_camera_packet_count: movement.sent_free_camera_packet_count(),
+                    }
+                })
+        })
+        .flatten();
+    let use_selection = item_use
+        .as_deref()
+        .filter(|_| sending)
+        .and_then(|runtime| runtime.progress_selection(&player_runtime));
     let use_animation =
         use_selection
             .as_ref()
@@ -417,10 +426,10 @@ pub(crate) fn record_metrics(
     if let Some(marker) = sampling.diagnostic_attribution_log.take(now, fresh_marker) {
         info!("{marker}");
     }
-    let visibility_snapshot = visibility_snapshot::active_snapshot(
-        &render_metrics.visibility_input,
-        visibility_diagnostics.snapshot(),
-    );
+    let visibility_snapshot =
+        visibility_snapshot::active_snapshot(&render_metrics.visibility_input, || {
+            visibility_diagnostics.snapshot()
+        });
     if client_world.session.is_some() && visibility_snapshot.frame_generation != 0 {
         let cohort = render_metrics.frame_poll.cohort_progress;
         let count = |digest: Option<render_model::VisibilityKeyDigest>| {
@@ -485,11 +494,11 @@ pub(crate) fn record_metrics(
             );
         }
     }
-    let transparent_sort_snapshot =
-        TransparentSortMetricsSnapshot::from(render_metrics.transparent_sort.snapshot());
-    let model_workload_snapshot =
-        ModelWorkloadMetricsSnapshot::from(render_metrics.model_workload.snapshot());
     let stream_errors = client_world.stream().map_or(0, |stream| {
+        let transparent_sort_snapshot =
+            TransparentSortMetricsSnapshot::from(render_metrics.transparent_sort.snapshot());
+        let model_workload_snapshot =
+            ModelWorkloadMetricsSnapshot::from(render_metrics.model_workload.snapshot());
         let stats = stream.stats();
         metrics.0.record_pipeline_snapshot(PipelineMetricsSnapshot {
             world_ready: {
@@ -641,5 +650,5 @@ pub(crate) fn gpu_pass_measurement(
 /// Releases acknowledged tick records every frame: a full bounded evidence queue, 32 sent
 /// movement packets, stops physics.
 pub(crate) fn discard_completed_movement_evidence(mut movement: ResMut<MovementTicker>) {
-    let _ = movement.take_tick_evidence();
+    movement.discard_tick_evidence();
 }

@@ -63,8 +63,34 @@ impl Rig {
         self.place("minecraft:stone", position)
     }
 
+    /// Publishes the block state a server associates with the held stack in slot zero.
+    fn set_held_block(&mut self, block: u32) {
+        let player = &mut self.terrain.items.player;
+        let mut stack = player.selected_stack().unwrap().clone();
+        stack.block_runtime_id = i32::from_ne_bytes(block.to_ne_bytes());
+        player
+            .inventory
+            .ledger_mut()
+            .apply(&protocol::InventoryEvent::Slot(
+                protocol::InventorySlotEvent {
+                    identity: protocol::SlotIdentity {
+                        container: protocol::ContainerIdentity::window(
+                            protocol::PLAYER_INVENTORY_WINDOW_ID,
+                        ),
+                        slot: 0,
+                    },
+                    stack,
+                    storage_item: None,
+                },
+            ));
+    }
+
     /// Has the server set a cell of the current dimension to `name`'s default state.
     fn place(&mut self, name: &str, position: [i32; 3]) -> Result<()> {
+        self.place_layer(name, position, 0)
+    }
+
+    fn place_layer(&mut self, name: &str, position: [i32; 3], layer: usize) -> Result<()> {
         let world = &self.terrain.authority;
         let block = self
             .physics
@@ -72,7 +98,7 @@ impl Rig {
         let update = BlockUpdateEvent {
             dimension: world.current_dimension(),
             position,
-            layer: 0,
+            layer,
             network_id: block.ok_or_else(|| anyhow::anyhow!("no {name} in the registry"))?,
         };
         self.receive(WorldEvent::BlockUpdates(vec![update]))
@@ -268,30 +294,8 @@ fn an_attack_press_breaks_the_block_seen_before_a_same_tick_turn() -> Result<()>
 /// A placement sends one predicted click, spends an item and shows the block at once.
 #[test]
 fn a_use_press_places_the_held_block() -> Result<()> {
-    let mut rig = Rig::new(holding(1))?;
-    let stone = rig.stone()?;
-    let mut held = protocol::NetworkItemStack::empty();
-    held.network_id = 1;
-    held.stack_network_id = 41;
-    held.count = 3;
-    held.block_runtime_id = i32::try_from(stone)?;
-    rig.terrain
-        .items
-        .player
-        .inventory
-        .ledger_mut()
-        .apply(&protocol::InventoryEvent::Slot(
-            protocol::InventorySlotEvent {
-                identity: protocol::SlotIdentity {
-                    container: protocol::ContainerIdentity::window(
-                        protocol::PLAYER_INVENTORY_WINDOW_ID,
-                    ),
-                    slot: 0,
-                },
-                stack: held,
-                storage_item: None,
-            },
-        ));
+    let mut rig = Rig::new(holding(3))?;
+    rig.set_held_block(rig.stone()?);
     rig.place_stone([0, 1, 2])?;
     rig.face(0., 0.)?;
     rig.press("key.use")?;

@@ -30,11 +30,11 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `clock` | Clock | `clock.read-local-time` |
 | `environment` | Environment | Visual time and weather overrides, local fog suppression, hidden effect visuals, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
-| `players` | Player poses | Remote player rows, equipment and visible effects; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection`; per-actor presentation rows for players |
-| `entities` | Entities | Non-player actor rows, equipment and visible effects; per-actor presentation rows for other actors |
+| `players` | Player poses | Player body bones (including your own in third person), remote player rows, equipment and visible effects; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection`; per-actor presentation rows for players |
+| `entities` | Entities | Non-player bodies, bones, equipment and visible effects; per-actor presentation rows for other actors |
 | `hud` | HUD | HUD surfaces, [vanilla HUD visibility and bounds](presentation.md#vanilla-hud-elements), nametag style and rules, display names, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
 | `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
-| `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks |
+| `controls` | Controls | Physical keyboard and mouse button state, reservations, binding reads and edits, text input, touch buttons, the panel, chat-action clicks |
 | `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, local hand motion, teleport handlers |
 | `interaction` | Attack reach | Bounded attack reach, held-attack press pulses and ordinary crosshair mining holds |
 | `item_use` | Item use | Press pulses while the player holds use |
@@ -42,7 +42,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `movement` | Movement | Movement snapshots, jump pulses, movement intents and control modes |
 | `commands` | Commands | Requesting the named commands only; the list is part of the grant |
 | `chat` | Chat | [Chat handlers](presentation.md#outgoing-chat): read and stop the messages and commands the player sends, and read, rewrite and hide [received chat](presentation.md#incoming-chat), including whispers and command output |
-| `settings` | Settings file | The companion settings file in [Settings and storage](settings-and-storage.md) |
+| `settings` | Settings file | The companion settings file and private byte documents in [Settings and storage](settings-and-storage.md) |
 | `files` | Output folders | Writing files in new folders the player names with the listed commands; the list is part of the grant. See [Settings and storage](settings-and-storage.md#output-folders) |
 | `render` | Rendering | Post-process passes and world primitives |
 | `render_depth` | Scene depth | Lets render passes read scene depth |
@@ -59,7 +59,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `items` | Items | Reading the session's items (`player-mod` packages) |
 | `recipes` | Recipes | Reading the session's recipes (`player-mod` packages) |
 | `keys` | Keys | Delivering a package's declared keys |
-| `inventory` | Inventory requests | Offhand exchanges, creative takes and recipe fills |
+| `inventory` | Inventory requests | Hotbar selection during focused gameplay, offhand exchanges, creative takes and recipe fills |
 | `block_highlights` | Block highlights | A packet mod's full-block highlights in its render frame |
 | `packets` | Session packets | Reading, changing and dropping every session packet, in a packet mod or an ordinary mod's packet callbacks |
 | `wasi` | WASI runtime | WASI clocks, randomness and captured output for a packet mod; never files or network |

@@ -22,7 +22,7 @@ struct SnapshotData {
     dimension: i32,
     unloaded_collision_barriers: bool,
     actor_colliders: Option<Arc<[ActorCollider]>>,
-    dimension_bottom: Option<i32>,
+    dimension_rows: Option<std::ops::Range<i32>>,
 }
 
 impl Clone for CollisionSnapshot {
@@ -52,7 +52,7 @@ impl CollisionSnapshot {
                 dimension: world.dimension,
                 unloaded_collision_barriers: world.unloaded_collision_barriers,
                 actor_colliders: world.actor_colliders.clone(),
-                dimension_bottom: world.dimension_bottom,
+                dimension_rows: world.dimension_rows.clone(),
             }),
             tick: AtomicU64::new(world.tick()),
         }
@@ -69,7 +69,7 @@ impl CollisionSnapshot {
         );
         world.unloaded_collision_barriers = data.unloaded_collision_barriers;
         world.actor_colliders = data.actor_colliders.clone();
-        world.dimension_bottom = data.dimension_bottom;
+        world.dimension_rows = data.dimension_rows.clone();
         world.begin_tick(self.tick.load(Ordering::Relaxed));
         world
     }
@@ -77,8 +77,8 @@ impl CollisionSnapshot {
 
 impl CollisionWorld for CollisionSnapshot {
     /// Checks the origin against the terrain retained by the prediction frame.
-    fn ensure_movement_origin(&self, feet: Vec3) -> Result<(), WorldQueryError> {
-        self.world().ensure_movement_origin(feet)
+    fn ensure_movement_origin(&self, position: Vec3) -> Result<(), WorldQueryError> {
+        self.world().ensure_movement_origin(position)
     }
 
     fn registry_identity(&self) -> CollisionRegistryIdentity {

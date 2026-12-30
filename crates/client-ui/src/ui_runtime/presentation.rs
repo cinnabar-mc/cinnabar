@@ -247,6 +247,10 @@ struct HudPresentation {
     hud_cache: forms::hud::SemanticHud,
     /// Which of the engine HUD and its crosshair overlay the last build painted.
     hud_painted: [bool; 2],
+    /// Keeps the last toast's animation clocks alive between slide samples.
+    toast_animation: Option<(json_ui::AnimationRecord, u64)>,
+    /// Package screens draw without a retained paint. Replay their animations between samples.
+    modal_animation: Option<(json_ui::AnimationRecord, u64)>,
     /// What the presentation's renderers drew the engine HUD and its crosshair overlay from.
     hud_renderers: [forms::hud::HudRendererInputs; 2],
     /// The HUD vignette's light, smoothed once per engine HUD paint, repeated ones included.
@@ -264,7 +268,10 @@ struct NametagPresentation {
     /// This frame's world-space tags, including scores, and their retained glyph atlas.
     nametag_anchors: Vec<nametags::NametagAnchor>,
     nametag_local_actor: Option<u64>,
+    /// Style and opacity of the published anchors, retired whenever the anchors or owner change.
+    published_style: Option<(Option<ui::mod_presentation::NametagStyle>, f32)>,
     nametag_atlas: nametag_atlas::NametagAtlas,
+    quads: nametags::retained::Quads,
     nametag_bounds: nametags::bounds::BoundsCache,
     primitive_text: primitive_shapes::PrimitiveTextRasterizer,
 }

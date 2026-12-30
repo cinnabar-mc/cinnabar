@@ -378,7 +378,7 @@ impl MovementTicker {
         }
         // A tick without terrain launches nothing, so an admitted launch outlives its receipt.
         if identity.session_generation.get() == self.session_generation
-            && pending.sample.waiting_facing.is_none()
+            && !pending.sample.waited_for_terrain
         {
             self.confirm_riptide_input_written(identity.tick.get());
         }
@@ -470,6 +470,7 @@ impl MovementTicker {
 
     /// Moves the completed tick's end to a server placement that keeps queued inputs.
     pub(super) fn place_tick_end(&mut self, position: [f32; 3]) {
+        self.staged.next_tick_click_aim = None; // Its click was aimed from the pose left behind.
         self.previous_position = position;
         let tick = self.completed_tick();
         let sneaking = self.tick_ends.get(tick).is_some_and(|end| end.sneaking);
@@ -484,6 +485,7 @@ impl MovementTicker {
 
     /// Moves the completed tick's end to where a server actor move put the player.
     pub(crate) fn move_tick_end(&mut self, position: [f32; 3]) {
+        self.staged.next_tick_click_aim = None;
         if let Some(end) = self.tick_ends.get(self.completed_tick()) {
             self.tick_ends.record(UnsentSampleView { position, ..end });
         }
@@ -865,6 +867,11 @@ impl MovementTicker {
     /// interactions; a replay keeps them unless it drops a tick that carried or awaits one.
     pub(super) fn correction_authority_changed(&mut self, revoke_interactions: bool) {
         let flags = self.take_next_tick_flags();
+        let click_aim = self
+            .staged
+            .next_tick_click_aim
+            .take()
+            .filter(|_| !revoke_interactions);
         let discarded_facing = self
             .release
             .held_release
@@ -877,6 +884,7 @@ impl MovementTicker {
             .filter(|_| !discarded_facing);
         self.reanchor_position_authority(revoke_interactions);
         self.staged.next_tick_flags = flags;
+        self.staged.next_tick_click_aim = click_aim;
         self.staged.next_tick_rotation = rotation;
     }
 
@@ -891,6 +899,7 @@ impl MovementTicker {
     fn reanchor_position_authority(&mut self, revoke_interactions: bool) {
         self.staged.next_tick_flags = protocol::PlayerInputFlags::NONE;
         self.staged.next_tick_rotation = None;
+        self.staged.next_tick_click_aim = None;
         self.epochs.reanchor_epoch = self.epochs.reanchor_epoch.next();
         self.epochs.epoch_publisher.send_if_modified(|published| {
             if *published == self.epochs.reanchor_epoch {

@@ -147,6 +147,21 @@ pub(crate) fn draw_frame(
     world.insert_resource(frame.clone());
     world.run_schedule(Render);
     let spans = world.resource::<ExecutedSpans>().0.clone();
+    let outcome = world.resource::<render_scene::ActorDrawOutcome>();
+    let gpu = world.resource::<ActorGpu>();
+    for &page in frame.instance_pages.iter() {
+        // This fixture executes only Opaque3d. A page shared with an unexecuted
+        // sorted span must also be withheld. Hand and mask-only pages are separate.
+        let mut expected = gpu.spans.iter().filter(|span| span.page == page).peekable();
+        if gpu.instance_count != 0 && expected.peek().is_none() {
+            continue;
+        }
+        assert_eq!(
+            outcome.draws(page),
+            gpu.instance_count != 0 && expected.all(|span| spans.contains(span)),
+            "page {page} reports what was drawn"
+        );
+    }
     assert!(app.should_exit().is_none());
     spans
 }
@@ -163,19 +178,28 @@ fn execute_draws(world: &mut World) {
             assets::entity::material::UNAUTHORED_RENDER_STATE,
         )
         .unwrap();
-    world
-        .resource_mut::<PipelineCache>()
-        .block_on_render_pipeline(id);
-    assert!(
+    if world.contains_resource::<LeavePipelineQueued>() {
+        assert!(
+            world
+                .resource::<PipelineCache>()
+                .get_render_pipeline(id)
+                .is_none()
+        );
+    } else {
         world
-            .resource::<PipelineCache>()
-            .get_render_pipeline(id)
-            .is_some(),
-        "fixture actor pipeline: {:?}",
-        world
-            .resource::<PipelineCache>()
-            .get_render_pipeline_state(id)
-    );
+            .resource_mut::<PipelineCache>()
+            .block_on_render_pipeline(id);
+        assert!(
+            world
+                .resource::<PipelineCache>()
+                .get_render_pipeline(id)
+                .is_some(),
+            "fixture actor pipeline: {:?}",
+            world
+                .resource::<PipelineCache>()
+                .get_render_pipeline_state(id)
+        );
+    }
     let (view, retained) = world
         .query::<(Entity, &ExtractedView)>()
         .single(world)
@@ -270,6 +294,31 @@ fn execute_draws(world: &mut World) {
         assert_eq!(gpu.frame_generation, generation);
     }
     world.resource_mut::<ExecutedSpans>().0 = spans;
+}
+
+#[derive(Resource)]
+struct LeavePipelineQueued;
+
+#[test]
+fn a_bound_page_waits_for_its_pipeline_before_reporting_a_pose() {
+    let mut app = fixture();
+    let frame = publication(1, &[20], 1);
+    app.sub_app_mut(RenderApp)
+        .world_mut()
+        .insert_resource(LeavePipelineQueued);
+    assert!(draw_frame(&mut app, &frame).is_empty());
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let gpu = world.resource::<ActorGpu>();
+    assert!(gpu.artwork_current && gpu.bind_groups(1).is_some());
+    assert!(!world.resource::<render_scene::ActorDrawOutcome>().draws(1));
+
+    world.remove_resource::<LeavePipelineQueued>();
+    assert_eq!(draw_frame(&mut app, &frame).len(), 1);
+    assert!(
+        app.world()
+            .resource::<render_scene::ActorDrawOutcome>()
+            .draws(1)
+    );
 }
 
 /// Records every checked boundary so a fault cannot silently miss its intended consumer.
@@ -610,6 +659,7 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
                 world.insert_resource(gpu);
             }
             let mut next = publication(2, &[60], 1);
+            Arc::make_mut(&mut next.rig.instances)[0].tint ^= 1;
             let previous = app
                 .sub_app(RenderApp)
                 .world()

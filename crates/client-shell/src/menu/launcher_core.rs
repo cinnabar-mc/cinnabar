@@ -225,6 +225,7 @@ impl LauncherCoreSlot {
                 launcher_host::launcher_account::LauncherAccount::new(
                     core.socket_dir.clone(),
                     menu.layout.launcher_artwork_dir(),
+                    Some(menu.layout.server_directory_cache()),
                 ),
             ));
             if let Some(worlds) = worlds

@@ -1,4 +1,4 @@
-// Cinnabar's Java-style roster overlay. Names fill down columns, at most 20 rows; Cinnabar players carry a badge; contributors' sparkle.
+// Cinnabar's Java-style roster overlay. Names fill down columns, at most 20 rows; Cinnabar players carry a badge; contributors' sparkle and unverified builds' are grey.
 {
   "namespace": "cinnabar_tab",
   "screen": {
@@ -235,7 +235,7 @@
       {
         "cinnabar_badge": {
           "type": "image",
-          "texture": "$cinnabar_badge_texture",
+          "texture": "#cinnabar_badge_texture",
           "size": [
             7,
             7
@@ -253,6 +253,12 @@
               "binding_type": "collection",
               "binding_collection_name": "online_players",
               "binding_name_override": "#visible"
+            },
+            {
+              "binding_name": "#cinnabar_badge_texture",
+              "binding_type": "collection",
+              "binding_collection_name": "online_players",
+              "binding_name_override": "#texture"
             }
           ]
         }

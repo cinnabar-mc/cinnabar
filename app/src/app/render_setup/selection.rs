@@ -1,7 +1,10 @@
 //! Probes APIs separately, ranks eligible adapters, and exhausts device candidates.
 
 use anyhow::{Context, Result, bail};
-use launcher::graphics_backend::{Adapter, Backend, Platform, blocklist, preference};
+use launcher::{
+    graphics_backend::{Adapter, Backend, Platform, blocklist, preference},
+    menu::settings_options::restart::RendererState,
+};
 use launcher_host::renderer_startup::{Attempt, Stage, StartupGuard};
 
 use super::device::log;
@@ -291,6 +294,61 @@ impl AutoPolicy {
         if let Some(rule) = &self.used {
             log(format_args!("Renderer trying a flagged driver: {rule}"));
             self.skipped.retain(|skipped| skipped != rule);
+        }
+    }
+}
+
+/// Every adapter this launch could use, as each probed API lists it, so Settings can explain an
+/// API's driver rule.
+#[derive(Default)]
+pub(super) struct ProbedAdapters(Vec<(Backend, Adapter)>);
+
+impl ProbedAdapters {
+    pub(super) fn add<T>(&mut self, candidate: &Candidate<T>) {
+        self.0.push((candidate.backend, candidate.identity.clone()));
+    }
+
+    /// Adds the shipped driver rules and API preference for the `selected` adapter's GPU to
+    /// `state`. The API in use has only the selected driver. Another API may also list a
+    /// translation layer over the same GPU, so its rule counts only when every driver matches one.
+    pub(super) fn describe(
+        &self,
+        platform: Platform,
+        selected: &Adapter,
+        state: &mut RendererState,
+    ) {
+        let active = state.active;
+        for &backend in platform.backends() {
+            let mut drivers = self
+                .0
+                .iter()
+                .filter(|(api, adapter)| {
+                    *api == backend
+                        && if backend == active {
+                            adapter == selected
+                        } else {
+                            (adapter.vendor, adapter.device) == (selected.vendor, selected.device)
+                        }
+                })
+                .map(|(_, adapter)| adapter)
+                .peekable();
+            if drivers.peek().is_none() {
+                continue;
+            }
+            let mut rule = None;
+            let mut avoided = true;
+            for adapter in drivers {
+                match blocklist::rejection(platform, backend, adapter) {
+                    Some(reason) => rule = rule.or(Some(reason)),
+                    None => {
+                        avoided = false;
+                        if preference::reason(platform, backend, adapter).is_some() {
+                            state.preferred = Some(backend);
+                        }
+                    }
+                }
+            }
+            state.driver_rules[backend as usize] = rule.filter(|_| avoided);
         }
     }
 }

@@ -6,6 +6,7 @@ mod scroll;
 use field::PanelSample;
 
 use super::{MenuRuntime, ModRuntime};
+use crate::semantic_controls::{POINTER_BUTTONS, pointer_button};
 use bevy::{
     ecs::{message::MessageCursor, system::SystemParam},
     input::{
@@ -37,11 +38,6 @@ pub(super) struct PanelInput<'w> {
     reserved: Option<ResMut<'w, super::ReservedControls>>,
 }
 
-pub(super) const POINTER_BUTTONS: [(MouseButton, &str); 3] = [
-    (MouseButton::Left, "MouseLeft"),
-    (MouseButton::Right, "MouseRight"),
-    (MouseButton::Middle, "MouseMiddle"),
-];
 const TEXT_INPUT: &str = "TextInput";
 
 #[derive(Default)]
@@ -201,9 +197,9 @@ pub(super) fn prepare_mod_input(
             super::drive::present_frame_panel(extension, presentation)
         });
     }
-    let viewport = windows
-        .single()
-        .ok()
+    let viewport = packets
+        .as_ref()
+        .and_then(|_| windows.single().ok())
         .map(|(_, window, _)| presentation.mod_panel_viewport([window.width(), window.height()]))
         .filter(|size| size.iter().all(|extent| *extent > 0.0));
     // A detached panel leaves the presentation unchanged for the UI frame's revision.
@@ -247,11 +243,12 @@ pub(super) fn prepare_mod_input(
         let seed_pointer = !physical.held_seeded;
         physical.seed_held(keys.get_pressed());
         if seed_pointer && let Some(buttons) = mouse.as_ref() {
-            for (button, name) in POINTER_BUTTONS {
-                physical.track_held(
-                    name.into(),
-                    buttons.pressed(button) && !buttons.just_pressed(button),
-                );
+            for button in buttons.get_pressed() {
+                if !buttons.just_pressed(*button)
+                    && let Some(index) = pointer_button(*button)
+                {
+                    physical.track_held(POINTER_BUTTONS[index].1.into(), true);
+                }
             }
         }
     }
@@ -299,7 +296,9 @@ pub(super) fn prepare_mod_input(
         physical.held_keys.clear();
         physical.held_seeded = false;
     }
-    let primary_pressed = pointer_pressed.iter().any(|key| key == "MouseLeft");
+    let primary_pressed = pointer_pressed
+        .iter()
+        .any(|key| key == POINTER_BUTTONS[0].1);
     panel_keys.extend(
         pointer_pressed
             .iter()
@@ -789,12 +788,10 @@ pub(super) fn prepare_mod_input(
     );
     if !open {
         let subscriptions = extension.hosts.reserved_keys();
-        consume_reserved(
-            &mut keys,
-            mouse.as_deref_mut(),
-            &subscriptions,
-            reserved.as_deref_mut(),
-        );
+        consume_reserved(&mut keys, mouse.as_deref_mut(), &subscriptions);
+        if let Some(reserved) = reserved {
+            reserved.into_inner().keys = subscriptions;
+        }
     }
 }
 
@@ -840,13 +837,15 @@ fn finish_capture(
     }
 }
 
-/// Removes reserved held state and edges from both gameplay input paths.
+/// Removes reserved held state and edges before gameplay samples the buttons.
 fn consume_reserved(
     keys: &mut ButtonInput<KeyCode>,
     mouse: Option<&mut ButtonInput<MouseButton>>,
     reserved: &[String],
-    mut consumed: Option<&mut super::ReservedControls>,
 ) {
+    if reserved.is_empty() {
+        return;
+    }
     let is_reserved = |name: &str| reserved.iter().any(|key| key == name);
     let consumed_keys: Vec<_> = keys
         .get_pressed()
@@ -862,14 +861,18 @@ fn consume_reserved(
         keys.reset(key);
     }
     if let Some(mouse) = mouse {
-        for (button, name) in POINTER_BUTTONS {
-            if is_reserved(name) {
-                mouse.reset(button);
-            }
+        let consumed_buttons: Vec<_> = mouse
+            .get_pressed()
+            .chain(mouse.get_just_pressed())
+            .chain(mouse.get_just_released())
+            .copied()
+            .filter(|button| {
+                pointer_button(*button).is_some_and(|index| is_reserved(POINTER_BUTTONS[index].1))
+            })
+            .collect();
+        for button in consumed_buttons {
+            mouse.reset(button);
         }
-    }
-    if let Some(consumed) = consumed.as_mut() {
-        consumed.keys.extend_from_slice(reserved);
     }
 }
 

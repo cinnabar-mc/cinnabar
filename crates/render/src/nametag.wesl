@@ -13,7 +13,7 @@ struct Record {
     padding1: u32,
     padding2: u32,
     anchor_remainder: vec3<f32>,
-    padding3: u32,
+    facing: u32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -47,19 +47,27 @@ fn corner(index: u32) -> vec2<f32> {
 fn nametag_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     let record = records[vertex_index / 6u];
     let at = corner(vertex_index % 6u);
-    // Every tag shares the camera rotation, including at the edges of the view.
-    let right = normalize(view.world_from_view[0].xyz);
-    let up = normalize(view.world_from_view[1].xyz);
+    var right = normalize(view.world_from_view[0].xyz);
+    var up = normalize(view.world_from_view[1].xyz);
+    if (record.facing != 0u) {
+        let angles = unpack2x16snorm(record.facing) * 3.141592653589793;
+        let s = sin(angles);
+        let c = cos(angles);
+        right = vec3(-c.x, 0.0, s.x);
+        up = vec3(s.x * s.y, c.y, c.x * s.y);
+    }
     let local = mix(record.rect.xy, record.rect.zw, at);
     let anchor = record.anchor - view.world_position + record.anchor_remainder
         + vec3(0.0, record.line_lift, 0.0);
     let offset = anchor + (right * local.x - up * local.y) * BLOCKS_PER_FONT_PIXEL;
     var out: VertexOutput;
     out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
-    // A facing quad has one depth. Corner rounding must not pit shadows against glyphs.
-    let plane = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], anchor);
-    out.position.z = plane.z;
-    out.position.w = plane.w;
+    // Only camera-aligned labels have constant depth across the whole quad.
+    if (record.facing == 0u) {
+        let plane = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], anchor);
+        out.position.z = plane.z;
+        out.position.w = plane.w;
+    }
     out.uv = mix(record.uv.xy, record.uv.zw, at);
     out.color = record.color;
     out.textured = select(0u, 1u, record.uv.z >= 0.0);

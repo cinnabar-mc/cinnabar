@@ -7,26 +7,36 @@ use super::*;
 use render_scene::{RuntimeStage, RuntimeStageProfiler};
 
 pub(in crate::chunk) fn install_chunk_extraction(app: &mut App) {
-    app.add_plugins(SyncComponentPlugin::<ChunkRenderInstance>::default())
-        .add_plugins((
-            ExtractResourcePlugin::<ChunkTextureAssets>::default(),
-            ExtractResourcePlugin::<ChunkTextureReload>::default(),
-            ExtractResourcePlugin::<ChunkAnimationClock>::default(),
-            ExtractResourcePlugin::<ChunkBiomeTints>::default(),
-            ExtractResourcePlugin::<ChunkUploadBudget>::default(),
-            ExtractResourcePlugin::<render_scene::chunk::capacity::ChunkArenaCapacityHint>::default(
-            ),
-            ExtractResourcePlugin::<ChunkGpuRemovalQueue>::default(),
-            ExtractResourcePlugin::<visibility::fog::FogCulledViews>::default(),
-            ExtractResourcePlugin::<
-                crate::dropped_item_render::terrain_items::ImmediateTerrainMeshPublications,
-            >::default(),
-            ExtractResourcePlugin::<VisibilityDiagnosticsInput>::default(),
-        ));
+    app.add_plugins(SyncComponentPlugin::<ChunkRenderInstance>::default());
     app.init_resource::<ChunkInstanceChanges>();
     app.sub_app_mut(RenderApp)
         .init_resource::<ChunkInstanceChanges>()
+        .add_systems(
+            ExtractSchedule,
+            crate::extraction::resources!(
+                textures: ChunkTextureAssets,
+                reload: ChunkTextureReload,
+                animation: ChunkAnimationClock,
+                tints: ChunkBiomeTints,
+                budget: ChunkUploadBudget,
+                capacity: render_scene::chunk::capacity::ChunkArenaCapacityHint,
+                removals: ChunkGpuRemovalQueue,
+                fog: visibility::fog::FogCulledViews,
+                terrain: crate::dropped_item_render::terrain_items::ImmediateTerrainMeshPublications,
+                diagnostics: VisibilityDiagnosticsInput,
+                occlusion: render_scene::ChunkOcclusionCulling,
+            ),
+        )
         .add_systems(ExtractSchedule, extract_chunk_render_instances);
+}
+
+#[derive(SystemParam)]
+struct InstanceInputs<'w, 's> {
+    changes: Res<'w, ChunkInstanceChanges>,
+    instances: Query<'w, 's, (RenderEntity, &'static ChunkRenderInstance)>,
+    #[cfg(debug_assertions)]
+    changed: Query<'w, 's, Entity, Changed<ChunkRenderInstance>>,
+    profiler: Option<Res<'w, RuntimeStageProfiler>>,
 }
 
 /// Copies the main-world instances marked since the previous extraction.
@@ -36,18 +46,16 @@ pub(in crate::chunk) fn install_chunk_extraction(app: &mut App) {
 fn extract_chunk_render_instances(
     mut commands: Commands,
     mut marked: Local<Vec<Entity>>,
-    changes: Extract<Res<ChunkInstanceChanges>>,
-    instances: Extract<Query<(RenderEntity, &ChunkRenderInstance)>>,
-    #[cfg(debug_assertions)] changed: Extract<Query<Entity, Changed<ChunkRenderInstance>>>,
-    profiler: Extract<Option<Res<RuntimeStageProfiler>>>,
+    inputs: Extract<InstanceInputs>,
 ) {
-    let _timer = profiler
+    let _timer = inputs
+        .profiler
         .as_deref()
         .map(|profiler| profiler.time(RuntimeStage::ChunkExtraction));
-    changes.take_into(&mut marked);
+    inputs.changes.take_into(&mut marked);
     #[cfg(debug_assertions)]
     {
-        for entity in &changed {
+        for entity in &inputs.changed {
             debug_assert!(
                 marked.binary_search(&entity).is_ok(),
                 "{entity} changed its chunk instance without marking ChunkInstanceChanges"
@@ -55,7 +63,7 @@ fn extract_chunk_render_instances(
         }
         for &entity in marked.iter() {
             debug_assert!(
-                !instances.contains(entity) || changed.contains(entity),
+                !inputs.instances.contains(entity) || inputs.changed.contains(entity),
                 "{entity} was marked in ChunkInstanceChanges without changing its instance"
             );
         }
@@ -65,7 +73,7 @@ fn extract_chunk_render_instances(
     }
     let values = marked
         .iter()
-        .filter_map(|&entity| instances.get(entity).ok())
+        .filter_map(|&entity| inputs.instances.get(entity).ok())
         .map(|(render_entity, instance)| (render_entity, instance.clone()))
         .collect::<Vec<_>>();
     commands.try_insert_batch(values);

@@ -42,7 +42,7 @@ pub(super) fn draw(
         .collect();
     let labels: Vec<_> = visible
         .iter()
-        .map(|choice| word(choices[*choice].label))
+        .map(|&choice| word(view.setting_choice_label(option, choice, choices)))
         .collect();
     let value = view.settings_options.get(usize::from(index));
     let actions = visible

@@ -11,6 +11,7 @@ impl LocalPhysicsController {
         self.posture.sync_state.reset();
         self.posture.sync_pending.clear();
         self.state = None;
+        self.view.previous_aim = None;
         self.view.eye_offset = eye::LocalEyeOffset::default();
         self.view.visual_correction = visual_correction::VisualCorrection::default();
         self.clock.accumulated_seconds = 0.0;
@@ -35,7 +36,6 @@ impl LocalPhysicsController {
             .as_ref()
             .map(motion_ticks::CompletedMotionTick::anchor);
         self.corrections.actor_position_pending = None;
-        self.corrections.server_ground_pending = None;
         self.easing.movement_lerp = None;
         self.easing.network_height = None;
         self.easing.eased_rotation = None;
@@ -49,6 +49,7 @@ impl LocalPhysicsController {
         self.modes.reset();
         self.last_environment = sim::MovementEnvironment::default();
         self.dimension_waiting = false;
+        self.waited_flags = Default::default();
         self.retained.history = PredictionHistory::new(self.retained.history_capacity)
             .expect("local physics history capacity is non-zero");
     }
@@ -84,6 +85,7 @@ impl LocalPhysicsController {
         state.on_ground = on_ground;
         self.state = Some(state);
         self.view.previous_position = feet;
+        self.view.previous_aim = None;
         self.view.eye_offset = eye::LocalEyeOffset::default();
         self.view.visual_correction = visual_correction::VisualCorrection::default();
         self.clock.accumulated_seconds = 0.0;
@@ -110,7 +112,6 @@ impl LocalPhysicsController {
             .map(motion_ticks::CompletedMotionTick::anchor);
         self.posture.server_flags.reset_history();
         self.corrections.actor_position_pending = None;
-        self.corrections.server_ground_pending = None;
         self.easing.movement_lerp = None;
         self.easing.network_height = Some(movement_lerp::NetworkHeight::new(network_position[1]));
         self.easing.eased_rotation = None;
@@ -121,6 +122,7 @@ impl LocalPhysicsController {
         self.riptide_pending = None;
         self.last_environment = sim::MovementEnvironment::default();
         self.dimension_waiting = false;
+        self.waited_flags = Default::default();
         self.retained.history = PredictionHistory::new(self.retained.history_capacity)
             .expect("local physics history capacity is non-zero");
     }

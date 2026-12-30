@@ -6,6 +6,7 @@ mod progress;
 #[cfg(test)]
 pub(crate) mod tests;
 mod worker;
+pub(crate) use compatible::supported_revisions;
 pub use download::Downloaded;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};

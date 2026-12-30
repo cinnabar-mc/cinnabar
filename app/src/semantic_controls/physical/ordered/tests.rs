@@ -4,6 +4,16 @@ use bevy::{input::touch::Touches, prelude::*};
 mod wheel_hotbar;
 
 #[test]
+fn ordered_modifier_release_keeps_the_opposite_side_held() {
+    let mut state = Modifiers::from_keys([KeyCode::ControlRight, KeyCode::KeyE].iter());
+    state.set(KeyCode::ControlLeft, true);
+    state.set(KeyCode::ControlRight, false);
+    assert!(state.chord().control);
+    state.set(KeyCode::ControlLeft, false);
+    assert!(!state.chord().control);
+}
+
+#[test]
 fn mod_reservations_remove_ordered_mouse_edges_and_preserve_other_controls() {
     let mut app = App::new();
     app.add_message::<WindowEvent>()
@@ -14,7 +24,7 @@ fn mod_reservations_remove_ordered_mouse_edges_and_preserve_other_controls() {
         .init_resource::<SemanticTouchTargets>()
         .init_resource::<PendingDeviceFrame>()
         .insert_resource(crate::semantic_controls::ReservedControls {
-            keys: vec!["MouseRight".into(), "KeyW".into()],
+            keys: vec!["MouseRight".into(), "Mouse8".into(), "KeyW".into()],
             scroll: true,
         })
         .add_systems(Update, collect_raw_input);
@@ -33,7 +43,7 @@ fn mod_reservations_remove_ordered_mouse_edges_and_preserve_other_controls() {
             PrimaryWindow,
         ))
         .id();
-    for button in [MouseButton::Right, MouseButton::Left] {
+    for button in [MouseButton::Right, MouseButton::Other(7), MouseButton::Left] {
         for state in [ButtonState::Pressed, ButtonState::Released] {
             app.world_mut().write_message(WindowEvent::MouseButtonInput(
                 bevy::input::mouse::MouseButtonInput {

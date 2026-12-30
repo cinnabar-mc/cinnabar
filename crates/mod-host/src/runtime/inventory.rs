@@ -26,9 +26,27 @@ impl InventoryRequests {
         self.pending.clear();
     }
 
+    /// Queues this callback's requests behind those the client has yet to take. Its final
+    /// selection replaces an earlier one; the queue's cap covers only the ledger requests.
     pub(super) fn commit(&mut self) {
-        self.committed.append(&mut self.pending);
-        self.committed.truncate(MAX_INVENTORY_REQUESTS);
+        let selects =
+            |request: &InventoryRequest| matches!(request, InventoryRequest::SelectHotbar { .. });
+        let last = self.pending.iter().rposition(selects);
+        if last.is_some() {
+            self.committed.retain(|request| !selects(request));
+        }
+        let mut queued = self.committed.iter().filter(|r| !selects(r)).count();
+        for (index, request) in self.pending.drain(..).enumerate() {
+            let keep = if selects(&request) {
+                Some(index) == last
+            } else {
+                queued += 1;
+                queued <= MAX_INVENTORY_REQUESTS
+            };
+            if keep {
+                self.committed.push(request);
+            }
+        }
     }
 
     pub(super) fn revoke(&mut self) {
@@ -37,6 +55,14 @@ impl InventoryRequests {
 }
 
 impl State {
+    /// Gameplay inventory actions require an observed world and unblocked input.
+    fn focused_inventory_frame(&self) -> Option<&crate::GameplaySnapshot> {
+        let controls = &self.controls.frame;
+        self.snapshot
+            .as_ref()
+            .filter(|_| controls.focused && controls.gameplay && !controls.panel_open)
+    }
+
     fn stage_inventory(&mut self, request: InventoryRequest) -> Result<Result<(), String>> {
         self.charge()?;
         if !self.grants.inventory {
@@ -52,16 +78,28 @@ impl State {
 }
 
 impl inventory::Host for State {
+    fn select_hotbar(&mut self, slot: u8) -> Result<Result<(), String>> {
+        if slot >= mod_api::HOTBAR_SLOT_COUNT {
+            self.charge()?;
+            return Ok(Err("invalid hotbar slot".into()));
+        }
+        let Some(frame) = self.focused_inventory_frame() else {
+            self.charge()?;
+            return Ok(Err("hotbar selection requires focused gameplay".into()));
+        };
+        self.stage_inventory(InventoryRequest::SelectHotbar {
+            session: frame.session,
+            dimension: frame.dimension,
+            slot,
+        })
+    }
+
     fn swap_offhand(&mut self, slot: u8) -> Result<Result<(), String>> {
         if usize::from(slot) >= mod_api::PLAYER_STATE_INVENTORY_SLOTS {
             self.charge()?;
             return Ok(Err("invalid player slot".into()));
         }
-        let Some(frame) = self.snapshot.as_ref().filter(|_| {
-            self.controls.frame.focused
-                && self.controls.frame.gameplay
-                && !self.controls.frame.panel_open
-        }) else {
+        let Some(frame) = self.focused_inventory_frame() else {
             self.charge()?;
             return Ok(Err("offhand swap requires focused gameplay".into()));
         };
@@ -96,6 +134,11 @@ impl Instance {
     /// Consumes the committed requests once.
     pub(crate) fn take_inventory_requests(&mut self) -> Vec<InventoryRequest> {
         std::mem::take(&mut self.store.data_mut().inventory.committed)
+    }
+
+    /// Identifies the guest while it may still change the inventory; a restarted guest differs.
+    pub(crate) fn inventory_owner(&self) -> Option<u64> {
+        (self.is_active() && self.store.data().grants.inventory).then_some(self.filter_identity)
     }
 }
 
@@ -175,28 +218,13 @@ mod tests {
     /// Swap requests require focused gameplay, a valid source, and a successful callback.
     #[test]
     fn offhand_swaps_are_granted_bounded_and_transactional() {
-        use crate::GameplaySnapshot;
         let mut state = state(true);
         assert!(
             inventory::Host::swap_offhand(&mut state, 0)
                 .unwrap()
                 .is_err()
         );
-        state.snapshot = Some(GameplaySnapshot {
-            session: 7,
-            dimension: 0,
-            eye: crate::GameplayVector3 {
-                x: 0.,
-                y: 0.,
-                z: 0.,
-            },
-            yaw: 0.,
-            pitch: 0.,
-            attack_held: false,
-            frame_seconds: 0.01,
-        });
-        state.controls.frame.focused = true;
-        state.controls.frame.gameplay = true;
+        focus(&mut state);
         assert!(
             inventory::Host::swap_offhand(&mut state, 36)
                 .unwrap()
@@ -235,5 +263,91 @@ mod tests {
         );
         state.inventory.revoke();
         assert!(state.inventory.committed.is_empty());
+    }
+
+    /// Supplies an observed session with gameplay input.
+    fn focus(state: &mut State) {
+        use crate::GameplaySnapshot;
+        state.snapshot = Some(GameplaySnapshot {
+            session: 7,
+            dimension: 0,
+            eye: crate::GameplayVector3 {
+                x: 0.,
+                y: 0.,
+                z: 0.,
+            },
+            yaw: 0.,
+            pitch: 0.,
+            attack_held: false,
+            frame_seconds: 0.01,
+        });
+        state.controls.frame.focused = true;
+        state.controls.frame.gameplay = true;
+    }
+
+    #[test]
+    fn hotbar_selection_shares_the_budget_and_commits_only_the_last_accepted_slot() {
+        use inventory::Host;
+        let mut state = state(false);
+        focus(&mut state);
+        assert!(state.select_hotbar(0).unwrap().is_err());
+        state.grants.inventory = true;
+        state.controls.frame.panel_open = true;
+        assert!(state.select_hotbar(0).unwrap().is_err());
+        state.controls.frame.panel_open = false;
+        assert!(state.select_hotbar(9).unwrap().is_err());
+        state.select_hotbar(0).unwrap().unwrap();
+        state.inventory.begin();
+        state.inventory.commit();
+        assert!(state.inventory.committed.is_empty());
+
+        state.fill_recipe(1).unwrap().unwrap();
+        for _ in 2..MAX_INVENTORY_REQUESTS {
+            state.select_hotbar(0).unwrap().unwrap();
+        }
+        state.select_hotbar(8).unwrap().unwrap();
+        assert!(state.select_hotbar(1).unwrap().is_err());
+        state.inventory.commit();
+        assert_eq!(
+            state.inventory.committed,
+            [
+                InventoryRequest::FillRecipe { network_id: 1 },
+                InventoryRequest::SelectHotbar {
+                    session: 7,
+                    dimension: 0,
+                    slot: 8
+                },
+            ]
+        );
+        state.inventory.revoke();
+        assert!(state.inventory.committed.is_empty());
+    }
+
+    /// Several callbacks can commit before the client takes the queue.
+    #[test]
+    fn earlier_callbacks_cannot_crowd_out_a_later_accepted_selection() {
+        use inventory::Host;
+        let mut state = state(true);
+        focus(&mut state);
+        for network_id in 0..u32::try_from(MAX_INVENTORY_REQUESTS).unwrap() {
+            state.fill_recipe(network_id).unwrap().unwrap();
+        }
+        state.inventory.commit();
+
+        for slot in [3, 8] {
+            state.inventory.begin();
+            state.fill_recipe(99).unwrap().unwrap();
+            state.select_hotbar(slot).unwrap().unwrap();
+            state.inventory.commit();
+        }
+        assert_eq!(state.inventory.committed.len(), MAX_INVENTORY_REQUESTS + 1);
+        assert_eq!(
+            state.inventory.committed.last(),
+            Some(&InventoryRequest::SelectHotbar {
+                session: 7,
+                dimension: 0,
+                slot: 8
+            })
+        );
     }
 }

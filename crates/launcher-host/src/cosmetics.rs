@@ -37,15 +37,20 @@ pub fn refresh(root: &Path) -> Result<(), String> {
     runtime.block_on(refresh_at(root, bridge::contract::CINNABAR_API_BASE_URL))
 }
 
-/// Fetches only the configured API origin; redirects and catalog-selected foreign hosts are refused.
-async fn refresh_at(root: &Path, origin: &str) -> Result<(), String> {
-    std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
-    let client = Client::builder()
+/// A client for the Cinnabar API that names this release and follows no redirects.
+pub(crate) fn api_client() -> Result<Client, String> {
+    Client::builder()
         .user_agent(launcher::PRODUCT_USER_AGENT)
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+/// Fetches only the configured API origin; redirects and catalog-selected foreign hosts are refused.
+async fn refresh_at(root: &Path, origin: &str) -> Result<(), String> {
+    std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
+    let client = api_client()?;
     let origin = url::Url::parse(origin).map_err(|error| error.to_string())?;
     let mut request = client.get(
         origin
@@ -163,18 +168,21 @@ pub fn read_asset(root: &Path, asset: &Asset) -> Option<Vec<u8>> {
 }
 
 /// Streams a response into a hard byte bound rather than trusting its Content-Length.
-async fn bounded(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+pub(crate) async fn bounded(
+    mut response: reqwest::Response,
+    max: usize,
+) -> Result<Vec<u8>, String> {
     if !response.status().is_success()
         || response
             .content_length()
             .is_some_and(|size| size > max as u64)
     {
-        return Err("cosmetic download unavailable or too large".into());
+        return Err("download unavailable or too large".into());
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
         if bytes.len().saturating_add(chunk.len()) > max {
-            return Err("cosmetic download is too large".into());
+            return Err("download is too large".into());
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -182,7 +190,7 @@ async fn bounded(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>,
 }
 
 /// Publishes one complete cache file; failed writes leave the previous version intact.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("missing cache directory")?)
         .map_err(|error| error.to_string())?;
     std::io::Write::write_all(&mut file, bytes).map_err(|error| error.to_string())?;

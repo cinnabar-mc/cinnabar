@@ -255,3 +255,54 @@ fn cow(unique_id: i64, flags: u64) -> protocol::ActorSpawnEvent {
         links: Arc::from([]),
     }
 }
+
+#[test]
+fn only_intersected_actors_need_live_admission_and_rejected_hits_do_not_occlude() {
+    let mut world = world();
+    for id in 1_i64..=60 {
+        let mut spawn = cow(-id, 0);
+        spawn.position = match id {
+            1 => [0.0, 70.0, 1.5],
+            2 => [0.0, 70.0, 3.0],
+            3 => [0.0, 70.0, -1.5],
+            _ => [id as f32, 70.0, 3.0],
+        };
+        world
+            .apply_ordered_event(
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
+                Some(id as u64),
+            )
+            .unwrap();
+    }
+    let origin = [0.0, 70.5, 0.0];
+    for (direction, winner, count) in [
+        ([0.0, 0.0, 1.0], Some(2), 2),
+        ([0.0, 0.0, -1.0], Some(3), 1),
+        ([0.0, 1.0, 0.0], None, 0),
+    ] {
+        let checks = std::cell::Cell::new(0);
+        let hit = pick_observed_actors(
+            world
+                .remote_actors()
+                .map(|actor| (actor, world.pick_hit_boxes(actor))),
+            |actor| {
+                checks.set(checks.get() + 1);
+                actor.runtime_id != 1
+            },
+            origin,
+            direction,
+            5.0,
+        );
+        let reference = pick_actor(
+            world
+                .pick_candidates()
+                .filter(|actor| actor.runtime_id != 1),
+            origin,
+            direction,
+            5.0,
+        );
+        assert_eq!(hit, reference);
+        assert_eq!(hit.map(|hit| hit.runtime_id), winner);
+        assert_eq!(checks.get(), count);
+    }
+}

@@ -131,7 +131,7 @@ struct BiomeTints {
 struct ServerRules {
     /// The server's fog stack, lowest first.
     server_fog: Arc<[Arc<str>]>,
-    /// The newest policy snapshot this connection received.
+    /// The last policy snapshot this connection received; its revision counts them.
     server_policy: ServerPolicy,
     /// Mods disabled by any snapshot since [`WorldAuthority::take_disabled_mods`].
     disabled_mods: BTreeSet<String>,
@@ -356,7 +356,6 @@ impl WorldAuthority {
         self.local.local_actor_position = None;
         self.form_dimension_epoch = sequence;
         // Its coordinates named a block in the dimension just left.
-        self.publish_local_actor_replacement(sequence);
         self.publish_local_mount_change(sequence, previous_mount);
     }
     /// The mount an actor rides as the client shows it; the local player rides none once it

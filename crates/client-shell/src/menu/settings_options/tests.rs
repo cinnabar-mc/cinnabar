@@ -61,6 +61,8 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
         [
             ServerGroup::Creator,
             ServerGroup::Saved,
+            ServerGroup::Partner,
+            ServerGroup::Popular,
             ServerGroup::Featured
         ]
     );

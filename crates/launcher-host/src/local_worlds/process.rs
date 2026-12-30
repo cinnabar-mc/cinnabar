@@ -98,6 +98,10 @@ pub(crate) trait Runner: Send + Sync {
     fn start(&self, spec: &StartSpec, cancel: &Cancel) -> Result<Arc<dyn Instance>, WorldError>;
     /// When this runner's next start applies the host's operator grant.
     fn host_grant(&self) -> HostGrant;
+    /// Takes the notice for the player that a start upgraded the server.
+    fn take_update_notice(&self) -> Option<String> {
+        None
+    }
 }
 
 /// How a launched child ended, as its [`ExitHook`] learns it.

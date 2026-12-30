@@ -92,7 +92,11 @@ func TestClientMessagesConformToPinnedSchema(t *testing.T) {
 	for _, message := range []any{
 		helloMessage{Type: typeHello, Protocol: protocolVersion, ClientVersion: "0.1.18", ClientBuild: 42, Channel: "nightly", Visible: true, Token: "aGVhZGVy.cGF5bG9hZA.c2ln"},
 		proofMessage{Type: typeProof, Signature: signature},
+		proofMessage{Type: typeProof, Signature: signature, ReleaseProof: testReleaseProof},
 		visibilityMessage{Type: typeVisibility, Visible: false},
+		serverPlayMessage{Type: typeServerPlay, Server: new("islands")},
+		serverPlayMessage{Type: typeServerPlay, Server: new("islands"), Placed: true},
+		serverPlayMessage{Type: typeServerPlay},
 		lookupMessage{Type: typeLookup, ID: 4294967295, XUIDs: xuids},
 		lookupMessage{Type: typeLookup, ID: 1, UUIDs: []string{"00112233-4455-6677-8899-aabbccddeeff"}},
 		lookupMessage{Type: typeLookup, ID: 2, XUIDs: xuids[:1], UUIDs: []string{"00112233-4455-6677-8899-aabbccddeeff"}},
@@ -114,6 +118,7 @@ func TestPinnedServerMessagesDecode(t *testing.T) {
 		{`{"type":"lookup_result","id":7,"cinnabar":["1"]}`, inbound{Type: typeLookupResult, ID: &id, Cinnabar: []string{"1"}}},
 		{`{"type":"lookup_result","id":7,"cinnabar":[],"cinnabar_uuids":["00112233-4455-6677-8899-aabbccddeeff"]}`, inbound{Type: typeLookupResult, ID: &id, Cinnabar: []string{}, CinnabarUUIDs: []string{"00112233-4455-6677-8899-aabbccddeeff"}}},
 		{`{"type":"error","code":"rate_limited","id":7}`, inbound{Type: typeError, Code: codeRateLimited, ID: &id}},
+		{`{"type":"servers_changed","revision":9}`, inbound{Type: typeServersChanged, Revision: 9}},
 		{`{"type":"release","channel":"beta","version":"0.2.0","build":42,"published_at":"2026-10-13T00:00:00.000Z"}`, inbound{Type: typeRelease, Channel: "beta", Version: "0.2.0", Build: 42, PublishedAt: "2026-10-13T00:00:00.000Z"}},
 	} {
 		var value any
@@ -272,7 +277,11 @@ var pinnedSource []byte
 func TestIdentifierPatternsMatchPinnedSchema(t *testing.T) {
 	var schema struct {
 		Defs struct {
-			Xuid, Uuid struct{ Pattern string }
+			Xuid, Uuid  struct{ Pattern string }
+			EditorialId struct {
+				Pattern   string
+				MaxLength int
+			}
 		} `json:"$defs"`
 	}
 	if err := json.Unmarshal(pinnedSchema, &schema); err != nil {
@@ -280,5 +289,8 @@ func TestIdentifierPatternsMatchPinnedSchema(t *testing.T) {
 	}
 	if schema.Defs.Xuid.Pattern != xuidPattern.String() || schema.Defs.Uuid.Pattern != uuidPattern.String() {
 		t.Fatal("identifier patterns differ from schema")
+	}
+	if id := schema.Defs.EditorialId; id.Pattern != serverPattern.String() || id.MaxLength != maxServerLen {
+		t.Fatal("directory ID bounds differ from schema")
 	}
 }

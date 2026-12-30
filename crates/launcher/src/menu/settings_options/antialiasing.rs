@@ -26,12 +26,7 @@ impl SettingsOptions {
         let value = self.get(index);
         if option.id == SettingId::GraphicsApi {
             return (option.min..=option.max)
-                .filter(|choice| {
-                    super::graphics_api::visible(
-                        *choice as usize,
-                        crate::graphics_backend::Platform::current(),
-                    )
-                })
+                .filter(|choice| super::graphics_api::visible(*choice as usize, self.platform))
                 .filter(|choice| {
                     if direction > 0 {
                         *choice > value

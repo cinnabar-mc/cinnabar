@@ -568,7 +568,9 @@ settings! {
     SwapGamepadXyButtons => "swap_gamepad_xy_buttons", toggle("options.swapGamepadXY", false),
         [(SettingPanel::Controller, 4)], [], None, None;
     CinnabarVisible => "cinnabar_visible", toggle("Show me as a Cinnabar player", true),
-        [(SettingPanel::GeneralNetwork, 0)], [], None, None;
+        [(SettingPanel::GeneralNetwork, 0), (SettingPanel::Privacy, 0)], [], None, None;
+    CountServerPlay => "count_server_play", toggle("Count my play on listed servers", true),
+        [(SettingPanel::Privacy, 1)], [], None, None;
     CinnabarBadges => "show_cinnabar_badges", toggle("Show Cinnabar badges", true),
         [(SettingPanel::GeneralNetwork, 1)], [], None, None;
     AutoUpdateEnabled => "auto_update_enabled", toggle("Check for updates automatically", super::super::updates::Preferences::DEFAULT.checks),
@@ -646,7 +648,7 @@ settings! {
     DynamicLights => "dynamic_lights", toggle("Dynamic Lights", false),
         [(SettingPanel::VideoGraphics, 5)], [SettingsGroup::Video], None, None;
     GraphicsApi => "graphics_api", dropdown("Graphics API", super::graphics_api::CHOICES, 0),
-        [(SettingPanel::VideoAdvanced, 0)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoRenderer, 0)], [SettingsGroup::Video], None, None;
     VerboseLogging => "verbose_logging", toggle("Verbose logging", false),
         [(SettingPanel::GeneralAdvanced, 0)], [], None, None;
     RecordNetworkSession => "record_network_session", toggle("Record network session", false),

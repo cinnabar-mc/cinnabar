@@ -18,6 +18,13 @@ fn creator(index: usize) -> ServerRow {
     ServerRow::new(ServerGroup::Creator, index)
 }
 
+/// The sections the fixture lists; it has no directory.
+const LISTED: [ServerGroup; 3] = [
+    ServerGroup::Saved,
+    ServerGroup::Featured,
+    ServerGroup::Creator,
+];
+
 fn view() -> MenuView {
     let mut view = MenuView::new(true, "Fixture".into());
     view.featured = ["Experience", "Creator"]
@@ -234,7 +241,11 @@ fn server_list_collapsing_hides_only_its_rows_and_keeps_the_selected_details() {
             .iter()
             .any(|(a, _)| *a == MenuAction::SelectServer(saved(0)))
     );
-    assert!(after.iter().any(|(a, _)| *a == MenuAction::PlayFeatured(0)));
+    assert!(
+        after
+            .iter()
+            .any(|(a, _)| *a == MenuAction::PlayCatalog(featured(0)))
+    );
     assert_eq!(view.feeds.selected_server, Some(featured(0)));
 }
 
@@ -336,7 +347,7 @@ fn every_server_category_header_has_a_muted_grip_that_brightens_on_hover() {
     let mut view = view();
     std::sync::Arc::make_mut(&mut view.settings_options)
         .apply_server_list(ServerListAction::Toggle(ServerGroup::Saved));
-    for hovered in std::iter::once(None).chain(ServerGroup::ALL.into_iter().map(Some)) {
+    for hovered in std::iter::once(None).chain(LISTED.into_iter().map(Some)) {
         view.hovered = hovered.map(|group| MenuAction::ServerList(ServerListAction::Toggle(group)));
         let mut dot = 0.0;
         let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
@@ -351,7 +362,7 @@ fn every_server_category_header_has_a_muted_grip_that_brightens_on_hover() {
             .unwrap();
         });
         let fills = solids(&nodes);
-        for group in ServerGroup::ALL {
+        for group in LISTED {
             let action = MenuAction::ServerList(ServerListAction::Toggle(group));
             let headers: Vec<_> = hits.iter().filter(|(a, _)| *a == action).collect();
             assert_eq!(headers.len(), 1, "{group:?} keeps one click/drag target");
@@ -651,7 +662,7 @@ fn section_moves_show_only_while_the_keys_focus_that_header() {
                 .any(|(action, _)| matches!(action, MenuAction::StepServerGroup(..))),
             "a pointer drags the header instead"
         );
-        ServerGroup::ALL.map(|group| {
+        LISTED.map(|group| {
             let header = hits.iter().find(|(a, _)| *a == toggle(group)).unwrap().1;
             let dots = solids(&nodes).into_iter().filter(|(b, _)| {
                 b[1] >= header.min().y()

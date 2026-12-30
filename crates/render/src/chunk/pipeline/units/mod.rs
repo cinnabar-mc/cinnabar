@@ -137,11 +137,12 @@ impl TerrainUnitBatches {
         bits: Option<&wgpu::Buffer>,
     ) {
         if let Some(view) = self.views.get(&entity) {
-            for page in view.streams.iter().flat_map(|s| &s.pages) {
-                if let Some(bindings) = &page.masks {
-                    kernel.encode(device, encoder, bindings, bits.is_some(), page.count);
-                }
-            }
+            let pages = view
+                .streams
+                .iter()
+                .flat_map(|s| &s.pages)
+                .filter_map(|page| Some((page.masks.as_ref()?, page.count)));
+            kernel.encode_pages(device, encoder, bits.is_some(), pages);
         }
     }
 

@@ -207,8 +207,9 @@ impl SkinFaceDraws {
         self.instances.clear();
         let mut budget = SORTED_PER_FRAME;
         for (index, instance) in instances.iter().enumerate() {
-            let source = Source::resolve(frame, index, instance.texture_layer)
-                .filter(|_| shows_plain_texture(instance, &frame.rig.rasters))
+            let source = shows_plain_texture(instance, &frame.rig.rasters)
+                .then(|| Source::resolve(frame, index, instance.texture_layer))
+                .flatten()
                 .unwrap_or(Source::Model);
             let key = (instance.geometry_id, source);
             let faces = if let Some(sorted) = self.sorted.get(&key) {
@@ -382,20 +383,28 @@ impl SkinFaceDraws {
             .unwrap_or_default()
     }
 
+    /// Only reuse the artwork match while the same page stays bound in this pass.
     /// A page can finish uploading between publications of the same frame.
-    pub(super) fn splits(&self, span: &ActorDrawSpan, artwork: &GpuArtwork) -> bool {
+    pub(super) fn splits(
+        &self,
+        span: &ActorDrawSpan,
+        artwork: &GpuArtwork,
+        page_matches: &mut Option<bool>,
+    ) -> bool {
         if !self.span(span).iter().any(Option::is_some) {
             return false;
         }
         let Some(index) = usize::from(span.page).checked_sub(1) else {
             return true;
         };
-        let pages = self.pages.as_ref().and_then(Weak::upgrade);
-        pages
-            .as_ref()
-            .and_then(|pages| pages.get(index))
-            .zip(artwork.page(index))
-            .is_some_and(|(page, gpu)| gpu.matches_original(page))
+        *page_matches.get_or_insert_with(|| {
+            let pages = self.pages.as_ref().and_then(Weak::upgrade);
+            pages
+                .as_ref()
+                .and_then(|pages| pages.get(index))
+                .zip(artwork.page(index))
+                .is_some_and(|(page, gpu)| gpu.matches_original(page))
+        })
     }
 
     /// Adjacent instances with the same face ranges share a draw.
@@ -423,8 +432,9 @@ impl SkinFaceDraws {
         &'w self,
         pass: &mut TrackedRenderPass<'w>,
         span: &ActorDrawSpan,
-        solid: &'w RenderPipeline,
-        cutout: &'w RenderPipeline,
+        solid: phase::Resolved<'w>,
+        cutout: phase::Resolved<'w>,
+        bound: &mut Option<CachedRenderPipelineId>,
     ) {
         let Some(buffer) = &self.buffer else {
             return;
@@ -436,7 +446,7 @@ impl SkinFaceDraws {
                 if draws.peek().is_none() {
                     continue;
                 }
-                pass.set_render_pipeline(pipeline);
+                phase::bind_pipeline(pass, bound, pipeline);
                 for (indices, instances) in draws {
                     #[cfg(test)]
                     self.drawn

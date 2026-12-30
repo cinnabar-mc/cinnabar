@@ -340,6 +340,14 @@ impl ModUi {
         self.mod_panel.as_ref().is_some_and(ModPanel::painting)
     }
 
+    /// When each binding a closed panel still eases to its exit value settles, on the paint clock.
+    pub fn mod_panel_exit_ends(&self) -> impl Iterator<Item = f64> + '_ {
+        self.mod_panel
+            .iter()
+            .filter(|panel| panel.exiting())
+            .flat_map(|panel| panel.motion.transitions.ends())
+    }
+
     /// Embedded surfaces and live input must paint again.
     pub fn retained_panel(&self) -> Option<&ui_engine::engine::RetainedPaint> {
         let panel = self.mod_panel.as_ref()?;

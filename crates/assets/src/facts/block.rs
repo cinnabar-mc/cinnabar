@@ -29,6 +29,8 @@ pub const BUBBLE_COLUMN_IDENTIFIER: &str = "minecraft:bubble_column";
 pub const MUD_IDENTIFIER: &str = "minecraft:mud";
 /// The block that collides over the whole height of its column.
 pub const BORDER_IDENTIFIER: &str = "minecraft:border_block";
+/// The solid block that fills a section the client still waits for.
+pub const UNLOADED_SECTION_IDENTIFIER: &str = "minecraft:client_request_placeholder_block";
 /// The piston whose head wears the sticky art when its actor data does not say.
 pub const STICKY_PISTON_IDENTIFIER: &str = "minecraft:sticky_piston";
 

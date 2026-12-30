@@ -47,7 +47,11 @@ impl LocalPhysicsController {
         if !network_position.into_iter().all(f32::is_finite) || self.rewind_is_due() {
             return CorrectionShape::Replay;
         }
-        let Some(state) = self.state_after(correction_tick) else {
+        // A ridden tick cannot replay, but a correction that matches its record still confirms it.
+        let Some(state) = self
+            .state_after(correction_tick)
+            .or_else(|| self.recorded_after(correction_tick))
+        else {
             return CorrectionShape::Replay;
         };
         let current = [
@@ -191,14 +195,7 @@ pub fn settle_server_writes(
         .due_rewind()
         .and_then(|tick| run_due_rewind(ticker, physics, tick, world));
     if ticker.physics_is_authorized() {
-        for data in physics.take_actor_data() {
-            if let Some(edited) = physics.apply_server_movement_flags(data.tick, data.flags) {
-                physics.note_edit(edited, physics::Edit::Noted);
-            }
-            if let Some(dimensions) = data.dimensions {
-                physics.note_server_dimensions(dimensions);
-            }
-        }
+        physics.apply_actor_data();
     }
     outcome
 }

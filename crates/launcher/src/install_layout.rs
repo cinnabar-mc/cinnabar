@@ -334,6 +334,13 @@ impl InstallLayout {
             .join("artwork")
     }
 
+    /// The last public server directory, shown until a newer one arrives.
+    pub fn server_directory_cache(&self) -> PathBuf {
+        self.auth_cache()
+            .with_file_name("catalog-cache")
+            .join("servers.json")
+    }
+
     /// The public keys of NetherNet servers the player trusted.
     #[must_use]
     pub fn server_trust_file(&self) -> PathBuf {

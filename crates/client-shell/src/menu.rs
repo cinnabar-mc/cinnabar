@@ -36,6 +36,7 @@ mod presence_targets;
 mod reconnect;
 mod renderer;
 mod replays;
+mod restart;
 mod saved_servers;
 pub mod screen_focus;
 #[cfg(test)]
@@ -484,7 +485,7 @@ impl MenuRuntime {
             && matches!(
                 action,
                 MenuAction::PlaySaved(_)
-                    | MenuAction::PlayFeatured(_)
+                    | MenuAction::PlayCatalog(_)
                     | MenuAction::PlayRealm(_)
                     | MenuAction::PlayFriend(_)
                     | MenuAction::PlayLocalWorld(_)
@@ -603,11 +604,7 @@ impl MenuRuntime {
                     self.request_connect(address);
                 }
             }
-            MenuAction::PlayFeatured(index) => {
-                if let Some(server) = self.catalog.featured.get(index) {
-                    self.request_featured_connect(server.address.clone());
-                }
-            }
+            MenuAction::PlayCatalog(row) => self.request_catalog_connect(row),
             MenuAction::RealmMembership(action) => self.activate_realm_membership(action),
             MenuAction::LeaveRealmDialog(_) | MenuAction::ConfirmLeaveRealm(_) => {
                 self.activate_realm_leave(action)
@@ -747,6 +744,7 @@ impl MenuRuntime {
             MenuAction::SettingsStorage(action) => self.activate_storage(action),
             MenuAction::SettingsSupport(action) => self.activate_support(action),
             MenuAction::SettingsTransfer(action) => self.activate_settings_transfer(action),
+            MenuAction::SettingsRestart(action) => self.activate_restart(action),
             MenuAction::SettingsSection(section) => self.activate_settings_section(section),
             MenuAction::SettingsSearchSection(section) => {
                 self.focus_pointer(MenuAction::SettingsSection(section));
@@ -774,7 +772,6 @@ impl MenuRuntime {
             | MenuAction::SettingsResetKey(_)
             | MenuAction::SettingsMacroCommand(_)
             | MenuAction::SettingsResetChat
-            | MenuAction::SettingsAdvancedGraphics
             | MenuAction::TouchLayout(_)
             | MenuAction::EditTouchControls) => self.activate_settings(action),
             MenuAction::Respawn => {
@@ -882,6 +879,7 @@ impl MenuRuntime {
         self.stop_catalog();
         self.hold_join_for_sign_in();
         intent.auth_cache = self.launcher_auth_cache();
+        self.forget_placement();
         self.remember_retry_target(&intent);
         self.play.local_world_joined = false;
         self.play.intents.join = Some(intent);
@@ -922,6 +920,8 @@ use client_state::{JoinIntent, SessionStatus};
 
 #[cfg(test)]
 mod reconnect_tests;
+#[cfg(test)]
+mod server_directory_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

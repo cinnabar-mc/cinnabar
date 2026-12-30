@@ -562,11 +562,16 @@ impl EquipmentRuntime {
                 self.pending.push(mesh);
             }
         }
+        let geometry = bones
+            .bends
+            .then(|| self.folded_armor(&geometry))
+            .flatten()
+            .unwrap_or(geometry);
         let map = Arc::clone(
             self.worn
                 .armor_maps
                 .entry((body_geometry, geometry.rig))
-                .or_insert_with(|| bone_map(&geometry.names, &bones.names).into()),
+                .or_insert_with(|| geometry.on_body(&bones.names).into()),
         );
         let tint = binding.color_mask_rgb(item.dye_rgb).map_or(0, pack_tint);
         let posed = selected
@@ -710,11 +715,17 @@ impl EquipmentRuntime {
                 Arc::clone(
                     armor_maps
                         .entry((body_geometry, skeleton))
-                        .or_insert_with(|| bone_map(evaluated.bone_names, &bones.names).into()),
+                        .or_insert_with(|| {
+                            folded_armor::ArmorBones::authored(bone_map(
+                                evaluated.bone_names,
+                                &bones.names,
+                            ))
+                            .into()
+                        }),
                 )
             });
-            debug_assert_eq!(map.len(), evaluated.bone_names.len());
-            map.get(index).is_some_and(Option::is_some)
+            debug_assert_eq!(map.body.len(), evaluated.bone_names.len());
+            map.body.get(index).is_some_and(Option::is_some)
         };
         let owner_skeleton = actor_animation::attachment::OwnerSkeleton::body(
             &body.input.previous_bones,
