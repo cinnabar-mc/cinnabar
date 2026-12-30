@@ -524,9 +524,19 @@ fn configure_systems(app: &mut App, watching: bool) {
         Update,
         inventory::apply_inventory_requests
             .after(drive_mod)
+            .run_if(
+                |runtime: Option<Res<ModRuntime>>, deferred: Res<inventory::DeferredSelection>| {
+                    runtime.is_some() || deferred.pending()
+                },
+            )
             .before(crate::hotbar::flush_hotbar_selection),
     )
-    .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
+    .add_systems(
+        Update,
+        bindings::apply_binding_writes
+            .after(drive_mod)
+            .run_if(resource_exists::<ModRuntime>),
+    );
 }
 
 /// The mod frame begins before world reconciliation and the chat flush, whose teleports and lines

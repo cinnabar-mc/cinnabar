@@ -23,6 +23,7 @@ pub(crate) struct ActorUse {
 pub(super) fn prepare(
     context: &BlockUseContext,
     origin: &InteractionOriginSnapshot,
+    player: &client_state::PlayerRuntime,
     selection: &FrozenMiningSelection,
     pick: &FramePick,
     state: &gameplay::movement::UnsentSampleView,
@@ -55,19 +56,28 @@ pub(super) fn prepare(
     if matches!(refreshed.trimmed(state.position, reach), PickResult::Miss) {
         return None;
     }
-    let packet = protocol::use_actor_packet(protocol::ActorUseRequest {
-        actor_runtime_id: runtime_id,
-        action: protocol::ActorUseAction::Interact,
-        selected_slot: selection.slot,
-        selected_item: selection.item.clone(),
-        player_position: state.position,
-        hit_position: point,
-    })
+    let (hand, selected_item, decision) = gameplay::item_use::selection::actor_selection(
+        player,
+        stream.authority(),
+        actor,
+        selection,
+    );
+    let packet = protocol::use_actor_packet_in_hand(
+        protocol::ActorUseRequest {
+            actor_runtime_id: runtime_id,
+            action: protocol::ActorUseAction::Interact,
+            selected_slot: selection.slot,
+            selected_item,
+            player_position: state.position,
+            hit_position: point,
+        },
+        hand,
+    )
     .ok()?;
     Some(ActorUse {
         packet,
         actor_runtime_id: runtime_id,
-        decision: stream.authority().actor_use(actor, &selection.item),
+        decision,
         direction: pick.direction.to_array(),
         tick: state.tick.saturating_add(1),
         due,
@@ -125,6 +135,7 @@ pub(super) fn produce(
     context: &mut BlockUseContext,
     runtime: &mut BlockUseRuntime,
     movement: &mut MovementTicker,
+    player: &client_state::PlayerRuntime,
     selection: &FrozenMiningSelection,
     pick: &FramePick,
     state: &gameplay::movement::UnsentSampleView,
@@ -139,6 +150,7 @@ pub(super) fn produce(
     let Some(attempt) = prepare(
         context,
         &context.origin,
+        player,
         selection,
         pick,
         state,

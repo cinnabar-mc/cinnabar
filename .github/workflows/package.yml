@@ -129,6 +129,10 @@ jobs:
           persist-credentials: false
       - name: Resolve the downloadable artifact name
         run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" env macos "${{ matrix.arch }}" --version "${{ needs.prepare.outputs.version }}" >> "$GITHUB_ENV"
+      - name: Derive this build's release key
+        env:
+          CINNABAR_RELEASE_PROOF_KEY: ${{ secrets.CINNABAR_RELEASE_PROOF_KEY }}
+        run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-key.py"
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
@@ -303,6 +307,10 @@ jobs:
           persist-credentials: false
       - name: Resolve the downloadable artifact name
         run: python "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" env windows x86_64 --version "${{ needs.prepare.outputs.version }}" >> "$GITHUB_ENV"
+      - name: Derive this build's release key
+        env:
+          CINNABAR_RELEASE_PROOF_KEY: ${{ secrets.CINNABAR_RELEASE_PROOF_KEY }}
+        run: python "$GITHUB_WORKSPACE/release-tools/packaging/release-key.py"
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Restore Rust release build cache
@@ -495,6 +503,10 @@ jobs:
           python-version: '3.13'
       - name: Resolve the downloadable artifact name
         run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" env linux "${{ matrix.arch }}" --version "${{ needs.prepare.outputs.version }}" >> "$GITHUB_ENV"
+      - name: Derive this build's release key
+        env:
+          CINNABAR_RELEASE_PROOF_KEY: ${{ secrets.CINNABAR_RELEASE_PROOF_KEY }}
+        run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-key.py"
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Restore Rust release build cache
@@ -623,6 +635,15 @@ jobs:
           ref: ${{ needs.prepare.outputs.ref }}
           persist-credentials: false
           path: source
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-tools
+          persist-credentials: false
+      - name: Derive this build's release key
+        env:
+          CINNABAR_RELEASE_PROOF_KEY: ${{ secrets.CINNABAR_RELEASE_PROOF_KEY }}
+        run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-key.py"
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
@@ -732,6 +753,10 @@ jobs:
           persist-credentials: false
       - name: Resolve the downloadable artifact name
         run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" env ios arm64 --version "${{ needs.prepare.outputs.version }}" >> "$GITHUB_ENV"
+      - name: Derive this build's release key
+        env:
+          CINNABAR_RELEASE_PROOF_KEY: ${{ secrets.CINNABAR_RELEASE_PROOF_KEY }}
+        run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-key.py"
       - name: Install the pinned Rust toolchain and the iOS target
         run: |
           rustup toolchain install

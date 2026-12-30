@@ -59,8 +59,15 @@ pub fn item_stack_request_packet(
     item_stack_request_packet_filtered(request_id, actions, &[])
 }
 
-/// Text an anvil rename carries for server-side filtering.
+/// Text a filtered request carries for server-side processing.
 pub const MAX_FILTER_STRINGS: usize = 4;
+
+/// Which screen's text processing a filtered request asks the server to run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterTextOrigin {
+    AnvilText,
+    CartographyText,
+}
 
 /// Like [`item_stack_request_packet`], with the anvil-text strings a
 /// craft-optional action's filter index points into.
@@ -70,17 +77,29 @@ pub fn item_stack_request_packet_filtered(
     filter_strings: &[String],
 ) -> Result<crate::Packet, InventoryPacketError> {
     Ok(crate::Packet::new(ItemStackRequest {
-        requests: vec![encode_request(request_id, actions, filter_strings)?],
+        requests: vec![encode_request(
+            request_id,
+            actions,
+            filter_strings,
+            FilterTextOrigin::AnvilText,
+        )?],
     }))
 }
 
 /// Builds the native request vector without combining actions or filtering text across requests.
 pub fn item_stack_request_batch<'a>(
-    requests: impl IntoIterator<Item = (i32, &'a [StackRequestAction], &'a [String])>,
+    requests: impl IntoIterator<
+        Item = (
+            i32,
+            &'a [StackRequestAction],
+            &'a [String],
+            FilterTextOrigin,
+        ),
+    >,
 ) -> Result<Option<crate::Packet>, InventoryPacketError> {
     let requests = requests
         .into_iter()
-        .map(|(id, actions, strings)| encode_request(id, actions, strings))
+        .map(|(id, actions, strings, origin)| encode_request(id, actions, strings, origin))
         .collect::<Result<Vec<_>, _>>()?;
     Ok((!requests.is_empty()).then(|| crate::Packet::new(ItemStackRequest { requests })))
 }
@@ -90,6 +109,7 @@ fn encode_request(
     request_id: i32,
     actions: &[StackRequestAction],
     filter_strings: &[String],
+    origin: FilterTextOrigin,
 ) -> Result<ItemStackRequestPacketData, InventoryPacketError> {
     if filter_strings.len() > MAX_FILTER_STRINGS {
         return Err(InventoryPacketError::InvalidStackRequestActionCount(
@@ -144,7 +164,10 @@ fn encode_request(
         strings_to_filter_origin: if filter_strings.is_empty() {
             TextProcessingEventOrigin::Unknown
         } else {
-            TextProcessingEventOrigin::AnvilText
+            match origin {
+                FilterTextOrigin::AnvilText => TextProcessingEventOrigin::AnvilText,
+                FilterTextOrigin::CartographyText => TextProcessingEventOrigin::CartographyText,
+            }
         },
     })
 }

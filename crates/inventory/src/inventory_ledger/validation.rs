@@ -38,7 +38,10 @@ impl PlayerInventoryLedger {
                 equipment_admission(facts, stack.network_id).armor == Some(slot),
             )),
             Cell::Offhand => {
-                (equipment_admission(facts, stack.network_id).offhand != Some(true)).then_some(0)
+                // The experiment widens direct placement, not shift-click auto-equipping.
+                (!self.offhand_parity()
+                    && equipment_admission(facts, stack.network_id).offhand != Some(true))
+                .then_some(0)
             }
             Cell::Storage(slot) => match self
                 .window_kind()

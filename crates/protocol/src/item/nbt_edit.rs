@@ -12,9 +12,11 @@ mod trim;
 pub use trim::{apply_item_trim, item_trim};
 
 use super::{
-    compound_field, decode_extra_nbt, read_i32_le, read_u8, read_u16_le, root_tag, skip_le_payload,
+    compound_field, decode_extra_nbt, map::DISPLAY_PLAYERS, read_i32_le, read_u8, read_u16_le,
+    root_tag, skip_le_payload,
 };
 
+const TAG_BYTE: u8 = 1;
 const TAG_SHORT: u8 = 2;
 const TAG_INT: u8 = 3;
 const TAG_STRING: u8 = 8;
@@ -37,6 +39,8 @@ pub struct ItemNbtEdit {
     pub custom_name: Option<Option<String>>,
     /// `display.FilteredName`; a new unfiltered name removes the old filtered value.
     pub filtered_custom_name: Option<Option<String>>,
+    /// Marks a map as one that shows players; `false` leaves it as it is.
+    pub map_displays_players: bool,
 }
 
 /// Item properties used for anvil edits, without tooltip limits or level conversion.
@@ -253,6 +257,9 @@ pub fn edit_item_extra(extra_data: &[u8], edit: &ItemNbtEdit) -> Option<Arc<[u8]
             b"RepairCost",
             Some((TAG_INT, cost.to_le_bytes().to_vec())),
         );
+    }
+    if edit.map_displays_players {
+        set_entry(&mut entries, DISPLAY_PLAYERS, Some((TAG_BYTE, vec![1])));
     }
     if let Some(enchantments) = &edit.enchantments {
         let list = (!enchantments.is_empty())
@@ -484,6 +491,20 @@ mod tests {
             &edit_item_extra(&extra, &ItemNbtEdit::default()).unwrap()[..],
             &extra[..]
         );
+    }
+
+    #[test]
+    fn marking_a_map_keeps_its_other_data() {
+        let edit = ItemNbtEdit {
+            map_displays_players: true,
+            ..ItemNbtEdit::default()
+        };
+        for extra in [named_sword(), Vec::new()] {
+            let marked = edit_item_extra(&extra, &edit).unwrap();
+            assert!(crate::item_map_displays_players(&marked));
+            assert_eq!(item_custom_name(&marked), item_custom_name(&extra));
+            assert_eq!(edit_item_extra(&marked, &edit), Some(marked.clone()));
+        }
     }
 
     #[test]

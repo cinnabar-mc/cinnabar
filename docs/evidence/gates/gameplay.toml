@@ -111,6 +111,14 @@ summary = "Boats and rafts take the liquid hit even over blocks whose own use de
 closes_when = "Those blocks win the hit and boat use is predicted."
 
 [[gap]]
+id = "gameplay-offhand-parity"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/plan.rs", "crates/gameplay/src/item_use/selection.rs", "crates/protocol/src/interaction.rs", "docs/reference/held-block-placement.md"]
+summary = "Experimental off-hand use lacks a matched retail comparison of transaction bytes, hand priority, ordering, timing and corrections for placement, actor interactions and sustained uses."
+closes_when = "Matched retail and Cinnabar inputs agree on both hands, resulting slots, corrections and packet sequences with the toggle on and off."
+
+[[gap]]
 id = "gameplay-suspended-item-uses"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -146,9 +154,17 @@ closes_when = "Both comparisons pass."
 id = "gameplay-planting"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/gameplay/src/placement_support.rs"]
-summary = "Planting on undeclared solid blocks and legacy names such as grass is incomplete, without matched planting or eating captures."
-closes_when = "Both work and match captures."
+paths = ["crates/gameplay/src/block_use/seed.rs", "crates/gameplay/src/placement_support.rs"]
+summary = "Planting on undeclared surfaces with unresolved face support or unresolved legacy target names still waits for the server."
+closes_when = "The remaining support and legacy target cases work, and planting and eating match retail captures."
+
+[[gap]]
+id = "gameplay-seed-stack-prediction"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/plan.rs"]
+summary = "Planting, refused clicks, interactive block precedence and held use with the crop block on the seed stack lack a matched retail comparison."
+closes_when = "Packet bodies, order, timing and visible cells match retail for these seed stacks."
 
 [[gap]]
 id = "gameplay-placement-families"
@@ -506,6 +522,30 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/screen_actions.rs", "crates/ui-screens/src/container_actions.rs"]
 summary = "Items a result take consumes and the loom's free pattern list are provisional, and the client builds no loom result data."
 closes_when = "Native rules and results replace them."
+
+[[gap]]
+id = "gameplay-cartography-map-data"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/screen_recipes.rs", "crates/protocol/src/world/block_side.rs"]
+summary = "The cartography table offers to zoom out a map already at the largest scale and to change a map whose data has not arrived, because received map scale and lock state are not kept."
+closes_when = "The table reads both from received map data and refuses the same crafts as retail."
+
+[[gap]]
+id = "gameplay-cartography-placeholder"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/presentation/publish/recipes.rs"]
+summary = "The cartography name box labels an unnamed locator or explorer map with its plain item name."
+closes_when = "The placeholder follows the map's own description."
+
+[[gap]]
+id = "gameplay-cartography-retail"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/screen_recipes.rs", "crates/client-ui/src/ui_runtime/cartography.rs"]
+summary = "Cartography requests, name edits and predicted results have no packet comparison with the retail client."
+closes_when = "The same crafts match a retail capture."
 
 [[gap]]
 id = "gameplay-crafting-extra-results"

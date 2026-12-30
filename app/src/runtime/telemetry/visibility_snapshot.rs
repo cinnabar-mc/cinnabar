@@ -4,10 +4,10 @@ use render_scene::VisibilityDiagnosticsInput;
 /// Excludes a retained startup witness after normal play stops collecting visibility evidence.
 pub(super) fn active_snapshot(
     input: &VisibilityDiagnosticsInput,
-    snapshot: VisibilityDiagnosticSnapshot,
+    snapshot: impl FnOnce() -> VisibilityDiagnosticSnapshot,
 ) -> VisibilityDiagnosticSnapshot {
     if input.enabled() {
-        snapshot
+        snapshot()
     } else {
         VisibilityDiagnosticSnapshot::default()
     }
@@ -25,10 +25,14 @@ mod tests {
         };
         let mut input = VisibilityDiagnosticsInput::new(false);
         input.set_startup_probe_enabled(true);
-        assert_eq!(active_snapshot(&input, witness), witness);
+        assert_eq!(active_snapshot(&input, || witness), witness);
 
         input.set_startup_probe_enabled(false);
-        assert_eq!(active_snapshot(&input, witness).frame_generation, 0);
+        assert_eq!(
+            active_snapshot(&input, || panic!("inactive probe read the render snapshot"))
+                .frame_generation,
+            0
+        );
     }
 
     #[test]
@@ -40,6 +44,6 @@ mod tests {
         let mut input = VisibilityDiagnosticsInput::new(true);
         input.set_startup_probe_enabled(true);
         input.set_startup_probe_enabled(false);
-        assert_eq!(active_snapshot(&input, witness), witness);
+        assert_eq!(active_snapshot(&input, || witness), witness);
     }
 }

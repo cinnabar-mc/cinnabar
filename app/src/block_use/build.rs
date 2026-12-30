@@ -2,13 +2,14 @@
 
 use super::*;
 use gameplay::{
+    block_use::MainMiss,
     mining::FrozenMiningSelection,
     movement::{MiningEffects, UnsentSampleView},
 };
 
 /// Current target and movement facts for one immediate build call.
 pub(crate) struct BuildInput {
-    observed: FrozenBlockObservation,
+    targets: gameplay::block_use::UseTargets,
     pub state: UnsentSampleView,
     pub trigger: ItemUseTrigger,
     pub due: std::time::Duration,
@@ -18,6 +19,9 @@ pub(crate) struct BuildInput {
 
 /// A proposal freezes selection, placement and inventory effects before its first send.
 struct BuildPlan {
+    observed: FrozenBlockObservation,
+    hand: protocol::ItemUseHand,
+    main_miss: Option<gameplay::block_use::MainMiss>,
     server_selection: FrozenMiningSelection,
     inventory_revision: u64,
     resolved: UsePlan,
@@ -31,7 +35,7 @@ struct BuildPlan {
 impl BuildInput {
     /// Groups the current press facts for shared prediction and transport admission.
     pub(super) fn new(
-        observed: FrozenBlockObservation,
+        targets: gameplay::block_use::UseTargets,
         state: UnsentSampleView,
         trigger: ItemUseTrigger,
         due: std::time::Duration,
@@ -39,7 +43,7 @@ impl BuildInput {
         view: LocalViewPose,
     ) -> Self {
         Self {
-            observed,
+            targets,
             state,
             trigger,
             due,
@@ -56,21 +60,102 @@ fn prepare(
     runtime: &mut BlockUseRuntime,
     item_use: &mut client_interaction::item_use::ItemUseRuntime,
     movement: &MovementTicker,
-    attempt: &mut BuildInput,
+    attempt: &BuildInput,
 ) -> Option<sim::CollisionQuery<BuildPlan>> {
-    let mut observed = attempt.observed.clone();
+    if attempt.targets.primary.is_none() {
+        let server = &attempt.targets.for_offhand()?.selection;
+        let secondary = gameplay::item_use::selection::fallback_selection(
+            player_runtime,
+            context.client_world.stream()?.authority(),
+            server,
+        )?;
+        let revision = context
+            .ui
+            .inventory_ledger(player_runtime)
+            .authoritative_slot_revision(server.slot)
+            .unwrap_or(0);
+        let main = runtime.inventory.selection(server, revision);
+        let mut only = prepare_hand(
+            player_runtime,
+            context,
+            runtime,
+            item_use,
+            movement,
+            attempt,
+            Some(secondary),
+        )?;
+        only.value.main_miss = Some(MainMiss::Air(main));
+        return Some(only);
+    }
+    let main = prepare_hand(
+        player_runtime,
+        context,
+        runtime,
+        item_use,
+        movement,
+        attempt,
+        None,
+    )?;
+    let Some(secondary) = main.value.resolved.fallback_hand(
+        player_runtime,
+        context.client_world.stream()?.authority(),
+        &attempt.targets.primary.as_ref()?.selection,
+    ) else {
+        return Some(main);
+    };
+    if let Some(mut fallback) = prepare_hand(
+        player_runtime,
+        context,
+        runtime,
+        item_use,
+        movement,
+        attempt,
+        Some(secondary),
+    ) && fallback.value.resolved.handles_press()
+        && let Ok(identity) = main.identity.merge(&fallback.identity)
+    {
+        fallback.identity = identity;
+        fallback.value.main_miss = Some(MainMiss::Block(
+            Box::new(main.value.observed),
+            main.value.block_network_id,
+        ));
+        return Some(fallback);
+    }
+    Some(main)
+}
+
+/// Re-evaluates item-specific placement, cooldown and world evidence for the chosen hand.
+fn prepare_hand(
+    player_runtime: &client_state::PlayerRuntime,
+    context: &BlockUseContext,
+    runtime: &mut BlockUseRuntime,
+    item_use: &mut client_interaction::item_use::ItemUseRuntime,
+    movement: &MovementTicker,
+    attempt: &BuildInput,
+    secondary: Option<(FrozenMiningSelection, u64)>,
+) -> Option<sim::CollisionQuery<BuildPlan>> {
+    let mut observed = match &secondary {
+        Some(_) => attempt.targets.for_offhand(),
+        None => attempt.targets.primary.as_ref(),
+    }?
+    .clone();
     let state = &attempt.state;
     let tick = state.tick.saturating_add(1);
     let stream = context.client_world.stream()?;
-    let server_selection = observed.selection.clone();
-    let inventory_revision = context
-        .ui
-        .inventory_ledger(player_runtime)
-        .authoritative_slot_revision(server_selection.slot)
-        .unwrap_or(0);
-    observed.selection = runtime
-        .inventory
-        .selection(&server_selection, inventory_revision);
+    let (hand, server_selection, inventory_revision) =
+        if let Some((selection, revision)) = secondary {
+            observed.selection = runtime.inventory.offhand_selection(&selection, revision);
+            (protocol::ItemUseHand::Offhand, selection, revision)
+        } else {
+            let selection = observed.selection.clone();
+            let revision = context
+                .ui
+                .inventory_ledger(player_runtime)
+                .authoritative_slot_revision(selection.slot)
+                .unwrap_or(0);
+            observed.selection = runtime.inventory.selection(&selection, revision);
+            (protocol::ItemUseHand::Mainhand, selection, revision)
+        };
     item_use.synchronize(context.ui.session_id());
     let cooldown = stream
         .authority()
@@ -141,10 +226,12 @@ fn prepare(
             )
         })
         .flatten();
-    attempt.observed = observed;
     Some(sim::CollisionQuery {
         identity,
         value: BuildPlan {
+            observed,
+            hand,
+            main_miss: None,
             server_selection,
             inventory_revision,
             resolved,
@@ -186,7 +273,7 @@ pub(crate) fn advance(
     }
     let plan = &plan.value;
     let resolved = &plan.resolved;
-    let observed = &attempt.observed;
+    let observed = &plan.observed;
     let state = &attempt.state;
     let trigger = attempt.trigger;
     let due = attempt.due;
@@ -204,6 +291,11 @@ pub(crate) fn advance(
     {
         runtime.clear_press();
         return false;
+    }
+    // Neither hand can use what was hit, so the press stays an ordinary miss.
+    if matches!(plan.main_miss, Some(MainMiss::Air(_))) && !resolved.handles_press() {
+        runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
+        return true;
     }
     if trigger == ItemUseTrigger::SimulationTick && !resolved.repeats_while_held {
         runtime.record(trigger, due, tick, LocalUse::Nothing, false, clock);
@@ -242,6 +334,7 @@ pub(crate) fn advance(
     let mut before_swing = swings.clone();
     let packets = use_packets(
         (observed, plan.block_network_id),
+        plan.main_miss.as_ref(),
         state.position,
         trigger,
         resolved.outcome,
@@ -292,6 +385,7 @@ pub(crate) fn advance(
             .authority()
             .item_use_profile(observed.selection.item.network_id());
         if item_use.start_use_on(
+            plan.hand,
             observed.selection.clone(),
             profile.ticks.unwrap_or_default(),
             profile.movement,
@@ -316,11 +410,14 @@ pub(crate) fn advance(
         item_use.start_cooldown(cooldown, tick);
     }
     if let Some(change) = &plan.change {
-        player_runtime
-            .inventory
-            .ledger_mut()
-            .settle_use_slot_change(plan.server_selection.slot, plan.inventory_revision, change);
-        runtime.inventory.commit(
+        player_runtime.inventory.ledger_mut().settle_hand_change(
+            plan.hand,
+            plan.server_selection.slot,
+            plan.inventory_revision,
+            change,
+        );
+        runtime.inventory.commit_hand(
+            plan.hand,
             plan.server_selection.clone(),
             plan.inventory_revision,
             change.clone(),

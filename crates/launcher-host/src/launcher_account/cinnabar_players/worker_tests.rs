@@ -41,6 +41,7 @@ fn a_lookup_answer_publishes_without_roster_churn() {
             "jsonrpc":"2.0", "id":request["id"], "result": {
                 "schema_version":1, "resolved":["11"], "cinnabar":["11"],
                 "contributors":["11"],
+                "unverified":["11"],
                 "cache_ttl_ms": CINNABAR_API_CACHE_TTL_MS
             }
         }))
@@ -65,7 +66,9 @@ fn a_lookup_answer_publishes_without_roster_churn() {
         .unwrap();
     let published = test_time::wait_until(Duration::from_secs(3), || {
         let snapshot = shared.lock().unwrap();
-        snapshot.cinnabar_players.contains("11") && snapshot.cinnabar_contributors.contains("11")
+        snapshot.cinnabar_players.contains("11")
+            && snapshot.cinnabar_contributors.contains("11")
+            && snapshot.cinnabar_unverified.contains("11")
     });
     drop(sender);
     worker.join().unwrap();

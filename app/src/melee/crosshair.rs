@@ -8,7 +8,9 @@ use client_presentation::{
     local_player::InteractionOriginSnapshot,
 };
 use client_world::Observed;
-use gameplay::melee::{ActorHit, Crosshair, TargetRange, classify, pick_actor_by, pick_distance};
+use gameplay::melee::{
+    ActorHit, Crosshair, TargetRange, classify, pick_distance, pick_observed_actors,
+};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 use std::{ops::Range, sync::Arc};
 
@@ -51,7 +53,6 @@ pub(super) fn capture_identity(context: &MeleeContext) -> [u64; 2] {
 struct FrameActor {
     identity: ActorLifetimeId,
     boxes: Range<usize>,
-    capture: Option<protocol::capture::PickState>,
 }
 
 /// Published picking inputs contain no hit, classification or admission result.
@@ -63,6 +64,8 @@ struct Frame {
     position_authority: PositionAuthorityGeneration,
     completed: bool,
     actors: Vec<FrameActor>,
+    /// Indexed like `actors` only while tracing. Ordinary picks never copy diagnostic payloads.
+    actor_captures: Vec<protocol::capture::PickState>,
     index: HashMap<u64, usize, RandomState>,
     boxes: Vec<Observed<([f32; 3], [f32; 3])>>,
     assisted: Option<AimAssistTarget>,
@@ -110,6 +113,7 @@ impl Frame {
             self.publish_actors(stream, context.network.pick_trace().map(AsRef::as_ref));
         } else {
             self.actors.clear();
+            self.actor_captures.clear();
             self.index.clear();
             self.boxes.clear();
         }
@@ -127,32 +131,48 @@ impl Frame {
             state.applied_sequence = trace.packet_sequence(stream.committed_sequence());
             Some(state)
         });
-        self.actors.clear();
-        self.index.clear();
+        self.actor_captures.clear();
         self.boxes.clear();
         let world = stream.authority();
+        let mut count = 0;
+        let mut changed = false;
         for actor in world.remote_actors() {
             let start = self.boxes.len();
             self.boxes.extend(world.pick_hit_boxes(actor));
-            self.actors.push(FrameActor {
+            let retained = FrameActor {
                 identity: world.actor_lifetime(actor.runtime_id).unwrap(),
                 boxes: start..self.boxes.len(),
-                capture: self.capture.map(|mut state| {
-                    let trace = trace.expect("capture publication");
-                    state.target = actor.runtime_id;
-                    state.last_movement_sequence = trace.packet_sequence(actor.movement_revision);
-                    (
-                        state.previous_position,
-                        state.current_position,
-                        state.interpolation_steps,
-                    ) = world.pick_motion(actor);
-                    state
-                }),
-            });
+            };
+            // Only the runtime ID order determines the index. Refresh even a reused ID's
+            // lifetime, boxes and motion on every publication.
+            if let Some(slot) = self.actors.get_mut(count) {
+                changed |= slot.identity.runtime_id != actor.runtime_id;
+                *slot = retained;
+            } else {
+                self.actors.push(retained);
+                changed = true;
+            }
+            count += 1;
+            if let Some(mut state) = self.capture {
+                let trace = trace.expect("capture publication");
+                state.target = actor.runtime_id;
+                state.last_movement_sequence = trace.packet_sequence(actor.movement_revision);
+                (
+                    state.previous_position,
+                    state.current_position,
+                    state.interpolation_steps,
+                ) = world.pick_motion(actor);
+                self.actor_captures.push(state);
+            }
         }
         if let Some(trace) = trace {
             trace.retire(stream.committed_sequence());
         }
+        if !changed && count == self.actors.len() {
+            return;
+        }
+        self.actors.truncate(count);
+        self.index.clear();
         self.index.extend(
             self.actors
                 .iter()
@@ -398,22 +418,19 @@ fn resolve_frame(
     let actor_reach = reach.actor;
     let attack_reach = reach.attack;
     let origin = ray.origin().to_array();
-    let eligible = |identity: ActorLifetimeId| {
-        world.actor(identity.runtime_id).filter(|actor| {
-            world.actor_lifetime(identity.runtime_id) == Some(identity)
-                && !actor.status.dead
-                && identity.runtime_id != stream.local_player_runtime_id()
-                && world.ride_allows_pick(actor)
-                && gameplay::melee::actor_is_pickable(actor)
-        })
+    let eligible = |actor: &client_world::ActorSnapshot, identity: ActorLifetimeId| {
+        world.actor_lifetime(identity.runtime_id) == Some(identity)
+            && !actor.status.dead
+            && identity.runtime_id != stream.local_player_runtime_id()
+            && world.ride_allows_pick(actor)
     };
     let normal = || {
-        pick_actor_by(
-            frame
-                .actors
-                .iter()
-                .filter_map(|actor| eligible(actor.identity)),
-            |actor| frame.hit_boxes(actor.runtime_id),
+        pick_observed_actors(
+            frame.actors.iter().filter_map(|saved| {
+                let actor = world.actor(saved.identity.runtime_id)?;
+                Some((actor, frame.boxes[saved.boxes.clone()].iter().copied()))
+            }),
+            |actor| eligible(actor, frame.actors[frame.index[&actor.runtime_id]].identity),
             origin,
             ray.direction().to_array(),
             actor_reach,
@@ -423,10 +440,16 @@ fn resolve_frame(
     let mut assisted_actor = false;
     let actor = match frame.assisted {
         Some(target) => match target.kind {
-            TargetKind::Actor(identity) => eligible(identity)
+            TargetKind::Actor(identity) => world
+                .actor(identity.runtime_id)
                 .filter(|actor| {
-                    world.camera_aim_assist_eligible(actor) == Some(true)
-                        && frame.actors.iter().any(|actor| actor.identity == identity)
+                    eligible(actor, identity)
+                        && gameplay::melee::actor_is_pickable(actor)
+                        && world.camera_aim_assist_eligible(actor) == Some(true)
+                        && frame
+                            .index
+                            .get(&identity.runtime_id)
+                            .is_some_and(|&index| frame.actors[index].identity == identity)
                         && target.within_pick_range(ray.origin(), actor_reach as f32)
                         && frame
                             .hit_boxes(actor.runtime_id)
@@ -533,8 +556,7 @@ fn resolve_frame(
             state.direction = ray.direction().to_array();
             state.assisted = assisted_actor;
             if let Crosshair::Actor(hit) = crosshair {
-                let retained = &frame.actors[frame.index[&hit.runtime_id]];
-                let actor_state = retained.capture.expect("capture actor publication");
+                let actor_state = &frame.actor_captures[frame.index[&hit.runtime_id]];
                 state.target = actor_state.target;
                 state.previous_position = actor_state.previous_position;
                 state.current_position = actor_state.current_position;

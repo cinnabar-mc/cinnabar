@@ -48,6 +48,14 @@ const WOLF_ARMOR_IDENTIFIER: &str = "minecraft:wolf_armor";
 
 /// Native filled-map identity used for session admission outside the retail census.
 pub const FILLED_MAP_IDENTIFIER: &str = "minecraft:filled_map";
+/// Canonical empty-map identity used by cartography table recipes.
+pub const EMPTY_MAP_IDENTIFIER: &str = super::VanillaItem::EmptyMap.identifier();
+/// Canonical paper identity used by cartography table recipes.
+pub const PAPER_IDENTIFIER: &str = "minecraft:paper";
+/// Canonical compass identity used by cartography table recipes.
+pub const COMPASS_IDENTIFIER: &str = super::VanillaItem::Compass.identifier();
+/// Canonical glass-pane identity used by cartography map locking.
+pub const GLASS_PANE_IDENTIFIER: &str = "minecraft:glass_pane";
 /// Canonical empty bucket identity; legacy filled variants carry nonzero metadata.
 pub const EMPTY_BUCKET_IDENTIFIER: &str = "minecraft:bucket";
 /// Canonical block-item identity whose placement targets water sources.

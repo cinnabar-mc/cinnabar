@@ -28,10 +28,12 @@ impl UiRuntime {
         } else {
             changed |= self.session.screen.inventory.is_some()
                 || self.session.screen.search_focused
-                || self.session.screen.anvil_focused;
+                || self.session.screen.anvil_focused
+                || self.session.screen.cartography_focused;
             self.session.screen.inventory = None;
             self.session.screen.search_focused = false;
             self.session.screen.anvil_focused = false;
+            self.session.screen.cartography_focused = false;
         }
         if self.session.screen.furnace.is_none()
             && let Some(kind) = player

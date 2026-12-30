@@ -80,6 +80,8 @@ pub struct ActorFrameInput {
     pub predicted_eye: Option<[f32; 3]>,
     pub predicted_feet: Option<[f32; 3]>,
     pub local_equipment: std::sync::Arc<crate::presentation::equipment::ActorEquipmentInput>,
+    /// The local use belongs to the off hand, so the main item stays idle.
+    pub uses_offhand: bool,
     /// Applied after the actor tick, so readiness poses the hand final preparation draws.
     /// Supplied only while that hand shows; see [`ActorFramePublication::shows_local_hand`].
     pub swing_progress: Option<LocalSwingFrame>,

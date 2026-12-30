@@ -118,12 +118,15 @@ impl UiPresentationRuntime {
     ) -> Vec<nametags::NametagAnchor> {
         self.nametags.nametag_bounds.finish_frame();
         if tracing::enabled!(tracing::Level::DEBUG) {
-            let badges = anchors.iter().filter(|tag| tag.cinnabar_badge).count();
+            let badges = anchors
+                .iter()
+                .filter(|tag| tag.cinnabar_badge.is_some())
+                .count();
             let previous = self
                 .nametags
                 .nametag_anchors
                 .iter()
-                .filter(|tag| tag.cinnabar_badge)
+                .filter(|tag| tag.cinnabar_badge.is_some())
                 .count();
             if (anchors.len(), badges) != (self.nametags.nametag_anchors.len(), previous) {
                 tracing::debug!(

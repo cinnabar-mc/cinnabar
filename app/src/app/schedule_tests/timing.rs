@@ -35,6 +35,40 @@ fn main_stages(scope: impl Fn(StageScope) -> bool) -> Vec<RuntimeStage> {
 }
 
 #[test]
+fn ordinary_play_attributes_the_final_update_flush_but_not_post_update() {
+    use bevy::prelude::{Commands, World};
+    #[derive(Resource, Default)]
+    struct Seen(Vec<Option<RuntimeStage>>);
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .init_resource::<Seen>()
+        .add_message::<WindowOccluded>();
+    configure_client_frame_schedule(&mut app);
+    install(&mut app, RuntimeStageProfiler::for_gameplay(false, None));
+    app.add_systems(
+        Update,
+        (|mut commands: Commands| {
+            commands.queue(|world: &mut World| {
+                let section = world.resource::<UpdateSections>().open();
+                world.resource_mut::<Seen>().0.push(section);
+            });
+        })
+        .after(ClientFrameSet::UiPublication),
+    )
+    .add_systems(
+        PostUpdate,
+        |sections: Res<UpdateSections>, mut seen: ResMut<Seen>| {
+            seen.0.push(sections.open());
+        },
+    );
+    app.update();
+    assert_eq!(
+        app.world().resource::<Seen>().0,
+        [Some(RuntimeStage::UpdateMaintenance), None]
+    );
+}
+
+#[test]
 fn every_frame_set_runs_in_its_named_section() {
     #[derive(Resource, Default)]
     struct Seen(Vec<(ClientFrameSet, Option<RuntimeStage>)>);

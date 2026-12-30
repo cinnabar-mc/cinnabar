@@ -411,6 +411,9 @@ impl PhysicsCollisionRegistries {
                 if shapes.flags.contains(assets::block_shapes::ShapeFlags::AIR) {
                     registry.set_air_runtime_id(id);
                 }
+                if record.name.as_ref() == assets::facts::block::UNLOADED_SECTION_IDENTIFIER {
+                    registry.set_unloaded_section_runtime_id(id);
+                }
             }
             if record.name.as_ref() != RESERVED_BLOCK_NAME {
                 let key = protocol::block_name_sort_key(&record.name);

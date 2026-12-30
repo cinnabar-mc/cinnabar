@@ -26,21 +26,77 @@ fn the_environment_overrides_indirect_validation() {
         }
         return;
     }
-    let module = module_path!().split_once("::").unwrap().1;
-    let test = format!("{module}::the_environment_overrides_indirect_validation");
     for value in ["0", "1"] {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &test])
-            .env(CHILD, value)
-            .env("WGPU_VALIDATION_INDIRECT_CALL", value)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{value}: {stdout}"
+        run_in_child(
+            "the_environment_overrides_indirect_validation",
+            [
+                (CHILD, Some(value)),
+                ("WGPU_VALIDATION_INDIRECT_CALL", Some(value)),
+            ],
         );
     }
+}
+
+/// Reruns one test of this module with each variable set, or removed for `None`.
+fn run_in_child(test: &str, variables: [(&str, Option<&str>); 2]) {
+    let module = module_path!().split_once("::").unwrap().1;
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", &format!("{module}::{test}")]);
+    for (name, value) in variables {
+        match value {
+            Some(value) => child.env(name, value),
+            None => child.env_remove(name),
+        };
+    }
+    let output = child.output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{variables:?}: {stdout}"
+    );
+}
+
+/// Without Mailbox, the no-tearing VSync choice falls back to Immediate and tears.
+#[cfg(target_os = "macos")]
+#[test]
+fn metal_offers_mailbox_unless_asynchronous_presentation_is_disabled() {
+    const CHILD: &str = "CINNABAR_TEST_ASYNC_PRESENT_CHILD";
+    if !wgpu::hal::metal::display_link_delivery_supported() {
+        eprintln!("missing fixture: asynchronous Metal presentation requires macOS 14");
+        return;
+    }
+    let Ok(expected) = std::env::var(CHILD) else {
+        for (value, expected) in [(None, "1"), (Some("1"), "1"), (Some("0"), "0")] {
+            run_in_child(
+                "metal_offers_mailbox_unless_asynchronous_presentation_is_disabled",
+                [(CHILD, Some(expected)), ("CINNABAR_ASYNC_PRESENT", value)],
+            );
+        }
+        return;
+    };
+    let settings = WgpuSettings::default();
+    let metal = instance(Backend::Metal, &settings, wgpu::Dx12Compiler::Fxc, None);
+    let layer = objc2_quartz_core::CAMetalLayer::new();
+    let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+        objc2::rc::Retained::as_ptr(&layer).cast_mut().cast(),
+    );
+    // SAFETY: `layer` is a live CAMetalLayer that outlives the surface.
+    let surface = unsafe { metal.create_surface_unsafe(target) }.unwrap();
+    let adapter = bevy::tasks::block_on(metal.request_adapter(&wgpu::RequestAdapterOptions {
+        compatible_surface: Some(&surface),
+        ..Default::default()
+    }));
+    let Ok(adapter) = adapter else {
+        eprintln!("missing fixture: this test requires a Metal adapter");
+        return;
+    };
+    let modes = surface.get_capabilities(&adapter).present_modes;
+    assert!(modes.contains(&wgpu::PresentMode::Immediate));
+    assert_eq!(
+        modes.contains(&wgpu::PresentMode::Mailbox),
+        expected == "1",
+        "{modes:?}"
+    );
 }
 
 #[test]

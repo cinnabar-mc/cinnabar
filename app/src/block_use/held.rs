@@ -11,7 +11,6 @@ pub(super) fn maintain_block_use(
     mut movement: ResMut<MovementTicker>,
     physics: Option<Res<client_interaction::movement::LocalPhysicsController>>,
 ) {
-    let pick = runtime.pick(&movement);
     let simulates_tick = physics.as_deref().is_some_and(|physics| {
         gameplay::movement::frame_simulates_tick(
             physics,
@@ -20,26 +19,42 @@ pub(super) fn maintain_block_use(
             context.time.delta(),
         )
     });
+    let mut use_phase = context.input.phase(Action::Use);
+    let has_ordered_input = context
+        .input
+        .snapshot()
+        .is_some_and(|input| input.ordered.is_some());
+    if has_ordered_input {
+        use_phase.held = crate::ordered_interactions::build_held(
+            context.ordered.as_deref(),
+            &context.input,
+            Action::Use,
+        );
+        use_phase.pressed = false;
+        use_phase.released = false;
+    }
     // The native hit buffer is cleared by the tick, including ticks without a due build.
-    let picks = if simulates_tick {
+    let picks = if !simulates_tick {
+        Vec::new()
+    } else if use_phase.held {
         runtime.take_picks(&movement)
     } else {
+        // A press consumes only the latest pick. Keep the buffer for the next tick.
+        runtime.discard_pending_picks();
         Vec::new()
     };
-    if context.input.phase(Action::Use).pressed
-        && !context
-            .input
-            .snapshot()
-            .is_some_and(|input| input.ordered.is_some())
-    {
+    if use_phase.pressed {
         runtime.forget_press_resolution();
     }
     swings.sync_ticks_for_item(
         movement.interaction_authority_identity(),
         movement.completed_tick(),
         &context.effects,
-        crate::melee::selected_attack_timing(&player_runtime, &context.client_world)
-            .and_then(|timing| timing.swing_duration_ticks),
+        crate::melee::history_swing_duration(
+            &context.effects,
+            &player_runtime,
+            &context.client_world,
+        ),
     );
 
     runtime.synchronize(movement.interaction_authority_identity());
@@ -59,17 +74,6 @@ pub(super) fn maintain_block_use(
     };
     let input_mode = protocol_input_mode(input.input_mode);
     let input_authority = (input.authority_generation, input.frame_sequence);
-    let has_ordered_input = input.ordered.is_some();
-    let mut use_phase = context.input.phase(Action::Use);
-    if has_ordered_input {
-        use_phase.held = crate::ordered_interactions::build_held(
-            context.ordered.as_deref(),
-            &context.input,
-            Action::Use,
-        );
-        use_phase.pressed = false;
-        use_phase.released = false;
-    }
     // A waiting selection can stop the old hand's use. Apply its veto only
     // after the selected stack is known, including when a press spans frames.
     #[cfg(not(target_arch = "wasm32"))]
@@ -82,6 +86,7 @@ pub(super) fn maintain_block_use(
     // Eating or another item use ignores block and actor use, held repeats included. A press
     // it ignores does nothing at all: it stops no held action and is never kept for later.
     let vetoed = !waiting
+        && (use_phase.held || use_phase.pressed || runtime.press_pending())
         && item_use.vetoes_build_action(
             &player_runtime,
             context
@@ -138,6 +143,7 @@ pub(super) fn maintain_block_use(
         return;
     };
     runtime.selection_changed(&selection);
+    let pick = runtime.pick(&movement);
     // A press that waited for a server release never moves to another block or an actor.
     if let (Some((position, _)), Some(pick)) = (runtime.deferred_target(), &pick)
         && !matches!(
@@ -180,6 +186,7 @@ pub(super) fn maintain_block_use(
             &mut context,
             &mut runtime,
             &mut movement,
+            &player_runtime,
             &selection,
             &pick,
             &state,

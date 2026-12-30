@@ -206,6 +206,64 @@ fn a_newer_compatible_release_upgrades_once_and_reopens_from_disk_offline() {
     assert_eq!(hits(&servers), [4, 0, 0]);
 }
 
+/// Installs, repeat opens, rebuilds and releases that never became ready are not upgrades.
+#[test]
+fn only_an_activated_upgrade_is_announced_and_only_once() {
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    let cache = &mut runner.provision;
+    let game = protocol::GAME_VERSION;
+    let tag = format!("unastar-v{game}.4");
+    repin(cache, &format!("unastar-v{game}.2"));
+    publish(cache, &servers[0], "500 Internal Server Error", vec![]);
+    let pinned = open_managed(cache).unwrap();
+    assert_eq!(cache.take_notice(), None, "first install");
+    assert_eq!(open_managed(cache).unwrap(), pinned);
+    assert_eq!(cache.take_notice(), None, "unchanged");
+
+    offer(cache, &servers[0], &tag);
+    assert_eq!(open_managed(cache).unwrap(), pinned);
+    settle(cache);
+    let (path, _) = cache.managed_binary(&Cancel::never()).unwrap().unwrap();
+    assert_ne!(path, pinned);
+    assert_eq!(cache.take_notice(), None, "exited before ready");
+
+    offer(cache, &servers[0], &tag);
+    assert_eq!(reopen_updated(cache).unwrap(), path);
+    let notice = format!("Unastar updated to {game}.4");
+    assert_eq!(cache.take_notice(), Some(notice));
+    assert_eq!(cache.take_notice(), None, "already announced");
+    assert_eq!(open_managed(cache).unwrap(), path);
+    assert_eq!(cache.take_notice(), None, "reopened");
+
+    repin(cache, &format!("unastar-v{game}.5"));
+    let newer = open_managed(cache).unwrap();
+    assert_ne!(newer, path);
+    let notice = format!("Unastar updated to {game}.5");
+    assert_eq!(cache.take_notice(), Some(notice), "newer bundled pin");
+    repin(cache, &format!("unastar-v{game}.5+rebuilt"));
+    assert_ne!(open_managed(cache).unwrap(), newer);
+    assert_eq!(cache.take_notice(), None, "rebuilt");
+}
+
+/// Cancelling the join after an upgrade leaves its notice unread, which a local build must not show.
+#[cfg(unix)]
+#[test]
+fn a_local_build_discards_the_unread_notice_of_a_managed_upgrade() {
+    let dir = scratch();
+    let (mut runner, servers) = update_fixture(dir.path());
+    let mut spec = spec(dir.path());
+    spec.world.backend = Backend::Unastar;
+    let local = open_managed(&runner.provision).unwrap();
+    offer(&runner.provision, &servers[0], "unastar-v2.0.0");
+    assert_ne!(reopen_updated(&runner.provision).unwrap(), local);
+    assert!(lock(&runner.provision.notice).is_some());
+    runner.binary_override = Some(local);
+    let server = runner.start(&spec, &Cancel::never()).unwrap();
+    server.stop(test_time::DEFAULT_TIMEOUT).unwrap();
+    assert_eq!(runner.take_update_notice(), None);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_rejected_upgrade_keeps_the_previous_release_active_through_an_offline_launch() {
@@ -325,6 +383,7 @@ fn check_recovery_after_crash(bundled: bool) {
     let server = runner.start(&spec, &cancel).unwrap();
     server.stop(test_time::DEFAULT_TIMEOUT).unwrap();
     assert_eq!(fs::read(&path).unwrap(), active);
+    assert_eq!(runner.take_update_notice(), None);
     *lock(&runner.provision.next_check) = None;
     runner.provision.downloads.allow_host = Arc::new(|_| false);
     let server = runner.start(&spec, &cancel).unwrap();
@@ -639,11 +698,12 @@ fn a_stalled_update_server_never_delays_an_installed_server_and_the_next_open_up
     runner.provision.stop_update();
     servers[0].stall_after.store(0, Ordering::SeqCst);
     let newer = offer(&runner.provision, &servers[0], "unastar-v2.0.0");
-    for expected in [&pinned, &newer] {
+    for (expected, notice) in [(&pinned, None), (&newer, Some("Unastar updated to 2.0.0"))] {
         let server = runner.start(&spec, &cancel).unwrap();
         server.stop(test_time::DEFAULT_TIMEOUT).unwrap();
         settle(&runner.provision);
         assert_eq!(&fs::read(pointer(&runner.provision)).unwrap(), expected);
+        assert_eq!(runner.take_update_notice().as_deref(), notice);
     }
     assert_eq!(hits(&servers), [5, 1, 1]);
 }

@@ -250,25 +250,22 @@ fn server_derived_screens_send_no_result_list() {
                 repair_cost: 0,
                 output: None,
             }
+        } else if window_type == protocol::WINDOW_TYPE_CARTOGRAPHY {
+            ScreenCraft::Cartography {
+                recipe_network_id: 9,
+                output: stack(0, 1),
+                name: Arc::from(""),
+            }
         } else {
-            let output = protocol::RecipeOutput {
-                network_id: 6,
-                aux: 0,
-                count: 1,
-                block_runtime_id: 0,
-                user_data: protocol::RecipeOutputData::Absent,
-            };
-            if window_type == protocol::WINDOW_TYPE_CARTOGRAPHY {
-                ScreenCraft::Cartography {
-                    recipe_network_id: 9,
-                    output,
-                    name: Arc::from(""),
-                }
-            } else {
-                ScreenCraft::Predicted {
-                    recipe_network_id: 9,
-                    output,
-                }
+            ScreenCraft::Predicted {
+                recipe_network_id: 9,
+                output: protocol::RecipeOutput {
+                    network_id: 6,
+                    aux: 0,
+                    count: 1,
+                    block_runtime_id: 0,
+                    user_data: protocol::RecipeOutputData::Absent,
+                },
             }
         };
         ledger.begin_screen_output(&craft).unwrap();
@@ -295,6 +292,70 @@ fn server_derived_screens_send_no_result_list() {
             assert_eq!(request.filter_strings, [String::new()]);
         }
     }
+}
+
+/// Cartography sends one optional-recipe craft with cartography text origin, consumes
+/// both inputs for a clone and takes the two predicted maps.
+#[test]
+fn cartography_clone_sends_optional_craft_with_cartography_origin() {
+    let mut ledger = ledger_with(&[]);
+    open(&mut ledger, 5, protocol::WINDOW_TYPE_CARTOGRAPHY);
+    for (slot, id) in [(12, 40), (13, 41)] {
+        ledger.apply(&slot_update(
+            named(124, protocol::ui_slot_container_name(slot).unwrap()),
+            u16::from(slot),
+            stack(id, 1),
+        ));
+    }
+    let request_id = ledger
+        .begin_screen_output(&ScreenCraft::Cartography {
+            recipe_network_id: 2864,
+            output: stack(0, 2),
+            name: Arc::from(""),
+        })
+        .unwrap();
+    let request = ledger.newest_request().unwrap();
+    assert_eq!(
+        request.actions[0],
+        StackRequestAction::CraftRecipeOptional {
+            recipe_network_id: 2864,
+            filtered_string_index: 0,
+        }
+    );
+    assert!(
+        request
+            .actions
+            .iter()
+            .all(|action| !matches!(action, StackRequestAction::CraftResultsDeprecated { .. }))
+    );
+    let consumed: Vec<_> = request
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            StackRequestAction::Consume { amount, source } => Some((*amount, source.slot)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(consumed, [(1, 12), (1, 13)]);
+    assert!(matches!(
+        request.actions.last(),
+        Some(StackRequestAction::Take {
+            amount: 2,
+            source,
+            destination,
+        }) if source.container == StackRequestContainer::CreatedOutput
+            && destination.container == StackRequestContainer::Cursor
+    ));
+    assert_eq!(request.filter_strings, [String::new()]);
+    assert_eq!(
+        request.filter_origin,
+        protocol::FilterTextOrigin::CartographyText
+    );
+    assert_eq!(
+        ledger.cursor_stack().map(|stack| stack.count),
+        Some(2),
+        "request {request_id}"
+    );
 }
 
 /// The smithing table consumes its template, then the item, then the material.
@@ -530,7 +591,12 @@ fn unmaterialized_recipe_results_only_fill_empty_cells() {
         } else {
             ScreenCraft::Cartography {
                 recipe_network_id: 9,
-                output,
+                output: NetworkItemStack {
+                    network_id: output.network_id,
+                    metadata: u32::from(output.aux),
+                    count: u16::from(output.count),
+                    ..NetworkItemStack::empty()
+                },
                 name: Arc::from("Map"),
             }
         };

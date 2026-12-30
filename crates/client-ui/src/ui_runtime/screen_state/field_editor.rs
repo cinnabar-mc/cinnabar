@@ -10,6 +10,8 @@ use super::ScreenState;
 pub(super) const MAX_SEARCH_CHARS: usize = 32;
 /// Longest item name an anvil accepts.
 pub(super) const MAX_ANVIL_NAME_CHARS: usize = 50;
+/// Longest map name a cartography table accepts (vanilla `max_length`).
+pub(super) const MAX_CARTOGRAPHY_NAME_CHARS: usize = 30;
 /// Characters a writable page holds (vanilla's `$max_page_length`).
 const MAX_PAGE_CHARS: usize = 256;
 /// Characters a book title holds (vanilla's `$max_title_length`).
@@ -20,6 +22,7 @@ const FIELD_EDITOR_BYTES: usize = MAX_BOOK_PAGE_BYTES;
 const _: () = assert!(
     4 * MAX_SEARCH_CHARS <= FIELD_EDITOR_BYTES
         && 4 * MAX_ANVIL_NAME_CHARS <= FIELD_EDITOR_BYTES
+        && 4 * MAX_CARTOGRAPHY_NAME_CHARS <= FIELD_EDITOR_BYTES
         && FIELD_EDITOR_BYTES <= ui::MAX_TEXT_EDITOR_BYTES
 );
 
@@ -35,6 +38,7 @@ pub(in crate::ui_runtime) struct FieldLimit {
 impl FieldLimit {
     pub(super) const SEARCH: Self = Self::single_line(MAX_SEARCH_CHARS);
     pub(super) const ANVIL_NAME: Self = Self::single_line(MAX_ANVIL_NAME_CHARS);
+    pub(super) const CARTOGRAPHY_NAME: Self = Self::single_line(MAX_CARTOGRAPHY_NAME_CHARS);
     /// A page also fits the book edit packet's page bytes.
     pub(in crate::ui_runtime) const BOOK_PAGE: Self = Self {
         chars: MAX_PAGE_CHARS,
@@ -86,6 +90,7 @@ impl FieldLimit {
 pub(in crate::ui_runtime) enum FieldKind {
     Search,
     AnvilName,
+    CartographyName,
     BookPage(usize),
     BookTitle,
 }
@@ -236,6 +241,11 @@ impl ScreenState {
                 FieldLimit::ANVIL_NAME,
                 FieldKind::AnvilName,
             )),
+            None if self.cartography_focused => Some((
+                &self.cartography_name,
+                FieldLimit::CARTOGRAPHY_NAME,
+                FieldKind::CartographyName,
+            )),
             None if self.search_focused => {
                 Some((&self.search, FieldLimit::SEARCH, FieldKind::Search))
             }
@@ -253,6 +263,11 @@ impl ScreenState {
                 &mut self.anvil_name,
                 FieldLimit::ANVIL_NAME,
                 FieldKind::AnvilName,
+            ),
+            None if self.cartography_focused => (
+                &mut self.cartography_name,
+                FieldLimit::CARTOGRAPHY_NAME,
+                FieldKind::CartographyName,
             ),
             None if self.search_focused => {
                 (&mut self.search, FieldLimit::SEARCH, FieldKind::Search)
