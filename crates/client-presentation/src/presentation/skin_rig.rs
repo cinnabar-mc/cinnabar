@@ -23,29 +23,6 @@ pub struct SkinRigCache {
 }
 
 impl SkinRigCache {
-    /// Counts full registration probes on this thread, excluding direct slot touches.
-    #[cfg(test)]
-    pub(crate) fn registration_probes() -> usize {
-        tests::probes()
-    }
-
-    /// Pins a previously admitted slot only if it still contains this exact model.
-    pub(crate) fn touch(&mut self, id: EntityRigId, geometry: &SkinGeometry) -> bool {
-        let Some(index) = id.0.checked_sub(skin_rig_id(0).0) else {
-            return false;
-        };
-        let index = index as usize;
-        if self
-            .slots
-            .get(index)
-            .is_none_or(|slot| slot.digest != geometry.digest)
-        {
-            return false;
-        }
-        self.recency.touch(index, self.frame);
-        true
-    }
-
     /// Starts a selection pass without changing any model admission.
     pub fn begin_frame(&mut self) {
         self.frame = self.frame.wrapping_add(1);
@@ -179,7 +156,7 @@ mod tests {
     }
 
     /// Returns deterministic lookup work rather than elapsed time.
-    pub(super) fn probes() -> usize {
+    fn probes() -> usize {
         LOOKUP_PROBES.with(std::cell::Cell::get)
     }
 

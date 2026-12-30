@@ -4,28 +4,6 @@ use protocol::{
 };
 use std::sync::Arc;
 
-impl RemoteEquipment {
-    /// Reports actual assembly replays for deterministic crowd tests.
-    pub(crate) fn replayed(&self, id: u64) -> bool {
-        self.indices
-            .get(&id)
-            .is_some_and(|&slot| self.entries[slot].layers.replay == Some(self.frame))
-    }
-
-    /// Counts reach computations avoided by entries still in the cache.
-    pub(crate) fn reach_hits(&self) -> usize {
-        self.entries
-            .iter()
-            .map(|entry| entry.layers.reach_hits)
-            .sum()
-    }
-
-    /// Counts only live entries, including any waiting out the normal retirement window.
-    pub(crate) fn retained_players(&self) -> usize {
-        self.entries.len()
-    }
-}
-
 #[test]
 fn replicated_body_slot_survives_input_and_removal_without_populating_other_slots() {
     let mut stream = WorldStream::new(protocol::WorldBootstrap {

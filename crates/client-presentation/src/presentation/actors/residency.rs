@@ -9,7 +9,7 @@ use render_model::{
 
 /// Distinct skins admitted so far, in layer order.
 #[derive(Default)]
-pub(crate) struct SkinAdmission {
+pub(super) struct SkinAdmission {
     pub layers: Vec<SkinRgba8>,
     layer_of: HashMap<SkinRgba8, u32>,
     pub bytes: usize,
@@ -20,41 +20,29 @@ pub(crate) struct SkinAdmission {
 impl SkinAdmission {
     /// An empty admission for `bodies`. When their distinct skins exceed the arrays, it holds a
     /// layer for the default skin so every body keeps a texture.
-    pub(super) fn begin<'a>(
-        &mut self,
-        bodies: impl Iterator<Item = &'a ActorRigPresentation> + Clone,
-        mut layers: Vec<SkinRgba8>,
-    ) {
+    pub fn for_bodies(bodies: &[ActorRigPresentation]) -> Self {
         let drawn = || {
             bodies
-                .clone()
+                .iter()
                 .filter(|body| {
                     body.submission.route != ActorRigRoute::NoDraw && body.artwork.is_none()
                 })
                 .filter_map(|body| body.skin_rgba8.as_ref())
         };
         let count = drawn().count();
-        let capacity = count.min(MAX_PLAYER_SKIN_SLOTS);
-        layers.clear();
-        layers.reserve(capacity);
-        self.layers = layers;
-        self.layer_of.clear();
-        self.layer_of.reserve(capacity);
-        self.bytes = 0;
-        self.fallback = None;
+        let mut skins = Self {
+            layers: Vec::with_capacity(count.min(MAX_PLAYER_SKIN_SLOTS)),
+            layer_of: HashMap::with_capacity(count.min(MAX_PLAYER_SKIN_SLOTS)),
+            ..Default::default()
+        };
         // Shared skins count once, but only a crowd that might not fit needs them compared.
         if !player_skins_fit(count, drawn().map(|skin| skin.len()).sum()) {
             let distinct: HashSet<&SkinRgba8> = drawn().collect();
             if !player_skins_fit(distinct.len(), distinct.iter().map(|skin| skin.len()).sum()) {
-                self.fallback = self.admit(&default_actor_skin_rgba8());
+                skins.fallback = skins.admit(&default_actor_skin_rgba8());
             }
         }
-    }
-
-    /// Leaves no borrowed frame's skin pixels in the admission index.
-    pub(super) fn finish(&mut self) -> Vec<SkinRgba8> {
-        self.layer_of.clear();
-        std::mem::take(&mut self.layers)
+        skins
     }
 
     /// The skin's layer, or the default skin's when a new skin would exceed the arrays.
@@ -136,15 +124,12 @@ impl BatchArtwork {
         }
     }
 
-    /// Starts ordered publication after any direct identity edits in the previous frame.
-    pub(super) fn reset(&mut self, count: usize) {
-        let slots = self.locations.get_or_insert_default();
-        slots.clear();
-        slots.reserve(count);
-        self.assignments.clear();
-        self.assignments.reserve(count);
-        self.skin_bytes = 0;
-        self.skin_count = 0;
+    pub(super) fn for_bodies(count: usize) -> Self {
+        Self {
+            locations: Some(Vec::with_capacity(count)),
+            assignments: Assignments::with_capacity(count),
+            ..Default::default()
+        }
     }
 }
 
@@ -201,98 +186,4 @@ impl ActorPresentationBatch {
         self.skin_layers.push(skin);
         Some(self.skin_layers.len() as u32 - 1)
     }
-}
-
-/// Consumes unique, admitted bodies in priority order. World sampling already yields a single
-/// rig per live runtime ID. Other producers resolve competing revisions before calling this.
-pub(crate) fn assemble_bodies(
-    batch: &mut ActorPresentationBatch,
-    skins: &mut SkinAdmission,
-    local: Option<ActorRigPresentation>,
-    remotes: &mut Vec<ActorRigPresentation>,
-) {
-    let count = remotes.len() + usize::from(local.is_some());
-    let ActorPresentationBatch {
-        submissions,
-        skin_layers,
-        artwork,
-    } = batch;
-    submissions.clear();
-    submissions.reserve(count);
-    artwork.reset(count);
-    skins.begin(
-        local.iter().chain(remotes.iter()),
-        std::mem::take(skin_layers),
-    );
-    for mut presentation in local.into_iter().chain(remotes.drain(..)) {
-        let hidden = presentation.submission.route == ActorRigRoute::NoDraw;
-        artwork.push(
-            presentation.submission.input.identity,
-            if hidden { None } else { presentation.artwork },
-        );
-        if hidden {
-            presentation.submission.texture_layer = u32::MAX;
-            submissions.push(presentation.submission);
-            continue;
-        }
-        if presentation.artwork.is_some() {
-            submissions.push(presentation.submission);
-            continue;
-        }
-        let Some(skin) = presentation.skin_rgba8 else {
-            presentation.submission.route = ActorRigRoute::NoDraw;
-            presentation.submission.texture_layer = u32::MAX;
-            submissions.push(presentation.submission);
-            continue;
-        };
-        let Some(layer) = skins.admit(&skin) else {
-            presentation.submission.route = ActorRigRoute::NoDraw;
-            presentation.submission.texture_layer = u32::MAX;
-            submissions.push(presentation.submission);
-            continue;
-        };
-        presentation.submission.texture_layer = layer;
-        submissions.push(presentation.submission);
-    }
-    artwork.skin_bytes = skins.bytes;
-    artwork.skin_count = skins.layers.len();
-    *skin_layers = skins.finish();
-}
-
-#[test]
-fn warmed_admission_reuses_storage_and_clears_empty_frame_assignments() {
-    let body = |id| {
-        super::local_diagnostic_presentation(
-            7,
-            0,
-            id,
-            render_api::PoseGeneration::new(5),
-            [0.0, 64.0, 0.0],
-            0.0,
-            0.0,
-        )
-        .unwrap()
-    };
-    let mut batch = ActorPresentationBatch::default();
-    let mut skins = SkinAdmission::default();
-    let mut remotes = vec![body(2)];
-    assemble_bodies(&mut batch, &mut skins, Some(body(1)), &mut remotes);
-    assert!(remotes.is_empty());
-    assert_eq!(batch.submissions[0].input.identity.runtime_id, 1);
-    assert_eq!(batch.submissions[1].input.identity.runtime_id, 2);
-    assert_eq!(batch.skin_layers.len(), 1);
-    assemble_bodies(&mut batch, &mut skins, None, &mut remotes);
-    assert!(batch.submissions.is_empty());
-    assert!(batch.skin_layers.is_empty());
-    assert!(batch.artwork.is_empty());
-    let mut local = body(3);
-    local.skin_rgba8 = Some(vec![77; 64 * 64 * 4].into());
-    remotes.push(body(4));
-    let (_, allocations) = test_alloc::count(|| {
-        assemble_bodies(&mut batch, &mut skins, Some(local), &mut remotes);
-    });
-    assert_eq!(allocations, 0);
-    assert_eq!(batch.skin_layers.len(), 2);
-    assert_eq!(batch.submissions[0].texture_layer, 0);
-    assert_eq!(batch.submissions[1].texture_layer, 1);
 }

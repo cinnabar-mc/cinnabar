@@ -1,6 +1,6 @@
 //! Publishes the captured actor batch after authoritative input has been sent.
 use super::*;
-use crate::presentation::actors::{ActorPresentationBatch, publish_batch};
+use crate::presentation::actors::{ActorPresentationBatch, update_actor_rig_scene};
 use render_model::ActorRigRejects;
 use render_scene::ActorRenderFrame;
 
@@ -8,17 +8,7 @@ use render_scene::ActorRenderFrame;
 const MAX_MISSING_ACTOR_LOGS: u32 = 64;
 
 #[derive(Resource, Default)]
-pub struct PreparedActorPublication(
-    pub(super) Option<PendingActorPublication>,
-    pub(super) ActorPresentationBatch,
-);
-
-impl session_scope::SessionScoped for PreparedActorPublication {
-    /// Pending actor submissions and retained batch storage belong to one session.
-    fn next_session(&mut self) -> Self {
-        Self::default()
-    }
-}
+pub struct PreparedActorPublication(pub(super) Option<PendingActorPublication>);
 
 impl PreparedActorPublication {
     /// Appends client-owned entities after their normal controller and artwork resolution.
@@ -101,7 +91,7 @@ pub fn publish_actor_render_frame(
     mut missing: Local<MissingActorLog>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
 ) {
-    let Some(mut pending) = prepared.0.take() else {
+    let Some(prepared) = prepared.0.take() else {
         return;
     };
     let _publication = profiler
@@ -110,21 +100,19 @@ pub fn publish_actor_render_frame(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorRigBuild));
-    publish_batch(&mut scene, pending.partial_tick, &mut pending.batch);
-    pending.batch.skin_layers.clear();
-    prepared.1 = pending.batch;
-    scene.set_mask_only_except(pending.mask_only_runtime_ids, &pending.independent_layers);
-    let published = scene.set_closing_mask_riders(pending.closing_mask_riders);
+    update_actor_rig_scene(&mut scene, prepared.partial_tick, prepared.batch);
+    scene.set_mask_only_except(prepared.mask_only_runtime_ids, &prepared.independent_layers);
+    let published = scene.set_closing_mask_riders(prepared.closing_mask_riders);
     // Assigning marks the frame changed for extraction and every render-side consumer, so an
     // equal frame that draws nothing stays as it was.
     if !frame.same_empty_frame(published) {
         *frame = published.clone();
     }
     let rejects = frame.rig.rejects;
-    if missing.admit(rejects, pending.unrigged_actors) {
+    if missing.admit(rejects, prepared.unrigged_actors) {
         bevy::log::warn!(
             ?rejects,
-            unrigged_actors = pending.unrigged_actors,
+            unrigged_actors = prepared.unrigged_actors,
             "actors were not drawn"
         );
     }
@@ -137,8 +125,8 @@ mod tests {
 
     /// Publishes one empty batch at `partial_tick` and reports whether the frame was assigned.
     fn publish_empty(world: &mut World, partial_tick: f32) -> bool {
-        world.insert_resource(PreparedActorPublication(
-            Some(PendingActorPublication::new(
+        world.insert_resource(PreparedActorPublication(Some(
+            PendingActorPublication::new(
                 ActorPresentationBatch {
                     submissions: Vec::new(),
                     skin_layers: Vec::new(),
@@ -146,52 +134,16 @@ mod tests {
                 },
                 partial_tick,
                 0,
-            )),
-            Default::default(),
-        ));
+            ),
+        )));
         let before = world.resource_ref::<ActorRenderFrame>().last_changed();
         world.increment_change_tick();
         world.run_system_cached(publish_actor_render_frame).unwrap();
         world.resource_ref::<ActorRenderFrame>().last_changed() != before
     }
 
-    #[test]
-    fn publication_returns_empty_draw_and_skin_storage_for_the_next_frame() {
-        let mut world = World::new();
-        world.init_resource::<ActorRenderScene>();
-        world.init_resource::<ActorRenderFrame>();
-        let body = crate::presentation::actors::local_diagnostic_presentation(
-            7,
-            0,
-            1,
-            render_api::PoseGeneration::new(1),
-            [0.0; 3],
-            0.0,
-            0.0,
-        )
-        .unwrap();
-        let batch =
-            crate::presentation::actors::select_actor_presentations(1, true, Some(body), []);
-        let storage = (batch.submissions.as_ptr(), batch.skin_layers.as_ptr());
-        world.insert_resource(PreparedActorPublication(
-            Some(PendingActorPublication::new(batch, 0.5, 0)),
-            Default::default(),
-        ));
-        world.run_system_cached(publish_actor_render_frame).unwrap();
-        let prepared = world.resource::<PreparedActorPublication>();
-        assert!(prepared.0.is_none());
-        assert!(prepared.1.submissions.is_empty());
-        assert!(prepared.1.skin_layers.is_empty());
-        assert_eq!(
-            storage,
-            (
-                prepared.1.submissions.as_ptr(),
-                prepared.1.skin_layers.as_ptr()
-            )
-        );
-    }
-
-    /// The first empty frame is published. Later equal frames leave extraction untouched.
+    /// The first empty frame is published; later equal empty frames leave the published frame,
+    /// and so extraction and the renderer's change checks, untouched at any partial tick.
     #[test]
     fn equal_empty_frames_leave_the_published_frame_unchanged() {
         let mut world = World::new();
@@ -231,23 +183,5 @@ mod tests {
             .filter(|unrigged| log.admit(ActorRigRejects::default(), *unrigged))
             .count();
         assert_eq!(written, MAX_MISSING_ACTOR_LOGS as usize - 1);
-    }
-
-    #[test]
-    fn next_session_clears_pending_and_retained_actor_publication_storage() {
-        use session_scope::SessionScoped;
-        let mut prepared = PreparedActorPublication(
-            Some(PendingActorPublication::new(
-                ActorPresentationBatch::default(),
-                0.5,
-                2,
-            )),
-            ActorPresentationBatch::default(),
-        );
-        prepared.1.submissions.reserve(4);
-        let reset = prepared.next_session();
-        assert!(reset.0.is_none());
-        assert!(reset.1.submissions.is_empty());
-        assert_eq!(reset.1.submissions.capacity(), 0);
     }
 }

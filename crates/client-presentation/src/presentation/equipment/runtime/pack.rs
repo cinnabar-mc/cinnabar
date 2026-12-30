@@ -32,15 +32,6 @@ pub(super) struct OwnerSelections {
 }
 
 impl OwnerSelections {
-    /// Only a definition whose selection is independent of the owner clocks can be replayed.
-    pub(super) fn player(&self, item: &WornItem, worn: bool) -> Option<Option<&BindingSource>> {
-        let slots = self.items.get(&(None, Arc::clone(&item.identifier)))?;
-        match slots[usize::from(worn)].as_ref()? {
-            OwnerSelection::Shared(source) => Some(source.as_ref()),
-            OwnerSelection::PerOwner => None,
-        }
-    }
-
     /// Forgets every selection, as the catalogs it was made from are replaced.
     fn clear(&mut self) {
         self.items.clear();
@@ -445,7 +436,6 @@ impl EquipmentRuntime {
     /// Installs the session's pack layer, or removes it. `locations` parallel the catalog's
     /// textures (the pages `pack_rasters` produced).
     pub fn set_pack_layer(&mut self, layer: Option<PackEquipmentLayer>) {
-        self.poses.layout = Arc::new(());
         self.clear_shield_patterns();
         self.trims.clear();
         self.rigs.selections.clear();

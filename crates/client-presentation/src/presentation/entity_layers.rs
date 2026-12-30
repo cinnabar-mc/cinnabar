@@ -59,8 +59,6 @@ pub struct LayerPoseCache {
     extras: Vec<ActorRigSubmission>,
     /// Pending controller samples, reused between layer passes.
     pub(crate) sample_ids: Vec<u64>,
-    /// Draws that need trim or shield artwork, in submission order.
-    pub(crate) decoration_indices: Vec<usize>,
 }
 
 type RenderPose = Arc<[RenderBoneTransform]>;
@@ -466,20 +464,6 @@ pub fn apply_render_layers<'a>(
 /// `layers_of` may share a frame's sample instead of copying it.
 pub fn apply_render_layers_cached<'a, L>(
     batch: &mut ActorPresentationBatch,
-    layers_of: impl FnMut(u64) -> Option<L>,
-    artwork: &ActorArtworkPages,
-    cache: &mut LayerPoseCache,
-) where
-    L: std::borrow::Borrow<actor_animation::ActorRenderLayers<'a>>,
-{
-    let count = batch.submissions.len();
-    apply_body_layers(batch, count, layers_of, artwork, cache);
-}
-
-/// Composes just the original bodies when the caller has already appended equipment.
-pub(crate) fn apply_body_layers<'a, L>(
-    batch: &mut ActorPresentationBatch,
-    body_count: usize,
     mut layers_of: impl FnMut(u64) -> Option<L>,
     artwork: &ActorArtworkPages,
     cache: &mut LayerPoseCache,
@@ -488,7 +472,7 @@ pub(crate) fn apply_body_layers<'a, L>(
 {
     let mut resolved = std::mem::take(&mut cache.resolved);
     let mut extras = std::mem::take(&mut cache.extras);
-    for index in 0..body_count {
+    for index in 0..batch.submissions.len() {
         let body = &batch.submissions[index];
         let identity = body.input.identity;
         if identity.layer != render_model::ACTOR_LAYER_BODY {

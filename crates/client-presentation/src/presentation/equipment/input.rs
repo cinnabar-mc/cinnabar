@@ -9,7 +9,7 @@ use client_world::{ActorArmorSnapshot, CanonicalItemStack};
 use protocol::ActorHandedness;
 
 use super::super::viewmodel::stack_block_visual_id;
-use super::runtime::{ActorEquipmentInput, HeldKind, RemoteLayers, WornItem};
+use super::runtime::{ActorEquipmentInput, HeldKind, WornItem};
 use client_ui::ui_runtime::UiRuntime;
 
 /// The vanilla `item_texture.json` cast texture is the second fishing-rod variant.
@@ -174,7 +174,6 @@ impl StackSources {
 /// its stacks and the actor facts it copies.
 #[derive(Clone, Copy, PartialEq)]
 struct RemoteInputKey {
-    spawn: Option<u64>,
     held: [Option<client_world::ActorEventIdentity>; 2],
     armor: Option<client_world::ActorEventIdentity>,
     fishing_rod_cast: bool,
@@ -183,23 +182,17 @@ struct RemoteInputKey {
 }
 
 impl RemoteInputKey {
-    fn of(
-        stream: &WorldStream,
-        runtime_id: u64,
-        actor: Option<&client_world::ActorSnapshot>,
-    ) -> Self {
+    fn of(stream: &WorldStream, runtime_id: u64) -> Self {
         let authority = stream.authority();
-        let actor = actor.or_else(|| authority.actor(runtime_id));
+        let actor = authority.actor(runtime_id);
         Self {
-            spawn: actor.map(|actor| actor.spawn_revision),
             held: [ActorHandedness::Right, ActorHandedness::Left].map(|hand| {
                 authority
                     .actor_equipment_in_hand(runtime_id, hand)
                     .map(|equipment| equipment.event)
             }),
             armor: authority.actor_armor(runtime_id).map(|armor| armor.event),
-            fishing_rod_cast: actor
-                .is_some_and(|actor| authority.has_fishing_hook(actor.unique_id)),
+            fishing_rod_cast: fishing_rod_cast(stream, runtime_id),
             sneaking: actor.is_some_and(|actor| actor.is_sneaking()),
             sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
         }
@@ -207,10 +200,8 @@ impl RemoteInputKey {
 }
 
 struct RemoteEntry {
-    id: u64,
     key: RemoteInputKey,
     input: ActorEquipmentInput,
-    layers: RemoteLayers,
     /// The last frame that resolved it.
     frame: u64,
 }
@@ -221,12 +212,9 @@ const REMOTE_RETENTION_FRAMES: u64 = 4;
 /// Remote actors' resolved equipment by runtime id, kept between frames until it changes.
 #[derive(Default)]
 pub(crate) struct RemoteEquipment {
-    entries: Vec<RemoteEntry>,
-    indices: bevy::platform::collections::HashMap<u64, usize>,
-    next: usize,
+    entries: bevy::platform::collections::HashMap<u64, RemoteEntry>,
     sources: Option<StackSources>,
     frame: u64,
-    pub(crate) wearing_elytra: bevy::platform::collections::HashSet<u64>,
 }
 
 impl RemoteEquipment {
@@ -234,67 +222,18 @@ impl RemoteEquipment {
     /// used. Call it before the frame's first [`Self::resolve`].
     pub(crate) fn begin_frame(&mut self, stream: Option<&WorldStream>) {
         self.frame += 1;
-        self.next = 0;
-        if !self
-            .sources
-            .as_ref()
-            .zip(stream)
-            .is_some_and(|(sources, stream)| sources.are_current(stream))
-        {
-            self.entries.clear();
-            self.indices.clear();
-            self.sources = stream.map(StackSources::of);
-            return;
-        }
+        let sources = self.sources.take();
+        self.sources = stream.map(|stream| {
+            sources
+                .filter(|sources| sources.are_current(stream))
+                .unwrap_or_else(|| {
+                    self.entries.clear();
+                    StackSources::of(stream)
+                })
+        });
         let oldest = self.frame.saturating_sub(REMOTE_RETENTION_FRAMES);
-        let mut slot = 0;
-        while slot < self.entries.len() {
-            if self.entries[slot].frame >= oldest {
-                slot += 1;
-            } else {
-                let retired = self.entries.swap_remove(slot);
-                self.indices.remove(&retired.id);
-                if let Some(moved) = self.entries.get(slot) {
-                    self.indices.insert(moved.id, slot);
-                }
-            }
-        }
-    }
-
-    /// Admission and dressing usually visit the same dense sequence. A changed order or
-    /// sparse server ID falls back to the index, never to an unverified slot.
-    fn slot(
-        &mut self,
-        stream: &WorldStream,
-        id: u64,
-        actor: Option<&client_world::ActorSnapshot>,
-    ) -> usize {
-        let slot = if self
-            .entries
-            .get(self.next)
-            .is_some_and(|entry| entry.id == id)
-        {
-            self.next
-        } else {
-            *self.indices.entry(id).or_insert_with(|| {
-                let slot = self.entries.len();
-                let key = RemoteInputKey::of(stream, id, actor);
-                self.entries.push(RemoteEntry {
-                    id,
-                    key,
-                    input: resolve_stacks(stream, id, key),
-                    layers: Default::default(),
-                    frame: self.frame,
-                });
-                slot
-            })
-        };
-        self.next = if slot + 1 == self.entries.len() {
-            0
-        } else {
-            slot + 1
-        };
-        slot
+        self.entries
+            .retain(|_, entry| stream.is_some() && entry.frame >= oldest);
     }
 
     /// The actor's [`remote_input`], checked for changes on its first use in the frame. `java`
@@ -305,91 +244,30 @@ impl RemoteEquipment {
         stream: &WorldStream,
         runtime_id: u64,
     ) -> &mut ActorEquipmentInput {
-        let slot = self.resolve_index(stream, runtime_id, None);
-        &mut self.entries[slot].input
-    }
-
-    /// Admission already holds the actor. Keep its dense slot for the equipment pass.
-    pub(crate) fn resolve_actor(
-        &mut self,
-        stream: &WorldStream,
-        actor: &client_world::ActorSnapshot,
-    ) -> (usize, &mut ActorEquipmentInput, &mut RemoteLayers, bool) {
-        let slot = self.resolve_index(stream, actor.runtime_id, Some(actor));
-        let entry = &mut self.entries[slot];
-        (
-            slot,
-            &mut entry.input,
-            &mut entry.layers,
-            entry.key.fishing_rod_cast,
-        )
-    }
-
-    /// A slot from this frame's cull stays valid until the next frame retires entries.
-    pub(crate) fn dressing(
-        &mut self,
-        stream: &WorldStream,
-        actor: &client_world::ActorSnapshot,
-        slot: Option<usize>,
-    ) -> (&mut ActorEquipmentInput, &mut RemoteLayers, u64) {
-        let slot =
-            slot.unwrap_or_else(|| self.resolve_index(stream, actor.runtime_id, Some(actor)));
-        let entry = &mut self.entries[slot];
-        debug_assert_eq!((entry.id, entry.frame), (actor.runtime_id, self.frame));
-        (&mut entry.input, &mut entry.layers, self.frame)
-    }
-
-    /// Pairs this frame's stack with the assembly to discard if its artwork is incomplete.
-    pub(crate) fn decoration(
-        &mut self,
-        id: u64,
-        layer: u8,
-    ) -> Option<(&WornItem, &mut RemoteLayers)> {
-        let entry = &mut self.entries[*self.indices.get(&id)?];
-        if entry.frame != self.frame {
-            return None;
-        }
-        Some((entry.input.decorated_item(layer)?, &mut entry.layers))
-    }
-
-    /// Validates events and actor flags once per frame, before returning the dense slot.
-    fn resolve_index(
-        &mut self,
-        stream: &WorldStream,
-        runtime_id: u64,
-        actor: Option<&client_world::ActorSnapshot>,
-    ) -> usize {
         let frame = self.frame;
-        let slot = self.slot(stream, runtime_id, actor);
-        let entry = &mut self.entries[slot];
+        let resolve = || RemoteEntry {
+            key: RemoteInputKey::of(stream, runtime_id),
+            input: remote_input(stream, runtime_id),
+            frame,
+        };
+        let entry = self.entries.entry(runtime_id).or_insert_with(resolve);
         if entry.frame != frame {
-            let key = RemoteInputKey::of(stream, runtime_id, actor);
-            if entry.key == key {
+            if entry.key == RemoteInputKey::of(stream, runtime_id) {
                 entry.input.java = None;
                 entry.frame = frame;
                 #[cfg(any(test, debug_assertions))]
                 {
-                    let (input, fresh) = (
-                        &entry.input,
-                        build_remote_input(
-                            stream,
-                            runtime_id,
-                            RemoteInputKey::of(stream, runtime_id, None),
-                        ),
-                    );
+                    let (input, fresh) = (&entry.input, build_remote_input(stream, runtime_id));
                     assert!(
                         crate::reuse_check::same_debug(input, &fresh),
                         "reused remote equipment must match a fresh one: {input:?} != {fresh:?}"
                     );
                 }
             } else {
-                entry.key = key;
-                entry.input = resolve_stacks(stream, runtime_id, key);
-                entry.layers = Default::default();
-                entry.frame = frame;
+                *entry = resolve();
             }
         }
-        slot
+        &mut entry.input
     }
 }
 
@@ -402,29 +280,13 @@ thread_local! {
 /// A remote actor's equipment from its replicated equipment and armor events. Frame
 /// preparation reads it through `RemoteEquipment`.
 pub fn remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInput {
-    resolve_stacks(
-        stream,
-        runtime_id,
-        RemoteInputKey::of(stream, runtime_id, None),
-    )
-}
-
-/// Counts actual stack resolutions independently of validation probes.
-fn resolve_stacks(
-    stream: &WorldStream,
-    runtime_id: u64,
-    key: RemoteInputKey,
-) -> ActorEquipmentInput {
     #[cfg(test)]
     REMOTE_RESOLUTIONS.set(REMOTE_RESOLUTIONS.get() + 1);
-    build_remote_input(stream, runtime_id, key)
+    build_remote_input(stream, runtime_id)
 }
 
-fn build_remote_input(
-    stream: &WorldStream,
-    runtime_id: u64,
-    key: RemoteInputKey,
-) -> ActorEquipmentInput {
+fn build_remote_input(stream: &WorldStream, runtime_id: u64) -> ActorEquipmentInput {
+    let fishing_rod_cast = fishing_rod_cast(stream, runtime_id);
     let held = |hand| {
         stream
             .authority()
@@ -437,27 +299,30 @@ fn build_remote_input(
                     stream
                         .authority()
                         .item_use_profile(equipment.item.identity.network_id),
-                    key.fishing_rod_cast,
+                    fishing_rod_cast,
                 )
             })
     };
-    let armor = stream.authority().actor_armor(runtime_id);
+    let actor = stream.authority().actor(runtime_id);
     ActorEquipmentInput {
         is_local_player: false,
         main: held(ActorHandedness::Right),
         off: held(ActorHandedness::Left),
-        armor: armor_slots(stream, armor),
-        body: armor.and_then(|armor| {
-            stream_worn_item(
-                stream,
-                &armor.body.item,
-                armor.body.dye_rgb,
-                Default::default(),
-                false,
-            )
-        }),
-        sneaking: key.sneaking,
-        sleeping: key.sleeping,
+        armor: armor_slots(stream, stream.authority().actor_armor(runtime_id)),
+        body: stream
+            .authority()
+            .actor_armor(runtime_id)
+            .and_then(|armor| {
+                stream_worn_item(
+                    stream,
+                    &armor.body.item,
+                    armor.body.dye_rgb,
+                    Default::default(),
+                    false,
+                )
+            }),
+        sneaking: actor.is_some_and(|actor| actor.is_sneaking()),
+        sleeping: actor.is_some_and(|actor| actor.is_sleeping()),
         java: None,
     }
 }
@@ -764,32 +629,13 @@ mod tests {
         };
         assert_ne!(frame(), 0, "the first frame grows the storage");
         assert_eq!(frame(), 0);
-        // Expire the middle of the dense list while keeping two actors in a different order.
-        for _ in 0..=REMOTE_RETENTION_FRAMES {
-            equipment.begin_frame(Some(&stream));
-            for id in [65, u64::MAX, 2] {
-                equipment.resolve(&stream, id);
-            }
-        }
-        assert_eq!(equipment.entries.len(), 3);
-        equipment.begin_frame(Some(&stream));
-        for id in [2, u64::MAX, 65, 65, 2] {
-            let slot = equipment.indices[&id];
-            assert_eq!(equipment.entries[slot].id, id);
-            let input = equipment.resolve(&stream, id) as *const _;
-            assert!(std::ptr::eq(input, &equipment.entries[slot].input));
-        }
         for _ in 0..=REMOTE_RETENTION_FRAMES {
             equipment.begin_frame(Some(&stream));
         }
-        assert!(equipment.indices.is_empty());
         assert!(
             equipment.entries.is_empty(),
             "departed actors release their equipment"
         );
-        equipment.resolve(&stream, 2);
-        equipment.begin_frame(None);
-        assert!(equipment.indices.is_empty() && equipment.entries.is_empty());
     }
 
     /// Unchanged stacks and actor facts reuse the input; a sneaking actor or a new item registry

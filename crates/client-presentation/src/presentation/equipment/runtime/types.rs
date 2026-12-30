@@ -124,21 +124,6 @@ pub struct ActorEquipmentInput {
     pub java: Option<JavaGrip>,
 }
 
-impl ActorEquipmentInput {
-    /// Returns only stacks that need a composed image on this draw.
-    pub(crate) fn decorated_item(&self, layer: u8) -> Option<&WornItem> {
-        match layer {
-            super::LAYER_MAIN_HAND => self.main.as_ref(),
-            super::LAYER_OFF_HAND => self.off.as_ref(),
-            _ => self
-                .armor
-                .get(super::super::armor_slot_index(layer)?)?
-                .as_ref(),
-        }
-        .filter(|item| item.trim.is_some() || item.shield_pattern.is_some())
-    }
-}
-
 /// How Java's third-person hand holds the main-hand item.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct JavaGrip {

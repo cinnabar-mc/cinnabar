@@ -8,13 +8,13 @@ use protocol::{ActorEvent, ActorKind, ActorSpawnEvent, WorldBootstrap, WorldEven
 /// Cut armor reaches 0.3 pixels past the ends of the body, and is a hair wider.
 const CUT_REACH: f32 = 0.31 / 16.0;
 
-pub(super) const LIMBS: &str = r#"{"name":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16]}]},
+const LIMBS: &str = r#"{"name":"body","pivot":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16]}]},
     {"name":"leftArm","parent":"body","pivot":[5,22,0],"cubes":[{"origin":[4,12,-2],"size":[4,12,4],"uv":[40,16]}]},
     {"name":"rightArm","parent":"body","pivot":[-5,22,0],"cubes":[{"origin":[-8,12,-2],"size":[4,12,4],"uv":[40,16]}]},
     {"name":"leftLeg","pivot":[1.9,12,0],"cubes":[{"origin":[-0.1,0,-2],"size":[4,12,4],"uv":[0,16]}]},
     {"name":"rightLeg","pivot":[-1.9,12,0],"cubes":[{"origin":[-3.9,0,-2],"size":[4,12,4],"uv":[0,16]}]}"#;
 
-pub(super) fn geometry(identifier: &str, bones: &str) -> String {
+fn geometry(identifier: &str, bones: &str) -> String {
     format!(
         r#"{{"format_version":"1.12.0","minecraft:geometry":[{{"description":{{
             "identifier":"{identifier}","texture_width":64,"texture_height":64}},"bones":[{bones}]}}]}}"#

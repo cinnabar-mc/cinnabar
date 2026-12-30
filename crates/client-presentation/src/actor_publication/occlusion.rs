@@ -1,8 +1,9 @@
 //! Bounds and preparation counters for terrain-culled actor bodies.
 
+use super::ActorFrameInput;
 use crate::presentation::{
-    actors::{ActorPresentationBatch, PlacedBounds},
-    equipment::{EquipmentRuntime, RemoteEquipment},
+    actors::ActorPresentationBatch,
+    equipment::{ActorEquipmentInput, EquipmentRuntime},
 };
 use bevy::math::Vec3;
 use chunk_pipeline::WorldStream;
@@ -31,32 +32,51 @@ impl PreparationWork {
 
 /// Attachments of one remote actor that its authored box does not hold.
 pub(super) struct Attachments<'a> {
+    pub input: &'a ActorFrameInput,
+    pub emoting: bool,
     pub equipment: Option<&'a mut EquipmentRuntime>,
-    pub remote: &'a mut RemoteEquipment,
-    pub accessories: f32,
+    /// The actor's resolved equipment, measured in this mode's grip.
+    pub worn: &'a mut ActorEquipmentInput,
+    pub cape_reach: f32,
     pub java_mode: bool,
 }
 
 impl Attachments<'_> {
-    /// Returns the dense dressing slot and maximum reach from the carrying bone. The stack
-    /// owner already checked live hook membership while validating this frame's equipment.
+    /// How far anything the actor wears or holds can draw from the bone carrying it, in unscaled
+    /// blocks. Infinite when that is unknown or something leaves the actor, such as a cast line.
     pub(super) fn reach(
         self,
         stream: &WorldStream,
         rig: &actor_animation::ActorRigSnapshot<'_>,
         actor: &client_world::ActorSnapshot,
-    ) -> (usize, f32) {
-        let (slot, worn, layers, cast) = self.remote.resolve_actor(stream, actor);
-        if cast {
-            return (slot, f32::INFINITY);
+    ) -> f32 {
+        let runtime_id = actor.runtime_id;
+        let worn = self.worn;
+        let equipped = !worn.is_empty();
+        if self.emoting || stream.authority().has_fishing_hook(actor.unique_id) {
+            return f32::INFINITY;
         }
+        let hats = self
+            .input
+            .remote_hats
+            .for_actor(runtime_id, actor.spawn_revision)
+            .iter()
+            .map(|&hat| render_model::hats::rig(hat).reach())
+            .fold(0.0, f32::max);
+        let has_cape = stream
+            .authority()
+            .actor_player_profile(runtime_id)
+            .is_some_and(
+                |p| matches!(&p.skin, protocol::PlayerSkin::Standard(skin) if skin.cape.is_some()),
+            );
+        let cape = if has_cape { self.cape_reach } else { 0.0 };
         worn.java = (self.java_mode && matches!(actor.kind, protocol::ActorKind::Player { .. }))
             .then(Default::default);
-        let reach = match self.equipment {
-            Some(runtime) if !worn.is_empty() => layers.reach(runtime, worn, rig, self.accessories),
-            _ => self.accessories,
-        };
-        (slot, reach)
+        let equipment = self
+            .equipment
+            .filter(|_| equipped)
+            .map_or(0.0, |equipment| equipment.reach(worn, rig));
+        hats.max(cape).max(equipment)
     }
 }
 
@@ -103,19 +123,15 @@ pub(super) fn mob_equipment_in_view(
 /// Encloses the rotated body, everything within `reach` of its bones, and its shadow. Unknown
 /// extents fail open through non-finite bounds; name tags keep their independent publication path.
 pub(super) fn body_and_shadow_bounds(
-    (stream, actor): (&WorldStream, &client_world::ActorSnapshot),
+    stream: &WorldStream,
     rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
     partial_tick: f32,
-    bounds: PlacedBounds,
+    low: [f32; 3],
+    high: [f32; 3],
     reach: f32,
     envelopes: &mut BoneEnvelopes,
 ) -> ([f32; 3], [f32; 3]) {
-    let PlacedBounds {
-        feet,
-        scale,
-        low,
-        high,
-    } = bounds;
     if !rig.scale.is_finite()
         || rig.scale <= 0.0
         || low.iter().chain(&high).any(|v| !v.is_finite())
@@ -123,30 +139,25 @@ pub(super) fn body_and_shadow_bounds(
     {
         return ([f32::NAN; 3], [f32::NAN; 3]);
     }
+    let Some(feet) = actor.interpolated_position(partial_tick.clamp(0.0, 1.0)) else {
+        return ([f32::NAN; 3], [f32::NAN; 3]);
+    };
+    let feet = feet.into_inner();
     // A sphere about the feet contains the authored box under yaw and death tilt.
     let extent: [f32; 3] =
         std::array::from_fn(|a| (low[a] - feet[a]).abs().max((high[a] - feet[a]).abs()));
     let mut radius = extent.iter().map(|v| v * v).sum::<f32>().sqrt();
     if reach > 0.0 {
         let (farthest_bone, bone_scale) = envelopes.of(rig);
-        let scale = assets::SkinGeometryBounds::culling_scale(scale);
+        let largest_axis = rig.axis_scale.iter().fold(1.0_f32, |a, s| a.max(s.abs()));
+        let scale = assets::SkinGeometryBounds::culling_scale(
+            rig.scale * actor.render_scale() * largest_axis,
+        );
         // Every attachment starts at a bone, so this holds however the actor is posed.
         radius = radius.max(farthest_bone * scale) + reach * bone_scale * scale;
     }
     let low = feet.map(|v| v - radius);
     let high = feet.map(|v| v + radius);
-    // Riding can only suppress or shrink the caster. If even the full volume fits,
-    // mount visibility, health and submersion cannot change the union.
-    if actor.entity_fact.shadow_drop == 0.0 {
-        let shadow = render_model::EntityShadow {
-            feet,
-            radius: actor.shadow_radius(false),
-        };
-        let (min, max) = shadow.bounds();
-        if (0..3).all(|a| low[a] <= min[a] && max[a] <= high[a]) {
-            return (low, high);
-        }
-    }
     stream
         .authority()
         .actor_shadow_caster(actor, partial_tick)
@@ -198,11 +209,16 @@ struct ClearSight {
 }
 
 impl SightKey {
-    /// Only tracked rigs have a revision that distinguishes their ticks.
-    pub(super) fn new(rig: &actor_animation::ActorRigSnapshot<'_>, feet: [f32; 3]) -> Option<Self> {
+    /// `None` for a rig no store tracks, whose ticks cannot be told apart, or without a position.
+    pub(super) fn new(
+        rig: &actor_animation::ActorRigSnapshot<'_>,
+        actor: &client_world::ActorSnapshot,
+        partial_tick: f32,
+    ) -> Option<Self> {
+        let feet = actor.interpolated_position(partial_tick.clamp(0.0, 1.0))?;
         (rig.presentation_revision != Default::default()).then(|| Self {
             poses: rig.presentation_revision,
-            feet: block(feet),
+            feet: block(feet.into_inner()),
         })
     }
 }
