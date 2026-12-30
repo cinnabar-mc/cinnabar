@@ -61,7 +61,6 @@ fn is_uniform_surface(
         && quads.iter().all(|quad| {
             quad.material_id() == first.material_id()
                 && quad.is_two_sided() == first.is_two_sided()
-                && quad.is_falling() == first.is_falling()
                 && !quad.is_depth_writing()
                 && quad.flow_gradient() == [0, 0]
         })
@@ -208,6 +207,9 @@ mod tests {
         classify_planar_water(instance, &[Material::unvaried()], &[BiomeTint::default()])
     }
 
+    /// A named difference applied to an ocean section.
+    type WaterCase = (&'static str, fn(&mut ChunkRenderInstance));
+
     /// Edits the packed words of the selected faces.
     fn rewrite(
         instance: &mut ChunkRenderInstance,
@@ -252,7 +254,7 @@ mod tests {
     #[test]
     fn water_a_sheet_cannot_reproduce_keeps_its_faces() {
         use meshing::liquid::{LIQUID_DEPTH_WRITE_BIT, LIQUID_TWO_SIDED_BIT};
-        let cases: [(&str, fn(&mut ChunkRenderInstance)); 9] = [
+        let cases: [WaterCase; 9] = [
             ("one block missing", |water| {
                 water.liquid_quads = Arc::from(&water.liquid_quads[1..]);
                 water.liquid_lighting = Arc::from(&water.liquid_lighting[1..]);

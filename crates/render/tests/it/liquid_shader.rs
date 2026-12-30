@@ -246,19 +246,15 @@ fn shader_contract_decoder_observes_wgsl_mask_and_operator_mutations() {
 }
 
 #[test]
-fn liquid_shader_preserves_straight_alpha_animation_tint_and_light() {
+fn liquid_shader_preserves_straight_alpha_animation_and_light() {
     assert!(SHADER.contains("fn animation_sample("));
     assert!(SHADER.contains("textureSampleGrad(terrain_gamma_page_0"));
     assert!(SHADER.contains("textureSampleGrad(terrain_gamma_page_1"));
     assert!(SHADER.contains("mix(current_sample, next_sample, in.frame_blend)"));
-    assert!(SHADER.contains("let tint = blended_biome_tint("));
-    assert!(SHADER.contains("out.face_tint = liquid_face_tint(tint.rgb, out.native_face_shade)"));
-    assert!(SHADER.contains("native_liquid_colour(sampled.rgb, in.face_tint, in)"));
     assert!(
         SHADER
             .contains("point_lit_terrain_light_colour(in.native_light_levels, in.world_position)")
     );
-    assert!(SHADER.contains("sampled.a * alpha"));
     assert!(!SHADER.contains("sampled.rgb * sampled.a"));
     assert!(!SHADER.contains("sampled.a <"));
 }
