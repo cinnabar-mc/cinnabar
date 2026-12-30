@@ -10,6 +10,13 @@ const MAX_MISSING_ACTOR_LOGS: u32 = 64;
 #[derive(Resource, Default)]
 pub struct PreparedActorPublication(pub(super) Option<PendingActorPublication>);
 
+impl session_scope::SessionScoped for PreparedActorPublication {
+    /// Pending actor submissions belong to one session.
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 impl PreparedActorPublication {
     /// Appends client-owned entities after their normal controller and artwork resolution.
     pub fn extend_entities(&mut self, batch: ActorPresentationBatch) {
@@ -183,5 +190,16 @@ mod tests {
             .filter(|unrigged| log.admit(ActorRigRejects::default(), *unrigged))
             .count();
         assert_eq!(written, MAX_MISSING_ACTOR_LOGS as usize - 1);
+    }
+
+    #[test]
+    fn next_session_clears_pending_actor_publication() {
+        use session_scope::SessionScoped;
+        let mut prepared = PreparedActorPublication(Some(PendingActorPublication::new(
+            ActorPresentationBatch::default(),
+            0.5,
+            2,
+        )));
+        assert!(prepared.next_session().0.is_none());
     }
 }
