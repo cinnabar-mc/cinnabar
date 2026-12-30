@@ -85,6 +85,7 @@ pub fn command(
                 CALL_TIMEOUT,
             )
         }
+        "clear_messages" => (Command::ClearMessages, CALL_TIMEOUT),
         "camera_path" => {
             if arguments.get("release").and_then(Value::as_bool) == Some(true) {
                 (Command::CameraRelease, CALL_TIMEOUT)

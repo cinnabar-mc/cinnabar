@@ -519,6 +519,9 @@ pub enum Command {
     Chat {
         text: String,
     },
+    /// Takes the chat lines and queued toasts off the screen, such as a server's welcome before a
+    /// screenshot. Later ones show as usual.
+    ClearMessages,
     CameraPath(CameraPath),
     /// Samples a resident-render route on real time, independent of game-time clamping.
     CameraPathRealTime(CameraPath),

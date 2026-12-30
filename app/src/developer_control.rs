@@ -168,6 +168,7 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
                 }
             }
             Command::Chat { text } => chat(world, &text),
+            Command::ClearMessages => clear_messages(world),
             Command::TestCape { enabled } => cape::apply(world, enabled),
             Command::SignInFixture { state } => world
                 .get_resource_mut::<client_shell::menu::MenuRuntime>()
@@ -365,13 +366,23 @@ fn log_filter_report(status: Option<diagnostics::logging::FilterStatus>) -> Resu
 }
 
 /// Queues the line as Enter would, without touching any draft; a leading `/` makes it a command.
+/// The clock that chat lines and toasts expire on.
+fn ui_millis(world: &World) -> u64 {
+    let elapsed = world.resource::<Time<Real>>().elapsed();
+    elapsed.as_millis().try_into().unwrap_or(u64::MAX)
+}
+
+/// Clears the chat and the queued toasts; the messages behind them stay handled.
+fn clear_messages(world: &mut World) -> Result<Value, String> {
+    let now_millis = ui_millis(world);
+    let mut ui = world.resource_mut::<client_shell::ui_resources::UiRuntimeResource>();
+    ui.clear_chat_messages();
+    ui.clear_toasts(now_millis);
+    Ok(json!({ "cleared": true }))
+}
+
 fn chat(world: &mut World, text: &str) -> Result<Value, String> {
-    let now_millis = world
-        .resource::<Time<Real>>()
-        .elapsed()
-        .as_millis()
-        .try_into()
-        .unwrap_or(u64::MAX);
+    let now_millis = ui_millis(world);
     world
         .resource_mut::<client_shell::ui_resources::UiRuntimeResource>()
         .queue_chat_message(text, now_millis)

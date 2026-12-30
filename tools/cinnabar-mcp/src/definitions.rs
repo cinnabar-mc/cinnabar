@@ -125,6 +125,11 @@ pub fn definitions() -> Value {
             "inputSchema": { "type": "object", "properties": { "text": text }, "required": ["text"] }
         },
         {
+            "name": "clear_messages",
+            "description": "Take the chat lines and queued toasts off the screen, such as a server's welcome before a screenshot. Later ones show as usual.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
             "name": "camera_path",
             "description": "Take over the rendered camera with eased keyframes on game time (a single keyframe is a fixed free camera); the player's own view, movement and server state are untouched. release: true returns the camera to the player. Press F1 to hide the HUD, F5 for third person.",
             "inputSchema": { "type": "object", "properties": {
