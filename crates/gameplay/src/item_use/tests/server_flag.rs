@@ -45,6 +45,7 @@ fn a_server_start_preserves_loaded_crossbow_use_facts() {
             let start = loaded(10);
             if predicted {
                 runtime.crossbows.predict(
+                    start.hand,
                     start.selection.as_ref().unwrap(),
                     start.inventory_revision,
                     Some(assets::item_use::ItemProjectileRole::Arrow),
@@ -327,6 +328,7 @@ fn a_cancelled_riptide_release_supersedes_a_pending_server_start() {
     let mut edge = trident(110, false);
     edge.selection.as_mut().unwrap().slot += 1;
     runtime.observe_riptide_release(
+        protocol::ItemUseHand::Mainhand,
         edge.tick,
         edge.held,
         edge.riptide,

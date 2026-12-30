@@ -115,6 +115,7 @@ fn actors_animate_for_the_watched_players_view() {
                 predicted_eye: None,
                 predicted_feet: None,
                 local_equipment: local_equipment.clone().into(),
+                uses_offhand: false,
                 swing_progress: None,
                 renders_game: true,
                 hide_hand: true,

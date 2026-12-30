@@ -186,6 +186,7 @@ pub(super) fn maintain_block_use(
             &mut context,
             &mut runtime,
             &mut movement,
+            &player_runtime,
             &selection,
             &pick,
             &state,
