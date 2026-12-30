@@ -515,6 +515,7 @@ pub(super) fn evaluate_state(
     attachable::apply_context_variables(engine, &mut variables, actor, context, &observed);
     variables.clear_temporaries();
     variables.clear(engine.first_person_item_rotation_factor);
+    variables.clear_captured_writes();
     let full = matches!(output, hud::Output::Full);
     let samples_motion = full
         && state.motion_sampling.as_ref().is_some_and(|sampling| {

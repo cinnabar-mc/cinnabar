@@ -332,6 +332,13 @@ impl MolangVariables {
         self.publication_random = Some((self.random, self.random_draws));
     }
 
+    /// Discards any write mask left over from an earlier tick before snapshotting a frame baseline.
+    pub(crate) fn clear_captured_writes(&mut self) {
+        self.capture_writes = false;
+        self.buffers.writes.clear();
+        self.publication_random = None;
+    }
+
     /// Publishes authored side effects to matching slots without replacing untouched values; random draws continue on the same stream.
     pub(crate) fn publish_writes(&self, target: &mut Self) {
         if let Some((random, draws)) = self.publication_random {
