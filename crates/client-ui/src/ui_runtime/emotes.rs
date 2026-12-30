@@ -185,7 +185,8 @@ impl EmoteState {
         }
     }
     /// Puts the emote at `index` of the picker's page in the selected slot, trading places with
-    /// what is there if another slot had it. Choosing the slot's own emote empties the slot.
+    /// what is there if another slot had it. Choosing the slot's own emote empties the slot. A slot
+    /// the wheel hides gives its emote up but receives none.
     pub fn choose(&mut self, index: usize) {
         let (true, Some(slot)) = (self.is_picking(), self.selected_slot()) else {
             return;
@@ -199,8 +200,15 @@ impl EmoteState {
         self.focused = Some(index);
         match self.slots.iter().position(|value| *value == Some(emote)) {
             Some(current) if current == slot => self.slots[slot] = None,
-            Some(previous) => self.slots.swap(previous, slot),
-            None => self.slots[slot] = Some(emote),
+            Some(previous) if previous < self.wheel().slot_count() => {
+                self.slots.swap(previous, slot);
+            }
+            hidden => {
+                if let Some(hidden) = hidden {
+                    self.slots[hidden] = None;
+                }
+                self.slots[slot] = Some(emote);
+            }
         }
         self.preferences = Some(
             self.slots

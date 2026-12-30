@@ -324,6 +324,25 @@ fn a_slot_highlighted_on_a_larger_wheel_is_not_filled_in_the_smaller_picker() {
 }
 
 #[test]
+fn choosing_a_hidden_slots_emote_moves_it_without_filling_the_hidden_slot() {
+    let _catalog = cosmetics::test_support::catalog_lock();
+    let clips = ["a", "b", "c", "d", "e"]
+        .map(|id| cosmetics::test_support::emote(&format!("fixture:hidden_{id}"), "Clip", true));
+    cosmetics::emotes::activate(&clips);
+    let mut state = EmoteState::default();
+    state.set_wheel_layout([WheelLayout::Tiles, WheelLayout::Slices(4)]);
+    state.open();
+    state.change_emotes();
+    state.press(EmoteHit::Slot(0), 0);
+    state.press(EmoteHit::Choice(choice(&state, clips[4])), 0);
+    let expected = preferences([4, 1, 2, 3].map(|index: usize| Some(clips[index].id())));
+    assert_eq!(state.take_preferences(), Some(expected));
+    state.press(EmoteHit::Choice(choice(&state, clips[3])), 0);
+    let swapped = preferences([3, 1, 2, 4].map(|index: usize| Some(clips[index].id())));
+    assert_eq!(state.take_preferences(), Some(swapped), "shown slots swap");
+}
+
+#[test]
 fn directions_reach_every_slice_of_a_server_packs_wheel() {
     for count in 1..=EMOTE_SLOT_COUNT {
         let wheel = WheelLayout::Slices(count);
