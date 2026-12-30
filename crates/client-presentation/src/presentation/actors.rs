@@ -23,8 +23,8 @@ mod boat;
 mod model_frame;
 mod thrown_trident;
 pub(crate) use admission::{
-    actor_is_render_candidate, actor_within_entity_distance, admission_order, admit_frame_bounds,
-    rig_may_replace_geometry, sample_candidate_scale,
+    PlacedBounds, actor_is_render_candidate, actor_within_entity_distance, admission_order,
+    admit_frame_bounds, admit_sampled_bounds, rig_may_replace_geometry, sample_candidate_scale,
 };
 pub use admission::{rig_may_be_visible, within_actor_candidate_cube, within_entity_distance};
 use boat::boat_hurt_tilted;
@@ -32,12 +32,12 @@ pub use model_frame::ModelFrame;
 pub(crate) use model_frame::RigPlacement;
 mod residency;
 pub use residency::BatchArtwork;
-use residency::SkinAdmission;
+pub(crate) use residency::{SkinAdmission, assemble_bodies};
 use thrown_trident::present_thrown_trident;
 mod tick_cache;
 pub use tick_cache::PoseConversions;
 use tick_cache::TickKey;
-pub(crate) use tick_cache::{convert_bones, convert_bones_with};
+pub(crate) use tick_cache::{SampledPose, SkinKey, convert_bones, convert_bones_with};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActorRigPresentation {
@@ -67,21 +67,30 @@ pub struct ActorPresentationBatch {
 pub fn update_actor_rig_scene(
     scene: &mut ActorRenderScene,
     partial_tick: f32,
-    batch: ActorPresentationBatch,
+    mut batch: ActorPresentationBatch,
 ) -> &ActorRenderFrame {
+    publish_batch(scene, partial_tick, &mut batch)
+}
+
+/// Transfers submissions to the renderer while leaving their storage with the next frame.
+pub(crate) fn publish_batch<'a>(
+    scene: &'a mut ActorRenderScene,
+    partial_tick: f32,
+    batch: &mut ActorPresentationBatch,
+) -> &'a ActorRenderFrame {
     // Remote admission already checked distance and usable model bounds before capacity.
     // Rechecking base bounds here would lose controller replacements and the movement-owned
     // local reservation. The render-owned builder still validates every other field.
     scene.update_rigs_with_artwork(
         partial_tick,
         None,
-        batch.submissions,
+        batch.submissions.drain(..),
         &batch.skin_layers,
         &batch.artwork,
     )
 }
 
-/// Checks camera overlap, distance and frustum bounds before building a rig's presentation.
+/// Checks an in-range candidate's frustum bounds before building its presentation.
 /// Layers that can pass behind terrain survive occlusion, using cached draw layers when available.
 pub(crate) fn rig_with_equipment_may_be_visible(
     rig: &ActorRigSnapshot<'_>,
@@ -89,12 +98,9 @@ pub(crate) fn rig_with_equipment_may_be_visible(
     partial_tick: f32,
     view: Option<ActorCullView>,
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
-    equipment_in_view: bool,
-    mut occluded: impl FnMut([f32; 3], [f32; 3]) -> bool,
+    (equipment_in_view, replaces_geometry): (bool, bool),
+    mut occluded: impl FnMut(PlacedBounds) -> bool,
 ) -> bool {
-    if !actor_is_render_candidate(actor, partial_tick, view) {
-        return false;
-    }
     let (Some(view), Some(feet)) = (
         view,
         interpolated_position(actor, partial_tick.clamp(0.0, 1.0)),
@@ -102,7 +108,7 @@ pub(crate) fn rig_with_equipment_may_be_visible(
         return true;
     };
     let Some((authored, measured)) =
-        admission::layered_culling_bounds(rig, actor, frame.as_deref())
+        admission::layered_culling_bounds(rig, actor, frame.as_deref(), replaces_geometry)
     else {
         return true;
     };
@@ -113,30 +119,34 @@ pub(crate) fn rig_with_equipment_may_be_visible(
         .fold(1.0_f32, |largest, axis| largest.max(axis.abs()));
     let scale = rig.scale * actor.render_scale() * largest_axis;
     let culling_bounds = actor_animation::actor_culling_bounds(authored, actor, scale);
-    // Culling places the model frame's box at the model origin, as the drawn submission does.
-    let (origin, bounds) = sampled_rig_placement(
-        rig,
-        actor,
-        partial_tick,
-        [
-            rig.scale,
-            rig.axis_scale[0],
-            rig.axis_scale[1],
-            rig.axis_scale[2],
-        ],
-    )
-    .map_or((feet, culling_bounds), |placement| {
-        (
-            placement.model_origin(),
-            placement.frame.culling_bounds(culling_bounds),
+    // Upright rotations preserve the feet except for the boat's raised rocking pivot.
+    let (origin, bounds) = if ModelFrame::of(actor) == ModelFrame::Upright
+        && actor.entity_fact.native_class != assets::facts::entity::NativeEntityClass::Boat
+    {
+        (feet, culling_bounds)
+    } else {
+        let [x, y, z] = rig.axis_scale;
+        sampled_rig_placement(rig, actor, partial_tick, [rig.scale, x, y, z]).map_or(
+            (feet, culling_bounds),
+            |placement| {
+                (
+                    placement.model_origin(),
+                    placement.frame.culling_bounds(culling_bounds),
+                )
+            },
         )
-    });
+    };
     if !equipment_in_view && !actor_bounds_are_visible(origin, scale, bounds, Some(view)) {
         return false;
     }
     let (low, high) = bounds.at(origin, scale);
     !measured
-        || !occluded(low, high)
+        || !occluded(PlacedBounds {
+            feet,
+            scale,
+            low,
+            high,
+        })
         || frame.map_or_else(
             || {
                 rig.render.iter().any(|layer| {
@@ -356,6 +366,18 @@ fn place(
     actor: &ActorSnapshot,
     partial_tick: f32,
 ) -> Option<ActorRigPresentation> {
+    place_body(tick.presentation, rig, actor, partial_tick, None)
+}
+
+/// Replaces every movement field. A retained player's local collision union still applies
+/// at the same scale, even when its interpolated position and yaw have moved.
+pub(crate) fn place_body(
+    mut presentation: ActorRigPresentation,
+    rig: &ActorRigSnapshot<'_>,
+    actor: &ActorSnapshot,
+    partial_tick: f32,
+    previous_scale: Option<f32>,
+) -> Option<ActorRigPresentation> {
     let alpha = partial_tick.clamp(0.0, 1.0);
     let placement = sampled_rig_placement(
         rig,
@@ -368,7 +390,6 @@ fn place(
             rig.axis_scale[2],
         ],
     )?;
-    let mut presentation = tick.presentation;
     let submission = &mut presentation.submission;
     let identity = &mut submission.input.identity;
     identity.ingress_sequence = actor.spawn_revision.max(actor.movement_revision);
@@ -379,21 +400,49 @@ fn place(
     }
     submission.world_from_actor = placement.world_from_model;
     submission.position_remainder = actor.interpolated_position_remainder(alpha);
-    let bounds = actor_animation::actor_culling_bounds(
-        submission.culling_bounds,
-        actor,
-        submission.culling_scale(),
-    );
-    submission.culling_bounds = placement.frame.culling_bounds(bounds);
-    submission.overlay_rgba8 =
-        crate::presentation::combat::overlay(actor, render_api::DEFAULT_COMBAT_VISUALS);
-    present_thrown_trident(submission, actor);
+    let scale = submission.culling_scale();
+    if previous_scale != Some(scale) {
+        let authored = if previous_scale.is_some() {
+            rig.culling_bounds()
+        } else {
+            submission.culling_bounds
+        };
+        let bounds = actor_animation::actor_culling_bounds(authored, actor, scale);
+        submission.culling_bounds = placement.frame.culling_bounds(bounds);
+    }
+    if previous_scale.is_none() {
+        submission.overlay_rgba8 =
+            crate::presentation::combat::overlay(actor, render_api::DEFAULT_COMBAT_VISUALS);
+        present_thrown_trident(submission, actor);
+    }
     presentation.model_frame = placement.frame;
     presentation.world_yaw_degrees = placement.yaw;
     presentation.head_over_body = wrap_degrees(
         lerp_degrees(actor.previous_pose.head_yaw, actor.head_yaw, alpha) - placement.yaw,
     );
     Some(presentation)
+}
+
+/// Inherits current body placement and style without acquiring the body poses just to drop them.
+pub(super) fn attached_layer(
+    body: &ActorRigSubmission,
+    rig: EntityRigId,
+    layer: u8,
+    [previous_bones, current_bones]: [Arc<[RenderBoneTransform]>; 2],
+) -> ActorRigSubmission {
+    ActorRigSubmission {
+        input: ActorRigRenderInput {
+            identity: ActorRenderIdentity {
+                layer,
+                ..body.input.identity
+            },
+            rig,
+            previous_bones,
+            current_bones,
+            ..body.input
+        },
+        ..*body
+    }
 }
 
 /// Places authored frame scales with the actor's metadata scale, feet, facing and tilts in
@@ -596,61 +645,18 @@ pub fn select_actor_presentations_for_view(
         .then_some(local)
         .flatten()
         .filter(|local| local.submission.input.identity.runtime_id == local_runtime_id);
-    let mut selected = Vec::with_capacity(latest.len() + usize::from(local.is_some()));
-    if let Some(local) = local {
-        selected.push(local);
-    }
-    for remote in latest {
-        if remote.submission.route == ActorRigRoute::NoDraw {
-            selected.push(remote);
-            continue;
-        }
-        if !actor_rig_submission_is_visible(&remote.submission, view) {
-            continue;
-        }
-        selected.push(remote);
-    }
-
-    let mut artwork = BatchArtwork::for_bodies(selected.len());
-    let mut skins = SkinAdmission::for_bodies(&selected);
-    let mut submissions = Vec::with_capacity(selected.len());
-    for mut presentation in selected {
-        let hidden = presentation.submission.route == ActorRigRoute::NoDraw;
-        artwork.push(
-            presentation.submission.input.identity,
-            if hidden { None } else { presentation.artwork },
-        );
-        if hidden {
-            presentation.submission.texture_layer = u32::MAX;
-            submissions.push(presentation.submission);
-            continue;
-        }
-        if presentation.artwork.is_some() {
-            submissions.push(presentation.submission);
-            continue;
-        }
-        let Some(skin) = presentation.skin_rgba8 else {
-            presentation.submission.route = ActorRigRoute::NoDraw;
-            presentation.submission.texture_layer = u32::MAX;
-            submissions.push(presentation.submission);
-            continue;
-        };
-        let Some(layer) = skins.admit(&skin) else {
-            presentation.submission.route = ActorRigRoute::NoDraw;
-            presentation.submission.texture_layer = u32::MAX;
-            submissions.push(presentation.submission);
-            continue;
-        };
-        presentation.submission.texture_layer = layer;
-        submissions.push(presentation.submission);
-    }
-    artwork.skin_bytes = skins.bytes;
-    artwork.skin_count = skins.layers.len();
-    ActorPresentationBatch {
-        submissions,
-        skin_layers: skins.layers,
-        artwork,
-    }
+    latest.retain(|remote| {
+        remote.submission.route == ActorRigRoute::NoDraw
+            || actor_rig_submission_is_visible(&remote.submission, view)
+    });
+    let mut batch = ActorPresentationBatch::default();
+    assemble_bodies(
+        &mut batch,
+        &mut SkinAdmission::default(),
+        local,
+        &mut latest,
+    );
+    batch
 }
 
 /// Appends the layers `layers_for` builds on each body already in the batch, reading the bodies

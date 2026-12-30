@@ -9,6 +9,11 @@ use {
 };
 
 impl EquipmentRuntime {
+    /// Moves the most recent body's draws into the frame without cloning their pose handles.
+    pub(crate) fn drain_layers(&mut self) -> std::vec::Drain<'_, EquipmentPresentation> {
+        self.layers.drain(..)
+    }
+
     /// Literal placement shared by the single-bone draw and its reach measurement.
     pub(super) fn literal_channels(
         &self,
@@ -757,14 +762,16 @@ impl EquipmentRuntime {
                     paired: false,
                     hidden: &layer.hidden_bones,
                     scale: evaluated.axis_scale.map(|axis| axis * evaluated.scale),
-                    alpha: placement_cache::alpha(
-                        body,
-                        animation.rig.render,
-                        &evaluated,
-                        geometry_index,
-                        local.len(),
-                        input.frame_alpha,
-                    ),
+                    alpha: || {
+                        placement_cache::alpha(
+                            body,
+                            animation.rig.render,
+                            &evaluated,
+                            geometry_index,
+                            local.len(),
+                            input.frame_alpha,
+                        )
+                    },
                 },
                 |_, index| {
                     let local = &local[index];

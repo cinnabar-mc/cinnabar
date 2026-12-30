@@ -732,6 +732,49 @@ fn java_attachment_transforms_match_publication_with_a_full_native_sample() {
     }
 }
 
+/// The using flag does not name the hand or the item, so only the posed sword blocks.
+#[test]
+fn a_use_without_a_posed_sword_block_keeps_the_ordinary_java_grip() {
+    let (mut stream, entities, mut runtime, pages, mut state) = fully_equipped();
+    stream
+        .submit(
+            7,
+            WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                runtime_id: 2,
+                dimension: 0,
+                tick: 0,
+                metadata: Arc::from([protocol::ActorMetadata {
+                    key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                    value: protocol::ActorMetadataValue::Flags(
+                        1 << protocol_ids::ActorFlag::UsingItem.wire_value(),
+                    ),
+                }]),
+                properties: Arc::from([]),
+            })),
+        )
+        .unwrap();
+    stream.advance_actor_interpolation_ticks(1);
+    assert!(stream.authority().actor(2).unwrap().is_using_item());
+    let mut worn = equipment::RemoteEquipment::default();
+    let batch = publish_overlay(
+        &stream,
+        &entities,
+        &mut runtime,
+        &pages,
+        &mut state,
+        false,
+        CombatVisuals::Modern,
+        PlayerPose::Java,
+        1.0,
+        &mut worn,
+    );
+    drawn(&batch, equipment::LAYER_MAIN_HAND);
+    assert_eq!(
+        worn.resolve(&stream, 2).java,
+        Some(equipment::JavaGrip { blocking: false })
+    );
+}
+
 /// All six pieces draw from one resolution, exactly as the local path draws the same stacks.
 #[test]
 fn a_fully_equipped_remote_player_resolves_its_equipment_once() {

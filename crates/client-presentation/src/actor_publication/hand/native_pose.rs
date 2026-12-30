@@ -262,6 +262,27 @@ impl NativePoseCache {
         }
     }
 
+    /// Converts an already sampled remote body without modifying shared caches.
+    pub(in super::super) fn prepare_frame_body(
+        sampled: &actor_animation::SharedRenderLayers<'_>,
+        presentation: &mut ActorRigPresentation,
+        poses: &crate::presentation::actors::PoseConversions,
+    ) -> Option<(
+        crate::presentation::actors::SampledPose,
+        Option<actor_animation::SharedRenderLayers<'static>>,
+    )> {
+        let id = presentation.submission.input.identity.runtime_id;
+        let Cow::Owned(layers) = &sampled.render else {
+            return None;
+        };
+        let layer = body_layer(presentation, layers)?;
+        let conversion = poses.prepare_sampled(id, [&layer.previous_pose, &layer.pose])?;
+        let [previous, current] = conversion.bones.clone();
+        presentation.submission.input.previous_bones = previous;
+        presentation.submission.input.current_bones = current;
+        Some((conversion, sampled.owned_skin_sample()))
+    }
+
     /// Publishes a remote body and returns its sampled persona layers from the shared frame.
     pub(in super::super) fn apply_frame_body(
         frame: &mut actor_animation::ActorRenderFrame<'_>,
@@ -338,7 +359,7 @@ impl NativePoseCache {
 }
 
 /// The sampled layer posing the presented body's own skeleton.
-fn body_layer<'a>(
+pub(in super::super) fn body_layer<'a>(
     presentation: &ActorRigPresentation,
     layers: &'a [actor_animation::RenderTextureLayer],
 ) -> Option<&'a actor_animation::RenderTextureLayer> {
