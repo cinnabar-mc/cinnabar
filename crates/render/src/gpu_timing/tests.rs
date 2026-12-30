@@ -4,54 +4,72 @@ use bevy::prelude::Component;
 use bevy::{ecs::system::RunSystemOnce, render::renderer::PendingCommandBuffers};
 use render_scene::RuntimeStage;
 
-/// Re-evaluate both post-processing gates for each view even when the schedule is reused.
+/// Bevy tonemaps an SDR image target in a separate pass, which the marker gate must not drop.
 #[test]
-fn post_process_markers_follow_the_current_camera_settings() {
+fn post_process_markers_follow_each_views_prepared_passes() {
     use bevy::{
         anti_alias::fxaa::Fxaa,
-        render::{renderer::CurrentView, view::Tonemapping},
+        camera::{Hdr, RenderTarget},
+        prelude::*,
+        render::{camera::ExtractedCamera, renderer::CurrentView, view::Tonemapping},
     };
-    let mut world = World::new();
-    let view = world
-        .spawn((
-            crate::render_test_support::camera(false),
-            Tonemapping::Linear,
-        ))
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins(bevy::window::WindowPlugin {
+            primary_window: None,
+            ..default()
+        })
+        .add_plugins((bevy::asset::AssetPlugin::default(), TransformPlugin))
+        .add_plugins(crate::chunk::noop_render_plugin(wgpu::Features::empty()))
+        .add_plugins((
+            bevy::image::ImagePlugin::default(),
+            bevy::mesh::MeshPlugin,
+            bevy::camera::CameraPlugin,
+            bevy::core_pipeline::CorePipelinePlugin,
+        ));
+    let target = Image::new_target_texture(8, 8, wgpu::TextureFormat::Rgba8Unorm, None);
+    let target = app.world_mut().resource_mut::<Assets<Image>>().add(target);
+    let camera = app
+        .world_mut()
+        .spawn((Camera3d::default(), RenderTarget::Image(target.into())))
         .id();
-    world.insert_resource(CurrentView(view));
-    let runs = Arc::new(AtomicU32::new(0));
-    let (tone, aa) = (runs.clone(), runs.clone());
-    let mut schedule = bevy::ecs::schedule::Schedule::default();
-    schedule.add_systems((
-        (move || {
-            tone.fetch_add(1, Ordering::Relaxed);
-        })
-        .run_if(separate_tonemapping),
-        (move || {
-            aa.fetch_add(2, Ordering::Relaxed);
-        })
-        .run_if(fxaa_enabled),
-    ));
+    app.finish();
+    app.cleanup();
     for (hdr, method, fxaa, expected) in [
-        (false, Tonemapping::Linear, None, 0),
-        (true, Tonemapping::Linear, Some(true), 3),
-        (true, Tonemapping::None, Some(false), 0),
-        (true, Tonemapping::Linear, None, 1),
-        (false, Tonemapping::Linear, Some(true), 2),
+        (false, Tonemapping::Linear, None, (true, false)),
+        (false, Tonemapping::None, Some(true), (false, true)),
+        (true, Tonemapping::Linear, Some(false), (true, false)),
+        (true, Tonemapping::None, None, (false, false)),
     ] {
-        world
-            .entity_mut(view)
-            .insert((crate::render_test_support::camera(hdr), method));
+        let mut settings = app.world_mut().entity_mut(camera);
+        settings.insert(method).remove::<Hdr>();
+        if hdr {
+            settings.insert(Hdr);
+        }
+        // The first frame prepares the target image.
+        app.update();
+        app.update();
+        let world = app.sub_app_mut(RenderApp).world_mut();
+        let view = world
+            .query_filtered::<Entity, With<ExtractedCamera>>()
+            .single(world)
+            .unwrap();
+        world.insert_resource(CurrentView(view));
+        world.entity_mut(view).remove::<Fxaa>();
         if let Some(enabled) = fxaa {
             world.entity_mut(view).insert(Fxaa {
                 enabled,
-                ..Default::default()
+                ..default()
             });
-        } else {
-            world.entity_mut(view).remove::<Fxaa>();
         }
-        schedule.run(&mut world);
-        assert_eq!(runs.swap(0, Ordering::Relaxed), expected);
+        assert_eq!(
+            (
+                world.run_system_once(separate_tonemapping).unwrap(),
+                world.run_system_once(fxaa_enabled).unwrap(),
+            ),
+            expected,
+            "HDR {hdr}, {method:?}"
+        );
     }
 }
 

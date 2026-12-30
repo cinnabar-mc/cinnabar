@@ -213,15 +213,14 @@ pub(crate) fn splits_opaque_pass(world: &World) -> bool {
     world.contains_resource::<categories::CategoryProfiling>()
 }
 
-/// SDR cameras already tonemap in the scene shaders. Check before opening a marker pair.
+/// Bevy prepares this pipeline only for views that run the pass, which include SDR image targets.
+/// Check before opening a marker pair.
 fn separate_tonemapping(
-    view: bevy::render::renderer::ViewQuery<(
-        &bevy::render::camera::ExtractedCamera,
-        Option<&bevy::render::view::Tonemapping>,
-    )>,
+    view: bevy::render::renderer::ViewQuery<
+        bevy::prelude::Has<bevy::core_pipeline::tonemapping::ViewTonemappingPipeline>,
+    >,
 ) -> bool {
-    let (camera, method) = view.into_inner();
-    camera.hdr && method.is_none_or(|method| method.is_enabled())
+    view.into_inner()
 }
 
 /// An absent or disabled FXAA component should cost no pass markers.
