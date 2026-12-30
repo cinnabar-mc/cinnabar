@@ -34,6 +34,7 @@ fn packed_decoder_witnesses_validate() {
     for (shader, witness) in [
         (CUBE_SHADER, CUBE_WITNESS),
         (MODEL_SHADER, MODEL_WITNESS),
+        (MODEL_SHADER, MODEL_POSITION_WITNESS),
         (MODEL_SHADER, MODEL_SHADE_WITNESS),
         (MODEL_SHADER, MODEL_PATCH_SHADE_WITNESS),
         (LIQUID_SHADER, LIQUID_WITNESS),
@@ -245,6 +246,46 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
 /// Detail quads native tessellation draws straight after a cuboid without a new vertex colour,
 /// such as bamboo leaves, keep the face coefficient their light samples carry instead of an
 /// unshaded faceless quad's.
+/// Every coordinate differs, so a corner read from another word or half shows.
+#[test]
+fn model_corners_read_their_own_packed_coordinates() {
+    let Some(gpu) = Gpu::for_fixture("model corner positions") else {
+        return;
+    };
+    let positions: [[i16; 3]; 4] = [
+        [-1, 2, -3],
+        [16, 32, 48],
+        [-256, 128, 240],
+        [300, -400, 500],
+    ];
+    let mut template = vec![1, 0, 1, 0];
+    template.extend(
+        positions
+            .as_flattened()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u32::from(pair[0] as u16) | (u32::from(pair[1] as u16) << 16)),
+    );
+    template.extend([0; 6]);
+    let templates = gpu.words(&template, wgpu::BufferUsages::STORAGE);
+    let values = gpu.compute_readback(
+        &source(MODEL_SHADER, MODEL_POSITION_WITNESS),
+        &[wgpu::BindGroupEntry {
+            binding: 12,
+            resource: templates.as_entire_binding(),
+        }],
+        OUTPUT_BINDING,
+        4,
+        1,
+    );
+    for (corner, expected) in positions.into_iter().enumerate() {
+        let expected = expected.map(|value| f32::from(value) / 256.0);
+        let actual = values[corner].map(f32::from_bits);
+        assert_eq!(actual[..3], expected, "corner {corner}");
+    }
+}
+
 #[test]
 fn detail_quads_take_the_shade_face_their_light_carries() {
     // Native coefficients of ordinary, non-emitting east (or west) and down faces.
@@ -737,6 +778,16 @@ const MODEL_WITNESS: &str = r#"
             results[3u + corner] = vec4(flags & ~MODEL_TWO_SIDED, two_sided, vertex.biome_record, 0u);
         }
         else { results[3u + corner] = bitcast<vec4<u32>>(vertex.clip_position); }
+    }
+}
+"#;
+
+const MODEL_POSITION_WITNESS: &str = r#"
+@compute @workgroup_size(1) fn witness() {
+    var quad: ModelQuad;
+    quad.template_quad_base = 4u;
+    for (var corner = 0u; corner < 4u; corner++) {
+        results[corner] = bitcast<vec4<u32>>(vec4(raw_model_position(quad, corner), 0.0));
     }
 }
 "#;

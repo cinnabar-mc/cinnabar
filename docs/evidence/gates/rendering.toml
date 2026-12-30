@@ -717,6 +717,13 @@ summary = "Proprietary Adreno 619, 735 and 740 drivers still stop shortly after 
 closes_when = "An affected phone starts, or a reduced failing shader is filed."
 
 [[gap]]
+id = "rendering-adreno-model-corners"
+kind = "unverified"
+paths = ["crates/render/src/model.wesl"]
+summary = "That Adreno 825 compiles `corner * 3 / 2` as `corner` is inferred from two phone captures, and the replacement address has not run on that phone."
+closes_when = "The reporting Adreno 825 draws stairs, slabs and cacti whole on Vulkan and GLES."
+
+[[gap]]
 id = "rendering-adreno-biome-buffer"
 kind = "unverified"
 paths = ["crates/render/src/biome_tint.wesl", "crates/render/src/shader_safety/spirv_tests.rs"]
