@@ -177,6 +177,21 @@ pub(super) fn draw(
                 .is_some_and(|section| view.settings_section_shown(section))
         })
         .collect();
+    // A row with a restart dot keeps its label clear of it.
+    let width = |waiting: bool, canvas: &Canvas<'_>| {
+        if waiting {
+            (width - canvas.r(1.6)).max(1.0)
+        } else {
+            width
+        }
+    };
+    let waiting: Vec<_> = tabs
+        .iter()
+        .map(|tab| {
+            launcher::menu::settings_sections::SettingSection::from_name(tab.section)
+                .is_some_and(|section| view.section_awaits_restart(section))
+        })
+        .collect();
     let labels: Vec<_> = tabs
         .iter()
         .map(|Tab { title: key, .. }| {
@@ -185,7 +200,9 @@ pub(super) fn draw(
         .collect();
     let heights: Vec<_> = labels
         .iter()
-        .map(|label| {
+        .zip(&waiting)
+        .map(|(label, waiting)| {
+            let width = width(*waiting, canvas);
             canvas
                 .measure_height(label, width, BODY)
                 .map(|height| canvas.r(4.8).max(height + canvas.r(1.6)))
@@ -246,6 +263,10 @@ pub(super) fn draw(
             )?;
         }
         let left = at[0] + side + canvas.r(0.8);
+        let width = width(waiting[index], canvas);
+        if waiting[index] {
+            super::restart::dot(canvas, [row[2] - canvas.r(1.4), (row[1] + row[3]) * 0.5])?;
+        }
         let text_height = canvas.measure_height(label, width, BODY)?;
         canvas.text(
             label,

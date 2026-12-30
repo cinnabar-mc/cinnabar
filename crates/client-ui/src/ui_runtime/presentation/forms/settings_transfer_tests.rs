@@ -47,3 +47,35 @@ fn in_game_settings_import_question_owns_input() {
     };
     asks(&mut presentation, true, "cinnabar-settings.json");
 }
+
+/// Reopening the app has one answer, so an empty second button must not sit beside OK.
+#[test]
+fn in_game_android_restart_question_has_one_working_button() {
+    use launcher::{
+        graphics_backend::{Backend, Platform},
+        menu::settings_options::{
+            SettingId,
+            restart::{RendererState, RestartAction, RestartPrompt},
+        },
+    };
+    let Some(mut presentation) = pack_harness::engine_presentation() else {
+        eprintln!(
+            "skipping in_game_android_restart_question_has_one_working_button: missing local UI carrier; make assets"
+        );
+        return;
+    };
+    let mut view = test_support::settings_view();
+    view.over_world = true;
+    view.settings.renderer.launch = Some(RendererState::new(Backend::Vulkan, None, 0, false));
+    let options = std::sync::Arc::make_mut(&mut view.settings_options);
+    options.set_platform(Platform::Android);
+    options.set(SettingId::GraphicsApi.index(), Backend::Gl as i32 + 1);
+    view.dialog = Some(MenuDialog::SettingsRestart(RestartPrompt::LeavingSettings));
+    let player = player_state::PlayerState::new(1);
+    let actions = test_support::draw_menu_actions(&player, &mut presentation, &view);
+    let later = MenuAction::SettingsRestart(RestartAction::Later);
+    assert!(actions.contains(&later), "{actions:?}");
+    assert!(actions.iter().all(|action| *action == later), "{actions:?}");
+    let text = pack_harness::drawn_texts(pack_harness::menu_nodes(&presentation)).join(" ");
+    assert!(text.contains("OK"), "{text:?}");
+}

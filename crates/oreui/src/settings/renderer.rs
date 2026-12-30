@@ -44,10 +44,11 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         "Shader pack",
         "Change your world's lighting with Java shader packs.",
     )?;
-    banner(
-        content,
-        "Shader packs are experimental. If a pack can't load, the game uses Vanilla rendering.",
-    )?;
+    let text = content
+        .word(launcher::menu::settings_options::notes::SHADER_PACKS)
+        .replace("%1$s", launcher::PRODUCT_NAME);
+    super::callout::draw(content, super::callout::Tone::Info, &text)?;
+    content.y += content.canvas.r(1.2);
     super::resources::actions(
         content,
         &[(
@@ -542,55 +543,6 @@ enum Control {
     Reload,
     Compare(MenuAction),
     Delete(MenuAction),
-}
-
-/// The informative note under the section heading.
-fn banner(content: &mut Content<'_, '_>, text: &str) -> Result<(), PaintError> {
-    let [left, right] = content.inset();
-    let canvas = &mut *content.canvas;
-    let pad = canvas.r(1.2);
-    let bar = canvas.r(0.4);
-    let [icon_width, _] = Icon::Info
-        .texels()
-        .map(|texels| canvas.r(texels as f32 * EDGE));
-    // A narrow column keeps the accent bar but gives the icon's room to the text.
-    let icon = right - left >= canvas.r(24.0);
-    let text_left = left + bar + pad + if icon { icon_width + pad } else { 0.0 };
-    let width = (right - pad - text_left).max(1.0);
-    let height = canvas
-        .measure_height(text, width, CAPTION)?
-        .max(canvas.r(CAPTION.line))
-        + 2.0 * canvas.r(0.8);
-    let bounds = [left, content.y, right, content.y + height];
-    canvas.fill(bounds, theme::NEUTRAL80.fill)?;
-    canvas.frame(bounds, EDGE, theme::BORDER)?;
-    canvas.fill(
-        [left, bounds[1], left + bar, bounds[3]],
-        theme::INFORMATIVE_TINT,
-    )?;
-    if icon {
-        super::super::icons::draw_centred(
-            canvas,
-            Icon::Info,
-            [
-                left + bar + pad,
-                bounds[1],
-                left + bar + pad + icon_width,
-                bounds[3],
-            ],
-            theme::INFORMATIVE_TINT,
-        )?;
-    }
-    canvas.text(
-        text,
-        [text_left, bounds[1] + canvas.r(0.8)],
-        width,
-        CAPTION,
-        TEXT_DIMMER,
-        false,
-    )?;
-    content.y = bounds[3] + content.canvas.r(1.2);
-    Ok(())
 }
 
 /// The dashed import target closing the list: pressing it opens the file picker, files dropped

@@ -870,6 +870,14 @@ summary = "Video tabs, search, favourites, resets, chat mentions and Storage lac
 closes_when = "Each passes."
 
 [[gap]]
+id = "ui-settings-restart"
+kind = "unverified"
+gate = "P5.8-SETTINGS"
+paths = ["crates/client-shell/src/menu/restart.rs", "crates/launcher-host/src/lifecycle/update.rs"]
+summary = "Restarting for a saved Graphics API lacks live acceptance on Windows, and reopening for one lacks it on Android."
+closes_when = "Each starts on the chosen API."
+
+[[gap]]
 id = "ui-chat-settings"
 kind = "provisional"
 gate = "P5.8-SETTINGS"
