@@ -55,6 +55,7 @@ jni = "0.21"
 # UIKit scenes and input devices that winit and gilrs do not expose on iOS.
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = "0.6"
+dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "objc2-core-foundation"] }
 objc2-game-controller = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "GCController", "GCDevice", "GCControllerElement", "GCControllerAxisInput", "GCControllerButtonInput", "GCControllerDirectionPad", "GCDeviceCursor", "GCExtendedGamepad", "GCKeyboard", "GCKeyboardInput", "GCKeyCodes", "GCMouse", "GCMouseInput", "GCPhysicalInputProfile"] }
