@@ -236,6 +236,7 @@ impl ActorRigFrameBuilder {
             geometries: staged,
             ..StagedPack::default()
         };
+        self.matrices = PoseMatrixCache::default();
         Ok(())
     }
 
@@ -259,9 +260,16 @@ impl ActorRigFrameBuilder {
             let (id, geometry) =
                 eligibility::geometry(geometries, &self.matrices, submission).ok()?;
             (u32::try_from(submission.input.reset_generation).is_ok()
-                && self
-                    .matrices
-                    .prepare_pair(&submission.input, id, &geometry.bone_pivots))
+                && self.matrices.pose_is_valid(
+                    &submission.input.previous_bones,
+                    id,
+                    &geometry.bone_pivots,
+                )
+                && self.matrices.pose_is_valid(
+                    &submission.input.current_bones,
+                    id,
+                    &geometry.bone_pivots,
+                ))
             .then_some(id)
         }));
         drawn_rigs.sort_unstable();

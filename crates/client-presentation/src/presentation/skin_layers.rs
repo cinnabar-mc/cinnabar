@@ -43,20 +43,8 @@ pub struct ActorLayerCache {
     /// Vacated layers of packed pages whose other images are still resident.
     vacant: HashMap<(u16, u16), Vec<ActorArtworkLocation>>,
     poses: LayerPoseCache,
-    assembled: HashMap<(u64, u8), SkinLayer>,
-    /// Indices into this frame's body list that need a second pass after image admission.
-    animated_bodies: Vec<usize>,
     extras: Vec<ActorRigSubmission>,
     decorations: Vec<(usize, EquipmentRaster, render_model::EntityRigId)>,
-}
-
-/// An animated layer shares the current body's style, but owns a separate skeleton and masks.
-struct SkinLayer {
-    frame: u64,
-    rig: render_model::EntityRigId,
-    sources: [Arc<[actor_animation::BoneTransform]>; 2],
-    hidden: Arc<[u32]>,
-    poses: [Arc<[render_model::RenderBoneTransform]>; 2],
 }
 
 /// Keys are valid while their corresponding retained raster owns the immutable allocation.
@@ -126,7 +114,6 @@ impl ActorLayerCache {
         let had_pages = self.pages.is_some();
         if base_changed {
             self.clear_pages();
-            self.assembled.clear();
             self.base = Some(base.clone());
         }
         self.frame = self.frame.wrapping_add(1);
@@ -365,38 +352,6 @@ impl ActorLayerCache {
         base: &ActorArtworkPages,
         rig_of: impl Fn(u64) -> Option<ActorRigSnapshot<'a>>,
         rigs: &mut SkinRigCache,
-        register: impl FnMut(ActorRigGeometry),
-        decoration_of: impl FnMut(
-            &mut ActorRigSubmission,
-            Option<ActorArtworkLocation>,
-        ) -> Option<(EquipmentRaster, render_model::EntityRigId)>,
-    ) -> Option<ActorArtworkPages> {
-        let count = batch.submissions.len();
-        self.apply_indexed(
-            batch,
-            base,
-            (count, 0..count),
-            rig_of,
-            rigs,
-            register,
-            decoration_of,
-        )
-    }
-
-    /// Indices whose composed images could not be placed during the last application.
-    pub(crate) fn unplaced_decorations(&self) -> impl Iterator<Item = usize> + '_ {
-        self.decorations.iter().map(|(index, ..)| *index)
-    }
-
-    /// The publisher knows which prefix contains bodies and which equipment needs artwork.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn apply_indexed<'a>(
-        &mut self,
-        batch: &mut ActorPresentationBatch,
-        base: &ActorArtworkPages,
-        (body_count, decorations): (usize, impl Iterator<Item = usize>),
-        rig_of: impl Fn(u64) -> Option<ActorRigSnapshot<'a>>,
-        rigs: &mut SkinRigCache,
         mut register: impl FnMut(ActorRigGeometry),
         mut decoration_of: impl FnMut(
             &mut ActorRigSubmission,
@@ -405,17 +360,15 @@ impl ActorLayerCache {
     ) -> Option<ActorArtworkPages> {
         self.desired.clear();
         self.decorations.clear();
-        self.animated_bodies.clear();
         self.poses.begin_frame();
-        for index in decorations {
-            let draw = &mut batch.submissions[index];
+        for (index, draw) in batch.submissions.iter_mut().enumerate() {
             let location = batch.artwork.at(index, draw.input.identity);
             if let Some((raster, rig)) = decoration_of(draw, location) {
                 self.retain_image(raster.clone());
                 self.decorations.push((index, raster, rig));
             }
         }
-        for (index, body) in batch.submissions[..body_count].iter().enumerate() {
+        for body in &batch.submissions {
             if body.input.identity.layer != ACTOR_LAYER_BODY || body.route == ActorRigRoute::NoDraw
             {
                 continue;
@@ -423,10 +376,6 @@ impl ActorLayerCache {
             let Some(rig) = rig_of(body.input.identity.runtime_id) else {
                 continue;
             };
-            if rig.skin_layers.is_empty() {
-                continue;
-            }
-            self.animated_bodies.push(index);
             for layer in rig.skin_layers {
                 let Some(raster) = image_raster(&layer.image) else {
                     continue;
@@ -435,8 +384,7 @@ impl ActorLayerCache {
             }
         }
         let changed = self.update_pages(base);
-        let mut decorations = std::mem::take(&mut self.decorations);
-        decorations.retain(|(index, raster, rig)| {
+        for (index, raster, rig) in &self.decorations {
             if let Some(location) = self.image_location(raster)
                 && let Some(draw) = batch.submissions.get_mut(*index)
             {
@@ -445,13 +393,13 @@ impl ActorLayerCache {
                 batch
                     .artwork
                     .set(*index, draw.input.identity, Some(location));
-                return false;
             }
-            true
-        });
-        self.decorations = decorations;
-        for &index in &self.animated_bodies {
-            let body = &batch.submissions[index];
+        }
+        for body in &batch.submissions {
+            if body.input.identity.layer != ACTOR_LAYER_BODY || body.route == ActorRigRoute::NoDraw
+            {
+                continue;
+            }
             let Some(rig) = rig_of(body.input.identity.runtime_id) else {
                 continue;
             };
@@ -462,48 +410,30 @@ impl ActorLayerCache {
                 let Some(location) = self.image_location(&raster) else {
                     continue;
                 };
-                let id = ACTOR_LAYER_SKIN_BASE + layer.image.kind.slot() as u8;
-                let key = (body.input.identity.runtime_id, id);
-                let (geometry, poses) = if let Some(entry) = self.assembled.get_mut(&key)
-                    && Arc::ptr_eq(&entry.sources[0], &layer.previous)
-                    && Arc::ptr_eq(&entry.sources[1], &layer.current)
-                    && Arc::ptr_eq(&entry.hidden, &layer.hidden_bones)
-                    && rigs.touch(entry.rig, &layer.geometry)
-                {
-                    entry.frame = self.frame;
-                    (entry.rig, entry.poses.clone())
-                } else {
-                    let Some(geometry) =
-                        rigs.rig(&layer.geometry, layer.mesh.as_ref(), &mut register)
-                    else {
-                        continue;
-                    };
-                    let (Some(previous), Some(current)) = (
-                        self.poses.convert(&layer.previous),
-                        self.poses.convert(&layer.current),
-                    ) else {
-                        continue;
-                    };
-                    let poses = [previous, current].map(|pose| {
-                        if layer.hidden_bones.is_empty() {
-                            pose
-                        } else {
-                            self.poses.hide(&pose, &layer.hidden_bones)
-                        }
-                    });
-                    self.assembled.insert(
-                        key,
-                        SkinLayer {
-                            frame: self.frame,
-                            rig: geometry,
-                            sources: [Arc::clone(&layer.previous), Arc::clone(&layer.current)],
-                            hidden: Arc::clone(&layer.hidden_bones),
-                            poses: poses.clone(),
-                        },
-                    );
-                    (geometry, poses)
+                let Some(geometry) = rigs.rig(&layer.geometry, layer.mesh.as_ref(), &mut register)
+                else {
+                    continue;
                 };
-                let mut submission = super::actors::attached_layer(body, geometry, id, poses);
+                let (Some(previous), Some(current)) = (
+                    self.poses.convert(&layer.previous),
+                    self.poses.convert(&layer.current),
+                ) else {
+                    continue;
+                };
+                let mut submission = body.clone();
+                submission.input.identity.layer =
+                    ACTOR_LAYER_SKIN_BASE + layer.image.kind.slot() as u8;
+                submission.input.rig = geometry;
+                submission.input.previous_bones = if layer.hidden_bones.is_empty() {
+                    previous
+                } else {
+                    self.poses.hide(&previous, &layer.hidden_bones)
+                };
+                submission.input.current_bones = if layer.hidden_bones.is_empty() {
+                    current
+                } else {
+                    self.poses.hide(&current, &layer.hidden_bones)
+                };
                 submission.route = ActorRigRoute::Compiled;
                 submission.texture_layer = location.layer();
                 submission.uv_anim = layer.uv_anim;
@@ -513,7 +443,6 @@ impl ActorLayerCache {
                 self.extras.push(submission);
             }
         }
-        self.assembled.retain(|_, entry| entry.frame == self.frame);
         batch.submissions.append(&mut self.extras);
         changed
     }

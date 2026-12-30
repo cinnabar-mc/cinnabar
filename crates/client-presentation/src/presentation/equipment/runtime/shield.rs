@@ -25,22 +25,6 @@ pub(super) struct Patterns {
 }
 
 impl EquipmentRuntime {
-    /// Composition tolerates missing masks, but a partial shield cannot prove readiness.
-    pub(super) fn shield_masks_ready(&self, pattern: &render_api::ShieldPattern) -> bool {
-        let Some(startup) = self.catalog.as_deref() else {
-            return false;
-        };
-        let pack = self.pack.as_ref().and_then(|pack| pack.catalog.as_deref());
-        std::iter::once("")
-            .chain(pattern.layers.iter().map(|layer| layer.pattern.as_ref()))
-            .all(|code| {
-                let path = assets::item::shield::pattern_path(code);
-                pack.and_then(|catalog| catalog.texture(&path))
-                    .or_else(|| startup.texture(&path))
-                    .is_some()
-            })
-    }
-
     /// Starts a frame's visible shield set without throwing away unchanged compositions.
     pub(crate) fn begin_shield_frame(&mut self) {
         self.trims.begin_frame();

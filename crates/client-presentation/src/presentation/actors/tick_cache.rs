@@ -13,7 +13,6 @@ pub struct PoseConversions {
     sampled: bevy::platform::collections::HashMap<u64, SampledPose>,
     scratch: Vec<RenderBoneTransform>,
     frame: u64,
-    next_pose_expiry: u64,
     builds: u64,
 }
 
@@ -81,27 +80,14 @@ impl TickKey {
 
 /// The profile skin a player's presentation draws, by allocation.
 #[derive(Debug)]
-pub(crate) enum SkinKey {
+enum SkinKey {
     NotPlayer,
     Default,
     Standard(Arc<[u8]>, u32, u32),
 }
 
 impl SkinKey {
-    /// Checks the world-validated player's profile without acquiring another pixel handle.
-    pub(crate) fn matches_player(&self, profile: Option<&PlayerProfile>) -> bool {
-        match profile.map(|p| &p.skin) {
-            Some(PlayerSkin::Standard(skin)) => matches!(
-                self,
-                Self::Standard(pixels, width, height)
-                    if Arc::ptr_eq(pixels, skin.rgba8.pixels())
-                        && (*width, *height) == (skin.width, skin.height)
-            ),
-            _ => matches!(self, Self::Default),
-        }
-    }
-
-    pub(crate) fn new(actor: &ActorSnapshot, profile: Option<&PlayerProfile>) -> Self {
+    fn new(actor: &ActorSnapshot, profile: Option<&PlayerProfile>) -> Self {
         if !matches!(actor.kind, ActorKind::Player { .. }) {
             return Self::NotPlayer;
         }
@@ -143,10 +129,10 @@ type RenderPose = Arc<[RenderBoneTransform]>;
 
 /// One body's sampled endpoints, previous then current, and their conversions.
 #[derive(Debug)]
-pub(crate) struct SampledPose {
+struct SampledPose {
     /// Held so their addresses keep naming these poses.
     sources: [Arc<[actor_animation::BoneTransform]>; 2],
-    pub(crate) bones: [RenderPose; 2],
+    bones: [RenderPose; 2],
     used: u64,
 }
 
@@ -159,22 +145,12 @@ impl PoseConversions {
     pub fn begin_frame(&mut self) {
         self.frame += 1;
         let frame = self.frame;
+        self.entries
+            .retain(|_, entry| entry.used + POSE_RETENTION_FRAMES >= frame);
         self.presentations
             .retain(|_, entry| entry.used + PRESENTATION_RETENTION_FRAMES >= frame);
-        // A hit can only postpone expiry. New conversions start at this frame or later.
-        if frame >= self.next_pose_expiry {
-            let mut oldest = frame;
-            let mut keep = |used: u64| {
-                if used + POSE_RETENTION_FRAMES < frame {
-                    return false;
-                }
-                oldest = oldest.min(used);
-                true
-            };
-            self.entries.retain(|_, entry| keep(entry.used));
-            self.sampled.retain(|_, entry| keep(entry.used));
-            self.next_pose_expiry = oldest + POSE_RETENTION_FRAMES + 1;
-        }
+        self.sampled
+            .retain(|_, entry| entry.used + POSE_RETENTION_FRAMES >= frame);
     }
 
     /// Converts a body's sampled previous and current poses; `None` if any bone is not finite.
@@ -185,65 +161,35 @@ impl PoseConversions {
         runtime_id: u64,
         sources: [&Arc<[actor_animation::BoneTransform]>; 2],
     ) -> Option<[RenderPose; 2]> {
-        let [previous, current] = sources;
-        if let Some(entry) = self.sampled.get_mut(&runtime_id)
-            && Arc::ptr_eq(previous, &entry.sources[0])
-            && Arc::ptr_eq(current, &entry.sources[1])
-        {
-            entry.used = self.frame;
-            return Some(entry.bones.clone());
-        }
-        let sample = self.prepare_sampled(runtime_id, sources)?;
-        let bones = sample.bones.clone();
-        self.store_sampled(runtime_id, sample);
-        Some(bones)
-    }
-
-    /// Computes the replacement without mutating shared cache state during a crowd draw.
-    pub(crate) fn prepare_sampled(
-        &self,
-        runtime_id: u64,
-        sources: [&Arc<[actor_animation::BoneTransform]>; 2],
-    ) -> Option<SampledPose> {
-        let [previous, current] = sources;
         let known = self.sampled.get(&runtime_id);
-        let reuse = |source: &Arc<[actor_animation::BoneTransform]>, endpoint: usize| {
-            let entry = known?;
-            let index = entry
-                .sources
-                .iter()
-                .position(|old| Arc::ptr_eq(old, source))
-                .or_else(|| same_sample(source, &entry.sources[endpoint]).then_some(endpoint))
-                .or_else(|| {
-                    // A new tick can recompose the old current endpoint into a fresh allocation.
-                    (endpoint == 0
-                        && !Arc::ptr_eq(&entry.bones[0], &entry.bones[1])
-                        && same_sample(source, &entry.sources[1]))
-                    .then_some(1)
-                })?;
-            Some(Arc::clone(&entry.bones[index]))
+        let convert = |source: &Arc<[actor_animation::BoneTransform]>| {
+            known
+                .and_then(|known| {
+                    let index = known
+                        .sources
+                        .iter()
+                        .position(|old| Arc::ptr_eq(old, source))?;
+                    Some(Arc::clone(&known.bones[index]))
+                })
+                .or_else(|| convert_bones(source))
         };
-        let current_bones = reuse(current, 1).or_else(|| convert_bones(current))?;
+        let [previous, current] = sources;
+        let current_bones = convert(current)?;
         let previous_bones = if Arc::ptr_eq(previous, current) {
             Arc::clone(&current_bones)
-        } else if let Some(bones) = reuse(previous, 0) {
-            bones
-        } else if same_sample(previous, current) {
-            // The animation owner composes the two endpoints independently.
-            Arc::clone(&current_bones)
         } else {
-            convert_bones(previous)?
+            convert(previous)?
         };
-        Some(SampledPose {
-            sources: sources.map(Arc::clone),
-            bones: [previous_bones, current_bones],
-            used: self.frame,
-        })
-    }
-
-    /// Publishes a valid conversion in admission order, preserving the previous pair on failure.
-    pub(crate) fn store_sampled(&mut self, runtime_id: u64, sample: SampledPose) {
-        self.sampled.insert(runtime_id, sample);
+        let bones = [previous_bones, current_bones];
+        self.sampled.insert(
+            runtime_id,
+            SampledPose {
+                sources: sources.map(Arc::clone),
+                bones: bones.clone(),
+                used: self.frame,
+            },
+        );
+        Some(bones)
     }
 
     /// Tick presentations built rather than reused.
@@ -292,13 +238,16 @@ impl PoseConversions {
             rig.current.as_ptr() as usize,
         );
         let frame = self.frame;
-        let mut old = self.entries.get_mut(&rig.actor.runtime_id);
-        if let Some(entry) = &mut old
+        if let Some(entry) = self.entries.get_mut(&rig.actor.runtime_id)
             && entry.stamp == stamp
         {
             entry.used = frame;
             return Some((Arc::clone(&entry.previous), Arc::clone(&entry.current)));
         }
+        let old = self
+            .entries
+            .get(&rig.actor.runtime_id)
+            .map(|entry| (Arc::clone(&entry.previous), Arc::clone(&entry.current)));
         let mut reuse = |bones: &[actor_animation::BoneTransform]| {
             self.scratch.clear();
             for bone in bones {
@@ -312,7 +261,7 @@ impl PoseConversions {
             // The new tick's previous pose is usually the last tick's current one.
             Some(
                 old.iter()
-                    .flat_map(|entry| [&entry.current, &entry.previous])
+                    .flat_map(|(previous, current)| [current, previous])
                     .find(|pose| ***pose == *self.scratch)
                     .map_or_else(|| Arc::from(self.scratch.as_slice()), Arc::clone),
             )
@@ -334,24 +283,6 @@ impl PoseConversions {
         );
         Some((previous, current))
     }
-}
-
-/// Only identical model-space bits can share a conversion, including the signs of zeros.
-fn same_sample(a: &[actor_animation::BoneTransform], b: &[actor_animation::BoneTransform]) -> bool {
-    let same = |(a, b): (
-        &actor_animation::BoneTransform,
-        &actor_animation::BoneTransform,
-    )| {
-        a.rotation.map(f32::to_bits) == b.rotation.map(f32::to_bits)
-            && a.translation_scale.map(f32::to_bits) == b.translation_scale.map(f32::to_bits)
-            && a.axis_scale.map(f32::to_bits) == b.axis_scale.map(f32::to_bits)
-    };
-    // Check both ends first so motion confined to a leaf needn't scan the entire rig.
-    let mut pairs = a.iter().zip(b);
-    a.len() == b.len()
-        && pairs.next().is_none_or(same)
-        && pairs.next_back().is_none_or(same)
-        && pairs.all(same)
 }
 
 /// Converts a pose to render space in one exactly sized allocation; `None` if any bone is not

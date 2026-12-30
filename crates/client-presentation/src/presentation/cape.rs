@@ -261,9 +261,13 @@ pub(crate) fn apply_capes_cached<'a>(
             .and_then(|bindings| bindings.cape_for(cape))
             .map_or_else(|| Cow::Owned(cape.bind(rig.bone_names)), Cow::Borrowed);
         let body = &batch.submissions[index];
-        let poses = memo.pose(cape, &rig, &bindings, body, java_cape(identity.runtime_id));
-        let mut submission =
-            super::actors::attached_layer(body, cape.geometry.id, ACTOR_LAYER_CAPE, poses);
+        let mut submission: ActorRigSubmission = body.clone();
+        submission.input.identity.layer = ACTOR_LAYER_CAPE;
+        submission.input.rig = cape.geometry.id;
+        let [previous, current] =
+            memo.pose(cape, &rig, &bindings, body, java_cape(identity.runtime_id));
+        submission.input.previous_bones = previous;
+        submission.input.current_bones = current;
         submission.texture_layer = layer;
         submission.tint = 0;
         submission.overlay_rgba8 = 0;
