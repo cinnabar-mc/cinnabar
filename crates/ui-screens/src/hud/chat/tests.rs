@@ -366,7 +366,10 @@ fn hud_factory_keeps_the_server_caption_across_refreshes() {
         }}}]},
         "remapped@hud.chat_grid_item":{"controls":[{"message@hover.row":{}}]}
     });
-    for remap in [None, Some(panel), Some(hud)] {
+    let mut standalone = hud.clone();
+    standalone["root_panel"]["controls"][0]["native_chat"]["factory"]["control_ids"]["chat_item"] =
+        json!("@hover.row");
+    for remap in [None, Some(panel), Some(hud), Some(standalone)] {
         assert_hud_factory_decodes_caption(remap);
     }
 }

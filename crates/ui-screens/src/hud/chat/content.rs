@@ -38,11 +38,40 @@ pub(super) fn factory_row(
         return Some(row);
     }
     let hud = json_ui::resolve(catalog, "hud.hud_screen", &context).control?;
-    // The HUD can have auxiliary factories on the same event. Outside the chat panel, a
-    // replacement must identify itself as message content by inheriting the HUD chat row.
-    let source =
-        hud.find(&|control| row(control).is_some_and(|(template, _)| chat.contains(&template)))?;
+    // Auxiliary factories also listen for chat items. Keep those in the pack's HUD
+    // unless their template inherits the chat row or consumes the chat text collection.
+    let source = hud.find(&|control| {
+        row(control).is_some_and(|(template, vars)| {
+            chat.contains(&template)
+                || reads_chat_text(
+                    catalog,
+                    &template,
+                    &super::with_vars(context.clone(), &vars),
+                )
+        })
+    })?;
     row(source)
+}
+
+/// A standalone row declares its chat data through a collection binding.
+fn reads_chat_text(catalog: &Catalog, template: &ControlRef, context: &json_ui::Context) -> bool {
+    json_ui::resolve(catalog, &template.to_string(), context)
+        .control
+        .is_some_and(|row| {
+            row.find(&|control| {
+                control
+                    .properties
+                    .get("bindings")
+                    .and_then(Value::as_array)
+                    .is_some_and(|bindings| {
+                        bindings.iter().any(|binding| {
+                            binding["binding_collection_name"] == "chat_text_grid"
+                                && binding["binding_name"] == "#chat_text"
+                        })
+                    })
+            })
+            .is_some()
+        })
 }
 
 /// Retargets the built-in factory directly to the scoped row, keeping its namespace and variables.
