@@ -4,8 +4,12 @@ use json_ui::InputMode;
 use launcher::menu::settings_options::EMOTE_SLOT_COUNT;
 use serde_json::json;
 use ui::{UiNode, UiPoint};
+use ui_engine::engine::screen::PaintFrame;
 use ui_engine::text_metrics::TextMetrics;
-use ui_screens::emote_screen::{EmoteHit, SLOT_CELLS, WheelLayout};
+use ui_screens::emote_screen::{
+    EMOTE_PREVIEW_COUNT, EmoteHit, EmoteInput, EmotePicker, PICKER_PAGE_SIZE, SLOT_CELLS,
+    WheelLayout,
+};
 
 use crate::ui_runtime::UiRuntime;
 use crate::ui_runtime::presentation::UiPresentationRuntime;
@@ -262,6 +266,87 @@ fn catalog_button_is_clickable_without_the_marketplace() {
         presentation.hit_test_emote(point),
         Some(EmoteHit::ChangeEmotes)
     );
+}
+
+/// Whether pressing somewhere on the open screen gives `hit`.
+fn presses(presentation: &UiPresentationRuntime, hit: EmoteHit) -> bool {
+    (0..1280).step_by(8).any(|x| {
+        (0..720).step_by(8).any(|y| {
+            let point = UiPoint::new(x as f32, y as f32).unwrap();
+            presentation.hit_test_emote(point) == Some(hit)
+        })
+    })
+}
+
+#[test]
+fn the_picker_shows_every_slot_and_the_emotes_listed_on_its_page() {
+    let _catalog = cosmetics::test_support::catalog_lock();
+    let clips: [_; PICKER_PAGE_SIZE] = std::array::from_fn(|index| {
+        let name = format!("Dance {index}");
+        cosmetics::test_support::emote(&format!("fixture:picker_{index}"), &name, true)
+    });
+    let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
+        return;
+    };
+    let mut choices = clips.map(Some);
+    choices[PICKER_PAGE_SIZE - 1] = None;
+    for page_count in [1, 2] {
+        let picker = EmotePicker {
+            choices,
+            page: page_count - 1,
+            page_count,
+            focused: Some(4),
+        };
+        let mut nodes = Vec::new();
+        let metrics = TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.0).unwrap(), None);
+        presentation
+            .screens
+            .emote
+            .paint(
+                presentation.engine.as_deref().unwrap(),
+                EmoteInput {
+                    settings: &Default::default(),
+                    equipping: false,
+                    equipping_emote: None,
+                    selected_slot: Some(2),
+                    slots: &std::array::from_fn::<_, EMOTE_SLOT_COUNT, _>(|slot| Some(clips[slot])),
+                    catalog_page: None,
+                    picker: Some(picker),
+                    previews: [None; EMOTE_PREVIEW_COUNT],
+                },
+                &mut PaintFrame {
+                    layouts: &mut presentation.text.layouts,
+                    font: &presentation.text.font,
+                    metrics,
+                    solid_page: presentation.images.solid_texture_page,
+                    safe_area: presentation.safe_area,
+                    content: [1280.0, 720.0],
+                    translate: &|_| None,
+                    language: [0; 3],
+                    now: 0.0,
+                    nodes: &mut nodes,
+                    next: &mut 0,
+                    renderers: &mut [],
+                },
+            )
+            .unwrap();
+        for slot in 0..EMOTE_SLOT_COUNT {
+            assert!(presses(&presentation, EmoteHit::Slot(slot)), "slot {slot}");
+        }
+        for (index, choice) in choices.iter().enumerate() {
+            let listed = presses(&presentation, EmoteHit::Choice(index));
+            assert_eq!(listed, choice.is_some(), "choice {index}");
+        }
+        for arrow in [EmoteHit::PreviousPage, EmoteHit::NextPage] {
+            assert_eq!(presses(&presentation, arrow), page_count > 1);
+        }
+        assert!(presses(&presentation, EmoteHit::Close));
+        let texts = super::super::pack_harness::drawn_texts(&nodes);
+        for clip in clips.iter().take(PICKER_PAGE_SIZE - 1) {
+            assert!(texts.iter().any(|text| text == clip.label()), "{texts:?}");
+        }
+        assert_eq!(texts.contains(&"2/2".to_owned()), page_count > 1);
+    }
 }
 
 /// Applies a stack of server packs, lowest first, that each patch the vanilla emote controls.

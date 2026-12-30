@@ -34,7 +34,12 @@ impl UiPresentationRuntime {
         &self,
         slot: usize,
     ) -> Option<IconRef> {
-        const { assert!(EMOTE_SLOT_COUNT < player_preview::PREVIEW_HEIGHT as usize) };
+        const {
+            assert!(
+                ui_screens::emote_screen::EMOTE_PREVIEW_COUNT
+                    < player_preview::PREVIEW_HEIGHT as usize
+            )
+        };
         let mut icon = self.player_preview_icon()?;
         icon.uv[3] -= slot as u16 + 1;
         Some(icon)

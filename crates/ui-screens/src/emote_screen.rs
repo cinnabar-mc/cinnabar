@@ -1,11 +1,12 @@
-//! Native wheel and native equip-slot popup, backed by the original local catalog.
+//! The emote wheel, its equip-slot popup, and the picker that chooses which emote each slot plays.
 mod layout;
 
 use std::{collections::HashMap, sync::Arc};
 
 use cosmetics::emotes::Item;
 use json_ui::{
-    DataSource, HitKind, InputMode, ResolvedControl, Scalar, SelectionWheelMeta, ViewState,
+    CollectionItem, DataSource, HitKind, InputMode, ResolvedControl, Scalar, SelectionWheelMeta,
+    ViewState,
 };
 use launcher::menu::settings_options::{EMOTE_SLOT_COUNT, SettingsOptions, key_name};
 use semantic_input::PhysicalControl;
@@ -23,6 +24,14 @@ pub use layout::{install, replaced, uninstall};
 
 pub const EMOTE_SCREEN: &str = "persona_emote.emote_wheel_screen";
 pub const EMOTE_EQUIP_POPUP: &str = "persona_popups.popup_dialog__emote_equip_slot_editor";
+pub const EMOTE_PICKER_SCREEN: &str = "cinnabar_emotes.picker_screen";
+
+pub const PICKER_COLUMNS: usize = 3;
+pub const PICKER_ROWS: usize = 3;
+/// How many emotes the picker lists at once.
+pub const PICKER_PAGE_SIZE: usize = PICKER_COLUMNS * PICKER_ROWS;
+/// Every emote the picker can show dancing: the wheel's slots, then the listed choices.
+pub const EMOTE_PREVIEW_COUNT: usize = EMOTE_SLOT_COUNT + PICKER_PAGE_SIZE;
 
 /// Each slot's column and row in the wheel's three-by-three grid, whose centre is empty.
 pub const SLOT_CELLS: [[usize; 2]; EMOTE_SLOT_COUNT] = [
@@ -36,15 +45,23 @@ pub const SLOT_CELLS: [[usize; 2]; EMOTE_SLOT_COUNT] = [
     [0, 0],
 ];
 
-/// The texture name the slice at `slot` binds, which resolves to that slice's own preview.
-fn preview_texture(slot: usize) -> String {
-    format!("textures/ui/cinnabar_emote_preview_{slot}")
+const CHOICE_BUTTON: &str = "button.cinnabar_emotes_choice";
+const PREVIOUS_PAGE_BUTTON: &str = "button.cinnabar_emotes_previous";
+const NEXT_PAGE_BUTTON: &str = "button.cinnabar_emotes_next";
+
+/// The texture name the emote at `index` binds, which resolves to that emote's own preview.
+fn preview_texture(index: usize) -> String {
+    format!("textures/ui/cinnabar_emote_preview_{index}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmoteHit {
     Slot(usize),
+    /// An emote on the picker's current page.
+    Choice(usize),
     ChangeEmotes,
+    PreviousPage,
+    NextPage,
     Close,
 }
 
@@ -95,12 +112,24 @@ pub struct EmoteInput<'a> {
     pub equipping_emote: Option<Item>,
     pub selected_slot: Option<usize>,
     pub slots: &'a [Option<Item>],
-    /// The live preview of each slot's own emote.
-    pub previews: [Option<IconRef>; EMOTE_SLOT_COUNT],
+    /// The picker, while it is open over the wheel.
+    pub picker: Option<EmotePicker>,
+    /// The live preview of each slot's emote, then of each of the picker's choices.
+    pub previews: [Option<IconRef>; EMOTE_PREVIEW_COUNT],
+}
+
+/// The page of owned emotes the picker lists.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EmotePicker {
+    pub choices: [Option<Item>; PICKER_PAGE_SIZE],
+    pub page: usize,
+    pub page_count: usize,
+    /// The choice under the pointer, or the one the keyboard or controller reached.
+    pub focused: Option<usize>,
 }
 
 impl EmoteScreen {
-    /// Paints the wheel, or the equip popup while equipping.
+    /// Paints the wheel, the equip popup while equipping, or the picker while it is open.
     pub fn paint(
         &mut self,
         engine: &FormEngine,
@@ -111,7 +140,7 @@ impl EmoteScreen {
             .previews
             .into_iter()
             .enumerate()
-            .filter_map(|(slot, icon)| Some((preview_texture(slot), icon?)))
+            .filter_map(|(index, icon)| Some((preview_texture(index), icon?)))
             .collect();
         let hovered = self.pointer.and_then(|point| {
             let frame = self.frame.as_ref()?;
@@ -150,18 +179,24 @@ impl EmoteScreen {
             images: Some(&images),
             ..Default::default()
         };
-        let reference = if input.equipping {
+        let reference = if input.picker.is_some() {
+            EMOTE_PICKER_SCREEN
+        } else if input.equipping {
             EMOTE_EQUIP_POPUP
         } else {
             EMOTE_SCREEN
         };
-        let instructions = instructions(
-            self.input_mode,
-            self.wheel.slot_count(),
-            input.catalog_page,
-            input.equipping,
-            input.settings,
-        );
+        let instructions = if input.picker.is_some() {
+            picker_instructions(self.input_mode, input.settings)
+        } else {
+            instructions(
+                self.input_mode,
+                self.wheel.slot_count(),
+                input.catalog_page,
+                input.equipping,
+                input.settings,
+            )
+        };
         data.set_global(
             "#emote_screen_instructions",
             Scalar::Text(instructions.clone()),
@@ -218,6 +253,9 @@ impl EmoteScreen {
                 .map(EmoteHit::Slot);
             }
             match region.pressed.as_deref() {
+                Some(CHOICE_BUTTON) => return region.collection_index.map(EmoteHit::Choice),
+                Some(PREVIOUS_PAGE_BUTTON) => return Some(EmoteHit::PreviousPage),
+                Some(NEXT_PAGE_BUTTON) => return Some(EmoteHit::NextPage),
                 Some("button.dressing_room") => return Some(EmoteHit::ChangeEmotes),
                 Some(
                     "button.menu_exit"
@@ -263,10 +301,14 @@ impl EmoteScreen {
     }
 }
 
-/// The variables both screens resolve with. Change Emotes works without the Marketplace.
+/// The variables every emote screen resolves with. Changing emotes works without the Marketplace.
 fn context(base: &json_ui::Context) -> json_ui::Context {
     let store_disabled = json_ui::vanilla::Variable::StoreDisabled.key();
-    base.clone().with_flag(store_disabled, false)
+    let grid = serde_json::json!([PICKER_COLUMNS, PICKER_ROWS]);
+    base.clone()
+        .with_flag(store_disabled, false)
+        .with_var("cinnabar_emote_grid", grid)
+        .with_var("cinnabar_emote_choice_size", layout::choice_size())
 }
 
 /// The wheel the resolved emote `screen` shows.
@@ -305,15 +347,33 @@ pub fn instructions(
         match mode {
             InputMode::Mouse => return format!("1–{slot_count}: play. C: catalog"),
             InputMode::Gamepad => {
-                let button = |code| {
-                    key_name(settings.swap_gamepad_control(PhysicalControl::GamepadButton(code)))
-                };
-                return format!("D-pad/{}: play. {}: catalog", button(0), button(2));
+                let [play, catalog] = [0, 2].map(|code| gamepad_button(settings, code));
+                return format!("D-pad/{play}: play. {catalog}: catalog");
             }
             InputMode::Touch => "Tap an emote or Change Emotes",
         }
         .to_owned()
     }
+}
+
+/// Names the picker's controls on the current input device.
+fn picker_instructions(mode: InputMode, settings: &SettingsOptions) -> String {
+    match mode {
+        InputMode::Mouse => {
+            "Click a slot, then its emote.\nClick the emote again to remove it.".to_owned()
+        }
+        InputMode::Gamepad => {
+            let choose = gamepad_button(settings, 0);
+            format!("LB/RB: choose a slot.\n{choose}: set or remove its emote.")
+        }
+        InputMode::Touch => {
+            "Tap a slot, then its emote.\nTap the emote again to remove it.".to_owned()
+        }
+    }
+}
+
+fn gamepad_button(settings: &SettingsOptions, code: u8) -> String {
+    key_name(settings.swap_gamepad_control(PhysicalControl::GamepadButton(code)))
 }
 
 fn emote_data(
@@ -323,6 +383,7 @@ fn emote_data(
 ) -> DataSource {
     let mut data = DataSource::new();
     data.set_strict(true);
+    let picker = state.picker.unwrap_or_default();
     for (name, value) in [
         ("#is_using_mouse", input_mode == InputMode::Mouse),
         ("#is_using_keyboard", input_mode == InputMode::Mouse),
@@ -333,7 +394,12 @@ fn emote_data(
             input_mode == InputMode::Gamepad,
         ),
         ("#dressing_room_button_visible", !state.equipping),
-        ("#slot_keys_visible", input_mode == InputMode::Mouse),
+        (
+            "#slot_keys_visible",
+            state.picker.is_some() || input_mode == InputMode::Mouse,
+        ),
+        ("#emote_pages_visible", picker.page_count > 1),
+        ("#no_emotes", picker.choices.iter().all(Option::is_none)),
     ] {
         data.set_global(name, Scalar::Bool(value));
     }
@@ -369,6 +435,8 @@ fn emote_data(
             )),
         );
     }
+    let page = format!("{}/{}", picker.page + 1, picker.page_count);
+    data.set_global("#emote_page", Scalar::Text(page));
     data.set_control_values(
         "emote_wheel",
         [(
@@ -397,7 +465,47 @@ fn emote_data(
             Scalar::Text(emote.map_or(String::new(), |emote| emote.label().to_owned())),
         );
     }
+    if state.picker.is_some() {
+        data.set_collection("cinnabar_emotes", choice_items(state, &picker));
+    }
     data
+}
+
+/// Each listed emote with its name, its preview and the number of the slot that plays it.
+fn choice_items(state: &EmoteInput<'_>, picker: &EmotePicker) -> Vec<CollectionItem> {
+    picker
+        .choices
+        .iter()
+        .enumerate()
+        .map(|(index, emote)| {
+            let slot = emote.and_then(|emote| {
+                let equipped = |slot: &Option<Item>| *slot == Some(emote);
+                state.slots.iter().position(equipped)
+            });
+            CollectionItem::default()
+                .with("#emote_listed", Scalar::Bool(emote.is_some()))
+                .with(
+                    "#emote_image",
+                    Scalar::Text(preview_texture(EMOTE_SLOT_COUNT + index)),
+                )
+                .with(
+                    "#emote_choice_name",
+                    Scalar::Text(emote.map_or("", |emote| emote.label()).to_owned()),
+                )
+                .with(
+                    "#emote_choice_slot",
+                    Scalar::Text(slot.map_or(String::new(), |slot| (slot + 1).to_string())),
+                )
+                .with(
+                    "#emote_is_current",
+                    Scalar::Bool(slot.is_some() && slot == state.selected_slot),
+                )
+                .with(
+                    "#emote_is_focused",
+                    Scalar::Bool(picker.focused == Some(index)),
+                )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -420,6 +528,10 @@ mod tests {
                 instructions(InputMode::Gamepad, EMOTE_SLOT_COUNT, None, false, &settings),
                 format!("D-pad/{accept}: play. {catalog}: catalog"),
                 "swap_ab={swap_ab}, swap_xy={swap_xy}"
+            );
+            assert_eq!(
+                picker_instructions(InputMode::Gamepad, &settings),
+                format!("LB/RB: choose a slot.\n{accept}: set or remove its emote."),
             );
         }
     }

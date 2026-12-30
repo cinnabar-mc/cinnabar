@@ -3,7 +3,10 @@
 use json_ui::{Catalog, ResolvedControl, SelectionWheelMeta};
 use serde_json::{Value, json};
 
-use super::{EMOTE_EQUIP_POPUP, EMOTE_SCREEN, SLOT_CELLS, context, find_wheel};
+use super::{
+    EMOTE_EQUIP_POPUP, EMOTE_PICKER_SCREEN, EMOTE_SCREEN, PICKER_COLUMNS, PICKER_ROWS, SLOT_CELLS,
+    context, find_wheel,
+};
 use crate::menu_screens::retail_context;
 
 /// The vanilla wheel [`install`] extends.
@@ -23,10 +26,16 @@ const TILE_PITCH_PIXELS: f64 = 47.0;
 
 const LAYOUT: &str = include_str!("layout.json");
 
-/// Adds the wheel's corner slots and slot numbers.
+/// Adds the picker's controls and the wheel's corner slots and slot numbers.
 pub fn install(catalog: &mut Catalog) {
     catalog.overlay_text("ui/cinnabar_emotes.json", LAYOUT);
     catalog.overlay_text("ui/cinnabar_emote_wheel.json", &wheel_overlay().to_string());
+}
+
+/// The size of one choice in the picker's grid.
+pub(super) fn choice_size() -> Value {
+    let part = |count: usize| format!("{}%", 100.0 / count as f64);
+    json!([part(PICKER_COLUMNS), part(PICKER_ROWS)])
 }
 
 /// Extends vanilla's four-slot wheel, leaving the slots it authors as they are.
@@ -82,11 +91,13 @@ pub fn replaced(catalog: &Catalog, files: &[(String, Vec<u8>)]) -> bool {
     let mut layered = catalog.clone();
     layered.apply_pack(files());
     let context = context(&retail_context());
-    [EMOTE_SCREEN, EMOTE_EQUIP_POPUP].iter().any(|reference| {
-        let screen = json_ui::resolve(&layered, reference, &context).control;
-        let wheel = screen.as_ref().and_then(find_wheel);
-        wheel.is_some_and(|wheel| !is_tiled(wheel))
-    })
+    [EMOTE_SCREEN, EMOTE_EQUIP_POPUP, EMOTE_PICKER_SCREEN]
+        .iter()
+        .any(|reference| {
+            let screen = json_ui::resolve(&layered, reference, &context).control;
+            let wheel = screen.as_ref().and_then(find_wheel);
+            wheel.is_some_and(|wheel| !is_tiled(wheel))
+        })
 }
 
 /// Takes the parts [`install`] adds back out of the wheel, so that a server layer inherits
