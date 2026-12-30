@@ -785,7 +785,7 @@ fn option_descriptions_do_not_expose_missing_translation_keys() {
 #[test]
 fn chat_font_size_formats_translated_values_and_remains_editable() {
     for locale in ["en_US", "ja_JP"] {
-        for value in [5, 10, 20] {
+        for value in [25, 124, 200] {
             let mut view = MenuView::new(true, "Player".into());
             let options = std::sync::Arc::make_mut(&mut view.settings_options);
             options.set(SettingId::ChatFontSize.index(), value);
@@ -808,7 +808,7 @@ fn chat_font_size_formats_translated_values_and_remains_editable() {
             assert!(labels.starts_with("Size"), "{labels}");
             assert!(!labels.contains("Size:"), "{labels}");
             assert!(!labels.contains("%s"));
-            assert_eq!(labels.matches(&format!("{}%", value * 10)).count(), 1);
+            assert_eq!(labels.matches(&format!("{value}%")).count(), 1);
             assert!(hits.iter().any(|(action, _)| matches!(action,
                 MenuAction::SettingsOption(index, _) if usize::from(*index) == SettingId::ChatFontSize.index())));
         }

@@ -103,8 +103,8 @@ pub struct ChatScreen {
     /// Logical px per virtual px, from the last frame.
     scale: f32,
     pointer: Option<UiPoint>,
-    /// The chat context, kept while the engine context, placement and input style stay.
-    context: crate::hud_placement::PlacedContext<(crate::hud_placement::HudPlacement, bool)>,
+    /// The chat context, kept while the engine context, placement, input style and width stay.
+    context: crate::hud_placement::PlacedContext<(crate::hud_placement::HudPlacement, bool, f64)>,
 }
 
 /// What one chat paint reads from the client's chat state.
@@ -179,9 +179,11 @@ impl ChatScreen {
             (
                 crate::hud_placement::HudPlacement::from_settings(options),
                 options.bedrock_chat_input(),
+                options.chat_message_max_width(),
             ),
-            |base, (placement, bedrock)| {
-                crate::chat_position::with_input(placement.placed(base), bedrock)
+            |base, (placement, bedrock, width)| {
+                let base = crate::settings_chat::with_message_width(placement.placed(base), width);
+                crate::chat_position::with_input(base, bedrock)
             },
         );
         let catalog = Arc::clone(engine.screen_catalog(CHAT_SCREEN));

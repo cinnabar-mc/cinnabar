@@ -157,6 +157,8 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         }
         "chat.settings.fontSize" => "Taille de la police",
         "chat.settings.fontSize.description" => "Ajuster l'échelle et la taille du texte du chat",
+        "options.chat.width" => "Largeur",
+        "options.chat.width.description" => "Ajuster la largeur maximale des messages du chat",
         "chat.settings.lineSpacing" => "Espacement des lignes",
         "chat.settings.lineSpacing.description" => "Définir l'espacement entre les lignes du chat",
         "chat.settings.chatColor" => "Couleur du chat",
@@ -600,8 +602,10 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "chat.settings.tts" => "Text to Speech for Chat",
         "chat.settings.tts.description" => "Saved preference; chat narration is not available yet",
-        "chat.settings.fontSize" => "Font Size",
+        "chat.settings.fontSize" => "Scale",
         "chat.settings.fontSize.description" => "Adjust the scale of chat text",
+        "options.chat.width" => "Width",
+        "options.chat.width.description" => "Adjust the maximum width of chat messages",
         "chat.settings.lineSpacing" => "Line Spacing",
         "chat.settings.lineSpacing.description" => "Set the spacing between lines in chat",
         "chat.settings.chatColor" => "Chat Color",
@@ -616,7 +620,7 @@ pub(super) fn fallback(key: &str) -> &str {
         "options.nametagBackgroundOpacity.description" => {
             "Adjust the opacity of nametag backgrounds. 0% hides the background."
         }
-        "options.chatBackgroundOpacity" => "Chat Background Opacity",
+        "options.chatBackgroundOpacity" => "Background Opacity",
         "options.chatBackgroundOpacity.description" => {
             "Adjust the opacity of the chat background box"
         }

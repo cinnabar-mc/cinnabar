@@ -37,8 +37,6 @@ mod tests;
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
-
 pub use bindings::{BindingId, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, KEY_BINDINGS};
 pub use command_macros::{
     COMMAND_MACRO_COUNT, MAX_COMMAND_MACRO_BYTES, macro_message, macro_row, macro_row_index,
@@ -85,27 +83,20 @@ impl OptionPreference {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SettingsOptions {
     /// Version of the stored settings format.
-    #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
-    #[serde(skip_serializing_if = "favorites::Favorites::is_empty")]
     favorites: favorites::Favorites,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,
-    #[serde(skip)]
     anti_aliasing_support: ui::AntiAliasingSupport,
-    #[serde(skip)]
     render_distance_defaults: ui::RenderDistanceDefaults,
     /// The device and window's world resolution; `None` means the platform default.
-    #[serde(skip)]
     render_resolution_default: Option<u8>,
     keys: BTreeMap<String, u16>,
     /// Layout labels observed this session, independent of persisted bindings.
-    #[serde(skip)]
     key_labels: BTreeMap<u16, String>,
     language: Option<String>,
     /// None means no macro command has been stored yet.
@@ -117,9 +108,7 @@ pub struct SettingsOptions {
     server_list: super::server_list::ServerListPreferences,
     touch_layout: touch_layout::TouchLayout,
     touch_profiles: touch_layout::TouchProfiles,
-    #[serde(skip)]
     detected_hardware: video_presets::DetectedHardware,
-    #[serde(skip)]
     platform: crate::graphics_backend::Platform,
 }
 

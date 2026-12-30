@@ -155,14 +155,11 @@ impl SettingsOptions {
         }
         strip_local_fields(&mut fields);
         let value = Value::Object(fields);
-        let raw = Self::deserialize(&value).map_err(|_| TransferError::Malformed)?;
-        if !raw.stored_bindings_valid() {
+        let settings = Self::deserialize(&value).map_err(|_| TransferError::Malformed)?;
+        if !settings.stored_bindings_valid() {
             return Err(TransferError::Bindings);
         }
-        let settings = serde_json::to_vec(&value)
-            .ok()
-            .and_then(|bytes| Self::decode(&bytes))
-            .ok_or(TransferError::Malformed)?;
+        let settings = Self::validate_profile(settings);
         profile_bytes(&settings).map_err(|_| TransferError::TooLarge)?;
         Ok(settings)
     }

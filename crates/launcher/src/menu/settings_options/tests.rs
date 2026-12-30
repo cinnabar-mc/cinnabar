@@ -372,7 +372,7 @@ fn chat_settings_survive_reload_and_feed_the_chat_renderer() {
     let mut settings = SettingsOptions::default();
     assert!(settings.mentions_only_self());
     for (name, value) in [
-        ("chat_font_size", 15),
+        ("chat_font_size", 150),
         ("chat_line_spacing", 25),
         ("chat_color", 3),
         ("mentions_color", 2),

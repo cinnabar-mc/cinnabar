@@ -86,7 +86,7 @@ fn factory_notifications_paint_selected_colors_after_message_parsing() {
             "§d§l§oHello @Alex tail",
         ] {
             let mut screens = HudScreens::default();
-            let context = screens.context(&Context::desktop(), Default::default());
+            let context = screens.context(&Context::desktop(), Default::default(), 1.0);
             let mut model = HudModel {
                 chat_visible: true,
                 chat_local_player: Arc::from("Alex"),
