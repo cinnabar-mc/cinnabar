@@ -61,15 +61,17 @@ fn synthetic_preg(protocol: u32, breg: &[u8], records: &[assets::RegistryRecord]
         2259,
     )
     .unwrap();
+    let mut by_state = hashbrown::HashMap::with_capacity(original.len());
+    for candidate in &original {
+        let key = (candidate.name.as_ref(), candidate.canonical_state.as_ref());
+        by_state.entry(key).or_insert(candidate);
+    }
     let facts: Vec<_> = records
         .iter()
         .map(|record| {
-            let identity = original
-                .iter()
-                .find(|candidate| {
-                    candidate.name == record.name
-                        && candidate.canonical_state == record.canonical_state
-                })
+            let identity = by_state
+                .get(&(record.name.as_ref(), record.canonical_state.as_ref()))
+                .copied()
                 .or_else(|| {
                     original
                         .iter()
