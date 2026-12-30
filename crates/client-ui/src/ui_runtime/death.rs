@@ -85,6 +85,30 @@ impl UiRuntime {
         Ok(())
     }
 
+    /// Acknowledges respawn readiness and resets transient pre-death inventory/hotbar state.
+    pub fn apply_local_respawn_ready(
+        &mut self,
+        player_runtime: &mut player_state::PlayerState,
+        session_id: u64,
+        fifo_sequence: u64,
+        local_millis: u64,
+    ) -> Result<(), UiRuntimeError> {
+        self.apply_respawn_ready(session_id, fifo_sequence, local_millis)?;
+        self.clear_inventory_screen_state();
+        player_runtime.inventory.reset_for_death_or_respawn(true);
+        Ok(())
+    }
+
+    /// Clears transient inventory windows, pending queues, cursor, and crafting on death
+    /// without queuing post-death crafting return packets.
+    pub(super) fn reset_inventory_on_death(
+        &mut self,
+        player_runtime: &mut player_state::PlayerState,
+    ) {
+        self.clear_inventory_screen_state();
+        player_runtime.inventory.reset_for_death_or_respawn(false);
+    }
+
     /// Recovery retires a reason once, preserving a new packet arriving before death.
     pub(super) fn publish_local_player_alive(&mut self, next: bool) {
         if !next && self.session.last_known_local_player_alive != Some(false) {

@@ -90,3 +90,21 @@ pub fn route_crafting_rules_ingress(
         InventoryEvent::CraftingRules(rules.crafting),
     )
 }
+
+/// Queues local-player `MobArmorEquipment` at its FIFO position so armor clears
+/// and equipment overrides stay synchronized with inventory state.
+pub fn route_local_armor_ingress(
+    player_runtime: &mut client_state::PlayerRuntime,
+    runtime: &mut UiRuntime,
+    sequenced: &SequencedWorldEvent,
+) -> Result<(), UiRuntimeError> {
+    let WorldEvent::ArmorEquipment(armor) = &sequenced.event else {
+        unreachable!("local-armor routing accepts only armor-equipment world events")
+    };
+    runtime.enqueue_local_armor_event(
+        player_runtime,
+        sequenced.session_generation.get(),
+        sequenced.sequence.get(),
+        armor.clone(),
+    )
+}

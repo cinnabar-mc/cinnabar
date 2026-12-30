@@ -91,6 +91,11 @@ impl PlayerInventoryLedger {
 
     /// Holds this screen's mutations and close returns until its server window arrives.
     pub(super) fn personal_request_waits_for_open(&self, request: &PendingRequest) -> bool {
+        if self.authority == Some(protocol::InventoryAuthority::Client)
+            && self.controls.personal_open_omitted
+        {
+            return false;
+        }
         self.controls.personal.confirmed.is_none()
             && self.personal.is_some_and(|personal| {
                 request.personal_generation == Some(personal.generation())
@@ -198,5 +203,55 @@ impl PlayerInventoryLedger {
         };
         self.personal = None;
         self.abandon_requests(|pending| pending.personal_generation == Some(generation));
+    }
+
+    /// Resets transient screen windows, queues, cursor, and crafting state on death or respawn
+    /// without queuing post-death return clicks.
+    pub fn reset_for_death_or_respawn(&mut self) -> bool {
+        let dirty = self.personal.is_some()
+            || self.storage.is_some()
+            || self.view.is_some()
+            || self.controls.personal.desired_open
+            || self.controls.personal.confirmed.is_some()
+            || self.controls.personal.sent.is_some()
+            || self.controls.storage.desired_open
+            || self.controls.storage.confirmed.is_some()
+            || self.controls.storage.sent.is_some()
+            || self.controls.open_cancelled
+            || self.controls.mount_target.is_some()
+            || !self.pending_virtual_closes.is_empty()
+            || !self.unconfirmed_virtual_closes.is_empty()
+            || !self.queue.is_empty()
+            || self.pending_world_drops != 0
+            || self.pending_open_warnings != 0
+            || self.confirmed.get(super::Cell::Cursor).is_some()
+            || self.confirmed.get(super::Cell::CreatedOutput).is_some()
+            || self
+                .confirmed
+                .occupied()
+                .any(|(cell, _)| matches!(cell, super::Cell::Craft(_)));
+        if !dirty {
+            return false;
+        }
+        self.controls.personal.desired_open = false;
+        self.controls.personal.confirmed = None;
+        self.controls.personal.sent = None;
+        self.controls.storage.desired_open = false;
+        self.controls.storage.confirmed = None;
+        self.controls.storage.sent = None;
+        self.controls.open_cancelled = false;
+        self.controls.mount_target = None;
+        self.pending_virtual_closes.clear();
+        self.unconfirmed_virtual_closes.clear();
+        self.personal = None;
+        self.view = None;
+        self.discard_storage_window();
+        self.queue.clear();
+        self.pending_world_drops = 0;
+        self.pending_open_warnings = 0;
+        self.confirmed.take(super::Cell::Cursor);
+        self.confirmed.clear_ui();
+        self.refold();
+        true
     }
 }

@@ -41,6 +41,19 @@ impl UiRuntime {
             .map_err(UiRuntimeError::from)
     }
 
+    pub fn enqueue_local_armor_event(
+        &mut self,
+        player_runtime: &mut player_state::PlayerState,
+        session_generation: u64,
+        fifo_sequence: u64,
+        event: Box<protocol::ArmorEquipmentEvent>,
+    ) -> Result<(), UiRuntimeError> {
+        player_runtime
+            .inventory
+            .enqueue_local_armor_event(session_generation, fifo_sequence, event)
+            .map_err(UiRuntimeError::from)
+    }
+
     pub fn pop_inventory_event(
         &mut self,
         player_runtime: &mut player_state::PlayerState,

@@ -884,6 +884,9 @@ impl PlayerInventoryLedger {
             return;
         }
         self.discard_storage_window();
+        if self.authority == Some(InventoryAuthority::Client) {
+            self.confirmed.take(Cell::Cursor);
+        }
         self.clear_crafting();
         self.refold();
     }

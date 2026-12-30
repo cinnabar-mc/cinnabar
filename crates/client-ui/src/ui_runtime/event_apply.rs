@@ -64,6 +64,10 @@ impl UiRuntime {
             UiEvent::DefaultGameMode(event) => {
                 self.apply_default_game_mode_update(player_runtime, event.update)
             }
+            UiEvent::Hud(HudEvent::Health { health }) => {
+                self.apply_hud_health(player_runtime, health)?;
+                UiApplyOutcome::Applied
+            }
             event => self.apply_display_event(
                 player_runtime,
                 event,
@@ -83,6 +87,7 @@ impl UiRuntime {
     /// Whether [`Self::apply`] with `event` may write the player as well as the UI.
     pub const fn event_writes_player(event: &UiEvent) -> bool {
         matches!(event, UiEvent::GameMode(_) | UiEvent::DefaultGameMode(_))
+            || matches!(event, UiEvent::Hud(HudEvent::Health { health }) if *health <= 0)
     }
 
     /// Whether [`Self::apply`] with `event` would change nothing a frame draws because the server
@@ -554,6 +559,31 @@ impl UiRuntime {
         Ok(row)
     }
 
+    fn apply_hud_health(
+        &mut self,
+        player_runtime: &mut player_state::PlayerState,
+        health: i32,
+    ) -> Result<(), UiRuntimeError> {
+        // A negative or overflowing SetHealth is semantically odd but
+        // well-formed wire: skip it, count it, keep the session alive.
+        match u16::try_from(health) {
+            Ok(health) => {
+                let maximum = health.max(20);
+                let alive = health > 0;
+                let died = !alive && self.session.last_known_local_player_alive != Some(false);
+                self.publish_local_player_alive(alive);
+                if died {
+                    self.reset_inventory_on_death(player_runtime);
+                }
+                self.session
+                    .hud
+                    .set_health(BoundedStat::new(health, maximum));
+            }
+            Err(_) => self.session.gameplay_hud.note_odd_hud_packet(),
+        }
+        Ok(())
+    }
+
     pub(super) fn apply_hud(
         &mut self,
         event: HudEvent,
@@ -564,19 +594,8 @@ impl UiRuntime {
             HudEvent::Toast { title, message } => {
                 self.queue_toast(title, message, fifo_sequence, event_millis);
             }
-            HudEvent::Health { health } => {
-                // A negative or overflowing SetHealth is semantically odd but
-                // well-formed wire: skip it, count it, keep the session alive.
-                match u16::try_from(health) {
-                    Ok(health) => {
-                        let maximum = health.max(20);
-                        self.publish_local_player_alive(health > 0);
-                        self.session
-                            .hud
-                            .set_health(BoundedStat::new(health, maximum));
-                    }
-                    Err(_) => self.session.gameplay_hud.note_odd_hud_packet(),
-                }
+            HudEvent::Health { .. } => {
+                unreachable!("HudEvent::Health writes player death state in apply_with_chat")
             }
             HudEvent::PlayerStatus(status) => {
                 self.session

@@ -83,6 +83,7 @@ impl PlayerInventoryLedger {
             virtual_session_id: None,
         });
         self.controls.personal.desired_open = !settled.cancelled;
+        self.controls.personal_open_omitted = false;
         self.personal = Some(if settled.cancelled {
             PersonalWindow::Closing {
                 generation,
@@ -118,24 +119,38 @@ impl PlayerInventoryLedger {
 
     /// Keeps authoritative server commands separate from outstanding client acknowledgements.
     pub(in crate::inventory_ledger) fn apply_close(&mut self, close: ContainerCloseEvent) {
+        let client_authority = self.authority == Some(protocol::InventoryAuthority::Client);
         if !close.server_initiated {
             if let Some(sent) = self.controls.answer_close(close) {
                 self.complete_sent_close(sent, true);
+                return;
             }
-            return;
+            if !client_authority {
+                return;
+            }
         }
         for kind in [ControlKind::Personal, ControlKind::Storage] {
             let Some(window) = self.controls.state(kind).server_window().filter(|window| {
+                let close_sent_for_window = self.controls.state(kind).sent.is_some_and(|sent| {
+                    matches!(sent.request, ControlRequest::Close(sent_window)
+                        if sent_window.window_id == window.window_id)
+                });
+                let type_matches = close.window_type == window.window_type
+                    || (close.window_type == protocol::NO_CONTAINER_WINDOW_TYPE
+                        && (client_authority
+                            || (close.server_initiated && !close_sent_for_window)));
                 window.virtual_session_id.is_none()
                     && close.container.window_id == Some(window.window_id)
-                    && close.window_type == window.window_type
+                    && type_matches
             }) else {
                 continue;
             };
             let state = self.controls.state_mut(kind);
             state.desired_open = false;
-            // Storage requires confirmation unless our close is already on the wire.
+            // Storage requires confirmation unless our close is already on the wire or client
+            // authority pushed an already-closed non-server-initiated close.
             if kind == ControlKind::Personal
+                || (client_authority && !close.server_initiated)
                 || state
                     .sent
                     .is_some_and(|sent| sent.request == ControlRequest::Close(window))

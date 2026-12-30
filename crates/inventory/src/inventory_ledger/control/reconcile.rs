@@ -152,23 +152,32 @@ impl PlayerInventoryLedger {
                     let owned_screen = self
                         .personal
                         .is_some_and(|personal| personal.generation() == generation);
+                    let client_authority =
+                        self.authority == Some(protocol::InventoryAuthority::Client);
                     // The reply deadline releases admission, not the screen the user opened.
                     if owned_screen && self.controls.personal.desired_open {
+                        if client_authority {
+                            self.controls.personal_open_omitted = true;
+                        }
                         continue;
                     }
                     // A cancelled, unopened screen has changed only local predictions.
                     // Retire them when its open expires; admitted work keeps its recovery path.
-                    if owned_screen
+                    if !(client_authority && self.controls.personal_open_omitted)
+                        && owned_screen
                         && !self.has_confirmed_close_inputs()
                         && !self.pending_requests().any(|pending| {
                             pending.personal_generation == Some(generation)
-                            && pending.state
-                                != crate::inventory_ledger::InventoryPendingState::AwaitingTransport
+                                && pending.state
+                                    != crate::inventory_ledger::InventoryPendingState::AwaitingTransport
                         })
                     {
                         self.abandon_requests(|pending| {
                             pending.personal_generation == Some(generation)
                         });
+                    }
+                    if client_authority {
+                        self.controls.personal_open_omitted = true;
                     }
                     if owned_screen && self.personal_generation_pending(generation) {
                         if matches!(self.personal, Some(PersonalWindow::Opening { .. })) {

@@ -319,6 +319,16 @@ fn route_player_ingress(
         }
         Ok(None)
     } else {
+        if let WorldEvent::ArmorEquipment(armor) = &sequenced.event
+            && armor.actor_runtime_id == stream.authority().local_player_runtime_id()
+            && let Err(error) = client_runtime::inventory::route_local_armor_ingress(
+                player_runtime.bypass_change_detection(),
+                ui_runtime.bypass_change_detection(),
+                &sequenced,
+            )
+        {
+            return Err(format!("local armor ingress rejected: {error:?}"));
+        }
         if matches!(&sequenced.event, WorldEvent::GameRules(_))
             && let Err(error) = route_crafting_rules_ingress(
                 player_runtime.bypass_change_detection(),

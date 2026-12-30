@@ -293,8 +293,8 @@ pub(crate) fn drain_committed_ui_before_authority(
                     &attributes,
                 );
                 let before = ui_runtime.local_display();
-                // The only player fact among them.
                 let hunger = player_runtime.facts.hunger();
+                let death_generation = ui_runtime.local_player_death_generation();
                 let applied = ui_runtime.bypass_change_detection().apply_local_attributes(
                     player_runtime.bypass_change_detection(),
                     SequencedLocalAttributes {
@@ -308,7 +308,9 @@ pub(crate) fn drain_committed_ui_before_authority(
                 if ui_runtime.local_display() != before {
                     ui_runtime.set_changed();
                 }
-                if player_runtime.facts.hunger() != hunger {
+                if player_runtime.facts.hunger() != hunger
+                    || ui_runtime.local_player_death_generation() != death_generation
+                {
                     player_runtime.set_changed();
                 }
                 applied
@@ -363,9 +365,13 @@ pub(crate) fn drain_committed_ui_before_authority(
                 sequence,
                 local_millis,
             ),
-            CommittedUiEvent::LocalRespawnReady { sequence } => {
-                ui_runtime.apply_respawn_ready(clock.session_generation(), sequence, local_millis)
-            }
+            CommittedUiEvent::LocalRespawnReady { sequence } => ui_runtime
+                .apply_local_respawn_ready(
+                    &mut player_runtime,
+                    clock.session_generation(),
+                    sequence,
+                    local_millis,
+                ),
         };
         if let Err(error) = result {
             player_runtime.facts.clear_local_abilities();

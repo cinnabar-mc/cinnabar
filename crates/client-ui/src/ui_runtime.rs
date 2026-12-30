@@ -707,16 +707,22 @@ impl UiRuntime {
         }
     }
 
+    pub(super) fn clear_inventory_screen_state(&mut self) {
+        self.session.screen.container_close_armed = false;
+        self.session.screen.reset_field_keyboard();
+        self.session.screen.inventory = None;
+        self.session.screen.book = None;
+        self.session.screen.search_focused = false;
+        self.session.screen.anvil_focused = false;
+        self.session.screen.cartography_focused = false;
+        self.session.inventory_open = false;
+    }
+
     pub fn close_inventory(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
     ) -> UiAuthorityTransition {
-        self.session.screen.container_close_armed = false;
-        self.session.screen.reset_field_keyboard();
-        self.session.screen.inventory = None;
-        self.session.screen.search_focused = false;
-        self.session.screen.anvil_focused = false;
-        self.session.screen.cartography_focused = false;
+        self.clear_inventory_screen_state();
         player_runtime
             .inventory
             .ledger_mut()
@@ -725,7 +731,6 @@ impl UiRuntime {
             .inventory
             .ledger_mut()
             .request_personal_close();
-        self.session.inventory_open = false;
         UiAuthorityTransition {
             consumes_text: false,
             requested_context: InputContext::Gameplay,

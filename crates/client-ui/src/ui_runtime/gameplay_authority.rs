@@ -367,7 +367,13 @@ impl UiRuntime {
                 // previous authoritative value and the session alive.
                 "minecraft:health" => match hud_adapter::attribute_stat(attribute) {
                     Some(stat) => {
-                        self.publish_local_player_alive(attribute.current > 0.0);
+                        let alive = attribute.current > 0.0;
+                        let died =
+                            !alive && self.session.last_known_local_player_alive != Some(false);
+                        self.publish_local_player_alive(alive);
+                        if died {
+                            self.reset_inventory_on_death(player_runtime);
+                        }
                         health = Some(stat);
                     }
                     None => self.session.gameplay_hud.note_odd_attribute(),

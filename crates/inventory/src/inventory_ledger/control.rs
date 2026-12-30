@@ -83,6 +83,7 @@ pub(super) struct WindowControls {
     pub personal_target: u64,
     pub mount_target: Option<i64>, // the ridden actor whose own window answers the open
     pub open_cancelled: bool,      // the player closed an open the server may still answer
+    pub personal_open_omitted: bool, // Client-auth server timed out without replying ContainerOpen(-1)
 }
 
 impl WindowControls {

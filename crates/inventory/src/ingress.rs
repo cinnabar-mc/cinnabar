@@ -32,6 +32,7 @@ pub struct AppliedInventoryEvent {
 pub enum InventoryAuthorityEvent {
     Inventory(InventoryEvent),
     Registry(ItemRegistryEvent),
+    LocalArmor(Box<protocol::ArmorEquipmentEvent>),
 }
 
 impl InventorySession {
@@ -60,6 +61,20 @@ impl InventorySession {
             session_generation,
             fifo_sequence,
             InventoryAuthorityEvent::Registry(event),
+        )
+    }
+
+    /// Queue one local-player `MobArmorEquipment` update in the inventory FIFO.
+    pub fn enqueue_local_armor_event(
+        &mut self,
+        session_generation: u64,
+        fifo_sequence: u64,
+        event: Box<protocol::ArmorEquipmentEvent>,
+    ) -> Result<(), InventoryIngressError> {
+        self.enqueue_inventory_authority_event(
+            session_generation,
+            fifo_sequence,
+            InventoryAuthorityEvent::LocalArmor(event),
         )
     }
 
@@ -141,6 +156,9 @@ impl InventorySession {
             InventoryAuthorityEvent::Registry(registry) => {
                 self.ledger_mut().apply_registry(registry)
             }
+            InventoryAuthorityEvent::LocalArmor(armor) => {
+                restated = self.ledger_mut().apply_local_armor_equipment(armor);
+            }
             InventoryAuthorityEvent::Inventory(event) => {
                 if let InventoryEvent::Options(options) = event {
                     self.set_inventory_options(*options);
@@ -167,7 +185,7 @@ impl InventorySession {
         }
         let writes = match sequenced.event {
             InventoryAuthorityEvent::Inventory(_) => self.inventory_ledger.personal_updates(),
-            InventoryAuthorityEvent::Registry(_) => {
+            InventoryAuthorityEvent::Registry(_) | InventoryAuthorityEvent::LocalArmor(_) => {
                 [None; crate::inventory_ledger::PERSONAL_UPDATE_COUNT]
             }
         };

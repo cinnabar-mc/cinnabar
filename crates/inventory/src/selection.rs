@@ -413,6 +413,19 @@ impl InventorySession {
                 .unwrap_or_default()
         })
     }
+
+    /// Resets transient screen windows, queues, cursor, crafting state, and optional hotbar
+    /// predictions on death or respawn. Returns whether anything changed.
+    pub fn reset_for_death_or_respawn(&mut self, clear_selection: bool) -> bool {
+        let mut changed = self.ledger_mut().reset_for_death_or_respawn();
+        if self.pending_hotbar_selection.take().is_some() {
+            changed = true;
+        }
+        if clear_selection && self.local_selected_slot.take().is_some() {
+            changed = true;
+        }
+        changed
+    }
 }
 
 #[cfg(test)]

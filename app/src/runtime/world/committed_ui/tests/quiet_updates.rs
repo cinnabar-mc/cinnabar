@@ -295,3 +295,36 @@ fn recording_block_cracks_leaves_the_ui_unmarked() {
     assert_eq!(ui.block_cracks_status().consumed, 1);
     assert_eq!(ui.last_changed(), before);
 }
+
+#[test]
+fn local_attribute_death_marks_player_and_resets_inventory() {
+    let (mut app, _) = fixture_app();
+    assert_eq!(
+        marks(&mut app, 1, attributes(&[("minecraft:health", 20.0)])),
+        [true, false]
+    );
+    app.world_mut()
+        .resource_mut::<PlayerRuntime>()
+        .inventory
+        .ledger_mut()
+        .apply(&protocol::InventoryEvent::Open(
+            protocol::ContainerOpenEvent {
+                container: protocol::ContainerIdentity::window(1),
+                window_type: 0,
+                position: [0; 3],
+                runtime_entity_id: -1,
+            },
+        ));
+    assert_eq!(
+        marks(&mut app, 2, attributes(&[("minecraft:health", 0.0)])),
+        [true, true]
+    );
+    assert!(
+        app.world()
+            .resource::<PlayerRuntime>()
+            .inventory
+            .ledger()
+            .storage_generation()
+            .is_none()
+    );
+}

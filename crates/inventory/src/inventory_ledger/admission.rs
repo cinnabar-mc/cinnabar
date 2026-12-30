@@ -80,6 +80,7 @@ impl PlayerInventoryLedger {
                     self.unconfirmed_virtual_closes.clear();
                     self.controls.personal.desired_open = false;
                     self.controls.storage.desired_open = false;
+                    self.controls.personal_open_omitted = false;
                     self.discard_requests(|_| true);
                 }
                 self.authority = Some(*authority);
@@ -284,10 +285,14 @@ impl PlayerInventoryLedger {
         if self.apply_ui_slot(identity, stack) || self.apply_registry_slot(identity, stack) {
             return;
         }
-        if self.apply_ordinary_slot(identity.container, identity.slot, stack) {
+        if identity.container.window_id != Some(protocol::OFFHAND_WINDOW_ID)
+            && self.apply_ordinary_slot(identity.container, identity.slot, stack)
+        {
             return;
         }
-        if identity.container.window_id == Some(protocol::OFFHAND_WINDOW_ID) {
+        if identity.container.window_id == Some(protocol::OFFHAND_WINDOW_ID)
+            && self.authority != Some(protocol::InventoryAuthority::Client)
+        {
             self.note_unrouted_container();
             return;
         }
@@ -394,7 +399,9 @@ impl PlayerInventoryLedger {
         };
         let cancelled = self.settle_open_request().cancelled
             && self.controls.mount_target == Some(open.runtime_entity_id);
-        if matches!(self.personal, Some(super::PersonalWindow::Open { .. })) {
+        if matches!(self.personal, Some(super::PersonalWindow::Open { .. }))
+            && self.authority != Some(protocol::InventoryAuthority::Client)
+        {
             return;
         }
         // Servers may repeat an open without sending the already-known chest contents again.
@@ -476,6 +483,61 @@ impl PlayerInventoryLedger {
             closing: false,
         });
         self.confirmed.clear_storage();
+    }
+
+    /// Synchronizes worn armor from local `MobArmorEquipment` without clobbering server stack
+    /// network IDs on identical items or active local armor gestures. Returns whether restated.
+    pub(crate) fn apply_local_armor_equipment(
+        &mut self,
+        event: &protocol::ArmorEquipmentEvent,
+    ) -> bool {
+        if self.authority != Some(protocol::InventoryAuthority::Client) {
+            return true;
+        }
+        let slots = [
+            &event.helmet,
+            &event.chestplate,
+            &event.leggings,
+            &event.boots,
+        ];
+        let mut changed = false;
+        for (slot, stack) in slots.into_iter().enumerate() {
+            let cell = Cell::Armor(slot as u8);
+            if self.cell_pending(cell) {
+                continue;
+            }
+            let existing = self.confirmed.get(cell);
+            let existing_matches = match (existing, stack.is_empty()) {
+                (None, true) => true,
+                (Some(held), false) => {
+                    held.stack.network_id == stack.network_id
+                        && held.stack.count == stack.count
+                        && held.stack.metadata == stack.metadata
+                        && held.stack.block_runtime_id == stack.block_runtime_id
+                        && held.stack.nbt_digest == stack.nbt_digest
+                }
+                _ => false,
+            };
+            if existing_matches
+                && (stack.stack_network_id <= 0
+                    || existing
+                        .is_some_and(|held| held.stack.stack_network_id == stack.stack_network_id))
+            {
+                if !self.armor_known[slot] {
+                    self.note_observed_gear(cell);
+                    changed = true;
+                }
+                continue;
+            }
+            if self.set_authoritative_cell(cell, Held::new(stack)) {
+                changed = true;
+            }
+        }
+        if changed {
+            self.surface_refreshed(CellSurface::Armor);
+            self.refold();
+        }
+        !changed
     }
 }
 

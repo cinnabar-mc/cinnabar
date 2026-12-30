@@ -75,7 +75,12 @@ impl PlayerInventoryLedger {
         if content.slots.len() > cells.len() {
             self.note_unrouted_container();
         }
-        if content.slots.len() >= cells.len() {
+        if !cells.is_empty()
+            && cells.iter().all(|cell| matches!(cell, Cell::Armor(_)))
+            && content.slots.len() >= super::cells::ARMOR_CELLS - 1
+        {
+            self.surface_refreshed(CellSurface::Armor);
+        } else if content.slots.len() >= cells.len() {
             if cells
                 .iter()
                 .copied()
@@ -88,6 +93,8 @@ impl PlayerInventoryLedger {
                 .eq((0..self.confirmed.storage_len()).map(|slot| Cell::Storage(slot as u16)))
             {
                 self.surface_refreshed(CellSurface::Storage);
+            } else if cells.as_slice() == [Cell::Offhand] {
+                self.surface_refreshed(CellSurface::Offhand);
             }
         }
         true
@@ -115,15 +122,28 @@ impl PlayerInventoryLedger {
 
     /// Resolves fixed registry keys without discarding their optional dynamic identity.
     fn registered_cells(&self, identity: ContainerIdentity) -> Option<Vec<Cell>> {
-        if identity.dynamic_id.is_some() {
+        if identity.dynamic_id.is_some_and(|id| id != 0) {
             return None;
         }
-        if self.storage.is_none() && self.personal.is_none() {
-            return None;
-        }
+        let client_authority = self.authority == Some(protocol::InventoryAuthority::Client);
+        let screen_open = self.storage.is_some() || self.personal.is_some();
         let name = identity.slot_type?;
-        let cells: Vec<_> = match ContainerName::from_wire(name)? {
+        let container_name = ContainerName::from_wire(name)?;
+        if !screen_open
+            && !client_authority
+            && !matches!(
+                container_name,
+                ContainerName::Armor | ContainerName::Offhand
+            )
+        {
+            return None;
+        }
+        let cells: Vec<_> = match container_name {
             ContainerName::Cursor => vec![Cell::Cursor],
+            ContainerName::Armor => (0..super::cells::ARMOR_CELLS)
+                .map(|slot| Cell::Armor(slot as u8))
+                .collect(),
+            ContainerName::Offhand => vec![Cell::Offhand],
             ContainerName::HotBar => (0..self
                 .confirmed
                 .player_len()
@@ -177,6 +197,9 @@ impl PlayerInventoryLedger {
         match cell {
             Cell::Inventory(slot) => {
                 self.known[usize::from(slot)] = true;
+                self.note_authoritative_write(cell);
+            }
+            Cell::Armor(_) | Cell::Offhand => {
                 self.note_authoritative_write(cell);
             }
             Cell::Cursor => {
