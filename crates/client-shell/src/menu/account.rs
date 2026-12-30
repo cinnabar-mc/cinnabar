@@ -147,17 +147,21 @@ impl MenuRuntime {
         let featured = self.catalog_cards(catalog.featured);
         self.catalog.featured.replace(featured);
         self.catalog.realms.replace(catalog.realms);
-        // The errors do not say which list failed, so only a list that arrived counts as loaded.
-        self.catalog.social.settle_without_core(
-            if catalog.errors.is_empty() || !catalog.friends.is_empty() {
-                FeedStatus::Ready
-            } else {
-                FeedStatus::Failed
-            },
-        );
-        self.catalog
-            .friends
-            .replace(catalog.friends.into_iter().map(Into::into).collect());
+        // Each error starts with the service that failed; that service's list is empty, not current.
+        let friends_failed = catalog
+            .errors
+            .iter()
+            .any(|error| error.starts_with("Friends:"));
+        self.catalog.social.settle_without_core(if friends_failed {
+            FeedStatus::Failed
+        } else {
+            FeedStatus::Ready
+        });
+        if !friends_failed {
+            self.catalog
+                .friends
+                .replace(catalog.friends.into_iter().map(Into::into).collect());
+        }
         // Service errors may contain URLs, response bodies, or account material.
         // Keep successful sections, but expose only controlled recovery copy.
         self.catalog.catalog_message =

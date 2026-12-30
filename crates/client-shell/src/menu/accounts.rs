@@ -394,8 +394,7 @@ impl MenuRuntime {
         self.catalog.feeds.selected_realm = None;
         self.catalog.feeds.details.clear();
         self.catalog.realms.replace(Vec::new());
-        self.catalog.friends.replace(Vec::new());
-        self.catalog.social = Default::default();
+        self.drop_friends();
         self.catalog.catalog_started = false;
         self.account.control_auth = None;
         self.reload_accounts();

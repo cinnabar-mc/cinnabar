@@ -34,15 +34,27 @@ impl SocialLists {
 }
 
 impl MenuRuntime {
-    /// Keeps the open drawer's lists fresh and drops the Xbox friends of an account that left.
-    pub(super) fn sync_social(&mut self, control: &mut dyn AccountControl) {
+    /// Drops the friends of an account that left, before its successor's lists apply or its queued
+    /// invites go out.
+    pub(super) fn retire_changed_account(&mut self, control: &mut dyn AccountControl) {
         let generation = control.account_generation();
         if self.catalog.social.generation != generation {
-            self.catalog.social = SocialLists {
-                generation,
-                ..Default::default()
-            };
+            self.drop_friends();
+            self.catalog.social.generation = generation;
         }
+    }
+
+    /// Drops everything that names the account's friends: worlds, people, and invite picks.
+    pub(super) fn drop_friends(&mut self) {
+        self.catalog.friends.replace(Vec::new());
+        self.catalog.social = SocialLists::default();
+        self.play
+            .invite
+            .reset(self.nav.screen == MenuScreen::Invite);
+    }
+
+    /// Keeps the open drawer's lists fresh and installs the core's answers.
+    pub(super) fn sync_social(&mut self, control: &mut dyn AccountControl) {
         control.set_people_shown(self.nav.visible && self.nav.screen == MenuScreen::Friends);
         let social = &mut self.catalog.social.state;
         let worlds_status = control.friend_worlds_status();

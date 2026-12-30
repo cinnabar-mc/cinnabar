@@ -914,7 +914,7 @@ id = "ui-menu-polish"
 kind = "unverified"
 gate = "P5.8-SETTINGS"
 paths = ["crates/oreui/src", "docs/oreui.md"]
-summary = "Menus lack matched captures, controller glyphs, Touch and Party services, locale shaping, hidden-tab animation, long-text clipping, inbox rich messages and friends search."
+summary = "Menus lack matched captures, controller glyphs, Touch and Party services, locale shaping, hidden-tab animation, long-text clipping and inbox rich messages."
 closes_when = "Each matches the chosen design or native reference."
 
 [[gap]]

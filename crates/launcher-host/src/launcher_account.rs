@@ -151,6 +151,12 @@ impl Snapshot {
         }
     }
 
+    fn signed_in(&self) -> bool {
+        self.account
+            .as_ref()
+            .is_some_and(|account| account.state == CoreAuth::SignedIn)
+    }
+
     /// Advances the identity boundary when the core changes account or sign-in state.
     fn set_account(&mut self, account: Account) {
         if self.account.as_ref().is_none_or(|old| {
@@ -170,8 +176,8 @@ pub struct LauncherAccount {
     sign_out: Sender<()>,
     profile_refresh: Sender<()>,
     message_reports: Sender<MessageEvent>,
-    /// Friends to invite to the hosted world.
-    invites: Sender<Vec<String>>,
+    /// Friends to invite to the hosted world, with the account generation that picked them.
+    invites: Sender<(u64, Vec<String>)>,
     realm_membership: tokio::sync::mpsc::UnboundedSender<realm_membership::Request>,
     realm_leave: tokio::sync::mpsc::UnboundedSender<realm_leave::Request>,
     cinnabar_rosters: Sender<cinnabar_players::Roster>,
@@ -913,7 +919,8 @@ impl AccountControl for LauncherAccount {
     }
 
     fn send_invites(&mut self, xuids: Vec<String>) {
-        let _ = self.invites.send(xuids);
+        let generation = auth_generation(&self.snapshot);
+        let _ = self.invites.send((generation, xuids));
     }
 }
 

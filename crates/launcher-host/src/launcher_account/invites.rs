@@ -11,6 +11,7 @@ use super::*;
 pub(super) struct PeopleSchedule {
     waker: Option<Sender<()>>,
     shown: bool,
+    /// The invite screen waits for an answer.
     asked: bool,
     listing: bool,
     /// When the current list was requested; `None` once it failed or its account left.
@@ -42,8 +43,8 @@ impl PeopleSchedule {
 
     /// Asks for one new list.
     pub(super) fn ask(&mut self) {
+        self.asked = true;
         if !self.listing {
-            self.asked = true;
             self.wake();
         }
     }
@@ -53,7 +54,7 @@ impl PeopleSchedule {
         let due = self
             .requested
             .is_none_or(|last| now.saturating_duration_since(last) >= CATALOG_INTERVAL);
-        self.listing = std::mem::take(&mut self.asked) || (self.shown && signed_in && due);
+        self.listing = self.asked || (self.shown && signed_in && due);
         if self.listing {
             self.requested = Some(now);
         }
@@ -61,16 +62,29 @@ impl PeopleSchedule {
     }
 
     fn finish(&mut self, listed: bool) {
+        self.asked = false;
         self.listing = false;
         if !listed {
             self.requested = None;
         }
     }
 
-    /// Drops the old account's list; a listing under way loses its answer, so it runs again.
+    /// The idle time left before an open Social's refresh. Without a fresh list to age, whether it
+    /// failed or nobody may see one, a whole interval keeps the worker from spinning.
+    fn wait(&self, signed_in: bool, now: Instant) -> Duration {
+        match self.requested {
+            Some(last) if self.shown && signed_in => {
+                CATALOG_INTERVAL.saturating_sub(now.saturating_duration_since(last))
+            }
+            _ => CATALOG_INTERVAL,
+        }
+    }
+
+    /// Drops the old account's list. An unanswered ask stays, so a listing that lost its answer to
+    /// the change runs again only for the invite screen.
     pub(super) fn retire(&mut self) {
-        self.asked |= self.listing;
-        self.finish(false);
+        self.listing = false;
+        self.requested = None;
         self.wake();
     }
 }
@@ -82,8 +96,8 @@ pub(super) fn start(
     shared: Arc<Mutex<Snapshot>>,
     stop: Receiver<()>,
     wakes: Receiver<()>,
-) -> Sender<Vec<String>> {
-    let (sender, invites) = crossbeam_channel::unbounded::<Vec<String>>();
+) -> Sender<(u64, Vec<String>)> {
+    let (sender, invites) = crossbeam_channel::unbounded::<(u64, Vec<String>)>();
     thread::spawn(move || {
         let runtime = runtime();
         // Kept open here, so losing the artwork worker cannot make `arrived` always ready.
@@ -91,11 +105,21 @@ pub(super) fn start(
         let art = FeedArt::start(artwork::people_images(&artwork_dir), arrival.clone());
         let mut listed = None;
         loop {
+            let idle = {
+                let snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                snapshot
+                    .people_schedule
+                    .wait(snapshot.signed_in(), Instant::now())
+            };
             let poll = crossbeam_channel::select_biased! {
                 recv(stop) -> _ => return,
-                recv(invites) -> xuids => {
-                    match (xuids, runtime.as_ref()) {
-                        (Ok(xuids), Some(runtime)) => send(runtime, &socket_dir, &xuids),
+                recv(invites) -> picked => {
+                    match (picked, runtime.as_ref()) {
+                        (Ok((generation, xuids)), Some(runtime)) => {
+                            send(&shared, generation, &xuids, |xuid| {
+                                invite(runtime, &socket_dir, xuid);
+                            });
+                        }
                         (Ok(_), None) => tracing::warn!("game invites not sent: no runtime"),
                         (Err(_), _) => return,
                     }
@@ -106,7 +130,7 @@ pub(super) fn start(
                     false
                 }
                 recv(wakes) -> _ => true,
-                default(CATALOG_INTERVAL) => true,
+                default(idle) => true,
             };
             if poll {
                 list(&shared, &mut listed, &art, || {
@@ -131,17 +155,18 @@ fn list(
 ) {
     let generation = {
         let mut snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        let signed_in = snapshot
-            .account
-            .as_ref()
-            .is_some_and(|account| account.state == CoreAuth::SignedIn);
+        let signed_in = snapshot.signed_in();
         if !snapshot.people_schedule.begin(signed_in, Instant::now()) {
             return;
         }
         snapshot.auth_generation
     };
+    let answer = request();
+    if auth_generation(shared) != generation {
+        return;
+    }
     // A failure also forgets the old list, whose late gamerpics would hide it.
-    *listed = request().ok().map(|people| (generation, people));
+    *listed = answer.ok().map(|people| (generation, people));
     publish_account(shared, generation, |snapshot| {
         snapshot.people_schedule.finish(listed.is_some());
         if listed.is_none() {
@@ -151,9 +176,12 @@ fn list(
     publish_list(shared, listed, art);
 }
 
-/// Publishes the list with the gamerpics already on disk and queues the others' downloads.
+/// Publishes the list with the gamerpics already on disk and queues the others' downloads, unless
+/// its account left.
 fn publish_list(shared: &Mutex<Snapshot>, listed: &mut Listed, art: &FeedArt) {
-    if let Some((generation, people)) = listed {
+    if let Some((generation, people)) = listed
+        && auth_generation(shared) == *generation
+    {
         art.fill_cached(artwork::people_slots(people));
         publish_account(shared, *generation, |snapshot| {
             snapshot.people = Some(Ok(people.clone()));
@@ -182,17 +210,25 @@ fn people(
     }
 }
 
-/// Invites each friend in turn; one failure does not stop the others.
-fn send(runtime: &tokio::runtime::Runtime, socket_dir: &std::path::Path, xuids: &[String]) {
+/// Invites each friend in turn while the account that picked them stays.
+fn send(shared: &Mutex<Snapshot>, generation: u64, xuids: &[String], mut invite: impl FnMut(&str)) {
     for xuid in xuids {
-        let sent = runtime.block_on(async {
-            tokio::time::timeout(RESPONSE_TIMEOUT, bridge::invite_to_world(socket_dir, xuid)).await
-        });
-        match sent {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(%error, "game invite not sent"),
-            Err(_) => tracing::warn!("game invite timed out"),
+        if auth_generation(shared) != generation {
+            return;
         }
+        invite(xuid);
+    }
+}
+
+/// Invites one friend; a failure does not stop the invites after it.
+fn invite(runtime: &tokio::runtime::Runtime, socket_dir: &std::path::Path, xuid: &str) {
+    let sent = runtime.block_on(async {
+        tokio::time::timeout(RESPONSE_TIMEOUT, bridge::invite_to_world(socket_dir, xuid)).await
+    });
+    match sent {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "game invite not sent"),
+        Err(_) => tracing::warn!("game invite timed out"),
     }
 }
 
@@ -251,18 +287,58 @@ mod tests {
         assert!(!schedule.begin(true, due + CATALOG_INTERVAL));
     }
 
-    /// The invite screen would otherwise load forever after its listing's account changed.
+    /// Gamerpics arriving, or a wake for a fresh list, must not push the refresh further out.
     #[test]
-    fn a_listing_lost_to_an_account_change_runs_again() {
-        let (waker, wakes) = bounded(1);
-        let mut schedule = PeopleSchedule::new(waker);
+    fn the_refresh_deadline_survives_other_wakes_and_a_missing_list_never_spins() {
+        let second = Duration::from_secs(1);
+        let mut schedule = PeopleSchedule::default();
         let start = Instant::now();
-        schedule.ask();
-        assert!(wakes.try_recv().is_ok());
+        assert_eq!(schedule.wait(true, start), CATALOG_INTERVAL);
+        schedule.show(true);
         assert!(schedule.begin(true, start));
-        schedule.retire();
-        assert!(wakes.try_recv().is_ok());
-        assert!(schedule.begin(true, start));
+        schedule.finish(true);
+        let left = CATALOG_INTERVAL - second * 5;
+        assert_eq!(schedule.wait(true, start + second * 5), left);
+        assert!(!schedule.begin(true, start + second * 5));
+        assert_eq!(schedule.wait(true, start + second * 5), left);
+        let late = start + CATALOG_INTERVAL + second;
+        assert_eq!(schedule.wait(true, late), Duration::ZERO);
+
+        assert_eq!(schedule.wait(false, late), CATALOG_INTERVAL, "signed out");
+        assert!(schedule.begin(true, late));
+        schedule.finish(false);
+        assert_eq!(schedule.wait(true, late), CATALOG_INTERVAL, "failed");
+        assert!(schedule.begin(true, late));
+        schedule.finish(true);
+        schedule.show(false);
+        let overdue = late + CATALOG_INTERVAL;
+        assert_eq!(schedule.wait(true, overdue), CATALOG_INTERVAL, "closed");
+    }
+
+    /// The invite screen would load forever without its answer, while a listing only Social wanted
+    /// must not run for an account that signed out.
+    #[test]
+    fn only_an_unanswered_ask_survives_an_account_change() {
+        let start = Instant::now();
+        for asked in [false, true] {
+            let (waker, wakes) = bounded(1);
+            let mut schedule = PeopleSchedule::new(waker);
+            schedule.show(true);
+            assert!(schedule.begin(true, start));
+            if asked {
+                schedule.ask();
+            }
+            while wakes.try_recv().is_ok() {}
+            schedule.retire();
+            assert!(wakes.try_recv().is_ok(), "the new account may be due");
+            assert_eq!(schedule.begin(false, start), asked);
+        }
+        let mut answered = PeopleSchedule::default();
+        answered.ask();
+        assert!(answered.begin(true, start));
+        answered.finish(true);
+        answered.retire();
+        assert!(!answered.begin(false, start), "the ask was answered");
     }
 
     #[test]
@@ -279,11 +355,31 @@ mod tests {
                 }
                 answer
             });
-            shared.lock().unwrap().people.take()
+            (shared.lock().unwrap().people.take(), listed.is_some())
         };
-        assert_eq!(round(Ok(friends()), false), Some(Ok(friends())));
-        assert_eq!(round(Err(()), false), Some(Err(())));
-        assert_eq!(round(Ok(friends()), true), None);
-        assert_eq!(round(Err(()), true), None);
+        assert_eq!(round(Err(()), false), (Some(Err(())), false));
+        // A retired answer is not kept, so its gamerpics are never looked up or downloaded.
+        assert_eq!(round(Ok(friends()), true), (None, false));
+        assert_eq!(round(Err(()), true), (None, false));
+        assert_eq!(round(Ok(friends()), false), (Some(Ok(friends())), true));
+
+        shared.lock().unwrap().retire_account_data();
+        publish_list(&shared, &mut listed, &art);
+        assert!(shared.lock().unwrap().people.is_none());
+    }
+
+    #[test]
+    fn invites_stop_when_the_account_that_picked_them_leaves() {
+        let shared = signed_in();
+        let picked = auth_generation(&shared);
+        let xuids = ["1", "2", "3"].map(str::to_owned);
+        let mut invited = Vec::new();
+        send(&shared, picked, &xuids, |xuid| {
+            invited.push(xuid.to_owned());
+            if xuid == "2" {
+                shared.lock().unwrap().retire_account_data();
+            }
+        });
+        assert_eq!(invited, ["1", "2"]);
     }
 }

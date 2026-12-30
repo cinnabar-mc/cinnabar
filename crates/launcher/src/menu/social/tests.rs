@@ -108,7 +108,7 @@ fn search_covers_every_list_and_a_host_appears_only_with_their_world() {
 fn an_expired_sign_in_hides_worlds_and_friends() {
     let mut view = view();
     view.auth_state = AuthState::Failed("Sign in again.".into());
-    assert_eq!(listed(&view), [vec![], vec![], vec![]]);
+    assert!(listed(&view).iter().all(Vec::is_empty));
 }
 
 #[test]

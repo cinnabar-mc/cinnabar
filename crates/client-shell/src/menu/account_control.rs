@@ -139,6 +139,7 @@ impl MenuRuntime {
     /// the status overrides the auth supervisor's, events surface on screen, and
     /// a pending sign-out request is sent.
     pub fn sync_account_control(&mut self, control: &mut dyn AccountControl) {
+        self.retire_changed_account(control);
         if let Some(realms) = control.realms() {
             self.catalog.realms.replace(realms);
         }
@@ -271,8 +272,7 @@ impl MenuRuntime {
         self.stop_catalog();
         self.catalog.catalog_started = false;
         self.catalog.realms.replace(Vec::new());
-        self.catalog.friends.replace(Vec::new());
-        self.catalog.social = Default::default();
+        self.drop_friends();
         for details in self.catalog.feeds.details.values_mut() {
             details.player_count = None;
         }

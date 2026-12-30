@@ -25,8 +25,8 @@ use crate::{
     test_support::option_index,
 };
 
-struct Painted {
-    nodes: Vec<UiNode>,
+pub(super) struct Painted {
+    pub(super) nodes: Vec<UiNode>,
     hits: Vec<(MenuAction, UiRect)>,
 }
 
@@ -359,7 +359,7 @@ fn paint(
 }
 
 /// Paints a route with the offsets produced by actual scrolling of its previous frame.
-fn paint_with_scrolls(
+pub(super) fn paint_with_scrolls(
     screen: &mut OreUiScreen,
     view: &MenuView,
     metrics: TextMetrics,

@@ -286,3 +286,39 @@ fn every_friend_is_a_focus_target_in_reading_order() {
         [1, 2].into_iter().chain(10..70).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn focusing_a_friend_below_the_fold_scrolls_their_row_into_view() {
+    let mut view = mixed();
+    Arc::make_mut(&mut view.social).people = (10..50)
+        .map(|xuid| friend(&xuid.to_string(), &format!("Player {xuid}"), false))
+        .collect();
+    let metrics = ui_engine::text_metrics::TextMetrics::for_viewport(
+        [1280, 720],
+        ui::DpiScale::new(1.0).unwrap(),
+        Some(2),
+    );
+    let mut screen = crate::OreUiScreen::default();
+    let mut scrolls = ui_engine::menu_scroll::MenuScrolls::default();
+    let mut painted = |view: &MenuView| {
+        let frame = crate::accessibility_tests::paint_with_scrolls(
+            &mut screen,
+            view,
+            metrics,
+            [1280.0, 720.0],
+            &mut scrolls,
+        );
+        let areas = screen.take_paint().unwrap().scrolls;
+        let list = areas.iter().find(|area| area.key == "friends_list");
+        let list = list.unwrap();
+        (list.offset, label(&frame.nodes, list.viewport))
+    };
+    view.focused_action = Some(MenuAction::SearchFriends);
+    let (offset, text) = painted(&view);
+    assert_eq!(offset, 0.0);
+    assert!(!text.contains("Player49"), "{text}");
+    view.focused_action = Some(MenuAction::SocialFriend(49));
+    let (offset, text) = painted(&view);
+    assert!(offset > 0.0);
+    assert!(text.contains("Player49"), "{text}");
+}

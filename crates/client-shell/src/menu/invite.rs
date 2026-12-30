@@ -21,6 +21,14 @@ pub(super) struct InviteUi {
 }
 
 impl InviteUi {
+    /// Forgets the friends, picks and unsent invites; `open` asks for the friends again.
+    pub(super) fn reset(&mut self, open: bool) {
+        *self = Self {
+            fetch: open,
+            ..Self::default()
+        };
+    }
+
     /// Takes the answer Social shares; a failed refresh keeps the list the player is picking from.
     pub(super) fn set_friends(&mut self, friends: Option<&[Friend]>) {
         if friends.is_some() || self.state.loading() {

@@ -7,9 +7,7 @@ use crossbeam_channel::{Receiver, Sender};
 use launcher::menu::{social::FeedStatus, view::MenuFriendCard};
 
 use super::artwork::{self, FeedArt};
-use super::{
-    CATALOG_INTERVAL, CoreAuth, FEED_INTERVAL, FEED_RETRY, Snapshot, publish_account, settle,
-};
+use super::{CATALOG_INTERVAL, FEED_INTERVAL, FEED_RETRY, Snapshot, publish_account, settle};
 
 /// The launcher requests the menu workers make: the core in production, fakes in tests.
 pub(super) trait FeedSource {
@@ -231,11 +229,7 @@ pub(super) fn poll_catalog(
         while changes.try_recv().is_ok() {}
         let generation = {
             let mut snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            let signed_in = snapshot
-                .account
-                .as_ref()
-                .is_some_and(|account| account.state == CoreAuth::SignedIn);
-            (signed_in && snapshot.catalogs.begin(Instant::now()))
+            (snapshot.signed_in() && snapshot.catalogs.begin(Instant::now()))
                 .then_some(snapshot.auth_generation)
         };
         if let Some(generation) = generation {

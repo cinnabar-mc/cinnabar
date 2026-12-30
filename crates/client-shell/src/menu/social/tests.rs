@@ -1,15 +1,21 @@
-use launcher::menu::{auth::AuthState, invite::Friend, view::MenuRealmCard};
+use launcher::menu::{
+    auth::AuthState,
+    invite::{Action, Friend},
+    view::MenuRealmCard,
+};
 use launcher_host::account_control::AccountEvent;
 
 use super::*;
 
-/// A signed-in core with one joinable world, whose answers the test sets.
+/// A signed-in core whose first account has one joinable world, and whose answers the test sets.
 #[derive(Default)]
 struct Core {
     generation: u64,
     worlds_status: FeedStatus,
     people: Option<Result<Vec<Friend>, ()>>,
     shown: bool,
+    requests: usize,
+    sent: Vec<Vec<String>>,
 }
 
 impl AccountControl for Core {
@@ -23,13 +29,15 @@ impl AccountControl for Core {
         None
     }
     fn friends(&mut self) -> Option<Vec<MenuFriendCard>> {
-        Some(vec![MenuFriendCard {
-            xuid: "1".into(),
-            gamertag: "River".into(),
-            world_name: "Arena".into(),
-            members: String::new(),
-            max_members: 0,
-        }])
+        (self.generation == 0).then(|| {
+            vec![MenuFriendCard {
+                xuid: "1".into(),
+                gamertag: "River".into(),
+                world_name: "Arena".into(),
+                members: String::new(),
+                max_members: 0,
+            }]
+        })
     }
     fn friend_worlds_status(&mut self) -> FeedStatus {
         self.worlds_status
@@ -43,8 +51,14 @@ impl AccountControl for Core {
     fn set_people_shown(&mut self, shown: bool) {
         self.shown = shown;
     }
+    fn request_people(&mut self) {
+        self.requests += 1;
+    }
     fn people(&mut self) -> Option<Result<Vec<Friend>, ()>> {
         self.people.take()
+    }
+    fn send_invites(&mut self, xuids: Vec<String>) {
+        self.sent.push(xuids);
     }
 }
 
@@ -132,8 +146,6 @@ fn a_failed_refresh_reports_both_lists_and_keeps_their_rows() {
 /// Both screens read one answer, so a drawer refresh must not cost the player their picks.
 #[test]
 fn the_invite_screen_keeps_its_picks_when_the_drawer_refreshes() {
-    use launcher::menu::invite::Action;
-
     let mut core = Core::default();
     let mut menu = drawer(&mut core);
     menu.activate(MenuAction::Invite(Action::Open));
@@ -154,14 +166,32 @@ fn the_invite_screen_keeps_its_picks_when_the_drawer_refreshes() {
     assert_eq!(menu.view().social.people.len(), 2);
 }
 
+/// The invite screen open over the drawer with online friend 2 picked.
+fn picking(core: &mut Core) -> MenuRuntime {
+    let mut menu = drawer(core);
+    menu.activate(MenuAction::Invite(Action::Open));
+    core.people = Some(Ok(vec![friend("2", true)]));
+    menu.sync_account_control(core);
+    menu.activate(MenuAction::Invite(Action::Toggle(Section::Online, 0)));
+    menu
+}
+
 #[test]
 fn an_account_change_and_a_sign_out_drop_the_old_friends() {
     let mut core = Core::default();
-    let mut menu = drawer(&mut core);
+    let mut menu = picking(&mut core);
+    let invite = menu.view().invite.expect("invite screen state");
+    assert_eq!(invite.selected_xuids(), ["2"]);
+    assert_eq!(menu.view().friends.len(), 1);
     core.generation += 1;
     core.worlds_status = FeedStatus::Loading;
     menu.sync_account_control(&mut core);
-    assert_eq!(*menu.view().social, SocialState::default());
+    let view = menu.view();
+    assert!(view.friends.is_empty());
+    assert_eq!(*view.social, SocialState::default());
+    let invite = view.invite.expect("invite screen state");
+    assert!(invite.loading() && invite.selected_count() == 0);
+    assert_eq!(core.requests, 2, "the open screen asks for the new account");
 
     core.people = Some(Ok(vec![friend("2", true)]));
     menu.sync_account_control(&mut core);
@@ -169,4 +199,17 @@ fn an_account_change_and_a_sign_out_drop_the_old_friends() {
     menu.account.sign_out_requested = true;
     menu.sync_account_control(&mut core);
     assert!(menu.view().social.people.is_empty());
+}
+
+#[test]
+fn invites_picked_before_an_account_change_are_never_sent() {
+    for changed in [false, true] {
+        let mut core = Core::default();
+        let mut menu = picking(&mut core);
+        menu.activate(MenuAction::Invite(Action::Send));
+        core.generation += u64::from(changed);
+        menu.sync_account_control(&mut core);
+        menu.sync_account_control(&mut core);
+        assert_eq!(core.sent.len(), usize::from(!changed), "{:?}", core.sent);
+    }
 }
