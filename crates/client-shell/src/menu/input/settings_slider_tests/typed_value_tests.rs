@@ -139,6 +139,11 @@ fn a_held_typed_value_stays_while_another_pointer_drags_a_second_slider() {
     const DISTANCE: SettingId = SettingId::RenderDistance;
     for finger_first in [false, true] {
         let (mut app, window) = performance_fixture();
+        // The window's default scale leaves no room for both sliders.
+        app.world_mut()
+            .resource_mut::<UiPresentationResource>()
+            .set_gui_scale_preference(Some(2));
+        build(&mut app);
         let held = thumb(&app);
         let distance = value(&app, DISTANCE);
         let second = stop_on(&app, DISTANCE, distance);
