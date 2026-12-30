@@ -111,15 +111,36 @@ impl EquipmentRuntime {
                 return true;
             }
         }
-        if let Some(grip) = equipment.java.filter(|_| layer == LAYER_MAIN_HAND) {
+        let java = equipment.java.filter(|_| layer == LAYER_MAIN_HAND);
+        let hand = if java.is_some() {
+            bones.right_arm
+        } else if layer == LAYER_OFF_HAND {
+            bones.left_item
+        } else {
+            bones.right_item
+        };
+        // Authored selections, staged artwork, block reloads and offset tables stay live.
+        let sprite = source.is_none()
+            && item.kind == HeldKind::Sprite
+            && item.use_facts.held_placement == render_api::HeldItemPlacement::Retail;
+        if sprite
+            && let Some(index) = hand
+            && let Some(draw) = self.poses.sprite(body, layer, index, item, java, scale)
+        {
+            layers.push(draw);
+            return true;
+        }
+        if let Some(grip) = java {
             self.push_java_held(body, item, bones, grip, scale, layers, false);
         } else {
-            let hand = if layer == LAYER_OFF_HAND {
-                bones.left_item
-            } else {
-                bones.right_item
-            };
             self.push_attached(body, item, layer, hand, None, scale, layers);
+        }
+        if sprite
+            && let Some(draw) = layers.get(before)
+            && assets::icon::dial::dial_strip(&item.identifier).is_none()
+            && HeldBlockEntity::from_item(&item.identifier).is_none()
+        {
+            self.poses.remember_sprite(item, java, scale, draw);
         }
         layers.len() > before
     }

@@ -11,10 +11,11 @@ use chunk_pipeline::WorldStream;
 type AnimationKey = (u32, Option<u32>, u32, bool, bool, Option<(u32, bool)>);
 
 /// Every input of a reusable source besides the frame fraction and the camera-space hand motion.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(super) struct ReuseKey {
     revision: client_world::ActorPresentationRevision,
-    presentation: ActorRigPresentation,
+    rig_revision: actor_animation::PresentationRevision,
+    runtime_id: u64,
     main: Option<WornItem>,
     off: Option<WornItem>,
     pub(super) dynamic: bool,
@@ -25,40 +26,6 @@ pub(super) struct ReuseKey {
     positive_fraction: bool,
     /// Advances whenever the session's artwork or equipment runtime may have changed.
     session: u64,
-}
-
-impl PartialEq for ReuseKey {
-    fn eq(&self, other: &Self) -> bool {
-        let Self {
-            revision,
-            presentation,
-            main,
-            off,
-            dynamic,
-            hand_use,
-            aspect,
-            java_mode,
-            positive_fraction,
-            session,
-        } = self;
-        *revision == other.revision
-            && *main == other.main
-            && *off == other.off
-            && *dynamic == other.dynamic
-            && *hand_use == other.hand_use
-            && *aspect == other.aspect
-            && *java_mode == other.java_mode
-            && *positive_fraction == other.positive_fraction
-            && *session == other.session
-            && if main.is_some() {
-                // Ordinary meshes copy the body's frame placement again on each sample.
-                presentation.submission.input.rig == other.presentation.submission.input.rig
-                    && presentation.submission.route == other.presentation.submission.route
-                    && presentation.skin_rgba8 == other.presentation.skin_rgba8
-            } else {
-                same_presentation(presentation, &other.presentation)
-            }
-    }
 }
 
 /// Field-for-field presentation equality that skips comparing bone poses held by the same
@@ -161,7 +128,8 @@ impl ReuseKey {
         let dynamic = main.is_some() || java_mode || rig.hand[0] != rig.hand[1];
         Some(Self {
             revision: stream.authority().actor_presentation_revision(runtime_id)?,
-            presentation: presentation.clone(),
+            rig_revision: rig.presentation_revision,
+            runtime_id,
             main: equipment.main.clone(),
             off: equipment.off.clone(),
             dynamic,
@@ -185,6 +153,21 @@ impl ReuseKey {
         })
     }
 
+    /// Compare against the source itself, without retaining a second copy of its bone arrays.
+    pub(super) fn matches_presentation(
+        &self,
+        source: &HandSource,
+        presentation: &ActorRigPresentation,
+    ) -> bool {
+        let old = &source.presentation;
+        if self.main.is_none() {
+            return same_presentation(old, presentation);
+        }
+        old.submission.input.rig == presentation.submission.input.rig
+            && old.submission.route == presentation.submission.route
+            && old.skin_rgba8 == presentation.skin_rgba8
+    }
+
     /// Retain only adopted, camera-placed layers with no authored selection or sampled parent.
     pub(super) fn reusable(
         &self,
@@ -203,6 +186,8 @@ impl ReuseKey {
                     (None, None) => true,
                     (Some(item), Some((layer, _))) => {
                         layer.ordinary_block.is_some()
+                            && layer.camera_space
+                            && assets::icon::dial::dial_strip(&item.identifier).is_none()
                             && item.identifier.as_ref() != assets::facts::FILLED_MAP_IDENTIFIER
                             && item.identifier.as_ref()
                                 != assets::facts::VanillaItem::Shield.identifier()
@@ -220,25 +205,35 @@ impl ReuseKey {
     pub(super) fn needs_visibility(&self, stream: &WorldStream) -> bool {
         stream
             .authority()
-            .actor_visibility_reads_frame(self.presentation.submission.input.identity.runtime_id)
+            .actor_visibility_reads_frame(self.runtime_id)
     }
 
-    /// Resamples the camera stack only. The key fences mesh, scale, material and skin changes.
+    /// Resamples the camera stack and reports whether the resulting draws stayed unchanged.
     fn refresh(
         &self,
         source: &mut HandSource,
         inputs: &HandInputs<'_>,
         equipment: &mut EquipmentRuntime,
-    ) -> Option<()> {
-        let runtime_id = self.presentation.submission.input.identity.runtime_id;
+    ) -> Option<bool> {
+        let old_camera = source.body_camera;
+        let mut unchanged = true;
+        let runtime_id = self.runtime_id;
         let authority = inputs.stream.authority();
         let rig = authority.actor_rig(runtime_id)?;
         let actor = authority.actor(runtime_id)?;
         if self.main.is_some() {
-            source.presentation = inputs.presentation.clone();
-            let body = &source.presentation.submission;
+            let body = &inputs.presentation.submission;
             for (layer, _) in source.items.iter_mut().flatten() {
                 let draw = &mut layer.presentation.submission;
+                // Publication overwrites world placement and remainder with camera placement.
+                let identity = render_model::ActorRenderIdentity {
+                    layer: draw.input.identity.layer,
+                    ..body.input.identity
+                };
+                unchanged &= draw.input.identity == identity
+                    && draw.culling_bounds == body.culling_bounds
+                    && draw.light == body.light;
+                draw.input.identity = identity;
                 draw.world_from_actor = body.world_from_actor;
                 draw.position_remainder = body.position_remainder;
                 draw.culling_bounds = body.culling_bounds;
@@ -260,7 +255,9 @@ impl ReuseKey {
                 let (layer, _) = source.items[0].as_mut()?;
                 let camera =
                     EquipmentRuntime::java_item_camera(hand, layer.ordinary_block?, item, 1.0);
-                layer.java_camera = camera.is_finite().then_some(camera);
+                let camera = camera.is_finite().then_some(camera);
+                unchanged &= layer.java_camera == camera;
+                layer.java_camera = camera;
             } else {
                 source.body_camera = Some(render_model::java_animation::first_person_arm(
                     hand.swing, hand.equip,
@@ -275,7 +272,7 @@ impl ReuseKey {
                 } else {
                     render_api::CombatVisuals::Modern
                 };
-                equipment.update_main_pose(
+                unchanged &= equipment.update_main_pose(
                     &inputs.presentation.submission,
                     item,
                     hand,
@@ -288,7 +285,7 @@ impl ReuseKey {
                 ));
             }
         }
-        Some(())
+        Some(unchanged && old_camera == source.body_camera)
     }
 }
 
@@ -296,15 +293,59 @@ impl ReuseKey {
 pub(super) struct KeyedSource {
     pub(super) key: ReuseKey,
     pub(super) reusable: bool,
-    /// Whether the source is the previous frame's published source, taken across frames.
+    /// Only unchanged draws may skip publication. A refreshed placement still needs publishing.
     pub(super) retained: bool,
     /// Whether this frame's readiness check ran on this source, so its cached result applies.
     pub(super) readiness_checked: bool,
 }
 
-/// The geometry catalog revision, projection bits and hand motion bits a readiness check ran
-/// under.
-pub(super) type ReadyKey = (u64, Option<u32>, [u32; 16]);
+/// A reusable hand's draws retain their identity, routing and geometry. Camera motion can
+/// still overflow when composed, and a native held sprite changes its single bone.
+fn stable_admission(
+    builder: &super::ActorRigFrameBuilder,
+    source: &HandSource,
+    key: &ReuseKey,
+) -> bool {
+    if !source.motion.is_finite()
+        || source
+            .body_camera
+            .is_some_and(|camera| !(source.motion * camera).is_finite())
+        || source.items.iter().flatten().any(|(layer, _)| {
+            layer
+                .java_camera
+                .is_some_and(|camera| !(source.motion * camera).is_finite())
+        })
+    {
+        return false;
+    }
+    if key.java_mode || key.main.is_none() {
+        return true;
+    }
+    let Some((layer, _)) = &source.items[0] else {
+        return false;
+    };
+    let input = &layer.presentation.submission.input;
+    // With a zero pivot, the translation passes through unchanged. A unit-scale rotation
+    // with ample exponent headroom cannot overflow when normalized and scaled. Unusual
+    // geometry or poses take the builder's full affine validation instead.
+    let valid = |pose: &[render_model::RenderBoneTransform]| {
+        let [bone] = pose else { return false };
+        let norm = bevy::math::Quat::from_array(bone.rotation).length_squared();
+        bone.is_finite()
+            && (0.5..=2.0).contains(&norm)
+            && bone.axis_scale[..3]
+                .iter()
+                .all(|axis| (axis * bone.translation_scale[3]).abs() < f32::MAX / 8.0)
+    };
+    valid(&input.previous_bones)
+        && (std::sync::Arc::ptr_eq(&input.previous_bones, &input.current_bones)
+            || valid(&input.current_bones))
+        && builder
+            .geometry(input.rig)
+            .is_some_and(|geometry| geometry.bone_pivots.first() == Some(&[0.0; 3]))
+}
+
+type ReadyKey = (u64, Option<u32>);
 
 /// The published source retained for the next frame's readiness.
 #[derive(Default)]
@@ -312,32 +353,73 @@ pub(super) struct HandReuse {
     retained: Option<(ReuseKey, HandSource)>,
     /// Advances whenever the session's artwork or equipment runtime may have changed.
     pub(super) session: u64,
-    /// The last readiness check: the geometry catalog revision, projection and hand motion it ran
-    /// under.
-    pub(super) ready: Option<(ReadyKey, bool)>,
+    /// Admission under the checked geometry revision and projection.
+    ready: Option<(ReadyKey, bool)>,
+    #[cfg(test)]
+    pub(super) readiness_hits: u64,
     /// Sources taken across frames since the state was created.
     #[cfg(test)]
     pub(super) reuses: u64,
 }
 
 impl HandReuse {
-    /// The last registered skin is a hint. The slot owner verifies its current digest.
-    pub(super) fn skin_rig(&self) -> Option<render_model::EntityRigId> {
-        Some(self.retained.as_ref()?.0.presentation.submission.input.rig)
+    /// Reuse admission independently of publication. Only the latter needs identical draws.
+    pub(super) fn check(
+        &mut self,
+        builder: &super::ActorRigFrameBuilder,
+        source: Option<&HandSource>,
+        keyed: Option<&KeyedSource>,
+        reused: bool,
+        fov: Option<f32>,
+    ) -> bool {
+        let cacheable = keyed.zip(source).is_some_and(|(keyed, source)| {
+            keyed.reusable && stable_admission(builder, source, &keyed.key)
+        });
+        let key = (builder.geometry_revision(), fov.map(f32::to_bits));
+        if cacheable
+            && reused
+            && let Some((old, ready)) = self.ready
+            && old == key
+        {
+            #[cfg(test)]
+            {
+                self.readiness_hits += 1;
+            }
+            #[cfg(any(test, debug_assertions))]
+            assert_eq!(ready, hand::is_ready(builder, source, fov));
+            return ready;
+        }
+        let ready = hand::is_ready(builder, source, fov);
+        self.ready = cacheable.then_some((key, ready));
+        ready
     }
 
-    /// Takes the retained source when it was built from `key`, with this frame's hand motion.
+    /// The last registered skin is a hint. The slot owner verifies its current digest.
+    pub(super) fn skin_rig(&self) -> Option<render_model::EntityRigId> {
+        Some(self.retained.as_ref()?.1.presentation.submission.input.rig)
+    }
+
+    /// Takes the source with this frame's motion and reports whether publication can be kept.
     pub(super) fn take(
         &mut self,
         key: &ReuseKey,
-        inputs: &HandInputs<'_>,
+        inputs: &mut HandInputs<'_>,
         equipment: &mut EquipmentRuntime,
         pose: &mut hand::NativePoseCache,
-    ) -> Option<HandSource> {
+    ) -> Option<(HandSource, bool)> {
         let (retained, source) = self.retained.take()?;
-        if retained != *key
+        // Movement changes the actor's revision even between animation ticks. A camera-space
+        // item reads fresh placement and visibility, while the rig revision protects its pose.
+        let actor_changed = retained.revision != key.revision;
+        let recipe = ReuseKey {
+            revision: key.revision,
+            ..retained
+        };
+        if recipe != *key
+            || (actor_changed && key.main.is_none())
+            || !key.matches_presentation(&source, &inputs.presentation)
             || (key.main.is_some()
-                && key.needs_visibility(inputs.stream)
+                && (actor_changed || key.needs_visibility(inputs.stream))
                 && pose.visibility(inputs, true) != Some(source.visibility))
         {
             return None;
@@ -346,14 +428,23 @@ impl HandReuse {
             motion: inputs.motion,
             ..source
         };
+        let mut unchanged = true;
         if key.dynamic {
-            key.refresh(&mut source, inputs, equipment)?;
+            unchanged = key.refresh(&mut source, inputs, equipment)?;
+            if key.main.is_some() {
+                #[cfg(any(test, debug_assertions))]
+                {
+                    source.presentation = inputs.presentation.clone();
+                }
+                #[cfg(not(any(test, debug_assertions)))]
+                std::mem::swap(&mut source.presentation, &mut inputs.presentation);
+            }
         }
         #[cfg(test)]
         {
             self.reuses += 1;
         }
-        Some(source)
+        Some((source, unchanged))
     }
 
     /// Retains a published source for the next frame when it may outlive this one. A source
@@ -424,7 +515,7 @@ mod readiness_tests {
     #[test]
     fn a_source_rebuilt_after_readiness_forgets_the_cached_result() {
         let mut reuse = HandReuse {
-            ready: Some(((1, None, [0; 16]), true)),
+            ready: Some(((1, None), true)),
             ..HandReuse::default()
         };
         reuse.keep_readiness_for(Some(true));

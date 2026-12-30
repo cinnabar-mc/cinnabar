@@ -924,13 +924,27 @@ impl PoseMemo {
         poses: [&[RenderBoneTransform]; 2],
     ) -> [Arc<[RenderBoneTransform]>; 2] {
         let key = (body.input.identity.runtime_id, layer);
-        let old = self.entries.get(&key).map(|entry| entry.0.clone());
-        let shared = poses.map(|pose| {
-            old.iter()
-                .flatten()
+        if let Some((old, frame)) = self.entries.get_mut(&key)
+            && *old[0] == *poses[0]
+            && *old[1] == *poses[1]
+        {
+            *frame = self.frame;
+            return old.clone();
+        }
+        let old = self.entries.get(&key);
+        let resolve = |pose: &[RenderBoneTransform]| {
+            old.into_iter()
+                .flat_map(|entry| &entry.0)
                 .find(|known| ***known == *pose)
                 .map_or_else(|| Arc::from(pose), Arc::clone)
-        });
+        };
+        let previous = resolve(poses[0]);
+        let current = if poses[0] == poses[1] {
+            Arc::clone(&previous)
+        } else {
+            resolve(poses[1])
+        };
+        let shared = [previous, current];
         self.entries.insert(key, (shared.clone(), self.frame));
         shared
     }

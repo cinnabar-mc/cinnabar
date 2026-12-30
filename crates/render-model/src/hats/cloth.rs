@@ -203,7 +203,7 @@ impl Collider {
         bone: RenderBoneTransform,
         actor: Mat4,
     ) -> Option<Self> {
-        Self::from_geometry(name, geometry, index, bone, |scale| {
+        Self::from_geometry(name, geometry.bone_bounds(index)?, bone, |scale| {
             actor
                 * Mat4::from_scale_rotation_translation(
                     scale,
@@ -216,12 +216,10 @@ impl Collider {
     /// Rejects hidden bones before inverting the final contact transform.
     fn from_geometry(
         name: &str,
-        geometry: &ActorRigGeometry,
-        index: usize,
+        (min, max): ([f32; 3], [f32; 3]),
         bone: RenderBoneTransform,
         transform: impl FnOnce(Vec3) -> Mat4,
     ) -> Option<Self> {
-        let (min, max) = geometry.bone_bounds(index)?;
         let scale = Vec3::from_slice(&bone.axis_scale[..3]) * bone.translation_scale[3];
         if scale.min_element() <= 1e-5 {
             return None;
@@ -252,6 +250,8 @@ impl Collider {
         actor: [[f32; 4]; 3],
         alpha: f32,
     ) -> Option<Self> {
+        // Controller and locator bones without vertices cannot contact the fabric.
+        let bounds = geometry.bone_bounds(index)?;
         let sampled =
             crate::actor::sampled_bone_offset([0.0; 3], bones[0], bones[1], actor, alpha)?;
         let world = Mat4::from_cols(
@@ -263,7 +263,7 @@ impl Collider {
         if world.determinant().abs() < 1e-8 {
             return None;
         }
-        Self::from_geometry(name, geometry, index, bones[1], |_| world)
+        Self::from_geometry(name, bounds, bones[1], |_| world)
     }
 
     /// Build standard-avatar collision proxies from the evaluated head, body, arms and legs.
@@ -340,6 +340,21 @@ struct FittedPose {
     output: ClothPose,
 }
 
+/// Only write a released pose. In-flight render frames keep their immutable snapshots.
+fn output_buffer(
+    spare: Option<Arc<[RenderBoneTransform]>>,
+    base: &[RenderBoneTransform],
+) -> Arc<[RenderBoneTransform]> {
+    if let Some(mut pose) = spare
+        && pose.len() == base.len()
+        && let Some(bones) = Arc::get_mut(&mut pose)
+    {
+        bones.copy_from_slice(base);
+        return pose;
+    }
+    Arc::from(base)
+}
+
 /// One actor's cloth history; immutable catalog geometry remains shared between all actors.
 #[derive(Default)]
 pub struct ClothState {
@@ -358,6 +373,8 @@ pub struct ClothState {
     fitted_actor: Option<[[f32; 4]; 3]>,
     retain_fitting: bool,
     fitted_pose: Option<FittedPose>,
+    /// One more pair lets the renderer hold the last publication during the next step.
+    spare: Option<ClothPose>,
     contacts: Vec<Collider>,
 }
 
@@ -591,7 +608,15 @@ impl ClothState {
         }
         self.update_normals(cloth);
         let inverse = world.inverse();
-        let mut poses = bases.each_ref().map(|base| base.to_vec());
+        let last = self.fitted_pose.take().map(|pose| pose.output);
+        let spare = std::mem::replace(&mut self.spare, last);
+        let (previous, current) = spare.unzip();
+        let shared = Arc::ptr_eq(&bases[0], &bases[1]);
+        // Drop a second reference to a shared output before checking for exclusive storage.
+        let current = current
+            .filter(|pose| !shared && previous.as_ref().is_none_or(|old| !Arc::ptr_eq(old, pose)));
+        let mut previous = output_buffer(previous, &bases[0]);
+        let bones = Arc::get_mut(&mut previous).expect("exclusive cloth pose");
         for (i, point) in self.points.iter().enumerate() {
             let point = inverse.transform_point3(*point);
             let normal = inverse
@@ -606,11 +631,18 @@ impl ClothState {
                 },
                 axis_scale: UNIT_AXIS_SCALE,
             };
-            poses[0][cloth.first + i] = pose;
-            poses[1][cloth.first + i] = pose;
+            bones[cloth.first + i] = pose;
         }
-        let [previous, current] = poses;
-        let output: ClothPose = (previous.into(), current.into());
+        let current = if shared {
+            Arc::clone(&previous)
+        } else {
+            let mut current = output_buffer(current, &bases[1]);
+            let end = cloth.first + self.points.len();
+            Arc::get_mut(&mut current).expect("exclusive cloth pose")[cloth.first..end]
+                .copy_from_slice(&bones[cloth.first..end]);
+            current
+        };
+        let output = (previous, current);
         colliders.clone_into(&mut self.contacts);
         self.fitted_pose = Some(FittedPose {
             item,

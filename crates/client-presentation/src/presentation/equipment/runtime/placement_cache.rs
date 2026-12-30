@@ -66,10 +66,20 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct PlacementCache {
     layers: bevy::platform::collections::HashMap<(u64, u8), RetainedLayer>,
+    scratch: Vec<RenderBoneTransform>,
     entries: bevy::platform::collections::HashMap<(u64, bool, u8), Entry>,
 }
 
 impl PlacementCache {
+    /// Session icons may replace the same identifier and mesh slot in place.
+    pub(super) fn forget_sprites(&mut self) {
+        for entry in self.layers.values_mut() {
+            if let LayerPlan::Held(_, _, sprite) = &mut entry.plan {
+                *sprite = None;
+            }
+        }
+    }
+
     /// Releases placements that no recent publication used.
     pub(super) fn retain(&mut self, frame: u64) {
         let oldest = frame.saturating_sub(POSE_MEMO_RETENTION_FRAMES);
@@ -147,28 +157,30 @@ impl PlacementCache {
             .map(|entry| (entry.owner_names, entry.owner_layers, entry.local))
             .unwrap_or_default();
         let mut follows = false;
-        let mut poses: [RenderPose; 2] = [Arc::from([]), Arc::from([])];
-        for endpoint in 0..if paired { 2 } else { 1 } {
-            let pose: Vec<_> = (0..local.len())
-                .map(|index| {
-                    Some(match transform(endpoint, index)? {
-                        Placed::Fixed(bone) => bone,
-                        Placed::Following(bone) => {
-                            follows = true;
-                            bone
-                        }
-                    })
-                })
-                .collect::<Option<_>>()?;
-            poses[endpoint] = if endpoint == 1 && render_equal(&poses[0], &pose) {
-                Arc::clone(&poses[0])
-            } else {
-                pose.into()
-            };
-        }
-        if !paired {
-            poses[1] = Arc::clone(&poses[0]);
-        }
+        let mut sample = |endpoint, previous: Option<&RenderPose>| {
+            self.scratch.clear();
+            for index in 0..local.len() {
+                self.scratch.push(match transform(endpoint, index)? {
+                    Placed::Fixed(bone) => bone,
+                    Placed::Following(bone) => {
+                        follows = true;
+                        bone
+                    }
+                });
+            }
+            Some(
+                previous
+                    .filter(|pose| render_equal(pose, &self.scratch))
+                    .map_or_else(|| Arc::from(self.scratch.as_slice()), Arc::clone),
+            )
+        };
+        let previous = sample(0, None)?;
+        let current = if paired {
+            sample(1, Some(&previous))?
+        } else {
+            Arc::clone(&previous)
+        };
+        let poses = [previous, current];
         known_names.retain(owner_names, owner_revision);
         known_layers.clear();
         known_layers.extend(owner_draws(owner_layers).map(OwnerLayer::new));
@@ -311,13 +323,30 @@ pub(super) fn alpha(
 
 /// Inputs after controller evaluation. Material, placement and glint still come from this draw.
 enum LayerPlan {
-    Held(usize, render_model::equipment::ItemDisplay),
+    Held(
+        usize,
+        render_model::equipment::ItemDisplay,
+        Option<SpriteDraw>,
+    ),
     Armor {
         map: ArmorBoneMap,
         authored: Option<RenderPose>,
         hidden: Option<Arc<[u32]>>,
         off_body: Vec<u32>,
     },
+}
+
+/// The ordinary retail sprite's draw after artwork selection, before per-frame glint.
+struct SpriteDraw {
+    identifier: Arc<str>,
+    metadata: u32,
+    grip: assets::item::grip::ItemGrip,
+    java: Option<JavaGrip>,
+    scale: u32,
+    enchanted: bool,
+    mesh: EntityRigId,
+    location: ActorArtworkLocation,
+    glint: render_model::ActorGlint,
 }
 
 struct RetainedLayer {
@@ -336,6 +365,73 @@ impl RetainedLayer {
 }
 
 impl PoseCaches {
+    /// Rebuilds the instance from this frame's owner, retaining only its grip and sprite.
+    pub(super) fn sprite(
+        &mut self,
+        body: &ActorRigSubmission,
+        layer: u8,
+        hand: usize,
+        item: &WornItem,
+        java: Option<JavaGrip>,
+        scale: f32,
+    ) -> Option<EquipmentPresentation> {
+        let entry = self
+            .attachments
+            .layers
+            .get_mut(&(body.input.identity.runtime_id, layer))?;
+        let LayerPlan::Held(index, _, Some(draw)) = &entry.plan else {
+            return None;
+        };
+        if *index != hand
+            || !entry.follows(body)
+            || draw.identifier != item.identifier
+            || draw.metadata != item.metadata
+            || draw.grip != item.grip
+            || draw.java != java
+            || draw.scale != scale.to_bits()
+            || draw.enchanted != item.has_glint()
+        {
+            return None;
+        }
+        entry.frame = self.memo.frame;
+        let mut layer = layer_presentation(
+            body,
+            layer,
+            draw.mesh,
+            entry.result.clone(),
+            draw.location,
+            0,
+        );
+        layer.submission.material.glint = draw.glint;
+        Some(layer)
+    }
+
+    /// Associates an admitted sprite with the endpoints just placed by `held_poses`.
+    pub(super) fn remember_sprite(
+        &mut self,
+        item: &WornItem,
+        java: Option<JavaGrip>,
+        scale: f32,
+        layer: &EquipmentPresentation,
+    ) {
+        let id = layer.submission.input.identity;
+        if let Some(entry) = self.attachments.layers.get_mut(&(id.runtime_id, id.layer))
+            && let LayerPlan::Held(_, _, sprite) = &mut entry.plan
+        {
+            *sprite = Some(SpriteDraw {
+                identifier: Arc::clone(&item.identifier),
+                metadata: item.metadata,
+                grip: item.grip,
+                java,
+                scale: scale.to_bits(),
+                enchanted: item.has_glint(),
+                mesh: layer.submission.input.rig,
+                location: layer.location,
+                glint: layer.submission.material.glint,
+            });
+        }
+    }
+
     /// Reuses both endpoints only for an unchanged grip on the same body poses.
     pub(super) fn held_poses(
         &mut self,
@@ -348,7 +444,7 @@ impl PoseCaches {
         let key = (body.input.identity.runtime_id, layer);
         if let Some(entry) = self.attachments.layers.get_mut(&key)
             && entry.follows(body)
-            && let LayerPlan::Held(index, known) = &entry.plan
+            && let LayerPlan::Held(index, known, _) = &entry.plan
             && *index == hand
             && *known == display
         {
@@ -358,7 +454,12 @@ impl PoseCaches {
         let previous = attach_to_bone(*body.input.previous_bones.get(hand)?, display)?;
         let current = attach_to_bone(*body.input.current_bones.get(hand)?, display)?;
         let poses = self.memo.share(body, layer, [&[previous], &[current]]);
-        self.remember(body, layer, LayerPlan::Held(hand, display), poses.clone());
+        self.remember(
+            body,
+            layer,
+            LayerPlan::Held(hand, display, None),
+            poses.clone(),
+        );
         Some(poses)
     }
 

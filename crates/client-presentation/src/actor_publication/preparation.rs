@@ -515,7 +515,7 @@ pub fn advance_actor_frame(
                 (consume_ticks, item_animation),
                 (step.partial_tick, aspect, java_mode, hand_reuse.session),
             );
-            let inputs = hand::HandInputs {
+            let mut inputs = hand::HandInputs {
                 stream,
                 presentation,
                 equipment_input: &equipment_input,
@@ -529,10 +529,14 @@ pub fn advance_actor_frame(
                 motion,
             };
             if let Some(reuse_key) = key.as_ref()
-                && let Some(source) =
-                    hand_reuse.take(reuse_key, &inputs, equipment, &mut java_hand.native_pose)
+                && let Some((source, unchanged)) = hand_reuse.take(
+                    reuse_key,
+                    &mut inputs,
+                    equipment,
+                    &mut java_hand.native_pose,
+                )
             {
-                reused_source = !reuse_key.dynamic;
+                reused_source = true;
                 #[cfg(any(test, debug_assertions))]
                 {
                     equipment.begin_hand_readiness();
@@ -551,9 +555,9 @@ pub fn advance_actor_frame(
                     None
                 };
                 *ready_keyed = key.map(|key| super::hand_reuse::KeyedSource {
+                    retained: unchanged,
                     key,
                     reusable: true,
-                    retained: reused_source,
                     readiness_checked: true,
                 });
                 return Some(source);
@@ -584,25 +588,13 @@ pub fn advance_actor_frame(
         .single()
         .ok()
         .and_then(|(_, projection)| crate::camera::first_person_hand_fov(projection));
-    // Only unchanged placements can reuse admission. Moving recipes check their new draws.
-    let ready_key = (
-        hand_builder.0.geometry_revision(),
-        fov.map(f32::to_bits),
-        motion.to_cols_array().map(f32::to_bits),
+    *hand_ready = hand_reuse.check(
+        &hand_builder.0,
+        hand_source.as_ref(),
+        ready_keyed.as_ref(),
+        reused_source,
+        fov,
     );
-    *hand_ready = match hand_reuse.ready {
-        Some((key, ready)) if reused_source && key == ready_key => {
-            #[cfg(any(test, debug_assertions))]
-            assert_eq!(
-                ready,
-                hand::is_ready(&hand_builder.0, hand_source.as_ref(), fov),
-                "a reused source's readiness must match a fresh check"
-            );
-            ready
-        }
-        _ => hand::is_ready(&hand_builder.0, hand_source.as_ref(), fov),
-    };
-    hand_reuse.ready = Some((ready_key, *hand_ready));
     drop(readying);
     *captured_view = *view;
     *captured_sampling_camera = sampling_camera;

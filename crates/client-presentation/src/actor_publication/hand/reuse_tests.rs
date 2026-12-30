@@ -292,12 +292,52 @@ fn ordinary_swords_reuse_their_artwork_in_both_modes() {
             .resource_mut::<crate::camera::CameraSettingsAuthority>()
             .replace(2, &user)
             .unwrap();
-        for millis in [7, 3, 11, 4] {
+        frames.frame(7, None);
+        let first = frames.published()[0].world_from_actor;
+        for (millis, yaw) in [(3, 0.1), (11, 0.2), (4, 0.3)] {
+            frames
+                .world
+                .insert_resource(crate::camera::FirstPersonHandMotion {
+                    sway_yaw_radians: yaw,
+                    ..Default::default()
+                });
             frames.frame(millis, None);
+            assert!(frames.drawn());
+            assert_ne!(frames.published()[0].world_from_actor, first);
         }
-        assert!(frames.drawn());
+        let state = frames.world.resource::<super::super::ActorFrameState>();
+        assert!(state.hand_is_active());
         assert!(frames.reuses() > 0, "java={java}");
+        assert_eq!(
+            state.hand_reuse.readiness_hits,
+            frames.reuses(),
+            "java={java}"
+        );
     }
+}
+
+/// Invalid motion and missing projection must not inherit the last drawable result.
+#[test]
+fn a_retained_sword_rechecks_invalid_placements_and_projection() {
+    let mut frames = Frames::new(Some("minecraft:diamond_sword"));
+    frames.ready(7, None);
+    let mut state = frames.world.resource_mut::<super::super::ActorFrameState>();
+    let mut source = state.hand_source.take().unwrap();
+    let keyed = state.ready_keyed.take().unwrap();
+    let mut reuse = super::super::hand_reuse::HandReuse::default();
+    let builder = &frames.world.resource::<super::super::HandRigBuilder>().0;
+    let mut check =
+        |source: &HandSource, fov| reuse.check(builder, Some(source), Some(&keyed), true, fov);
+    assert!(check(&source, Some(1.0)));
+    assert!(!check(&source, None));
+    assert!(check(&source, Some(1.0)));
+    source.motion.x_axis.x = f32::INFINITY;
+    assert!(!check(&source, Some(1.0)));
+    source.motion = Mat4::IDENTITY;
+    assert!(check(&source, Some(1.0)));
+    let layer = &mut source.items[0].as_mut().unwrap().0;
+    Arc::make_mut(&mut layer.presentation.submission.input.current_bones)[0].rotation = [0.0; 4];
+    assert!(!check(&source, Some(1.0)));
 }
 
 /// A held item's source samples the native parent pose at the frame fraction and is rebuilt.
@@ -609,10 +649,21 @@ fn a_swinging_hand_is_sampled_once_and_draws_the_same() {
                     progress,
                 }],
             };
+            let hits = |frames: &Frames| {
+                frames
+                    .world
+                    .resource::<super::super::ActorFrameState>()
+                    .hand_reuse
+                    .readiness_hits
+            };
+            let before_hits = hits(&early);
             let before = [&early, &late].map(samples);
             early.swing_frame(millis, swing.clone(), true);
             late.swing_frame(millis, swing, false);
             let context = format!("{main:?} {visuals:?} frame {frame}");
+            if main == Some("minecraft:diamond_sword") && matches!(frame, 3 | 5) {
+                assert_eq!(hits(&early), before_hits + 1, "{context}");
+            }
             if frame >= 2 {
                 let taken = |frames: &Frames, before: [u64; 2]| {
                     let after = samples(frames);

@@ -161,6 +161,13 @@ impl PoseConversions {
         runtime_id: u64,
         sources: [&Arc<[actor_animation::BoneTransform]>; 2],
     ) -> Option<[RenderPose; 2]> {
+        if let Some(known) = self.sampled.get_mut(&runtime_id)
+            && Arc::ptr_eq(&known.sources[0], sources[0])
+            && Arc::ptr_eq(&known.sources[1], sources[1])
+        {
+            known.used = self.frame;
+            return Some(known.bones.clone());
+        }
         let known = self.sampled.get(&runtime_id);
         let convert = |source: &Arc<[actor_animation::BoneTransform]>| {
             known

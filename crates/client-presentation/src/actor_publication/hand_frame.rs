@@ -59,7 +59,7 @@ pub(super) fn prepare(
     }
     let mut reused_hand = false;
     let hand_source: Option<HandSource> = if first_person && input.renders_game {
-        canonical_local.clone().and_then(|presentation| {
+        canonical_local.as_ref().and_then(|presentation| {
             let stream = stream?;
             let equipment = equipment.as_deref_mut()?;
             let equipment_input = local_equipment(stream, local_runtime_id, &input.local_equipment);
@@ -67,24 +67,25 @@ pub(super) fn prepare(
             let motion = hand_motion.map_or(Mat4::IDENTITY, hand_motion_matrix);
             let reuse_key = super::hand_reuse::ReuseKey::new(
                 stream,
-                &presentation,
+                presentation,
                 &equipment_input,
                 hand_use,
                 (partial_tick, aspect, java_mode, session),
             );
             // A recipe hit still needs the sampled clocks to agree after interaction admission.
-            if ready_keyed.as_ref().is_some_and(|ready| {
+            let same_recipe = ready_keyed.as_ref().is_some_and(|ready| {
                 ready.reusable
                     && Some(&ready.key) == reuse_key.as_ref()
-                    && (!ready.key.dynamic
-                        || (!ready.key.needs_visibility(stream)
-                            && hand::source_key(
-                                stream,
-                                consume_ticks,
-                                item_animation,
-                                partial_tick,
-                            ) == *ready_hand_key))
-            }) && ready_hand_source.is_some()
+                    && ready_hand_source
+                        .as_ref()
+                        .is_some_and(|source| ready.key.matches_presentation(source, presentation))
+            });
+            if same_recipe
+                && let Some(ready) = &ready_keyed
+                && (!ready.key.dynamic
+                    || (!ready.key.needs_visibility(stream)
+                        && hand::source_key(stream, consume_ticks, item_animation, partial_tick)
+                            == *ready_hand_key))
             {
                 reused_hand = true;
                 final_keyed = ready_keyed.take();
@@ -104,7 +105,7 @@ pub(super) fn prepare(
                 .any(|item| item.identifier.as_ref() == assets::facts::FILLED_MAP_IDENTIFIER);
             let inputs = hand::HandInputs {
                 stream,
-                presentation,
+                presentation: presentation.clone(),
                 equipment_input: &equipment_input,
                 owner_equipment: &equipment_input,
                 consume_ticks,
@@ -126,9 +127,7 @@ pub(super) fn prepare(
                 && !ready.draws_models()
             {
                 reused_hand = true;
-                final_keyed = ready_keyed
-                    .take()
-                    .filter(|ready| Some(&ready.key) == reuse_key.as_ref());
+                final_keyed = ready_keyed.take().filter(|_| same_recipe);
                 return ready_hand_source.take().map(|mut source| {
                     source.motion = motion;
                     source

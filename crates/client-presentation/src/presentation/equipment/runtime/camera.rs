@@ -155,7 +155,7 @@ impl EquipmentRuntime {
         })
     }
 
-    /// Refreshes a retained mesh without reselecting its artwork or material.
+    /// Refreshes a retained mesh and reports whether both published endpoints stayed put.
     pub(crate) fn update_main_pose(
         &mut self,
         body: &ActorRigSubmission,
@@ -163,7 +163,7 @@ impl EquipmentRuntime {
         hand: FirstPersonHand,
         profile: render_api::CombatVisuals,
         layer: &mut FirstPersonItem,
-    ) -> Option<()> {
+    ) -> Option<bool> {
         let input = Default::default();
         let poses = self.main_poses(
             body,
@@ -175,8 +175,12 @@ impl EquipmentRuntime {
             |runtime| runtime.held_mesh_dimensions(item, input),
         )?;
         let input = &mut layer.presentation.submission.input;
-        [input.previous_bones, input.current_bones] = poses;
-        Some(())
+        let unchanged = Arc::ptr_eq(&input.previous_bones, &poses[0])
+            && Arc::ptr_eq(&input.current_bones, &poses[1]);
+        if !unchanged {
+            [input.previous_bones, input.current_bones] = poses;
+        }
+        Some(unchanged)
     }
 
     /// Samples the native camera-space bone for both new and retained meshes.
