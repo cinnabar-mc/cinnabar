@@ -1,4 +1,4 @@
-//! The contributors' badge: the Cinnabar gem in a gold setting, crossed by a brief sparkle.
+//! The contributors' badge: the Cinnabar gem in gold, crossed by a brief sparkle.
 //!
 //! Name tags and the tab list pick their frame here, so every contributor sparkles together.
 

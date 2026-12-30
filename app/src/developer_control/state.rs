@@ -528,13 +528,14 @@ fn aim_forward(view: &LocalViewPose) -> [f32; 3] {
     bedrock_forward(yaw, pitch)
 }
 
-/// The HUD text a scripted test reads: the latest title and subtitle, and the
-/// action bar until its title timing ends or it is cleared, then null. A pack
-/// that keeps the action bar drawn longer than that timing is not reflected.
+/// The HUD text a scripted test reads: the title and subtitle until they are
+/// cleared, then empty, and the action bar until its title timing ends or it is
+/// cleared, then null. A pack that keeps the action bar drawn longer than that
+/// timing, or still binds a cleared title's text, is not reflected.
 fn hud_snapshot(hud: &ui::HudStore) -> Value {
     json!({
-        "title": hud.title_text(),
-        "subtitle": hud.subtitle_text(),
+        "title": hud.title_request().map_or("", |title| title.text.as_ref()),
+        "subtitle": hud.subtitle_request().map_or("", |subtitle| subtitle.text.as_ref()),
         "action_bar": hud.actionbar().map(|bar| bar.text.as_ref()),
     })
 }
@@ -700,6 +701,24 @@ mod hud_snapshot_tests {
     use std::sync::Arc;
 
     use super::hud_snapshot;
+
+    /// Titles are reported past their fade, but not past a clear, whose text
+    /// only pack bindings still read.
+    #[test]
+    fn titles_are_reported_until_they_are_cleared() {
+        let mut hud = ui::HudStore::default();
+        hud.set_title(Arc::from("Round 1"), 1, 0);
+        hud.set_subtitle(Arc::from("Fight"), 2, 0);
+        hud.expire(60_000);
+        assert!(hud.title().is_none());
+        assert_eq!(hud_snapshot(&hud)["title"], "Round 1");
+        assert_eq!(hud_snapshot(&hud)["subtitle"], "Fight");
+
+        hud.clear_titles();
+        assert_eq!(hud.title_text(), "Round 1");
+        assert_eq!(hud_snapshot(&hud)["title"], "");
+        assert_eq!(hud_snapshot(&hud)["subtitle"], "");
+    }
 
     /// The action bar is reported until its title timing ends, then as null.
     #[test]
