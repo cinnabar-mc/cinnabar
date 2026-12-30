@@ -23,14 +23,6 @@ static PREPARED: Mutex<Vec<Prepared>> = Mutex::new(Vec::new());
 /// A screen a worker resolved: its reference, the context it resolved under, and its tree.
 pub type Resolved = (&'static str, Context, Option<Arc<ResolvedControl>>);
 
-/// The chat width is evaluated during layout, so it must not prevent reuse of a
-/// worker-prepared HUD tree. All other context variables remain part of the key.
-fn preparation_context(context: &Context) -> Context {
-    context
-        .clone()
-        .with_var("cinnabar_chat_width", serde_json::Value::from(320.0))
-}
-
 /// Keeps each screen resolved for `catalog` until a frame takes it.
 pub fn keep(catalog: &Arc<Catalog>, resolved: impl IntoIterator<Item = Resolved>) {
     let resolved: Vec<_> = resolved
@@ -39,7 +31,7 @@ pub fn keep(catalog: &Arc<Catalog>, resolved: impl IntoIterator<Item = Resolved>
             catalog: Arc::downgrade(catalog),
             reference,
             tree,
-            context: preparation_context(&context),
+            context,
         })
         .collect();
     let mut prepared = PREPARED.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -130,7 +122,7 @@ pub(crate) fn find(
                 .catalog
                 .upgrade()
                 .is_some_and(|prepared| Arc::ptr_eq(&prepared, catalog))
-            && entry.context == preparation_context(context)
+            && entry.context == *context
     })?;
     Some(prepared.swap_remove(index).tree)
 }

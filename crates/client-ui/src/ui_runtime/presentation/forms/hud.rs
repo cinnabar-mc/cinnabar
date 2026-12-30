@@ -59,7 +59,8 @@ fn popups_allowed(mode: Option<protocol::PlayerGameMode>) -> bool {
 /// Resolves the HUD screens of `catalog` under every HUD placement on the calling thread, and
 /// returns the textures their controls name.
 pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BTreeSet<String> {
-    let base = hud_context(&ui_screens::menu_screens::retail_context());
+    let base = hud_context(&ui_screens::menu_screens::retail_context())
+        .with_var("cinnabar_chat_width", serde_json::Value::from(320.0));
     ui_screens::hud::prepared::prepare(
         catalog,
         ui_screens::hud_placement::HudPlacement::ALL
