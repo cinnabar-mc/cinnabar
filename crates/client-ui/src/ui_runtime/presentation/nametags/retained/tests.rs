@@ -140,6 +140,38 @@ fn a_new_contributor_frame_invalidates_only_the_styled_scene() {
     assert_eq!(next.atlas_revision, first.atlas_revision);
 }
 
+/// Every badge has the same size and atlas cell, so a stale one would keep drawing unnoticed. The
+/// sparkle runs for all tags and may retire only a contributor's.
+#[test]
+fn placed_quads_follow_each_badge_and_only_contributors_sparkle() {
+    let font = ui_engine::test_support::fixture_font();
+    let mut atlas = NametagAtlas::default();
+    let mut cache = Quads::default();
+    let badges = [
+        None,
+        Some(Badge::Gem),
+        Some(Badge::Contributor),
+        Some(Badge::Unverified),
+    ];
+    let tagged = |badge, sparkle| {
+        let mut tag = anchor("Player\nScore");
+        tag.set_badge(badge, sparkle);
+        [tag]
+    };
+    for shown in badges {
+        let first = assemble(&tagged(shown, 0), &mut atlas, &font);
+        cache.remember(&tagged(shown, 0), appearance(), &first);
+        for next in badges {
+            for sparkle in [0, 1] {
+                let placed = cache.place(&tagged(next, sparkle), &appearance(), &mut atlas);
+                let same = next == shown && (sparkle == 0 || next != Some(Badge::Contributor));
+                assert_eq!(placed.is_some(), same, "{shown:?} to {next:?} at {sparkle}");
+                assert!(placed.is_none_or(|placed| placed == first));
+            }
+        }
+    }
+}
+
 #[test]
 fn only_visible_obfuscated_lines_limit_atlas_reuse_to_one_seed() {
     let font = ui_engine::test_support::fixture_font();
