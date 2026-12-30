@@ -333,7 +333,8 @@ fn lighting_slot(index: u32) -> u32 {
 /// Production-encoded terrain buffers drawing one independently visible cell per case.
 struct Fixture {
     gpu: Gpu,
-    buffers: [wgpu::Buffer; 13],
+    buffers: [wgpu::Buffer; 12],
+    lightmap: wgpu::TextureView,
     native_atlas: wgpu::TextureView,
     sampler: wgpu::Sampler,
     native_sampler: wgpu::Sampler,
@@ -433,10 +434,10 @@ impl Fixture {
             gpu.words(&[1, 0.25_f32.to_bits(), 0, 0], uniform),
             gpu.words(&crate::solid_terrain_raster::lighting_words(CASES), storage),
             gpu.buffer(&atmosphere, uniform),
-            gpu.lightmap(bytemuck::cast_slice(
-                &render_model::LightmapInputs::default().build(),
-            )),
         ];
+        let lightmap = gpu.lightmap(bytemuck::cast_slice(
+            &render_model::LightmapInputs::default().build(),
+        ));
         let native_atlas = atlas(&gpu);
         let sampler = gpu.device.create_sampler(&Default::default());
         let native_sampler = gpu
@@ -445,6 +446,7 @@ impl Fixture {
         Self {
             gpu,
             buffers,
+            lightmap,
             native_atlas,
             sampler,
             native_sampler,
@@ -466,7 +468,6 @@ impl Fixture {
             clock,
             streams,
             atmosphere,
-            lightmap_buffer,
         ] = &self.buffers;
         let atlas = || wgpu::BindingResource::TextureView(&self.native_atlas);
         [
@@ -486,7 +487,7 @@ impl Fixture {
                 crate::material_shader::BIOME_QUERY_TABLES_BINDING,
                 query_tables.as_entire_binding(),
             ),
-            (lightmap, lightmap_buffer.as_entire_binding()),
+            (lightmap, wgpu::BindingResource::TextureView(&self.lightmap)),
             (material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[0], atlas()),
             (material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[1], atlas()),
             (material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[2], atlas()),

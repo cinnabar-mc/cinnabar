@@ -29,6 +29,8 @@ const BOW: &str = assets::facts::VanillaItem::Bow.identifier();
 const BOW_USE_DURATION: u32 = assets::item_use::LONG_WEAPON_USE_TICKS;
 const FILLED_MAP: &str = assets::facts::FILLED_MAP_IDENTIFIER;
 const RIGHT_ARM: usize = 2;
+/// Java's `heldItemRight` value for a sword block.
+const JAVA_BLOCKING: u8 = 3;
 const REMOTE_SNEAK_DROP: f32 = 0.125;
 const LOCAL_SNEAK_DROP: f32 = 0.2 * 0.4;
 /// Java lifts the model this many pixels above the feet.
@@ -86,7 +88,8 @@ pub(super) fn java_bow_frame(use_ticks: u32) -> u32 {
 }
 
 /// Java's first-person hand, using the physics clock for local item use and the actor clock
-/// for equip progress. Sword blocking samples the actor's current use flag.
+/// for equip progress. Sword blocking samples the actor's current use flag, and a use in the
+/// off hand leaves the main item idle.
 pub(super) fn first_person_hand(
     rig: &ActorRigSnapshot<'_>,
     main: Option<&str>,
@@ -96,6 +99,7 @@ pub(super) fn first_person_hand(
     item_animation: Option<&actor_animation::AttachableAnimationInput<'_>>,
     using_item: bool,
 ) -> JavaHand {
+    let main = main.filter(|_| !uses_offhand(item_animation));
     let [previous, current] = rig.java.equip;
     let (use_ticks, use_alpha) = use_clock(rig.hand[1].use_ticks, alpha, item_animation);
     JavaHand {
@@ -110,6 +114,11 @@ pub(super) fn first_person_hand(
             java_use(item, selected, ticks, consume_ticks, use_alpha)
         }),
     }
+}
+
+/// The actor flag and use clock do not name the hand; only the local input does.
+fn uses_offhand(input: Option<&actor_animation::AttachableAnimationInput<'_>>) -> bool {
+    input.is_some_and(|input| input.off_hand)
 }
 
 /// Pairs a local use's elapsed ticks with its physics fraction; other uses keep the actor clock.
@@ -252,6 +261,8 @@ pub(super) type PosedPlayers = bevy::platform::collections::HashMap<u64, Posed>;
 pub(super) struct Posed {
     pub(super) skin_layers: Vec<SkinRenderLayer>,
     pub(super) cape: JavaCapeInput,
+    /// Whether the main hand's sword took the blocking grip.
+    pub(super) blocking: bool,
     retained: Option<Retained>,
 }
 
@@ -327,7 +338,16 @@ pub(super) fn third_person<'a>(
     alpha: f32,
     scratch: &mut PoseScratch,
 ) -> Option<ThirdPerson<'a>> {
-    third_person_at(stream, rig, actor, main, local, alpha, scratch, None)
+    third_person_at(
+        stream,
+        rig,
+        actor,
+        (main, false),
+        local,
+        alpha,
+        scratch,
+        None,
+    )
 }
 
 /// Keeps placement and cape motion at frame rate even when the controller holds the biped.
@@ -336,7 +356,7 @@ pub(super) fn third_person_at<'a>(
     stream: &WorldStream,
     rig: &ActorRigSnapshot<'a>,
     actor: &ActorSnapshot,
-    main: Option<&str>,
+    (main, uses_offhand): (Option<&str>, bool),
     local: bool,
     alpha: f32,
     scratch: &mut PoseScratch,
@@ -360,7 +380,7 @@ pub(super) fn third_person_at<'a>(
         java_rig.previous_body_yaw = body_yaw;
         java_rig.body_yaw = body_yaw;
     }
-    let input = third_person_input(&java_rig, actor, main, alpha, local);
+    let input = third_person_input(&java_rig, actor, main, uses_offhand, alpha, local);
     let frame = frame.filter(|_| !local);
     let prior = frame.and_then(|frame| {
         let posed = scratch.previous.remove(&actor.runtime_id)?;
@@ -397,6 +417,7 @@ pub(super) fn third_person_at<'a>(
         posed: Posed {
             skin_layers,
             cape,
+            blocking: input.held_right == JAVA_BLOCKING,
             retained,
         },
     })
@@ -485,6 +506,7 @@ fn third_person_input(
     rig: &ActorRigSnapshot<'_>,
     actor: &ActorSnapshot,
     main_hand: Option<&str>,
+    uses_offhand: bool,
     alpha: f32,
     local: bool,
 ) -> JavaBipedInput {
@@ -492,7 +514,7 @@ fn third_person_input(
     let (limb_swing, limb_amount) = motion.limb_motion(alpha);
     let body_yaw = lerp_degrees(rig.previous_body_yaw, rig.body_yaw, alpha);
     let (head_yaw, head_pitch) = head_look(actor, alpha, local);
-    let using = actor.is_using_item();
+    let using = actor.is_using_item() && !uses_offhand;
     JavaBipedInput {
         limb_swing,
         limb_amount,
@@ -504,7 +526,7 @@ fn third_person_input(
         riding: motion.riding,
         held_right: match main_hand {
             None => 0,
-            Some(item) if using && is_java_sword(item) => 3,
+            Some(item) if using && is_java_sword(item) => JAVA_BLOCKING,
             Some(_) => 1,
         },
         aimed_bow: using && main_hand == Some(BOW),
@@ -638,7 +660,7 @@ pub(super) fn hand_source(
     let stream = inputs.stream;
     let equipment_input = inputs.equipment_input;
     let owner_equipment = inputs.owner_equipment;
-    let consume_ticks = inputs.consume_ticks;
+    let consume_ticks = inputs.consumption_for(false);
     let item_animation = inputs.item_animation;
     let alpha = inputs.alpha;
     let artwork = inputs.artwork;
@@ -727,28 +749,31 @@ pub(super) fn hand_source(
         let icon_fallback = main_selection
             .as_ref()
             .is_some_and(|selected| selected.uses_icon_fallback());
-        let attachable = (!icon_fallback
-            && retained == selected
-            && java_draws_attachable(&item.identifier))
-        .then(|| {
-            item_animation?;
-            let (use_ticks, _) = use_clock(rig.hand[1].use_ticks, alpha, item_animation.as_ref());
-            let main_attachable_input = actor_animation::AttachableAnimationInput {
-                animation_frame: java_bow_frame(use_ticks),
-                ..main_attachable_input
-            };
-            cache.native_pose.apply(&mut inputs);
-            let layer = equipment.first_person_selected_attachable(
-                &inputs.presentation.submission,
-                item,
-                main_selection.as_ref()?,
-                actor,
-                &rig,
-                main_attachable_input,
-                Some(hand),
-            );
-            layer.ok()
-        });
+        let attachable =
+            (!icon_fallback && retained == selected && java_draws_attachable(&item.identifier))
+                .then(|| {
+                    item_animation?;
+                    let use_ticks = if uses_offhand(item_animation.as_ref()) {
+                        0
+                    } else {
+                        use_clock(rig.hand[1].use_ticks, alpha, item_animation.as_ref()).0
+                    };
+                    let main_attachable_input = actor_animation::AttachableAnimationInput {
+                        animation_frame: java_bow_frame(use_ticks),
+                        ..main_attachable_input
+                    };
+                    cache.native_pose.apply(&mut inputs);
+                    let layer = equipment.first_person_selected_attachable(
+                        &inputs.presentation.submission,
+                        item,
+                        main_selection.as_ref()?,
+                        actor,
+                        &rig,
+                        main_attachable_input,
+                        Some(hand),
+                    );
+                    layer.ok()
+                });
         let mut layer = attachable.flatten().or_else(|| {
             let input = item_animation
                 .map(|input| {
@@ -815,11 +840,13 @@ pub(super) fn hand_source(
             return None;
         }
         let mut layer = attachable.or_else(|| {
-            if icon_fallback {
-                equipment.first_person_offhand_icon(&inputs.presentation.submission, item)
-            } else {
-                equipment.first_person_offhand(&inputs.presentation.submission, item)
-            }
+            equipment.first_person_offhand_with_use(
+                &inputs.presentation.submission,
+                item,
+                icon_fallback,
+                item_animation.unwrap_or_default().for_hand(true),
+                inputs.offhand_consume(),
+            )
         })?;
         let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
         Some((layer, atlas))

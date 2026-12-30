@@ -73,3 +73,19 @@ fn focus_loss_uses_the_background_limit_in_the_same_frame() {
         );
     }
 }
+
+#[test]
+fn a_saved_reflex_preference_without_a_driver_keeps_software_admission() {
+    let clock = FakeClock::new();
+    let mut app = policy_app(true, clock.clone());
+    let mut requested = hz(120);
+    requested.reflex = render_api::ReflexMode::OnBoost;
+    app.world_mut().resource_mut::<NextPacing>().0 = requested;
+    let before = clock.now();
+    app.update();
+    assert!(!app.world().resource::<ReflexPacing>().available());
+    assert_eq!(
+        clock.now() - before,
+        Duration::from_nanos(requested.rate.unwrap().period_nanos())
+    );
+}

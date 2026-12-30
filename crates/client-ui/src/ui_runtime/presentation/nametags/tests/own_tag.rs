@@ -91,6 +91,7 @@ fn own_tag_eligibility_uses_server_metadata_and_local_pose() {
             &mut NametagTextCache::default(),
             &boards,
             stream.authority().nametag_ui(),
+            &Default::default(),
             view(Vec3::ZERO),
             None,
             1.0,
@@ -168,9 +169,16 @@ fn render_feet_replace_stale_actor_interpolation_for_geometry_and_score_range() 
     ] {
         let mut camera = view(feet);
         camera.camera_position = feet + Vec3::new(0.0, 2.0, 4.0);
-        let tag =
-            extract_nametag_at_feet(&actor, camera, None, "Player".into(), Some(&boards), feet)
-                .unwrap();
+        let tag = extract_nametag_at_feet(
+            &actor,
+            camera,
+            None,
+            "Player".into(),
+            &Default::default(),
+            Some(&boards),
+            feet,
+        )
+        .unwrap();
         assert_eq!(tag.position, feet + Vec3::Y * tag_height(&actor));
         assert_eq!(tag.lines[1].as_ref(), "7 wins");
         let old_tag = extract_nametag(&actor, camera, None, "Player".into(), &boards, 0.5).unwrap();
@@ -209,6 +217,7 @@ fn render_feet_preserve_actor_visibility_height_and_reject_nonfinite_positions()
             view(feet),
             None,
             "Player".into(),
+            &Default::default(),
             Some(&boards),
             position,
         )

@@ -49,6 +49,7 @@ struct BindingKey {
 struct StyleGpu {
     bindings: Vec<(BindingKey, BindGroup)>,
     uniform: mod_render::GpuAllocation<Buffer>,
+    uploaded: Option<FrameUniform>,
     coverage: Option<mod_render::GpuAllocation<()>>,
     halo: Option<mod_render::GpuAllocation<()>>,
 }
@@ -73,6 +74,7 @@ impl StyleGpu {
                 },
             )?,
             bindings: Vec::new(),
+            uploaded: None,
             coverage: None,
             halo: None,
         })
@@ -405,11 +407,11 @@ fn prepare(
     scene: Res<ModRenderScene>,
     masks: Option<Res<MaskGpu>>,
     gpu: Option<ResMut<CompositionGpu>>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     views: Query<(Entity, &ExtractedView, &ViewTarget)>,
 ) {
+    let device = &*uploads.device;
     let (Some(masks), Some(mut gpu)) = (masks, gpu) else {
         return;
     };
@@ -465,9 +467,15 @@ fn prepare(
                 if let Some(old) = gpu.pyramids.remove(&id) {
                     retired_pyramids.push(old);
                 }
-                if let Some(pyramid) =
-                    Pyramid::new(&device, &queue, &cache, &gpu.sampler, source, view, ledger)
-                {
+                if let Some(pyramid) = Pyramid::new(
+                    device,
+                    &uploads.queue,
+                    &cache,
+                    &gpu.sampler,
+                    source,
+                    view,
+                    ledger,
+                ) {
                     gpu.pyramids.insert(id, pyramid);
                 }
             }
@@ -505,7 +513,7 @@ fn prepare(
             let key = (entity, mask.handle);
             if let std::collections::hash_map::Entry::Vacant(entry) = styles.entry(key) {
                 let Some(style) = StyleGpu::new(
-                    &device,
+                    device,
                     mod_render::GpuReservation::ledger_for(
                         &scene.gpu_reservations,
                         mask.handle.owner,
@@ -516,11 +524,15 @@ fn prepare(
                 entry.insert(style);
             }
             let style_gpu = styles.get_mut(&key).unwrap();
-            queue.profiled_write_buffer(
-                &style_gpu.uniform,
-                0,
-                bytemuck::bytes_of(&style_uniform(view, style, coverage.texture().size())),
-            );
+            let uniform = style_uniform(view, style, coverage.texture().size());
+            if style_gpu
+                .uploaded
+                .as_ref()
+                .is_none_or(|old| bytemuck::bytes_of(old) != bytemuck::bytes_of(&uniform))
+            {
+                uploads.write(&style_gpu.uniform, 0, bytemuck::bytes_of(&uniform));
+                style_gpu.uploaded = Some(uniform);
+            }
             let halo = if style.glow[3] > 0.0 && style.glow_radius > 0.0 {
                 pyramids
                     .get(&coverage.id())
@@ -530,7 +542,7 @@ fn prepare(
                 coverage
             };
             style_gpu.prepare_bindings(
-                &device,
+                device,
                 &cache,
                 sampler,
                 [target.main_texture_view(), target.main_texture_other_view()],
@@ -546,7 +558,7 @@ fn prepare(
         }
     }
     if !retired_pyramids.is_empty() || !retired_styles.is_empty() {
-        crate::device_poll::on_frame_complete(&queue, move || {
+        crate::device_poll::on_frame_complete(&uploads.queue, move || {
             drop((retired_pyramids, retired_styles))
         });
     }

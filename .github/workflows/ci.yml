@@ -166,7 +166,7 @@ jobs:
         id: affected
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         shell: bash
-        run: cargo run -p devtool --locked -- ci-plan --base HEAD^1 | tee -a "$GITHUB_OUTPUT"
+        run: cargo run -p devtool --no-default-features --locked -- ci-plan --base HEAD^1 | tee -a "$GITHUB_OUTPUT"
       - name: Enforce architecture boundaries
         if: ${{ !cancelled() }}
         # Pull requests also may not add structural debt their base lacks.
@@ -175,13 +175,9 @@ jobs:
           ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '' }}
       - name: Check the wgpu fork pin is on its release branch
         if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/wgpu_fork_pin.py Cargo.toml
       - name: Check the Bevy fork pin is on its expected branch
         if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/bevy_fork_pin.py Cargo.toml
 
   # Full runs retain every diagnostic and cache writer even when preflight fails.
@@ -222,7 +218,7 @@ jobs:
       # Whole-workspace builds match the cached features, so only affected crates are linted.
       - name: Lint Rust workspace
         if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo gate-clippy
       - name: Lint shipped and off-by-default features
         if: ${{ !cancelled() }}
         run: |
@@ -271,6 +267,9 @@ jobs:
           node-version: '24'
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
+        with:
+          lane: browser-ci
+          cargo-outputs: wasm32-unknown-unknown/debug
       - name: Check browser crates and JavaScript edges
         run: cargo run -p devtool --locked -- check-web
 
@@ -383,9 +382,11 @@ jobs:
           name: build-timings-linux-tests
           path: target/cargo-timings/cargo-timing.html
           if-no-files-found: warn
+      # The same packages as the test build, so this compiles no more crates. Only the affected ones
+      # would build dependencies with other features, and Cargo rejects a selection without a library.
       - name: Test Rust doc examples
         if: ${{ !cancelled() }}
-        run: cargo test --doc --workspace --locked
+        run: cargo test --doc $TEST_PACKAGES --locked
       # The shared cache store drops linked test binaries, so macOS saves after the tests. One of them
       # builds an example in the checkout, and the save refuses new entries beside tracked sources.
       - name: Remove test output from the examples
@@ -564,7 +565,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes valgrind libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
       - name: Build the budget runner
-        run: cargo build -p devtool --locked
+        run: cargo build -p devtool --no-default-features --locked
       # Full runs on main count the merges they test, so nothing is measured twice. A base without
       # counts leaves only the committed budgets to apply.
       - name: Download the merge base's counts

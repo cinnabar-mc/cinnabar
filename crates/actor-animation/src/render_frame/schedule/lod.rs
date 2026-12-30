@@ -1,4 +1,4 @@
-//! Paces frame samples of distant and crowded remote actors.
+//! Paces remote pose samples by display refresh, action, distance and crowding.
 //!
 //! A skipped frame draws the tick's last sample or its completed pose pair, which the renderer
 //! still blends every frame. Ticks, placement, hit boxes and picks never read a tier.
@@ -36,18 +36,28 @@ enum AnimationTier {
 }
 
 impl AnimationTier {
-    /// Absolute slots avoid drift from late frames. Each id keeps its phase across ticks.
-    fn slot(self, id: u64, lod: &AnimationLod) -> u64 {
-        let hz = match self {
-            Self::High => {
-                f64::from(lod.refresh.map_or(0, FrameRate::millihertz).max(240_000)) / 1_000.0
-            }
+    /// Samples per second. The high tier follows the display, or assumes a fast one.
+    fn hertz(self, lod: &AnimationLod) -> f64 {
+        match self {
+            Self::High => lod.refresh.map_or(240.0, |rate| {
+                (f64::from(rate.millihertz()) / 1_000.0).max(60.0)
+            }),
             Self::Medium => 30.0,
             Self::LowFrequency => 12.0,
-        };
+        }
+    }
+
+    /// Whether a draw this soon after the last may hold its pose. Near the refresh rate, jitter
+    /// puts two draws in one high slot, and holding the second would repeat a refresh.
+    fn may_hold(self, elapsed: Duration, lod: &AnimationLod) -> bool {
+        self != Self::High || elapsed.as_secs_f64() * self.hertz(lod) < 0.5
+    }
+
+    /// Absolute slots avoid drift from late frames. Each id keeps its phase across ticks.
+    fn slot(self, id: u64, lod: &AnimationLod) -> u64 {
         // Centre each phase away from slot edges so rounding frame times to ns cannot skip a draw.
         let phase = ((id.wrapping_mul(ID_SPREAD) >> 48) as f64 + 0.5) / 65_536.0;
-        (lod.now.as_secs_f64() * hz + phase) as u64
+        (lod.now.as_secs_f64() * self.hertz(lod) + phase) as u64
     }
 }
 
@@ -135,9 +145,14 @@ pub(in super::super) struct Pacing {
 #[derive(Clone, Copy, Debug)]
 pub(in super::super) struct Paced {
     frame: u64,
+    now: Duration,
     slot: u64,
     tier: AnimationTier,
+    /// High always samples new ticks and snapshots. Other tiers can draw the new tick's pose pair.
+    fresh: Option<(u64, Option<u64>)>,
     state: u64,
+    /// The actor snapshot and rig revisions behind `state`; absent when snapshots are untracked.
+    source: Option<(u64, rig_map::Stamp)>,
     java: bool,
 }
 
@@ -187,6 +202,10 @@ impl ActorRenderFrame<'_> {
             return request;
         };
         let context = &frame.motion.context;
+        let exact = match request {
+            layers::Request::Java => request,
+            _ => layers::Request::Layers,
+        };
         // Poses or layers that follow the camera or frame, and sampled scales, would visibly step.
         if context.is_local
             || context.is_local_player
@@ -199,13 +218,12 @@ impl ActorRenderFrame<'_> {
                 .as_ref()
                 .is_some_and(|plan| plan.camera_output)
             || frame.samples_rig_scale(actor)
-            || layers_follow_frame(store, state, frame, actor)
         {
-            return if request == layers::Request::Java {
-                request
-            } else {
-                layers::Request::Layers
-            };
+            return exact;
+        }
+        let mut cache = frame.cache.lock().unwrap();
+        if layers_follow_frame(store, state, frame, actor, &mut cache.layer_dependencies) {
+            return exact;
         }
         let subject = subject(actor, state, context, self.camera_position, pacing.forward);
         let tier = pacing.lod.tier(subject, &pacing.work);
@@ -215,25 +233,39 @@ impl ActorRenderFrame<'_> {
             AnimationTier::LowFrequency => pacing.work.low_frequency += 1,
         }
         if subject.urgent {
-            return match request {
-                layers::Request::Remote(_) => layers::Request::Layers,
-                request => request,
-            };
+            return exact;
         }
+        let remote = match request {
+            layers::Request::Remote(revision) => Some(revision),
+            _ => None,
+        };
+        let source = remote
+            .or_else(|| actors.snapshot_revision(id))
+            .map(|snapshot| (snapshot, state.presentation_revision));
+        let paced = &mut cache.paced;
+        let digest = || pose_state(actor, state, context);
+        let known = paced.filter(|last| source.is_some() && last.source == source);
         let drawn = Paced {
             java: request == layers::Request::Java,
             frame: pacing.lod.frame,
+            now: pacing.lod.now,
             slot: tier.slot(id, &pacing.lod),
             tier,
-            state: pose_state(actor, state, context, tier, request),
+            fresh: (tier == AnimationTier::High).then_some((state.completed_tick, remote)),
+            state: known.map_or_else(digest, |last| last.state),
+            source,
         };
-        let last = frame.cache.lock().unwrap().paced.replace(drawn);
-        if last.is_some_and(|last| {
+        debug_assert_eq!(drawn.state, digest(), "a reused pose digest went stale");
+        #[cfg(test)]
+        tests::REUSED_DIGESTS.set(tests::REUSED_DIGESTS.get() + usize::from(known.is_some()));
+        if paced.replace(drawn).is_some_and(|last| {
             last.frame.wrapping_add(1) == drawn.frame
                 && last.java == drawn.java
+                && last.fresh == drawn.fresh
                 && last.state == drawn.state
                 && last.tier == drawn.tier
                 && last.slot == drawn.slot
+                && tier.may_hold(drawn.now.saturating_sub(last.now), &pacing.lod)
         }) {
             pacing.work.held += 1;
             return if drawn.java {
@@ -257,18 +289,25 @@ fn layers_follow_frame(
     state: &ActorRigState,
     frame: &FrameState,
     actor: &dyn AnimatedActor,
+    dependencies: &mut [Option<bool>; 2],
 ) -> bool {
+    let moving = frame.needs_swell_sampling(actor)
+        || frame.needs_rotation_sampling()
+        || frame.needs_walk_sampling();
+    let entry = &mut dependencies[usize::from(moving)];
+    if let Some(follows) = *entry {
+        return follows;
+    }
     let catalog = if state.pack {
         store.pack.as_ref().map(|pack| (&pack.assets, &pack.layout))
     } else {
         store.assets.as_ref().map(|assets| (assets, &store.layout))
     };
-    let moving = frame.needs_swell_sampling(actor)
-        || frame.needs_rotation_sampling()
-        || frame.needs_walk_sampling();
-    catalog.is_some_and(|(assets, layout)| {
+    let follows = catalog.is_some_and(|(assets, layout)| {
         camera::layers_follow_frame(assets, layout, &frame.motion.clips, &state.render, !moving)
-    })
+    });
+    *entry = Some(follows);
+    follows
 }
 
 /// Measures an actor's body centre against the view.
@@ -282,7 +321,8 @@ fn subject(
     let half_height = actor
         .bounding_box()
         .map_or(DEFAULT_HALF_HEIGHT, |(low, high)| (high[1] - low[1]) * 0.5);
-    let mut offset: [f32; 3] = std::array::from_fn(|axis| actor.position()[axis] - camera[axis]);
+    let position = actor.position();
+    let mut offset: [f32; 3] = std::array::from_fn(|axis| position[axis] - camera[axis]);
     offset[1] += half_height;
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let distance_squared = dot(offset, offset);
@@ -291,39 +331,39 @@ fn subject(
     Subject {
         distance_squared,
         centred: along >= CENTRE_COSINE * distance_squared.sqrt(),
-        urgent: targeted || state.urgent_pose(actor, context),
+        urgent: targeted
+            || state.motion.swing_start().is_some()
+            || state.urgent_pose(actor, context),
     }
 }
 
 /// Digests the discrete state that changes a pose at once: actor flags such as sneaking,
 /// swimming and gliding, sleep, resets, and held and worn items.
-fn pose_state(
-    actor: &dyn AnimatedActor,
-    state: &ActorRigState,
-    context: &ActorTickContext,
-    tier: AnimationTier,
-    request: layers::Request,
-) -> u64 {
+fn pose_state(actor: &dyn AnimatedActor, state: &ActorRigState, context: &ActorTickContext) -> u64 {
     let mut hasher = DefaultHasher::new();
-    // High always samples new ticks and snapshots. Other tiers can draw the new tick's pose pair.
-    if tier == AnimationTier::High {
-        state.completed_tick.hash(&mut hasher);
-        if let layers::Request::Remote(revision) = request {
-            revision.hash(&mut hasher);
-        }
+    let metadata = actor.metadata();
+    for key in [
+        protocol_ids::ActorDataKey::Flags.wire_value(),
+        protocol_ids::ActorDataKey::FlagsTwo.wire_value(),
+        protocol_ids::ActorDataKey::FlagsThird.wire_value(),
+    ] {
+        metadata
+            .get(&key)
+            .and_then(|value| match value {
+                ActorMetadataValue::Flags(flags) | ActorMetadataValue::FlagsExtended(flags) => {
+                    Some(*flags)
+                }
+                _ => None,
+            })
+            .hash(&mut hasher);
     }
-    // Summed, since the metadata map has no fixed order.
-    actor
-        .metadata()
-        .iter()
-        .fold(0_u64, |sum, (&key, value)| match value {
-            ActorMetadataValue::Flags(flags) | ActorMetadataValue::FlagsExtended(flags) => {
-                sum.wrapping_add((flags ^ u64::from(key)).wrapping_mul(ID_SPREAD))
-            }
-            _ => sum,
-        })
-        .hash(&mut hasher);
     actor.is_sleeping().hash(&mut hasher);
+    actor.is_dead().hash(&mut hasher);
+    actor.shows_damage().hash(&mut hasher);
+    actor.hurt_time().hash(&mut hasher);
+    context.is_riding.hash(&mut hasher);
+    state.motion.swing_start().hash(&mut hasher);
+    state.reset_pending.hash(&mut hasher);
     state.reset_generation.hash(&mut hasher);
     context.main_hand.hash(&mut hasher);
     context.off_hand.hash(&mut hasher);

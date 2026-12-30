@@ -81,6 +81,7 @@ impl State {
             presentation,
             facts,
             files,
+            storage,
             pending,
             writes,
             grants: _,
@@ -127,6 +128,7 @@ impl State {
         presentation.begin();
         facts.begin();
         files.begin();
+        storage.revoke();
         controls.rollback();
         environment.rollback();
         inventory.begin();

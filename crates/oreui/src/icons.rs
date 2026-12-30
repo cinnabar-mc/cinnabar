@@ -36,6 +36,7 @@ pub(super) enum Icon {
     Off,
     Reload,
     Info,
+    Warning,
     Pin,
     Pinned,
     Star,
@@ -44,6 +45,8 @@ pub(super) enum Icon {
     Pause,
     SkipBack,
     SkipForward,
+    MoveUp,
+    MoveDown,
 }
 
 impl Icon {
@@ -64,10 +67,16 @@ impl Icon {
             | Self::Play
             | Self::Pause
             | Self::SkipBack
-            | Self::SkipForward => return None,
-            Self::Lock | Self::Trash | Self::Sun | Self::Off | Self::Reload | Self::Info => {
-                return None;
-            }
+            | Self::SkipForward
+            | Self::MoveUp
+            | Self::MoveDown => return None,
+            Self::Lock
+            | Self::Trash
+            | Self::Sun
+            | Self::Off
+            | Self::Reload
+            | Self::Info
+            | Self::Warning => return None,
         })
     }
 
@@ -88,6 +97,12 @@ impl Icon {
             Self::SkipForward => &[
                 "#.....##", "###...##", "#####.##", "########", "########", "#####.##", "###...##",
                 "#.....##",
+            ],
+            Self::MoveUp => &[
+                "...#...", "..###..", ".#####.", "#######", "..###..", "..###..", "..###..",
+            ],
+            Self::MoveDown => &[
+                "..###..", "..###..", "..###..", "#######", ".#####.", "..###..", "...#...",
             ],
             Self::Star => &[
                 ".....#.....",
@@ -179,6 +194,20 @@ impl Icon {
             ],
             Self::Info => &[
                 ".##.", ".##.", "....", "###.", ".##.", ".##.", ".##.", ".##.", "####",
+            ],
+            Self::Warning => &[
+                ".....##.....",
+                ".....##.....",
+                "....####....",
+                "....####....",
+                "...##..##...",
+                "...##..##...",
+                "..###..###..",
+                "..###..###..",
+                ".##########.",
+                ".####..####.",
+                "############",
+                "############",
             ],
             Self::Trash => &[
                 ".........",
@@ -372,10 +401,13 @@ mod tests {
             Icon::Off,
             Icon::Reload,
             Icon::Info,
+            Icon::Warning,
             Icon::Pin,
             Icon::Pinned,
             Icon::Star,
             Icon::StarFilled,
+            Icon::MoveUp,
+            Icon::MoveDown,
         ] {
             let width = icon.pixels()[0].len();
             assert!(

@@ -64,7 +64,7 @@ other grants with the [development switches](https://github.com/cinnabar-mc/cinn
 | HUD surface, text metrics and vanilla elements | WIT `hud`; see [HUD surfaces](#hud-surfaces); retained output clears on quarantine/reload/unload |
 | Nametag style and visibility, actor annotations and tints, tooltip lines, chat actions | WIT `presentation`; `hud`, plus `players`/`entities` for per-actor rows; merged across mods in load order |
 | Item, food, potion and effect facts, and every installed food | WIT `facts`; `player-state`, with its own per-callback read budget |
-| Time, weather, fog and local menu branding | WIT `environment`; changes presentation, not server state |
+| Time, weather, fog, hidden effect visuals and local menu branding | WIT `environment`; changes presentation, not server state |
 | World primitives and post passes | WIT `render`; [render example](https://github.com/cinnabar-mc/cinnabar/tree/main/examples/mods/render-sample) |
 | Retained world drawing | [drawing WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/deps/world-draw/drawing.wit); separate material/depth/post/through-wall grants |
 | Entity masks | [Mask reference](entity-masks.md) |
@@ -162,7 +162,7 @@ a binding change repaints only the controls that read it. A root that draws
 itself, a `stack_panel` root or sizes measured from children or siblings keep the
 root as one cached control.
 
-Surfaces in HUDs and panels accept two host-resolved values:
+Surfaces in HUDs and panels accept host-resolved values:
 
 ```json
 {"#helmet":{"item":{"identifier":"minecraft:diamond_helmet","metadata":0}},
@@ -178,6 +178,27 @@ point is in front of the camera, inside the root and, for an actor, present. Act
 points need `players` for players and `entities` for other actors. When a control's
 own `#offset` and `#visible` are its only projected bindings, the host moves its
 cached artwork instead of painting it again.
+
+<a id="player-heads"></a>
+
+**Player heads.** Set a global binding such as `{"#face":{"player_head":42}}` using
+a runtime ID from an actor read. The image control uses the usual size, colour,
+alpha, clipping, rounding and layer properties.
+
+```json
+{"type":"image","size":[16,16],"texture":"",
+ "bindings":[{"binding_name":"#face","binding_name_override":"#texture"}]}
+```
+
+This needs `players` plus `hud` for a HUD or `controls` for a panel.
+`player-state.read-player-heads` accepts up to `MAX_PLAYER_HEADS` IDs and returns
+a boolean for each, in order. Surfaces share cached faces with the player list,
+including hat pixels. A missing actor, an
+unlisted player or an unusable skin gives false and draws nothing. The read
+reports source availability. A full atlas can still skip an image when no
+unprotected space remains. The host keeps the pixels private, follows skin
+changes and drops the reference on a session or dimension change. Publish the
+binding again in the new world.
 
 A panel node `{"type":"custom","renderer":"cinnabar_hud_control","control":"armor"}`
 draws the named control `armor` of the same mod's HUD document, with the HUD's
@@ -244,7 +265,8 @@ gesture until physical release. Traps, invalid verdicts, owner changes, absorbin
 UI, suspension and session changes clear continuity and change the epoch. The host
 owns projection and lifecycle only; the module owns every filtering rule.
 Pulses from `gameplay.pulse-attack` and `item-use.pulse-use` reach the filter as
-repeats on a physically held control.
+repeats on a physically held control. An `act.use-item` tap reaches it as a
+single repeat with `held-after` false. Its press and release stay together.
 
 ## Touch buttons
 

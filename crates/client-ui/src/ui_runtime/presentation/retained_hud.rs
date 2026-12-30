@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use ui::{DisplaySlot, ScoreOwner, ScoreRenderType, ScoreboardStore};
 
@@ -74,6 +71,7 @@ pub(super) struct PresentedScoreboardCache {
     revision: Option<u64>,
     owner_names_revision: u64,
     raw: Option<ui::ScoreboardProjection>,
+    owner_ids: Vec<i64>,
     projection: Option<PresentedScoreboard>,
 }
 
@@ -115,22 +113,24 @@ impl UiPresentationRuntime {
         names: Option<client_world::ui_read::NametagUi<'_>>,
     ) -> bool {
         self.hud.scoreboard.read(store);
-        let ids = self
+        let owners = &mut self.hud.scoreboard_owner_names;
+        let resolved = self
             .hud
             .scoreboard
-            .raw
+            .owner_ids
             .iter()
-            .flat_map(|projection| &projection.rows)
-            .filter_map(|row| match row.owner {
-                ScoreOwner::Player(id) | ScoreOwner::Entity(id) => Some(id),
-                _ => None,
+            .filter_map(|&id| names?.actor_display_name(id).map(|name| (id, name)));
+        // The world can rename or remove an owner without changing the objective.
+        let mut previous = owners.names.iter();
+        if resolved.clone().all(|(id, name)| {
+            previous.next().is_some_and(|(&old_id, old)| {
+                id == old_id && (Arc::ptr_eq(&name, old) || name == *old)
             })
-            .collect::<BTreeSet<_>>();
-        self.set_scoreboard_owner_names(ids.into_iter().filter_map(|unique_id| {
-            names?
-                .actor_display_name(unique_id)
-                .map(|name| (unique_id, name))
-        }))
+        }) && previous.next().is_none()
+        {
+            return false;
+        }
+        owners.replace(resolved)
     }
 }
 
@@ -138,6 +138,18 @@ impl PresentedScoreboardCache {
     fn read(&mut self, store: &ScoreboardStore) {
         if self.revision != Some(store.revision()) {
             self.raw = projection(store, ScoreboardPresentationScope::HudSidebar);
+            self.owner_ids.clear();
+            self.owner_ids.extend(
+                self.raw
+                    .iter()
+                    .flat_map(|projection| &projection.rows)
+                    .filter_map(|row| match row.owner {
+                        ScoreOwner::Player(id) | ScoreOwner::Entity(id) => Some(id),
+                        _ => None,
+                    }),
+            );
+            self.owner_ids.sort_unstable();
+            self.owner_ids.dedup();
             self.revision = Some(store.revision());
             self.projection = None;
         }

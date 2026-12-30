@@ -28,7 +28,7 @@ pub(super) fn bottom(changed: bool) -> Fixture {
     let Fixture::Menu(mut view) = panel(changed, None) else {
         unreachable!()
     };
-    view.focused_action = Some(MenuAction::SettingsResetGroup(SettingsGroup::Chat));
+    view.focused_action = Some(MenuAction::SettingsResetGroup(SettingsGroup::CHAT));
     Fixture::Menu(view)
 }
 
@@ -37,7 +37,7 @@ pub(super) fn reset() -> Fixture {
     let Fixture::Menu(mut view) = bottom(true) else {
         unreachable!()
     };
-    view.dialog = Some(MenuDialog::SettingsResetGroup(SettingsGroup::Chat));
+    view.dialog = Some(MenuDialog::SettingsResetGroup(SettingsGroup::CHAT));
     Fixture::Menu(view)
 }
 

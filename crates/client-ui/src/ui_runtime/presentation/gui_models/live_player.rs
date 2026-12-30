@@ -443,7 +443,7 @@ impl UiPresentationRuntime {
     }
 
     /// Retains the animated body and unmasked attachment bones for the current capture.
-    fn capture_live_pose(
+    pub(super) fn capture_live_pose(
         &mut self,
         local: Option<client_world::ui_read::LocalPlayerUi<'_>>,
         swimming: bool,

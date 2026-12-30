@@ -135,6 +135,26 @@ fn assert_replay(
 }
 
 #[test]
+fn sneak_slowdown_samples_the_ease_origin_live_and_on_replay() {
+    let world = &SurfaceWater;
+    for (from, to, speed) in [(0.0, 4.5, 1.0), (1.5, -3.0, sim::sneak_factor(0))] {
+        let (mut physics, mut ticker) = controller(from);
+        let anchor = advance(&mut physics, &mut ticker, false);
+        let target = [0.0, to + PLAYER_NETWORK_OFFSET, 0.0];
+        assert!(physics.start_server_movement_lerp(target, false, Default::default(), world));
+        let input = MovementInput {
+            forward: 1.0,
+            sneaking: true,
+            ..Default::default()
+        };
+        let live = physics.advance(simulation_clock::TICK_DURATION, input, world);
+        assert_eq!(live.samples[0].move_vector[1], speed);
+        let replay = physics.replay_retained_from(anchor.tick, world).unwrap();
+        assert_eq!(replay.replayed_samples[0].move_vector[1], speed);
+    }
+}
+
+#[test]
 fn riptide_partial_water_contact_blocks_gliding_in_live_input_and_replay() {
     for (feet_y, spinning, water) in [
         (0.0, true, true),

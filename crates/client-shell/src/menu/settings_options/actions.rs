@@ -5,7 +5,7 @@ use {
     crate::menu::MenuRuntime,
     launcher::menu::{
         MenuAction, MenuField,
-        settings_options::{SettingId, macro_row},
+        settings_options::{SettingId, macro_row, reset::Reset},
     },
 };
 
@@ -90,9 +90,6 @@ impl MenuRuntime {
                 if let Some(tab) = panel.video_tab() {
                     self.preferences.settings.video_tab = tab;
                 }
-                if panel == launcher::menu::settings_options::layout::SettingPanel::VideoAdvanced {
-                    self.preferences.settings.advanced_graphics = true;
-                }
                 let target = if let MenuAction::SettingsLocate(_, id) = target {
                     let index = id.index() as u16;
                     let current = self.preferences.settings_options.value(id);
@@ -131,10 +128,6 @@ impl MenuRuntime {
                 self.nav.focused = 0;
             }
             MenuAction::SettingsResetChat => self.reset_chat_settings(),
-            MenuAction::SettingsAdvancedGraphics => {
-                self.preferences.settings.advanced_graphics =
-                    !self.preferences.settings.advanced_graphics;
-            }
             MenuAction::SettingsScale(percent) => self.set_gui_scale_percent(percent),
             MenuAction::SettingsFullscreen(fullscreen) => {
                 self.display.fullscreen = fullscreen;
@@ -208,11 +201,9 @@ impl MenuRuntime {
                     return;
                 }
                 self.nav.dialog = None;
-                Arc::make_mut(&mut self.preferences.settings_options).reset_bindings(gamepad);
-                self.preferences.settings.key_remap = None;
-                self.preferences.settings_dirty = true;
-                self.preferences.settings_apply = true;
+                self.apply_reset(Reset::Mappings { gamepad });
             }
+            MenuAction::SettingsUndoReset(action) => self.answer_undo(action),
             MenuAction::SettingsKey(index) => self.preferences.settings.key_remap = Some(index),
             MenuAction::SettingsMacroCommand(slot) => {
                 self.focus_field(MenuField::MacroCommand(slot));

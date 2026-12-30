@@ -1,4 +1,4 @@
-//! Physical input and preference handoff for the native JSON-UI emote wheel.
+//! Physical input and preference handoff for the JSON-UI emote wheel and picker.
 mod controls;
 use super::interaction::input_capture::ordered_pointer_presses;
 use super::interaction::{chat_modifiers, command_macros};
@@ -18,7 +18,6 @@ use bevy::{
 use client_shell::physical_input::set_cursor_capture;
 use launcher::menu::settings_options::EMOTE_SLOT_COUNT;
 use ui::{UiAction, UiPoint};
-use ui_screens::emote_screen::EmoteHit;
 
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::{UiRuntime, scene_stack::Scene};
@@ -38,7 +37,8 @@ use controls::{slot_key, wheel_key};
 type SlotPreferences = [Option<String>; EMOTE_SLOT_COUNT];
 
 /// What an open wheel or playing emote belongs to: the session, the local actor, its dimension
-/// and its rig's reset generation. A change retires both.
+/// and its rig's rest-pose reset generation. A change retires both. The rig's `reset_generation`
+/// also advances when the view enters or leaves first person, which an emote outlives.
 pub(crate) type EmoteIdentity = (u64, u64, i32, u64);
 
 /// The local player's [`EmoteIdentity`], or `None` before the actor is known.
@@ -54,7 +54,7 @@ pub(crate) fn local_emote_identity(
         runtime.session_id(),
         runtime_id,
         stream.map_or(0, |stream| stream.current_dimension()),
-        rig.map_or(0, |rig| rig.reset_generation),
+        rig.map_or(0, |rig| rig.rest_reset_generation),
     ))
 }
 
@@ -113,11 +113,16 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
         input.observed.pointer = None;
     }
     if let Some(menu) = input.menu.as_deref() {
-        let preferences = menu.settings_snapshot().0.emote_slots().cloned();
+        let settings = menu.settings_snapshot().0;
+        let preferences = settings.emote_slots();
         let generation = cosmetics::emotes::Item::generation();
-        if input.observed.preferences.as_ref() != Some(&preferences)
-            || input.observed.catalog_generation != generation
-        {
+        let observed = input.observed.preferences.as_ref().map(|preferences| {
+            preferences
+                .as_ref()
+                .map(|slots| slots.each_ref().map(Option::as_deref))
+        });
+        if observed != Some(preferences) || input.observed.catalog_generation != generation {
+            let preferences = preferences.map(|slots| slots.map(|id| id.map(str::to_owned)));
             input.observed.catalog_generation = generation;
             input
                 .runtime
@@ -185,6 +190,12 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
         .0
         .cursor_position()
         .and_then(|position| UiPoint::new(position.x, position.y).ok());
+    if let Some(presentation) = input.presentation.as_deref()
+        && presentation.emote_wheel_layout() != input.runtime.emotes().wheel_layout()
+    {
+        let wheel = presentation.emote_wheel_layout();
+        input.runtime.emotes_mut().set_wheel_layout(wheel);
+    }
     let keyboard: Vec<_> = input.keyboard.read().cloned().collect();
     chat_modifiers::capture_before_events(&mut input.observed.modifiers, &input.keys, &keyboard);
     let mouse_toggled = input.mouse.get_just_pressed().any(|button| {
@@ -284,8 +295,8 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
                 .handle_action(UiAction::Cancel, now);
         } else if event.key_code == KeyCode::KeyC {
             input.runtime.emotes_mut().change_emotes();
-        } else if event.key_code == KeyCode::Tab && input.runtime.emotes().is_choosing() {
-            input.runtime.emotes_mut().next_catalog_page();
+        } else if event.key_code == KeyCode::Tab {
+            input.runtime.emotes_mut().turn_page(1);
         } else if let Some(slot) = slot_key(event.key_code) {
             input.runtime.emotes_mut().activate_slot(slot, now);
         } else if let Some(action) = wheel_key(event.key_code) {
@@ -309,10 +320,7 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
             {
                 presentation.set_emote_input_mode(json_ui::InputMode::Mouse);
             }
-            input.runtime.emotes_mut().hover_slot(match hit {
-                Some(EmoteHit::Slot(slot)) => Some(slot),
-                _ => None,
-            });
+            input.runtime.emotes_mut().hover(hit);
         }
         input.observed.pointer = pointer;
         // A button that also toggled the wheel this frame does not cancel it again.
@@ -330,18 +338,8 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
                 .handle_action(UiAction::Cancel, now);
             dismissed |= !input.runtime.emotes().is_open();
         } else if input.mouse.just_pressed(MouseButton::Left) {
-            match hit {
-                Some(EmoteHit::Slot(slot)) => {
-                    input.runtime.emotes_mut().activate_slot(slot, now);
-                }
-                Some(EmoteHit::ChangeEmotes) => input.runtime.emotes_mut().change_emotes(),
-                Some(EmoteHit::Close) => {
-                    input
-                        .runtime
-                        .emotes_mut()
-                        .handle_action(UiAction::Cancel, now);
-                }
-                None => {}
+            if let Some(hit) = hit {
+                input.runtime.emotes_mut().press(hit, now);
             }
             dismissed |= !input.runtime.emotes().is_open();
         }
@@ -354,8 +352,13 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
             if pad.just_pressed(mapped(GamepadButton::North)) {
                 input.runtime.emotes_mut().change_emotes();
             }
-            if pad.just_pressed(GamepadButton::RightTrigger) {
-                input.runtime.emotes_mut().next_catalog_page();
+            for (button, steps) in [
+                (GamepadButton::LeftTrigger, -1),
+                (GamepadButton::RightTrigger, 1),
+            ] {
+                if pad.just_pressed(button) {
+                    input.runtime.emotes_mut().cycle_slot(steps);
+                }
             }
             for (button, action) in [
                 (GamepadButton::South, UiAction::Accept),

@@ -1,5 +1,5 @@
 //! Registers the menu shell at the shared frame boundaries.
-use crate::input_activity::{RawInputReaders, raw_input_activity};
+use crate::input_activity::{RawInputReaders, menu_input_due, raw_input_activity};
 use crate::{fullscreen, menu, settings_runtime};
 use bevy::prelude::{App, IntoScheduleConfigs, Last, Plugin, Startup, Update};
 use client_state::{ClientFrameSet, ShellFrameSet};
@@ -28,8 +28,9 @@ impl Plugin for ClientShellPlugin {
                 (
                     menu::observe_keyboard_labels.in_set(RawInputReaders),
                     fullscreen::toggle_fullscreen_hotkey.in_set(RawInputReaders),
-                    menu::drive_menu_input,
-                    menu::drive_window_ime,
+                    (menu::drive_menu_input, menu::drive_window_ime)
+                        .chain()
+                        .run_if(menu_input_due),
                     fullscreen::apply_runtime_fullscreen_setting,
                     settings_runtime::gui_scale::apply_gui_scale_setting,
                     settings_runtime::sync_render_resolution,
@@ -55,7 +56,7 @@ impl Plugin for ClientShellPlugin {
             )
             .add_systems(
                 Update,
-                menu::screen_focus::publish_screen_focus
+                menu::screen_focus::refresh_screen_focus
                     .in_set(ClientFrameSet::SemanticFinalize)
                     .in_set(ShellFrameSet::FinalFocus),
             )

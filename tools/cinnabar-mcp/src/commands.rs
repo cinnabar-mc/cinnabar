@@ -199,9 +199,7 @@ pub fn command(
             );
             arguments["path"] = json!(path);
             let settings: RecordSettings = parse(&arguments, "recording")?;
-            if settings.fps == 0 {
-                return Err("`fps` must be positive".into());
-            }
+            settings.validate()?;
             (Command::RecordStart(settings), CALL_TIMEOUT)
         }
         "record_stop" => (Command::RecordStop, RECORD_STOP_TIMEOUT),

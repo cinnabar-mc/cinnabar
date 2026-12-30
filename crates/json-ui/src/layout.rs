@@ -97,6 +97,11 @@ impl Rect {
 pub trait TextMeasure {
     fn extent(&self, text: &str) -> [f64; 2];
 
+    /// The content identity of the font measured with; a replaced font needs new measurements.
+    fn font_identity(&self) -> [u8; 32] {
+        [0; 32]
+    }
+
     /// The width of one physical pixel in layout coordinates, for antialiased paint bounds.
     fn physical_pixel_size(&self) -> f64 {
         1.0
@@ -575,6 +580,7 @@ fn place_subtree<'a>(
             && (allows || virtual_grid.is_some())
             && (virtual_grid.is_some()
                 || (!style.unclipped_descendant
+                    && !style.moves
                     && control.children.iter().all(|child| {
                         let style = measure::style(child);
                         child.children.is_empty() || style.clips
@@ -751,7 +757,8 @@ fn place_subtree<'a>(
                 seen.start.min(index)..seen.end.max(index + 1)
             }));
         }
-        // Scroll content wholly outside its viewport neither draws nor takes input.
+        // Scroll content wholly outside its viewport neither draws nor takes input. An animation
+        // may bring it in, so one runs clipped as it does in an ungated layout.
         if ctx.cull
             && ctx
                 .scrolls
@@ -760,6 +767,7 @@ fn place_subtree<'a>(
             && allows
             && measure::style(child).allows != Some(false)
             && !measure::style(child).unclipped_descendant
+            && !measure::style(child).moves
             && (child.children.is_empty() || measure::style(child).clips)
             && disjoint(
                 bounds::subtree(child, child_rect, ctx.env, inherit.space.transform),

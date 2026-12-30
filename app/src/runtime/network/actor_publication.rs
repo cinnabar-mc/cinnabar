@@ -142,9 +142,7 @@ fn local_swing_progress(
             movement.interaction_authority_identity(),
             movement.completed_tick(),
             effects,
-            player
-                .and_then(|player| crate::melee::selected_attack_timing(player, world))
-                .and_then(|timing| timing.swing_duration_ticks),
+            player.and_then(|player| crate::melee::history_swing_duration(effects, player, world)),
         );
     }
     swings.published_progress(movement.completed_tick());
@@ -258,6 +256,9 @@ pub(crate) fn advance_actor_frame(
     let prefer_client_skin = skin.recording_cape_enabled();
     #[cfg(not(feature = "developer-control"))]
     let prefer_client_skin = false;
+    let uses_offhand = item_use
+        .as_deref()
+        .is_some_and(|runtime| runtime.using_offhand());
     let local_feed = client_presentation::actor_feed::prepare_local_player_feed(
         &*physics,
         &view,
@@ -267,6 +268,7 @@ pub(crate) fn advance_actor_frame(
         input
             .as_deref()
             .is_some_and(|input| input.phase(semantic_input::Action::Use).held)
+            && !uses_offhand
             && !block_use.is_some_and(|runtime| runtime.suppresses_held_pose()),
         || match stream.zip(item_use.as_deref()).filter(|_| ui.is_some()) {
             Some((stream, item_use)) => item_use.local_item_use(&player, stream),
@@ -335,6 +337,7 @@ pub(crate) fn advance_actor_frame(
         predicted_eye,
         predicted_feet,
         local_equipment,
+        uses_offhand,
         swing_progress,
         renders_game,
         #[cfg(not(target_arch = "wasm32"))]
@@ -373,8 +376,16 @@ pub(crate) fn advance_actor_frame(
             }
         },
         |stream, _partial_tick| {
-            let consume = ui.as_deref().and_then(|_| {
-                gameplay::item_use::selection::consume_ticks(&player, stream.authority())
+            let consume = ui.as_deref().and_then(|ui| {
+                use gameplay::item_use::selection;
+                if uses_offhand {
+                    selection::consume_ticks_for_stack(
+                        ui.local_offhand_stack(&player)?,
+                        stream.authority(),
+                    )
+                } else {
+                    selection::consume_ticks(&player, stream.authority())
+                }
             });
             // The use is timed in local physics ticks, so its frame fraction is that clock's too.
             let animation = ui

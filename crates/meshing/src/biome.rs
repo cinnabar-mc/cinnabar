@@ -242,6 +242,32 @@ impl PackedBiomeRecord {
         (self.words[1] != NO_UNIFORM_TINT).then_some(self.words[1])
     }
 
+    /// The distinct tint indices a blend inside the sub-chunk can read, ascending.
+    #[must_use]
+    pub fn tint_indices(&self) -> Vec<u32> {
+        let slots = &self.words[2..2 + BIOME_NEIGHBOUR_SLOT_COUNT];
+        let mut indices = Vec::new();
+        for (slot, relative) in slots.iter().enumerate() {
+            if slots[..slot].contains(relative) {
+                continue;
+            }
+            match (*relative != 0)
+                .then(|| self.payload_at(*relative))
+                .flatten()
+            {
+                Some(payload) => {
+                    let palette_len = (payload[0] >> PALETTE_LEN_SHIFT) & PALETTE_LEN_MASK;
+                    indices.extend_from_slice(&payload[payload.len() - palette_len as usize..]);
+                }
+                // Unset slots and invalid payloads read tint zero in the shader.
+                None => indices.push(0),
+            }
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
+
     /// CPU mirror of the shader's packed lookup at a center-local coordinate.
     /// Coordinates may extend into one neighbour on each axis.
     /// Missing slots use the zero-initialized vanilla biome sample.
@@ -285,6 +311,9 @@ impl PackedBiomeRecord {
 
     fn payload_at(&self, relative: u32) -> Option<&[u32]> {
         let start = usize::try_from(relative).ok()?;
+        if start < DESCRIPTOR_WORDS {
+            return None;
+        }
         let header = *self.words.get(start)?;
         let bits = usize::try_from(header & BITS_MASK).ok()?;
         let palette_len = usize::try_from((header >> PALETTE_LEN_SHIFT) & PALETTE_LEN_MASK).ok()?;
@@ -341,7 +370,7 @@ fn packed_word_count(bits: usize) -> Option<usize> {
     if bits == 0 {
         return Some(0);
     }
-    let values_per_word = 32_usize.checked_div(bits)?;
+    let values_per_word = 32_usize.checked_div(bits).filter(|&count| count > 0)?;
     Some(BLOCKS_PER_SUB_CHUNK.div_ceil(values_per_word))
 }
 
@@ -366,7 +395,7 @@ fn packed_payload_tint_index(payload: &[u32], x: u8, y: u8, z: u8) -> Option<u32
         Some(values_per_word) => {
             let word = *payload.get(HEADER_WORDS + linear / values_per_word)?;
             let shift = (linear % values_per_word) * bits;
-            let mask = (1_u32 << bits) - 1;
+            let mask = u32::MAX >> (32 - bits);
             ((word >> shift) & mask) as usize
         }
     };
@@ -381,5 +410,34 @@ fn packed_payload_tint_index(payload: &[u32], x: u8, y: u8, z: u8) -> Option<u32
 impl Default for PackedBiomeRecord {
     fn default() -> Self {
         Self::fallback()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_word_count_rejects_bit_widths_wider_than_a_word() {
+        assert_eq!(packed_word_count(0), Some(0));
+        assert_eq!(packed_word_count(1), Some(BLOCKS_PER_SUB_CHUNK / 32));
+        assert_eq!(packed_word_count(32), Some(BLOCKS_PER_SUB_CHUNK));
+        assert_eq!(packed_word_count(33), None);
+        assert_eq!(packed_word_count(BITS_MASK as usize), None);
+    }
+
+    #[test]
+    fn packed_payload_tint_index_handles_32_bit_and_oversized_widths() {
+        let header_32 = 32_u32 | (2_u32 << PALETTE_LEN_SHIFT);
+        let mut payload = vec![0_u32; HEADER_WORDS + BLOCKS_PER_SUB_CHUNK + 2];
+        payload[0] = header_32;
+        payload[HEADER_WORDS] = 1;
+        payload[HEADER_WORDS + BLOCKS_PER_SUB_CHUNK] = 10;
+        payload[HEADER_WORDS + BLOCKS_PER_SUB_CHUNK + 1] = 20;
+        assert_eq!(packed_payload_tint_index(&payload, 0, 0, 0), Some(20));
+        assert_eq!(packed_payload_tint_index(&payload, 0, 1, 0), Some(10));
+
+        let invalid = [33_u32 | (1_u32 << PALETTE_LEN_SHIFT), 0];
+        assert_eq!(packed_payload_tint_index(&invalid, 0, 0, 0), None);
     }
 }

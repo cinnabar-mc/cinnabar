@@ -25,7 +25,7 @@ fn painted(light: Option<f32>, control: &str, safe_area: SafeArea) -> Vec<UiNode
         .as_bytes(),
     );
     let mut screens = HudScreens::default();
-    let context = screens.context(&Context::desktop(), Default::default());
+    let context = screens.context(&Context::desktop(), Default::default(), 1.0);
     let data = screens.begin(None, &BTreeMap::new(), 1, engine.catalog());
     let font = fixture_font();
     let mut layouts = TextLayoutCache::new(32, 1024 * 1024);

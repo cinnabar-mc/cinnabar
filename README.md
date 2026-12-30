@@ -35,13 +35,16 @@ font. It discards the client archive and uses the bundled open font if the downl
 - **Stable:** [latest release](https://github.com/cinnabar-mc/cinnabar/releases/latest)
 - **Nightly:** daily builds of `main` for macOS, Windows and Linux ([nightly](https://github.com/cinnabar-mc/cinnabar/releases/tag/nightly))
 
+Android is supported today, experimentally: each release has an `arm64-v8a` APK for Android 8 or
+newer with Vulkan or OpenGL ES 3.2.
+
 Linux downloads include x86_64 and Raspberry Pi Linux (64-bit ARM). Raspberry Pi Linux targets
 64-bit Raspberry Pi OS Bookworm or newer, with Vulkan graphics drivers.
 
 The release notes explain how to open unsigned builds.
 No sound? See [docs/audio-troubleshooting.md](docs/audio-troubleshooting.md).
 
-On Windows, choose **Settings → Video → Display → Advanced → Graphics API → OpenGL** and restart to try
+On Windows, choose **Settings → Video → Display → Graphics API → OpenGL** and restart to try
 desktop OpenGL 4.3 or newer. Auto keeps the existing platform defaults. If the driver lacks
 required features, the saved choice falls back to Auto on startup. Set `WGPU_BACKEND=gl`
 to require OpenGL for a launch and report any startup failure instead.
@@ -88,6 +91,7 @@ Export uses an FFmpeg with the `libx264` encoder on `PATH` and saves a silent 30
 in the `replays` directory, at 1280×720 or 720×1280. Export in free camera mode holds the
 current shot. `cinnabar --replay <file.cnbrreplay>` opens a clip directly, and
 `--replay-export landscape` or `--replay-export portrait` exports its recorded view and exits.
+Give a size and rate for more, up to 1080p at 60 fps: `--replay-export 1080x1920@60`.
 
 ## What's different
 

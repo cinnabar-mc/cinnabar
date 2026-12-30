@@ -82,8 +82,9 @@ pub(super) struct MovementLerp {
 }
 
 impl MovementLerp {
-    /// Whether a frame retains this ease for replay. Bedrock retains one only while a full
-    /// default duration remains; replayed frames without one continue the live ease.
+    /// Whether every replay of a tick that started with this ease takes it up. Bedrock does so
+    /// only while a full default duration remains; a shorter one counts only for a replay that
+    /// starts at that tick.
     pub(super) fn is_retained(&self) -> bool {
         self.position.remaining >= client_world::ACTOR_INTERPOLATION_TICKS
     }
@@ -267,12 +268,8 @@ impl LocalPhysicsController {
         if self.state.is_none() {
             return false;
         }
-        let target = Vec3::new(
-            f64::from(network_position[0]),
-            f64::from(network_position[1] - PLAYER_NETWORK_OFFSET),
-            f64::from(network_position[2]),
-        );
-        if world.ensure_movement_origin(target).is_err() {
+        let [x, y, z] = network_position.map(f64::from);
+        if world.ensure_movement_origin(Vec3::new(x, y, z)).is_err() {
             return false;
         }
         self.apply_server_ground(on_ground);

@@ -235,6 +235,7 @@ fn matching_identity_uploads_acks_and_queues_direct_and_mdi_draws() {
                     has_transparent_liquid: false,
                     depth_liquid_range: None,
                     order_independent_liquid: false,
+                    water_sheet: None,
                     metadata_index: index as u32,
                 },
             )

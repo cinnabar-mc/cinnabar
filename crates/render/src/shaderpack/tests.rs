@@ -881,7 +881,8 @@ void main() {
 ";
 
 /// `dot` rounds like the reference OpenGL driver, `fma(a.y, b.y, a.x * b.x)`, so hash noise
-/// built on it matches Java Iris instead of the device's own `dot` rounding.
+/// built on it matches Java Iris instead of the device's own `dot` rounding. A DX12 GPU fails
+/// here if its driver leaves `mad` unfused.
 #[test]
 fn dot_rounds_like_the_reference_opengl_driver() {
     let Some(gpu) = gpu() else {

@@ -110,8 +110,7 @@ struct QueuedPhysicsSample {
     sampled_at: Option<Duration>,
     session_generation: u64,
     snapshot: PlayerAuthInputSnapshot,
-    /// Live pitch and yaw of a tick without terrain, whose snapshot keeps the body's.
-    waiting_facing: Option<[f32; 2]>,
+    waited_for_terrain: bool,
     displacement: [f32; 3],
     world_identity: WorldCollisionIdentity,
     evidence: PhysicsTickSampleEvidence,
@@ -185,6 +184,7 @@ struct ReleaseFence {
 struct StagedInput {
     next_tick_flags: PlayerInputFlags,
     next_tick_rotation: Option<(f32, f32)>,
+    next_tick_click_aim: Option<[f32; 2]>,
     emote_ticks: u32,
     /// The touch control mode's interaction model, reported while input is touch.
     touch_interaction_model: protocol::PlayerInteractionModel,
@@ -287,6 +287,7 @@ impl MovementTicker {
             staged: StagedInput {
                 next_tick_flags: PlayerInputFlags::NONE,
                 next_tick_rotation: None,
+                next_tick_click_aim: None,
                 emote_ticks: 0,
                 touch_interaction_model: protocol::PlayerInteractionModel::default(),
             },
@@ -410,14 +411,16 @@ impl MovementTicker {
         &mut self,
         completed: PhysicsMovementSample,
     ) -> Result<(), PhysicsAuthorityFault> {
-        self.enqueue_completed_physics_at(completed, None)
+        self.enqueue_completed_physics_at(completed, None, None)
     }
 
-    /// Retains the frame's sampling time with the completed tick through transport retries.
+    /// Retains the frame's sampling time and the aim it reports with the completed tick through
+    /// transport retries.
     fn enqueue_completed_physics_at(
         &mut self,
         completed: PhysicsMovementSample,
         sampled_at: Option<Duration>,
+        interaction_aim: Option<[f32; 3]>,
     ) -> Result<(), PhysicsAuthorityFault> {
         if !self.accepting_physics_admissions() {
             return Err(PhysicsAuthorityFault::Unauthorized);
@@ -457,7 +460,7 @@ impl MovementTicker {
             return Err(fault);
         }
         self.observe_admitted_tick_for_teleport_ack();
-        let snapshot = self.snapshot(&completed);
+        let snapshot = self.snapshot(&completed, interaction_aim);
         let jump_started = snapshot.flags.bits() & PlayerInputFlags::START_JUMPING.bits() != 0
             || completed.jump_repeated;
         let evidence = PhysicsTickSampleEvidence {
@@ -477,7 +480,7 @@ impl MovementTicker {
             sampled_at,
             session_generation: self.session_generation,
             snapshot,
-            waiting_facing: completed.input.terrain_wait.map(|wait| wait.facing),
+            waited_for_terrain: completed.input.terrain_wait.is_some(),
             displacement: completed.movement,
             world_identity: completed.world_identity,
             evidence,
@@ -512,7 +515,11 @@ impl MovementTicker {
         self.clear_pending_teleport_ack();
     }
 
-    fn snapshot(&mut self, sample: &PhysicsMovementSample) -> PlayerAuthInputSnapshot {
+    fn snapshot(
+        &mut self,
+        sample: &PhysicsMovementSample,
+        interaction_aim: Option<[f32; 3]>,
+    ) -> PlayerAuthInputSnapshot {
         let current_input = HeldInput::from(sample);
         // Samples carry right-positive x; the wire vectors are left-positive.
         let wire = |vector: [f32; 2]| [if vector[0] == 0.0 { 0.0 } else { -vector[0] }, vector[1]];
@@ -531,6 +538,12 @@ impl MovementTicker {
             .next_tick_rotation
             .take()
             .unwrap_or((sample.pitch, sample.yaw));
+        let interact_rotation = self
+            .staged
+            .next_tick_click_aim
+            .take()
+            .or_else(|| interaction_aim.and_then(interaction_rotation::from_direction))
+            .unwrap_or_else(|| interaction_rotation::from_facing(sample.live_facing()));
         let interaction_model = self.staged.touch_interaction_model;
         let snapshot = PlayerAuthInputSnapshot {
             tick: self.next_tick,
@@ -544,7 +557,7 @@ impl MovementTicker {
             yaw,
             head_yaw: sample.head_yaw,
             camera_orientation: sample.camera_orientation,
-            interact_rotation: interaction_rotation::from_facing(sample.live_facing()),
+            interact_rotation,
             flags: input_flags(sample, self.previous_input)
                 | Self::block_breaking_delay_flag(interaction_model)
                 | self.take_next_tick_flags()
@@ -802,6 +815,11 @@ impl MovementTicker {
     #[must_use]
     pub fn take_tick_evidence(&mut self) -> Vec<PhysicsTickEvidence> {
         self.queues.tick_evidence.drain(..).collect()
+    }
+
+    /// Releases admitted tick evidence without allocating a copy for a discarded batch.
+    pub fn discard_tick_evidence(&mut self) {
+        self.queues.tick_evidence.clear();
     }
 
     #[must_use]

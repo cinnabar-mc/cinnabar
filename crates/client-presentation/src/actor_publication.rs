@@ -10,6 +10,8 @@ mod commit;
 mod companions;
 pub(crate) mod fishing_line;
 mod flames;
+#[cfg(test)]
+mod folded_armour_tests;
 pub(crate) mod geometry;
 mod ground_effects;
 mod hand_frame;
@@ -78,6 +80,8 @@ pub struct ActorFrameInput {
     pub predicted_eye: Option<[f32; 3]>,
     pub predicted_feet: Option<[f32; 3]>,
     pub local_equipment: std::sync::Arc<crate::presentation::equipment::ActorEquipmentInput>,
+    /// The local use belongs to the off hand, so the main item stays idle.
+    pub uses_offhand: bool,
     /// Applied after the actor tick, so readiness poses the hand final preparation draws.
     /// Supplied only while that hand shows; see [`ActorFramePublication::shows_local_hand`].
     pub swing_progress: Option<LocalSwingFrame>,
@@ -388,7 +392,7 @@ pub fn prepare_actor_render_frame(
         bodies.local_runtime_id,
         local_visible || coverage_local,
         local,
-        bodies.remotes,
+        bodies.remotes.drain(..),
     );
     if let Some(stream) = stream {
         state.paintings.append(
@@ -477,6 +481,7 @@ pub fn prepare_actor_render_frame(
         bodies.java_posed,
         bodies.remote_skin_layers,
         bodies.remote_equipment,
+        bodies.remotes,
     );
     // Flame playback only advances on burning actors, and resets with the stream.
     if (needs.burning || stream.is_none())
@@ -620,7 +625,11 @@ pub fn prepare_actor_render_frame(
                 .append_models(&mut pending.batch, hand_light, (step.partial_tick, glint))
                 .then_some(fov)
         });
-    if params.hand_scene.model_layers() != model_fov {
+    let player_models = hand_source.as_ref().map_or(0, |source| source.models.len());
+    if params.hand_scene.model_layers() != model_fov
+        || params.hand_scene.player_model_count != player_models
+    {
+        params.hand_scene.player_model_count = player_models;
         params.hand_scene.set_model_layers(model_fov);
     }
     let retained_source = hand_keyed.as_ref().is_some_and(|keyed| keyed.retained);

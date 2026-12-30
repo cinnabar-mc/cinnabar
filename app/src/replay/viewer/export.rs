@@ -21,10 +21,10 @@ use bevy::{
     window::WindowCloseRequested,
 };
 use encoder::{Encoder, Progress};
-use launcher::replays::VideoFormat;
 use render_scene::{
     ChunkRenderQueue, PipelineWarmupReadiness, SCENE_COLOR_FORMAT, shaderpack::ShaderPackStatus,
 };
+use session_world::FatalError;
 use std::{
     path::PathBuf,
     sync::{
@@ -34,8 +34,6 @@ use std::{
     time::Duration,
 };
 
-const FPS: u32 = 30;
-const LANDSCAPE: [u32; 2] = [1280, 720];
 const TIMEOUT: Duration = Duration::from_secs(30);
 const CANCELLED: &str = "Video export cancelled";
 
@@ -96,15 +94,26 @@ pub(super) fn prepare_rendering(app: &mut App) {
         );
 }
 
-fn extract_export_warmup(mut commands: Commands, export: Extract<Res<VideoExport>>) {
+fn extract_export_warmup(
+    mut commands: Commands,
+    export: Extract<Res<VideoExport>>,
+    current: Option<ResMut<ExportWarmup>>,
+) {
     if let Some(run) = export.run.as_ref()
         && !run.rendered.load(Ordering::Acquire)
     {
+        if let Some(mut current) = current {
+            if current.target != run.target || !Arc::ptr_eq(&current.rendered, &run.rendered) {
+                current.target = run.target.clone();
+                current.rendered = Arc::clone(&run.rendered);
+            }
+            return;
+        }
         commands.insert_resource(ExportWarmup {
             target: run.target.clone(),
             rendered: Arc::clone(&run.rendered),
         });
-    } else {
+    } else if current.is_some() {
         commands.remove_resource::<ExportWarmup>();
     }
 }
@@ -167,10 +176,16 @@ fn advance(
         playback.exporting = false;
         playback.at = run.saved_playhead;
         playback.playing = run.saved_playing;
-        report(result, &mut playback, export.automatic, &mut exit);
+        report(
+            result,
+            &mut playback,
+            export.automatic,
+            &mut commands,
+            &mut exit,
+        );
         return;
     }
-    let Some(format) = playback.export_request else {
+    let Some(video) = playback.export_request else {
         return;
     };
     let stopped = failure
@@ -179,7 +194,13 @@ fn advance(
     if let Some(reason) = stopped {
         playback.export_request = None;
         export.announced = false;
-        report(Err(reason), &mut playback, export.automatic, &mut exit);
+        report(
+            Err(reason),
+            &mut playback,
+            export.automatic,
+            &mut commands,
+            &mut exit,
+        );
         return;
     }
     if !terrain.complete
@@ -200,21 +221,24 @@ fn advance(
     }
     export.announced = false;
     playback.export_request = None;
-    let size = match format {
-        VideoFormat::Landscape => LANDSCAPE,
-        VideoFormat::Portrait => [LANDSCAPE[1], LANDSCAPE[0]],
-    };
     let speed = SPEEDS[playback.speed];
-    let step = f64::from(speed) / f64::from(FPS);
-    let count = frame_count(playback.clip.duration(), speed);
-    let encoder = match Encoder::start(&export.directory, size, count) {
+    let step = f64::from(speed) / f64::from(video.fps);
+    let count = frame_count(playback.clip.duration(), speed, video.fps);
+    let encoder = match Encoder::start(&export.directory, video, count) {
         Ok(encoder) => encoder,
         Err(error) => {
-            report(Err(error), &mut playback, export.automatic, &mut exit);
+            report(
+                Err(error),
+                &mut playback,
+                export.automatic,
+                &mut commands,
+                &mut exit,
+            );
             return;
         }
     };
-    let mut image = Image::new_target_texture(size[0], size[1], SCENE_COLOR_FORMAT, None);
+    let mut image =
+        Image::new_target_texture(video.size[0], video.size[1], SCENE_COLOR_FORMAT, None);
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let image = images.add(image);
     let previous = std::mem::replace(&mut *target, RenderTarget::Image(image.clone().into()));
@@ -291,8 +315,8 @@ impl ExportRun {
     }
 }
 
-fn frame_count(duration: Duration, speed: f32) -> u32 {
-    let ticks = duration.as_nanos() * u128::from(FPS);
+fn frame_count(duration: Duration, speed: f32, fps: u32) -> u32 {
+    let ticks = duration.as_nanos() * u128::from(fps);
     let ticks_per_frame = Duration::from_secs(1).mul_f32(speed).as_nanos();
     ticks.div_ceil(ticks_per_frame).max(1) as u32
 }
@@ -301,6 +325,7 @@ fn report(
     result: Result<PathBuf, String>,
     playback: &mut Playback,
     automatic: bool,
+    commands: &mut Commands,
     exit: &mut MessageWriter<AppExit>,
 ) {
     let status = match result {
@@ -311,6 +336,10 @@ fn report(
         }
         Err(error) => {
             bevy::log::error!("Replay video: {error}");
+            if automatic {
+                // Without a cause, renderer recovery blames the graphics API for an early error exit.
+                commands.insert_resource(FatalError(Some(error.clone())));
+            }
             playback.message = Some(error);
             AppExit::error()
         }
@@ -321,18 +350,42 @@ fn report(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bevy::{
         prelude::{AssetEvent, Camera, PostUpdate, UVec2},
         render::{camera::camera_system, texture::ManualTextureViews},
         window::{PrimaryWindow, Window, WindowCreated, WindowResized, WindowScaleFactorChanged},
     };
+    use launcher::replays::{VideoFormat, VideoOutput};
 
     const WINDOW: UVec2 = UVec2::new(1600, 900);
 
-    fn export_app(directory: &std::path::Path, request: Option<VideoFormat>) -> (App, Entity) {
+    fn export_app(directory: &std::path::Path, request: Option<VideoOutput>) -> (App, Entity) {
         let mut app = App::new();
+        let camera = add_export(&mut app, directory, request);
+        (app, camera)
+    }
+
+    /// Adds an automatic export to `app` and cancels it while it prepares, by closing the window or
+    /// pressing Escape.
+    pub(crate) fn cancel_automatic_export(app: &mut App, directory: &std::path::Path, close: bool) {
+        let window = add_export(app, directory, Some(VideoFormat::Landscape.into()));
+        if close {
+            app.world_mut()
+                .write_message(WindowCloseRequested { window });
+        } else {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+        }
+    }
+
+    fn add_export(
+        app: &mut App,
+        directory: &std::path::Path,
+        request: Option<VideoOutput>,
+    ) -> Entity {
         app.insert_resource(Playback {
             export_request: request,
             ..super::super::tests::playback()
@@ -374,8 +427,8 @@ mod tests {
                 ..Default::default()
             },
         ));
-        install(&mut app, directory.to_owned(), request.is_some());
-        (app, camera)
+        install(app, directory.to_owned(), request.is_some());
+        camera
     }
 
     #[test]
@@ -391,7 +444,7 @@ mod tests {
             input.press(key);
             app.insert_resource(input);
             app.world_mut().resource_mut::<Playback>().export_request =
-                Some(VideoFormat::Landscape);
+                Some(VideoFormat::Landscape.into());
             app.update();
             assert!(app.world().resource::<VideoExport>().run.is_none());
             let playback = app.world().resource::<Playback>();
@@ -402,7 +455,7 @@ mod tests {
     #[test]
     fn closing_the_window_fails_an_unfinished_automatic_export() {
         let directory = tempfile::tempdir().unwrap();
-        for (request, fails) in [(Some(VideoFormat::Landscape), true), (None, false)] {
+        for (request, fails) in [(Some(VideoFormat::Landscape.into()), true), (None, false)] {
             let (mut app, camera) = export_app(directory.path(), request);
             app.update();
             assert!(app.should_exit().is_none());
@@ -420,7 +473,7 @@ mod tests {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
-        let (mut app, camera) = export_app(directory.path(), Some(VideoFormat::Portrait));
+        let (mut app, camera) = export_app(directory.path(), Some(VideoFormat::Portrait.into()));
         let saved_at = app.world().resource::<Playback>().at;
         app.insert_resource(ShaderPackStatus::Ready("pack".into()));
         app.update();
@@ -435,10 +488,7 @@ mod tests {
             let camera = app.world().get::<Camera>(camera).unwrap();
             camera.physical_target_size()
         };
-        assert_eq!(
-            view_size(&app),
-            Some(UVec2::new(LANDSCAPE[1], LANDSCAPE[0]))
-        );
+        assert_eq!(view_size(&app), Some(UVec2::new(720, 1280)));
         app.insert_resource(ShaderPackStatus::Failed {
             pack: "pack".into(),
             reason: "output allocation failed".into(),
@@ -467,12 +517,24 @@ mod tests {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
-        let (mut app, _) = export_app(directory.path(), Some(VideoFormat::Landscape));
+        for video in [
+            VideoFormat::Landscape.into(),
+            VideoOutput {
+                size: [1080, 1920],
+                fps: 60,
+            },
+        ] {
+            assert_frames_wait_for_their_pose(directory.path(), video);
+        }
+    }
+
+    fn assert_frames_wait_for_their_pose(directory: &std::path::Path, video: VideoOutput) {
+        let (mut app, _) = export_app(directory, Some(video));
         app.insert_resource(ShaderPackStatus::Ready("pack".into()));
         app.update();
         for frame in 0..3 {
             app.update();
-            let at = Duration::from_secs(1).mul_f64(f64::from(frame) / f64::from(FPS));
+            let at = Duration::from_secs(1).mul_f64(f64::from(frame) / f64::from(video.fps));
             assert_eq!(app.world().resource::<Playback>().at, at);
             let export = app.world().resource::<VideoExport>();
             let run = export.run.as_ref().unwrap();
@@ -484,7 +546,7 @@ mod tests {
             let export = app.world().resource::<VideoExport>();
             let encoder = &export.run.as_ref().unwrap().encoder;
             assert!(export.run.as_ref().unwrap().capture.is_some());
-            let pixels = vec![0; LANDSCAPE.into_iter().product::<u32>() as usize * 4];
+            let pixels = vec![0; video.size.into_iter().product::<u32>() as usize * 4];
             encoder.frames.send(Ok(pixels)).unwrap();
             test_time::eventually("encoded frame", || !encoder.progress.is_empty());
         }
@@ -492,9 +554,10 @@ mod tests {
 
     #[test]
     fn export_uses_a_frame_for_each_constant_rate_sample_before_the_end() {
-        assert_eq!(frame_count(Duration::ZERO, 1.0), 1);
-        assert_eq!(frame_count(Duration::from_millis(101), 1.0), 4);
-        assert_eq!(frame_count(Duration::from_millis(8300), 1.0), 249);
-        assert_eq!(frame_count(Duration::from_secs(30), 0.25), 3600);
+        assert_eq!(frame_count(Duration::ZERO, 1.0, 30), 1);
+        assert_eq!(frame_count(Duration::from_millis(101), 1.0, 30), 4);
+        assert_eq!(frame_count(Duration::from_millis(8300), 1.0, 30), 249);
+        assert_eq!(frame_count(Duration::from_millis(8300), 1.0, 60), 498);
+        assert_eq!(frame_count(Duration::from_secs(30), 0.25, 30), 3600);
     }
 }

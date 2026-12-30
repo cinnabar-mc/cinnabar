@@ -16,6 +16,7 @@ pub mod play;
 pub mod profile;
 pub mod profile_achievements;
 pub mod realm_membership;
+pub mod server_directory;
 pub mod server_list;
 pub mod settings_options;
 pub mod settings_sections;
@@ -103,6 +104,7 @@ pub enum MenuDialog {
     SettingsResetGroup(settings_options::SettingsGroup),
     /// Confirms replacing the settings with the checked file.
     SettingsImport,
+    SettingsRestart(settings_options::restart::RestartPrompt),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,6 +127,8 @@ pub enum MenuField {
     TouchLayoutCode,
     /// One command macro slot's command box.
     MacroCommand(usize),
+    /// The number typed into a slider's readout.
+    SettingValue(settings_options::SettingId),
 }
 
 /// A renderer or shader-pack choice; packs carry their list revision so stale picks miss.
@@ -153,6 +157,8 @@ pub enum MenuAction {
     Reconnect,
     SelectServerTab(MenuServerTab),
     ServerList(server_list::ServerListAction),
+    /// Moves a section one place past its listed neighbour.
+    StepServerGroup(server_list::ServerGroup, server_list::SectionStep),
     SelectProfileTab(ProfileTab),
     RefreshProfile,
     StartSignIn,
@@ -162,7 +168,7 @@ pub enum MenuAction {
     OpenSignInLink,
     PlayAddServer,
     PlaySaved(usize),
-    PlayFeatured(usize),
+    PlayCatalog(server_list::ServerRow),
     PlayRealm(usize),
     /// Opens or advances Realm membership through an invite link or code.
     RealmMembership(realm_membership::Action),
@@ -173,8 +179,8 @@ pub enum MenuAction {
     PlayFriend(usize),
     JoinSocialFriend(u64),
     PlayLan(usize),
-    ToggleFavorite(usize),
-    ToggleCatalogPin(usize),
+    /// Pins or unpins a server within its section.
+    ToggleServerPin(server_list::ServerRow),
     RemoveSavedDialog(usize),
     ConfirmRemoveSaved(usize),
     AddName,
@@ -208,6 +214,8 @@ pub enum MenuAction {
     SettingsSupport(settings_support::SupportAction),
     SettingsTransfer(settings_transfer::SettingsTransferAction),
     SettingsOption(u16, i32),
+    /// Presses a slider's readout, to type its value.
+    SettingsValue(settings_options::SettingId),
     /// Applies one graphics preset without changing personal video preferences.
     SettingsVideoPreset(settings_options::video_presets::VideoPreset),
     SettingsDropdown(u16),
@@ -220,8 +228,10 @@ pub enum MenuAction {
     SettingsResetGroup(settings_options::SettingsGroup),
     SettingsConfirmResetBindings(bool),
     SettingsConfirmResetGroup(settings_options::SettingsGroup),
+    /// Answers the bar that offers to undo the last reset.
+    SettingsUndoReset(settings_options::reset::UndoAction),
     SettingsResetChat,
-    SettingsAdvancedGraphics,
+    SettingsRestart(settings_options::restart::RestartAction),
     /// The OreUI renderer and shader-pack pickers.
     SelectRenderer(RendererChoice),
     /// Opens the Shaders settings tab from Video.
@@ -253,10 +263,8 @@ pub enum MenuAction {
     /// A press in Settings' Game section for the world being played.
     WorldSettings(crate::local_worlds::in_world::Action),
     SignOut,
-    /// Show a featured server in the Servers tab's info panel.
-    SelectFeatured(usize),
-    /// Show a saved server's details on the Servers tab.
-    SelectSaved(usize),
+    /// Show a server's details on the Servers tab.
+    SelectServer(server_list::ServerRow),
     ServerDetail(view::ServerDetailPart),
     /// Show a Realm's details on the Realms tab.
     SelectRealm(usize),

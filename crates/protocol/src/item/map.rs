@@ -14,6 +14,18 @@ pub fn item_map_id(extra_data: &[u8]) -> Option<i64> {
     map_id_from_decimal(payload.get(..length)?)
 }
 
+/// Root byte marking a map that shows players.
+pub(super) const DISPLAY_PLAYERS: &[u8] = b"map_display_players";
+
+/// Whether a filled or empty map's user data marks it as one that shows players.
+#[must_use]
+pub fn item_map_displays_players(extra_data: &[u8]) -> bool {
+    decode_extra_nbt(extra_data)
+        .and_then(|nbt| root_tag(&mut &*nbt, 1, DISPLAY_PLAYERS))
+        .and_then(|payload| payload.first())
+        .is_some_and(|&value| value != 0)
+}
+
 /// Parses a signed decimal prefix after ASCII whitespace, rejecting missing digits and overflow.
 /// Both inventory items and block-entity items use this map identity representation.
 #[must_use]
@@ -64,6 +76,23 @@ mod tests {
         let mut payload = (value.len() as u16).to_le_bytes().to_vec();
         payload.extend_from_slice(value);
         extra(8, &payload)
+    }
+
+    #[test]
+    fn only_a_set_byte_marks_a_map_that_shows_players() {
+        let marked = |tag: u8, value: &[u8]| {
+            let name = DISPLAY_PLAYERS;
+            let mut bytes = vec![255, 255, 1, 10, 0, 0, tag, name.len() as u8, 0];
+            bytes.extend_from_slice(name);
+            bytes.extend_from_slice(value);
+            bytes.push(0);
+            item_map_displays_players(&bytes)
+        };
+        assert!(marked(1, &[1]));
+        assert!(!marked(1, &[0]));
+        assert!(!marked(3, &1i32.to_le_bytes()));
+        assert!(!item_map_displays_players(&extra(4, &266i64.to_le_bytes())));
+        assert!(!item_map_displays_players(&[]));
     }
 
     #[test]

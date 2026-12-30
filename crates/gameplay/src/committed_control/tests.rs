@@ -105,9 +105,47 @@ fn a_spectator_game_mode_control_stops_item_use() {
 }
 
 #[test]
-fn dimension_observations_bracket_the_authoritative_snap_and_clear_old_speed() {
+fn a_dimension_change_keeps_the_ground_contact_until_the_first_tick() {
+    let position = [10.0, 80.0, 20.0];
+    for grounded in [false, true] {
+        let (mut movement, mut physics, mut effects, mut speed) = owners();
+        physics.reanchor_network_position([0.5, 72.0, 0.5], 100, grounded);
+        CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 1,
+            dimension_transfer_active: true,
+        }
+        .apply(
+            CommittedControlEvent::ChangeDimension {
+                sequence: 1,
+                change: protocol::ChangeDimensionEvent {
+                    dimension: 1,
+                    position,
+                    ..Default::default()
+                },
+                resolved: ResolvedServerPosition {
+                    position,
+                    surface_anchor: None,
+                },
+            },
+            &NoQueries,
+            |_| {},
+        );
+        assert_eq!(physics.network_position(), Some(position));
+        assert_eq!(physics.state().unwrap().on_ground, grounded);
+        assert_eq!(physics.state().unwrap().velocity, sim::Vec3::ZERO);
+    }
+}
+
+#[test]
+fn dimension_observations_bracket_the_authoritative_snap_and_keep_the_speed() {
     let (mut movement, mut physics, mut effects, mut speed) = owners();
     assert!(speed.apply(7, 1, 0, attribute(0.25, 0.25, None)));
+    let before = speed.current();
     let position = [10.0, 80.0, 20.0];
     let control = CommittedControlEvent::ChangeDimension {
         sequence: 1,
@@ -143,11 +181,121 @@ fn dimension_observations_bracket_the_authoritative_snap_and_clear_old_speed() {
         ControlObservation::Dimension,
         ControlObservation::Correction { outcome: PhysicsCorrectionOutcome::Snapped { .. }, position: target, .. },
     ] if *observed == control && *target == position));
-    assert_eq!(speed.current(), None);
+    assert!(before.is_some());
+    assert_eq!(speed.current(), before);
     assert_eq!(physics.network_position(), Some(position));
     assert_eq!(movement.completed_tick(), 100);
     assert!(movement.physics_is_authorized());
     assert!(movement.can_advance_physics_frame());
+}
+
+/// The server need not repeat a flag it sent right before the change, and the last one counts.
+#[test]
+fn flags_right_before_a_dimension_change_cross_it_with_the_player() {
+    let flags = |value| client_world::MovementFlagUpdate {
+        gliding: Some(value),
+        sprinting: Some(value),
+        ..Default::default()
+    };
+    let position = [10.0, 80.0, 20.0];
+    for (held, writes, crossed) in [
+        (true, &[false][..], false),
+        (false, &[true][..], true),
+        (false, &[true, false][..], false),
+        (true, &[false, true][..], true),
+    ] {
+        let (mut movement, mut physics, mut effects, mut speed) = owners();
+        physics.apply_server_movement_flags(0, flags(held));
+        physics.take_server_control_flags();
+        let writes = writes
+            .iter()
+            .map(|&value| CommittedControlEvent::LocalMovementFlags {
+                sequence: 1,
+                tick: 0,
+                flags: flags(value),
+                replacement: false,
+                dimensions: None,
+            });
+        let change = CommittedControlEvent::ChangeDimension {
+            sequence: 2,
+            change: protocol::ChangeDimensionEvent {
+                dimension: 1,
+                position,
+                ..Default::default()
+            },
+            resolved: ResolvedServerPosition {
+                position,
+                surface_anchor: None,
+            },
+        };
+        for control in writes.chain([change]) {
+            CommittedGameplayState {
+                movement: &mut movement,
+                physics: &mut physics,
+                effects: &mut effects,
+                speed: &mut speed,
+                session_generation: 7,
+                dimension: 1,
+                dimension_transfer_active: true,
+            }
+            .apply(control, &NoQueries, |_| {});
+        }
+        assert_eq!(physics.network_position(), Some(position));
+        assert_eq!(
+            physics.mode() == sim::MovementMode::Gliding,
+            crossed,
+            "held {held}"
+        );
+        let controls = physics.take_server_control_flags();
+        assert_eq!(
+            controls.and_then(|flags| flags.sprinting),
+            Some(crossed),
+            "held {held}"
+        );
+    }
+}
+
+/// The controls of one batch share the newest dimension, but each speed belongs to its own.
+#[test]
+fn a_speed_from_a_dimension_passed_in_one_batch_outlives_it() {
+    let (mut movement, mut physics, mut effects, mut speed) = owners();
+    let position = [10.0, 80.0, 20.0];
+    let change = |sequence, dimension| CommittedControlEvent::ChangeDimension {
+        sequence,
+        change: protocol::ChangeDimensionEvent {
+            dimension,
+            position,
+            ..Default::default()
+        },
+        resolved: ResolvedServerPosition {
+            position,
+            surface_anchor: None,
+        },
+    };
+    let faster = CommittedControlEvent::LocalMovementSpeed {
+        sequence: 2,
+        dimension: 1,
+        movement: Some(attribute(0.25, 0.25, None)),
+        movement_received: true,
+        replacement: false,
+        underwater: None,
+        lava: None,
+        modifiers: Default::default(),
+        tick: 0,
+    };
+    for control in [change(1, 1), faster, change(3, 2)] {
+        CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 2,
+            dimension_transfer_active: true,
+        }
+        .apply(control, &NoQueries, |_| {});
+    }
+    assert_eq!(speed.reported_current(), Some(0.25));
 }
 
 #[test]
@@ -444,6 +592,7 @@ fn a_delayed_speed_update_replays_nothing_by_itself() {
                 dimension: 0,
                 movement: Some(attribute(0.2, 0.2, None)),
                 movement_received: true,
+                replacement: false,
                 underwater,
                 lava: None,
                 modifiers: Default::default(),
@@ -456,6 +605,86 @@ fn a_delayed_speed_update_replays_nothing_by_itself() {
     };
     assert_eq!(replay_queries(None), 0);
     assert_eq!(replay_queries(Some(0.05)), 0);
+}
+
+/// Only a newest-tick speed change survives a rewind before the next tick.
+#[test]
+fn a_repeated_speed_counts_after_one_for_the_newest_tick() {
+    let run = |state: &mut CommittedGameplayState<'_>| {
+        let tick = std::time::Duration::from_millis(50);
+        let frame = state
+            .physics
+            .advance(tick, sim::MovementInput::default(), &OpenAir);
+        assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
+        for sample in frame.samples {
+            state.movement.enqueue_completed_physics(sample).unwrap();
+        }
+    };
+    let rewind = |state: &mut CommittedGameplayState<'_>| {
+        crate::movement::reconcile_timeline_rewind(state.movement, state.physics, 101, &OpenAir)
+            .unwrap();
+        state.physics.publish_replayed_movement_speed(state.speed);
+    };
+    let send = |state: &mut CommittedGameplayState<'_>, sequence, tick, attribute| {
+        state.apply(
+            CommittedControlEvent::LocalMovementSpeed {
+                sequence,
+                dimension: 0,
+                movement: Some(attribute),
+                movement_received: true,
+                replacement: false,
+                underwater: None,
+                lava: None,
+                modifiers: Default::default(),
+                tick,
+            },
+            &OpenAir,
+            |_| {},
+        );
+    };
+    let slow = attribute(f64::from(0.1_f32), 0.1, None);
+    let steady = attribute(f64::from(0.15_f32), 0.15, None);
+    let fast = attribute(f64::from(0.2_f32), 0.2, None);
+    for (stamp, expected) in [(104, slow), (105, steady)] {
+        let (mut movement, mut physics, mut effects, mut speed) = owners();
+        let mut state = CommittedGameplayState {
+            movement: &mut movement,
+            physics: &mut physics,
+            effects: &mut effects,
+            speed: &mut speed,
+            session_generation: 7,
+            dimension: 0,
+            dimension_transfer_active: false,
+        };
+        // Establish the join speed before ticking so the first stamped update
+        // records exact 0.1 rather than rounding from the 0.7 registered default.
+        send(&mut state, 1, 0, slow);
+        for _ in 0..4 {
+            run(&mut state);
+        }
+        send(&mut state, 2, 101, slow);
+        send(&mut state, 3, 103, steady);
+        rewind(&mut state);
+        assert!(state.physics.recorded_speed_matches(102, &slow));
+        assert_eq!(state.speed.current(), Some(steady.current));
+
+        send(&mut state, 4, stamp, fast);
+        assert_eq!(state.speed.current(), Some(fast.current));
+        assert_eq!(
+            state.physics.recorded_speed_matches(102, &slow),
+            stamp == 104
+        );
+        rewind(&mut state);
+        assert!(state.physics.recorded_speed_matches(102, &slow));
+        run(&mut state);
+        assert_eq!(state.speed.current(), Some(steady.current));
+        send(&mut state, 5, 102, slow);
+        assert_eq!(
+            state.speed.current(),
+            Some(expected.current),
+            "stamp {stamp}"
+        );
+    }
 }
 
 /// A Speed amplifier update refreshes the effective attribute without a sprint edge.

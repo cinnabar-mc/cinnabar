@@ -42,6 +42,10 @@ the index within the current modifier choices.
 The client offers a continuous 1–200% slider in one-percentage-point increments.
 The default is 100% of the viewport's optimal scale. A fixed command-line scale
 overrides the saved choice until the player changes or resets the modifier.
+The HUD uses the full range. OreUI keeps controls at least half native size and
+body text at least 16 physical pixels where the normal scale allows. Setup and
+crash windows use the same floor before fitting their panels to the window.
+
 The `gui_scale_percent` setting stores the percentage across window sizes.
 Legacy files keep their `gui_scale_offset` value until the player selects a new
 percentage. To fit login claims into vanilla's integer range, the client

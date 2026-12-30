@@ -11,6 +11,10 @@ impl ServerAtlas {
     /// no screen draws any more is neither polled nor kept alive by repeated frames.
     pub fn begin_frame(&mut self) {
         self.residency.frame_starts = Some([self.protected(), self.residency.clock + 1]);
+        if self.residency.yield_heads() {
+            self.dirty = true;
+            self.revision.bump();
+        }
         self.slots.begin_frame();
         self.decodes.deferred = false;
         self.downloads.untracked.set(false);
@@ -64,11 +68,13 @@ impl ServerAtlas {
     /// is waiting: a frame drawn without it may draw differently once it lands.
     /// A download a paint found still loading counts once it settles, ready or failed; one the
     /// paint could not track counts at once, so each frame asks again until it can be tracked.
-    /// A slot a shrunk image wants counts once a frame leaves it undrawn, as the next may take it.
+    /// A slot a shrunk image wants counts once a frame leaves it undrawn, as the next may take it,
+    /// and so does a page a portrait wants or must give up.
     pub fn completions_waiting(&self) -> bool {
         self.decodes.deferred
             || self.downloads.untracked.get()
             || self.decodes.jobs.completion_waiting()
+            || self.residency.heads_waiting()
             || self
                 .residency
                 .frame_starts

@@ -121,6 +121,7 @@ fn paint(
         &mut 0,
         TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.).unwrap(), Some(2)),
         [1280., 720.],
+        true,
     );
     ui::RetainedDraw::build(
         &nodes,

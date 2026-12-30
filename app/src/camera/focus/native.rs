@@ -4,6 +4,9 @@
 struct NativeFocus(usize);
 
 impl NativeFocus {
+    /// Driven windows still service paint, but must never release desktop capture.
+    const PAINT_ONLY: Self = Self(usize::MAX);
+
     /// Encodes the native activation, keyboard focus and visibility flags.
     fn new(active: bool, focused: bool, minimized: bool) -> Self {
         Self(usize::from(active) | (usize::from(focused) << 1) | (usize::from(minimized) << 2))
@@ -12,6 +15,15 @@ impl NativeFocus {
     /// Reports whether the native window can own desktop mouse input.
     fn available(self) -> bool {
         self.0 & 7 == 3
+    }
+
+    /// Returns new subclass data only when Windows needs a state update.
+    fn transition(mut self, bit: usize, enabled: bool) -> Option<(Self, bool)> {
+        if self.0 == Self::PAINT_ONLY.0 || (self.0 & bit != 0) == enabled {
+            return None;
+        }
+        let release = self.change(bit, enabled);
+        Some((self, release))
     }
 
     /// Releases once on loss, including when later notifications repeat that loss.
@@ -24,8 +36,6 @@ impl NativeFocus {
 
 #[cfg(all(windows, not(test)))]
 mod pointer_paint;
-#[cfg(all(windows, not(test)))]
-pub(super) use pointer_paint::install as install_pointer_paint;
 #[cfg(all(windows, not(test)))]
 mod raw_mouse;
 #[cfg(all(windows, not(test)))]
@@ -40,6 +50,20 @@ pub(super) use windows::install;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normal_resizes_and_duplicate_focus_events_need_no_subclass_write() {
+        let focus = NativeFocus::new(true, true, false);
+        assert!(focus.transition(4, false).is_none());
+        assert!(focus.transition(2, true).is_none());
+        let (minimized, release) = focus.transition(4, true).unwrap();
+        assert!(release);
+        assert!(minimized.transition(4, true).is_none());
+        let (restored, release) = minimized.transition(4, false).unwrap();
+        assert!(!release);
+        assert!(restored.available());
+        assert!(NativeFocus::PAINT_ONLY.transition(2, false).is_none());
+    }
 
     #[test]
     fn deactivation_releases_before_later_focus_loss() {

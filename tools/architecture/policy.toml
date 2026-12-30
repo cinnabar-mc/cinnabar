@@ -518,7 +518,7 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "video-encode"
 path = "crates/video-encode"
-allowed_dependencies = []
+allowed_dependencies = ["test-time"]
 
 [[crates]]
 name = "render-api"
@@ -615,8 +615,8 @@ forbidden_dependencies = ["asset-compiler"]
 [[crates]]
 name = "cinnabar-ios"
 path = "packaging/ios/client"
-allowed_dependencies = ["app", "diagnostics", "launcher", "shaderpack"]
-forbidden_dependencies = ["asset-compiler"]
+# iOS starts no other process, so this host alone links the compiler and hands it to `first-run`.
+allowed_dependencies = ["app", "asset-compiler", "assets", "diagnostics", "first-run", "launcher", "shaderpack", "test-time"]
 
 [[crates]]
 name = "sim"
@@ -1471,7 +1471,7 @@ literal = "target"
 reason = "Cargo compiler-artifact JSON field, independent of game identifiers."
 
 [[identifier_literal_exceptions]]
-path = "crates/oreui/src/settings/localization.rs"
+path = "crates/launcher/src/menu/settings_options/language.rs"
 literal = "fr"
 reason = "French locale prefix used to select settings translations, not a game identifier."
 
@@ -2288,3 +2288,8 @@ reason = "A door texture suffix in the existing provisional PBR name conversion.
 path = "tools/jsonui-editor/src/figma/convert/button.rs"
 literal = "locked"
 reason = "A button state name in the editor conversion contract, independent of pack asset identifiers."
+
+[[identifier_literal_exceptions]]
+path = "crates/mod-host/src/display.rs"
+literal = "tip"
+reason = "The mod API's name for the server's tip text row, independent of pack asset identifiers."

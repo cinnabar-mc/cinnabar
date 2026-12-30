@@ -239,6 +239,61 @@ fn a_second_exit_handoff_waits_for_the_first_and_never_starts_another_helper() {
     once_at_exit(done, || panic!("a finished handoff never runs again"));
 }
 
+/// The update helper starts the client itself, so relaunching too would open it twice.
+#[test]
+fn an_accepted_update_replaces_a_requested_relaunch() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let root = tempfile::tempdir().unwrap();
+    let state = |relaunch, ready: Option<Ready>, requested| {
+        let mut state = State::new();
+        state.updater = update_installer::lease::Updater::try_acquire(root.path()).ok();
+        assert!(state.updater.is_some());
+        (state.relaunch, state.ready, state.requested) = (relaunch, ready, requested);
+        state
+    };
+    assert!(matches!(
+        state(true, Some(ready(true)), true).exit_step(now),
+        ExitStep::Update(_)
+    ));
+    let mut on_quit = state(true, Some(ready(true)), false);
+    on_quit.preferences.install_on_quit = true;
+    assert!(matches!(on_quit.exit_step(now), ExitStep::Update(_)));
+    drop(on_quit);
+    for (offer, requested) in [
+        (None, false),
+        (Some(ready(true)), false),
+        (Some(ready(false)), true),
+    ] {
+        assert!(matches!(
+            state(true, offer.clone(), requested).exit_step(now),
+            ExitStep::Relaunch
+        ));
+        assert!(matches!(
+            state(false, offer, requested).exit_step(now),
+            ExitStep::Exit
+        ));
+    }
+    let mut passive = State::new();
+    passive.relaunch = true;
+    assert!(matches!(passive.exit_step(now), ExitStep::Relaunch));
+}
+
+/// The next client polls for the updater role only once a minute, so it must be free at launch.
+#[test]
+fn a_relaunch_hands_over_the_updater_role_before_the_next_client_starts() {
+    let root = tempfile::tempdir().unwrap();
+    let mut state = State::new();
+    let mut next = State::new();
+    assert!(state.tick(root.path(), 1));
+    assert!(!next.tick(root.path(), 1));
+    state.relaunch = true;
+    assert!(matches!(
+        state.exit_step(OffsetDateTime::UNIX_EPOCH),
+        ExitStep::Relaunch
+    ));
+    assert!(State::new().tick(root.path(), 1));
+}
+
 #[test]
 fn failed_helper_preparation_reopens_the_retained_client_once() {
     let mut restarted = 0;

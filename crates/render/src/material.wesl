@@ -129,24 +129,13 @@ fn texture_uv_scale(reference: u32) -> f32 {
     return exp2(-f32((reference >> GPU_TEXTURE_GRID_SHIFT) & TERRAIN_QUAD_SHIFT_MASK));
 }
 
-// Models scale their authored UV rectangle without repeating greedy cube coordinates.
-fn texture_model_uv(reference: u32, uv: vec2<f32>) -> vec2<f32> {
-    return uv * texture_uv_scale(reference);
-}
-
-// Greedy cube faces repeat each exposed rectangle across individual blocks.
-fn texture_cube_uv(reference: u32, uv: vec2<f32>) -> vec2<f32> {
-    let scale = texture_uv_scale(reference);
-    return select(uv, fract(uv), scale < 1.0) * scale;
-}
-
 // Array-layer expansion must not change the exposed rectangle's minification scale.
-fn texture_gradient_scale(reference: u32, page_dimensions: vec2<u32>) -> vec2<f32> {
+fn texture_gradient_scale(reference: u32, page_dimensions: vec2<u32>, uv_scale: f32) -> vec2<f32> {
     let encoded = vec2((reference >> GPU_TEXTURE_WIDTH_SHIFT) & GPU_TEXTURE_SIZE_EXPONENT_MASK,
         (reference >> GPU_TEXTURE_HEIGHT_SHIFT) & GPU_TEXTURE_SIZE_EXPONENT_MASK);
     let dimensions = select(vec2(1u) << (max(encoded, vec2(1u)) - vec2(1u)),
         page_dimensions, encoded == vec2(0u));
-    return vec2<f32>(dimensions) / vec2<f32>(page_dimensions) * texture_uv_scale(reference);
+    return vec2<f32>(dimensions) / vec2<f32>(page_dimensions) * uv_scale;
 }
 
 // Bits outside a reference's page and layer: a source size or UV grid unlike its page's.
@@ -158,19 +147,22 @@ struct TextureAddress {
     dy: vec2<f32>,
 }
 
-// A cube face's coordinates and gradients on `page`. Textures that fill their page need no
-// rescaling, so they skip the size query, which some GPUs run as another texture instruction.
-fn cube_texture_address(
+// Page-filling textures use their original gradients without a texture size query.
+// Only greedy cubes and water sheets repeat the exposed rectangle within each block.
+fn terrain_texture_address(
     page: texture_2d_array<f32>,
     reference: u32,
     uv: vec2<f32>,
     dx: vec2<f32>,
     dy: vec2<f32>,
+    greedy: bool,
 ) -> TextureAddress {
     var address = TextureAddress(uv, dx, dy);
     if ((reference & RESCALED_TEXTURE_BITS) != 0u) {
-        let scale = texture_gradient_scale(reference, textureDimensions(page, 0));
-        address = TextureAddress(texture_cube_uv(reference, uv), dx * scale, dy * scale);
+        let uv_scale = texture_uv_scale(reference);
+        let scale = texture_gradient_scale(reference, textureDimensions(page, 0), uv_scale);
+        let coordinate = select(uv, fract(uv), greedy && uv_scale < 1.0) * uv_scale;
+        address = TextureAddress(coordinate, dx * scale, dy * scale);
     }
     return address;
 }

@@ -274,7 +274,7 @@ fn metal_deferred_pass_markers_emit_readable_timestamps() {
     );
     let mapped = timestamps.slots[index]
         .buffer
-        .slice(..)
+        .slice(..2 * TIMESTAMP_BYTES)
         .get_mapped_range()
         .expect("readback buffer is mapped");
     let values: Vec<_> = mapped[..16]

@@ -325,6 +325,15 @@ impl MeasureCache {
         }
     }
 
+    /// Drops what the sprites of `tree`, the tree this cache measured, took from texture
+    /// metadata, so the next layout reads it again. Text stays measured.
+    pub fn forget_textures(&mut self, tree: &ResolvedControl) {
+        let mut dirty = Dirty::default();
+        if super::refresh::mark_sprites(tree, &mut dirty) {
+            self.forget(dirty);
+        }
+    }
+
     /// Controls the last layout placed rather than reused unchanged.
     pub fn placed(&self) -> usize {
         self.placements.placed_count()
@@ -368,7 +377,8 @@ impl MeasureCache {
         }
     }
 
-    /// Samples at `now` the size and offset animations the tree's last ungated layout showed.
+    /// Samples at `now` the size and offset animations the tree's last layout showed, except those
+    /// a gated one shows only in some hover, press or focus states.
     /// Returns whether one changed a length: the same tree must then be laid out again, placing
     /// only those controls, their ancestors and whatever they resize or move. Lengths that are
     /// not finite are ignored and add to `skipped`.
@@ -399,16 +409,23 @@ impl MeasureCache {
                 self.unmeasure(&unlogged);
             }
             self.begin_tick();
-            for (trail, program) in &mut programs {
+            programs.retain(|trail, program| {
+                if program.gated() {
+                    self.set_lengths(trail.iter().copied(), Lengths::default());
+                    self.geometry
+                        .undrive(*trail.last().expect("a trail starts at the root"));
+                    return false;
+                }
                 let first = program.authored();
                 let Some(lengths) = program.take() else {
-                    continue;
+                    return true;
                 };
                 if first {
                     self.geometry.drive(trail.iter().copied());
                 }
                 self.set_lengths(trail.iter().copied(), lengths);
-            }
+                true
+            });
         }
         self.placements.programs = programs;
         changed

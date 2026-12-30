@@ -76,18 +76,18 @@ pub use emit::{
     Draw, DrawNode, RectOut, SpriteFilter, SpriteQuad, SpriteRepeat, StateGate, TextAlign, UvRect,
     color_value, emit, emit_gated,
 };
-pub use env::Env;
+pub use env::{Env, FactoryVars};
 pub use expr::{AxisContext, Length, Resolved, Term, Unit, length_from_value, parse_length};
 pub use form::{
     ActionElement, ActionForm, BoundedCatalogLibrary, ButtonImage, CachedLibrary, CatalogLibrary,
     CustomElement, CustomForm, FormButton, FormModel, FormRender, FormTemplates, ModalForm,
     ResolveCache, bind_form, bind_form_over, form_context, form_data_source, form_factory_id,
     form_template, render_bound, render_bound_cached, render_bound_gated, render_bound_interactive,
-    render_form, render_form_with,
+    render_form, render_form_with, single_button_modal,
 };
 pub use hud::{
-    BossBar, ChatText, HudBindings, HudChanges, HudModel, HudSlot, HudTitle, Sidebar, Timed,
-    hud_clocks, hud_context, hud_data_source,
+    BossBar, ChatText, HudBindings, HudChanges, HudModel, HudSlot, HudText, HudTitle, Sidebar,
+    Timed, hud_clocks, hud_context, hud_data_source,
 };
 pub use input::{
     ControlSound, HitKind, HitRegion, InputComponent, InputMode, InputModeCondition, Mapping,

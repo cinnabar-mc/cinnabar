@@ -136,13 +136,13 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
     crate::game_frame::configure_world(app);
     crate::audio::configure(app);
     app.add_plugins(client_interaction::ClientInteractionPlugin)
-        .init_resource::<crate::melee::MeleeTarget>()
+        .init_session_resource::<crate::melee::MeleeTarget>()
         .init_session_resource::<client_presentation::server_camera::ServerCameraInstructions>()
         .init_resource::<client_presentation::local_player_camera_receipt::CameraPublicationAttempt>()
         .add_systems(
             Update,
             receive_network_events
-                .run_if(bevy::prelude::resource_exists::<client_interaction::movement::PhysicsCollisionRegistries>)
+                .in_set(authority::WorldIngress)
                 .before(drive_server_form_input)
                 .before(drain_inventory_authority)
                 .before(ClientFrameSet::Physics),
@@ -157,6 +157,7 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
         .add_systems(
             Update,
             crate::hotbar::flush_hotbar_selection
+                .in_set(client_interaction::UnorderedInput)
                 .in_set(client_state::ClientInteractionSet::HotbarSend)
                 .after(ClientFrameSet::SemanticFinalize)
                 .before(ClientFrameSet::ActorPreparation),
@@ -320,9 +321,8 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         && selected_assets.source == AssetPathSource::Default
     {
         concat!(
-            "load required menu assets (run `make assets` and packaging/ios/add-assets.py at this ",
-            "build's commit, then install the -assets.ipa or copy its assets to Documents/data ",
-            "as described in docs/ios.md)"
+            "load required menu assets (in the Files app, delete data/assets from Cinnabar's folder, ",
+            "then reopen the app to prepare them again)"
         )
     } else {
         "load required menu assets"
@@ -400,10 +400,10 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         None
     };
 
-    let client_random_id = connection_requested
+    let client_ids = connection_requested
         .then(|| launcher_host::client_random_id::load_for(&layout))
         .transpose()
-        .context("load persistent login client ID")?;
+        .context("load persistent login client IDs")?;
 
     // Validate local carriers before admitting a connection, including a cancelled launch.
     if let Some(address) = args.address.as_deref() {
@@ -541,6 +541,10 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         logging::add_default_plugins(&mut app, plugins)
     });
     render_setup::finish(&mut app)?;
+    let renderer_state = app
+        .world()
+        .get_resource::<RendererSelection>()
+        .map(|selection| selection.state);
     let (interface, world_preparation) = match direct_interface {
         Some(ready) => ready,
         None => render_setup::finish_prerequisite(
@@ -599,7 +603,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(
         SessionController::new(core_process)
             .with_blob_cache(startup_cache)
-            .with_client_random_id(client_random_id)
+            .with_client_ids(client_ids)
             .with_startup_endpoint(
                 connection_requested.then_some(socket_dir),
                 args.address.as_deref(),
@@ -641,7 +645,14 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         PhysicsAuthorityGate::ProductionEnabled
     })
     .insert_resource(local_player_skin)
-    .insert_resource(menu.with_vsync_override(vsync_override))
+    .insert_resource(
+        menu.with_vsync_override(vsync_override)
+            .with_renderer_state(renderer_state)
+            .with_capture_disabled(
+                std::env::var_os(client_session::markers::PACKET_CAPTURE)
+                    .is_some_and(|value| value == "0"),
+            ),
+    )
     .insert_resource(audio_engine)
     .insert_non_send(audio_device)
     .insert_resource(LocalPhysicsController::default())

@@ -7,7 +7,10 @@ use super::super::{UiPresentationError, UiPresentationRuntime};
 use crate::ui_runtime::UiRuntime;
 use ui_engine::engine::screen::PaintFrame;
 use ui_engine::text_metrics::TextMetrics;
-use ui_screens::player_list::PlayerList;
+use ui_screens::{
+    contributor_badge,
+    player_list::{Badge, PlayerList},
+};
 
 impl UiPresentationRuntime {
     /// Releases previous-session skin handles and their prepared atlas sources.
@@ -73,13 +76,21 @@ impl UiPresentationRuntime {
             next,
             renderers: &mut [],
         };
+        let rows = runtime.session.player_roster.rows();
+        if PlayerList::shown(rows)
+            .iter()
+            .any(|row| row.badge == Some(Badge::Contributor))
+        {
+            let step = self
+                .time
+                .clock
+                .steps_until(0, contributor_badge::STEP_MILLIS, |step| {
+                    Some(contributor_badge::next_change(step))
+                });
+            list.set_badge_frame(contributor_badge::frame(step));
+        }
         list.set_header(runtime.session.player_roster.level_name());
-        list.paint(
-            renderer,
-            runtime.session.player_roster.rows(),
-            &mut paint_frame,
-            available_y,
-        )?;
+        list.paint(renderer, rows, &mut paint_frame, available_y)?;
         self.projections.player_list_painted = true;
         Ok(())
     }

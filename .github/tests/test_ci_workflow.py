@@ -16,16 +16,16 @@ CACHE_WORKFLOW = WORKFLOW.with_name("ci-cache.yml")
 CANCEL_WORKFLOW = WORKFLOW.with_name("ci-cancel.yml")
 
 
-def jobs():
+def jobs(workflow=WORKFLOW):
     """Return each job's own lines by job id."""
-    body = WORKFLOW.read_text().split("\njobs:\n", 1)[1]
+    body = workflow.read_text().split("\njobs:\n", 1)[1]
     parts = re.split(r"^  ([\w-]+):\n", body, flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2]))
 
 
-def step(job, command):
+def step(job, command, workflow=WORKFLOW):
     """Return the lines of the job's only step whose definition contains `command`."""
-    [found] = [lines for lines in re.split(r"^      - ", jobs()[job], flags=re.MULTILINE)[1:] if command in lines]
+    [found] = [lines for lines in re.split(r"^      - ", jobs(workflow)[job], flags=re.MULTILINE)[1:] if command in lines]
     return found
 
 
@@ -112,6 +112,29 @@ class GuardrailTests(unittest.TestCase):
         """Each job in a chain waits for its own runner, which can take longer than the job."""
         self.assertNotRegex(jobs()["preflight"], r"(?m)^    needs:")
 
+    def test_preflight_warms_the_same_lean_planner_it_runs(self):
+        """A default devtool build pulls client dependencies into the preflight cache."""
+        planner = ["-p", "devtool", "--no-default-features"]
+        [used] = re.findall(r"cargo run (.+?) -- ci-plan --base", jobs()["preflight"])
+        self.assertCountEqual(used.split(), [*planner, "--locked"])
+        [builds] = re.findall(
+            r"^          - lane: preflight-ci\n            builds: \|\n((?:(?: {0,14}\n)* {14}.+\n)+)",
+            CACHE_WORKFLOW.read_text(), re.MULTILINE,
+        )
+        self.assertCountEqual(
+            [sorted(line.split()) for line in builds.splitlines()],
+            [sorted(planner), ["-p", "architecture"]],
+        )
+
+    def test_budget_runner_build_skips_client_tools(self):
+        """A client change should not force the budget runner to rebuild client dependencies."""
+        build = step("perf-budgets", "Build the budget runner")
+        [flags] = re.findall(r"^        run: cargo build (.+)$", build, re.MULTILINE)
+        self.assertCountEqual(flags.split(), ["-p", "devtool", "--no-default-features", "--locked"])
+        check = step("perf-budgets", "Check performance budgets")
+        [command] = [line.strip() for line in check.splitlines() if "instruction-budgets" in line]
+        self.assertEqual(command, 'target/debug/devtool instruction-budgets "${args[@]}"')
+
     def test_linux_go_tests_always_use_the_race_detector(self):
         """A race found only after a merge would reach main first."""
         lines = jobs()["go"]
@@ -140,22 +163,84 @@ class GuardrailTests(unittest.TestCase):
 
     def test_small_cache_lanes_are_saved_budgeted_and_awaited(self):
         """A lane nobody saves leaves its job building cold; an unawaited one is never retried."""
-        used = {lane for name in ("preflight", "go") for lane in re.findall(r"^          lane: (\S+)$", jobs()[name], re.MULTILINE)}
+        used = {lane for name in ("preflight", "browser", "go")
+                for lane in re.findall(r"^          lane: (\S+)$", jobs()[name], re.MULTILINE)}
         saved = set(re.findall(r"^          - lane: (\S+)$", CACHE_WORKFLOW.read_text(), re.MULTILINE))
         self.assertTrue(used)
         self.assertEqual(saved, used)
+        restore = step("lanes", "id: rust-cache", CACHE_WORKFLOW)
+        save = step("lanes", "name: Save ${{ matrix.lane }} build cache", CACHE_WORKFLOW)
+        for action in (restore, save):
+            self.assertIn("\n          lane: ${{ matrix.lane }}\n", action)
+        self.assertIn("\n          phase: save\n", save)
+        for field in ("key", "bucket", "paths"):
+            self.assertIn("\n          " + field + ": ${{ steps.rust-cache.outputs." + field + " }}\n", save)
+        self.assertIn("\n          cargo-messages: ${{ format('{0}/cargo-units.jsonl', runner.temp) }}\n", save)
         budgets = json.loads((WORKFLOW.parents[1] / "actions/build-cache/budgets.json").read_text())["artifact"]
         plan = (WORKFLOW.parents[1] / "scripts/ci_cache_plan.py").read_text()
         for lane in used:
             self.assertIn(f"build-v1-rust-Linux-X64-{lane}-", budgets)
             self.assertIn(f'"Save {lane} build cache": "build-v1-rust-Linux-X64-{lane}-"', plan)
 
+    def test_browser_cache_includes_the_checked_target(self):
+        """Every runtime job must enforce check-web and restore the same builds the cache writer runs."""
+        def options(args):
+            """Keep each option with its value while allowing Cargo options to change order."""
+            tokens = iter(args)
+            return [(arg, next(tokens, None) if arg in ("-p", "--target", "--message-format") else None)
+                    for arg in tokens]
+
+        browser = jobs()["browser"]
+        self.assertIn("\n    if: needs.changes.outputs.run == 'true' && needs.changes.outputs.runtime == 'true'\n", browser)
+        [target] = re.findall(r"^          targets: (\S+)$", browser, re.MULTILINE)
+        native = ["-p", "devtool"]
+        consumer = step("browser", "run: cargo ")
+        self.assertNotRegex(consumer, r"(?m)^ +(?:if|continue-on-error):")
+        [command] = re.findall(r"^        run: (.+)$", consumer, re.MULTILINE)
+        args = command.split()
+        self.assertEqual(args[:2] + args[-2:], ["cargo", "run", "--", "check-web"])
+        self.assertCountEqual(options(args[2:-2]), options([*native, "--locked"]))
+
+        restore = step("browser", "Restore Rust build cache")
+        self.assertIn("\n          lane: browser-ci\n", restore)
+        self.assertIn(f"\n          cargo-outputs: {target}/debug\n", restore)
+        restore = step("lanes", "id: rust-cache", CACHE_WORKFLOW)
+        self.assertIn("\n          cargo-outputs: ${{ matrix.target && format('{0}/debug', matrix.target) || '' }}\n", restore)
+        self.assertIn("\n          targets: ${{ matrix.target }}\n", step("lanes", "rust-toolchain@", CACHE_WORKFLOW))
+        matrix = jobs(CACHE_WORKFLOW)["lanes"].split("\n    steps:\n", 1)[0]
+        [lane] = [row for row in matrix.split("\n          - lane: ") if row.startswith("browser-ci\n")]
+        [warmed] = re.findall(r"^            target: (\S+)$", lane, re.MULTILINE)
+        [builds] = re.findall(r"^            builds: \|\n((?:(?: {0,14}\n)* {14}.+\n)+)", lane + "\n", re.MULTILINE)
+        self.assertEqual(warmed, target)
+
+        # Record the real shell arguments in place of Cargo, including where each build writes its units.
+        build = step("lanes", "cargo build ", CACHE_WORKFLOW)
+        self.assertIn("\n          BUILDS: ${{ matrix.builds }}\n", build)
+        check = step("lanes", "cargo check ", CACHE_WORKFLOW)
+        self.assertIn("\n        if: matrix.lane == 'browser-ci'\n", check)
+        scripts = [textwrap.dedent(build.split("run: |\n", 1)[1]),
+                   " ".join(check.split("run: >-\n", 1)[1].splitlines()).replace("${{ matrix.target }}", warmed)]
+        flags = ["--locked", "--message-format", "json-render-diagnostics"]
+        crates = [tomllib.loads(path.read_text())["package"]["name"]
+                  for path in sorted(WORKFLOW.parents[2].glob("web/*/Cargo.toml"))]
+        libraries = [arg for crate in crates for arg in ("-p", crate)]
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"BUILDS": textwrap.dedent(builds), "RUNNER_TEMP": directory}
+            recorder = 'PATH="$RUNNER_TEMP"\ncargo() { printf "%s\\0" "$@"; echo; }\n'
+            for script in scripts:
+                subprocess.run(["bash", "-eu", "-c", recorder + script], env=env, check=True)
+            lines = Path(directory, "cargo-units.jsonl").read_text().splitlines()
+        calls = [line.removesuffix("\0").split("\0") for line in lines]
+        self.assertEqual([call[0] for call in calls], ["build", "check"])
+        self.assertCountEqual(options(calls[0][1:]), options([*native, *flags]))
+        self.assertCountEqual(options(calls[1][1:]), options(["--lib", "--target", target, *libraries, *flags]))
+
     def test_awaited_caches_are_budgeted_artifacts(self):
         """The plan looks for these among the artifacts; a renamed or moved one would be rebuilt every hour."""
         budgets = json.loads((WORKFLOW.parents[1] / "actions/build-cache/budgets.json").read_text())["artifact"]
         plan = (WORKFLOW.parents[1] / "scripts/ci_cache_plan.py").read_text()
         awaited = re.findall(r'^    "Save .* build cache": "(.+)",$', plan, re.MULTILINE)
-        self.assertEqual(len(awaited), 4)
+        self.assertEqual(len(awaited), 5)
         self.assertLessEqual(set(awaited), budgets.keys())
 
     def test_failed_cache_saves_fail_their_job(self):

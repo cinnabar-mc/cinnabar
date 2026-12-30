@@ -69,6 +69,7 @@ fn allocation(
         has_transparent_liquid: false,
         depth_liquid_range: some(liquids, liquid / 4..liquid / 4 + liquids),
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: address,
     }
 }

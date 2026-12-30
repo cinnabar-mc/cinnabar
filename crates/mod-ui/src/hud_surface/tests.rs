@@ -983,3 +983,64 @@ fn replacing_the_last_item_with_its_index_removes_cached_artwork() {
         "the obsolete item artwork must disappear"
     );
 }
+
+#[test]
+fn player_heads_share_images_replay_replace_and_disappear() {
+    let mut harness = Harness::new();
+    let mut ui = ModUi::default();
+    let mut hud = surface(json!({"#face":{"player_head":7}}));
+    Arc::make_mut(&mut hud).document = json!({"namespace":"hud","root":{
+        "type":"image","texture":"","size":[16,16],"alpha":0.5,
+        "bindings":[{"binding_name":"#face","binding_name_override":"#texture"}]
+    }})
+    .to_string();
+    hud.validate_hud().unwrap();
+    publish(&mut ui, &[(OWNER, 1, &hud), (OTHER, 1, &hud)]);
+    let image = |shade| {
+        render_model::UiTexturePage::owned([8; 2], [shade, 0, 0, 255].repeat(64).into()).unwrap()
+    };
+    let first = image(200);
+    let second = image(50);
+    let mut paint = |ui: &mut ModUi, face: Option<&render_model::UiTexturePage>| {
+        let changed = ui.set_player_heads(|id| {
+            assert_eq!(id, 7);
+            face
+        });
+        ui.prepare_player_heads(&harness.engine);
+        harness.paint(ui, false);
+        (
+            changed,
+            harness
+                .nodes
+                .iter()
+                .filter(|node| matches!(node.visual(), ui::UiVisual::Sprite { .. }))
+                .count(),
+        )
+    };
+    assert_eq!(paint(&mut ui, None), (false, 0));
+    assert_eq!(paint(&mut ui, Some(&first)), (true, 2));
+    let paints = ui.hud_surface_paints(OWNER);
+    assert_eq!(paint(&mut ui, Some(&first)), (false, 2));
+    assert_eq!(ui.hud_surface_paints(OWNER), paints);
+    assert_eq!(paint(&mut ui, Some(&second)), (true, 2));
+    assert_eq!(paint(&mut ui, None), (true, 0));
+    let mut panel = crate::test_support::sample_panel();
+    panel.controls.clear();
+    panel.surface = (*hud).clone();
+    ui.set_mod_panel(OWNER, Some(&panel)).unwrap();
+    ui.set_mod_panel_open(true);
+    ui.set_mod_panel_actor_authority(ActorAuthority {
+        players: true,
+        entities: false,
+    });
+    publish(&mut ui, &[]);
+    assert!(ui.set_player_heads(|_| Some(&first)));
+    ui.prepare_player_heads(&harness.engine);
+    harness.paint(&mut ui, true);
+    assert!(!harness.painted().is_empty());
+    ui.set_mod_panel_actor_authority(ActorAuthority::default());
+    assert!(ui.set_player_heads(|_| Some(&first)));
+    ui.prepare_player_heads(&harness.engine);
+    harness.paint(&mut ui, true);
+    assert!(harness.painted().is_empty());
+}

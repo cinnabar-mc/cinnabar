@@ -1,4 +1,4 @@
-use bevy::prelude::IntoScheduleConfigs;
+use bevy::prelude::{DetectChanges, DetectChangesMut, IntoScheduleConfigs};
 use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use std::path::PathBuf;
@@ -100,7 +100,7 @@ pub(crate) fn configure(app: &mut App) {
     app.add_systems(
         Update,
         (
-            super::drawing::present,
+            super::drawing::present.run_if(drawing_due),
             crate::modding::anchors::publish_frame,
             crate::modding::block_geometry::prepare,
         )
@@ -128,12 +128,80 @@ pub(crate) fn configure(app: &mut App) {
                 drive.before(client_state::ExperienceInputSet),
                 modal_hotbar.before(client_state::ExperienceInputSet),
                 present_media.after(client_state::ExperienceInputSet),
+                super::drawing::publish_environment,
             )
                 .chain()
+                .run_if(experience_due)
                 .before(ClientFrameSet::SemanticSample)
                 .after(ClientFrameSet::RawInput)
                 .after(crate::runtime::world::drain_committed_ui_before_authority),
         );
+}
+
+/// Publish one empty contribution when the last live client part disappears.
+fn drawing_due(service: Res<ExperienceService>, mut idle: bevy::prelude::Local<bool>) -> bool {
+    let absent = service.live.is_none();
+    !std::mem::replace(&mut *idle, absent) || !absent
+}
+
+/// A quiet service still runs once to revoke the transport and clear input and media.
+/// Buffered events wake the readers so none can replay when a later offer arrives.
+#[allow(clippy::too_many_arguments)]
+fn experience_due(
+    service: Res<ExperienceService>,
+    runtime: Res<UiRuntimeResource>,
+    presentation: Res<UiPresentationResource>,
+    network: Res<NetworkHandle<PackApplication>>,
+    world: Res<session_world::ClientWorld>,
+    fatal: Res<session_world::FatalError>,
+    ownership: Res<client_state::ConsentInput>,
+    keyboard: Res<bevy::prelude::Messages<bevy::input::keyboard::KeyboardInput>>,
+    buttons: Res<bevy::prelude::Messages<bevy::input::mouse::MouseButtonInput>>,
+    wheel: Res<bevy::prelude::Messages<bevy::input::mouse::MouseWheel>>,
+    media: Option<Res<render_scene::MediaScreenScene>>,
+    mut settled: bevy::prelude::Local<bool>,
+) -> bool {
+    let idle = service.idle(&runtime, &presentation, &network, &world, &fatal);
+    !std::mem::replace(&mut *settled, idle)
+        || !idle
+        || ownership.0
+        || service.hotbar.is_some()
+        || !keyboard.is_empty()
+        || !buttons.is_empty()
+        || !wheel.is_empty()
+        || media.is_some_and(|scene| !scene.screens.is_empty())
+}
+
+impl ExperienceService {
+    /// True only while the session has no negotiation, pending work or contributed surfaces.
+    fn idle(
+        &self,
+        runtime: &UiRuntimeResource,
+        presentation: &UiPresentationResource,
+        network: &NetworkHandle<PackApplication>,
+        world: &session_world::ClientWorld,
+        fatal: &session_world::FatalError,
+    ) -> bool {
+        let idle = &runtime.session.experiences;
+        let inactive = match idle.session.state {
+            State::Inert => {
+                fatal.0.is_none()
+                    && world.connection.transfer_notice.is_none()
+                    && !network.experience_failed()
+            }
+            State::Disabled => true,
+            _ => false,
+        };
+        inactive
+            && self.generation == runtime.session_id()
+            && self.live.is_none()
+            && self.download.is_none()
+            && (idle.handled_marker || idle.marker.is_none())
+            && !idle.active
+            && idle.incoming.is_empty()
+            && !idle.session.outbound_pending()
+            && !presentation.mod_ui().has_experience_surfaces()
+    }
 }
 
 /// Hands the session's items to the client parts when one may read them.
@@ -198,7 +266,7 @@ fn drive(
     network: Res<NetworkHandle<PackApplication>>,
     drawing: super::drawing::Frame,
     fatal_error: Res<session_world::FatalError>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    windows: Query<bevy::prelude::Ref<Window>, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut ownership: ResMut<client_state::ConsentInput>,
@@ -214,26 +282,7 @@ fn drive(
     let generation = runtime.session_id();
     // Without an experience, every step below changes nothing but these: skip it so an idle
     // frame leaves the UI runtime and presentation unchanged for the UI frame's revision.
-    let idle = &runtime.session.experiences;
-    let idle_state = match idle.session.state {
-        State::Inert => {
-            !(fatal_error.0.is_some()
-                || world.connection.transfer_notice.is_some()
-                || network.experience_failed())
-        }
-        State::Disabled => true,
-        _ => false,
-    };
-    if idle_state
-        && service.generation == generation
-        && service.live.is_none()
-        && service.download.is_none()
-        && (idle.handled_marker || idle.marker.is_none())
-        && !idle.active
-        && idle.incoming.is_empty()
-        && !idle.session.outbound_pending()
-        && !presentation.mod_ui().has_experience_surfaces()
-    {
+    if service.idle(&runtime, &presentation, &network, world, &fatal_error) {
         service.hotbar = None;
         wheel.clear();
         buttons.clear();
@@ -242,10 +291,17 @@ fn drive(
         network.set_experience_enabled(false);
         return;
     }
-    let extension = &mut runtime.session.experiences;
+    // Network writers already mark incoming negotiation and notice changes. Polling the
+    // helper and advancing the expiry clock alone must not invalidate a captured HUD.
+    let received = runtime.is_changed();
+    let extension = &mut runtime.bypass_change_detection().session.experiences;
+    let before = experience_state(extension);
+    let previous_labels = service.live.as_ref().map(super::live::Live::labels);
     if service.generation != generation {
         service.generation = generation;
-        let _ = presentation.mod_ui_mut().set_experience_chrome(None, false);
+        if presentation.mod_ui().has_experience_chrome() {
+            let _ = presentation.mod_ui_mut().set_experience_chrome(None, false);
+        }
     }
     if fatal_error.0.is_some()
         || world.connection.transfer_notice.is_some()
@@ -297,10 +353,14 @@ fn drive(
         .session
         .tick(client_ui::experience_session::unix_seconds(), now_ms);
     let (text, wants_prompt) = chrome(&extension.session);
-    if presentation
-        .mod_ui_mut()
-        .set_experience_chrome(text.as_deref(), wants_prompt)
-        .is_err()
+    let install = presentation.mod_ui().has_experience_chrome() != text.is_some()
+        || presentation.mod_ui().experience_prompt_requested() != wants_prompt
+        || (text.is_some() && (received || before != experience_state(extension)));
+    if install
+        && presentation
+            .mod_ui_mut()
+            .set_experience_chrome(text.as_deref(), wants_prompt)
+            .is_err()
     {
         extension.session.disable();
     }
@@ -312,6 +372,7 @@ fn drive(
         .sum();
     let window = windows.single().ok();
     let cursor = window
+        .as_deref()
         .and_then(Window::cursor_position)
         .map(|point| point.to_array());
     if prompt {
@@ -323,10 +384,15 @@ fn drive(
         } else {
             0.0
         };
-        presentation
-            .mod_ui_mut()
-            .scroll_experience(pages + wheel_delta);
-        presentation.mod_ui_mut().hover_experience(cursor);
+        if pages + wheel_delta != 0.0 {
+            presentation
+                .mod_ui_mut()
+                .scroll_experience(pages + wheel_delta);
+        }
+        // Keep hover live over a drawn prompt and clear it on pointer departure.
+        if cursor.is_some() || window.as_ref().is_none_or(|window| window.is_changed()) {
+            presentation.mod_ui_mut().hover_experience(cursor);
+        }
     }
     let approval_ready = presentation.mod_ui().experience_approval_ready();
     let focused = driven.is_some()
@@ -502,19 +568,10 @@ fn drive(
         service.live = None;
         bevy::log::warn!(%error, "server experience runtime disabled");
     }
-    let (text, prompt) = chrome(&extension.session);
-    if let Err(error) = presentation
-        .mod_ui_mut()
-        .set_experience_chrome(text.as_deref(), prompt)
-    {
-        extension.session.disable();
-        bevy::log::warn!(%error, "server experience trusted UI unavailable");
-    }
-    let labels = service.live.as_ref().map(super::live::Live::labels);
-    presentation
-        .mod_ui_mut()
-        .set_experience_labels(labels.as_deref().unwrap_or_default());
-    presentation.set_experience_modal(service.live.as_ref().and_then(super::live::Live::modal));
+    follow_modal(
+        &mut presentation,
+        service.live.as_ref().and_then(super::live::Live::modal),
+    );
     if let Some(error) = presentation.mod_ui().experience_modal_failure() {
         bevy::log::warn!(%error, "client part screen rejected");
         if let Some(live) = service.live.as_mut()
@@ -526,12 +583,64 @@ fn drive(
         }
         presentation.set_experience_modal(service.live.as_ref().and_then(super::live::Live::modal));
     }
+    let (updated, prompt) = chrome(&extension.session);
+    let chrome_changed = updated != text || prompt != wants_prompt;
+    if chrome_changed
+        && let Err(error) = presentation
+            .mod_ui_mut()
+            .set_experience_chrome(updated.as_deref(), prompt)
+    {
+        extension.session.disable();
+        bevy::log::warn!(%error, "server experience trusted UI unavailable");
+    }
+    let labels = service.live.as_ref().map(super::live::Live::labels);
+    if updated.is_some() && (install || chrome_changed || labels != previous_labels) {
+        presentation
+            .mod_ui_mut()
+            .set_experience_labels(labels.as_deref().unwrap_or_default());
+    }
     if matches!(extension.session.state, State::Disabled) {
         network.set_experience_enabled(false);
         service.download = None;
         service.live = None;
         extension.active = false;
     }
+    if chrome_changed || before != experience_state(extension) {
+        runtime.set_changed();
+    }
+}
+
+/// The session facts that polling, consuming ingress or answering an offer can change.
+fn experience_state(
+    extension: &client_ui::experience_session::ExperienceSession,
+) -> (std::mem::Discriminant<State>, bool, bool, usize, bool) {
+    (
+        std::mem::discriminant(&extension.session.state),
+        extension.active,
+        extension.handled_marker,
+        extension.incoming.len(),
+        extension.session.outbound_pending(),
+    )
+}
+
+/// Retain closed catalogs without waking the HUD. Open templates can change any bound data.
+fn follow_modal(
+    presentation: &mut ResMut<UiPresentationResource>,
+    modal: Option<mod_ui::experience_modal::ExperienceModal<'_>>,
+) {
+    let ui = presentation.mod_ui();
+    if modal.is_none() && !ui.has_experience_modal() {
+        return;
+    }
+    let changed = ui.experience_modal_open()
+        || modal
+            .as_ref()
+            .is_some_and(|next| next.modal.template.is_some())
+        || ui.has_experience_modal() != modal.is_some();
+    client_shell::ui_resources::update(presentation, |presentation| {
+        presentation.set_experience_modal(modal);
+        changed
+    });
 }
 
 /// Advances media players on the monotonic clock and publishes their screens and audio.

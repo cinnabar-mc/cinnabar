@@ -147,7 +147,7 @@ fn read_budget_is_bounded_and_renews_with_the_callback() {
         String::new(),
         Default::default(),
     );
-    for index in 0..MAX_IMPORT_WRITES {
+    for index in 0..mod_api::MAX_PLAYER_STATE_READS {
         if index % 2 == 0 {
             assert!(state.read_snapshot().unwrap().is_ok());
         } else {
@@ -635,7 +635,7 @@ fn legacy_and_bounded_actor_reads_share_one_callback_allowance() {
         String::new(),
         Default::default(),
     );
-    for index in 0..MAX_IMPORT_WRITES {
+    for index in 0..mod_api::MAX_PLAYER_STATE_READS {
         if index % 2 == 0 {
             assert!(state.read_actors().unwrap().is_ok());
         } else {
@@ -655,6 +655,7 @@ fn published_lives(
         (1..=count)
             .map(
                 |runtime_id| crate::module_observations::ActorLifeObservation {
+                    head_available: false,
                     runtime_id,
                     player: runtime_id % 2 == 1,
                     life: crate::ActorLife {
@@ -740,7 +741,7 @@ fn actor_lives_are_bounded_unlimited_by_actor_reads_and_callback_scoped() {
             .map(|runtime_id| published_life(*runtime_id))
             .collect::<Vec<_>>()
     );
-    for _ in 2..MAX_IMPORT_WRITES {
+    for _ in 2..mod_api::MAX_PLAYER_STATE_READS {
         assert!(state.read_actors().unwrap().is_ok());
     }
     assert!(state.read_actor_lives(vec![1]).is_err(), "budget is shared");
@@ -824,12 +825,12 @@ fn combat_lives_follow_event_grants_bounds_order_and_callback_lifetime() {
     );
     assert_eq!(state.read_combat_lives(vec![]).unwrap().unwrap(), []);
     state.player_state.begin_frame();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_combat(0, 4).unwrap().unwrap();
     }
     assert!(state.read_combat_lives(vec![1]).is_err());
     state.player_state.begin_frame();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_combat_lives(vec![1]).unwrap().unwrap();
     }
     assert!(state.read_combat(0, 4).is_err());
@@ -1046,7 +1047,7 @@ fn selected_slot_reads_use_their_own_bounded_allowance() {
     assert_eq!(state.read_selected_slot().unwrap().unwrap(), None);
     state.player_state.begin_frame();
     state.player_state.set_snapshot(Some(snapshot())).unwrap();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_revision().unwrap().unwrap();
     }
     let expected = SelectedSlot {
@@ -1121,3 +1122,9 @@ fn invocation_revision_allocation_does_not_fork_native_comparison_tokens() {
     assert!(current.equipment > frozen.equipment);
     assert!(current.effects > frozen.effects);
 }
+
+#[path = "player_state/actor_details_tests.rs"]
+mod actor_details_tests;
+
+#[path = "player_state/local_facts_tests.rs"]
+mod local_facts_tests;

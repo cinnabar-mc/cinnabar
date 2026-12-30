@@ -36,6 +36,7 @@ mod presence_targets;
 mod reconnect;
 mod renderer;
 mod replays;
+mod restart;
 mod saved_servers;
 pub mod screen_focus;
 #[cfg(test)]
@@ -98,6 +99,7 @@ use launcher::menu::DEFAULT_PORT;
 
 use launcher::menu::split_address;
 
+use launcher::menu::server_list::{ServerGroup, ServerRows};
 use launcher::menu::{MenuAction, MenuDialog, MenuField, MenuScreen};
 
 #[derive(Debug, Resource)]
@@ -142,6 +144,16 @@ struct MenuCatalog {
     realm_leave: realm_leave::RealmLeaveUi,
 }
 
+impl MenuCatalog {
+    fn server_rows(&self) -> ServerRows<'_> {
+        ServerRows {
+            saved: &self.servers,
+            catalog: &self.featured,
+            feeds: &self.feeds,
+        }
+    }
+}
+
 /// The current or requested session and the prompts it raises.
 #[derive(Debug)]
 struct MenuSession {
@@ -177,6 +189,8 @@ struct MenuPreferences {
     settings_apply: bool,
     /// Stored choices beneath session-only overrides, restored before saving preferences.
     session_overrides: Vec<launcher::menu::settings_options::OptionPreference>,
+    /// The last reset, until the player answers its offer to undo or leaves Settings.
+    undo: Option<settings_options::UndoableReset>,
     /// A developer controller is driving: hotkey toggles stay in memory.
     transient_toggles: bool,
     touch_layout: touch_layout::TouchLayoutMenu,
@@ -473,7 +487,7 @@ impl MenuRuntime {
             && matches!(
                 action,
                 MenuAction::PlaySaved(_)
-                    | MenuAction::PlayFeatured(_)
+                    | MenuAction::PlayCatalog(_)
                     | MenuAction::PlayRealm(_)
                     | MenuAction::PlayFriend(_)
                     | MenuAction::JoinSocialFriend(_)
@@ -493,7 +507,7 @@ impl MenuRuntime {
         }
         match action.text_field() {
             Some(field) => self.focus_field(field),
-            None => self.text.field = None,
+            None => self.leave_field(),
         }
         self.nav.pressed = Some(action);
         self.message = None;
@@ -593,11 +607,7 @@ impl MenuRuntime {
                     self.request_connect(address);
                 }
             }
-            MenuAction::PlayFeatured(index) => {
-                if let Some(server) = self.catalog.featured.get(index) {
-                    self.request_featured_connect(server.address.clone());
-                }
-            }
+            MenuAction::PlayCatalog(row) => self.request_catalog_connect(row),
             MenuAction::RealmMembership(action) => self.activate_realm_membership(action),
             MenuAction::LeaveRealmDialog(_) | MenuAction::ConfirmLeaveRealm(_) => {
                 self.activate_realm_leave(action)
@@ -619,15 +629,14 @@ impl MenuRuntime {
                     }
                 }
             }
-            MenuAction::ToggleCatalogPin(index) => {
-                if let Some(server) = self.catalog.featured.get(index) {
+            MenuAction::ToggleServerPin(row) => {
+                if let Some(server) = self.catalog.server_rows().catalog_server(row) {
                     std::sync::Arc::make_mut(&mut self.preferences.settings_options)
                         .toggle_catalog_pin(&server.address);
                     self.preferences.settings_dirty = true;
-                }
-            }
-            MenuAction::ToggleFavorite(index) => {
-                if let Some(server) = self.catalog.servers.get_mut(index) {
+                } else if row.group == ServerGroup::Saved
+                    && let Some(server) = self.catalog.servers.get_mut(row.index)
+                {
                     server.favorite = !server.favorite;
                     self.message = Some(if server.favorite {
                         format!("{} added to Favorites.", server.name)
@@ -657,7 +666,11 @@ impl MenuRuntime {
             MenuAction::ConfirmRemoveSaved(index) => {
                 if index < self.catalog.servers.len() {
                     let removed = self.catalog.servers.remove(index);
-                    self.catalog.feeds.selected_saved = None;
+                    // Later rows moved up, so a saved pick would name another server.
+                    self.catalog
+                        .feeds
+                        .selected_server
+                        .take_if(|row| row.group == ServerGroup::Saved);
                     self.save_servers();
                     self.message = Some(format!("Removed {}.", removed.name));
                 }
@@ -754,6 +767,7 @@ impl MenuRuntime {
             MenuAction::SettingsStorage(action) => self.activate_storage(action),
             MenuAction::SettingsSupport(action) => self.activate_support(action),
             MenuAction::SettingsTransfer(action) => self.activate_settings_transfer(action),
+            MenuAction::SettingsRestart(action) => self.activate_restart(action),
             MenuAction::SettingsSection(section) => self.activate_settings_section(section),
             MenuAction::SettingsSearchSection(section) => {
                 self.focus_pointer(MenuAction::SettingsSection(section));
@@ -770,18 +784,19 @@ impl MenuRuntime {
             | MenuAction::ClearSettingsSearch
             | MenuAction::SettingsFullscreen(_)
             | MenuAction::SettingsOption(..)
+            | MenuAction::SettingsValue(_)
             | MenuAction::SettingsVideoPreset(_)
             | MenuAction::SettingsLanguage(_)
             | MenuAction::SettingsDropdown(_)
             | MenuAction::SettingsResetBindings(_)
             | MenuAction::SettingsResetGroup(_)
             | MenuAction::SettingsConfirmResetGroup(_)
+            | MenuAction::SettingsUndoReset(_)
             | MenuAction::SettingsConfirmResetBindings(_)
             | MenuAction::SettingsKey(_)
             | MenuAction::SettingsResetKey(_)
             | MenuAction::SettingsMacroCommand(_)
             | MenuAction::SettingsResetChat
-            | MenuAction::SettingsAdvancedGraphics
             | MenuAction::TouchLayout(_)
             | MenuAction::EditTouchControls) => self.activate_settings(action),
             MenuAction::Respawn => {
@@ -790,13 +805,24 @@ impl MenuRuntime {
                 }
             }
             MenuAction::SignOut => self.account.sign_out_requested = true,
-            MenuAction::SelectFeatured(index) => self.catalog.feeds.select(index),
-            MenuAction::SelectSaved(index) => self.catalog.feeds.select_saved(index),
+            MenuAction::SelectServer(row) => self.catalog.feeds.select(row),
             MenuAction::ServerDetail(_) => {}
             MenuAction::ServerList(action) => {
                 self.preferences.settings_dirty |=
                     std::sync::Arc::make_mut(&mut self.preferences.settings_options)
                         .apply_server_list(action);
+            }
+            MenuAction::StepServerGroup(group, step) => {
+                let options = &self.preferences.settings_options;
+                let listed = self
+                    .catalog
+                    .server_rows()
+                    .listed_groups(options.server_list());
+                if let Some(action) = step.action(group, &listed) {
+                    self.preferences.settings_dirty |=
+                        std::sync::Arc::make_mut(&mut self.preferences.settings_options)
+                            .apply_server_list(action);
+                }
             }
             MenuAction::SelectRealm(index) => self.catalog.feeds.selected_realm = Some(index),
             MenuAction::GlobalResources(action) => {
@@ -878,6 +904,7 @@ impl MenuRuntime {
         self.stop_catalog();
         self.hold_join_for_sign_in();
         intent.auth_cache = self.launcher_auth_cache();
+        self.forget_placement();
         self.remember_retry_target(&intent);
         self.play.local_world_joined = false;
         self.play.intents.join = Some(intent);
@@ -918,6 +945,8 @@ use client_state::{JoinIntent, SessionStatus};
 
 #[cfg(test)]
 mod reconnect_tests;
+#[cfg(test)]
+mod server_directory_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

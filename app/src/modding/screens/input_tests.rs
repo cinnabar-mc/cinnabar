@@ -34,7 +34,7 @@ struct Observed {
     declarations: Option<Vec<KeyDecl>>,
 }
 #[derive(Resource)]
-struct Host(ModHost);
+struct Hosts(ModHosts);
 
 /// Creates a focused inventory with the production keyboard suppression system.
 fn input_app() -> (App, Entity) {
@@ -324,7 +324,10 @@ fn a_shown_mod_view_releases_declared_keys_from_hidden_vanilla_text_focus() {
     let dir = tempfile::tempdir().unwrap();
     let component = dir.path().join("empty.wat");
     std::fs::write(&component, EMPTY_COMPONENT).unwrap();
-    app.insert_resource(Host(ModHost::load(&component).unwrap()));
+    app.insert_resource(Hosts(ModHosts::new(
+        ModHost::load(&component).unwrap(),
+        Vec::new(),
+    )));
     app.add_systems(Update, (drive_chat_keyboard_input, observe_keys).chain());
     send(&mut app, window, KeyCode::KeyR, ButtonState::Pressed, None);
     assert_eq!(
@@ -362,15 +365,17 @@ struct OwnerState(ScreenState);
 /// Runs the real owner's adapter with no focused pointer or keyboard input.
 fn exercise_owner(
     mut input: ScreenInput,
-    mut host: ResMut<Host>,
+    mut hosts: ResMut<Hosts>,
     mut state: ResMut<OwnerState>,
     player: Res<client_state::PlayerRuntime>,
     ui: Res<UiRuntimeResource>,
     mut presentation: ResMut<UiPresentationResource>,
 ) {
     drive_owner(
-        &mut host.0,
+        &mut hosts.0,
+        0,
         &mut state.0,
+        &mut FrameActors::new(&mut Default::default(), None, None),
         &player,
         &ui,
         &mut presentation,
@@ -440,7 +445,7 @@ fn a_replacements_owner_does_not_inherit_a_previous_packages_presentation_failur
             write_screen_package(&next, "replacement", false);
             host = ModHost::load_package(&next, mod_host::ModGrants::default()).unwrap();
         }
-        app.insert_resource(Host(host));
+        app.insert_resource(Hosts(ModHosts::new(host, Vec::new())));
         app.insert_resource(OwnerState(ScreenState {
             layout,
             ..Default::default()
@@ -448,7 +453,7 @@ fn a_replacements_owner_does_not_inherit_a_previous_packages_presentation_failur
         app.add_systems(Update, exercise_owner);
         app.update();
         assert_eq!(
-            app.world().resource::<Host>().0.is_active(),
+            app.world().resource::<Hosts>().0.host(0).is_active(),
             replacement != "same",
             "{replacement}"
         );
@@ -586,14 +591,14 @@ fn a_package_reload_keeps_the_open_container_and_restored_view() {
         index: None,
     }])
     .unwrap();
-    app.insert_resource(Host(host));
+    app.insert_resource(Hosts(ModHosts::new(host, Vec::new())));
     app.insert_resource(OwnerState(ScreenState {
         layout,
         ..Default::default()
     }));
     app.add_systems(Update, exercise_owner);
     app.update();
-    let host = &app.world().resource::<Host>().0;
+    let host = app.world().resource::<Hosts>().0.host(0);
     assert!(
         host.screens().view.is_some(),
         "reload reported a container closure"
@@ -614,6 +619,7 @@ fn exercise_runtime(
 ) {
     drive(
         &mut runtime,
+        &mut FrameActors::new(&mut Default::default(), None, None),
         &player,
         &ui,
         &mut presentation,
@@ -790,7 +796,10 @@ fn clicking_a_mod_edit_box_routes_same_update_typing_without_a_shortcut() {
     let dir = tempfile::tempdir().unwrap();
     let component = dir.path().join("empty.wat");
     std::fs::write(&component, EMPTY_COMPONENT).unwrap();
-    app.insert_resource(Host(ModHost::load(&component).unwrap()));
+    app.insert_resource(Hosts(ModHosts::new(
+        ModHost::load(&component).unwrap(),
+        Vec::new(),
+    )));
     app.world_mut().resource_mut::<Observed>().pointer = Some(point);
     app.add_systems(Update, observe_keys);
     app.world_mut().write_message(MouseButtonInput {
@@ -831,7 +840,10 @@ fn click_focus_precedes_vanilla_inventory_shortcuts() {
         let dir = tempfile::tempdir().unwrap();
         let component = dir.path().join("empty.wat");
         std::fs::write(&component, EMPTY_COMPONENT).unwrap();
-        app.insert_resource(Host(ModHost::load(&component).unwrap()));
+        app.insert_resource(Hosts(ModHosts::new(
+            ModHost::load(&component).unwrap(),
+            Vec::new(),
+        )));
         app.world_mut().resource_mut::<Observed>().pointer = Some(point);
         app.world_mut()
             .get_mut::<Window>(window)
@@ -901,7 +913,10 @@ fn declared_keys_use_modifiers_at_each_press() {
         let dir = tempfile::tempdir().unwrap();
         let component = dir.path().join("empty.wat");
         std::fs::write(&component, EMPTY_COMPONENT).unwrap();
-        app.insert_resource(Host(ModHost::load(&component).unwrap()));
+        app.insert_resource(Hosts(ModHosts::new(
+            ModHost::load(&component).unwrap(),
+            Vec::new(),
+        )));
         app.world_mut().resource_mut::<Observed>().declarations = Some(vec![
             KeyDecl {
                 id: "control".into(),
@@ -1172,5 +1187,7 @@ fn escape_closes_a_view_after_same_frame_pointer_actions() {
     );
 }
 
+#[path = "cell_tests.rs"]
+mod cell_tests;
 #[path = "deferred_tests.rs"]
 mod deferred_tests;

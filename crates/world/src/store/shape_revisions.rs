@@ -61,7 +61,7 @@ impl ChunkStore {
     }
 
     /// Allocates before mutation so exhausted revision space cannot publish stale geometry.
-    fn reserve_actor_change(
+    pub(super) fn reserve_actor_change(
         &self,
         chunk: ChunkKey,
         changed: bool,

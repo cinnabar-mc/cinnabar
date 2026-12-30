@@ -49,22 +49,35 @@ esac
 require_file "$prep_kit_list" "$prep_kit_hint"
 while IFS= read -r file; do required+=("$resources$file"); done < <(resource_manifest "$platform")
 
-allowed="$(printf '%s\n' "${required[@]}" "${optional[@]}" | sort -u)"
+# Finish writing the list before comparing paths so a failed writer stops the check.
+allowed="$(printf '%s\n' "${required[@]}" "${optional[@]}")"
 actual="$(cd "$root" && find . ! -type d | sed 's|^\./||' | sort)"
 status=0
-while IFS= read -r file; do
-    [[ -z "$file" ]] && continue
-    if ! grep -qxF -- "$file" <<<"$allowed"; then
-        printf 'unexpected file in %s artifact: %s\n' "$platform" "$file" >&2
-        status=1
-    fi
-done <<<"$actual"
-for file in "${required[@]}"; do
-    if ! grep -qxF -- "$file" <<<"$actual"; then
-        printf 'missing file in %s artifact: %s\n' "$platform" "$file" >&2
-        status=1
-    fi
-done
+# Compare literal paths in one pass, reporting extras in sorted order and omissions in manifest order.
+total=$((${#required[@]} + ${#optional[@]}))
+LC_ALL=C awk -v platform="$platform" -v count="${#required[@]}" -v total="$total" '
+    NR <= total {
+        allowed[$0] = 1
+        if (NR <= count) required[NR] = $0
+        next
+    }
+    length($0) {
+        seen[$0] = 1
+        if (!($0 in allowed)) {
+            printf "unexpected file in %s artifact: %s\n", platform, $0
+            failed = 1
+        }
+    }
+    END {
+        for (i = 1; i <= count; i++) {
+            if (!(required[i] in seen)) {
+                printf "missing file in %s artifact: %s\n", platform, required[i]
+                failed = 1
+            }
+        }
+        if (failed) exit 1
+    }
+' <<<"$allowed"$'\n'"$actual" >&2 || status=1
 [[ $status -ne 0 ]] || printf '%s artifact holds only allowlisted files (%s entries)\n' "$platform" "$(wc -l <<<"$actual" | tr -d ' ')"
 
 # The shipped compiler plans a first run against the shipped kit, hashing every input it reads.

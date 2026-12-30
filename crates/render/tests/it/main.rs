@@ -10,6 +10,8 @@ mod chunk_constants;
 mod gpu_snapshot;
 #[path = "../../src/hand_rig_render/bindings.rs"]
 mod hand_rig_bindings;
+#[path = "../../src/lightmap_texture.rs"]
+mod lightmap_texture;
 #[path = "support/material_records.rs"]
 mod material_records;
 #[path = "../../src/material_shader.rs"]
@@ -36,6 +38,8 @@ mod shader_source;
 mod tint_bake_plan;
 #[path = "../../src/ui_render/shader.rs"]
 mod ui_shader;
+#[path = "../../src/chunk/water_sheet.rs"]
+mod water_sheet_topology;
 
 mod actor_colour;
 mod actor_item_glint;
@@ -103,5 +107,6 @@ mod terrain_seams;
 mod transparent_terrain;
 mod ui_textures;
 mod water_material;
+mod water_sheet;
 mod world_model_colour;
 mod world_seams;

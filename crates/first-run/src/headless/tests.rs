@@ -22,7 +22,7 @@ enum Completion {
     Cancelled,
     CancelAfterSuccess,
     Failed,
-    /// Local-world stage only: fails after the user cancelled, as an interrupted server start may.
+    /// Fails after the user cancelled, as an interrupted server start or download may.
     FailAfterCancel,
 }
 
@@ -67,7 +67,10 @@ impl Preparer for Fixture {
             Completion::Cancelled => return Err(runner::Cancelled.into()),
             Completion::CancelAfterSuccess => cancel.store(true, Ordering::Relaxed),
             Completion::Failed => return Err(anyhow::anyhow!("asset preparation failed")),
-            Completion::FailAfterCancel => unreachable!("asset stages report cancellation"),
+            Completion::FailAfterCancel => {
+                cancel.store(true, Ordering::Relaxed);
+                return Err(anyhow::anyhow!("asset preparation failed"));
+            }
         }
         self.pending.assets = false;
         Ok(())
@@ -277,7 +280,11 @@ fn cancellation_before_setup_skips_everything_even_when_current() {
 
 #[test]
 fn asset_cancellation_never_prepares_local_worlds_or_reports_ready() {
-    for completion in [Completion::Cancelled, Completion::CancelAfterSuccess] {
+    for completion in [
+        Completion::Cancelled,
+        Completion::CancelAfterSuccess,
+        Completion::FailAfterCancel,
+    ] {
         let data = Dir::new("headless-assets-cancel");
         let layout = layout(&data);
         let mut fixture = Fixture::new(true, true);

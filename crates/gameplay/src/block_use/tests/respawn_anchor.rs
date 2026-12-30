@@ -110,6 +110,7 @@ fn anchor_use_sends_click_block_success_with_the_clicked_anchor() {
         for trigger in [ItemUseTrigger::PlayerInput, ItemUseTrigger::SimulationTick] {
             let packets = use_packets(
                 (&observed, 3_219),
+                None,
                 [0.5, 65.62, 0.5],
                 trigger,
                 outcome,

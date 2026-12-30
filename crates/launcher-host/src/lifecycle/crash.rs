@@ -273,9 +273,9 @@ fn hello(context: &Context) -> protocol::Hello {
     }
 }
 
-/// How the monitor starts this client again: with the arguments it was started with, without
-/// this launch's updater handoff, and, from an AppImage, without the variables its runtime set.
-fn restart() -> protocol::Restart {
+/// How to start this client again: with the arguments it was started with, without this launch's
+/// updater handoff, and, from an AppImage, without the variables its runtime set.
+pub(crate) fn restart() -> protocol::Restart {
     let mut env_remove = vec![update_installer::startup::STARTUP_ENV.to_owned()];
     if cfg!(target_os = "linux") && std::env::var_os(update_installer::startup::APPIMAGE).is_some()
     {
@@ -291,10 +291,31 @@ fn restart() -> protocol::Restart {
     }
 }
 
-/// The program the monitor runs to start the client again: the AppImage the client was started
-/// from, since its runtime deletes the extracted executable on exit, else the monitor's own
-/// executable, which is the client's.
-pub fn restart_program() -> std::io::Result<PathBuf> {
+/// Starts the client again as the player first started it, detached from this process: this
+/// executable, which is the client's, with the arguments `restart` carries.
+pub fn relaunch(restart: &protocol::Restart) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(restart_program()?);
+    command
+        .args(&restart.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for name in &restart.env_remove {
+        command.env_remove(name);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+        super::children::seal_inherited_sockets();
+    }
+    command.spawn().map(drop)
+}
+
+/// The program that starts the client again: the AppImage the client was started from, since its
+/// runtime deletes the extracted executable on exit, else this process's own executable.
+fn restart_program() -> std::io::Result<PathBuf> {
     match std::env::var_os(update_installer::startup::APPIMAGE) {
         Some(image) if cfg!(target_os = "linux") => Ok(image.into()),
         _ => std::env::current_exe(),

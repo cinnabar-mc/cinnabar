@@ -26,11 +26,15 @@ static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
     reason = "frame completion helpers serve the library's own owners"
 )]
 mod device_poll;
+#[path = "../src/extraction.rs"]
+mod extraction;
 #[path = "../src/gpu_allocation.rs"]
 #[allow(dead_code, reason = "UI textures use only checked allocation")]
 mod gpu_allocation;
 #[path = "it/support/gpu_snapshot.rs"]
 mod gpu_snapshot;
+#[path = "../src/lightmap_texture.rs"]
+mod lightmap_texture;
 #[path = "../src/startup_presentation.rs"]
 mod startup_presentation;
 

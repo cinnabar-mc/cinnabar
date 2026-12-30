@@ -346,14 +346,14 @@ impl OutputDirectory {
 
 /// How many names an open file has.
 #[cfg(unix)]
-fn links(file: &File) -> io::Result<u64> {
+pub(super) fn links(file: &File) -> io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
     Ok(file.metadata()?.nlink())
 }
 
 /// How many names an open file has.
 #[cfg(windows)]
-fn links(file: &File) -> io::Result<u64> {
+pub(super) fn links(file: &File) -> io::Result<u64> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,

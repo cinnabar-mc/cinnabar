@@ -59,6 +59,12 @@ pub struct PhysicsFrameInput {
     pub yaw: f32,
     pub pitch: f32,
     pub camera_orientation: [f32; 3],
+    /// Direction of the ray the last drawn frame left for clicks, without assistance. This frame's
+    /// ticks report it as their interaction rotation; without one each reports its own aim.
+    pub interaction_aim: Option<[f32; 3]>,
+    /// Direction of the target that assisted that ray, which only the frame's first tick reports:
+    /// a target is chosen for one tick at a time.
+    pub assisted_aim: Option<[f32; 3]>,
     pub input_mode: protocol::PlayerInputMode,
     pub jump: ActionPhase,
     pub sprint: ActionPhase,
@@ -84,6 +90,7 @@ impl PhysicsFrameInput {
         };
         let mut rest = Self {
             delta: self.delta.saturating_sub(first),
+            assisted_aim: None,
             jump: after(self.jump),
             sprint: after(self.sprint),
             sneak: after(self.sneak),
@@ -225,6 +232,11 @@ impl LocomotionState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn testing_press_sprint_button(&mut self) {
         self.sprint_button_down = true;
+    }
+
+    /// Only a dismount can hold ticks. A retired request also needs one pass to release them.
+    pub const fn needs_tick_decision(&self) -> bool {
+        self.pending_dismount.is_some() || self.holds_ticks
     }
 
     /// Decides once per frame, before anything that depends on whether a tick runs, whether
@@ -477,6 +489,8 @@ impl LocomotionState {
             raw_movement,
             analogue_movement,
             yaw,
+            interaction_aim,
+            mut assisted_aim,
             input_mode,
             jump,
             sprint,
@@ -512,7 +526,7 @@ impl LocomotionState {
         let requested_speed;
         let frame = if let Some(hold) = frame.hold {
             self.reset();
-            movement_speed.stop_for_loading();
+            movement_speed.rebase_for_loading();
             requested_speed = movement_speed.prediction_speed();
             physics.advance_dimension_wait(
                 delta,
@@ -523,6 +537,13 @@ impl LocomotionState {
                     head_yaw,
                     camera_orientation: frame.camera_orientation,
                     input_mode,
+                    input: super::TickInput {
+                        jump,
+                        sneak,
+                        fly_up_slow,
+                        fly_down_slow,
+                        ..Default::default()
+                    },
                     ..PhysicsSampleContext::default()
                 },
                 hold.registry,
@@ -660,6 +681,7 @@ impl LocomotionState {
                         locks: facts.input_locks,
                         terrain_wait: None,
                         sprint_down: controlled.sprint_down,
+                        kept_sprint: false,
                         sneak_down: input.sneaking,
                         // A gamepad's sneak control is vanilla's toggle-sneak
                         // control under either sneak setting.
@@ -743,7 +765,8 @@ impl LocomotionState {
             let admitted = if withhold_input {
                 movement_ticker.withhold_respawn_input(sample)
             } else {
-                movement_ticker.enqueue_completed_physics_at(sample, Some(now))
+                let aim = assisted_aim.take().or(interaction_aim);
+                movement_ticker.enqueue_completed_physics_at(sample, Some(now), aim)
             };
             if let Err(fault) = admitted {
                 debug!(?fault, "local Physics movement authority failed closed");
@@ -763,6 +786,10 @@ impl LocomotionState {
 
     /// Retains riding input even when transport admission pauses physics, preserving server links.
     pub fn observe_dismount(&mut self, frame: &PhysicsFrameInput, session: u64) {
+        if frame.facts.ride.is_none() {
+            self.pending_dismount = None;
+            return;
+        }
         // A boat maps both jump and sneak to dismount. A jump that leaves another mount ends its
         // ride with the jumping tick instead.
         // A press counts through whichever pressed button its locks still allow.

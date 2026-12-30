@@ -8,10 +8,12 @@ use ui::FONT_DESIGN_PIXEL_TEXELS;
 use ui_engine::{
     cached_screen::CachedScreen,
     engine::{
-        FormEngine, ScreenArt,
-        screen::{PaintError, PaintFrame},
+        Canvas, FormEngine, ScreenArt,
+        screen::{CustomDraw, CustomRenderer, PaintError, PaintFrame},
     },
 };
+
+use crate::contributor_badge::{self, CONTRIBUTOR_BADGE};
 
 const MAX_PLAYERS: usize = 80;
 const MAX_ROWS: usize = 20;
@@ -22,16 +24,30 @@ pub const CINNABAR_BADGE: &str = "textures/ui/cinnabar_badge";
 /// Original gem pixels shared by tab-list and world-space name-tag atlases.
 pub const CINNABAR_BADGE_PNG: &[u8] =
     include_bytes!("../../../assets/java-hud/textures/ui/cinnabar_badge.png");
+/// The unverified badge's built-in texture path.
+pub const UNVERIFIED_BADGE: &str = "textures/ui/cinnabar_unverified_badge";
+/// The gem drawn in grey, for a build that did not prove release CI made it.
+pub const UNVERIFIED_BADGE_PNG: &[u8] =
+    include_bytes!("../../../assets/java-hud/textures/ui/cinnabar_unverified_badge.png");
 /// Width a badged cell reserves beside its name.
 const BADGE_WIDTH: f64 = 9.0;
 /// Eight GUI pixels of face plus the gap before the name.
 const HEAD_WIDTH: f64 = 9.0;
 
+/// Which badge marks a player reported as using Cinnabar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    Gem,
+    Contributor,
+    /// The build did not prove release CI made it, which includes every build from source.
+    Unverified,
+}
+
 /// One roster entry as the tab list draws it; the badge belongs to this entry, not its name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RosterRow {
     pub name: Arc<str>,
-    pub badged: bool,
+    pub badge: Option<Badge>,
     /// Mod spans beside the name; spans placed above follow it, as a row has no line above.
     pub annotation: Option<Arc<ui::mod_presentation::Spans>>,
     /// The head for this UUID; Steve shows while it is absent, unusable or still drawing.
@@ -58,6 +74,7 @@ pub struct PlayerList {
     data: Arc<DataSource>,
     dimensions: [usize; 2],
     geometry: Option<Geometry>,
+    badge_frame: u32,
     header_source: String,
     header: String,
     context: Context,
@@ -89,12 +106,18 @@ impl PlayerList {
             data: Arc::default(),
             dimensions: [0, 0],
             geometry: None,
+            badge_frame: 0,
             header_source: String::new(),
             header: String::new(),
             context: Context::default(),
             portraits: BTreeMap::new(),
             heads: Vec::new(),
         }
+    }
+
+    /// Chooses the sparkle frame that contributors' badges draw at.
+    pub fn set_badge_frame(&mut self, frame: u32) {
+        self.badge_frame = frame;
     }
 
     /// Updates the optional level heading without rebuilding unchanged player portraits.
@@ -136,8 +159,13 @@ impl PlayerList {
         }
     }
 
+    /// The leading `players` that the list has room to draw.
+    pub fn shown(players: &[RosterRow]) -> &[RosterRow] {
+        &players[..players.len().min(MAX_PLAYERS)]
+    }
+
     fn refresh(&mut self, players: &[RosterRow], rows: usize) -> [usize; 2] {
-        let shown = &players[..players.len().min(MAX_PLAYERS)];
+        let shown = Self::shown(players);
         let columns = shown.len().div_ceil(rows).max(1);
         let rows = shown.len().div_ceil(columns).max(1);
         let drawn_portraits = finished_portraits(shown);
@@ -183,12 +211,18 @@ impl PlayerList {
         let entries = cells
             .map(|index| {
                 let row = self.rows.get(index);
+                let badge = row.and_then(|row| row.badge);
+                let still = match badge {
+                    Some(Badge::Gem) => CINNABAR_BADGE,
+                    Some(Badge::Unverified) => UNVERIFIED_BADGE,
+                    Some(Badge::Contributor) | None => "",
+                };
                 let annotation = row.and_then(|row| row.annotation.as_deref());
                 let widths = row.map(|row| row_widths(row, text)).unwrap_or_default();
                 let mut remaining = (width
                     - 8.
                     - HEAD_WIDTH
-                    - if row.is_some_and(|row| row.badged) {
+                    - if row.is_some_and(|row| row.badge.is_some()) {
                         BADGE_WIDTH
                     } else {
                         0.
@@ -217,9 +251,11 @@ impl PlayerList {
                         "#player_head",
                         Scalar::Text(self.heads.get(index).cloned().unwrap_or_default()),
                     )
+                    .with("#cinnabar_badge", Scalar::Bool(!still.is_empty()))
+                    .with("#cinnabar_badge_texture", Scalar::Text(still.to_owned()))
                     .with(
-                        "#cinnabar_badge",
-                        Scalar::Bool(row.is_some_and(|row| row.badged)),
+                        "#cinnabar_contributor_badge",
+                        Scalar::Bool(badge == Some(Badge::Contributor)),
                     )
                     .with(
                         "#name_offset",
@@ -332,12 +368,16 @@ impl PlayerList {
             .floor()
             .clamp(1.0, MAX_ROWS as f64) as usize;
         let [columns, rows] = self.refresh(players, max_rows);
+        let renderers: &mut [&mut dyn CustomRenderer] = &mut [&mut ContributorBadge {
+            frame: self.badge_frame,
+        }];
         engine
             .textures
             .lock()
             .set_client_rasters(PORTRAIT_RASTER_NAMESPACE, &self.portraits);
+        let frame = &mut frame.with_renderers(renderers);
         engine.draw(ScreenArt::default(), frame, |env, root| {
-            let badge = self.rows.iter().any(|row| row.badged);
+            let badge = self.rows.iter().any(|row| row.badge.is_some());
             let geometry = Geometry {
                 root,
                 px,
@@ -376,7 +416,6 @@ impl PlayerList {
                         "name_width",
                         serde_json::json!(format!("100% - {}px", 8.0 + HEAD_WIDTH + badge_width)),
                     )
-                    .with_var("cinnabar_badge_texture", serde_json::json!(CINNABAR_BADGE))
                     .with_var("panel_width", serde_json::json!(panel_width))
                     .with_var(
                         "panel_height",
@@ -407,6 +446,49 @@ impl PlayerList {
     /// Bind+layout passes the roster screen ran.
     pub fn passes(&self) -> usize {
         self.screen.passes
+    }
+}
+
+/// The `custom` control name of a contributor's badge.
+const CONTRIBUTOR_RENDERER: &str = "cinnabar_contributor_badge";
+
+/// Draws contributors' badges at one frame of their sparkle, which needs no new layout.
+struct ContributorBadge {
+    frame: u32,
+}
+
+impl CustomRenderer for ContributorBadge {
+    fn paint(
+        &mut self,
+        node: &CustomDraw<'_>,
+        canvas: &mut Canvas<'_>,
+    ) -> Result<bool, PaintError> {
+        if node.renderer != CONTRIBUTOR_RENDERER {
+            return Ok(false);
+        }
+        let [u0, u1] = contributor_badge::span(self.frame);
+        let uv = json_ui::UvRect {
+            u0,
+            v0: 0.0,
+            u1,
+            v1: 1.0,
+        };
+        let badge = canvas.sprite(
+            CONTRIBUTOR_BADGE,
+            uv,
+            node.alpha([255; 4]),
+            json_ui::SpriteFilter::default(),
+        );
+        if let Some(badge) = badge {
+            canvas.push(badge, node.dest)?;
+        }
+        Ok(true)
+    }
+
+    fn textures<'s>(&'s self, drawn: &dyn Fn(&str) -> bool, texture: &mut dyn FnMut(&'s str)) {
+        if drawn(CONTRIBUTOR_RENDERER) {
+            texture(CONTRIBUTOR_BADGE);
+        }
     }
 }
 

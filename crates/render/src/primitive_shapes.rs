@@ -24,10 +24,7 @@ use bevy::{
 pub struct PrimitiveShapesRenderPlugin;
 
 const SHADER: Handle<Shader> = uuid_handle!("361a6dc1-b0e8-41ee-a5ac-94b3e8d6cc48");
-// Debug text retains its existing cubic facing independently of actor nametags.
-const TEXT_ACOS_LINEAR: f32 = 0.87266463;
-const TEXT_ACOS_CUBIC: f32 = -0.698_131_7;
-const TEXT_HORIZONTAL_ZERO: f32 = 0.0001;
+use render_model::{TEXT_ACOS_CUBIC, TEXT_ACOS_LINEAR, TEXT_HORIZONTAL_ZERO};
 
 impl Plugin for PrimitiveShapesRenderPlugin {
     /// Keeps the domain store in the main world and uploads changes in the render world.

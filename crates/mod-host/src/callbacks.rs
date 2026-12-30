@@ -199,6 +199,11 @@ impl ModHost {
         self.instance.take_inventory_requests()
     }
 
+    /// Identifies the running guest that owns accepted inventory requests, while it is granted.
+    pub fn inventory_owner(&self) -> Option<u64> {
+        self.instance.inventory_owner()
+    }
+
     /// Cues the next callback can poll, typically last frame's from every loaded mod.
     pub fn deliver_cues(&mut self, cues: Vec<ModCue>) {
         self.instance.deliver_cues(cues);
@@ -223,10 +228,12 @@ impl ModHost {
     pub(super) fn queue_settings(&mut self) {
         if let Some(writer) = &self.settings_writer
             && writer.is_active()
-            && let Some(json) = self.instance.settings_write()
         {
-            writer.submit(json.to_owned());
-            self.instance.settings_written();
+            self.instance.queue_storage(writer);
+            if let Some(json) = self.instance.settings_write() {
+                writer.submit(json.to_owned());
+                self.instance.settings_written();
+            }
         }
     }
 

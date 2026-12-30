@@ -7,7 +7,7 @@ use web_time::Instant;
 use bevy::{
     ecs::system::SystemParam,
     math::DVec3,
-    prelude::{EulerRot, Res, ResMut, Time, Vec3},
+    prelude::{Res, ResMut, Time, Vec3},
     time::Real,
 };
 use client_packs::resource_packs::PackApplication;
@@ -17,7 +17,7 @@ use semantic_input::Action;
 use {
     client_presentation::{
         camera::{AutoFly, CameraSettingsAuthority, SpectatorCamera},
-        local_player::LocalViewPose,
+        local_player::{InteractionOriginSnapshot, LocalViewPose},
     },
     client_state::{PlayerRuntime, RuntimeSettings, SemanticInputSnapshot},
     session_world::ClientWorld,
@@ -44,12 +44,13 @@ pub(crate) struct MovementSettings<'w> {
 }
 
 /// Reads the interaction owners whose item use shapes movement and whose waiting work keeps a
-/// player getting off its mount seated.
+/// player getting off its mount seated, and the ray the last drawn frame left for clicks.
 #[derive(SystemParam)]
 pub(crate) struct InteractionOwners<'w> {
     item_use: Option<Res<'w, client_interaction::item_use::ItemUseRuntime>>,
     melee: Option<Res<'w, client_interaction::melee::MeleeRuntime>>,
     block_use: Option<Res<'w, client_interaction::block_use::BlockUseRuntime>>,
+    origin: Option<Res<'w, InteractionOriginSnapshot>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -97,6 +98,10 @@ pub(crate) fn advance_local_physics(
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
     let [yaw, pitch] = view_aim(&view);
+    let ray = interaction
+        .origin
+        .as_deref()
+        .and_then(InteractionOriginSnapshot::outbound_ray);
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
         stream.authority(),
@@ -143,6 +148,10 @@ pub(crate) fn advance_local_physics(
         yaw,
         pitch,
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
+        interaction_aim: ray.map(|ray| ray.unassisted_direction().to_array()),
+        assisted_aim: ray
+            .and_then(|ray| ray.assisted_direction())
+            .map(|direction| direction.to_array()),
         input_mode,
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),
@@ -211,32 +220,33 @@ pub(crate) fn advance_local_physics(
     );
     // The client gets the player off a mount it places them beside before the frame's ticks;
     // the server moves riders off any other mount once it has the request.
-    let server_places_dismount = !frame.facts.client_places_dismount();
-    let interactions = gameplay::movement::SeatedInteractions {
-        attack_pressed: input.phase(Action::Attack).pressed,
-        attack_queued: interaction
-            .melee
-            .as_deref()
-            .is_some_and(|melee| melee.press_pending() || melee.has_queued_work(&movement_ticker)),
-        item_release: interaction
-            .item_use
-            .as_deref()
-            .is_some_and(|item_use| item_use.has_pending_release()),
-        block_use: interaction
-            .block_use
-            .as_deref()
-            .is_some_and(|block_use| block_use.press_pending()),
-    };
-    let got_off = network.as_deref().is_some_and(|network| {
-        locals.leave_mount(
-            &mut frame,
-            &mut physics,
-            &movement_ticker,
-            &world,
-            interactions,
-            |packet| network.send_inventory_packets(vec![packet]),
-        )
-    });
+    let riding = frame.facts.ride.is_some();
+    let server_places_dismount = riding && !frame.facts.client_places_dismount();
+    let got_off = riding
+        && network.as_deref().is_some_and(|network| {
+            let interactions = gameplay::movement::SeatedInteractions {
+                attack_pressed: input.phase(Action::Attack).pressed,
+                attack_queued: interaction.melee.as_deref().is_some_and(|melee| {
+                    melee.press_pending() || melee.has_queued_work(&movement_ticker)
+                }),
+                item_release: interaction
+                    .item_use
+                    .as_deref()
+                    .is_some_and(|item_use| item_use.has_pending_release()),
+                block_use: interaction
+                    .block_use
+                    .as_deref()
+                    .is_some_and(|block_use| block_use.press_pending()),
+            };
+            locals.leave_mount(
+                &mut frame,
+                &mut physics,
+                &movement_ticker,
+                &world,
+                interactions,
+                |packet| network.send_inventory_packets(vec![packet]),
+            )
+        });
     let world = if got_off {
         drop(world);
         let Some(world) = leave_local_mount(&mut client_world, &collisions, &physics) else {
@@ -273,7 +283,10 @@ pub(crate) fn advance_local_physics(
 /// [`gameplay::movement::frame_simulates_tick`] and the movement system both read that
 /// decision. The caller runs it before anything consumes tick-bound pick or item-use state.
 pub(crate) fn decide_frame_ticks(world: &mut bevy::prelude::World) {
-    if !world.contains_resource::<LocomotionState>() {
+    if !world
+        .get_resource::<LocomotionState>()
+        .is_some_and(|state| state.needs_tick_decision())
+    {
         return;
     }
     world.resource_scope(|world, mut locals: bevy::prelude::Mut<LocomotionState>| {
@@ -330,11 +343,7 @@ pub(super) fn settle_passed_through_vehicle(
 
 /// The view's `[yaw, pitch]` in Bedrock degrees, as physics takes it every frame.
 fn view_aim(view: &LocalViewPose) -> [f32; 2] {
-    let (yaw, pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    [
-        sim::wrap_degrees(180.0 - yaw.to_degrees()),
-        -pitch.to_degrees(),
-    ]
+    client_presentation::local_player::bedrock_aim(view.rotation())
 }
 
 /// Publishes retained physics while the shared presentation source resolves visual overrides.

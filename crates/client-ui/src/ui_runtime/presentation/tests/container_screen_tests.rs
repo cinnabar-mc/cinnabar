@@ -17,6 +17,7 @@ mod furnace_fuel_tests;
 mod furnace_recipe_tests;
 mod hotbar_open_tests;
 mod inventory_layout_tests;
+mod item_tooltip_tests;
 mod pack_fallback_tests;
 mod prewarm_tests;
 mod search_focus_tests;
@@ -346,7 +347,12 @@ fn screens() -> Vec<(
         screen(
             "cartography_table",
             |player_runtime| opened(player_runtime, WINDOW_TYPE_CARTOGRAPHY, 0),
-            vec![Craft(12), Craft(13), CraftOutput],
+            vec![
+                Craft(12),
+                Craft(13),
+                CraftOutput,
+                Widget(W::CartographyName),
+            ],
         ),
         screen(
             "stonecutter",
@@ -561,6 +567,28 @@ fn crafter_slots_toggle_through_their_buttons() {
         assert!(reached.contains(&hit), "{hit:?} unreachable");
     }
     assert!(!reached.contains(&InventoryCellHit::Storage(0)));
+    let (frame, layout) = presentation.engine_container_projection().unwrap();
+    let mut grid: Vec<_> = layout
+        .cell_boxes(frame)
+        .filter(|(collection, ..)| *collection == "container_items")
+        .map(|(_, index, _, [x, y])| {
+            (
+                index,
+                presentation.engine_container_hit([x as f32, y as f32]),
+            )
+        })
+        .collect();
+    grid.sort_by_key(|(index, _)| *index);
+    let every_slot: Vec<_> = (0..9u8)
+        .map(|slot| {
+            let hit = match slot {
+                0 | 2 => InventoryCellHit::Widget(W::CrafterSlot(slot)),
+                _ => InventoryCellHit::Storage(slot.into()),
+            };
+            (usize::from(slot), Some(hit))
+        })
+        .collect();
+    assert_eq!(grid, every_slot);
     runtime.perform_pointer_action(
         &mut player_runtime,
         PointerAction::Click(InventoryCellHit::Widget(W::CrafterSlot(0))),

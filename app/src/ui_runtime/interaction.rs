@@ -191,10 +191,11 @@ pub(crate) fn drive_chat_keyboard_input(
         Option<Res<client_interaction::movement::MovementTicker>>,
     ),
     mut focus: Option<ResMut<client_state::CursorFocus>>,
-    (window_events, mut window_cursor, mut semantic): (
+    (window_events, mut window_cursor, mut semantic, reserved): (
         Option<Res<Messages<WindowEvent>>>,
         Local<MessageCursor<WindowEvent>>,
         Option<ResMut<crate::semantic_controls::SemanticInputRuntime>>,
+        Option<Res<crate::semantic_controls::ReservedControls>>,
     ),
 ) {
     // Only the window event stream keeps keyboard and pointer events in arrival order.
@@ -202,9 +203,14 @@ pub(crate) fn drive_chat_keyboard_input(
         .as_deref()
         .map(|events| ordered_pointer_presses(window_cursor.read(events)))
         .unwrap_or_default();
-    // Earlier screen owners consume Menu Cancel in button state before this stream is routed.
+    // Mod reservations and earlier screen owners consume presses in button state before this
+    // stream is routed.
     pointer_presses.retain(|(_, button)| {
-        !menu_cancel_button(menu.as_deref(), *button) || mouse_buttons.just_pressed(*button)
+        !reserved
+            .as_deref()
+            .is_some_and(|reserved| reserved.withholds(*button))
+            && (!menu_cancel_button(menu.as_deref(), *button)
+                || mouse_buttons.just_pressed(*button))
     });
     let (window, mut cursor) = window.into_inner();
     let stream = world.as_deref().and_then(|world| world.stream());
@@ -338,6 +344,19 @@ pub(crate) fn drive_chat_keyboard_input(
     }
     let keyboard_events: Vec<_> = keyboard_messages.read().cloned().collect();
     chat_modifiers::capture_before_events(&mut modifiers, &keys, &keyboard_events);
+    // Keep the physical modifiers above, even when no press can open a screen this frame.
+    if keyboard_events.is_empty()
+        && pointer_presses.is_empty()
+        && mouse_buttons.get_just_pressed().next().is_none()
+        && frame.reads(|scene| scene == Scene::Gameplay)
+        && !runtime.inventory_open()
+        && !runtime.ui_focused(&player_runtime)
+        && !gamepads
+            .iter()
+            .any(|pad| pad.get_just_pressed().next().is_some())
+    {
+        return;
+    }
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     // Without pointer arrival events, use the physical modifier state for mouse presses.
     if pointer_presses.is_empty() {
@@ -348,7 +367,7 @@ pub(crate) fn drive_chat_keyboard_input(
                 &mut runtime,
                 &player_runtime,
                 chat_modifiers::held_chord(&keys),
-                button,
+                (button, None),
                 now_millis,
                 semantic.as_deref_mut(),
             ) {
@@ -451,7 +470,7 @@ pub(crate) fn drive_chat_keyboard_input(
                 &mut runtime,
                 &player_runtime,
                 chat_modifiers::held_chord(&modifiers),
-                button,
+                (button, Some(&router)),
                 now_millis,
                 semantic.as_deref_mut(),
             ) {
@@ -649,12 +668,24 @@ pub(crate) fn drive_chat_keyboard_input(
             if input.repeat {
                 continue;
             }
+            let later = keyboard_events[arrival + 1..]
+                .iter()
+                .filter(|later| {
+                    later.key_code == input.key_code
+                        && later.state == ButtonState::Pressed
+                        && !later.repeat
+                })
+                .count();
             if command_macros::dispatch(
                 menu.as_deref(),
                 &mut runtime,
                 &player_runtime,
                 chat_modifiers::held_chord(&modifiers),
-                keyboard_usage(input.key_code).map(semantic_input::PhysicalControl::KeyboardUsage),
+                (
+                    keyboard_usage(input.key_code)
+                        .map(semantic_input::PhysicalControl::KeyboardUsage),
+                    later,
+                ),
                 now_millis,
                 semantic.as_deref_mut(),
             ) {
@@ -804,7 +835,7 @@ pub(crate) fn drive_chat_keyboard_input(
                 &mut runtime,
                 &player_runtime,
                 chat_modifiers::held_chord(&modifiers),
-                button,
+                (button, Some(&router)),
                 now_millis,
                 semantic.as_deref_mut(),
             ) {

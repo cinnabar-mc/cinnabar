@@ -12,6 +12,43 @@ use mod_api::bindings::cinnabar::extension::presentation::{
 
 Types below are the generated Rust names for the WIT records in the [presentation reference](../reference/presentation.md).
 
+## Vanilla HUD elements
+
+With the `hud` grant, call `hud.read-named-elements` with a list of names. Each row reports
+whether vanilla drew that element in the last frame and its bounds in GUI units from the
+HUD root's top left. Rows follow request order, including repeats. A row can have no bounds
+when there was no layout or artwork to measure.
+
+Use these exact names:
+
+- `crosshair`, `status-effects`, `sidebar`, `hunger`, `position`
+- `health`, `armor`, `air-bubbles`, `experience` (bar and level), `mount-health`
+- `hotbar` (including the offhand slot), `selected-item-name`, `paper-doll`
+- `item-tooltips` (inventory item hover text, including a pack's own), `boss-bars`, `title` (including subtitle), `actionbar`, `touch-controls`
+
+`hud.set-hidden-element-names` replaces your named set when the callback succeeds.
+Pass an empty list to clear it. It combines with `hud.set-hidden-elements` and with
+other granted requests. Both sets survive dimension changes and clear on a new connection,
+unload, quarantine or revocation.
+Both named calls reject the entire list for an unknown name or a [limit](../reference/limits.md)
+violation. Both consume the shared import write budget. Exceeding that budget traps the callback.
+
+Hiding leaves vanilla visibility readable. The first five names follow the enum elements'
+[layout rules](../reference/hud.md), except that `crosshair` covers everything its overlay
+painted, including a pack's image. For the additional names, bounds cover the clipped
+artwork before hiding. A pack that replaces a control with unrelated artwork can put that
+artwork outside the named element. Hidden gameplay touch controls lose their touch regions,
+including the look surface, and let go of fingers already on them. Mod buttons and the layout editor stay available. Hiding the
+hotbar alone leaves slot selection active.
+
+## Reading the server display
+
+With `player_state`, call `player-state.read-display-revision` once per callback and skip the following reads while the token is unchanged. Discard cached rows when it returns none. The token covers all three reads and changes across sessions and dimensions. Menus leave these reads available in a live world, and screen event callbacks can make them too. The four functions share `MAX_DISPLAY_READS` calls per callback. Exceeding the limit traps the callback.
+
+- `read-display-texts` returns resolved, nonempty rows while the HUD shows them. A pack can keep a text past its default timer or fade it sooner, and the row follows. A replaced text stays while the pack still draws it, until the HUD draws the new one. Popups end when the selected hotbar item changes, and spectators have none. The kinds are `title`, `subtitle`, `actionbar`, `tip`, `popup` and `jukebox-popup`. Text over `MAX_DISPLAY_TEXT_BYTES` is cut to a UTF-8 prefix.
+- `read-boss-bars` returns the bars the HUD draws, at most `MAX_DISPLAY_BARS`, in first-show order. Each has a signed target entity ID, title, progress, color and overlay. Colors are `pink`, `blue`, `red`, `green`, `yellow`, `purple`, `rebecca-purple` and `white`. Overlays are `progress`, `notched-6`, `notched-10`, `notched-12` and `notched-20`.
+- `read-open-form` returns none or the active form's session, ID, revision and original request JSON. For NPC dialogue this is the action JSON. Check `truncated` before parsing. The UTF-8 prefix fits `MAX_OPEN_FORM_BYTES`. A form can remain visible briefly after submission. This read exposes no edited answers and sends no response.
+
 ## Nametag style
 
 `set_nametag_style` takes an optional `nametag-style`; none releases your mod's style so the next mod's style, or native nametags, can apply. The style covers how every tag looks: `opacity` from 0 to 1, `scale` from 0.5 to 3, `border_width` from 0 to 8, `shadow`, and optional `rgba` colours for text, your own text, border and background. Present text colours replace the native ones; annotation spans keep their own colours.
@@ -36,6 +73,12 @@ Each tag starts at the client's own rule — `hidden` while the HUD is hidden, `
 
 Put hiding rules after showing ones. To show your own tag only while the HUD shows, follow `local-player` → `shown` with `all`, `hud_hidden: true` → `hidden`.
 
+## Display names
+
+`set_display_names` takes a list of `DisplayName { runtime_id, text }` rows. Each call replaces your whole set. Omit a row to release that name or send an empty list to release all names. IDs must be distinct and nonzero. Use nonblank plain text without control characters or `§`. An invalid row rejects the whole call. To hide a tag, use a `hidden` nametag rule.
+
+Only the actor's eligible nametag and, for a known player, their player-list row show the replacement. Nametag visibility and style still apply. Scores stay separate and annotations go around the replacement. Everything else keeps the real name, including chat, commands, scoreboards, facts read by mods and anything sent to the server.
+
 ## Annotations
 
 `set_annotations` attaches your text spans to actors' nametags and, for players whose actor the client knows, to their player-list rows. Each `annotation` names a nonzero `runtime_id` (distinct within one call) and two span lists, `nametag` and `roster`, each with a position: `before` or `after` extend the name's line with exactly one host-inserted space between name and spans, while `above` and `below` put the spans on their own centred line. A player-list row has one line, so roster spans placed `above` or `below` follow the name as `after` does.
@@ -44,6 +87,8 @@ A span is plain single-line text with an `rgba` colour — no style codes. Spans
 
 | Limit | Value | Constant |
 | --- | --- | --- |
+| Display names per mod | 128 | `MAX_DISPLAY_NAMES` |
+| Bytes per display name | 64 | `MAX_DISPLAY_NAME_BYTES` |
 | Annotated actors per mod | 128 | `MAX_ANNOTATIONS` |
 | Spans per surface | 4 | `MAX_ANNOTATION_SPANS` |
 | Bytes per span | 32 | `MAX_ANNOTATION_SPAN_BYTES` |
@@ -90,6 +135,7 @@ The scale holds until your next `frame` completes, so a deferred or suspended ca
 The client merges loaded mods in load order:
 
 - The earliest mod with a nonempty nametag style, nametag rule list or chat-action list owns that policy outright, and for each tint state the earliest mod with a tint for that state owns every tint for it. Later mods' values for the same policy are ignored while the owner's stand; clearing it lets a later mod take over.
+- For each runtime ID, the earliest mod with a replacement and the actor’s required grant supplies the display name on both surfaces. Annotation ownership is independent.
 - For each runtime id and surface, the earliest mod whose grants admit the actor's kind owns the annotation for that actor.
 - For each dropped-item identifier, the earliest mod naming it decides the size.
 - The earliest mod setting a GUI scale decides it. Every mod's own value is accepted, so the next one applies as soon as an earlier mod stops setting its own.

@@ -22,6 +22,8 @@ fn assert_uv_close(actual: [f32; 2], expected: [f32; 2], context: &str) {
 
 #[test]
 fn liquid_shader_parses_validates_and_uses_shared_address_contract() {
+    // The depth-writing variant omits the water tint but still needs light coordinates.
+    shader_source::composed(SHADER, &["DEPTH_WRITING_LIQUID"]);
     let shader = shader_for_naga();
     let module = naga::front::wgsl::parse_str(&shader).expect("parse liquid WGSL");
     naga::valid::Validator::new(
@@ -244,18 +246,15 @@ fn shader_contract_decoder_observes_wgsl_mask_and_operator_mutations() {
 }
 
 #[test]
-fn liquid_shader_preserves_straight_alpha_animation_tint_and_light() {
+fn liquid_shader_preserves_straight_alpha_animation_and_light() {
     assert!(SHADER.contains("fn animation_sample("));
     assert!(SHADER.contains("textureSampleGrad(terrain_gamma_page_0"));
     assert!(SHADER.contains("textureSampleGrad(terrain_gamma_page_1"));
     assert!(SHADER.contains("mix(current_sample, next_sample, in.frame_blend)"));
-    assert!(SHADER.contains("out.water_tint = blended_biome_tint("));
-    assert!(SHADER.contains("native_liquid_colour(sampled.rgb, in.water_tint.rgb, in)"));
     assert!(
         SHADER
             .contains("point_lit_terrain_light_colour(in.native_light_levels, in.world_position)")
     );
-    assert!(SHADER.contains("sampled.a * in.water_tint.a"));
     assert!(!SHADER.contains("sampled.rgb * sampled.a"));
     assert!(!SHADER.contains("sampled.a <"));
 }

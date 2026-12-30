@@ -9,9 +9,11 @@ pub(crate) const NATIVE_LEAF_SAMPLER_BINDING: u32 = 25;
 pub(crate) const BIOME_QUERY_TABLES_BINDING: u32 = 26;
 /// Opaque terrain's per-quad blended tint cache; see `chunk/gpu/tint_cache.rs`.
 pub(crate) const TERRAIN_TINT_CACHE_BINDING: u32 = 27;
-pub(crate) const CHUNK_SAMPLER_COUNT: u32 = 2;
-pub(crate) const CHUNK_SAMPLED_TEXTURE_BINDINGS: u32 =
+pub(crate) const ATLAS_VIEW_COUNT: u32 =
     (assets::MAX_TEXTURE_PAGES + NATIVE_LEAF_TEXTURE_BINDINGS.len()) as u32;
+// The shared lighting group adds one texture and sampler to the atlas bindings.
+pub(crate) const CHUNK_SAMPLED_TEXTURE_BINDINGS: u32 = ATLAS_VIEW_COUNT + 1;
+pub(crate) const CHUNK_SAMPLER_COUNT: u32 = 2 + 1;
 
 // Admitted source sizes are powers of two up to MAX_TILE_SIZE. Four bits store
 // log2(size) + 1; zero means the physical page size. Grid occupies five more bits.

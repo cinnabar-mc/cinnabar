@@ -98,7 +98,7 @@ open = ["native bucket composition", "full-frame acceptance"]
 
 [[area]]
 title = "Graphics API startup recovery"
-built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. `WGPU_BACKEND` stays strict."
+built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. Android and Windows Vulkan stay under crash recovery until the world pipelines compile. `WGPU_BACKEND` stays strict."
 open = [
     "OpenGL on Windows hardware",
     "hardware crash reproduction, Android lifecycle and rendered Video acceptance",
@@ -106,7 +106,7 @@ open = [
 
 [[area]]
 title = "Graphics adapter selection"
-built = "Adapters rank by power preference, device type, backend order and blocklist; failures advance through all candidates with one retry, and cancelled startups write no sentinel."
+built = "Adapters rank by power preference, device type, backend order and blocklist, then the winning GPU starts with its measured API if it has one (Vulkan on AMD Polaris under Windows); failures advance through all candidates with one retry, and cancelled startups write no sentinel."
 
 # Lighting, sky, fog and weather
 [[gap]]
@@ -172,6 +172,14 @@ gate = "P2.7-ATMOSPHERE"
 paths = ["crates/render-scene/src/lighting.rs", "crates/launcher/src/menu/settings_options/definitions.rs"]
 summary = "Vanilla dynamic light is a lightmap prototype: its 2-8 block curve is an approximation, colour is fixed, nothing occludes it, and the first-person hand and shader packs lack it."
 closes_when = "A version-matched reference sets the curve, and texture contrast, source blending and cost pass."
+
+[[gap]]
+id = "rendering-filtered-lightmap"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/render/src/lighting.wesl", "crates/render/src/lightmap_texture.rs"]
+summary = "Hardware lightmap filtering lacks matched retail captures and target GPU timings on DX12, Vulkan and Metal."
+closes_when = "Paired day, night and torchlight views confirm the filtered colours and record opaque terrain and actor GPU times on each backend."
 
 [[gap]]
 id = "rendering-lighting-transfer"
@@ -277,6 +285,30 @@ gate = "P5.7-PARITY-PERF"
 paths = ["crates/render/src/chunk/transparent"]
 summary = "Coalesced sorted water draws have no matched encoding-time or target-GPU measurement."
 closes_when = "A matched scene records both."
+
+[[gap]]
+id = "rendering-water-sheet"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/chunk/transparent/planar.rs"]
+summary = "Drawing a uniform ocean section as one sheet has no A/B frame timing on an RX 570."
+closes_when = "A matched ocean scene records the saving."
+
+[[gap]]
+id = "rendering-water-sheet-batches"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Instanced ocean tiles lack RX 570 frame and submission timings during steady views, turns and streaming."
+closes_when = "Matched runs compare draw counts, uploads and frame times against separate sheet draws."
+
+[[gap]]
+id = "rendering-water-sheet-comparison"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/liquid.wesl", "crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Single and batched ocean sheets have no version-matched retail comparison."
+closes_when = "Matched views above, below and across the surface agree with retail."
 
 # Far-from-spawn drawing and debug shapes
 [[gap]]
@@ -433,6 +465,14 @@ summary = "The 1× MSAA default and platform VSync defaults lack version-matched
 closes_when = "A comparison of first-run captures from Cinnabar and version-matched retail Bedrock records both clients’ MSAA and VSync defaults on all three platforms."
 
 [[gap]]
+id = "rendering-two-sample-edges"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/scene_target/resolve_lut.rs", "crates/render/src/ui_composite.wgsl"]
+summary = "Full-client 2× MSAA edge colour and frame times during HUD coverage changes remain unverified on Polaris."
+closes_when = "Matched DX12 and Vulkan captures show stable terrain edges and frame times across direct and fused HUD presentation."
+
+[[gap]]
 id = "rendering-render-resolution"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
@@ -479,6 +519,14 @@ gate = "P5.7-PARITY-PERF"
 paths = ["crates/render-model/src/frame_pacing.rs", "app/src/frame_pacing.rs"]
 summary = "Displayed cadence, input latency, reconfiguration stalls, macOS automatic VRR and fullscreen VSync-off cadence are unmeasured; hidden debug captures do not count."
 closes_when = "Displayed-frame captures on reference hardware pass."
+
+[[gap]]
+id = "rendering-reflex"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing/reflex.rs", "app/src/frame_pacing.rs"]
+summary = "NVIDIA Reflex pacing, marker timing and recovery after surface replacement lack DX12 and Vulkan hardware captures."
+closes_when = "Displayed runs compare input latency, frame intervals and driver markers with Reflex off, on and boosted, including FPS caps, VRR and resize."
 
 [[gap]]
 id = "rendering-refresh-hold-detection"
@@ -725,6 +773,13 @@ summary = "The Intel rule ranks a flagged driver above WARP and ignores unreadab
 closes_when = "Both run on affected drivers."
 
 [[gap]]
+id = "rendering-gpu-api-preference"
+kind = "unmeasured"
+paths = ["crates/launcher/src/graphics_backend/preference.rs"]
+summary = "Vulkan first on AMD Polaris rests on one Radeon RX 570, Vega, RDNA, Intel and Qualcomm GPUs keep DX12 without a comparison, and Auto's choice and warm-up recovery have not run on Polaris hardware."
+closes_when = "Each family has a matched DX12 and Vulkan run, and a Polaris machine starts with Vulkan and recovers to DX12."
+
+[[gap]]
 id = "rendering-warp-fallback"
 kind = "unverified"
 paths = ["crates/launcher/src/graphics_backend.rs"]
@@ -742,9 +797,9 @@ closes_when = "It fits in eight."
 [[gap]]
 id = "rendering-shader-pack-dx12"
 kind = "unverified"
-paths = ["crates/shaderpack/src/translate.rs"]
-summary = "DX12's integer-backed dot accumulation is unchecked for non-finite samples and only checked to flushing for subnormals."
-closes_when = "Hardware DX12 pack acceptance passes."
+paths = ["crates/render/src/shaderpack/loader.rs", "crates/shaderpack/src/transform/dot.rs"]
+summary = "Native dot products on DX12 GPUs have no frame-time or noise capture and may round twice, and WARP's integer-backed ones are unchecked for non-finite samples and only checked to flushing for subnormals."
+closes_when = "Hardware DX12 pack acceptance passes and WARP's integer-backed dots match on every sample."
 
 [[gap]]
 id = "rendering-shader-pack-transfers"

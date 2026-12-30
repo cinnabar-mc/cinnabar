@@ -26,7 +26,7 @@ use bevy::{
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
-        extract_resource::{ExtractResource, extract_resource},
+        extract_resource::ExtractResource,
         renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
         sync_component::SyncComponentPlugin,
         view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
@@ -801,10 +801,12 @@ pub(super) fn finish(app: &mut App) {
             bevy::render::ExtractSchedule,
             (
                 super::scheduling::extract_cameras,
-                extract_resource::<LoadedShaderPack, RenderApp, ()>,
-                extract_resource::<ShaderPackFrameInputs, RenderApp, ()>,
-                extract_resource::<ShaderPackActorIds, RenderApp, ()>,
-                extract_resource::<GraphicsMemory, RenderApp, ()>,
+                crate::extraction::resources!(
+                    loaded: LoadedShaderPack,
+                    inputs: ShaderPackFrameInputs,
+                    actors: ShaderPackActorIds,
+                    memory: GraphicsMemory,
+                ),
                 crate::actor::gpu::extract_artwork_raw_views,
             )
                 .in_set(super::scheduling::ShaderPackSystems),

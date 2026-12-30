@@ -5,17 +5,13 @@ use gpu_snapshot::Gpu;
 use meshing::{Face, PackedLiquidQuad, PackedModelDrawRef, PackedModelRef, PackedQuad};
 
 const OUTPUT_BINDING: u32 = 28;
-const LIGHTMAP_BINDING: u32 = 27;
 const CUBE_SHADER: &str = include_str!("../../src/chunk.wesl");
 const MODEL_SHADER: &str = include_str!("../../src/model.wesl");
 const LIQUID_SHADER: &str = include_str!("../../src/liquid.wesl");
 
 /// Composes a production module with a compute witness and single-group readback bindings.
 fn source(shader: &str, witness: &str) -> String {
-    let production = shader_source::standalone(shader, &["OPAQUE_OVERDRAW"]).replace(
-        "@group(1) @binding(0)",
-        &format!("@group(0) @binding({LIGHTMAP_BINDING})"),
-    );
+    let production = shader_source::standalone(shader, &["OPAQUE_OVERDRAW"]);
     format!(
         "{production}\n@group(0) @binding({OUTPUT_BINDING}) var<storage, read_write> results: array<vec4<u32>>;\n{witness}"
     )
@@ -128,9 +124,6 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
     let view = gpu.buffer(&gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO), uniform);
     let empty = gpu.words(&[0; 8], storage);
     let clock = gpu.words(&[0; 4], uniform);
-    let lightmap = gpu.lightmap(bytemuck::cast_slice(
-        &render_model::LightmapInputs::default().build(),
-    ));
     let source = source(MODEL_SHADER, MODEL_WITNESS);
     let flags = assets::MODEL_QUAD_FLAG_TWO_SIDED | 2;
     let mut template = vec![1, 0, 1, 0];
@@ -217,7 +210,6 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
             (11, clock.as_entire_binding()),
             (12, template.as_entire_binding()),
             (13, geometry.as_entire_binding()),
-            (LIGHTMAP_BINDING, lightmap.as_entire_binding()),
             (29, query.as_entire_binding()),
         ]
         .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
@@ -303,9 +295,6 @@ fn detail_quads_take_the_shade_face_their_light_carries() {
     let view = gpu.buffer(&gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO), uniform);
     let empty = gpu.words(&[0; 8], storage);
     let clock = gpu.words(&[0; 4], uniform);
-    let lightmap = gpu.lightmap(bytemuck::cast_slice(
-        &render_model::LightmapInputs::default().build(),
-    ));
     let template = gpu.words(&template, storage);
     let geometry = gpu.words(&geometry, storage);
     let bindings = [
@@ -317,7 +306,6 @@ fn detail_quads_take_the_shade_face_their_light_carries() {
         (11, clock.as_entire_binding()),
         (12, template.as_entire_binding()),
         (13, geometry.as_entire_binding()),
-        (LIGHTMAP_BINDING, lightmap.as_entire_binding()),
     ]
     .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
     let values = gpu.compute_readback(
@@ -387,7 +375,6 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
     let view = gpu.buffer(&gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO), uniform);
     let empty = gpu.words(&[0; 8], storage);
     let clock = gpu.words(&[0; 4], uniform);
-    let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
     let shader = source(MODEL_SHADER, MODEL_PATCH_SHADE_WITNESS);
     for alpha in [
         assets::MATERIAL_FLAG_ALPHA_CUTOUT,
@@ -413,15 +400,14 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
                 (11, clock.as_entire_binding()),
                 (12, template.as_entire_binding()),
                 (13, geometry.as_entire_binding()),
-                (LIGHTMAP_BINDING, lightmap.as_entire_binding()),
             ]
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
             let values = gpu.compute_readback(&shader, &bindings, OUTPUT_BINDING, 8, 8);
             let source_shades = [1.0_f32, 0.8, 0.4, 0.2].map(|ao| (ao * 0.8).powf(exponent));
             for (corner, sample) in values[..4].iter().enumerate() {
-                for actual in sample.map(f32::from_bits) {
-                    assert!((actual - source_shades[corner]).abs() < 1.0e-5);
-                }
+                let [block, sky, _, actual] = sample.map(f32::from_bits);
+                assert_eq!([block, sky], [0.0, 15.0]);
+                assert!((actual - source_shades[corner]).abs() < 1.0e-5);
             }
             let inset = f32::from(border) / 256.0;
             for (corner, sample) in values[4..].iter().enumerate() {
@@ -437,12 +423,12 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
                     .zip(source_shades)
                     .map(|(weight, shade)| weight * shade)
                     .sum();
-                for actual in sample.map(f32::from_bits) {
-                    assert!(
-                        (actual - expected).abs() < 1.0e-5,
-                        "flags {flags:#x}, corner {corner}: {actual} != {expected}"
-                    );
-                }
+                let [block, sky, _, actual] = sample.map(f32::from_bits);
+                assert_eq!([block, sky], [0.0, 15.0]);
+                assert!(
+                    (actual - expected).abs() < 1.0e-5,
+                    "flags {flags:#x}, corner {corner}: {actual} != {expected}"
+                );
             }
         }
     }
@@ -488,7 +474,6 @@ fn component_models_dim_their_sides_apart_from_the_occlusion_exponent() {
     let view = gpu.buffer(&gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO), uniform);
     let empty = gpu.words(&[0; 8], storage);
     let clock = gpu.words(&[0; 4], uniform);
-    let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
     let shader = source(MODEL_SHADER, MODEL_PATCH_SHADE_WITNESS);
     for exponent in [0.0_f32, 1.0, 2.0] {
         let materials = gpu.words(
@@ -509,7 +494,6 @@ fn component_models_dim_their_sides_apart_from_the_occlusion_exponent() {
             (11, clock.as_entire_binding()),
             (12, template.as_entire_binding()),
             (13, geometry.as_entire_binding()),
-            (LIGHTMAP_BINDING, lightmap.as_entire_binding()),
         ]
         .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
         let values = gpu.compute_readback(&shader, &bindings, OUTPUT_BINDING, 4, 4);
@@ -533,11 +517,12 @@ fn packed_liquid_vertices_mask_route_flags_and_use_the_records_section_tint() {
     let storage = wgpu::BufferUsages::STORAGE;
     let uniform = wgpu::BufferUsages::UNIFORM;
     let record = liquid_biome_record();
-    let expected_tint = liquid_expected_tint(&record);
+    let [red, green, blue, opacity] = liquid_expected_tint(&record);
     assert!(
-        expected_tint[0] > 0.0 && expected_tint[2] > 0.0,
+        red > 0.0 && blue > 0.0,
         "fixture must blend the edge biomes"
     );
+    let expected_gamma = render_model::celestial::rgb_to_gamma([red, green, blue]);
     let biome_offset = 17;
     let mut biome_words = vec![0; biome_offset];
     biome_words.extend(record.words());
@@ -598,9 +583,6 @@ fn packed_liquid_vertices_mask_route_flags_and_use_the_records_section_tint() {
     let clock = gpu.words(&[0; 4], uniform);
     let atmosphere = gpu.words(&[0; 40], uniform);
     let tables = gpu.words(&meshing::biome_lattice::query_table_words(), uniform);
-    let lightmap = gpu.lightmap(bytemuck::cast_slice(
-        &render_model::LightmapInputs::default().build(),
-    ));
     let bindings = [
         (0, view.as_entire_binding()),
         (2, origins.as_entire_binding()),
@@ -616,7 +598,6 @@ fn packed_liquid_vertices_mask_route_flags_and_use_the_records_section_tint() {
             crate::material_shader::BIOME_QUERY_TABLES_BINDING,
             tables.as_entire_binding(),
         ),
-        (LIGHTMAP_BINDING, lightmap.as_entire_binding()),
     ]
     .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
     let values = gpu.compute_readback(
@@ -644,13 +625,22 @@ fn packed_liquid_vertices_mask_route_flags_and_use_the_records_section_tint() {
                     0
                 ]
             );
-            let actual = data[3].map(f32::from_bits);
+            let [actual_tint @ .., actual_opacity] = data[3].map(f32::from_bits);
             assert!(
-                actual
+                (actual_opacity - opacity).abs() < 1.0e-5,
+                "vertex opacity uses the record's section and owning block for every corner: {actual_opacity} != {opacity}"
+            );
+            // The vertex rounds an unshaded top's gamma tint down to a whole byte.
+            assert!(
+                actual_tint
                     .into_iter()
-                    .zip(expected_tint)
-                    .all(|(actual, expected)| (actual - expected).abs() < 1.0e-5),
-                "vertex tint uses the record's section and owning block for every corner: {actual:?} != {expected_tint:?}"
+                    .zip(expected_gamma)
+                    .all(|(actual, expected)| {
+                        let byte = actual * 255.0;
+                        (byte - byte.round()).abs() < 0.01
+                            && (-0.01..1.01).contains(&(expected * 255.0 - byte))
+                    }),
+                "vertex tint uses the record's section and owning block for every corner: {actual_tint:?} != {expected_gamma:?}"
             );
         }
     }
@@ -762,7 +752,7 @@ const MODEL_PATCH_SHADE_WITNESS: &str = r#"
 /// Reads whole and cropped vertices through the production lighting path.
 @compute @workgroup_size(1) fn witness(@builtin(global_invocation_id) id: vec3<u32>) {
     let vertex = model_vertex(id.x % 4u, id.x / 4u);
-    results[id.x] = bitcast<vec4<u32>>(vec4(vertex.lighting, vertex.native_ao_face));
+    results[id.x] = bitcast<vec4<u32>>(vec4(vertex.native_light_levels, 0.0, vertex.native_ao_face));
 }
 "#;
 
@@ -776,6 +766,6 @@ const LIQUID_WITNESS: &str = r#"
     results[base] = vec4(decoded.block_coordinate, decoded.selected_material_id);
     results[base + 1u] = bitcast<vec4<u32>>(decoded.chunk_origin);
     results[base + 2u] = vec4(decoded.light_sample, vertex.depth_write_route, vertex.two_sided, 0u);
-    results[base + 3u] = bitcast<vec4<u32>>(vertex.water_tint);
+    results[base + 3u] = bitcast<vec4<u32>>(vec4(vertex.face_tint, vertex.water_alpha));
 }
 "#;

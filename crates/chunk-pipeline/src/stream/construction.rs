@@ -124,6 +124,7 @@ impl WorldStream {
                 decode_tx,
                 decode_rx,
             },
+            block_observers: Default::default(),
             predictions: prediction::DeferredPredictions::default(),
             lighting: lighting::Lighting::new(),
             fatal_error: None,
@@ -163,6 +164,7 @@ impl WorldStream {
                 chunk_data_offloaded: false,
                 commit_steps: 0,
                 urgent_work_due: false,
+                ingress_draining: false,
             },
             retention: Retention {
                 landing_columns: VecDeque::new(),

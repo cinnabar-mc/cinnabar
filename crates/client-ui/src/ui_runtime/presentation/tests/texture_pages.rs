@@ -588,13 +588,15 @@ fn session_glyph_sheets_extend_the_font_and_reset_with_the_session() {
         runtime_id: 1,
         position: glam::Vec3::new(0.0, 2.0, 0.0),
         position_remainder: glam::Vec3::ZERO,
+        facing: 0,
         lines: vec![Arc::from("\u{e005}")].into(),
         depth_tested: false,
         sneaking: false,
         text_alpha: 1.0,
         view_depth: 5.0,
         camera_forward_y: 0.0,
-        cinnabar_badge: false,
+        cinnabar_badge: None,
+        sparkle: 0,
         annotation: None,
     }]);
     let before = presentation.nametag_scene();

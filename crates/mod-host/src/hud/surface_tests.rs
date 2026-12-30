@@ -328,6 +328,7 @@ fn element_reads_follow_enum_order_and_hiding_replaces_the_set() {
     state.hud.elements[ui::mod_hud::VanillaElement::Hunger.index()] = ElementState {
         visible: true,
         bounds: Some([10., 20., 81., 9.]),
+        ..Default::default()
     };
     let elements = surface::elements(&state).unwrap();
     assert_eq!(
@@ -392,4 +393,141 @@ fn rollback_restores_the_committed_surface_index_before_a_guest_patch() {
         state.hud.surface.as_ref().unwrap().bindings["#text"],
         ui::mod_panel::SurfaceValue::Text("recovered".into())
     );
+}
+
+#[test]
+fn named_elements_validate_before_replacing_and_share_the_callback_budget() {
+    let mut state = state(ModGrants::default());
+    let names = || vec!["health".to_owned()];
+    assert!(surface::read_named(&mut state, names()).unwrap().is_err());
+    assert!(surface::set_named(&mut state, names()).unwrap().is_err());
+    state.grants.hud = true;
+    surface::set_named(&mut state, names()).unwrap().unwrap();
+    for bad in [
+        vec!["armor".into(), "unknown".into()],
+        vec!["health".into(); mod_api::MAX_HUD_ELEMENT_NAMES + 1],
+        vec!["x".repeat(mod_api::MAX_HUD_ELEMENT_NAME_BYTES + 1)],
+    ] {
+        assert!(surface::set_named(&mut state, bad).unwrap().is_err());
+    }
+    assert!(
+        surface::read_named(&mut state, vec!["Health".into()])
+            .unwrap()
+            .is_err()
+    );
+    surface::read_named(&mut state, names()).unwrap().unwrap();
+    assert!(surface::read_named(&mut state, names()).is_err());
+    state.hud.commit();
+    assert_eq!(
+        state.hud.hidden_elements().iter().collect::<Vec<_>>(),
+        [ui::mod_hud::VanillaElement::Health]
+    );
+}
+
+/// A pack-image reticle has artwork but no native cursor, which the enum interface measures.
+#[test]
+fn named_reads_prefer_painted_artwork_and_enum_reads_ignore_it() {
+    use ui::mod_hud::VanillaElement::Crosshair;
+    let mut state = state(hud());
+    for bounds in [None, Some([1., 2., 3., 4.])] {
+        state.hud.elements[Crosshair.index()] = ElementState {
+            visible: true,
+            bounds,
+            artwork: Some([5., 6., 7., 8.]),
+        };
+        let named = surface::read_named(&mut state, vec!["crosshair".into()])
+            .unwrap()
+            .unwrap();
+        let edges = |rect: wit::Rect| [rect.x, rect.y, rect.width, rect.height];
+        assert!(named[0].visible);
+        assert_eq!(named[0].bounds.map(edges), Some([5., 6., 7., 8.]));
+        let elements = surface::elements(&state).unwrap();
+        assert_eq!(elements[0].bounds.map(edges), bounds);
+    }
+}
+
+#[test]
+fn named_elements_commit_independently_and_survive_until_revoked() {
+    use ui::mod_hud::VanillaElement::{Health, Hunger};
+    let mut state = state(hud());
+    let names = || vec!["health".to_owned(), "hunger".to_owned()];
+    state.hud.elements[Health.index()] = ElementState {
+        visible: true,
+        bounds: Some([1., 2., 3., 4.]),
+        ..Default::default()
+    };
+    surface::set_hidden(&mut state, vec![wit::VanillaElement::Hunger])
+        .unwrap()
+        .unwrap();
+    state.hud.commit();
+    surface::set_named(&mut state, names()).unwrap().unwrap();
+    state.hud.rollback();
+    assert!(!state.hud.hidden_elements().contains(Health));
+    surface::set_named(&mut state, names()).unwrap().unwrap();
+    assert!(!state.hud.hidden_elements().contains(Health));
+    state.hud.commit();
+    assert!(state.hud.hidden_elements().contains(Health));
+    let rows = surface::read_named(&mut state, names()).unwrap().unwrap();
+    assert!(rows[0].visible);
+    assert_eq!(rows[0].bounds.unwrap().height, 4.);
+    assert_eq!(rows[1].name, "hunger");
+    surface::set_named(&mut state, vec![]).unwrap().unwrap();
+    state.hud.commit();
+    assert!(state.hud.hidden_elements().contains(Hunger));
+    assert!(!state.hud.hidden_elements().contains(Health));
+    surface::set_named(&mut state, names()).unwrap().unwrap();
+    state.hud.commit();
+    state.clear_world_output();
+    assert!(state.hud.hidden_elements().contains(Health));
+    assert!(state.hud.hidden_elements().contains(Hunger));
+    assert_eq!(
+        state.hud.elements[Health.index()].bounds,
+        Some([1., 2., 3., 4.])
+    );
+    state.hud.revoke();
+    assert!(state.hud.hidden_elements().is_empty());
+}
+
+#[test]
+fn player_heads_require_both_grants_commit_and_expire_with_the_world() {
+    let head = json!({"#face":{"player_head":7}});
+    let mut denied = state(ModGrants {
+        entities: true,
+        ..hud()
+    });
+    assert!(!set(&mut denied, surface(head.clone())));
+    assert!(set(&mut denied, surface(json!({}))));
+    let patch = json!({"binding_changes":head}).to_string();
+    assert!(
+        surface::update(&mut denied, patch.clone())
+            .unwrap()
+            .is_err()
+    );
+    let mut allowed = state(ModGrants {
+        players: true,
+        ..hud()
+    });
+    assert!(!set(
+        &mut allowed,
+        surface(json!({"#face":{"player_head":0}}))
+    ));
+    assert!(
+        surface::set(&mut allowed, surface(head.clone()))
+            .unwrap()
+            .is_ok()
+    );
+    assert!(allowed.hud.surface.is_none());
+    allowed.hud.rollback();
+    allowed.hud.commit();
+    assert!(allowed.hud.surface.is_none());
+    assert!(set(&mut allowed, surface(head)));
+    let current = |s: &State| s.hud.surface.as_ref().unwrap().bindings["#face"].player_head();
+    assert_eq!(current(&allowed), Some(7));
+    allowed.hud.clear_world_projections();
+    assert_eq!(current(&allowed), None);
+    assert!(surface::update(&mut allowed, patch).unwrap().is_ok());
+    allowed.hud.commit();
+    assert_eq!(current(&allowed), Some(7));
+    allowed.hud.revoke();
+    assert!(allowed.hud.surface.is_none());
 }

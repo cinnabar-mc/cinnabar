@@ -26,7 +26,6 @@ use bevy::{
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
-        extract_resource::ExtractResourcePlugin,
         render_phase::{
             DrawFunctions, PhaseItem, PhaseItemExtraIndex, RenderCommand, RenderCommandResult,
             SetItemPipeline, TrackedRenderPass, ViewSortedRenderPhases,
@@ -62,9 +61,7 @@ pub(crate) fn install_cloud_render(app: &mut App) {
     crate::upload_staging::install(app);
     crate::pipeline_warmup::register::<CloudPipeline>(app);
     app.init_resource::<CloudVisibility>()
-        .init_resource::<render_scene::CloudDistanceChunks>()
-        .add_plugins(ExtractResourcePlugin::<CloudVisibility>::default())
-        .add_plugins(ExtractResourcePlugin::<render_scene::CloudDistanceChunks>::default());
+        .init_resource::<render_scene::CloudDistanceChunks>();
     load_internal_asset!(
         app,
         CLOUD_SHADER_HANDLE,

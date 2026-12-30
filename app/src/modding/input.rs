@@ -6,6 +6,7 @@ mod scroll;
 use field::PanelSample;
 
 use super::{MenuRuntime, ModRuntime};
+use crate::semantic_controls::{POINTER_BUTTONS, pointer_button};
 use bevy::{
     ecs::{message::MessageCursor, system::SystemParam},
     input::{
@@ -24,6 +25,17 @@ use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource, upda
 #[cfg(test)]
 use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
 
+/// The panel whose declared control received a new press in this frame's input.
+#[derive(Default, Resource)]
+pub(super) struct FreshPress(pub(super) Option<mod_ui::PanelUiOwner>);
+
+/// A press in one session never counts in the next.
+impl session_scope::SessionScoped for FreshPress {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 /// Physical messages and shared services routed while a personal panel owns input.
 #[derive(SystemParam)]
 pub(super) struct PanelInput<'w> {
@@ -35,13 +47,11 @@ pub(super) struct PanelInput<'w> {
     scroll: Option<ResMut<'w, AccumulatedMouseScroll>>,
     wheel_events: Option<Res<'w, Messages<MouseWheel>>>,
     reserved: Option<ResMut<'w, super::ReservedControls>>,
+    fresh_press: Option<ResMut<'w, FreshPress>>,
+    #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+    isolation: Option<Res<'w, crate::developer_control::cursor_isolation::Isolation>>,
 }
 
-pub(super) const POINTER_BUTTONS: [(MouseButton, &str); 3] = [
-    (MouseButton::Left, "MouseLeft"),
-    (MouseButton::Right, "MouseRight"),
-    (MouseButton::Middle, "MouseMiddle"),
-];
 const TEXT_INPUT: &str = "TextInput";
 
 #[derive(Default)]
@@ -51,6 +61,11 @@ pub(super) struct PhysicalControls {
     wheel: MessageCursor<MouseWheel>,
     ime: MessageCursor<Ime>,
     ordered: MessageCursor<WindowEvent>,
+    pointer: MessageCursor<WindowEvent>,
+    /// Where the cursor ended last frame, which this frame's ordered moves start from.
+    cursor: Option<Vec2>,
+    /// An outside release ends a drag here, even if the cursor left in an earlier frame.
+    last_inside: Option<Vec2>,
     ime_owned: bool,
     left_held: bool,
     held_keys: Vec<String>,
@@ -107,25 +122,47 @@ fn panel_ui<'a>(presentation: &'a mut ResMut<UiPresentationResource>) -> &'a mut
     }
 }
 
-/// A stationary pointer can still scroll or acquire a new hover after layout changes.
+/// A stationary pointer can still scroll or acquire a new hover after layout changes. A press
+/// acts where it landed, before the pointer moves on to its final position.
 fn panel_pointer(
     presentation: &mut ResMut<UiPresentationResource>,
     position: Vec2,
-    pressed: bool,
+    press: Option<Vec2>,
+    release: Option<Vec2>,
     held: bool,
     scroll: Option<&AccumulatedMouseScroll>,
     events: &mut Vec<ui::mod_panel::Event>,
 ) {
     update(presentation, |presentation| {
         let ui = presentation.mod_ui_mut();
-        let position = position.to_array();
-        let routed = ui.update_mod_panel_pointer(position, pressed, held);
-        let changed = routed.is_some();
-        events.extend(routed.into_iter().flatten());
+        let mut changed = false;
+        let mut route = |at: Vec2, pressed, down| {
+            let routed = ui.update_mod_panel_pointer(at.to_array(), pressed, down);
+            changed |= routed.is_some();
+            events.extend(routed.into_iter().flatten());
+        };
+        if let Some(start) = press {
+            route(start, true, true);
+        }
+        if held {
+            if press != Some(position) {
+                route(position, false, true);
+            }
+        } else {
+            // Move under capture only as far as the release. Later moves are hover.
+            let end = release.unwrap_or(position);
+            if (press.is_some() || release.is_some()) && press != Some(end) {
+                route(end, false, true);
+            }
+            route(end, false, false);
+            if end != position {
+                route(position, false, false);
+            }
+        }
         changed
             | scroll.is_some_and(|scroll| {
                 ui.scroll_mod_panel(
-                    position,
+                    position.to_array(),
                     f64::from(scroll.delta.y),
                     scroll.unit == MouseScrollUnit::Pixel,
                 )
@@ -176,10 +213,32 @@ pub(super) fn prepare_mod_input(
         mut scroll,
         wheel_events,
         mut reserved,
+        mut fresh_press,
+        #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+        isolation,
     } = input;
+    // Followed before any early return, so a later press never starts from an old cursor.
+    let (primary_press, primary_release) = windows
+        .single()
+        .ok()
+        .map(|(entity, window, _)| {
+            physical.primary_positions(ordered_events.as_deref(), entity, window, |_id| {
+                #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+                if driven.is_some() {
+                    return isolation
+                        .as_ref()
+                        .is_some_and(|state| state.is_virtual_move(_id));
+                }
+                true
+            })
+        })
+        .unwrap_or_default();
     if let Some(reserved) = reserved.as_mut() {
         reserved.keys.clear();
         reserved.scroll = false;
+    }
+    if let Some(press) = fresh_press.as_mut() {
+        press.0 = None;
     }
     let mut extension = extension.filter(|runtime| !runtime.suspended);
     if let Some(extension) = extension.as_mut() {
@@ -201,9 +260,9 @@ pub(super) fn prepare_mod_input(
             super::drive::present_frame_panel(extension, presentation)
         });
     }
-    let viewport = windows
-        .single()
-        .ok()
+    let viewport = packets
+        .as_ref()
+        .and_then(|_| windows.single().ok())
         .map(|(_, window, _)| presentation.mod_panel_viewport([window.width(), window.height()]))
         .filter(|size| size.iter().all(|extent| *extent > 0.0));
     // A detached panel leaves the presentation unchanged for the UI frame's revision.
@@ -247,11 +306,12 @@ pub(super) fn prepare_mod_input(
         let seed_pointer = !physical.held_seeded;
         physical.seed_held(keys.get_pressed());
         if seed_pointer && let Some(buttons) = mouse.as_ref() {
-            for (button, name) in POINTER_BUTTONS {
-                physical.track_held(
-                    name.into(),
-                    buttons.pressed(button) && !buttons.just_pressed(button),
-                );
+            for button in buttons.get_pressed() {
+                if !buttons.just_pressed(*button)
+                    && let Some(index) = pointer_button(*button)
+                {
+                    physical.track_held(POINTER_BUTTONS[index].1.into(), true);
+                }
             }
         }
     }
@@ -299,7 +359,9 @@ pub(super) fn prepare_mod_input(
         physical.held_keys.clear();
         physical.held_seeded = false;
     }
-    let primary_pressed = pointer_pressed.iter().any(|key| key == "MouseLeft");
+    let primary_pressed = pointer_pressed
+        .iter()
+        .any(|key| key == POINTER_BUTTONS[0].1);
     panel_keys.extend(
         pointer_pressed
             .iter()
@@ -435,7 +497,8 @@ pub(super) fn prepare_mod_input(
                 panel_pointer(
                     &mut presentation,
                     position,
-                    primary_pressed,
+                    primary_press.filter(|_| primary_pressed),
+                    primary_release,
                     physical.left_held,
                     scroll.as_deref(),
                     &mut events,
@@ -630,14 +693,25 @@ pub(super) fn prepare_mod_input(
         .is_some_and(|buttons| buttons.just_pressed(MouseButton::Left));
     if open && focused {
         if let Some(position) = window.cursor_position() {
+            let press = primary_press.filter(|_| was_held);
             panel_pointer(
                 &mut presentation,
                 position,
-                was_held,
+                press,
+                primary_release,
                 physical.left_held,
                 scroll.as_deref(),
                 &mut events,
             );
+            if !absorbed
+                && press.is_some_and(Vec2::is_finite)
+                && let Some(fresh_press) = fresh_press.as_mut()
+            {
+                fresh_press.0 = presentation
+                    .mod_ui()
+                    .mod_panel_press()
+                    .map(|(owner, _)| owner);
+            }
         } else if !physical.left_held {
             // A release outside the window must end capture before a later pointer re-entry.
             update(&mut presentation, |presentation| {
@@ -789,12 +863,10 @@ pub(super) fn prepare_mod_input(
     );
     if !open {
         let subscriptions = extension.hosts.reserved_keys();
-        consume_reserved(
-            &mut keys,
-            mouse.as_deref_mut(),
-            &subscriptions,
-            reserved.as_deref_mut(),
-        );
+        consume_reserved(&mut keys, mouse.as_deref_mut(), &subscriptions);
+        if let Some(reserved) = reserved {
+            reserved.into_inner().keys = subscriptions;
+        }
     }
 }
 
@@ -840,13 +912,15 @@ fn finish_capture(
     }
 }
 
-/// Removes reserved held state and edges from both gameplay input paths.
+/// Removes reserved held state and edges before gameplay samples the buttons.
 fn consume_reserved(
     keys: &mut ButtonInput<KeyCode>,
     mouse: Option<&mut ButtonInput<MouseButton>>,
     reserved: &[String],
-    mut consumed: Option<&mut super::ReservedControls>,
 ) {
+    if reserved.is_empty() {
+        return;
+    }
     let is_reserved = |name: &str| reserved.iter().any(|key| key == name);
     let consumed_keys: Vec<_> = keys
         .get_pressed()
@@ -862,14 +936,18 @@ fn consume_reserved(
         keys.reset(key);
     }
     if let Some(mouse) = mouse {
-        for (button, name) in POINTER_BUTTONS {
-            if is_reserved(name) {
-                mouse.reset(button);
-            }
+        let consumed_buttons: Vec<_> = mouse
+            .get_pressed()
+            .chain(mouse.get_just_pressed())
+            .chain(mouse.get_just_released())
+            .copied()
+            .filter(|button| {
+                pointer_button(*button).is_some_and(|index| is_reserved(POINTER_BUTTONS[index].1))
+            })
+            .collect();
+        for button in consumed_buttons {
+            mouse.reset(button);
         }
-    }
-    if let Some(consumed) = consumed.as_mut() {
-        consumed.keys.extend_from_slice(reserved);
     }
 }
 

@@ -3,11 +3,11 @@ use std::num::NonZeroU16;
 use super::*;
 use FrameRateLimit::{Fixed, Unlimited};
 use PresentModeKind::{Fifo, FifoRelaxed, Immediate, Mailbox};
-use PresentationIntent::{LowLatency, Synchronized, TearFree, Unpaced};
+use PresentationIntent::{LowLatency, Synchronized, Unpaced};
 
 const GAMEPLAY: FrameRateContext = FrameRateContext::Gameplay;
 
-const INTENTS: [PresentationIntent; 4] = [Synchronized, LowLatency, TearFree, Unpaced];
+const INTENTS: [PresentationIntent; 3] = [Synchronized, LowLatency, Unpaced];
 
 fn modes(list: &[PresentModeKind]) -> SurfacePresentModes {
     list.iter().copied().collect()
@@ -35,54 +35,33 @@ fn all_surfaces() -> impl Iterator<Item = SurfacePresentModes> {
 
 #[test]
 fn selection_table_matches_backend_capability_sets() {
-    let metal = modes(&[Fifo, Immediate]);
-    let dx12_tearing = modes(&[Fifo, Mailbox, Immediate]);
+    let direct = modes(&[Fifo, Immediate]);
+    let every = modes(&[Fifo, Mailbox, Immediate]);
     let dx12 = modes(&[Fifo, Mailbox]);
     let fifo_only = SurfacePresentModes::FIFO_ONLY;
-    for (intent, surface, expected) in [
-        (Synchronized, dx12_tearing, Fifo),
-        (Synchronized, metal, Fifo),
-        (LowLatency, dx12_tearing, Immediate),
-        (LowLatency, metal, Immediate),
-        (LowLatency, dx12, Mailbox),
-        (LowLatency, fifo_only, Fifo),
-        (TearFree, dx12_tearing, Mailbox),
-        (TearFree, metal, Immediate),
-        (TearFree, dx12, Mailbox),
-        (TearFree, fifo_only, Fifo),
-        (Unpaced, metal, Immediate),
-        (Unpaced, dx12, Mailbox),
-        (Unpaced, modes(&[Fifo, FifoRelaxed]), Fifo),
+    for (intent, surface, macos, elsewhere) in [
+        (Synchronized, every, Fifo, Fifo),
+        (Synchronized, direct, Fifo, Fifo),
+        // Metal from macOS 14, or DX12 with tearing.
+        (LowLatency, every, Mailbox, Immediate),
+        // Metal before macOS 14.
+        (LowLatency, direct, Immediate, Immediate),
+        (LowLatency, dx12, Mailbox, Mailbox),
+        (LowLatency, fifo_only, Fifo, Fifo),
+        (Unpaced, every, Immediate, Immediate),
+        (Unpaced, direct, Immediate, Immediate),
+        (Unpaced, dx12, Mailbox, Mailbox),
+        (Unpaced, modes(&[Fifo, FifoRelaxed]), Fifo, Fifo),
     ] {
-        assert_eq!(
-            select_present_mode(intent, surface),
-            expected,
-            "{intent:?} on {surface:?}"
-        );
-    }
-}
-
-/// Low latency prefers Immediate, while the tear-free choice prefers Mailbox.
-#[test]
-fn presentation_intents_respect_the_tearing_boundary() {
-    for surface in all_surfaces() {
-        assert_eq!(
-            select_present_mode(Synchronized, surface),
-            Fifo,
-            "{surface:?}"
-        );
-        assert_eq!(
-            select_present_mode(LowLatency, surface) == Immediate,
-            surface.contains(Immediate),
-            "{surface:?}"
-        );
-        assert_eq!(
-            select_present_mode(TearFree, surface) == Immediate,
-            surface.contains(Immediate) && !surface.contains(Mailbox),
-            "{surface:?}"
-        );
-        if surface.contains(Mailbox) {
-            assert_eq!(select_present_mode(TearFree, surface), Mailbox);
+        for (on_macos, expected) in [(true, macos), (false, elsewhere)] {
+            let selected = first_supported(preference_order(intent, on_macos), surface);
+            assert_eq!(
+                selected, expected,
+                "{intent:?} on {surface:?}, macOS {on_macos}"
+            );
+            if on_macos == cfg!(target_os = "macos") {
+                assert_eq!(select_present_mode(intent, surface), expected);
+            }
         }
     }
 }
@@ -99,10 +78,12 @@ fn selection_never_requests_an_unadvertised_mode_or_relies_on_fallback() {
 }
 
 #[test]
-fn unprobed_player_requests_start_on_fifo() {
+fn unprobed_requests_fall_back_to_fifo_when_immediate_is_unavailable() {
     assert_eq!(initial_present_mode(Synchronized), Fifo);
-    assert_eq!(initial_present_mode(LowLatency), Fifo);
-    assert_eq!(initial_present_mode(TearFree), Fifo);
+    assert_eq!(
+        initial_present_mode(LowLatency),
+        if cfg!(windows) { Immediate } else { Fifo }
+    );
     assert_eq!(initial_present_mode(Unpaced), Immediate);
     let fifo_only = SurfacePresentModes::FIFO_ONLY;
     assert_eq!(configured_present_mode(Immediate, fifo_only), Fifo);
@@ -142,14 +123,12 @@ fn menus_bound_both_vsync_choices_by_the_display_and_retain_lower_player_caps() 
 #[test]
 fn the_vrr_ceiling_applies_in_menus_and_gameplay() {
     let timing = display(144, VrrStatus::Active);
-    for intent in [LowLatency, TearFree] {
-        for context in [FrameRateContext::Menus, GAMEPLAY] {
-            for limit in [Unlimited, fixed(240)] {
-                assert_eq!(
-                    frame_rate_target(intent, limit, timing, context),
-                    Some(vrr_ceiling(timing.refresh.unwrap(), None))
-                );
-            }
+    for context in [FrameRateContext::Menus, GAMEPLAY] {
+        for limit in [Unlimited, fixed(240)] {
+            assert_eq!(
+                frame_rate_target(LowLatency, limit, timing, context),
+                Some(vrr_ceiling(timing.refresh.unwrap(), None))
+            );
         }
     }
 }
@@ -264,5 +243,32 @@ fn vrr_preference_preserves_refresh_and_resolves_every_reported_state() {
                 );
             }
         }
+    }
+}
+
+/// A synchronized layer must not pass for FIFO while it shows Mailbox frames.
+#[test]
+fn metal_presentation_tells_mailbox_from_fifo_and_reports_asynchronous_delivery() {
+    let direct = modes(&[Immediate]);
+    let asynchronous = modes(&[Mailbox, Immediate]);
+    for (requested, supported, display_sync, mode, is_async) in [
+        (Fifo, asynchronous, true, Fifo, false),
+        (Mailbox, asynchronous, true, Mailbox, true),
+        (Immediate, asynchronous, false, Immediate, true),
+        (Fifo, direct, true, Fifo, false),
+        (Mailbox, direct, false, Immediate, false),
+        (Immediate, direct, false, Immediate, false),
+        // The layer still shows its previous mode.
+        (Mailbox, asynchronous, false, Immediate, true),
+        (Immediate, asynchronous, true, Fifo, false),
+    ] {
+        assert_eq!(
+            MetalPresentation::observe(requested, supported, display_sync),
+            MetalPresentation {
+                mode,
+                asynchronous: is_async
+            },
+            "{requested:?} {supported:?} {display_sync}"
+        );
     }
 }

@@ -140,8 +140,8 @@ fn extra_large_ui_actions_persist_without_changing_ordinary_gui_preferences() {
         assert_eq!(restarted.view().fullscreen, ordinary.fullscreen);
     }
     menu.activate(MenuAction::SettingsOption(index, 1));
-    menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::Audio));
-    menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::Audio));
+    menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::AUDIO));
+    menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::AUDIO));
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
     assert!(root.menu().view().settings_options.extra_large_ui());
@@ -401,6 +401,17 @@ fn gui_scale_drag_saves_when_the_pointer_releases() {
 }
 
 #[test]
+fn shutdown_reports_the_final_video_save_failure() {
+    let root = ConfigRoot::new();
+    let mut menu = root.menu();
+    menu.display.video_settings_writer =
+        Some(writer::Writer::new(|_| Err("disk full".into())).unwrap());
+    menu.set_gui_scale_percent(ui::GuiScalePercent::new(1).unwrap());
+    let error = menu.flush_user_settings().unwrap_err();
+    assert!(error.to_string().contains("disk full"));
+}
+
+#[test]
 fn gui_scale_drag_flushes_video_preferences_on_shutdown() {
     use launcher::menu::{settings_options::SettingId, view::SettingsSliderPointer};
     use ui::{GuiScaleModifier, GuiScalePercent};
@@ -433,7 +444,7 @@ fn video_and_accessibility_group_resets_restore_default_gui_scale() {
     use launcher::menu::{MenuScreen, settings_options::SettingsGroup};
     use ui::{GuiScaleModifier, GuiScalePercent};
 
-    for group in [SettingsGroup::Video, SettingsGroup::Accessibility] {
+    for group in [SettingsGroup::VIDEO, SettingsGroup::ACCESSIBILITY] {
         let root = ConfigRoot::new();
         let mut menu = root.menu();
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));

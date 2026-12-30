@@ -102,8 +102,16 @@ fn detected_hardware_is_named_below_the_preset_help() {
             Some("Apple M4 Max"),
             "Detected hardware: High tier — Apple M4 Max",
         ),
-        (HardwareTier::Mid, None, "Hardware tier: Mid"),
-        (HardwareTier::Low, None, "Hardware tier: Low"),
+        (
+            HardwareTier::Mid,
+            None,
+            "Hardware tier: Mid. Ultra may run slowly on this device.",
+        ),
+        (
+            HardwareTier::Low,
+            Some("Old GPU"),
+            "Detected hardware: Low tier — Old GPU. Ultra may run slowly on this device.",
+        ),
     ] {
         let mut view = MenuView::new(true, "Player".into());
         Arc::make_mut(&mut view.settings_options).set_detected_hardware(DetectedHardware {
@@ -140,6 +148,33 @@ fn detected_hardware_is_named_below_the_preset_help() {
             assert!(bounds.max().y() <= row_bottom);
         }
     }
+}
+
+/// The advice is joined to the hardware line, which the shared label resolver never sees.
+#[test]
+fn french_players_read_the_ultra_advice_in_french() {
+    let mut view = MenuView::new(true, "Player".into());
+    let options = Arc::make_mut(&mut view.settings_options);
+    options.set_language("fr_FR");
+    options.set_detected_hardware(DetectedHardware {
+        tier: HardwareTier::Low,
+        adapter: None,
+    });
+    let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+        let mut content = Content {
+            canvas,
+            view: &view,
+            span: [100.0, 900.0],
+            column_width: 800.0,
+            y: 100.0,
+            translate: &|_| None,
+            nested: false,
+        };
+        draw(&mut content).unwrap();
+    });
+    let painted: String = texts(&nodes).into_iter().map(|(text, _)| text).collect();
+    assert!(painted.contains("surcetappareil."), "{painted}");
+    assert!(!painted.contains("Ultramayrunslowly"), "{painted}");
 }
 
 #[test]
@@ -188,5 +223,58 @@ fn selection_caption_is_derived_and_description_stays_below_the_choices() {
             .find(|(text, _)| text.starts_with("Chooseagraphicspreset."))
             .expect("the preset control explains Custom");
         assert!(description.min().y() >= bottom);
+    }
+}
+
+/// Leaving Ultra by dragging Render Distance once removed a note above the slider being dragged.
+#[test]
+fn leaving_ultra_never_moves_the_render_distance_slider() {
+    let id = SettingId::RenderDistance;
+    for tier in [HardwareTier::Low, HardwareTier::Mid, HardwareTier::High] {
+        let mut view = MenuView::new(true, "Player".into());
+        let options = Arc::make_mut(&mut view.settings_options);
+        options.set_detected_hardware(DetectedHardware {
+            tier,
+            adapter: None,
+        });
+        options.set_render_distance_defaults(ui::RenderDistanceDefaults {
+            recommended: 10,
+            native_maximum: 51,
+        });
+        options.apply_video_preset(VideoPreset::Ultra);
+        let track = |view: &MenuView| {
+            let mut track = None;
+            paint(HashMap::new(), |canvas| {
+                let mut content = Content {
+                    canvas,
+                    view,
+                    span: [100.0, 900.0],
+                    column_width: 800.0,
+                    y: 100.0,
+                    translate: &|_| None,
+                    nested: false,
+                };
+                super::super::sections::draw(
+                    &mut content,
+                    launcher::menu::settings_sections::SettingSection::Video,
+                )
+                .unwrap();
+                track = content
+                    .canvas
+                    .slider_tracks
+                    .iter()
+                    .find_map(|(action, track, _)| {
+                        matches!(action, MenuAction::SettingsOption(row, _)
+                            if usize::from(*row) == id.index())
+                        .then_some(*track)
+                    });
+            });
+            track.expect("the Overview tab shows Render Distance")
+        };
+        let before = track(&view);
+        let options = Arc::make_mut(&mut view.settings_options);
+        options.set(id.index(), options.value(id) - 1);
+        assert_eq!(options.video_preset(), None);
+        assert_eq!(track(&view), before, "{tier:?}");
     }
 }

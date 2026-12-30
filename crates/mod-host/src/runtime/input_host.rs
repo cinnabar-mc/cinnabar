@@ -4,6 +4,41 @@ use super::{Instance, State, cinnabar, controls};
 use anyhow::Result;
 
 impl cinnabar::extension::input::Host for State {
+    /// Only an owner-routed gesture in this invocation can replace clipboard text.
+    fn write_clipboard(&mut self, text: String) -> Result<Result<(), String>> {
+        self.charge()?;
+        let controls = &mut self.controls;
+        controls.clipboard_attempts += 1;
+        Ok(
+            if controls.clipboard_attempts > mod_api::MAX_CLIPBOARD_WRITES {
+                Err("clipboard write limit exceeded".into())
+            } else if !self.grants.controls {
+                Err("controls capability denied".into())
+            } else if !controls.in_frame_callback
+                || !(controls.fresh_press
+                    || controls
+                        .field_events
+                        .iter()
+                        .any(|event| matches!(event, ui::mod_panel::FieldEvent::Submit(_))))
+            {
+                Err(
+                    "clipboard requires a panel press or field submission in this frame callback"
+                        .into(),
+                )
+            } else if text.len() > mod_api::MAX_CLIPBOARD_BYTES {
+                Err("clipboard text too long".into())
+            } else if text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
+            {
+                Err("unsupported clipboard control character".into())
+            } else {
+                controls.pending_clipboard = Some(text);
+                Ok(())
+            },
+        )
+    }
+
     /// Exposes only the current container identity under controls authority.
     fn read_container_screen(&mut self) -> Result<Result<Option<String>, String>> {
         self.charge()?;
@@ -88,6 +123,14 @@ impl cinnabar::extension::input::Host for State {
         } else {
             Err("controls permission denied".into())
         })
+    }
+}
+
+impl crate::ModHost {
+    /// Drains the successful callback's write once, discarding it on loss of authority.
+    pub fn take_clipboard_write(&mut self) -> Option<String> {
+        let text = self.instance.store.data_mut().controls.clipboard.take();
+        text.filter(|_| self.is_active() && self.grants().controls)
     }
 }
 
@@ -307,5 +350,99 @@ mod pointer_tests {
         assert_eq!(state.screen.as_deref(), Some("container.example"));
         state.observe(None, false);
         assert!(state.committed.is_none());
+    }
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::{State, cinnabar::extension::input::Host};
+    use ui::mod_panel::{FieldEvent, TextEvent};
+
+    /// Starts a frame with a native field submission on this host.
+    fn submitted() -> State {
+        let mut state = State::new(Default::default(), String::new(), Default::default());
+        state.grants.controls = true;
+        state.controls.begin_text_frame();
+        state
+            .controls
+            .field_events
+            .push(FieldEvent::Submit(TextEvent {
+                id: "field".into(),
+                value: "value".into(),
+            }));
+        state
+    }
+
+    #[test]
+    fn clipboard_requires_controls_and_a_fresh_owned_gesture() {
+        let mut state = submitted();
+        state.grants.controls = false;
+        assert!(
+            state
+                .write_clipboard("x".into())
+                .unwrap()
+                .unwrap_err()
+                .contains("denied")
+        );
+        state.grants.controls = true;
+        state.controls.finish_text_frame(true);
+        state.begin_callback();
+        assert!(state.write_clipboard("x".into()).unwrap().is_err());
+        state.controls.begin_text_frame();
+        state.controls.field_events.clear();
+        state
+            .controls
+            .field_events
+            .push(FieldEvent::Change(TextEvent {
+                id: "field".into(),
+                value: "value".into(),
+            }));
+        state.controls.frame.events.push(crate::ControlEvent {
+            id: "click".into(),
+            value: 1.,
+        });
+        state.begin_callback();
+        assert!(
+            state
+                .write_clipboard("x".into())
+                .unwrap()
+                .unwrap_err()
+                .contains("panel press")
+        );
+        state.controls.fresh_press = true;
+        let mut frozen = state.frame_transaction();
+        frozen.begin_callback();
+        state.controls.finish_text_frame(false);
+        frozen.write_clipboard("first".into()).unwrap().unwrap();
+        assert!(frozen.write_clipboard("second".into()).unwrap().is_err());
+        state.accept_frame(frozen, false, false, 0);
+        assert!(state.controls.clipboard.is_none());
+        state.controls.commit();
+        assert_eq!(state.controls.clipboard.take().as_deref(), Some("first"));
+        state.controls.begin_text_frame();
+        state.begin_callback();
+        assert!(state.write_clipboard("x".into()).unwrap().is_err());
+    }
+
+    #[test]
+    fn clipboard_bounds_rollback_and_revocation() {
+        let mut state = submitted();
+        let limit = "é".repeat(mod_api::MAX_CLIPBOARD_BYTES / 2);
+        for bad in [format!("{limit}x"), "x\0".into(), "\u{85}".into()] {
+            state.begin_callback();
+            assert!(state.write_clipboard(bad).unwrap().is_err());
+            assert!(state.write_clipboard("retry".into()).unwrap().is_err());
+        }
+        state.begin_callback();
+        state.write_clipboard(limit).unwrap().unwrap();
+        state.controls.rollback();
+        state.controls.commit();
+        assert!(state.controls.clipboard.is_none());
+        state.begin_callback();
+        state.write_clipboard("a\tb\r\nc".into()).unwrap().unwrap();
+        state.controls.commit();
+        assert_eq!(state.controls.clipboard.as_deref(), Some("a\tb\r\nc"));
+        state.controls.revoke();
+        assert!(state.controls.clipboard.is_none());
     }
 }

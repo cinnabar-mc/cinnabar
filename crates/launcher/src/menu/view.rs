@@ -2,7 +2,7 @@
 //! view the renderers draw from.
 
 mod settings;
-pub use settings::{SettingsInteraction, VsyncView};
+pub use settings::{RendererView, SettingsInteraction, VsyncView};
 
 use crate::download::DownloadTracker;
 use std::collections::HashMap;
@@ -133,6 +133,8 @@ pub fn is_nethernet_target(address: &str) -> bool {
 /// read down the panel, and does nothing when activated.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServerDetailPart {
+    /// Why a partner row is listed.
+    Listing,
     Description,
     /// An activity card, by position.
     Activity(usize),
@@ -212,7 +214,7 @@ impl MenuProfile {
 }
 
 /// Service feed data beyond the catalog cards: featured-server details keyed
-/// by address, the profile, and the featured server the info panel shows.
+/// by address, the profile, and the server picked on the Servers tab.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MenuFeeds {
     pub accounts: Vec<crate::accounts::AccountProfile>,
@@ -223,11 +225,13 @@ pub struct MenuFeeds {
     pub license_account: bool,
     pub inbox_state: super::inbox::InboxState,
     pub details: HashMap<String, ServerDetails>,
+    /// Cinnabar's own directory, behind the partner and popular sections.
+    pub directory: std::sync::Arc<super::server_directory::ServerDirectory>,
     pub profile: MenuProfile,
     pub profile_refresh_requested: bool,
-    pub selected_featured: Option<usize>,
-    /// The saved server the Servers tab's details show, instead of a featured one.
-    pub selected_saved: Option<usize>,
+    /// The row picked on the Servers tab; [`super::server_list::ServerRows::shown`] resolves
+    /// what the details show.
+    pub selected_server: Option<super::server_list::ServerRow>,
     /// The Realm the Realms tab's details show.
     pub selected_realm: Option<usize>,
     /// Server statuses keyed by the address the row joins.
@@ -396,16 +400,9 @@ pub struct ButtonArt {
 }
 
 impl MenuFeeds {
-    /// Show another featured server.
-    pub fn select(&mut self, index: usize) {
-        self.selected_featured = Some(index);
-        self.selected_saved = None;
-    }
-
-    /// Show a saved server's details in place of the featured one.
-    pub fn select_saved(&mut self, index: usize) {
-        self.selected_saved = Some(index);
-        self.selected_featured = None;
+    /// Shows `row`'s details on the Servers tab.
+    pub fn select(&mut self, row: super::server_list::ServerRow) {
+        self.selected_server = Some(row);
     }
 }
 
@@ -497,6 +494,8 @@ pub struct MenuView {
     /// Transient text filtering settings across categories.
     pub settings_query: String,
     pub storage_query: String,
+    /// The number being typed into a slider's readout.
+    pub setting_value: String,
     /// Command box drafts, including invalid edits that have not been saved.
     pub macro_commands: Option<[String; super::settings_options::COMMAND_MACRO_COUNT]>,
     pub message: Option<String>,
@@ -716,7 +715,7 @@ impl MenuView {
         if option.id == super::settings_options::graphics_api::OPTION.id {
             return super::settings_options::graphics_api::visible(
                 choice,
-                crate::graphics_backend::Platform::current(),
+                self.settings_options.platform(),
             );
         }
         option.id != super::settings_options::UPDATE_CHANNEL_OPTION.id
@@ -797,6 +796,7 @@ impl MenuView {
             friend_query: String::new(),
             settings_query: String::new(),
             storage_query: String::new(),
+            setting_value: String::new(),
             field: None,
             caret: MenuCaret {
                 shown: true,

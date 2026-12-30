@@ -36,6 +36,21 @@ impl WorldStream {
             Some(now + self.budget.poll_budget - self.budget.poll_budget / WORLD_SCHEDULING_SHARE);
     }
 
+    /// Starts an ingress drain. Its events still commit as they arrive, but the light and mesh
+    /// work their block changes make urgent waits for [`Self::finish_ingress`], so a burst
+    /// dispatches jobs for its final blocks once instead of after every packet.
+    pub fn begin_ingress(&mut self) {
+        self.budget.ingress_draining = true;
+    }
+
+    /// Ends the drain and dispatches the urgent work it made due.
+    pub fn finish_ingress(&mut self) {
+        self.budget.ingress_draining = false;
+        if !self.service_yield_requested() {
+            self.dispatch_urgent_work();
+        }
+    }
+
     /// Starts a poll under the remaining frame allocation and reports its final deadline.
     pub(super) fn begin_poll_work(&mut self, now: Instant) -> Instant {
         let mut frame_deadline = self.budget.frame_deadline.take().unwrap_or_else(|| {
@@ -236,7 +251,8 @@ impl WorldStream {
             }
             self.record_service_item(started);
         }
-        if !self.budget.polling && !self.service_yield_requested() {
+        if !self.budget.polling && !self.budget.ingress_draining && !self.service_yield_requested()
+        {
             self.dispatch_urgent_work();
         }
     }

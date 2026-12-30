@@ -3,7 +3,7 @@ use super::*;
 use crate::execution::CompileWorkers;
 use wasmtime::{
     Engine,
-    component::{Component, HasSelf, Linker},
+    component::{Component, HasSelf, Linker, types::ComponentItem},
 };
 
 #[cfg(test)]
@@ -13,6 +13,7 @@ mod tests;
 fn linker(engine: &Engine) -> Result<Linker<State>> {
     let mut linker = Linker::new(engine);
     HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
+    super::player_state::local_facts::link(&mut linker)?;
     crate::packet_mod::link_imports(&mut linker)?;
     Ok(linker)
 }
@@ -120,11 +121,22 @@ impl Instance {
         panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
         policy: Option<mod_api::drawing::DrawingSession>,
     ) -> Result<Self> {
+        let state = Self::initial_state(grants, settings, declared, panel_bundle, policy);
+        Self::from_component(engine, component, state)
+    }
+
+    /// Prepares host state before a fresh or replacement guest can observe its panel.
+    fn initial_state(
+        grants: ModGrants,
+        settings: String,
+        declared: Declared,
+        panel_bundle: Option<Arc<ui::mod_panel::ValidPanelBundle>>,
+        policy: Option<mod_api::drawing::DrawingSession>,
+    ) -> State {
         let grants = policy.map_or_else(
             || grants.clone(),
             |session| grants.for_drawing_session(session),
         );
-        let mut linker = linker(engine)?;
         let mut state = State::new(grants, settings, declared);
         state.drawing_policy = policy;
         if let Some(mut session) = policy {
@@ -136,6 +148,12 @@ impl Instance {
             state.render.masks.bind(session);
         }
         state.controls.bundle = panel_bundle.filter(|_| state.grants.controls);
+        state
+    }
+
+    /// Links the guest after applying admission and world lifetime rules.
+    fn from_component(engine: &Engine, component: &Component, state: State) -> Result<Self> {
+        let mut linker = linker(engine)?;
         super::legacy_input::link(engine, component, &mut linker)?;
         let pre = linker.instantiate_pre(component)?;
         exports::Exports::check(&pre)?;
@@ -149,7 +167,21 @@ impl Instance {
     ) -> Result<Self> {
         let mut store = Store::new(pre.engine(), state);
         let (exports, last_fuel) = Self::initialize(&pre, &mut store)?;
+        let engine = pre.engine();
+        let mut actor_imports = crate::module_observations::ActorImports::default();
+        for (name, item) in pre.component().component_type().imports(engine) {
+            if name.split('@').next() == Some("cinnabar:extension/player-state")
+                && let wasmtime::component::types::ComponentItem::ComponentInstance(instance) = item
+            {
+                actor_imports.equipment |= instance
+                    .get_export(engine, "read-actor-equipment")
+                    .is_some();
+                actor_imports.effects |=
+                    instance.get_export(engine, "read-actor-effects").is_some();
+            }
+        }
         Ok(Self {
+            actor_imports,
             store: suspension::InstanceStore::new(store),
             pre,
             exports,
@@ -173,16 +205,26 @@ impl Instance {
     ) -> Result<(exports::Exports, u64)> {
         // Fresh memory starts from admitted controls, without edits owned by the old guest.
         let state = store.data_mut();
+        state.events.imports_cells = pre.component().component_type().imports(pre.engine()).any(|(name, item)| {
+            name.starts_with("cinnabar:extension/screen@")
+                && matches!(item, wasmtime::component::types::ComponentItem::ComponentInstance(instance)
+                    if instance.get_export(pre.engine(), "cells").is_some())
+        });
+        state.player_state.imports_bones = pre
+            .component()
+            .component_type()
+            .imports(pre.engine())
+            .any(|(name, item)| {
+                name.split('@').next() == Some("cinnabar:extension/player-state")
+                    && matches!(item, ComponentItem::ComponentInstance(instance)
+                        if instance.get_export(pre.engine(), "read-actor-bones").is_some())
+            });
         state.imports_clock = pre
             .component()
             .component_type()
             .imports(pre.engine())
             .any(|(name, _)| name.split('@').next() == Some("cinnabar:extension/clock"));
-        state.controls.panel = state
-            .controls
-            .bundle
-            .as_ref()
-            .map(|bundle| Arc::new(bundle.panel.clone()));
+        state.controls.restore_bundle_panel();
         state.controls.finish_text_frame(false);
         state.controls.layout = None;
         state.controls.press = None;
@@ -232,20 +274,25 @@ impl Instance {
             );
         }
         let timing = self.callback_timing();
-        let candidate = Self::new_with_drawing_policy(
-            engine,
-            component,
+        let previous = self.store.data();
+        let mut state = Self::initial_state(
             grants,
             settings,
             declared,
             panel_bundle,
-            self.store.data().drawing_policy,
+            previous.drawing_policy,
         );
+        // Reloading code cannot re-admit the bundle's references into a different world.
+        state.controls.bundle_world_ended = previous.controls.bundle_world_ended;
+        let candidate = Self::from_component(engine, component, state);
         self.charge_callback_time(timing);
         let mut candidate = candidate?;
         candidate.callback_budget = budget;
         candidate.world_entry = self.world_entry;
         candidate.store.data_mut().exclusive = self.store.data().exclusive.clone();
+        if candidate.reads_cells() {
+            candidate.set_cells(self.store.data().events.cells.clone());
+        }
         candidate.set_text_measure(self.store.data().hud.text.clone());
         candidate.set_server_policy(Arc::clone(self.server_policy()));
         candidate.set_file_lane(self.file_lane().clone());

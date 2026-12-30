@@ -20,7 +20,7 @@ use ui::TextLayoutCache;
 use world::{ChunkKey, SUB_CHUNK_SIDE, SubChunkKey};
 
 use super::{
-    books,
+    books::{self, book_readers},
     containers::{ContainerKind, ContainerLids, cue_is_open},
     cracks::{crack_instances, second_part, with_second_parts},
     describe::{HeldItem, Template, describe, overlay_items},
@@ -131,6 +131,8 @@ pub(crate) struct BlockEntityRuntime {
     rescans: columns::RescanOrder,
     /// The window whose last pass left every column in range current.
     settled: Option<columns::ColumnWindow>,
+    active_columns: Vec<ChunkKey>,
+    frustum: culling::Frustum,
     frame: u64,
     blocks: HashMap<u32, Option<Arc<BlockInfo>>>,
     layouts: TextLayoutCache,
@@ -171,6 +173,8 @@ impl BlockEntityRuntime {
             columns: HashMap::new(),
             rescans: columns::RescanOrder::default(),
             settled: None,
+            active_columns: Vec::new(),
+            frustum: Default::default(),
             frame: 0,
             blocks: HashMap::new(),
             layouts: TextLayoutCache::new(TEXT_CACHE_ENTRIES, TEXT_CACHE_BYTES),
@@ -282,24 +286,6 @@ fn block_info(
         .clone()
 }
 
-/// The portal surface `runtime_id` draws, if any.
-fn portal_kind(
-    collisions: &PhysicsCollisionRegistries,
-    mode: assets::NetworkIdMode,
-    runtime_id: u32,
-) -> Option<BlockEntityKind> {
-    let backing = assets::facts::BlockEntityFacts::pinned().for_registry(
-        runtime_id,
-        mode,
-        collisions.breg_sha256(),
-    )?;
-    match backing.entity.renderer {
-        assets::facts::BlockEntityRenderer::EndPortal => Some(BlockEntityKind::EndPortal),
-        assets::facts::BlockEntityRenderer::EndGateway => Some(BlockEntityKind::EndGateway),
-        _ => None,
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_block_entity_scene(
     client_world: Res<ClientWorld>,
@@ -393,6 +379,8 @@ pub(crate) fn update_block_entity_scene(
                 |key: SubChunkKey| stream.has_sub_chunk_connectivity(key),
             )
         });
+    let mut frustum = std::mem::take(&mut runtime.frustum);
+    frustum.begin(clip_from_world);
     let mut work = culling::BlockEntityWork::default();
     let mut occlusion_budget = meshing::occlusion::OcclusionBudget::default();
     let occlusion_eye = culled_camera
@@ -443,7 +431,7 @@ pub(crate) fn update_block_entity_scene(
         });
 
     runtime.books.begin(clock.ticks);
-    let readers = book_readers(stream, eye);
+    let readers = || book_readers(stream, eye);
     let mut submissions = std::mem::take(&mut runtime.submissions);
     runtime.frame = runtime.frame.wrapping_add(1);
     let frame_stamp = runtime.frame;
@@ -465,7 +453,8 @@ pub(crate) fn update_block_entity_scene(
         eye_column,
     };
     // A settled window has no stale column to select, so selecting would change nothing.
-    let selected = if runtime.settled.as_ref() == Some(&window) {
+    let reuse = runtime.settled.as_ref() == Some(&window);
+    let selected = if reuse {
         Default::default()
     } else {
         runtime
@@ -475,17 +464,19 @@ pub(crate) fn update_block_entity_scene(
             }))
     };
     let mut settled = true;
-    let idle = columns::idle(runtime.settled.as_ref(), &window, scans.values());
+    let active = reuse.then(|| std::mem::take(&mut runtime.active_columns));
+    runtime.active_columns.clear();
     #[cfg(feature = "tracy")]
     let prepare_zone = bevy::log::info_span!("block_entity.prepare").entered();
-    'columns: for chunk_x in chunk_range(eye.x).filter(|_| !idle) {
-        for chunk_z in chunk_range(eye.z) {
-            let chunk_key = ChunkKey::new(dimension, chunk_x, chunk_z);
+    for chunk_key in window.keys(dimension, active.as_deref()) {
+        let scan = if reuse {
+            scans.get_mut(&chunk_key).expect("settled column")
+        } else {
             let Some(chunk) = store.chunk(chunk_key) else {
                 continue;
             };
             let previous = scans.remove(&chunk_key);
-            let near = columns::is_near_column(eye_column, chunk_x, chunk_z);
+            let near = columns::is_near_column(eye_column, chunk_key.x, chunk_key.z);
             let mut deferred = 0;
             let budget = if near || selected.contains(&Some(chunk_key)) {
                 &mut rescans_left
@@ -505,7 +496,7 @@ pub(crate) fn update_block_entity_scene(
                         chunk_key,
                         chunk,
                         |id| {
-                            portal_kind(&collisions, mode, id).or_else(|| {
+                            portals::portal_kind(&collisions, mode, id).or_else(|| {
                                 piston_arms::resting(runtime, &collisions, mode, id)
                                     .or_else(|| bed::resting(runtime, &collisions, mode, id))
                             })
@@ -552,127 +543,136 @@ pub(crate) fn update_block_entity_scene(
             };
             settled &= scan.is_current(chunk);
             scan.seen_frame = frame_stamp;
-            portals::submit(
-                &mut submissions,
-                scan.portals(),
-                eye,
-                |kind, block| {
-                    let bounds = culling::kind_bounds(&scene, kind, block);
-                    work.admit(culling.as_ref(), clip_from_world, bounds)
-                },
-                |position| stream.light_level_at(position),
-            );
-            let mut full = false;
-            for entity in &scan.entities {
-                if submissions.len() >= MAX_SUBMISSIONS {
-                    full = true;
-                    break;
-                }
-                let Some(template) = entity.template.as_ref() else {
-                    continue;
-                };
-                let [x, y, z] = entity.key.position();
-                let center = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-                if center.distance_squared(eye) > SCAN_RADIUS_BLOCKS * SCAN_RADIUS_BLOCKS {
-                    continue;
-                }
-                // Hidden entities keep animations, map requests and canvases without geometry.
-                let bounds = culling::bounds(&scene, template, [x, y, z]);
-                let mut hidden = !work.admit(culling.as_ref(), clip_from_world, bounds);
-                if !hidden
-                    && let Some(bounds) = bounds.filter(|bounds| bounds.occludable)
-                    && let Some(eye) = occlusion_eye
-                    && let Some(cave) = cave.as_deref()
-                {
-                    #[cfg(feature = "tracy")]
-                    let _zone = bevy::log::info_span!("block_entity.occlusion").entered();
-                    hidden = stream.terrain_hides_box(
-                        &mut occlusion_budget,
-                        eye,
-                        bounds.low,
-                        bounds.high,
-                        |_, key| cave.is_visible(key) && cave.rendered.contains_key(&key),
-                    );
-                    work.prepared -= u32::from(hidden);
-                }
-                let context = FrameContext {
-                    stream,
-                    collisions: &collisions,
+            if scan.active() {
+                runtime.active_columns.push(chunk_key);
+            }
+            scans.entry(chunk_key).or_insert(scan)
+        };
+        portals::submit(
+            &mut submissions,
+            scan.portals(),
+            eye,
+            |kind, block| {
+                let bounds = culling::kind_bounds(&scene, kind, block);
+                work.admit(culling.as_ref(), &mut frustum, bounds)
+            },
+            |position| stream.light_level_at(position),
+        );
+        let mut full = false;
+        for entity in &scan.entities {
+            if submissions.len() >= MAX_SUBMISSIONS {
+                full = true;
+                break;
+            }
+            let Some(template) = entity.template.as_ref() else {
+                continue;
+            };
+            let [x, y, z] = entity.key.position();
+            let center = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+            if center.distance_squared(eye) > SCAN_RADIUS_BLOCKS * SCAN_RADIUS_BLOCKS {
+                continue;
+            }
+            // Hidden entities keep animations, map requests and canvases without geometry.
+            let bounds = culling::bounds(&scene, template, [x, y, z]);
+            let mut hidden = !work.admit(culling.as_ref(), &mut frustum, bounds);
+            if !hidden
+                && let Some(bounds) = bounds.filter(|bounds| bounds.occludable)
+                && let Some(eye) = occlusion_eye
+                && let Some(cave) = cave.as_deref()
+            {
+                #[cfg(feature = "tracy")]
+                let _zone = bevy::log::info_span!("block_entity.occlusion").entered();
+                hidden = stream.terrain_hides_box(
+                    &mut occlusion_budget,
                     eye,
-                    delta_seconds: delta,
-                    now_seconds,
-                    font: &font.0,
-                    readers: &readers,
-                };
-                let first_held = held.len();
-                let kind = if hidden && matches!(template, Template::Beacon { .. }) {
-                    None
-                } else if let &Template::Beacon { levels_reported } = template {
-                    beacon::kind(
-                        &mut scan.beacons,
-                        entity.key,
-                        levels_reported,
-                        beam_top,
-                        runtime,
-                        &collisions,
-                        stream.runtime_assets(),
-                        store,
-                        dimension,
-                        mode,
-                        [x, y, z],
-                    )
+                    bounds.low,
+                    bounds.high,
+                    |_, key| cave.is_visible(key) && cave.rendered.contains_key(&key),
+                );
+                work.prepared -= u32::from(hidden);
+            }
+            let context = FrameContext {
+                stream,
+                collisions: &collisions,
+                eye,
+                delta_seconds: delta,
+                now_seconds,
+                font: &font.0,
+                readers: &readers,
+            };
+            let first_held = held.len();
+            let kind = if hidden && matches!(template, Template::Beacon { .. }) {
+                None
+            } else if let &Template::Beacon { levels_reported } = template {
+                beacon::kind(
+                    &mut scan.beacons,
+                    entity.key,
+                    levels_reported,
+                    beam_top,
+                    runtime,
+                    &collisions,
+                    stream.runtime_assets(),
+                    store,
+                    dimension,
+                    mode,
+                    [x, y, z],
+                )
+            } else {
+                resolve(
+                    template,
+                    [x, y, z],
+                    &context,
+                    runtime,
+                    &mut scene,
+                    &mut held,
+                    hidden,
+                )
+            };
+            if hidden && let Some(bounds) = bounds {
+                culled_placements.cull(first_held..held.len(), bounds.low, bounds.high);
+            }
+            if let Some(kind) = kind {
+                // Stateless portal surfaces are admitted from the primary palette above.
+                // A missing or stale NBT record must never add or remove their geometry.
+                if matches!(
+                    kind,
+                    BlockEntityKind::EndPortal | BlockEntityKind::EndGateway
+                ) {
+                    continue;
+                }
+                let light = if let BlockEntityKind::Bed(model) = &kind {
+                    bed::light(*model, [x, y, z], |position| {
+                        stream.light_level_at(position)
+                    })
                 } else {
-                    resolve(
-                        template,
-                        [x, y, z],
-                        &context,
-                        runtime,
-                        &mut scene,
-                        &mut held,
-                        hidden,
-                    )
+                    let sample =
+                        piston_arms::light_sample(&kind, [x, y, z]).unwrap_or(center.to_array());
+                    let (block_light, sky_light) = stream.light_level_at(sample);
+                    model_light(&kind, block_light, sky_light)
                 };
-                if hidden && let Some(bounds) = bounds {
-                    culled_placements.cull(first_held..held.len(), bounds.low, bounds.high);
-                }
-                if let Some(kind) = kind {
-                    // Stateless portal surfaces are admitted from the primary palette above.
-                    // A missing or stale NBT record must never add or remove their geometry.
-                    if matches!(
-                        kind,
-                        BlockEntityKind::EndPortal | BlockEntityKind::EndGateway
-                    ) {
-                        continue;
-                    }
-                    let light = if let BlockEntityKind::Bed(model) = &kind {
-                        bed::light(*model, [x, y, z], |position| {
-                            stream.light_level_at(position)
-                        })
-                    } else {
-                        let sample = piston_arms::light_sample(&kind, [x, y, z])
-                            .unwrap_or(center.to_array());
-                        let (block_light, sky_light) = stream.light_level_at(sample);
-                        model_light(&kind, block_light, sky_light)
-                    };
-                    submissions.push(BlockEntitySubmission {
-                        block: [x, y, z],
-                        light,
-                        kind,
-                    });
-                }
+                submissions.push(BlockEntitySubmission {
+                    block: [x, y, z],
+                    light,
+                    kind,
+                });
             }
-            scans.insert(chunk_key, scan);
-            if full {
-                settled = false;
-                break 'columns;
-            }
+        }
+        if full {
+            settled = false;
+            break;
         }
     }
     #[cfg(feature = "tracy")]
     drop(prepare_zone);
+    frustum.finish();
+    runtime.frustum = frustum;
     runtime.lids.finish();
     runtime.books.finish();
-    scans.retain(|_, scan| idle || scan.seen_frame == frame_stamp);
+    if let Some(active) = active {
+        runtime.active_columns = active;
+    } else {
+        scans.retain(|_, scan| scan.seen_frame == frame_stamp);
+    }
     runtime.columns = scans;
     runtime.settled = settled.then_some(window);
     piston_arms::prune(&mut runtime.piston_motions, now_seconds);
@@ -686,38 +686,35 @@ pub(crate) fn update_block_entity_scene(
     let before_global = submissions.len();
     // An effect drawn from an entity hides with it.
     let near = |owner| owner_is_near(owner, camera_position, entity_distance);
-    let mut beams = stream.authority().crystal_beams(actor_partial_tick.0);
-    beams.retain(|beam| near(beam.owner_position));
+    let authority = stream.authority();
+    let light = |runtime_id, position| {
+        let actor = authority.actor(runtime_id)?;
+        stream.solved_light_at(actor.brightness_sample_position(position))
+    };
+    let alpha = actor_partial_tick.0;
     crystal_beams::submit(
         &mut submissions,
-        beams,
+        authority
+            .crystal_beams(alpha)
+            .filter(|beam| near(beam.owner_position)),
         camera_position,
-        |runtime_id, owner_position| {
-            let actor = stream.authority().actor(runtime_id)?;
-            stream.solved_light_at(actor.brightness_sample_position(owner_position))
-        },
+        light,
     );
-    let mut ropes = stream.authority().loyalty_ropes(actor_partial_tick.0);
-    ropes.retain(|rope| near(rope.trident));
     loyalty_ropes::submit(
         &mut submissions,
-        ropes,
+        authority
+            .loyalty_ropes(alpha)
+            .filter(|rope| near(rope.trident)),
         camera_position,
-        |runtime_id, trident| {
-            let actor = stream.authority().actor(runtime_id)?;
-            stream.solved_light_at(actor.brightness_sample_position(trident))
-        },
+        light,
     );
-    let mut rays = stream.authority().dragon_death_rays(actor_partial_tick.0);
-    rays.retain(|ray| near(ray.owner_position));
     dragon_death::submit(
         &mut submissions,
-        rays,
+        authority
+            .dragon_death_rays(alpha)
+            .filter(|ray| near(ray.owner_position)),
         camera_position,
-        |runtime_id, owner_position| {
-            let actor = stream.authority().actor(runtime_id)?;
-            stream.solved_light_at(actor.brightness_sample_position(owner_position))
-        },
+        light,
     );
     placements.0.0 = held;
     // Profiler-only spans: an enabled span is formatted for the log on every frame.
@@ -763,18 +760,8 @@ struct FrameContext<'a> {
     delta_seconds: f32,
     now_seconds: f64,
     font: &'a RuntimeFontCatalog,
-    /// Eye-level positions of every player who could read an enchanting table's book.
-    readers: &'a [Vec3],
-}
-
-/// The local eye and every remote player's eye-level position, as Bedrock measures readers.
-fn book_readers(stream: &chunk_pipeline::WorldStream, eye: Vec3) -> Vec<Vec3> {
-    let remote = stream
-        .authority()
-        .remote_actors()
-        .filter(|actor| matches!(&actor.kind, protocol::ActorKind::Player { .. }))
-        .map(|actor| Vec3::from_array(actor.native_position()));
-    std::iter::once(eye).chain(remote).collect()
+    /// Samples player eyes only when an enchanting book needs a tick.
+    readers: &'a dyn Fn() -> Vec<Vec3>,
 }
 
 /// Yaw that turns a front-toward--Z model to face `eye` from `position`.

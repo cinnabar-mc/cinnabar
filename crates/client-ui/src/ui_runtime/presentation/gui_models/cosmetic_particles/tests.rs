@@ -4,6 +4,8 @@ use super::*;
 /// Prepares the source skin and one equipped emitting item without a world or artwork worker.
 fn runtime() -> UiPresentationRuntime {
     let mut runtime = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    // Every millisecond is a HUD sample, so effects advance by exactly the times the tests set.
+    runtime.set_hud_refresh(render_model::FrameRate::from_hz(1_000));
     runtime.set_gui_particle_assets(Some(super::super::test_support::particle_fixture_assets()));
     runtime.gui_models.skin =
         Some(UiTexturePage::owned([64; 2], vec![255; 64 * 64 * 4].into()).unwrap());
@@ -308,4 +310,54 @@ fn a_ground_item_has_gallery_art_but_adds_no_equipped_menu_mesh_or_particles() {
             .collect::<Vec<_>>()
     );
     assert!(runtime.gui_models.particles.mesh.is_none());
+}
+
+/// A small sprite that takes a larger one's slot leaves none of its pixels on the page.
+#[test]
+fn a_replaced_sprite_leaves_no_pixels_behind() {
+    let item = hats::fixture::sprite_crown();
+    let emitter = &hats::rig(item).emitters()[0];
+    let transform = hats::rig(item)
+        .preview_emitter_transform(0, hats::Motion::default())
+        .unwrap();
+    let mut previews = PreviewParticles {
+        system: Some(ParticleSystem::default()),
+        // The placement keeps the preview running while only the test fills its atlas.
+        placements: vec![((item, 0), transform)],
+        rejected: HashSet::from([Arc::clone(&emitter.identifier)]),
+        ..Default::default()
+    };
+    let spawn = |previews: &mut PreviewParticles, key, size: u32| {
+        let system = previews.system.as_mut().unwrap();
+        // Dropping the last sprite's emitter lets its slot be reused.
+        system.clear();
+        let request = SpawnRequest {
+            effect: emitter.identifier.to_string(),
+            tile: Some(TileRequest {
+                key,
+                size,
+                pixels: vec![255; (size * size * 4) as usize].into(),
+            }),
+            ..Default::default()
+        };
+        system.spawn(&request).unwrap();
+    };
+    assert!(
+        previews
+            .system
+            .as_mut()
+            .unwrap()
+            .register_effect(&emitter.effect)
+    );
+    // The atlas has room for 32 of the largest sprites.
+    for key in 0..32 {
+        spawn(&mut previews, key, 128);
+    }
+    assert!(previews.sync(0.0, 3));
+    spawn(&mut previews, 32, 16);
+    assert!(previews.sync(0.0, 3));
+    let atlas = previews.system.as_ref().unwrap().atlas();
+    assert_eq!(atlas.patches().len(), 32, "the oldest sprite made way");
+    let page = previews.page.as_ref().unwrap();
+    assert!(page.pixels() == &atlas.pixels()[..], "stale sprite pixels");
 }

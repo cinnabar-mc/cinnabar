@@ -303,6 +303,17 @@ pub struct HudExperience {
     pub progress: f32,
 }
 
+/// The server texts on the HUD at one moment; each is absent while the HUD does not show it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ShownTexts {
+    pub title: Option<Arc<str>>,
+    pub subtitle: Option<Arc<str>>,
+    pub actionbar: Option<Arc<str>>,
+    pub tip: Option<Arc<str>>,
+    pub popup: Option<Arc<str>>,
+    pub jukebox_popup: Option<Arc<str>>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct HudStore {
     health: Option<BoundedStat>,
@@ -396,6 +407,16 @@ impl HudStore {
             .filter(|text| text.visible_at(self.presentation_millis))
     }
 
+    /// The last title until an explicit clear or reset, faded or not.
+    pub fn title_request(&self) -> Option<&TimedText> {
+        self.title.as_ref()
+    }
+
+    /// The last title's subtitle until an explicit clear or reset, faded or not.
+    pub fn subtitle_request(&self) -> Option<&TimedText> {
+        self.subtitle.as_ref()
+    }
+
     pub fn actionbar(&self) -> Option<&TimedText> {
         self.actionbar
             .as_ref()
@@ -418,6 +439,16 @@ impl HudStore {
         self.tip.as_ref()
     }
 
+    /// Last ordinary popup before the default display timer is applied.
+    pub fn popup_request(&self) -> Option<&TimedText> {
+        self.popup.as_ref()
+    }
+
+    /// Last jukebox popup before the default display timer is applied.
+    pub fn jukebox_popup_request(&self) -> Option<&TimedText> {
+        self.jukebox_popup.as_ref()
+    }
+
     /// The ordinary popup above the hotbar, independent of title action-bar requests.
     pub fn popup(&self) -> Option<&TimedText> {
         self.popup
@@ -434,20 +465,36 @@ impl HudStore {
 
     /// The latest title for pack bindings, kept after its fade or a clear until the next title.
     pub fn title_text(&self) -> &str {
-        self.latest_text(&self.title, 0)
+        self.latest_title().map_or("", |text| text)
     }
 
     /// The subtitle of the latest title, kept as long as that title.
     pub fn subtitle_text(&self) -> &str {
+        self.latest_subtitle().map_or("", |text| text)
+    }
+
+    /// [`Self::title_text`] to retain without copying it.
+    pub fn latest_title(&self) -> Option<&Arc<str>> {
+        self.latest_text(&self.title, 0)
+    }
+
+    /// [`Self::subtitle_text`] to retain without copying it.
+    pub fn latest_subtitle(&self) -> Option<&Arc<str>> {
         self.latest_text(&self.subtitle, 1)
     }
 
-    fn latest_text<'a>(&'a self, current: &'a Option<TimedText>, cleared: usize) -> &'a str {
-        match (current, &self.cleared_texts) {
-            (Some(text), _) => &text.text,
-            (None, Some(texts)) => &texts[cleared],
-            (None, None) => "",
-        }
+    fn latest_text<'a>(
+        &'a self,
+        current: &'a Option<TimedText>,
+        cleared: usize,
+    ) -> Option<&'a Arc<str>> {
+        let current = current.as_ref().map(|text| &text.text);
+        current.or_else(|| Some(&self.cleared_texts.as_ref()?[cleared]))
+    }
+
+    /// The time of the last presentation tick, which the timed getters filter by.
+    pub const fn presentation_millis(&self) -> u64 {
+        self.presentation_millis
     }
 
     pub fn toasts(&self) -> &VecDeque<Toast> {
@@ -582,6 +629,17 @@ impl HudStore {
         self.presented_subtitle = None;
         self.actionbar = None;
         self.tip = None;
+    }
+
+    /// Whether [`Self::clear_titles`] would change nothing.
+    pub fn titles_cleared(&self) -> bool {
+        self.title.is_none()
+            && self.subtitle.is_none()
+            && self.pending_subtitle.is_none()
+            && !self.title_since_tick
+            && self.presented_subtitle.is_none()
+            && self.actionbar.is_none()
+            && self.tip.is_none()
     }
 
     pub fn reset_titles(&mut self) {

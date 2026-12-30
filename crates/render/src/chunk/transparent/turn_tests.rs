@@ -413,3 +413,106 @@ fn direct_water_draw_covers_transparent_records_at_base_vertex_zero() {
     allocation.has_transparent_liquid = false;
     assert!(transparent_liquid_direct_draw_command(&allocation).is_none());
 }
+
+/// The ref count sorting and diagnostics read must stay per face when one sheet is drawn.
+#[test]
+fn eligible_water_draws_one_sheet_without_changing_its_ref_count() {
+    let identity = TransparentAllocationIdentity::new(
+        SubChunkKey::new(0, 0, 0, 0),
+        1,
+        16..1040,
+        1040..1552,
+        6,
+    );
+    let mut allocation = super::transparent::resident_transparent_allocation(
+        &identity,
+        ChunkBiomeTintIdentity::new(1, 1),
+    );
+    let arguments = |command: DrawIndexedIndirectArgs| {
+        (
+            command.first_index..command.first_index + command.index_count,
+            command.base_vertex,
+            command.first_instance,
+            command.instance_count,
+        )
+    };
+    let faces = transparent_liquid_direct_draw_command(&allocation).unwrap();
+    let first_record = faces.first_instance;
+    assert_eq!(
+        direct_water_draw(&allocation, &PhaseItemExtraIndex::None, None, 0).map(arguments),
+        Some((0..6, 0, first_record, 256))
+    );
+    allocation.water_sheet = Some(default());
+    assert_eq!(
+        direct_water_draw(&allocation, &PhaseItemExtraIndex::None, None, 0).map(arguments),
+        Some((6..216, 0, first_record, 1))
+    );
+    assert_eq!(
+        transparent_liquid_direct_draw_command(&allocation).map(arguments),
+        Some(arguments(faces))
+    );
+    let key = ViewSortKey::try_new(
+        [0.0; 3],
+        vec![identity],
+        ChunkTextureAssetIdentity::new(1, 1),
+        allocation.tint_identity,
+    )
+    .unwrap();
+    let state = committed_transparent_state(&key, vec![PackedTransparentDrawRef::new(4, 6)]);
+    let batch = |range| {
+        let extra = PhaseItemExtraIndex::IndirectParametersIndex {
+            range,
+            batch_set_index: None,
+        };
+        direct_water_draw(&allocation, &extra, state.committed(), 128).map(arguments)
+    };
+    let first = meshing::liquid::TRANSPARENT_WATER_DRAW_FLAG | 64;
+    assert_eq!(batch(64..128), Some((6..216, 0, first, 64)));
+    assert!(batch(0..64).is_none(), "overlaps the sorted prefix");
+    assert!(batch(64..129).is_none(), "past the slot boundary");
+}
+
+/// The post-sort pass must consume the queue's visible set and leave probe evidence per section.
+#[test]
+fn visible_sheets_batch_after_sort_and_probes_keep_individual_draws() {
+    let mut fixture = fixture_with(0);
+    fixture.app.init_resource::<ActiveFrameProbe>();
+    let camera = Vec3::new(8.5, 64.6, 8.5);
+    fixture.frame_looking(camera, Vec3::Z);
+    for (forward, probe) in [(Vec3::Z, false), (Vec3::NEG_Z, false), (Vec3::Z, true)] {
+        fixture.frame_looking(camera, forward);
+        let visible = fixture.visible_water(camera, forward);
+        let world = fixture.app.world_mut();
+        if probe {
+            world
+                .resource::<ActiveFrameProbe>()
+                .begin(FrameProbe::begin(
+                    target_expectation(Instant::now(), []),
+                    [],
+                    std::iter::empty::<FrameAllocationIdentity>(),
+                ));
+        }
+        world
+            .run_system_once(crate::transparent_phase::sort)
+            .unwrap();
+        world
+            .run_system_once(crate::chunk::transparent::batching::batch_adjacent_water)
+            .unwrap();
+        let phase = &world.resource::<ViewSortedRenderPhases<Transparent3d>>()[&fixture.retained];
+        let sheets = phase
+            .items
+            .values()
+            .map(|item| match &item.extra_index {
+                PhaseItemExtraIndex::IndirectParametersIndex { range, .. } => range.len(),
+                PhaseItemExtraIndex::None => 1,
+                _ => panic!("unexpected sheet draw"),
+            })
+            .sum::<usize>();
+        assert_eq!(sheets, visible.len());
+        if probe {
+            assert_eq!(phase.items.len(), sheets);
+        } else {
+            assert!(phase.items.len() * 4 < sheets);
+        }
+    }
+}

@@ -3,11 +3,22 @@
 Vanilla draws some screens with OreUI (a web UI bundle, `data/gui/dist/hbui`) instead of JSON-UI.
 Cinnabar organizes Settings into sidebar groups. Video opens on Overview, with tabs for
 Display, Performance, Graphics, Camera and HUD. Appearance groups menu and cosmetic settings.
+VSync is Off or On. iOS hides it and Variable Refresh Rate, because its surfaces are always
+synchronized.
 Press Ctrl+F to search. Select a result’s path to jump to its category, or adjust it in place.
 Hover over a setting or focus it to reveal its star. On touchscreens the star is always visible.
 Select the star to add the setting to Favorites. Saved stars stay gold until you select them again.
-Modified only shows changed options with
-an arrow to restore each default. Favorites live in the `.cinnabar-favorites` directory
+Modified (N) counts the changed settings and bindings and lists them with arrows that restore
+their defaults. A macro with a command but no key has no arrow; clear its command instead.
+Each page of settings has its own reset, except Updates; Language and Account have none either.
+Video’s Overview resets every Video tab, and each other tab resets only itself. Only Privacy
+resets its own choices where another page shows them too. General and the Modified list can also
+reset everything except Privacy, Discord and update choices, your language, favorites, macro
+commands and touch layouts. After a page, mapping or full reset that changed something, a bar
+offers to undo it until you dismiss it or leave Settings. A single row’s arrow makes no such offer.
+Press the value beside a slider, or type digits while the slider has focus, to enter an exact
+number. Enter or leaving the box applies it, and Escape cancels.
+Favorites live in the `.cinnabar-favorites` directory
 beside `settings.json` so that saving preferences with an older release keeps your favorites.
 Back up the file and both Favorites directories when moving profiles. If
 `.cinnabar-favorites-recovery` contains a list for the profile, the client uses

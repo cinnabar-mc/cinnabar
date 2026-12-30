@@ -125,7 +125,7 @@ impl ControlLibrary for Cells {
         &self,
         _: &ControlRef,
         _: &str,
-        _: &dyn Fn() -> BTreeMap<String, Value>,
+        _: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<Arc<ResolvedControl>> {
         Some(Arc::clone(&self.0))
     }

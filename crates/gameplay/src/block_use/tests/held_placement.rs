@@ -71,6 +71,7 @@ fn step(
         .then_some(destination);
     let packets = use_packets(
         (&observed, 9),
+        None,
         eye,
         trigger,
         outcome,

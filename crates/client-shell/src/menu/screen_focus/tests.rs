@@ -172,3 +172,82 @@ fn shell_controls_disables_touch_presentation_when_touch_unavailable() {
     let pres = app.world().resource::<UiPresentationResource>();
     assert!(!pres.touch_controls_enabled());
 }
+
+#[test]
+fn an_intervening_screen_change_replaces_the_sampled_focus() {
+    let mut app = App::new();
+    app.init_resource::<ScreenFocus>()
+        .insert_resource(PlayerRuntime(player_state::PlayerState::new(1)))
+        .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
+        .insert_resource(UiPresentationResource(Box::new(
+            client_ui::test_support::mini_engine_presentation(),
+        )))
+        .insert_resource(MenuRuntime::new(false, 2, "Focus".into()));
+    assert!(!publish(&mut app).absorbs_input);
+    let sampled = app
+        .world()
+        .get_resource_ref::<ScreenFocus>()
+        .unwrap()
+        .last_changed();
+    app.world_mut()
+        .run_system_once(refresh_screen_focus)
+        .unwrap();
+    assert_eq!(
+        app.world()
+            .get_resource_ref::<ScreenFocus>()
+            .unwrap()
+            .last_changed(),
+        sampled
+    );
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .set_visible(true);
+    app.world_mut()
+        .run_system_once(refresh_screen_focus)
+        .unwrap();
+    assert!(app.world().resource::<ScreenFocus>().absorbs_input);
+}
+
+#[test]
+fn quiet_frames_keep_focus_and_controls_unchanged_until_a_live_edge() {
+    let mut app = App::new();
+    app.init_resource::<ScreenFocus>()
+        .init_resource::<GameplayScreenControls>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .insert_resource(PlayerRuntime(player_state::PlayerState::new(1)))
+        .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
+        .insert_resource(MenuRuntime::new(false, 2, "Controls".into()))
+        .add_systems(
+            Update,
+            (publish_screen_focus, publish_gameplay_screen_controls),
+        );
+    let changed = |app: &App| {
+        let world = app.world();
+        (
+            world.resource_ref::<ScreenFocus>().last_changed(),
+            world
+                .resource_ref::<GameplayScreenControls>()
+                .last_changed(),
+        )
+    };
+    app.update();
+    let settled = changed(&app);
+    app.update();
+    assert_eq!(changed(&app), settled);
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .set_visible(true);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ControlRight);
+    app.update();
+    assert!(app.world().resource::<ScreenFocus>().menu_visible);
+    assert!(
+        app.world()
+            .resource::<GameplayScreenControls>()
+            .pick_block_with_data
+    );
+    assert_ne!(changed(&app).0, settled.0);
+    assert_ne!(changed(&app).1, settled.1);
+}

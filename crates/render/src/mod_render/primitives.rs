@@ -1,7 +1,7 @@
 //! Mod world primitives: one premultiplied, depth-tested, non-writing draw per view, after
 //! the world's own transparent geometry. Block highlights use a separate through-world draw.
 
-use crate::queue_writes::ProfiledQueue as _;
+use crate::upload_staging::FrameUploads;
 use bevy::render::render_phase::AddRenderCommand;
 use bevy::render::render_resource::ShaderType;
 use bevy::{
@@ -29,7 +29,7 @@ use bevy::{
             RenderPipelineDescriptor, ShaderStages, Specializer, SpecializerKey, Variants,
             VertexState,
         },
-        renderer::{RenderDevice, RenderQueue},
+        renderer::RenderDevice,
         sync_world::MainEntity,
         view::{ExtractedView, ViewUniform, ViewUniformOffset, ViewUniforms},
     },
@@ -114,6 +114,7 @@ pub(crate) struct PrimitiveGpu {
     block_count: u32,
     pub(crate) vertex_count: u32,
     frame: mod_render::GpuAllocation<Buffer>,
+    uploaded_time: Option<[u32; 2]>,
     view_buffer_id: Option<BufferId>,
 }
 
@@ -149,6 +150,7 @@ impl PrimitiveGpu {
             uploaded_blocks: Arc::from([]),
             block_count: 0,
             vertex_count: 0,
+            uploaded_time: None,
             frame: mod_render::GpuAllocation::new(ledger, FRAME_BYTES, || {
                 crate::gpu_allocation::buffer(
                     device,
@@ -169,8 +171,7 @@ impl PrimitiveGpu {
 fn prepare(
     scene: Option<Res<ModRenderScene>>,
     time: Res<Time>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: FrameUploads,
     mut gpu: ResMut<PrimitiveGpu>,
     mut bundles: ResMut<bundles::BundleGpu>,
 ) {
@@ -181,11 +182,10 @@ fn prepare(
         &scene.vertices,
         [&scene.debug_vertices, &scene.block_vertices],
         time,
-        &device,
-        &queue,
+        &uploads,
         None,
     );
-    bundles.prepare(&scene, time, &device, &queue);
+    bundles.prepare(&scene, time, &uploads);
 }
 
 /// Updates one owner's primitive storage without releasing capacity when its scene shrinks.
@@ -194,8 +194,7 @@ fn upload(
     vertices: &Arc<[ModVertex]>,
     [debug_vertices, block_vertices]: [&Arc<[ModVertex]>; 2],
     time: [f32; 2],
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    uploads: &FrameUploads,
     ledger: Option<&mod_render::GpuLedger>,
 ) {
     let needed = (vertices.len() + debug_vertices.len() + block_vertices.len()) as u64;
@@ -207,8 +206,8 @@ fn upload(
             &mut gpu.vertices,
             &vertex_descriptor(capacity),
             ledger,
-            device,
-            queue,
+            &uploads.device,
+            &uploads.queue,
         ) {
             if gpu.vertices.is_none() {
                 gpu.capacity = 0;
@@ -229,22 +228,6 @@ fn upload(
         vertices.len(),
         grew,
     );
-    if guest_changed && !vertices.is_empty() {
-        queue.profiled_write_buffer(storage, 0, bytemuck::cast_slice(vertices));
-    }
-    if guest_changed {
-        gpu.uploaded = Arc::clone(vertices);
-    }
-    if debug_changed && !debug_vertices.is_empty() {
-        queue.profiled_write_buffer(
-            storage,
-            vertices.len() as u64 * VERTEX_BYTES,
-            bytemuck::cast_slice(debug_vertices),
-        );
-    }
-    if debug_changed {
-        gpu.uploaded_debug = Arc::clone(debug_vertices);
-    }
     let primitive_count = vertices.len() + debug_vertices.len();
     let blocks_changed = suffix_upload_changed(
         &gpu.uploaded_blocks,
@@ -253,22 +236,61 @@ fn upload(
         primitive_count,
         grew,
     );
-    if blocks_changed && !block_vertices.is_empty() {
-        queue.profiled_write_buffer(
+    let time_bits = time.map(f32::to_bits);
+    let frame_changed = needed > 0 && gpu.uploaded_time != Some(time_bits);
+    let frame = [time[0], time[1], 0.0, 0.0];
+    uploads.write_batch(&[
+        (
+            storage,
+            0,
+            if guest_changed {
+                bytemuck::cast_slice(vertices)
+            } else {
+                &[]
+            },
+        ),
+        (
+            storage,
+            vertices.len() as u64 * VERTEX_BYTES,
+            if debug_changed {
+                bytemuck::cast_slice(debug_vertices)
+            } else {
+                &[]
+            },
+        ),
+        (
             storage,
             primitive_count as u64 * VERTEX_BYTES,
-            bytemuck::cast_slice(block_vertices),
-        );
+            if blocks_changed {
+                bytemuck::cast_slice(block_vertices)
+            } else {
+                &[]
+            },
+        ),
+        (
+            &gpu.frame,
+            0,
+            if frame_changed {
+                bytemuck::bytes_of(&frame)
+            } else {
+                &[]
+            },
+        ),
+    ]);
+    if guest_changed {
+        gpu.uploaded = Arc::clone(vertices);
+    }
+    if debug_changed {
+        gpu.uploaded_debug = Arc::clone(debug_vertices);
     }
     if blocks_changed {
         gpu.uploaded_blocks = Arc::clone(block_vertices);
     }
+    if frame_changed {
+        gpu.uploaded_time = Some(time_bits);
+    }
     gpu.vertex_count = primitive_count as u32;
     gpu.block_count = block_vertices.len() as u32;
-    if needed > 0 {
-        let frame = [time[0], time[1], 0.0, 0.0];
-        queue.profiled_write_buffer(&gpu.frame, 0, bytemuck::cast_slice(&frame));
-    }
 }
 
 /// Reserves room for admitted mod output, block highlights and the host's debug geometry.
@@ -348,9 +370,13 @@ mod upload_tests {
 
     #[test]
     fn host_debug_vertices_upload_beside_primitives_and_block_highlights() {
-        let (app, _) = crate::queue_review_support::app();
-        let device = app.world().resource::<RenderDevice>();
-        let queue = app.world().resource::<RenderQueue>();
+        let (mut app, _) = crate::queue_review_support::app();
+        let staging =
+            crate::upload_staging::BufferUploadStaging::new(app.world().resource::<RenderDevice>());
+        app.insert_resource(staging);
+        let mut state = bevy::ecs::system::SystemState::<FrameUploads>::new(app.world_mut());
+        let uploads = state.get(app.world()).unwrap();
+        let device = &*uploads.device;
         let mut gpu = PrimitiveGpu::new(device, None).unwrap();
         let vertices: Arc<[ModVertex]> = vec![ModVertex::default(); 6].into();
         let debug: Arc<[ModVertex]> = vec![ModVertex::default(); 12].into();
@@ -360,21 +386,34 @@ mod upload_tests {
             &vertices,
             [&debug, &blocks],
             [0.; 2],
-            device,
-            queue,
+            &uploads,
             None,
         );
         assert_eq!(gpu.vertex_count as usize, vertices.len() + debug.len());
         assert_eq!(gpu.block_count as usize, blocks.len());
         assert!(Arc::ptr_eq(&gpu.uploaded_debug, &debug));
+        let staging = app
+            .world()
+            .resource::<crate::upload_staging::BufferUploadStaging>();
+        let first = staging.stats();
+        assert_eq!(first.staged_writes, 4);
+        assert_eq!(first.batches, 1);
+        upload(
+            &mut gpu,
+            &vertices,
+            [&debug, &blocks],
+            [0.; 2],
+            &uploads,
+            None,
+        );
+        assert_eq!(staging.stats(), first);
         let empty = Arc::from([]);
         upload(
             &mut gpu,
             &vertices,
             [&empty, &blocks],
             [0.; 2],
-            device,
-            queue,
+            &uploads,
             None,
         );
         assert_eq!(gpu.vertex_count as usize, vertices.len());

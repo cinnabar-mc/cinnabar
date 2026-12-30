@@ -20,10 +20,8 @@ fn mixed_column(x: i32) -> WorldEvent {
     })
 }
 
-/// A near column's highest air is queued for the renderer ahead of low far air.
-#[test]
-fn near_air_reaches_the_renderer_ahead_of_far_air_at_any_height() {
-    const FAR: i32 = 7;
+/// Installs the resources used by world publication with a live fixture stream.
+fn publication_app() -> bevy::prelude::App {
     let mut app = wiring_app(authorized_ticker(false), Default::default());
     app.insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ChunkRenderQueue>()
@@ -37,6 +35,60 @@ fn near_air_reaches_the_renderer_ahead_of_far_air_at_any_height() {
         .init_resource::<Time<Virtual>>();
     #[cfg(feature = "acceptance")]
     app.insert_resource(AppMetrics(diagnostics::metrics::MetricsCollector::new()));
+    app
+}
+
+#[test]
+fn disconnect_retires_terrain_and_cracks_then_leaves_idle_resources_unchanged() {
+    use bevy::prelude::DetectChanges;
+
+    let mut app = publication_app();
+    let world = app.world_mut();
+    let drive = world.register_system(drive_world_stream);
+    world.run_system(drive).unwrap();
+    let snapshot = world
+        .resource::<UiRuntimeResource>()
+        .block_crack_snapshot()
+        .unwrap()
+        .clone();
+    world
+        .resource_mut::<ChunkRenderQueue>()
+        .session_reset_pending = false;
+    world.resource_mut::<ClientWorld>().session = None;
+    world.clear_trackers();
+    world.run_system(drive).unwrap();
+    assert!(world.resource::<ChunkRenderQueue>().session_reset_pending);
+    assert!(
+        world
+            .resource::<UiRuntimeResource>()
+            .block_crack_snapshot()
+            .is_none()
+    );
+
+    world.clear_trackers();
+    world.run_system(drive).unwrap();
+    assert!(!world.resource_ref::<UiRuntimeResource>().is_changed());
+    assert!(!world.resource_ref::<ChunkRenderQueue>().is_changed());
+    assert!(!world.resource_ref::<ClientWorld>().is_changed());
+
+    // A snapshot can outlive the system's local terrain history.
+    world
+        .resource_mut::<UiRuntimeResource>()
+        .project_block_cracks(snapshot);
+    world.run_system(drive).unwrap();
+    assert!(
+        world
+            .resource::<UiRuntimeResource>()
+            .block_crack_snapshot()
+            .is_none()
+    );
+}
+
+/// A near column's highest air is queued for the renderer ahead of low far air.
+#[test]
+fn near_air_reaches_the_renderer_ahead_of_far_air_at_any_height() {
+    const FAR: i32 = 7;
+    let mut app = publication_app();
     let mut controller = app.world_mut().resource_mut::<PublicationController>();
     controller.begin_frame(std::time::Duration::from_secs(1));
     let allowance = controller.allowance();

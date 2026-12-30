@@ -4,9 +4,9 @@
 
 `cinnabar:extension/inventory@0.1.0`
 
-Vanilla inventory requests a player mod asks for; each is one the vanilla screens can make,
-and the server checks it. Every function errs without the `inventory` permission. Requests
-are sent after the callback returns, at most `MAX_INVENTORY_REQUESTS` per callback.
+Inventory requests use the player's normal hotbar and screen controls. Every function
+errs without the `inventory` permission. Up to `MAX_INVENTORY_REQUESTS` requests can
+be staged per callback and commit only when it succeeds.
 
 **Grants:** `inventory`.
 
@@ -15,6 +15,18 @@ Imported type `item-key`: [`item-key`](session-items.md#type-item-key).
 ## Types
 
 ## Functions
+
+<a id="select-hotbar"></a>
+
+### `select-hotbar`
+
+```wit
+select-hotbar: func(slot: u8) -> result<_, string>;
+```
+
+Selects a hotbar slot (0..8) during focused gameplay before hand actions.
+Each request counts toward the inventory limit. Only the last accepted selection
+in a successful callback applies. Selecting the current slot does nothing.
 
 <a id="swap-offhand"></a>
 

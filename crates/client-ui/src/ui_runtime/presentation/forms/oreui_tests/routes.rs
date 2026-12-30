@@ -257,7 +257,7 @@ fn closing_add_server_animates_its_visuals_after_releasing_its_inputs() {
             .unwrap()
             .unwrap();
         presentation
-            .append_oreui_motion(&mut nodes, &mut next, [1280.0, 720.0])
+            .append_oreui_motion(&mut nodes, &mut next, [1280.0, 720.0], true)
             .unwrap();
         presentation.end_animation_frame();
         (nodes, hits)
@@ -289,6 +289,63 @@ fn closing_add_server_animates_its_visuals_after_releasing_its_inputs() {
     assert!(title(&closing).is_some_and(|alpha| alpha > 0 && alpha < 255));
     let (closed, _) = frame(MenuScreen::Servers, 1.09);
     assert_eq!(title(&closed), None);
+}
+
+/// Closing a dialog just before a motion sample must advance only one millisecond.
+#[test]
+fn gameplay_exit_starts_at_the_actual_close_time() {
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    let mut view = MenuView::new(true, "Player".into());
+    view.screen = MenuScreen::AddServer;
+    let size = [1280.0, 720.0];
+    let metrics = TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.0).unwrap(), Some(2));
+    let (mut nodes, mut next) = (Vec::new(), 1);
+    presentation
+        .append_oreui_screen(&view, &mut nodes, &mut next, metrics, size, None, &|_| None)
+        .unwrap();
+    presentation
+        .append_oreui_motion(&mut nodes, &mut next, size, true)
+        .unwrap();
+    presentation.end_animation_frame();
+    let step = json_ui::Animator::HUD_STEP_MILLIS;
+    let edge = 126 * step;
+    let mut exit = |now, changed| {
+        presentation.time.clock.restart(now);
+        let mut nodes = Vec::new();
+        presentation
+            .append_oreui_motion(&mut nodes, &mut 1, size, changed)
+            .unwrap();
+        presentation.end_animation_frame();
+        nodes
+    };
+    let title_alpha = |nodes: &[UiNode]| {
+        nodes
+            .iter()
+            .find_map(|node| match node.visual() {
+                ui::UiVisual::Text { layout, color, .. }
+                    if layout
+                        .glyphs()
+                        .iter()
+                        .map(|g| g.codepoint)
+                        .collect::<String>()
+                        .replace(' ', "")
+                        == "ADDSERVER" =>
+                {
+                    Some(color[3])
+                }
+                _ => None,
+            })
+            .expect("departing dialog title")
+    };
+    let start = title_alpha(&exit(edge - 1, true));
+    let first = exit(edge, false);
+    let alpha = title_alpha(&first);
+    assert!(
+        alpha < start && u16::from(alpha) * 10 > u16::from(start) * 9,
+        "{start} -> {alpha}"
+    );
+    assert_eq!(exit(edge + 1, false), first);
+    assert!(title_alpha(&exit(edge + step, false)) < alpha);
 }
 
 #[test]

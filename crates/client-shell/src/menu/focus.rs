@@ -1,6 +1,7 @@
 //! Keyboard and gamepad focus: the actions each launcher screen cycles
 //! through, and moving or activating the focused one.
 
+use launcher::menu::server_list::{ServerGroup, ServerRow};
 use launcher::menu::settings_options::{SETTINGS_OPTIONS, SettingKind};
 use launcher::menu::view::{SettingsFocusAxis, SettingsFocusLandmark, SettingsFocusTarget};
 use {
@@ -19,6 +20,8 @@ pub(super) struct SettingsInput {
     pub(super) actions: Vec<MenuAction>,
     pub(super) geometry: SettingsFocusGeometry,
     pub(super) slider_drag: Option<u16>,
+    /// The stop the mouse grabbed `slider_drag` on, until it reaches another one.
+    pub(super) slider_rest: Option<MenuAction>,
     pub(super) shader_slider_drag: Option<(u32, u16, u16)>,
 }
 
@@ -47,7 +50,7 @@ impl MenuRuntime {
 
     /// Transfers editable-field ownership only after a settings slider captures input.
     pub(super) fn capture_settings_slider(&mut self, index: u16) {
-        self.text.field = None;
+        self.leave_field();
         self.focus_pointer(MenuAction::SettingsOption(
             index,
             self.preferences.settings_options.get(usize::from(index)),
@@ -63,10 +66,7 @@ impl MenuRuntime {
         let length = actions.len() as i32;
         self.nav.focused = (self.nav.focused as i32 + direction).rem_euclid(length) as usize;
         self.skins.focused_cosmetic = None;
-        match actions[self.nav.focused].text_field() {
-            Some(field) => self.focus_field(field),
-            None => self.text.field = None,
-        }
+        self.follow_focus(actions[self.nav.focused]);
         self.nav
             .navigation_focus
             .record_input(Some(actions[self.nav.focused]));
@@ -86,6 +86,9 @@ impl MenuRuntime {
     }
 
     pub fn activate_focused(&mut self) {
+        if self.commit_setting_value() {
+            return;
+        }
         let actions = self.focus_actions();
         // A modal can replace the controls while the old focus index remains.
         self.nav.focused = self.nav.focused.min(actions.len().saturating_sub(1));
@@ -294,10 +297,7 @@ impl MenuRuntime {
             .position(|action| same_control(*action, next))
         {
             self.nav.focused = index;
-            match next.text_field() {
-                Some(field) => self.focus_field(field),
-                None => self.text.field = None,
-            }
+            self.follow_focus(next);
             self.nav.navigation_focus.record_input(Some(next));
             self.preferences.settings_input.geometry.remember(next);
             self.retain_settings_slider_selection();
@@ -526,6 +526,22 @@ impl MenuRuntime {
                 ),
                 MenuAction::DismissDialog,
             ],
+            MenuDialog::SettingsRestart(prompt) => {
+                use launcher::menu::settings_options::restart::{
+                    RestartAction, RestartPrompt, can_relaunch,
+                };
+                let confirm = MenuAction::SettingsRestart(RestartAction::Confirm);
+                let later = MenuAction::SettingsRestart(RestartAction::Later);
+                match prompt {
+                    RestartPrompt::LeavingWorld => vec![confirm, MenuAction::DismissDialog],
+                    RestartPrompt::LeavingSettings
+                        if can_relaunch(self.preferences.settings_options.platform()) =>
+                    {
+                        vec![confirm, later]
+                    }
+                    RestartPrompt::LeavingSettings => vec![later],
+                }
+            }
             MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
             MenuDialog::DeathQuit => {
                 vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]
@@ -550,6 +566,12 @@ impl MenuRuntime {
                 vec![MenuAction::ConfirmLeaveRealm(id), MenuAction::DismissDialog]
             }
         }
+    }
+
+    /// Joining each server of the service catalog.
+    fn catalog_plays(&self) -> impl Iterator<Item = MenuAction> {
+        let row = |index| ServerRow::new(ServerGroup::Featured, index);
+        (0..self.catalog.featured.len()).map(move |index| MenuAction::PlayCatalog(row(index)))
     }
 
     /// The route's own controls once nothing covers them.
@@ -580,8 +602,7 @@ impl MenuRuntime {
                 }
                 actions.extend((0..self.catalog.friends.len().min(1)).map(MenuAction::PlayFriend));
                 actions.extend((0..self.catalog.realms.len().min(1)).map(MenuAction::PlayRealm));
-                actions
-                    .extend((0..self.catalog.featured.len().min(2)).map(MenuAction::PlayFeatured));
+                actions.extend(self.catalog_plays().take(2));
                 actions
             }
             MenuScreen::Play => {
@@ -663,8 +684,7 @@ impl MenuRuntime {
                 ]);
                 match self.nav.server_tab {
                     MenuServerTab::Featured => {
-                        actions
-                            .extend((0..self.catalog.featured.len()).map(MenuAction::PlayFeatured));
+                        actions.extend(self.catalog_plays());
                     }
                     MenuServerTab::Favorites => actions.extend(
                         self.catalog

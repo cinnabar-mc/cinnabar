@@ -1,6 +1,7 @@
 //! Turns live particles into camera-facing GPU instances: culling, tinting, lighting, sorting.
 
 mod instance;
+mod scratch;
 
 use super::{
     def::{Billboard, DirectionMode, EffectDef, Facing, TextureSource, Tint},
@@ -52,7 +53,7 @@ pub struct DrawLists {
     pub cave_hidden: usize,
     /// World light queries for distinct visible, lit cells this frame.
     pub light_lookups: usize,
-    /// Visible, lit particles that reused another particle's cell sample.
+    /// Lit particles that reused a cell sample from this or the preceding draw.
     pub light_cache_hits: usize,
 }
 
@@ -242,51 +243,45 @@ fn light_sample(world: &dyn ParticleWorld, cell: [i32; 3]) -> u8 {
     block.min(15) | (sky.min(15) << 4)
 }
 
-/// Samples each visible lit cell once, writing the packed light back without reordering instances.
-/// `cells` is caller-owned scratch; its previous contents are discarded.
+#[derive(Default)]
+struct CellLight {
+    revision: Option<[u64; 3]>,
+    sample: u8,
+    seen: bool,
+}
+
+/// Keeps only visible lit cells. Unversioned worlds still share one sample per cell per draw.
 fn sample_particle_light(
     world: &dyn ParticleWorld,
     lists: &mut DrawLists,
-    cells: &mut Vec<([i32; 3], usize)>,
+    cells: &mut hashbrown::HashMap<[i32; 3], CellLight>,
 ) -> (usize, usize) {
-    cells.clear();
-    cells.extend(
-        lists
-            .opaque
-            .iter()
-            .chain(&lists.blend)
-            .chain(&lists.add)
-            .enumerate()
-            .filter(|(_, instance)| instance.is_lit())
-            .map(|(index, instance)| {
-                let [x, y, z, _] = instance.center_light;
-                (cell([x, y, z], instance.center_remainder()), index)
-            }),
-    );
-    cells.sort_unstable_by_key(|&(cell, _)| cell);
-    let mut last = None;
     let mut lookups = 0;
-    for &(cell, index) in cells.iter() {
-        let sample = match last {
-            Some((previous, sample)) if previous == cell => sample,
-            _ => {
+    let mut lit = 0;
+    for instance in lists
+        .opaque
+        .iter_mut()
+        .chain(&mut lists.blend)
+        .chain(&mut lists.add)
+        .filter(|instance| instance.is_lit())
+    {
+        let [x, y, z, _] = instance.center_light;
+        let block = cell([x, y, z], instance.center_remainder());
+        let cached = cells.entry(block).or_default();
+        if !cached.seen {
+            let revision = world.light_revision(block);
+            if revision.is_none() || cached.revision != revision {
+                cached.sample = light_sample(world, block);
+                cached.revision = revision;
                 lookups += 1;
-                light_sample(world, cell)
             }
-        };
-        let opaque = lists.opaque.len();
-        let blend = lists.blend.len();
-        let instance = if index < opaque {
-            &mut lists.opaque[index]
-        } else if index < opaque + blend {
-            &mut lists.blend[index - opaque]
-        } else {
-            &mut lists.add[index - opaque - blend]
-        };
-        instance.set_light(sample);
-        last = Some((cell, sample));
+            cached.seen = true;
+        }
+        instance.set_light(cached.sample);
+        lit += 1;
     }
-    (lookups, cells.len() - lookups)
+    cells.retain(|_, cached| std::mem::take(&mut cached.seen));
+    (lookups, lit - lookups)
 }
 
 /// Evaluates one emitter in particle order and appends its visible instances.
@@ -298,10 +293,10 @@ fn emit_emitter(
     hides_box: &mut impl FnMut([f32; 3], [f32; 3]) -> bool,
     cave_hidden: &mut usize,
 ) {
-    let def = std::sync::Arc::clone(&emitter.def);
+    let def = emitter.def.as_ref();
     let local = def.emitter.local_position;
     let placement = emitter.texture.normalized();
-    let (origin, basis, queries) = (emitter.pos, emitter.basis, emitter.queries.clone());
+    let (origin, basis, queries) = (emitter.pos, emitter.basis, &emitter.queries);
     let alpha_test = def.material == Material::Alpha;
     let rng = &mut emitter.rng;
     for p in &mut emitter.particles {
@@ -319,11 +314,11 @@ fn emit_emitter(
             continue;
         }
         if let Some(per_render) = &def.particle.per_render {
-            per_render.eval(&mut p.vars, rng, &queries);
+            per_render.eval(&mut p.vars, rng, queries);
         }
         let size = [
-            def.particle.billboard.size[0].eval(&mut p.vars, rng, &queries),
-            def.particle.billboard.size[1].eval(&mut p.vars, rng, &queries),
+            def.particle.billboard.size[0].eval(&mut p.vars, rng, queries),
+            def.particle.billboard.size[1].eval(&mut p.vars, rng, queries),
         ];
         if !(size[0].abs() > 1e-5 && size[1].abs() > 1e-5) {
             continue;
@@ -338,9 +333,9 @@ fn emit_emitter(
                     .flatten()
             }
             DirectionMode::Custom(vector) => unit([
-                vector[0].eval(&mut p.vars, rng, &queries),
-                vector[1].eval(&mut p.vars, rng, &queries),
-                vector[2].eval(&mut p.vars, rng, &queries),
+                vector[0].eval(&mut p.vars, rng, queries),
+                vector[1].eval(&mut p.vars, rng, queries),
+                vector[2].eval(&mut p.vars, rng, queries),
             ]),
         };
         let (mut right, mut up) = basis_for(
@@ -361,15 +356,15 @@ fn emit_emitter(
             right = std::array::from_fn(|i| r[i] * cos + u[i] * sin);
             up = std::array::from_fn(|i| u[i] * cos - r[i] * sin);
         }
-        let mut color = tint_of(&def.particle.tint, &mut p.vars, rng, &queries);
+        let mut color = tint_of(&def.particle.tint, &mut p.vars, rng, queries);
         let uv = uv_of(
             &def.particle.billboard,
-            &def,
+            def,
             placement,
             (p.age, p.lifetime),
             &mut p.vars,
             rng,
-            &queries,
+            queries,
         );
         // Cutout coverage comes from the sprite, not tint alpha. Native dust and
         // explosion definitions deliberately author zero-alpha RGB gradients.
@@ -432,16 +427,17 @@ fn emit_emitter(
     }
 }
 
-/// Frame-to-frame buffers for draw-list building; contents never outlive one build.
+/// Draw buffers and the last draw’s visible light samples.
 #[derive(Default)]
 pub(super) struct DrawScratch {
-    instances: Vec<(ParticleInstance, Material)>,
+    instances: Vec<(ParticleInstance, Material, f32)>,
     order: Vec<(f32, u32)>,
     custom: [Vec<u32>; super::material::SUPPORTED_BLENDS.len()],
     custom_retention: [render_model::CapacityRetention; super::material::SUPPORTED_BLENDS.len()],
-    cells: Vec<([i32; 3], usize)>,
+    cells: hashbrown::HashMap<[i32; 3], CellLight>,
     lists: DrawLists,
     retention: [render_model::CapacityRetention; 6],
+    idle_frames: usize,
 }
 
 impl ParticleSystem {
@@ -486,12 +482,12 @@ impl ParticleSystem {
     ) {
         let cos_limit = view.cos_limit();
         let mut scratch = std::mem::take(&mut self.draw_scratch);
+        scratch.idle_frames = 0;
         lists.opaque.clear();
         lists.blend.clear();
         lists.add.clear();
         lists.custom_blends.clear();
         scratch.instances.clear();
-        scratch.order.clear();
         for bucket in &mut scratch.custom {
             bucket.clear();
         }
@@ -505,20 +501,17 @@ impl ParticleSystem {
                     Material::Alpha => lists.opaque.push(instance),
                     Material::Blend | Material::Add | Material::Custom(_) => {
                         scratch
-                            .order
-                            .push((dot(relative, view.forward), scratch.instances.len() as u32));
-                        scratch.instances.push((instance, material));
+                            .instances
+                            .push((instance, material, dot(relative, view.forward)));
                     }
                 },
                 &mut hides_box,
                 &mut cave_hidden,
             );
         }
-        scratch
-            .order
-            .sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        scratch.sort_translucent();
         for &(_, index) in &scratch.order {
-            let (instance, material) = &scratch.instances[index as usize];
+            let (instance, material, _) = &scratch.instances[index as usize];
             if let Material::Custom(blend) = material {
                 // The furthest particle of each custom material selects its run order.
                 let slot = lists
@@ -547,27 +540,8 @@ impl ParticleSystem {
         lists.cave_hidden = cave_hidden;
         (lists.light_lookups, lists.light_cache_hits) =
             sample_particle_light(world, lists, &mut scratch.cells);
-        trim(&mut scratch.instances, &mut scratch.retention[0]);
-        trim(&mut scratch.cells, &mut scratch.retention[1]);
-        trim(&mut scratch.order, &mut scratch.retention[5]);
-        for (indices, retention) in scratch.custom.iter_mut().zip(&mut scratch.custom_retention) {
-            trim(indices, retention);
-        }
-        for (list, retention) in [&mut lists.opaque, &mut lists.blend, &mut lists.add]
-            .into_iter()
-            .zip(&mut scratch.retention[2..])
-        {
-            trim(list, retention);
-        }
+        scratch.trim(lists);
         self.draw_scratch = scratch;
-    }
-}
-
-/// Releases an oversized draw allocation only after consecutive low-use frames.
-fn trim<T>(values: &mut Vec<T>, retention: &mut render_model::CapacityRetention) {
-    let target = retention.target(values.capacity(), values.len(), 0);
-    if target < values.capacity() {
-        values.shrink_to(target);
     }
 }
 

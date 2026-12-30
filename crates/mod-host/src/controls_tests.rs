@@ -623,7 +623,7 @@ fn selected_reads_validate_each_name_list_and_share_the_callback_read_limit() {
     assert!(bounded.keys_held.is_empty());
     state.controls.begin_frame();
     state.controls.frame = control_frame();
-    for index in 0..MAX_IMPORT_WRITES {
+    for index in 0..mod_api::MAX_IMPORT_WRITES {
         if index % 2 == 0 {
             state.read_controls().unwrap().unwrap();
         } else {
@@ -754,7 +754,7 @@ fn rejects_malformed_controls_and_bounded_import_spam() {
             .is_err()
     );
     state.controls.begin_frame();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_IMPORT_WRITES {
         state.read_controls().unwrap().unwrap();
     }
     assert!(state.read_controls().is_err());
@@ -805,7 +805,7 @@ fn callback_controls_budgets_are_independent_and_preserve_retained_state() {
     ] {
         instance
             .run(fuel, commit_event, |_, store| {
-                for _ in 0..MAX_IMPORT_WRITES {
+                for _ in 0..mod_api::MAX_IMPORT_WRITES {
                     let state = store.data_mut();
                     if settings_reads {
                         assert_eq!(state.load()?.unwrap(), "{}");
@@ -827,7 +827,7 @@ fn callback_controls_budgets_are_independent_and_preserve_retained_state() {
     assert!(
         instance
             .run(CALLBACK_FUEL, commit_event, |_, store| {
-                for _ in 0..=MAX_IMPORT_WRITES {
+                for _ in 0..=mod_api::MAX_IMPORT_WRITES {
                     store.data_mut().read_controls()?.unwrap();
                 }
                 Ok(())

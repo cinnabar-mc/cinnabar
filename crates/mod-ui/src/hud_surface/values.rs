@@ -11,6 +11,7 @@ pub(crate) fn scalar(value: &SurfaceValue) -> Scalar {
         SurfaceValue::Number(value) => Scalar::Num(*value),
         SurfaceValue::Text(value) => Scalar::Text(value.clone()),
         SurfaceValue::Vector(value) => Scalar::Json(json!(value)),
+        SurfaceValue::PlayerHead(_) => Scalar::Text(String::new()),
         SurfaceValue::Item(_) => Scalar::Json(serde_json::Value::Null),
         SurfaceValue::Project(_) => Scalar::Json(json!([0., 0.])),
     }

@@ -130,6 +130,7 @@ pub(in crate::chunk) fn upload_indirect_commands_if_changed(
     arena: &mut ChunkGpuArena,
     render_device: &RenderDevice,
     render_queue: &RenderQueue,
+    staging: Option<&crate::upload_staging::BufferUploadStaging>,
     commands: &[DrawIndexedIndirectArgs],
 ) -> Result<u64, crate::gpu_allocation::TerrainWriteError> {
     if !reserve_indirect_commands(arena, render_device, commands.len()) {
@@ -163,16 +164,25 @@ pub(in crate::chunk) fn upload_indirect_commands_if_changed(
         "terrain indirect upload",
         written,
         || {
-            render_queue.profiled_write_buffer(
-                &arena.indirect_buffer,
-                first * INDEXED_INDIRECT_BYTES,
-                bytemuck::cast_slice(&args),
-            );
-            render_queue.profiled_write_buffer(
-                &arena.indirect_offset_buffer,
-                first * INDIRECT_OFFSET_BYTES,
-                bytemuck::cast_slice(&offsets),
-            );
+            let writes: [crate::upload_staging::BufferWrite<'_>; 2] = [
+                (
+                    &arena.indirect_buffer,
+                    first * INDEXED_INDIRECT_BYTES,
+                    bytemuck::cast_slice(&args),
+                ),
+                (
+                    &arena.indirect_offset_buffer,
+                    first * INDIRECT_OFFSET_BYTES,
+                    bytemuck::cast_slice(&offsets),
+                ),
+            ];
+            if let Some(staging) = staging {
+                staging.write_batch(render_device, render_queue, &writes);
+            } else {
+                for (buffer, offset, bytes) in writes {
+                    render_queue.profiled_write_buffer(buffer, offset, bytes);
+                }
+            }
         },
     )?;
     #[cfg(feature = "tracy")]
@@ -452,7 +462,7 @@ impl RenderCommand<Transparent3d> for DrawTransparentLiquid {
     }
 }
 
-/// Draws one sub-chunk directly when water needs no ordering or awaits a committed sort.
+/// Draws direct water or a visible group of static sheets.
 /// Visible water remains drawn when sorting or the ref ceiling leaves it out.
 pub(in crate::chunk) struct DrawTransparentLiquidDirect;
 
@@ -487,7 +497,13 @@ impl RenderCommand<Transparent3d> for DrawTransparentLiquidDirect {
         if !frame_probe.accepts(item.entity(), identity) {
             return RenderCommandResult::Skip;
         }
-        let Some(command) = transparent_liquid_direct_draw_command(allocation) else {
+        let runtime = runtime.into_inner();
+        let Some(command) = direct_water_draw(
+            allocation,
+            &item.extra_index,
+            runtime.state.committed(),
+            arena.transparent_slot_refs,
+        ) else {
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
@@ -499,7 +515,7 @@ impl RenderCommand<Transparent3d> for DrawTransparentLiquidDirect {
         );
         frame_probe.record_direct_streams(item.entity(), identity, ChunkStreamMask::LIQUID);
         // Direct water is part of the committed transparent frame state.
-        if let Some(snapshot) = runtime.into_inner().state.committed() {
+        if let Some(snapshot) = runtime.state.committed() {
             record_encoded_transparent_generation(metrics.into_inner(), snapshot.generation());
         }
         RenderCommandResult::Success

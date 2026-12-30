@@ -140,6 +140,32 @@ pub(super) fn publish(
     super::render::publish(Some(scene), &mut runtime, packet_drawing.as_deref());
 }
 
+/// Empty scenes still publish session changes and retire the last contributor's anchors.
+fn frame_due(
+    scene: &render_scene::ModRenderScene,
+    world: &session_world::ClientWorld,
+    published: &DrawingFrame,
+) -> bool {
+    if !scene.retained.is_empty()
+        || !published.live_owners.is_empty()
+        || !published.entity_poses.is_empty()
+        || !published.loaded_blocks.is_empty()
+    {
+        return true;
+    }
+    let identity = world
+        .stream()
+        .filter(|_| !world.dimension_transfer_active())
+        .map(|stream| {
+            (
+                stream.authority().actor_session_id(),
+                stream.authority().current_dimension(),
+            )
+        })
+        .unwrap_or_default();
+    identity != (published.connection, published.dimension)
+}
+
 /// Rebuilds availability once from every current contributor, even without personal publishers.
 pub(crate) fn publish_frame(
     scene: Res<render_scene::ModRenderScene>,
@@ -149,6 +175,9 @@ pub(crate) fn publish_frame(
     cameras: Query<&Transform, With<client_presentation::camera::FlyCamera>>,
     mut next: Local<DrawingFrame>,
 ) {
+    if !frame_due(&scene, &world, &published) {
+        return;
+    }
     rebuild_drawing_frame(&scene, &world, actors.as_deref(), &mut next, &cameras);
     // The frame is extracted whenever it counts as changed, so it is replaced only when this
     // frame's availability differs; the previous frame becomes the next frame's scratch.

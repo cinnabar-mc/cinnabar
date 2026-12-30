@@ -343,12 +343,24 @@ impl UiPresentationRuntime {
         nodes: &mut Vec<UiNode>,
         next: &mut u32,
         size: [f32; 2],
+        inputs_changed: bool,
     ) -> Result<(), UiPresentationError> {
         let clock = &self.time.clock;
         Ok(self.screens.oreui.finish_motion(
             nodes,
             next,
-            &|| clock.seconds(),
+            &|| {
+                if self.menu.menu_view.is_none() {
+                    let millis = if inputs_changed {
+                        clock.motion_millis()
+                    } else {
+                        clock.hud_millis()
+                    };
+                    millis as f64 / 1_000.0
+                } else {
+                    clock.seconds()
+                }
+            },
             size,
             self.safe_area,
         )?)
@@ -453,17 +465,21 @@ impl UiPresentationRuntime {
     }
 
     /// Section capture suppresses click activation until release, including outside the list.
+    /// A `touch` press captures only a section's grip.
     pub fn menu_server_list_pointer(
         &mut self,
         screen: Option<MenuScreen>,
         pointer: Option<UiPoint>,
-        held: bool,
-        pressed: bool,
+        (held, pressed): (bool, bool),
+        touch: bool,
     ) -> (bool, Option<MenuAction>) {
+        let [left, top] = self.oreui_origin();
+        let pointer = pointer.and_then(|p| UiPoint::new(p.x() - left, p.y() - top).ok());
         let (captured, action, scroll) = self.screens.oreui.server_list_pointer(
             screen,
             pointer,
             (held, pressed),
+            touch,
             self.time.clock.seconds(),
         );
         if scroll != 0.0 {

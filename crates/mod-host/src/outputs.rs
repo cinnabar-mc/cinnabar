@@ -18,6 +18,11 @@ impl ModHost {
         self.instance.attack_pulse_requested()
     }
 
+    /// Whether this frame committed an ordinary use tap without a physical hold.
+    pub fn use_tap_requested(&self) -> bool {
+        self.instance.use_tap_requested()
+    }
+
     /// Reads a committed use pulse so filtering can run before the frame outputs are collected.
     pub fn use_pulse_requested(&self) -> bool {
         self.instance.use_pulse_requested()
@@ -65,6 +70,11 @@ impl ModHost {
     /// Successfully committed local lighting override.
     pub fn fullbright(&self) -> bool {
         self.instance.fullbright()
+    }
+
+    /// Local visuals hidden by the last successful replacement.
+    pub fn hidden_visuals(&self) -> mod_api::presentation::HiddenVisuals {
+        self.instance.hidden_visuals()
     }
 
     /// Successfully committed local fog suppression.
@@ -121,8 +131,8 @@ impl ModHost {
 
     /// Records this mod's open panel's last pointer press on a declared control, which
     /// `panel.read-press` reports to later callbacks; none while the panel is not up.
-    pub fn observe_panel_press(&mut self, press: Option<ui::mod_hud::PanelPress>) {
-        self.instance.observe_panel_press(press);
+    pub fn observe_panel_press(&mut self, press: Option<ui::mod_hud::PanelPress>, fresh: bool) {
+        self.instance.observe_panel_press(press, fresh);
     }
 
     /// Installs the host label metrics `measure-text` uses; none reports them unavailable.

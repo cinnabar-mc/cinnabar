@@ -15,11 +15,13 @@ Joining, disconnecting or changing connections requires a fresh guest, so observ
 
 A mod targeting the `player-mod` world gets optional event callbacks on top of `init` and `frame`: `screen-changed`, `action`, `secondary-action`, `scrolled`, `text-changed`, `key`, `data-changed` and `view-closed`. Implement the `PlayerMod` trait from `mod_api` and call `export_player_mod!`; every event defaults to doing nothing, and the host only calls the ones your component exports. New events arrive as new optional exports, so a built component keeps working when the API grows.
 
+With the `screen` grant, `screen.cells` returns each visible slot’s JSON-UI collection name, zero-based index, clipped rectangle and a point a pointer press reaches it at, in the same GUI units as `screen.layout`. Aim at that point: another control may cover the rectangle’s centre. Read it again after scrolling, even when the outer layout stays the same. A view hiding the container gives an empty list. A closed screen, denied grant or snapshot beyond the [slot limits](../reference/limits.md#container-screens) gives none. The rows stay fixed through a suspended callback.
+
 Input edges expire, while the latest layout and session changes wait for a callback lane. That is, a key press is a fact about one frame, but a screen layout change is delivered when there is budget to deliver it rather than dropped.
 
 ## Server policy
 
-A server can turn things off for its own connection. It sends complete snapshots; each newer one replaces the last, so anything it no longer lists is allowed again. A dimension change keeps the snapshot, and disconnecting or transferring to another server clears it. A policy only ever turns things off, and your mod's settings file, grants and registration are never changed by it.
+A server can turn things off for its own connection. It sends complete snapshots; each one received replaces the last, however its sender numbered it, so anything it no longer lists is allowed again. A dimension change keeps the snapshot, and disconnecting or transferring to another server clears it. A policy only ever turns things off, and your mod's settings file, grants and registration are never changed by it.
 
 A snapshot has three lists, and each is enforced differently:
 
@@ -27,7 +29,7 @@ A snapshot has three lists, and each is enforced differently:
 | --- | --- |
 | Whole mods, by mod ID | The client. It stops the mod before its next frame callback and removes its HUD, drawing, camera, environment and input output, its event handlers and the input it held. |
 | Modules, by mod ID and module ID | Your mod. The host only passes on the entries listed under your mod's own ID. |
-| Features, by shared ID | The client for its own `cinnabar:freelook`, which stops even while its key is held and keeps its binding. Your mod for every feature it implements itself. |
+| Features, by shared ID | The client for `cinnabar:act` across all mods and for its own `cinnabar:freelook`, which stops even while its key is held and keeps its binding. Your mod for every feature it implements itself. |
 
 When the server allows a stopped mod again, the host starts a fresh guest: memory resets, `init` runs again, and the settings file is the one the player left. A mod the player disabled or that a trap quarantined stays that way.
 

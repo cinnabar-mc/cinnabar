@@ -77,6 +77,22 @@ real = os.environ['FIXTURE_REAL_MV']
 os.execv(real, [real] + sys.argv[1:])
 '''
 
+# Prove the second installer reached a held descriptor before releasing the first.
+PROBING_FLOCK = '''
+import fcntl, os, sys
+fd = int(sys.argv[1])
+if os.environ.get("FIXTURE_PROBE_LOCK"):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("Waiting for flock", flush=True)
+    else:
+        sys.exit("Expected an installer holding the lock")
+if real := os.environ.get("FIXTURE_REAL_FLOCK"):
+    os.execv(real, [real, *sys.argv[1:]])
+fcntl.flock(fd, fcntl.LOCK_EX)
+'''
+
 APPIMAGE = '''#!/bin/sh
 if [ "$1" = --appimage-extract ]; then
     printf 'extract %s\\n' "$PWD" >> "$FIXTURE_ROOT/runtime"
@@ -319,13 +335,11 @@ esac
             self.assertTrue((pause / "paused").exists(), logs[0].read_text())
             runs.append(subprocess.Popen(
                 ["sh", str(self.script), "--version", "v1.2.5"], stdout=outputs[1],
-                stderr=subprocess.STDOUT, env=dict(env, FIXTURE_TAG="v1.2.5")))
-            if flock:
-                time.sleep(2)  # flock waits silently
-            else:
-                self.wait_for(lambda: runs[1].poll() is not None
-                              or "Waiting" in logs[1].read_text(),
-                              "the second install to reach the lock")
+                stderr=subprocess.STDOUT, env=dict(env, FIXTURE_TAG="v1.2.5", FIXTURE_PROBE_LOCK="1")))
+            waiting = "Waiting for flock" if flock else "Waiting for another Cinnabar install"
+            self.wait_for(lambda: runs[1].poll() is not None or waiting in logs[1].read_text(),
+                          "the second install to reach the lock")
+            self.assertIn(waiting, logs[1].read_text())
         finally:
             (pause / "resume").touch()
             for run in runs:
@@ -346,13 +360,8 @@ esac
         self.overlapping_installs(flock=False)
 
     def test_overlapping_installs_serialize_with_flock(self):
-        flock = shutil.which("flock")
-        if flock:
-            (self.system / "flock").symlink_to(flock)
-        else:
-            # Same semantics as util-linux `flock FD`: the lock follows the inherited descriptor.
-            self.add_tool("flock", f"#!{sys.executable}\nimport fcntl, sys\n"
-                                   "fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX)\n")
+        self.env["FIXTURE_REAL_FLOCK"] = shutil.which("flock") or ""
+        self.add_tool("flock", f"#!{sys.executable}\n{PROBING_FLOCK}")
         self.overlapping_installs(flock=True)
 
     def dead_lock(self, age):
@@ -374,9 +383,16 @@ esac
 
     def test_a_recent_lock_with_a_dead_owner_is_not_reclaimed(self):
         lock = self.dead_lock(age=60)
-        with self.assertRaises(subprocess.TimeoutExpired) as waited:
-            subprocess.run(["sh", str(self.script)], env=self.env, capture_output=True, timeout=5)
-        self.assertIn(b"Waiting for another Cinnabar install", waited.exception.stdout or b"")
+        # End the install at the fifth retry, after checking the lock on every pass.
+        retries = 5
+        self.add_tool("sleep", f"""#!/bin/sh
+echo "$1" >> "$FIXTURE_ROOT/delays"
+[ -z "$(sed -n '{retries}p' "$FIXTURE_ROOT/delays")" ] || exit 42
+""")
+        result = subprocess.run(["sh", str(self.script)], env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertEqual((self.root / "delays").read_text().splitlines(), ["1"] * retries)
+        self.assertIn("Waiting for another Cinnabar install", result.stdout)
         self.assertTrue(lock.is_symlink())
         self.assertFalse((self.app / "current").exists())
 

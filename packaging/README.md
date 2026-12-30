@@ -43,7 +43,7 @@ explicit paths. Missing runtime executables fail staging.
 Installers also ship the bundled Cinnangles Sans font at `<resources>/fonts/`, so first-run setup can
 draw before any download.
 
-The prep kit at `<resources>/prep-kit/` holds `bin/assetc` and each file
+The prep kit at `<resources>/prep-kit/` holds `bin/assetc` (except on iOS, whose app links it) and each file
 `packaging/common/prep-kit-files.txt` lists, at its checkout path. `assetc kit-files` generates that
 list; an asset-compiler test fails when it is stale, and `check-payload.sh` plans a first run with
 the shipped compiler against the shipped kit.
@@ -132,6 +132,7 @@ Android must recognize the same signing key to install later APKs over an existi
 | `CINNABAR_UPDATE_SIGNING_KEY` (`release` environment secret, limited to `main` and `v*` tags) | Each run's signed channel manifest, published where `update_channels` in `release-assets.json` names it (else skipped with a notice) |
 | `CINNABAR_ANDROID_KEYSTORE_BASE64` (`release` environment secret) | Base64-encoded persistent Android release keystore; required for APK publication |
 | `CINNABAR_ANDROID_KEY_ALIAS`, `CINNABAR_ANDROID_STORE_PASSWORD`, `CINNABAR_ANDROID_KEY_PASSWORD` (`release` environment secrets) | Alias and passwords for the Android release keystore; all required |
+| `CINNABAR_RELEASE_PROOF_KEY` | Packages can prove to the API that release CI built them, with a key derived for each run by `release-key.py`; the same value as the API's `RELEASE_PROOF_KEY` (else they are unverified) |
 | `UPDATE_TRUSTED_KEYS` (variable) | Keys the client trusts for update manifests |
 | `CINNABAR_MSA_CLIENT_ID` (variable) | Cinnabar's Microsoft app (client) ID, compiled in for the account ownership check; unset leaves that source out |
 | `DISCORD_CHANGELOG_WEBHOOK` | Posts each new `v*` release's changelog to Discord, grouped by PR label. To repost one after correcting its notes, set the variable and run `packaging/changelog.py discord <tag>` |

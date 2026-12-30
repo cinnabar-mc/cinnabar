@@ -6,48 +6,35 @@ use {
     launcher::menu::{MenuAction, MenuView},
 };
 
-/// Omits the Advanced heading when the Video section has no advanced rows.
+/// The only graphics API row was once hidden behind a collapsed Advanced row.
 #[test]
-fn video_section_omits_an_empty_advanced_heading() {
-    let mut view = MenuView::new(true, "Player".into());
-    view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Display;
-    for width in [400.0, 800.0] {
-        let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
-            let mut content = Content {
-                canvas,
-                view: &view,
-                span: [100.0, 100.0 + width],
-                column_width: width,
-                y: 100.0,
-                translate: &|_| None,
-                nested: false,
-            };
-            sections::draw(&mut content, SettingSection::Video).unwrap();
-        });
-        let available = launcher::graphics_backend::Platform::current()
-            .backends()
-            .len()
-            >= 2;
-        let advanced = nodes.iter().any(|node| match node.visual() {
-            ui::UiVisual::Text { layout, .. } => layout
-                .glyphs()
-                .iter()
-                .map(|glyph| glyph.codepoint)
-                .collect::<String>()
-                .eq_ignore_ascii_case("Advanced"),
-            _ => false,
-        });
-        assert_eq!(advanced, available);
-        assert_eq!(
-            hits.iter()
-                .any(|(action, _)| *action == MenuAction::SettingsAdvancedGraphics),
-            available
-        );
-        assert!(
-            !hits
-                .iter()
-                .any(|(action, _)| *action == MenuAction::SettingsFavorite(SettingId::GraphicsApi))
-        );
+fn display_shows_the_graphics_api_at_once_where_there_is_a_choice() {
+    use launcher::graphics_backend::Platform;
+    for platform in [Platform::Windows, Platform::Android, Platform::Macos] {
+        let mut view = MenuView::new(true, "Player".into());
+        view.settings.video_tab = launcher::menu::settings_options::layout::VideoTab::Display;
+        view.touch_input = true;
+        std::sync::Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        for width in [400.0, 800.0] {
+            let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
+                let mut content = Content {
+                    canvas,
+                    view: &view,
+                    span: [100.0, 100.0 + width],
+                    column_width: width,
+                    y: 100.0,
+                    translate: &|_| None,
+                    nested: false,
+                };
+                sections::draw(&mut content, SettingSection::Video).unwrap();
+            });
+            let offered = platform.backends().len() > 1;
+            let row = MenuAction::SettingsFavorite(SettingId::GraphicsApi);
+            assert_eq!(hits.iter().any(|(action, _)| *action == row), offered);
+            let text = rendered_text(&nodes);
+            assert_eq!(text.contains("RENDERER"), offered, "{platform:?}: {text}");
+            assert!(!text.contains("ADVANCED"), "{platform:?}: {text}");
+        }
     }
 }
 
@@ -677,7 +664,7 @@ fn chat_section_draws_all_chat_panel_options_and_reset() {
         }
         assert!(hits.iter().any(|(action, _)| *action
             == MenuAction::SettingsResetGroup(
-                launcher::menu::settings_options::SettingsGroup::Chat
+                launcher::menu::settings_options::SettingsGroup::CHAT
             )));
         let labels = rendered_text(&nodes);
         assert!(labels.contains("ResetChatSettings"));
@@ -727,7 +714,7 @@ fn discord_section_draws_all_presence_options_and_reset() {
         assert!(hits.iter().any(|(action, _)| {
             *action
                 == MenuAction::SettingsResetGroup(
-                    launcher::menu::settings_options::SettingsGroup::Discord,
+                    launcher::menu::settings_options::SettingsGroup::DISCORD,
                 )
         }));
         let labels = rendered_text(&nodes).to_ascii_lowercase();
@@ -757,10 +744,18 @@ fn rendered_text(nodes: &[ui::UiNode]) -> String {
         .replace(' ', "")
 }
 
+/// A view that offers VSync whatever platform the tests run on; iOS hides it.
+fn desktop_view() -> MenuView {
+    let mut view = MenuView::new(true, "Player".into());
+    std::sync::Arc::make_mut(&mut view.settings_options)
+        .set_platform(launcher::graphics_backend::Platform::Linux);
+    view
+}
+
 /// Missing help text must remain absent; known fallbacks and translations still render.
 #[test]
 fn option_descriptions_do_not_expose_missing_translation_keys() {
-    let view = MenuView::new(true, "Player".into());
+    let view = desktop_view();
     for translated in [false, true] {
         let (_, _, nodes) = paint(HashMap::new(), |canvas| {
             let translate = |key: &str| {
@@ -786,42 +781,11 @@ fn option_descriptions_do_not_expose_missing_translation_keys() {
     }
 }
 
-/// The hint may appear only for a detected cap with VSync off, leaving other rows unchanged.
-#[test]
-fn the_refresh_cap_hint_follows_the_vsync_help_only_when_detected() {
-    use render_api::VsyncMode;
-    let hint = super::labels::REFRESH_CAP_HINT.replace(' ', "");
-    let render = |held_at_refresh, saved: VsyncMode| {
-        let mut view = MenuView::new(true, "Player".into());
-        view.vsync.held_at_refresh = held_at_refresh;
-        std::sync::Arc::make_mut(&mut view.settings_options)
-            .set(SettingId::Vsync.index(), saved as i32);
-        let (_, _, nodes) = paint(HashMap::new(), |canvas| {
-            let mut content = Content {
-                canvas,
-                view: &view,
-                span: [100.0, 900.0],
-                column_width: 800.0,
-                y: 100.0,
-                translate: &|_| None,
-                nested: false,
-            };
-            content.option(SettingId::Vsync).unwrap();
-            content.option(SettingId::Vrr).unwrap();
-        });
-        rendered_text(&nodes)
-    };
-    let detected = render(true, VsyncMode::Off);
-    assert_eq!(detected.matches(&hint).count(), 1, "{detected}");
-    assert_eq!(detected.replace(&hint, ""), render(false, VsyncMode::Off));
-    assert!(!render(true, VsyncMode::On).contains(&hint));
-}
-
-/// The pack's size template substitutes the percentage instead of printing its placeholder.
+/// The pack's title has a place for the size, which the readout shows instead.
 #[test]
 fn chat_font_size_formats_translated_values_and_remains_editable() {
     for locale in ["en_US", "ja_JP"] {
-        for value in [5, 10, 20] {
+        for value in [25, 124, 200] {
             let mut view = MenuView::new(true, "Player".into());
             let options = std::sync::Arc::make_mut(&mut view.settings_options);
             options.set(SettingId::ChatFontSize.index(), value);
@@ -841,12 +805,10 @@ fn chat_font_size_formats_translated_values_and_remains_editable() {
                 content.option(SettingId::ChatFontSize).unwrap();
             });
             let labels = rendered_text(&nodes);
-            assert!(
-                labels.contains(&format!("Size:{}%", value * 10)),
-                "{labels}"
-            );
+            assert!(labels.starts_with("Size"), "{labels}");
+            assert!(!labels.contains("Size:"), "{labels}");
             assert!(!labels.contains("%s"));
-            assert_eq!(labels.matches(&format!("{}%", value * 10)).count(), 1);
+            assert_eq!(labels.matches(&format!("{value}%")).count(), 1);
             assert!(hits.iter().any(|(action, _)| matches!(action,
                 MenuAction::SettingsOption(index, _) if usize::from(*index) == SettingId::ChatFontSize.index())));
         }
@@ -948,7 +910,7 @@ fn favorite_and_reset_remain_separate_for_wrapped_titles() {
 
 #[test]
 fn inline_star_does_not_take_clicks_from_vsync_choices() {
-    let mut view = MenuView::new(true, "Player".into());
+    let mut view = desktop_view();
     view.touch_input = true;
     let id = SettingId::Vsync;
     let (_, hits, _) = paint(HashMap::new(), |canvas| {

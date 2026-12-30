@@ -11,15 +11,17 @@ use bevy::{
 use objc2::{MainThreadMarker, Message, rc::Retained};
 use objc2_app_kit::{NSView, NSWindowStyleMask};
 use objc2_quartz_core::CAMetalLayer;
-use render::FramePacing;
-use render_model::{FrameRate, PresentModeKind, VrrStatus};
+use render::{FramePacing, requested_present_mode_kind};
+use render_model::{FrameRate, MetalPresentation, PresentModeKind, VrrStatus};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{DISPLAY_RECHECK, DisplayRefresh, update_frame_pacing};
+use crate::present_mode::PresentModeRuntime;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PresentationSnapshot {
     requested: PresentMode,
+    effective: MetalPresentation,
     display_sync_enabled: bool,
     presents_with_transaction: bool,
     maximum_drawable_count: usize,
@@ -66,6 +68,7 @@ fn metal_layer(window: &winit::window::Window) -> Option<(Retained<CAMetalLayer>
 /// Logs actual layer properties and the application cap, at most once per display recheck.
 fn log_presentation(
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    presentation: Res<PresentModeRuntime>,
     pacing: Res<FramePacing>,
     display: Res<DisplayRefresh>,
     settings: Res<client_state::RuntimeSettings>,
@@ -83,16 +86,24 @@ fn log_presentation(
         return;
     };
     let native = WINIT_WINDOWS.with_borrow(|windows| metal_layer(windows.get_window(entity)?));
-    let Some((layer, fullscreen)) = native else {
+    let (Some((layer, fullscreen)), Some(supported)) =
+        (native, presentation.policy().capabilities())
+    else {
         *previous = None;
         return;
     };
     let timing = display
         .0
         .with_vrr_preference(settings.user_settings_update().1.video.vrr);
+    let display_sync_enabled = layer.displaySyncEnabled();
     let snapshot = PresentationSnapshot {
         requested: window.present_mode,
-        display_sync_enabled: layer.displaySyncEnabled(),
+        effective: MetalPresentation::observe(
+            requested_present_mode_kind(window.present_mode).unwrap_or(PresentModeKind::Fifo),
+            supported,
+            display_sync_enabled,
+        ),
+        display_sync_enabled,
         presents_with_transaction: layer.presentsWithTransaction(),
         maximum_drawable_count: layer.maximumDrawableCount(),
         fullscreen,
@@ -106,14 +117,10 @@ fn log_presentation(
     {
         return;
     }
-    let effective = if snapshot.display_sync_enabled {
-        PresentModeKind::Fifo
-    } else {
-        PresentModeKind::Immediate
-    };
     bevy::log::info!(
         requested = ?snapshot.requested,
-        effective = effective.name(),
+        effective = snapshot.effective.mode.name(),
+        asyncPresentation = snapshot.effective.asynchronous,
         displaySyncEnabled = snapshot.display_sync_enabled,
         presentsWithTransaction = snapshot.presents_with_transaction,
         maximumDrawableCount = snapshot.maximum_drawable_count,

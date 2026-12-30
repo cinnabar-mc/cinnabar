@@ -790,6 +790,11 @@
       "states": 16
     },
     {
+      "name": "minecraft:waterlily",
+      "behavior": "LilyPad",
+      "states": 1
+    },
+    {
       "name": "minecraft:web",
       "behavior": "Cobweb",
       "states": 1

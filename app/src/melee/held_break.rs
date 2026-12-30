@@ -9,6 +9,7 @@ use client_interaction::{
     movement::{LocomotionState, MovementTicker},
     survival_mining::SurvivalMiningRuntime,
 };
+use client_presentation::local_player::InteractionOriginSnapshot;
 use gameplay::survival_mining::{
     BlockBreakingAuthority, DestroyTarget, target::DestroyObservation,
 };
@@ -45,14 +46,14 @@ impl HeldMining {
         // An item in use ignores a held Attack as it ignores a press, so no held mining starts
         // or continues; queued work already accepted still drains and an existing destroy aborts.
         let attack = active
+            && (button || request.is_some_and(|request| request.block_mining))
             && !item_use.vetoes_build_action(
                 player,
                 context
                     .client_world
                     .stream()
                     .map(|stream| stream.authority()),
-            )
-            && (button || request.is_some_and(|request| request.block_mining));
+            );
         let requested = request
             .and_then(|request| request.block_mining_target)
             .filter(|_| button);
@@ -70,19 +71,20 @@ impl HeldMining {
         }
     }
 
-    /// Picks the block under the crosshair, or under the mod's point.
+    /// Picks the block along `origin`, or under the mod's point.
     pub fn observe(
         &self,
         player: &client_state::PlayerRuntime,
         context: &MeleeContext,
         movement: &MovementTicker,
+        origin: &InteractionOriginSnapshot,
     ) -> Option<DestroyObservation> {
         let input = context.input.snapshot()?;
-        let mut origin = (*context.origin).clone();
+        let mut origin = origin.clone();
         if let Some(point) = self.requested
             && let Some(ray) = origin.outbound_ray()
         {
-            origin.assist_direction(Vec3::from_array(point) - ray.origin());
+            origin.redirect(Vec3::from_array(point) - ray.origin());
         }
         observe_destroy_target(
             player,
@@ -99,6 +101,11 @@ impl HeldMining {
             (input.authority_generation, input.frame_sequence),
             movement.position_authority_identity().1,
         )
+    }
+
+    /// Whether a mod's point aims the mining instead of the player.
+    pub const fn mod_aimed(&self) -> bool {
+        self.requested.is_some()
     }
 
     /// Whether a picked block is the one a mod asked for, when it asked for one.
@@ -121,15 +128,31 @@ pub(super) fn allows_start(
     item_use: &ItemUseRuntime,
     movement: &MovementTicker,
 ) -> bool {
+    if context.selection_pending() {
+        return false;
+    }
     context.ordered.as_deref().is_none_or(|ordered| {
         !ordered.maintenance_pending(&context.input)
             && !crate::ordered_interactions::release_pending(item_use, movement)
     })
 }
 
+/// Checks the same tick decision as movement after block use has settled dismount holds.
+pub(crate) fn prediction_due(
+    collisions: Option<Res<client_interaction::movement::PhysicsCollisionRegistries>>,
+    physics: Option<Res<client_interaction::movement::LocalPhysicsController>>,
+    movement: Res<MovementTicker>,
+    locomotion: Res<LocomotionState>,
+    time: Res<bevy::prelude::Time<bevy::prelude::Real>>,
+) -> bool {
+    collisions.is_some()
+        && physics.as_deref().is_some_and(|physics| {
+            gameplay::movement::frame_simulates_tick(physics, &movement, &locomotion, time.delta())
+        })
+}
+
 /// Removes a block held mining finishes on the coming tick, as vanilla destroys blocks
 /// before it moves the player.
-#[expect(clippy::too_many_arguments, reason = "independent interaction owners")]
 pub(crate) fn predict_held_break(
     player: Res<client_state::PlayerRuntime>,
     mut context: MeleeContext,
@@ -137,20 +160,11 @@ pub(crate) fn predict_held_break(
     runtime: Res<MeleeRuntime>,
     item_use: Res<ItemUseRuntime>,
     movement: Res<MovementTicker>,
-    locomotion: Res<LocomotionState>,
     mut mining: ResMut<SurvivalMiningRuntime>,
 ) {
     let Some(on_ground) = context
         .physics
         .as_deref()
-        .filter(|physics| {
-            gameplay::movement::frame_simulates_tick(
-                physics,
-                &movement,
-                &locomotion,
-                context.time.delta(),
-            )
-        })
         .and_then(|physics| physics.state())
         .map(|state| state.on_ground)
     else {
@@ -172,7 +186,9 @@ pub(crate) fn predict_held_break(
     {
         return;
     }
-    let Some(DestroyObservation::Target(block)) = held.observe(&player, &context, &movement) else {
+    let Some(DestroyObservation::Target(block)) =
+        held.observe(&player, &context, &movement, &context.origin)
+    else {
         return;
     };
     if !held.accepts(&block) {

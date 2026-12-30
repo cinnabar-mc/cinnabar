@@ -42,16 +42,19 @@ pub(super) fn drive(
     menu: &mut MenuRuntime,
     presentation: &UiPresentationRuntime,
     touches: &Touches,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] touch_events: &[TouchInput],
+    touch_events: &[TouchInput],
     capture: &mut GuiScaleDrag,
     native_settings: bool,
     server_list_owns_pointer: bool,
     scrolled: Option<u64>,
     now: f64,
 ) -> Option<(UiPoint, MenuField)> {
-    #[cfg(target_os = "ios")]
+    // A tap outside dismisses the iOS keyboard, and applies a readout's number everywhere.
+    let ends_outside = menu.text.field.is_some_and(|field| {
+        cfg!(target_os = "ios") || matches!(field, MenuField::SettingValue(_))
+    });
     if let Some(id) = capture.menu_touch
-        && menu.text.field.is_some()
+        && ends_outside
         && released_outside_field(
             &mut capture.outside_field_tap,
             touches,
@@ -69,7 +72,7 @@ pub(super) fn drive(
             },
         )
     {
-        menu.text.field = None;
+        menu.leave_field();
     }
     let mut caret_press = None;
     let press = |menu: &mut MenuRuntime, action, sound: bool| {
@@ -87,9 +90,10 @@ pub(super) fn drive(
         menu.nav.touch_available = true;
         menu.nav.input_mode = MenuInputMode::Touch;
     }
+    let owner = capture.menu_touch;
     for touch in touches
         .iter_just_pressed()
-        .filter(|touch| capture.menu_touch == Some(touch.id()))
+        .filter(|touch| owner == Some(touch.id()))
     {
         if server_list_owns_pointer
             || capture.preview_touch == Some(touch.id())
@@ -98,20 +102,27 @@ pub(super) fn drive(
             continue;
         }
         let position = touch.position();
-        if let Ok(position) = UiPoint::new(position.x, position.y)
-            && let Some(action) = native_settings
-                .then(|| presentation.settings_slider_thumb_hit_test(position))
-                .flatten()
-                .map(|row| settings_pointer::slider_thumb_action(menu, row))
-                .or_else(|| presentation.hit_test_menu(position))
+        let Ok(position) = UiPoint::new(position.x, position.y) else {
+            continue;
+        };
+        let thumb = native_settings
+            .then(|| presentation.settings_slider_thumb_hit_test(position))
+            .flatten();
+        if let Some(action) = thumb
+            .map(|row| settings_pointer::slider_thumb_action(menu, row))
+            .or_else(|| presentation.hit_test_menu(position))
         {
             menu.nav.input_mode = MenuInputMode::Touch;
             {
-                if is_captured_slider(presentation, action, position, None) {
-                    focus_touch(menu, presentation, action, position, native_settings);
-                    if matches!(action, launcher::menu::MenuAction::SettingsScale(_)) {
+                if matches!(action, launcher::menu::MenuAction::SettingsScale(_)) {
+                    // A finger takes over from the mouse. Off-thumb presses stay pending taps.
+                    capture.finish_gui_scale_drag(menu);
+                    if !native_settings || thumb.is_some() {
                         capture.gui_scale_track = presentation.gui_scale_slider_track();
                     }
+                }
+                if is_captured_slider(presentation, action, position, capture.gui_scale_track) {
+                    focus_touch(menu, presentation, action, position, native_settings);
                 }
                 menu.nav.pressed = Some(action);
                 if let launcher::menu::MenuAction::SettingsOption(index, _) = action
@@ -123,11 +134,11 @@ pub(super) fn drive(
                                 launcher::menu::settings_options::SettingKind::Slider
                             )
                         })
-                    && (!native_settings
-                        || presentation.settings_slider_thumb_contains(index, position))
+                    && (!native_settings || thumb == Some(index))
                 {
-                    menu.capture_settings_slider(index);
-                    capture.touch_slider = Some((touch.id(), index));
+                    let rest =
+                        settings_pointer::grab_slider(menu, presentation, index, Some(position));
+                    capture.touch_slider = Some((touch.id(), index, rest));
                     capture.touch_press = None;
                 } else {
                     capture.touch_press = Some((touch.id(), action, position));
@@ -136,15 +147,15 @@ pub(super) fn drive(
             }
         }
     }
-    if let Some((id, index)) = capture.touch_slider {
+    if let Some((id, index, rest)) = capture.touch_slider {
         if let Some(touch) = touches.get_pressed(id).or_else(|| touches.get_released(id)) {
             let position = touch.position();
             if let Ok(point) = UiPoint::new(position.x, position.y)
-                && let Some(action @ launcher::menu::MenuAction::SettingsOption(_, value)) =
-                    presentation.settings_slider_drag_action(index, point)
+                && let Some(action) = presentation.settings_slider_drag_action(index, point)
             {
                 menu.nav.input_mode = MenuInputMode::Touch;
-                menu.set_option(index, value);
+                let rest = settings_pointer::drag_slider(menu, rest, action);
+                capture.touch_slider = Some((id, index, rest));
                 menu.preferences.settings.slider_pointer = presentation
                     .settings_slider_drag_fraction(index, point)
                     .map(|fraction| launcher::menu::view::SettingsSliderPointer {
@@ -252,7 +263,6 @@ pub(super) fn drive(
 }
 
 /// Only a completed tap outside the same focused field dismisses its keyboard.
-#[cfg(any(target_os = "ios", test))]
 fn released_outside_field(
     pending: &mut Option<(u64, u64)>,
     touches: &Touches,
@@ -288,8 +298,11 @@ fn slider_drag(
     released: bool,
 ) -> bool {
     if matches!(captured, launcher::menu::MenuAction::SettingsScale(_)) {
+        let Some(track) = gui_scale_track else {
+            return false;
+        };
         let Some(action) =
-            settings_pointer::gui_scale_drag(menu, presentation, point, gui_scale_track, false)
+            settings_pointer::gui_scale_drag(menu, presentation, point, Some(track), false)
         else {
             return false;
         };
@@ -312,9 +325,7 @@ fn is_captured_slider(
         shader_options::{Action, Input},
     };
     match action {
-        MenuAction::SettingsScale(_) => presentation
-            .gui_scale_drag_fraction(point, gui_scale_track)
-            .is_some(),
+        MenuAction::SettingsScale(_) => gui_scale_track.is_some(),
         MenuAction::ShaderOptions(Action::Element {
             screen,
             index,

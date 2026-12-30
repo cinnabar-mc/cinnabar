@@ -53,7 +53,8 @@ struct Laid {
     view: ViewState,
     layout: LayoutCacheKey,
     language: [usize; 3],
-    texture_metadata: u64,
+    /// The metadata revision laid out under; `None` once told that textures changed.
+    texture_metadata: Option<u64>,
     /// An animation brought grid cells into view that the next bind must build.
     grid_moved: bool,
     render: FormRender,
@@ -139,10 +140,20 @@ impl CachedScreen {
         self.laid = None;
     }
 
-    /// Texture metadata participates in layout, including tiled sprite sizes.
+    /// Texture metadata participates in layout, including tiled sprite sizes. The next render
+    /// lays sprites out again, keeping the bound tree and its text measurements.
     pub fn invalidate_textures(&mut self) {
-        self.laid = None;
-        self.measures = json_ui::MeasureCache::default();
+        if let Some(laid) = &mut self.laid {
+            laid.texture_metadata = None;
+        }
+    }
+
+    /// Whether the last resolution found no root for this catalog and context.
+    /// A layout still binding its grid is not a missing root.
+    pub fn missing_root(&self) -> bool {
+        self.resolved
+            .as_ref()
+            .is_some_and(|screen| screen.tree.is_none())
     }
 
     /// Whether the bound HUD has content for an extension to accompany.
@@ -211,7 +222,7 @@ impl CachedScreen {
         env: &json_ui::LayoutEnv,
         view: &ViewState,
     ) -> Option<&FormRender> {
-        let texture_metadata = env.textures.metadata_revision();
+        let texture_metadata = Some(env.textures.metadata_revision());
         let layout = LayoutCacheKey::new(root, px, env);
         let fresh = self.laid.as_ref().is_some_and(|laid| {
             !self.binding.has_pending_visibility()
@@ -281,17 +292,17 @@ impl CachedScreen {
                 cache: &self.library,
             };
             let previous = self.laid.take().filter(|_| current);
-            let same_frame = previous.as_ref().is_some_and(|laid| {
-                laid.layout == layout
-                    && laid.language == language
-                    && laid.texture_metadata == texture_metadata
-            });
             let bound = match previous {
                 Some(mut laid) => {
+                    let same_measures = laid.layout == layout && laid.language == language;
+                    let same_textures = laid.texture_metadata == texture_metadata;
+                    let same_frame = same_measures && same_textures;
                     let same_view = laid.matches_view(view, self.gated);
                     let mut bound = laid.render.bound;
-                    if !same_frame {
+                    if !same_measures {
                         self.measures = json_ui::MeasureCache::default();
+                    } else if !same_textures {
+                        self.measures.forget_textures(&bound);
                     }
                     let changed = rebind(
                         tree,
@@ -434,6 +445,38 @@ impl CachedScreen {
                 .cloned()
                 .collect()
         })
+    }
+
+    /// A rebind may change the sources of a draw without changing its pixels.
+    pub fn binding_generation(&self) -> u64 {
+        self.binding.generation()
+    }
+
+    /// Labels drawing the current channel, in paint order.
+    pub fn hud_text_draws(&self, kind: json_ui::HudText, current: &str) -> Vec<usize> {
+        self.binding.hud_text_draws(self.nodes(), kind, current)
+    }
+
+    /// The channel texts the current labels hold, including any kept past a newer request.
+    pub fn hud_texts(&self, kind: json_ui::HudText) -> Vec<Arc<str>> {
+        self.binding.hud_texts(kind)
+    }
+
+    /// Indices in the current draw list paired with the boss rows they show.
+    pub fn boss_bar_draws(&self) -> Vec<(usize, usize)> {
+        self.binding.boss_bar_draws(self.nodes())
+    }
+
+    /// Read a draw from this layout only when its state gates permit painting.
+    pub fn shown_draw(&self, index: usize) -> Option<&json_ui::DrawNode> {
+        let laid = self.laid.as_ref()?;
+        let node = laid.render.nodes.get(index)?;
+        (!self.gated || node.shown(&laid.view)).then_some(node)
+    }
+
+    /// Identity for projections of the current draw list. Keep only a weak reference.
+    pub fn shared_nodes(&self) -> Option<&Arc<[json_ui::DrawNode]>> {
+        self.laid.as_ref().map(|laid| &laid.render.nodes)
     }
 
     /// The last laid-out draw nodes, in virtual px.

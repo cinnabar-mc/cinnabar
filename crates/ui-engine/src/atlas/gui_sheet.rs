@@ -114,6 +114,9 @@ impl GuiSheetSlices {
     /// Collects completed crops, if any, and retries backpressured submissions.
     pub(super) fn collect(&mut self) -> Option<Completed> {
         let state = self.state.get_mut();
+        if !state.pending {
+            return None;
+        }
         if let Some(job) = state.retry.take() {
             Self::submit(state, job);
         }

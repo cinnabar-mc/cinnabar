@@ -5,6 +5,7 @@
 
 mod atmosphere;
 mod block_icons;
+mod cli;
 mod compiler;
 mod compiler_digest;
 mod entity;

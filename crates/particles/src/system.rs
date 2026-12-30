@@ -95,12 +95,14 @@ impl ParticleSystem {
     /// Drops every registered effect; those registered later read their materials from `materials`.
     #[must_use]
     pub fn with_materials(mut self, materials: ParticleMaterials) -> Self {
+        self.actor_bindings.invalidate();
         self.library = EffectLibrary::with_materials(materials);
         self
     }
 
     /// Registers or overrides an effect from raw json (joined server packs).
     pub fn register_effect(&mut self, bytes: &[u8]) -> bool {
+        self.actor_bindings.invalidate();
         self.library.insert(bytes)
     }
 
@@ -310,13 +312,11 @@ impl ParticleSystem {
 
     /// `(emitter id, actor runtime id, offset)` for every actor-bound emitter; the host sets each
     /// emitter's transform from the actor pose, or stops it when the actor is gone.
-    #[must_use]
-    pub fn bound_emitters(&self) -> Vec<(u64, u64, [f32; 3])> {
+    pub fn bound_emitters(&self) -> impl Iterator<Item = (u64, u64, [f32; 3])> + '_ {
         self.emitters
             .iter()
             .filter(|e| !e.done)
             .filter_map(|e| e.bound.map(|(actor, offset)| (e.id, actor, offset)))
-            .collect()
     }
 
     /// Moves each actor-bound emitter once, to its exact offset from the position that `transform`
@@ -326,6 +326,9 @@ impl ParticleSystem {
         &mut self,
         mut transform: impl FnMut(u64) -> Option<([f32; 3], [[f32; 3]; 3])>,
     ) {
+        if !self.bookkeeping.has_bound() {
+            return;
+        }
         for emitter in &mut self.emitters {
             if !emitter.follows_actor() {
                 continue;
@@ -349,6 +352,9 @@ impl ParticleSystem {
         &mut self,
         mut transform: impl FnMut(&super::actor::ActorAttachment) -> super::actor::ActorAttachmentUpdate,
     ) {
+        if !self.bookkeeping.has_attachments() {
+            return;
+        }
         for emitter in &mut self.emitters {
             if !emitter.follows_actor() {
                 continue;
@@ -489,9 +495,16 @@ impl ParticleSystem {
         while remaining > 1e-6 {
             let step = remaining.min(MAX_STEP);
             remaining -= step;
-            self.step(step, world);
+            if self.emitters.is_empty() {
+                // Empty steps still advance the seed used by the next spawn.
+                self.seed = self.seed.wrapping_add(1);
+            } else {
+                self.step(step, world);
+            }
         }
-        self.enforce_budget();
+        if !self.emitters.is_empty() {
+            self.enforce_budget();
+        }
     }
 
     /// Advances lifetimes and accounts for removals before admitting nested effects.
@@ -578,6 +591,16 @@ mod tests {
         let mut system = ParticleSystem::default();
         assert!(system.register_effect(EFFECT.as_bytes()));
         system
+    }
+
+    #[test]
+    fn empty_substeps_preserve_the_next_spawn_seed() {
+        let mut fast = ParticleSystem::default();
+        let mut reference = ParticleSystem::default();
+        fast.tick(MAX_STEP * 2.0, &EmptyWorld);
+        reference.step(MAX_STEP, &EmptyWorld);
+        reference.step(MAX_STEP, &EmptyWorld);
+        assert_eq!(fast.seed, reference.seed);
     }
 
     fn request(name: &str, x: f32) -> SpawnRequest {
@@ -842,7 +865,7 @@ mod tests {
         system: &mut ParticleSystem,
         mut transform: impl FnMut(u64) -> Option<([f32; 3], [[f32; 3]; 3])>,
     ) {
-        for (id, actor, offset) in system.bound_emitters() {
+        for (id, actor, offset) in system.bound_emitters().collect::<Vec<_>>() {
             match transform(actor) {
                 Some((position, basis)) => {
                     let (position, remainder) = offset_exact(position, [0.0; 3], offset);
@@ -938,7 +961,7 @@ mod tests {
             new.update_bound_emitters(std::hint::black_box(transform));
         }
         let new_time = started.elapsed() / frames;
-        assert_eq!(new.bound_emitters().len(), MAX_EMITTERS);
+        assert_eq!(new.bound_emitters().count(), MAX_EMITTERS);
         eprintln!(
             "FRAME_COST bound_particle_emitters_768: old={:.3}ms new={:.3}ms",
             old_time.as_secs_f64() * 1e3,

@@ -6,12 +6,12 @@ use std::{
 };
 
 use super::device::{
-    backends, dxc_failed, flags, force_fallback, identity, instance, log, meets_requirements,
+    backends, dxc_failed, flags, force_fallback, identity, instance, log, luid, meets_requirements,
     request_device, requested_adapter_name,
 };
 use super::selection::{
-    Candidate, FlaggedDrivers, VideoFallback, matches_request, probe_backend, rank, summary,
-    try_apis, try_candidates, with_recovery, with_video_fallback,
+    AutoPolicy, Candidate, ProbedAdapters, VideoFallback, matches_request, probe_backend, rank,
+    summary, try_apis, try_candidates, with_recovery, with_video_fallback,
 };
 use crate::app::startup::world::WorldReady;
 use anyhow::{Context, Result};
@@ -28,7 +28,10 @@ use bevy::{
         settings::{RenderCreation, WgpuSettings},
     },
 };
-use launcher::graphics_backend::{Backend, Platform, candidates};
+use launcher::{
+    graphics_backend::{Backend, Platform, candidates},
+    menu::settings_options::restart::RendererState,
+};
 use launcher_host::renderer_startup::StartupGuard;
 use session_world::FatalError;
 
@@ -37,14 +40,24 @@ use session_world::FatalError;
 struct RendererGuard {
     guard: Arc<Mutex<StartupGuard>>,
     saving: Option<std::thread::JoinHandle<()>>,
+    /// The platform whose world pipelines still have to compile before startup is confirmed.
+    warmup: Option<Platform>,
 }
 
+impl session_scope::ProcessScoped for RendererGuard {}
+
 impl RendererGuard {
-    fn new(guard: StartupGuard) -> Self {
+    fn new(guard: StartupGuard, warmup: Option<Platform>) -> Self {
         Self {
             guard: Arc::new(Mutex::new(guard)),
             saving: None,
+            warmup,
         }
+    }
+
+    /// Whether an error may still come from compiling Windows Vulkan's world pipelines.
+    fn warming_windows(&self) -> bool {
+        self.warmup == Some(Platform::Windows)
     }
 
     /// Runs `change` after any background save, so cancellation never overtakes a success.
@@ -62,8 +75,10 @@ pub(crate) struct RendererSelection {
     /// Every adapter of every probed API, including incompatible ones.
     pub adapters: Vec<wgpu::AdapterInfo>,
     pub chosen: wgpu::AdapterInfo,
-    /// The requested API, the API in use, why, and how driver rules affected Auto.
+    /// The requested API, the API in use, why, and which other choices were ruled out.
     pub reason: String,
+    /// What Settings needs to tell whether a saved API still waits for a restart.
+    pub state: RendererState,
 }
 
 impl session_scope::ProcessScoped for RendererSelection {}
@@ -122,8 +137,9 @@ pub(super) fn render_plugin(
     let crashed = guard.recovery.crashed_choice();
     let automatic = candidates(defaults, &supported, None, None, &[]);
     let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
-    let drivers = std::cell::RefCell::new(FlaggedDrivers::default());
-    let ((creation, chosen, info), fallback) = with_video_fallback(
+    let probed = std::cell::RefCell::new(ProbedAdapters::default());
+    let policy = std::cell::RefCell::new(AutoPolicy::default());
+    let ((creation, chosen, info, selected), fallback) = with_video_fallback(
         environment.is_some(),
         video,
         crashed,
@@ -140,6 +156,7 @@ pub(super) fn render_plugin(
             with_recovery(&mut guard, &allowed, explicit, |guard| {
                 let failed = guard.recovery.failed_backends();
                 let order = candidates(&allowed, &allowed, environment.as_deref(), video, failed);
+                policy.borrow_mut().exclude(&allowed, &order);
                 log(format_args!(
                     "Renderer trying {order:?} (allowed {allowed:?}; excluded after renderer failures: {failed:?})"
                 ));
@@ -181,10 +198,10 @@ pub(super) fn render_plugin(
                         for adapter in native {
                             list_adapter(&mut listed.borrow_mut(), adapter.get_info());
                             if let Err(error) = meets_requirements(&adapter) {
-                                failures.push(format!(
-                                    "{} ({backend:?}): {error:#}",
-                                    adapter.get_info().name
-                                ));
+                                let failure =
+                                    format!("{} ({backend:?}): {error:#}", adapter.get_info().name);
+                                policy.borrow_mut().unusable(&failure);
+                                failures.push(failure);
                                 log(format_args!(
                                     "Renderer skipping incompatible adapter {:?}: {error:#}",
                                     adapter.get_info()
@@ -195,13 +212,16 @@ pub(super) fn render_plugin(
                                 backend,
                                 identity: identity(&adapter),
                                 device_type: adapter.get_info().device_type,
+                                luid: luid(&adapter),
                                 driver_rule: None,
+                                preference: None,
                                 native: (instance.clone(), adapter),
                             };
                             if !matches_request(&candidate, requested_name.as_deref(), software) {
                                 continue;
                             }
-                            drivers.borrow_mut().flag(&mut candidate, platform, explicit);
+                            probed.borrow_mut().add(&candidate);
+                            policy.borrow_mut().apply(&mut candidate, platform, explicit);
                             failures.extend(candidate.driver_rule.clone());
                             found.push(candidate);
                         }
@@ -210,15 +230,18 @@ pub(super) fn render_plugin(
                     match found {
                         Ok(found) => adapters.extend(found),
                         Err(error) => {
-                            failures.push(format!("{backend:?}: {error:#}"));
+                            let failure = format!("{backend:?}: {error:#}");
+                            policy.borrow_mut().unusable(&failure);
+                            failures.push(failure);
                             log(format_args!("Renderer {backend:?} probe failed: {error:#}"));
                         }
                     }
                 }
                 rank(&mut adapters, platform, settings.power_preference);
                 try_candidates(adapters, guard, explicit, |candidate| {
-                    drivers.borrow_mut().trying(&candidate);
+                    policy.borrow_mut().trying(&candidate);
                     let backend = candidate.backend;
+                    let selected = candidate.identity.clone();
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
                     let info = adapter.get_info();
@@ -235,7 +258,7 @@ pub(super) fn render_plugin(
                         ));
                     }
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
-                        .map(|creation| (creation, backend, info))
+                        .map(|creation| (creation, backend, info, selected))
                 })
                 })
                 .with_context(|| {
@@ -256,20 +279,31 @@ pub(super) fn render_plugin(
         video,
         chosen,
         fallback.as_ref(),
-        &drivers.into_inner(),
+        &policy.into_inner(),
     );
     log(format_args!("{reason}"));
+    #[cfg(windows)]
+    super::direct_display::configure(app, &creation);
+    let mut state = RendererState::new(chosen, video, graphics_api_revision, environment.is_some());
+    probed
+        .into_inner()
+        .describe(platform, &selected, &mut state);
     app.insert_resource(RendererSelection {
         adapters: listed.into_inner(),
         chosen: info,
         reason,
+        state,
     });
-    let automatic = environment.is_none() && (video.is_none() || fallback.is_some());
-    install_guard(app, guard, platform == Platform::Android && automatic);
+    install_recovery(
+        app,
+        guard,
+        environment.is_some(),
+        video,
+        fallback.as_ref(),
+        (platform, chosen),
+    );
     if let Some(fallback) = fallback {
         install_notice(app, notice(&fallback, chosen, platform));
-    } else if environment.is_none() {
-        install_choice_recovery(app, video, platform);
     }
     Ok(RenderPlugin {
         render_creation: creation,
@@ -352,16 +386,45 @@ fn show_fallback_notice(
     }
 }
 
+/// Whether Auto stays ready to leave `chosen` for driver failures that appear only after selection:
+/// any API on Android, and Vulkan on Windows, where DX12 is the default.
+fn recovers_late(platform: Platform, chosen: Backend) -> bool {
+    match platform {
+        Platform::Android => true,
+        Platform::Windows => chosen == Backend::Vulkan,
+        Platform::Linux | Platform::Macos | Platform::Ios => false,
+    }
+}
+
+/// Installs crash recovery for the API in use. A `fallback` means Auto chose it after the saved
+/// `video` choice failed; `environment` means WGPU_BACKEND forced it.
+fn install_recovery(
+    app: &mut App,
+    guard: StartupGuard,
+    environment: bool,
+    video: Option<Backend>,
+    fallback: Option<&VideoFallback>,
+    (platform, chosen): (Platform, Backend),
+) {
+    let video = video.filter(|_| fallback.is_none());
+    let automatic = !environment && video.is_none();
+    let warmup = (automatic && recovers_late(platform, chosen)).then_some(platform);
+    install_guard(app, guard, warmup);
+    if !environment {
+        install_choice_recovery(app, video, platform, chosen);
+    }
+}
+
 /// Tracks presentation and device loss before cancelling controlled exits during teardown.
-/// `through_warmup` keeps the attempt pending until the world pipelines behind the menu have
-/// compiled too, since an Android driver can end the process there.
-fn install_guard(app: &mut App, guard: StartupGuard, through_warmup: bool) {
-    let mark = if through_warmup {
+/// `warmup` keeps the attempt pending until the world pipelines behind the menu have compiled too,
+/// since a Vulkan driver can end the process there.
+fn install_guard(app: &mut App, guard: StartupGuard, warmup: Option<Platform>) {
+    let mark = if warmup.is_some() {
         mark_presented.run_if(warmup_settled)
     } else {
         mark_presented.into_configs()
     };
-    app.insert_resource(RendererGuard::new(guard))
+    app.insert_resource(RendererGuard::new(guard, warmup))
         .add_systems(Update, (mark, record_device_loss).chain())
         .add_systems(Last, cancel_on_exit.in_set(OnAppExitSystems));
 }
@@ -383,10 +446,15 @@ fn record_device_loss(
     }
 }
 
-/// Watches a saved Video choice, or Auto on Android, for driver failures that appear only after
-/// selection. Auto elsewhere keeps its API unless the device is lost.
-fn install_choice_recovery(app: &mut App, video: Option<Backend>, platform: Platform) {
-    if video.is_none() && platform != Platform::Android {
+/// Watches a saved Video choice, or an automatic one that [`recovers_late`], for driver failures
+/// that appear only after selection. Auto otherwise keeps its API unless the device is lost.
+fn install_choice_recovery(
+    app: &mut App,
+    video: Option<Backend>,
+    platform: Platform,
+    chosen: Backend,
+) {
+    if video.is_none() && !recovers_late(platform, chosen) {
         return;
     }
     app.add_systems(
@@ -398,8 +466,9 @@ fn install_choice_recovery(app: &mut App, video: Option<Backend>, platform: Plat
 }
 
 /// Persists an API the driver rejected, so the next launch tries another.
-/// A failed swap can still complete its GPU work during startup. Other validation errors and
-/// render-thread panics count only before the first completed frame.
+/// A failed swap can still complete its GPU work during startup. Other validation errors count
+/// before the first completed frame and while Windows Vulkan warms up, and render-thread panics only
+/// before that frame.
 fn record_rejected_choice(
     mut exits: MessageReader<AppExit>,
     failure: Option<Res<render::GpuFailure>>,
@@ -413,7 +482,8 @@ fn record_rejected_choice(
     let rejected = match failure.as_deref().and_then(render::GpuFailure::kind) {
         Some(ErrorType::Internal) => true,
         Some(ErrorType::Validation) => {
-            !feedback.has_presented()
+            guard.warming_windows()
+                || !feedback.has_presented()
                 || (!feedback.is_complete()
                     && failure.is_some_and(|failure| failure.presentation_failed()))
         }
@@ -497,13 +567,19 @@ fn warmup_settled(
 /// storage (a full flush on macOS, tens of milliseconds), so it runs on a worker.
 fn mark_presented(
     feedback: Res<render_scene::startup_presentation::StartupPresentation>,
+    failure: Option<Res<render::GpuFailure>>,
     mut guard: ResMut<RendererGuard>,
     mut done: Local<bool>,
 ) {
     if *done || !feedback.has_presented() {
         return;
     }
+    // A pipeline can settle by failing, and that failure ends the client later in this update.
+    if guard.warming_windows() && failure.is_some_and(|failure| failure.kind().is_some()) {
+        return;
+    }
     *done = true;
+    guard.warmup = None;
     let elapsed = crate::lifecycle::launched_at().elapsed();
     let shared = Arc::clone(&guard.guard);
     let save = move || {

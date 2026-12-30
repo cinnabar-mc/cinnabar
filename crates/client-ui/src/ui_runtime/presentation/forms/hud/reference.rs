@@ -182,7 +182,7 @@ pub(super) fn hud_model(
         boss_bars: runtime
             .boss_bars()
             .stacked_iter()
-            .take(MAX_BOSS_BARS)
+            .take(ui::MAX_SHOWN_BOSS_BARS)
             .map(|bar| BossBar {
                 name: bounded_visible_text(&bar.title).to_owned(),
                 progress: f64::from(bar.health),

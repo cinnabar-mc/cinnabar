@@ -59,7 +59,7 @@ fn preparation_scratch_trims_a_peak_and_recovers_after_rejection() {
     assert!(cache.scratch.assignments.capacity() <= 4);
     assert!(
         cache
-            .prepare(&ActorRigRenderFrame::default(), |_| {})
+            .prepare(&ActorRigRenderFrame::default(), &[])
             .is_none()
     );
     assert_eq!(

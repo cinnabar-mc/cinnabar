@@ -511,3 +511,191 @@ fn nearest_player_selection_matches_full_order_for_a_large_scrambled_population(
         expected
     );
 }
+
+/// A camera that rendered the whole window at 1x DPI.
+fn rendered_camera(perspective: &PerspectiveProjection, physical_size: UVec2) -> Camera {
+    use bevy::camera::CameraProjection;
+    let mut camera = Camera::default();
+    camera.computed.clip_from_view = perspective.get_clip_from_view();
+    camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+        physical_size,
+        scale_factor: 1.,
+    });
+    camera
+}
+
+fn fixture_presentation() -> client_ui::ui_runtime::presentation::UiPresentationRuntime {
+    client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
+        ui_engine::test_support::fixture_font(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn camera_pair_withholds_distorted_shader_pack_views_only() {
+    let perspective = PerspectiveProjection::default();
+    let mut camera = rendered_camera(&perspective, UVec2::new(1280, 720));
+    let presentation = fixture_presentation();
+    let pair = |camera: &Camera, pack| {
+        camera_pair(
+            &GlobalTransform::IDENTITY,
+            Vec3::X * 0.125,
+            pack,
+            camera,
+            &perspective,
+            &presentation,
+        )
+    };
+    let ordinary = camera.clip_from_view();
+    let (_, projection) = pair(&camera, true).unwrap();
+    assert_eq!(<[f32; 4]>::from(projection.w), ordinary.w_axis.to_array());
+
+    // The portal camera applies an axis scale in a rotated basis before projecting.
+    let rotation = Mat4::from_axis_angle(Vec3::new(0., 1., 1.).normalize(), 0.7);
+    camera.computed.clip_from_view =
+        ordinary * rotation * Mat4::from_scale(Vec3::new(1.2, 1., 1.)) * rotation.transpose();
+    assert!(pair(&camera, true).is_none());
+    let (_, native) = pair(&camera, false).unwrap();
+    assert_eq!(
+        <[f32; 4]>::from(native.x),
+        camera.clip_from_view().x_axis.to_array()
+    );
+    camera.computed.clip_from_view = ordinary;
+    assert!(pair(&camera, true).is_some());
+}
+
+/// The world still renders in windows too small for the HUD, so its view stays readable.
+#[test]
+fn camera_pair_survives_windows_too_small_for_the_hud() {
+    let perspective = PerspectiveProjection::default();
+    let window = Vec2::from(ui::MIN_WINDOW_LOGICAL_SIZE);
+    let camera = rendered_camera(&perspective, window.as_uvec2());
+    let mut presentation = fixture_presentation();
+    let transform = GlobalTransform::IDENTITY;
+    for inset in [0., 40.] {
+        presentation.set_safe_area(ui::SafeArea::new(inset, inset, inset, inset).unwrap());
+        let (_, projection) = camera_pair(
+            &transform,
+            Vec3::ZERO,
+            false,
+            &camera,
+            &perspective,
+            &presentation,
+        )
+        .unwrap();
+        assert_eq!(projection.hud_origin, (-inset, -inset));
+        assert_eq!(projection.hud_size, window.into());
+    }
+}
+
+/// A screen that opened and closed within the frame consumed its input, so no camera is read.
+#[test]
+fn camera_reads_wait_for_input_a_closed_screen_consumed() {
+    use crate::semantic_controls::SemanticInputRuntime;
+    use bevy::ecs::system::RunSystemOnce;
+    let perspective = PerspectiveProjection::default();
+    let pair = camera_pair(
+        &GlobalTransform::IDENTITY,
+        Vec3::ZERO,
+        false,
+        &rendered_camera(&perspective, UVec2::new(1280, 720)),
+        &perspective,
+        &fixture_presentation(),
+    )
+    .unwrap();
+    let client_world = ClientWorld::with_stream(stream());
+    let scope = camera_scope(&client_world).unwrap();
+    let mut world = World::new();
+    world.insert_resource(client_world);
+    world.insert_resource(PresentedCamera(Some((scope, pair))));
+    let read = |context: GameplayContext, presented: Res<PresentedCamera>| {
+        let facts = context.facts(true, None, Some(&presented), None, None);
+        (facts.camera, facts.movement_input.is_some())
+    };
+    let mut runtime = SemanticInputRuntime::default();
+    for (consumed, expected) in [(false, Some(pair)), (true, None), (false, Some(pair))] {
+        if consumed {
+            runtime.release_all(semantic_input::ReleaseReason::UiFocusTaken);
+        }
+        let snapshot = runtime.route_and_finalize(Default::default()).unwrap();
+        world.insert_resource(SemanticInputSnapshot(
+            semantic_input::finalized::FinalizedInput::from_finalized(snapshot),
+        ));
+        let (camera, movement) = world.run_system_once(read).unwrap();
+        assert_eq!(camera, expected);
+        assert_eq!(movement, expected.is_some());
+    }
+}
+
+/// The returned columns map a nearby point to GUI units even with roll far from spawn.
+#[test]
+fn camera_projection_maps_world_to_scaled_hud() {
+    let perspective = PerspectiveProjection {
+        fov: std::f32::consts::FRAC_PI_2,
+        aspect_ratio: 2.0,
+        ..default()
+    };
+    let transform = GlobalTransform::from(
+        Transform::from_xyz(16_000_000., 64., -16_000_000.)
+            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+    );
+    let camera = rendered_camera(&perspective, UVec2::new(1600, 800));
+    let mut presentation = fixture_presentation();
+    presentation.mod_ui_mut().set_gui_scale(Some(2.));
+    presentation.set_safe_area(ui::SafeArea::new(40., 20., 0., 0.).unwrap());
+    let (pose, p) = camera_pair(
+        &transform,
+        Vec3::X * 0.125,
+        false,
+        &camera,
+        &perspective,
+        &presentation,
+    )
+    .unwrap();
+    let world = ClientWorld::with_stream(stream());
+    let scope = camera_scope(&world).unwrap();
+    let captured = PresentedCamera(Some((scope, (pose, p))));
+    assert_eq!(captured.in_world(&world), Some((pose, p)));
+    assert!(
+        captured
+            .in_world(&ClientWorld::with_stream(stream()))
+            .is_none()
+    );
+    let other_dimension = PresentedCamera(Some(((scope.0, scope.1 + 1), (pose, p))));
+    assert!(other_dimension.in_world(&world).is_none());
+    assert_eq!(p.vertical_fov, perspective.fov);
+    assert_eq!(p.aspect_ratio, perspective.aspect_ratio);
+    let point = bevy::math::DVec3::new(15_999_999.875, 64.5, -16_000_000.5);
+    let eye = Vec3::new(pose.position.x, pose.position.y, pose.position.z);
+    let relative = (point - eye.as_dvec3()).as_vec3();
+    let cols = [p.x, p.y, p.z, p.w].map(<[f32; 4]>::from);
+    let clip = Mat4::from_cols_array_2d(&cols) * relative.extend(1.);
+    assert!(clip.w > 0. && (0.0..=clip.w).contains(&clip.z));
+    let hud = Vec2::from(p.hud_origin)
+        + Vec2::from(p.hud_size) * Vec2::new(1. + clip.x / clip.w, 1. - clip.y / clip.w) * 0.5;
+    assert!(hud.abs_diff_eq(Vec2::new(580., 90.), 0.001));
+}
+
+#[test]
+fn act_use_matches_one_opportunity_per_tick_and_respects_spectator_mode() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (mut world, _packets) = crate::block_use::published_tests::fixture();
+    world.insert_resource(finalized_input(false));
+    world
+        .run_system_once(|context: GameplayContext| {
+            let mut last = None;
+            assert!(!context.admit_use_tap(&mut last, false));
+            assert!(context.admit_use_tap(&mut last, true));
+            assert!(!context.admit_use_tap(&mut last, true));
+        })
+        .unwrap();
+    world
+        .resource_mut::<client_state::PlayerRuntime>()
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Spectator);
+    world
+        .run_system_once(|context: GameplayContext| {
+            assert!(!context.admit_use_tap(&mut None, true));
+        })
+        .unwrap();
+}

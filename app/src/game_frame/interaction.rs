@@ -11,7 +11,7 @@ pub(crate) fn configure(app: &mut App) {
     app.add_systems(
         Update,
         crate::melee::held_break::predict_held_break
-            .run_if(resource_exists::<client_interaction::movement::PhysicsCollisionRegistries>)
+            .run_if(crate::melee::held_break::prediction_due)
             .after(crate::block_use::produce_block_use)
             .before(ClientFrameSet::Physics),
     );
@@ -43,7 +43,7 @@ pub(crate) fn configure(app: &mut App) {
             crate::tracy::plot_physics_to_send,
             send_player_auth_inputs,
             crate::item_use::produce_item_use,
-            crate::pick_block::produce_pick_block,
+            crate::pick_block::produce_pick_block.in_set(client_interaction::UnorderedInput),
         )
             .chain()
             .in_set(ClientFrameSet::NetworkSend),

@@ -199,6 +199,7 @@ pub(super) fn compile(
                 }
                 "Scaffolding" => entry.flags |= Flags::SCAFFOLDING,
                 "Carpet" => entry.surface_response = SurfaceResponse::Carpet,
+                "LilyPad" => entry.surface_response = SurfaceResponse::LilyPad,
                 "Slime" => entry.surface_response = SurfaceResponse::Slime,
                 "Honey" => entry.surface_response = SurfaceResponse::Honey,
                 "InsideSlowdown" => {

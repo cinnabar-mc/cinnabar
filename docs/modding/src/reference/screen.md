@@ -9,7 +9,7 @@ The mod's JSON-UI templates beside the vanilla container screens. Templates are 
 against the vanilla catalog, as a client part's modal templates do. Every
 mutation errs when the `screen` permission is denied.
 
-**Grants:** `screen` for mutations; layout, held-modifiers and elapsed-seconds need no grant.
+**Grants:** `screen` for cells and mutations; layout, held-modifiers and elapsed-seconds need no grant.
 
 Imported type `value`: [`value`](server-experience-ui.md#type-value).
 
@@ -38,6 +38,30 @@ record rect {
 | `y` | `f64` |  |
 | `width` | `f64` |  |
 | `height` | `f64` |  |
+
+<a id="type-cell"></a>
+
+### `cell`
+
+A drawn slot identified by its JSON-UI collection and zero-based row.
+
+```wit
+record cell {
+    collection: string,
+    index: u32,
+    bounds: rect,
+    press: tuple<f64, f64>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `collection` | `string` |  |
+| `index` | `u32` |  |
+| `bounds` | `rect` |  |
+| `press` | `tuple<f64, f64>` | The x and y of a point in `bounds` where a pointer press reaches the slot: the<br>centre, unless another control covers it. |
+
+Types: [`rect`](screen.md#type-rect).
 
 <a id="type-screen-layout"></a>
 
@@ -98,6 +122,19 @@ layout: func() -> option<screen-layout>;
 The open container screen's layout; none while no container screen is up.
 
 Types: [`screen-layout`](screen.md#type-screen-layout).
+
+<a id="cells"></a>
+
+### `cells`
+
+```wit
+cells: func() -> option<list<cell>>;
+```
+
+Visible slots in GUI units after scrolling and clipping. Empty under a view.
+None without the screen grant, an open container or a bounded snapshot.
+
+Types: [`cell`](screen.md#type-cell).
 
 <a id="set-overlay"></a>
 

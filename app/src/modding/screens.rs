@@ -25,12 +25,13 @@ use {
     mod_host::{KeyModifiers, ModEvent, ModHost},
 };
 
-use super::ModRuntime;
+use super::{ModHosts, ModRuntime, actor_details::FrameActors};
 
 /// What the adapter keeps between frames.
 #[derive(Default)]
 pub(super) struct ScreenState {
     session: SessionDataCache,
+    cells: Option<CellCache>,
     /// The mod that owned the screens last frame.
     owner: Option<usize>,
     /// The layout last delivered to the owner as `screen-changed`.
@@ -39,7 +40,67 @@ pub(super) struct ScreenState {
     data_change: Option<ModEvent>,
 }
 
+/// The slots of the last drawn layout. Its hit list includes scroll, clipping and paint
+/// transforms.
+struct CellCache {
+    hits: Arc<[json_ui::HitRegion]>,
+    layout: ui_screens::containers::ScreenLayout,
+    rows: Option<mod_host::ScreenCells>,
+}
+
 impl ScreenState {
+    /// Reuses the slot snapshot while the same layout and hit regions are drawn.
+    fn screen_cells(
+        &mut self,
+        presentation: &UiPresentationRuntime,
+        current: Option<&str>,
+    ) -> Option<mod_host::ScreenCells> {
+        let drawn = presentation
+            .engine_container_projection()
+            .filter(|(_, layout)| Some(layout.screen().0) == current);
+        let Some((frame, layout)) = drawn else {
+            self.cells = None;
+            return None;
+        };
+        if presentation.mod_ui().mod_view_shown() {
+            return Some(mod_host::ScreenCells::default());
+        }
+        self.layout_cells(frame, layout)
+    }
+
+    /// Resolves the slots again only when a hit region changed. New slot or progress data lays
+    /// the screen out afresh, usually into equal regions.
+    fn layout_cells(
+        &mut self,
+        frame: &ui_engine::frame::EngineFrame,
+        layout: ui_screens::containers::ScreenLayout,
+    ) -> Option<mod_host::ScreenCells> {
+        if let Some(cache) = &mut self.cells
+            && layout == cache.layout
+            && (Arc::ptr_eq(&frame.hits, &cache.hits) || frame.hits == cache.hits)
+        {
+            cache.hits = Arc::clone(&frame.hits);
+            return cache.rows.clone();
+        }
+        let rows = mod_host::ScreenCells::collect(layout.cell_boxes(frame));
+        self.cells = Some(CellCache {
+            hits: Arc::clone(&frame.hits),
+            layout,
+            rows: rows.clone(),
+        });
+        rows
+    }
+
+    /// A host that leaves the screens on the next frame with `event` still undelivered.
+    #[cfg(test)]
+    pub(super) fn departing(owner: usize, event: ModEvent) -> Self {
+        Self {
+            owner: Some(owner),
+            data_change: Some(event),
+            ..Default::default()
+        }
+    }
+
     /// Keeps cached layout and pending notifications attached to their reordered instance.
     pub(super) fn swap_hosts(&mut self, left: usize, right: usize) {
         if self.owner == Some(left) {
@@ -63,6 +124,7 @@ impl ScreenState {
         if self.owner == Some(index) {
             self.owner = None;
             self.layout = None;
+            self.cells = None;
             self.data_change = None;
         }
     }
@@ -135,6 +197,7 @@ impl ScreenInput<'_, '_> {
 )]
 pub(super) fn drive(
     runtime: &mut ModRuntime,
+    actors: &mut FrameActors<'_>,
     player_runtime: &player_state::PlayerState,
     ui: &UiRuntime,
     presentation: &mut UiPresentationRuntime,
@@ -145,35 +208,48 @@ pub(super) fn drive(
 ) -> bool {
     let owner = runtime.hosts.screen_owner();
     let mut changes = Vec::new();
-    let readers: Vec<usize> = (0..runtime.hosts.host_count())
-        .filter(|&index| {
-            let host = runtime.hosts.host(index);
-            let grants = host.grants();
-            host.package().is_some() && host.is_active() && (grants.items || grants.recipes)
-        })
-        .collect();
-    if !readers.is_empty() {
-        let session = session_data(&mut runtime.screens.session, player_runtime, ui);
-        for index in readers {
-            if let Some(event) = runtime
-                .hosts
-                .host_mut(index)
-                .update_session(Arc::clone(&session))
-            {
+    let mut session = None;
+    let mut snapshot = None;
+    for (index, host) in runtime.hosts.iter_mut().enumerate() {
+        if !host.is_active() {
+            continue;
+        }
+        // Any component may read the slots. Only input and drawing need an owner.
+        if host.reads_screen_cells() {
+            let rows = snapshot.get_or_insert_with(|| {
+                runtime.screens.screen_cells(
+                    presentation,
+                    super::drive::observed_container_screen(player_runtime, ui),
+                )
+            });
+            host.set_screen_cells(rows.clone());
+        }
+        let grants = host.grants();
+        if host.package().is_some() && (grants.items || grants.recipes) {
+            let data = session.get_or_insert_with(|| {
+                session_data(&mut runtime.screens.session, player_runtime, ui)
+            });
+            if let Some(event) = host.update_session(Arc::clone(data)) {
                 changes.push((index, event));
             }
         }
     }
-    set_owner(runtime, owner);
+    if snapshot.is_none() {
+        runtime.screens.cells = None;
+    }
+    set_owner(runtime, actors, owner);
     for (index, event) in changes {
         if Some(index) == owner {
             runtime.screens.data_change = Some(event);
-        } else if let Err(error) = runtime.hosts.host_mut(index).dispatch(vec![event]) {
+        } else if let Err(error) = actors
+            .observe(&mut runtime.hosts, index)
+            .and_then(|()| runtime.hosts.host_mut(index).dispatch(vec![event]))
+        {
             warn!("Cinnabar mod data-changed failed: {error:#}");
         }
     }
     let owner = runtime.hosts.screen_owner();
-    set_owner(runtime, owner);
+    set_owner(runtime, actors, owner);
     let Some(owner) = owner else {
         input.modifiers(false);
         input.buttons.clear();
@@ -182,8 +258,10 @@ pub(super) fn drive(
     };
     let mut state = std::mem::take(&mut runtime.screens);
     let changed = drive_owner(
-        runtime.hosts.host_mut(owner),
+        &mut runtime.hosts,
+        owner,
         &mut state,
+        actors,
         player_runtime,
         ui,
         presentation,
@@ -197,14 +275,17 @@ pub(super) fn drive(
 }
 
 /// Closes the departing owner's layout before any pending session notification.
-fn set_owner(runtime: &mut ModRuntime, owner: Option<usize>) {
+fn set_owner(runtime: &mut ModRuntime, actors: &mut FrameActors<'_>, owner: Option<usize>) {
     if owner == runtime.screens.owner {
         return;
     }
     if let Some(previous) = runtime.screens.owner {
         let mut events = vec![ModEvent::ScreenChanged(None)];
         events.extend(runtime.screens.data_change.take());
-        if let Err(error) = runtime.hosts.host_mut(previous).dispatch(events) {
+        if let Err(error) = actors
+            .observe(&mut runtime.hosts, previous)
+            .and_then(|()| runtime.hosts.host_mut(previous).dispatch(events))
+        {
             warn!("Cinnabar departing mod screen closure failed: {error:#}");
         }
     }
@@ -219,8 +300,10 @@ fn set_owner(runtime: &mut ModRuntime, owner: Option<usize>) {
     reason = "Player authority is borrowed separately from UI state."
 )]
 fn drive_owner(
-    host: &mut ModHost,
+    hosts: &mut ModHosts,
+    owner: usize,
     state: &mut ScreenState,
+    actors: &mut FrameActors<'_>,
     player_runtime: &player_state::PlayerState,
     ui: &UiRuntime,
     presentation: &mut UiPresentationRuntime,
@@ -229,6 +312,7 @@ fn drive_owner(
     focused: bool,
     input: &mut ScreenInput,
 ) -> bool {
+    let host = hosts.host_mut(owner);
     let Some(package) = host.package() else {
         return false;
     };
@@ -272,17 +356,22 @@ fn drive_owner(
         input.buttons.clear();
         input.wheel.clear();
     }
-    let result = if close_view {
-        host.dispatch_and_close_view(events)
-    } else if !events.is_empty() {
-        host.dispatch(events).map(|_| ())
+    let result = if close_view || !events.is_empty() {
+        actors.observe(hosts, owner).and_then(|()| {
+            let host = hosts.host_mut(owner);
+            if close_view {
+                host.dispatch_and_close_view(events)
+            } else {
+                host.dispatch(events).map(|_| ())
+            }
+        })
     } else {
         Ok(())
     };
     if let Err(error) = result {
         warn!("Cinnabar mod event refused: {error:#}");
     }
-    changed | up | publish(host, presentation)
+    changed | up | publish(hosts.host(owner), presentation)
 }
 
 /// The overlay's and view's hover, wheel, presses and secondary presses; returns whether the
