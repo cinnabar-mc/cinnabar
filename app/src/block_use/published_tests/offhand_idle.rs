@@ -11,6 +11,7 @@ const SNOWBALL: i32 = 301;
 #[test]
 fn a_spawn_egg_click_keeps_the_off_hand_from_throwing_until_a_new_press() {
     let (mut world, mut captured) = fixture();
+    frame_picks::update(&mut world, [4, 2, 6], "minecraft:stone");
     let entry = |identifier: &str, network_id| protocol::ItemRegistryEntry {
         identifier: identifier.into(),
         network_id,
@@ -84,6 +85,9 @@ fn a_spawn_egg_click_keeps_the_off_hand_from_throwing_until_a_new_press() {
     world
         .resource_mut::<BlockUseRuntime>()
         .forget_press_resolution();
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_secs(1));
     use_in_air(&mut world);
     assert_eq!(uses(&mut captured), [(ClickAir, EGG), (ClickAir, SNOWBALL)]);
 }
