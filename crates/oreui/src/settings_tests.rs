@@ -1069,6 +1069,9 @@ fn max_framerate_slider_marks_unlimited_when_vsync_is_active() {
     let index = SettingId::MaxFramerate.index();
     let size = [1280.0, 720.0];
     let mut view = settings_view("video_forced_index");
+    // iOS ignores the saved choice.
+    Arc::make_mut(&mut view.settings_options)
+        .set_platform(launcher::graphics_backend::Platform::Linux);
     let offsets = centered_option(&view, index, size);
     for (value, saved, forced, caption) in [
         (

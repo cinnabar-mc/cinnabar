@@ -1,6 +1,6 @@
 use super::{args::ClientArgs, logging, render_setup};
 use crate::{
-    present_mode::{startup_preference, unprobed_present_mode},
+    present_mode::{presentation_intent, startup_preference, unprobed_present_mode},
     runtime::shutdown::{TerminalCause, exit_on_gpu_failure},
 };
 use anyhow::{Context, Result, bail};
@@ -43,7 +43,11 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
             .server_file()
             .with_file_name(launcher::menu::settings_options::SETTINGS_FILE),
     );
-    let (mode, latency) = presentation(args, settings.user_settings().video.vsync);
+    #[cfg(feature = "developer-control")]
+    let hidden_surface = crate::developer_control::hidden_window_requested();
+    #[cfg(not(feature = "developer-control"))]
+    let hidden_surface = false;
+    let (mode, latency) = presentation(args, settings.user_settings().video.vsync, hidden_surface);
     let window =
         render_setup::primary_window(format!("{} Replay", launcher::PRODUCT_NAME), mode, latency);
     #[cfg(feature = "developer-control")]
@@ -123,8 +127,13 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
 }
 
 /// The replay window's present mode and queue depth for the launch flags and saved VSync choice.
-fn presentation(args: &ClientArgs, saved: VsyncMode) -> (PresentMode, NonZeroU32) {
-    let intent = startup_preference(args.force_vsync, args.no_vsync, saved).intent();
+fn presentation(
+    args: &ClientArgs,
+    saved: VsyncMode,
+    hidden_surface: bool,
+) -> (PresentMode, NonZeroU32) {
+    let preference = startup_preference(args.force_vsync, args.no_vsync, saved);
+    let intent = presentation_intent(preference, hidden_surface);
     (
         unprobed_present_mode(intent),
         render::frame_latency_for_vsync(intent == PresentationIntent::Synchronized),
@@ -157,9 +166,18 @@ mod tests {
                 ..ClientArgs::default()
             };
             assert_eq!(
-                presentation(&args, saved),
+                presentation(&args, saved, false),
                 (mode, render::frame_latency_for_vsync(vsync)),
                 "{saved:?} --vsync={force_vsync} --no-vsync={no_vsync}"
+            );
+            // A hidden window never waits for a display, so macOS must not pick Mailbox for it.
+            assert_eq!(
+                presentation(&args, saved, true),
+                (
+                    PresentMode::AutoNoVsync,
+                    render::frame_latency_for_vsync(false)
+                ),
+                "hidden, {saved:?} --vsync={force_vsync} --no-vsync={no_vsync}"
             );
         }
     }

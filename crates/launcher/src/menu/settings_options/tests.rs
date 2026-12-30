@@ -1,4 +1,5 @@
 use super::*;
+use crate::graphics_backend::Platform;
 use semantic_input::{InputContext, PhysicalControl};
 
 mod far_terrain;
@@ -688,14 +689,32 @@ fn a_saved_no_tearing_choice_becomes_an_ordinary_off() {
         let bytes = serde_json::to_vec(&serde_json::json!({"values":{"vsync": value}})).unwrap();
         SettingsOptions::decode(&bytes).unwrap()
     };
-    let migrated = load(2);
+    let mut migrated = load(2);
     assert_eq!(migrated, load(VsyncMode::Off as i32));
-    assert_eq!(migrated.user_settings().video.vsync, VsyncMode::Off);
     // Off counts as modified only where the default is On.
     assert_eq!(
         migrated.modified(SettingId::Vsync),
         VsyncMode::DEFAULT.enabled()
     );
+    for platform in [Platform::Windows, Platform::Android] {
+        migrated.set_platform(platform);
+        assert_eq!(migrated.user_settings().video.vsync, VsyncMode::Off);
+    }
+}
+
+/// iOS surfaces offer only FIFO, but an export must still carry the choice to other devices.
+#[test]
+fn ios_is_always_synchronized_and_exports_the_saved_choice() {
+    use render_api::VsyncMode;
+    for saved in [0, 2] {
+        let bytes = serde_json::to_vec(&serde_json::json!({"values":{"vsync": saved}})).unwrap();
+        let mut settings = SettingsOptions::decode(&bytes).unwrap();
+        settings.set_platform(Platform::Ios);
+        assert_eq!(settings.vsync(), VsyncMode::On);
+        assert_eq!(settings.user_settings().video.vsync, VsyncMode::On);
+        let exported = settings.encode_transfer().unwrap();
+        assert_eq!(exported["values"]["vsync"], VsyncMode::Off as i32);
+    }
 }
 
 #[test]

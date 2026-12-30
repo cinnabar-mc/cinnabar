@@ -88,14 +88,10 @@ impl PresentModeRuntime {
             .then(|| self.policy.preference().intent() == PresentationIntent::Synchronized)
     }
 
-    /// What presentation currently optimises for; hidden surfaces never wait for a display.
+    /// What presentation currently optimises for.
     #[must_use]
     pub(crate) fn intent(&self) -> PresentationIntent {
-        if self.hidden_surface {
-            PresentationIntent::Unpaced
-        } else {
-            self.policy.preference().intent()
-        }
+        presentation_intent(self.policy.preference(), self.hidden_surface)
     }
 
     /// The window's present mode now: the probed surface's best mode for the intent, the driver
@@ -205,6 +201,18 @@ pub(crate) const fn startup_preference(
         PresentModePreference::Vsync
     } else {
         vsync_preference(saved)
+    }
+}
+
+/// What `preference` optimises for; hidden surfaces never wait for a display.
+pub(crate) const fn presentation_intent(
+    preference: PresentModePreference,
+    hidden_surface: bool,
+) -> PresentationIntent {
+    if hidden_surface {
+        PresentationIntent::Unpaced
+    } else {
+        preference.intent()
     }
 }
 

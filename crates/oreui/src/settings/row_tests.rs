@@ -744,10 +744,18 @@ fn rendered_text(nodes: &[ui::UiNode]) -> String {
         .replace(' ', "")
 }
 
+/// A view that offers VSync whatever platform the tests run on; iOS hides it.
+fn desktop_view() -> MenuView {
+    let mut view = MenuView::new(true, "Player".into());
+    std::sync::Arc::make_mut(&mut view.settings_options)
+        .set_platform(launcher::graphics_backend::Platform::Linux);
+    view
+}
+
 /// Missing help text must remain absent; known fallbacks and translations still render.
 #[test]
 fn option_descriptions_do_not_expose_missing_translation_keys() {
-    let view = MenuView::new(true, "Player".into());
+    let view = desktop_view();
     for translated in [false, true] {
         let (_, _, nodes) = paint(HashMap::new(), |canvas| {
             let translate = |key: &str| {
@@ -902,7 +910,7 @@ fn favorite_and_reset_remain_separate_for_wrapped_titles() {
 
 #[test]
 fn inline_star_does_not_take_clicks_from_vsync_choices() {
-    let mut view = MenuView::new(true, "Player".into());
+    let mut view = desktop_view();
     view.touch_input = true;
     let id = SettingId::Vsync;
     let (_, hits, _) = paint(HashMap::new(), |canvas| {
