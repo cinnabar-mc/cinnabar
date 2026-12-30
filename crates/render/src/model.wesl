@@ -98,11 +98,6 @@ fn signed_i16(word: u32, high: bool) -> i32 {
     return bitcast<i32>(word << 16u) >> 16u;
 }
 
-fn packed_i16(words: u32, component: u32) -> i32 {
-    let word = model_templates(words + component / 2u);
-    return signed_i16(word, (component & 1u) != 0u);
-}
-
 fn packed_u16(words: u32, component: u32) -> u32 {
     let word = model_templates(words + component / 2u);
     return select(word & 0xffffu, word >> 16u, (component & 1u) != 0u);
@@ -321,11 +316,16 @@ fn model_quad_at(model_ref_index: u32, encoded_quad: u32, metadata_index: u32) -
 }
 
 /// Reads the original pack geometry, independently of any surface partition.
+/// Corners are three halves long, so odd ones start in the upper half of their first word.
+/// Avoids `corner * 3u / 2u`, which an Adreno 825 appears to compile as `corner`.
 fn raw_model_position(quad: ModelQuad, corner: u32) -> vec3<f32> {
-    let component = corner * 3u;
-    return vec3<f32>(f32(packed_i16(quad.template_quad_base, component)),
-        f32(packed_i16(quad.template_quad_base, component + 1u)),
-        f32(packed_i16(quad.template_quad_base, component + 2u))) / 256.0;
+    let odd = (corner & 1u) != 0u;
+    let first_word = quad.template_quad_base + corner + (corner >> 1u);
+    let first = model_templates(first_word);
+    let second = model_templates(first_word + 1u);
+    return vec3<f32>(f32(signed_i16(first, odd)),
+        f32(signed_i16(select(first, second, odd), !odd)),
+        f32(signed_i16(second, odd))) / 256.0;
 }
 
 /// Reads an authored UV without rotation or surface cropping.
