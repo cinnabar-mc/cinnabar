@@ -327,6 +327,7 @@ fn release_direct_shot(runtime: &mut ItemUseRuntime, mut release: UseFrame) {
         runtime
             .crossbows
             .verified_projectile(
+                release.hand,
                 release.selection.as_ref().unwrap(),
                 release.inventory_revision
             )
@@ -454,6 +455,7 @@ fn check_unenchanted_charge(duration: u32, releases: &[u64]) {
             runtime
                 .crossbows
                 .verified_projectile(
+                    release.hand,
                     release.selection.as_ref().unwrap(),
                     release.inventory_revision
                 )
@@ -651,7 +653,11 @@ fn custom_use_rejected_release_keeps_the_original_draw_progress() {
         assert!(
             runtime
                 .crossbows
-                .verified_projectile(input.selection.as_ref().unwrap(), input.inventory_revision)
+                .verified_projectile(
+                    input.hand,
+                    input.selection.as_ref().unwrap(),
+                    input.inventory_revision
+                )
                 .is_none()
         );
         input.tick += 100;
@@ -662,10 +668,212 @@ fn custom_use_rejected_release_keeps_the_original_draw_progress() {
         assert_eq!(
             runtime
                 .crossbows
-                .verified_projectile(input.selection.as_ref().unwrap(), input.inventory_revision)
+                .verified_projectile(
+                    input.hand,
+                    input.selection.as_ref().unwrap(),
+                    input.inventory_revision
+                )
                 .flatten()
                 .is_some(),
             elapsed == 20
         );
     }
+}
+
+#[test]
+fn offhand_selection_respects_world_priority_ammunition_and_pending_use() {
+    use crate::item_use::selection::{hand_needs_met, hand_projectile};
+    use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent, ItemUseHand};
+    let registry = shooter_registry(true, false, true, false);
+    let world = shooter_world(registry.clone());
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    player.inventory.set_local_selected_slot(0);
+    let ledger = player.inventory.ledger_mut();
+    ledger.apply_registry(&registry);
+    for (window, network_id) in [
+        (protocol::PLAYER_INVENTORY_WINDOW_ID, 15001),
+        (protocol::OFFHAND_WINDOW_ID, 15000),
+    ] {
+        let stack = NetworkItemStack {
+            network_id,
+            count: 1,
+            stack_network_id: network_id,
+            ..NetworkItemStack::empty()
+        };
+        ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity::window(window),
+            slots: Arc::from([stack]),
+            storage_item: NetworkItemStack::empty(),
+        }));
+    }
+    let mut runtime = ItemUseRuntime::default();
+    let main = || Some(selection(0, 15001));
+    assert_eq!(
+        runtime
+            .air_selection(&player, &world, main(), Some(1), None)
+            .0,
+        ItemUseHand::Mainhand
+    );
+    player.inventory.ledger_mut().set_offhand_parity(true);
+    let primary = frame(1, true).air_use;
+    assert_eq!(
+        runtime
+            .air_selection(&player, &world, main(), Some(1), primary)
+            .0,
+        ItemUseHand::Mainhand
+    );
+    let (hand, selected, revision, action, main_miss) =
+        runtime.air_selection(&player, &world, main(), Some(1), None);
+    assert_eq!(hand, ItemUseHand::Offhand);
+    let Some(AirUse::Hold { needs, .. }) = action else {
+        panic!("expected the secondary shooter")
+    };
+    assert!(hand_needs_met(&player, &world, needs, hand));
+    assert!(hand_projectile(&player, &world, false, hand).is_some());
+    assert!(hand_projectile(&player, &world, false, ItemUseHand::Mainhand).is_none());
+    let mut input = UseFrame {
+        main_miss,
+        hand,
+        selection: selected,
+        inventory_revision: revision,
+        air_use: action,
+        ..frame(10, true)
+    };
+    runtime.observe_press(true);
+    let started = runtime.step(&input);
+    assert!(started.started);
+    assert_eq!(kinds(&started), ["use", "use"]);
+    let ids = started
+        .packets
+        .iter()
+        .map(|packet| transaction(packet).item_use().unwrap().item.network_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [15001, 15000]);
+    assert!(runtime.vetoes_build_action(&player, Some(&world)));
+    assert_eq!(
+        runtime
+            .air_selection(&player, &world, main(), Some(1), primary)
+            .0,
+        hand
+    );
+    let pending = runtime.air_selection(&player, &world, None, None, None);
+    // A hidden main-hand stack cannot hide the independently confirmed off-hand stack.
+    assert_eq!(pending.0, hand);
+    assert_eq!(pending.1, input.selection);
+    input.tick += 1;
+    input.selection = pending.1;
+    assert!(runtime.step(&input).packets.is_empty());
+    assert!(runtime.using_offhand());
+    input.tick += 1;
+    input.held = false;
+    assert!(runtime.clone().step(&input).released);
+    player
+        .inventory
+        .ledger_mut()
+        .apply(&InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+            slots: Arc::from([NetworkItemStack::empty()]),
+            storage_item: NetworkItemStack::empty(),
+        }));
+    (
+        input.hand,
+        input.selection,
+        input.inventory_revision,
+        input.air_use,
+        input.main_miss,
+    ) = runtime.air_selection(&player, &world, None, None, None);
+    assert!(runtime.step(&input).packets.is_empty());
+    assert!(!runtime.is_using());
+}
+
+#[test]
+fn offhand_bucket_preserves_the_main_hands_ordinary_hit() {
+    use crate::{block_use::HeldPlacementInventory, interaction_authority::FrozenBlockObservation};
+    use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent};
+    let registry = protocol::test_support::items::component_item_registry(
+        assets::facts::EMPTY_BUCKET_IDENTIFIER,
+        15002,
+        16,
+        0,
+    );
+    let world = shooter_world(registry.clone());
+    let mut player = player_state::PlayerState::new(1);
+    player
+        .facts
+        .publish_player_game_mode(protocol::PlayerGameMode::Survival);
+    let ledger = player.inventory.ledger_mut();
+    ledger.apply_registry(&registry);
+    ledger.set_offhand_parity(true);
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+        slots: Arc::from([NetworkItemStack {
+            network_id: 15002,
+            count: 1,
+            stack_network_id: 2,
+            ..NetworkItemStack::empty()
+        }]),
+        storage_item: NetworkItemStack::empty(),
+    }));
+    let main = selection(2, 15001);
+    let collisions = crate::movement::PhysicsCollisionRegistries::from_assets(
+        assets::pinned_block_registry_bytes(),
+        &assets::read_registry_for_protocol(
+            assets::pinned_block_registry_bytes(),
+            assets::active_content_registry_protocol(),
+        )
+        .unwrap(),
+        include_bytes!("../../../../assets/data/block-physics-v2259.bin"),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    let hit = |y| FrozenBlockObservation::fixture([0, y, 0], 1, main.item.clone());
+    // Over open water only the liquid ray hits, and the main hand must not inherit it.
+    for ordinary in [Some(62), None] {
+        let targets = HeldPlacementInventory::default()
+            .use_targets(
+                &player,
+                (&world, &collisions),
+                &main,
+                ordinary.map(hit),
+                || Some(hit(63)),
+                |_| false,
+            )
+            .unwrap();
+        assert_eq!(
+            targets.primary.map(|hit| hit.target.position),
+            ordinary.map(|y| [0, y, 0])
+        );
+        assert_eq!(targets.offhand.unwrap().target.position, [0, 63, 0]);
+    }
+
+    // A planting rule makes the same item use the ordinary target.
+    let mut seeded = registry.entries[0].clone();
+    let mut components = seeded.components.as_deref().cloned().unwrap_or_default();
+    components.seed = Some(Arc::new(protocol::ItemSeed {
+        crop_result: "minecraft:wheat".into(),
+        plant_at: Arc::from([]),
+        plant_at_any_solid_surface: false,
+        plant_at_face: 1,
+    }));
+    seeded.components = Some(Arc::new(components));
+    player
+        .inventory
+        .ledger_mut()
+        .apply_registry(&protocol::ItemRegistryEvent {
+            entries: Arc::from([seeded]),
+        });
+    let targets = HeldPlacementInventory::default()
+        .use_targets(
+            &player,
+            (&world, &collisions),
+            &main,
+            Some(hit(62)),
+            || Some(hit(63)),
+            |_| false,
+        )
+        .unwrap();
+    assert!(targets.offhand.is_none());
 }

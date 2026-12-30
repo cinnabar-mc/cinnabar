@@ -110,7 +110,8 @@ pub use interaction::{
     click_block_transaction_packet, creative_destroy_block_packet, destroy_block_packet,
     entity_hover_packet, is_actor_attack, is_aim_assist_rotation_action, release_item_packet,
     start_item_use_on_packet, stop_item_use_on_packet, stop_riding_packet, stop_sleeping_packet,
-    swing_arm_packet, use_actor_packet, use_item_as_attack_packet, writable_book_init_change,
+    swing_arm_packet, use_actor_packet, use_actor_packet_in_hand, use_item_as_attack_packet,
+    writable_book_init_change,
 };
 pub use inventory::recipes::{
     BrewingItem, BrewingMix, BrewingMixItem, BrewingRecipe, CartographyMultiRecipe,

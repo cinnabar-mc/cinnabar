@@ -14,7 +14,13 @@ fn a_released_brush_clears_the_local_use_flag() {
         LocalItemUse::Idle
     );
 
-    assert!(runtime.start_use_on(selection(2, BOW), 200, 0.35, 10));
+    assert!(runtime.start_use_on(
+        protocol::ItemUseHand::Mainhand,
+        selection(2, BOW),
+        200,
+        0.35,
+        10
+    ));
     assert_eq!(
         runtime.local_item_use(&player_runtime, &stream),
         LocalItemUse::Using

@@ -4,8 +4,8 @@ use super::{AimScene, Interactions, PRESS, Scene, aim::Target};
 use anyhow::{Result, bail};
 use gameplay::{
     block_use::{
-        LocalUse, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
-        held_block_store_id, seed_for_stack, use_packets, uses_liquid_pick,
+        LocalUse, MainMiss, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
+        held_block_store_id, item_seed, use_packets,
     },
     interaction_authority::FrozenBlockObservation,
     melee::ActorHit,
@@ -106,18 +106,17 @@ impl Interactions {
             Target::Block(hit) => Some(*hit),
             Target::Miss => aim.ledge(&view, false),
         };
-        let hit = if picks_liquid(scene, &selection) {
-            // Vanilla reaches the liquid only when the ordinary hit's own use fails.
-            hit.filter(|hit| takes_use(scene, &press, &selection, hit.runtime_id))
-                .or_else(|| aim.liquid(&view))
-        } else {
-            hit
-        };
-        match hit {
-            Some(hit) => {
-                let observed = aim.freeze(scene, selection, hit);
-                self.click_block(scene, &press, observed)
-            }
+        let freeze = |hit| aim.freeze(scene, selection.clone(), hit);
+        let targets = self.blocks.inventory.use_targets(
+            &scene.items.player,
+            (&*scene.world, scene.collisions),
+            &selection,
+            hit.map(freeze),
+            || aim.liquid(&view).map(freeze),
+            |clicked| takes_use(scene, &press, &selection, clicked),
+        );
+        match targets {
+            Some(targets) => self.click_block(scene, &press, targets),
             None => {
                 self.record(&press, LocalUse::Nothing, false);
                 Ok(())
@@ -159,15 +158,23 @@ impl Interactions {
         let Some(actor) = scene.world.actor(hit.runtime_id) else {
             return Ok(());
         };
-        let decision = scene.world.actor_use(actor, &selection.item);
-        let packet = protocol::use_actor_packet(protocol::ActorUseRequest {
-            actor_runtime_id: hit.runtime_id,
-            action: protocol::ActorUseAction::Interact,
-            selected_slot: selection.slot,
-            selected_item: selection.item,
-            player_position: press.state.position,
-            hit_position: hit.point,
-        })
+        let (hand, selected_item, decision) = gameplay::item_use::selection::actor_selection(
+            &scene.items.player,
+            scene.world,
+            actor,
+            &selection,
+        );
+        let packet = protocol::use_actor_packet_in_hand(
+            protocol::ActorUseRequest {
+                actor_runtime_id: hit.runtime_id,
+                action: protocol::ActorUseAction::Interact,
+                selected_slot: selection.slot,
+                selected_item,
+                player_position: press.state.position,
+                hit_position: hit.point,
+            },
+            hand,
+        )
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         match scene.net.send_inventory_packets(vec![packet]) {
             Ok(()) => {
@@ -186,9 +193,12 @@ impl Interactions {
         &mut self,
         scene: &mut Scene<'_>,
         press: &Press,
-        mut observed: FrozenBlockObservation,
+        targets: gameplay::block_use::UseTargets,
     ) -> Result<()> {
-        let server = observed.selection.clone();
+        let Some(offhand_hit) = targets.for_offhand().cloned() else {
+            return Ok(());
+        };
+        let server = offhand_hit.selection.clone();
         let revision = scene
             .items
             .player
@@ -196,9 +206,55 @@ impl Interactions {
             .ledger()
             .authoritative_slot_revision(server.slot)
             .unwrap_or(0);
-        observed.selection = self.blocks.inventory.selection(&server, revision);
-        let Some(plan) = self.plan(scene, press, &observed) else {
-            return Ok(());
+        let main = self.blocks.inventory.selection(&server, revision);
+        let planned = match targets.primary {
+            Some(mut observed) => {
+                observed.selection = main.clone();
+                let Some(plan) = self.plan(scene, press, &observed) else {
+                    return Ok(());
+                };
+                Some((observed, plan))
+            }
+            None => None,
+        };
+        let secondary = match &planned {
+            Some((_, plan)) => plan.fallback_hand(&scene.items.player, scene.world, &main),
+            None => gameplay::item_use::selection::fallback_selection(
+                &scene.items.player,
+                scene.world,
+                &main,
+            ),
+        };
+        let fallback = secondary.and_then(|(secondary, epoch)| {
+            let mut observed = offhand_hit;
+            observed.selection = self.blocks.inventory.offhand_selection(&secondary, epoch);
+            let plan = self.plan(scene, press, &observed)?;
+            plan.handles_press()
+                .then_some((observed, plan, secondary, epoch))
+        });
+        let (observed, plan, server, revision, hand, main_miss) = match (fallback, planned) {
+            (Some((observed, plan, server, revision)), planned) => {
+                let miss = match planned {
+                    Some((hit, _)) => {
+                        let Some(id) = scene.world.block_network_id(hit.target.runtime_id) else {
+                            return Ok(());
+                        };
+                        MainMiss::Block(Box::new(hit), id)
+                    }
+                    None => MainMiss::Air(main),
+                };
+                let hand = protocol::ItemUseHand::Offhand;
+                (observed, plan, server, revision, hand, Some(miss))
+            }
+            (None, Some((observed, plan))) => {
+                let hand = protocol::ItemUseHand::Mainhand;
+                (observed, plan, server, revision, hand, None)
+            }
+            // Neither hand can use what was hit, so the press stays an ordinary miss.
+            (None, None) => {
+                self.record(press, LocalUse::Nothing, false);
+                return Ok(());
+            }
         };
         let change = if plan.outcome == LocalUse::Place && press.clock.survival {
             let Some(request) = protocol::next_legacy_request_id() else {
@@ -240,6 +296,7 @@ impl Interactions {
             .then_some(plan.destination);
         let packets = use_packets(
             (&observed, wire_block),
+            main_miss.as_ref(),
             press.state.position,
             PRESS,
             plan.outcome,
@@ -249,6 +306,9 @@ impl Interactions {
             |tick| self.swings.try_swing_before_tick(tick, effects),
             tick,
         );
+        if packets.is_empty() {
+            return Ok(());
+        }
         let result = scene.net.send_inventory_packets(packets);
         if result == Err(BatchSendError::Closed) {
             bail!("network worker stopped");
@@ -281,6 +341,7 @@ impl Interactions {
         // The use starts before its tick simulates, so that tick moves at the use's speed.
         if plan.outcome == LocalUse::UseItem
             && self.item_use.start_use_on(
+                hand,
                 observed.selection.clone(),
                 profile.ticks.unwrap_or_default(),
                 profile.movement,
@@ -300,8 +361,10 @@ impl Interactions {
                 .player
                 .inventory
                 .ledger_mut()
-                .settle_use_slot_change(server.slot, revision, &change);
-            self.blocks.inventory.commit(server, revision, change);
+                .settle_hand_change(hand, server.slot, revision, &change);
+            self.blocks
+                .inventory
+                .commit_hand(hand, server, revision, change);
         }
         for (position, layer, block) in plan.cells.into_iter().flatten() {
             scene.predict_block(position, layer, block)?;
@@ -349,35 +412,6 @@ impl Interactions {
         }
         .plan(observed, &facts)
     }
-}
-
-/// Whether the held item, such as a bucket or lily pad, can target a liquid.
-fn picks_liquid(scene: &Scene<'_>, selection: &FrozenMiningSelection) -> bool {
-    let item = &selection.item;
-    let identifier = scene.world.item_identifier(item.network_id());
-    uses_liquid_pick(item, identifier.as_deref())
-        && seed_for_stack(
-            item_seed(&scene.items.player, item),
-            item,
-            scene.world,
-            scene.collisions,
-        )
-        .is_none()
-}
-
-/// Looks up the seed component in the negotiated item definition.
-fn item_seed<'a>(
-    player: &'a player_state::PlayerState,
-    item: &protocol::VerifiedNetworkItemStack,
-) -> Option<&'a protocol::ItemSeed> {
-    player
-        .inventory
-        .ledger()
-        .negotiated_item_entry(item.network_id())?
-        .components
-        .as_ref()?
-        .seed
-        .as_deref()
 }
 
 /// Whether `clicked`'s own use succeeds before the held item's.

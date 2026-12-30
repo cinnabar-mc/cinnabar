@@ -774,6 +774,7 @@ pub fn held_block_store_id(stream: &impl crate::GameplayWorld, item_block: i32) 
 #[allow(clippy::too_many_arguments)]
 pub fn use_packets(
     (observed, block_network_id): (&FrozenBlockObservation, u32),
+    main_miss: Option<&MainMiss>,
     player_position: [f32; 3],
     trigger: ItemUseTrigger,
     local_use: LocalUse,
@@ -783,7 +784,60 @@ pub fn use_packets(
     mut try_swing: impl FnMut(u64) -> bool,
     tick: u64,
 ) -> Vec<protocol::Packet> {
-    let mut packets = Vec::with_capacity(3);
+    let request =
+        |hand, (observed, block_network_id): (&FrozenBlockObservation, u32)| BlockUseRequest {
+            hand,
+            block_position: observed.target.position,
+            face: observed.target.face,
+            selected_slot: observed.selection.slot,
+            selected_item: observed.selection.item.clone(),
+            player_position,
+            relative_hit: observed.target.relative_hit,
+            block_runtime_id: u64::from(block_network_id),
+        };
+    // Server-only interactions still get the first chance to consume the click. Both
+    // transactions retain their own hit and enter the transport as one ordered batch.
+    let mut packets = Vec::with_capacity(3 + usize::from(main_miss.is_some()));
+    let hand = match main_miss {
+        None => protocol::ItemUseHand::Mainhand,
+        Some(miss) => {
+            let miss = match miss {
+                MainMiss::Block(hit, block) => Some(protocol::click_block_transaction_packet(
+                    request(protocol::ItemUseHand::Mainhand, (hit, *block)),
+                    trigger,
+                    false,
+                    None,
+                )),
+                // Like the air path, an empty hand or a held repeat clicks nothing.
+                MainMiss::Air(main) => {
+                    (trigger == ItemUseTrigger::PlayerInput && !main.item.is_empty()).then(|| {
+                        protocol::click_air_packet(
+                            protocol::HeldItemRequest {
+                                hand: protocol::ItemUseHand::Mainhand,
+                                selected_slot: main.slot,
+                                selected_item: main.item.clone(),
+                                player_position,
+                            },
+                            None,
+                        )
+                    })
+                }
+            };
+            match miss.transpose() {
+                Ok(miss) => packets.extend(miss),
+                Err(_) => return Vec::new(),
+            }
+            protocol::ItemUseHand::Offhand
+        }
+    };
+    let Ok(packet) = protocol::click_block_transaction_packet(
+        request(hand, (observed, block_network_id)),
+        trigger,
+        local_use != LocalUse::Nothing,
+        change,
+    ) else {
+        return Vec::new();
+    };
     if local_use != LocalUse::Nothing
         && let Some(destination) = start_destination
     {
@@ -797,22 +851,7 @@ pub fn use_packets(
     if let Some(source) = local_use.swing().filter(|_| try_swing(tick)) {
         packets.push(protocol::swing_arm_packet(local_runtime_id, source));
     }
-    let request = BlockUseRequest {
-        hand: protocol::ItemUseHand::Mainhand,
-        block_position: observed.target.position,
-        face: observed.target.face,
-        selected_slot: observed.selection.slot,
-        selected_item: observed.selection.item.clone(),
-        player_position,
-        relative_hit: observed.target.relative_hit,
-        block_runtime_id: u64::from(block_network_id),
-    };
-    let predicted = local_use != LocalUse::Nothing;
-    if let Ok(packet) =
-        protocol::click_block_transaction_packet(request, trigger, predicted, change)
-    {
-        packets.push(packet);
-    }
+    packets.push(packet);
     packets
 }
 
@@ -826,7 +865,7 @@ mod intention;
 pub use intention::{BuildIntention, PlacementTarget, orientation_sensitive};
 
 mod packets;
-pub use packets::HeldPlacementInventory;
+pub use packets::{HeldPlacementInventory, MainMiss, UseTargets};
 
 mod stopping;
 
@@ -842,8 +881,8 @@ pub(crate) use clicked::{candle_cake, eaten_cake};
 pub(crate) use vessel::{VesselUse, VesselWorld};
 
 mod seed;
-pub use seed::seed_for_stack;
-use seed::seed_planting_cell;
+pub use seed::item_seed;
+use seed::{seed_for_stack, seed_planting_cell};
 
 mod paired_item;
 use paired_item::{paired_item_block, paired_item_fits};

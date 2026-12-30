@@ -139,11 +139,13 @@ type outgoingFrame struct {
 }
 
 // LookupResult contains matches in each requested identifier namespace. Contributors repeats the
-// XUIDs and UUIDs among them that belong to contributors.
+// XUIDs and UUIDs among them that belong to contributors, and Unverified those connected with a build
+// that did not prove it came from release CI.
 type LookupResult struct {
 	Cinnabar      []string
 	CinnabarUUIDs []string
 	Contributors  []string
+	Unverified    []string
 }
 
 type lookupReply struct {
@@ -222,7 +224,7 @@ func (c *Client) Lookup(ctx context.Context, xuids, uuids []string) (LookupResul
 		return LookupResult{}, ErrRateLimited
 	}
 	c.mu.Unlock()
-	found := LookupResult{Cinnabar: []string{}, CinnabarUUIDs: []string{}, Contributors: []string{}}
+	found := LookupResult{Cinnabar: []string{}, CinnabarUUIDs: []string{}, Contributors: []string{}, Unverified: []string{}}
 	for len(xuids)+len(uuids) > 0 {
 		limit := min(p.LookupBatchMax, p.LookupBucketCapacity)
 		nx := min(len(xuids), limit)
@@ -234,6 +236,7 @@ func (c *Client) Lookup(ctx context.Context, xuids, uuids []string) (LookupResul
 		found.Cinnabar = append(found.Cinnabar, part.Cinnabar...)
 		found.CinnabarUUIDs = append(found.CinnabarUUIDs, part.CinnabarUUIDs...)
 		found.Contributors = append(found.Contributors, part.Contributors...)
+		found.Unverified = append(found.Unverified, part.Unverified...)
 		xuids, uuids = xuids[nx:], uuids[nu:]
 	}
 	return found, nil
@@ -454,7 +457,7 @@ func (c *Client) handshake(ctx context.Context, conn *websocket.Conn, key *ecdsa
 			if err != nil {
 				return err
 			}
-			if err := writeJSON(ctx, conn, proofMessage{Type: typeProof, Signature: signature}); err != nil {
+			if err := writeJSON(ctx, conn, proofMessage{Type: typeProof, Signature: signature, ReleaseProof: releaseProof(releaseKey, msg.Nonce)}); err != nil {
 				return err
 			}
 		case typeWelcome:
@@ -518,7 +521,7 @@ func (c *Client) read(ctx context.Context, s *session) error {
 			c.receiveEmote(s, msg)
 		case typeLookupResult:
 			c.logger.Debug("Cinnabar API lookup result received", "found", len(msg.Cinnabar), "found_uuids", len(msg.CinnabarUUIDs))
-			c.answer(s, msg.ID, lookupReply{result: LookupResult{Cinnabar: msg.Cinnabar, CinnabarUUIDs: msg.CinnabarUUIDs, Contributors: msg.Contributors}})
+			c.answer(s, msg.ID, lookupReply{result: LookupResult{Cinnabar: msg.Cinnabar, CinnabarUUIDs: msg.CinnabarUUIDs, Contributors: msg.Contributors, Unverified: msg.Unverified}})
 		case typeError:
 			err := ErrUnavailable
 			if msg.Code == codeRateLimited {

@@ -93,7 +93,7 @@ values. The archive and its original notices remain local inputs.
 ## Java HUD textures
 
 - Files: `assets/java-hud/textures/` (`hotbar_offhand_left.png`, `hotbar_offhand_right.png`,
-  `cinnabar_badge.png`, `cinnabar_contributor_badge.png`)
+  `cinnabar_badge.png`, `cinnabar_contributor_badge.png`, `cinnabar_unverified_badge.png`)
 - Provenance: original pixel art drawn for Cinnabar; not Mojang content.
 
 ## Touch control icons

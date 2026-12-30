@@ -119,6 +119,7 @@ pub enum NetworkControlEvent<P = ()> {
         hud_rules: protocol::HudRules,
         death_rules: protocol::DeathRules,
         crafting_rules: protocol::CraftingRules,
+        offhand_parity: bool,
         packs: P,
         /// Whether the server sent terrain before spawn; Dragonfly sends none until initialized.
         terrain_before_spawn: bool,

@@ -246,27 +246,69 @@ fn item_use_hand_offhand_slot_does_not_depend_on_hotbar_validation() {
 }
 
 #[test]
-fn item_use_hand_offhand_predictions_and_release_fail_explicitly() {
-    let change = protocol::PredictedSlotChange {
-        legacy_request_id: -3,
-        from: stack(ItemUseHand::Offhand),
-        to: stack(ItemUseHand::Offhand).less_one(-3),
-    };
-    assert_eq!(
-        protocol::click_air_packet(held_request(ItemUseHand::Offhand), Some(change.clone())),
-        Err(protocol::BlockUsePacketError::UnsupportedOffhandPrediction)
-    );
-    assert_eq!(
-        protocol::click_block_transaction_packet(
-            block_request(ItemUseHand::Offhand),
-            protocol::ItemUseTrigger::PlayerInput,
-            true,
-            Some(change),
-        ),
-        Err(protocol::BlockUsePacketError::UnsupportedOffhandPrediction)
-    );
-    assert_eq!(
-        protocol::release_item_packet(held_request(ItemUseHand::Offhand)),
-        Err(protocol::BlockUsePacketError::UnsupportedOffhandRelease)
-    );
+fn item_use_hand_predicted_delta_names_the_hands_own_window_and_slot() {
+    for hand in [ItemUseHand::Mainhand, ItemUseHand::Offhand] {
+        // Legacy set-slot container, source window, slot and the held item's bytes.
+        let (container, window, slot, from): (u8, u8, u8, [u8; 9]) = match hand {
+            ItemUseHand::Mainhand => (29, 0, 7, [11, 0, 7, 0, 3, 0, 139, 1, 0]),
+            ItemUseHand::Offhand => (34, 119, 0, [13, 0, 3, 0, 3, 0, 139, 1, 0]),
+        };
+        let mut one_less = from.to_vec();
+        one_less[2] -= 1;
+        let empty = NetworkItemStack::empty();
+        let digest = empty.nbt_digest;
+        let air = VerifiedNetworkItemStack::try_new(empty, digest).unwrap();
+
+        for (to, to_bytes) in [(stack(hand).less_one(-2), one_less), (air, vec![0; 8])] {
+            // An air result carries the action without a legacy request.
+            let header = if to.is_empty() {
+                vec![0, 0, 2]
+            } else {
+                vec![3, 1, 1, container, 1, slot, 2]
+            };
+            let change = protocol::PredictedSlotChange {
+                legacy_request_id: -2,
+                from: stack(hand),
+                to,
+            };
+            let mut actions = vec![1, 0, 1, window, 0, slot];
+            actions.extend(from);
+            actions.extend(to_bytes);
+
+            for action in [0, 1] {
+                let packet = if action == 0 {
+                    protocol::click_block_transaction_packet(
+                        block_request(hand),
+                        protocol::ItemUseTrigger::PlayerInput,
+                        false,
+                        Some(change.clone()),
+                    )
+                } else {
+                    protocol::click_air_packet(held_request(hand), Some(change.clone()))
+                }
+                .unwrap();
+                let mut expected = header.clone();
+                expected.extend(&actions);
+                expected.extend(&expected_use(hand, action)[1..]); // Past the empty action list.
+                assert_eq!(packet_body(packet), expected, "{hand:?}, action {action}");
+            }
+        }
+    }
+}
+
+#[test]
+fn item_use_hand_release_bytes_name_the_hand_and_slot() {
+    for hand in [ItemUseHand::Mainhand, ItemUseHand::Offhand] {
+        let packet = protocol::release_item_packet(held_request(hand)).unwrap();
+        assert!(protocol::is_aim_assist_rotation_action(&packet));
+        // Legacy ID, absent slots, release selector, no actions, release action.
+        let mut expected = vec![0, 0, 4, 0, 0];
+        match hand {
+            ItemUseHand::Mainhand => expected.extend([14, 11, 0, 7, 0, 3, 0, 139, 1, 0]),
+            ItemUseHand::Offhand => expected.extend([0, 13, 0, 3, 0, 3, 0, 139, 1, 0]),
+        }
+        floats(&mut expected, &[13.25, 72.625, -28.75]);
+        expected.push(u8::from(hand == ItemUseHand::Offhand));
+        assert_eq!(packet_body(packet), expected, "{hand:?}");
+    }
 }

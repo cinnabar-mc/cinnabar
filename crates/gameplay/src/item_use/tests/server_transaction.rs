@@ -301,7 +301,13 @@ fn a_newer_use_outlives_a_waiting_server_release() {
             runtime.step(&frame(110, true));
         }),
         ("block use", |runtime| {
-            assert!(runtime.start_use_on(selection(2, BOW), 200, 1.0, 110));
+            assert!(runtime.start_use_on(
+                protocol::ItemUseHand::Mainhand,
+                selection(2, BOW),
+                200,
+                1.0,
+                110
+            ));
         }),
     ];
     for (name, start) in starts {
