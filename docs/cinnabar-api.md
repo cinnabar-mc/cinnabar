@@ -54,7 +54,7 @@ from a partner row; it is kept across transfers and earns no popularity. Setting
 once. Nothing is reported while the player is hidden.
 
 **Contributors:** a lookup answer can also mark reported players as contributors. Their badge
-is then the gem in a gold setting, with a brief sparkle every four seconds, on name tags and in the tab
+is then a solid gold gem, with a brief sparkle every four seconds, on name tags and in the tab
 list. The mark arrives and expires with its answer; servers that omit it change nothing.
 
 **Unverified builds:** release CI stamps each package with a key of its own, and the core answers the
