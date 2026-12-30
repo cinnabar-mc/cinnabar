@@ -146,13 +146,13 @@ mod native {
         )?;
         // SAFETY: The source rectangle is initialized and no nearest-monitor fallback is allowed.
         let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) };
+        if monitor.is_null() {
+            return None;
+        }
         let (mut x, mut y) = (0, 0);
         // SAFETY: The monitor is non-null and both DPI outputs are writable.
-        if monitor.is_null()
-            || unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) } != 0
-            || x == 0
-            || x != y
-        {
+        let dpi_status = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+        if dpi_status != 0 || x == 0 || x != y {
             return None;
         }
         let mut info = MONITORINFO {
