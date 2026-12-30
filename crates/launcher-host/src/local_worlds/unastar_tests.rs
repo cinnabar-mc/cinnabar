@@ -830,6 +830,20 @@ fn a_joining_host_operates_a_rust_world_with_cheats() {
     }
 }
 
+/// An upgrade is reported only while a Rust BDS world runs, and only once.
+#[test]
+fn only_a_running_rust_world_reports_its_servers_upgrade() {
+    for (backend, expected) in [(Backend::Unastar, Some("updated")), (Backend::Bds, None)] {
+        let (_dir, manager, _, runner) = open_with_cheats(backend, 0);
+        *lock(&runner.update_notice) = Some("updated".into());
+        assert_eq!(manager.take_update_notice().as_deref(), expected);
+        assert_eq!(manager.take_update_notice(), None);
+        *lock(&runner.update_notice) = Some("updated".into());
+        manager.shutdown();
+        assert_eq!(manager.take_update_notice(), None);
+    }
+}
+
 /// A grant stays due until a running server takes it: after a failed write, and again for a world
 /// that restarts under a host whose name never changed.
 #[test]

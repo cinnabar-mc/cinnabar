@@ -818,13 +818,24 @@ fn offhand_bucket_preserves_the_main_hands_ordinary_hit() {
         storage_item: NetworkItemStack::empty(),
     }));
     let main = selection(2, 15001);
+    let collisions = crate::movement::PhysicsCollisionRegistries::from_assets(
+        assets::pinned_block_registry_bytes(),
+        &assets::read_registry_for_protocol(
+            assets::pinned_block_registry_bytes(),
+            assets::active_content_registry_protocol(),
+        )
+        .unwrap(),
+        include_bytes!("../../../../assets/data/block-physics-v2259.bin"),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
     let hit = |y| FrozenBlockObservation::fixture([0, y, 0], 1, main.item.clone());
     // Over open water only the liquid ray hits, and the main hand must not inherit it.
     for ordinary in [Some(62), None] {
         let targets = HeldPlacementInventory::default()
             .use_targets(
                 &player,
-                &world,
+                (&world, &collisions),
                 &main,
                 ordinary.map(hit),
                 || Some(hit(63)),
@@ -837,4 +848,32 @@ fn offhand_bucket_preserves_the_main_hands_ordinary_hit() {
         );
         assert_eq!(targets.offhand.unwrap().target.position, [0, 63, 0]);
     }
+
+    // A planting rule makes the same item use the ordinary target.
+    let mut seeded = registry.entries[0].clone();
+    let mut components = seeded.components.as_deref().cloned().unwrap_or_default();
+    components.seed = Some(Arc::new(protocol::ItemSeed {
+        crop_result: "minecraft:wheat".into(),
+        plant_at: Arc::from([]),
+        plant_at_any_solid_surface: false,
+        plant_at_face: 1,
+    }));
+    seeded.components = Some(Arc::new(components));
+    player
+        .inventory
+        .ledger_mut()
+        .apply_registry(&protocol::ItemRegistryEvent {
+            entries: Arc::from([seeded]),
+        });
+    let targets = HeldPlacementInventory::default()
+        .use_targets(
+            &player,
+            (&world, &collisions),
+            &main,
+            Some(hit(62)),
+            || Some(hit(63)),
+            |_| false,
+        )
+        .unwrap();
+    assert!(targets.offhand.is_none());
 }

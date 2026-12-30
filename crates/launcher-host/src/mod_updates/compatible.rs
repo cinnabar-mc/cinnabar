@@ -34,6 +34,22 @@ struct Artifact {
     sha256: String,
 }
 
+/// Both update routes accept the same full list as the host release report.
+const MAX_API_REVISIONS: usize = 256;
+
+/// Validates the build stamp and its complete compatibility list before either update lookup.
+pub(crate) fn supported_revisions(host: &str, json: &str) -> Result<Option<Vec<String>>> {
+    let revisions: Vec<String> = serde_json::from_str(json)?;
+    if !full_revision(host)
+        || revisions.is_empty()
+        || revisions.len() > MAX_API_REVISIONS
+        || !revisions.iter().all(|revision| full_revision(revision))
+    {
+        return Ok(None);
+    }
+    Ok(Some(revisions))
+}
+
 /// Requires a stamped native revision and sends no account or publisher credentials.
 pub(super) async fn fetch(
     client: &reqwest::Client,
@@ -41,14 +57,9 @@ pub(super) async fn fetch(
     host: &str,
     api_revisions_json: &str,
 ) -> Result<Option<Release>> {
-    let api_revisions: Vec<String> = serde_json::from_str(api_revisions_json)?;
-    if !full_revision(host)
-        || api_revisions.is_empty()
-        || api_revisions.len() > 32
-        || !api_revisions.iter().all(|revision| full_revision(revision))
-    {
+    let Some(api_revisions) = supported_revisions(host, api_revisions_json)? else {
         return Ok(None);
-    }
+    };
     let identity = candidate
         .revision_update
         .as_ref()
@@ -164,6 +175,38 @@ fn full_revision(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_the_complete_shipping_manifest_for_update_queries() {
+        let manifest = mod_api::COMPATIBILITY_REVISIONS_JSON;
+        let host = "a".repeat(40);
+        let accepted = supported_revisions(&host, manifest).unwrap().unwrap();
+        assert_eq!(
+            accepted,
+            serde_json::from_str::<Vec<String>>(manifest).unwrap()
+        );
+    }
+
+    #[test]
+    fn accepts_a_full_list_and_rejects_overflow_without_truncating_it() {
+        let host = "a".repeat(40);
+        let mut revisions: Vec<_> = (0..MAX_API_REVISIONS)
+            .map(|id| format!("{id:040x}"))
+            .collect();
+        let parse = |rows: &[String]| {
+            supported_revisions(&host, &serde_json::to_string(rows).unwrap()).unwrap()
+        };
+        assert_eq!(parse(&revisions).as_ref(), Some(&revisions));
+        revisions.push(host.clone());
+        assert!(parse(&revisions).is_none());
+        assert!(parse(&[]).is_none());
+        assert!(parse(&["short".into()]).is_none());
+        assert!(
+            supported_revisions("short", mod_api::COMPATIBILITY_REVISIONS_JSON)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     /// A synthetic catalogue record, independent of any particular mod feature.
     fn fixture() -> (Candidate, serde_json::Value, String) {

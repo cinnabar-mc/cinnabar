@@ -881,7 +881,8 @@ pub(crate) use clicked::{candle_cake, eaten_cake};
 pub(crate) use vessel::{VesselUse, VesselWorld};
 
 mod seed;
-use seed::seed_planting_cell;
+pub use seed::item_seed;
+use seed::{seed_for_stack, seed_planting_cell};
 
 mod paired_item;
 use paired_item::{paired_item_block, paired_item_fits};

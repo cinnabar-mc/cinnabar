@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use gameplay::{
     block_use::{
         LocalUse, MainMiss, PlacementTarget, RepeatClock, UseFacts, UsePlan, UsePose, UseScene,
-        held_block_store_id, use_packets,
+        held_block_store_id, item_seed, use_packets,
     },
     interaction_authority::FrozenBlockObservation,
     melee::ActorHit,
@@ -109,7 +109,7 @@ impl Interactions {
         let freeze = |hit| aim.freeze(scene, selection.clone(), hit);
         let targets = self.blocks.inventory.use_targets(
             &scene.items.player,
-            scene.world,
+            (&*scene.world, scene.collisions),
             &selection,
             hit.map(freeze),
             || aim.liquid(&view).map(freeze),
@@ -386,11 +386,7 @@ impl Interactions {
             .item_use_profile(item.network_id())
             .cooldown
             .is_none_or(|cooldown| self.item_use.cooldown_ready(cooldown, press.tick()));
-        let seed = player
-            .inventory
-            .ledger()
-            .negotiated_item_entry(item.network_id())
-            .and_then(|entry| entry.components.as_ref()?.seed.as_deref());
+        let seed = item_seed(player, item);
         let facts = UseFacts::for_press(
             player,
             item,

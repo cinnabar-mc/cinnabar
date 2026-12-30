@@ -134,7 +134,7 @@ pub(super) fn observe_use_target(
     };
     runtime.inventory.use_targets(
         player_runtime,
-        stream.authority(),
+        (stream.authority(), &context.collisions),
         &selection,
         observe(false),
         || observe(true),

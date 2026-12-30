@@ -139,6 +139,11 @@ impl LocalWorlds {
         }
     }
 
+    /// Takes the running world's one-shot server upgrade notice.
+    pub fn take_update_notice(&self) -> Option<String> {
+        self.manager.as_ref()?.take_update_notice()
+    }
+
     /// Access to the open world's blocks, once worlds are attached.
     pub fn local_terrain(&self) -> Option<&LocalTerrain> {
         self.manager.as_ref().map(Manager::local_terrain)

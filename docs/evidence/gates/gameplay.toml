@@ -154,9 +154,17 @@ closes_when = "Both comparisons pass."
 id = "gameplay-planting"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/gameplay/src/placement_support.rs"]
-summary = "Planting on undeclared solid blocks and legacy names such as grass is incomplete, without matched planting or eating captures."
-closes_when = "Both work and match captures."
+paths = ["crates/gameplay/src/block_use/seed.rs", "crates/gameplay/src/placement_support.rs"]
+summary = "Planting on undeclared surfaces with unresolved face support or unresolved legacy target names still waits for the server."
+closes_when = "The remaining support and legacy target cases work, and planting and eating match retail captures."
+
+[[gap]]
+id = "gameplay-seed-stack-prediction"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/plan.rs"]
+summary = "Planting, refused clicks, interactive block precedence and held use with the crop block on the seed stack lack a matched retail comparison."
+closes_when = "Packet bodies, order, timing and visible cells match retail for these seed stacks."
 
 [[gap]]
 id = "gameplay-placement-families"

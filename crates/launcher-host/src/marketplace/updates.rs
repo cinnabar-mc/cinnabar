@@ -125,15 +125,11 @@ impl Updates {
         let Some(keys) = worker.keys else {
             return;
         };
-        let Ok(supported) = serde_json::from_str::<Vec<String>>(host.api_revisions_json) else {
+        let Ok(Some(supported)) =
+            crate::mod_updates::supported_revisions(host.revision, host.api_revisions_json)
+        else {
             return;
         };
-        if !revision_valid(host.revision)
-            || supported.is_empty()
-            || !supported.iter().all(|r| revision_valid(r))
-        {
-            return;
-        }
         let manual = std::mem::take(&mut *policy.manual.lock().unwrap_or_else(|e| e.into_inner()));
         let installed = crate::mod_library::files::installed(worker.mods);
         let sources: Vec<_> = installed
@@ -334,14 +330,6 @@ impl Updates {
                 .collect();
         }
     }
-}
-
-/// Requires full native/API Git identities before constructing a compatibility query.
-fn revision_valid(revision: &str) -> bool {
-    revision.len() == 40
-        && revision
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Fetches signed update metadata; absent or hidden listings make no local change.

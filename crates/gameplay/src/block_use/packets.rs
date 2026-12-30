@@ -75,15 +75,21 @@ impl HeldPlacementInventory {
     pub fn use_targets(
         &self,
         player: &player_state::PlayerState,
-        world: &client_world::WorldAuthority,
+        (world, collisions): (
+            &client_world::WorldAuthority,
+            &crate::movement::PhysicsCollisionRegistries,
+        ),
         main: &FrozenMiningSelection,
         ordinary: Option<FrozenBlockObservation>,
         liquid: impl FnOnce() -> Option<FrozenBlockObservation>,
         takes_use: impl FnOnce(u32) -> bool,
     ) -> Option<UseTargets> {
         let picks = |selection: &FrozenMiningSelection| {
-            let id = world.item_identifier(selection.item.network_id());
-            super::uses_liquid_pick(&selection.item, id.as_deref())
+            let item = &selection.item;
+            let id = world.item_identifier(item.network_id());
+            super::uses_liquid_pick(item, id.as_deref())
+                && super::seed_for_stack(super::item_seed(player, item), item, world, collisions)
+                    .is_none()
         };
         if picks(main) {
             let primary = ordinary
