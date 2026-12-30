@@ -20,8 +20,10 @@ and current slot number.
 
 Choosing the emote a slot already holds empties the slot. Choosing one from
 another slot swaps the two. Escape, C, controller B or Y, or the close button
-returns to the wheel; the emote control closes both. Controller shortcuts honor
-the configured X/Y and A/B swaps.
+returns to the wheel; the emote control closes both. On the D-pad, the
+controller default, that control only navigates: press B to return to the wheel,
+then B again to close it. Controller shortcuts honor the configured X/Y and A/B
+swaps.
 
 Fresh profiles equip owned clips in catalog order, up to eight slots. An empty
 catalog leaves empty slots. Saved slot IDs resolve against the current catalog;

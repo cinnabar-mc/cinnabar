@@ -300,7 +300,8 @@ impl EmoteState {
         let to = if y < 0 {
             from.checked_sub(PICKER_COLUMNS)
         } else if y > 0 {
-            Some(from + PICKER_COLUMNS)
+            let below = self.choice((row + 1) * PICKER_COLUMNS);
+            below.map(|_| from + PICKER_COLUMNS)
         } else if x > 0 && (column + 1 == PICKER_COLUMNS || self.choice(from + 1).is_none()) {
             self.turn_page(1);
             Some(row * PICKER_COLUMNS)

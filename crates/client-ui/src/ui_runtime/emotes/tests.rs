@@ -232,6 +232,34 @@ fn directions_reach_every_choice_and_page_and_accept_equips_the_highlighted_one(
     );
 }
 
+#[test]
+fn down_reaches_a_shorter_row_and_stays_put_below_the_last_one() {
+    let _catalog = cosmetics::test_support::catalog_lock();
+    let clips: Vec<_> = (0..PICKER_PAGE_SIZE + 5)
+        .map(|index| cosmetics::test_support::emote(&format!("fixture:down_{index}"), "Down", true))
+        .collect();
+    cosmetics::emotes::activate(&clips);
+    let mut state = EmoteState::default();
+    state.open();
+    state.change_emotes();
+    for (page, from, to) in [
+        (0, 5, 8),
+        (0, 6, 6),
+        (1, 1, 4),
+        (1, 2, 4),
+        (1, 3, 3),
+        (1, 4, 4),
+    ] {
+        while state.picker().unwrap().page != page {
+            state.turn_page(1);
+        }
+        state.hover(Some(EmoteHit::Choice(from)));
+        state.handle_action(UiAction::Navigate([0, 1]), 0);
+        let focused = state.picker().unwrap().focused;
+        assert_eq!(focused, Some(to), "from {from} on page {page}");
+    }
+}
+
 /// Hovering an emote on the way to another slot must not change which slot is being filled.
 #[test]
 fn hovering_highlights_choices_without_moving_the_pickers_slot() {
