@@ -295,11 +295,19 @@ summary = "Drawing a uniform ocean section as one sheet has no A/B frame timing 
 closes_when = "A matched ocean scene records the saving."
 
 [[gap]]
+id = "rendering-water-sheet-batches"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Instanced ocean tiles lack RX 570 frame and submission timings during steady views, turns and streaming."
+closes_when = "Matched runs compare draw counts, uploads and frame times against separate sheet draws."
+
+[[gap]]
 id = "rendering-water-sheet-comparison"
 kind = "unverified"
 gate = "P5.7-PARITY-PERF"
-paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/liquid.wesl"]
-summary = "Ocean sections drawn as one sheet have no version-matched retail comparison."
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/liquid.wesl", "crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Single and batched ocean sheets have no version-matched retail comparison."
 closes_when = "Matched views above, below and across the surface agree with retail."
 
 # Far-from-spawn drawing and debug shapes

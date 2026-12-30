@@ -323,7 +323,7 @@ mod tests {
             has_transparent_liquid: true,
             depth_liquid_range: None,
             order_independent_liquid: independent,
-            eligible_water_sheet: false,
+            water_sheet: None,
             metadata_index: key.x.unsigned_abs(),
         }
     }
