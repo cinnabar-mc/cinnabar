@@ -3,7 +3,7 @@ use super::*;
 use actor_animation::BoneTransform;
 
 /// Only inputs consumed while composing an already evaluated attachment under its owner.
-pub(super) struct Inputs<'a, A> {
+pub(super) struct Inputs<'a> {
     pub assets: &'a Arc<RuntimeEntityAssets>,
     pub bones: &'a Arc<BodyBones>,
     pub owner_names: &'a [Box<str>],
@@ -15,8 +15,7 @@ pub(super) struct Inputs<'a, A> {
     pub local: &'a [BoneTransform],
     pub hidden: &'a Arc<[u32]>,
     pub scale: [f32; 3],
-    /// Only following placements need to inspect the owner's interpolation and roots.
-    pub alpha: A,
+    pub alpha: Option<f32>,
     pub paired: bool,
 }
 
@@ -71,19 +70,6 @@ pub(super) struct PlacementCache {
 }
 
 impl PlacementCache {
-    /// A worn root following interpolated owner bones must be placed again every frame.
-    pub(super) fn worn_is_static(&self, id: u64, slot: ArmorSlot, frame: u64) -> bool {
-        self.entries
-            .get(&(id, true, slot as u8))
-            .is_some_and(|entry| {
-                entry.frame == frame
-                    && entry
-                        .owner
-                        .as_ref()
-                        .is_none_or(|owner| owner.alpha.is_none())
-            })
-    }
-
     /// Releases placements that no recent publication used.
     pub(super) fn retain(&mut self, frame: u64) {
         let oldest = frame.saturating_sub(POSE_MEMO_RETENTION_FRAMES);
@@ -97,7 +83,7 @@ impl PlacementCache {
         body: &ActorRigSubmission,
         layer: (bool, u8),
         frame: u64,
-        inputs: Inputs<'_, impl FnOnce() -> Option<f32>>,
+        inputs: Inputs<'_>,
         mut transform: impl FnMut(usize, usize) -> Option<Placed>,
     ) -> Option<[RenderPose; 2]> {
         let Inputs {
@@ -113,7 +99,6 @@ impl PlacementCache {
             alpha,
             paired,
         } = inputs;
-        let alpha = std::cell::LazyCell::new(|| alpha().map(f32::to_bits));
         let identity = body.input.identity;
         let lifetime = (
             identity.session_id,
@@ -144,7 +129,7 @@ impl PlacementCache {
                 .zip(local)
                 .all(|(a, b)| local_equal(*a, *b))
             && entry.owner.as_ref().is_none_or(|known| {
-                known.alpha == *alpha
+                known.alpha == alpha.map(f32::to_bits)
                     && known
                         .poses
                         .iter()
@@ -162,8 +147,9 @@ impl PlacementCache {
             .map(|entry| (entry.owner_names, entry.owner_layers, entry.local))
             .unwrap_or_default();
         let mut follows = false;
-        let mut sample = |endpoint| {
-            (0..local.len())
+        let mut poses: [RenderPose; 2] = [Arc::from([]), Arc::from([])];
+        for endpoint in 0..if paired { 2 } else { 1 } {
+            let pose: Vec<_> = (0..local.len())
                 .map(|index| {
                     Some(match transform(endpoint, index)? {
                         Placed::Fixed(bone) => bone,
@@ -173,20 +159,16 @@ impl PlacementCache {
                         }
                     })
                 })
-                .collect::<Option<Vec<_>>>()
-        };
-        let previous: RenderPose = sample(0)?.into();
-        let current = if paired {
-            let pose = sample(1)?;
-            if render_equal(&previous, &pose) {
-                Arc::clone(&previous)
+                .collect::<Option<_>>()?;
+            poses[endpoint] = if endpoint == 1 && render_equal(&poses[0], &pose) {
+                Arc::clone(&poses[0])
             } else {
                 pose.into()
-            }
-        } else {
-            Arc::clone(&previous)
-        };
-        let poses = [previous, current];
+            };
+        }
+        if !paired {
+            poses[1] = Arc::clone(&poses[0]);
+        }
         known_names.retain(owner_names, owner_revision);
         known_layers.clear();
         known_layers.extend(owner_draws(owner_layers).map(OwnerLayer::new));
@@ -206,7 +188,7 @@ impl PlacementCache {
                 scale: scale.map(f32::to_bits),
                 paired,
                 owner: follows.then(|| OwnerFrame {
-                    alpha: *alpha,
+                    alpha: alpha.map(f32::to_bits),
                     poses: owner.map(Arc::clone),
                 }),
                 poses: poses.clone(),
@@ -271,20 +253,18 @@ fn local_equal(a: BoneTransform, b: BoneTransform) -> bool {
 }
 
 /// Compares owner endpoints without requiring stable allocation identities.
-pub(super) fn render_equal(a: &[RenderBoneTransform], b: &[RenderBoneTransform]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_bone(a, b))
-}
-
-/// Retain signed zero and NaN payloads when matching individual hand transforms.
-fn same_bone(a: &RenderBoneTransform, b: &RenderBoneTransform) -> bool {
-    let RenderBoneTransform {
-        rotation,
-        translation_scale,
-        axis_scale,
-    } = *a;
-    rotation.map(f32::to_bits) == b.rotation.map(f32::to_bits)
-        && translation_scale.map(f32::to_bits) == b.translation_scale.map(f32::to_bits)
-        && axis_scale.map(f32::to_bits) == b.axis_scale.map(f32::to_bits)
+fn render_equal(a: &[RenderBoneTransform], b: &[RenderBoneTransform]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            let RenderBoneTransform {
+                rotation,
+                translation_scale,
+                axis_scale,
+            } = *a;
+            rotation.map(f32::to_bits) == b.rotation.map(f32::to_bits)
+                && translation_scale.map(f32::to_bits) == b.translation_scale.map(f32::to_bits)
+                && axis_scale.map(f32::to_bits) == b.axis_scale.map(f32::to_bits)
+        })
 }
 
 /// Whether the owner's body or any controller model a root may follow differs between its
@@ -356,7 +336,7 @@ impl RetainedLayer {
 }
 
 impl PoseCaches {
-    /// Only the selected hand and display affect a grip, even when other bones move.
+    /// Reuses both endpoints only for an unchanged grip on the same body poses.
     pub(super) fn held_poses(
         &mut self,
         body: &ActorRigSubmission,
@@ -367,31 +347,16 @@ impl PoseCaches {
         use render_model::equipment::attach_to_bone;
         let key = (body.input.identity.runtime_id, layer);
         if let Some(entry) = self.attachments.layers.get_mut(&key)
+            && entry.follows(body)
             && let LayerPlan::Held(index, known) = &entry.plan
             && *index == hand
             && *known == display
-            && (entry.follows(body)
-                || entry
-                    .owner
-                    .iter()
-                    .zip([&body.input.previous_bones, &body.input.current_bones])
-                    .all(|(old, new)| {
-                        old.get(hand)
-                            .zip(new.get(hand))
-                            .is_some_and(|(a, b)| same_bone(a, b))
-                    }))
         {
             entry.frame = self.memo.frame;
             return Some(entry.result.clone());
         }
-        let a = body.input.previous_bones.get(hand)?;
-        let b = body.input.current_bones.get(hand)?;
-        let previous = attach_to_bone(*a, display)?;
-        let current = if same_bone(a, b) {
-            previous
-        } else {
-            attach_to_bone(*b, display)?
-        };
+        let previous = attach_to_bone(*body.input.previous_bones.get(hand)?, display)?;
+        let current = attach_to_bone(*body.input.current_bones.get(hand)?, display)?;
         let poses = self.memo.share(body, layer, [&[previous], &[current]]);
         self.remember(body, layer, LayerPlan::Held(hand, display), poses.clone());
         Some(poses)
@@ -429,7 +394,11 @@ impl PoseCaches {
             entry.frame = self.memo.frame;
             return entry.result.clone();
         }
-        let remap = |poses: &mut Vec<RenderBoneTransform>, bones: &[RenderBoneTransform]| {
+        for (poses, bones) in self
+            .armor
+            .iter_mut()
+            .zip([&body.input.previous_bones, &body.input.current_bones])
+        {
             poses.clear();
             poses.extend(remap_pose(&map.body, bones));
             if let Some(selected) = selected {
@@ -446,15 +415,8 @@ impl PoseCaches {
             for fold in &map.folds {
                 poses.push(fold.pose(bones, poses));
             }
-        };
-        let [previous, current] = &mut self.armor;
-        remap(previous, &body.input.previous_bones);
-        let current = if Arc::ptr_eq(&body.input.previous_bones, &body.input.current_bones) {
-            &*previous
-        } else {
-            remap(current, &body.input.current_bones);
-            &*current
-        };
+        }
+        let [previous, current] = &self.armor;
         let poses = self.memo.share(body, layer, [previous, current]);
         let plan = LayerPlan::Armor {
             map,
@@ -492,7 +454,6 @@ impl PoseCaches {
 /// Item-use clocks observable by a worn definition. Unknown scripts keep all inputs.
 #[derive(Clone, Copy, Default)]
 pub(in crate::presentation::equipment) struct WornClocks {
-    dynamic: bool,
     using: bool,
     elapsed: bool,
     duration: bool,
@@ -500,11 +461,6 @@ pub(in crate::presentation::equipment) struct WornClocks {
 }
 
 impl WornClocks {
-    /// No advancing clip or hand-use clock may change an assembled layer between draws.
-    pub(super) fn timeless(self) -> bool {
-        !self.dynamic && !self.using && !self.elapsed && !self.duration && !self.frame
-    }
-
     /// Only plain, single-geometry armor can omit clocks from the evaluator's static key.
     pub(in crate::presentation::equipment) fn inspect(
         assets: &RuntimeEntityAssets,
@@ -546,7 +502,6 @@ impl WornClocks {
                 return None;
             }
             let clip = &assets.animation_clips()[animation.clip as usize];
-            clocks.dynamic |= clip.loop_mode == assets::EntityAnimationLoop::Once;
             if clip.anim_time_update.is_some()
                 || assets
                     .clip_for_geometry(clip.symbol, model.geometry)
@@ -588,7 +543,7 @@ impl WornClocks {
                             self.duration = true;
                         }
                         // Owner locators are tracked separately from the hand's animation clocks.
-                        Query::GetRootLocatorOffset => self.dynamic = true,
+                        Query::GetRootLocatorOffset => {}
                         _ => return None,
                     }
                 }

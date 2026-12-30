@@ -664,7 +664,7 @@ fn chat_section_draws_all_chat_panel_options_and_reset() {
         }
         assert!(hits.iter().any(|(action, _)| *action
             == MenuAction::SettingsResetGroup(
-                launcher::menu::settings_options::SettingsGroup::Chat
+                launcher::menu::settings_options::SettingsGroup::CHAT
             )));
         let labels = rendered_text(&nodes);
         assert!(labels.contains("ResetChatSettings"));
@@ -714,7 +714,7 @@ fn discord_section_draws_all_presence_options_and_reset() {
         assert!(hits.iter().any(|(action, _)| {
             *action
                 == MenuAction::SettingsResetGroup(
-                    launcher::menu::settings_options::SettingsGroup::Discord,
+                    launcher::menu::settings_options::SettingsGroup::DISCORD,
                 )
         }));
         let labels = rendered_text(&nodes).to_ascii_lowercase();
@@ -773,7 +773,7 @@ fn option_descriptions_do_not_expose_missing_translation_keys() {
     }
 }
 
-/// The pack's size template substitutes the percentage instead of printing its placeholder.
+/// The pack's title has a place for the size, which the readout shows instead.
 #[test]
 fn chat_font_size_formats_translated_values_and_remains_editable() {
     for locale in ["en_US", "ja_JP"] {
@@ -797,10 +797,8 @@ fn chat_font_size_formats_translated_values_and_remains_editable() {
                 content.option(SettingId::ChatFontSize).unwrap();
             });
             let labels = rendered_text(&nodes);
-            assert!(
-                labels.contains(&format!("Size:{}%", value * 10)),
-                "{labels}"
-            );
+            assert!(labels.starts_with("Size"), "{labels}");
+            assert!(!labels.contains("Size:"), "{labels}");
             assert!(!labels.contains("%s"));
             assert_eq!(labels.matches(&format!("{}%", value * 10)).count(), 1);
             assert!(hits.iter().any(|(action, _)| matches!(action,

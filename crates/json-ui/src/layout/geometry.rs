@@ -4,7 +4,7 @@
 //! A control's length only reaches measurements of that control and its ancestors: every
 //! other memo is keyed by the extent it was measured under.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, ops::Bound, sync::Arc};
 
 use super::measure::{self, Addresses, Key, Memo, PlaceKey};
 use super::reuse::ROOT;
@@ -32,6 +32,8 @@ pub(super) struct Program {
     driven: bool,
     /// The next layout must take its lengths.
     pending: bool,
+    /// The last layout showed it only in some states: the next must leave it to paint.
+    gated: bool,
 }
 
 impl Program {
@@ -41,6 +43,7 @@ impl Program {
             shown: true,
             driven: false,
             pending: false,
+            gated: false,
         }
     }
 
@@ -60,7 +63,7 @@ impl Program {
         let changed = self
             .track
             .sample(animator, now, clocks, env.textures, self.shown, skipped);
-        self.pending = changed || (!self.driven && self.track.written());
+        self.pending = changed || self.gated || (!self.driven && self.track.written());
     }
 
     pub(super) fn pending(&self) -> bool {
@@ -70,6 +73,11 @@ impl Program {
     /// Whether the last layout read its authored lengths.
     pub(super) fn authored(&self) -> bool {
         !self.driven
+    }
+
+    /// Whether layout must return the control to its authored lengths and forget the program.
+    pub(super) fn gated(&self) -> bool {
+        self.gated
     }
 
     /// The lengths the next layout must read, once.
@@ -82,25 +90,60 @@ impl Program {
     }
 }
 
-/// Notes the control at the end of `trail` as a layout just placed it. Endpoints come only from
-/// a layout that read its authored lengths.
+/// Notes the control at the end of `trail` as a layout just placed it, `gated` when it draws only
+/// in some hover, press or focus states. Hover, press and focus change no gated layout, so paint
+/// animates those. Endpoints come only from a layout that read its authored lengths.
 pub(super) fn record(
     programs: &mut Programs,
     trail: &[usize],
     anim: Option<&NodeAnim>,
     shown: bool,
+    gated: bool,
 ) {
+    let shown = shown && !gated;
     let Some((anim, own)) = anim.and_then(|anim| Some((anim, anim.own.as_ref()?))) else {
         return;
     };
     if own.laid_out() {
         if let Some(program) = programs.get_mut(trail) {
             program.shown = shown;
+            program.gated = gated;
         }
     } else if let Some(own) = anim.placeable().filter(|_| shown) {
         programs.insert(trail.into(), Program::new(own));
     } else {
         programs.remove(trail);
+    }
+}
+
+/// Stops the animations below the control at the end of `trail` that a culling layout reached
+/// through none of its `placed` children: hidden, or a grid cell far
+/// from the view.
+pub(super) fn hide_unplaced(
+    programs: &mut Programs,
+    trail: &[usize],
+    placed: impl Iterator<Item = usize>,
+) {
+    let below = (Bound::Excluded(trail), Bound::Unbounded);
+    let mut below = programs
+        .range::<[usize], _>(below)
+        .take_while(|(key, _)| key.starts_with(trail))
+        .peekable();
+    if below.peek().is_none() {
+        return;
+    }
+    let placed: Addresses = placed.collect();
+    let unplaced: Vec<_> = below
+        .filter(|(key, _)| !placed.contains(&key[trail.len()]))
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in unplaced {
+        match programs.get_mut(&key) {
+            Some(program) if program.driven => program.shown = false,
+            _ => {
+                programs.remove(&key);
+            }
+        }
     }
 }
 
@@ -149,6 +192,14 @@ impl Geometry {
 
     pub(super) fn write(&mut self, control: usize, lengths: Lengths) {
         self.writes.insert(control, lengths);
+    }
+
+    /// Leaves `control` to paint.
+    pub(super) fn undrive(&mut self, control: usize) {
+        self.writes.remove(&control);
+        if self.writes.is_empty() {
+            self.hot.clear();
+        }
     }
 
     /// Whether layout reads the lengths of any of `controls`.

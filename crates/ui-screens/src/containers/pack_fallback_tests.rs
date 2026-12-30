@@ -10,6 +10,7 @@ use ui_engine::{
         Canvas, FormEngine,
         screen::{CustomDraw, CustomRenderer, PaintError, PaintFrame, ScreenRegistry},
     },
+    frame::EngineFrame,
     sources::ImageWork,
     text_metrics::TextMetrics,
 };
@@ -99,6 +100,17 @@ fn paint(
     engine: &FormEngine,
     renderer: &mut BrokenRenderer,
 ) -> Option<Vec<String>> {
+    let drawn = paint_at(screen, engine, renderer, 0.0)?;
+    Some(drawn.hits.iter().map(|hit| hit.name.clone()).collect())
+}
+
+/// Paints the open loom at `now`.
+fn paint_at(
+    screen: &mut ContainerScreen,
+    engine: &FormEngine,
+    renderer: &mut BrokenRenderer,
+    now: f64,
+) -> Option<EngineFrame> {
     let source = loom_fixture();
     let (names, crafting, clocks) = (HashMap::new(), CraftingFrame::default(), BTreeMap::new());
     let entries: Arc<[Option<ui::IconRef>]> = Arc::from([]);
@@ -147,13 +159,12 @@ fn paint(
         content: [320.0, 240.0],
         translate: &|_| None,
         language: [0; 3],
-        now: 0.0,
+        now,
         nodes: &mut nodes,
         next: &mut next,
         renderers: &mut renderers,
     };
-    let drawn = screen.paint(engine, &source, &items, input, &mut frame)?;
-    Some(drawn.hits.iter().map(|hit| hit.name.clone()).collect())
+    screen.paint(engine, &source, &items, input, &mut frame)
 }
 
 #[test]
@@ -215,4 +226,29 @@ fn a_screen_neither_catalog_draws_is_not_painted_every_frame() {
         }
         screen.pack_changed();
     }
+}
+
+/// Server packs open a menu by growing its panels from nothing. What a panel holds is sized from
+/// it, so it must be laid out again as the panel grows, not stay as empty as it was authored.
+#[test]
+fn a_panel_a_pack_grows_from_nothing_shows_the_button_inside_it() {
+    let mut engine = engine(VANILLA);
+    install(
+        &mut engine,
+        r#"{"controls":[{"grown":{"type":"panel",
+            "size":{"anim_type":"size","from":["0%","0%"],"to":["50%","50%"],"duration":1},
+            "controls":[{"server":{"type":"button","size":["100%","100%"]}}]}}]}"#,
+    );
+    let (mut screen, mut renderer) = (ContainerScreen::default(), BrokenRenderer::default());
+    let mut button = |now| {
+        let drawn = paint_at(&mut screen, &engine, &mut renderer, now).expect("the pack draws");
+        let hit = drawn.hits.iter().find(|hit| hit.name == "server");
+        hit.map_or([0.0; 2], |hit| [hit.rect.w, hit.rect.h])
+    };
+    assert_eq!(button(0.0), [0.0, 0.0]);
+    let [width, height] = button(0.5);
+    assert!(width > 0.0 && height > 0.0, "{width}x{height}");
+    let grown = [width * 2.0, height * 2.0];
+    assert_eq!(button(1.0), grown);
+    assert_eq!(button(2.0), grown, "it stays grown");
 }

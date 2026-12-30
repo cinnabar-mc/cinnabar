@@ -505,9 +505,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
                     && edge.pressed
                     && !ordered.buttons_at(index).held(Action::Use)
                 {
-                    world
-                        .resource_mut::<BlockUseRuntime>()
-                        .forget_held_pose_suppression();
+                    world.resource_mut::<BlockUseRuntime>().expire_press();
                 }
                 // Native selection has no pending-work gate. An accepted release keeps the
                 // charge it belongs to, so only that press still expires.

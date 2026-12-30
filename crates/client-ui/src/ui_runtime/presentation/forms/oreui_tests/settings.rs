@@ -156,7 +156,7 @@ fn settings_focus_includes_offscreen_edits_and_reveals_the_selected_control() {
     let mut view = settings_view("accessibility_forced_index");
     let size = [1280.0, 720.0];
     present(&mut presentation, &view, size);
-    let action = MenuAction::SettingsResetGroup(SettingsGroup::Accessibility);
+    let action = MenuAction::SettingsResetGroup(SettingsGroup::ACCESSIBILITY);
     assert!(
         presentation
             .menu
@@ -186,9 +186,9 @@ fn settings_focus_includes_offscreen_edits_and_reveals_the_selected_control() {
 fn each_section_reset_is_reachable_and_routes_to_its_own_group() {
     let size = [1280.0, 720.0];
     for (section, group) in [
-        ("video_forced_index", SettingsGroup::Video),
-        ("accessibility_forced_index", SettingsGroup::Accessibility),
-        ("sound_forced_index", SettingsGroup::Audio),
+        ("video_forced_index", SettingsGroup::VIDEO),
+        ("accessibility_forced_index", SettingsGroup::ACCESSIBILITY),
+        ("sound_forced_index", SettingsGroup::AUDIO),
     ] {
         let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
         let mut view = settings_view(section);
@@ -276,7 +276,7 @@ fn settings_focus_returns_from_header_and_reveals_the_same_body_control() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
     let mut view = settings_view("accessibility_forced_index");
     let size = [1280.0, 720.0];
-    let action = MenuAction::SettingsResetGroup(SettingsGroup::Accessibility);
+    let action = MenuAction::SettingsResetGroup(SettingsGroup::ACCESSIBILITY);
     view.focused_action = Some(action);
     present(&mut presentation, &view, size);
     let bounds = presentation

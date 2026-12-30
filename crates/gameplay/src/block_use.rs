@@ -335,6 +335,19 @@ impl LocalUse {
     }
 }
 
+/// What the latest press has done so far, for the uses that may still follow it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum PressResult {
+    #[default]
+    Nothing,
+    /// The main hand's click may have acted in a way only the server knows.
+    ServerDecides,
+    /// A held repeat used a block.
+    RepeatUsedBlock,
+    /// A block interaction or placement consumed the press.
+    Consumed,
+}
+
 /// Press latch and the held-repeat schedule.
 #[derive(Debug, Default)]
 pub struct BlockUseRuntime {
@@ -350,8 +363,7 @@ pub struct BlockUseRuntime {
     slow_repeat: bool,
     /// Tick whose block interaction consumes the item-use press.
     interacted_tick: Option<u64>,
-    /// The latest press was consumed by a block interaction or placement.
-    press_consumed: bool,
+    press_result: PressResult,
     /// A target's claim on the pose survives a screen interrupting the hold.
     held_pose_suppressed: bool,
     position_authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
@@ -559,7 +571,25 @@ impl BlockUseRuntime {
     /// Whether the latest press went to the target's own use or placed something, so the held
     /// item's use skips it.
     pub const fn press_consumed(&self) -> bool {
-        self.press_consumed
+        matches!(self.press_result, PressResult::Consumed)
+    }
+
+    /// Whether the off hand's air use must wait for a new press.
+    pub fn holds_off_offhand(&self) -> bool {
+        self.press_result != PressResult::Nothing
+    }
+
+    /// Leaves the press to the main hand's click, unless the press is already consumed.
+    pub fn leave_press_to_server(&mut self) {
+        if self.press_result == PressResult::Nothing {
+            self.press_result = PressResult::ServerDecides;
+        }
+    }
+
+    /// Whether the off hand stays off blocks too for the rest of the hold. The server's answer
+    /// can change the clicked block so that the main hand's item no longer acts on it.
+    pub fn server_decides_press(&self) -> bool {
+        self.press_result == PressResult::ServerDecides
     }
 
     /// Withhold the held-item pose until the press resolves, and for the rest of
@@ -573,15 +603,19 @@ impl BlockUseRuntime {
         self.held_pose_suppressed = true;
     }
 
-    /// Retires the previous hold's pose suppression without changing item-use admission.
-    pub fn forget_held_pose_suppression(&mut self) {
+    /// A new press expired unsent: its hold keeps neither the previous pose suppression nor an
+    /// idle off hand. A consumed press still skips item use.
+    pub fn expire_press(&mut self) {
         self.held_pose_suppressed = false;
+        if !self.press_consumed() {
+            self.press_result = PressResult::Nothing;
+        }
     }
 
     /// A new press edge starts without the previous press's resolution.
     pub fn forget_press_resolution(&mut self) {
-        self.press_consumed = false;
-        self.forget_held_pose_suppression();
+        self.press_result = PressResult::Nothing;
+        self.held_pose_suppressed = false;
     }
 
     /// Records an attempt. As in vanilla, a failed repeat keeps its schedule, so it
@@ -599,8 +633,12 @@ impl BlockUseRuntime {
         self.rejected_tick = None;
         self.latched_press = false;
         if trigger == ItemUseTrigger::PlayerInput {
-            self.press_consumed = takes_press || local_use != LocalUse::Nothing;
-            self.held_pose_suppressed |= self.press_consumed;
+            self.press_result = if takes_press || local_use != LocalUse::Nothing {
+                PressResult::Consumed
+            } else {
+                PressResult::Nothing
+            };
+            self.held_pose_suppressed |= self.press_consumed();
             if local_use == LocalUse::Interact {
                 self.interacted_tick = Some(tick);
             }
@@ -609,6 +647,9 @@ impl BlockUseRuntime {
         }
         if local_use == LocalUse::Nothing {
             return;
+        }
+        if self.press_result == PressResult::Nothing {
+            self.press_result = PressResult::RepeatUsedBlock;
         }
         let moving = clock.speed.is_finite() && clock.speed > 0.0;
         self.last_use = Some(match trigger {

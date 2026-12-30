@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     melee::MeleeRuntime,
     movement::LocalPhysicsController,
-    transaction_reply::{ReplyContext, RequestedItems, transaction_reply},
+    transaction_reply::{ReplyContext, RequestedItem, RequestedItems, transaction_reply},
 };
 use client_world::{CommittedControlEvent, WorldAuthority};
 use protocol::TransactionRequestEvent as Request;
@@ -70,7 +70,7 @@ fn using_bow() -> ItemUseRuntime {
 }
 
 /// The item a request from `player` names.
-fn requested(player: &player_state::PlayerState, request: Request) -> FrozenMiningSelection {
+fn requested(player: &player_state::PlayerState, request: Request) -> RequestedItem {
     let mut items = RequestedItems::default();
     items.capture(1, request, player);
     items.take(1).unwrap()
@@ -155,7 +155,7 @@ fn an_item_attack_reply_reports_the_running_cooldown() {
             Request::UseItemAsAttack { slot: 2, direction },
             ReplyContext {
                 sequence: 1,
-                held: selection(2, spear),
+                held: selection(2, spear).into(),
                 player_position: Some(POSITION),
                 tick,
                 world: &world,
@@ -242,16 +242,18 @@ fn nothing_later_changes_what_a_waiting_server_release_owes() {
             runtime.resolve_server_using_item(&frame(101, true));
         }),
         ("another frame", |runtime| {
-            runtime.receive_server_release(1, &selection(5, MENU_ITEM));
+            runtime.receive_server_release(1, &selection(5, MENU_ITEM).into());
         }),
     ];
     for (name, event) in events {
         let mut runtime = using_bow();
-        runtime.receive_server_release(1, &selection(2, BOW));
+        runtime.receive_server_release(1, &selection(2, BOW).into());
         assert!(!runtime.is_using(), "{name}");
         event(&mut runtime);
         assert!(
-            runtime.settle_server_release(1, &mut Default::default()),
+            runtime
+                .settle_server_release(1, &mut Default::default())
+                .is_some(),
             "{name}"
         );
     }
@@ -275,8 +277,8 @@ fn a_server_release_supersedes_only_the_queued_start_before_it() {
         if start_first {
             physics.defer_actor_data(0, start, None);
         }
-        runtime.receive_server_release(1, &selection(2, BOW));
-        assert!(runtime.settle_server_release(1, &mut physics));
+        runtime.receive_server_release(1, &selection(2, BOW).into());
+        assert!(runtime.settle_server_release(1, &mut physics).is_some());
         if !start_first {
             physics.defer_actor_data(0, start, None);
         }
@@ -312,12 +314,12 @@ fn a_newer_use_outlives_a_waiting_server_release() {
     ];
     for (name, start) in starts {
         for (mut runtime, owed) in [(using_bow(), true), (ItemUseRuntime::default(), false)] {
-            runtime.receive_server_release(1, &selection(2, BOW));
+            runtime.receive_server_release(1, &selection(2, BOW).into());
             start(&mut runtime);
             let mut physics = LocalPhysicsController::default();
             physics.write_local_using_item(true);
             assert_eq!(
-                runtime.settle_server_release(1, &mut physics),
+                runtime.settle_server_release(1, &mut physics).is_some(),
                 owed,
                 "{name}"
             );
@@ -331,7 +333,7 @@ fn a_newer_use_outlives_a_waiting_server_release() {
 #[test]
 fn a_press_waits_for_the_owed_server_release() {
     let mut runtime = using_bow();
-    runtime.receive_server_release(1, &selection(2, BOW));
+    runtime.receive_server_release(1, &selection(2, BOW).into());
     runtime.observe_press(true);
     let mut swings = Default::default();
     let mut admit = |runtime: &mut _| {
@@ -343,7 +345,11 @@ fn a_press_waits_for_the_owed_server_release() {
         sent
     };
     assert!(admit(&mut runtime).is_empty());
-    assert!(runtime.settle_server_release(1, &mut Default::default()));
+    assert!(
+        runtime
+            .settle_server_release(1, &mut Default::default())
+            .is_some()
+    );
     assert_eq!(admit(&mut runtime), ["use"]);
     assert!(runtime.is_using());
 }
@@ -384,13 +390,17 @@ fn a_waiting_press_never_uses_a_replacement_item() {
     let mut wrong = Vec::new();
     for (name, waiting, after, expected) in cases {
         let mut runtime = using_bow();
-        runtime.receive_server_release(1, &selection(2, BOW));
+        runtime.receive_server_release(1, &selection(2, BOW).into());
         runtime.observe_press(true);
         let mut swings = Default::default();
         let mut sent = Vec::new();
         for (frame, settles) in [(frame(110, true), false), (waiting, false), (after, true)] {
             if settles {
-                assert!(runtime.settle_server_release(1, &mut Default::default()));
+                assert!(
+                    runtime
+                        .settle_server_release(1, &mut Default::default())
+                        .is_some()
+                );
             }
             step_and_send(&mut runtime, &mut swings, &frame, 7, 6, |packets| {
                 sent.extend(packets.iter().map(use_kind));
@@ -416,26 +426,36 @@ fn earlier_events_come_before_a_waiting_server_release() {
     ];
     for (name, stop) in stops {
         let mut runtime = using_bow();
-        runtime.receive_server_release(1, &bow);
+        runtime.receive_server_release(1, &bow.clone().into());
         stop(&mut runtime);
         assert!(
-            !runtime.settle_server_release(1, &mut Default::default()),
+            runtime
+                .settle_server_release(1, &mut Default::default())
+                .is_none(),
             "{name}"
         );
     }
 
     let mut runtime = using_bow();
     runtime.observe_use_button(false);
-    runtime.receive_server_release(1, &bow);
+    runtime.receive_server_release(1, &bow.clone().into());
     assert_eq!(kinds(&runtime.step(&frame(101, false))), ["release"]);
-    assert!(!runtime.settle_server_release(1, &mut Default::default()));
+    assert!(
+        runtime
+            .settle_server_release(1, &mut Default::default())
+            .is_none()
+    );
 
     let mut runtime = ItemUseRuntime::default();
     runtime.adopt_server_using_item(Some(true));
-    runtime.receive_server_release(1, &bow);
+    runtime.receive_server_release(1, &bow.clone().into());
     runtime.adopt_server_using_item(Some(true));
     assert!(!runtime.resolve_server_using_item(&frame(101, false)));
-    assert!(!runtime.settle_server_release(1, &mut Default::default()));
+    assert!(
+        runtime
+            .settle_server_release(1, &mut Default::default())
+            .is_none()
+    );
     assert!(!runtime.resolve_server_using_item(&frame(102, false)));
 }
 
@@ -445,8 +465,8 @@ fn a_release_behind_a_server_stop_owes_no_reply() {
     let mut runtime = using_bow();
     let mut physics = LocalPhysicsController::default();
     physics.stop_item_use_for_game_mode();
-    runtime.receive_server_release(1, &selection(2, BOW));
-    assert!(!runtime.settle_server_release(1, &mut physics));
+    runtime.receive_server_release(1, &selection(2, BOW).into());
+    assert!(runtime.settle_server_release(1, &mut physics).is_none());
     assert!(!runtime.is_using());
 }
 
@@ -467,4 +487,74 @@ fn only_undelivered_requests_keep_their_items() {
         [1, 2, 3].map(|sequence| items.take(sequence).is_some()),
         [false, true, true]
     );
+}
+
+/// The reply names the hand whose use the release ended, even while a move of that item waits for
+/// the server.
+#[test]
+fn a_server_release_answers_for_the_off_hand_that_holds_the_use() {
+    for moving in [false, true] {
+        let (mut player, world) = (player(), world());
+        let ledger = player.inventory.ledger_mut();
+        ledger.apply(&protocol::InventoryEvent::Authority(
+            protocol::InventoryAuthority::Server,
+        ));
+        ledger.set_offhand_parity(true);
+        ledger.apply(&protocol::InventoryEvent::Content(
+            protocol::InventoryContentEvent {
+                container: protocol::ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+                slots: Arc::from([NetworkItemStack {
+                    network_id: MENU_ITEM,
+                    stack_network_id: 42,
+                    count: 1,
+                    nbt_digest: Sha256::digest([]).into(),
+                    ..NetworkItemStack::empty()
+                }]),
+                storage_item: NetworkItemStack::empty(),
+            },
+        ));
+        let (offhand, _) = crate::item_use::selection::verified_offhand(&player, 2).unwrap();
+        let mut runtime = ItemUseRuntime::default();
+        runtime.observe_press(true);
+        runtime.step(&UseFrame {
+            hand: protocol::ItemUseHand::Offhand,
+            selection: Some(offhand.clone()),
+            ..frame(100, true)
+        });
+        assert!(runtime.using_offhand());
+        if moving {
+            let ledger = player.inventory.ledger_mut();
+            ledger.begin_windowless_offhand_swap(5).unwrap();
+            assert!(ledger.offhand_pending());
+        }
+
+        let held = requested(&player, Request::ReleaseItem);
+        runtime.receive_server_release(1, &held);
+        let reply = transaction_reply(
+            Request::ReleaseItem,
+            ReplyContext {
+                sequence: 1,
+                held,
+                player_position: Some(POSITION),
+                tick: 100,
+                world: &world,
+                physics: &mut LocalPhysicsController::default(),
+                item_use: Some(&mut runtime),
+                melee: None,
+            },
+        );
+        assert_eq!(
+            encoded(reply),
+            encoded(
+                protocol::release_item_packet(HeldItemRequest {
+                    hand: protocol::ItemUseHand::Offhand,
+                    selected_slot: offhand.slot,
+                    selected_item: offhand.item,
+                    player_position: POSITION,
+                })
+                .ok()
+            ),
+        );
+        assert!(!runtime.is_using());
+    }
 }

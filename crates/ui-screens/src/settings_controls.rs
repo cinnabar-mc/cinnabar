@@ -178,7 +178,11 @@ mod tests {
         let mut options = SettingsOptions::default();
         use render_api::VsyncMode::{Off, On};
         for (value, mode, shown) in [
-            (MAX_FIXED_FRAME_RATE, On, MAX_FIXED_FRAME_RATE.to_string()),
+            (
+                MAX_FIXED_FRAME_RATE,
+                On,
+                format!("{MAX_FIXED_FRAME_RATE} FPS"),
+            ),
             (
                 FRAME_RATE_UNLIMITED,
                 Off,

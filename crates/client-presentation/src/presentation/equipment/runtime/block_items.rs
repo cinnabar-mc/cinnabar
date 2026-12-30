@@ -269,7 +269,6 @@ impl EquipmentRuntime {
         {
             return;
         }
-        self.poses.layout = Arc::new(());
         self.meshes.retain(|key, rig| {
             if matches!(key, MeshKey::Block(_)) {
                 self.mesh_slots.free.extend(*rig);

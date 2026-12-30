@@ -189,6 +189,8 @@ struct MenuPreferences {
     settings_apply: bool,
     /// Stored choices beneath session-only overrides, restored before saving preferences.
     session_overrides: Vec<launcher::menu::settings_options::OptionPreference>,
+    /// The last reset, until the player answers its offer to undo or leaves Settings.
+    undo: Option<settings_options::UndoableReset>,
     /// A developer controller is driving: hotkey toggles stay in memory.
     transient_toggles: bool,
     touch_layout: touch_layout::TouchLayoutMenu,
@@ -504,7 +506,7 @@ impl MenuRuntime {
         }
         match action.text_field() {
             Some(field) => self.focus_field(field),
-            None => self.text.field = None,
+            None => self.leave_field(),
         }
         self.nav.pressed = Some(action);
         self.message = None;
@@ -761,12 +763,14 @@ impl MenuRuntime {
             | MenuAction::ClearSettingsSearch
             | MenuAction::SettingsFullscreen(_)
             | MenuAction::SettingsOption(..)
+            | MenuAction::SettingsValue(_)
             | MenuAction::SettingsVideoPreset(_)
             | MenuAction::SettingsLanguage(_)
             | MenuAction::SettingsDropdown(_)
             | MenuAction::SettingsResetBindings(_)
             | MenuAction::SettingsResetGroup(_)
             | MenuAction::SettingsConfirmResetGroup(_)
+            | MenuAction::SettingsUndoReset(_)
             | MenuAction::SettingsConfirmResetBindings(_)
             | MenuAction::SettingsKey(_)
             | MenuAction::SettingsResetKey(_)

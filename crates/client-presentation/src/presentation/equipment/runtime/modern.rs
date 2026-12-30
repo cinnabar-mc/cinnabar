@@ -235,21 +235,19 @@ impl EquipmentRuntime {
                             paired: !input.first_person,
                             hidden: &layer.hidden_bones,
                             scale: model_scale,
-                            alpha: || {
-                                input
-                                    .first_person
-                                    .then(|| {
-                                        placement_cache::alpha(
-                                            body,
-                                            owner_rig.render,
-                                            &evaluated,
-                                            geometry_index,
-                                            pose.len(),
-                                            input.frame_alpha,
-                                        )
-                                    })
-                                    .flatten()
-                            },
+                            alpha: input
+                                .first_person
+                                .then(|| {
+                                    placement_cache::alpha(
+                                        body,
+                                        owner_rig.render,
+                                        &evaluated,
+                                        geometry_index,
+                                        pose.len(),
+                                        input.frame_alpha,
+                                    )
+                                })
+                                .flatten(),
                         },
                         |endpoint, bone| {
                             if layer.hidden_bones.contains(&(bone as u32)) {

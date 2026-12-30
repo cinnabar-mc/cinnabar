@@ -150,7 +150,6 @@ impl EquipmentRuntime {
         icons: Option<StagedSessionIcons>,
         locations: Vec<Option<ActorArtworkLocation>>,
     ) {
-        self.poses.layout = Arc::new(());
         self.meshes
             .retain(|key, _| !matches!(key, MeshKey::Session(_) | MeshKey::SessionBlock(_)));
         let mut layer = SessionLayer::default();

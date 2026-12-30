@@ -4,6 +4,8 @@ use super::{
     MenuAction, MenuDialog, MenuView,
     settings_options::{
         SettingsGroup,
+        language::is_french,
+        reset,
         restart::{RestartAction, RestartPrompt, can_relaunch, localized, text},
     },
     settings_storage::StorageAction,
@@ -63,7 +65,7 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
             MenuAction::DismissDialog,
         ),
         MenuDialog::SettingsResetGroup(group) => {
-            return reset_group(group, translate);
+            return reset_group(view, group, translate);
         }
         MenuDialog::SettingsImport => (
             "Import settings?".into(),
@@ -314,12 +316,29 @@ pub fn join_request(name: &str, translate: Translate<'_>) -> Popup {
     }
 }
 
-/// The native confirmation asks before applying any defaults.
-fn reset_group(group: SettingsGroup, translate: Translate<'_>) -> Popup {
+/// Asks before applying defaults; a full reset names what it keeps.
+fn reset_group(view: &MenuView, group: SettingsGroup, translate: Translate<'_>) -> Popup {
     let words = |key| translated(translate, key, key);
+    let (title, body) = if group == SettingsGroup::All {
+        let own = |key: &'static str| {
+            reset::french(key)
+                .filter(|_| is_french(view.settings_options.language()))
+                .unwrap_or(key)
+                .to_owned()
+        };
+        (
+            own(reset::text::ALL_QUESTION),
+            own(reset::text::ALL_CONSEQUENCE),
+        )
+    } else {
+        (
+            words("options.resetSettings"),
+            words("options.resetSettings.popUp"),
+        )
+    };
     Popup {
-        title: words("options.resetSettings"),
-        body: words("options.resetSettings.popUp"),
+        title,
+        body,
         button1: words("options.continue"),
         button2: words("gui.cancel"),
         confirm: MenuAction::SettingsConfirmResetGroup(group),

@@ -21,6 +21,7 @@ pub mod render_resolution;
 pub mod reset;
 pub mod restart;
 pub mod runtime;
+pub mod sliders;
 pub mod touch_control_mode;
 pub mod touch_layout;
 pub mod transfer;

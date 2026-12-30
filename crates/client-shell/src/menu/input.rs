@@ -15,6 +15,7 @@ mod preview;
 mod remapping;
 mod scroll;
 mod server_list;
+mod setting_values;
 mod settings_pointer;
 mod touch;
 mod touch_editor;
@@ -62,7 +63,8 @@ pub struct GuiScaleDrag {
     gui_scale_track: Option<ui::UiRect>,
     previous_pointer: Option<bevy::prelude::Vec2>,
     pointer_anchor: Option<bevy::prelude::Vec2>,
-    touch_slider: Option<(u64, u16)>,
+    /// A finger, the slider it holds, and the stop it grabbed that on until it reaches another.
+    touch_slider: Option<(u64, u16, Option<launcher::menu::MenuAction>)>,
     pending_press: Option<launcher::menu::MenuAction>,
     touch_press: Option<(u64, launcher::menu::MenuAction, UiPoint)>,
     touch_press_sound: touch::TouchPressSound,
@@ -70,7 +72,6 @@ pub struct GuiScaleDrag {
     server_list_touch: Option<u64>,
     scroll_touch: Option<u64>,
     menu_touch: Option<u64>,
-    #[cfg(target_os = "ios")]
     outside_field_tap: Option<(u64, u64)>,
     editor_touch: Option<touch_editor::Capture>,
     editor_mode: bool,
@@ -88,6 +89,9 @@ impl MenuRuntime {
 
     /// Focus `field` with its caret after the text, as a newly selected box.
     pub(super) fn focus_field(&mut self, field: MenuField) {
+        if self.text.field != Some(field) && self.open_setting_value(field) {
+            return;
+        }
         if field == MenuField::WebsiteCode && !self.website_code_editable() {
             self.text.field = None;
             return;
@@ -179,7 +183,7 @@ impl MenuRuntime {
             return;
         };
         // The port box takes number characters only, as vanilla's `NumberChars` text type.
-        let accepts = |character: &char| field != MenuField::Port || character.is_ascii_digit();
+        let accepts = |character: &char| !field.digits_only() || character.is_ascii_digit();
         self.edit_field(|editor| {
             let capacity = editor.remaining_insert_capacity();
             let mut insertion = String::new();
@@ -531,7 +535,7 @@ pub fn drive_menu_input(
     crate::physical_input::release_cursor(&mut cursor);
     // The join request popup takes the keyboard from any box focused beneath it.
     if menu.join_request_prompted() {
-        menu.text.field = None;
+        menu.leave_field();
     }
     let native_settings = presentation.uses_oreui_settings();
     let cursor_position = window.cursor_position();
@@ -694,7 +698,7 @@ pub fn drive_menu_input(
         &presentation,
         pointer,
         pointer_pressed,
-        pointer_just_pressed,
+        pointer_just_pressed && !on_scrollbar,
         gui_scale_drag.touch_slider.is_some() || gui_scale_drag.touch_holds_gui_scale(),
         native_settings,
     );
@@ -710,7 +714,7 @@ pub fn drive_menu_input(
         gui_scale_drag.captured = pointer_pressed;
         gui_scale_drag.gui_scale_track = presentation.gui_scale_slider_track();
         if native_settings && let Some(action) = menu.nav.hovered {
-            menu.text.field = None;
+            menu.leave_field();
             menu.focus_pointer(action);
         }
     }
@@ -877,9 +881,10 @@ pub fn drive_menu_input(
                 if input.repeat => {}
             KeyCode::Space if input.repeat && !menu.has_focused_field() => {}
             KeyCode::Escape => gui_scale_drag.back_from_input(&mut menu, &mut presentation),
-            // A Menu Cancel key goes back like Escape unless a field takes typed keys.
+            // A Menu Cancel key goes back like Escape unless a field or slider takes typed keys.
             key if !input.repeat
                 && !menu.has_focused_field()
+                && menu.typed_slider(input.text.as_deref()).is_none()
                 && crate::menu::settings_options::control_bindings::menu_cancel_key(
                     Some(&*menu),
                     key,
@@ -928,8 +933,10 @@ pub fn drive_menu_input(
             KeyCode::Space if native_settings && !menu.has_focused_field() => {
                 select_focused(&mut menu, &presentation)
             }
-            _ if menu.has_focused_field() && !modifiers.shortcut() => {
-                if let Some(text) = input.text.as_deref() {
+            _ if !modifiers.shortcut() => {
+                if let Some(text) = input.text.as_deref()
+                    && (menu.has_focused_field() || menu.type_slider_value(text))
+                {
                     menu.edit_text(text);
                 }
             }

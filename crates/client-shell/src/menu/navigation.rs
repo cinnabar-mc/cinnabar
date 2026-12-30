@@ -270,6 +270,7 @@ impl MenuRuntime {
         }
         if screen != MenuScreen::Settings || self.scene() != Some(MenuScreen::Settings) {
             self.preferences.transfer.abandon();
+            self.preferences.undo = None;
         }
         self.close_realm_membership();
         if screen == MenuScreen::Death
