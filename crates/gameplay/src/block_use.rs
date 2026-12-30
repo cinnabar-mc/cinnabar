@@ -562,6 +562,13 @@ impl BlockUseRuntime {
         self.press_consumed
     }
 
+    /// Whether an air use from `hand` must wait for a new press. Holding Use for an off-hand
+    /// item stops once the same hold has used a block.
+    pub fn holds_off_air_use(&self, hand: protocol::ItemUseHand) -> bool {
+        self.press_consumed
+            || (hand == protocol::ItemUseHand::Offhand && self.last_success_destination().is_some())
+    }
+
     /// Withhold the held-item pose until the press resolves, and for the rest of
     /// the hold if the target took the press or a repeat interacted.
     pub const fn suppresses_held_pose(&self) -> bool {

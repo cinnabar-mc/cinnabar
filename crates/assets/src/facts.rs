@@ -31,6 +31,8 @@ mod item;
 pub use dropped_item::{DroppedItemPresentation, dropped_item_presentation};
 mod item_carrier;
 pub use block_aux::block_item_has_aux_states;
+mod block_use;
+pub use block_use::may_use_on_block;
 pub use item::{
     ARROW_IDENTIFIER, ArmourMaterial, BANNER_IDENTIFIER, BRUSH_IDENTIFIER, COMPASS_IDENTIFIER,
     ContainerRoles, EMPTY_BUCKET_IDENTIFIER, EMPTY_MAP_IDENTIFIER, ENDER_EYE_IDENTIFIER,

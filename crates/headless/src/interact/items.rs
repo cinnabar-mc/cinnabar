@@ -195,6 +195,10 @@ impl Interactions {
         let (hand, selection, inventory_revision, air_use, main_miss) = self
             .item_use
             .air_selection(player, world, selection, inventory_revision, air_use);
+        let selection =
+            self.blocks
+                .inventory
+                .air_use_selection(hand, selection, inventory_revision);
         UseFrame {
             main_miss,
             hand,
