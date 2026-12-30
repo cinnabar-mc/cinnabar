@@ -48,26 +48,42 @@ pub(super) fn prepare_loading(
         diagnostics.set_startup_probe_enabled(false);
         return;
     }
-    let (connected, stream_work_drained) = client_world.stream().map_or((false, false), |stream| {
-        let stats = stream.stats();
-        let drained = stats.queued_decode_jobs == 0
-            && stats.in_flight_decode_jobs == 0
-            && stats.pending_light_jobs == 0
-            && stats.in_flight_light_jobs == 0
-            && stats.pending_mesh_jobs == 0
-            && stats.in_flight_mesh_jobs == 0
-            && stats.pending_retry_requests == 0
-            && stats.awaiting_sub_chunk_responses == 0
-            && stats.admitted_world_events == 0
-            && stats.admitted_heavy_events == 0
-            && stream.pending_request_work_count() == 0
-            && stream.outstanding_sub_chunk_count() == 0
-            && stream.pending_mesh_change_count() == 0
-            && stream.unacknowledged_mesh_count() == 0;
-        (true, drained)
-    });
+    let connected = client_world.stream().is_some();
     let loading = presentation.startup_mut().probe_enabled(connected);
     let transferring = client_world.dimension_transfer_active();
+    let cohort_target_complete = !transferring
+        && observation.cohort.map_or_else(
+            || {
+                loading
+                    && client_world
+                        .stream()
+                        .is_some_and(chunk_pipeline::WorldStream::startup_view_complete)
+            },
+            |status| status.target_is_complete(),
+        );
+    // Only a drained cohort can release an empty view. Check cheap queue lengths before
+    // stats(), which counts retries by walking the request queue.
+    let stream_work_drained = cohort_target_complete
+        && observation.render_work_drained
+        && client_world.stream().is_some_and(|stream| {
+            if stream.pending_request_work_count() != 0 {
+                return false;
+            }
+            let stats = stream.stats();
+            stats.queued_decode_jobs == 0
+                && stats.in_flight_decode_jobs == 0
+                && stats.pending_light_jobs == 0
+                && stats.in_flight_light_jobs == 0
+                && stats.pending_mesh_jobs == 0
+                && stats.in_flight_mesh_jobs == 0
+                && stats.pending_retry_requests == 0
+                && stats.awaiting_sub_chunk_responses == 0
+                && stats.admitted_world_events == 0
+                && stats.admitted_heavy_events == 0
+                && stream.outstanding_sub_chunk_count() == 0
+                && stream.pending_mesh_change_count() == 0
+                && stream.unacknowledged_mesh_count() == 0
+        });
     let local_terrain_ready = loading
         && client_world.stream().is_some_and(|stream| {
             if transferring {
@@ -93,16 +109,7 @@ pub(super) fn prepare_loading(
             // Dragonfly's initial spawn streams after initialization, so startup
             // can release an empty drained view. A transfer instead waits for
             // destination footing before releasing local movement/loading End.
-            cohort_target_complete: !transferring
-                && observation.cohort.map_or_else(
-                    || {
-                        loading
-                            && client_world
-                                .stream()
-                                .is_some_and(chunk_pipeline::WorldStream::startup_view_complete)
-                    },
-                    |status| status.target_is_complete(),
-                ),
+            cohort_target_complete,
             stream_work_drained,
             render_work_drained: observation.render_work_drained,
             world_entry_held: {

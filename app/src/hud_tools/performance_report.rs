@@ -12,6 +12,7 @@ use client_shell::{
     menu::{MenuClipboard, MenuRuntime},
     ui_resources::UiRuntimeResource,
 };
+use crossbeam_channel::{Receiver, TryRecvError};
 use diagnostics::performance_report::{
     Adapter, Build, Display, FrameMap, FrameTimes, HardHitchMeans, Hardware, LaneStages,
     MenuFrames, Percentiles, PerformanceReport, Recent, Settings, StageRow,
@@ -21,7 +22,10 @@ use render_scene::{
     RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::GraphicsMemory,
     shaderpack::ShaderPackStatus,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 const COPIED: &str = "Performance report copied to the clipboard";
 const NOT_COPIED: &str = "Could not copy the performance report to the clipboard";
@@ -42,22 +46,75 @@ fn answer_requests(
     mut request: ResMut<ReportRequest>,
     menu: Option<ResMut<MenuRuntime>>,
     mut commands: Commands,
+    mut pending: Local<Option<Receiver<bool>>>,
 ) {
+    if let Some(result) = pending.as_ref() {
+        let copied = match result.try_recv() {
+            Ok(copied) => copied,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => false,
+        };
+        *pending = None;
+        commands.queue(move |world: &mut World| show_result(world, copied));
+    }
     let pressed = menu.is_some_and(|mut menu| {
         menu.bypass_change_detection()
             .take_performance_report_request()
     });
     if pressed || request.0 {
         request.0 = false;
-        commands.queue(copy_report);
+        let (send, receive) = crossbeam_channel::bounded(1);
+        *pending = Some(receive);
+        commands.queue(move |world: &mut World| {
+            let Some(mut writer) = world
+                .get_resource::<MenuClipboard>()
+                .map(MenuClipboard::report_writer)
+            else {
+                return;
+            };
+            // Capture the requested frame before a worker can observe later settings or history.
+            let report = sample(world);
+            bevy::tasks::IoTaskPool::get()
+                .spawn(async move {
+                    let text = report_text(report);
+                    let _ = send.send(writer.write_performance_report(text));
+                })
+                .detach();
+        });
     }
 }
 
-fn copy_report(world: &mut World) {
-    let text = sample(world).text(crash_report::redact::home().as_deref());
-    let copied = world
-        .get_resource_mut::<MenuClipboard>()
-        .is_some_and(|mut clipboard| clipboard.write_performance_report(text));
+struct Machine {
+    os: String,
+    cpu: Option<String>,
+    memory_bytes: Option<u64>,
+}
+
+#[cfg(test)]
+static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Reads stable machine facts once on the worker, but samples power and CPU availability per copy.
+fn report_text(mut report: PerformanceReport) -> String {
+    static MACHINE: LazyLock<Machine> = LazyLock::new(|| {
+        #[cfg(test)]
+        PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Machine {
+            os: launcher_host::hardware::os_version(),
+            cpu: launcher_host::hardware::cpu_name(),
+            memory_bytes: Some(launcher_host::memory::physical_bytes()).filter(|bytes| *bytes > 0),
+        }
+    });
+    report.build.os.clone_from(&MACHINE.os);
+    report.hardware.cpu.clone_from(&MACHINE.cpu);
+    report.hardware.memory_bytes = MACHINE.memory_bytes;
+    report.hardware.threads = std::thread::available_parallelism().ok().map(usize::from);
+    report.hardware.power = launcher_host::hardware::on_external_power()
+        .map(|external| if external { "AC" } else { "battery" }.to_owned());
+    report.text(crash_report::redact::home().as_deref())
+}
+
+/// Routes the actual write result to the surface visible when the worker finishes.
+fn show_result(world: &mut World, copied: bool) {
     let outcome = if copied { COPIED } else { NOT_COPIED };
     // A visible menu covers chat, and a notice would replace a dialog already open there.
     if let Some(mut menu) = world.get_resource_mut::<MenuRuntime>()
@@ -82,7 +139,7 @@ fn sample(world: &mut World) -> PerformanceReport {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             commit: diagnostics::session::COMMIT.chars().take(12).collect(),
             profile: diagnostics::session::BUILD_PROFILE.to_owned(),
-            os: launcher_host::hardware::os_version(),
+            os: String::new(),
             arch: std::env::consts::ARCH.to_owned(),
         },
         hardware: hardware(world),
@@ -97,11 +154,6 @@ fn sample(world: &mut World) -> PerformanceReport {
 fn hardware(world: &World) -> Hardware {
     let selection = world.get_resource::<crate::app::RendererSelection>();
     Hardware {
-        cpu: launcher_host::hardware::cpu_name(),
-        threads: std::thread::available_parallelism().ok().map(usize::from),
-        memory_bytes: Some(launcher_host::memory::physical_bytes()).filter(|bytes| *bytes > 0),
-        power: launcher_host::hardware::on_external_power()
-            .map(|external| if external { "AC" } else { "battery" }.to_owned()),
         adapters: selection.map_or_else(Vec::new, |selection| {
             selection.adapters.iter().map(adapter).collect()
         }),
@@ -111,6 +163,7 @@ fn hardware(world: &World) -> Hardware {
             .get_resource::<GraphicsMemory>()
             .map(|memory| memory.dedicated_bytes)
             .filter(|bytes| *bytes > 0),
+        ..default()
     }
 }
 
@@ -382,6 +435,7 @@ mod tests {
 
     /// Builds the report systems with a captured clipboard, and `menu` when given.
     fn report_app(menu: Option<MenuRuntime>) -> (App, Arc<Mutex<Vec<String>>>) {
+        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let copied = Arc::new(Mutex::new(Vec::new()));
         let writer = Arc::clone(&copied);
         let mut app = App::new();
@@ -400,6 +454,22 @@ mod tests {
         (app, copied)
     }
 
+    /// Drives completion through the same Last schedule as a live copy.
+    fn await_notice(app: &mut App) {
+        test_time::eventually("performance report result", || {
+            app.update();
+            app.world()
+                .get_resource::<MenuRuntime>()
+                .is_some_and(MenuRuntime::dialog_open)
+                || !app
+                    .world()
+                    .resource::<UiRuntimeResource>()
+                    .chat()
+                    .messages()
+                    .is_empty()
+        });
+    }
+
     #[test]
     fn a_request_copies_one_report_and_confirms_in_chat() {
         let (mut app, copied) = report_app(None);
@@ -407,7 +477,7 @@ mod tests {
         assert!(copied.lock().unwrap().is_empty());
         app.world_mut().resource_mut::<ReportRequest>().0 = true;
         app.update();
-        app.update();
+        await_notice(&mut app);
         let copied = copied.lock().unwrap();
         assert_eq!(copied.len(), 1);
         assert!(copied[0].contains(env!("CARGO_PKG_VERSION")));
@@ -417,6 +487,56 @@ mod tests {
         assert_eq!(
             messages[0].message.as_ref(),
             "[Debug] Performance report copied to the clipboard"
+        );
+    }
+
+    #[test]
+    fn two_copies_share_one_machine_probe() {
+        let (mut app, copied) = report_app(None);
+        for count in 1..=2 {
+            app.world_mut().resource_mut::<ReportRequest>().0 = true;
+            test_time::eventually("clipboard write", || {
+                app.update();
+                copied.lock().unwrap().len() == count
+            });
+        }
+        assert_eq!(copied.lock().unwrap().len(), 2);
+        assert_eq!(PROBES.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_pending_writer_leaves_frames_free_and_delays_confirmation() {
+        let (mut app, _) = report_app(None);
+        let (release, wait) = crossbeam_channel::bounded(1);
+        let (started, writing) = crossbeam_channel::bounded(1);
+        let main = std::thread::current().id();
+        app.insert_resource(MenuClipboard::with_access(
+            |_| None,
+            move |_| {
+                started.send(()).unwrap();
+                std::thread::current().id() != main && wait.recv().is_ok()
+            },
+        ));
+        app.world_mut().resource_mut::<ReportRequest>().0 = true;
+        app.update();
+        test_time::eventually("background clipboard write", || writing.try_recv().is_ok());
+        app.update();
+        assert!(
+            app.world()
+                .resource::<UiRuntimeResource>()
+                .chat()
+                .messages()
+                .is_empty()
+        );
+        release.send(()).unwrap();
+        await_notice(&mut app);
+        assert!(
+            app.world()
+                .resource::<UiRuntimeResource>()
+                .chat()
+                .messages()[0]
+                .message
+                .ends_with(COPIED)
         );
     }
 
@@ -492,7 +612,7 @@ mod tests {
                 SupportAction::CopyPerformanceReport,
             ));
         app.update();
-        app.update();
+        await_notice(&mut app);
         let copied = copied.lock().unwrap();
         assert_eq!(copied.len(), 1);
         assert!(copied[0].contains(env!("CARGO_PKG_VERSION")));
@@ -518,7 +638,7 @@ mod tests {
             .activate(MenuAction::SettingsSupport(
                 SupportAction::CopyPerformanceReport,
             ));
-        app.update();
+        await_notice(&mut app);
         let menu = app.world().resource::<MenuRuntime>();
         assert!(menu.dialog_open());
         assert_eq!(menu.view().message.as_deref(), Some(NOT_COPIED));
@@ -530,7 +650,7 @@ mod tests {
         let (mut app, _) = report_app(None);
         app.insert_resource(MenuClipboard::with_access(|_| None, |_| false));
         app.world_mut().resource_mut::<ReportRequest>().0 = true;
-        app.update();
+        await_notice(&mut app);
         let ui = app.world().resource::<UiRuntimeResource>();
         let messages = ui.chat().messages();
         assert_eq!(messages.len(), 1);

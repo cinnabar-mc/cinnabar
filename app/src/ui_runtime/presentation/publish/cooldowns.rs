@@ -1,15 +1,22 @@
 //! Category cooldown values for the published hotbar.
 
+use super::consumed::ConsumedTicks;
+use bevy::ecs::change_detection::Tick;
 use chunk_pipeline::WorldStream;
 use client_state::PlayerRuntime;
 use client_ui::ui_runtime::UiRuntime;
 use gameplay::{item_use::ItemUseRuntime, melee::MeleeRuntime};
 use std::sync::Arc;
 
+type Progress = [f32; protocol::HOTBAR_SLOT_COUNT as usize];
+
 /// Registry facts for the last displayed item in each slot, including negative lookups.
 #[derive(Default)]
 pub(super) struct HotbarCache {
     generation: Option<Arc<()>>,
+    inputs: ConsumedTicks<3>,
+    tick: u64,
+    progress: Progress,
     slots: [Option<ItemFacts>; protocol::HOTBAR_SLOT_COUNT as usize],
 }
 
@@ -20,6 +27,28 @@ struct ItemFacts {
 }
 
 impl HotbarCache {
+    /// Reuses one tick's progress until the inventory, use or melee state changes.
+    /// The UI ledger borrows the player inventory directly, independent of open screens.
+    pub(super) fn read(
+        &mut self,
+        stream: Option<&WorldStream>,
+        tick: u64,
+        inputs: [Tick; 3],
+        now: Tick,
+        sample: impl FnOnce(&mut Self, &WorldStream, u64) -> Progress,
+    ) -> Progress {
+        let Some(stream) = stream else {
+            return Progress::default();
+        };
+        self.observe(stream.authority().item_presentation_generation());
+        if self.tick != tick || !self.inputs.unchanged(inputs) {
+            self.progress = sample(self, stream, tick);
+            self.tick = tick;
+            self.inputs.record(inputs, now);
+        }
+        self.progress
+    }
+
     /// Discards all slot facts when a session, registry or compiled use profile changes.
     fn observe(&mut self, generation: &Arc<()>) {
         if !self
@@ -29,6 +58,7 @@ impl HotbarCache {
         {
             self.generation = Some(Arc::clone(generation));
             self.slots = Default::default();
+            self.inputs = Default::default();
         }
     }
 

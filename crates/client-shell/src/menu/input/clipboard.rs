@@ -2,6 +2,7 @@
 
 use bevy::prelude::Resource;
 use client_ui::ui_runtime::PlatformClipboard;
+use std::sync::{Arc, Mutex};
 use ui::ChatClipboard;
 
 type ClipboardWriter = Box<dyn FnMut(String) -> bool + Send + Sync>;
@@ -10,7 +11,7 @@ type ClipboardWriter = Box<dyn FnMut(String) -> bool + Send + Sync>;
 #[derive(Resource)]
 pub struct MenuClipboard {
     reader: Box<dyn FnMut(usize) -> Option<String> + Send + Sync>,
-    writer_override: Option<ClipboardWriter>,
+    writer_override: Option<Arc<Mutex<ClipboardWriter>>>,
 }
 
 impl MenuClipboard {
@@ -21,7 +22,7 @@ impl MenuClipboard {
     ) -> Self {
         Self {
             reader: Box::new(reader),
-            writer_override: Some(Box::new(writer)),
+            writer_override: Some(Arc::new(Mutex::new(Box::new(writer)))),
         }
     }
 
@@ -31,16 +32,27 @@ impl MenuClipboard {
         Self {
             reader: Box::new(|_| None),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            writer_override: Some(Box::new(|text| {
+            writer_override: Some(Arc::new(Mutex::new(Box::new(|text| {
                 PlatformClipboard.write_text_in_background(text).is_ok()
-            })),
+            })))),
             #[cfg(target_os = "ios")]
-            writer_override: Some(Box::new(|text| {
+            writer_override: Some(Arc::new(Mutex::new(Box::new(|text| {
                 dispatch2::run_on_main(|main| copy_ios_text(main, &text))
-            })),
+            })))),
             #[cfg(target_os = "android")]
             writer_override: None,
         }
+    }
+
+    /// Uses the independent platform connection for reports, preserving injected writers.
+    pub fn report_writer(&self) -> Self {
+        if let Some(writer) = &self.writer_override {
+            return Self {
+                reader: Box::new(|_| None),
+                writer_override: Some(Arc::clone(writer)),
+            };
+        }
+        Self::background()
     }
 
     /// Passes the byte limit to the reader without changing the returned text.
@@ -52,7 +64,7 @@ impl MenuClipboard {
     #[must_use]
     pub fn write_text(&mut self, text: String) -> bool {
         match &mut self.writer_override {
-            Some(write) => write(text),
+            Some(write) => write.lock().is_ok_and(|mut write| write(text)),
             None => PlatformClipboard.write_text(text).is_ok(),
         }
     }

@@ -203,11 +203,14 @@ mod tests {
         }
         let mut view = launcher::menu::MenuView::new(true, "Fixture".into());
         let mut now = 0;
+        let mut featured = menu_icons::Featured::default();
         let mut frame = |world: &mut World, view: &launcher::menu::MenuView| {
             world.increment_change_tick();
             client_shell::ui_resources::update(
                 &mut world.resource_mut::<UiPresentationResource>(),
-                |presentation| menu_icons::sync_view(presentation, Some(view.clone())),
+                |presentation| {
+                    menu_icons::sync_view(presentation, Some(view.clone()), &mut featured)
+                },
             );
             capture(world, [1280, 720], now);
             now += 16;

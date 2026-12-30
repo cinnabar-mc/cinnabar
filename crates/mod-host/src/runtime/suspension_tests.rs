@@ -139,6 +139,38 @@ fn moving_the_guest_out_and_back_reuses_its_store_without_allocating() {
 }
 
 #[test]
+fn compiled_frame_only_guest_still_suspends_and_resumes_with_one_fuel_allowance() {
+    let source = resumable_source();
+    let mut host = crate::ModHost::prepare_snapshot_in_session(
+        std::path::Path::new("scheduled.wat"),
+        source.as_bytes(),
+        ModGrants {
+            controls: true,
+            environment: true,
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(host.compiled.engine.is_async());
+    let mut budget = crate::CallbackBudget::new(mod_api::TOTAL_MOD_FRAME_FUEL);
+    let now = AtomicU64::new(0);
+    budget.time = crate::frame_time::FrameTime::fake(move || {
+        Duration::from_nanos(now.fetch_add(2_000_000, Ordering::Relaxed))
+    });
+    next_frame(&mut host.instance, &budget);
+    host.frame(true).unwrap();
+    assert!(host.instance.continuation.is_some());
+    next_frame(&mut host.instance, &budget);
+    let used = finish(&mut host.instance, &budget).unwrap();
+    let (mut single, _ticker, budget) = scheduled(&source, 0);
+    single.store.data_mut().pressed = true;
+    assert_eq!(used, finish(&mut single, &budget).unwrap());
+    assert_eq!(host.label(), Some("ello"));
+}
+
+#[test]
 fn guest_state_input_and_fuel_survive_different_yield_schedules() {
     let source = resumable_source();
     let mut fuel = Vec::new();

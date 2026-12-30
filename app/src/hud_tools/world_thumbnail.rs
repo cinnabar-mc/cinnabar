@@ -2,7 +2,7 @@
 //! player is in the world with no menu open, a frame is captured now and then, cropped to the
 //! view around the crosshair and stored beside the world.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use crossbeam_channel::{Receiver, Sender};
 use std::time::Duration;
 
 use bevy::{
@@ -31,20 +31,37 @@ const CROP_SHARE: u32 = 70;
 const JPEG_QUALITY: u8 = 80;
 
 /// Encoded JPEG thumbnails by world id, handed from the encoder to the store system.
-type EncodedThumbnails = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+type Thumbnail = (String, Vec<u8>);
 
 /// Which world is being captured, when its next capture is due, and finished thumbnails
 /// waiting to be stored.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 struct WorldThumbnailCapture {
     world: Option<String>,
     next_at: Option<Duration>,
-    encoded: EncodedThumbnails,
+    encoded: Sender<Thumbnail>,
+    finished: Receiver<Thumbnail>,
+}
+
+impl Default for WorldThumbnailCapture {
+    fn default() -> Self {
+        let (encoded, finished) = crossbeam_channel::unbounded();
+        Self {
+            world: None,
+            next_at: None,
+            encoded,
+            finished,
+        }
+    }
 }
 
 pub(super) fn configure(app: &mut App) {
     app.init_resource::<WorldThumbnailCapture>()
-        .add_systems(Update, store_world_thumbnails)
+        .add_systems(
+            Update,
+            store_world_thumbnails
+                .run_if(|state: Res<WorldThumbnailCapture>| !state.finished.is_empty()),
+        )
         .add_systems(Last, capture_world_thumbnail.before(FrameCaptureSet));
 }
 
@@ -89,11 +106,12 @@ fn gameplay_capture_allowed(
 }
 
 /// Stores the thumbnails captures have finished.
-fn store_world_thumbnails(state: Res<WorldThumbnailCapture>, worlds: Option<ResMut<LocalWorlds>>) {
-    let finished =
-        std::mem::take(&mut *state.encoded.lock().unwrap_or_else(PoisonError::into_inner));
-    if let Some(mut worlds) = worlds {
-        for (id, image) in finished {
+fn store_world_thumbnails(
+    state: Res<WorldThumbnailCapture>,
+    mut worlds: Option<ResMut<LocalWorlds>>,
+) {
+    for (id, image) in state.finished.try_iter() {
+        if let Some(worlds) = worlds.as_mut() {
             worlds.save_thumbnail(&id, image);
         }
     }
@@ -112,19 +130,19 @@ fn capture_world_thumbnail(
 ) {
     let now = time.elapsed();
     let playing = menu.as_deref().and_then(MenuRuntime::playing_local_world);
+    if playing == state.world.as_deref() && state.next_at.is_none_or(|due| now < due) {
+        return;
+    }
     let allowed = playing.is_some()
         && state.next_at.is_some_and(|due| now >= due)
         && gameplay_capture_allowed(&ui, &player, menu.as_deref(), focus.as_deref());
     let Some(id) = state.due_world(now, playing, allowed) else {
         return;
     };
-    let encoded = Arc::clone(&state.encoded);
+    let encoded = state.encoded.clone();
     capture.request_encoded(move |frame| {
         if let Some(image) = encode_thumbnail(frame) {
-            encoded
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push((id, image));
+            let _ = encoded.send((id, image));
         }
     });
 }

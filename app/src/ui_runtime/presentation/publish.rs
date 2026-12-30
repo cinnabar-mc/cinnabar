@@ -89,6 +89,7 @@ pub(crate) struct PublishExtras<'w, 's> {
     publication: Option<ResMut<'w, client_runtime::publication::PublicationController>>,
     upload_budget: Option<ResMut<'w, render_scene::ChunkUploadBudget>>,
     icons: Local<'s, item_icons::IconFrames>,
+    featured: Local<'s, menu_icons::Featured>,
     /// The runtime revisions the last HUD capture read.
     captured: Local<'s, consumed::ConsumedTicks<2>>,
     /// The runtime revisions the last dressing of the player model read.
@@ -161,6 +162,7 @@ pub(crate) fn prepare_ui_runtime(
         publication,
         upload_budget,
         mut icons,
+        mut featured,
         mut captured,
         mut dressed,
         mut dressed_presentation,
@@ -330,7 +332,7 @@ pub(crate) fn prepare_ui_runtime(
             stream.map(|stream| stream.authority().local_player_ui()),
         )
     };
-    let settings = Arc::clone(&settings_snapshot.0);
+    let settings = &settings_snapshot.0;
     let hide_hud = settings.value(SettingId::HideHud) != 0;
     let death_screen = menu_visible && menu_scene == Some(launcher::menu::MenuScreen::Death);
     let gameplay_hud_enabled = !hide_hud
@@ -409,7 +411,7 @@ pub(crate) fn prepare_ui_runtime(
         .and_then(|stream| observe_paper_doll(stream, &runtime, &player_runtime, &physics));
     let doll_requested = |view: &UiPresentationResource| {
         view.hud_frame()
-            .paper_doll_requested(player_runtime.facts.player_game_mode(), &settings)
+            .paper_doll_requested(player_runtime.facts.player_game_mode(), settings)
     };
     // The hold timer advances even when the player's settings hide the doll.
     let was_requested = doll_requested(&presentation);
@@ -557,6 +559,9 @@ pub(crate) fn prepare_ui_runtime(
         [player_runtime.last_changed(), runtime.last_changed()],
         system_ticks.this_run(),
     );
+    let show_badges = settings.value(SettingId::CinnabarBadges) != 0;
+    let show_names = settings.value(SettingId::IngamePlayerNames) != 0;
+    let show_self = settings.value(SettingId::F5SelfVisuals) != 0;
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_chat_settings_snapshot(settings_snapshot)
     });
@@ -570,14 +575,26 @@ pub(crate) fn prepare_ui_runtime(
         presentation.set_changed();
     }
     let item_icons = capture.icons;
-    let hotbar_cooldowns = cooldowns::hotbar_cooldowns(
-        &mut cooldown_cache,
-        &player_runtime,
-        &runtime,
+    let hotbar_cooldowns = cooldown_cache.read(
         client_world.stream(),
-        &item_use,
-        &melee,
         movement.completed_tick(),
+        [
+            player_runtime.last_changed(),
+            item_use.last_changed(),
+            melee.last_changed(),
+        ],
+        system_ticks.this_run(),
+        |cache, stream, tick| {
+            cooldowns::hotbar_cooldowns(
+                cache,
+                &player_runtime,
+                &runtime,
+                Some(stream),
+                &item_use,
+                &melee,
+                tick,
+            )
+        },
     );
     // Floored feet position and day count for the HUD's position and days-played text. The
     // position changes with every block walked, so it is sampled only while its line may show.
@@ -591,13 +608,11 @@ pub(crate) fn prepare_ui_runtime(
     let thunderstorm = samples.thunder(weather.last_changed(), system_ticks.this_run(), || {
         weather.lightning_level() > 0.0
     });
-    let camera = cameras
-        .single()
-        .ok()
-        .and_then(|(_, transform, projection)| match projection {
-            Projection::Perspective(projection) => Some((transform, projection)),
-            _ => None,
-        });
+    let primary_camera = cameras.single().ok();
+    let camera = primary_camera.and_then(|(_, transform, projection)| match projection {
+        Projection::Perspective(projection) => Some((transform, projection)),
+        _ => None,
+    });
     let ambient_brightness =
         client_world
             .stream()
@@ -668,12 +683,8 @@ pub(crate) fn prepare_ui_runtime(
         );
     }
     client_shell::ui_resources::update(&mut runtime, |runtime| {
-        runtime
-            .session
-            .player_roster
-            .set_show_badges(settings.value(SettingId::CinnabarBadges) != 0)
+        runtime.session.player_roster.set_show_badges(show_badges)
     });
-    let show_names = settings.value(SettingId::IngamePlayerNames) != 0;
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.prepare_nametag_layout(&runtime)
     });
@@ -699,13 +710,12 @@ pub(crate) fn prepare_ui_runtime(
                 .nametag(stream.authority().local_player_runtime_id(), true)
                 .is_some()
         });
-    let show_self_tag = (own_visibility == Some(NametagVisibility::Shown)
-        || annotated_self
-        || settings.value(SettingId::F5SelfVisuals) != 0)
-        && !first_person;
+    let show_self_tag =
+        (own_visibility == Some(NametagVisibility::Shown) || annotated_self || show_self)
+            && !first_person;
     // Name tags draw outside the UI frame, so their bounds and anchors change no frame input.
     let nametag_presentation = presentation.bypass_change_detection();
-    let camera = cameras.single().ok().map(|(_, transform, projection)| {
+    let camera = primary_camera.map(|(_, transform, projection)| {
         samples.camera(*transform, projection.get_clip_from_view())
     });
     let badges = runtime.session.player_roster.has_visible_badges();
@@ -739,17 +749,21 @@ pub(crate) fn prepare_ui_runtime(
                     let Some(actor) = authority.actor(tag.runtime_id()) else {
                         return false;
                     };
-                    let facts =
-                        client_presentation::actor_publication::mod_actor_facts(authority, actor);
-                    if mod_presentation.nametag_visibility(&facts, hud_hidden)
-                        == NametagVisibility::Hidden
-                    {
-                        return false;
-                    }
+                    let player = if has_rules {
+                        let facts = client_presentation::actor_publication::mod_actor_facts(
+                            authority, actor,
+                        );
+                        if mod_presentation.nametag_visibility(&facts, hud_hidden)
+                            == NametagVisibility::Hidden
+                        {
+                            return false;
+                        }
+                        facts.player
+                    } else {
+                        matches!(actor.kind, protocol::ActorKind::Player { .. })
+                    };
                     tag.set_annotation(
-                        mod_presentation
-                            .nametag(tag.runtime_id(), facts.player)
-                            .cloned(),
+                        mod_presentation.nametag(tag.runtime_id(), player).cloned(),
                         nametag_view,
                     );
                 }
@@ -836,7 +850,7 @@ pub(crate) fn prepare_ui_runtime(
     #[cfg(target_arch = "wasm32")]
     let menu_view = None;
     client_shell::ui_resources::update(&mut presentation, |presentation| {
-        menu_icons::sync_view(presentation, menu_view)
+        menu_icons::sync_view(presentation, menu_view, &mut featured)
             | presentation.refresh_scoreboard_owner_names(
                 runtime.scoreboards(),
                 client_world
@@ -879,7 +893,8 @@ fn observe_paper_doll(
     let flag = |flag: ActorFlag| actor_animation::AnimatedActor::flag(actor, flag.wire_value());
     let (sneaking, sprinting) = physics
         .latest_sneak_sprint()
-        .unwrap_or((flag(ActorFlag::Sneaking), flag(ActorFlag::Sprinting)));
+        .unwrap_or_else(|| (flag(ActorFlag::Sneaking), flag(ActorFlag::Sprinting)));
+    let ledger = runtime.inventory_ledger(player_runtime);
     Some(client_ui::ui_runtime::presentation::paper_doll::State {
         sneaking,
         sprinting,
@@ -890,8 +905,7 @@ fn observe_paper_doll(
         gliding: physics.mode() == sim::MovementMode::Gliding || flag(ActorFlag::Gliding),
         emoting: flag(ActorFlag::Emoting) || runtime.emotes().playback().is_some(),
         armor: std::array::from_fn(|slot| {
-            runtime
-                .inventory_ledger(player_runtime)
+            ledger
                 .target_stack(InventoryTarget::Armor(slot as u8))
                 .map_or(0, |stack| stack.network_id)
         }),

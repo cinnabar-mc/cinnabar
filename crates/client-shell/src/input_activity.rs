@@ -323,7 +323,8 @@ pub fn menu_input_due(
         && ui.is_some_and(|ui| {
             !ui.is_changed()
                 && ui.local_player_alive() != Some(false)
-                && ui.input_scene(&player, SceneHost::of(Some(&*menu), &ui)) == Scene::Gameplay
+                && ((*settled && !player.is_changed() && !menu.is_changed())
+                    || ui.input_scene(&player, SceneHost::of(Some(&*menu), &ui)) == Scene::Gameplay)
         });
     !std::mem::replace(&mut *settled, quiet) || !quiet
 }

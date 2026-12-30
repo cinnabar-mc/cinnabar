@@ -32,7 +32,7 @@ impl MenuRuntime {
             visible: self.nav.visible,
             over_world: self.over_world(),
             screen: self.nav.screen,
-            focused_action: self.focus_actions().get(self.nav.focused).copied(),
+            focused_action: self.focus_order().get(self.nav.focused).copied(),
             hovered: self.nav.hovered,
             pressed: self.nav.pressed,
             navigation_focus_visible: self.nav.input_mode.navigation(),

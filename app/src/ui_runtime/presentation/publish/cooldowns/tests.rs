@@ -248,6 +248,42 @@ fn hotbar_publishes_shared_attack_cooldowns_and_expiry() {
 }
 
 #[test]
+fn progress_reuses_only_the_same_tick_inventory_use_melee_and_registry() {
+    let mut stream = WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+        block_network_ids_are_hashes: false,
+    });
+    let mut cache = HotbarCache::default();
+    let mut inputs = [Tick::new(1); 3];
+    let now = Tick::new(9);
+    let mut samples = 0;
+    let mut sample = |_: &mut HotbarCache, _: &WorldStream, _: u64| {
+        samples += 1;
+        [samples as f32; protocol::HOTBAR_SLOT_COUNT as usize]
+    };
+    let mut read = |stream: &WorldStream, tick, inputs| {
+        cache.read(Some(stream), tick, inputs, now, &mut sample)[0]
+    };
+    assert_eq!(read(&stream, 10, inputs), 1.0);
+    assert_eq!(read(&stream, 10, inputs), 1.0);
+    for index in 0..3 {
+        inputs[index] = Tick::new(2);
+        assert_eq!(read(&stream, 10, inputs), index as f32 + 2.0);
+    }
+    assert_eq!(read(&stream, 11, inputs), 5.0);
+    stream.set_item_attack_timings(Arc::new(Default::default()));
+    assert_eq!(read(&stream, 11, inputs), 6.0);
+    inputs[0] = now;
+    assert_eq!(read(&stream, 11, inputs), 7.0);
+    assert_eq!(read(&stream, 11, inputs), 8.0);
+}
+
+#[test]
 fn stable_slots_reuse_even_missing_facts_until_item_or_generation_changes() {
     let mut cache = HotbarCache::default();
     let generation = Arc::new(());

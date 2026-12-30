@@ -91,8 +91,11 @@ impl CompiledComponent {
         {
             return Ok(previous);
         }
-        let (engine, ticker, workers) = execution::engine_with_policy(policy)?;
-        let component = workers.compile(&engine, executable, |engine, bytes| {
+        // Execution mode is determined by the source digest, including for developer WAT.
+        let binary = wat::parse_bytes(executable)?;
+        let asynchronous = !crate::runtime::exports::has_decision_export(&binary)?;
+        let (engine, ticker, workers) = execution::engine_with_policy(policy, asynchronous)?;
+        let component = workers.compile(&engine, &binary, |engine, bytes| {
             Component::new(engine, bytes)
         })?;
         let compiled = Arc::new(Self {

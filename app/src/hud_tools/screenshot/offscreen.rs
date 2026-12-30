@@ -25,30 +25,35 @@ pub(super) fn prepare(
     };
     let Some(mut images) = images else { return };
     if window.visible {
-        if let Some(image) = target.0.take() {
-            for mut camera in &mut cameras {
-                if matches!(&*camera, RenderTarget::Image(output) if output.handle == image) {
-                    *camera = RenderTarget::Window(WindowRef::Primary);
-                }
+        let Some(image) = target.bypass_change_detection().0.take() else {
+            return;
+        };
+        target.set_changed();
+        for mut camera in &mut cameras {
+            if matches!(&*camera, RenderTarget::Image(output) if output.handle == image) {
+                *camera = RenderTarget::Window(WindowRef::Primary);
             }
-            images.remove(image.id());
         }
+        images.remove(image.id());
         return;
     }
     let size = UVec2::new(window.physical_width(), window.physical_height());
     if size.x == 0 || size.y == 0 || cameras.is_empty() {
         return;
     }
-    let image = target.0.get_or_insert_with(|| {
-        images.add(Image::new_target_texture(
+    if target.0.is_none() {
+        target.0 = Some(images.add(Image::new_target_texture(
             size.x,
             size.y,
             render_scene::SCENE_COLOR_FORMAT,
             None,
-        ))
-    });
-    if let Some(mut output) = images.get_mut(&*image)
-        && output.size() != size
+        )));
+    }
+    let image = target.0.as_ref().expect("offscreen target initialized");
+    if images
+        .get(image)
+        .is_some_and(|output| output.size() != size)
+        && let Some(mut output) = images.get_mut(image)
     {
         output.resize(bevy::render::render_resource::Extent3d {
             width: size.x,

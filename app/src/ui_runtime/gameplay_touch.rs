@@ -217,7 +217,9 @@ impl WorldTouchContext<'_, '_> {
     }
 
     fn publish_point(&mut self, point: Option<[f32; 2]>) {
-        if let Some(published) = self.point.as_mut() {
+        if let Some(published) = self.point.as_mut()
+            && published.0 != point
+        {
             published.0 = point;
         }
     }
@@ -255,12 +257,11 @@ pub(crate) fn drive_gameplay_touch_targets(
     mut world_touches: WorldTouchContext,
 ) {
     targets.release_all();
-    // Every event is consumed each frame, so none replays once gameplay regains input.
-    let events: Vec<_> = touch_input
-        .as_deref()
-        .map(|messages| touch_cursor.read(messages).cloned().collect())
-        .unwrap_or_default();
+    let messages = touch_input.as_deref();
     let Some(mut presentation) = presentation.filter(|view| view.touch_controls_enabled()) else {
+        if let Some(messages) = messages {
+            touch_cursor.clear(messages);
+        }
         state.clear();
         world_touches.forget();
         return;
@@ -273,6 +274,9 @@ pub(crate) fn drive_gameplay_touch_targets(
         _ => None,
     };
     let (Some(window), Some(mut player)) = (gameplay, player) else {
+        if let Some(messages) = messages {
+            touch_cursor.clear(messages);
+        }
         state.clear();
         world_touches.forget();
         client_shell::ui_resources::update(&mut presentation, |presentation| {
@@ -297,8 +301,10 @@ pub(crate) fn drive_gameplay_touch_targets(
         cancel_contacts(&mut state, |id| presentation.touch_control_hidden(id));
     }
     let size = [window.width().max(1.0), window.height().max(1.0)];
-    let events: Vec<_> = events
-        .iter()
+    let events: Vec<_> = messages
+        .map(|messages| touch_cursor.read(messages))
+        .into_iter()
+        .flatten()
         .filter(|event| {
             event.phase != TouchPhase::Started
                 || !claimed

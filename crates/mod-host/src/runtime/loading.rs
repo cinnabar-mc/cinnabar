@@ -234,16 +234,23 @@ impl Instance {
         store.data_mut().begin_callback();
         let initial = FRAME_FUEL;
         crate::execution::arm(store, initial, true)?;
-        let instance = crate::execution::complete(pre.instantiate_async(&mut *store))?;
+        let instance = if pre.engine().is_async() {
+            crate::execution::complete(pre.instantiate_async(&mut *store))?
+        } else {
+            pre.instantiate(&mut *store)?
+        };
         let (init, exports) = exports::Exports::find(store, &instance)?;
+        anyhow::ensure!(
+            pre.engine().is_async() || exports.requires_synchronous_frames(),
+            "resumable component needs an asynchronous store"
+        );
         let instantiated = initial - store.get_fuel().unwrap_or(0).min(initial);
         let mut armed = initial;
         if exports.loads_session() {
             armed = LOAD_FUEL;
             crate::execution::arm(store, armed, true)?;
         }
-        crate::execution::complete(init.call_async(&mut *store, ()))?;
-        crate::execution::complete(init.post_return_async(&mut *store))?;
+        exports::call_finished(&init, store, ())?;
         store.data_mut().world.prepare_init_commit();
         store.data_mut().presentation.hold_gui_scale();
         commit(store);
