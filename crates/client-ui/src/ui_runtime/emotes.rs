@@ -352,7 +352,8 @@ fn wrapping_step(from: usize, steps: isize, count: usize) -> usize {
     (from as isize + steps).rem_euclid(count as isize) as usize
 }
 
-/// The slot one step from `from` around the wheel's grid, crossing its empty centre.
+/// The slot one step from `from`: across the grid and its empty centre, or around a server
+/// pack's ring towards the pressed side, straight across from the opposite one.
 fn next_slot(wheel: WheelLayout, from: Option<usize>, step: [i8; 2]) -> usize {
     const CENTRE: [usize; 2] = [1, 1];
     let step = if step[1] != 0 { [0, step[1]] } else { step };
@@ -363,7 +364,14 @@ fn next_slot(wheel: WheelLayout, from: Option<usize>, step: [i8; 2]) -> usize {
             [1, _] => 1,
             _ => 3,
         };
-        return (quarter * count + 2) / 4 % count;
+        let side = (quarter * count + 2) / 4 % count;
+        let Some(from) = from else { return side };
+        let clockwise = (side + count - from) % count;
+        return if clockwise == 0 || clockwise * 2 == count {
+            side
+        } else {
+            wrapping_step(from, if clockwise * 2 < count { 1 } else { -1 }, count)
+        };
     }
     let advance = |cell: [usize; 2]| -> [usize; 2] {
         std::array::from_fn(|axis| {

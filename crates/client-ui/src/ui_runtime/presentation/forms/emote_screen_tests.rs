@@ -315,5 +315,12 @@ fn a_server_packs_own_wheel_keeps_its_slices() {
             Some(EmoteHit::Slot(expected)),
             "{slices} slices"
         );
+        presentation.close_emote_screen();
+        presentation.set_server_ui_pack(&Default::default());
+        assert_eq!(
+            presentation.emote_wheel_layout(),
+            WheelLayout::Tiles,
+            "the old pack's wheel no longer limits the slots"
+        );
     }
 }

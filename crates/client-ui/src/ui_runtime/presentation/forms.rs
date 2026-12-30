@@ -373,6 +373,7 @@ impl UiPresentationRuntime {
         // dimensions, UV metadata, or nine-slice borders used during layout.
         self.screens.hud.invalidate_textures();
         self.screens.containers.pack_changed();
+        self.screens.emote.pack_changed();
         if let Some(settings) = pack
             .screen_settings
             .as_ref()

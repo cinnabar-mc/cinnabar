@@ -285,6 +285,11 @@ impl EmoteScreen {
         self.frame = None;
         self.pointer = None;
     }
+
+    /// Forgets the last wheel's layout, which a new pack may have replaced.
+    pub fn pack_changed(&mut self) {
+        self.wheel = WheelLayout::default();
+    }
 }
 
 /// The slot whose square tile covers `point` in the wheel at `[x, y, width, height]`.

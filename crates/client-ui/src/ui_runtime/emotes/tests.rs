@@ -297,6 +297,11 @@ fn a_four_slot_wheel_never_reaches_the_slots_it_hides() {
         state.handle_action(UiAction::Navigate(step), 0);
         assert_eq!(state.selected_slot(), Some(slot));
     }
+    for (step, slot) in [([1, 0], 1), ([0, -1], 0), ([0, 1], 2)] {
+        state.handle_action(UiAction::Navigate(step), 0);
+        assert_eq!(state.selected_slot(), Some(slot), "vanilla's direct choice");
+    }
+    state.handle_action(UiAction::Navigate([-1, 0]), 0);
     assert_eq!(state.activate_slot(4, 0), None);
     assert!(state.is_open() && state.playback().is_none());
     state.change_emotes();
@@ -306,4 +311,24 @@ fn a_four_slot_wheel_never_reaches_the_slots_it_hides() {
     state.set_wheel_layout(WheelLayout::Tiles);
     state.open();
     assert_eq!(state.activate_slot(4, 0), Some(clips[4]));
+}
+
+#[test]
+fn directions_reach_every_slice_of_a_server_packs_wheel() {
+    for count in 1..=EMOTE_SLOT_COUNT {
+        let wheel = WheelLayout::Slices(count);
+        let mut reached = vec![next_slot(wheel, None, [0, -1])];
+        let mut next = 0;
+        while let Some(from) = reached.get(next).copied() {
+            next += 1;
+            for step in [[0, -1], [1, 0], [0, 1], [-1, 0]] {
+                let slot = next_slot(wheel, Some(from), step);
+                if !reached.contains(&slot) {
+                    reached.push(slot);
+                }
+            }
+        }
+        reached.sort_unstable();
+        assert_eq!(reached, (0..count).collect::<Vec<_>>());
+    }
 }
