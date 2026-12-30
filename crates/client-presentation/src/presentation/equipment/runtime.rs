@@ -15,8 +15,7 @@ use render_model::{
 };
 use render_model::{
     ActorRigGeometry, EntityRigId, RenderBoneTransform, equipment_rig_id, find_geometry_index,
-    geometry_bone_binding_expressions, geometry_bone_names, geometry_bone_pivots,
-    held_sprite_vertices, item_mesh_rig_id, textured_cube_vertices,
+    geometry_bone_names, held_sprite_vertices, item_mesh_rig_id, textured_cube_vertices,
 };
 
 mod alpha;
@@ -29,6 +28,7 @@ mod diagnostics;
 mod dials;
 mod elytra;
 mod external_armor;
+mod folded_armor;
 mod held_block_entities;
 mod java;
 mod maps;
@@ -77,6 +77,7 @@ fn body_bones(names: Vec<Box<str>>) -> BodyBones {
             .position(|name| name.eq_ignore_ascii_case(wanted))
     };
     BodyBones {
+        bends: actor_animation::custom_emotes::worn::bends(&names),
         right_arm: find("rightArm"),
         right_item: find("rightItem"),
         left_item: find("leftItem"),
@@ -112,8 +113,8 @@ pub(super) fn canonical_armor_geometry_identifier(identifier: &str) -> &str {
     }
 }
 
-/// Body bone index per armor bone; `None` where the body lacks it.
-type ArmorBoneMap = Arc<[Option<usize>]>;
+/// Shared by every wearer of one armor model on one body.
+type ArmorBoneMap = Arc<folded_armor::ArmorBones>;
 
 /// Startup sprite and texture placements, with the active and startup block items.
 struct PlacedArtwork {
@@ -136,6 +137,8 @@ struct BodyBoneCaches {
 /// Worn armor models, how they map onto bodies and how far they draw.
 struct WornGeometry {
     armor_geometry: BTreeMap<Box<str>, Option<Arc<ArmorGeometry>>>,
+    /// Models cut for dancing bodies, by the rig they were cut from.
+    folded_armor: BTreeMap<EntityRigId, Option<Arc<ArmorGeometry>>>,
     external_armor: external_armor::ExternalArmor,
     /// By body geometry key and armor rig.
     armor_maps: BTreeMap<(u32, EntityRigId), ArmorBoneMap>,
@@ -394,6 +397,7 @@ impl EquipmentRuntime {
             show_custom_item_models: ui::DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
             worn: WornGeometry {
                 armor_geometry: BTreeMap::new(),
+                folded_armor: BTreeMap::new(),
                 external_armor: external_armor::ExternalArmor::new(catalog.as_deref()),
                 armor_maps: BTreeMap::new(),
                 reaches: BTreeMap::new(),
@@ -682,6 +686,7 @@ impl EquipmentRuntime {
                     .iter()
                     .flat_map(|pack| pack.armor_geometry.values()),
             )
+            .chain(self.worn.folded_armor.values())
             .filter_map(Option::as_ref)
             .find(|geometry| geometry.rig == rig)
             .map(|geometry| geometry.names.as_slice())
@@ -730,15 +735,7 @@ impl EquipmentRuntime {
         let entry = find_geometry_index(&self.assets, identifier)
             .or_else(|| find_geometry_index(&self.assets, canonical))
             .and_then(|index| {
-                Some(Arc::new(ArmorGeometry {
-                    rig: equipment_rig_id(index),
-                    names: geometry_bone_names(&self.assets, index as usize)?,
-                    pivots: geometry_bone_pivots(&self.assets, index as usize)?,
-                    binding_expressions: geometry_bone_binding_expressions(
-                        &self.assets,
-                        index as usize,
-                    )?,
-                }))
+                ArmorGeometry::from_catalog(&self.assets, index, equipment_rig_id(index))
             });
         self.worn
             .armor_geometry

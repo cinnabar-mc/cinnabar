@@ -37,6 +37,7 @@ mod device_poll;
 pub mod device_settings;
 
 mod entity_shadow_render;
+mod extraction;
 pub use entity_shadow_render::EntityShadowRenderPlugin;
 mod far_terrain;
 pub use far_terrain::FarTerrainRenderPlugin;

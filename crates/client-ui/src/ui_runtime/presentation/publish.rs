@@ -189,7 +189,7 @@ pub fn capture_hud_frame(
     changed |= store(&mut frame.attack_indicator_charge, Some(1.0));
     changed |= inventory_icons_changed
         && (runtime.inventory_open()
-            || presentation.mod_ui().has_experience_modal()
+            || presentation.mod_ui().experience_modal_open()
             || presentation.inventory_preparation_needed(player_runtime, runtime));
     // Logging only; no frame reads it.
     observations::note_diagnostics(runtime, presentation);

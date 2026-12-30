@@ -236,7 +236,7 @@ impl MolangVariables {
     }
 
     /// The assigned value of variable `slot`, if any.
-    pub(super) fn variable(&self, slot: usize) -> Option<MolangValue> {
+    pub(crate) fn variable(&self, slot: usize) -> Option<MolangValue> {
         self.read(Place::Variable(slot))
     }
 
@@ -502,6 +502,9 @@ impl MolangVariables {
 
     /// Unassigns every temporary; only slots assigned since the last clear are visited.
     pub(crate) fn clear_temporaries(&mut self) {
+        if self.buffers.live_temps.is_empty() {
+            return;
+        }
         #[cfg(test)]
         super::selection_work::record(|work| work.reset += self.buffers.live_temps.len());
         let mut live = std::mem::take(&mut self.buffers.live_temps);

@@ -63,7 +63,7 @@ impl Fixture {
             depth,
             render_scene::SCENE_COLOR_FORMAT,
             &self.device,
-            &self.queue,
+            |buffer, bytes| self.queue.write_buffer(buffer, 0, bytes),
             &self.cache,
         );
     }

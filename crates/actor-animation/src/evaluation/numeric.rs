@@ -102,6 +102,7 @@ impl Program {
         this: f32,
         budget: &mut EvalBudget<'_>,
         stack: &mut Vec<MolangValue>,
+        validated: Option<&Inputs>,
     ) -> Result<Outcome, EvalError> {
         let mut temps = [0.0; TEMP_COUNT];
         let mut live = 0u32;
@@ -131,9 +132,10 @@ impl Program {
                 Source::This => this,
                 Source::Variable(slot) => variables.numeric_variable(slot).unwrap(),
                 Source::LoadTemp(slot) => temps[usize::from(slot)],
-                Source::Query(symbol, binding) => {
-                    evaluator.bound_query(symbol, Some(binding), &[]).number()
-                }
+                Source::Query(symbol, binding) => validated
+                    .and_then(|inputs| inputs.validated_query(evaluator, symbol))
+                    .unwrap_or_else(|| evaluator.bound_query(symbol, Some(binding), &[]))
+                    .number(),
                 Source::Lane(index) => lanes[usize::from(index)],
             };
             pc += 1;

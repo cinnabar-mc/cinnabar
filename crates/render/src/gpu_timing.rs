@@ -24,7 +24,7 @@ mod nodes;
 mod overdraw;
 mod pass;
 #[cfg(any(target_os = "windows", test))]
-mod queue_pacing;
+pub(crate) mod queue_pacing;
 pub(crate) mod readback;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -123,6 +123,17 @@ const DRAW_SPANS: u32 = 448;
 const SLOT_SPANS: u32 = PASS_SPANS + DRAW_SPANS;
 const SLOT_BYTES: u64 = SLOT_SPANS as u64 * 2 * TIMESTAMP_BYTES;
 const TIMESTAMP_BYTES: u64 = 8;
+
+/// The used prefix ends at the last pass pair unless the separate draw region is populated.
+fn readback_bytes(passes: u32, draws: u32) -> u64 {
+    let end = if draws == 0 {
+        passes
+    } else {
+        PASS_SPANS + draws
+    };
+    u64::from(end) * 2 * TIMESTAMP_BYTES
+}
+
 const NO_SLOT: u32 = u32::MAX;
 const NO_SPAN: u32 = u32::MAX;
 const NOT_RECORDED: u64 = u64::MAX;
@@ -202,6 +213,23 @@ pub(crate) fn splits_opaque_pass(world: &World) -> bool {
     world.contains_resource::<categories::CategoryProfiling>()
 }
 
+/// Bevy prepares this pipeline only for views that run the pass, which include SDR image targets.
+/// Check before opening a marker pair.
+fn separate_tonemapping(
+    view: bevy::render::renderer::ViewQuery<
+        bevy::prelude::Has<bevy::core_pipeline::tonemapping::ViewTonemappingPipeline>,
+    >,
+) -> bool {
+    view.into_inner()
+}
+
+/// An absent or disabled FXAA component should cost no pass markers.
+fn fxaa_enabled(
+    view: bevy::render::renderer::ViewQuery<Option<&bevy::anti_alias::fxaa::Fxaa>>,
+) -> bool {
+    view.into_inner().is_some_and(|settings| settings.enabled)
+}
+
 /// Adds markers to stock post-processing systems while keeping their schedule boundaries.
 fn install_builtin_timing(world: &mut World) {
     if world.contains_resource::<categories::CategoryProfiling>()
@@ -223,11 +251,14 @@ fn install_builtin_timing(world: &mut World) {
                     tonemapping,
                     Some(RuntimeStage::GpuTonemapping),
                     "Tonemapping",
-                ),
+                )
+                .run_if(separate_tonemapping),
             ),
             (
                 fxaa.into_system_set().intern(),
-                profiled(fxaa, Some(RuntimeStage::GpuFxaa), "Fxaa").after(tonemapping),
+                profiled(fxaa, Some(RuntimeStage::GpuFxaa), "Fxaa")
+                    .run_if(fxaa_enabled)
+                    .after(tonemapping),
             ),
         ] {
             if schedule
@@ -289,13 +320,18 @@ fn begin_coarse_graph(world: &World, mut context: RenderContext) {
 
 /// Copies completed pass and draw queries into this frame's nonblocking readback slot.
 fn encode_readback(world: &World, mut context: RenderContext) {
-    if let Some(timestamps) = world.get_resource::<GpuTimestamps>()
-        && (timestamps.frame.slot.load(Ordering::Acquire) != NO_SLOT
-            || timestamps
-                .slots
-                .iter()
-                .any(|slot| slot.state.load(Ordering::Acquire) == WRITTEN))
-    {
+    let Some(timestamps) = world.get_resource::<GpuTimestamps>() else {
+        return;
+    };
+    let frame = &timestamps.frame;
+    let current = frame.slot.load(Ordering::Acquire) != NO_SLOT
+        && (frame.passes.load(Ordering::Relaxed) != 0 || frame.draws.load(Ordering::Relaxed) != 0);
+    let completed = cfg!(target_os = "macos")
+        && timestamps
+            .slots
+            .iter()
+            .any(|slot| slot.state.load(Ordering::Acquire) == WRITTEN);
+    if current || completed {
         timestamps.encode_readback(context.command_encoder());
     }
 }
@@ -552,7 +588,11 @@ impl GpuTimestamps {
         if self.pass_detail {
             return self.open_pass(stage).map(|span| (span, true));
         }
-        if self.frame.started.swap(true, Ordering::AcqRel) {
+        // The root bracket normally owns this span already. Only contenders for the first
+        // marker need to modify the shared cache line.
+        if self.frame.started.load(Ordering::Acquire)
+            || self.frame.started.swap(true, Ordering::AcqRel)
+        {
             return None;
         }
         let span = self.open_pass(RuntimeStage::GpuFrame)?;
@@ -599,7 +639,12 @@ impl GpuTimestamps {
             match slot.state.load(Ordering::Acquire) {
                 PENDING | WRITTEN | RESOLVED => break,
                 // A lost device destroys mapped buffers; that readback counts as failed.
-                MAPPED if let Ok(bytes) = slot.buffer.slice(..).get_mapped_range() => {
+                MAPPED
+                    if let Ok(bytes) = slot
+                        .buffer
+                        .slice(..readback_bytes(slot.passes, slot.draws))
+                        .get_mapped_range() =>
+                {
                     if let Some(health) = &mut self.health {
                         health.readback();
                     }
@@ -742,7 +787,13 @@ impl GpuTimestamps {
             );
         }
         let target = &self.slots[slot];
-        encoder.copy_buffer_to_buffer(&self.resolve, 0, &target.buffer, 0, SLOT_BYTES);
+        encoder.copy_buffer_to_buffer(
+            &self.resolve,
+            0,
+            &target.buffer,
+            0,
+            readback_bytes(passes, draws),
+        );
     }
 
     /// Maps submitted copies and retains Metal query slots until their writing submission completes.
@@ -794,9 +845,10 @@ fn map_readback(target: &ReadbackSlot, completion: &crate::device_poll::FrameWor
     target.state.store(PENDING, Ordering::Relaxed);
     let state = target.state.clone();
     let buffer = target.buffer.clone();
+    let bytes = readback_bytes(target.passes, target.draws);
     completion.after_submit(move || {
         buffer
-            .slice(..)
+            .slice(..bytes)
             .map_async(wgpu::MapMode::Read, move |result| {
                 state.store(
                     if result.is_ok() { MAPPED } else { FAILED },
@@ -871,7 +923,10 @@ fn request_gpu_frame_readback(
     timestamps: Option<ResMut<GpuTimestamps>>,
     completion: crate::device_poll::FrameCompletion,
 ) {
-    if let Some(mut timestamps) = timestamps {
+    if let Some(mut timestamps) = timestamps
+        // Metal can also have older resolved slots waiting to be mapped.
+        && (cfg!(target_os = "macos") || timestamps.frame.slot.load(Ordering::Acquire) != NO_SLOT)
+    {
         timestamps.request_readback(&completion.work());
     }
 }

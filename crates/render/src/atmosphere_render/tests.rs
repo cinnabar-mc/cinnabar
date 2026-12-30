@@ -336,7 +336,55 @@ fn prepare_uniforms(world: &mut bevy::prelude::World) -> [u32; 2] {
 }
 
 #[test]
+fn sky_queue_reuses_a_resized_target_and_replaces_hdr_and_msaa_keys() {
+    use bevy::prelude::{DetectChanges, Entity, Msaa};
+    use bevy::render::view::ExtractedView;
+    let (mut app, _) = crate::queue_review_support::app();
+    let world = app.world_mut();
+    world.init_resource::<super::AtmospherePipeline>();
+    world.run_system_once(super::init_atmosphere_gpu).unwrap();
+    let mut queue = Schedule::default();
+    queue.add_systems(super::queue_atmosphere);
+    let entity = world
+        .query::<(Entity, &ExtractedView)>()
+        .single(world)
+        .unwrap()
+        .0;
+    queue.run(world);
+    let original = world.resource::<AtmosphereGpu>().pipelines.clone();
+    assert_eq!(original.len(), super::SKY_VARIANTS.len());
+    world.clear_trackers();
+    world.get_mut::<ExtractedView>(entity).unwrap().viewport.z += 32;
+    queue.run(world);
+    assert!(!world.resource_ref::<AtmosphereGpu>().is_changed());
+    assert!(world.resource::<AtmosphereGpu>().pipelines == original);
+    for (msaa, format) in [
+        (Msaa::Off, render_scene::SCENE_COLOR_FORMAT),
+        (Msaa::Off, render_scene::SCENE_HDR_FORMAT),
+        (Msaa::Sample4, render_scene::SCENE_HDR_FORMAT),
+    ] {
+        *world.get_mut::<Msaa>(entity).unwrap() = msaa;
+        world
+            .get_mut::<ExtractedView>(entity)
+            .unwrap()
+            .target_format = format;
+        queue.run(world);
+        let pipelines = &world.resource::<AtmosphereGpu>().pipelines;
+        assert_eq!(pipelines.len(), super::SKY_VARIANTS.len());
+        assert!(
+            pipelines
+                .keys()
+                .all(|key| key.msaa == msaa && key.format == format)
+        );
+    }
+    world.entity_mut(entity).remove::<ExtractedView>();
+    queue.run(world);
+    assert!(world.resource::<AtmosphereGpu>().pipelines.is_empty());
+}
+
+#[test]
 fn uniform_preparation_writes_only_changed_bytes() {
+    use bevy::prelude::DetectChanges;
     let mut app = app_with_noop_render_sub_app();
     app.add_plugins(ChunkRenderPlugin::new(1));
     app.finish();
@@ -349,7 +397,16 @@ fn uniform_preparation_writes_only_changed_bytes() {
     let settings = render_scene::SkyboxSettings::default();
     world.insert_resource(settings);
     world.insert_resource(render_scene::AtmosphereFrame::default());
-    assert_eq!(prepare_uniforms(world), [1, 1]);
+    let mut schedule = Schedule::default();
+    schedule.add_systems(super::prepare_atmosphere_uniform);
+    schedule.run(world);
+    assert_eq!(world.resource::<AtmosphereGpu>().uniform_writes, [1, 1]);
+    world.clear_trackers();
+    schedule.run(world);
+    assert!(!world.resource_ref::<AtmosphereGpu>().is_changed());
+    world.insert_resource(settings);
+    schedule.run(world);
+    assert!(!world.resource_ref::<AtmosphereGpu>().is_changed());
     assert_eq!(prepare_uniforms(world), [1, 1]);
 
     world.insert_resource(
@@ -365,6 +422,8 @@ fn uniform_preparation_writes_only_changed_bytes() {
     assert_eq!(prepare_uniforms(world), [2, 3]);
 
     // A recreated GPU resource starts from its initial buffer contents and must write again.
+    schedule.run(world);
     world.run_system_once(super::init_atmosphere_gpu).unwrap();
-    assert_eq!(prepare_uniforms(world), [1, 1]);
+    schedule.run(world);
+    assert_eq!(world.resource::<AtmosphereGpu>().uniform_writes, [1, 1]);
 }

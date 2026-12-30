@@ -52,8 +52,11 @@ constant; longer tracks span the clip duration with strictly increasing times.
 Non-looping clips hold their final pose.
 
 Classic cuboid skins receive render-only elbows, wrists, knees, ankles and a
-lower torso. Cropped UVs, clothing, face layers and held-item anchors follow the
-joints. All clips share the prepared rig. Contact correction uses visible body
+lower torso. Cropped UVs, clothing, face layers, worn armor and held-item anchors
+follow the joints. Armor is cut once per model, at the standard player's joints;
+rotated cubes stay whole and polygon meshes stay on their own bone. The HUD and
+inventory player models still draw uncut armor. All clips share
+the prepared rig. Contact correction uses visible body
 pieces and is shared with attachments, while preserving authored vertical root
 motion for hops and jumps. Unsupported authored models keep their original mesh.
 Unusual proportions and native/Marketplace animation parity remain incomplete.

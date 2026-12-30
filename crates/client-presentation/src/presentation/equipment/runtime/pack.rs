@@ -461,6 +461,9 @@ impl EquipmentRuntime {
         self.rigs
             .selected
             .retain(|rig| !render_model::is_pack_equipment_rig_id(*rig));
+        self.worn
+            .folded_armor
+            .retain(|armor, _| !render_model::is_pack_equipment_rig_id(*armor));
         self.worn.armor_maps.retain(|(body, armor), _| {
             !render_model::is_pack_equipment_rig_id(*armor) && !is_pack_body_key(*body)
         });
@@ -590,29 +593,14 @@ impl EquipmentRuntime {
         let from_pack = find_geometry_index(&pack.assets, identifier)
             .or_else(|| find_geometry_index(&pack.assets, canonical))
             .and_then(|index| {
-                Some(Arc::new(ArmorGeometry {
-                    rig: render_model::pack_equipment_rig_id(index),
-                    names: geometry_bone_names(&pack.assets, index as usize)?,
-                    pivots: geometry_bone_pivots(&pack.assets, index as usize)?,
-                    binding_expressions: geometry_bone_binding_expressions(
-                        &pack.assets,
-                        index as usize,
-                    )?,
-                }))
+                let rig = render_model::pack_equipment_rig_id(index);
+                ArmorGeometry::from_catalog(&pack.assets, index, rig)
             });
         let entry = from_pack.or_else(|| {
             find_geometry_index(vanilla, identifier)
                 .or_else(|| find_geometry_index(vanilla, canonical))
                 .and_then(|index| {
-                    Some(Arc::new(ArmorGeometry {
-                        rig: equipment_rig_id(index),
-                        names: geometry_bone_names(vanilla, index as usize)?,
-                        pivots: geometry_bone_pivots(vanilla, index as usize)?,
-                        binding_expressions: geometry_bone_binding_expressions(
-                            vanilla,
-                            index as usize,
-                        )?,
-                    }))
+                    ArmorGeometry::from_catalog(vanilla, index, equipment_rig_id(index))
                 })
         });
         pack.armor_geometry.insert(identifier.into(), entry.clone());

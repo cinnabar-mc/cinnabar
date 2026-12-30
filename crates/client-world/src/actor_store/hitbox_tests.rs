@@ -9,6 +9,51 @@ use crate::timing::Presented;
 
 mod budget;
 
+/// Live motion may skip settled interpolation, while pick prediction always executes every step.
+#[test]
+fn settled_ticks_and_restarted_motion_match_predicted_boxes_and_revisions() {
+    let mut store = store_with(0.0, vec![hitbox_compound(&[RAISED])]);
+    store.apply(1, 2, spawn(9, 90));
+    store.set_breathing_liquids(&[(8, false)]);
+    let revision = store.actors.revision(8).unwrap();
+    store.set_breathing_liquids(&[(8, false)]);
+    assert_eq!(store.actors.revision(8), Some(revision));
+    store.set_breathing_liquids(&[(8, true)]);
+    assert_ne!(store.actors.revision(8), Some(revision));
+    for (sequence, height) in [(3, 66.125), (4, 62.875)] {
+        let other = store.actors.revision(9);
+        store.apply(1, sequence, super::tests::network_move(8, height, false));
+        assert_eq!(store.actors.revision(9), other);
+        for ticks in [1, 2, 1, 4] {
+            let before = [8, 9].map(|id| store.actors.revision(id));
+            store.predict_remote_motion(ticks);
+            let predicted = store.pick_pose(8).unwrap();
+            let corners =
+                |(min, max): ([f32; 3], [f32; 3])| [min, max].map(|p| p.map(f32::to_bits));
+            let expected: Vec<_> = store
+                .get(8)
+                .unwrap()
+                .hit_boxes_at_pose(predicted)
+                .map(corners)
+                .collect();
+            store.advance_interpolation_frame(ticks);
+            let live = store.get(8).unwrap();
+            assert_eq!(
+                live.position.map(f32::to_bits),
+                predicted.position.map(f32::to_bits)
+            );
+            assert_eq!(live.hit_boxes().map(corners).collect::<Vec<_>>(), expected);
+            for (id, old) in [8, 9].into_iter().zip(before) {
+                assert_ne!(store.actors.revision(id), old);
+            }
+        }
+        assert_eq!(
+            store.get(8).unwrap().current_native_position()[1].to_bits(),
+            height.to_bits()
+        );
+    }
+}
+
 #[test]
 fn current_and_predicted_custom_boxes_keep_the_exact_network_origin() {
     let entry = ([-0.01, 0.0, -0.01], [0.01, 0.02, 0.01], [0.0; 3]);

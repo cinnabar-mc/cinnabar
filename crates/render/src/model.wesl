@@ -4,7 +4,7 @@ import render::chunk_bindings::{
     animation_frames,
     clock, model_templates, model_templates_length, geometry_streams, atmosphere,
 };
-import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, material_uv_flags, texture_model_uv, texture_gradient_scale, material_vertex_shade, material_uses_overlay_mask, material_mask_varyings, material_mask_reference};
+import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, material_uv_flags, terrain_texture_address, material_vertex_shade, material_uses_overlay_mask, material_mask_varyings, material_mask_reference};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 import render::biome_tint::blended_biome_tint_gamma;
 import render::lighting::{light_ao_factor, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_linear, terrain_light_levels};
@@ -583,23 +583,23 @@ fn sample_ref(texture_ref: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> 
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
     if (page == 0u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_0, 0));
-        return textureSampleGrad(terrain_gamma_page_0, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_0, texture_ref, uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_0, model_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 1u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_1, 0));
-        return textureSampleGrad(terrain_gamma_page_1, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_1, texture_ref, uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_1, model_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 2u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_2, 0));
-        return textureSampleGrad(terrain_gamma_page_2, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_2, texture_ref, uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_2, model_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 3u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_3, 0));
-        return textureSampleGrad(terrain_gamma_page_3, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_3, texture_ref, uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_3, model_sampler, address.uv, layer, address.dx, address.dy);
     }
-    let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_4, 0));
-    return textureSampleGrad(terrain_gamma_page_4, model_sampler, texture_model_uv(texture_ref, uv), layer, dx * scale, dy * scale);
+    let address = terrain_texture_address(terrain_gamma_page_4, texture_ref, uv, dx, dy, false);
+    return textureSampleGrad(terrain_gamma_page_4, model_sampler, address.uv, layer, address.dx, address.dy);
 }
 
 // Bamboo's atlas rectangle includes replicated border texels. Other model UVs retain their addressing.
@@ -610,23 +610,23 @@ fn sample_model_ref(in: VertexOutput, texture_ref: u32, dx: vec2<f32>, dy: vec2<
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
     if (page == 0u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_0, 0));
-        return textureSampleGrad(terrain_gamma_page_0, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_0, texture_ref, in.uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_0, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 1u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_1, 0));
-        return textureSampleGrad(terrain_gamma_page_1, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_1, texture_ref, in.uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_1, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 2u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_2, 0));
-        return textureSampleGrad(terrain_gamma_page_2, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_2, texture_ref, in.uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_2, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 3u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_3, 0));
-        return textureSampleGrad(terrain_gamma_page_3, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_3, texture_ref, in.uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_3, block_sampler, address.uv, layer, address.dx, address.dy);
     }
-    let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_4, 0));
-    return textureSampleGrad(terrain_gamma_page_4, block_sampler, texture_model_uv(texture_ref, in.uv), layer, dx * scale, dy * scale);
+    let address = terrain_texture_address(terrain_gamma_page_4, texture_ref, in.uv, dx, dy, false);
+    return textureSampleGrad(terrain_gamma_page_4, block_sampler, address.uv, layer, address.dx, address.dy);
 }
 
 // Coverage shares the authored UV rectangle and gradients for the source image with color.
@@ -640,25 +640,24 @@ sampled: vec4<f32>, @if(ALPHA_TO_COVERAGE)
 repeat_uv: bool) -> CutoutSample {
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
-    let coordinate = texture_model_uv(texture_ref, uv);
     if (page == 0u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_0, 0));
-        return cutout_alpha_array(terrain_gamma_page_0, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
+        let address = terrain_texture_address(terrain_gamma_page_0, texture_ref, uv, dx, dy, false);
+        return cutout_alpha_array(terrain_gamma_page_0, address.uv, layer, address.dx, address.dy, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
     }
     if (page == 1u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_1, 0));
-        return cutout_alpha_array(terrain_gamma_page_1, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
+        let address = terrain_texture_address(terrain_gamma_page_1, texture_ref, uv, dx, dy, false);
+        return cutout_alpha_array(terrain_gamma_page_1, address.uv, layer, address.dx, address.dy, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
     }
     if (page == 2u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_2, 0));
-        return cutout_alpha_array(terrain_gamma_page_2, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
+        let address = terrain_texture_address(terrain_gamma_page_2, texture_ref, uv, dx, dy, false);
+        return cutout_alpha_array(terrain_gamma_page_2, address.uv, layer, address.dx, address.dy, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
     }
     if (page == 3u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_3, 0));
-        return cutout_alpha_array(terrain_gamma_page_3, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
+        let address = terrain_texture_address(terrain_gamma_page_3, texture_ref, uv, dx, dy, false);
+        return cutout_alpha_array(terrain_gamma_page_3, address.uv, layer, address.dx, address.dy, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
     }
-    let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_4, 0));
-    return cutout_alpha_array(terrain_gamma_page_4, coordinate, layer, dx * scale, dy * scale, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
+    let address = terrain_texture_address(terrain_gamma_page_4, texture_ref, uv, dx, dy, false);
+    return cutout_alpha_array(terrain_gamma_page_4, address.uv, layer, address.dx, address.dy, sampled, repeat_uv, MODEL_ALPHA_THRESHOLD);
 }
 
 // Repeating quads read the neighbouring tile across a seam; single-tile quads stop at their edge.

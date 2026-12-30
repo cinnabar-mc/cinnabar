@@ -94,6 +94,8 @@ impl UiPresentationRuntime {
                 inventory_preparation_revision: Default::default(),
                 hud_cache: Default::default(),
                 hud_painted: [false; 2],
+                toast_animation: None,
+                modal_animation: None,
                 hud_renderers: Default::default(),
                 hud_vignette: Default::default(),
                 label_metrics: None,
@@ -103,8 +105,10 @@ impl UiPresentationRuntime {
             nametags: NametagPresentation {
                 nametag_anchors: Vec::new(),
                 nametag_local_actor: None,
+                published_style: None,
                 nametag_atlas: nametag_atlas::NametagAtlas::default(),
                 nametag_bounds: Default::default(),
+                quads: Default::default(),
                 primitive_text: primitive_shapes::PrimitiveTextRasterizer::default(),
             },
             preview: PlayerPreviewState {

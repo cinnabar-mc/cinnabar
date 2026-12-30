@@ -48,7 +48,7 @@ impl CompositeBindings {
         group
     }
 
-    /// The sparse pass reads only the retained HUD and its occupancy mask.
+    /// The sparse pass gets its coverage from instance vertices.
     pub(super) fn sparse(
         &mut self,
         device: &RenderDevice,
@@ -60,14 +60,8 @@ impl CompositeBindings {
         {
             return group.clone();
         }
-        let group = device.create_bind_group(
-            "sparse HUD",
-            layout,
-            &BindGroupEntries::with_indices((
-                (0, layer),
-                (TILE_BINDING, self.tiles().as_entire_binding()),
-            )),
-        );
+        let group =
+            device.create_bind_group("sparse HUD", layout, &BindGroupEntries::single(layer));
         self.sparse = Some((layout.id(), group.clone()));
         group
     }

@@ -485,6 +485,7 @@ pub(in crate::chunk) fn retain_indirect_views<T>(
 pub(in crate::chunk) fn prepare_chunk_indirect_batches(
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
+    staging: Option<Res<crate::upload_staging::BufferUploadStaging>>,
     allocations: Query<&GpuChunkAllocation>,
     biome_tints: Res<ChunkBiomeTints>,
     frame_probe: Res<ActiveFrameProbe>,
@@ -584,6 +585,7 @@ pub(in crate::chunk) fn prepare_chunk_indirect_batches(
             &mut arena,
             &render_device,
             &render_queue,
+            staging.as_deref(),
             &all_commands,
         )
         .is_err()

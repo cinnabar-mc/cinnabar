@@ -172,12 +172,10 @@ pub(crate) fn prepare_actor_bind_group(
     // Clear even on a reused frame. A pipeline or a whole phase may be unavailable this time.
     gpu.submitted.clear();
     gpu.submitted.resize_with(gpu.spans.len(), Default::default);
-    let (Some(view_binding), Some(view_buffer), Some(vertices), Some(spans), Some(artwork)) = (
-        view_uniforms.uniforms.binding(),
+    let (Some(view_buffer), Some(vertices), Some(spans)) = (
         view_uniforms.uniforms.buffer(),
         gpu.geometry_vertices.buffer(),
         gpu.geometry_spans.buffer(),
-        ArtworkBindings::new(&render_device, &pipeline_cache, &pipeline, gpu),
     ) else {
         gpu.bind_group = None;
         return;
@@ -185,17 +183,16 @@ pub(crate) fn prepare_actor_bind_group(
     let buffers = [view_buffer.id(), vertices.id(), spans.id()];
     let frame_stale = gpu.bind_group.is_none() || gpu.bound_buffers != Some(buffers);
     let player_stale = gpu.artwork.player_bind_group.is_none();
-    if !frame_stale
-        && !player_stale
-        && gpu
-            .artwork
-            .pages
-            .iter()
-            .flatten()
-            .all(|page| page.bind_group.is_some())
-    {
+    if !frame_stale && !player_stale && !gpu.artwork.pages_dirty {
         return;
     }
+    let (Some(view_binding), Some(artwork)) = (
+        view_uniforms.uniforms.binding(),
+        ArtworkBindings::new(&render_device, &pipeline_cache, &pipeline, gpu),
+    ) else {
+        gpu.bind_group = None;
+        return;
+    };
     let built = gpu_allocation::checked(&render_device, "actor bindings", 0, || {
         let frame_group = frame_stale.then(|| {
             render_device.create_bind_group(
@@ -280,6 +277,7 @@ pub(crate) fn prepare_actor_bind_group(
     {
         page.bind_group = Some(group);
     }
+    gpu.artwork.pages_dirty = false;
 }
 
 /// Resource preparation still runs behind opaque screens. A suppressed world pass
