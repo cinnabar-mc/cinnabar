@@ -17,7 +17,7 @@ mod visibility;
 #[cfg(test)]
 pub(crate) use visibility::{take_memo_hits, without_memo};
 
-use motion_endpoint::{MotionEndpoint, MotionEndpointState};
+use motion_endpoint::MotionEndpointState;
 pub use schedule::PacedSample;
 pub use schedule::lod::{AnimationLod, AnimationWork};
 
@@ -515,6 +515,7 @@ pub(crate) struct FrameSamplingCache {
     compositions: composition::Compositions,
     mask: Vec<[u8; 3]>,
     mapped: Vec<tick::WeightedClip>,
+    replay: [clips::Replay; 2],
     /// Whether completed layers read live frame inputs, indexed by idle or moving.
     layer_dependencies: [Option<bool>; 2],
     retained: Option<retained::Sample>,
@@ -709,58 +710,51 @@ pub(super) fn carry_motion_history(
 }
 
 impl MotionPoses {
+    /// Reuses both sampled buffers. Only channels outside the live motion mask
+    /// return to their respective tick endpoints, including the rotation frame.
     fn sample(
         &self,
         current: &mut [pose::LocalDelta],
-        sampled_previous: &[pose::LocalDelta],
+        mut previous: pose::PoseBuffer,
         mask: Option<&[[u8; 3]]>,
     ) -> pose::PoseBuffer {
-        let mut previous = pose::PoseBuffer::copy_of(&self.previous);
-        for (
-            (((((sample, completed), previous), sampled_previous), sampled_mask), current_mask),
-            previous_mask,
-        ) in current
+        let channels = current
             .iter_mut()
             .zip(&self.current)
             .zip(previous.iter_mut())
-            .zip(sampled_previous)
+            .zip(&self.previous)
             .zip(mask.unwrap_or(&self.mask))
             .zip(&self.mask)
-            .zip(&self.previous_mask)
+            .zip(&self.previous_mask);
+        let covered = channels.len();
+        for (
+            (((((sample, completed), prior), baseline), sampled_mask), current_mask),
+            previous_mask,
+        ) in channels
         {
-            // Both endpoints compose their newly sampled attack delta.
-            previous.legacy_swing = sampled_previous.legacy_swing;
-            for (axis, bits) in sampled_mask.iter().enumerate() {
-                let bits = bits | current_mask[axis] | previous_mask[axis];
-                if bits & motion_sampling::TRANSLATION != 0 {
-                    previous.translation[axis] = sampled_previous.translation[axis];
-                } else {
+            let mut combined = 0;
+            for axis in 0..3 {
+                let bits = sampled_mask[axis] | current_mask[axis] | previous_mask[axis];
+                combined |= bits;
+                if bits & motion_sampling::TRANSLATION == 0 {
+                    prior.translation[axis] = baseline.translation[axis];
                     sample.translation[axis] = completed.translation[axis];
                 }
-                if bits & motion_sampling::ROTATION != 0 {
-                    previous.rotation[axis] = sampled_previous.rotation[axis];
-                } else {
+                if bits & motion_sampling::ROTATION == 0 {
+                    prior.rotation[axis] = baseline.rotation[axis];
                     sample.rotation[axis] = completed.rotation[axis];
                 }
-                if bits & motion_sampling::SCALE != 0 {
-                    previous.scale[axis] = sampled_previous.scale[axis];
-                } else {
+                if bits & motion_sampling::SCALE == 0 {
+                    prior.scale[axis] = baseline.scale[axis];
                     sample.scale[axis] = completed.scale[axis];
                 }
             }
-            if sampled_mask
-                .iter()
-                .zip(current_mask)
-                .zip(previous_mask)
-                .any(|((sampled, current), previous)| {
-                    (sampled | current | previous) & motion_sampling::ROTATION_FRAME != 0
-                })
-            {
-                previous.rotation_relative_to_entity = sampled_previous.rotation_relative_to_entity;
-            } else {
+            if combined & motion_sampling::ROTATION_FRAME == 0 {
+                prior.rotation_relative_to_entity = baseline.rotation_relative_to_entity;
                 sample.rotation_relative_to_entity = completed.rotation_relative_to_entity;
             }
         }
+        previous.restore_tail(covered, &self.previous);
         previous
     }
 }

@@ -28,11 +28,10 @@ impl PoseBuffer {
         Self(local)
     }
 
-    /// Seeds an endpoint from retained channels without allocating a history clone.
-    pub(crate) fn copy_of(source: &[LocalDelta]) -> Self {
-        let mut local = take();
-        local.extend_from_slice(source);
-        Self(local)
+    /// Keeps the sampled prefix and restores bones outside the shared mask span.
+    pub(crate) fn restore_tail(&mut self, covered: usize, completed: &[LocalDelta]) {
+        self.0.truncate(covered);
+        self.0.extend_from_slice(&completed[covered..]);
     }
 
     /// Transfers storage into a completed tick that must retain its own history.

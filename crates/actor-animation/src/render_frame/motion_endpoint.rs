@@ -24,7 +24,7 @@ pub(crate) struct MotionEndpointState {
 pub(super) struct MotionEndpoint<'a> {
     pub evaluator: evaluation::Evaluator<'a>,
     pub variables: evaluation::variables::frame::FrameVariableLease<'a>,
-    pub clips: Cow<'a, [tick::WeightedClip]>,
+    pub clips: &'a [tick::WeightedClip],
     pub scale: Option<[f32; 4]>,
 }
 
@@ -46,6 +46,7 @@ impl MotionEndpointState {
         publish: bool,
         budget: &mut EvalBudget<'_>,
         scratch: &'a mut evaluation::variables::frame::FrameVariables,
+        replay: &'a mut clips::Replay,
     ) -> Result<MotionEndpoint<'a>, EvalError> {
         let evaluator = evaluation::Evaluator {
             context: &self.context,
@@ -119,12 +120,12 @@ impl MotionEndpointState {
                 self.sampling.as_deref(),
                 false,
                 budget,
+                replay,
             )?
-            .into()
         } else {
             self.journal.apply(&mut variables)?;
             self.server_effects.apply(&mut variables)?;
-            Cow::Borrowed(self.clips.as_slice())
+            self.clips.as_slice()
         };
         Ok(MotionEndpoint {
             evaluator,

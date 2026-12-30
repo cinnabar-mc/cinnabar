@@ -1,5 +1,7 @@
 use super::*;
 
+mod combat;
+
 /// Two independently tinted layers; only the second reads the frame fraction.
 fn fixture() -> (ActorAnimationStore, TestActor) {
     let actor = TestActor::default();

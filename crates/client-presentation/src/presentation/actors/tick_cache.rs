@@ -161,16 +161,17 @@ impl PoseConversions {
         runtime_id: u64,
         sources: [&Arc<[actor_animation::BoneTransform]>; 2],
     ) -> Option<[RenderPose; 2]> {
-        if let Some(known) = self.sampled.get_mut(&runtime_id)
+        let mut known = self.sampled.get_mut(&runtime_id);
+        if let Some(known) = known.as_deref_mut()
             && Arc::ptr_eq(&known.sources[0], sources[0])
             && Arc::ptr_eq(&known.sources[1], sources[1])
         {
             known.used = self.frame;
             return Some(known.bones.clone());
         }
-        let known = self.sampled.get(&runtime_id);
         let convert = |source: &Arc<[actor_animation::BoneTransform]>| {
             known
+                .as_deref()
                 .and_then(|known| {
                     let index = known
                         .sources
@@ -188,14 +189,16 @@ impl PoseConversions {
             convert(previous)?
         };
         let bones = [previous_bones, current_bones];
-        self.sampled.insert(
-            runtime_id,
-            SampledPose {
-                sources: sources.map(Arc::clone),
-                bones: bones.clone(),
-                used: self.frame,
-            },
-        );
+        let next = SampledPose {
+            sources: sources.map(Arc::clone),
+            bones: bones.clone(),
+            used: self.frame,
+        };
+        if let Some(known) = known {
+            *known = next;
+        } else {
+            self.sampled.insert(runtime_id, next);
+        }
         Some(bones)
     }
 

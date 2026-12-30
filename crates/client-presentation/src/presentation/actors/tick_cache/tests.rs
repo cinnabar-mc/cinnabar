@@ -18,6 +18,31 @@ const PLAYER: u64 = 2;
 const MOB: u64 = 3;
 
 #[test]
+fn shared_sampled_endpoints_convert_once_and_survive_a_failed_replacement() {
+    let mut poses = PoseConversions::default();
+    let source: Arc<[_]> = Arc::from([actor_animation::BoneTransform::default()]);
+    let original = poses.convert_sampled(PLAYER, [&source, &source]).unwrap();
+    assert!(Arc::ptr_eq(&original[0], &original[1]));
+    let mut changed = source.clone();
+    Arc::make_mut(&mut changed)[0].translation_scale[0] = 16.0;
+    let next = poses.convert_sampled(PLAYER, [&source, &changed]).unwrap();
+    assert!(Arc::ptr_eq(&next[0], &original[0]));
+    assert_eq!(next[1][0].translation_scale[0], 1.0);
+    let mut invalid = changed.clone();
+    Arc::make_mut(&mut invalid)[0].rotation[0] = f32::NAN;
+    assert!(
+        poses
+            .convert_sampled(PLAYER, [&invalid, &changed])
+            .is_none()
+    );
+    let before = test_alloc::thread_allocations();
+    let repeated = poses.convert_sampled(PLAYER, [&source, &changed]).unwrap();
+    assert_eq!(test_alloc::thread_allocations(), before);
+    assert!(Arc::ptr_eq(&next[0], &repeated[0]));
+    assert!(Arc::ptr_eq(&next[1], &repeated[1]));
+}
+
+#[test]
 fn unevaluated_animated_pose_is_not_published() {
     let mut world = world();
     let artwork = ActorArtworkPages::default();

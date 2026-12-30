@@ -152,7 +152,7 @@ pub(crate) fn admit_frame_bounds(
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
 ) -> bool {
     use actor_animation::actor_culling_bounds;
-    use render_model::actor_rig_submission_is_visible;
+    use render_model::actor_bounds_are_visible;
 
     if view.is_none() {
         return true;
@@ -162,8 +162,8 @@ pub(crate) fn admit_frame_bounds(
         return false;
     }
     let scale = presentation.submission.culling_scale();
-    let mut visible = actor_rig_submission_is_visible(&presentation.submission, view);
     let mut bounds = presentation.submission.culling_bounds;
+    let mut visible = actor_bounds_are_visible(feet, scale, bounds, view);
     for layer in rig.skin_layers {
         let Some(selected) = layer.geometry.visible_bounds else {
             presentation.submission.culling_bounds = bounds;
@@ -172,8 +172,7 @@ pub(crate) fn admit_frame_bounds(
         let selected = presentation
             .model_frame
             .culling_bounds(actor_culling_bounds(selected, actor, scale));
-        presentation.submission.culling_bounds = selected;
-        visible |= actor_rig_submission_is_visible(&presentation.submission, view);
+        visible = visible || actor_bounds_are_visible(feet, scale, selected, view);
         bounds = bounds.union(selected);
     }
     presentation.submission.culling_bounds = bounds;
@@ -207,8 +206,7 @@ pub(crate) fn admit_frame_bounds(
         let selected = presentation
             .model_frame
             .culling_bounds(actor_culling_bounds(selected, actor, scale));
-        presentation.submission.culling_bounds = selected;
-        visible |= actor_rig_submission_is_visible(&presentation.submission, view);
+        visible = visible || actor_bounds_are_visible(feet, scale, selected, view);
         bounds = bounds.union(selected);
     }
     presentation.submission.culling_bounds = bounds;

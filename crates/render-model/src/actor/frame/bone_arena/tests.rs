@@ -70,6 +70,30 @@ fn submission(runtime_id: u64, bones: usize) -> ActorRigSubmission {
 }
 
 #[test]
+fn non_finite_bones_take_precedence_over_missing_geometry_and_leave_no_matrices() {
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 1).unwrap();
+    let mut builder = ActorRigFrameBuilder::new([geometry]).unwrap();
+    let mut invalid = submission(1, 2);
+    Arc::make_mut(&mut invalid.input.current_bones)[1].axis_scale[3] = f32::NAN;
+    let mut missing = submission(2, 2);
+    missing.input.rig = EntityRigId(99);
+    Arc::make_mut(&mut missing.input.previous_bones)[0].rotation[1] = f32::INFINITY;
+    for _ in 0..2 {
+        let frame = builder.build(
+            0.5,
+            None,
+            [invalid.clone(), missing.clone(), submission(3, 2)],
+        );
+        assert_eq!(frame.rejects.non_finite_pose, 2);
+        assert_eq!(frame.rejects.missing_geometry, 0);
+        assert_eq!(frame.previous_bones.len(), 2);
+        assert_eq!(frame.current_bones.len(), 2);
+        assert_eq!(frame.manifest[0].identity.runtime_id, 3);
+    }
+}
+
+#[test]
 fn actor_pose_accepts_models_above_the_player_skin_bone_limit() {
     let count = assets::MAX_SKIN_GEOMETRY_BONES + 1;
     let geometry = ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], count)

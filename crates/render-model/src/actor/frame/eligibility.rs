@@ -53,9 +53,8 @@ pub(super) fn validate_input(submission: &ActorRigSubmission) -> Result<(), Reje
     Ok(())
 }
 
-/// Resolves exactly the geometry and finite pose admitted by the normal rig builder. A pose
-/// whose matrices `matrices` already holds for the resolved geometry is known finite and is not
-/// rescanned; rejections keep their order either way.
+/// Resolves a geometry for matrix validation. Callers validate both poses while
+/// building or checking their matrices, so a drawable rig needs no preliminary scan.
 pub(super) fn geometry<'a>(
     geometries: &'a BTreeMap<EntityRigId, ActorRigGeometry>,
     matrices: &PoseMatrixCache,
@@ -74,6 +73,16 @@ pub(super) fn geometry<'a>(
         ActorRigRoute::Diagnostic => Some(DIAGNOSTIC_RIG_ID),
         ActorRigRoute::NoDraw => None,
     };
+    let rejection = match id {
+        None => Rejection::NoDraw,
+        Some(id) => match geometries.get(&id) {
+            Some(geometry) if geometry.bones_used() <= previous.len() => return Ok((id, geometry)),
+            Some(_) => Rejection::Geometry,
+            None => Rejection::MissingGeometry,
+        },
+    };
+    // A non-finite input takes precedence over a geometry rejection, even
+    // though this submission won't reach the matrix builder.
     let finite = |pose: &Arc<[RenderBoneTransform]>| {
         id.is_some_and(|id| matrices.holds_finite(pose, id))
             || pose.iter().all(|bone| bone.is_finite())
@@ -81,12 +90,5 @@ pub(super) fn geometry<'a>(
     if !finite(previous) || (!Arc::ptr_eq(previous, current) && !finite(current)) {
         return Err(Rejection::Pose);
     }
-    let Some(id) = id else {
-        return Err(Rejection::NoDraw);
-    };
-    let geometry = geometries.get(&id).ok_or(Rejection::MissingGeometry)?;
-    if geometry.bones_used() > previous.len() {
-        return Err(Rejection::Geometry);
-    }
-    Ok((id, geometry))
+    Err(rejection)
 }

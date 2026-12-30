@@ -7,6 +7,8 @@ pub(super) struct Revision {
     pub stamp: u64,
     pub presentation: PresentationRevision,
     pub due: bool,
+    /// A due camera-capable pose can switch between full and masked endpoint replay.
+    pub camera_replay: Option<bool>,
 }
 
 /// Tick and controller identities are implicit in the owning completed frame.
@@ -55,7 +57,17 @@ impl Key {
 
     /// Within the remote sampling interval, only camera readers distinguish the tick endpoint.
     fn accepts(&self, previous: &Self, camera_read: bool, evaluator: &Evaluator<'_>) -> bool {
-        if self == previous {
+        // Due draws still sample a changing clock. A turn alone cannot change
+        // a result whose executed expressions did not read the view.
+        let exact = Self {
+            camera: if camera_read {
+                self.camera
+            } else {
+                previous.camera
+            },
+            ..*self
+        };
+        if exact == *previous {
             return true;
         }
         if self.revision.is_some_and(|revision| revision.due) {
@@ -87,13 +99,15 @@ impl Key {
             0.0035
         };
         let elapsed = (alpha - previous_alpha) * ANIMATION_TICK_SECONDS;
-        let camera_key = if camera_read { self } else { previous };
         elapsed < interval
             && Self {
                 alpha: previous.alpha,
-                at_camera_tick: camera_key.at_camera_tick,
-                camera: camera_key.camera,
-                ..*self
+                at_camera_tick: if camera_read {
+                    self.at_camera_tick
+                } else {
+                    previous.at_camera_tick
+                },
+                ..exact
             } == *previous
     }
 
@@ -260,7 +274,9 @@ impl Sample {
         self.valid
             && self.key.is_some_and(|key| {
                 key.idle_life_tick.is_some()
-                    && key.revision.is_some_and(|revision| revision.stamp == stamp)
+                    && key.revision.is_some_and(|revision| {
+                        revision.stamp == stamp && revision.camera_replay.is_none()
+                    })
             })
     }
 

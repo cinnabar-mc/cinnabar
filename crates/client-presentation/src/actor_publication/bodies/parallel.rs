@@ -62,9 +62,6 @@ pub(super) fn publish(
             } else {
                 None
             };
-            if let Some(skin) = &skin {
-                remote_skin_layers.insert(id, skin.clone());
-            }
             let admission_rig = emote_geometry::skin_layer_snapshot(
                 rig,
                 None,
@@ -80,6 +77,9 @@ pub(super) fn publish(
             ) && !equipment_in_view
             {
                 continue;
+            }
+            if let Some(skin) = skin {
+                remote_skin_layers.insert(id, skin);
             }
         }
         preparation::register_player_skin(

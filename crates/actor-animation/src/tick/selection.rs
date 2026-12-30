@@ -39,6 +39,7 @@ pub(crate) fn replay(
     variables: &mut MolangVariables,
     controllers: &[ControllerState],
     input: Input<'_>,
+    clips: Vec<WeightedClip>,
     budget: &mut EvalBudget<'_>,
 ) -> Result<Vec<WeightedClip>, EvalError> {
     select_with(
@@ -46,7 +47,7 @@ pub(crate) fn replay(
         variables,
         controller::Controllers::replay(controllers),
         input,
-        Vec::new(),
+        clips,
         budget,
     )
 }

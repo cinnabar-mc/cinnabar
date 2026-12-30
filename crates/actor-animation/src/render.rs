@@ -139,9 +139,22 @@ pub(super) struct LayerSkeleton {
 impl LayerSkeleton {
     /// Missing channels retain their rest transforms.
     pub(super) fn compose(&self, local: &[pose::LocalDelta]) -> Option<Vec<BoneTransform>> {
-        self.composition.compose(&self.bones, |index| {
-            local.get(index).copied().unwrap_or_default()
-        })
+        let mut pose = vec![BoneTransform::default(); self.bones.len()];
+        self.compose_into(local, &mut pose)?;
+        Some(pose)
+    }
+
+    /// Writes a sampled layer directly into the frame's shared model allocation.
+    pub(super) fn compose_into(
+        &self,
+        local: &[pose::LocalDelta],
+        pose: &mut [BoneTransform],
+    ) -> Option<()> {
+        self.composition.compose_into(
+            &self.bones,
+            |index| local.get(index).copied().unwrap_or_default(),
+            pose,
+        )
     }
 
     /// The skeleton's bones and their lowercase names.

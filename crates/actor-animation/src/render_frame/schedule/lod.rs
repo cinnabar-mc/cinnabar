@@ -233,7 +233,12 @@ impl ActorRenderFrame<'_> {
             AnimationTier::LowFrequency => pacing.work.low_frequency += 1,
         }
         if subject.urgent {
-            return exact;
+            // Keep the snapshot for exact validation without holding an action
+            // or advancing the cadence used after the player leaves the crosshair.
+            return match request {
+                layers::Request::Remote(stamp) => layers::Request::Paced(Some(stamp)),
+                _ => exact,
+            };
         }
         let remote = match request {
             layers::Request::Remote(revision) => Some(revision),

@@ -4,7 +4,7 @@ use {
     simulation_clock::TICK_DURATION as ACTOR_TICK_DURATION,
 };
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) enum Basis {
     Direct,
     Controller,
