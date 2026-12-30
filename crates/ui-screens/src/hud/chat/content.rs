@@ -162,7 +162,7 @@ pub(super) fn preserve_mapped_settings(
                 .lookup(&reference.namespace, &reference.name)
                 .cloned()
         {
-            preserve_scoped_settings(catalog, &mut control, &mut pending);
+            preserve_scoped_settings(catalog, &mut control, &mut pending, false);
             catalog.insert(control);
         }
     }
@@ -172,6 +172,7 @@ fn preserve_scoped_settings(
     catalog: &Catalog,
     control: &mut RawControl,
     pending: &mut Vec<ControlRef>,
+    inline: bool,
 ) {
     for reference in [
         control.base.as_deref(),
@@ -195,9 +196,9 @@ fn preserve_scoped_settings(
             keep_host_settings(rule);
         }
     }
-    apply_settings_vars(control, Some(catalog));
+    apply_settings_vars(control, Some((catalog, inline)));
     for child in &mut control.children {
-        preserve_scoped_settings(catalog, child, pending);
+        preserve_scoped_settings(catalog, child, pending, true);
     }
 }
 
@@ -209,10 +210,10 @@ pub(super) fn preserve_chat_settings_vars(control: &mut RawControl) {
     }
 }
 
-fn apply_settings_vars(control: &mut RawControl, catalog: Option<&Catalog>) {
+fn apply_settings_vars(control: &mut RawControl, scope: Option<(&Catalog, bool)>) {
     let set = |control: &mut RawControl, name: &str, value: &str| {
-        if catalog.is_none_or(|catalog| {
-            inherited_property(catalog, control, name).is_some_and(Value::is_number)
+        if scope.is_none_or(|(catalog, inline)| {
+            inherited_property(catalog, control, name, inline).is_some_and(Value::is_number)
         }) {
             control
                 .props
@@ -239,10 +240,13 @@ fn inherited_property<'a>(
     catalog: &'a Catalog,
     mut control: &'a RawControl,
     name: &str,
+    mut inline: bool,
 ) -> Option<&'a Value> {
     let mut seen = BTreeSet::new();
     loop {
-        if let Some(value) = control.props.get(name) {
+        if let Some(value) = control.props.get(name)
+            && !(inline && value.is_null())
+        {
             return Some(value);
         }
         let reference = ControlRef::parse(control.base.as_deref()?, &control.owner_ns);
@@ -251,6 +255,7 @@ fn inherited_property<'a>(
             return None;
         }
         control = catalog.lookup(&reference.namespace, &reference.name)?;
+        inline = false;
     }
 }
 

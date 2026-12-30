@@ -486,7 +486,7 @@ fn mapped_hud_chat_rows_keep_saved_settings() {
                 "variables":[{"requires":true,"$chat_line_spacing":2.0}]},
             "shared":{"type":"panel","alpha":0.5,"propagate_alpha":true},
             "base_row@hud.shared":{"controls":[
-                {"chat_background@hud.shared":{"$chat_background_opacity":0.9}},
+                {"chat_background@hud.shared":{"alpha":null,"$chat_background_opacity":0.9}},
                 {"chat_text@hud.message_label":{}}
             ]},
             "message_label":{"type":"label","text":"$message",
