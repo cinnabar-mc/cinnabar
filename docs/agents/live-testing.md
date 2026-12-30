@@ -347,7 +347,7 @@ same-binary control for chunk-streaming comparisons.
 `CINNABAR_CPU_CORES=<n>` sizes every thread pool (rayon, Bevy task pools, world workers, mod
 compiles, panel loads) as on a machine with `n` logical processors, at most the real count, to
 check pool starvation on low-core laptops. It does not limit the cores the OS schedules on.
-`CINNABAR_COMPILE_WORKERS=<n>` sets the pipeline compile workers, at most the logical processors.
+`CINNABAR_COMPILE_WORKERS=<n>` sets the pipeline compile workers, at most the logical processors (four on Android).
 A software-rendered client that starts for screenshots compiles its shaders sooner with more; they
 would compete with frames in play.
 

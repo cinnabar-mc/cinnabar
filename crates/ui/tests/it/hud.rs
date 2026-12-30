@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ui::{
-    BoundedStat, HudStore, HudViewRole, MAX_TOASTS, TOAST_DISPLAY_MILLIS, TOAST_SLIDE_IN_MILLIS,
-    TOAST_SLIDE_OUT_MILLIS, TitleDurations, Toast,
+    BoundedStat, HudStore, HudViewRole, MAX_TOASTS, StandingToast, TOAST_DISPLAY_MILLIS,
+    TOAST_SLIDE_IN_MILLIS, TOAST_SLIDE_OUT_MILLIS, TitleDurations, Toast,
 };
 
 #[test]
@@ -291,6 +291,26 @@ fn cleared_toasts_leave_the_screen_and_the_queue() {
 
     hud.push_toast(toast("Later", 3, 2_100));
     assert_eq!(hud.showing_toast(2_100).unwrap().title, "Later");
+}
+
+/// A server toast that still waits for the standing one to slide out never took its place.
+#[test]
+fn clearing_a_waiting_toast_leaves_the_standing_one_on_screen() {
+    let mut hud = HudStore::default();
+    hud.stand_toast(StandingToast {
+        id: 1,
+        title: Arc::from("Request"),
+        message: Arc::from(""),
+        press: None,
+        since_millis: 0,
+        until_millis: 60_000,
+    });
+    hud.push_toast(Toast::new(Arc::from("Server"), Arc::from(""), 1, 5_000));
+    assert!(hud.toasts()[0].started_millis > 5_200);
+
+    hud.clear_toasts(5_200);
+    let shown = hud.showing_toast(5_200).unwrap();
+    assert_eq!((shown.title, shown.slide), ("Request", 1.0));
 }
 
 #[test]
