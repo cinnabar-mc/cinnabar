@@ -29,6 +29,9 @@ mod use_progress_tests;
 #[path = "published_tests/liquid_pick.rs"]
 mod liquid_pick_tests;
 
+#[path = "published_tests/offhand_idle.rs"]
+mod offhand_idle_tests;
+
 #[path = "published_tests/riptide.rs"]
 mod riptide_tests;
 

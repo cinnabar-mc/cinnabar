@@ -102,6 +102,7 @@ pub(super) fn observe(
         selection,
         inventory_revision,
         air_use,
+        context.block_use.holds_off_offhand(),
     );
     let selection =
         context
@@ -193,7 +194,7 @@ pub(super) fn observe(
         press_consumed: before_flush
             || press_pending
             || attack_holds_off(&context.melee, now_millis, runtime.pulse_pending())
-            || context.block_use.holds_off_air_use(hand),
+            || context.block_use.press_consumed(),
         target_takes_use: context.press_target.block_takes_press(movement),
     };
     if let Some(reason) = runtime.press_drop_reason(&frame) {

@@ -10,14 +10,19 @@ pub fn may_use_on_block(traits: ItemTraits, item: &str, block: &str) -> bool {
         block,
         "grass_block" | "dirt" | "coarse_dirt" | "dirt_with_roots"
     );
-    let wood = ["_log", "_wood", "_stem", "_hyphae", "bamboo_block"]
+    let wood = ["_log", "_wood", "_hyphae"]
         .iter()
-        .any(|suffix| block.ends_with(suffix));
+        .any(|suffix| block.ends_with(suffix))
+        || matches!(block, "bamboo_block" | "crimson_stem" | "warped_stem");
+    let waxed = block.starts_with("waxed_");
+    let weathered = ["exposed_", "weathered_", "oxidized_"]
+        .iter()
+        .any(|prefix| block.starts_with(prefix));
     item.ends_with(SPAWN_EGG_SUFFIX)
         || is_boat_item(item)
         || traits.contains(ItemTraits::FLINT_AND_STEEL)
         || traits.contains(ItemTraits::AXE)
-            && (block.contains("copper") || wood && !block.starts_with("stripped_"))
+            && (waxed || weathered || wood && !block.starts_with("stripped_"))
         || traits.contains(ItemTraits::HOE) && (soil || block == "grass_path")
         || traits.contains(ItemTraits::SHOVEL)
             && (soil || matches!(block, "podzol" | "mycelium") || block.ends_with("campfire"))
@@ -27,7 +32,13 @@ pub fn may_use_on_block(traits: ItemTraits, item: &str, block: &str) -> bool {
             "bone_meal" | "fire_charge" | "armor_stand" | "painting" => true,
             "end_crystal" => matches!(block, "obsidian" | "bedrock"),
             "ender_eye" => block == "end_portal_frame",
-            "honeycomb" => block.contains("copper"),
+            "honeycomb" => {
+                !waxed
+                    && !block.ends_with("copper_ore")
+                    && block != "raw_copper_block"
+                    && (block.contains("copper") || block.ends_with("lightning_rod"))
+            }
+            "compass" | "lodestone_compass" => block == "lodestone",
             name if name.ends_with("minecart") => block.ends_with("rail"),
             _ => {
                 item == GLASS_BOTTLE_IDENTIFIER
@@ -54,6 +65,15 @@ mod tests {
             (ItemTraits::HOE, "iron_hoe", "dirt", true),
             (ItemTraits::HOE, "iron_hoe", "farmland", false),
             (ItemTraits::SHOVEL, "iron_shovel", "grass_block", true),
+            (ItemTraits::AXE, "iron_axe", "warped_stem", true),
+            (ItemTraits::AXE, "iron_axe", "mushroom_stem", false),
+            (ItemTraits::AXE, "iron_axe", "copper_ore", false),
+            (ItemTraits::AXE, "iron_axe", "exposed_cut_copper", true),
+            (ItemTraits::AXE, "iron_axe", "waxed_lightning_rod", true),
+            (none, "honeycomb", "lightning_rod", true),
+            (none, "honeycomb", "waxed_copper", false),
+            (none, "honeycomb", "deepslate_copper_ore", false),
+            (none, "compass", "lodestone", true),
             (none, "bone_meal", "wheat", true),
             (none, "pig_spawn_egg", "stone", true),
             (none, "oak_boat", "water", true),

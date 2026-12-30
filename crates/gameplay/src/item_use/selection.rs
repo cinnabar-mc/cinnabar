@@ -439,6 +439,7 @@ impl ItemUseRuntime {
     }
 
     /// Keeps the active hand across a pending gesture without starting from a speculative stack.
+    /// `offhand_waits` leaves a new use to the main hand.
     pub fn air_selection(
         &self,
         player: &PlayerState,
@@ -446,6 +447,7 @@ impl ItemUseRuntime {
         selection: Option<FrozenMiningSelection>,
         revision: Option<u64>,
         primary: Option<AirUse>,
+        offhand_waits: bool,
     ) -> (
         ItemUseHand,
         Option<FrozenMiningSelection>,
@@ -456,7 +458,9 @@ impl ItemUseRuntime {
         if self.using_offhand() && player.inventory.ledger().offhand_pending() {
             return (ItemUseHand::Offhand, None, None, None, None);
         }
-        match self.secondary_air_use(player, world, selection.as_ref(), primary) {
+        let secondary = (self.using_offhand() || !offhand_waits)
+            .then(|| self.secondary_air_use(player, world, selection.as_ref(), primary));
+        match secondary.flatten() {
             Some((stack, epoch, action)) => {
                 // Server-owned menu items can consume a click even without a local action.
                 let main_miss =

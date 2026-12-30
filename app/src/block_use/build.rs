@@ -375,6 +375,9 @@ pub(crate) fn advance(
         *swings = before_swing;
         return false;
     }
+    if trigger == ItemUseTrigger::PlayerInput && resolved.server_decides {
+        runtime.hold_off_offhand();
+    }
     if trigger == ItemUseTrigger::SimulationTick && resolved.outcome == LocalUse::Nothing {
         runtime.record_failed_repeat(tick, target);
     }

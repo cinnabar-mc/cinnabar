@@ -52,6 +52,7 @@ fn offhand_draw_and_charge_follow_the_same_predictions_as_attacks() {
             main.selection,
             main.inventory_revision,
             main.air_use,
+            false,
         );
         assert_eq!(hand, protocol::ItemUseHand::Offhand);
         UseFrame {

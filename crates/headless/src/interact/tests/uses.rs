@@ -803,3 +803,43 @@ fn an_axe_keeps_the_off_hand_from_placing_only_where_it_may_act() -> Result<()> 
     }
     Ok(())
 }
+
+/// The off hand does not throw either while the server decides, and the main hand's air click
+/// still goes out.
+#[test]
+fn an_axe_keeps_the_off_hand_from_throwing_only_where_it_may_act() -> Result<()> {
+    use ItemUseAction::{ClickAir, ClickBlock};
+    for (clicked, expected) in [
+        (
+            "minecraft:oak_log",
+            vec![(ClickBlock, HELD), (ClickAir, HELD)],
+        ),
+        (
+            "minecraft:stone",
+            vec![(ClickBlock, HELD), (ClickAir, HELD), (ClickAir, 3)],
+        ),
+    ] {
+        let mut rig = rig(
+            1,
+            vec![
+                entry(HELD, "minecraft:iron_axe", None),
+                entry(LEFT, "minecraft:water_bucket", None),
+                entry(3, "minecraft:snowball", None),
+            ],
+        )?;
+        let air = protocol::NetworkItemStack::empty().block_runtime_id;
+        hold(&mut rig, (HELD, air), (3, air));
+        rig.place(clicked, [0, 1, 2])?;
+        rig.face(0., 0.)?;
+        rig.press("key.use")?;
+        let uses: Vec<_> = rig
+            .step(5)?
+            .iter()
+            .filter_map(observe_transaction)
+            .filter_map(|sent| sent.item_use().cloned())
+            .map(|used| (used.action, used.item.network_id))
+            .collect();
+        assert_eq!(uses, expected, "{clicked}");
+    }
+    Ok(())
+}
