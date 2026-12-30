@@ -267,6 +267,9 @@ jobs:
           node-version: '24'
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
+        with:
+          lane: browser-ci
+          cargo-outputs: wasm32-unknown-unknown/debug
       - name: Check browser crates and JavaScript edges
         run: cargo run -p devtool --locked -- check-web
 

@@ -169,16 +169,15 @@ save caches; PR and tag runs restore them. Go workflows use `stable`, with the
 resolved compiler version included in cache keys. Go uses the same restore/save
 ownership, without timestamp restoration.
 
-Preflight and the Go tests build a few Rust programs, so they restore the small `preflight-ci`
-and `go-fixtures-ci` lanes that `ci-cache.yml` saves, not the whole workspace's cache.
+`ci-cache.yml` warms small Rust caches for preflight (`preflight-ci`), Go fixtures
+(`go-fixtures-ci`) and the browser check (`browser-ci`). The browser cache keeps the
+native dependencies of `devtool` and the WebAssembly outputs of `check-web`. Keep the
+warmer in sync with the libraries it checks. Every browser job runs the JavaScript suites.
 
-CI buckets live in the shared GitHub cache, which evicts least recently used entries
-past 10 GB. Each bucket has a budget in `.github/actions/build-cache/budgets.json`,
-the budgets must fit the limit together, and a save deletes its bucket's old entry
-first, then deletes the new one and fails, with a job summary line, if it is over
-budget. The JSON-UI editor site has its own bucket. Release buckets, used once a day,
-would be the first evicted there, so `package.yml` stores them as workflow artifacts
-instead, kept for three days with their own budgets; CI artifact buckets are kept for seven.
+`.github/actions/build-cache/budgets.json` sets each bucket's size limit and storage.
+The shared GitHub cache must fit all its buckets and their replacements within 10 GB.
+Workflow artifacts keep CI caches for seven days and release caches for three. An
+over-budget artifact fails the save before upload, leaving the previous cache available.
 A save warns from 90% of its budget. A failed Rust or Go save in `ci.yml` or `ci-cache.yml` fails
 its job on every platform: fix it, never mask it. Only the `perf-ci`, `package.yml` and
 `jsonui-editor-pages.yml` saves are best-effort, so they can fail without failing their job.
