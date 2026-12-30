@@ -36,18 +36,28 @@ enum AnimationTier {
 }
 
 impl AnimationTier {
-    /// Absolute slots avoid drift from late frames. Each id keeps its phase across ticks.
-    fn slot(self, id: u64, lod: &AnimationLod) -> u64 {
-        let hz = match self {
-            Self::High => lod.refresh.map_or(120.0, |rate| {
-                (f64::from(rate.millihertz()) / 1_000.0).clamp(60.0, 144.0)
+    /// Samples per second. The high tier follows the display, or assumes a fast one.
+    fn hertz(self, lod: &AnimationLod) -> f64 {
+        match self {
+            Self::High => lod.refresh.map_or(240.0, |rate| {
+                (f64::from(rate.millihertz()) / 1_000.0).max(60.0)
             }),
             Self::Medium => 30.0,
             Self::LowFrequency => 12.0,
-        };
+        }
+    }
+
+    /// Whether a draw this soon after the last may hold its pose. Near the refresh rate, jitter
+    /// puts two draws in one high slot, and holding the second would repeat a refresh.
+    fn may_hold(self, elapsed: Duration, lod: &AnimationLod) -> bool {
+        self != Self::High || elapsed.as_secs_f64() * self.hertz(lod) < 0.5
+    }
+
+    /// Absolute slots avoid drift from late frames. Each id keeps its phase across ticks.
+    fn slot(self, id: u64, lod: &AnimationLod) -> u64 {
         // Centre each phase away from slot edges so rounding frame times to ns cannot skip a draw.
         let phase = ((id.wrapping_mul(ID_SPREAD) >> 48) as f64 + 0.5) / 65_536.0;
-        (lod.now.as_secs_f64() * hz + phase) as u64
+        (lod.now.as_secs_f64() * self.hertz(lod) + phase) as u64
     }
 }
 
@@ -135,8 +145,11 @@ pub(in super::super) struct Pacing {
 #[derive(Clone, Copy, Debug)]
 pub(in super::super) struct Paced {
     frame: u64,
+    now: Duration,
     slot: u64,
     tier: AnimationTier,
+    /// High always samples new ticks and snapshots. Other tiers can draw the new tick's pose pair.
+    fresh: Option<(u64, Option<u64>)>,
     state: u64,
     /// The actor snapshot and rig revisions behind `state`; absent when snapshots are untracked.
     source: Option<(u64, rig_map::Stamp)>,
@@ -219,7 +232,9 @@ impl ActorRenderFrame<'_> {
             AnimationTier::Medium => pacing.work.medium += 1,
             AnimationTier::LowFrequency => pacing.work.low_frequency += 1,
         }
-        // Movement alone keeps the slot. A new tick replaces the held pose with its new endpoints.
+        if subject.urgent {
+            return exact;
+        }
         let remote = match request {
             layers::Request::Remote(revision) => Some(revision),
             _ => None,
@@ -233,8 +248,10 @@ impl ActorRenderFrame<'_> {
         let drawn = Paced {
             java: request == layers::Request::Java,
             frame: pacing.lod.frame,
+            now: pacing.lod.now,
             slot: tier.slot(id, &pacing.lod),
             tier,
+            fresh: (tier == AnimationTier::High).then_some((state.completed_tick, remote)),
             state: known.map_or_else(digest, |last| last.state),
             source,
         };
@@ -244,9 +261,11 @@ impl ActorRenderFrame<'_> {
         if paced.replace(drawn).is_some_and(|last| {
             last.frame.wrapping_add(1) == drawn.frame
                 && last.java == drawn.java
+                && last.fresh == drawn.fresh
                 && last.state == drawn.state
                 && last.tier == drawn.tier
                 && last.slot == drawn.slot
+                && tier.may_hold(drawn.now.saturating_sub(last.now), &pacing.lod)
         }) {
             pacing.work.held += 1;
             return if drawn.java {

@@ -210,20 +210,17 @@ fn walkers(
 }
 
 #[test]
-fn installed_armored_sprinter_holds_a_swinging_pose_without_replaying_molang() {
+fn installed_armored_sprinter_holds_a_nearby_pose_without_replaying_molang() {
     use protocol_ids::{ActorDataKey, ActorFlag};
 
-    let Some(assets) = crate::test_support::installed_entity_assets("paced player combat") else {
+    let Some(assets) = crate::test_support::installed_entity_assets("paced armored player") else {
         return;
     };
     let (mut store, mut actors) = walkers(assets, &[1]);
-    store.start_swing(1, ACTOR_SWING_TICKS, ACTOR_SWING_TICKS);
     for _ in 0..3 {
         let actor = actors.get_mut(&1).unwrap();
         actor.previous_position = actor.position;
         actor.position[0] += 0.25;
-        actor.status.hurt_time = 3;
-        actor.status.overlay_alpha = 0.5;
         actor.metadata.insert(
             ActorDataKey::Flags.wire_value(),
             ActorMetadataValue::Flags(1 << ActorFlag::Sprinting.wire_value()),
@@ -241,9 +238,11 @@ fn installed_armored_sprinter_holds_a_swinging_pose_without_replaying_molang() {
             context
         });
     }
+    // Beside the player and looking past it, so only distance sets the tier.
+    let camera = [actors[&1].position[0] - 4.0, 0.0, 0.0];
     let actors = Snapshots(&actors, 1);
     let sample = |index, alpha| {
-        let mut frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], alpha);
+        let mut frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], camera, alpha);
         frame.set_animation_lod(AnimationLod::at_fps(index, 1, 1_200));
         frame.sample_remote_players(&[1]);
         assert_eq!(frame.animation_work().high, 1);

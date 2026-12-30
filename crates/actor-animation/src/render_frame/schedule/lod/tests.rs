@@ -128,6 +128,14 @@ impl Lobby {
     }
 }
 
+/// A 1,500 FPS draw on a 120 Hz display. Frames 5 to 17 share one of actor 1's high slots.
+fn fast_draw(index: u64) -> AnimationLod {
+    AnimationLod {
+        refresh: FrameRate::from_hz(120),
+        ..AnimationLod::at_fps(index, 1, 1_500)
+    }
+}
+
 /// Whether this 60 Hz frame crosses the actor's next sample boundary.
 fn due_at_sixty(tier: AnimationTier, id: u64, frame: u64) -> bool {
     let slot = |index| tier.slot(id, &AnimationLod::at_fps(index, 1, 60));
@@ -269,14 +277,74 @@ fn tiers_follow_distance_view_urgency_and_budgets() {
 
 /// Frame times at the refresh ceiling round alternately up and down to whole nanoseconds.
 #[test]
-fn high_tier_never_skips_an_in_range_refresh_at_the_phase_boundary() {
-    for hz in [60, 75, 120, 144] {
+fn high_tier_never_skips_a_refresh_at_the_phase_boundary() {
+    for hz in [60, 75, 120, 144, 165, 240, 360] {
         for frame in 0..=u64::from(hz) {
             let lod = AnimationLod {
                 refresh: FrameRate::from_hz(hz),
                 ..AnimationLod::at_fps(frame, 1, hz)
             };
             assert_eq!(AnimationTier::High.slot(0, &lod), frame);
+        }
+    }
+}
+
+/// Uneven frame times put two draws in one display slot, which must not repeat a pose.
+#[test]
+fn jittered_draws_at_the_refresh_rate_never_hold_near_or_urgent_players() {
+    // Offsets in refresh intervals. Consecutive draws stay at least 0.6 apart.
+    const JITTER: [f64; 5] = [0.0, 0.2, -0.2, 0.1, -0.15];
+    for hz in [60, 144, 165, 240, 360] {
+        for action in ["near", "targeted", "swinging"] {
+            let lobby = || {
+                let mut lobby = Lobby::new(8, |_| if action == "near" { 4.0 } else { 60.0 });
+                match action {
+                    "targeted" => lobby.camera[0] = lobby.actors[&1].position[0],
+                    "swinging" => {
+                        for id in lobby.ids() {
+                            lobby
+                                .store
+                                .start_swing(id, ACTOR_SWING_TICKS, ACTOR_SWING_TICKS);
+                        }
+                        // The first tick starts the swing at rest; the second moves the arm.
+                        lobby.tick();
+                        lobby.tick();
+                    }
+                    _ => {}
+                }
+                lobby
+            };
+            let (paced, exact) = (lobby(), lobby());
+            let ids = paced.ids();
+            let lod = |index: u64| AnimationLod {
+                now: Duration::from_secs_f64(
+                    (index as f64 + JITTER[index as usize % JITTER.len()]) / f64::from(hz),
+                ),
+                refresh: FrameRate::from_hz(hz),
+                ..AnimationLod::at_fps(index, ids.len(), hz)
+            };
+            let mut shared_slots = 0;
+            for index in 1..=30 {
+                let slot = |id, index| AnimationTier::High.slot(id, &lod(index));
+                shared_slots += ids
+                    .iter()
+                    .filter(|&&id| index > 1 && slot(id, index) == slot(id, index - 1))
+                    .count();
+                let alpha = index as f32 / 32.0;
+                let mut actual = paced.frame(Some(lod(index)), alpha);
+                let work = actual.animation_work();
+                assert_eq!(
+                    (work.high, work.held),
+                    (ids.len(), 0),
+                    "{action} at {hz} Hz, frame {index}"
+                );
+                let mut expected = exact.frame(None, alpha);
+                assert!(
+                    output(&mut actual, &ids) == output(&mut expected, &ids),
+                    "{action} at {hz} Hz froze on frame {index}"
+                );
+            }
+            assert!(shared_slots > 0, "the jitter must share slots at {hz} Hz");
         }
     }
 }
@@ -643,7 +711,7 @@ fn stamped_pose_digest_refreshes_on_actor_revision_and_tick_equipment() {
     let held = |lobby: &Lobby, index, stamp| {
         let actors = crate::render_frame::tests::Snapshots(&lobby.actors, stamp);
         let mut frame = ActorRenderFrame::new(&lobby.store, &actors, [0.0; 2], lobby.camera, 0.5);
-        frame.set_animation_lod(AnimationLod::at_fps(index, 1, 1_500));
+        frame.set_animation_lod(fast_draw(index));
         frame.sample_remote_players(&[1]);
         frame.animation_work().held
     };
@@ -682,23 +750,22 @@ fn stamped_pose_digest_refreshes_on_actor_revision_and_tick_equipment() {
 }
 
 #[test]
-fn a_high_tier_tick_holds_until_the_next_sample_interval() {
+fn a_high_tier_tick_wakes_even_within_one_sample_interval() {
     let mut lobby = Lobby::new(1, |_| 10.0);
     let sample = |lobby: &Lobby, index, alpha| {
         lobby
-            .frame(Some(AnimationLod::at_fps(index, 1, 1_500)), alpha)
+            .frame(Some(AnimationLod::at_fps(index, 1, 900)), alpha)
             .animation_work()
     };
     assert_eq!(sample(&lobby, 2, 0.96).high, 1);
     assert_eq!(sample(&lobby, 3, 0.98).held, 1);
     lobby.tick();
-    assert_eq!(sample(&lobby, 4, 0.01).held, 1);
-    assert_eq!(sample(&lobby, 5, 0.02).held, 0, "next slot");
+    assert_eq!(sample(&lobby, 4, 0.01).held, 0);
 }
 
-/// At 1,200 FPS a 120 Hz slot spans ten draws and a simulation tick spans sixty.
+/// Nearby players never draw a stale tick or snapshot, and their slots spread the samples between.
 #[test]
-fn high_crowd_draws_new_tick_endpoints_until_each_players_slot() {
+fn a_high_crowd_samples_new_ticks_and_snapshots_at_once_then_spreads_its_slots() {
     use crate::render_frame::tests::Snapshots;
     use simulation_clock::TICKS_PER_SECOND;
 
@@ -711,23 +778,18 @@ fn high_crowd_draws_new_tick_endpoints_until_each_players_slot() {
         refresh: FrameRate::from_hz(REFRESH),
         ..AnimationLod::at_fps(index, ids.len(), FPS)
     };
-    let previous: Vec<_> = ids
-        .iter()
-        .map(|&id| lobby.store.get(id).unwrap().current.to_vec())
-        .collect();
     {
         let actors = Snapshots(&lobby.actors, 1);
         let mut frame = ActorRenderFrame::new(&lobby.store, &actors, [0.0; 2], lobby.camera, 0.99);
         frame.set_animation_lod(lod(boundary - 1));
         frame.sample_remote_players(&ids);
         assert_eq!(frame.animation_work().high, ids.len());
-        assert!(spent(&frame) > 0);
     }
     lobby.tick();
-    let mut sampled = vec![false; ids.len()];
-    for step in 0..u64::from(FPS / REFRESH) {
+    let mut spread = 0;
+    for step in 0..u64::from(FPS / REFRESH) + 2 {
         let index = boundary + step;
-        // Another movement snapshot between ticks must not restart the sampling interval.
+        // Another movement snapshot arrives between ticks.
         if step == 1 {
             for actor in lobby.actors.values_mut() {
                 actor.position[0] += 0.01;
@@ -740,61 +802,57 @@ fn high_crowd_draws_new_tick_endpoints_until_each_players_slot() {
         frame.sample_remote_players(&ids);
         let work = frame.animation_work();
         assert_eq!(work.high, ids.len());
-        let mut due = 0;
-        for (i, &id) in ids.iter().enumerate() {
-            let slot = |frame| AnimationTier::High.slot(id, &lod(frame));
-            if slot(index) != slot(index - 1) {
-                assert!(!sampled[i]);
-                sampled[i] = true;
-                due += 1;
-            }
-            let layers = frame.sampled_layers(id).unwrap();
-            let rig = lobby.store.get(id).unwrap();
-            assert_eq!(
-                std::ptr::eq(layers.render.as_ref(), rig.render),
-                !sampled[i]
-            );
-            if !sampled[i] {
-                let [from, to] = lobby.drawn(id, &layers.render[0]);
-                assert_eq!(from, previous[i].as_slice());
-                assert_eq!(to, rig.current);
-            }
+        let sampled = work.high - work.held;
+        if step < 2 {
+            assert_eq!(sampled, ids.len(), "frame {index}");
+        } else {
+            let slot = |id, frame| AnimationTier::High.slot(id, &lod(frame));
+            let due = ids
+                .iter()
+                .filter(|&&id| slot(id, index) != slot(id, index - 1))
+                .count();
+            assert_eq!(sampled, due, "frame {index}");
+            assert!((1..=3).contains(&due), "frame {index} sampled {due}");
+            spread += due;
         }
-        assert_eq!(work.high - work.held, due, "frame {index}");
-        assert!((1..=3).contains(&due), "frame {index} sampled {due}");
-        assert!(spent(&frame) > 0);
+        for &id in &ids {
+            let layers = frame.sampled_layers(id).unwrap();
+            let completed = lobby.store.get(id).unwrap().render;
+            assert!(!std::ptr::eq(layers.render.as_ref(), completed));
+        }
     }
-    assert!(sampled.into_iter().all(|drawn| drawn));
+    assert_eq!(spread, ids.len(), "one display slot samples everyone once");
     assert_eq!(lobby.store.frame_fallbacks(), 0);
 }
 
-/// Targeting keeps the tier fixed so only a change in pose state can wake this player.
+/// Draws sharing a display slot stay live through a fight, then pace once it ends.
 #[test]
-fn targeted_players_wake_on_combat_transitions_inside_a_single_slot() {
+fn targeted_players_sample_every_draw_through_combat_transitions() {
     let mut lobby = Lobby::new(1, |_| 60.0);
     lobby.camera[0] = lobby.actors[&1].position[0];
-    let held = |lobby: &Lobby, index| {
-        let frame = lobby.frame(Some(AnimationLod::at_fps(index, 1, 1_500)), 0.2);
-        assert_eq!(frame.animation_work().high, 1);
-        frame.animation_work().held
+    let work = |lobby: &Lobby, index| {
+        let frame = lobby.frame(Some(fast_draw(index)), 0.2);
+        (frame.animation_work().high, frame.animation_work().held)
     };
-    // Actor 1's first slot boundary is between frames 4 and 5.
-    assert_eq!(held(&lobby, 5), 0);
-    assert_eq!(held(&lobby, 6), 1);
-    lobby.actors.get_mut(&1).unwrap().status.hurt_time = 3;
-    assert_eq!(held(&lobby, 7), 0);
-    assert_eq!(held(&lobby, 8), 1);
-    lobby.actors.get_mut(&1).unwrap().status.overlay_alpha = 0.5;
-    assert_eq!(held(&lobby, 9), 0);
-    assert_eq!(held(&lobby, 10), 1);
-    lobby.actors.get_mut(&1).unwrap().status.overlay_alpha = 0.0;
-    assert_eq!(held(&lobby, 11), 0);
-    lobby.actors.get_mut(&1).unwrap().status.hurt_time -= 1;
-    lobby.tick();
-    assert_eq!(held(&lobby, 12), 0);
-    assert_eq!(held(&lobby, 13), 1);
-    lobby.tick();
-    assert_eq!(held(&lobby, 14), 1, "unchanged damage state");
+    type Change = fn(&mut Lobby);
+    let changes: [Change; 5] = [
+        |_| {},
+        |l| l.actors.get_mut(&1).unwrap().status.hurt_time = 3,
+        |l| l.actors.get_mut(&1).unwrap().status.overlay_alpha = 0.5,
+        Lobby::tick,
+        |l| {
+            let status = &mut l.actors.get_mut(&1).unwrap().status;
+            (status.hurt_time, status.overlay_alpha) = (0, 0.0);
+        },
+    ];
+    for (index, change) in (5..).step_by(2).zip(changes) {
+        change(&mut lobby);
+        assert_eq!(work(&lobby, index), (1, 0), "frame {index}");
+        assert_eq!(work(&lobby, index + 1), (1, 0), "frame {}", index + 1);
+    }
+    lobby.camera[0] = 0.0;
+    assert_eq!(work(&lobby, 15), (0, 0), "leaving the crosshair samples");
+    assert_eq!(work(&lobby, 16), (0, 1));
 }
 
 #[test]
@@ -816,7 +874,7 @@ fn first_person_samples_match_unpaced_frames_inside_a_high_slot() {
     let (paced, exact) = (local(), local());
     for index in 5..=12 {
         let alpha = index as f32 / 75.0;
-        let mut actual = paced.frame(Some(AnimationLod::at_fps(index, 1, 1_500)), alpha);
+        let mut actual = paced.frame(Some(fast_draw(index)), alpha);
         let mut expected = exact.frame(None, alpha);
         assert_eq!(actual.animation_work(), AnimationWork::default());
         assert_eq!(spent(&actual), spent(&expected));
@@ -828,36 +886,42 @@ fn first_person_samples_match_unpaced_frames_inside_a_high_slot() {
 #[test]
 fn stamped_players_wake_on_swing_start_and_reset_before_the_next_tick() {
     for distance in [4.0, 60.0] {
-        let mut lobby = Lobby::new(1, |_| distance);
         let work = |lobby: &Lobby, index| {
             let actors = crate::render_frame::tests::Snapshots(&lobby.actors, 1);
             let mut frame =
                 ActorRenderFrame::new(&lobby.store, &actors, [0.0; 2], lobby.camera, 0.2);
-            frame.set_animation_lod(AnimationLod::at_fps(index, 1, 1_500));
+            frame.set_animation_lod(fast_draw(index));
             frame.sample_remote_players(&[1]);
             frame.animation_work()
         };
-        assert_eq!(work(&lobby, 5).held, 0);
-        assert_eq!(work(&lobby, 6).held, 1);
+        let paced = || {
+            let lobby = Lobby::new(1, |_| distance);
+            assert_eq!(work(&lobby, 5).held, 0);
+            assert_eq!(work(&lobby, 6).held, 1);
+            lobby
+        };
+        let mut lobby = paced();
+        lobby.store.mark_reset(1);
+        assert_eq!(work(&lobby, 7).held, 0, "a reset wakes");
+
+        let mut lobby = paced();
         lobby
             .store
             .start_swing(1, ACTOR_SWING_TICKS, ACTOR_SWING_TICKS);
-        let start = work(&lobby, 7);
-        assert_eq!((start.high, start.held), (1, 0));
-        assert_eq!(work(&lobby, 8).held, 1);
-        lobby.tick();
-        let first_tick = work(&lobby, 9);
-        assert_eq!((first_tick.high, first_tick.held), (1, 0));
-        assert_eq!(work(&lobby, 10).held, 1);
-        lobby.store.mark_reset(1);
-        assert_eq!(work(&lobby, 11).held, 0);
+        for index in 7..=10 {
+            if index == 9 {
+                lobby.tick();
+            }
+            let swinging = work(&lobby, index);
+            assert_eq!((swinging.high, swinging.held), (1, 0), "frame {index}");
+        }
     }
 }
 
 /// Paired transitions across flag words (e.g. Flags bit 1 and FlagsThird bit 1) must not cancel.
 #[test]
-fn stamped_high_tier_wakes_on_paired_flag_word_transition_within_one_slot() {
-    let mut lobby = Lobby::new(1, |_| 4.0);
+fn stamped_distant_players_wake_on_paired_flag_word_transitions_within_one_slot() {
+    let mut lobby = Lobby::new(1, |_| 60.0);
     let actor = lobby.actors.get_mut(&1).unwrap();
     actor.metadata.insert(
         ActorDataKey::Flags.wire_value(),
@@ -867,15 +931,17 @@ fn stamped_high_tier_wakes_on_paired_flag_word_transition_within_one_slot() {
         ActorDataKey::FlagsThird.wire_value(),
         ActorMetadataValue::FlagsExtended(0),
     );
-    let work = |lobby: &Lobby, index, stamp| {
+    let held = |lobby: &Lobby, index, stamp| {
         let actors = crate::render_frame::tests::Snapshots(&lobby.actors, stamp);
         let mut frame = ActorRenderFrame::new(&lobby.store, &actors, [0.0; 2], lobby.camera, 0.2);
-        frame.set_animation_lod(AnimationLod::at_fps(index, 1, 1_500));
+        frame.set_animation_lod(fast_draw(index));
         frame.sample_remote_players(&[1]);
-        frame.animation_work()
+        let work = frame.animation_work();
+        assert_eq!(work.low_frequency, 1);
+        work.held
     };
-    assert_eq!(work(&lobby, 5, 1).held, 0);
-    assert_eq!(work(&lobby, 6, 1).held, 1);
+    assert_eq!(held(&lobby, 5, 1), 0);
+    assert_eq!(held(&lobby, 6, 1), 1);
     let sneaking = 1_u64 << ActorFlag::Sneaking.wire_value();
     let actor = lobby.actors.get_mut(&1).unwrap();
     actor.metadata.insert(
@@ -886,15 +952,14 @@ fn stamped_high_tier_wakes_on_paired_flag_word_transition_within_one_slot() {
         ActorDataKey::FlagsThird.wire_value(),
         ActorMetadataValue::FlagsExtended(sneaking),
     );
-    let woken = work(&lobby, 7, 2);
-    assert_eq!((woken.high, woken.held), (1, 0));
-    assert_eq!(work(&lobby, 8, 2).held, 1);
+    assert_eq!(held(&lobby, 7, 2), 0);
+    assert_eq!(held(&lobby, 8, 2), 1);
     lobby.actors.get_mut(&1).unwrap().metadata.insert(
         ActorDataKey::FlagsTwo.wire_value(),
         ActorMetadataValue::FlagsExtended(sneaking),
     );
-    assert_eq!(work(&lobby, 9, 3).held, 0, "the middle word also wakes");
-    assert_eq!(work(&lobby, 10, 4).held, 1, "unchanged words still hold");
+    assert_eq!(held(&lobby, 9, 3), 0, "the middle word also wakes");
+    assert_eq!(held(&lobby, 10, 4), 1, "unchanged words still hold");
 }
 
 #[test]
