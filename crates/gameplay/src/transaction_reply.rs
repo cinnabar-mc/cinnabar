@@ -57,9 +57,8 @@ impl RequestedItems {
         };
         if let Some(main) = held_selection(player, slot) {
             let offhand = (request == TransactionRequestEvent::ReleaseItem)
-                .then(|| crate::item_use::selection::verified_offhand(player, main.slot))
-                .flatten()
-                .map(|(offhand, _)| offhand);
+                .then(|| crate::item_use::selection::confirmed_offhand(player, main.slot))
+                .flatten();
             self.0
                 .insert(sequence, (request, RequestedItem { main, offhand }));
         }

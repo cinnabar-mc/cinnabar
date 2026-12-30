@@ -95,6 +95,14 @@ pub fn verified_offhand(player: &PlayerState, slot: u8) -> Option<(FrozenMiningS
     Some((FrozenMiningSelection { slot, item }, revision))
 }
 
+/// The off hand a server request finds, which a screen move still waiting for its answer does
+/// not hide.
+pub fn confirmed_offhand(player: &PlayerState, slot: u8) -> Option<FrozenMiningSelection> {
+    let stack = backing_offhand(player)?;
+    let item = protocol::VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()?;
+    Some(FrozenMiningSelection { slot, item })
+}
+
 /// Block and actor interactions share the same priority for the selected item.
 pub fn fallback_selection(
     player: &PlayerState,

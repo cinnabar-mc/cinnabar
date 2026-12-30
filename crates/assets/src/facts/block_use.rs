@@ -38,6 +38,7 @@ pub fn may_use_on_block(traits: ItemTraits, item: &str, block: &str) -> bool {
                     && block != "raw_copper_block"
                     && (block.contains("copper") || block.ends_with("lightning_rod"))
             }
+            "lead" => block.ends_with("_fence"),
             "compass" | "lodestone_compass" => block == "lodestone",
             name if name.ends_with("minecart") => block.ends_with("rail"),
             _ => {
@@ -74,6 +75,8 @@ mod tests {
             (none, "honeycomb", "waxed_copper", false),
             (none, "honeycomb", "deepslate_copper_ore", false),
             (none, "compass", "lodestone", true),
+            (none, "lead", "oak_fence", true),
+            (none, "lead", "oak_fence_gate", false),
             (none, "bone_meal", "wheat", true),
             (none, "pig_spawn_egg", "stone", true),
             (none, "oak_boat", "water", true),

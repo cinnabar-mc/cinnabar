@@ -489,61 +489,72 @@ fn only_undelivered_requests_keep_their_items() {
     );
 }
 
-/// The reply names the hand whose use the release ended.
+/// The reply names the hand whose use the release ended, even while a move of that item waits for
+/// the server.
 #[test]
 fn a_server_release_answers_for_the_off_hand_that_holds_the_use() {
-    let (mut player, world) = (player(), world());
-    let ledger = player.inventory.ledger_mut();
-    ledger.set_offhand_parity(true);
-    ledger.apply(&protocol::InventoryEvent::Content(
-        protocol::InventoryContentEvent {
-            container: protocol::ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
-            slots: Arc::from([NetworkItemStack {
-                network_id: MENU_ITEM,
-                stack_network_id: 42,
-                count: 1,
-                nbt_digest: Sha256::digest([]).into(),
-                ..NetworkItemStack::empty()
-            }]),
-            storage_item: NetworkItemStack::empty(),
-        },
-    ));
-    let (offhand, _) = crate::item_use::selection::verified_offhand(&player, 2).unwrap();
-    let mut runtime = ItemUseRuntime::default();
-    runtime.observe_press(true);
-    runtime.step(&UseFrame {
-        hand: protocol::ItemUseHand::Offhand,
-        selection: Some(offhand.clone()),
-        ..frame(100, true)
-    });
-    assert!(runtime.using_offhand());
+    for moving in [false, true] {
+        let (mut player, world) = (player(), world());
+        let ledger = player.inventory.ledger_mut();
+        ledger.apply(&protocol::InventoryEvent::Authority(
+            protocol::InventoryAuthority::Server,
+        ));
+        ledger.set_offhand_parity(true);
+        ledger.apply(&protocol::InventoryEvent::Content(
+            protocol::InventoryContentEvent {
+                container: protocol::ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+                slots: Arc::from([NetworkItemStack {
+                    network_id: MENU_ITEM,
+                    stack_network_id: 42,
+                    count: 1,
+                    nbt_digest: Sha256::digest([]).into(),
+                    ..NetworkItemStack::empty()
+                }]),
+                storage_item: NetworkItemStack::empty(),
+            },
+        ));
+        let (offhand, _) = crate::item_use::selection::verified_offhand(&player, 2).unwrap();
+        let mut runtime = ItemUseRuntime::default();
+        runtime.observe_press(true);
+        runtime.step(&UseFrame {
+            hand: protocol::ItemUseHand::Offhand,
+            selection: Some(offhand.clone()),
+            ..frame(100, true)
+        });
+        assert!(runtime.using_offhand());
+        if moving {
+            let ledger = player.inventory.ledger_mut();
+            ledger.begin_windowless_offhand_swap(5).unwrap();
+            assert!(ledger.offhand_pending());
+        }
 
-    let held = requested(&player, Request::ReleaseItem);
-    runtime.receive_server_release(1, &held);
-    let reply = transaction_reply(
-        Request::ReleaseItem,
-        ReplyContext {
-            sequence: 1,
-            held,
-            player_position: Some(POSITION),
-            tick: 100,
-            world: &world,
-            physics: &mut LocalPhysicsController::default(),
-            item_use: Some(&mut runtime),
-            melee: None,
-        },
-    );
-    assert_eq!(
-        encoded(reply),
-        encoded(
-            protocol::release_item_packet(HeldItemRequest {
-                hand: protocol::ItemUseHand::Offhand,
-                selected_slot: offhand.slot,
-                selected_item: offhand.item,
-                player_position: POSITION,
-            })
-            .ok()
-        ),
-    );
-    assert!(!runtime.is_using());
+        let held = requested(&player, Request::ReleaseItem);
+        runtime.receive_server_release(1, &held);
+        let reply = transaction_reply(
+            Request::ReleaseItem,
+            ReplyContext {
+                sequence: 1,
+                held,
+                player_position: Some(POSITION),
+                tick: 100,
+                world: &world,
+                physics: &mut LocalPhysicsController::default(),
+                item_use: Some(&mut runtime),
+                melee: None,
+            },
+        );
+        assert_eq!(
+            encoded(reply),
+            encoded(
+                protocol::release_item_packet(HeldItemRequest {
+                    hand: protocol::ItemUseHand::Offhand,
+                    selected_slot: offhand.slot,
+                    selected_item: offhand.item,
+                    player_position: POSITION,
+                })
+                .ok()
+            ),
+        );
+        assert!(!runtime.is_using());
+    }
 }
