@@ -16,6 +16,7 @@ impl ServerAtlas {
             self.revision.bump();
         }
         self.slots.begin_frame();
+        self.decode_deadline = None;
         self.decodes.deferred = false;
         self.downloads.untracked.set(false);
         self.downloads.loading.get_mut().clear();

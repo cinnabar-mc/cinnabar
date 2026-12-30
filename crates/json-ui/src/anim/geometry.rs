@@ -224,7 +224,7 @@ impl Track {
     ) -> bool {
         let samples = if animator.is_destroyed(&self.animation.key) {
             animator
-                .hold_layout(&self.animation)
+                .hold_layout(&self.animation, now)
                 .unwrap_or(self.samples)
         } else if shown {
             animator.sample_layout(&self.animation, now, clocks, textures)

@@ -232,7 +232,12 @@ fn worker_decodes_become_resident_and_keep_their_pixels() {
     };
     for key in &keys {
         let source = atlas.image(key).unwrap();
-        assert!(atlas.decodes.get(key, &source, DecodeOn::Worker).is_none());
+        assert!(
+            atlas
+                .decodes
+                .get(key, &source, || DecodeOn::Worker)
+                .is_none()
+        );
     }
     test_time::eventually("worker decodes become resident", || {
         atlas.require(keys.iter().map(String::as_str));
@@ -539,6 +544,30 @@ fn inline_decode_budget_follows_the_host_clock() {
         resident(&atlas),
         "a later frame within its budget decodes them"
     );
+}
+
+#[test]
+fn screen_requests_share_one_inline_decode_budget_per_frame() {
+    let files = [
+        ("a.png".to_owned(), png(16, 16)),
+        ("b.png".to_owned(), png(16, 16)),
+    ];
+    let work = clocked(
+        test_time::ManualClock::new(),
+        INLINE_DECODE_BUDGET / 2,
+        false,
+    );
+    let mut atlas = ServerAtlas::new(&files, None, 1).with_image_work(work);
+    atlas.begin_frame();
+    atlas.require(["missing"]);
+    atlas.require(["a"]);
+    assert!(atlas.placement("a").is_some());
+    atlas.require(["b"]);
+    assert!(atlas.placement("b").is_none());
+    assert!(atlas.completions_waiting());
+    atlas.begin_frame();
+    atlas.require(["b"]);
+    assert!(atlas.placement("b").is_some());
 }
 
 // A host without threads gets large archive reads, original sheets, large local reads and

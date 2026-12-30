@@ -496,6 +496,16 @@ impl UiPresentationRuntime {
         }
     }
 
+    /// Check pending image sources even before a form binds their atlas keys.
+    pub(super) fn form_download_finished(&self) -> bool {
+        self.projections.form.frame.is_some()
+            && self.engine.as_ref().is_some_and(|engine| {
+                self.screens
+                    .form_model
+                    .download_finished(|url| engine.textures.remote.state(url))
+            })
+    }
+
     /// Retire animation state no paint touched this frame, so a control that
     /// comes back starts its animations afresh.
     pub(super) fn end_animation_frame(&mut self) {
@@ -839,11 +849,12 @@ impl UiPresentationRuntime {
                         self.screens.form_drew_item = drew_item.get();
                         match drawn {
                             Ok(Some(frame)) => {
-                                // Only a build sees a download finish, and an edited box's caret
-                                // blinks.
-                                let live =
-                                    loading || state.view.components.edit_activation().is_some();
-                                time.holds_until(renderer.form_holds_until().filter(|_| !live));
+                                // Poll live controls on the display grid. Input, downloads and
+                                // discrete animation deadlines can still wake the frame earlier.
+                                if loading || state.view.components.edit_activation().is_some() {
+                                    self.time.clock.hud_millis();
+                                }
+                                time.holds_until(renderer.form_holds_until());
                                 self.projections.form.frame = Some((entry.identity, frame));
                                 log_path(
                                     &mut self.screens.logged,

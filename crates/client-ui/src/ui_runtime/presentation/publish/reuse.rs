@@ -222,6 +222,7 @@ impl UiPresentationRuntime {
         let images = self.poll_server_ui_images();
         artwork
             || images
+            || self.form_download_finished()
             || (self.projections.preparing_inventory
                 && self
                     .engine

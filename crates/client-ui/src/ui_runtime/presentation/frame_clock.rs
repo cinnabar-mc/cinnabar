@@ -284,8 +284,13 @@ impl EngineTime<'_> {
     pub fn holds_until(self, seconds: Option<f64>) {
         self.reported.set(true);
         match seconds {
-            // The first whole millisecond to reach it; the cast saturates, so infinity is forever.
-            Some(seconds) => self.clock.holds_until((seconds * 1_000.0).ceil() as u64),
+            // Compare in the same units as the animator. Multiplication can round an
+            // exact grid edge just above its millisecond, or a later end down to it.
+            Some(seconds) => {
+                let ms = (seconds * 1_000.0) as u64;
+                let later = ms as f64 / 1_000.0 < seconds;
+                self.clock.holds_until(ms.saturating_add(u64::from(later)));
+            }
             None => self.clock.changes_every_frame(),
         }
     }
@@ -388,7 +393,12 @@ mod tests {
     /// The frame that builds is the first whose own time in seconds reaches the paint's end.
     #[test]
     fn paints_hold_until_the_first_millisecond_that_reaches_their_end() {
-        for (seconds, first) in [(2.999_99, 3_000), (3.0, 3_000), (3.000_4, 3_001)] {
+        for (seconds, first) in [
+            (2.015, 2_015),
+            (2.999_99, 3_000),
+            (3.0, 3_000),
+            (3.000_4, 3_001),
+        ] {
             let clock = FrameClock::new(1_000);
             clock.engine().holds_until(Some(seconds));
             assert!(clock.holds_at(first - 1), "{seconds}");

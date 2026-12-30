@@ -342,6 +342,23 @@ impl FormEngine {
             view: Some(view),
             ..ScreenArt::default()
         };
+        // Only pace paint-only animations. Forms with moving hit regions keep their
+        // layout samples and input timing on the same clock.
+        if render.as_ref().is_some_and(|render| {
+            render.hits.iter().all(|hit| {
+                hit.anim
+                    .as_ref()
+                    .is_none_or(|anim| anim.movers.is_empty() && anim.clip_movers.is_empty())
+            })
+        }) && matches!(
+            cache.as_ref().and_then(|cache| cache.tree.as_ref()),
+            Some(FormTree::Static(_))
+        ) {
+            art.animator
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .hold_display_fades();
+        }
         let drawn = draw_laid_reusing(art, retained, reuse, screen_art, frame, render.as_deref());
         if initial_view.is_some() {
             art.animator

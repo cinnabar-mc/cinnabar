@@ -206,6 +206,26 @@ fn a_fresh_retained_list_equals_the_full_build() {
 }
 
 #[test]
+fn a_shadowed_text_fade_and_clipped_sprite_slide_match_full_emission() {
+    let mut nodes = hud(&font());
+    let mut draw = retained(&nodes);
+    for alpha in [192, 127, 0, 255] {
+        let mut label = nodes[3].visual().clone();
+        let UiVisual::Text { color, .. } = &mut label else {
+            unreachable!()
+        };
+        color[3] = alpha;
+        nodes[3] = nodes[3].clone().with_visual(label);
+        let x = f32::from(alpha) / 7.0;
+        nodes[6] = nodes[6].clone().with_bounds(rect(x, 0.0, x + 30.0, 30.0));
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert!(!update.rebuilt);
+        assert_eq!(update.vertices.len(), 2);
+        assert_equal(&draw, &nodes);
+    }
+}
+
+#[test]
 fn repeated_color_updates_reuse_emission_storage() {
     let mut nodes = (1..=512)
         .map(|index| {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{
     ActionElement, ActionForm, BindState, ButtonImage, CachedLibrary, CatalogLibrary,
     CustomElement, CustomForm, DataSource, FormButton, FormModel, ModalForm, ResolveCache,
-    bind_form_over, form_context, form_data_source, form_factory_id, form_template,
+    form_context, form_data_source, form_factory_id, form_template,
 };
 use crate::catalog::Catalog;
 use crate::tree::ResolvedControl;
@@ -20,6 +20,8 @@ pub struct FormTemplates {
     /// Keyed by [`form_template`], which names a form's kind.
     kinds: BTreeMap<&'static str, FormTemplate>,
     screen_cancel: Option<Option<String>>,
+    /// Worker-bound controls for each kind, consumed on its first incremental bind.
+    prepared: BTreeMap<&'static str, (Box<BindState>, ResolvedControl)>,
 }
 
 /// One form kind's resolution under its own context.
@@ -43,6 +45,11 @@ impl FormTemplates {
         state: &mut BindState,
         previous: Option<crate::BoundTree>,
     ) -> Option<crate::BoundTree> {
+        let previous = previous.or_else(|| {
+            let (prepared, tree) = self.prepared.remove(form_template(model))?;
+            *state = *prepared;
+            Some(crate::BoundTree::new(tree))
+        });
         let (root, mut data, library) = self.inputs(model, catalog, context, components)?;
         data.track_components = true;
         let data = Arc::new(data);
@@ -92,13 +99,25 @@ impl FormTemplates {
         Some((root, data, library))
     }
 
-    /// Resolves every form kind and the controls its elements create, so a session's first form
-    /// only binds. Off the frame thread this costs what that form otherwise would on it.
+    /// Resolve and bind representative controls on the pack worker. The first live form
+    /// restarts binding with its own values and reuses unchanged subtrees.
     pub fn prepare(catalog: &Catalog, base: &Context) -> Self {
         let mut templates = Self::default();
         let components = crate::Components::default();
         for model in samples() {
-            bind_form_over(&model, catalog, base, &components, &mut templates);
+            let Some((root, mut data, library)) =
+                templates.inputs(&model, catalog, base, &components)
+            else {
+                continue;
+            };
+            data.track_components = true;
+            let mut state = Box::new(BindState::new());
+            let bound = crate::bind_incremental(root, &Arc::new(data), &library, &mut state);
+            if !state.node_budget_exceeded {
+                templates
+                    .prepared
+                    .insert(form_template(&model), (state, bound));
+            }
         }
         templates.screen_cancel(catalog);
         templates

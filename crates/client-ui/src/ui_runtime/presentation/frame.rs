@@ -188,12 +188,18 @@ impl UiPresentationRuntime {
                 match scene {
                     Scene::Gameplay => {
                         self.append_java_hud(player_runtime, nodes, next, hud_geometry)?;
-                        self.prewarm_engine_inventory(
-                            player_runtime,
-                            runtime,
-                            metrics,
-                            [content_width, content_height],
-                        );
+                        // An overlay opening over gameplay gets first use of the frame.
+                        // Keep servicing work already submitted to the inventory worker.
+                        if stack.receives_input(Scene::Gameplay)
+                            || self.engine_inventory_preparation_pending()
+                        {
+                            self.prewarm_engine_inventory(
+                                player_runtime,
+                                runtime,
+                                metrics,
+                                [content_width, content_height],
+                            );
+                        }
                     }
                     Scene::Crosshair | Scene::Hud => {
                         let crosshair = *scene == Scene::Crosshair;
@@ -602,8 +608,9 @@ impl UiPresentationRuntime {
                 dpi_scale: dpi,
                 safe_area,
             };
-            let input = render_adapter::adapt_ui_draw_list_with_models(
-                last.draw.draw_list(),
+            let input = render_adapter::adapt_rebuilt(
+                &last.draw,
+                previous,
                 Arc::clone(&previous.textures),
                 viewport,
                 Arc::clone(&previous.models),
@@ -754,8 +761,9 @@ fn redraw_changed(
     );
     let input = if update.rebuilt {
         Redrawn::Rebuilt(
-            render_adapter::adapt_ui_draw_list_with_models(
-                last.draw.draw_list(),
+            render_adapter::adapt_rebuilt(
+                &last.draw,
+                previous,
                 Arc::clone(textures),
                 render_viewport,
                 model_poses,

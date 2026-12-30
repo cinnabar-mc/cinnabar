@@ -136,6 +136,25 @@ fn an_animated_form_builds_every_frame_until_it_settles() {
 }
 
 #[test]
+fn a_combat_overlay_fade_does_not_wake_between_display_samples() {
+    let button = json!({"propagate_alpha":true,"anims":["@server_form.entrance"]});
+    let entrance = json!({"entrance":{"anim_type":"alpha","from":0,"to":1,"duration":1}});
+    let mut harness = opened(|| restyled(&button, &entrance), Vec::new());
+    harness.present(|p| p.set_hud_refresh(render_model::FrameRate::from_hz(75)));
+    harness.run(100, 10);
+    let mut wakes = 0;
+    for _ in 0..130 {
+        harness.now += 1;
+        if harness.frame() {
+            assert!(harness.now.is_multiple_of(13), "at {} ms", harness.now);
+            wakes += 1;
+        }
+        assert!(!harness.frame(), "duplicate millisecond");
+    }
+    assert_eq!(wakes, 10);
+}
+
+#[test]
 fn a_selected_edit_box_keeps_building_and_paints_only_its_blinks() {
     let edit_box = json!({"type":"edit_box","size":[200,30],"text_control":"display",
         "max_length":50,

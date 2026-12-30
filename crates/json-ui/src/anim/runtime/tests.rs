@@ -93,6 +93,51 @@ fn a_partial_settled_replay_retires_the_missing_screen_and_resumes_at_the_last_c
 }
 
 #[test]
+fn one_wait_advances_without_touching_the_settled_hud_and_still_destroys() {
+    let mut animator = Animator::new();
+    let mut wait = node("wait", 0.0, 0.0);
+    wait.destroy_at_end = Some("root".into());
+    let timer = control(vec![wait], vec![0]);
+    animator.record_hud_screen();
+    for index in 0..128 {
+        let mut idle = control(vec![entrance()], vec![0]);
+        Arc::make_mut(&mut idle).key = format!("/idle{index}");
+        animator.sample(&idle, 0.0, None);
+    }
+    animator.sample(&timer, 0.0, None);
+    let hud = animator.finish_record();
+    let mut extra = control(vec![entrance()], vec![0]);
+    Arc::make_mut(&mut extra).key = "/extra".into();
+    animator.record();
+    animator.sample(&extra, 0.0, None);
+    let overlay = animator.finish_record();
+    animator.end_frame();
+    for now in [0.1, 0.2, 0.3] {
+        assert!(animator.replay(&hud, now));
+        assert!(animator.replay(&overlay, now));
+        animator.end_frame();
+        assert_eq!(animator.settled.active(&hud).unwrap().len(), 1);
+        assert!((animator.holds_until(&hud).unwrap() - (1.0 - END_SLACK)).abs() < 1e-9);
+    }
+    assert_eq!(animator.components["/idle0"].last, 0.1);
+    assert_eq!(animator.components["/root"].last, 0.3);
+    assert!(animator.replay(&hud, 0.4));
+    animator.end_frame();
+    assert!(!animator.can_replay(&overlay));
+    assert!(animator.can_replay(&hud));
+    for now in [0.5, 0.9] {
+        assert!(animator.replay(&hud, now));
+        animator.end_frame();
+    }
+    assert!(!animator.replay(&hud, 1.0));
+    animator.end_frame();
+    assert!(animator.is_destroyed("/root"));
+    assert_eq!(animator.take_events(), [AnimEvent::Destroy("/root".into())]);
+    animator.end_frame();
+    assert!(!animator.is_destroyed("/root"));
+}
+
+#[test]
 fn layout_sample_identifies_the_last_write_when_a_chain_yields() {
     let count = MAX_LINKS_PER_TICK + 2;
     let nodes = (0..count)
@@ -261,6 +306,25 @@ fn hud_render_waits_hold_between_checks_and_wake_on_readiness() {
     let started = animator.sample_when(&anim, edge + 0.001, None, || true);
     assert_eq!(started.offset, Some([0.0; 2]));
     assert!(!animator.finish_record().waits_for_render());
+}
+
+#[test]
+fn a_removed_layout_retries_its_texture_from_the_current_display_sample() {
+    let mut slide = node("offset", 0.0, 20.0);
+    slide.wait_until_rendered = true;
+    let anim = control(vec![slide], vec![0]);
+    let mut animator = Animator::new();
+    animator.set_hud_step_millis(13);
+    animator.record_hud_screen();
+    animator.sample_when(&anim, 0.001, None, || false);
+    animator.finish_record();
+    animator.end_frame();
+    animator.record_hud_screen();
+    animator.hold_layout(&anim, 0.101).unwrap();
+    let record = animator.finish_record();
+    assert_eq!(animator.holds_until(&record), Some(0.104));
+    assert!(animator.replay(&record, 0.103));
+    assert!(!animator.replay(&record, 0.104));
 }
 
 /// Finite motion must turn exactly at its end even inside a held interval.

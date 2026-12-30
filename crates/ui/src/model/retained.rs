@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+mod patch;
+
 use super::{
     DrawCounts, TextEffects, UiDrawBatch, UiDrawList, UiError, UiNode, UiNodeId, UiTree, UiVertex,
     UiVisual,
@@ -18,7 +20,7 @@ pub struct DrawUpdate {
     pub vertices: Vec<Range<usize>>,
     /// Indices or batches changed, so the whole list must be read again.
     pub rebuilt: bool,
-    /// Nodes emitted again.
+    /// Nodes rewritten by direct vertex patches or fresh emission.
     pub emitted: usize,
 }
 
@@ -64,6 +66,8 @@ pub struct RetainedDraw {
     list: UiDrawList,
     spare: Option<UiDrawList>,
     spare_runs: Vec<UiDrawBatch>,
+    /// Contiguous unchanged layers in a topology rebuild, paired with their old first vertex.
+    kept: Vec<(Range<usize>, usize)>,
     /// Repeated updates retain storage for dirty nodes and their replacement emissions.
     scratch: UpdateScratch,
 }
@@ -197,6 +201,7 @@ impl RetainedDraw {
             counts,
             spare: None,
             spare_runs: Vec::new(),
+            kept: Vec::new(),
             list: UiDrawList {
                 revision: layout.revision,
                 vertices: Vec::new(),
@@ -224,6 +229,12 @@ impl RetainedDraw {
     /// The current draw list.
     pub fn draw_list(&self) -> &UiDrawList {
         &self.list
+    }
+
+    /// After a rebuilt update, these ordered ranges can be copied from the previous
+    /// publication at the given offsets when its physical scale is unchanged.
+    pub fn kept_vertices(&self) -> &[(Range<usize>, usize)] {
+        &self.kept
     }
 
     /// Returns a caller node's retained frame-space bounds after layout.
@@ -255,33 +266,30 @@ impl RetainedDraw {
         if frame != self.frame || last.len() != self.positions.len() {
             return None;
         }
-        if nodes.len() != last.len()
-            || nodes
-                .iter()
-                .zip(last.iter())
-                .any(|(new, old)| !same_shape(new, old))
-        {
+        if nodes.len() != last.len() {
             return self.reshape(last, nodes, effects);
         }
         let changed = nodes
             .iter()
             .zip(last.iter())
-            .position(|(new, old)| !same_emission(new, old));
-        let rerolled = nodes.iter().any(obfuscated);
+            .position(|(new, old)| obfuscated(new) || !same_emission(new, old));
         // An unchanged frame without `§k` text allocates nothing.
-        if changed.is_none() && !rerolled {
+        let Some(first) = changed else {
             return Some(DrawUpdate::default());
-        }
-        let first = changed.unwrap_or(nodes.len());
+        };
         // Draw positions to emit again: a moved node carries its subtree along.
         let mut scratch = std::mem::take(&mut self.scratch);
         let dirty = &mut scratch.dirty;
         dirty.resize(self.placed.len(), false);
         dirty.fill(false);
         let mut moved = false;
-        for (index, (new, old)) in nodes.iter().zip(last.iter_mut()).enumerate().skip(first) {
-            if same_emission(new, old) {
+        for (index, (new, old)) in nodes.iter().zip(last.iter()).enumerate().skip(first) {
+            if !obfuscated(new) && same_emission(new, old) {
                 continue;
+            }
+            if !same_shape(new, old) {
+                self.scratch = scratch;
+                return self.reshape(last, nodes, effects);
             }
             if matches!(new.visual, UiVisual::Mesh(_) | UiVisual::TintedMesh { .. })
                 && new.world_projection.is_some()
@@ -295,19 +303,38 @@ impl RetainedDraw {
             } else {
                 dirty[position] = true;
             }
-            old.clone_from(new);
-        }
-        if rerolled {
-            for (index, node) in nodes.iter().enumerate() {
-                if obfuscated(node) {
-                    dirty[self.positions[index]] = true;
-                }
-            }
         }
         if moved && self.relayout(nodes, dirty).is_err() {
             return None;
         }
-        self.emit_dirty(nodes, effects, scratch)
+        let mut update = DrawUpdate::default();
+        scratch.emitted.clear();
+        for (position, place) in self.placed.iter().enumerate() {
+            if !dirty[position] {
+                continue;
+            }
+            let old = &mut last[place.node];
+            let new = &nodes[place.node];
+            // An ancestor's movement can change the inherited clip or glyph placement.
+            if !place.parent.is_some_and(|parent| dirty[parent])
+                && place.end == position + 1
+                && patch::apply(
+                    old,
+                    new,
+                    place.bounds,
+                    &mut self.list.vertices[place.vertices.clone()],
+                )
+            {
+                update.vertices.push(place.vertices.clone());
+            } else {
+                scratch.emitted.push(position);
+            }
+            if old != new {
+                old.clone_from(new);
+            }
+        }
+        update.emitted = update.vertices.len();
+        self.emit_dirty(nodes, effects, scratch, update)
     }
 
     /// Re-rolls only obfuscated text in the exact node list this draw last retained. The caller
@@ -321,13 +348,14 @@ impl RetainedDraw {
             return None;
         }
         let mut scratch = std::mem::take(&mut self.scratch);
-        scratch.dirty.clear();
-        scratch.dirty.extend(
+        scratch.emitted.clear();
+        scratch.emitted.extend(
             self.placed
                 .iter()
-                .map(|place| obfuscated(&nodes[place.node])),
+                .enumerate()
+                .filter_map(|(position, place)| obfuscated(&nodes[place.node]).then_some(position)),
         );
-        self.emit_dirty(nodes, effects, scratch)
+        self.emit_dirty(nodes, effects, scratch, DrawUpdate::default())
     }
 
     /// Replaces the dirty emissions after placement, admitting their aggregate before drawing.
@@ -336,15 +364,12 @@ impl RetainedDraw {
         nodes: &[UiNode],
         effects: TextEffects<'_>,
         mut scratch: UpdateScratch,
+        mut update: DrawUpdate,
     ) -> Option<DrawUpdate> {
-        scratch.emitted.clear();
-        scratch.emitted.extend(
-            scratch
-                .dirty
-                .iter()
-                .enumerate()
-                .filter_map(|(position, &dirty)| dirty.then_some(position)),
-        );
+        if scratch.emitted.is_empty() {
+            self.scratch = scratch;
+            return Some(update);
+        }
         let mut counts = self.counts;
         for &position in &scratch.emitted {
             counts = subtract(counts, self.placed[position].counts);
@@ -368,15 +393,13 @@ impl RetainedDraw {
                 .ok()?;
         }
         self.counts = counts;
-        let mut update = DrawUpdate {
-            emitted: scratch.emitted.len(),
-            ..DrawUpdate::default()
-        };
+        update.emitted += scratch.emitted.len();
         if scratch
             .emitted
             .iter()
             .all(|&position| self.same_footprint(position, &scratch.emissions[position]))
         {
+            let mixed = !update.vertices.is_empty();
             for &position in &scratch.emitted {
                 let range = self.placed[position].vertices.clone();
                 if range.is_empty() {
@@ -386,12 +409,16 @@ impl RetainedDraw {
                     .copy_from_slice(&scratch.emissions[position].vertices);
                 update.vertices.push(range);
             }
+            if mixed {
+                update.vertices.sort_unstable_by_key(|range| range.start);
+            }
             self.scratch = scratch;
             return Some(update);
         }
-        let result = self.splice(&scratch.emitted, &scratch.emissions);
+        let result = self.splice(&scratch.emitted, &scratch.emissions, &update.vertices);
         self.scratch = scratch;
         result.ok()?;
+        update.vertices.clear();
         update.rebuilt = true;
         Some(update)
     }
@@ -411,6 +438,7 @@ impl RetainedDraw {
             counts = counts.add(node.place.counts).ok()?;
         }
         counts.budget().ok()?;
+        self.kept.clear();
         let (mut list, mut runs) = self.replacement();
         let mut placed = Vec::with_capacity(nodes.len());
         let mut scratch = Scratch::default();
@@ -418,6 +446,7 @@ impl RetainedDraw {
         for (Reshaped { mut place, keeps }, node) in reshaped.into_iter().zip(nodes) {
             let output = if let Some(kept) = keeps {
                 let kept = &self.placed[kept];
+                patch::keep(&mut self.kept, list.vertices.len(), &kept.vertices);
                 Emitted {
                     vertices: &self.list.vertices[kept.vertices.clone()],
                     indices: &self.list.indices[kept.indices.clone()],
@@ -637,7 +666,14 @@ impl RetainedDraw {
     }
 
     /// Rebuilds the list from unchanged nodes' output and the fresh emissions, in draw order.
-    fn splice(&mut self, emitted: &[usize], emissions: &[Scratch]) -> Result<(), UiError> {
+    fn splice(
+        &mut self,
+        emitted: &[usize],
+        emissions: &[Scratch],
+        patched: &[Range<usize>],
+    ) -> Result<(), UiError> {
+        self.kept.clear();
+        let mut patches = patched.iter().peekable();
         let mut fresh = emitted.iter().peekable();
         let (list, runs) = self.replacement();
         let old_list = std::mem::replace(&mut self.list, list);
@@ -648,6 +684,12 @@ impl RetainedDraw {
             let run_start = self.runs.len();
             let place = &self.placed[position];
             let next = fresh.next_if(|next| **next == position);
+            if next.is_none()
+                && !place.vertices.is_empty()
+                && patches.next_if(|range| **range == place.vertices).is_none()
+            {
+                patch::keep(&mut self.kept, vertex_start, &place.vertices);
+            }
             let emitted = match next {
                 Some(&position) => emissions[position].emitted(),
                 None => Emitted {

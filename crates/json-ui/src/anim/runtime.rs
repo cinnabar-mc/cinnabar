@@ -195,6 +195,15 @@ struct SheetSample {
 }
 
 impl AnimationRecord {
+    /// Resolve the same sample order for a full scan and a validated active subset.
+    fn control(&self, index: usize) -> (&str, Option<u32>) {
+        if let Some((anims, turns)) = self.sampled.get(index) {
+            (&anims.key, Some(*turns))
+        } else {
+            (&self.ticked[index - self.sampled.len()], None)
+        }
+    }
+
     /// A fresh paint can observe a texture becoming ready before its scheduled retry.
     pub fn waits_for_render(&self) -> bool {
         self.render_retry.is_some()
@@ -275,7 +284,7 @@ impl Animator {
 
     /// What the last layout took from a removed control's component, kept alive without ticking
     /// so a rebuilt layout can still read it. None once no component runs `anims`' program.
-    pub(super) fn hold_layout(&mut self, anims: &ControlAnims) -> Option<LayoutSamples> {
+    pub(super) fn hold_layout(&mut self, anims: &ControlAnims, now: f64) -> Option<LayoutSamples> {
         self.invalidate_settled();
         let component = self.components.get_mut(&anims.key)?;
         if !component.anims.same_program(anims) {
@@ -283,7 +292,7 @@ impl Animator {
         }
         component.touched = true;
         self.uses = self.uses.wrapping_add(1);
-        note_sample(&mut self.recording, component, false);
+        note_sample(&mut self.recording, component, false, now);
         Some(component.placed)
     }
 
@@ -409,7 +418,7 @@ impl Animator {
                 component.render();
                 component.tick(0.0, &mut self.events, &mut self.destroyed);
             }
-            note_sample(&mut self.recording, component, self.quiet);
+            note_sample(&mut self.recording, component, self.quiet, now);
             return component.written;
         }
         let mut component = Component::new(Arc::clone(anims), born, now);
@@ -430,7 +439,7 @@ impl Animator {
         }
         component.tick(0.0, &mut self.events, &mut self.destroyed);
         let written = component.sample(now, false, &mut self.events, &mut self.destroyed);
-        note_sample(&mut self.recording, &component, self.quiet);
+        note_sample(&mut self.recording, &component, self.quiet, now);
         self.components.insert(anims.key.clone(), component);
         written
     }
@@ -526,6 +535,14 @@ impl Animator {
         self.holds_next = true;
     }
 
+    /// Applies HUD pacing to a paint-only overlay when its host supplies a display clock.
+    /// Standalone renders continue to use the exact requested time.
+    pub fn hold_display_fades(&mut self) {
+        if self.hud_step_millis != 0 {
+            self.hold_fades();
+        }
+    }
+
     /// Starts one recording around a non-retained HUD screen's layout and paint.
     pub fn record_hud_screen(&mut self) {
         self.laid_out.clear();
@@ -611,30 +628,30 @@ impl Animator {
     /// texture waits retry on the motion grid. Held fades and flip-books
     /// rely on [`Self::replay`] to catch the exact tick their painted alpha or frame changes.
     pub fn holds_until(&self, record: &AnimationRecord) -> Option<f64> {
-        if self.settled.matches(record) {
-            return Some(f64::INFINITY);
-        }
-        let kept = !record.playing
-            && record.ticked.iter().all(|key| {
-                self.components
-                    .get(key)
-                    .is_some_and(|c| record.waits_for_render() || !c.held())
-            })
-            && record
-                .met
-                .iter()
-                .all(|root| self.destroyed.contains_key(root));
-        if !kept {
+        let active = self.settled.active(record);
+        if record.playing
+            || (active.is_none()
+                && !record
+                    .met
+                    .iter()
+                    .all(|root| self.destroyed.contains_key(root)))
+        {
             return None;
         }
         let mut until = record.render_retry.unwrap_or(f64::INFINITY);
-        for (anims, turns) in &record.sampled {
-            let component = self.components.get(&anims.key)?;
-            let end = component.holds_until(record.holds_fades);
-            if component.turns != *turns || end <= component.last {
+        let len = active.map_or(record.sampled.len() + record.ticked.len(), <[usize]>::len);
+        for slot in 0..len {
+            let (key, turns) = record.control(active.map_or(slot, |indices| indices[slot]));
+            let component = self.components.get(key)?;
+            if let Some(turns) = turns {
+                let end = component.holds_until(record.holds_fades);
+                if component.turns != turns || end <= component.last {
+                    return None;
+                }
+                until = until.min(end);
+            } else if !record.waits_for_render() && component.held() {
                 return None;
             }
-            until = until.min(end);
         }
         Some(until)
     }
@@ -650,26 +667,37 @@ impl Animator {
             self.fade_moved = false;
             return false;
         }
-        if self.settled.take_repeat(record, now) {
+        let repeat = self.settled.take_repeat(record, now);
+        if repeat.as_ref().is_some_and(std::ops::Range::is_empty) {
             self.fade_moved = false;
             self.laid_out.clear();
             self.holds_next = false;
             return true;
         }
-        let visit = self.begin_replay(record, now);
+        let visit = if repeat.is_some() {
+            0
+        } else {
+            self.begin_replay(record, now)
+        };
         let destroyed = self.destroyed.len();
         let mut holds = true;
-        let sampled = record
-            .sampled
-            .iter()
-            .map(|(anims, turns)| (&anims.key, Some(*turns)));
-        let ticked = record.ticked.iter().map(|key| (key, None));
-        for (key, turns) in sampled.chain(ticked) {
+        let slots = repeat
+            .clone()
+            .unwrap_or(0..record.sampled.len() + record.ticked.len());
+        for slot in slots {
+            let index = if repeat.is_some() {
+                self.settled.index(slot)
+            } else {
+                slot
+            };
+            let (key, turns) = record.control(index);
             if let Some(component) = self.components.get_mut(key) {
-                if !component.touched {
-                    component.first_replay = visit;
+                if repeat.is_none() {
+                    if !component.touched {
+                        component.first_replay = visit;
+                    }
                     if visit != 0 && component.playing() {
-                        self.settled.dirty = true;
+                        self.settled.track(index);
                     }
                 }
                 component.sample(now, false, &mut self.events, &mut self.destroyed);
@@ -678,14 +706,16 @@ impl Animator {
                 self.settled.dirty = true;
             }
         }
-        for root in &record.met {
-            if let Some(removed) = self.destroyed.get_mut(root) {
-                if !removed.met {
-                    removed.first_replay = visit;
+        if repeat.is_none() {
+            for root in &record.met {
+                if let Some(removed) = self.destroyed.get_mut(root) {
+                    if !removed.met {
+                        removed.first_replay = visit;
+                    }
+                    removed.met = true;
+                } else {
+                    self.settled.dirty = true;
                 }
-                removed.met = true;
-            } else {
-                self.settled.dirty = true;
             }
         }
         holds &= self.destroyed.len() == destroyed;
@@ -748,7 +778,12 @@ impl Animator {
 
 /// Adds `component`'s sample to the running recording, if any: a `quiet` one only keeps it
 /// ticking, and a changing one makes the paint unreplayable, so collection stops.
-fn note_sample(recording: &mut Option<AnimationRecord>, component: &Component, quiet: bool) {
+fn note_sample(
+    recording: &mut Option<AnimationRecord>,
+    component: &Component,
+    quiet: bool,
+    now: f64,
+) {
     let Some(record) = recording.as_mut().filter(|record| !record.playing) else {
         return;
     };
@@ -756,7 +791,8 @@ fn note_sample(recording: &mut Option<AnimationRecord>, component: &Component, q
         let step = component
             .hud_step_millis
             .unwrap_or(Animator::HUD_STEP_MILLIS);
-        let retry = (Animator::hud_step(component.last, step) + 1.0) * step as f64 / 1_000.0;
+        // Removed controls keep their last layout without ticking. Its timestamp may be stale.
+        let retry = (Animator::hud_step(now, step) + 1.0) * step as f64 / 1_000.0;
         record.render_retry = Some(record.render_retry.map_or(retry, |old| old.min(retry)));
     }
     if quiet {
