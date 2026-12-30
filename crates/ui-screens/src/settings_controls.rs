@@ -168,6 +168,29 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn reflex_dropdown_binds_the_saved_label_and_one_selected_choice() {
+        use launcher::menu::settings_options::REFLEX_CHOICES;
+        let mut options = SettingsOptions::default();
+        for mode in render_api::ReflexPreference::ALL {
+            options.set(SettingId::Reflex.index(), mode as i32);
+            let mut actual = DataSource::default();
+            bind_values(&options, None, &mut actual, &str::to_owned);
+            let mut expected = actual.clone();
+            expected.set_global(
+                "#reflex_dropdown_toggle_label",
+                Scalar::Text(mode.label().to_owned()),
+            );
+            for (index, choice) in REFLEX_CHOICES.iter().enumerate() {
+                expected.set_global(
+                    format!("#{}", choice.name),
+                    Scalar::Bool(index == mode as usize),
+                );
+            }
+            assert_eq!(actual, expected);
+        }
+    }
+
     /// Unlimited sits at the end of the slider, one step past the highest cap.
     #[test]
     fn max_framerate_slider_binds_the_top_cap_and_unlimited() {

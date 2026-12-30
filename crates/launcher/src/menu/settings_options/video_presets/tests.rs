@@ -262,6 +262,7 @@ fn presets_never_control_frame_pacing_or_render_resolution() {
         SettingId::MaxFramerate,
         SettingId::Vsync,
         SettingId::Vrr,
+        SettingId::Reflex,
         SettingId::RenderResolution,
     ] {
         assert!(!VideoPreset::controls(id), "{id:?}");

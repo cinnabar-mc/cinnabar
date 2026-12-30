@@ -786,6 +786,36 @@ fn option_descriptions_do_not_expose_missing_translation_keys() {
     }
 }
 
+#[test]
+fn reflex_row_explains_a_forced_mode_and_device_fallback() {
+    use render_api::ReflexPreference::{Off, On, OnBoost};
+    for (maximum, hint) in [
+        (Off, "Unavailableonthisgraphicsdevice"),
+        (On, "Boostisunavailable"),
+    ] {
+        let mut view = MenuView::new(true, "Player".into());
+        view.settings.reflex_override = Some(OnBoost);
+        view.settings.reflex_support = Some(maximum);
+        let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+            let mut content = Content {
+                canvas,
+                view: &view,
+                span: [100.0, 900.0],
+                column_width: 800.0,
+                y: 100.0,
+                translate: &|_| None,
+                nested: false,
+            };
+            content.option(SettingId::Reflex).unwrap();
+        });
+        let labels = rendered_text(&nodes);
+        assert!(labels.contains("NVIDIAReflex(On+Boost)"), "{labels}");
+        assert!(labels.contains("Setby--reflex"), "{labels}");
+        assert!(labels.contains(hint), "{labels}");
+        assert_eq!(view.settings_options.user_settings().video.reflex, Off);
+    }
+}
+
 /// The hint may appear only for a detected cap with VSync off, leaving other rows unchanged.
 #[test]
 fn the_refresh_cap_hint_follows_the_vsync_help_only_when_detected() {

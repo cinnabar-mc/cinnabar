@@ -481,7 +481,8 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         diagnostics_enabled,
         hidden_surface,
     )
-    .with_launch_frame_cap(args.frame_cap);
+    .with_launch_frame_cap(args.frame_cap)
+    .with_launch_reflex(args.reflex);
     let present_mode = present_mode_runtime.window_present_mode();
     let present_mode_policy = present_mode_runtime.policy();
     let vsync_override = present_mode_runtime.vsync_override();

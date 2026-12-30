@@ -87,6 +87,9 @@ pub struct Display {
     pub frame_latency: Option<u32>,
     /// What the platform reported and the player's setting.
     pub vrr: String,
+    /// Effective mode, requested mode and availability for this session.
+    pub reflex: String,
+    pub reflex_latency: Option<ReflexLatency>,
     /// The shortest frame VSync or the frame limit allows; `None` when uncapped.
     pub frame_cap: Option<Duration>,
     /// The driver or display holds frames at the refresh rate with VSync off.
@@ -112,6 +115,14 @@ pub struct Settings {
 pub struct Percentiles {
     pub median: Duration,
     pub p99: Duration,
+}
+
+/// Completed frame reports from the graphics driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReflexLatency {
+    pub input_to_gpu: Percentiles,
+    pub queue_median: Duration,
+    pub samples: usize,
 }
 
 /// Menu and loading frames, which run under their own frame cap.
@@ -300,6 +311,13 @@ impl PerformanceReport {
             Some(recent) => recent.append(metal, &mut lines),
             None => lines.push("No focused frames measured yet".into()),
         }
+        if let Some(latency) = self.display.reflex_latency {
+            lines.push(format!(
+                "Reflex latency (driver Input->GPU): {} median | {} p99 | queue wait {} median ({} samples)",
+                millis(latency.input_to_gpu.median), millis(latency.input_to_gpu.p99),
+                millis(latency.queue_median), latency.samples
+            ).into());
+        }
         lines.push("".into());
         lines.push("[Bottleneck]".into());
         lines.push(
@@ -448,6 +466,7 @@ impl Display {
             )
             .into(),
         );
+        lines.push(format!("NVIDIA Reflex: {}", self.reflex).into());
     }
 }
 

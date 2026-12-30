@@ -137,17 +137,17 @@ fn section_rows_keep_order_and_shared_controls_from_the_registry() {
 
 #[test]
 fn video_groups_frame_pacing_controls_in_overview_and_performance() {
-    use SettingId::{FieldOfView, Gamma, MaxFramerate, RenderDistance, Vrr, Vsync};
+    use SettingId::{FieldOfView, Gamma, MaxFramerate, Reflex, RenderDistance, Vrr, Vsync};
     let rows = |panel: SettingPanel| panel.options().map(|row| row.id).collect::<Vec<_>>();
     assert_eq!(
         rows(SettingPanel::VideoOverview),
         [FieldOfView, RenderDistance, Gamma, MaxFramerate, Vsync]
     );
-    assert!(rows(SettingPanel::VideoPerformance).starts_with(&[MaxFramerate, Vsync, Vrr]));
+    assert!(rows(SettingPanel::VideoPerformance).starts_with(&[MaxFramerate, Vsync, Vrr, Reflex]));
     assert!(
         rows(SettingPanel::VideoDisplay)
             .iter()
-            .all(|id| !matches!(id, Vsync | Vrr))
+            .all(|id| !matches!(id, Vsync | Vrr | Reflex))
     );
 }
 

@@ -129,6 +129,7 @@
     "pause_option_toggle": 1,
     "player_volume": 1,
     "record_volume": 1,
+    "reflex": 1,
     "render_clouds": 1,
     "render_distance": 1,
     "screen_animations": 1,

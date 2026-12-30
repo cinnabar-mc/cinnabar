@@ -35,6 +35,7 @@ Options:
   --freecam                    Developer/acceptance builds: use non-authoritative free-camera movement
   --vsync                      Force FIFO presentation and disable driver workarounds
   --no-vsync                   Allow tearing and disable display-rate synchronization
+  --reflex <off|on|on-boost>   Override NVIDIA Reflex for this session
   --frame-cap <FPS>            Cap acceptance updates to 1-1000 FPS
   --render-mode <MODE>         vanilla or shaderpack; CINNABAR_RENDER_MODE is the fallback
   --shader-pack <PATH>         Draw this Java shader pack (zip or folder) for the session only
@@ -73,6 +74,7 @@ pub struct ClientArgs {
     pub force_vsync: bool,
     pub no_vsync: bool,
     pub frame_cap: Option<u32>,
+    pub reflex: Option<render_api::ReflexPreference>,
     /// Fixed Java GUI scale (1..=4) for the pinned capture matrix. `None`
     /// selects the Java auto rule; the normal client default is scale 2.
     pub gui_scale: Option<u8>,
@@ -114,6 +116,7 @@ impl Default for ClientArgs {
             force_vsync: false,
             no_vsync: false,
             frame_cap: None,
+            reflex: None,
             gui_scale: None,
             render_mode: None,
             shader_pack: None,
@@ -173,6 +176,9 @@ pub enum ArgsError {
 
     #[error("--frame-cap must be an integer from 1 through 1000, got {0:?}")]
     InvalidFrameCap(String),
+
+    #[error("--reflex must be off, on or on-boost, got {0:?}")]
+    InvalidReflex(String),
 
     #[error("--gui-scale must be an integer from 1 through 4, got {0:?}")]
     InvalidGuiScale(String),
@@ -363,6 +369,15 @@ impl ClientArgs {
                             .ok()
                             .filter(|&seconds| seconds != 0)
                             .ok_or_else(|| ArgsError::InvalidAcceptanceSeconds(value.clone()))?,
+                    );
+                }
+                Some("--reflex") => {
+                    let value = next_value(&mut arguments, "--reflex")?
+                        .into_string()
+                        .map_err(|_| ArgsError::InvalidUtf8 { flag: "--reflex" })?;
+                    parsed.reflex = Some(
+                        render_api::ReflexPreference::from_cli_str(&value)
+                            .ok_or(ArgsError::InvalidReflex(value))?,
                     );
                 }
                 Some("--frame-cap") => {

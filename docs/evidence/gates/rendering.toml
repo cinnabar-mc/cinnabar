@@ -489,6 +489,14 @@ summary = "Vulkan has no GPU admission, unlike Metal and DX12."
 closes_when = "Vulkan bounds queued frames, with hardware latency captures."
 
 [[gap]]
+id = "rendering-reflex-driver"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing/reflex.rs", "app/src/frame_pacing.rs"]
+summary = "NVIDIA Reflex admission, driver latency reports and Boost suspension lack matched hardware captures."
+closes_when = "DX12 and Vulkan captures compare Off, On and On + Boost in gameplay, menus and the background."
+
+[[gap]]
 id = "rendering-displayed-cadence"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"

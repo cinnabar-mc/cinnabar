@@ -877,6 +877,29 @@ fn an_unknown_tearing_key_is_ignored() {
 }
 
 #[test]
+fn reflex_is_opt_in_round_trips_and_resets_with_video() {
+    use render_api::ReflexPreference as Mode;
+    for bytes in [b"{}".as_slice(), br#"{"values":{"reflex":99}}"#] {
+        assert_eq!(
+            SettingsOptions::decode(bytes)
+                .unwrap()
+                .user_settings()
+                .video
+                .reflex,
+            Mode::Off
+        );
+    }
+    for mode in Mode::ALL {
+        let mut settings = SettingsOptions::default();
+        settings.set(super::SettingId::Reflex.index(), mode as i32);
+        let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(loaded.user_settings().video.reflex, mode);
+        loaded.reset_group(super::SettingsGroup::Video);
+        assert_eq!(loaded.user_settings().video.reflex, Mode::Off);
+    }
+}
+
+#[test]
 fn vrr_preference_persists_and_old_settings_remain_automatic() {
     use render_api::VrrPreference;
     assert_eq!(

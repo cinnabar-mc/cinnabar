@@ -19,6 +19,9 @@ pub struct SettingsInteraction {
     pub slider_selected: Option<u16>,
     pub key_remap: Option<u16>,
     pub advanced_graphics: bool,
+    /// Launch override and detected support (including Boost) for this session.
+    pub reflex_override: Option<render_api::ReflexPreference>,
+    pub reflex_support: Option<render_api::ReflexPreference>,
 }
 
 /// Session VSync state that the saved choice does not show.

@@ -23,6 +23,7 @@ pub(crate) struct PresentModeRuntime {
     remedy_adopted: Option<Entity>,
     /// `--frame-cap`, which outranks the saved limit for the whole session.
     launch_limit: Option<FrameRateLimit>,
+    launch_reflex: Option<render_api::ReflexPreference>,
     /// The session's effective limit, shared with the pacer's cadence.
     limit: FrameRateLimit,
 }
@@ -30,6 +31,8 @@ pub(crate) struct PresentModeRuntime {
 /// The primary window's display timing, refreshed by the main thread.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DisplayRefresh(pub(crate) DisplayTiming);
+
+impl session_scope::ProcessScoped for PresentModeRuntime {}
 
 impl PresentModeRuntime {
     #[must_use]
@@ -51,8 +54,21 @@ impl PresentModeRuntime {
             observed_settings_generation: 0,
             remedy_adopted: None,
             launch_limit: None,
+            launch_reflex: None,
             limit: FrameRateLimit::Unlimited,
         }
+    }
+
+    /// Pins Reflex for this process without editing the saved Video preference.
+    #[must_use]
+    pub(crate) fn with_launch_reflex(mut self, mode: Option<render_api::ReflexPreference>) -> Self {
+        self.launch_reflex = mode;
+        self
+    }
+
+    /// Session override shared by the pacer and Video settings.
+    pub(crate) fn reflex_override(&self) -> Option<render_api::ReflexPreference> {
+        self.launch_reflex
     }
 
     /// Applies `--frame-cap` in place of the saved limit for this session.

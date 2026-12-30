@@ -21,6 +21,27 @@ pub(super) struct MenuDisplay {
 }
 
 impl MenuRuntime {
+    /// The launch override and support shown by the Video row.
+    pub fn reflex_view(
+        &self,
+    ) -> (
+        Option<render_api::ReflexPreference>,
+        Option<render_api::ReflexPreference>,
+    ) {
+        let view = &self.preferences.settings;
+        (view.reflex_override, view.reflex_support)
+    }
+
+    /// Updates only the transient controls, preserving the player's saved choice.
+    pub fn set_reflex_view(
+        &mut self,
+        forced: Option<render_api::ReflexPreference>,
+        support: Option<render_api::ReflexPreference>,
+    ) {
+        self.preferences.settings.reflex_override = forced;
+        self.preferences.settings.reflex_support = support;
+    }
+
     /// Publishes whether the driver or display holds frames at the refresh rate with VSync off.
     pub fn set_held_at_refresh(&mut self, held: bool) {
         self.display.vsync.held_at_refresh = held;

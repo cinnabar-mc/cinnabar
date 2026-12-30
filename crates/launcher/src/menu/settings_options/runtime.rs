@@ -80,6 +80,8 @@ impl SettingsOptions {
         settings.video.damage_bob = self.value(SettingId::DamageBob) as f32 / 100.0;
         settings.video.frame_rate_limit = frame_rate_limit(self.value(SettingId::MaxFramerate));
         settings.video.vsync = self.vsync();
+        settings.video.reflex =
+            render_api::ReflexPreference::from_value(self.value(super::REFLEX_OPTION.id));
         settings.video.vrr =
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;

@@ -83,6 +83,7 @@ fn aliases(id: SettingId) -> &'static str {
         SettingId::Gamma => "brightness luminosité",
         SettingId::GuiScale => "ui size interface scale",
         SettingId::Vsync => "vertical sync screen tearing",
+        SettingId::Reflex => "nvidia reflex low latency input lag boost",
         _ => "",
     }
 }

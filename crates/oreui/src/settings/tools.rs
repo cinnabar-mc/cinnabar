@@ -6,6 +6,7 @@ impl Content<'_, '_> {
         match id {
             SettingId::FullScreen => self.view.fullscreen,
             SettingId::GuiScale => self.view.gui_scale_modified,
+            SettingId::Reflex if self.view.settings.reflex_override.is_some() => false,
             SettingId::Vsync if self.view.vsync.forced.is_some() => false,
             _ => self.view.settings_options.modified(id),
         }

@@ -25,6 +25,7 @@ pub use held_item::{
     HeldItemPlacement, HeldItemTransform, ItemRenderOffsets,
 };
 pub use pose_generation::PoseGeneration;
+mod reflex;
 mod skin;
 pub mod sub_chunk_requests;
 mod ui_backdrop;
@@ -49,6 +50,7 @@ pub use publication::{
     PublicationAllowance, PublicationPermit, PublicationPermitStage, PublicationServiceConfig,
     TerrainRemovalKind,
 };
+pub use reflex::ReflexPreference;
 pub use skin::{
     ABSENT_GEOMETRY_DATA, CAPE_DIMENSIONS, CLASSIC_SKIN_SIDE, CapeImage,
     DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION, MAX_CLASSIC_SKIN_SIDE, MAX_SKIN_ANIMATION_LAYERS,

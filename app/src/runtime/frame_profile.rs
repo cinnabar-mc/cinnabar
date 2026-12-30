@@ -192,6 +192,7 @@ pub(crate) fn track_frame_interval(
 pub(crate) fn trace_frame_focus(
     time: Res<Time>,
     profiler: Res<RuntimeStageProfiler>,
+    pacing: Option<Res<crate::frame_pacing::FramePacingRuntime>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut events: MessageReader<WindowOccluded>,
     mut occluded: Local<bool>,
@@ -216,7 +217,9 @@ pub(crate) fn trace_frame_focus(
         *occluded = event.occluded;
     }
     let focused = windows.single().is_ok_and(|window| window.focused);
-    profiler.begin_frame(focused, *occluded);
+    // Include unthrottled benchmark frames in the rolling history. Trace actual OS state.
+    let measuring = pacing.is_some_and(|runtime| runtime.ignores_window_state());
+    profiler.begin_frame(measuring || focused, !measuring && *occluded);
     profiler.trace_frame(focused, *occluded, time.elapsed_secs_f64());
 }
 

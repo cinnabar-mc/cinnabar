@@ -122,6 +122,8 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             present_mode: "Immediate".into(),
             frame_latency: Some(2),
             vrr: "not detected (setting Off)".into(),
+            reflex: "On (requested On + Boost, Boost unavailable)".into(),
+            reflex_latency: None,
             frame_cap: None,
             held_at_refresh: false,
         },
@@ -172,6 +174,30 @@ fn report([frame, main, render, gpu]: [f64; 4]) -> PerformanceReport {
             frame_map: frame_map(frame, main),
         }),
     }
+}
+
+#[test]
+fn reflex_display_and_optional_driver_percentiles_have_separate_sections() {
+    let mut report = report([20.0, 18.0, 5.0, 6.0]);
+    let text = report.text(None);
+    assert!(text.contains("NVIDIA Reflex: On (requested On + Boost, Boost unavailable)"));
+    assert!(!text.contains("Reflex latency"));
+    report.display.reflex_latency = Some(ReflexLatency {
+        input_to_gpu: times(8.25).unwrap(),
+        queue_median: ms(0.75),
+        samples: 42,
+    });
+    let text = report.text(None);
+    let line = "Reflex latency (driver Input->GPU): 8.25 ms median | 16.50 ms p99 | queue wait 0.75 ms median (42 samples)";
+    assert!(
+        text.split_once("[Last 60 seconds]")
+            .unwrap()
+            .1
+            .split_once("[Bottleneck]")
+            .unwrap()
+            .0
+            .contains(line)
+    );
 }
 
 #[test]

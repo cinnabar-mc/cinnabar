@@ -672,7 +672,9 @@ impl Content<'_, '_> {
             return false;
         }
         // The browser build has no pacing or GPU timing to drive it.
-        if id == SettingId::DynamicResolution && cfg!(target_arch = "wasm32") {
+        if matches!(id, SettingId::DynamicResolution | SettingId::Reflex)
+            && cfg!(target_arch = "wasm32")
+        {
             return false;
         }
         id.definition()
@@ -706,6 +708,15 @@ impl Content<'_, '_> {
         let option = id.definition();
         let value = self.view.settings_options.get(index);
         let (title, description) = self.option_text(id);
+        if id == SettingId::Reflex
+            && let Some(mode) = self.view.settings.reflex_override
+        {
+            self.label_text(
+                &format!("{title} ({})", self.word(mode.label())),
+                &description,
+            )?;
+            return Ok(None);
+        }
         if id == SettingId::Vsync
             && let Some(on) = self.view.vsync.forced
         {

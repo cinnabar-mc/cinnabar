@@ -102,6 +102,11 @@ impl FramePacingRuntime {
         self.ignore_window_state || self.suspended
     }
 
+    /// Hidden surfaces and acceptance runs measure frames even without OS focus.
+    pub(crate) fn ignores_window_state(&self) -> bool {
+        self.ignore_window_state
+    }
+
     pub(crate) fn occluded(&self) -> bool {
         self.occluded
     }
@@ -171,6 +176,9 @@ pub(crate) fn update_frame_pacing(
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     mut occlusion: MessageReader<WindowOccluded>,
     mut pacing: ResMut<FramePacing>,
+    reflex: Option<ResMut<render::ReflexRuntime>>,
+    owner: Option<Res<client_shell::ui_resources::FrameInputOwner>>,
+    menu: Option<ResMut<client_shell::menu::MenuRuntime>>,
 ) {
     let primary = windows.single().ok();
     for event in occlusion.read() {
@@ -194,6 +202,30 @@ pub(crate) fn update_frame_pacing(
         focused,
         context,
     );
+    let forced = presentation.reflex_override();
+    let support = if let Some(mut reflex) = reflex {
+        let gameplay = primary.is_some()
+            && (runtime.ignore_window_state || (focused && !runtime.occluded))
+            && !runtime.suspended
+            && environment.shown() == FrameRateContext::Gameplay
+            && owner
+                .is_none_or(|owner| owner.0 == client_ui::ui_runtime::scene_stack::Scene::Gameplay)
+            && !menu
+                .as_deref()
+                .is_some_and(client_shell::menu::MenuRuntime::is_visible);
+        reflex.request(
+            forced.unwrap_or(settings.user_settings_update().1.video.reflex),
+            gameplay,
+        );
+        reflex.support()
+    } else {
+        Some(render_api::ReflexPreference::Off)
+    };
+    if let Some(mut menu) = menu
+        && menu.reflex_view() != (forced, support)
+    {
+        menu.set_reflex_view(forced, support);
+    }
     if *pacing != next {
         *pacing = next;
     }

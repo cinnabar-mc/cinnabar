@@ -120,6 +120,24 @@ impl Content<'_, '_> {
         } else {
             description
         };
+        if id == SettingId::Reflex {
+            let mut help = description;
+            if self.view.settings.reflex_override.is_some() {
+                help.push(' ');
+                help.push_str(&self.word("Set by --reflex for this session."));
+            }
+            if let Some(maximum) = self.view.settings.reflex_support
+                && maximum != render_api::ReflexPreference::OnBoost
+            {
+                help.push(' ');
+                help.push_str(&self.word(if maximum == render_api::ReflexPreference::On {
+                    "Boost is unavailable. On + Boost uses On."
+                } else {
+                    "Unavailable on this graphics device or backend."
+                }));
+            }
+            return (title, help);
+        }
         (title, description)
     }
 }

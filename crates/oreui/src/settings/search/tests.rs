@@ -41,6 +41,22 @@ fn located(view: &mut MenuView, query: &str) -> Vec<(SettingPanel, SettingId)> {
 }
 
 #[test]
+fn reflex_row_offers_each_mode_unless_pinned_at_launch() {
+    let mut view = settings_view("video_forced_index");
+    view.settings_query = "low latency".into();
+    let row = |mode: render_api::ReflexPreference| {
+        MenuAction::SettingsOption(SettingId::Reflex.index() as u16, mode as i32)
+    };
+    for forced in [None, Some(render_api::ReflexPreference::OnBoost)] {
+        view.settings.reflex_override = forced;
+        let actions = rendered_actions(&view, &|_| None);
+        for mode in render_api::ReflexPreference::ALL {
+            assert_eq!(actions.contains(&row(mode)), forced.is_none());
+        }
+    }
+}
+
+#[test]
 fn search_finds_controls_across_categories_and_deduplicates_shared_rows() {
     for query in ["vsync", "  VSYNC  "] {
         let actions = actions(query, &|_| None);

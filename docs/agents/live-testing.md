@@ -337,6 +337,16 @@ GPU completions end it early, and it ignores the GPU queue while an uncapped cli
 the slower side. `frame_pacing_lateness` is how far past its deadline the wait woke.
 `CINNABAR_INPUT_PACING=0` stops both predicted delays and the DX12 clock readings they need; a
 frame-rate cap still applies.
+
+NVIDIA Reflex defaults to Off. Compare `--reflex off`, `--reflex on` and `--reflex on-boost` on the
+same display and backend. Check the effective mode and driver Input-to-GPU and queue times in
+the performance report. These timestamps end at GPU completion, before display scanout.
+Main assigns input IDs across sessions and waits after handing the previous frame to Render.
+Render publishes each configured surface and invalidates its tickets on replacement. Successful
+driver admission replaces the software wait. Failure keeps the original software deadline.
+Check menus, focus loss, occlusion and fixed-clock capture separately. They suspend both
+low-latency scheduling and markers. Focused gameplay sends markers even with Reflex Off.
+
 `world_service` is the world-stream service thread's polling time between frames, recorded
 at reclaim; it overlaps extraction and pacing and is not main-thread time. Trace exports
 show it as a background-work counter at receipt, not a continuous execution span.

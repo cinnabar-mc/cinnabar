@@ -222,6 +222,17 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         }
         "options.vsync" => "VSync",
         "Off (no tearing)" => "Non (sans déchirure)",
+        "On + Boost" => "Oui + Boost",
+        "NVIDIA Reflex.description" => {
+            "Réduit la latence en jeu. Le mode Boost maintient des fréquences GPU élevées et peut augmenter la consommation."
+        }
+        "Set by --reflex for this session." => "Défini par --reflex pour cette session.",
+        "Unavailable on this graphics device or backend." => {
+            "Indisponible sur ce périphérique ou cette API graphique."
+        }
+        "Boost is unavailable. On + Boost uses On." => {
+            "Boost indisponible. Oui + Boost utilise le mode Oui."
+        }
         "Variable Refresh Rate" => "Fréquence de rafraîchissement variable",
         "Variable Refresh Rate.description" => {
             "Automatique détecte le VRR. Choisissez Oui si le VRR est activé sur votre écran et dans le système, ou Non pour désactiver la limite liée au VRR."
@@ -486,6 +497,9 @@ pub(super) fn fallback(key: &str) -> &str {
             "VSync caps FPS at your display’s refresh rate, even on Unlimited. Menus also use this cap. VRR can lower it further."
         }
         "options.vsync" => "VSync",
+        "NVIDIA Reflex.description" => {
+            "Reduces input latency during gameplay. Boost keeps GPU clocks high and may use more power."
+        }
         "Variable Refresh Rate.description" => {
             "Automatic uses display detection. Choose On if variable refresh is enabled in your display and system settings, or Off to disable the VRR frame cap."
         }

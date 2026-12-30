@@ -486,6 +486,12 @@ pub(super) fn snapshot(world: &World) -> Value {
             }))
     );
     snapshot["frame_stats"] = frame_stats(world);
+    snapshot["reflex"] = world
+        .get_resource::<render::ReflexRuntime>()
+        .map_or(Value::Null, |runtime| {
+            reflex_status(runtime.status(Instant::now()))
+        });
+    snapshot["recent_performance"] = recent_performance(world);
     snapshot["terrain_culling"] = json!({
         "occlusion_enabled": world.get_resource::<render_scene::ChunkOcclusionCulling>().map(|preference| preference.0),
         "sections": world.get_resource::<session_world::visibility::CaveVisibilityCache>().map(|cache| json!({
@@ -590,6 +596,51 @@ fn aim_assist(world: &World) -> Option<Value> {
     }))
 }
 
+/// Reads capabilities and timing samples from the same cached surface generation.
+fn reflex_status(status: render::ReflexStatusSnapshot) -> Value {
+    let micros = |time: Duration| u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+    json!({
+        "status": status.reason,
+        "available": status.available,
+        "boost": status.boost,
+        "markers": status.markers,
+        "timings": status.timings,
+        "focused_gameplay": status.focused_gameplay,
+        "requested": status.requested.cli_name(),
+        "effective": status.effective.cli_name(),
+        "latency": status.latency.map(|sample| json!({
+            "median_us": micros(sample.median),
+            "p99_us": micros(sample.p99),
+            "queue_median_us": micros(sample.queue_median),
+            "samples": sample.samples,
+        })),
+    })
+}
+
+/// Reports the same rolling window as the HUD, leaving missing measurements null.
+fn recent_performance(world: &World) -> Value {
+    let Some(recent) = world
+        .get_resource::<render_scene::RuntimeStageProfiler>()
+        .and_then(render_scene::RuntimeStageProfiler::recent_performance)
+    else {
+        return Value::Null;
+    };
+    let ms = |time: Duration| time.as_secs_f64() * 1_000.0;
+    json!({
+        "average_fps": recent.frames.map(|frames| frames.average_fps),
+        "one_percent_low_fps": recent.frames.map(|frames| frames.one_percent_low_fps),
+        "frame_median_ms": recent.frames.map(|frames| ms(frames.times.median)),
+        "frame_p99_ms": recent.frames.map(|frames| ms(frames.times.p99)),
+        "main_median_ms": recent.main.map(|times| ms(times.median)),
+        "render_median_ms": recent.render.map(|times| ms(times.median)),
+        "gpu_median_ms": recent.gpu.map(|times| ms(times.median)),
+        "slow_frames": recent.slow_frames.slow,
+        "hitches": recent.slow_frames.hitches,
+        "hard_hitches": recent.slow_frames.hard_hitches,
+        "covered_s": recent.covered.as_secs_f64(),
+    })
+}
+
 /// Copies the current stage-profile interval without draining logging or other readers.
 fn frame_stats(world: &World) -> Value {
     let Some(samples) = world
@@ -623,6 +674,54 @@ fn frame_stats(world: &World) -> Value {
 mod frame_stats_tests {
     use super::*;
     use render_scene::{RuntimeStage, RuntimeStageProfiler};
+
+    #[test]
+    fn reflex_snapshot_distinguishes_requested_mode_and_measured_latency() {
+        let mut runtime = render::ReflexRuntime::default();
+        runtime.request(render_api::ReflexPreference::OnBoost, true);
+        let mut status = runtime.status(Instant::now());
+        let pending = reflex_status(status);
+        assert_eq!(pending["requested"], "on-boost");
+        assert_eq!(pending["effective"], "off");
+        assert_eq!(pending["available"], false);
+        assert!(pending["latency"].is_null());
+        status.available = true;
+        status.effective = render_api::ReflexPreference::On;
+        status.latency = Some(render::ReflexLatency {
+            median: Duration::from_micros(4_567),
+            p99: Duration::from_micros(7_890),
+            queue_median: Duration::from_micros(321),
+            samples: 42,
+        });
+        let measured = reflex_status(status);
+        assert_eq!(measured["effective"], "on");
+        assert_eq!(
+            measured["latency"],
+            json!({
+                "median_us": 4567, "p99_us": 7890, "queue_median_us": 321, "samples": 42,
+            })
+        );
+    }
+
+    #[test]
+    fn recent_performance_preserves_history_and_missing_gpu_times() {
+        let mut world = World::new();
+        assert!(recent_performance(&world).is_null());
+        let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+        profiler.begin_frame(true, false);
+        profiler.record(
+            RuntimeStage::MainFrame,
+            Instant::now(),
+            Duration::from_micros(2_500),
+        );
+        profiler.begin_frame(true, false);
+        world.insert_resource(profiler);
+        let stats = recent_performance(&world);
+        assert!(stats["average_fps"].is_number());
+        assert_eq!(stats["main_median_ms"], 2.5);
+        assert!(stats["gpu_median_ms"].is_null());
+        assert_eq!(recent_performance(&world), stats);
+    }
 
     /// Reading developer stats preserves the logging interval and omits unavailable clocks.
     #[test]

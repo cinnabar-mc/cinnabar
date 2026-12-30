@@ -116,6 +116,22 @@ fn parses_frame_cap() {
 }
 
 #[test]
+fn parses_reflex_launch_choices_and_rejects_unknown_modes() {
+    for mode in render_api::ReflexPreference::ALL {
+        let ParseOutcome::Run(args) =
+            ClientArgs::parse_from(["client", "--reflex", mode.cli_name()]).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(args.reflex, Some(mode));
+    }
+    assert!(matches!(
+        ClientArgs::parse_from(["client", "--reflex", "boost"]),
+        Err(ArgsError::InvalidReflex(_))
+    ));
+}
+
+#[test]
 fn parses_explicit_vsync_override() {
     let ParseOutcome::Run(args) = ClientArgs::parse_from(["client", "--vsync"]).unwrap() else {
         panic!("expected run args")

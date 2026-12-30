@@ -2,6 +2,8 @@
 
 use bevy::prelude::IntoScheduleConfigs;
 mod frame_time;
+mod reflex;
+pub use reflex::{ReflexLatency, ReflexRuntime, ReflexStatusSnapshot};
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod gpu;
 mod wait;
@@ -540,6 +542,9 @@ impl InputPacer {
         render: &mut World,
         inner: &mut dyn FnMut(&mut World, &mut World),
     ) {
+        if let Some(reflex) = main.get_resource::<ReflexRuntime>() {
+            reflex.end();
+        }
         let ready = self.clock.now();
         {
             #[cfg(feature = "tracy")]
@@ -614,11 +619,26 @@ impl InputPacer {
                 handed.saturating_duration_since(started),
             );
         }
-        if due.is_none() {
-            return;
+        let clock = profiler.filter(|p| p.active()).map(|_| self.clock.as_ref());
+        let driver = main
+            .get_resource_mut::<ReflexRuntime>()
+            .map(|mut reflex| reflex.sleep(pacing, clock))
+            .unwrap_or_default();
+        let profiler = main.get_resource::<RuntimeStageProfiler>();
+        if let (Some(profiler), Some((start, end))) = (profiler, driver.wait) {
+            profiler.record(
+                RuntimeStage::InputPacingWait,
+                start,
+                end.saturating_duration_since(start),
+            );
         }
-        let executor = main
-            .get_resource::<MainThreadExecutor>()
+        if driver.admitted {
+            // Driver admission may lead the software slots. Anchor fallback at the next input.
+            self.state().cadence = None;
+            due = None;
+        }
+        let executor = due
+            .and_then(|_| main.get_resource::<MainThreadExecutor>())
             .map(|executor| executor.0.clone());
         while let Some(deadline) = due {
             self.wait(
@@ -633,6 +653,9 @@ impl InputPacer {
             );
             // Finished work may have left a nearer time to wait for.
             due = due.filter(|due| *due > self.clock.now());
+        }
+        if let Some(mut reflex) = main.get_resource_mut::<ReflexRuntime>() {
+            reflex.input_sample();
         }
     }
 
@@ -737,6 +760,7 @@ impl Plugin for InputPacingPlugin {
             app.add_systems(FrameEnd, pace_unpipelined);
             return;
         };
+        reflex::install(app);
         let handoff = pacer.clone();
         app.sub_app_mut(RenderExtractApp)
             .set_extract(move |main, render| handoff.handoff(main, render, &mut inner));
@@ -809,7 +833,10 @@ fn track_feeding_work(render_world: &mut World) {
         .subscribe(move || pacer.render_work_finished());
 }
 
-fn mark_update_start(pacer: Res<InputPacer>) {
+fn mark_update_start(pacer: Res<InputPacer>, reflex: Option<bevy::prelude::ResMut<ReflexRuntime>>) {
+    if let Some(mut reflex) = reflex {
+        reflex.start();
+    }
     pacer.update_started();
 }
 

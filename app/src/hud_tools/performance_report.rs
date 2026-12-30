@@ -129,10 +129,20 @@ fn adapter(info: &wgpu::AdapterInfo) -> Adapter {
 
 fn display(world: &mut World) -> Display {
     use bevy::window::PresentMode;
-    let vrr = world
+    let reflex = world
+        .get_resource::<render::ReflexRuntime>()
+        .map(|runtime| runtime.status(std::time::Instant::now()));
+    let (vrr, saved_reflex) = world
         .get_resource::<client_state::RuntimeSettings>()
-        .map(|settings| settings.user_settings_update().1.video.vrr)
+        .map(|settings| {
+            let video = &settings.user_settings_update().1.video;
+            (video.vrr, video.reflex)
+        })
         .unwrap_or_default();
+    let requested = world
+        .get_resource::<crate::present_mode::PresentModeRuntime>()
+        .and_then(crate::present_mode::PresentModeRuntime::reflex_override)
+        .unwrap_or(saved_reflex);
     let timing = world
         .get_resource::<crate::present_mode::DisplayRefresh>()
         .map(|display| display.0)
@@ -167,6 +177,32 @@ fn display(world: &mut World) -> Display {
             .and_then(|window| window.desired_maximum_frame_latency)
             .map(std::num::NonZeroU32::get),
         vrr: format!("{} (setting {vrr:?})", timing.vrr.label()),
+        reflex: reflex.map_or_else(
+            || {
+                format!(
+                    "Off (requested {}, unpipelined renderer)",
+                    requested.label()
+                )
+            },
+            |status| {
+                format!(
+                    "{} (requested {}, {})",
+                    status.effective.label(),
+                    status.requested.label(),
+                    status.reason
+                )
+            },
+        ),
+        reflex_latency: reflex.and_then(|status| status.latency).map(|sample| {
+            diagnostics::performance_report::ReflexLatency {
+                input_to_gpu: Percentiles {
+                    median: sample.median,
+                    p99: sample.p99,
+                },
+                queue_median: sample.queue_median,
+                samples: sample.samples,
+            }
+        }),
         frame_cap: timing
             .refresh
             .filter(|_| synchronized)
@@ -633,6 +669,21 @@ mod tests {
             let expected = format!("\n{heading}: {expected}\n");
             assert!(text.contains(&expected), "missing {expected:?} in:\n{text}");
         }
+    }
+
+    #[test]
+    fn reflex_report_distinguishes_the_request_from_an_unavailable_renderer() {
+        let mut world = World::new();
+        world.insert_resource(
+            crate::present_mode::PresentModeRuntime::from_startup(false, false, false, false)
+                .with_launch_reflex(Some(render_api::ReflexPreference::OnBoost)),
+        );
+        let display = display(&mut world);
+        assert_eq!(
+            display.reflex,
+            "Off (requested On + Boost, unpipelined renderer)"
+        );
+        assert!(display.reflex_latency.is_none());
     }
 
     /// Turning the VRR setting off must not print an undetected display as confirmed inactive.

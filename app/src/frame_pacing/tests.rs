@@ -96,6 +96,55 @@ fn occlude(app: &mut App, window: Entity, occluded: bool) {
 }
 
 #[test]
+fn reflex_tracks_actual_gameplay_and_launch_override_without_editing_storage() {
+    use render_api::ReflexPreference::{Off, OnBoost};
+    let (mut app, window) =
+        pacing_app_with((None, false), fixed(120), |video| video.reflex = OnBoost);
+    app.init_resource::<render::ReflexRuntime>();
+    let status = |app: &App| {
+        app.world()
+            .resource::<render::ReflexRuntime>()
+            .status(Instant::now())
+    };
+    app.update();
+    assert_eq!(status(&app).requested, OnBoost);
+    assert!(status(&app).focused_gameplay);
+    set_focus(&mut app, window, false);
+    assert!(!status(&app).focused_gameplay);
+    set_focus(&mut app, window, true);
+    occlude(&mut app, window, true);
+    assert!(!status(&app).focused_gameplay);
+    occlude(&mut app, window, false);
+    app.world_mut()
+        .resource_mut::<FramePacingRuntime>()
+        .set_suspended(true);
+    app.update();
+    assert!(!status(&app).focused_gameplay);
+    app.world_mut()
+        .resource_mut::<FramePacingRuntime>()
+        .set_suspended(false);
+    app.insert_resource(
+        PresentModeRuntime::from_startup(false, false, false, false).with_launch_reflex(Some(Off)),
+    );
+    app.update();
+    assert_eq!(status(&app).requested, Off);
+    assert!(status(&app).focused_gameplay);
+    assert_eq!(
+        app.world()
+            .resource::<RuntimeSettings>()
+            .user_settings_update()
+            .1
+            .video
+            .reflex,
+        OnBoost
+    );
+    app.world_mut()
+        .remove_resource::<session_world::ClientWorld>();
+    app.update();
+    assert!(!status(&app).focused_gameplay);
+}
+
+#[test]
 fn the_saved_cap_paces_a_focused_window_and_a_launch_cap_outranks_it() {
     let (app, _) = pacing_app((None, false), fixed(144));
     assert_eq!(
@@ -152,8 +201,24 @@ fn background_windows_slow_down_without_spinning_and_recover() {
 #[test]
 fn hidden_and_acceptance_runs_keep_their_cadence_in_the_background() {
     let (mut app, window) = pacing_app((Some(240), true), FrameRateLimit::Unlimited);
+    let profiler = render_scene::RuntimeStageProfiler::for_gameplay(false, None);
+    app.init_resource::<render::ReflexRuntime>()
+        .insert_resource(profiler.clone())
+        .add_systems(
+            bevy::prelude::First,
+            crate::runtime::frame_profile::trace_frame_focus,
+        );
+    let eligible = |app: &App| {
+        app.world()
+            .resource::<render::ReflexRuntime>()
+            .status(Instant::now())
+            .focused_gameplay
+    };
     set_focus(&mut app, window, false);
+    assert!(eligible(&app));
     occlude(&mut app, window, true);
+    assert!(eligible(&app));
+    assert!(profiler.recent_performance().unwrap().frames.is_some());
     assert_eq!(
         pacing(&app),
         FramePacing {
@@ -162,6 +227,17 @@ fn hidden_and_acceptance_runs_keep_their_cadence_in_the_background() {
             display_sync: true,
         }
     );
+    app.world_mut()
+        .resource_mut::<FramePacingRuntime>()
+        .set_suspended(true);
+    app.update();
+    assert!(!eligible(&app));
+    app.world_mut()
+        .resource_mut::<FramePacingRuntime>()
+        .set_suspended(false);
+    app.insert_resource(session_world::ClientWorld::default());
+    app.update();
+    assert!(!eligible(&app));
 }
 
 #[test]
