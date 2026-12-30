@@ -159,6 +159,14 @@ pub fn fold(source: &[EntityGeometryBone]) -> Option<FoldedModel> {
         let mut upper = Vec::new();
         // By the joint that bends them when the body has each hanging bone, then when it has none.
         let mut pieces = BTreeMap::<Vec<Option<usize>>, Vec<_>>::new();
+        let bare = EntityGeometryBone {
+            parent: None,
+            texture_meshes: Box::default(),
+            poly_mesh: None,
+            cubes: Box::default(),
+            locators: Box::default(),
+            ..bone.clone()
+        };
         for cube in &bone.cubes {
             if let Some((top, lower)) = upright.then(|| cut(cube, height, limb)).flatten() {
                 upper.extend(top);
@@ -170,7 +178,7 @@ pub fn fold(source: &[EntityGeometryBone]) -> Option<FoldedModel> {
                 }
             } else {
                 // A cube that never draws has no centre and stays where it is.
-                let joints: Vec<_> = centre_heights(cube, bone, &hanging)
+                let joints: Vec<_> = centre_heights(cube, &bare, &hanging)
                     .into_iter()
                     .map(|centre| {
                         let beyond = |joint: &Joint| centre - height < joint.pivot;
@@ -271,17 +279,15 @@ fn limb_of(bones: &[EntityGeometryBone], index: usize) -> Option<Hanging<'_>> {
 
 /// The heights of a cube's centre as drawn at rest, empty if it never draws. Its own and its bone's
 /// bind rotation always turn it. The bones from there up to the limb each turn it further, until one
-/// copies a body bone: one height for each of them being that one, then for none.
+/// copies a body bone: one height for each of them being that one, then for none. `bare` is the
+/// cube's bone with nothing on it.
 fn centre_heights(
     cube: &EntityGeometryCube,
-    bone: &EntityGeometryBone,
+    bare: &EntityGeometryBone,
     hanging: &[&EntityGeometryBone],
 ) -> Vec<f32> {
-    let mut alone = bone.clone();
-    alone.parent = None;
+    let mut alone = bare.clone();
     alone.cubes = Box::new([cube.clone()]);
-    alone.texture_meshes = Box::default();
-    alone.poly_mesh = None;
     let Ok(drawn) =
         render_model::geometry_from_bones(&[alone], (64, 64), render_model::DIAGNOSTIC_RIG_ID)
     else {

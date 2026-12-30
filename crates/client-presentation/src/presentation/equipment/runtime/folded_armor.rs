@@ -70,7 +70,7 @@ fn matrix(bone: &RenderBoneTransform) -> Option<Affine3A> {
     let [x, y, z, scale] = bone.translation_scale;
     let [sx, sy, sz, _] = bone.axis_scale;
     let scale = Vec3::new(sx, sy, sz) * scale;
-    (bone.is_finite() && scale.min_element() > 0.0).then(|| {
+    (bone.is_finite() && scale.abs().min_element() > 0.0).then(|| {
         Affine3A::from_scale_rotation_translation(
             scale,
             Quat::from_array(bone.rotation).normalize(),
@@ -172,6 +172,31 @@ impl EquipmentRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mirrored_piece_draws_and_a_flattened_one_hides() {
+        let bone = |x: f32| RenderBoneTransform {
+            axis_scale: [x, 1.0, 1.0, 1.0],
+            translation_scale: [0.0, 0.0, 0.0, 1.0],
+            ..hidden_bone()
+        };
+        let fold = Fold {
+            source: 0,
+            limb: Some([0, 1]),
+            joint: Vec3::new(0.0, -0.5, 0.0),
+            pivot: Vec3::new(0.25, -0.5, 0.0),
+        };
+        let body = [bone(1.0); 2];
+        let place = |x: f32, point: Vec3| {
+            matrix(&fold.pose(&body, &[bone(x)])).map(|pose| pose.transform_point3(point))
+        };
+        let mirrored = place(-1.0, Vec3::X).unwrap();
+        assert!(
+            mirrored.distance(Vec3::new(-1.25, 0.0, 0.0)) < 1e-5,
+            "{mirrored}"
+        );
+        assert!(place(0.0, Vec3::X).is_none());
+    }
 
     /// The body copies its sleeve's pose onto the armor bone of that name, whose own angle then
     /// never draws. A body without sleeves draws that angle, so the plate hangs by the elbow.
