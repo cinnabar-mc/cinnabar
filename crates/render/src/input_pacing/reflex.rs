@@ -13,6 +13,7 @@ use bevy::{
 };
 use render_api::ReflexMode;
 use std::{
+    any::Any,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -40,7 +41,8 @@ fn sleep_mode(pacing: FramePacing) -> ReflexSleepMode {
 }
 
 /// Non-owning operations shared by input admission and the render tail.
-trait Driver: Send + Sync {
+trait Driver: Any + Send + Sync {
+    fn same_surface(&self, other: &dyn Driver) -> bool;
     fn mode(&self) -> ReflexSleepMode;
     fn configure(&self, mode: ReflexSleepMode) -> Result<(), ReflexError>;
     fn sleep(&self) -> Result<(), ReflexError>;
@@ -48,6 +50,12 @@ trait Driver: Send + Sync {
 }
 
 impl Driver for ReflexHandle {
+    fn same_surface(&self, other: &dyn Driver) -> bool {
+        (other as &dyn Any)
+            .downcast_ref::<Self>()
+            .is_some_and(|handle| self.is_same_surface(handle))
+    }
+
     fn mode(&self) -> ReflexSleepMode {
         self.reflex_sleep_mode()
     }
@@ -127,10 +135,10 @@ pub struct ReflexPacing {
 impl ReflexPacing {
     /// Whether the current surface can offer the Video selector.
     pub fn available(&self) -> bool {
-        self.current().is_some()
+        self.endpoint.is_some() && !self.unsupported
     }
 
-    /// Timeout backoff pauses admission without hiding the selector.
+    /// A resize can pause admission while the same surface still supports Reflex.
     fn current(&self) -> Option<&Arc<Endpoint>> {
         self.endpoint
             .as_ref()
@@ -154,12 +162,12 @@ impl ReflexPacing {
         if let Some(enabled) = &self.enabled {
             match enabled.driver.configure(ReflexSleepMode::OFF) {
                 Ok(()) => {}
-                // During an in-place configure this error is temporary until the next extraction.
+                // In-place repair can restore the old mode even after publishing a new endpoint.
                 Err(ReflexError::SurfaceUnconfigured)
                     if self
                         .endpoint
                         .as_ref()
-                        .is_none_or(|current| !Arc::ptr_eq(current, enabled)) => {}
+                        .is_some_and(|current| !enabled.driver.same_surface(&*current.driver)) => {}
                 Err(_) => return false,
             }
             self.enabled = None;

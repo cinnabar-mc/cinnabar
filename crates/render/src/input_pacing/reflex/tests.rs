@@ -28,6 +28,12 @@ struct Calls {
 struct Fake(Arc<Mutex<Calls>>);
 
 impl Driver for Fake {
+    fn same_surface(&self, other: &dyn Driver) -> bool {
+        (other as &dyn Any)
+            .downcast_ref::<Self>()
+            .is_some_and(|other| Arc::ptr_eq(&self.0, &other.0))
+    }
+
     fn mode(&self) -> ReflexSleepMode {
         self.0
             .lock()
@@ -229,6 +235,37 @@ fn failed_disable_retries_even_when_the_driver_is_unavailable() {
 }
 
 #[test]
+fn pending_disable_survives_withdrawal_and_same_surface_republication() {
+    let clock = FakeClock::new();
+    let handle = Fake::default();
+    let mut reflex = connected(&handle);
+    let on = pacing(ReflexMode::On, None);
+    let off = FramePacing::default();
+    assert!(reflex.admit(on, 0, &*clock));
+    reflex.replace(None);
+    handle.0.lock().unwrap().disable_failure = Some(ReflexError::SurfaceUnconfigured);
+    assert!(!reflex.admit(off, 1, &*clock));
+    reflex.replace(Some(&Endpoint::new(handle.clone())));
+    handle.0.lock().unwrap().disable_failure = Some(ReflexError::SurfaceUnconfigured);
+    assert!(!reflex.admit(off, 2, &*clock));
+    assert_eq!(handle.mode(), sleep_mode(on));
+    assert!(!reflex.admit(off, 3, &*clock));
+    assert_eq!(handle.mode(), ReflexSleepMode::OFF);
+}
+
+#[test]
+fn a_revoked_driver_does_not_block_a_different_surface() {
+    let clock = FakeClock::new();
+    let first = Fake::default();
+    let mut reflex = connected(&first);
+    let on = pacing(ReflexMode::On, None);
+    assert!(reflex.admit(on, 0, &*clock));
+    first.0.lock().unwrap().disable_failure = Some(ReflexError::SurfaceUnconfigured);
+    reflex.replace(Some(&Endpoint::new(Fake::default())));
+    assert!(reflex.admit(on, 1, &*clock));
+}
+
+#[test]
 fn a_replacement_waits_for_pending_disable_and_rejects_the_old_frame() {
     let clock = FakeClock::new();
     let first = Fake::default();
@@ -290,7 +327,7 @@ fn configuring_the_same_surface_retires_extracted_and_concurrent_frames() {
         .size_changed = true;
     configure.run(world);
     assert!(world.resource::<RenderReflex>().frame.is_none());
-    assert!(!reflex.available());
+    assert!(reflex.available());
     reflex.start();
     assert!(reflex.frame.is_none());
     assert_eq!(handle.0.lock().unwrap().markers.len(), 3);
