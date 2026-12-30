@@ -31,6 +31,7 @@ pub(crate) fn install_first_frame_log(app: &mut App) {
                 log_presented_menu.run_if(report_pending),
             )
                 .chain()
+                .run_if(startup_due)
                 // The benchmark exit must reach the exit systems that clear renderer recovery.
                 .before(bevy::app::OnAppExitSystems),
         );
@@ -176,6 +177,11 @@ fn finish_update(started: Res<UpdateStart>) {
 /// Leaves ordinary gameplay and direct world launches free of startup-only sampling.
 fn recording() -> bool {
     render_scene::startup_timing::current().is_some_and(|timing| timing.is_recording())
+}
+
+/// Only the initial latency line can be due once report collection has ended.
+fn startup_due(mut started: Local<bool>) -> bool {
+    !std::mem::replace(&mut *started, true) || report_pending()
 }
 
 /// Emits the sealed result even after render completion has stopped startup work sampling.

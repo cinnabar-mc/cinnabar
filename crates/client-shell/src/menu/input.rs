@@ -470,7 +470,9 @@ pub fn drive_menu_input(
         *modifiers = MenuModifiers::default();
         menu.nav.hovered = None;
         menu.nav.pointer_down = false;
-        let world_owns_input = owner.is_none_or(|owner| owner.0 == Scene::Gameplay)
+        // Only controller Start consults scene ownership. Escape still drains its ordered keys.
+        let world_owns_input = !gamepads.is_empty()
+            && owner.is_none_or(|owner| owner.0 == Scene::Gameplay)
             && !(runtime.as_ref()).is_some_and(|runtime| {
                 presentation.absorbs_gameplay_input(&player_runtime, runtime, &*menu)
             });

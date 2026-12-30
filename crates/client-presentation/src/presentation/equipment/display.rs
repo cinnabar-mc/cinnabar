@@ -161,6 +161,24 @@ fn eating_lead(elapsed: f32, duration: f32, aspect: f32) -> Mat4 {
         * Mat4::from_rotation_z(degrees(raise * 30.0))
 }
 
+/// Mirror the existing eating motion about the camera, keeping the sprite's own grip and scale.
+pub(super) fn offhand_consume(
+    mut bone: RenderBoneTransform,
+    consume: Option<(f32, f32, f32)>,
+) -> Option<RenderBoneTransform> {
+    if let Some((elapsed, duration, aspect)) = consume.filter(|(_, duration, _)| *duration > 0.0) {
+        let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+        let lead = mirror * eating_lead(elapsed, duration, aspect) * mirror;
+        let [x, y, z, scale] = bone.translation_scale;
+        let position = lead.transform_point3(Vec3::new(x, y, z));
+        bone.translation_scale = [position.x, position.y, position.z, scale];
+        bone.rotation = (bevy::math::Quat::from_mat4(&lead)
+            * bevy::math::Quat::from_array(bone.rotation))
+        .to_array();
+    }
+    bone.is_finite().then_some(bone)
+}
+
 /// A camera-space item bone from `display`; `None` for a non-finite placement.
 pub fn view_bone(display: ItemDisplay) -> Option<RenderBoneTransform> {
     let bone = RenderBoneTransform {
@@ -183,6 +201,19 @@ pub fn view_bone(display: ItemDisplay) -> Option<RenderBoneTransform> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn offhand_consume_moves_the_sprite_without_rescaling_it() {
+        let idle = super::super::first_person::offhand_sprite_pose(false, [16, 16]).unwrap();
+        assert_eq!(
+            offhand_consume(idle, None).unwrap().translation_scale,
+            idle.translation_scale
+        );
+        let raised = offhand_consume(idle, Some((10.0, 32.0, 1.5))).unwrap();
+        assert_ne!(raised.rotation, idle.rotation);
+        assert_ne!(&raised.translation_scale[..3], &idle.translation_scale[..3]);
+        assert_eq!(raised.translation_scale[3], idle.translation_scale[3]);
+    }
+
     use {
         super::*,
         bevy::math::Quat,

@@ -150,6 +150,7 @@ fn retirement_closes_old_ingress_and_releases_payloads_off_the_transition_thread
             hud_rules: Default::default(),
             death_rules: Default::default(),
             crafting_rules: Default::default(),
+            offhand_parity: false,
             packs: Pack(dropped),
             terrain_before_spawn: false,
             level_identity: None,

@@ -41,6 +41,7 @@ const JAVA_SOURCE: &str = include_str!("../../../../assets/java-worldgen-source.
 const ACTIVE: &str = "latest";
 /// A verified update that no launch has tried yet.
 const STAGED: &str = "staged";
+const TAG_PREFIX: &str = "unastar-v";
 const PACKS: &str = "behavior_packs";
 const DEFINITIONS: &str = "definitions";
 const BINARY_LIMITS: UnpackLimits = UnpackLimits {
@@ -89,6 +90,7 @@ struct Release {
 pub(super) struct PendingActivation {
     pub(super) normal_generator: &'static str,
     replacement: Option<Release>,
+    notice: Option<String>, // Set only when a newer release replaces a working one.
     first_check: bool,
 }
 
@@ -160,7 +162,7 @@ impl Release {
 
     /// Unastar's fourth numeric component is a build number, before any SemVer suffix.
     fn version(&self) -> (String, u64) {
-        let version = self.tag.strip_prefix("unastar-v").unwrap_or_default();
+        let version = self.tag.strip_prefix(TAG_PREFIX).unwrap_or_default();
         let (core, suffix) = version.split_at(version.find(['-', '+']).unwrap_or(version.len()));
         if let Some((base, build)) = core.rsplit_once('.')
             && base.matches('.').count() == 2
@@ -179,6 +181,13 @@ impl Release {
         let (version, build) = self.version();
         let (current, installed) = other.version();
         update_manifest::select::newer_build(&version, build, &current, installed).unwrap_or(false)
+    }
+
+    /// What the player reads once this release replaces `previous`, unless it is only a rebuild.
+    fn update_notice(&self, previous: &Self) -> Option<String> {
+        let version = self.tag.strip_prefix(TAG_PREFIX)?;
+        self.newer_than(previous)
+            .then(|| format!("Unastar updated to {version}"))
     }
 
     /// The archive digest keeps distinct builds of a tag in separate directories.
@@ -309,6 +318,7 @@ pub(super) struct UnastarProvision {
     generators: FileCache<&'static str>,
     verified_jars: FileCache<()>,
     update: Mutex<Option<(CancelHandle, JoinHandle<()>)>>,
+    notice: Mutex<Option<String>>, // The last activated upgrade, until a joined host reads it.
 }
 
 /// Waits for the cancelled update, so its thread, probe and temporary files never outlive this.
@@ -333,6 +343,7 @@ impl UnastarProvision {
             generators: FileCache::default(),
             verified_jars: FileCache::default(),
             update: Mutex::default(),
+            notice: Mutex::default(),
         }
     }
 
@@ -353,6 +364,7 @@ impl UnastarProvision {
             generators: FileCache::default(),
             verified_jars: FileCache::default(),
             update: Mutex::default(),
+            notice: Mutex::default(),
         }
     }
 
@@ -460,6 +472,7 @@ impl UnastarProvision {
                     old.targets.get(key) != release.targets.get(key) && !old.newer_than(release)
                 })
                 .then(|| release.clone()),
+            notice: cached.as_ref().and_then(|old| release.update_notice(old)),
             first_check,
         };
         let manifest = dir.join(pin.manifest_name(STAGED));
@@ -556,9 +569,19 @@ impl UnastarProvision {
         {
             tracing::warn!("could not cache Unastar release manifest: {error}");
             *lock(&self.next_check) = None;
-        } else if pending.first_check {
-            self.defer_check();
+        } else {
+            if pending.notice.is_some() {
+                *lock(&self.notice) = pending.notice;
+            }
+            if pending.first_check {
+                self.defer_check();
+            }
         }
+    }
+
+    /// Takes the notice of the last activated upgrade.
+    pub(super) fn take_notice(&self) -> Option<String> {
+        lock(&self.notice).take()
     }
 
     /// Measure the interval from completion so a slow download cannot exhaust it.

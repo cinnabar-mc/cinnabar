@@ -49,8 +49,8 @@ pub(super) fn attach(
             .map(|owner| owner.actor)
             .or_else(|| stream.authority().actor(runtime_id));
         // Occlusion may have measured this actor in a grip its pose did not take.
-        input.java = poses.java_posed.get(&runtime_id).map(|_| JavaGrip {
-            blocking: owner.is_some_and(|actor| actor.is_using_item()),
+        input.java = poses.java_posed.get(&runtime_id).map(|posed| JavaGrip {
+            blocking: posed.blocking,
         });
         let local_rig = local_coverage && runtime_id == poses.local_runtime_id;
         // The covered local body draws its UI layers.

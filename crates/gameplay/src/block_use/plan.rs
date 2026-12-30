@@ -3,17 +3,17 @@
 use super::{
     HeldPlacementInventory, LocalUse, PlacementContext, UsePose, UseSurroundings, VesselUse,
     VesselWorld, block_takes_use_press, candle_cake, eaten_cake, held_block_store_id,
-    paired_item_block, paired_item_fits, predicted_placement, predicted_toggle, repeats_while_held,
-    seed_planting_cell, surroundings::placement_fact,
+    paired_item_block, paired_item_fits, placement_cell, predicted_placement, predicted_toggle,
+    repeats_while_held, seed_for_stack, seed_planting_cell, surroundings::placement_fact,
 };
 use crate::{
     interaction_authority::FrozenBlockObservation, mining::FrozenMiningSelection,
     movement::PhysicsCollisionRegistries, placement_state::PlacementInput,
+    placement_support::accepts_full_support,
 };
 use assets::{
     NetworkIdMode,
     facts::{BRUSH_IDENTIFIER, ItemTraits, VesselKind, has_bucket_name},
-    registry::BlockTraits as T,
 };
 use client_world::{
     WorldAuthority,
@@ -106,6 +106,25 @@ impl UsePlan {
         Some(inventory.prepare_swap(selected, result, request_id))
     }
 
+    /// A failed alternative must not suppress the original click.
+    pub fn handles_press(&self) -> bool {
+        self.takes_press || self.outcome != LocalUse::Nothing
+    }
+
+    /// Only a main-hand miss can fall through. Interactive blocks and a usable held item
+    /// retain priority, including when a block was targeted with a bow or food.
+    pub fn fallback_hand(
+        &self,
+        player: &PlayerState,
+        world: &WorldAuthority,
+        main: &FrozenMiningSelection,
+    ) -> Option<(FrozenMiningSelection, u64)> {
+        if self.handles_press() {
+            return None;
+        }
+        crate::item_use::selection::fallback_selection(player, world, main)
+    }
+
     /// A successful item use starts its cooldown only if something remains in hand.
     pub fn starts_cooldown(&self, change: Option<&PredictedSlotChange>) -> bool {
         match self.outcome {
@@ -154,22 +173,33 @@ impl UseScene<'_, '_> {
             world.held_edit_item(item, protocol::ItemBlockList::CanPlaceOn, target.runtime_id);
         let surroundings =
             UseSurroundings::observe(world, collisions, palette, observed, facts.pose);
+        // Dragonfly includes the crop on the seed stack. Keep it on the wire, but let
+        // the seed component decide whether the click plants, even on a refused face.
+        let seed = seed_for_stack(facts.seed, item, world, collisions);
         // Marker authority follows the cell an edit fills, not the clicked block.
-        let edit_cell = surroundings.destination(target.position, target.face).0;
+        let edit_cell = if seed.is_some() {
+            placement_cell(target.position, target.face)
+        } else {
+            surroundings.destination(target.position, target.face).0
+        };
         let caps = facts.abilities.for_edit(held, self.markers_at(edit_cell));
         // Brushing is item use rather than a block edit, so markers do not gate it.
         let item_caps = facts.abilities.for_edit(held, EditMarkers::default());
         let mut outcome =
             LocalUse::resolve(item, target.position, target.face, &surroundings, &caps)
                 .or_cake(&surroundings, holding);
-        if !ready && outcome != LocalUse::Interact {
+        if (!ready || seed.is_some()) && outcome != LocalUse::Interact {
             outcome = LocalUse::Nothing;
         }
         // Doors and beds place through item use. Success starts the placement repeat delay.
         let paired = identifier
-            .filter(|_| item.block_runtime_id() == 0)
+            .filter(|_| seed.is_none() && item.block_runtime_id() == 0)
             .and_then(|identifier| paired_item_block(collisions, mode, identifier));
-        let placed_block = paired.or_else(|| held_block_store_id(world, item.block_runtime_id()));
+        let placed_block = paired.or_else(|| {
+            seed.is_none()
+                .then(|| held_block_store_id(world, item.block_runtime_id()))
+                .flatten()
+        });
         let build_height = self.build_height();
         // Stacking placements fill the clicked cell rather than `edit_cell`, so admission is
         // read again at the placement's own cell.
@@ -241,31 +271,20 @@ impl UseScene<'_, '_> {
         if facts.skip_interaction && outcome == LocalUse::Interact {
             outcome = LocalUse::Nothing;
         }
-        // Seed items plant through their own use rather than as block items.
-        let planted = facts
-            .seed
-            .filter(|_| {
-                ready
-                    && caps.can_build
-                    && outcome == LocalUse::Nothing
-                    && placement.is_none()
-                    && item.block_runtime_id() == 0
-                    && holding
-            })
-            .and_then(|seed| self.planted(seed, observed));
-        if planted.is_some() {
-            outcome = LocalUse::Place;
-        }
-        // A block that takes the press, such as a cauldron, decides what the vessel does.
+        // An interactive block can own the press without a locally predicted result.
         let takes_press = block_takes_use_press(surroundings.clicked, facts.pose.sneaking);
+        let can_use_held = ready && caps.can_build && outcome == LocalUse::Nothing && !takes_press;
+        let planted = seed
+            .filter(|_| can_use_held && holding)
+            .and_then(|seed| self.planted(seed, observed));
         let poured = identifier
-            .filter(|_| ready && caps.can_build && outcome == LocalUse::Nothing && !takes_press)
+            .filter(|_| can_use_held && seed.is_none())
             .and_then(|identifier| VesselKind::from_identifier(identifier, item.metadata()))
             .and_then(|vessel| self.poured(vessel, observed));
-        if poured.is_some() {
+        if planted.is_some() || poured.is_some() {
             outcome = LocalUse::Place;
         }
-        if ready {
+        if ready && seed.is_none() {
             // An unreadable cell counts as air, so the brush predicts nothing there.
             let clicked_air = palette.is_air(target.position).unwrap_or(true);
             let brush = identifier == Some(BRUSH_IDENTIFIER);
@@ -300,18 +319,17 @@ impl UseScene<'_, '_> {
         for (position, _, _) in cells.iter().flatten() {
             palette.primary_runtime_id(*position).ok()?;
         }
+        let bucket = identifier.is_some_and(has_bucket_name);
         Some(UsePlan {
             outcome,
             takes_press,
             destination,
             cells,
-            repeats_while_held: repeats_while_held(
-                item,
-                identifier.is_some_and(has_bucket_name),
-                outcome,
-                surroundings.clicked,
-                facts.traits,
-            ),
+            repeats_while_held: if seed.is_some() {
+                !bucket && outcome != LocalUse::Nothing
+            } else {
+                repeats_while_held(item, bucket, outcome, surroundings.clicked, facts.traits)
+            },
             placed_block,
             left_over,
         })
@@ -355,11 +373,13 @@ impl UseScene<'_, '_> {
             target.position,
             target.face,
             collisions.block_identifier(mode, clicked)?,
-            |cell| {
-                self.palette
-                    .primary_runtime_id(cell)
-                    .is_ok_and(|block| collisions.block_facts(mode, block).traits.contains(T::AIR))
+            || {
+                accepts_full_support(
+                    collisions.block_facts(mode, clicked),
+                    collisions.block_is_full_cube(mode, clicked),
+                )
             },
+            |cell| self.palette.is_air(cell).unwrap_or(false),
         )?;
         Some((cell, crop))
     }

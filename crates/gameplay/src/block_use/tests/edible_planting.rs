@@ -10,6 +10,8 @@ fn food_frame(tick: u64, identifier: &str, ready: bool, consumed: bool) -> UseFr
     let mut item = network_item(300, 0);
     item.count = 8;
     UseFrame {
+        main_miss: None,
+        hand: protocol::ItemUseHand::Mainhand,
         riptide: None,
         riptide_facing: Default::default(),
         tick,

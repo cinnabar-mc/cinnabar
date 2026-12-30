@@ -54,9 +54,12 @@ impl NativeItem {
         }
     }
 
-    /// Offhand sprites stay idle; main-hand art follows admitted use timing and loaded state.
+    /// A local off-hand frame takes priority over the last replicated charge.
     fn frame(self, item: &WornItem, input: AttachableAnimationInput<'_>) -> u32 {
         if input.off_hand {
+            if let Some((frame, _)) = input.offhand_frame {
+                return frame;
+            }
             return if self == Self::Crossbow {
                 inventory::crossbow_animation_frame(None, 0, item.charged_projectile, false)
             } else {

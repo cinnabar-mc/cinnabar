@@ -283,6 +283,7 @@ fn input() -> ActorFrameInput {
         predicted_eye: None,
         predicted_feet: None,
         local_equipment: Default::default(),
+        uses_offhand: false,
         swing_progress: None,
         renders_game: true,
         hide_hand: true,

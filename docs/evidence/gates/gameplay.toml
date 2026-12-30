@@ -111,6 +111,14 @@ summary = "Boats and rafts take the liquid hit even over blocks whose own use de
 closes_when = "Those blocks win the hit and boat use is predicted."
 
 [[gap]]
+id = "gameplay-offhand-parity"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/plan.rs", "crates/gameplay/src/item_use/selection.rs", "crates/protocol/src/interaction.rs", "docs/reference/held-block-placement.md"]
+summary = "Experimental off-hand use lacks a matched retail comparison of transaction bytes, hand priority, ordering, timing and corrections for placement, actor interactions and sustained uses."
+closes_when = "Matched retail and Cinnabar inputs agree on both hands, resulting slots, corrections and packet sequences with the toggle on and off."
+
+[[gap]]
 id = "gameplay-suspended-item-uses"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -146,9 +154,17 @@ closes_when = "Both comparisons pass."
 id = "gameplay-planting"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/gameplay/src/placement_support.rs"]
-summary = "Planting on undeclared solid blocks and legacy names such as grass is incomplete, without matched planting or eating captures."
-closes_when = "Both work and match captures."
+paths = ["crates/gameplay/src/block_use/seed.rs", "crates/gameplay/src/placement_support.rs"]
+summary = "Planting on undeclared surfaces with unresolved face support or unresolved legacy target names still waits for the server."
+closes_when = "The remaining support and legacy target cases work, and planting and eating match retail captures."
+
+[[gap]]
+id = "gameplay-seed-stack-prediction"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/plan.rs"]
+summary = "Planting, refused clicks, interactive block precedence and held use with the crop block on the seed stack lack a matched retail comparison."
+closes_when = "Packet bodies, order, timing and visible cells match retail for these seed stacks."
 
 [[gap]]
 id = "gameplay-placement-families"

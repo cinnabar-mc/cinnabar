@@ -63,3 +63,33 @@ and a 200 ms threshold on the fifth. Actual opportunities depend on simulation t
 See [block placement prediction](block-placement-prediction.md) for destination and
 local world prediction admission. The table does not close specialized-block or live
 server acceptance gates.
+
+## Experimental off-hand use
+
+The [Bedrock 26.70 release notes](https://www.minecraft.net/en-us/article/minecraft--bedrock-edition-26-70-changelog)
+describe the swap binding and the separate Offhand Parity experiment. The default keyboard
+binding is **F**. A press requests a swap from the server. Without the experiment the
+inventory keeps its usual off-hand restrictions.
+
+Cinnabar reads the current level's `offhand_parity` setting at join. The inventory ledger
+owns this setting and clears it on a new session. Direct placement in the off-hand slot
+accepts ordinary stacks when enabled. Quick-move keeps its normal destination order.
+
+A targeted block or usable main-hand item gets the first chance to consume the press.
+For a predicted main-hand miss followed by a viable off-hand placement, Cinnabar sends
+both clicks in order. The [ErodiaPE 26.70 handler](https://github.com/ErodiaPE/PocketMine-MP/blob/ee6134115748d494987a228bf000c3f1f22b7c25/src/network/mcpe/handler/InGamePacketHandler.php#L638-L663)
+can suppress the second click when the first one succeeds on the same hit. An off-hand
+bucket keeps its separate liquid hit while the primary item targets the solid block.
+For actor interactions, only an empty main hand without an offer can yield to an
+explicit off-hand interaction.
+
+On a fresh air press with a nonempty main hand and no local action, the client
+sends its plain click before a usable off-hand item. This preserves menu items
+whose behavior only the server knows. Holding Use does not repeat that first
+click. If the send queue is full, a retry checks both original stacks.
+
+The off-hand transaction names slot zero in its own container. The selected hotbar
+index stays unchanged. Prediction commits only after transport admission and yields
+to a new inventory write. Pending moves cannot start a use from a speculative stack.
+A held use retains its hand through release. Retail packet timing and coverage of
+item-specific interactions remain open in the gameplay ledger.

@@ -108,6 +108,26 @@ impl SemanticInputRuntime {
             .disconnected_controllers
             .truncate(semantic_input::MAX_DISCONNECTED_CONTROLLERS);
         self.stamp_activity(&mut frame);
+        // The next desktop comparison needs only holds, motion, modifiers and activity.
+        // Route all edges and commit history only after the router accepts the sample.
+        if frame.controllers.is_empty()
+            && frame.touches.is_empty()
+            && let (Some(previous), Some(current)) =
+                (&mut self.previous.keyboard_mouse, &frame.keyboard_mouse)
+            && previous.keys == current.keys
+            && previous.mouse_buttons == current.mouse_buttons
+        {
+            let activity = current.activity_sequence;
+            let motion = current.mouse_motion;
+            let modifiers = current.modifiers;
+            self.router.route(frame)?;
+            previous.activity_sequence = activity;
+            previous.mouse_motion = motion;
+            previous.modifiers = modifiers;
+            self.previous.controllers.clear();
+            self.previous.touches.clear();
+            return Ok(());
+        }
         let events = frame.desktop_events.take();
         let mut routed = frame.clone();
         routed.desktop_events = events;
@@ -240,6 +260,9 @@ impl SemanticInputRuntime {
                 self.next_activity()
             };
         }
+        if frame.controllers.is_empty() && frame.touches.is_empty() {
+            return;
+        }
         frame
             .controllers
             .sort_by_key(|controller| controller.device_id);
@@ -338,6 +361,14 @@ impl session_scope::SessionScoped for SemanticTouchTargets {
 }
 
 impl SemanticTouchTargets {
+    /// Whether no contact, delayed edge or held food remains for gameplay to retire.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.held.is_empty()
+            && self.pulses.is_empty()
+            && self.presses.is_empty()
+            && self.food_hold.is_none()
+    }
+
     pub fn set(&mut self, contact_id: u64, hit_id: u16) {
         self.held
             .insert(contact_id, SemanticTouchTarget::Control(hit_id, None));
@@ -475,6 +506,33 @@ mod settings_tests;
 mod tests {
     use super::SemanticInputRuntime;
     use semantic_input::{Action, ControllerFrame, DeviceFrame, InputMode, ReleaseReason};
+
+    #[test]
+    fn held_desktop_routes_motion_and_taps_without_cloning_history() {
+        let mut runtime = SemanticInputRuntime::default();
+        let held = || DeviceFrame {
+            keyboard_mouse: Some(semantic_input::KeyboardMouseFrame {
+                keys: vec![0x1a],
+                mouse_motion: [1.0, 0.0],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        runtime.route_and_finalize(held()).unwrap();
+        let mut next = held();
+        next.keyboard_mouse.as_mut().unwrap().key_edges = semantic_input::ButtonEdges {
+            pressed: vec![0x2c],
+            released: vec![0x2c],
+        };
+        let (routed, allocations) = test_alloc::measure(|| runtime.route_device_frame(next));
+        routed.unwrap();
+        assert_eq!(allocations, test_alloc::Allocations::default());
+        let second = runtime.finalize_routed_input().unwrap();
+        assert_eq!(second.movement, [0.0, 1.0]);
+        assert_eq!(second.look_delta, [1.0, 0.0]);
+        let jump = second.phases[Action::Jump as usize];
+        assert!(jump.pressed && jump.released && !jump.held);
+    }
 
     #[test]
     fn review_equal_nonzero_mouse_deltas_are_new_activity_each_frame() {

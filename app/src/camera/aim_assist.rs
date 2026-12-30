@@ -107,35 +107,39 @@ pub(crate) fn publish_assisted_interaction(
         return;
     };
     let tick = ray.physics_tick().get();
-    let mode = stream.network_id_mode();
-    let world = aim_world(stream, &context.collisions, &context.player);
-    let item = context
-        .player
-        .selected_stack()
-        .filter(|stack| !stack.is_empty())
-        .and_then(|stack| stream.authority().item_identifier(stack.network_id));
-    let previous_queries = frame.skipped_queries;
-    for (tick, eye, forward) in context.physics.aim_poses_after(frame.last_tick(), tick) {
-        frame.evaluate(
-            &state,
-            stream.authority(),
-            &world,
-            tick,
-            Vec3::from_array(eye),
-            Vec3::from_array(forward),
-            stream.authority().actor(stream.local_player_runtime_id()),
-            item.as_ref(),
-            |id| context.collisions.block_identifier(mode, id),
-            |id| context.collisions.block_tags(mode, id),
-        );
-    }
-    if frame.skipped_queries != previous_queries
-        && (previous_queries == 0 || previous_queries / 64 != frame.skipped_queries / 64)
-    {
-        warn!(
-            total = frame.skipped_queries,
-            "skipped unavailable aim-assist target data"
-        );
+    // Reuse the published ray between physics ticks without rebuilding the pick context.
+    let mut poses = context.physics.aim_poses_after(frame.last_tick(), tick);
+    if let Some(first) = poses.next() {
+        let mode = stream.network_id_mode();
+        let world = aim_world(stream, &context.collisions, &context.player);
+        let item = context
+            .player
+            .selected_stack()
+            .filter(|stack| !stack.is_empty())
+            .and_then(|stack| stream.authority().item_identifier(stack.network_id));
+        let previous_queries = frame.skipped_queries;
+        for (tick, eye, forward) in std::iter::once(first).chain(poses) {
+            frame.evaluate(
+                &state,
+                stream.authority(),
+                &world,
+                tick,
+                Vec3::from_array(eye),
+                Vec3::from_array(forward),
+                stream.authority().actor(stream.local_player_runtime_id()),
+                item.as_ref(),
+                |id| context.collisions.block_identifier(mode, id),
+                |id| context.collisions.block_tags(mode, id),
+            );
+        }
+        if frame.skipped_queries != previous_queries
+            && (previous_queries == 0 || previous_queries / 64 != frame.skipped_queries / 64)
+        {
+            warn!(
+                total = frame.skipped_queries,
+                "skipped unavailable aim-assist target data"
+            );
+        }
     }
     if let Some(direction) = frame.interaction_direction() {
         interaction.assist_direction(direction);

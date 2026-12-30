@@ -298,11 +298,19 @@ summary = "Home clicks during a touch drag on the character or a simultaneous mo
 closes_when = "Matched runs confirm button activation, head tracking and drag release."
 
 [[gap]]
+id = "ui-offhand-first-person-use"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-interaction/src/item_use.rs", "crates/client-presentation/src/presentation/equipment/display.rs"]
+summary = "First-person off-hand eating and drinking mirror the main-hand motion, and ranged items use the off-hand draw and charge frames, pending a matched retail comparison."
+closes_when = "Matched first-person captures confirm hand placement and timing through use, release and correction."
+
+[[gap]]
 id = "ui-offhand-swap"
 kind = "unverified"
 gate = "P5.1-UI"
 paths = ["app/src/ui_runtime/interaction/inventory.rs", "crates/gameplay/src/movement/outbox.rs"]
-summary = "Off-hand swapping remains unverified with client-authoritative inventory, creative or spectator mode, mounted or dead players, empty hands, touch or controller input and the offhand_parity experiment."
+summary = "Keyboard swaps and direct inventory moves work on a local 26.70 server with offhand_parity on and off, but matched retail checks, other inventory authorities, creative and spectator modes, mounted and dead players, touch and controller input remain open."
 closes_when = "Matched retail runs confirm the input flags, packet order and resulting slots for each case."
 
 [[gap]]

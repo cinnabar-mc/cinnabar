@@ -216,3 +216,19 @@ fn sequenced_sub_chunk_replies_advance_the_cutoff_before_world_drain() {
         assert_eq!(cutoff, ingress.identity().1);
     }
 }
+
+#[test]
+fn offhand_parity_uses_the_current_level_toggle() {
+    let mut settings = protocol::GameData::default().settings;
+    settings.experiments_previously_used = true;
+    assert!(!settings.offhand_parity());
+    settings.experiments = Box::new([("data_driven_vanilla_blocks_and_items".into(), true)]);
+    assert!(!settings.offhand_parity());
+    settings.experiments = Box::new([("offhand_parity".into(), true)]);
+    assert!(settings.offhand_parity());
+    settings.experiments = Box::new([
+        ("offhand_parity".into(), true),
+        ("offhand_parity".into(), false),
+    ]);
+    assert!(!settings.offhand_parity());
+}

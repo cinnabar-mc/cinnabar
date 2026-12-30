@@ -471,6 +471,8 @@ fn a_held_sword_delays_only_the_clicks_right_after_its_press() {
             ..press(tick)
         };
         item_use.step(&UseFrame {
+            main_miss: None,
+            hand: protocol::ItemUseHand::Mainhand,
             riptide: None,
             riptide_facing: Default::default(),
             tick,

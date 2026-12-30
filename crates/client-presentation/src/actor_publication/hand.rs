@@ -404,6 +404,21 @@ pub(super) struct HandInputs<'a> {
     pub(super) aspect: f32,
 }
 
+impl HandInputs<'_> {
+    /// Only the acting hand raises food, even if both held stacks are edible.
+    pub(super) fn consumption_for(&self, offhand: bool) -> Option<u32> {
+        self.consume_ticks
+            .filter(|_| self.item_animation.is_some_and(|input| input.off_hand) == offhand)
+    }
+
+    /// Follow the accepted use clock, independently of the main hand's equip transition.
+    pub(super) fn offhand_consume(&self) -> Option<(f32, f32, f32)> {
+        let (elapsed, duration) =
+            local_consume(self.item_animation.as_ref(), self.consumption_for(true))?;
+        Some((elapsed, duration, self.aspect))
+    }
+}
+
 /// Whether the camera alone places everything this hand shows, so no sampled bone reaches a draw.
 /// An ordinary main item also hides the arms, unless it turns out to have no artwork.
 fn draws_in_camera_space(
@@ -449,6 +464,7 @@ pub(super) fn vanilla_hand_source(
         native_pose.apply(&mut inputs);
         rig.held_item_scale = native_pose.held_item_scale;
     }
+    let offhand_consume = inputs.offhand_consume();
     let mut map_inputs = inputs.clone();
     let HandInputs {
         stream,
@@ -559,10 +575,14 @@ pub(super) fn vanilla_hand_source(
                             }),
                     )
                 }
-            } else if icon_fallback {
-                equipment.first_person_offhand_icon(&presentation.submission, item)
             } else {
-                equipment.first_person_offhand(&presentation.submission, item)
+                equipment.first_person_offhand_with_use(
+                    &presentation.submission,
+                    item,
+                    icon_fallback,
+                    item_animation.unwrap_or_default().for_hand(true),
+                    offhand_consume,
+                )
             }
         })?;
         let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
@@ -795,11 +815,11 @@ fn unmasked_source(
     {
         return Some(source);
     }
-    let mut hand = hand_progress(rig.hand, inputs.consume_ticks, inputs.alpha);
+    let main_consume = inputs.consumption_for(false);
+    let mut hand = hand_progress(rig.hand, main_consume, inputs.alpha);
     let alpha = rig.java.local_swing_alpha.unwrap_or(inputs.alpha);
     hand.swing = hand_progress(rig.hand, None, alpha).swing;
-    hand.consume =
-        local_consume(inputs.item_animation.as_ref(), inputs.consume_ticks).or(hand.consume);
+    hand.consume = local_consume(inputs.item_animation.as_ref(), main_consume).or(hand.consume);
     hand.aspect = inputs.aspect;
     let rendered = ActorEquipmentInput {
         main: cache
@@ -828,7 +848,7 @@ fn unmasked_source(
     )
 }
 
-type AnimationFrameKey = (u32, Option<u32>, u32, bool, u32);
+type AnimationFrameKey = (u32, Option<u32>, u32, bool, bool, Option<(u32, bool)>, u32);
 
 /// Local hand source inputs whose changes require reselection after interaction admission.
 #[derive(PartialEq)]
@@ -891,6 +911,8 @@ pub(super) fn source_key(
                     input.use_elapsed_ticks,
                     input.max_use_ticks,
                     input.hand_charged,
+                    input.off_hand,
+                    input.offhand_frame,
                     input.frame_alpha.to_bits(),
                 )
             }),
