@@ -84,6 +84,7 @@ mod virtual_container;
 mod windows;
 
 pub use armor_equip::ArmorEquipPreview;
+pub use bundles::BundleGrid;
 use cells::{Cell, CellSurface, Cells};
 pub use crafting::{CraftGridCell, CraftSink, CraftingGrid, CreativeDestination, SpecialCraft};
 pub use distribute::{DistributeMode, DragDistribution, MAX_DISTRIBUTION_CELLS};

@@ -444,6 +444,14 @@ summary = "Scrolling over a bundle does not select the item to take out."
 closes_when = "The wheel and stick select as native."
 
 [[gap]]
+id = "gameplay-bundle-tooltip"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-screens/src/containers/bundle_tooltip.rs", "docs/reference/inventory-hover-tooltip.md"]
+summary = "The bundle tooltip has no retail capture for its place at the pointer and screen edges, and slots do not draw the open bundle with its selected item."
+closes_when = "Matched retail captures settle the placement and the slot shows the open bundle."
+
+[[gap]]
 id = "gameplay-bundle-requests"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

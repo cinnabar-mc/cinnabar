@@ -225,6 +225,36 @@ pub(super) const STATES: &[State] = &[
     },
     #[cfg(feature = "test-support")]
     State {
+        name: "inventory-bundle-tooltip",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::BundleTooltip {
+            stacks: 6,
+            selected: true,
+        },
+    },
+    #[cfg(feature = "test-support")]
+    State {
+        name: "inventory-bundle-tooltip-overflow",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::BundleTooltip {
+            stacks: 14,
+            selected: false,
+        },
+    },
+    #[cfg(feature = "test-support")]
+    State {
+        name: "inventory-bundle-tooltip-empty",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::BundleTooltip {
+            stacks: 0,
+            selected: false,
+        },
+    },
+    #[cfg(feature = "test-support")]
+    State {
         name: "chat-server-content-idle",
         size: SIZE,
         gui_scale: GUI_SCALE,

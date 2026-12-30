@@ -768,6 +768,28 @@ fn the_wheel_skips_stacks_the_tooltip_has_no_room_for() {
     }
 }
 
+/// The tooltip draws this grid and bar around the stacks it shows.
+#[test]
+fn the_tooltip_grid_counts_hidden_stacks_and_the_weight_held() {
+    // `(stacks, rows, hidden)`: past twelve stacks the last of the three rows' cells counts the rest.
+    for (count, rows, hidden) in [(0, 0, 0), (1, 1, 0), (12, 3, 0), (13, 3, 5), (17, 3, 9)] {
+        let ledger = open_bundle(stacks(count), NetworkItemStack::empty());
+        let bundle = ledger.target_stack(TARGET).unwrap();
+        let grid = BundleGrid {
+            columns: 4,
+            rows,
+            hidden,
+        };
+        assert_eq!(ledger.bundle_grid(bundle), grid, "{count}");
+    }
+    let ledger = open_bundle(
+        vec![stack(DIRT, 81, 10), stack(PEARL, 82, 3)],
+        NetworkItemStack::empty(),
+    );
+    let bundle = ledger.target_stack(TARGET).unwrap();
+    assert_eq!(ledger.bundle_fill(bundle), (22, 64));
+}
+
 /// Leaving the gap open would make later requests name slots the server has already emptied.
 #[test]
 fn taking_the_selected_stack_moves_later_stacks_down_in_the_same_request() {

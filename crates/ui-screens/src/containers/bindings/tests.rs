@@ -37,6 +37,23 @@ fn engine() -> FormEngine {
             ]}}
         ]}
     }"##);
+    catalog.overlay_text("ui/gameplay_common.json", r##"{
+        "namespace":"gameplay","bundle_tooltip":{"type":"panel","size":[80,40],"controls":[
+            {"grid":{"type":"grid","size":[80,20],"anchor_from":"top_left","anchor_to":"top_left",
+                "collection_name":"bundle_items","grid_item_template":"gameplay.bundle_slot",
+                "grid_dimension_binding":"#bundle_tooltip_grid_dimensions"}},
+            {"footer":{"type":"label","size":[80,10],"anchor_from":"bottom_left","anchor_to":"bottom_left",
+                "text":"#more_hidden_items_text","bindings":[{"binding_name":"#more_hidden_items_text"}]}}
+        ]},
+        "bundle_slot":{"type":"panel","size":[20,20],"controls":[
+            {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":[20,20],
+                "bindings":[
+                    {"binding_type":"collection","binding_collection_name":"bundle_items",
+                        "binding_name":"#show_bundle_item_slot","binding_name_override":"#visible"},
+                    {"binding_type":"collection","binding_collection_name":"bundle_items",
+                        "binding_name":"#item_renderer_data"}]}}
+        ]}
+    }"##);
     let bytes = assets::encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
     FormEngine::new(
         Arc::new(assets::RuntimeUiAssets::decode(&bytes).unwrap()),
@@ -78,6 +95,7 @@ impl Inputs {
             pointer: None,
             controller: false,
             tooltip: None,
+            bundle: None,
             clocks: &self.clocks,
             id_aux: &[],
             dynamic_renderer: |_| false,
@@ -239,6 +257,81 @@ fn hidden_book_refreshes_offhand_counts_and_armor_nbt() {
         shows_icon(&nodes),
         "the renderer received the enchanted #item_id_aux"
     );
+}
+
+/// The tooltip follows the pointer without another layout, stays on the screen and draws icons.
+#[test]
+fn a_bundle_tooltip_draws_its_icons_at_the_pointer() {
+    use crate::containers::bundle_tooltip::{BundleCell, BundleTooltip};
+    let source = source();
+    let mut screen = ContainerScreen::default();
+    let mut paint = painter();
+    let inputs = Inputs::default();
+    let icon = |x| IconRef {
+        page: 1,
+        color_mask: None,
+        glint: false,
+        uv: [x, 0, x + 1, 1],
+    };
+    let cell = |index, x| BundleCell {
+        index,
+        stack: NetworkItemStack {
+            network_id: 1,
+            count: 1,
+            ..NetworkItemStack::empty()
+        },
+        icon: Some(icon(x)),
+        durability: None,
+    };
+    let mut tooltip = BundleTooltip {
+        name: "Bundle".to_owned(),
+        grid: inventory::inventory_ledger::BundleGrid {
+            columns: 4,
+            rows: 1,
+            hidden: 0,
+        },
+        cells: vec![cell(2, 1), cell(3, 2)],
+        selected: None,
+        caption: String::new(),
+        fill: (2, 64),
+        empty_description: String::new(),
+    };
+    let mut corners = |screen: &mut ContainerScreen, tooltip: &BundleTooltip, pointer| {
+        let input = ContainerInput {
+            pointer: Some(pointer),
+            bundle: Some(tooltip),
+            ..inputs.input(ScreenLayout::Personal { book: false })
+        };
+        let (nodes, frame) = paint(screen, &source, &inputs.items(), input);
+        [1, 2].map(|x| {
+            let drawn = nodes
+                .iter()
+                .find(|node| node.visual() == &icon(x).visual([255; 4]))?;
+            let [left, top] = [drawn.bounds().min().x(), drawn.bounds().min().y()];
+            Some([left / frame.scale, top / frame.scale])
+        })
+    };
+    let at = |x: f32, y| [Some([x + 40.0, y]), Some([x + 60.0, y])];
+    assert_eq!(
+        corners(&mut screen, &tooltip, [100.0, 50.0]),
+        at(100.0, 50.0)
+    );
+    assert_eq!(
+        corners(&mut screen, &tooltip, [120.5, 60.5]),
+        at(120.0, 60.0)
+    );
+    // The 80 by 40 box moves back inside the 320 by 240 screen.
+    assert_eq!(
+        corners(&mut screen, &tooltip, [319.0, 239.0]),
+        at(240.0, 200.0)
+    );
+    assert_eq!(screen.bundle.as_ref().unwrap().layouts, 1);
+    tooltip.selected = Some(3);
+    corners(&mut screen, &tooltip, [100.0, 50.0]);
+    assert_eq!(screen.bundle.as_ref().unwrap().layouts, 2);
+
+    screen.hide_item_tooltip = Some(true);
+    assert_eq!(corners(&mut screen, &tooltip, [100.0, 50.0]), [None, None]);
 }
 
 /// Stationary and pointer-only frames rebuild no rows. A server correction replaces just one.

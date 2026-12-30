@@ -49,6 +49,7 @@ pub const ENGINE_SCREENS: &[&str] = &[
     Reference::RedstoneCrafterScreen.as_str(),
     Reference::HorseHorseScreen.as_str(),
     Reference::BookBookScreen.as_str(),
+    Reference::GameplayBundleTooltip.as_str(),
     Reference::NpcInteractNpcScreen.as_str(),
     Reference::CommandBlockCommandBlockScreen.as_str(),
     Reference::PausePauseScreen.as_str(),

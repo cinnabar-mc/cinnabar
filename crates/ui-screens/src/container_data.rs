@@ -428,7 +428,7 @@ fn stones(source: &dyn ContainerSource, frame: &ContainerFrame<'_>) -> Vec<Colle
         .map(|(index, recipe)| {
             let output = recipe.output.as_ref();
             let hover = output.map_or_else(String::new, |output| {
-                crate::containers::hover_text(frame.item_names, &output.stack())
+                crate::containers::cell_data::hover_text(frame.item_names, &output.stack())
             });
             let count = output.map_or(0, |output| output.count);
             let texture = if chosen == Some(recipe.id) {
