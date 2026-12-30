@@ -290,7 +290,7 @@ fn cleared_toasts_leave_the_screen_and_the_queue() {
     assert!(hud.showing_toast(2_000).is_none());
 
     hud.push_toast(toast("Later", 3, 2_100));
-    assert_eq!(hud.showing_toast(2_100).unwrap().title.as_ref(), "Later");
+    assert_eq!(hud.showing_toast(2_100).unwrap().title, "Later");
 }
 
 #[test]
