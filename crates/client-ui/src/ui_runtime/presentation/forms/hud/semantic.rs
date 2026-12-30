@@ -35,8 +35,8 @@ pub(super) enum LayoutState {
 pub(in crate::ui_runtime::presentation) struct SemanticHud {
     pub(super) model: HudModel,
     pub(super) shown: super::shown::Cache,
-    /// The server texts `model` was built from, in [`HudText`] order.
-    pub(super) texts: [Option<Arc<str>>; 6],
+    /// The server texts readers follow across layouts, in [`HudText`] order.
+    pub(super) texts: [super::shown::Channel; 6],
     pub(in crate::ui_runtime::presentation) icons: Vec<IconRef>,
     session: Option<u64>,
     pub(super) layout: LayoutState,
@@ -98,6 +98,9 @@ impl SemanticHud {
                 .is_none_or(|old| !Arc::ptr_eq(old, catalog));
         let language = runtime.text_generation();
         let language_changed = self.language != language;
+        if self.session != Some(runtime.session_id()) {
+            self.texts = Default::default();
+        }
         if reset {
             self.session = Some(runtime.session_id());
             self.catalog = Some(Arc::clone(catalog));
@@ -344,8 +347,9 @@ impl SemanticHud {
         frame: &HudFrame,
         clock: &FrameClock,
     ) -> bool {
-        self.texts = latest_texts(player, runtime)
-            .map(|(_, latest)| latest.map(|(text, _)| Arc::clone(text)));
+        for (channel, (_, latest)) in self.texts.iter_mut().zip(latest_texts(player, runtime)) {
+            channel.lay_out(latest.map(|(text, _)| text).filter(|text| !text.is_empty()));
+        }
         let visible = |text: &&TimedText| clock.before(text.expires_millis);
         let [popup, jukebox] = popups(player, runtime);
         let title = runtime.hud().title().filter(visible);
@@ -508,7 +512,7 @@ pub(super) fn popups<'a>(
 /// A server text and the millisecond its default timer ends.
 type LatestText<'a> = (&'a Arc<str>, u64);
 
-/// The latest nonempty text of each channel, in [`HudText`] order.
+/// The latest text of each channel, in [`HudText`] order. An empty one still replaces the last.
 /// Packs may keep a label on the latest title after its own control is gone.
 pub(super) fn latest_texts<'a>(
     player: &player_state::PlayerState,
@@ -530,7 +534,6 @@ pub(super) fn latest_texts<'a>(
         (HudText::Popup, request(popup)),
         (HudText::JukeboxPopup, request(jukebox)),
     ]
-    .map(|(kind, latest)| (kind, latest.filter(|(text, _)| !text.is_empty())))
 }
 
 /// Replaces a cheap semantic value and reports whether its bindings need refreshing.

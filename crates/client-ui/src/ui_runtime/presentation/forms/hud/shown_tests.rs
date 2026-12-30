@@ -120,6 +120,12 @@ impl Fixture {
 
     /// Ticks the UI to `now` and draws it, returning what readers see.
     fn draw(&mut self, now: u64) -> ShownTexts {
+        self.paint(now);
+        self.tick(now)
+    }
+
+    /// Ticks the UI to `now` and draws it without a reader.
+    fn paint(&mut self, now: u64) {
         self.hud().expire(now);
         self.presentation
             .build(
@@ -130,7 +136,26 @@ impl Fixture {
                 ui::DpiScale::new(1.0).unwrap(),
             )
             .unwrap();
-        self.tick(now)
+    }
+
+    /// Lets a mod hide the title element, or show it again.
+    fn hide_title(&mut self, hidden: bool) {
+        use ui::mod_hud::{HiddenElements, VanillaElement};
+        let elements = hidden.then_some(VanillaElement::Title);
+        self.presentation
+            .mod_ui_mut()
+            .set_hidden_hud_elements(HiddenElements::from_elements(elements));
+    }
+
+    /// Whether the last layout draws `words`.
+    fn draws(&self, words: &str) -> bool {
+        self.presentation
+            .screens
+            .hud
+            .hud
+            .nodes()
+            .iter()
+            .any(|node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == words))
     }
 
     /// Ticks the UI to `now` without drawing it.
@@ -577,33 +602,143 @@ fn a_factory_expression_keeps_the_actionbar_but_a_quoted_name_does_not() {
     assert_eq!(fixture.tick(1_700).actionbar, None);
 }
 
-#[test]
-fn a_latched_title_does_not_publish_the_next_request() {
-    let mut fixture = Fixture::with(
-        json!([]),
-        json!([
-            {"title_data":{"type":"panel","size":[0,0],"bindings":[
-                {"binding_name":"#hud_title_text_string"},
-                {"binding_name":"#hud_title_text_string","binding_name_override":"#preserved",
-                    "binding_condition":"visibility_changed"},
-                {"binding_type":"view","target_property_name":"#visible",
-                    "source_property_name":"(not(#hud_title_text_string = #preserved) and not((#hud_title_text_string - 'panel.') = #hud_title_text_string))"}
-            ]}},
-            {"reader":{"type":"label","text":"#text","localize":false,"bindings":[
-                {"binding_type":"view","source_control_name":"title_data",
-                    "source_property_name":"#preserved","target_property_name":"#text"}
-            ]}}
-        ]),
-    );
+/// Controls that keep drawing the last title starting with `panel.` whatever title follows.
+fn latched_title() -> Value {
+    // The label is part of the title element, so mods can hide it.
+    json!([
+        {"title_data":{"type":"panel","size":[0,0],"bindings":[
+            {"binding_name":"#hud_title_text_string"},
+            {"binding_name":"#hud_title_text_string","binding_name_override":"#preserved",
+                "binding_condition":"visibility_changed"},
+            {"binding_type":"view","target_property_name":"#visible",
+                "source_property_name":"(not(#hud_title_text_string = #preserved) and not((#hud_title_text_string - 'panel.') = #hud_title_text_string))"}
+        ]}},
+        {"hud_title_text":{"type":"label","text":"#text","localize":false,"bindings":[
+            {"binding_type":"view","source_control_name":"title_data",
+                "source_property_name":"#preserved","target_property_name":"#text"}
+        ]}}
+    ])
+}
+
+/// A HUD that latched `panel.Score` and drew it.
+fn latched_score(controls: Value) -> Fixture {
+    let mut fixture = Fixture::with(json!([]), controls);
     assert_eq!(fixture.draw(0).title, None);
     fixture.hud().set_title("panel.Score".into(), 1, 100);
     fixture.draw(100);
     assert_eq!(fixture.draw(116).title.as_deref(), Some("panel.Score"));
+    fixture
+}
+
+#[test]
+fn a_latched_title_does_not_publish_the_next_request() {
+    let mut fixture = latched_score(latched_title());
     fixture.hud().set_title("other.Status".into(), 2, 200);
-    assert_eq!(fixture.draw(200).title, None);
-    assert!(fixture.presentation.screens.hud.hud.nodes().iter().any(
-        |node| matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == "panel.Score")
-    ));
+    assert_eq!(fixture.tick(200).title.as_deref(), Some("panel.Score"));
+    for now in [200, 216, 60_000] {
+        assert_eq!(fixture.draw(now).title.as_deref(), Some("panel.Score"));
+        assert!(fixture.draws("panel.Score") && !fixture.draws("other.Status"));
+    }
+    let (_, allocations) = test_alloc::count(|| {
+        let shown = fixture
+            .presentation
+            .shown_texts(&fixture.player, &fixture.runtime, 60_000);
+        assert_eq!(shown.title.as_deref(), Some("panel.Score"));
+    });
+    assert_eq!(allocations, 0);
+
+    fixture.hud().set_title("panel.Lives".into(), 3, 60_100);
+    fixture.draw(60_100);
+    assert_eq!(fixture.draw(60_116).title.as_deref(), Some("panel.Lives"));
+    assert!(!fixture.draws("panel.Score"));
+}
+
+#[test]
+fn a_latched_title_returns_with_the_hud_that_still_draws_it() {
+    let mut fixture = latched_score(latched_title());
+    fixture.hud().set_title("other.Status".into(), 2, 200);
+    assert!(fixture.draw(200).title.is_some());
+    for hide in [
+        |fixture: &mut Fixture, hidden: bool| {
+            fixture.presentation.hud_frame_mut().death_screen = hidden;
+        },
+        Fixture::hide_title,
+    ] {
+        hide(&mut fixture, true);
+        assert_eq!(fixture.tick(300).title, None);
+        assert_eq!(fixture.draw(300).title, None);
+        hide(&mut fixture, false);
+        assert_eq!(fixture.tick(310).title, None, "not before the next paint");
+        assert_eq!(fixture.draw(316).title.as_deref(), Some("panel.Score"));
+        assert!(fixture.draws("panel.Score"));
+    }
+}
+
+#[test]
+fn a_reader_that_starts_late_finds_the_latched_title() {
+    for hidden in [false, true] {
+        let mut fixture = Fixture::with(json!([]), latched_title());
+        fixture.paint(0);
+        fixture.hud().set_title("panel.Score".into(), 1, 100);
+        fixture.paint(100);
+        fixture.paint(116);
+        fixture.hud().set_title("other.Status".into(), 2, 200);
+        fixture.paint(200);
+        assert!(fixture.draws("panel.Score"));
+        fixture.hide_title(hidden);
+        assert_eq!(fixture.tick(200).title.is_none(), hidden);
+        fixture.hide_title(false);
+        assert_eq!(fixture.draw(216).title.as_deref(), Some("panel.Score"));
+    }
+}
+
+#[test]
+fn a_latched_title_never_comes_back_after_the_hud_draws_a_newer_one() {
+    let mut controls = latched_title();
+    let mut banner = label("#hud_title_text_string");
+    banner["anims"] = json!(["@hud.stay"]);
+    controls
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"banner":banner}));
+    let mut fixture = latched_score(controls);
+    fixture.hud().set_title("other.Status".into(), 2, 200);
+    let drawn = fixture.draw(200).title;
+    assert_eq!(drawn.as_deref(), Some("other.Status"));
+    for now in [5_000, 5_016, 9_000] {
+        assert_eq!(fixture.draw(now).title, None, "{now}");
+        assert!(fixture.draws("panel.Score"));
+    }
+}
+
+#[test]
+fn an_empty_text_leaves_with_the_old_label_but_a_cleared_one_ends_at_once() {
+    let mut tip = label("#tip_text");
+    tip["bindings"][0]["binding_condition"] = json!("once");
+    for (control, kept) in [(label("#tip_text"), None), (tip, Some("Players"))] {
+        let subtitle = label("#hud_subtitle_text_string");
+        let mut fixture = Fixture::with(
+            json!([]),
+            json!([{"tip_label":control}, {"subtitle_label":subtitle}]),
+        );
+        fixture.hud().set_title("Arena".into(), 1, 50);
+        fixture.hud().set_subtitle("Round".into(), 1, 60);
+        fixture.hud().set_tip("Players".into(), 1, 100);
+        fixture.hud().set_actionbar("Status".into(), 2, 100);
+        let painted = fixture.draw(100);
+        assert_eq!(painted.tip.as_deref(), Some("Players"));
+        assert_eq!(painted.subtitle.as_deref(), Some("Round"));
+        fixture.hud().set_tip("".into(), 3, 200);
+        fixture.hud().set_title("Arena".into(), 4, 200);
+        assert_eq!(fixture.tick(200), painted, "still on the HUD");
+        let next = fixture.draw(200);
+        assert_eq!(next.tip.as_deref(), kept);
+        assert_eq!(next.subtitle, None);
+        fixture.hud().clear_titles();
+        for shown in [fixture.tick(300), fixture.draw(300)] {
+            assert_eq!([shown.tip, shown.actionbar], [None, None]);
+        }
+    }
 }
 
 #[test]

@@ -1,6 +1,9 @@
 //! Traces controller values through a tree's bindings.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use super::BindState;
 use super::spec::{self, Kind};
@@ -130,7 +133,9 @@ impl BindState {
             current: &str,
             keys: &mut HashSet<u64>,
         ) {
-            if supplies(node, kind, current) {
+            if label_inputs(node, kind)
+                .is_some_and(|inputs| inputs.texts(kind).any(|text| text.as_ref() == current))
+            {
                 keys.insert(node.key);
             }
             for child in &node.children {
@@ -151,29 +156,44 @@ impl BindState {
             })
             .collect()
     }
+
+    /// The nonempty texts that labels hold from the channel `kind`, in tree order. A binding can
+    /// keep one after the controller moves to another.
+    pub fn hud_texts(&self, kind: crate::HudText) -> Vec<Arc<str>> {
+        fn collect(node: &super::Node, kind: crate::HudText, texts: &mut Vec<Arc<str>>) {
+            for text in label_inputs(node, kind)
+                .into_iter()
+                .flat_map(|inputs| inputs.texts(kind))
+            {
+                if !texts.contains(text) {
+                    texts.push(Arc::clone(text));
+                }
+            }
+            for child in &node.children {
+                collect(child, kind, texts);
+            }
+        }
+        let mut texts = Vec::new();
+        if let Some(tree) = self.tree.as_deref() {
+            collect(tree, kind, &mut texts);
+        }
+        texts
+    }
 }
 
-fn supplies(label: &super::Node, kind: crate::HudText, current: &str) -> bool {
-    let Some(text) = label.src.prop("text").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
+/// The sources of the text `label` draws, when the channel `kind` is among them.
+fn label_inputs(label: &super::Node, kind: crate::HudText) -> Option<&super::hud_inputs::Inputs> {
+    let text = label.src.prop("text").and_then(serde_json::Value::as_str)?;
     if text.starts_with('#') {
-        return label
-            .memory
-            .hud_inputs
-            .get(text)
-            .is_some_and(|inputs| inputs.supplies(kind, current));
+        return label.memory.hud_inputs.get(text);
     }
-    label
-        .scope
-        .factory_text
-        .as_ref()
-        .is_some_and(|inputs| inputs.supplies(kind, current))
-        && label
+    label.scope.factory_text.as_deref().filter(|_| {
+        label
             .src
             .prop(crate::hud::TEXT_SOURCE)
             .and_then(serde_json::Value::as_u64)
             .is_some_and(|bits| bits & u64::from(kind.source_bit()) != 0)
+    })
 }
 
 /// Numbers `control`'s subtree in tree order, gathering its names and bindings.

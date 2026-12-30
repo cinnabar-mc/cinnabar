@@ -449,6 +449,11 @@ impl CachedScreen {
         self.binding.hud_text_draws(self.nodes(), kind, current)
     }
 
+    /// The channel texts the current labels hold, including any kept past a newer request.
+    pub fn hud_texts(&self, kind: json_ui::HudText) -> Vec<Arc<str>> {
+        self.binding.hud_texts(kind)
+    }
+
     /// Indices in the current draw list paired with the boss rows they show.
     pub fn boss_bar_draws(&self) -> Vec<(usize, usize)> {
         self.binding.boss_bar_draws(self.nodes())

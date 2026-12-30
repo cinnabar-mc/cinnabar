@@ -64,10 +64,11 @@ impl Inputs {
         self.writer.is_none() && self.texts.is_empty() && self.boss_rows.is_empty()
     }
 
-    pub(super) fn supplies(&self, kind: HudText, current: &str) -> bool {
+    pub(super) fn texts(&self, kind: HudText) -> impl Iterator<Item = &Arc<str>> {
         self.texts
             .iter()
-            .any(|(channel, text)| *channel == kind && text.as_ref() == current)
+            .filter(move |(channel, text)| *channel == kind && !text.is_empty())
+            .map(|(_, text)| text)
     }
 }
 
