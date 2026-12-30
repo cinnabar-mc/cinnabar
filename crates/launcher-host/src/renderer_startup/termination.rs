@@ -3,7 +3,8 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{Arc, Mutex, MutexGuard, TryLockError, Weak},
+    time::{Duration, Instant},
 };
 
 /// Releases the OS lock when its owner finishes, including across inherited descriptors.
@@ -38,15 +39,21 @@ impl Active {
             .push((sentinel.to_owned(), Arc::downgrade(lease)));
     }
 
-    /// Revokes future writes and cancels only sentinels still leased by this process.
+    /// Revokes future writes, cancels only sentinels still leased by this process and gives up
+    /// their leases, which no later write here can need.
     fn cancel(&mut self) {
         self.terminating = true;
         for (sentinel, lease) in self.leases.drain(..) {
-            if let Some(_lease) = lease.upgrade()
-                && let Err(error) = fs::remove_file(sentinel)
+            let Some(lease) = lease.upgrade() else {
+                continue;
+            };
+            if let Err(error) = fs::remove_file(sentinel)
                 && error.kind() != std::io::ErrorKind::NotFound
             {
                 tracing::warn!(%error, "could not cancel renderer startup on termination");
+            }
+            if let Err(error) = lease.0.unlock() {
+                tracing::warn!(%error, "could not release renderer startup on termination");
             }
         }
     }
@@ -65,6 +72,29 @@ pub(crate) fn cancel_on_termination() {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .cancel();
+}
+
+/// [`cancel_on_termination`] for a client about to start its successor, which needs the leases a
+/// stuck main thread may still hold. False when a write outlasts `wait` and keeps them.
+pub(crate) fn cancel_within(wait: Duration) -> bool {
+    const POLL: Duration = Duration::from_millis(20);
+    let deadline = Instant::now() + wait;
+    loop {
+        match ACTIVE.try_lock() {
+            Ok(mut active) => {
+                active.cancel();
+                return true;
+            }
+            Err(TryLockError::Poisoned(active)) => {
+                active.into_inner().cancel();
+                return true;
+            }
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(POLL);
+            }
+            Err(TryLockError::WouldBlock) => return false,
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

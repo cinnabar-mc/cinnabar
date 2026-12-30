@@ -236,7 +236,8 @@ const WITNESS: &str = r#"
     out.textures.x = 0u;
     out.textures.y = 0u;
     out.frame_blend = 0.0;
-    out.water_tint = vec4(1.0, 1.0, 1.0, 0.5);
+    out.face_tint = vec3(1.0);
+    out.water_alpha = 0.5;
     out.native_light_levels = vec2(0.0);
     out.native_face_shade = 1.0;
     out.depth_write_route = u32((data.z & LIQUID_DEPTH_WRITE_BIT) != 0u);

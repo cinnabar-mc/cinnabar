@@ -102,7 +102,13 @@ pub(super) fn observe(
         selection,
         inventory_revision,
         air_use,
+        context.block_use.holds_off_offhand(),
     );
+    let selection =
+        context
+            .block_use
+            .inventory
+            .air_use_selection(hand, selection, inventory_revision);
     let riptide_at = |position| {
         let wet = context.physics.as_deref().is_some_and(|physics| {
             let rain = context

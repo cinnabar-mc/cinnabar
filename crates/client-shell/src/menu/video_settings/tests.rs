@@ -140,8 +140,8 @@ fn extra_large_ui_actions_persist_without_changing_ordinary_gui_preferences() {
         assert_eq!(restarted.view().fullscreen, ordinary.fullscreen);
     }
     menu.activate(MenuAction::SettingsOption(index, 1));
-    menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::Audio));
-    menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::Audio));
+    menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::AUDIO));
+    menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::AUDIO));
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
     assert!(root.menu().view().settings_options.extra_large_ui());
@@ -444,7 +444,7 @@ fn video_and_accessibility_group_resets_restore_default_gui_scale() {
     use launcher::menu::{MenuScreen, settings_options::SettingsGroup};
     use ui::{GuiScaleModifier, GuiScalePercent};
 
-    for group in [SettingsGroup::Video, SettingsGroup::Accessibility] {
+    for group in [SettingsGroup::VIDEO, SettingsGroup::ACCESSIBILITY] {
         let root = ConfigRoot::new();
         let mut menu = root.menu();
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));

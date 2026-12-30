@@ -380,6 +380,7 @@ class BudgetTests(unittest.TestCase):
         self.assertLessEqual(3_663_641_777, cache.budget("artifact", "build-v1-rust-Linux-X64-ci-"))
         self.assertLessEqual(3_565_271_741, cache.budget("artifact", "build-v1-rust-Windows-X64-ci-"))
         self.assertLessEqual(2_173_649_337, cache.budget("cache", "build-v1-rust-macOS-ARM64-ci-"))
+        self.assertLessEqual(837_058_462, cache.budget("cache", "build-v1-rust-Linux-X64-jsonui-editor-ci-"))
         self.assertLessEqual(857_488_115, cache.budget("artifact", "build-v1-go-Linux-X64-ci-"))
 
     def test_release_caches_stay_out_of_the_shared_cache(self):
@@ -1012,18 +1013,20 @@ class DeletionTests(unittest.TestCase):
             cache.delete("repos/o/r/actions/caches/1")
 
 
-class MacosWorkflowSaveTests(unittest.TestCase):
-    """ci.yml saves the macOS cache after its tests, one of which builds an example in the checkout."""
+class WorkflowSaveTests(unittest.TestCase):
+    """Exercise the cleanup each workflow runs before the cache verifies its inputs."""
 
-    def command_before_save(self):
-        """Return the command of the step just before the save, so nothing can write in between."""
-        workflow = (MODULE.parents[2] / "workflows/ci.yml").read_text()
-        job = workflow.split("\n  rust-tests:\n")[1].split("\n  windows-build:\n")[0]
-        steps = re.findall(r"^      - name: (.+)\n((?:(?!      - ).*\n)*)", job, re.MULTILINE)
-        save = [name for name, _ in steps].index("Save macOS Rust build cache")
-        clean = re.search(r"^        run: (git clean .+)$", steps[save - 1][1], re.MULTILINE)
+    def clean_before_save(self, root, filename, job, save_step):
+        """Run the job's cleanup in the fixture, requiring it to immediately precede the save."""
+        workflow = (MODULE.parents[2] / "workflows" / filename).read_text()
+        body = workflow.split(f"\n  {job}:\n", 1)[1]
+        body = re.split(r"^  [\w-]+:", body, maxsplit=1, flags=re.MULTILINE)[0]
+        steps = re.split(r"^      - ", body, flags=re.MULTILINE)[1:]
+        [save] = [i for i, step in enumerate(steps) if step.startswith(f"name: {save_step}\n")]
+        self.assertGreater(save, 0)
+        clean = re.search(r"^        run: (git (?:-C \S+ )?clean .+)$", steps[save - 1], re.MULTILINE)
         self.assertIsNotNone(clean, "the checkout is not cleaned just before the save")
-        return clean.group(1)
+        subprocess.run(clean.group(1).split(), cwd=root, check=True)
 
     def test_save_accepts_the_checkout_the_tests_leave(self):
         """A refused save would leave pull requests with an old cache."""
@@ -1041,7 +1044,31 @@ class MacosWorkflowSaveTests(unittest.TestCase):
                 (example / output).write_text("built")
             with self.assertRaisesRegex(RuntimeError, "refusing to cache outputs"):
                 cache.verify_inputs(root)
-            subprocess.run(self.command_before_save(), shell=True, cwd=root, check=True)
+            self.clean_before_save(root, "ci.yml", "rust-tests", "Save macOS Rust build cache")
+            cache.verify_inputs(root)
+
+    def test_editor_save_removes_only_generated_plugin_files(self):
+        """The plugin build leaves three ignored directories beside tracked inputs."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = root / "tools/figma-plugin"
+            plugin.mkdir(parents=True)
+            shutil.copyfile(MODULE.parents[3] / "tools/figma-plugin/.gitignore", plugin / ".gitignore")
+            (root / ".gitignore").write_text("*.log\n")
+            cache.command("git", "init", "-q", cwd=root)
+            cache.command("git", "add", ".", cwd=root)
+            cache.restore_inputs(root)
+            for output in ("dist/code.js", "pkg/editor.wasm", "node_modules/package"):
+                (plugin / output).parent.mkdir()
+                (plugin / output).write_text("generated")
+            with self.assertRaisesRegex(RuntimeError, "refusing to cache outputs"):
+                cache.verify_inputs(root)
+            unrelated = plugin / "unrelated.log"
+            unrelated.write_text("ignored")
+            self.clean_before_save(root, "jsonui-editor-pages.yml", "build", "Save Rust build cache")
+            with self.assertRaisesRegex(RuntimeError, "unrelated.log"):
+                cache.verify_inputs(root)
+            unrelated.unlink()
             cache.verify_inputs(root)
 
 

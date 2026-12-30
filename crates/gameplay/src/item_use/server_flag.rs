@@ -8,6 +8,7 @@
 //! it running, and a button-up or focus change in between still releases it.
 
 use super::*;
+use crate::transaction_reply::RequestedItem;
 
 /// A server write waits for its tick, then for any earlier input that could replace it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -26,8 +27,8 @@ pub(super) enum ServerUseState {
 pub(super) struct WaitingReleases {
     /// A queued, unresolved button sequence could release the current use.
     pub(super) button: bool,
-    /// Received server releases by packet sequence, and whether each owes its transaction.
-    pub(super) server: std::collections::BTreeMap<u64, bool>,
+    /// Received server releases by packet sequence, and the hand each owes a transaction for.
+    pub(super) server: std::collections::BTreeMap<u64, Option<protocol::ItemUseHand>>,
 }
 
 /// An owned release is observed once, then keeps its captured facts through admission retries.
@@ -228,19 +229,23 @@ impl ItemUseRuntime {
     }
 
     /// Ends the use that the server release at `sequence` finds on arrival, once. A transaction is
-    /// owed when that use still held `held`; it waits for the release's turn, and nothing that
+    /// owed when that use still held its item in `held`; it waits for the release's turn, and nothing that
     /// happens to a use meanwhile changes it.
-    pub fn receive_server_release(&mut self, sequence: u64, held: &FrozenMiningSelection) {
+    pub fn receive_server_release(&mut self, sequence: u64, held: &RequestedItem) {
         if self.waiting.server.contains_key(&sequence) {
             return;
         }
         // A button-up that came first already releases the use.
         let ends = !self.has_pending_release();
-        let owed = ends
-            && self
-                .active
-                .as_ref()
-                .is_some_and(|active| !active.release_selection_changed(Some(held), true));
+        let owed = self
+            .active
+            .as_ref()
+            .filter(|active| {
+                ends && held
+                    .in_hand(active.hand)
+                    .is_some_and(|held| !active.release_selection_changed(Some(held), true))
+            })
+            .map(|active| active.hand);
         if ends {
             self.stop_without_release();
         }
@@ -249,21 +254,22 @@ impl ItemUseRuntime {
 
     /// Whether a server release still owes its transaction, which any new use must follow.
     pub fn owes_server_release(&self) -> bool {
-        self.waiting.server.values().any(|owed| *owed)
+        self.waiting.server.values().any(Option::is_some)
     }
 
-    /// Takes the turn of the server release at `sequence`, returning whether it owes a transaction.
+    /// Takes the turn of the server release at `sequence`, returning the hand it owes a
+    /// transaction for.
     /// A use that started since it arrived keeps running.
     pub fn settle_server_release(
         &mut self,
         sequence: u64,
         physics: &mut crate::movement::LocalPhysicsController,
-    ) -> bool {
+    ) -> Option<protocol::ItemUseHand> {
         if physics.take_server_item_use_stop() {
             // An earlier control already ended the use.
             self.stop_for_server_control();
         }
-        let owed = self.waiting.server.remove(&sequence).unwrap_or(false);
+        let owed = self.waiting.server.remove(&sequence).flatten();
         if self.active.is_none() {
             // The flag clears in packet order: over an earlier server start, not a later one.
             self.server_using = ServerUseState::Idle;
@@ -284,7 +290,7 @@ impl ItemUseRuntime {
         self.waiting
             .server
             .values_mut()
-            .for_each(|owed| *owed = false);
+            .for_each(|owed| *owed = None);
     }
 
     /// Notes whether gameplay has input focus. Vanilla's focus and chat

@@ -1471,7 +1471,7 @@ literal = "target"
 reason = "Cargo compiler-artifact JSON field, independent of game identifiers."
 
 [[identifier_literal_exceptions]]
-path = "crates/oreui/src/settings/localization.rs"
+path = "crates/launcher/src/menu/settings_options/language.rs"
 literal = "fr"
 reason = "French locale prefix used to select settings translations, not a game identifier."
 

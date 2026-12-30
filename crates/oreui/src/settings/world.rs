@@ -10,6 +10,7 @@ use launcher::local_worlds::in_world::{
 };
 use launcher::local_worlds::options::{Control, WorldOption};
 use launcher::local_worlds::world::{Difficulty, Generator};
+use launcher::menu::settings_options::notes::simulation_distance;
 use launcher::menu::{MenuAction, MenuField};
 use ui_engine::engine::screen::PaintError;
 
@@ -105,6 +106,11 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             Row::Option(id, _, description) => {
                 let description = content.word(description).trim().to_owned();
                 option(content, &world, id, &title, &description)?;
+                if id == WorldOption::SimulationDistance
+                    && let Some(note) = simulation_distance(world.world.options.get(id))
+                {
+                    content.note(&note)?;
+                }
             }
         }
     }

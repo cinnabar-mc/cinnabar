@@ -2,7 +2,7 @@
 //! view the renderers draw from.
 
 mod settings;
-pub use settings::{SettingsInteraction, VsyncView};
+pub use settings::{RendererView, SettingsInteraction, VsyncView};
 
 use crate::download::DownloadTracker;
 use std::collections::HashMap;
@@ -477,6 +477,8 @@ pub struct MenuView {
     /// Transient text filtering settings across categories.
     pub settings_query: String,
     pub storage_query: String,
+    /// The number being typed into a slider's readout.
+    pub setting_value: String,
     /// Command box drafts, including invalid edits that have not been saved.
     pub macro_commands: Option<[String; super::settings_options::COMMAND_MACRO_COUNT]>,
     pub message: Option<String>,
@@ -691,7 +693,7 @@ impl MenuView {
         if option.id == super::settings_options::graphics_api::OPTION.id {
             return super::settings_options::graphics_api::visible(
                 choice,
-                crate::graphics_backend::Platform::current(),
+                self.settings_options.platform(),
             );
         }
         option.id != super::settings_options::UPDATE_CHANNEL_OPTION.id
@@ -772,6 +774,7 @@ impl MenuView {
             friend_query: String::new(),
             settings_query: String::new(),
             storage_query: String::new(),
+            setting_value: String::new(),
             field: None,
             caret: MenuCaret {
                 shown: true,

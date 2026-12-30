@@ -673,6 +673,34 @@ fn a_brush_is_used_until_its_button_comes_up() -> Result<()> {
     Ok(())
 }
 
+/// Gives each hand one item as `(network id, block runtime id)` with off-hand parity on.
+fn hold(rig: &mut Rig, main: (i32, i32), offhand: (i32, i32)) {
+    let empty = protocol::NetworkItemStack::empty;
+    let stack = |(network_id, block_runtime_id)| protocol::NetworkItemStack {
+        network_id,
+        stack_network_id: 40 + network_id,
+        count: 1,
+        block_runtime_id,
+        ..empty()
+    };
+    let mut slots = vec![empty(); usize::from(protocol::PLAYER_INVENTORY_SLOTS)];
+    slots[0] = stack(main);
+    let ledger = rig.terrain.items.player.inventory.ledger_mut();
+    ledger.set_offhand_parity(true);
+    for (window, slots) in [
+        (protocol::PLAYER_INVENTORY_WINDOW_ID, slots),
+        (protocol::OFFHAND_WINDOW_ID, vec![stack(offhand)]),
+    ] {
+        ledger.apply(&protocol::InventoryEvent::Content(
+            protocol::InventoryContentEvent {
+                container: protocol::ContainerIdentity::window(window),
+                slots: slots.into(),
+                storage_item: empty(),
+            },
+        ));
+    }
+}
+
 /// Over open water only the off-hand bucket reaches anything, so a block in the main hand clicks
 /// the air instead of being placed against the water.
 #[test]
@@ -688,34 +716,11 @@ fn an_offhand_bucket_scoops_open_water_past_a_main_hand_block() -> Result<()> {
     let stone = rig
         .physics
         .block_default_runtime_id(rig.terrain.authority.network_id_mode(), "minecraft:stone");
-    let stack = |network_id, block| protocol::NetworkItemStack {
-        network_id,
-        stack_network_id: 40 + network_id,
-        count: 1,
-        block_runtime_id: block,
-        ..protocol::NetworkItemStack::empty()
-    };
-    let mut slots =
-        vec![protocol::NetworkItemStack::empty(); usize::from(protocol::PLAYER_INVENTORY_SLOTS)];
-    slots[0] = stack(HELD, i32::try_from(stone.unwrap())?);
-    let empty = protocol::NetworkItemStack::empty();
-    let ledger = rig.terrain.items.player.inventory.ledger_mut();
-    ledger.set_offhand_parity(true);
-    for (window, slots) in [
-        (protocol::PLAYER_INVENTORY_WINDOW_ID, slots),
-        (
-            protocol::OFFHAND_WINDOW_ID,
-            vec![stack(3, empty.block_runtime_id)],
-        ),
-    ] {
-        ledger.apply(&protocol::InventoryEvent::Content(
-            protocol::InventoryContentEvent {
-                container: protocol::ContainerIdentity::window(window),
-                slots: slots.into(),
-                storage_item: protocol::NetworkItemStack::empty(),
-            },
-        ));
-    }
+    hold(
+        &mut rig,
+        (HELD, i32::try_from(stone.unwrap())?),
+        (3, protocol::NetworkItemStack::empty().block_runtime_id),
+    );
     rig.place("minecraft:water", [0, 1, 2])?;
     rig.face(0., 0.)?;
     rig.press("key.use")?;
@@ -731,5 +736,118 @@ fn an_offhand_bucket_scoops_open_water_past_a_main_hand_block() -> Result<()> {
     assert_eq!(uses[1], (ItemUseAction::ClickBlock, 3, true));
     assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
     assert_eq!(rig.block([0, 1, 1]), Some("minecraft:air"));
+
+    // With the main hand empty, a new press in the air uses the full bucket before the server
+    // restates the slot.
+    let empty = protocol::NetworkItemStack::empty;
+    rig.terrain
+        .items
+        .player
+        .inventory
+        .ledger_mut()
+        .apply(&protocol::InventoryEvent::Content(
+            protocol::InventoryContentEvent {
+                container: protocol::ContainerIdentity::window(
+                    protocol::PLAYER_INVENTORY_WINDOW_ID,
+                ),
+                slots: vec![empty(); usize::from(protocol::PLAYER_INVENTORY_SLOTS)].into(),
+                storage_item: empty(),
+            },
+        ));
+    rig.face(-90., 0.)?;
+    rig.press("key.use")?;
+    let used: Vec<_> = rig
+        .step(5)?
+        .iter()
+        .filter_map(observe_transaction)
+        .filter_map(|sent| sent.item_use().map(|used| used.item.network_id))
+        .collect();
+    assert!(!used.contains(&3), "{used:?}");
+    assert_eq!(used.last(), Some(&LEFT), "{used:?}");
+    Ok(())
+}
+
+/// The server may strip the log, so the off-hand block stays put. Stone leaves the axe idle.
+#[test]
+fn an_axe_keeps_the_off_hand_from_placing_only_where_it_may_act() -> Result<()> {
+    for (clicked, hands) in [
+        ("minecraft:oak_log", vec![HELD]),
+        ("minecraft:stone", vec![HELD, 3]),
+    ] {
+        let mut rig = rig(
+            1,
+            vec![
+                entry(HELD, "minecraft:iron_axe", None),
+                entry(LEFT, "minecraft:water_bucket", None),
+                entry(3, "minecraft:gold_block", None),
+            ],
+        )?;
+        let gold = rig.physics.block_default_runtime_id(
+            rig.terrain.authority.network_id_mode(),
+            "minecraft:gold_block",
+        );
+        let air = protocol::NetworkItemStack::empty().block_runtime_id;
+        hold(&mut rig, (HELD, air), (3, i32::try_from(gold.unwrap())?));
+        rig.place(clicked, [0, 1, 2])?;
+        rig.face(0., 0.)?;
+        rig.press("key.use")?;
+        let clicks: Vec<_> = rig
+            .step(1)?
+            .iter()
+            .filter_map(observe_transaction)
+            .filter_map(|sent| sent.item_use().cloned())
+            .filter(|used| used.action == ItemUseAction::ClickBlock)
+            .map(|used| used.item.network_id)
+            .collect();
+        assert_eq!(clicks, hands, "{clicked}");
+    }
+    Ok(())
+}
+
+/// The off hand does not throw either while the server decides, and the main hand's air click
+/// still goes out. In Adventure mode the axe cannot strip the log, so the off hand is free.
+#[test]
+fn an_axe_keeps_the_off_hand_from_throwing_only_where_it_may_act() -> Result<()> {
+    use ItemUseAction::{ClickAir, ClickBlock};
+    for (clicked, mode, expected) in [
+        (
+            "minecraft:oak_log",
+            PlayerGameMode::Survival,
+            vec![(ClickBlock, HELD), (ClickAir, HELD)],
+        ),
+        (
+            "minecraft:oak_log",
+            PlayerGameMode::Adventure,
+            vec![(ClickBlock, HELD), (ClickAir, HELD), (ClickAir, 3)],
+        ),
+        (
+            "minecraft:stone",
+            PlayerGameMode::Survival,
+            vec![(ClickBlock, HELD), (ClickAir, HELD), (ClickAir, 3)],
+        ),
+    ] {
+        let mut rig = rig(
+            1,
+            vec![
+                entry(HELD, "minecraft:iron_axe", None),
+                entry(LEFT, "minecraft:water_bucket", None),
+                entry(3, "minecraft:snowball", None),
+            ],
+        )?;
+        let air = protocol::NetworkItemStack::empty().block_runtime_id;
+        rig.set_mode(mode);
+        hold(&mut rig, (HELD, air), (3, air));
+        rig.place(clicked, [0, 1, 2])?;
+        rig.face(0., 0.)?;
+        rig.press("key.use")?;
+        let uses: Vec<_> = rig
+            .step(5)?
+            .iter()
+            .filter_map(observe_transaction)
+            .filter_map(|sent| sent.item_use().cloned())
+            .map(|used| (used.action, used.item.network_id))
+            .collect();
+        assert_eq!(uses, expected, "{clicked} {mode:?}");
+    }
     Ok(())
 }

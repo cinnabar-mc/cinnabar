@@ -192,9 +192,19 @@ impl Interactions {
                     .predicted_selection(&server, inventory_revision.unwrap_or(0))
                     .unwrap_or(server)
             });
-        let (hand, selection, inventory_revision, air_use, main_miss) = self
-            .item_use
-            .air_selection(player, world, selection, inventory_revision, air_use);
+        let (hand, selection, inventory_revision, air_use, main_miss) =
+            self.item_use.air_selection(
+                player,
+                world,
+                selection,
+                inventory_revision,
+                air_use,
+                self.blocks.holds_off_offhand(),
+            );
+        let selection =
+            self.blocks
+                .inventory
+                .air_use_selection(hand, selection, inventory_revision);
         UseFrame {
             main_miss,
             hand,

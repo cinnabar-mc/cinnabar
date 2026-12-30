@@ -166,7 +166,7 @@ jobs:
         id: affected
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         shell: bash
-        run: cargo run -p devtool --locked -- ci-plan --base HEAD^1 | tee -a "$GITHUB_OUTPUT"
+        run: cargo run -p devtool --no-default-features --locked -- ci-plan --base HEAD^1 | tee -a "$GITHUB_OUTPUT"
       - name: Enforce architecture boundaries
         if: ${{ !cancelled() }}
         # Pull requests also may not add structural debt their base lacks.
@@ -267,6 +267,9 @@ jobs:
           node-version: '24'
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
+        with:
+          lane: browser-ci
+          cargo-outputs: wasm32-unknown-unknown/debug
       - name: Check browser crates and JavaScript edges
         run: cargo run -p devtool --locked -- check-web
 
@@ -562,7 +565,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes valgrind libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
       - name: Build the budget runner
-        run: cargo build -p devtool --locked
+        run: cargo build -p devtool --no-default-features --locked
       # Full runs on main count the merges they test, so nothing is measured twice. A base without
       # counts leaves only the committed budgets to apply.
       - name: Download the merge base's counts

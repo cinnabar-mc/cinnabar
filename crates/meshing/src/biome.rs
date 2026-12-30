@@ -242,6 +242,29 @@ impl PackedBiomeRecord {
         (self.words[1] != NO_UNIFORM_TINT).then_some(self.words[1])
     }
 
+    /// The distinct tint indices a blend inside the sub-chunk can read, ascending.
+    #[must_use]
+    pub fn tint_indices(&self) -> Vec<u32> {
+        let slots = &self.words[2..2 + BIOME_NEIGHBOUR_SLOT_COUNT];
+        let mut indices = Vec::new();
+        for (slot, relative) in slots.iter().enumerate() {
+            if slots[..slot].contains(relative) {
+                continue;
+            }
+            match self.payload_at(*relative).filter(|_| *relative != 0) {
+                Some(payload) => {
+                    let palette_len = (payload[0] >> PALETTE_LEN_SHIFT) & PALETTE_LEN_MASK;
+                    indices.extend_from_slice(&payload[payload.len() - palette_len as usize..]);
+                }
+                // Unset slots and invalid payloads read tint zero in the shader.
+                None => indices.push(0),
+            }
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
+
     /// CPU mirror of the shader's packed lookup at a center-local coordinate.
     /// Coordinates may extend into one neighbour on each axis.
     /// Missing slots use the zero-initialized vanilla biome sample.

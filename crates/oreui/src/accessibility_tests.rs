@@ -874,8 +874,9 @@ fn desktop_settings_controls_follow_every_percentage_above_the_menu_floor() {
                     (metrics.gui_scale.max(floor) + magnification) / (default_gui + magnification);
                 for (actual, default) in heights.into_iter().zip(default_size) {
                     let expected = default * ratio;
+                    // Both edges of a control far down the page round to a coarser f32 step.
                     assert!(
-                        (actual - expected).abs() < 0.001,
+                        (actual - expected).abs() < expected * 1e-5,
                         "{value}%, DPI {dpi}, extra large {extra_large}: {actual} != {expected}"
                     );
                 }

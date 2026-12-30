@@ -469,7 +469,7 @@ fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
         .unwrap();
         world
             .resource_mut::<client_interaction::item_use::ItemUseRuntime>()
-            .receive_server_release(1, &held);
+            .receive_server_release(1, &held.into());
         assert!(!using(&world));
 
         let edges = [false, true, false];
@@ -485,7 +485,7 @@ fn a_tap_behind_a_waiting_server_release_brushes_only_its_own_block() {
             |world, mut item_use: Mut<client_interaction::item_use::ItemUseRuntime>| {
                 let mut physics =
                     world.resource_mut::<client_interaction::movement::LocalPhysicsController>();
-                assert!(item_use.settle_server_release(1, &mut physics));
+                assert!(item_use.settle_server_release(1, &mut physics).is_some());
             },
         );
         let mut sent = Sent::default();
