@@ -326,6 +326,8 @@ mod tests {
         let mut value = customized().encode_transfer().unwrap();
         let cap = SettingId::MaxFramerate;
         value["values"][cap.name()] = json!(MAX_FIXED_FRAME_RATE);
+        // The retired Off (no tearing).
+        value["values"][SettingId::Vsync.name()] = json!(2);
         value["keys"][BindingId::MenuCancel.name()] =
             json!(encode_control(PhysicalControl::MouseButton(1)).unwrap());
         for (schema, expected) in [
@@ -335,6 +337,10 @@ mod tests {
             value["schema"] = json!(schema);
             let decoded = SettingsOptions::decode_transfer(&value).unwrap();
             assert_eq!(decoded.value(cap), expected);
+            assert_eq!(
+                decoded.value(SettingId::Vsync),
+                render_api::VsyncMode::Off as i32
+            );
             assert!(!decoded.keys.contains_key(BindingId::MenuCancel.name()));
             assert_eq!(decoded.keys[BindingId::Chat.name()], UNBOUND_CONTROL);
         }
