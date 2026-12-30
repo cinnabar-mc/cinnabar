@@ -112,6 +112,29 @@ class GuardrailTests(unittest.TestCase):
         """Each job in a chain waits for its own runner, which can take longer than the job."""
         self.assertNotRegex(jobs()["preflight"], r"(?m)^    needs:")
 
+    def test_preflight_warms_the_same_lean_planner_it_runs(self):
+        """A default devtool build pulls client dependencies into the preflight cache."""
+        planner = ["-p", "devtool", "--no-default-features"]
+        [used] = re.findall(r"cargo run (.+?) -- ci-plan --base", jobs()["preflight"])
+        self.assertCountEqual(used.split(), [*planner, "--locked"])
+        [builds] = re.findall(
+            r"^          - lane: preflight-ci\n            builds: \|\n((?:(?: {0,14}\n)* {14}.+\n)+)",
+            CACHE_WORKFLOW.read_text(), re.MULTILINE,
+        )
+        self.assertCountEqual(
+            [sorted(line.split()) for line in builds.splitlines()],
+            [sorted(planner), ["-p", "architecture"]],
+        )
+
+    def test_budget_runner_build_skips_client_tools(self):
+        """A client change should not force the budget runner to rebuild client dependencies."""
+        build = step("perf-budgets", "Build the budget runner")
+        [flags] = re.findall(r"^        run: cargo build (.+)$", build, re.MULTILINE)
+        self.assertCountEqual(flags.split(), ["-p", "devtool", "--no-default-features", "--locked"])
+        check = step("perf-budgets", "Check performance budgets")
+        [command] = [line.strip() for line in check.splitlines() if "instruction-budgets" in line]
+        self.assertEqual(command, 'target/debug/devtool instruction-budgets "${args[@]}"')
+
     def test_linux_go_tests_always_use_the_race_detector(self):
         """A race found only after a merge would reach main first."""
         lines = jobs()["go"]
