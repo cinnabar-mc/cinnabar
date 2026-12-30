@@ -15,7 +15,8 @@ pub struct SelectionWheelMeta {
     pub inner_radius: f64,
     pub outer_radius: f64,
     pub hovered_slice: Option<usize>,
-    /// The controls the wheel shows with nothing highlighted, then with each slice.
+    /// The control the wheel shows with nothing highlighted, then with each slice. A state without
+    /// a name keeps its place as an empty one.
     pub state_controls: Vec<String>,
     pub select_button: Option<String>,
     pub hover_button: Option<String>,
@@ -23,7 +24,7 @@ pub struct SelectionWheelMeta {
 }
 
 impl SelectionWheelMeta {
-    pub(crate) fn read(control: &ResolvedControl) -> Self {
+    pub fn read(control: &ResolvedControl) -> Self {
         let slice_count = bound_number(control, "slice_count")
             .filter(|count| *count >= 1.0 && *count <= f64::from(u32::MAX) && count.fract() == 0.0)
             .map_or(1, |count| count as usize);
@@ -35,7 +36,9 @@ impl SelectionWheelMeta {
             inner_radius: bound_number(control, "inner_radius").unwrap_or(0.0),
             outer_radius: bound_number(control, "outer_radius").unwrap_or(1.0),
             hovered_slice,
-            state_controls: state_names(control).flatten().map(str::to_owned).collect(),
+            state_controls: state_names(control)
+                .map(|name| name.unwrap_or_default().to_owned())
+                .collect(),
             select_button: text_of(control, "select_button_name"),
             hover_button: text_of(control, "hover_button_name"),
             analog_button: text_of(control, "analog_button_name"),

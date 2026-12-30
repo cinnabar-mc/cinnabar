@@ -266,6 +266,12 @@ fn catalog_button_is_clickable_without_the_marketplace() {
 #[test]
 fn a_server_packs_own_wheel_keeps_its_slices() {
     let _catalog = cosmetics::test_support::catalog_lock();
+    let mut runtime = super::super::pack_harness::menu_runtime();
+    runtime.emotes_mut().open();
+    let corner_drawn = |presentation: &mut UiPresentationRuntime| {
+        let nodes = draw(presentation, &runtime);
+        super::super::pack_harness::drawn_texts(&nodes).contains(&"5".to_owned())
+    };
     for slices in [4, EMOTE_SLOT_COUNT] {
         let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
             return;
@@ -283,13 +289,9 @@ fn a_server_packs_own_wheel_keeps_its_slices() {
         std::fs::write(dir.join("ui/persona_common.json"), layout.to_string()).unwrap();
         presentation.set_server_ui_pack(&super::super::pack_harness::dir_pack([&dir]));
         std::fs::remove_dir_all(dir).unwrap();
-        let mut runtime = super::super::pack_harness::menu_runtime();
-        runtime.emotes_mut().open();
-        draw(&mut presentation, &runtime);
-        assert_eq!(
-            presentation.emote_wheel_layout(),
-            WheelLayout::Slices(slices)
-        );
+        let layout = presentation.emote_wheel_layout();
+        assert_eq!(layout, WheelLayout::Slices(slices), "known before drawing");
+        assert!(!corner_drawn(&mut presentation));
         // Halfway between up and right, near the rim: a corner tile of Cinnabar's own wheel.
         let frame = presentation.emote_frame().unwrap();
         let wheel = frame
@@ -302,18 +304,11 @@ fn a_server_packs_own_wheel_keeps_its_slices() {
             frame.origin[1] + (wheel.rect.y + wheel.rect.h * 0.2) as f32 * frame.scale,
         )
         .unwrap();
-        let expected = if slices == 4 { 0 } else { 1 };
-        assert_eq!(
-            presentation.hit_test_emote(point),
-            Some(EmoteHit::Slot(expected)),
-            "{slices} slices"
-        );
+        let expected = EmoteHit::Slot(if slices == 4 { 0 } else { 1 });
+        assert_eq!(presentation.hit_test_emote(point), Some(expected));
         presentation.close_emote_screen();
         presentation.set_server_ui_pack(&Default::default());
-        assert_eq!(
-            presentation.emote_wheel_layout(),
-            WheelLayout::Tiles,
-            "the old pack's wheel no longer limits the slots"
-        );
+        assert_eq!(presentation.emote_wheel_layout(), WheelLayout::Tiles);
+        assert!(corner_drawn(&mut presentation));
     }
 }

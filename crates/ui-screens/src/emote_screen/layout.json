@@ -24,6 +24,9 @@
   "corner_slot": {
     "type": "panel",
     "size": ["100%", "100%"],
+    "bindings": [
+      { "binding_name": "#corner_slots_visible", "binding_name_override": "#visible" }
+    ],
     "controls": [
       {
         "tile@cinnabar_emotes.tile": {

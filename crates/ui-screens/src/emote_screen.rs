@@ -4,7 +4,9 @@ mod layout;
 use std::{collections::HashMap, sync::Arc};
 
 use cosmetics::emotes::Item;
-use json_ui::{DataSource, HitKind, InputMode, Scalar, SelectionWheelMeta, ViewState};
+use json_ui::{
+    DataSource, HitKind, InputMode, ResolvedControl, Scalar, SelectionWheelMeta, ViewState,
+};
 use launcher::menu::settings_options::{EMOTE_SLOT_COUNT, SettingsOptions, key_name};
 use semantic_input::PhysicalControl;
 use ui::{FONT_DESIGN_PIXEL_TEXELS, IconRef, UiPoint};
@@ -135,7 +137,7 @@ impl EmoteScreen {
             ..Default::default()
         };
         let translate = frame.translate;
-        let mut data = emote_data(&input, self.input_mode, &|key| {
+        let mut data = emote_data(&input, self.input_mode, self.wheel, &|key| {
             translate(key).map(|text| text.to_string())
         });
         let context = engine
@@ -193,14 +195,6 @@ impl EmoteScreen {
                 &view,
             )
         })?;
-        if let Some(wheel) = self.frame.as_ref().and_then(|frame| {
-            frame
-                .hits
-                .iter()
-                .find_map(|hit| hit.widget.selection_wheel.as_ref())
-        }) {
-            self.wheel = WheelLayout::of(wheel);
-        }
         Ok(())
     }
 
@@ -219,7 +213,7 @@ impl EmoteScreen {
                     f64::from((point.y() - frame.origin[1]) / frame.scale),
                 ];
                 let rect = [region.rect.x, region.rect.y, region.rect.w, region.rect.h];
-                return match WheelLayout::of(wheel) {
+                return match self.wheel {
                     WheelLayout::Tiles => slot_at(rect, point),
                     WheelLayout::Slices(_) => wheel.slice_at_rect(rect, point),
                 }
@@ -249,7 +243,7 @@ impl EmoteScreen {
         self.input_mode = mode;
     }
 
-    /// The layout of the wheel last painted.
+    /// The layout of the current packs' wheel.
     pub fn wheel_layout(&self) -> WheelLayout {
         self.wheel
     }
@@ -263,9 +257,15 @@ impl EmoteScreen {
         self.pointer = None;
     }
 
-    /// Forgets the last wheel's layout, which a new pack may have replaced.
-    pub fn pack_changed(&mut self) {
-        self.wheel = WheelLayout::default();
+    /// Reads which wheel the packs now supply, before any input can reach its slots.
+    pub fn pack_changed(&mut self, engine: &FormEngine) {
+        let screen = json_ui::resolve(engine.catalog(), EMOTE_SCREEN, engine.context()).control;
+        let is_wheel =
+            |one: &ResolvedControl| one.control_type.as_deref() == Some("selection_wheel");
+        let wheel = screen.as_ref().and_then(|root| root.find(&is_wheel));
+        self.wheel = wheel.map_or_else(WheelLayout::default, |wheel| {
+            WheelLayout::of(&SelectionWheelMeta::read(wheel))
+        });
     }
 }
 
@@ -314,10 +314,12 @@ pub fn instructions(
 fn emote_data(
     state: &EmoteInput<'_>,
     input_mode: InputMode,
+    wheel: WheelLayout,
     translate: &impl Fn(&str) -> Option<String>,
 ) -> DataSource {
     let mut data = DataSource::new();
     data.set_strict(true);
+    let (tiled, mouse) = (wheel == WheelLayout::Tiles, input_mode == InputMode::Mouse);
     for (name, value) in [
         ("#is_using_mouse", input_mode == InputMode::Mouse),
         ("#is_using_keyboard", input_mode == InputMode::Mouse),
@@ -328,7 +330,8 @@ fn emote_data(
             input_mode == InputMode::Gamepad,
         ),
         ("#dressing_room_button_visible", !state.equipping),
-        ("#slot_keys_visible", input_mode == InputMode::Mouse),
+        ("#corner_slots_visible", tiled),
+        ("#slot_keys_visible", tiled && mouse),
     ] {
         data.set_global(name, Scalar::Bool(value));
     }
@@ -466,25 +469,15 @@ mod tests {
     #[test]
     fn every_tile_around_the_empty_centre_is_one_slot() {
         let wheel = [100.0, 50.0, 300.0, 300.0];
-        let mut hit = Vec::new();
-        for row in 0..3 {
-            for column in 0..3 {
-                // Points near a tile's corners belong to it as much as its middle does.
-                let slots = [[1.0, 1.0], [50.0, 50.0], [99.0, 99.0]].map(|[x, y]| {
-                    let point = [
-                        wheel[0] + f64::from(column) * 100.0 + x,
-                        wheel[1] + f64::from(row) * 100.0 + y,
-                    ];
-                    slot_at(wheel, point)
-                });
-                assert!(slots.iter().all(|slot| *slot == slots[0]));
-                hit.push(slots[0]);
+        for (slot, cell) in SLOT_CELLS.into_iter().enumerate() {
+            // Points near a tile's corners belong to it as much as its middle does.
+            for inset in [1.0, 50.0, 99.0] {
+                let [x, y] = cell.map(|cell| cell as f64 * 100.0 + inset);
+                assert_eq!(slot_at(wheel, [100.0 + x, 50.0 + y]), Some(slot));
             }
         }
-        let slots =
-            [7, 0, 4, 3, 8, 1, 6, 2, 5].map(|slot| (slot < EMOTE_SLOT_COUNT).then_some(slot));
-        assert_eq!(hit, slots);
-        assert_eq!(slot_at(wheel, [99.0, 200.0]), None);
-        assert_eq!(slot_at(wheel, [250.0, 351.0]), None);
+        for outside in [[250.0, 200.0], [99.0, 200.0], [250.0, 351.0]] {
+            assert_eq!(slot_at(wheel, outside), None);
+        }
     }
 }
