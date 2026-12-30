@@ -131,6 +131,7 @@ fn rotated_pieces_move_whole_and_unbent_parts_stay_put() {
             limb: "rightleg",
             joint: "rightleg.cinnabar_knee".into(),
             offset: -6.0 / 16.0,
+            copied: Box::default(),
         }]
     );
     assert!(fold(&source[..1]).is_none(), "a helmet has nothing to bend");
@@ -150,36 +151,91 @@ fn an_angled_spike_bends_with_the_joint_it_ends_up_beside() {
     assert_eq!(&*model.folded[0].joint, "rightarm.cinnabar_elbow");
 }
 
+/// The joint that bends the spike of `rightArm > mount > spike` on a body with `extra` besides
+/// its limbs, given the angles of the cube, its bone and that bone's parent.
+fn spike_joint(cube: &str, angles: [&str; 3], names: [&str; 2], extra: &[&str]) -> Option<String> {
+    let [on_cube, on_bone, on_parent] = angles;
+    let [mount, spike] = names;
+    let source = bones(&format!(
+        r#"[{{"name":"rightArm","pivot":[-5,22,0]}},
+            {{"name":"{mount}","parent":"rightArm","pivot":[-8,14,0],"rotation":{on_parent}}},
+            {{"name":"{spike}","parent":"{mount}","pivot":[-8,14,0],"rotation":{on_bone},"cubes":[
+                {{{cube},"uv":[0,0],"pivot":[-8,14,0],"rotation":{on_cube}}}]}}]"#
+    ));
+    let model = fold(&source)?;
+    assert_eq!(model.bones[3].cubes, source[2].cubes, "it moves whole");
+    assert_eq!(mesh(&model.bones).vertices.len(), 36, "it draws once");
+    let has = |bone: &str| extra.iter().any(|extra| extra.eq_ignore_ascii_case(bone));
+    let (joint, offset) = model.folded[0].bend(has);
+    if joint == "rightarm" {
+        assert_eq!(offset, 0.0, "it follows the upper arm unbent");
+        return None;
+    }
+    Some(joint.trim_start_matches("rightarm.cinnabar_").to_owned())
+}
+
+const TALL: &str = r#""origin":[-9,14,-1],"size":[2,8,2]"#;
+const STILL: &str = "[0,0,0]";
+
 #[test]
 fn angled_bones_place_their_cubes_like_angled_cubes() {
     let joint = |cube: &str, on_cube: &str, on_bone: &str, on_parent: &str| {
-        let source = bones(&format!(
-            r#"[{{"name":"rightArm","pivot":[-5,22,0]}},
-                {{"name":"mount","parent":"rightArm","pivot":[-8,14,0],"rotation":{on_parent}}},
-                {{"name":"spike","parent":"mount","pivot":[-8,14,0],"rotation":{on_bone},"cubes":[
-                    {{{cube},"uv":[0,0],"pivot":[-8,14,0],"rotation":{on_cube}}}]}}]"#
-        ));
-        fold(&source).map(|model| {
-            assert_eq!(model.bones[3].cubes, source[2].cubes, "it moves whole");
-            model.folded[0].joint.to_string()
-        })
+        let angles = [on_cube, on_bone, on_parent];
+        spike_joint(cube, angles, ["mount", "spike"], &["rightSleeve"])
     };
-    let still = "[0,0,0]";
-    let elbow = Some("rightarm.cinnabar_elbow".to_owned());
-    let tall = r#""origin":[-9,14,-1],"size":[2,8,2]"#;
-    assert_eq!(joint(tall, "[0,0,90]", still, still), elbow);
-    assert_eq!(joint(tall, still, "[0,0,90]", still), elbow);
-    assert_eq!(joint(tall, still, still, "[0,0,90]"), elbow);
-    assert_eq!(joint(tall, still, "[0,0,45]", "[0,0,45]"), elbow);
-    assert_eq!(joint(tall, still, "[0,0,-90]", "[0,0,90]"), None);
+    let elbow = Some("elbow".to_owned());
+    assert_eq!(joint(TALL, "[0,0,90]", STILL, STILL), elbow);
+    assert_eq!(joint(TALL, STILL, "[0,0,90]", STILL), elbow);
+    assert_eq!(joint(TALL, STILL, STILL, "[0,0,90]"), elbow);
+    assert_eq!(joint(TALL, STILL, "[0,0,45]", "[0,0,45]"), elbow);
+    assert_eq!(joint(TALL, STILL, "[0,0,-90]", "[0,0,90]"), None);
     // One way about X lowers this one and the other lifts it.
     let long = r#""origin":[-9,16,-9],"size":[2,2,8]"#;
     for (angle, expected) in [("[60,0,0]", Some("wrist")), ("[-60,0,0]", None)] {
-        let expected = expected.map(|joint| format!("rightarm.cinnabar_{joint}"));
-        assert_eq!(joint(long, angle, still, still), expected, "cube {angle}");
-        assert_eq!(joint(long, still, angle, still), expected, "bone {angle}");
-        assert_eq!(joint(long, still, still, angle), expected, "parent {angle}");
+        let expected = expected.map(str::to_owned);
+        assert_eq!(joint(long, angle, STILL, STILL), expected, "cube {angle}");
+        assert_eq!(joint(long, STILL, angle, STILL), expected, "bone {angle}");
+        assert_eq!(joint(long, STILL, STILL, angle), expected, "parent {angle}");
     }
+}
+
+/// A bone the body also has copies its pose, which clears its own angle and leaves its parents.
+#[test]
+fn angles_do_not_place_cubes_under_bones_the_body_poses() {
+    let turned = "[0,0,90]";
+    let elbow = Some("elbow".to_owned());
+    let sleeve = |angles, body: &[&str]| spike_joint(TALL, angles, ["mount", "rightSleeve"], body);
+    assert_eq!(sleeve([STILL, turned, STILL], &["RIGHTSLEEVE"]), None);
+    assert_eq!(sleeve([STILL, STILL, turned], &["RIGHTSLEEVE"]), None);
+    assert_eq!(sleeve([turned, STILL, STILL], &["RIGHTSLEEVE"]), elbow);
+    assert_eq!(sleeve([STILL, turned, STILL], &[]), elbow, "no such bone");
+    // Under such a bone only the angles between it and the cube remain.
+    let under = |angles, body: &[&str]| spike_joint(TALL, angles, ["rightSleeve", "spike"], body);
+    assert_eq!(under([STILL, STILL, turned], &["rightsleeve"]), None);
+    assert_eq!(under([STILL, turned, STILL], &["rightsleeve"]), elbow);
+    let undone = [STILL, turned, "[0,0,-90]"];
+    assert_eq!(under(undone, &["rightsleeve"]), elbow);
+    assert_eq!(under(undone, &[]), None);
+}
+
+/// Cubes that part ways only on some bodies stay separate pieces, and each one draws.
+#[test]
+fn cubes_that_only_some_bodies_bend_apart_stay_separate() {
+    let source = bones(
+        r#"[{"name":"rightArm","pivot":[-5,22,0]},
+            {"name":"rightSleeve","parent":"rightArm","pivot":[-8,14,0],"rotation":[0,0,90],"cubes":[
+                {"origin":[-9,14,-1],"size":[2,8,2],"uv":[0,0]},
+                {"origin":[-9,12,-1],"size":[2,4,2],"uv":[0,0]}]}]"#,
+    );
+    let model = fold(&source).unwrap();
+    let joints = |has: bool| {
+        let bend = |piece: &FoldedBone| piece.bend(|_| has).0.to_owned();
+        model.folded.iter().map(bend).collect::<Vec<_>>()
+    };
+    let elbow = "rightarm.cinnabar_elbow";
+    assert_eq!(joints(true), ["rightarm", elbow]);
+    assert_eq!(joints(false), [elbow, elbow]);
+    assert_eq!(mesh(&model.bones).vertices.len(), 2 * 36);
 }
 
 #[test]

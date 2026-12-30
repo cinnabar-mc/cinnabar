@@ -120,13 +120,17 @@ impl ArmorGeometry {
                 .folded
                 .iter()
                 .zip(&self.pivots[authored..])
-                .map(|(fold, pivot)| Fold {
-                    source: fold.source,
-                    limb: find(fold.limb)
-                        .zip(find(&fold.joint))
-                        .map(|(limb, joint)| [limb, joint]),
-                    joint: Vec3::Y * fold.offset,
-                    pivot: Vec3::from_array(*pivot) - Vec3::from_array(self.pivots[fold.source]),
+                .map(|(fold, pivot)| {
+                    let (joint, offset) = fold.bend(|bone| find(bone).is_some());
+                    Fold {
+                        source: fold.source,
+                        limb: find(fold.limb)
+                            .zip(find(joint))
+                            .map(|(limb, joint)| [limb, joint]),
+                        joint: Vec3::Y * offset,
+                        pivot: Vec3::from_array(*pivot)
+                            - Vec3::from_array(self.pivots[fold.source]),
+                    }
                 })
                 .collect(),
         }
@@ -162,5 +166,29 @@ impl EquipmentRuntime {
         let mesh = render_model::geometry_from_bones(&model.bones, texture, rig).ok()?;
         let folded = ArmorGeometry::from_bones(&model.bones, armor.index, rig, model.folded);
         Some((folded, mesh))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The body copies its sleeve's pose onto the armor bone of that name, whose own angle then
+    /// never draws. A body without sleeves draws that angle, so the plate hangs by the elbow.
+    #[test]
+    fn a_plate_follows_the_joint_it_draws_beside_on_each_body() {
+        let json = r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{
+            "identifier":"geometry.plate","texture_width":64,"texture_height":64},"bones":[
+            {"name":"rightArm","pivot":[-5,22,0]},
+            {"name":"rightSleeve","parent":"rightArm","pivot":[-8,14,0],"rotation":[0,0,90],
+             "cubes":[{"origin":[-9,14,-1],"size":[2,8,2],"uv":[0,0]}]}]}]}"#;
+        let patch = r#"{"geometry":{"default":"geometry.plate"}}"#;
+        let source = assets::parse_skin_geometry(patch, json).unwrap().unwrap();
+        let model = worn::fold(&source.bones).unwrap();
+        let armor = ArmorGeometry::from_bones(&model.bones, 0, EntityRigId(0), model.folded);
+        let names = ["rightarm", "rightarm.cinnabar_elbow", "rightsleeve"].map(Box::<str>::from);
+        let limb = |names: &[Box<str>]| armor.on_body(names).folds[0].limb;
+        assert_eq!(limb(&names), Some([0, 0]), "it stays on the upper arm");
+        assert_eq!(limb(&names[..2]), Some([0, 1]));
     }
 }
