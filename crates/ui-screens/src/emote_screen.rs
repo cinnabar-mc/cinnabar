@@ -140,10 +140,7 @@ impl EmoteScreen {
         let mut data = emote_data(&input, self.input_mode, self.wheel, &|key| {
             translate(key).map(|text| text.to_string())
         });
-        let context = engine
-            .context()
-            .clone()
-            .with_flag(json_ui::vanilla::Variable::StoreDisabled.key(), false);
+        let context = context(engine);
         let catalog = Arc::clone(engine.catalog());
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let language = frame.language;
@@ -213,7 +210,7 @@ impl EmoteScreen {
                     f64::from((point.y() - frame.origin[1]) / frame.scale),
                 ];
                 let rect = [region.rect.x, region.rect.y, region.rect.w, region.rect.h];
-                return match self.wheel {
+                return match WheelLayout::of(wheel) {
                     WheelLayout::Tiles => slot_at(rect, point),
                     WheelLayout::Slices(_) => wheel.slice_at_rect(rect, point),
                 }
@@ -259,7 +256,7 @@ impl EmoteScreen {
 
     /// Reads which wheel the packs now supply, before any input can reach its slots.
     pub fn pack_changed(&mut self, engine: &FormEngine) {
-        let screen = json_ui::resolve(engine.catalog(), EMOTE_SCREEN, engine.context()).control;
+        let screen = json_ui::resolve(engine.catalog(), EMOTE_SCREEN, &context(engine)).control;
         let is_wheel =
             |one: &ResolvedControl| one.control_type.as_deref() == Some("selection_wheel");
         let wheel = screen.as_ref().and_then(|root| root.find(&is_wheel));
@@ -267,6 +264,12 @@ impl EmoteScreen {
             WheelLayout::of(&SelectionWheelMeta::read(wheel))
         });
     }
+}
+
+/// The variables both screens resolve with. Change Emotes works without the Marketplace.
+fn context(engine: &FormEngine) -> json_ui::Context {
+    let store_disabled = json_ui::vanilla::Variable::StoreDisabled.key();
+    engine.context().clone().with_flag(store_disabled, false)
 }
 
 /// The slot whose square tile covers `point` in the wheel at `[x, y, width, height]`.

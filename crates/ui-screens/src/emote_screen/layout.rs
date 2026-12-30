@@ -23,20 +23,21 @@ pub fn install(catalog: &mut Catalog) {
 /// Extends vanilla's four-slot wheel, leaving the slots it authors as they are.
 fn wheel_overlay() -> Value {
     let corners: Vec<_> = (VANILLA_SLOTS..SLOT_CELLS.len()).collect();
+    let size = json!([percent(TILE_PIXELS), percent(TILE_PIXELS)]);
     let mut controls: Vec<_> = corners
         .iter()
         .map(|&slot| {
             json!({ (format!("emote_slot_{slot}_content@cinnabar_emotes.corner_slot")): {
                 "$emote_slot_index": slot,
                 "$emote_slot_name": slot_state(slot),
-                "$corner_size": tile_size(),
+                "$corner_size": size,
                 "$corner_offset": tile_offset(slot),
             }})
         })
         .collect();
     controls.extend((0..SLOT_CELLS.len()).map(|slot| {
         json!({ (format!("emote_slot_{slot}_key@cinnabar_emotes.slot_key")): {
-            "size": tile_size(),
+            "size": size,
             "offset": tile_offset(slot),
             "$slot_key": (slot + 1).to_string(),
         }})
@@ -68,11 +69,6 @@ pub(super) fn is_tiled(wheel: &SelectionWheelMeta) -> bool {
 /// The control the wheel shows while it highlights the corner `slot`.
 fn slot_state(slot: usize) -> String {
     format!("cinnabar_corner_slot_{slot}")
-}
-
-fn tile_size() -> Value {
-    let side = percent(TILE_PIXELS);
-    json!([side, side])
 }
 
 /// Where `slot`'s tile sits, from the wheel's centre.
