@@ -2,7 +2,7 @@
 //! while everything a server can observe stays exact.
 use super::*;
 use crate::presentation::equipment::{
-    LAYER_MAIN_HAND, REMOTE_RESOLUTIONS, RemoteEquipment, is_armor_layer,
+    LAYER_MAIN_HAND, LAYER_OFF_HAND, REMOTE_RESOLUTIONS, RemoteEquipment, is_armor_layer,
 };
 
 #[path = "ffa_crowd_tests/admission_tests.rs"]
@@ -619,16 +619,25 @@ fn enchanted(identifier: &str) -> protocol::NetworkItemStack {
     }
 }
 
-/// Changes the stack for the same hand, preserving its slot and owner.
-fn hand_event(id: u64, stack: protocol::NetworkItemStack) -> WorldEvent {
+/// Changes the stack in one hand, preserving its slot and owner.
+fn held_event(
+    id: u64,
+    hand: protocol::ActorHandedness,
+    stack: protocol::NetworkItemStack,
+) -> WorldEvent {
     WorldEvent::Equipment(protocol::EquipmentEvent {
         actor_runtime_id: id,
         stack,
         inventory_slot: 0,
         selected_slot: 0,
         window_id: 0,
-        handedness: Some(protocol::ActorHandedness::Right),
+        handedness: Some(hand),
     })
+}
+
+/// [`held_event`] for the main hand.
+fn hand_event(id: u64, stack: protocol::NetworkItemStack) -> WorldEvent {
+    held_event(id, protocol::ActorHandedness::Right, stack)
 }
 
 /// The two independent authorities deliberately allocate different session ids.
@@ -827,6 +836,72 @@ fn changes_to_pose_appearance_and_stacks_discard_the_previous_assembly() {
         warm(&mut arena);
         arena.submit(WorldEvent::Actor(event));
         assert!(!draw(&mut arena).replayed.contains(&id));
+    }
+}
+
+/// Off hands can hold ordinary items, and only the using flag shows a use in one. Neither its
+/// stack nor that flag may change under a replayed assembly.
+#[test]
+fn ordinary_offhand_items_replay_until_their_stack_or_use_changes() {
+    let id = PLAYERS;
+    let offhand = |stack| held_event(id, protocol::ActorHandedness::Left, stack);
+    let using = |flags: u64| {
+        WorldEvent::Actor(ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+            dimension: 0,
+            runtime_id: id,
+            metadata: Arc::from([protocol::ActorMetadata {
+                key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                value: protocol::ActorMetadataValue::Flags(flags),
+            }]),
+            properties: Arc::from([]),
+            tick: 0,
+        }))
+    };
+    let using_item = 1 << protocol_ids::ActorFlag::UsingItem.wire_value();
+    let (mut warm, mut cold) = (Arena::new(), Arena::new());
+    let sessions = [&warm, &cold].map(|arena| arena.stream.authority().actor_session_id());
+    let event = |change| match change {
+        "an item" => offhand(stack(SWORD)),
+        "a glint" => offhand(enchanted(SWORD)),
+        "a use" => using(using_item),
+        "its end" => using(0),
+        _ => offhand(Default::default()),
+    };
+    // Whether the off hand then draws an item and its glint, and whether the player settles: one
+    // using an item may sample a fresh pose every frame.
+    for (change, held, settles) in [
+        ("an item", Some(false), true),
+        ("a glint", Some(true), true),
+        ("a use", Some(true), false),
+        ("its end", Some(true), true),
+        ("an emptied hand", None, true),
+    ] {
+        let mut replays = 0;
+        warm.submit(event(change));
+        cold.submit(event(change));
+        for frame in 0..3 {
+            cold.caches.scratch.invalidate_assemblies();
+            let expected = cold.draw(0.5, Some(1000), None, 0);
+            let actual = warm.draw(0.5, Some(1000), None, 0);
+            assert_same_draws(&actual, &expected, sessions);
+            let glint = |wanted: u8| {
+                let mut draws = actual.batch.submissions.iter().filter(|draw| {
+                    let identity = draw.input.identity;
+                    (identity.runtime_id, identity.layer) == (id, wanted)
+                });
+                let glint = draws
+                    .next()
+                    .map(|draw| draw.material.glint.texture == render_model::GlintTexture::Item);
+                assert!(draws.next().is_none(), "{change}: one draw a hand");
+                glint
+            };
+            assert_eq!(glint(LAYER_OFF_HAND), held, "{change}");
+            assert_eq!(glint(LAYER_MAIN_HAND), Some(false), "{change}");
+            let replayed = actual.replayed.contains(&id);
+            assert!(frame > 0 || !replayed, "{change} replayed the old assembly");
+            replays += usize::from(replayed);
+        }
+        assert!(replays > 0 || !settles, "{change} never replays");
     }
 }
 

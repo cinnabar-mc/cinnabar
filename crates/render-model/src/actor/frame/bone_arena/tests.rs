@@ -283,6 +283,48 @@ fn a_still_survivor_releases_departed_poses_and_keeps_its_own() {
     );
 }
 
+/// A draw with one invalid endpoint must not keep the valid one alive after it leaves.
+#[test]
+fn a_rejected_draw_pins_neither_endpoint_unless_an_admitted_draw_shares_it() {
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 3).unwrap();
+    let rejected = |id| {
+        let mut actor = submission(id, 3);
+        Arc::make_mut(&mut actor.input.current_bones)[2].rotation = [0.0; 4];
+        actor
+    };
+    for admitted in [0, 1] {
+        let mut builder = ActorRigFrameBuilder::new([geometry.clone()]).unwrap();
+        let crowd: Vec<_> = (0..admitted).map(|_| submission(1, 3)).collect();
+        let leaving = rejected(2);
+        let valid = Arc::downgrade(&leaving.input.previous_bones);
+        let first = builder.build(0.0, None, crowd.iter().cloned().chain([leaving]));
+        assert_eq!(first.rejects.non_finite_pose, 1);
+        assert_eq!(first.instances.len(), admitted);
+        for _ in 0..2 {
+            let after = builder.build(0.0, None, crowd.iter().cloned());
+            assert_eq!(after.instances.len(), admitted);
+            assert!(valid.upgrade().is_none(), "{admitted} admitted");
+            assert_eq!(builder.matrices.entries.len(), admitted * 2);
+        }
+    }
+
+    // The admitted draw keeps a shared endpoint whichever of the two comes first.
+    for [kept, leaving] in [[1, 2], [2, 1]] {
+        let mut builder = ActorRigFrameBuilder::new([geometry.clone()]).unwrap();
+        let kept = submission(kept, 3);
+        let mut leaving = rejected(leaving);
+        leaving.input.previous_bones = Arc::clone(&kept.input.previous_bones);
+        let first = builder.build(0.0, None, [kept.clone(), leaving]);
+        assert_eq!(first.instances.len(), 1);
+        for _ in 0..2 {
+            let after = builder.build(0.0, None, [kept.clone()]);
+            assert_eq!(after.instances.len(), 1);
+            assert_eq!(builder.matrices.entries.len(), 2);
+        }
+    }
+}
+
 #[test]
 fn rejected_draws_do_not_dirty_the_admitted_sequence_and_removals_compact_it() {
     let geometry =
@@ -668,11 +710,15 @@ fn review_render_pose_cache_accounts_for_changed_bone_pivots() {
     let pose: Arc<[RenderBoneTransform]> = Arc::from([bone(0)]);
     let mut cache = PoseMatrixCache::default();
     let key = pose_key(&pose, EntityRigId(3));
-    assert!(cache.prepare(&pose, EntityRigId(3), &Arc::from([[0.0; 3]])));
+    assert!(
+        cache
+            .prepare(&pose, EntityRigId(3), &Arc::from([[0.0; 3]]))
+            .is_some()
+    );
     let old = cache.entries[&key].matrices.clone();
     let pivots: Arc<[[f32; 3]]> = Arc::from([[1.0, 2.0, 3.0]]);
     let expected = reference_matrices(&pose, &pivots).unwrap();
-    assert!(cache.prepare(&pose, EntityRigId(3), &pivots));
+    assert!(cache.prepare(&pose, EntityRigId(3), &pivots).is_some());
     let actual = &cache.entries[&key].matrices;
     assert_eq!(actual, &expected);
     assert_ne!(actual, &old);

@@ -232,19 +232,19 @@ impl PoseMatrixCache {
             .is_some_and(|entry| Arc::ptr_eq(&entry.pose, pose))
     }
 
-    /// Validates and pins one converted slice until the next frame. No arena is written here.
+    /// Validates and pins one converted slice until the next frame, returning the frame that last
+    /// drew it or none for an invalid pose. No arena is written here.
     fn prepare(
         &mut self,
         pose: &Arc<[RenderBoneTransform]>,
         geometry: EntityRigId,
         pivots: &Arc<[[f32; 3]]>,
-    ) -> bool {
+    ) -> Option<u64> {
         let key = pose_key(pose, geometry);
         if let Some(entry) = self.entries.get_mut(&key)
             && entry.matches(pose, pivots)
         {
-            entry.frame = self.frame;
-            return true;
+            return Some(std::mem::replace(&mut entry.frame, self.frame));
         }
         let mut matrices = self.spare.pop().unwrap_or_default();
         // A succession of large models must not leave a large allocation on every small rig.
@@ -255,7 +255,7 @@ impl PoseMatrixCache {
         }
         if !append_pose_matrices(&mut matrices, pose, pivots) {
             self.spare.push(matrices);
-            return false;
+            return None;
         }
         #[cfg(test)]
         {
@@ -273,19 +273,29 @@ impl PoseMatrixCache {
         if let Some(replaced) = replaced {
             self.spare.push(replaced.matrices);
         }
-        true
+        Some(self.frame.saturating_sub(1))
     }
 
-    /// Prepares each distinct endpoint once, also for the staged-geometry admission pass.
+    /// Prepares each distinct endpoint once, also for the staged-geometry admission pass. A pair
+    /// with an invalid endpoint counts neither as drawn.
     pub(super) fn prepare_pair(
         &mut self,
         input: &ActorRigRenderInput,
         geometry: EntityRigId,
         pivots: &Arc<[[f32; 3]]>,
     ) -> bool {
-        self.prepare(&input.previous_bones, geometry, pivots)
-            && (Arc::ptr_eq(&input.previous_bones, &input.current_bones)
-                || self.prepare(&input.current_bones, geometry, pivots))
+        let (previous, current) = (&input.previous_bones, &input.current_bones);
+        let Some(drawn) = self.prepare(previous, geometry, pivots) else {
+            return false;
+        };
+        if Arc::ptr_eq(previous, current) || self.prepare(current, geometry, pivots).is_some() {
+            return true;
+        }
+        // Another draw of this frame may share the valid endpoint, so restore its own stamp.
+        if let Some(entry) = self.entries.get_mut(&pose_key(previous, geometry)) {
+            entry.frame = drawn;
+        }
+        false
     }
 }
 
