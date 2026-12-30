@@ -1,4 +1,5 @@
 use launcher::menu::auth::select_auth;
+use launcher::menu::social::FeedStatus;
 use launcher::menu::view::MenuProfile;
 use launcher::menu::{MenuAction, MenuDialog, MenuScreen};
 use {super::*, launcher::install_layout::InstallLayout, launcher::menu::auth::AuthState};
@@ -100,6 +101,7 @@ impl MenuRuntime {
         self.catalog.catalog_started = true;
         if let Err(message) = self.catalog.catalog.start(&self.layout) {
             self.catalog.catalog_message = Some(message);
+            self.catalog.social.settle_without_core(FeedStatus::Failed);
         }
     }
 
@@ -130,7 +132,10 @@ impl MenuRuntime {
         match self.catalog.catalog.poll() {
             Ok(Some(catalog)) => self.apply_catalog(catalog),
             Ok(None) => {}
-            Err(message) => self.catalog.catalog_message = Some(message),
+            Err(message) => {
+                self.catalog.catalog_message = Some(message);
+                self.catalog.social.settle_without_core(FeedStatus::Failed);
+            }
         }
     }
 
@@ -142,6 +147,14 @@ impl MenuRuntime {
         let featured = self.catalog_cards(catalog.featured);
         self.catalog.featured.replace(featured);
         self.catalog.realms.replace(catalog.realms);
+        // The errors do not say which list failed, so only a list that arrived counts as loaded.
+        self.catalog.social.settle_without_core(
+            if catalog.errors.is_empty() || !catalog.friends.is_empty() {
+                FeedStatus::Ready
+            } else {
+                FeedStatus::Failed
+            },
+        );
         self.catalog
             .friends
             .replace(catalog.friends.into_iter().map(Into::into).collect());

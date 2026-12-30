@@ -243,6 +243,7 @@ impl MenuRuntime {
         }
         self.sync_website_link(control);
         self.sync_invites(control);
+        self.sync_social(control);
         self.sync_realm_membership(control);
         self.sync_realm_leave(control);
     }
@@ -271,6 +272,7 @@ impl MenuRuntime {
         self.catalog.catalog_started = false;
         self.catalog.realms.replace(Vec::new());
         self.catalog.friends.replace(Vec::new());
+        self.catalog.social = Default::default();
         for details in self.catalog.feeds.details.values_mut() {
             details.player_count = None;
         }

@@ -174,6 +174,7 @@ impl MenuRuntime {
                 avatars: Default::default(),
                 realms: initial.realms,
                 friends: initial.friends,
+                social: Default::default(),
                 lan_worlds: Default::default(),
                 catalog_message: initial.catalog_message,
                 catalog_started: false,

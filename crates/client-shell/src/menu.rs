@@ -54,6 +54,7 @@ mod settings_values;
 mod shader_pack_status;
 #[cfg(feature = "developer-control")]
 mod sign_in_fixture;
+mod social;
 mod touch_layout;
 pub mod video_settings;
 mod view;
@@ -134,6 +135,7 @@ struct MenuCatalog {
     avatars: catalog_art::SavedAvatars,
     realms: MenuList<MenuRealmCard>,
     friends: MenuList<MenuFriendCard>,
+    social: social::SocialLists,
     lan_worlds: MenuList<MenuLanCard>,
     catalog_message: Option<String>,
     catalog_started: bool,
@@ -806,7 +808,7 @@ impl MenuRuntime {
             }
             MenuAction::SignOut => self.account.sign_out_requested = true,
             MenuAction::SelectServer(row) => self.catalog.feeds.select(row),
-            MenuAction::ServerDetail(_) => {}
+            MenuAction::ServerDetail(_) | MenuAction::SocialFriend(_) => {}
             MenuAction::ServerList(action) => {
                 self.preferences.settings_dirty |=
                     std::sync::Arc::make_mut(&mut self.preferences.settings_options)

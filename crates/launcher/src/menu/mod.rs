@@ -26,6 +26,7 @@ pub mod settings_transfer;
 pub mod shader_catalog;
 pub mod shader_pack_status;
 pub mod sign_in;
+pub mod social;
 mod text_fields;
 pub mod updates;
 pub mod view;
@@ -109,7 +110,7 @@ pub enum MenuDialog {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MenuField {
-    /// Filters the friends drawer by gamertag.
+    /// Filters the Social drawer by gamertag and world name.
     FriendQuery,
     /// Searches options across settings categories.
     SettingsQuery,
@@ -178,6 +179,8 @@ pub enum MenuAction {
     ConfirmLeaveRealm(u32),
     PlayFriend(usize),
     JoinSocialFriend(u64),
+    /// Reads an Xbox friend's row in Social; activating it does nothing.
+    SocialFriend(u64),
     PlayLan(usize),
     /// Pins or unpins a server within its section.
     ToggleServerPin(server_list::ServerRow),

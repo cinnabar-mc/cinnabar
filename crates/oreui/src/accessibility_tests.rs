@@ -48,6 +48,9 @@ fn extra_large_friends_keeps_close_and_scrolled_friends_reachable_in_small_windo
                         max_members: 0,
                     })
                     .collect();
+                let social = Arc::make_mut(&mut view.social);
+                social.worlds_status = launcher::menu::social::FeedStatus::Ready;
+                social.set_people(Some(Vec::new()));
                 Arc::make_mut(&mut view.settings_options)
                     .set(option_index(EXTRA_LARGE_UI), enabled);
                 let metrics = TextMetrics::for_viewport(

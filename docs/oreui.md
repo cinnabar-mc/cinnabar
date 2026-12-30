@@ -190,8 +190,7 @@ its typed inputs. The saved-accounts picker, which vanilla lacks, is an OreUI mo
   captures, full navigation, screenshot persistence, privacy/offline distinctions and achievement
   reward/progress metadata remain incomplete; see `profile-parity.md` and [the UI ledger](evidence/gates/ui.toml).
 - Inbox: matched captures, preference toggles, subscriber variants and rich message templates.
-- Friends drawer: search field (not interactive), tab icons, the People list (only friends
-  currently in worlds are known).
+- Social drawer: tab icons, and matched captures of its worlds, online and offline lists.
 - Create / edit world and templates: matched captures, compact choice dropdowns, functional
   Multiplayer, Cheats, pack and experiment tabs, Hardcore, Realm creation, and the
   "Leave Create New World?" prompt.

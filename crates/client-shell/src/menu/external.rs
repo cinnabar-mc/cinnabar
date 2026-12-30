@@ -4,6 +4,7 @@ use super::MenuRuntime;
 use launcher::menu::{
     MenuAction, MenuScreen,
     auth::{AccountIntent, AuthState},
+    social::FeedStatus,
     view::{JoinStage, MenuProfile, SavedServer},
 };
 
@@ -37,6 +38,7 @@ impl MenuRuntime {
         });
         self.catalog.servers.replace(servers);
         self.catalog.retain_saved_avatars();
+        self.catalog.social.settle_without_core(FeedStatus::Failed);
         self.display.gui_scale_preference = None;
         self.display.gui_scale = gui_scale;
         self.account.control_auth = Some(AuthState::SignedOut);

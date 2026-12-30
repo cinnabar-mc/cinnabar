@@ -918,6 +918,14 @@ summary = "Menus lack matched captures, controller glyphs, Touch and Party servi
 closes_when = "Each matches the chosen design or native reference."
 
 [[gap]]
+id = "ui-social-gamerpic-limit"
+kind = "provisional"
+gate = "P5.8-SETTINGS"
+paths = ["crates/client-ui/src/ui_runtime/presentation/menu_artwork.rs", "crates/oreui/src/friends.rs"]
+summary = "The Social drawer packs its first 64 gamerpics, so later friends keep a silhouette until a search narrows the list."
+closes_when = "Every visible friend's gamerpic draws in a full list."
+
+[[gap]]
 id = "ui-bed-and-death-screens"
 kind = "unverified"
 gate = "P5.8-SETTINGS"

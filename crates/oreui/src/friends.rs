@@ -1,18 +1,27 @@
-//! Cinnabar Social brings together joinable friend worlds and session invitations.
+//! Cinnabar Social brings together joinable friend worlds, the account's Xbox friends and session
+//! invitations.
 
 use super::grid::space;
 use super::icons::{self, Icon};
-use super::paint::Canvas;
-use super::theme::{BODY, CAPTION, HEADER5, SPACE, TEXT, TEXT_DIMMER};
+use super::motion::{Kind, opacity};
+use super::paint::{Bounds, Canvas};
+use super::play_realms::PRIMARY_TINT;
+use super::theme::{
+    BODY, BORDER, CAPTION, EDGE, HEADER5, NEUTRAL80, NEUTRAL100, OUTLINE, SPACE, TEXT, TEXT_DIMMER,
+    TEXT_DIMMEST,
+};
 use super::widgets::{Variant, button, panel, screen_overlay};
 use launcher::menu::auth::AuthState;
-use launcher::menu::invite;
-use launcher::menu::{MenuAction, MenuField, MenuView};
+use launcher::menu::invite::{self, Friend, Section};
+use launcher::menu::social::FeedStatus;
+use launcher::menu::{MenuAction, MenuField, MenuFriendCard, MenuView};
 use ui_engine::engine::screen::PaintError;
 
 const DRAWER_WIDTH: f32 = 42.4;
 const SEARCH_HEIGHT: f32 = 4.4;
+const HEADING_HEIGHT: f32 = 2.8;
 const FRIEND_HEIGHT: f32 = 6.4;
+const PERSON_HEIGHT: f32 = 4.8;
 
 #[cfg(test)]
 mod tests;
@@ -23,14 +32,14 @@ pub(super) fn draw(
     view: &MenuView,
     size: [f32; 2],
 ) -> Result<(), PaintError> {
-    let minimum = SEARCH_HEIGHT * 3.0 + SPACE[2] * 4.0 + FRIEND_HEIGHT * 0.5;
+    let minimum = SEARCH_HEIGHT * 3.0 + SPACE[2] * 4.0 + HEADING_HEIGHT + FRIEND_HEIGHT * 0.5;
     let scale = (size[1] / canvas.r(minimum))
         .min(size[0] / canvas.r(27.0))
         .min(1.0);
     canvas.with_scale(scale, |canvas| draw_fitted(canvas, view, size))
 }
 
-/// Paints scaled navigation and a bounded friends viewport with matching pointer targets.
+/// Paints scaled navigation above one viewport that scrolls every list together.
 fn draw_fitted(canvas: &mut Canvas<'_>, view: &MenuView, size: [f32; 2]) -> Result<(), PaintError> {
     let [width, height] = size;
     screen_overlay(canvas, size)?;
@@ -121,18 +130,11 @@ fn draw_fitted(canvas: &mut Canvas<'_>, view: &MenuView, size: [f32; 2]) -> Resu
     canvas
         .landmarks
         .pin(canvas.focus_hits.iter().map(|(action, _)| *action));
-    let mut y = field[3] + pad;
-    let mut worlds = view.joinable_friend_worlds().peekable();
-    if worlds.peek().is_none() {
+    let top = field[3] + pad;
+    if view.auth_state != AuthState::Authenticated {
         canvas.text(
-            if view.auth_state != AuthState::Authenticated {
-                "Sign in to see Xbox friends' worlds."
-            } else if view.friend_query.trim().is_empty() {
-                "Friends' joinable worlds will appear here."
-            } else {
-                "No matching friend or world."
-            },
-            [left, y],
+            "Sign in to see Xbox friends and their worlds.",
+            [left, top],
             right - left,
             CAPTION,
             TEXT_DIMMER,
@@ -140,49 +142,267 @@ fn draw_fitted(canvas: &mut Canvas<'_>, view: &MenuView, size: [f32; 2]) -> Resu
         )?;
         return Ok(());
     }
-    let list_top = y;
-    let scroll = canvas.begin_scroll("friends_list", [left, list_top, right, height - pad])?;
-    y -= scroll.offset;
-    let row_height = canvas.r(FRIEND_HEIGHT);
-    for (xuid, friend) in worlds {
-        let action = MenuAction::JoinSocialFriend(xuid);
-        let join = [
-            right - canvas.r(7.6),
-            y + canvas.r(1.0),
-            right - pad,
-            y + row_height - canvas.r(1.0),
-        ];
-        if y + row_height < list_top || y > height - pad {
-            canvas.focus_target(action, join)?;
-            y += row_height + space(canvas, 1);
-            continue;
+    let viewport = [left, top, right, height - pad];
+    let scroll = canvas.begin_scroll("friends_list", viewport)?;
+    let mut list = List {
+        viewport,
+        y: top - scroll.offset,
+    };
+    lists(canvas, view, &mut list)?;
+    let content = list.y + scroll.offset - top;
+    canvas.end_scroll(scroll, content)
+}
+
+/// Where the next row goes in the scrolled viewport.
+struct List {
+    viewport: Bounds,
+    y: f32,
+}
+
+impl List {
+    /// The next row's bounds, and whether any of it shows.
+    fn row(&mut self, canvas: &Canvas<'_>, height: f32) -> (Bounds, bool) {
+        let [left, top, right, bottom] = self.viewport;
+        let bounds = [left, self.y, right, self.y + canvas.r(height)];
+        self.y = bounds[3] + space(canvas, 1);
+        (bounds, bounds[3] >= top && bounds[1] <= bottom)
+    }
+
+    fn heading(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        name: &str,
+        count: usize,
+    ) -> Result<(), PaintError> {
+        let [left, top, right, _] = self.viewport;
+        let height = canvas.r(HEADING_HEIGHT);
+        if self.y + height >= top {
+            canvas.text_line(
+                &format!("{name} ({count})"),
+                [left, self.y + canvas.r(0.4)],
+                right - left,
+                CAPTION,
+                TEXT_DIMMER,
+            )?;
         }
-        let bounds = [left, y, right, y + row_height];
-        panel(canvas, bounds)?;
-        button(canvas, view, join, Variant::Secondary, "Join", Some(action))?;
-        let inner = canvas.r(1.6);
-        let text_width = join[0] - bounds[0] - inner * 2.0;
-        canvas.text_line(
-            &friend.gamertag,
-            [bounds[0] + inner, y + canvas.r(1.0)],
-            text_width,
-            BODY,
-            TEXT,
-        )?;
-        let detail = if friend.members.is_empty() {
-            friend.world_name.clone()
-        } else {
-            format!("{} · {}", friend.world_name, friend.members)
-        };
-        canvas.text_line(
-            &detail,
-            [bounds[0] + inner, y + canvas.r(3.4)],
-            text_width,
-            CAPTION,
+        self.y += height;
+        Ok(())
+    }
+
+    fn note(&mut self, canvas: &mut Canvas<'_>, text: &str) -> Result<(), PaintError> {
+        let [left, _, right, _] = self.viewport;
+        let at = [left, self.y + canvas.r(0.4)];
+        let height = canvas.text(text, at, right - left, CAPTION, TEXT_DIMMER, false)?;
+        self.y = at[1] + height + space(canvas, 2);
+        Ok(())
+    }
+
+    /// A failed request's notice, above whatever the lists still hold.
+    fn warning(&mut self, canvas: &mut Canvas<'_>, text: &str) -> Result<(), PaintError> {
+        let [left, _, right, _] = self.viewport;
+        let pad = canvas.r(1.2);
+        let icon = canvas.r(Icon::Warning.texels()[0] as f32 * EDGE);
+        let text_left = left + pad * 2.0 + icon;
+        let width = right - pad - text_left;
+        let height = canvas.measure_height(text, width, CAPTION)?;
+        let bounds = [left, self.y, right, self.y + height + pad * 2.0];
+        canvas.fill(bounds, NEUTRAL100)?;
+        canvas.frame(bounds, EDGE, BORDER)?;
+        icons::draw_centred(
+            canvas,
+            Icon::Warning,
+            [left + pad, bounds[1], left + pad + icon, bounds[3]],
             TEXT_DIMMER,
         )?;
-        y += row_height + space(canvas, 1);
+        let at = [text_left, bounds[1] + pad];
+        canvas.text(text, at, width, CAPTION, TEXT_DIMMER, false)?;
+        self.y = bounds[3] + space(canvas, 2);
+        Ok(())
     }
-    let content = y + scroll.offset - list_top;
-    canvas.end_scroll(scroll, content)
+}
+
+/// Draws what loaded: joinable worlds, then online and offline friends, under any failure notice.
+fn lists(canvas: &mut Canvas<'_>, view: &MenuView, list: &mut List) -> Result<(), PaintError> {
+    let social = &view.social;
+    let failed = |status| status == FeedStatus::Failed;
+    let (worlds_kept, people_kept) = (!view.friends.is_empty(), !social.people.is_empty());
+    let missing = match (failed(social.worlds_status), failed(social.people_status)) {
+        (true, true) => Some((
+            worlds_kept || people_kept,
+            "your Xbox friends or their worlds",
+        )),
+        (true, false) => Some((worlds_kept, "friends' worlds")),
+        (false, true) => Some((people_kept, "your Xbox friends")),
+        (false, false) => None,
+    };
+    if let Some((kept, what)) = missing {
+        let verb = if kept { "refresh" } else { "load" };
+        list.warning(canvas, &format!("Couldn't {verb} {what}."))?;
+    }
+    let worlds: Vec<_> = view.joinable_friend_worlds().collect();
+    if !worlds.is_empty() {
+        list.heading(canvas, "Joinable worlds", worlds.len())?;
+    }
+    for (xuid, world) in &worlds {
+        world_row(canvas, view, list, *xuid, world)?;
+    }
+    let mut empty = worlds.is_empty();
+    let people_loading = social.people_status == FeedStatus::Loading;
+    let worlds_loading = social.worlds_status == FeedStatus::Loading;
+    if empty && worlds_loading && !people_loading {
+        list.note(canvas, "Looking for friends' worlds...")?;
+    }
+    for (section, name) in [(Section::Online, "Online"), (Section::Offline, "Offline")] {
+        let people: Vec<_> = view.social_people(section).collect();
+        if people.is_empty() {
+            continue;
+        }
+        if !empty {
+            list.y += space(canvas, 1);
+        }
+        empty = false;
+        list.heading(canvas, name, people.len())?;
+        for (xuid, friend) in people {
+            person_row(canvas, view, list, xuid, friend)?;
+        }
+    }
+    if people_loading {
+        return list.note(canvas, "Loading your Xbox friends...");
+    }
+    if !empty || worlds_loading {
+        return Ok(());
+    }
+    if !view.friend_query.trim().is_empty() {
+        list.note(canvas, "No matching friend or world.")
+    } else if (social.worlds_status, social.people_status) == (FeedStatus::Ready, FeedStatus::Ready)
+    {
+        list.note(
+            canvas,
+            "No Xbox friends yet. Friends you add on Xbox will appear here.",
+        )
+    } else {
+        // The notice above already says what is missing.
+        Ok(())
+    }
+}
+
+fn world_row(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    list: &mut List,
+    xuid: u64,
+    world: &MenuFriendCard,
+) -> Result<(), PaintError> {
+    let (bounds, shown) = list.row(canvas, FRIEND_HEIGHT);
+    let [left, top, right, bottom] = bounds;
+    let action = MenuAction::JoinSocialFriend(xuid);
+    let join = [
+        right - canvas.r(7.6),
+        top + canvas.r(1.0),
+        right - space(canvas, 2),
+        bottom - canvas.r(1.0),
+    ];
+    if !shown {
+        return canvas.focus_target(action, join);
+    }
+    panel(canvas, bounds)?;
+    button(canvas, view, join, Variant::Secondary, "Join", Some(action))?;
+    let inner = canvas.r(1.2);
+    let picture = view.social.picture(&world.xuid);
+    let text_left = portrait(canvas, [left + inner, top, bottom], 4.0, picture)? + inner;
+    let text_width = join[0] - text_left - inner;
+    canvas.text_line(
+        &world.gamertag,
+        [text_left, top + canvas.r(1.0)],
+        text_width,
+        BODY,
+        TEXT,
+    )?;
+    let detail = if world.members.is_empty() {
+        world.world_name.clone()
+    } else {
+        format!("{} · {}", world.world_name, world.members)
+    };
+    canvas.text_line(
+        &detail,
+        [text_left, top + canvas.r(3.4)],
+        text_width,
+        CAPTION,
+        TEXT_DIMMER,
+    )?;
+    Ok(())
+}
+
+/// A friend's row takes keyboard focus only so that the list scrolls to it.
+fn person_row(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    list: &mut List,
+    xuid: u64,
+    friend: &Friend,
+) -> Result<(), PaintError> {
+    let (bounds, shown) = list.row(canvas, PERSON_HEIGHT);
+    let action = MenuAction::SocialFriend(xuid);
+    canvas.focus_target(action, bounds)?;
+    if !shown {
+        return Ok(());
+    }
+    let [left, top, right, bottom] = bounds;
+    panel(canvas, bounds)?;
+    let state = canvas.interaction(view, Some(action));
+    let focus = canvas.feedback(state, true, false, Kind::Surface).focus;
+    if focus > 0.0 {
+        canvas.frame(bounds, EDGE, opacity(OUTLINE, focus))?;
+    }
+    let inner = canvas.r(1.2);
+    let picture_right = portrait(
+        canvas,
+        [left + inner, top, bottom],
+        2.8,
+        &friend.picture_path,
+    )?;
+    if friend.online {
+        let side = canvas.r(0.8);
+        let edge = canvas.r(EDGE);
+        let picture_bottom = (top + bottom + canvas.r(2.8)) * 0.5;
+        let dot = [
+            picture_right - side + edge,
+            picture_bottom - side + edge,
+            picture_right + edge,
+            picture_bottom + edge,
+        ];
+        canvas.fill(
+            [dot[0] - edge, dot[1] - edge, dot[2] + edge, dot[3] + edge],
+            NEUTRAL80.fill,
+        )?;
+        canvas.fill(dot, PRIMARY_TINT)?;
+    }
+    let color = if friend.online { TEXT } else { TEXT_DIMMEST };
+    canvas.text_line_vertically_centred(
+        &friend.gamertag,
+        [picture_right + inner, top, right - inner, bottom],
+        BODY,
+        color,
+    )
+}
+
+/// Draws a square gamerpic of `side` rem, or a silhouette while it is missing; returns its right
+/// edge.
+fn portrait(
+    canvas: &mut Canvas<'_>,
+    [left, top, bottom]: [f32; 3],
+    side: f32,
+    picture: &str,
+) -> Result<f32, PaintError> {
+    let side = canvas.r(side);
+    let y = (top + bottom - side) * 0.5;
+    let bounds = [left, y, left + side, y + side];
+    match canvas.artwork.and_then(|artwork| artwork.get(picture)) {
+        Some(picture) => canvas.icon_ref(*picture, bounds)?,
+        None => {
+            canvas.fill(bounds, NEUTRAL100)?;
+            icons::draw_centred(canvas, Icon::Player, bounds, TEXT_DIMMEST)?;
+        }
+    }
+    Ok(bounds[2])
 }

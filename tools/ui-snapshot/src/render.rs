@@ -17,6 +17,7 @@ mod data_driven;
 mod edit_selection;
 #[cfg(feature = "test-support")]
 mod form_overlap;
+mod menu_icons;
 #[cfg(feature = "test-support")]
 mod menu_keyboard;
 #[cfg(feature = "test-support")]
@@ -493,7 +494,7 @@ fn png_fixture(
                 rgba: logo.into_raw().into(),
             });
             cosmetic_icons(&mut artwork, &mut carriers.pages, seconds);
-            menu_icons(&view, &mut artwork, &mut carriers.pages)?;
+            menu_icons::install(&view, &mut artwork, &mut carriers.pages)?;
             let character_page = (view.screen == launcher::menu::MenuScreen::Home)
                 .then(|| character::texture(dir, &mut carriers.pages))
                 .transpose()?;
@@ -912,53 +913,6 @@ fn add_server_pages(engine: &mut FormEngine, pages: &mut Vec<Page>) {
             }
         }));
     }
-}
-
-/// Gives each inline menu thumbnail its own page, as the client's artwork worker does.
-fn menu_icons(
-    view: &launcher::menu::MenuView,
-    artwork: &mut HashMap<String, ui::IconRef>,
-    pages: &mut Vec<Page>,
-) -> Result<(), Error> {
-    let icons = view
-        .mods
-        .library
-        .installed
-        .iter()
-        .filter_map(|item| Some((item.icon_key()?, item.metadata.icon.as_ref()?)))
-        .chain(
-            view.storage
-                .cached
-                .iter()
-                .filter_map(|item| Some((item.icon_key(), item.icon.as_ref()?))),
-        );
-    let decoded =
-        icons.map(|(key, png)| image::load_from_memory(png).map(|image| (key, image.into_rgba8())));
-    let avatars = view.feeds.server_avatars.values().flatten().map(|path| {
-        let image = image::RgbaImage::from_pixel(256, 256, image::Rgba([40, 183, 155, 255]));
-        Ok((path.clone(), image))
-    });
-    for result in decoded.chain(avatars) {
-        let (key, image) = result.map_err(|error| error.to_string())?;
-        let (width, height) = image.dimensions();
-        let page = u16::try_from(pages.len()).map_err(|error| error.to_string())?;
-        artwork.insert(
-            key,
-            ui::IconRef {
-                color_mask: None,
-                page,
-                uv: [0, 0, width as u16, height as u16],
-                glint: false,
-            },
-        );
-        pages.push(Page {
-            repeat_content: None,
-            width,
-            height,
-            rgba: image.into_raw().into(),
-        });
-    }
-    Ok(())
 }
 
 /// Attaches the atlas to the sprite and nine-slice painters with the client's artwork look.
