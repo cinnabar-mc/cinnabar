@@ -171,7 +171,7 @@ pub struct Removed {
     values: Vec<OptionPreference>,
     /// Mappings are valid only as a device's whole set, so a device that lost any returns whole.
     keys: Vec<(bool, BTreeMap<String, u16>)>,
-    /// The Graphics API revision before the reset, when the reset covered that setting.
+    /// The Graphics API revision before the reset, if the reset changed the API in use.
     graphics_api_revision: Option<u64>,
 }
 
@@ -184,6 +184,11 @@ impl Removed {
     /// The saved choices it removed.
     pub fn choices(&self) -> &[OptionPreference] {
         &self.values
+    }
+
+    /// The Graphics API revision an undo returns to, if the reset changed the API in use.
+    pub fn graphics_api_revision(&self) -> Option<u64> {
+        self.graphics_api_revision
     }
 }
 
@@ -201,15 +206,15 @@ impl SettingsOptions {
     pub fn reset(&mut self, reset: Reset) -> Removed {
         let mut removed = Removed::default();
         if let Reset::Settings(group) = reset {
-            removed.graphics_api_revision = group
-                .contains(&SettingId::GraphicsApi.definition())
-                .then_some(self.graphics_api_revision);
+            let revision = self.graphics_api_revision;
             removed.values = group
                 .options()
                 .filter_map(|option| self.option_preference(option.id.index()))
                 .filter(|preference| preference.value.is_some())
                 .collect();
             self.reset_group(group);
+            removed.graphics_api_revision =
+                (self.graphics_api_revision != revision).then_some(revision);
         }
         for gamepad in [false, true] {
             if reset.includes_mappings(gamepad) {
@@ -230,8 +235,7 @@ impl SettingsOptions {
     /// Puts back what a reset removed and keeps later edits to anything else. The Graphics API
     /// revision returns too, so that no restart waits, unless the player chose an API since.
     pub fn undo_reset(&mut self, removed: &Removed) {
-        let api = SettingId::GraphicsApi.index();
-        let chosen = self.option_preference(api);
+        let chosen = self.graphics_api();
         for &preference in &removed.values {
             self.restore_option_preference(preference);
         }
@@ -240,12 +244,14 @@ impl SettingsOptions {
             self.keys
                 .extend(keys.iter().map(|(name, code)| (name.clone(), *code)));
         }
-        if let Some(before) = removed.graphics_api_revision {
-            if self.graphics_api_revision == before.wrapping_add(1) {
+        match removed.graphics_api_revision {
+            Some(before) if self.graphics_api_revision == before.wrapping_add(1) => {
                 self.graphics_api_revision = before;
-            } else if self.option_preference(api) != chosen {
+            }
+            _ if self.graphics_api() != chosen => {
                 self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
             }
+            _ => {}
         }
     }
 
@@ -260,13 +266,11 @@ impl SettingsOptions {
 
     /// Removes the saved choice so the option follows its live default again.
     pub fn reset_one(&mut self, id: SettingId) -> bool {
-        let cleared = self.values.remove(id.name()).is_some();
-        if id == SettingId::GraphicsApi {
-            // Returning to Auto also restarts crash recovery.
+        if id == SettingId::GraphicsApi && self.graphics_api().is_some() {
+            // Returning to Auto also restarts crash recovery; a saved Auto is already there.
             self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
-            return true;
         }
-        cleared
+        self.values.remove(id.name()).is_some()
     }
 
     pub fn modified(&self, id: SettingId) -> bool {
@@ -659,6 +663,44 @@ mod tests {
         options.set(api, Backend::Vulkan as i32 + 1);
         options.undo_reset(&removed);
         assert!(options.pending_restart(&launch).is_some());
+    }
+
+    /// A second Video reset once advanced the revision, so undoing the first restarted recovery.
+    #[test]
+    fn a_reset_that_finds_nothing_leaves_the_earlier_undo_exact() {
+        use crate::graphics_backend::{Backend, Platform};
+        for choice in [0, Backend::Vulkan as i32 + 1] {
+            let mut options = SettingsOptions::default();
+            options.set_platform(Platform::Windows);
+            options.set(SettingId::GraphicsApi.index(), choice);
+            let before = options.clone();
+            let removed = options.reset(Reset::Settings(SettingsGroup::VIDEO));
+            let after = options.clone();
+            assert!(
+                options
+                    .reset(Reset::Settings(SettingsGroup::VIDEO))
+                    .is_empty()
+            );
+            assert_eq!(options, after, "{choice}");
+            options.undo_reset(&removed);
+            assert_eq!(options, before, "{choice}");
+        }
+    }
+
+    /// Recovery must see an API chosen after a reset, and then the Auto that undo returns to.
+    #[test]
+    fn undo_to_a_saved_auto_advances_past_a_later_api() {
+        use crate::graphics_backend::{Backend, Platform};
+        let api = SettingId::GraphicsApi.index();
+        let mut options = SettingsOptions::default();
+        options.set_platform(Platform::Windows);
+        options.set(api, 0);
+        let removed = options.reset(Reset::Settings(SettingsGroup::VIDEO));
+        options.set(api, Backend::Vulkan as i32 + 1);
+        let revision = options.graphics_api_revision();
+        options.undo_reset(&removed);
+        assert_eq!(options.graphics_api(), None);
+        assert_eq!(options.graphics_api_revision(), revision + 1);
     }
 
     #[test]

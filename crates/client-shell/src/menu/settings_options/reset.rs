@@ -25,8 +25,8 @@ pub(in crate::menu) struct UndoableReset {
     fullscreen: Option<bool>,
     /// The GUI scale and its fixed override, if the reset changed either.
     gui_scale: Option<(ui::GuiScaleModifier, Option<u8>)>,
-    /// The Graphics API revision, and the restart the player had put off.
-    restart: (u64, Option<u64>),
+    /// The restart the player had put off, by its Graphics API revision.
+    answered: Option<u64>,
 }
 
 impl UndoableReset {
@@ -37,11 +37,6 @@ impl UndoableReset {
             .chain(self.removed.choices())
             .find(|preference| preference.index() == index)
             .copied()
-    }
-
-    /// Whether the reset replaced a saved Graphics API.
-    fn replaced_graphics_api(&self) -> bool {
-        self.saved(SettingId::GraphicsApi.index()).is_some()
     }
 }
 
@@ -81,13 +76,8 @@ impl MenuRuntime {
                 .into_iter()
                 .partition(|preference| reset.restores(SETTINGS_OPTIONS[preference.index()].id));
         self.preferences.session_overrides = kept;
-        let options = Arc::make_mut(&mut self.preferences.settings_options);
-        let revision = options.graphics_api_revision();
-        let removed = options.reset(reset);
-        if !removed.is_empty()
-            || !overrides.is_empty()
-            || options.graphics_api_revision() != revision
-        {
+        let removed = Arc::make_mut(&mut self.preferences.settings_options).reset(reset);
+        if !removed.is_empty() || !overrides.is_empty() {
             self.preferences.settings_dirty = true;
             self.preferences.settings_apply = true;
         }
@@ -106,10 +96,6 @@ impl MenuRuntime {
     /// Restores the defaults `reset` covers and offers to undo it. A reset that changes nothing
     /// leaves the previous offer.
     pub(in crate::menu) fn apply_reset(&mut self, reset: Reset) {
-        let restart = (
-            self.preferences.settings_options.graphics_api_revision(),
-            self.preferences.settings.renderer.answered,
-        );
         let (overrides, removed) = self.clear_settings(reset);
         let undo = UndoableReset {
             reset,
@@ -117,15 +103,10 @@ impl MenuRuntime {
             overrides,
             fullscreen: self.reset_fullscreen(reset),
             gui_scale: self.reset_gui_scale(reset),
-            restart,
+            answered: self.preferences.settings.renderer.answered,
         };
         self.preferences.settings.dropdown = None;
         self.preferences.settings.key_remap = None;
-        if !undo.replaced_graphics_api() {
-            // The same restart still waits, under a new revision.
-            let revision = self.preferences.settings_options.graphics_api_revision();
-            self.renumber_restart_answer(restart.0, revision);
-        }
         if !undo.removed.is_empty()
             || !undo.overrides.is_empty()
             || undo.fullscreen.is_some()
@@ -158,14 +139,6 @@ impl MenuRuntime {
         changed.then_some(before)
     }
 
-    /// Keeps a restart put off when its Graphics API revision changes but its change does not.
-    fn renumber_restart_answer(&mut self, from: u64, to: u64) {
-        let answered = &mut self.preferences.settings.renderer.answered;
-        if *answered == Some(from) {
-            *answered = Some(to);
-        }
-    }
-
     /// Takes the last reset back, or stops offering to. Later edits stay, except to what the reset
     /// itself replaced.
     pub(in crate::menu) fn answer_undo(&mut self, action: UndoAction) {
@@ -192,7 +165,6 @@ impl MenuRuntime {
     /// Restores the choices a reset replaced, beneath any session override in force now.
     fn undo_choices(&mut self, undo: &UndoableReset) {
         let options = Arc::make_mut(&mut self.preferences.settings_options);
-        let current = options.graphics_api_revision();
         let in_force: Vec<_> = self
             .preferences
             .session_overrides
@@ -203,7 +175,9 @@ impl MenuRuntime {
         for preference in in_force {
             options.restore_option_preference(preference);
         }
-        let returned = options.graphics_api_revision();
+        if undo.removed.graphics_api_revision() == Some(options.graphics_api_revision()) {
+            self.preferences.settings.renderer.answered = undo.answered;
+        }
         let overrides = &mut self.preferences.session_overrides;
         for preference in overrides.iter_mut() {
             if let Some(saved) = undo.saved(preference.index()) {
@@ -217,12 +191,6 @@ impl MenuRuntime {
             {
                 overrides.push(*preference);
             }
-        }
-        let (revision, answered) = undo.restart;
-        if !undo.replaced_graphics_api() {
-            self.renumber_restart_answer(current, returned);
-        } else if returned == revision {
-            self.preferences.settings.renderer.answered = answered;
         }
     }
 }
@@ -460,6 +428,8 @@ mod tests {
         assert!(pending.is_some());
         reset(&mut menu, SettingsGroup::VIDEO);
         assert_eq!(menu.view().pending_restart(), None, "Auto runs already");
+        // A second reset finds nothing, so the first one's undo stays exact.
+        reset(&mut menu, SettingsGroup::VIDEO);
         menu.activate(UNDO);
         assert_eq!(menu.view().pending_restart(), pending);
         assert_eq!(menu.view().unanswered_restart(), None);
@@ -565,7 +535,7 @@ mod tests {
         assert_eq!(menu.view().unanswered_restart(), None);
     }
 
-    /// Resetting Video renumbers a waiting return to Auto, which once asked about it again.
+    /// Resetting a saved Auto once asked again about the return to Auto the player had put off.
     #[test]
     fn a_reset_that_keeps_the_graphics_api_keeps_its_restart_put_off() {
         use launcher::{
@@ -577,15 +547,17 @@ mod tests {
             .with_renderer_state(Some(RendererState::new(Backend::Vulkan, vulkan, 0, false)));
         Arc::make_mut(&mut menu.preferences.settings_options).set_platform(Platform::Windows);
         menu.activate(MenuAction::Navigate(launcher::menu::MenuScreen::Settings));
-        menu.activate(MenuAction::SettingsResetOption(SettingId::GraphicsApi));
+        let auto = MenuAction::SettingsOption(SettingId::GraphicsApi.index() as u16, 0);
+        menu.activate(auto);
         menu.activate(MenuAction::SettingsRestart(RestartAction::Later));
-        menu.set_named_option(SettingId::FieldOfView, 80);
+        let pending = menu.view().pending_restart();
+        assert!(pending.is_some());
         reset(&mut menu, SettingsGroup::VIDEO);
         for undone in [false, true] {
             if undone {
                 menu.activate(UNDO);
             }
-            assert!(menu.view().pending_restart().is_some(), "undone: {undone}");
+            assert_eq!(menu.view().pending_restart(), pending, "undone: {undone}");
             assert_eq!(menu.view().unanswered_restart(), None, "undone: {undone}");
         }
     }
