@@ -134,7 +134,8 @@ fn gyro_pause_clears_the_painted_hotbar() {
         return;
     };
     enable_ratchet(&mut p, TouchProfile::Survival);
-    let player = player_state::PlayerState::new(1);
+    let mut player = player_state::PlayerState::new(1);
+    player.inventory.set_local_selected_slot(0);
     let runtime = pack_harness::menu_runtime();
     for size in GYRO_VIEWPORTS {
         paint(&mut p, &player, &runtime, size);
