@@ -8,6 +8,34 @@ use crate::menu::settings_sections::{SECTION_DEFINITIONS, SETTINGS_TABS, Setting
 use std::collections::BTreeSet;
 
 #[test]
+fn reflex_requires_an_explicit_choice_and_resets_with_video() {
+    use render_api::ReflexMode;
+    let id = SettingId::Reflex;
+    for bytes in [b"{}".as_slice(), br#"{"values":{"nvidia_reflex":9}}"#] {
+        let settings = SettingsOptions::decode(bytes).unwrap();
+        assert_eq!(settings.user_settings().video.reflex, ReflexMode::Off);
+    }
+    let SettingKind::Dropdown(choices) = id.definition().kind else {
+        panic!("missing Reflex selector")
+    };
+    let modes = [
+        (ReflexMode::Off, "Off"),
+        (ReflexMode::On, "On"),
+        (ReflexMode::OnBoost, "On + Boost"),
+    ];
+    assert_eq!(choices.len(), modes.len());
+    for (mode, label) in modes {
+        assert_eq!(choices[mode as usize].label, label);
+        let mut settings = SettingsOptions::default();
+        settings.set(id.index(), mode as i32);
+        let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(loaded.user_settings().video.reflex, mode);
+        loaded.reset_group(SettingsGroup::VIDEO);
+        assert_eq!(loaded.user_settings().video.reflex, ReflexMode::Off);
+    }
+}
+
+#[test]
 fn fog_defaults_on_in_older_settings_and_resets_with_video() {
     let id = SettingId::RenderFog;
     let mut settings = SettingsOptions::decode(br#"{"values":{"render_clouds":0}}"#).unwrap();
@@ -137,13 +165,13 @@ fn section_rows_keep_order_and_shared_controls_from_the_registry() {
 
 #[test]
 fn video_groups_frame_pacing_controls_in_overview_and_performance() {
-    use SettingId::{FieldOfView, Gamma, MaxFramerate, RenderDistance, Vrr, Vsync};
+    use SettingId::{FieldOfView, Gamma, MaxFramerate, Reflex, RenderDistance, Vrr, Vsync};
     let rows = |panel: SettingPanel| panel.options().map(|row| row.id).collect::<Vec<_>>();
     assert_eq!(
         rows(SettingPanel::VideoOverview),
         [FieldOfView, RenderDistance, Gamma, MaxFramerate, Vsync]
     );
-    assert!(rows(SettingPanel::VideoPerformance).starts_with(&[MaxFramerate, Vsync, Vrr]));
+    assert!(rows(SettingPanel::VideoPerformance).starts_with(&[MaxFramerate, Vsync, Vrr, Reflex]));
     assert!(
         rows(SettingPanel::VideoDisplay)
             .iter()

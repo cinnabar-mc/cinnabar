@@ -39,6 +39,7 @@ pub struct RendererView {
     pub launch: Option<RendererState>,
     /// The loaded shader pack draws Far Terrain.
     pub pack_far_terrain: bool,
+    pub reflex_available: bool,
     /// The change the player put off, whose bar stays hidden.
     pub answered: Option<u64>,
     /// The launch environment turns packet recording off whatever its setting says.
@@ -116,6 +117,9 @@ impl MenuView {
     pub fn setting_available(&self, id: SettingId) -> bool {
         use crate::graphics_backend::Platform;
         let platform = self.settings_options.platform();
+        if id == SettingId::Reflex {
+            return self.settings.renderer.reflex_available;
+        }
         if id == SettingId::BorderlessFullscreen && platform != Platform::Macos {
             return false;
         }

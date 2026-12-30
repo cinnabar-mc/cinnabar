@@ -513,6 +513,14 @@ summary = "Displayed cadence, input latency, reconfiguration stalls, macOS autom
 closes_when = "Displayed-frame captures on reference hardware pass."
 
 [[gap]]
+id = "rendering-reflex"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing/reflex.rs", "app/src/frame_pacing.rs"]
+summary = "NVIDIA Reflex pacing, marker timing and recovery after surface replacement lack DX12 and Vulkan hardware captures."
+closes_when = "Displayed runs compare input latency, frame intervals and driver markers with Reflex off, on and boosted, including FPS caps, VRR and resize."
+
+[[gap]]
 id = "rendering-refresh-hold-detection"
 kind = "unverified"
 gate = "P5.7-PARITY-PERF"

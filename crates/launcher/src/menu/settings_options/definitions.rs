@@ -73,6 +73,21 @@ pub const VRR_CHOICES: &[SettingChoice] = &[
     },
 ];
 
+const REFLEX_CHOICES: &[SettingChoice] = &[
+    SettingChoice {
+        name: "reflex_radio_off",
+        label: "Off",
+    },
+    SettingChoice {
+        name: "reflex_radio_on",
+        label: "On",
+    },
+    SettingChoice {
+        name: "reflex_radio_boost",
+        label: "On + Boost",
+    },
+];
+
 /// Automatic uses reliable platform reports; On declares VRR enabled by the player.
 pub const VRR_OPTION: SettingDefinition = SettingId::Vrr.definition();
 
@@ -461,15 +476,15 @@ settings! {
     GlintSpeed => "glint_speed", slider("options.glintSpeed", 0, 100, 100),
         [(SettingPanel::AccessibilityGameplay, 4)], None, None;
     RenderDistance => "render_distance", slider("options.renderDistance", ui::MIN_RENDER_DISTANCE_CHUNKS as i32, render_api::MAX_VIEW_RADIUS_CHUNKS, ui::MIN_RENDER_DISTANCE_CHUNKS as i32),
-        [(SettingPanel::VideoPerformance, 3), (SettingPanel::VideoOverview, 1)], None, None;
+        [(SettingPanel::VideoPerformance, 4), (SettingPanel::VideoOverview, 1)], None, None;
     FarTerrain => "far_terrain_mode", dropdown("Far Terrain (LOD)", FAR_TERRAIN_CHOICES, render_api::far_terrain::FarTerrainMode::DEFAULT.index()),
-        [(SettingPanel::VideoPerformance, 4)], None, None;
-    FullDetailDistance => "far_terrain_full_detail_distance", stepped_slider("Full-Detail Distance", render_api::far_terrain::FULL_DETAIL_AUTO as i32, render_api::far_terrain::MAX_FULL_DETAIL_CHUNKS as i32, render_api::far_terrain::FULL_DETAIL_AUTO as i32, render_api::far_terrain::FULL_DETAIL_STEP_CHUNKS as i32),
         [(SettingPanel::VideoPerformance, 5)], None, None;
+    FullDetailDistance => "far_terrain_full_detail_distance", stepped_slider("Full-Detail Distance", render_api::far_terrain::FULL_DETAIL_AUTO as i32, render_api::far_terrain::MAX_FULL_DETAIL_CHUNKS as i32, render_api::far_terrain::FULL_DETAIL_AUTO as i32, render_api::far_terrain::FULL_DETAIL_STEP_CHUNKS as i32),
+        [(SettingPanel::VideoPerformance, 6)], None, None;
     ChunkOcclusionCulling => "chunk_occlusion_culling", toggle("Chunk Occlusion Culling", render_api::DEFAULT_CHUNK_OCCLUSION_CULLING),
-        [(SettingPanel::VideoPerformance, 9)], None, None;
-    EntityDistance => "entity_distance", stepped_slider("Entity Distance", render_api::EntityDistance::MIN_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::STEP_PERCENT),
         [(SettingPanel::VideoPerformance, 10)], None, None;
+    EntityDistance => "entity_distance", stepped_slider("Entity Distance", render_api::EntityDistance::MIN_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::STEP_PERCENT),
+        [(SettingPanel::VideoPerformance, 11)], None, None;
     MaxFramerate => "max_framerate", slider("options.framerateLimit", MIN_FIXED_FRAME_RATE, FRAME_RATE_UNLIMITED, FRAME_RATE_UNLIMITED),
         [(SettingPanel::VideoPerformance, 0), (SettingPanel::VideoOverview, 3)], None, None;
     Msaa => "msaa", slider("options.msaa", ui::ANTI_ALIASING_SAMPLE_COUNTS[0] as i32, ui::ANTI_ALIASING_SAMPLE_COUNTS[ui::ANTI_ALIASING_SAMPLE_COUNTS.len() - 1] as i32, ui::DEFAULT_ANTI_ALIASING_SAMPLES as i32),
@@ -482,6 +497,8 @@ settings! {
         [(SettingPanel::VideoPerformance, 1), (SettingPanel::VideoOverview, 4)], None, None;
     Vrr => "vrr", dropdown("Variable Refresh Rate", VRR_CHOICES, render_api::VrrPreference::Automatic as i32),
         [(SettingPanel::VideoPerformance, 2)], None, None;
+    Reflex => "nvidia_reflex", dropdown("NVIDIA Reflex", REFLEX_CHOICES, render_api::ReflexMode::Off as i32),
+        [(SettingPanel::VideoPerformance, 3)], None, None;
     FieldOfView => "field_of_view", slider("options.fov", ui::MIN_FOV_DEGREES, ui::MAX_FOV_DEGREES, ui::DEFAULT_FOV_DEGREES),
         [(SettingPanel::VideoCamera, 0), (SettingPanel::VideoOverview, 0)], None, Some("options.fov.name");
     Gamma => "gamma", slider("options.gamma", 0, 100, 50),
@@ -637,11 +654,11 @@ settings! {
     GuiScale => "gui_scale", host("options.guiScale.optionName"),
         [(SettingPanel::AccessibilityUi, 2), (SettingPanel::VideoHud, 0)], None, None;
     RenderResolution => "render_resolution", slider("Render Resolution", ui::MIN_RENDER_SCALE_PERCENT as i32, ui::MAX_RENDER_SCALE_PERCENT as i32, ui::DEFAULT_RENDER_SCALE_PERCENT as i32),
-        [(SettingPanel::VideoPerformance, 6)], None, None;
-    Upscaling => "render_scale_sharpen", dropdown("Upscaling", UPSCALING_CHOICES, render_api::UpscalingMode::DEFAULT as i32),
         [(SettingPanel::VideoPerformance, 7)], None, None;
-    DynamicResolution => "dynamic_resolution", toggle("Dynamic Resolution", false),
+    Upscaling => "render_scale_sharpen", dropdown("Upscaling", UPSCALING_CHOICES, render_api::UpscalingMode::DEFAULT as i32),
         [(SettingPanel::VideoPerformance, 8)], None, None;
+    DynamicResolution => "dynamic_resolution", toggle("Dynamic Resolution", false),
+        [(SettingPanel::VideoPerformance, 9)], None, None;
     DynamicLights => "dynamic_lights", toggle("Dynamic Lights", false),
         [(SettingPanel::VideoGraphics, 5)], None, None;
     GraphicsApi => "graphics_api", dropdown("Graphics API", super::graphics_api::CHOICES, 0),

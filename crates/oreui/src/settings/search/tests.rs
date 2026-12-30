@@ -41,6 +41,19 @@ fn located(view: &mut MenuView, query: &str) -> Vec<(SettingPanel, SettingId)> {
 }
 
 #[test]
+fn reflex_search_tracks_the_active_surface() {
+    let mut view = settings_view("video_forced_index");
+    for available in [false, true, false] {
+        view.settings.renderer.reflex_available = available;
+        let found = located(&mut view, "reflex");
+        assert_eq!(
+            found.contains(&(SettingPanel::VideoPerformance, SettingId::Reflex)),
+            available
+        );
+    }
+}
+
+#[test]
 fn search_finds_controls_across_categories_and_deduplicates_shared_rows() {
     for query in ["vsync", "  VSYNC  "] {
         let actions = actions(query, &|_| None);
@@ -251,6 +264,7 @@ fn every_available_video_row_can_be_reached_from_its_tab() {
     use launcher::menu::settings_options::layout::VideoTab;
     let mut view = settings_view("video_forced_index");
     view.touch_input = true;
+    view.settings.renderer.reflex_available = true;
     for tab in VideoTab::ALL {
         view.settings.video_tab = tab;
         let rows = rendered_actions(&view, &|_| None);
@@ -692,6 +706,7 @@ fn every_displayed_video_row_is_searchable_outside_overview() {
     use launcher::menu::settings_options::layout::VideoTab;
     let mut view = settings_view("video_forced_index");
     view.touch_input = true;
+    view.settings.renderer.reflex_available = true;
     for tab in VideoTab::ALL {
         view.settings.video_tab = tab;
         view.settings_query.clear();

@@ -85,6 +85,7 @@ impl SettingsOptions {
         settings.video.vsync = self.vsync();
         settings.video.vrr =
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));
+        settings.video.reflex = render_api::ReflexMode::from_value(self.value(SettingId::Reflex));
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;
         settings.video.render_scale_percent = self.value(SettingId::RenderResolution) as u8;
         settings.video.upscaling =

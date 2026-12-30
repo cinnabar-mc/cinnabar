@@ -4,7 +4,10 @@ use bevy::prelude::IntoScheduleConfigs;
 mod frame_time;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod gpu;
+mod reflex;
 mod wait;
+
+pub use reflex::ReflexPacing;
 
 use std::{
     sync::{Arc, Mutex, PoisonError},
@@ -74,6 +77,8 @@ pub struct FramePacing {
     pub precise: bool,
     /// Display-synchronized presentation owns GPU backpressure instead of queue prediction.
     pub display_sync: bool,
+    /// Driver admission is opt-in and applies only to live, focused windows.
+    pub reflex: render_api::ReflexMode,
 }
 
 /// Wall time and blocking for the pacer; tests substitute a deterministic clock.
@@ -540,6 +545,9 @@ impl InputPacer {
         render: &mut World,
         inner: &mut dyn FnMut(&mut World, &mut World),
     ) {
+        if let Some(reflex) = main.get_resource::<ReflexPacing>() {
+            reflex.end();
+        }
         let ready = self.clock.now();
         {
             #[cfg(feature = "tracy")]
@@ -585,6 +593,10 @@ impl InputPacer {
             let due = admission.due(&state);
             (update_started, admission, due)
         };
+        // The render thread can retire the surface during sleep. Hold no pacer lock here.
+        let driver_paced = main
+            .get_resource_mut::<ReflexPacing>()
+            .is_some_and(|mut reflex| reflex.admit(pacing, admission.frame));
         let profiler = main.get_resource::<RuntimeStageProfiler>();
         if let Some(profiler) = profiler {
             if profiler.enabled()
@@ -613,6 +625,16 @@ impl InputPacer {
                 started,
                 handed.saturating_duration_since(started),
             );
+        }
+        if driver_paced {
+            if let Some(profiler) = profiler {
+                profiler.record(
+                    RuntimeStage::InputPacingWait,
+                    handed,
+                    self.clock.now().saturating_duration_since(handed),
+                );
+            }
+            return;
         }
         if due.is_none() {
             return;
@@ -737,6 +759,7 @@ impl Plugin for InputPacingPlugin {
             app.add_systems(FrameEnd, pace_unpipelined);
             return;
         };
+        app.init_resource::<ReflexPacing>();
         let handoff = pacer.clone();
         app.sub_app_mut(RenderExtractApp)
             .set_extract(move |main, render| handoff.handoff(main, render, &mut inner));
@@ -746,6 +769,7 @@ impl Plugin for InputPacingPlugin {
                 crate::swap_chain::install(render_app);
                 return;
             }
+            reflex::install(render_app);
             render_app.insert_resource(pacer).add_systems(
                 Render,
                 (
@@ -809,8 +833,11 @@ fn track_feeding_work(render_world: &mut World) {
         .subscribe(move || pacer.render_work_finished());
 }
 
-fn mark_update_start(pacer: Res<InputPacer>) {
+fn mark_update_start(pacer: Res<InputPacer>, reflex: Option<Res<ReflexPacing>>) {
     pacer.update_started();
+    if let Some(reflex) = reflex {
+        reflex.start();
+    }
 }
 
 fn pace_unpipelined(world: &World) {
