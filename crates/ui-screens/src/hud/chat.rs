@@ -66,10 +66,8 @@ pub(super) fn prefer_builtin(catalog: &mut Catalog, builtin: &Catalog) -> Vec<Ra
         .as_ref()
         .zip(content_scope.as_ref())
         .map(|((template, _), scope)| scope.reference(template));
-    if let Some(template) = &mapped_template
-        && let Some(row) = catalog.lookup_mut(&template.namespace, &template.name)
-    {
-        content::preserve_chat_settings_vars(row, true);
+    if let (Some(scope), Some(template)) = (&content_scope, &mapped_template) {
+        content::preserve_mapped_settings(catalog, scope, template);
     }
     let mut visibility = ROOTS
         .into_iter()

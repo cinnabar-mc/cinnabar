@@ -361,16 +361,16 @@ fn hud_factory_keeps_the_server_caption_across_refreshes() {
         "factory":{"name":"chat_item_factory","control_ids":{"chat_item":"@hover.grid"}}
     }});
     let hud = json!({"namespace":"hud",
+        "hud_screen":{"controls":[
+            {"builtin_chat@hud.java_chat":{}},
+            {"root_panel@hud.root_panel":{}}
+        ]},
         "root_panel":{"controls":[{"native_chat":{"type":"stack_panel","factory":{
             "name":"chat_item_factory","control_ids":{"chat_item":"@hud.remapped"}
         }}}]},
         "remapped@hud.chat_grid_item":{"controls":[{"message@hover.row":{}}]}
     });
     let mut standalone = hud.clone();
-    standalone["hud_screen"] = json!({"controls":[
-        {"builtin_chat@hud.java_chat":{}},
-        {"root_panel@hud.root_panel":{}}
-    ]});
     standalone["root_panel"]["controls"][0]["native_chat"]["factory"]["control_ids"]["chat_item"] =
         json!("@hover.row");
     for remap in [None, Some(panel), Some(hud), Some(standalone)] {
@@ -379,9 +379,10 @@ fn hud_factory_keeps_the_server_caption_across_refreshes() {
 }
 
 #[test]
-fn auxiliary_chat_rows_leave_explicit_ordinary_hud_chat_in_place() {
+fn auxiliary_chat_rows_leave_ordinary_hud_chat_in_place() {
     let builtin = builtin();
     for ordinary in [
+        Value::Null,
         json!({"ordinary@hud.chat_panel":{}}),
         json!({"ordinary":{"type":"stack_panel","factory":{
             "name":"chat_item_factory","control_name":"@hud.chat_grid_item"
@@ -392,23 +393,25 @@ fn auxiliary_chat_rows_leave_explicit_ordinary_hud_chat_in_place() {
 }
 
 fn assert_ordinary_hud_chat_keeps_its_row(builtin: &Catalog, ordinary: Value) {
-    let mut pack = layered(
-        builtin,
-        "ui/hud_screen.json",
-        json!({"namespace":"hud",
+    let mut document = json!({"namespace":"hud",
             "root_panel":{"controls":[
                 {"notice_feed":{"type":"stack_panel","factory":{
                     "name":"chat_item_factory","control_ids":{"chat_item":"@hud.notice"}
-                }}},
-                ordinary
+                }}}
             ]},
             "notice":{"type":"label","bindings":[
                 {"binding_type":"collection","binding_collection_name":"chat_text_grid",
                     "binding_name":"#chat_text","binding_name_override":"#text"},
                 visible_when("(#text = 'notice')")
             ]}
-        }),
-    );
+    });
+    if !ordinary.is_null() {
+        document["root_panel"]["controls"]
+            .as_array_mut()
+            .unwrap()
+            .push(ordinary);
+    }
+    let mut pack = layered(builtin, "ui/hud_screen.json", document);
     prefer_builtin(&mut pack, builtin);
     let context = json_ui::Context::empty();
     let chat = json_ui::resolve(&pack, "hud.java_chat", &context)
@@ -449,11 +452,13 @@ fn mapped_hud_chat_rows_keep_saved_settings() {
                         "$chat_background_opacity","$message"]
                 }
             },
-            "mapped":{"type":"panel","controls":[
+            "mapped@hud.base_row":{},
+            "base_row":{"type":"panel","controls":[
                 {"chat_background":{"type":"panel","alpha":0.5}},
-                {"chat_text":{"type":"label","text":"$message",
-                    "font_scale_factor":1.0,"line_padding":0.0}}
-            ]}
+                {"chat_text@hud.chat_label":{}}
+            ]},
+            "chat_label":{"type":"label","text":"$message",
+                "font_scale_factor":1.0,"line_padding":0.0}
         }),
     );
     prefer_builtin(&mut pack, &builtin);

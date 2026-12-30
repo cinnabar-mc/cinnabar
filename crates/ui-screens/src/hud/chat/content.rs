@@ -45,7 +45,7 @@ pub(super) fn factory_row(
     .or_else(|| {
         find_pack_factory(&hud, &|target, factory| {
             mapped(target, factory)
-                && reads_chat_text(
+                && standalone_chat_row(
                     catalog,
                     target,
                     &super::with_vars(context.clone(), &factory.variables),
@@ -86,25 +86,39 @@ fn find_pack_factory<'a>(
         })
 }
 
-/// A standalone row declares its chat data through a collection binding.
-fn reads_chat_text(catalog: &Catalog, template: &ControlRef, context: &json_ui::Context) -> bool {
-    json_ui::resolve(catalog, &template.to_string(), context)
-        .control
-        .is_some_and(|row| {
-            row.find(&|control| {
-                control
-                    .properties
-                    .get("bindings")
-                    .and_then(Value::as_array)
-                    .is_some_and(|bindings| {
-                        bindings.iter().any(|binding| {
-                            binding["binding_collection_name"] == "chat_text_grid"
-                                && binding["binding_name"] == "#chat_text"
-                        })
-                    })
-            })
-            .is_some()
-        })
+/// A standalone message template reads the chat collection without per-item visibility rules.
+fn standalone_chat_row(
+    catalog: &Catalog,
+    template: &ControlRef,
+    context: &json_ui::Context,
+) -> bool {
+    let Some(row) = json_ui::resolve(catalog, &template.to_string(), context).control else {
+        return false;
+    };
+    let reads_chat = |binding: &Value| {
+        binding["binding_collection_name"] == "chat_text_grid"
+            && binding["binding_name"] == "#chat_text"
+    };
+    let filters_item = |binding: &Value| {
+        super::binding_target(binding) == Some("#visible")
+            && matches!(
+                binding["binding_type"].as_str(),
+                Some("view" | "collection" | "collection_details")
+            )
+    };
+    row.find(&|control| has_binding(control, reads_chat))
+        .is_some()
+        && row
+            .find(&|control| has_binding(control, filters_item))
+            .is_none()
+}
+
+fn has_binding(control: &ResolvedControl, predicate: impl Fn(&Value) -> bool) -> bool {
+    control
+        .properties
+        .get("bindings")
+        .and_then(Value::as_array)
+        .is_some_and(|bindings| bindings.iter().any(predicate))
 }
 
 /// Retargets the built-in factory directly to the scoped row, keeping its namespace and variables.
@@ -183,6 +197,44 @@ pub(super) fn isolate(
 pub(super) fn retain_fallback_filters(row: &mut RawControl, builtin: &RawControl, rules: &Rules) {
     if same_hierarchy(row, builtin) {
         rules.merge_into(row);
+    }
+}
+
+/// Updates the mapped row's scoped definitions, including inherited children and grid cells.
+pub(super) fn preserve_mapped_settings(
+    catalog: &mut Catalog,
+    scope: &ControlScope,
+    template: &ControlRef,
+) {
+    let mut pending = vec![template.clone()];
+    let mut seen = BTreeSet::new();
+    while let Some(reference) = pending.pop() {
+        let reference = scope.reference(&reference);
+        if scope.contains_namespace(&reference.namespace)
+            && seen.insert(reference.clone())
+            && let Some(control) = catalog.lookup_mut(&reference.namespace, &reference.name)
+        {
+            setting_dependencies(control, &mut pending);
+            preserve_chat_settings_vars(control, true);
+        }
+    }
+}
+
+fn setting_dependencies(control: &RawControl, pending: &mut Vec<ControlRef>) {
+    for reference in [
+        control.base.as_deref(),
+        control
+            .props
+            .get("grid_item_template")
+            .and_then(Value::as_str),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        pending.push(ControlRef::parse(reference, &control.owner_ns));
+    }
+    for child in &control.children {
+        setting_dependencies(child, pending);
     }
 }
 
