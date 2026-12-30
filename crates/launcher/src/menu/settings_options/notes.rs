@@ -2,10 +2,9 @@
 //!
 //! Defaults and the presets up to Quality never show a caution on any device.
 
-use render_api::{HardwareTier, VrrPreference, VsyncMode, far_terrain::FarTerrainMode};
+use render_api::{VrrPreference, VsyncMode, far_terrain::FarTerrainMode};
 
 use super::restart::RendererState;
-use super::video_presets::VideoPreset;
 use super::{SettingId, SettingsOptions};
 use crate::graphics_backend::{Backend, Platform};
 use crate::menu::view::VsyncView;
@@ -35,8 +34,13 @@ pub const LOW_FRAME_RATE: &str =
 pub const SHADER_PACK_DISABLES: &str = "Disabled while a shader pack is active.";
 pub const SHADER_PACK_BLOCKS_FAR_TERRAIN: &str = "Disabled by the active shader pack.";
 pub const NEEDS_FAR_TERRAIN: &str = "No effect while Far Terrain is off.";
+pub const FAR_TERRAIN_BLOCKED: &str = "No effect: the active shader pack turns Far Terrain off.";
+pub const FAR_TERRAIN_NOT_REACHED: &str =
+    "No effect up to %1$s chunks of Render Distance, where Auto keeps Far Terrain off.";
 pub const NEEDS_LOWER_RESOLUTION: &str =
     "No effect at 100% Render Resolution while Dynamic Resolution is off.";
+pub const SHADER_PACK_STOPS_UPSCALING: &str =
+    "No effect at 100% Render Resolution: the active shader pack turns Dynamic Resolution off.";
 pub const VSYNC_REPLACES_VRR: &str = "No effect while VSync is on.";
 pub const VRR_CAP: &str =
     "Caps FPS just below refresh rate. Use only with a G-SYNC or FreeSync display.";
@@ -46,14 +50,12 @@ pub const NO_TEARING_ON_WINDOWS: &str = "May limit FPS on some PCs. Off gives th
 pub const REFRESH_CAP: &str =
     "Your display or graphics driver appears to limit FPS to the refresh rate even with VSync off.";
 pub const REFRESH_CAP_ON_VULKAN: &str = "Your display or graphics driver appears to limit FPS to the refresh rate even with VSync off. Try Graphics API: Auto.";
-pub const ULTRA_PRESET: &str =
-    "Ultra is meant for high-end graphics cards. It may run slowly on this device.";
 pub const RECORDING_SESSION: &str =
     "New sessions are being recorded. Recordings grow while you play, so turn this off when done.";
 pub const HIGH_SIMULATION_DISTANCE: &str =
     "High values use more processor time and memory while the world runs.";
-/// The Shaders tab's banner.
-pub const SHADER_PACKS: &str = "Shader packs are experimental, lower FPS, and use more graphics memory. If a pack fails to load, Cinnabar falls back to Vanilla rendering.";
+/// The Shaders tab's banner; `%1$s` is the product name.
+pub const SHADER_PACKS: &str = "Shader packs are experimental, lower FPS, and use more graphics memory. If a pack fails to load, %1$s falls back to Vanilla rendering.";
 
 /// Fixed limits below this delay menus and controls noticeably.
 const LOW_FRAMES_PER_SECOND: i32 = 30;
@@ -111,6 +113,8 @@ pub struct Session {
     /// That pack turns Far Terrain off.
     pub far_terrain_blocked: bool,
     pub vsync: VsyncView,
+    /// The launch environment turns packet recording off whatever its setting says.
+    pub capture_disabled: bool,
 }
 
 /// The note under a local world's simulation distance.
@@ -152,17 +156,20 @@ impl SettingsOptions {
                 NoEffect,
                 SHADER_PACK_BLOCKS_FAR_TERRAIN,
             )],
-            SettingId::FullDetailDistance => &[(
-                self.far_terrain_mode() == FarTerrainMode::Off,
-                NoEffect,
-                NEEDS_FAR_TERRAIN,
-            )],
-            SettingId::Upscaling => &[(
-                self.value(SettingId::RenderResolution) >= i32::from(ui::MAX_RENDER_SCALE_PERCENT)
-                    && !on(SettingId::DynamicResolution),
-                NoEffect,
-                NEEDS_LOWER_RESOLUTION,
-            )],
+            SettingId::FullDetailDistance => return self.full_detail_note(session),
+            SettingId::Upscaling => {
+                let full = self.value(SettingId::RenderResolution)
+                    >= i32::from(ui::MAX_RENDER_SCALE_PERCENT);
+                let dynamic = on(SettingId::DynamicResolution);
+                &[
+                    (full && !dynamic, NoEffect, NEEDS_LOWER_RESOLUTION),
+                    (
+                        full && dynamic && session.shader_pack,
+                        NoEffect,
+                        SHADER_PACK_STOPS_UPSCALING,
+                    ),
+                ]
+            }
             SettingId::Vrr => &[
                 (self.vsync_in_use(session), NoEffect, VSYNC_REPLACES_VRR),
                 (
@@ -176,7 +183,7 @@ impl SettingsOptions {
                 let held = session.vsync.held_at_refresh && !self.vsync_in_use(session);
                 &[
                     (
-                        held && self.vulkan_replaces_auto(session.renderer.as_ref()),
+                        held && self.auto_would_leave_vulkan(session.renderer.as_ref()),
                         Info,
                         REFRESH_CAP_ON_VULKAN,
                     ),
@@ -190,7 +197,11 @@ impl SettingsOptions {
                     ),
                 ]
             }
-            SettingId::RecordNetworkSession => &[(value != 0, Info, RECORDING_SESSION)],
+            SettingId::RecordNetworkSession => &[(
+                value != 0 && !session.capture_disabled,
+                Info,
+                RECORDING_SESSION,
+            )],
             _ => &[],
         };
         notes
@@ -200,15 +211,28 @@ impl SettingsOptions {
             .map(|&(_, kind, text)| Note::new(kind, text))
     }
 
-    /// The note under the preset picker.
-    pub fn preset_note(&self) -> Option<Note> {
-        (self.detected_hardware().tier != HardwareTier::High
-            && self.video_preset() == Some(VideoPreset::Ultra))
-        .then(|| Note::new(NoteKind::Info, ULTRA_PRESET))
-    }
-
     fn far_terrain_mode(&self) -> FarTerrainMode {
         FarTerrainMode::from_index(self.value(SettingId::FarTerrain))
+    }
+
+    /// Why the full-detail radius does nothing while Far Terrain draws nothing beyond it.
+    fn full_detail_note(&self, session: &Session) -> Option<Note> {
+        let mode = self.far_terrain_mode();
+        let tier = self.detected_hardware().tier;
+        let distance = u32::try_from(self.value(SettingId::RenderDistance)).unwrap_or_default();
+        if mode == FarTerrainMode::Off {
+            Some(Note::new(NoteKind::NoEffect, NEEDS_FAR_TERRAIN))
+        } else if session.far_terrain_blocked {
+            Some(Note::new(NoteKind::NoEffect, FAR_TERRAIN_BLOCKED))
+        } else if !mode.enabled(distance, tier) {
+            Some(Note::with(
+                NoteKind::NoEffect,
+                FAR_TERRAIN_NOT_REACHED,
+                [tier.auto_full_detail_chunks().to_string()],
+            ))
+        } else {
+            None
+        }
     }
 
     /// Whether VSync paces this session, launch overrides included.
@@ -224,6 +248,13 @@ impl SettingsOptions {
         self.platform() == Platform::Windows
             && self.graphics_api() == Some(Backend::Vulkan)
             && renderer.and_then(|renderer| renderer.preferred) != Some(Backend::Vulkan)
+    }
+
+    /// Whether this session runs the player's saved Vulkan, so that choosing Auto would change it.
+    fn auto_would_leave_vulkan(&self, renderer: Option<&RendererState>) -> bool {
+        renderer.is_some_and(|renderer| {
+            renderer.active == Backend::Vulkan && !renderer.environment_locked
+        }) && self.vulkan_replaces_auto(renderer)
     }
 
     fn graphics_api_note(&self, renderer: Option<&RendererState>) -> Option<Note> {

@@ -44,7 +44,9 @@ pub(super) fn shaders(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         "Shader pack",
         "Change your world's lighting with Java shader packs.",
     )?;
-    let text = content.word(launcher::menu::settings_options::notes::SHADER_PACKS);
+    let text = content
+        .word(launcher::menu::settings_options::notes::SHADER_PACKS)
+        .replace("%1$s", launcher::PRODUCT_NAME);
     super::callout::draw(content, super::callout::Tone::Info, &text)?;
     content.y += content.canvas.r(1.2);
     super::resources::actions(

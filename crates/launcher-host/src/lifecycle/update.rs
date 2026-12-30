@@ -44,6 +44,8 @@ static EXIT_HANDOFF: Mutex<bool> = Mutex::new(false);
 static PREPARING: Mutex<()> = Mutex::new(());
 /// Longest the exit handoff waits for an unpacking the helper would otherwise repeat.
 const PREPARE_EXIT_WAIT: Duration = Duration::from_secs(60);
+/// Longest a relaunch waits for a renderer startup write a stuck client is still making.
+const STARTUP_RELEASE_WAIT: Duration = Duration::from_secs(1);
 #[cfg(target_os = "linux")]
 static MANUAL: OnceLock<manual::Running> = OnceLock::new();
 #[cfg(unix)]
@@ -415,7 +417,11 @@ impl State {
         };
         match update {
             Some(ready) => ExitStep::Update(Box::new(ready)),
-            None if self.relaunch => ExitStep::Relaunch,
+            None if self.relaunch => {
+                // The next client takes the updater role at startup, or waits a poll for it.
+                self.updater = None;
+                ExitStep::Relaunch
+            }
             None => ExitStep::Exit,
         }
     }
@@ -645,15 +651,7 @@ fn start_exit_handoff() {
         .exit_step(OffsetDateTime::now_utc());
     let ready = match step {
         ExitStep::Update(ready) => ready,
-        ExitStep::Relaunch => {
-            // The new client opens the same files, so this one's workers must be gone first.
-            if let Err(error) = crate::lifecycle::children::handoff_after_stopping(|| {
-                crate::lifecycle::crash::relaunch(&crate::lifecycle::crash::restart())
-            }) {
-                tracing::error!("could not restart the client: {error}");
-            }
-            return;
-        }
+        ExitStep::Relaunch => return relaunch(),
         ExitStep::Exit => return,
     };
     // The window is already hidden, so finishing here is cheaper than the helper starting over.
@@ -678,6 +676,19 @@ fn start_exit_handoff() {
         )
     {
         tracing::warn!("could not start updater: {error:#}");
+    }
+}
+
+/// Starts the next client once this one holds nothing that would stop it: its workers are gone and
+/// its renderer startup is released, even when the shutdown watchdog cut off a stuck main thread.
+fn relaunch() {
+    use super::{children, crash};
+    if !crate::renderer_startup::termination::cancel_within(STARTUP_RELEASE_WAIT) {
+        tracing::error!("could not restart the client: its renderer is still starting");
+        return;
+    }
+    if let Err(error) = children::handoff_after_stopping(|| crash::relaunch(&crash::restart())) {
+        tracing::error!("could not restart the client: {error}");
     }
 }
 

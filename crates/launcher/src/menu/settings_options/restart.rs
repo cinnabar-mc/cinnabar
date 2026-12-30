@@ -3,6 +3,45 @@
 use super::{SettingId, SettingsOptions};
 use crate::graphics_backend::{Backend, Platform};
 
+/// English restart text, which is also its localization key.
+pub mod text {
+    pub const NEEDED: &str = "Restart needed to switch to %1$s";
+    pub const NOW: &str = "Restart now";
+    pub const LATER: &str = "Later";
+    pub const ASK: &str = "Restart now?";
+    pub const TITLE: &str = "Restart needed";
+    pub const USING: &str = "Using %1$s now.";
+    pub const LEAVES_WORLD: &str = "This leaves your current world.";
+    pub const REOPEN: &str = concat!("Close and reopen ", product_name!(), " to apply.");
+}
+
+/// `key`'s built-in French, the only language besides English our own settings text has.
+pub fn french(key: &str) -> Option<&'static str> {
+    Some(match key {
+        text::NEEDED => "Redémarrage nécessaire pour passer à %1$s",
+        text::NOW => "Redémarrer maintenant",
+        text::LATER => "Plus tard",
+        text::ASK => "Redémarrer maintenant ?",
+        text::TITLE => "Redémarrage nécessaire",
+        text::USING => "%1$s est utilisé actuellement.",
+        text::LEAVES_WORLD => "Vous quitterez votre monde actuel.",
+        text::REOPEN => concat!(
+            "Fermez puis rouvrez ",
+            product_name!(),
+            " pour appliquer le changement."
+        ),
+        _ => return None,
+    })
+}
+
+/// Restart text in the player's language.
+pub fn localized(key: &'static str, language: Option<&str>) -> &'static str {
+    language
+        .filter(|language| language.starts_with("fr"))
+        .and_then(|_| french(key))
+        .unwrap_or(key)
+}
+
 /// The renderer this launch settled on and the saved choice it read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RendererState {
@@ -92,7 +131,11 @@ pub const fn can_relaunch(platform: Platform) -> bool {
 impl SettingsOptions {
     /// The saved change this launch cannot apply. A launch that fell back from its saved choice
     /// leaves nothing pending until the player chooses again.
+    /// A platform with one API has no such setting, so nothing can wait there either.
     pub fn pending_restart(&self, renderer: &RendererState) -> Option<PendingRestart> {
+        if self.platform().backends().len() < 2 {
+            return None;
+        }
         let target = self.graphics_api();
         let revision = self.graphics_api_revision();
         let differs = match target {
@@ -180,6 +223,41 @@ mod tests {
         let (mut options, renderer) = launch(None, Backend::Gl, true);
         choose(&mut options, Some(Backend::Vulkan));
         assert_eq!(options.pending_restart(&renderer), None);
+    }
+
+    /// Resetting an imported choice once asked Linux players to restart for a hidden setting.
+    #[test]
+    fn a_platform_with_one_api_never_waits() {
+        for platform in [Platform::Linux, Platform::Macos, Platform::Ios] {
+            let mut options = SettingsOptions::default();
+            options.set_platform(platform);
+            let only = platform.backends()[0];
+            choose(&mut options, Some(only));
+            let revision = options.graphics_api_revision();
+            let renderer = RendererState::new(only, Some(only), revision, false);
+            options.reset_one(SettingId::GraphicsApi);
+            assert_ne!(options.graphics_api_revision(), revision);
+            assert_eq!(options.pending_restart(&renderer), None, "{platform:?}");
+        }
+    }
+
+    #[test]
+    fn every_restart_text_has_french_with_the_same_values() {
+        for key in [
+            text::NEEDED,
+            text::NOW,
+            text::LATER,
+            text::ASK,
+            text::TITLE,
+            text::USING,
+            text::LEAVES_WORLD,
+            text::REOPEN,
+        ] {
+            let french = localized(key, Some("fr_CA"));
+            assert_ne!(french, key);
+            assert_eq!(french.contains("%1$s"), key.contains("%1$s"), "{key}");
+            assert_eq!(localized(key, Some("de_DE")), key);
+        }
     }
 
     #[test]

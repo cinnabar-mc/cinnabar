@@ -278,6 +278,22 @@ fn an_accepted_update_replaces_a_requested_relaunch() {
     assert!(matches!(passive.exit_step(now), ExitStep::Relaunch));
 }
 
+/// The next client polls for the updater role only once a minute, so it must be free at launch.
+#[test]
+fn a_relaunch_hands_over_the_updater_role_before_the_next_client_starts() {
+    let root = tempfile::tempdir().unwrap();
+    let mut state = State::new();
+    let mut next = State::new();
+    assert!(state.tick(root.path(), 1));
+    assert!(!next.tick(root.path(), 1));
+    state.relaunch = true;
+    assert!(matches!(
+        state.exit_step(OffsetDateTime::UNIX_EPOCH),
+        ExitStep::Relaunch
+    ));
+    assert!(State::new().tick(root.path(), 1));
+}
+
 #[test]
 fn failed_helper_preparation_reopens_the_retained_client_once() {
     let mut restarted = 0;

@@ -138,9 +138,11 @@ pub(super) fn draw(
     } else {
         37.6
     };
-    let scale = (size[0] / canvas.r(width))
-        .min(size[1] / canvas.r(24.0 + restart::room(view)))
-        .min(1.0);
+    // The restart bar needs its height on top. A smaller scale only unwraps its text, so the height
+    // measured here always covers it.
+    let height = canvas.r(24.0)
+        + restart::Bar::measure(canvas, view, size[0], translate)?.map_or(0.0, |bar| bar.height());
+    let scale = (size[0] / canvas.r(width)).min(size[1] / height).min(1.0);
     let rem = canvas.r(scale);
     if !(scale.is_finite() && scale > 0.0 && rem.is_finite() && rem > 0.0) {
         return Err(PaintError::Geometry(ui::GeometryError::OutOfRange));
@@ -182,8 +184,7 @@ fn draw_fitted(
             0.0
         });
     let bottom = size[1];
-    let restart_bar =
-        restart::Bar::measure(canvas, view, body[1] - canvas.r(1.6) - body[0], translate)?;
+    let restart_bar = restart::Bar::measure(canvas, view, size[0], translate)?;
     // The restart bar stays below every page, including the shader options' own footer.
     let floor = bottom - restart_bar.as_ref().map_or(0.0, restart::Bar::height);
     let content_focus =
@@ -249,7 +250,7 @@ fn draw_fitted(
     };
     let entrance =
         canvas.begin_entrance(super::motion::Surface::Settings(section.definition().index));
-    let tab_focus = canvas.begin_focus_region(tab, [body[0], top, body[1], bottom], None, false)?;
+    let tab_focus = canvas.begin_focus_region(tab, [body[0], top, body[1], floor], None, false)?;
     let mut described = None;
     // A resize can shrink the scroll range. Redraw once with the new clamped offset.
     for attempt in 0..2 {

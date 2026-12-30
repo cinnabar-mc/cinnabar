@@ -6,20 +6,15 @@ use super::super::icons::{self, Icon};
 use super::super::paint::{Bounds, Canvas};
 use super::super::theme::{self, BODY, CAPTION, EDGE, NEUTRAL, TEXT, TEXT_DIMMER};
 use super::super::widgets::{self, Variant};
-use super::localization;
+use super::{layout::Columns, localization};
 use launcher::menu::{
     MenuAction, MenuView,
-    settings_options::restart::{RestartAction, can_relaunch},
+    settings_options::restart::{RestartAction, can_relaunch, text},
 };
 use ui_engine::engine::screen::{PaintError, Translate};
 
 #[cfg(test)]
 mod tests;
-
-pub(super) const NEEDED: &str = "Restart needed to switch to %1$s";
-pub(super) const REOPEN: &str = "Close and reopen Cinnabar to apply.";
-pub(super) const NOW: &str = "Restart now";
-pub(super) const LATER: &str = "Later";
 
 const PAD: f32 = 1.2;
 const GAP: f32 = 0.8;
@@ -29,15 +24,6 @@ const BUTTON_MIN_WIDTH: f32 = 12.0;
 const MIN_TEXT_WIDTH: f32 = 20.0;
 /// The amber dot's side.
 const DOT: f32 = 1.0;
-
-/// Rem a window must spare for the bar, so the smallest ones still show some of the page.
-pub(super) fn room(view: &MenuView) -> f32 {
-    if view.unanswered_restart().is_some() {
-        10.0
-    } else {
-        0.0
-    }
-}
 
 /// The bar's contents, measured before the page above it is laid out.
 pub(super) struct Bar {
@@ -51,25 +37,27 @@ pub(super) struct Bar {
 }
 
 impl Bar {
-    /// Measures the bar for a panel `width` wide; `None` once nothing waits for an answer.
+    /// Measures the bar for a screen `screen_width` wide; `None` once nothing waits for an answer.
     pub(super) fn measure(
         canvas: &mut Canvas<'_>,
         view: &MenuView,
-        width: f32,
+        screen_width: f32,
         translate: Translate<'_>,
     ) -> Result<Option<Self>, PaintError> {
         let Some(pending) = view.unanswered_restart() else {
             return Ok(None);
         };
+        let [left, right] = Columns::new(canvas.rem, screen_width).content;
+        let width = right - canvas.r(1.6) - left;
         let word = |key| localization::word(key, view.settings_options.language(), translate);
         let platform = view.settings_options.platform();
         let relaunch = can_relaunch(platform);
-        let text = word(NEEDED).replace("%1$s", pending.target_label(platform));
-        let detail = (!relaunch).then(|| word(REOPEN));
+        let needed = word(text::NEEDED).replace("%1$s", pending.target_label(platform));
+        let detail = (!relaunch).then(|| word(text::REOPEN));
         let mut buttons = Vec::new();
         for (label, variant, action) in [
-            (NOW, Variant::Primary, RestartAction::Now),
-            (LATER, Variant::Secondary, RestartAction::Later),
+            (text::NOW, Variant::Primary, RestartAction::Now),
+            (text::LATER, Variant::Secondary, RestartAction::Later),
         ] {
             if action == RestartAction::Now && !relaunch {
                 continue;
@@ -87,7 +75,7 @@ impl Bar {
         let stacked = inner - row < canvas.r(MIN_TEXT_WIDTH);
         let text_width = if stacked { inner } else { inner - row };
         let title = canvas
-            .measure_height(&text, text_width, BODY)?
+            .measure_height(&needed, text_width, BODY)?
             .max(canvas.r(BODY.line));
         let below = match &detail {
             Some(detail) => canvas
@@ -102,7 +90,7 @@ impl Bar {
             (title + below).max(button)
         };
         Ok(Some(Self {
-            text,
+            text: needed,
             detail,
             buttons,
             stacked,

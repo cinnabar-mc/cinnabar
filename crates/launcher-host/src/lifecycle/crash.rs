@@ -308,13 +308,13 @@ pub fn relaunch(restart: &protocol::Restart) -> std::io::Result<()> {
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
+        super::children::seal_inherited_sockets();
     }
     command.spawn().map(drop)
 }
 
-/// The program that starts the client again: the AppImage the client was started
-/// from, since its runtime deletes the extracted executable on exit, else the monitor's own
-/// executable, which is the client's.
+/// The program that starts the client again: the AppImage the client was started from, since its
+/// runtime deletes the extracted executable on exit, else this process's own executable.
 fn restart_program() -> std::io::Result<PathBuf> {
     match std::env::var_os(update_installer::startup::APPIMAGE) {
         Some(image) if cfg!(target_os = "linux") => Ok(image.into()),

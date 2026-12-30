@@ -90,6 +90,74 @@ fn an_answered_change_hides_the_bar_and_keeps_the_dots() {
     assert_eq!(dots(&view), 0);
 }
 
+/// The page's focus region once ran under the bar, so Up from the bar skipped the whole page.
+#[test]
+fn no_focus_region_of_the_page_reaches_under_the_bar() {
+    for (section, _) in SETTINGS_TABS {
+        let view = waiting(section, Platform::Windows);
+        let mut regions = Vec::new();
+        paint(HashMap::new(), |canvas| {
+            super::super::draw(
+                canvas,
+                &view,
+                [1280.0, 720.0],
+                &|_| None,
+                None,
+                &mut Default::default(),
+            )
+            .unwrap();
+            regions.clone_from(&canvas.landmarks.regions);
+        });
+        let bar = regions
+            .iter()
+            .find(|region| region.id == focus::RESTART_BAR)
+            .expect("the bar has a focus region");
+        let mut beside = 0;
+        for region in regions
+            .iter()
+            .filter(|region| region.parent == bar.parent && region.id != bar.id)
+        {
+            assert!(
+                region.bounds.max().y() <= bar.bounds.min().y() + 0.1,
+                "{section}: region {} reaches under the bar",
+                region.id
+            );
+            beside += 1;
+        }
+        assert!(beside > 0, "{section}: the page has a focus region");
+    }
+}
+
+/// French wraps to several lines on a narrow phone, which once left the page a negative height.
+#[test]
+fn a_narrow_french_phone_keeps_part_of_the_page_above_the_bar() {
+    for size in [
+        [376.0, 250.0],
+        [360.0, 240.0],
+        [240.0, 320.0],
+        [200.0, 200.0],
+    ] {
+        for platform in [Platform::Android, Platform::Windows] {
+            for tab in VideoTab::ALL {
+                let mut view = waiting("video_forced_index", platform);
+                view.settings.video_tab = tab;
+                Arc::make_mut(&mut view.settings_options).set_language("fr_FR");
+                let (scrolls, hits, _) = screen(&view, size);
+                let later = bounds(&hits, LATER_ACTION).expect("the bar stays answerable");
+                assert!(later.max().x() <= size[0] && later.max().y() <= size[1]);
+                assert!(
+                    scrolls.iter().any(|area| {
+                        area.key.starts_with("oreui_settings/")
+                            && area.viewport.max().y() - area.viewport.min().y() > 1.0
+                            && area.viewport.max().y() <= later.min().y()
+                    }),
+                    "{tab:?} at {size:?} on {platform:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Mobile systems do not let an app start itself again.
 #[test]
 fn mobile_asks_the_player_to_reopen_the_app() {
@@ -97,7 +165,7 @@ fn mobile_asks_the_player_to_reopen_the_app() {
     let (_, hits, nodes) = screen(&view, [1280.0, 720.0]);
     assert_eq!(bounds(&hits, NOW_ACTION), None);
     assert!(bounds(&hits, LATER_ACTION).is_some());
-    let reopen: String = REOPEN.split_whitespace().collect();
+    let reopen: String = text::REOPEN.split_whitespace().collect();
     assert!(nodes.iter().any(|node| matches!(
         node.visual(),
         ui::UiVisual::Text { layout, .. } if layout

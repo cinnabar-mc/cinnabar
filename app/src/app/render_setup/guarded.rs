@@ -139,7 +139,7 @@ pub(super) fn render_plugin(
     let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
     let probed = std::cell::RefCell::new(ProbedAdapters::default());
     let policy = std::cell::RefCell::new(AutoPolicy::default());
-    let ((creation, chosen, info), fallback) = with_video_fallback(
+    let ((creation, chosen, info, selected), fallback) = with_video_fallback(
         environment.is_some(),
         video,
         crashed,
@@ -217,10 +217,10 @@ pub(super) fn render_plugin(
                                 preference: None,
                                 native: (instance.clone(), adapter),
                             };
-                            probed.borrow_mut().add(&candidate);
                             if !matches_request(&candidate, requested_name.as_deref(), software) {
                                 continue;
                             }
+                            probed.borrow_mut().add(&candidate);
                             policy.borrow_mut().apply(&mut candidate, platform, explicit);
                             failures.extend(candidate.driver_rule.clone());
                             found.push(candidate);
@@ -241,6 +241,7 @@ pub(super) fn render_plugin(
                 try_candidates(adapters, guard, explicit, |candidate| {
                     policy.borrow_mut().trying(&candidate);
                     let backend = candidate.backend;
+                    let selected = candidate.identity.clone();
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
                     let info = adapter.get_info();
@@ -257,7 +258,7 @@ pub(super) fn render_plugin(
                         ));
                     }
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
-                        .map(|creation| (creation, backend, info))
+                        .map(|creation| (creation, backend, info, selected))
                 })
                 })
                 .with_context(|| {
@@ -284,7 +285,7 @@ pub(super) fn render_plugin(
     let mut state = RendererState::new(chosen, video, graphics_api_revision, environment.is_some());
     probed
         .into_inner()
-        .describe(platform, [info.vendor, info.device], &mut state);
+        .describe(platform, &selected, &mut state);
     app.insert_resource(RendererSelection {
         adapters: listed.into_inner(),
         chosen: info,

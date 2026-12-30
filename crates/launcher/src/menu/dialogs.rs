@@ -4,7 +4,7 @@ use super::{
     MenuAction, MenuDialog, MenuView,
     settings_options::{
         SettingsGroup,
-        restart::{RestartAction, RestartPrompt, can_relaunch},
+        restart::{RestartAction, RestartPrompt, can_relaunch, localized, text},
     },
     settings_storage::StorageAction,
     settings_support::{SupportAction, SupportDialog, SupportLink},
@@ -208,56 +208,47 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
     }
 }
 
-/// Asks to restart for a setting this launch cannot apply.
+/// Asks to restart for a setting this launch cannot apply, in the restart bar's language.
 fn restart(view: &MenuView, prompt: RestartPrompt, translate: Translate<'_>) -> Popup {
-    const LEAVES_WORLD: &str = "This leaves your current world.";
+    let word = |key| localized(key, view.settings_options.language()).to_owned();
     let platform = view.settings_options.platform();
     let confirm = MenuAction::SettingsRestart(RestartAction::Confirm);
     let later = MenuAction::SettingsRestart(RestartAction::Later);
     if prompt == RestartPrompt::LeavingWorld {
         return Popup {
-            title: "Restart now?".into(),
-            body: LEAVES_WORLD.into(),
-            button1: "Restart now".into(),
+            title: word(text::ASK),
+            body: word(text::LEAVES_WORLD),
+            button1: word(text::NOW),
             button2: translated(translate, "gui.cancel", "Cancel"),
             confirm,
             dismiss: MenuAction::DismissDialog,
         };
     }
-    let (title, waiting) = view.pending_restart().map_or_else(
-        || ("Restart needed".to_owned(), String::new()),
-        |pending| {
-            (
-                format!(
-                    "Restart needed to switch to {}",
-                    pending.target_label(platform)
-                ),
-                format!("Using {} now.", pending.active_label(platform)),
-            )
-        },
-    );
-    if !can_relaunch(platform) {
-        return Popup {
-            title,
-            body: format!(
-                "{waiting} Close and reopen {} to apply.",
-                crate::PRODUCT_NAME
-            ),
-            button1: translated(translate, "gui.ok", "OK"),
-            button2: String::new(),
-            confirm: later,
-            dismiss: later,
-        };
+    let mut body = view.pending_restart().map_or_else(String::new, |pending| {
+        let needed = word(text::NEEDED).replace("%1$s", pending.target_label(platform));
+        let using = word(text::USING).replace("%1$s", pending.active_label(platform));
+        format!("{needed}. {using}")
+    });
+    let relaunch = can_relaunch(platform);
+    let consequence = if !relaunch {
+        Some(text::REOPEN)
+    } else {
+        view.over_world.then_some(text::LEAVES_WORLD)
+    };
+    if let Some(consequence) = consequence {
+        body = format!("{body} {}", word(consequence)).trim().to_owned();
     }
+    let (button1, button2, confirm) = if relaunch {
+        (word(text::NOW), word(text::LATER), confirm)
+    } else {
+        (translated(translate, "gui.ok", "OK"), String::new(), later)
+    };
     Popup {
-        title,
-        body: if view.over_world {
-            format!("{waiting} {LEAVES_WORLD}")
-        } else {
-            waiting
-        },
-        button1: "Restart now".into(),
-        button2: "Later".into(),
+        // One line only, so the API's name waits for the body.
+        title: word(text::TITLE),
+        body,
+        button1,
+        button2,
         confirm,
         dismiss: later,
     }
@@ -460,8 +451,11 @@ mod tests {
         let confirm = MenuAction::SettingsRestart(RestartAction::Confirm);
         let later = MenuAction::SettingsRestart(RestartAction::Later);
         let popup = ask(&mut view, Platform::Windows, RestartPrompt::LeavingSettings);
-        assert_eq!(popup.title, "Restart needed to switch to OpenGL");
-        assert_eq!(popup.body, "Using Vulkan now.");
+        assert_eq!(popup.title, "Restart needed");
+        assert_eq!(
+            popup.body,
+            "Restart needed to switch to OpenGL. Using Vulkan now."
+        );
         assert_eq!((popup.confirm, popup.dismiss), (confirm, later));
         view.over_world = true;
         for prompt in [RestartPrompt::LeavingSettings, RestartPrompt::LeavingWorld] {
@@ -471,6 +465,27 @@ mod tests {
         let popup = ask(&mut view, Platform::Android, RestartPrompt::LeavingSettings);
         assert!(popup.body.contains("Close and reopen"), "{}", popup.body);
         assert_eq!((popup.confirm, popup.dismiss), (later, later));
+        assert!(popup.button2.is_empty(), "reopening has only one answer");
+        Arc::make_mut(&mut view.settings_options).set_language("fr_FR");
+        let popup = ask(&mut view, Platform::Android, RestartPrompt::LeavingSettings);
+        assert_eq!(popup.title, "Redémarrage nécessaire");
+        let french = "Redémarrage nécessaire pour passer à GLES. Vulkan est utilisé actuellement. Fermez puis rouvrez";
+        assert!(popup.body.starts_with(french), "{}", popup.body);
+        let popup = ask(&mut view, Platform::Windows, RestartPrompt::LeavingWorld);
+        assert_eq!(
+            [popup.title, popup.body, popup.button1],
+            [
+                "Redémarrer maintenant ?",
+                "Vous quitterez votre monde actuel.",
+                "Redémarrer maintenant"
+            ]
+        );
+        let popup = ask(&mut view, Platform::Windows, RestartPrompt::LeavingSettings);
+        assert_eq!(
+            [popup.button1.as_str(), popup.button2.as_str()],
+            ["Redémarrer maintenant", "Plus tard"]
+        );
+        assert!(popup.body.ends_with("Vous quitterez votre monde actuel."));
     }
 
     #[test]

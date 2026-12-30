@@ -1,6 +1,6 @@
 //! Built-in settings text shared by rows, sidebar categories and choice pickers.
 
-use launcher::menu::settings_options::{custom_key_label, notes};
+use launcher::menu::settings_options::{custom_key_label, notes, restart};
 use ui_engine::engine::screen::Translate;
 
 /// Resolves settings text with the French additions, active catalog and English fallback.
@@ -103,6 +103,15 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         notes::SHADER_PACK_DISABLES => "Désactivé tant qu’un pack de shaders est actif.",
         notes::SHADER_PACK_BLOCKS_FAR_TERRAIN => "Désactivé par le pack de shaders actif.",
         notes::NEEDS_FAR_TERRAIN => "Sans effet tant que le terrain lointain est désactivé.",
+        notes::FAR_TERRAIN_BLOCKED => {
+            "Sans effet : le pack de shaders actif désactive le terrain lointain."
+        }
+        notes::FAR_TERRAIN_NOT_REACHED => {
+            "Sans effet jusqu’à %1$s tronçons de distance d’affichage, où Auto n’active pas le terrain lointain."
+        }
+        notes::SHADER_PACK_STOPS_UPSCALING => {
+            "Sans effet à 100 % de résolution de rendu : le pack de shaders actif désactive la résolution dynamique."
+        }
         notes::NEEDS_LOWER_RESOLUTION => {
             "Sans effet à 100 % de résolution de rendu tant que la résolution dynamique est désactivée."
         }
@@ -114,9 +123,6 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         notes::NO_TEARING_ON_WINDOWS => {
             "Peut limiter les IPS sur certains PC. Non offre la latence la plus faible."
         }
-        notes::ULTRA_PRESET => {
-            "Ultra est conçu pour les cartes graphiques haut de gamme et peut être lent sur cet appareil."
-        }
         notes::RECORDING_SESSION => {
             "Les nouvelles sessions sont enregistrées. Les enregistrements grossissent pendant que vous jouez : désactivez cette option une fois terminé."
         }
@@ -124,12 +130,8 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Les valeurs élevées utilisent plus de processeur et de mémoire quand le monde tourne."
         }
         notes::SHADER_PACKS => {
-            "Les packs de shaders sont expérimentaux, réduisent les IPS et utilisent plus de mémoire graphique. Si un pack ne se charge pas, Cinnabar revient au rendu Vanilla."
+            "Les packs de shaders sont expérimentaux, réduisent les IPS et utilisent plus de mémoire graphique. Si un pack ne se charge pas, %1$s revient au rendu Vanilla."
         }
-        super::restart::NEEDED => "Redémarrage nécessaire pour passer à %1$s",
-        super::restart::REOPEN => "Fermez puis rouvrez Cinnabar pour appliquer le changement.",
-        super::restart::NOW => "Redémarrer maintenant",
-        super::restart::LATER => "Plus tard",
         "Renderer" => "Moteur de rendu",
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
@@ -516,7 +518,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.partyPrivacy" => "Confidentialité par défaut",
         "options.partyInviteSendPrivileges" => "Qui peut inviter dans votre groupe",
 
-        _ => return None,
+        _ => return restart::french(key),
     })
 }
 

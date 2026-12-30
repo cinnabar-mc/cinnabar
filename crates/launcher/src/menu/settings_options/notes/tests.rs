@@ -3,7 +3,7 @@ use crate::menu::settings_options::{
     SETTINGS_OPTIONS,
     video_presets::{DetectedHardware, VideoPreset},
 };
-use HardwareTier::{High, Low, Mid};
+use render_api::HardwareTier::{self, High, Low, Mid};
 
 const PLATFORMS: [Platform; 5] = [
     Platform::Windows,
@@ -418,16 +418,119 @@ fn rows_that_need_another_setting_name_it() {
     assert_eq!(shown(&settings, SettingId::Upscaling, &session), None);
 }
 
+/// The radius does nothing whenever Far Terrain draws nothing, whatever turned it off.
 #[test]
-fn ultra_and_long_simulation_distances_are_explained() {
-    for (tier, expected) in [(Low, true), (Mid, true), (High, false)] {
-        let mut settings = settings_on(Platform::Windows, (tier, 10, 51));
-        assert_eq!(settings.preset_note(), None);
-        settings.apply_video_preset(VideoPreset::Ultra);
-        let note = settings.preset_note();
-        assert_eq!(note.is_some(), expected, "{tier:?}");
-        assert!(note.is_none_or(|note| note.kind == NoteKind::Info));
+fn full_detail_distance_names_what_keeps_far_terrain_off() {
+    let plain = Session::default();
+    let pack = Session {
+        shader_pack: true,
+        far_terrain_blocked: true,
+        ..plain
+    };
+    let [auto, on, off] = FarTerrainMode::ALL.map(FarTerrainMode::index);
+    for tier in [Low, Mid, High] {
+        let limit = tier.auto_full_detail_chunks();
+        let chunks = i32::try_from(limit).unwrap();
+        let not_reached = FAR_TERRAIN_NOT_REACHED.replace("%1$s", &limit.to_string());
+        for (mode, distance, session, expected) in [
+            (off, chunks + 1, plain, Some(NEEDS_FAR_TERRAIN)),
+            (off, chunks + 1, pack, Some(NEEDS_FAR_TERRAIN)),
+            (on, chunks, plain, None),
+            (on, chunks, pack, Some(FAR_TERRAIN_BLOCKED)),
+            (auto, chunks, plain, Some(not_reached.as_str())),
+            (auto, chunks + 1, plain, None),
+            (auto, chunks + 1, pack, Some(FAR_TERRAIN_BLOCKED)),
+        ] {
+            let mut settings = settings_on(Platform::Windows, (tier, 10, 96));
+            set(&mut settings, SettingId::FarTerrain, mode);
+            set(&mut settings, SettingId::RenderDistance, distance);
+            assert_eq!(
+                shown(&settings, SettingId::FullDetailDistance, &session),
+                expected.map(|text| (NoteKind::NoEffect, text.to_owned())),
+                "mode {mode} at {distance} chunks on {tier:?}"
+            );
+        }
     }
+}
+
+/// A shader pack turns Dynamic Resolution off without changing its saved value.
+#[test]
+fn upscaling_explains_a_shader_pack_that_stops_dynamic_resolution() {
+    let mut settings = desktop();
+    set(&mut settings, SettingId::RenderResolution, 100);
+    set(&mut settings, SettingId::DynamicResolution, 1);
+    let session = Session {
+        shader_pack: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        shown(&settings, SettingId::Upscaling, &session),
+        Some((NoteKind::NoEffect, SHADER_PACK_STOPS_UPSCALING.to_owned()))
+    );
+    set(&mut settings, SettingId::RenderResolution, 99);
+    assert_eq!(shown(&settings, SettingId::Upscaling, &session), None);
+}
+
+/// Advice about Vulkan is wrong while another API runs, and useless while the row is locked.
+#[test]
+fn the_refresh_cap_blames_vulkan_only_while_it_runs_by_choice() {
+    let mut settings = desktop();
+    set(&mut settings, SettingId::Vsync, VsyncMode::Off as i32);
+    set(
+        &mut settings,
+        SettingId::GraphicsApi,
+        Backend::Vulkan as i32 + 1,
+    );
+    for (active, locked, expected) in [
+        (Backend::Vulkan, false, REFRESH_CAP_ON_VULKAN),
+        (Backend::Vulkan, true, REFRESH_CAP),
+        (Backend::Dx12, false, REFRESH_CAP),
+        (Backend::Dx12, true, REFRESH_CAP),
+    ] {
+        let mut session = launched(&settings, active);
+        session.renderer.as_mut().unwrap().environment_locked = locked;
+        session.vsync.held_at_refresh = true;
+        assert_eq!(
+            shown(&settings, SettingId::Vsync, &session).unwrap().1,
+            expected,
+            "{active:?}, locked: {locked}"
+        );
+    }
+    let session = Session {
+        vsync: VsyncView {
+            held_at_refresh: true,
+            ..Default::default()
+        },
+        ..launched(&settings, Backend::Vulkan)
+    };
+    set(
+        &mut settings,
+        SettingId::GraphicsApi,
+        Backend::Dx12 as i32 + 1,
+    );
+    assert_eq!(
+        shown(&settings, SettingId::Vsync, &session).unwrap().1,
+        REFRESH_CAP,
+        "the player is already leaving Vulkan"
+    );
+}
+
+#[test]
+fn recording_is_not_claimed_while_the_environment_turns_it_off() {
+    let mut settings = desktop();
+    set(&mut settings, SettingId::RecordNetworkSession, 1);
+    let session = Session {
+        capture_disabled: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        shown(&settings, SettingId::RecordNetworkSession, &session),
+        None
+    );
+}
+
+#[test]
+fn long_simulation_distances_are_explained() {
     assert_eq!(simulation_distance(7), None);
     assert_eq!(simulation_distance(8).unwrap().kind, NoteKind::Info);
 }

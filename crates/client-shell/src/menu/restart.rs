@@ -16,6 +16,13 @@ impl MenuRuntime {
         self
     }
 
+    /// Publishes whether the launch environment turns packet recording off.
+    #[must_use]
+    pub fn with_capture_disabled(mut self, disabled: bool) -> Self {
+        self.preferences.settings.renderer.capture_disabled = disabled;
+        self
+    }
+
     /// Publishes whether the loaded shader pack draws Far Terrain.
     pub fn sync_pack_far_terrain(&mut self, drawn: bool) {
         self.preferences.settings.renderer.pack_far_terrain = drawn;
@@ -213,6 +220,41 @@ mod tests {
         assert_eq!(menu.nav.dialog, dialog(RestartPrompt::LeavingSettings));
         menu.activate(CONFIRM);
         assert!(menu.exit_requested());
+    }
+
+    /// The page's focus region once reached under the bar, so Up skipped the whole page.
+    #[test]
+    fn up_from_the_restart_bar_enters_the_page_above_it() {
+        use launcher::menu::view::SettingsFocusAxis;
+        let mut menu = menu();
+        choose(&mut menu, Some(Backend::Vulkan));
+        menu.activate(MenuAction::SettingsSection(
+            launcher::menu::settings_sections::SettingSection::Video
+                .definition()
+                .index,
+        ));
+        let mut presentation = client_ui::test_support::mini_engine_presentation();
+        let player = player_state::PlayerState::new(1);
+        client_ui::test_support::draw_menu_actions(&player, &mut presentation, &menu.view());
+        menu.refresh_presented_focus(&presentation);
+        for button in [NOW, LATER] {
+            menu.focus_pointer(button);
+            assert_eq!(menu.view().focused_action, Some(button));
+            menu.move_directional_focus(SettingsFocusAxis::Vertical, -1);
+            let focused = menu.view().focused_action;
+            assert!(
+                matches!(
+                    focused,
+                    Some(
+                        MenuAction::SettingsVideoPreset(_)
+                            | MenuAction::SettingsOption(..)
+                            | MenuAction::SettingsFavorite(_)
+                            | MenuAction::SettingsResetOption(_)
+                    )
+                ),
+                "{button:?} led to {focused:?}"
+            );
+        }
     }
 
     #[test]

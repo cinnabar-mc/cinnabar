@@ -175,6 +175,92 @@ fn modal_form_renders_through_the_two_button_popup() {
     assert_eq!(render.cancel_target.as_deref(), Some("popup_dialog.escape"));
 }
 
+/// The question a launcher notice asks, in the one-button layout.
+fn notice(catalog: &Catalog) -> json_ui::FormRender {
+    let model = FormModel::Modal(ModalForm {
+        title: "Restart needed".into(),
+        body: "Close and reopen to apply.".into(),
+        button1: "OK".into(),
+        button2: String::new(),
+    });
+    let context = json_ui::form_context(&model, &Context::desktop());
+    let mut data = json_ui::form_data_source(&model, &context);
+    let context = json_ui::single_button_modal(context, &mut data, "OK");
+    json_ui::render_screen(
+        json_ui::form_template(&model),
+        catalog,
+        &context,
+        &data,
+        ROOT,
+        &env(),
+        &ViewState::default(),
+    )
+    .expect("the popup renders")
+}
+
+/// Vanilla's one-button layout shows the middle button, which has its own label and press name.
+#[test]
+fn single_button_modal_labels_and_routes_the_middle_button() {
+    let Some(catalog) = catalog() else {
+        return;
+    };
+    let render = notice(&catalog);
+    let drawn = texts(&render.nodes);
+    for text in ["Restart needed", "Close and reopen to apply.", "OK"] {
+        assert!(drawn.iter().any(|t| t == text), "missing {text}: {drawn:?}");
+    }
+    let pressed: Vec<&str> = render
+        .hits
+        .iter()
+        .filter_map(|hit| hit.pressed.as_deref())
+        .collect();
+    assert!(pressed.contains(&"popup_dialog.middle_button"));
+    for absent in [
+        "popup_dialog.left_button",
+        "popup_dialog.rightcancel_button",
+    ] {
+        assert!(!pressed.contains(&absent), "{pressed:?}");
+    }
+}
+
+/// The same choice over a stand-in popup, for checkouts without the vanilla pack.
+#[test]
+fn single_button_modal_selects_one_button_and_servers_keep_two() {
+    let label = |binding: &str| {
+        serde_json::json!({
+            "type": "label", "text": binding, "bindings": [{ "binding_name": binding }]
+        })
+    };
+    let popup = serde_json::json!({
+        "namespace": "popup_dialog",
+        "one": { "type": "panel", "controls": [
+            { "middle": label("#modal_middle_button_text") }
+        ]},
+        "two": { "type": "panel", "controls": [
+            { "left": label("#modal_left_button_text") },
+            { "right": label("#modal_rightcancel_button_text") }
+        ]},
+        "modal_dialog_popup": {
+            "type": "panel",
+            "variables": [
+                { "requires": "$two_buttons_visible", "$buttons": "popup_dialog.two" },
+                { "requires": "$single_button_visible", "$buttons": "popup_dialog.one" }
+            ],
+            "controls": [{ "buttons@$buttons": {} }]
+        }
+    });
+    let mut catalog = Catalog::default();
+    catalog.overlay_text("ui/popup_dialog.json", &popup.to_string());
+    assert_eq!(texts(&notice(&catalog).nodes), ["OK"]);
+    let server = FormModel::Modal(ModalForm {
+        button1: "Accept".into(),
+        ..Default::default()
+    });
+    let render = render_form(&server, &catalog, &Context::desktop(), ROOT, &env()).unwrap();
+    assert!(texts(&render.nodes).contains(&"Accept".to_owned()));
+    assert!(find(&render.bound, "right").is_some(), "servers keep both");
+}
+
 #[test]
 fn action_form_buttons_report_their_collection_index() {
     let Some(catalog) = catalog() else {

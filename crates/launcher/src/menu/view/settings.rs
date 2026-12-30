@@ -29,7 +29,7 @@ pub struct SettingsInteraction {
     pub renderer: RendererView,
 }
 
-/// Renderer facts that settings notes and the restart bar need.
+/// Launch and renderer facts that settings notes and the restart bar need.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RendererView {
     /// What startup chose; `None` where the host picks the renderer itself.
@@ -38,6 +38,8 @@ pub struct RendererView {
     pub pack_far_terrain: bool,
     /// The change the player put off, whose bar stays hidden.
     pub answered: Option<u64>,
+    /// The launch environment turns packet recording off whatever its setting says.
+    pub capture_disabled: bool,
 }
 
 /// Session VSync state that the saved choice does not show.
@@ -73,6 +75,7 @@ impl MenuView {
                 && !self.shader_pack_loading
                 && !self.settings.renderer.pack_far_terrain,
             vsync: self.vsync,
+            capture_disabled: self.settings.renderer.capture_disabled,
         }
     }
 

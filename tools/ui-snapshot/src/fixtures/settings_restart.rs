@@ -55,6 +55,28 @@ pub(super) const STATES: &[State] = &[
         fixture: || menu(waiting(Platform::Android, Backend::Vulkan, Backend::Gl)),
     },
     State {
+        name: "settings-restart-french-phone",
+        size: [376, 250],
+        gui_scale: 1,
+        fixture: || {
+            let mut view = waiting(Platform::Android, Backend::Vulkan, Backend::Gl);
+            Arc::make_mut(&mut view.settings_options).set_language("fr_FR");
+            menu(view)
+        },
+    },
+    State {
+        name: "settings-restart-question-french",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut view = waiting(Platform::Windows, Backend::Dx12, Backend::Vulkan);
+            Arc::make_mut(&mut view.settings_options).set_language("fr_FR");
+            view.over_world = true;
+            view.dialog = Some(MenuDialog::SettingsRestart(RestartPrompt::LeavingSettings));
+            menu(view)
+        },
+    },
+    State {
         name: "settings-restart-question",
         size: SIZE,
         gui_scale: GUI_SCALE,

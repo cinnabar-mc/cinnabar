@@ -1026,30 +1026,78 @@ fn startup_summary_names_the_request_the_api_in_use_and_the_reason() {
     );
 }
 
-/// Settings must explain the GPU in use, not a rule that another GPU's driver matched.
+/// Settings must explain the driver in use, not a rule that another GPU or a translation layer over
+/// the same GPU matched.
 #[test]
-fn settings_learn_the_driver_rules_of_the_gpu_in_use() {
+fn settings_learn_only_the_driver_rules_of_adapters_the_launch_can_use() {
     const POLARIS: u32 = 0x67df;
-    let mut probed = ProbedAdapters::default();
-    for backend in [Backend::Dx12, Backend::Vulkan] {
-        let mut old = candidate(backend, wgpu::DeviceType::DiscreteGpu, NVIDIA_PCI_VENDOR);
-        old.identity.driver_version = "425.31".into();
-        probed.add(&old);
-        let mut polaris = candidate(backend, wgpu::DeviceType::DiscreteGpu, AMD_PCI_VENDOR);
-        polaris.identity.device = POLARIS;
-        polaris.identity.driver = "AMD proprietary driver".into();
-        probed.add(&polaris);
-    }
-    let describe = |gpu| {
-        let mut state = RendererState::new(Backend::Dx12, None, 0, false);
-        probed.describe(Platform::Windows, gpu, &mut state);
+    let adapter = |backend, vendor, device, driver: &str, version: &str| {
+        let mut candidate = candidate(backend, wgpu::DeviceType::DiscreteGpu, vendor);
+        candidate.identity.device = device;
+        candidate.identity.driver = driver.into();
+        candidate.identity.driver_version = version.into();
+        candidate
+    };
+    let nvidia = |backend, driver, version| adapter(backend, NVIDIA_PCI_VENDOR, 1, driver, version);
+    let describe = |active, selected: &Candidate<()>, others: &[Candidate<()>]| {
+        let mut probed = ProbedAdapters::default();
+        probed.add(selected);
+        others.iter().for_each(|other| probed.add(other));
+        let mut state = RendererState::new(active, None, 0, false);
+        probed.describe(Platform::Windows, &selected.identity, &mut state);
         state
     };
-    let nvidia = describe([NVIDIA_PCI_VENDOR, 1]);
-    assert!(nvidia.driver_rule(Backend::Vulkan).is_some());
-    assert_eq!(nvidia.driver_rule(Backend::Dx12), None);
-    assert_eq!(nvidia.preferred, None);
-    let polaris = describe([AMD_PCI_VENDOR, POLARIS]);
-    assert_eq!(polaris.driver_rule(Backend::Vulkan), None);
-    assert_eq!(polaris.preferred, Some(Backend::Vulkan));
+    let dx12 = nvidia(Backend::Dx12, "32.0.15.9186", "32.0.15.9186");
+    let old = nvidia(Backend::Vulkan, "NVIDIA", "425.31");
+    let current = nvidia(Backend::Vulkan, "NVIDIA", "591.86");
+    let layered = [
+        nvidia(Backend::Vulkan, "NVIDIA", "591.86"),
+        nvidia(Backend::Vulkan, "Dozen", "101.00"),
+    ];
+    let vulkan_rule = |state: RendererState| state.driver_rule(Backend::Vulkan);
+
+    let alone = describe(Backend::Dx12, &dx12, std::slice::from_ref(&old));
+    assert!(vulkan_rule(alone).is_some());
+    assert_eq!(alone.driver_rule(Backend::Dx12), None);
+    let other_gpu = adapter(Backend::Vulkan, NVIDIA_PCI_VENDOR, 2, "NVIDIA", "425.31");
+    assert_eq!(
+        vulkan_rule(describe(
+            Backend::Dx12,
+            &dx12,
+            std::slice::from_ref(&other_gpu)
+        )),
+        None
+    );
+    for (active, selected) in [(Backend::Vulkan, &current), (Backend::Dx12, &dx12)] {
+        assert_eq!(
+            vulkan_rule(describe(active, selected, &layered)),
+            None,
+            "{active:?}"
+        );
+    }
+    assert!(
+        vulkan_rule(describe(
+            Backend::Vulkan,
+            &old,
+            std::slice::from_ref(&current)
+        ))
+        .is_some()
+    );
+
+    let polaris = |backend| {
+        adapter(
+            backend,
+            AMD_PCI_VENDOR,
+            POLARIS,
+            "AMD proprietary driver",
+            "2.0.353",
+        )
+    };
+    let state = describe(
+        Backend::Dx12,
+        &polaris(Backend::Dx12),
+        &[polaris(Backend::Vulkan)],
+    );
+    assert_eq!(vulkan_rule(state), None);
+    assert_eq!(state.preferred, Some(Backend::Vulkan));
 }

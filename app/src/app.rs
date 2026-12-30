@@ -647,7 +647,11 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(local_player_skin)
     .insert_resource(
         menu.with_vsync_override(vsync_override)
-            .with_renderer_state(renderer_state),
+            .with_renderer_state(renderer_state)
+            .with_capture_disabled(
+                std::env::var_os(client_session::markers::PACKET_CAPTURE)
+                    .is_some_and(|value| value == "0"),
+            ),
     )
     .insert_resource(audio_engine)
     .insert_non_send(audio_device)
