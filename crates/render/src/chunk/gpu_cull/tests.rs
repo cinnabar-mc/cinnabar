@@ -27,6 +27,7 @@ fn allocation(layout: CubeQuadLayout, metadata_index: u32) -> GpuChunkAllocation
         has_transparent_liquid: false,
         depth_liquid_range: Some(5..9),
         order_independent_liquid: false,
+        eligible_water_sheet: false,
         metadata_index,
     }
 }

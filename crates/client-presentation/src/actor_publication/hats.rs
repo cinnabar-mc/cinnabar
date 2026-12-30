@@ -16,7 +16,13 @@ pub struct RemoteHats(Option<Arc<Selections>>);
 #[derive(Default)]
 struct Selections {
     ground: Vec<GroundEffectWearer>,
-    by_actor: HashMap<(u64, u64), Vec<Item>>,
+    by_actor: HashMap<(u64, u64), Selection>,
+}
+
+#[derive(Default)]
+struct Selection {
+    items: Vec<Item>,
+    reach: f32,
 }
 
 impl FromIterator<RemoteHat> for RemoteHats {
@@ -24,12 +30,14 @@ impl FromIterator<RemoteHat> for RemoteHats {
         let mut selections = Selections::default();
         let mut seen = std::collections::HashSet::new();
         for item in items {
-            selections
+            let selection = selections
                 .by_actor
                 .entry((item.runtime_id, item.spawn_revision))
-                .or_default()
-                .push(item.hat);
-            if hats::rig(item.hat).is_ground_effect() {
+                .or_default();
+            selection.items.push(item.hat);
+            let rig = hats::rig(item.hat);
+            selection.reach = selection.reach.max(rig.reach());
+            if rig.is_ground_effect() {
                 let wearer = GroundEffectWearer {
                     runtime_id: item.runtime_id,
                     spawn_revision: item.spawn_revision,
@@ -52,10 +60,15 @@ impl RemoteHats {
 
     /// Never carries an attachment across runtime ID reuse.
     pub(super) fn for_actor(&self, id: u64, revision: u64) -> &[Item] {
+        self.selection(id, revision).0
+    }
+
+    /// Measures the immutable selection once, regardless of how many frames draw it.
+    pub(super) fn selection(&self, id: u64, revision: u64) -> (&[Item], f32) {
         self.0
             .as_ref()
             .and_then(|items| items.by_actor.get(&(id, revision)))
-            .map_or(&[], Vec::as_slice)
+            .map_or((&[], 0.0), |s| (s.items.as_slice(), s.reach))
     }
 }
 
@@ -305,13 +318,16 @@ impl HatState {
             {
                 continue;
             }
+            let local = id == stream.local_player_runtime_id();
+            if !local && items.0.is_none() {
+                continue;
+            }
             let Some(actor) = stream.authority().actor(id) else {
                 continue;
             };
             if actor.is_invisible() {
                 continue;
             }
-            let local = id == stream.local_player_runtime_id();
             let selected = if local {
                 self.local.as_slice()
             } else {

@@ -40,6 +40,8 @@ pub(super) mod placement_cache;
 mod push;
 mod reach;
 mod readiness;
+mod retained;
+pub(crate) use retained::RemoteLayers;
 mod routing;
 mod session;
 mod shield;
@@ -182,6 +184,8 @@ struct MeshSlots {
 /// Poses retained between frames.
 #[derive(Default)]
 struct PoseCaches {
+    /// Replacing a catalog or changing an item display preference invalidates placed draws.
+    layout: Arc<()>,
     memo: PoseMemo,
     attachments: placement_cache::PlacementCache,
     /// Storage for the controllers of the held model being drawn; empty between models.
@@ -241,6 +245,7 @@ impl EquipmentRuntime {
     /// Applies the current video preference to the frame's held-item model selection.
     pub fn set_show_custom_item_models(&mut self, enabled: bool) {
         if self.show_custom_item_models != enabled {
+            self.poses.layout = Arc::new(());
             self.show_custom_item_models = enabled;
             self.worn.frame_reaches.clear();
         }
@@ -924,13 +929,26 @@ impl PoseMemo {
         poses: [&[RenderBoneTransform]; 2],
     ) -> [Arc<[RenderBoneTransform]>; 2] {
         let key = (body.input.identity.runtime_id, layer);
-        let old = self.entries.get(&key).map(|entry| entry.0.clone());
-        let shared = poses.map(|pose| {
-            old.iter()
-                .flatten()
-                .find(|known| ***known == *pose)
-                .map_or_else(|| Arc::from(pose), Arc::clone)
-        });
+        let old = self.entries.get(&key);
+        let retain = |pose: &[RenderBoneTransform]| {
+            old?.0
+                .iter()
+                .find(|known| placement_cache::render_equal(known, pose))
+        };
+        let [previous, current] = poses;
+        let same_source = std::ptr::eq(previous, current);
+        let previous = retain(previous).map_or_else(|| Arc::from(previous), Arc::clone);
+        // Equal new endpoints need one allocation and one rig matrix conversion.
+        let current = if same_source {
+            Arc::clone(&previous)
+        } else if let Some(known) = retain(current) {
+            Arc::clone(known)
+        } else if placement_cache::render_equal(&previous, current) {
+            Arc::clone(&previous)
+        } else {
+            Arc::from(current)
+        };
+        let shared = [previous, current];
         self.entries.insert(key, (shared.clone(), self.frame));
         shared
     }

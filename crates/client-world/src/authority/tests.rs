@@ -482,6 +482,38 @@ fn biome_tint_revision_overflow_keeps_the_previous_atomic_snapshot() {
     assert_eq!(report.resolution_failures, 0);
 }
 
+/// A water change under an unchanged revision would leave sections drawn from the old colour.
+#[test]
+fn seasonal_refresh_accepts_only_seasonal_colours() {
+    let mut authority = WorldAuthority::new(
+        WorldBootstrap {
+            local_player_unique_id: 1,
+            dimension: 0,
+            local_player_runtime_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+            block_network_ids_are_hashes: false,
+        },
+        Arc::new(RuntimeAssets::diagnostic()),
+        None,
+        [0.0; 3],
+        None,
+    );
+    let previous = Arc::clone(authority.resolved_biome_tints());
+    let revision = authority.biome_tint_revision();
+    let mut seasonal = (*previous).clone();
+    seasonal.records[0].seasonal_foliage[0] = [0.125, 0.25, 0.5, 1.0];
+    let mut other_water = seasonal.clone();
+    other_water.records[0].water = [0.125, 0.25, 0.5, 0.75];
+
+    assert!(!authority.replace_seasonal_biome_tints(other_water));
+    assert!(Arc::ptr_eq(&previous, authority.resolved_biome_tints()));
+    assert!(authority.replace_seasonal_biome_tints(seasonal.clone()));
+    assert_eq!(**authority.resolved_biome_tints(), seasonal);
+    assert_eq!(authority.biome_tint_revision(), revision);
+}
+
 #[test]
 fn persistent_custom_states_decode_before_visual_overlay_is_ready() {
     use world::{BlockIds, NbtCompound, NbtValue, SubChunk};

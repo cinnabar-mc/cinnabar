@@ -497,7 +497,7 @@ impl RenderCommand<Transparent3d> for DrawTransparentLiquidDirect {
         if !frame_probe.accepts(item.entity(), identity) {
             return RenderCommandResult::Skip;
         }
-        let Some(command) = transparent_liquid_direct_draw_command(allocation) else {
+        let Some(command) = direct_water_draw(allocation) else {
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
