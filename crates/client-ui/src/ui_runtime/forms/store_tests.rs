@@ -408,3 +408,25 @@ fn server_closed_npc_retires_the_handoff() {
     assert!(!store.handoff_pending());
     assert!(!store.owns_input());
 }
+
+/// The original request survives parsing and disappears with its active entry.
+#[test]
+fn display_form_retains_the_request_verbatim() {
+    let raw = r#"{ "type":"form", "title":"Example", "content":"Body", "buttons":[] }"#;
+    let Some(protocol::WorldEvent::Ui(protocol::UiEvent::Form(event))) =
+        protocol::into_world_event(
+            protocol::test_support::packets::modal_form_request_packet(4, raw),
+            0,
+        )
+        .unwrap()
+    else {
+        panic!("expected a form")
+    };
+    let mut runtime = UiRuntime::new(1);
+    let session = runtime.session_id();
+    runtime.server_forms_mut().admit(event, 1, session, false);
+    overlap(&mut runtime);
+    assert_eq!(&*runtime.server_forms().active().unwrap().json, raw);
+    runtime.server_forms_mut().clear();
+    assert!(runtime.server_forms().active().is_none());
+}

@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use crate::scoreboard::{RetainedUiApply, RetainedUiSequenceError, text_is_bounded};
 
 pub const MAX_BOSS_BARS: usize = 64;
+/// How many stacked bars the HUD draws. [`BossBarStore`] retains more.
+pub const MAX_SHOWN_BOSS_BARS: usize = 8;
 pub const MAX_BOSS_RETAINED_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,6 +99,11 @@ pub struct BossBarStore {
 }
 
 impl BossBarStore {
+    /// Whether this actor still owns a bar, independent of its stack position.
+    pub fn contains_actor(&self, target_entity_id: i64) -> bool {
+        self.bars.contains_key(&target_entity_id)
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }

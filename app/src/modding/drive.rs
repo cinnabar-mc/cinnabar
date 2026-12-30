@@ -293,10 +293,25 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
-    if presentation_facts::Readers::active(&extension.hosts).player {
+    let readers = presentation_facts::Readers::active(&extension.hosts);
+    if readers.player {
         extension
             .hosts
             .set_invisible_effects(snapshots.invisible(&ui, &presentation));
+    }
+    let world_observation = gameplay.world_observation(&ui);
+    let scope = gameplay.action_scope(&ui);
+    let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let display = snapshots.display(
+        now_millis,
+        scope.filter(|_| readers.player),
+        &player_runtime,
+        &ui,
+        presentation.bypass_change_detection(),
+    );
+    // Screen events run callbacks before the frame's observations arrive.
+    for host in extension.hosts.iter_mut() {
+        host.observe_display(scope, display.clone());
     }
     let mut actors = FrameActors::new(
         &mut actor_observer,
@@ -329,8 +344,7 @@ pub(super) fn drive_mod(
     let chat_events = std::mem::take(&mut extension.chat_events);
     let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
-    let world_observation = gameplay.world_observation(&ui);
-    let (modules, block_pick) = module_observer.capture(
+    let (mut modules, block_pick) = module_observer.capture(
         &gameplay,
         &ui,
         world_observation.as_ref(),
@@ -339,6 +353,7 @@ pub(super) fn drive_mod(
         &readers,
         actors,
     );
+    modules.display = display;
     let (chat, sidebar) = snapshots.hud(
         &ui,
         &mut presentation,
@@ -456,10 +471,7 @@ pub(super) fn drive_mod(
         let host = extension.hosts.host_mut(index);
         terrain.watching_blocks |= host.has_block_watches();
         for message in host.take_local_messages() {
-            ui.push_local_chat_line(
-                message.into(),
-                u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX),
-            );
+            ui.push_local_chat_line(message.into(), now_millis);
         }
     }
 
@@ -481,7 +493,6 @@ pub(super) fn drive_mod(
     if let Some(watcher) = watcher.as_ref() {
         watcher.remember_settings(Some(&extension));
     }
-    let scope = gameplay.action_scope(&ui);
     // Controller and touch gestures reach gameplay without cursor capture, so they are
     // filtered under the same source gates.
     let source_admitted = gameplay

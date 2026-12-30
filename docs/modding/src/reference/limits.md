@@ -179,6 +179,12 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES` | 256 | Bytes per attribute name. |
 | `mod_api::MAX_PLAYER_STATE_NAMES` | 32 | Names per ability or movement list. |
 | `mod_api::MAX_PLAYER_STATE_NAME_BYTES` | 32 | Bytes per ability, movement state or game mode name. |
+| `mod_api::MAX_DISPLAY_READS` | 8 | Display revision, text, boss bar and form reads combined per callback. |
+| `mod_api::MAX_DISPLAY_TEXTS` | 6 | Active HUD text rows. |
+| `mod_api::MAX_DISPLAY_TEXT_BYTES` | 65536 | Bytes per resolved HUD text. |
+| `mod_api::MAX_DISPLAY_BARS` | 8 | Boss bars the HUD draws. |
+| `mod_api::MAX_DISPLAY_BAR_TITLE_BYTES` | 16384 | Bytes per boss bar title. |
+| `mod_api::MAX_OPEN_FORM_BYTES` | 65536 | Bytes of original server form content. |
 | `mod_api::MAX_PLAYER_STATE_EFFECTS` | 32 | Effects per player snapshot. |
 | `mod_api::MAX_ITEM_IDENTIFIER_BYTES` | 128 | Item identifier bytes. |
 | `mod_api::MAX_TERRAIN_CALLS` | 8 | Terrain call attempts per callback. |

@@ -91,6 +91,16 @@ impl ScreenState {
         rows
     }
 
+    /// A host that leaves the screens on the next frame with `event` still undelivered.
+    #[cfg(test)]
+    pub(super) fn departing(owner: usize, event: ModEvent) -> Self {
+        Self {
+            owner: Some(owner),
+            data_change: Some(event),
+            ..Default::default()
+        }
+    }
+
     /// Keeps cached layout and pending notifications attached to their reordered instance.
     pub(super) fn swap_hosts(&mut self, left: usize, right: usize) {
         if self.owner == Some(left) {
