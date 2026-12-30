@@ -835,14 +835,11 @@ impl MenuRuntime {
                 actions
             }
             MenuScreen::Friends => {
-                let mut actions = vec![
-                    MenuAction::AddBack,
-                    MenuAction::SocialSettings,
-                    MenuAction::SearchFriends,
-                ];
+                let mut actions = vec![MenuAction::AddBack, MenuAction::SocialSettings];
                 if self.hosting_world() {
                     actions.push(MenuAction::Invite(launcher::menu::invite::Action::Open));
                 }
+                actions.push(MenuAction::SearchFriends);
                 actions.extend(
                     launcher::menu::view::matching_friend_worlds(
                         &self.catalog.friends,

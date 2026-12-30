@@ -2,6 +2,8 @@
 //! view the renderers draw from.
 
 mod settings;
+#[cfg(test)]
+mod social_tests;
 pub use settings::{RendererView, SettingsInteraction, VsyncView};
 
 use crate::download::DownloadTracker;
@@ -426,6 +428,16 @@ pub struct MenuFriendCard {
     pub max_members: u32,
 }
 
+impl MenuFriendCard {
+    /// Rejects signed or nondecimal account strings before they can alias another join target.
+    pub fn social_xuid(&self) -> Option<u64> {
+        if self.xuid.starts_with('+') {
+            return None;
+        }
+        self.xuid.parse().ok()
+    }
+}
+
 /// Filters joinable Xbox friend worlds and retains their stable account identities.
 pub fn matching_friend_worlds<'a>(
     friends: &'a [MenuFriendCard],
@@ -434,7 +446,8 @@ pub fn matching_friend_worlds<'a>(
     let query = query.trim().to_lowercase();
     let mut seen = std::collections::HashSet::new();
     friends.iter().filter_map(move |friend| {
-        let xuid = friend.xuid.parse().ok()?;
+        let xuid = friend.social_xuid()?;
+        // The join resolver selects the first listed world for an owner, even during search.
         (seen.insert(xuid)
             && (query.is_empty()
                 || friend.gamertag.to_lowercase().contains(&query)

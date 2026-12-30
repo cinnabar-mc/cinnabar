@@ -55,19 +55,29 @@ fn a_social_join_still_targets_the_painted_friend_after_catalog_reordering() {
     let mut menu = join_from(MenuScreen::Play);
     menu.open_pause();
     menu.activate(MenuAction::Navigate(MenuScreen::Friends));
-    menu.catalog.friends.replace(
-        [("1", "River"), ("2", "Alex")]
-            .into_iter()
-            .map(|(xuid, gamertag)| launcher::menu::MenuFriendCard {
-                xuid: xuid.into(),
-                gamertag: gamertag.into(),
-                world_name: "Arena".into(),
-                members: String::new(),
-                max_members: 0,
-            })
-            .collect(),
-    );
-    menu.activate(MenuAction::JoinSocialFriend(2));
+    let cards = [("2", "Alex"), ("1", "River"), ("+2", "Invalid")]
+        .into_iter()
+        .map(|(xuid, gamertag)| launcher::menu::MenuFriendCard {
+            xuid: xuid.into(),
+            gamertag: gamertag.into(),
+            world_name: "Arena".into(),
+            members: String::new(),
+            max_members: 0,
+        })
+        .collect::<Vec<_>>();
+    menu.catalog.friends.replace(cards.clone());
+    let join = menu
+        .focus_actions()
+        .into_iter()
+        .find(|action| matches!(action, MenuAction::JoinSocialFriend(_)))
+        .unwrap();
+    menu.catalog.friends.replace(Vec::new());
+    menu.activate(join);
+    assert!(menu.take_join_intent().is_none());
+    menu.catalog
+        .friends
+        .replace(cards.into_iter().rev().collect());
+    menu.activate(join);
     assert_eq!(
         menu.take_join_intent().unwrap().address,
         format!("{}2", launcher::menu::FRIEND_ADDRESS_PREFIX),

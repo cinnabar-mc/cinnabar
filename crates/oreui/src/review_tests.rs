@@ -104,7 +104,7 @@ fn review_friend_list_registers_its_full_scroll_extent() {
     });
     assert!(
         hits.iter()
-            .any(|(action, _)| *action == MenuAction::PlayFriend(39))
+            .any(|(action, _)| *action == MenuAction::JoinSocialFriend(39))
     );
 }
 

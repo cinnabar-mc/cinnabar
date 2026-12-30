@@ -420,7 +420,6 @@ impl Screen for OreUiScreen {
                     })?);
                 }
                 MenuScreen::Friends => {
-                    canvas.capture_focus = true;
                     focus = Some(paint_revealing(&mut canvas, scrolls, view, |canvas| {
                         friends::draw(canvas, view, size)
                     })?);

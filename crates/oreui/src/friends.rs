@@ -117,6 +117,10 @@ fn draw_fitted(canvas: &mut Canvas<'_>, view: &MenuView, size: [f32; 2]) -> Resu
         view.field == Some(MenuField::FriendQuery),
         Some(MenuAction::SearchFriends),
     )?;
+    // Header controls share the list's column but must not scroll it on focus.
+    canvas
+        .landmarks
+        .pin(canvas.focus_hits.iter().map(|(action, _)| *action));
     let mut y = field[3] + pad;
     let mut worlds = view.joinable_friend_worlds().peekable();
     if worlds.peek().is_none() {

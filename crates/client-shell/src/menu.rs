@@ -268,7 +268,9 @@ impl MenuRuntime {
         self.nav.visible
             && match self.nav.screen {
                 MenuScreen::Pause | MenuScreen::Death | MenuScreen::Invite => false,
-                MenuScreen::Settings | MenuScreen::DressingRoom => !self.over_world(),
+                MenuScreen::Settings | MenuScreen::DressingRoom | MenuScreen::Friends => {
+                    !self.over_world()
+                }
                 _ => true,
             }
     }
@@ -697,7 +699,7 @@ impl MenuRuntime {
                         .catalog
                         .friends
                         .iter()
-                        .find(|friend| friend.xuid.parse::<u64>() == Ok(xuid))
+                        .find(|friend| friend.social_xuid() == Some(xuid))
                 {
                     self.request_connect(format!(
                         "{}{}",
