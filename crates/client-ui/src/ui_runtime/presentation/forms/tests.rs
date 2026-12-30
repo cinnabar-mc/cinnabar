@@ -347,6 +347,41 @@ fn fallback_buttons_show_every_label_line() {
     assert!(rows.windows(2).all(|pair| pair[1] > pair[0]), "{rows:?}");
 }
 
+// A lower server pack's control addition survives a higher pack replacing the array.
+#[test]
+fn server_form_controls_survive_higher_pack_replacement() {
+    let mut player_runtime = player_state::PlayerState::new(1);
+    let lower = serde_json::json!({
+        "namespace": "server_form",
+        "form_button": {"modifications": [
+            {"array_name": "controls", "operation": "insert_back", "value": [{"low": {"type": "button"}}]}
+        ]},
+    });
+    let higher = serde_json::json!({
+        "namespace": "server_form",
+        "form_button": {"controls": [{"high": {"type": "button"}}]},
+    });
+    let mut presentation = mini_engine_presentation();
+    presentation.set_server_ui_pack(&super::ServerUiPack {
+        ui_layers: vec![
+            vec![("ui/server_form.json".into(), lower.to_string().into_bytes())],
+            vec![(
+                "ui/server_form.json".into(),
+                higher.to_string().into_bytes(),
+            )],
+        ],
+        ..Default::default()
+    });
+    let runtime = super::pack_harness::action_form(&mut player_runtime, "Menu", &["A"]);
+    let identity = runtime.server_forms().active().unwrap().identity;
+    super::pack_harness::render(&mut presentation, &runtime, [1280, 720], 1.0);
+    let frame = presentation
+        .form_engine_frame(identity)
+        .expect("the layered pack renders the form");
+    assert!(frame.hits.iter().any(|hit| hit.name == "high"), "high");
+    assert!(frame.hits.iter().any(|hit| hit.name == "low"), "low");
+}
+
 // Installing and removing a server pack's UI keeps every published frame
 // acceptable to the renderer, which pins the static texture identity and plan.
 #[test]

@@ -219,6 +219,219 @@ fn nested_paths_miss_controls_the_same_layer_inserts() {
     assert_eq!(root(&catalog).children[2].props["alpha"], json!(0.5));
 }
 
+// Modifications accumulate in pack order even when a higher pack replaces the array.
+#[test]
+fn higher_pack_array_replacement_keeps_lower_modifications() {
+    let mut catalog = catalog(json!({
+        "root": {
+            "type": "panel",
+            "controls": [{"base": {"type": "panel"}}],
+            "bindings": [{"binding_name": "#base"}],
+        }
+    }));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"modifications": [
+            {"array_name": "controls", "operation": "insert_back", "value": [{"low": {"type": "panel"}}]},
+            {"array_name": "controls", "operation": "insert_front", "value": [{"second_low": {"type": "panel"}}]},
+            {"array_name": "bindings", "operation": "insert_front", "value": [{"binding_name": "#low"}]},
+        ]}}),
+    );
+    overlay(
+        &mut catalog,
+        &json!({"root": {
+            "controls": [{"high": {"type": "panel"}}],
+            "bindings": [{"binding_name": "#high"}],
+        }}),
+    );
+    assert_eq!(names(root(&catalog)), ["second_low", "high", "low"]);
+    assert_eq!(
+        root(&catalog).props["bindings"],
+        json!([{"binding_name": "#low"}, {"binding_name": "#high"}])
+    );
+}
+
+// A higher key naming the same canonical target replays saved edits once.
+#[test]
+fn duplicate_keys_for_one_target_replay_saved_modifications_once() {
+    let mut catalog = catalog(json!({
+        "root@screen.template": {"type": "panel", "controls": [{"base": {"type": "panel"}}]}
+    }));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"modifications": edit("insert_back", "", json!([{"low": {"type": "panel"}}]))}}),
+    );
+    overlay(
+        &mut catalog,
+        &json!({
+            "root": {"controls": [{"high": {"type": "panel"}}]},
+            "root@screen.template": {"controls": [{"also": {"type": "panel"}}]},
+        }),
+    );
+    assert_eq!(names(root(&catalog)), ["also", "low"]);
+}
+
+// Rebasing a definition forgets modifications saved for the old definition.
+#[test]
+fn rebasing_a_control_discards_its_saved_modifications() {
+    let mut catalog = catalog(json!({
+        "root@screen.base": {"type": "panel", "controls": [{"base": {"type": "panel"}}]}
+    }));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"modifications": edit("insert_back", "", json!([{"low": {"type": "panel"}}]))}}),
+    );
+    overlay(&mut catalog, &json!({"root@screen.new": {"controls": []}}));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"controls": [{"high": {"type": "panel"}}]}}),
+    );
+    assert_eq!(names(root(&catalog)), ["high"]);
+}
+
+// Variable-backed controls are not rebuilt from static saved modifications.
+#[test]
+fn variable_controls_keep_their_reference_instead_of_replaying_saved_modifications() {
+    let mut catalog = catalog(json!({
+        "root": {"type": "panel", "controls": [{"base": {"type": "panel"}}]}
+    }));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"modifications": edit("insert_back", "", json!([{"low": {"type": "panel"}}]))}}),
+    );
+    overlay(&mut catalog, &json!({"root": {"controls": "$children"}}));
+    assert_eq!(root(&catalog).props["controls"], "$children");
+    assert!(root(&catalog).children.is_empty());
+    overlay(
+        &mut catalog,
+        &json!({"root": {"controls": [{"high": {"type": "panel"}}]}}),
+    );
+    assert_eq!(names(root(&catalog)), ["high"]);
+}
+
+// Alias keys sharing a target contribute their authored arrays before replay.
+#[test]
+fn alias_authored_modifications_suppress_lower_replay_for_replaced_array() {
+    let mut catalog = catalog(json!({
+        "root@screen.template": {"type": "panel", "controls": [{"base": {"type": "panel"}}]}
+    }));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"modifications": edit("insert_back", "", json!([{"low": {"type": "panel"}}]))}}),
+    );
+    overlay(
+        &mut catalog,
+        &json!({
+            "root": {"controls": [{"high": {"type": "panel"}}]},
+            "root@screen.template": {
+                "modifications": edit("insert_back", "", json!([{"high_mod": {"type": "panel"}}])),
+            },
+        }),
+    );
+    assert_eq!(names(root(&catalog)), ["high", "high_mod"]);
+}
+
+// Higher pack child properties merge after the lower replay on a replaced controls array.
+#[test]
+fn higher_nested_properties_survive_lower_replacement_replay() {
+    let mut catalog = catalog(json!({
+        "root": {"type": "panel", "controls": [{"first": {"type": "panel"}}]}
+    }));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"modifications": edit("replace", "first", json!([{"first": {"type": "panel"}}]))}}),
+    );
+    overlay(
+        &mut catalog,
+        &json!({
+            "root": {"controls": [{"first": {"type": "panel"}}]},
+            "root/first": {"alpha": 0.5},
+        }),
+    );
+    let first = &root(&catalog).children[0];
+    assert_eq!(first.props["type"], json!("panel"));
+    assert_eq!(first.props["alpha"], json!(0.5));
+}
+
+// A later replacement must not resurrect lower edits retired by an authored replacement.
+#[test]
+fn authored_replacement_retires_lower_history_for_later_layers() {
+    let mut catalog = catalog(json!({
+        "root": {"type": "panel", "controls": [{"base": {"type": "panel"}}]}
+    }));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"modifications": edit("insert_back", "", json!([{"low": {"type": "panel"}}]))}}),
+    );
+    overlay(
+        &mut catalog,
+        &json!({"root": {
+            "controls": [{"high": {"type": "panel"}}],
+            "modifications": edit("insert_back", "", json!([{"high_mod": {"type": "panel"}}])),
+        }}),
+    );
+    overlay(
+        &mut catalog,
+        &json!({"root": {"controls": [{"top": {"type": "panel"}}]}}),
+    );
+    assert_eq!(names(root(&catalog)), ["top", "high_mod"]);
+}
+
+// A parent alias replacement applies before child overrides in the same file.
+#[test]
+fn alias_parent_replacement_precedes_child_override() {
+    let mut catalog = catalog(json!({
+        "root@screen.template": {"type": "panel", "controls": [{"first": {"type": "panel"}}]}
+    }));
+    overlay(
+        &mut catalog,
+        &json!({
+            "root/first": {"alpha": 0.5},
+            "root@screen.template": {"controls": [{"first": {"type": "panel"}}]},
+        }),
+    );
+    let first = &root(&catalog).children[0];
+    assert_eq!(first.props["type"], json!("panel"));
+    assert_eq!(first.props["alpha"], json!(0.5));
+}
+
+// A higher pack that authors modifications for a replaced array starts from its own array.
+#[test]
+fn higher_authored_modifications_replace_lower_replay_for_that_array() {
+    let mut catalog = catalog(json!({
+        "root": {"type": "panel", "controls": [{"base": {"type": "panel"}}]}
+    }));
+    overlay(
+        &mut catalog,
+        &json!({"root": {"modifications": edit("insert_back", "", json!([{"low": {"type": "panel"}}]))}}),
+    );
+    overlay(
+        &mut catalog,
+        &json!({"root": {
+            "controls": [{"high": {"type": "panel"}}],
+            "modifications": edit("insert_back", "", json!([{"high_mod": {"type": "panel"}}])),
+        }}),
+    );
+    assert_eq!(names(root(&catalog)), ["high", "high_mod"]);
+}
+
+// A parent replacing a child discards edits saved for the replaced child.
+#[test]
+fn parent_replacing_a_child_discards_its_saved_modifications() {
+    let mut catalog = nested();
+    overlay(
+        &mut catalog,
+        &json!({
+            "root/first": {"modifications": edit("insert_back", "", json!([{"inner": {"type": "panel"}}]))},
+            "root": {"modifications": edit("replace", "first", json!([{"first": {"type": "image"}}]))},
+        }),
+    );
+    overlay(&mut catalog, &json!({"root/first": {"controls": []}}));
+    let first = &root(&catalog).children[0];
+    assert_eq!(first.props["type"], json!("image"));
+    assert!(first.children.is_empty());
+}
+
 /// The resolved root of a vanilla image under `packs`.
 fn image(vanilla: Value, packs: &[Value]) -> ResolvedControl {
     let mut catalog = catalog(json!({"root": vanilla}));
