@@ -3,8 +3,12 @@
 use std::num::NonZeroU32;
 
 mod device;
+#[cfg(windows)]
+mod direct_display;
 mod guarded;
 mod selection;
+#[cfg(windows)]
+mod windows_output;
 pub(crate) use guarded::RendererSelection;
 
 use bevy::{
@@ -19,6 +23,8 @@ pub(super) fn primary_window(
     present_mode: PresentMode,
     frame_latency: NonZeroU32,
 ) -> Window {
+    #[cfg(windows)]
+    windows_output::configure();
     Window {
         title,
         present_mode,
@@ -138,7 +144,6 @@ mod tests {
 
     #[test]
     fn primary_window_requests_the_vsync_frame_latency() {
-        // Windows request FIFO until the surface is probed, whatever VSync choice they serve.
         for vsync in [true, false] {
             let latency = render::frame_latency_for_vsync(vsync);
             let window = primary_window(String::new(), PresentMode::Fifo, latency);
