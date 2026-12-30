@@ -102,3 +102,24 @@ fn custom_use_creative_destroy_permission_tracks_selected_registry_entry() {
         assert!(super::can_destroy_in_creative(ledger, 0));
     }
 }
+
+#[test]
+fn held_verification_rechecks_shape_digest_and_replaced_bytes() {
+    let mut stack = protocol::NetworkItemStack {
+        network_id: 7,
+        count: 1,
+        stack_network_id: 41,
+        ..protocol::NetworkItemStack::empty()
+    };
+    let first = super::verified_item(&stack).unwrap();
+    assert_eq!(super::verified_item(&stack), Some(first));
+    stack.count = 0;
+    assert!(super::verified_item(&stack).is_none());
+    stack.count = 2;
+    assert_eq!(super::verified_item(&stack).unwrap().count(), 2);
+    stack.nbt_digest[0] ^= 1;
+    assert!(super::verified_item(&stack).is_none());
+    stack.nbt_digest[0] ^= 1;
+    stack.extra_data = [1].into();
+    assert!(super::verified_item(&stack).is_none());
+}

@@ -2,6 +2,34 @@
 
 use super::*;
 
+/// Only the world keeps frame replay. A matching menu sample validates paper-doll composition.
+pub(super) enum Output<'a> {
+    Full,
+    Menu(&'a mut Option<pose::PoseBuffer>),
+    PaperDoll(Option<&'a [pose::LocalDelta]>),
+}
+
+impl Output<'_> {
+    /// A different pose still needs composition to reject invalid transforms.
+    pub(super) fn compose(
+        &self,
+        state: &ActorRigState,
+        local: &[pose::LocalDelta],
+    ) -> Result<Vec<BoneTransform>, EvalError> {
+        if let Self::PaperDoll(Some(menu)) = self
+            && menu.len() == local.len()
+            && menu.iter().zip(local).all(|(a, b)| a.same_bits(*b))
+        {
+            return Ok(Vec::new());
+        }
+        let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];
+        state
+            .compose_into(local, &mut pose)
+            .ok_or(EvalError::Invalid)?;
+        Ok(pose)
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct UiAnimationState {
     controllers: Vec<ControllerState>,
@@ -44,6 +72,7 @@ pub(super) fn evaluate(
     tick: u64,
     budget: &mut EvalBudget<'_>,
     advance_clocks: bool,
+    output: Output<'_>,
 ) {
     let existing = if context.is_paperdoll {
         state.paper_doll_animation.take()
@@ -96,6 +125,7 @@ pub(super) fn evaluate(
             EvaluationPass::Replay
         },
         None,
+        output,
     );
     let pose = match result {
         Ok(mut evaluated) => {

@@ -36,6 +36,63 @@ fn control(nodes: Vec<AnimNode>, heads: Vec<usize>) -> Arc<ControlAnims> {
 }
 
 #[test]
+fn replay_keeps_a_destroyed_root_only_while_its_screen_is_present() {
+    let mut wait = node("wait", 0.0, 0.0);
+    wait.destroy_at_end = Some("root".into());
+    let anim = control(vec![wait], vec![0]);
+    let mut animator = Animator::new();
+    animator.sample(&anim, 0.0, None);
+    animator.sample(&anim, 1.0, None);
+    animator.end_frame();
+    animator.record();
+    assert!(animator.hides("/root/child", None));
+    let record = animator.finish_record();
+    animator.end_frame();
+    for now in [2.0, 3.0, 4.0] {
+        assert!(animator.can_replay(&record));
+        assert!(animator.replay(&record, now));
+        animator.end_frame();
+        assert!(animator.is_destroyed("/root"));
+    }
+    animator.end_frame();
+    assert!(!animator.is_destroyed("/root"));
+    assert!(!animator.can_replay(&record));
+}
+
+#[test]
+fn a_partial_settled_replay_retires_the_missing_screen_and_resumes_at_the_last_clock() {
+    let mut animator = Animator::new();
+    let first = control(vec![entrance()], vec![0]);
+    let mut second = control(vec![entrance()], vec![0]);
+    Arc::make_mut(&mut second).key = "/second".into();
+    let [a, b] = [&first, &second].map(|control| {
+        animator.record();
+        animator.sample(control, 0.0, None);
+        animator.finish_record()
+    });
+    animator.end_frame();
+    for now in [1.0, 2.0, 12.0] {
+        for record in [&a, &b] {
+            assert!(animator.can_replay(record));
+            assert!(animator.replay(record, now));
+        }
+        animator.end_frame();
+    }
+    assert!(animator.replay(&a, 13.0));
+    animator.end_frame();
+    assert!(!animator.can_replay(&b));
+    animator.fire("screen.entrance_push");
+    let written = animator.sample(&first, 13.25, None);
+    assert_eq!(written.offset, Some([30.0, 0.0]));
+    assert!(animator.take_events().is_empty());
+    animator.sample(&first, 14.0, None);
+    assert_eq!(
+        animator.take_events(),
+        vec![AnimEvent::End("entered".into())]
+    );
+}
+
+#[test]
 fn layout_sample_identifies_the_last_write_when_a_chain_yields() {
     let count = MAX_LINKS_PER_TICK + 2;
     let nodes = (0..count)

@@ -382,13 +382,16 @@ impl UiPresentationRuntime {
 
     /// Whether the last build's HUD paints, painted again at `now_millis`, would step their
     /// hunger rows and vignette without drawing them differently.
-    pub(in super::super) fn native_hud_holds(&self, now_millis: u64) -> bool {
+    pub(in super::super) fn native_hud_holds(&mut self, now_millis: u64) -> bool {
         let [hud, crosshair] = self.hud.hud_painted;
-        let hud_holds = || {
-            let light = self.next_vignette(now_millis).map(|(_, light)| light);
-            self.screens.hud.native_paint_holds(false, light)
-        };
-        (!hud || hud_holds()) && (!crosshair || self.screens.hud.native_paint_holds(true, None))
+        let next = hud.then(|| self.next_vignette(now_millis)).flatten();
+        self.hud.hud_renderers[0].predicted_light = next.map(|(light, _)| light);
+        (!hud
+            || self
+                .screens
+                .hud
+                .native_paint_holds(false, next.map(|(_, value)| value)))
+            && (!crosshair || self.screens.hud.native_paint_holds(true, None))
     }
 
     /// Whether the last build kept each HUD paint to repeat; one drawing an animation that changes
@@ -438,19 +441,15 @@ impl UiPresentationRuntime {
         true
     }
 
-    /// Advances per-frame HUD renderers (hunger and vignette) for a frame at `now_millis` that is
-    /// repeated rather than built; call only once [`Self::hud_animations_hold`] succeeded and no
-    /// build will follow.
-    pub(in super::super) fn finish_repeated_hud_paints(&mut self, now_millis: u64) {
-        let painted = [false, true].map(|crosshair| self.hud.hud_painted[usize::from(crosshair)]);
+    /// Commit the native updates predicted for this repeat after replay succeeds.
+    pub(in super::super) fn finish_repeated_hud_paints(&mut self) {
+        let painted = self.hud.hud_painted;
         for crosshair in [false, true] {
             if painted[usize::from(crosshair)] {
                 self.screens.hud.repeat_settled_hunger(crosshair);
             }
         }
-        if painted[0]
-            && let Some((light, _)) = self.next_vignette(now_millis)
-        {
+        if let Some(light) = self.hud.hud_renderers[0].predicted_light.take() {
             self.hud.hud_vignette = light;
         }
     }
@@ -460,6 +459,7 @@ impl UiPresentationRuntime {
 /// player renderer asked for, so an unchanged paint can be reused.
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct HudRendererInputs {
+    predicted_light: Option<VignetteLight>,
     preview: Option<ui::IconRef>,
     pub(in crate::ui_runtime::presentation) pair:
         Option<super::super::player_preview::fitting::OrbitBounds>,

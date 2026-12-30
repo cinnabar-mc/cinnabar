@@ -50,6 +50,7 @@ impl ActorAnimationStore {
             &mut budget,
             EvaluationPass::Replay,
             None,
+            hud::Output::Full,
         )
         .ok()?;
         Some(ActorPortraitPose {

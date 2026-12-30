@@ -121,6 +121,7 @@ impl Component {
                         key.to_owned(),
                         DestroyedRoot {
                             met: true,
+                            first_replay: 0,
                             clock: self.anims.clock.clone(),
                             fallback_born: self.anims.born,
                             born: self.born,

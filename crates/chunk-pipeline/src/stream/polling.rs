@@ -75,7 +75,19 @@ impl WorldStream {
         let commit_steps = self.budget.commit_steps;
         let maintenance_items = self.budget.maintenance_items;
         self.budget.service_item_max = Duration::ZERO;
-        let frame_deadline = self.begin_poll_work(Instant::now());
+        let started = Instant::now();
+        let frame_deadline = self.begin_poll_work(started);
+        let intake_deadline = self.budget.poll_deadline;
+        // Keep the service slice and the authority deadline intact. Foreground removals,
+        // detail transitions, light and mesh scheduling share one presentation deadline.
+        let frame_deadline =
+            if self.budget.service_yield.is_none() && !self.priority.startup_priority {
+                frame_deadline.min(started + self.budget.presentation_budget)
+            } else {
+                frame_deadline
+            };
+        let maintenance_deadline = intake_deadline.map(|deadline| deadline.min(frame_deadline));
+        self.budget.poll_deadline = maintenance_deadline;
         let mut report = WorldStreamPoll::default();
         // Ready zero-byte work needs no decode, lighting or geometry scheduler pass.
         let removal_budget = self
@@ -88,9 +100,12 @@ impl WorldStream {
         let early_removals =
             self.dispatch_mesh_removals(self.scheduler_view(camera_position), removal_budget);
         // Retention preceded every commit still to come, and shares their deadline.
+        self.budget.poll_deadline = intake_deadline;
         self.apply_due_chunk_retention();
         if !self.retention.retention_due && !self.service_yield_requested() {
+            self.budget.poll_deadline = maintenance_deadline;
             self.reevaluate_full_detail();
+            self.budget.poll_deadline = intake_deadline;
         }
         if self.retention.retention_due || self.service_yield_requested() {
             return self.finish_poll(report, commit_steps, mesh_changes_queued, maintenance_items);
@@ -98,7 +113,6 @@ impl WorldStream {
         if camera_position.iter().all(|value| value.is_finite()) {
             self.priority.last_camera_position = camera_position;
         }
-        let intake_deadline = self.budget.poll_deadline;
         let workers_first = std::mem::replace(&mut self.budget.worker_service_due, true);
         if !workers_first && !self.poll_intake(&mut report) {
             return self.finish_poll(report, commit_steps, mesh_changes_queued, maintenance_items);

@@ -562,8 +562,8 @@ fn palette_scans_leave_particle_paths_unchanged() {
     }
 }
 
-#[test]
-fn particle_light_revisions_survive_column_collisions_and_revisits() {
+/// A single loaded section at negative horizontal coordinates.
+fn particle_stream_with_section() -> (WorldStream, SubChunkKey) {
     let mut stream = WorldStream::new(protocol::WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 1,
@@ -579,6 +579,31 @@ fn particle_light_revisions_survive_column_collisions_and_revisits() {
         meshing::ChunkMesh::default(),
         meshing::PackedBiomeRecord::fallback(),
     )]);
+    (stream, key)
+}
+
+#[test]
+fn ambient_reads_match_palette_across_section_collisions_and_revisits() {
+    let (stream, _) = particle_stream_with_section();
+    let registry = CollisionRegistry::new();
+    let world = StreamParticleWorld::new(&stream, &registry, None);
+    let mut lookup = world.ambient_lookup();
+    for block in [
+        [-1, 64, -1],
+        [-16, 79, -16],
+        [16, 64, -1],
+        [17, 65, -2],
+        [-1, 64, -1],
+        [-1, 96, -1],
+        [-1, 64, -1],
+    ] {
+        assert_eq!(lookup(block), world.block_runtime_id(block));
+    }
+}
+
+#[test]
+fn particle_light_revisions_survive_column_collisions_and_revisits() {
+    let (stream, key) = particle_stream_with_section();
     let registry = CollisionRegistry::new();
     let world = StreamParticleWorld::new(&stream, &registry, None);
     let (session, epoch) = stream.terrain_generation();

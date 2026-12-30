@@ -623,3 +623,22 @@ fn expired_poll_retires_one_complete_light_column() {
     assert_eq!(stream.lighting.in_flight_batches.len(), 1);
     assert!(stream.lighting.jobs.in_flight.contains_key(&next));
 }
+
+/// A spent preparation slice starts one section and preserves the rest for later solves.
+#[test]
+fn expired_light_preparation_resumes_the_lower_sections() {
+    let mut stream = light_scheduler::lit_stream(1);
+    let keys = [0, 1, 2].map(|y| SubChunkKey::new(1, 0, y, 0));
+    for key in keys {
+        stream.record_known_air(key);
+    }
+    stream.mark_light_changed_sources(keys);
+    stream.budget.poll_deadline = Some(Instant::now());
+    assert_eq!(stream.dispatch_light_jobs([8.0; 3], 1), 1);
+    assert!(stream.lighting.jobs.in_flight.contains_key(&keys[2]));
+    assert!(stream.lighting.jobs.pending.contains_key(&keys[0]));
+    assert!(stream.lighting.jobs.pending.contains_key(&keys[1]));
+    stream.budget.poll_deadline = None;
+    light_scheduler::settle_light(&mut stream, [8.0; 3]);
+    assert!(keys.into_iter().all(|key| stream.light_is_current(key)));
+}

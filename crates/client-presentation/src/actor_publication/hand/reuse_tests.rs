@@ -253,10 +253,9 @@ fn a_live_combat_profile_switch_replaces_the_kept_hand() {
     assert_eq!(rig.completed_tick, tick, "no actor tick separates them");
 }
 
-/// While the arm swings across ticks its phases move with the frame fraction, so no source is
-/// kept; the debug rebuild checks the frames that do reuse one.
+/// A swing crossing tick revisions must republish even when the rest arm is unchanged.
 #[test]
-fn swinging_arm_is_rebuilt_every_frame() {
+fn swinging_arm_is_rebuilt_across_ticks() {
     let mut frames = Frames::new(None);
     frames.frame(7, None);
     frames.frame(7, None);
@@ -280,9 +279,30 @@ fn swinging_arm_is_rebuilt_every_frame() {
     assert_eq!(frames.kept(), kept, "a moving swing republishes");
 }
 
+/// Debug readiness compares each retained mesh, atlas and sampled placement with a fresh draw.
+#[test]
+fn ordinary_swords_reuse_their_artwork_in_both_modes() {
+    for java in [false, true] {
+        let mut frames = Frames::new(Some("minecraft:diamond_sword"));
+        let mut user = ui::UserSettings::default();
+        user.gameplay.default_perspective = semantic_input::PerspectiveMode::FirstPerson;
+        user.video.java_animations = java;
+        frames
+            .world
+            .resource_mut::<crate::camera::CameraSettingsAuthority>()
+            .replace(2, &user)
+            .unwrap();
+        for millis in [7, 3, 11, 4] {
+            frames.frame(millis, None);
+        }
+        assert!(frames.drawn());
+        assert!(frames.reuses() > 0, "java={java}");
+    }
+}
+
 /// A held item's source samples the native parent pose at the frame fraction and is rebuilt.
 #[test]
-fn held_items_are_rebuilt_every_frame() {
+fn authored_shields_are_rebuilt_every_frame() {
     let mut frames = Frames::new(Some("minecraft:shield"));
     for millis in [7, 3, 11] {
         frames.frame(millis, None);
@@ -468,7 +488,15 @@ fn artwork_edited_in_place_is_republished() {
     let kept = frames.kept();
     let mut scene = frames.world.resource_mut::<render_scene::HandRigScene>();
     let before = scene.publication();
-    scene.set_map_background(None);
+    assert!(scene.frame().unwrap().item_atlases[2].is_none());
+    scene.set_map_background(Some(HandItemAtlas {
+        animation: None,
+        width: 1,
+        height: 1,
+        layers: 1,
+        rgba8: Arc::<[u8]>::from([255; 4]).into(),
+    }));
+    assert!(scene.frame().unwrap().item_atlases[2].is_some());
     assert_ne!(scene.publication(), before, "an edit advances the token");
     frames.frame(7, None);
     assert_eq!(frames.kept(), kept, "the edited frame is republished");
@@ -477,8 +505,8 @@ fn artwork_edited_in_place_is_republished() {
             .world
             .resource::<render_scene::HandRigScene>()
             .frame()
-            .is_some_and(|frame| frame.item_atlases[2].is_some()),
-        "republishing restores the map background"
+            .is_some_and(|frame| frame.item_atlases[2].is_none()),
+        "republishing removes the unrelated background"
     );
 }
 
@@ -524,6 +552,7 @@ fn a_swinging_hand_is_sampled_once_and_draws_the_same() {
     for (main, visuals, posed) in [
         (None, Modern, true),
         (None, Legacy112, false),
+        (Some("minecraft:diamond_sword"), Legacy112, false),
         (Some("minecraft:bow"), Legacy112, true),
         (Some("minecraft:shield"), Legacy112, true),
         (Some(assets::facts::FILLED_MAP_IDENTIFIER), Legacy112, true),

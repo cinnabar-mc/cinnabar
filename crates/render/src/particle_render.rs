@@ -547,6 +547,9 @@ fn queue_particles(
     for draws in pending.0.values_mut() {
         draws.clear_frame();
     }
+    if frame.opaque.is_empty() && frame.blend.is_empty() && frame.add.is_empty() {
+        return;
+    }
     let functions = draw_functions.read();
     let draws = [
         functions.id::<DrawParticles<{ ParticleMode::Opaque as u8 }>>(),

@@ -584,6 +584,11 @@ impl WorldAuthority {
     ) -> Option<crate::ActorPresentationRevision> {
         self.actors.presentation_revision(runtime_id)
     }
+    /// Process-unique aggregate revision stamped whenever any tracked actor is inserted,
+    /// removed, cleared, or mutated in this store.
+    pub fn actor_store_revision(&self) -> u64 {
+        self.actors.store_revision()
+    }
     /// Advances whenever the camera rotation or position that actor frame samples read changes.
     pub fn actor_view_revision(&self) -> u64 {
         self.actors.view_revision()

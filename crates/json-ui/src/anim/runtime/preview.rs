@@ -37,13 +37,23 @@ impl Animator {
             fired: self.fired.clone(),
             ..Self::default()
         };
+        for removed in preview.destroyed.values_mut() {
+            if let (Some(_), met) = self.settled.visit(removed.first_replay) {
+                removed.met = met;
+            }
+        }
         for anim in nodes.into_iter().filter_map(|node| node.anim.as_deref()) {
             for control in anim.controls() {
                 let key = &control.key;
                 if !preview.components.contains_key(key)
                     && let Some(component) = self.components.get(key)
                 {
-                    preview.components.insert(key.clone(), component.clone());
+                    let mut component = component.clone();
+                    if let (Some(last), touched) = self.settled.visit(component.first_replay) {
+                        component.last = last;
+                        component.touched = touched;
+                    }
+                    preview.components.insert(key.clone(), component);
                 }
             }
         }

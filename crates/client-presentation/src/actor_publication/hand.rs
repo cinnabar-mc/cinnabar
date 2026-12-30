@@ -793,6 +793,20 @@ pub(super) fn source(
     Some(source)
 }
 
+/// Samples the acting hand from the local use clock and the rig's independent swing clock.
+pub(super) fn native_progress(
+    inputs: &HandInputs<'_>,
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+) -> FirstPersonHand {
+    let main_consume = inputs.consumption_for(false);
+    let mut hand = hand_progress(rig.hand, main_consume, inputs.alpha);
+    let alpha = rig.java.local_swing_alpha.unwrap_or(inputs.alpha);
+    hand.swing = hand_progress(rig.hand, None, alpha).swing;
+    hand.consume = local_consume(inputs.item_animation.as_ref(), main_consume).or(hand.consume);
+    hand.aspect = inputs.aspect;
+    hand
+}
+
 /// Selects artwork before applying the owner's independent body and held-item visibility.
 fn unmasked_source(
     inputs: HandInputs<'_>,
@@ -815,12 +829,7 @@ fn unmasked_source(
     {
         return Some(source);
     }
-    let main_consume = inputs.consumption_for(false);
-    let mut hand = hand_progress(rig.hand, main_consume, inputs.alpha);
-    let alpha = rig.java.local_swing_alpha.unwrap_or(inputs.alpha);
-    hand.swing = hand_progress(rig.hand, None, alpha).swing;
-    hand.consume = local_consume(inputs.item_animation.as_ref(), main_consume).or(hand.consume);
-    hand.aspect = inputs.aspect;
+    let mut hand = native_progress(&inputs, &rig);
     let rendered = ActorEquipmentInput {
         main: cache
             .native_displayed_main(rig.main_hand_equipped, inputs.equipment_input.main.as_ref()),

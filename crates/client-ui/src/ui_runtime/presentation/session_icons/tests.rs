@@ -1,5 +1,27 @@
 use {super::*, ui::IconRef};
 
+#[test]
+fn pending_icon_work_wakes_only_for_a_result_or_disconnect() {
+    for send in [false, true] {
+        let (sender, done) = crossbeam_channel::bounded(1);
+        let mut page = SessionIconPage {
+            packing: Some(Packing {
+                source: Arc::default(),
+                done,
+                ready: std::task::Poll::Pending,
+            }),
+            ..Default::default()
+        };
+        assert!(!page.packing_ready());
+        if send {
+            sender.send(None).unwrap();
+            assert!(page.packing_ready());
+        }
+        drop(sender);
+        assert!(page.packing_ready());
+    }
+}
+
 /// Distinct colored variants let packing tests detect accidental key collapse.
 fn sprite(metadata: u32) -> SessionIcon {
     SessionIcon {

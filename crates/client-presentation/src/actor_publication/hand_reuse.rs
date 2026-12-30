@@ -1,11 +1,10 @@
-//! Reuses the previous frame's first-person source while nothing it reads has changed.
-//!
-//! The source depends on the local actor and rig, the canonical body presentation, the
-//! displayed stacks, the session's artwork and equipment, and the frame fraction. Revisions fence
-//! the actor and rig, the other inputs are compared, and a source is only kept across frames when
-//! the frame fraction cannot reach it: an empty bare arm whose swing and equip are not moving and
-//! whose visibility gates read no frame, camera or swing input.
-use super::hand::HandSource;
+//! Retains camera-space artwork while sampling the hand's own movement clocks.
+use super::{
+    EquipmentRuntime,
+    hand::{self, HandInputs, HandSource},
+    java,
+};
+use crate::presentation::equipment::WornItem;
 use crate::presentation::{actors::ActorRigPresentation, equipment::ActorEquipmentInput};
 use chunk_pipeline::WorldStream;
 
@@ -16,7 +15,9 @@ type AnimationKey = (u32, Option<u32>, u32, bool, bool, Option<(u32, bool)>);
 pub(super) struct ReuseKey {
     revision: client_world::ActorPresentationRevision,
     presentation: ActorRigPresentation,
-    hands_empty: bool,
+    main: Option<WornItem>,
+    off: Option<WornItem>,
+    pub(super) dynamic: bool,
     hand_use: (Option<u32>, Option<AnimationKey>),
     aspect: u32,
     java_mode: bool,
@@ -31,7 +32,9 @@ impl PartialEq for ReuseKey {
         let Self {
             revision,
             presentation,
-            hands_empty,
+            main,
+            off,
+            dynamic,
             hand_use,
             aspect,
             java_mode,
@@ -39,13 +42,22 @@ impl PartialEq for ReuseKey {
             session,
         } = self;
         *revision == other.revision
-            && *hands_empty == other.hands_empty
+            && *main == other.main
+            && *off == other.off
+            && *dynamic == other.dynamic
             && *hand_use == other.hand_use
             && *aspect == other.aspect
             && *java_mode == other.java_mode
             && *positive_fraction == other.positive_fraction
             && *session == other.session
-            && same_presentation(presentation, &other.presentation)
+            && if main.is_some() {
+                // Ordinary meshes copy the body's frame placement again on each sample.
+                presentation.submission.input.rig == other.presentation.submission.input.rig
+                    && presentation.submission.route == other.presentation.submission.route
+                    && presentation.skin_rgba8 == other.presentation.skin_rgba8
+            } else {
+                same_presentation(presentation, &other.presentation)
+            }
     }
 }
 
@@ -124,16 +136,35 @@ impl ReuseKey {
         ),
         (alpha, aspect, java_mode, session): (f32, f32, bool, u64),
     ) -> Option<Self> {
-        // `reusable` rejects Java mode and held items, so they skip the lookup and clone.
-        let hands_empty = equipment.main.is_none() && equipment.off.is_none();
-        if java_mode || !hands_empty {
+        let runtime_id = presentation.submission.input.identity.runtime_id;
+        let rig = stream.authority().actor_rig(runtime_id)?;
+        if rig.held_item_scale.is_some()
+            || rig.render.iter().any(|layer| layer.pack)
+            || (java_mode && render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0)))
+            || (equipment.off.is_some() && (equipment.main.is_none() || consume_ticks.is_some()))
+        {
             return None;
         }
-        let runtime_id = presentation.submission.input.identity.runtime_id;
+        let main = equipment.main.as_ref();
+        let adopted = if java_mode {
+            match (main, rig.java_equipped) {
+                (Some(item), Some(held)) => java::is_held(item, held),
+                (None, None) => true,
+                _ => false,
+            }
+        } else {
+            rig.main_hand_equipped == main.map(|item| item.identifier.as_ref())
+        };
+        if !adopted {
+            return None;
+        }
+        let dynamic = main.is_some() || java_mode || rig.hand[0] != rig.hand[1];
         Some(Self {
             revision: stream.authority().actor_presentation_revision(runtime_id)?,
             presentation: presentation.clone(),
-            hands_empty,
+            main: equipment.main.clone(),
+            off: equipment.off.clone(),
+            dynamic,
             hand_use: (
                 consume_ticks,
                 item_animation.map(|input| {
@@ -154,22 +185,110 @@ impl ReuseKey {
         })
     }
 
-    /// Whether `source`, freshly built from these inputs, reads nothing that changes between
-    /// frames with an equal key: no held item or map, the bare legacy arm, a still swing and
-    /// equip, and visibility gates independent of the frame fraction and camera. A pack's
-    /// controllers may hide any bone by either.
-    pub(super) fn reusable(&self, stream: &WorldStream, source: &HandSource) -> bool {
+    /// Retain only adopted, camera-placed layers with no authored selection or sampled parent.
+    pub(super) fn reusable(
+        &self,
+        stream: &WorldStream,
+        source: &HandSource,
+        equipment: &EquipmentRuntime,
+    ) -> bool {
+        !source.draws_models()
+            && source.skins.is_empty()
+            && (self.main.is_some() && source.body.is_none()
+                || self.main.is_none() && source.body_camera.is_some())
+            && [self.main.as_ref(), self.off.as_ref()]
+                .into_iter()
+                .zip(&source.items)
+                .all(|(item, layer)| match (item, layer) {
+                    (None, None) => true,
+                    (Some(item), Some((layer, _))) => {
+                        layer.ordinary_block.is_some()
+                            && item.identifier.as_ref() != assets::facts::FILLED_MAP_IDENTIFIER
+                            && item.identifier.as_ref()
+                                != assets::facts::VanillaItem::Shield.identifier()
+                            && item.trim.is_none()
+                            && item.shield_pattern.is_none()
+                            && equipment.draws_in_camera_space(item)
+                            && !equipment.uses_native_item_mesh(&item.identifier, true)
+                    }
+                    _ => false,
+                })
+            && (self.main.is_some() || !self.needs_visibility(stream))
+    }
+
+    /// Frame-dependent gates are sampled again even when the item artwork can be retained.
+    pub(super) fn needs_visibility(&self, stream: &WorldStream) -> bool {
+        stream
+            .authority()
+            .actor_visibility_reads_frame(self.presentation.submission.input.identity.runtime_id)
+    }
+
+    /// Resamples the camera stack only. The key fences mesh, scale, material and skin changes.
+    fn refresh(
+        &self,
+        source: &mut HandSource,
+        inputs: &HandInputs<'_>,
+        equipment: &mut EquipmentRuntime,
+    ) -> Option<()> {
         let runtime_id = self.presentation.submission.input.identity.runtime_id;
-        self.hands_empty
-            && !self.java_mode
-            && source.items.iter().all(Option::is_none)
-            && source.maps.paper.iter().all(Option::is_none)
-            && !source.draws_models()
-            && source.body_camera.is_some()
-            && stream.authority().actor_rig(runtime_id).is_some_and(|rig| {
-                rig.hand[0] == rig.hand[1] && !rig.render.iter().any(|layer| layer.pack)
-            })
-            && !stream.authority().actor_visibility_reads_frame(runtime_id)
+        let authority = inputs.stream.authority();
+        let rig = authority.actor_rig(runtime_id)?;
+        let actor = authority.actor(runtime_id)?;
+        if self.main.is_some() {
+            source.presentation = inputs.presentation.clone();
+            let body = &source.presentation.submission;
+            for (layer, _) in source.items.iter_mut().flatten() {
+                let draw = &mut layer.presentation.submission;
+                draw.world_from_actor = body.world_from_actor;
+                draw.position_remainder = body.position_remainder;
+                draw.culling_bounds = body.culling_bounds;
+                draw.light = body.light;
+            }
+        }
+        if self.java_mode {
+            let name = self.main.as_ref().map(|item| item.identifier.as_ref());
+            let hand = java::first_person_hand(
+                &rig,
+                name,
+                name,
+                inputs.consumption_for(false),
+                inputs.alpha,
+                inputs.item_animation.as_ref(),
+                actor.is_using_item(),
+            );
+            if let Some(item) = &self.main {
+                let (layer, _) = source.items[0].as_mut()?;
+                let camera =
+                    EquipmentRuntime::java_item_camera(hand, layer.ordinary_block?, item, 1.0);
+                layer.java_camera = camera.is_finite().then_some(camera);
+            } else {
+                source.body_camera = Some(render_model::java_animation::first_person_arm(
+                    hand.swing, hand.equip,
+                ));
+            }
+        } else {
+            let hand = hand::native_progress(inputs, &rig);
+            if let Some(item) = &self.main {
+                let (layer, _) = source.items[0].as_mut()?;
+                let profile = if rig.animation_variables.uses_legacy_hand(actor) {
+                    render_api::CombatVisuals::Legacy112
+                } else {
+                    render_api::CombatVisuals::Modern
+                };
+                equipment.update_main_pose(
+                    &inputs.presentation.submission,
+                    item,
+                    hand,
+                    profile,
+                    layer,
+                )?;
+            } else {
+                source.body_camera = Some(render_model::legacy_combat::legacy_first_person_arm(
+                    hand.swing, hand.equip,
+                ));
+            }
+        }
+        Some(())
     }
 }
 
@@ -202,13 +321,34 @@ pub(super) struct HandReuse {
 }
 
 impl HandReuse {
+    /// The last registered skin is a hint. The slot owner verifies its current digest.
+    pub(super) fn skin_rig(&self) -> Option<render_model::EntityRigId> {
+        Some(self.retained.as_ref()?.0.presentation.submission.input.rig)
+    }
+
     /// Takes the retained source when it was built from `key`, with this frame's hand motion.
-    pub(super) fn take(&mut self, key: &ReuseKey, motion: bevy::math::Mat4) -> Option<HandSource> {
+    pub(super) fn take(
+        &mut self,
+        key: &ReuseKey,
+        inputs: &HandInputs<'_>,
+        equipment: &mut EquipmentRuntime,
+        pose: &mut hand::NativePoseCache,
+    ) -> Option<HandSource> {
         let (retained, source) = self.retained.take()?;
-        if retained != *key {
+        if retained != *key
+            || (key.main.is_some()
+                && key.needs_visibility(inputs.stream)
+                && pose.visibility(inputs, true) != Some(source.visibility))
+        {
             return None;
         }
-        let source = HandSource { motion, ..source };
+        let mut source = HandSource {
+            motion: inputs.motion,
+            ..source
+        };
+        if key.dynamic {
+            key.refresh(&mut source, inputs, equipment)?;
+        }
         #[cfg(test)]
         {
             self.reuses += 1;
@@ -249,7 +389,22 @@ pub(super) fn same_output(reused: &HandSource, fresh: &HandSource) -> bool {
         && reused.visibility == fresh.visibility
         && reused.body == fresh.body
         && reused.skins == fresh.skins
-        && reused.items.iter().chain(&fresh.items).all(Option::is_none)
+        && reused.hides_empty_hand == fresh.hides_empty_hand
+        && reused.hidden_items == fresh.hidden_items
+        && reused
+            .items
+            .iter()
+            .zip(&fresh.items)
+            .all(|(left, right)| match (left, right) {
+                (None, None) => true,
+                (Some((a, x)), Some((b, y))) => {
+                    a == b
+                        && (x.width, x.height, x.layers) == (y.width, y.height, y.layers)
+                        && x.rgba8 == y.rgba8
+                        && x.animation == y.animation
+                }
+                _ => false,
+            })
         && reused.maps.paper == fresh.maps.paper
         && reused.models == fresh.models
         && reused.held_models == fresh.held_models

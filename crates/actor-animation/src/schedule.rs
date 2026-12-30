@@ -743,6 +743,7 @@ fn evaluate_job(
         &mut budget,
         pass,
         None,
+        hud::Output::Full,
     );
     if catalogs.exempt == Some(actor.runtime_id()) {
         // A refresh replays UI inputs that already hold this tick's world writes.
@@ -751,11 +752,12 @@ fn evaluate_job(
             .ok()
             .filter(|_| !job.refresh_view)
             .map(|world| &world.variables);
-        let ui_context = ActorTickContext {
+        let mut ui_context = ActorTickContext {
             is_local_first_person: false,
             is_in_ui: true,
             ..context.clone()
         };
+        let mut menu = None;
         hud::evaluate(
             assets,
             layout,
@@ -766,24 +768,22 @@ fn evaluate_job(
             catalogs.tick,
             &mut budget,
             !job.refresh_view,
+            hud::Output::Menu(&mut menu),
         );
         // HUD paper dolls share the level view, unlike actors drawn inside a menu.
-        let paper_doll_context = ActorTickContext {
-            is_local_first_person: false,
-            is_in_ui: false,
-            is_paperdoll: true,
-            ..context.clone()
-        };
+        ui_context.is_in_ui = false;
+        ui_context.is_paperdoll = true;
         hud::evaluate(
             assets,
             layout,
             state,
             world,
             actor,
-            &paper_doll_context,
+            &ui_context,
             catalogs.tick,
             &mut budget,
             !job.refresh_view,
+            hud::Output::PaperDoll(menu.as_deref()),
         );
     } else {
         state.ui_pose = None;

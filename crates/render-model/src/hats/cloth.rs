@@ -175,7 +175,7 @@ impl ClothRig {
 }
 
 /// A conservative animated body box in world coordinates; cloth cannot enter its interior.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Collider {
     world: Mat4,
     inverse: Mat4,
@@ -332,6 +332,14 @@ impl Collider {
     }
 }
 
+/// The rigid endpoints and contacts that produced the last particle transforms.
+struct FittedPose {
+    item: Item,
+    bases: [Arc<[RenderBoneTransform]>; 2],
+    world: Mat4,
+    output: ClothPose,
+}
+
 /// One actor's cloth history; immutable catalog geometry remains shared between all actors.
 #[derive(Default)]
 pub struct ClothState {
@@ -349,6 +357,8 @@ pub struct ClothState {
     fitting: Option<DepthFit>,
     fitted_actor: Option<[[f32; 4]; 3]>,
     retain_fitting: bool,
+    fitted_pose: Option<FittedPose>,
+    contacts: Vec<Collider>,
 }
 
 impl ClothState {
@@ -422,8 +432,7 @@ impl ClothState {
         let rows = world.transpose().to_cols_array_2d();
         let fitted_actor = [rows[0], rows[1], rows[2]];
         self.fitted_actor = Some(fitted_actor);
-        let inverse = world.inverse();
-        let mut poses = bases.map(|base| base.to_vec());
+
         let roots = original_roots;
         let sampled =
             crate::actor::sampled_bone_offset([0.0; 3], roots[0], roots[1], fitted_actor, alpha)?;
@@ -454,6 +463,30 @@ impl ClothState {
             let mut offset = *rest - pivot;
             offset.x *= 0.89;
             *pin = transform.transform_point3(offset);
+        }
+        let delta = if delta.is_finite() {
+            delta.clamp(0.0, 0.05)
+        } else {
+            0.0
+        };
+        if !reset
+            && !self.reanchor_pending
+            && self.accumulator + delta < STEP
+            && self.previous_center == Some(center)
+            && self.previous_frame == Some(transform)
+            && self.previous_scale == Some(scale)
+            && let Some(last) = &self.fitted_pose
+            && last.item == item
+            && last.world == world
+            && self.contacts == colliders
+            && last
+                .bases
+                .iter()
+                .zip(&bases)
+                .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
+        {
+            self.accumulator += delta;
+            return Some(last.output.clone());
         }
         if reset {
             self.points = cloth
@@ -499,11 +532,6 @@ impl ClothState {
         self.previous_scale = Some(scale);
         self.previous_frame = (transform.determinant().abs() > 1e-8).then_some(transform);
         self.reanchor_pending = false;
-        let delta = if delta.is_finite() {
-            delta.clamp(0.0, 0.05)
-        } else {
-            0.0
-        };
         let anchor_velocity = if delta > 0.0 {
             pins.iter()
                 .zip(&self.last_pins)
@@ -562,6 +590,8 @@ impl ClothState {
             *old += *point - before;
         }
         self.update_normals(cloth);
+        let inverse = world.inverse();
+        let mut poses = bases.each_ref().map(|base| base.to_vec());
         for (i, point) in self.points.iter().enumerate() {
             let point = inverse.transform_point3(*point);
             let normal = inverse
@@ -580,7 +610,15 @@ impl ClothState {
             poses[1][cloth.first + i] = pose;
         }
         let [previous, current] = poses;
-        Some((previous.into(), current.into()))
+        let output: ClothPose = (previous.into(), current.into());
+        colliders.clone_into(&mut self.contacts);
+        self.fitted_pose = Some(FittedPose {
+            item,
+            bases,
+            world,
+            output: output.clone(),
+        });
+        Some(output)
     }
 
     /// Compute one smooth normal per welded fabric particle.

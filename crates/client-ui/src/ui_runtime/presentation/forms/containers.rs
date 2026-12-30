@@ -606,8 +606,7 @@ impl UiPresentationRuntime {
             || self.screens.containers.retains_prepared_inventory_inputs()
     }
 
-    /// Whether the closed inventory still owns unfinished preparation work, which only builds
-    /// service.
+    /// Whether the closed inventory still owns preparation work awaiting installation.
     pub(in crate::ui_runtime::presentation) fn engine_inventory_preparation_pending(&self) -> bool {
         self.screens.containers.inventory_preparation_pending()
     }

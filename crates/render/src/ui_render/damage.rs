@@ -20,6 +20,9 @@ const NO_BOUNDS: [f64; 4] = [
 pub(super) struct VertexUses {
     first: Vec<u32>,
     next: Vec<u32>,
+    visited: Vec<u8>,
+    generation: u8,
+    pub(super) glyph_triangles: Vec<(usize, [u32; 3])>,
 }
 
 /// Conservative changes to pixels and batch state for one pair of admitted publications.
@@ -50,11 +53,19 @@ impl VertexUses {
             self.first.clear();
             self.first.resize(new.vertices.len(), u32::MAX);
             self.next.clear();
+            self.visited.resize(new.indices.len() / 3, 0);
             for (i, &v) in new.indices.iter().enumerate() {
                 self.next
                     .push(std::mem::replace(&mut self.first[v as usize], i as u32));
             }
         }
+        self.glyph_triangles.clear();
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.visited.fill(0);
+            self.generation = 1;
+        }
+        let mut cached: Option<&UiRenderBatch> = None;
         let mut patch = Patch {
             before: Arc::downgrade(old),
             after: Arc::downgrade(new),
@@ -71,12 +82,16 @@ impl VertexUses {
         for v in ranges.iter().cloned().flatten() {
             let mut at = self.first[v];
             while at != u32::MAX {
-                let batch =
-                    &new.batches[new.batches.partition_point(|batch| batch.first_index <= at) - 1];
-                patch.glyph_uv |= old.vertices[v].uv != new.vertices[v].uv
-                    && new.textures.pages()[batch.texture_page as usize]
-                        .font_atlas_side()
-                        .is_some();
+                let batch = if let Some(batch) = cached.filter(|batch| {
+                    at >= batch.first_index && at < batch.first_index + batch.index_count
+                }) {
+                    batch
+                } else {
+                    let batch = &new.batches
+                        [new.batches.partition_point(|batch| batch.first_index <= at) - 1];
+                    cached = Some(batch);
+                    batch
+                };
                 if !batch.index_count.is_multiple_of(3) {
                     patch.pixels = UiDamage::Full;
                     patch.glint = true;
@@ -84,8 +99,22 @@ impl VertexUses {
                 }
                 let start = at - (at - batch.first_index) % 3;
                 if start + 3 <= batch.first_index + batch.index_count {
-                    let triangle = &new.indices[start as usize..start as usize + 3];
-                    patch.include(old, new, batch, triangle.try_into().unwrap());
+                    // Complete triangles have disjoint three-index runs, even after a partial batch.
+                    let stamp = &mut self.visited[start as usize / 3];
+                    if *stamp != self.generation {
+                        *stamp = self.generation;
+                        let triangle: [u32; 3] = new.indices[start as usize..start as usize + 3]
+                            .try_into()
+                            .unwrap();
+                        let page = batch.texture_page as usize;
+                        if new.textures.pages()[page].font_atlas_side().is_some() {
+                            self.glyph_triangles.push((page, triangle));
+                            patch.glyph_uv |= triangle.iter().any(|&i| {
+                                old.vertices[i as usize].uv != new.vertices[i as usize].uv
+                            });
+                        }
+                        patch.include(old, new, batch, triangle);
+                    }
                 }
                 at = self.next[at as usize];
             }

@@ -238,6 +238,7 @@ fn seed_ui(runtime: &mut AttachablesRuntime, owner: &TestActor) {
         tick,
         &mut budget,
         false,
+        hud::Output::Menu(&mut None),
     );
 }
 

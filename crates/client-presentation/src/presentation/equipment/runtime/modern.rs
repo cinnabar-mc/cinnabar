@@ -389,6 +389,7 @@ impl EquipmentRuntime {
         );
         style.apply_held(&mut presentation.submission);
         Some(FirstPersonItem {
+            ordinary_block: None,
             presentation: super::push::attachable_glint(presentation, item),
             camera_space: java_camera.is_some(),
             alpha_mode: render_model::HandItemAlphaMode::Cutout,

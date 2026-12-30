@@ -137,6 +137,60 @@ impl EquipmentRuntime {
         {
             return None;
         }
+        let poses = self.main_poses(body, item, hand, profile, input, block, dimensions)?;
+        Some(FirstPersonItem {
+            ordinary_block: Some(block),
+            presentation: push::held_glint(
+                layer_presentation(body, LAYER_MAIN_HAND, mesh, poses, location, 0),
+                item,
+                span,
+            ),
+            camera_space: true,
+            alpha_mode: self.first_person_alpha_mode(item, block),
+            emitted_light: self.first_person_emitted_light(item, block),
+            overlays: Vec::new(),
+            pack_model: false,
+            java_camera: None,
+            java_normal_axis: bevy::math::Vec3::Z,
+        })
+    }
+
+    /// Refreshes a retained mesh without reselecting its artwork or material.
+    pub(crate) fn update_main_pose(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        hand: FirstPersonHand,
+        profile: render_api::CombatVisuals,
+        layer: &mut FirstPersonItem,
+    ) -> Option<()> {
+        let input = Default::default();
+        let poses = self.main_poses(
+            body,
+            item,
+            hand,
+            profile,
+            input,
+            layer.ordinary_block?,
+            |runtime| runtime.held_mesh_dimensions(item, input),
+        )?;
+        let input = &mut layer.presentation.submission.input;
+        [input.previous_bones, input.current_bones] = poses;
+        Some(())
+    }
+
+    /// Samples the native camera-space bone for both new and retained meshes.
+    #[allow(clippy::too_many_arguments)]
+    fn main_poses(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        hand: FirstPersonHand,
+        profile: render_api::CombatVisuals,
+        input: actor_animation::AttachableAnimationInput<'_>,
+        block: bool,
+        dimensions: impl FnOnce(&Self) -> Option<[u16; 2]>,
+    ) -> Option<[Arc<[RenderBoneTransform]>; 2]> {
         let shape = if block && self.first_person_button(item) {
             FirstPersonShape::Button
         } else if block && self.first_person_wall(item) {
@@ -187,20 +241,7 @@ impl EquipmentRuntime {
             .poses
             .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&[bone], &[bone]]);
-        Some(FirstPersonItem {
-            presentation: push::held_glint(
-                layer_presentation(body, LAYER_MAIN_HAND, mesh, poses, location, 0),
-                item,
-                span,
-            ),
-            camera_space: true,
-            alpha_mode: self.first_person_alpha_mode(item, block),
-            emitted_light: self.first_person_emitted_light(item, block),
-            overlays: Vec::new(),
-            pack_model: false,
-            java_camera: None,
-            java_normal_axis: bevy::math::Vec3::Z,
-        })
+        Some(poses)
     }
 
     /// Ordinary offhand geometry follows the separate native offhand stack.
@@ -248,6 +289,7 @@ impl EquipmentRuntime {
             .memo
             .share(body, FIRST_PERSON_OFFHAND_LAYER, [&[bone], &[bone]]);
         Some(FirstPersonItem {
+            ordinary_block: Some(block),
             presentation: push::held_glint(
                 layer_presentation(body, LAYER_OFF_HAND, mesh, poses, location, 0),
                 item,

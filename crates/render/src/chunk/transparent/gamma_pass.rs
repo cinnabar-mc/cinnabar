@@ -100,6 +100,14 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     if phase.items.is_empty() {
         return Ok(());
     }
+    // A deferred-only pass cannot draw without a registered nametag command.
+    let filtered = blur || smaa.is_some() || overlay;
+    let nametag = filtered
+        .then(|| crate::nametag_render::draw_function(world))
+        .flatten();
+    if NAMETAGS_ONLY && nametag.is_none() {
+        return Ok(());
+    }
     let gamma = admitted(camera.hdr, *msaa);
     let draws = gamma.then(|| native_draws(world));
     let retained = (!camera.hdr)
@@ -109,10 +117,6 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
                 .read()
                 .get_id::<crate::chunk::blocks::transparent::DrawCommands>()
         })
-        .flatten();
-    let filtered = blur || smaa.is_some() || overlay;
-    let nametag = filtered
-        .then(|| crate::nametag_render::draw_function(world))
         .flatten();
     let nametags_only = NAMETAGS_ONLY;
     // Each drawn range of equal colour space, in sorted order.
@@ -154,6 +158,10 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
         client.plot(plot_name!("transparent passes"), counts[2] as f64);
         client.plot(plot_name!("transparent pipeline switches"), switches as f64);
     }
+    let mut ranges = ranges().peekable();
+    if ranges.peek().is_none() {
+        return Ok(());
+    }
     // `None` keeps the full target; `Some(None)` is a camera viewport outside the attachment.
     let viewport = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution).map(
         |viewport| {
@@ -165,7 +173,6 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     );
     // Phase encoding holds the shared draw-functions lock, so worker ranges cannot draw
     // concurrently. Keep their ordered colour-space passes in one encoder without a worker wait.
-    let mut ranges = ranges().peekable();
     while let Some((range, gamma)) = ranges.peek() {
         let gamma = *gamma;
         let stage = if range.end == phase.items.len() {

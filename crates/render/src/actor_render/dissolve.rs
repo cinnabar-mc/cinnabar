@@ -64,13 +64,17 @@ fn depth_producer(material: u32) -> bool {
         == assets::EntityRenderMaterial::DissolveDepth as u32
 }
 
+/// Whether sorted draws group this material by the full actor identity.
+pub(super) fn coupled(material: u32) -> bool {
+    depth_producer(material) || material & crate::actor::material::LATE_DISSOLVE_COLOR != 0
+}
+
 /// Identifies sorted depth masks and the companion color layers routed with them.
 fn pair_owner(
     span: &ActorDrawSpan,
     manifest: &[ActorDrawManifestEntry],
 ) -> Option<ActorRenderIdentity> {
-    (depth_producer(span.material)
-        || span.material & crate::actor::material::LATE_DISSOLVE_COLOR != 0)
+    coupled(span.material)
         .then(|| {
             manifest
                 .get(span.first as usize)

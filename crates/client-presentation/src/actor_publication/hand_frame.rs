@@ -72,12 +72,19 @@ pub(super) fn prepare(
                 hand_use,
                 (partial_tick, aspect, java_mode, session),
             );
-            // A frame-independent ready source whose inputs are unchanged since readiness
-            // needs neither a second visibility read nor a rebuild.
-            if ready_keyed
-                .as_ref()
-                .is_some_and(|ready| ready.reusable && Some(&ready.key) == reuse_key.as_ref())
-                && ready_hand_source.is_some()
+            // A recipe hit still needs the sampled clocks to agree after interaction admission.
+            if ready_keyed.as_ref().is_some_and(|ready| {
+                ready.reusable
+                    && Some(&ready.key) == reuse_key.as_ref()
+                    && (!ready.key.dynamic
+                        || (!ready.key.needs_visibility(stream)
+                            && hand::source_key(
+                                stream,
+                                consume_ticks,
+                                item_animation,
+                                partial_tick,
+                            ) == *ready_hand_key))
+            }) && ready_hand_source.is_some()
             {
                 reused_hand = true;
                 final_keyed = ready_keyed.take();
@@ -134,7 +141,7 @@ pub(super) fn prepare(
                 readiness_checked: false,
                 reusable: source
                     .as_ref()
-                    .is_some_and(|source| key.reusable(stream, source)),
+                    .is_some_and(|source| key.reusable(stream, source, equipment)),
                 key,
             });
             source

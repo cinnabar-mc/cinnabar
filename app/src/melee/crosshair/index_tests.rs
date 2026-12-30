@@ -74,4 +74,31 @@ fn completed_pick_uses_old_boxes_until_remote_motion_is_published() {
         assert_eq!(frames.current.actors[0].identity.runtime_id, 99);
         assert_eq!(frames.current.boxes, early.0.boxes);
     }).unwrap();
+
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
+    let mut frames = FrameInputs::default();
+    frames.complete_actor_frame(stream, None);
+    let historical = frames.current.clone();
+    frames.complete_actor_frame(stream, None);
+    assert_eq!(frames.current.boxes, historical.boxes);
+    let sequence = stream.committed_sequence() + 1;
+    stream
+        .submit(
+            sequence,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Remove(protocol::ActorRemoveEvent {
+                dimension: 0,
+                unique_id: 99,
+            })),
+        )
+        .unwrap();
+    test_time::eventually("pick actor removed", || {
+        stream.poll([4.5, 2.620_01, 8.5], 0);
+        stream.committed_sequence() >= sequence
+    });
+    frames.complete_actor_frame(stream, None);
+    assert!(frames.current.actors.is_empty());
+    assert!(frames.current.boxes.is_empty());
+    assert_eq!(historical.actors[0].identity.runtime_id, 99);
+    assert!(historical.hit_boxes(99).next().is_some());
 }

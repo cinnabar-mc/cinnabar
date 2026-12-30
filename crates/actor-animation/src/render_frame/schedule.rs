@@ -5,7 +5,7 @@ pub(super) mod lod;
 mod workers;
 
 /// Minimum costly samples before dispatching to the shared pool.
-const MIN_PARALLEL_SAMPLES: usize = 8;
+const MIN_PARALLEL_SAMPLES: usize = 4;
 
 struct Sample<'a> {
     id: u64,

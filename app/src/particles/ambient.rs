@@ -123,6 +123,7 @@ impl AmbientParticles {
         let mode = stream.network_id_mode();
         self.bind_kinds(mode, stream.runtime_assets());
         let position = view.position.map(|component| component as f32);
+        let mut lookup = world.ambient_lookup();
         for _ in 0..due {
             let started = Instant::now();
             let plan = self.sampler.plan(position, view.forward);
@@ -134,7 +135,7 @@ impl AmbientParticles {
                     self.diagnostics.samples += 1;
                 }
                 // One lookup serves every callback; unloaded or out-of-range blocks have none.
-                let Some(runtime_id) = world.block_runtime_id(block) else {
+                let Some(runtime_id) = lookup(block) else {
                     continue;
                 };
                 let kind = *self.kinds.entry(runtime_id).or_insert_with(|| {

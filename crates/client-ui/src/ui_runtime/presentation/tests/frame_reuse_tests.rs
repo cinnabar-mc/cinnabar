@@ -264,9 +264,8 @@ impl Harness {
             Some(input) => self.published = Some(input),
             None => self.repeats += 1,
         }
-        // The closed inventory prepares on a worker that each build services, and frames keep
-        // building while it does: both presentations finish it, unchanged frames and all,
-        // before they compare.
+        // Both builds and repeats service the inventory worker. Compare after both
+        // presentations have installed their completed layouts.
         test_time::eventually("inventory preparation under repeated frames", || {
             if !self.preparing() {
                 return true;

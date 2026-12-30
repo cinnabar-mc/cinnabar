@@ -16,7 +16,7 @@ pub(super) struct HotbarCache {
 struct ItemFacts {
     network_id: i32,
     cooldown: Option<client_world::ResolvedUseCooldown>,
-    identifier: Option<Arc<str>>,
+    attack: Option<protocol::ItemAttackCooldown>,
 }
 
 impl HotbarCache {
@@ -74,17 +74,18 @@ pub(super) fn hotbar_cooldowns(
         let facts = cache.facts(slot, network_id, || ItemFacts {
             network_id,
             cooldown: authority.item_use_profile(network_id).cooldown,
-            identifier: authority.item_identifier(network_id),
+            attack: authority
+                .item_identifier(network_id)
+                .as_deref()
+                .and_then(|identifier| authority.item_attack_timing(identifier))
+                .and_then(|timing| timing.attack_cooldown.clone()),
         });
         let use_progress = facts
             .cooldown
             .map_or(0.0, |cooldown| item_use.cooldown_progress(cooldown, tick));
-        // Attack timings can be replaced independently of the item generation.
         let attack_progress = facts
-            .identifier
-            .as_deref()
-            .and_then(|identifier| authority.item_attack_timing(identifier))
-            .and_then(|timing| timing.attack_cooldown.as_ref())
+            .attack
+            .as_ref()
             .map_or(0.0, |cooldown| melee.cooldown_progress(cooldown, tick));
         use_progress.max(attack_progress)
     })

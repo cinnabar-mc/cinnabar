@@ -59,13 +59,13 @@ pub(super) fn extraction_pending(
 pub(super) fn extract_cameras(
     mut commands: Commands,
     cameras: Extract<Query<&RenderEntity, With<ShaderPackRendering>>>,
+    marked: Query<(), With<ShaderPackRendering>>,
 ) {
-    commands.try_insert_batch(
-        cameras
-            .iter()
-            .map(|entity| (entity.id(), ShaderPackRendering))
-            .collect::<Vec<_>>(),
-    );
+    for entity in &cameras {
+        if !marked.contains(entity.id()) {
+            commands.entity(entity.id()).try_insert(ShaderPackRendering);
+        }
+    }
 }
 
 /// Runs the unload frame and continues only while an atlas worker is retiring.

@@ -247,13 +247,22 @@ impl Exports {
 
     /// Keeps decision-handler instances synchronous at the host boundary.
     pub(super) fn frame(&self, store: &mut Store<State>) -> Result<()> {
-        crate::execution::complete(self.frame_async(store))
+        crate::execution::complete(Self::frame_async(self.frame, store))
     }
 
-    /// Finishes post-return on the same continuation before allowing publication.
-    pub(super) async fn frame_async(&self, store: &mut Store<State>) -> Result<()> {
-        self.frame.call_async(&mut *store, ()).await?;
-        self.frame.post_return_async(store).await
+    /// A suspended frame needs only its typed export, independent of the event handlers.
+    pub(super) fn frame_export(&self) -> TypedFunc<(), ()> {
+        self.frame
+    }
+
+    /// Wasmtime 36 requires both async entries on an async store. Post-return may itself
+    /// suspend or trap, so publication must wait for its successful completion.
+    pub(super) async fn frame_async(
+        frame: TypedFunc<(), ()>,
+        store: &mut Store<State>,
+    ) -> Result<()> {
+        frame.call_async(&mut *store, ()).await?;
+        frame.post_return_async(store).await
     }
 
     /// A shared decision store must remain available for immediate native decisions.

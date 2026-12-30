@@ -578,7 +578,7 @@ pub(super) struct HandCache {
 }
 
 /// Matches the item and data value retained by the equip animation.
-fn is_held(item: &WornItem, held: &JavaHeldItem) -> bool {
+pub(super) fn is_held(item: &WornItem, held: &JavaHeldItem) -> bool {
     item.identifier == held.identifier && item.damage.unwrap_or(item.metadata) == held.metadata
 }
 

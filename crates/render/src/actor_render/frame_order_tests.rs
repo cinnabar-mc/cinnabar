@@ -826,3 +826,41 @@ fn coverage_only_suffix_leaves_only_the_visible_main_pass_drawn() {
     assert_eq!(gpu.manifest.len(), 3);
     assert!(!gpu.mask_spans.is_empty());
 }
+
+#[test]
+fn one_pose_edit_stages_one_instance_and_preserves_sorted_routes() {
+    use crate::upload_staging::BufferUploadStaging;
+    let mut app = render_app();
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let staging = BufferUploadStaging::new(world.resource());
+    world.insert_resource(staging);
+    let mut next = frame(&[false, true, false]);
+    world.insert_resource(next.clone());
+    world.run_system_once(prepare_actor_resources).unwrap();
+    let before = world.resource::<BufferUploadStaging>().stats();
+    next.rig.frame_generation += 1;
+    Arc::make_mut(&mut next.rig.instances)[1].partial_tick = 0.75;
+    Arc::make_mut(&mut next.rig.manifest)[1]
+        .identity
+        .pose_generation = PoseGeneration::new(2);
+    world.insert_resource(next.clone());
+    world.run_system_once(prepare_actor_resources).unwrap();
+    let after = world.resource::<BufferUploadStaging>().stats();
+    assert_eq!(after.staged_writes - before.staged_writes, 1);
+    assert_eq!(
+        after.staged_bytes - before.staged_bytes,
+        std::mem::size_of::<render_model::ActorGpuInstance>() as u64
+    );
+    let gpu = world.resource::<ActorGpu>();
+    assert_eq!(gpu.sorted.indices, [1]);
+    assert_eq!(gpu.instances[1].partial_tick, 0.75);
+    assert_eq!(gpu.main_manifest[1].identity, next.rig.manifest[1].identity);
+    next.rig.frame_generation += 1;
+    next.main_pass_instance_count = Some(1);
+    world.insert_resource(next);
+    world.run_system_once(prepare_actor_resources).unwrap();
+    let gpu = world.resource::<ActorGpu>();
+    assert!(gpu.sorted.indices.is_empty());
+    assert_eq!(gpu.main_manifest.len(), 1);
+    assert_eq!(gpu.mask_spans.len(), 3);
+}

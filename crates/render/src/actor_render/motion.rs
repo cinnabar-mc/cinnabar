@@ -347,8 +347,8 @@ pub(crate) fn draw(
         depth_range.start,
         depth_range.end,
     );
-    pass.set_bind_group(1, &lightmap.bind_group, &[]);
-    pass.set_bind_group(3, binding, &[]);
+    let mut bound = None;
+    let mut page = None;
     for (span, id) in &state.draws {
         let Some(pipeline) = cache.get_render_pipeline(*id) else {
             return false;
@@ -356,9 +356,16 @@ pub(crate) fn draw(
         let Some((frame, artwork)) = gpu.bind_groups(span.page) else {
             return false;
         };
-        pass.set_render_pipeline(pipeline);
-        pass.set_bind_group(0, frame, &[offset.offset]);
-        pass.set_bind_group(2, artwork, &[]);
+        phase::bind_pipeline(&mut pass, &mut bound, (*id, pipeline));
+        if page.is_none() {
+            pass.set_bind_group(0, frame, &[offset.offset]);
+            pass.set_bind_group(1, &lightmap.bind_group, &[]);
+            pass.set_bind_group(3, binding, &[]);
+        }
+        if page != Some(span.page) {
+            pass.set_bind_group(2, artwork, &[]);
+            page = Some(span.page);
+        }
         gpu.draw_model(&mut pass, span);
     }
     true

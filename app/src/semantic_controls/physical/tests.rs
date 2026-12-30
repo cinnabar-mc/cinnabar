@@ -655,6 +655,93 @@ fn keyboard_mouse_mode_allows_keyboard_and_mouse_gameplay_input() {
 }
 
 #[test]
+fn held_samples_survive_untracked_edge_clear_and_release() {
+    let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<AccumulatedMouseMotion>()
+        .init_resource::<Touches>()
+        .init_resource::<SemanticTouchTargets>()
+        .init_resource::<PendingDeviceFrame>()
+        .add_systems(Update, collect_raw_input);
+    app.world_mut().spawn((
+        Window {
+            focused: true,
+            ..Default::default()
+        },
+        CursorOptions {
+            grab_mode: CursorGrabMode::Locked,
+            visible: false,
+            ..Default::default()
+        },
+        PrimaryWindow,
+    ));
+    let mut pad = Gamepad::default();
+    pad.digital_mut().press(GamepadButton::South);
+    let id = app.world_mut().spawn(pad).id();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ShiftLeft);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    app.world_mut()
+        .get_mut::<Gamepad>(id)
+        .unwrap()
+        .bypass_change_detection()
+        .digital_mut()
+        .clear();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .bypass_change_detection()
+        .clear();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .bypass_change_detection()
+        .clear();
+    app.update();
+    let frame = app
+        .world()
+        .resource::<PendingDeviceFrame>()
+        .frame
+        .as_ref()
+        .unwrap();
+    let desktop = frame.keyboard_mouse.as_ref().unwrap();
+    assert!(desktop.modifiers.shift);
+    assert!(desktop.key_edges.pressed.is_empty());
+    assert_eq!(desktop.mouse_buttons.len(), 1);
+    assert!(desktop.mouse_edges.pressed.is_empty());
+    assert_eq!(frame.controllers[0].buttons.len(), 1);
+    assert!(frame.controllers[0].button_edges.pressed.is_empty());
+
+    app.world_mut()
+        .get_mut::<Gamepad>(id)
+        .unwrap()
+        .digital_mut()
+        .release(GamepadButton::South);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::ShiftLeft);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Left);
+    app.update();
+    let frame = app
+        .world()
+        .resource::<PendingDeviceFrame>()
+        .frame
+        .as_ref()
+        .unwrap();
+    let desktop = frame.keyboard_mouse.as_ref().unwrap();
+    assert!(!desktop.modifiers.shift);
+    assert!(desktop.mouse_buttons.is_empty());
+    assert_eq!(desktop.mouse_edges.released.len(), 1);
+    assert!(frame.controllers[0].buttons.is_empty());
+    assert_eq!(frame.controllers[0].button_edges.released.len(), 1);
+}
+
+#[test]
 fn gamepad_remains_available_in_both_touch_and_keyboard_mouse_modes() {
     for mode in [InputMode::Touch, InputMode::KeyboardMouse] {
         let mut app = App::new();

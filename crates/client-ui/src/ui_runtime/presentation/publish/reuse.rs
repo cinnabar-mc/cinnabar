@@ -78,7 +78,11 @@ impl CapturedInputs {
         } else if self.item_icons != other.item_icons {
             Some(UiRebuildCause::ItemIcons)
         } else if (ready, shown, hands) != (other_ready, other_shown, other_hands)
-            || self.skin != other.skin
+            || match (&self.skin, &other.skin) {
+                (Some(a), Some(b)) => !Arc::ptr_eq(a, b) && a != b,
+                (None, None) => false,
+                _ => true,
+            }
         {
             Some(UiRebuildCause::PlayerPreview)
         } else {
@@ -211,16 +215,19 @@ impl UiPresentationRuntime {
         }
     }
 
-    /// Collects finished background work a build reads; whether any arrived, waits or still
-    /// needs builds to finish.
+    /// Services background requests and wakes publication for results ready to install.
     fn collect_async_work(&mut self) -> bool {
         // Evaluated in full: each poll installs what it collected, as the build would.
         let artwork = self.menu.menu_artwork_loader.poll();
         let images = self.poll_server_ui_images();
         artwork
             || images
-            || self.projections.preparing_inventory
-            || self.images.session_icons.packing()
+            || (self.projections.preparing_inventory
+                && self
+                    .engine
+                    .as_deref()
+                    .is_some_and(|engine| self.screens.containers.preparation_ready(engine)))
+            || self.images.session_icons.packing_ready()
             || self.player_list_portraits_waiting()
             || self
                 .engine
@@ -274,7 +281,7 @@ impl UiPresentationRuntime {
 
     /// Finishes the bookkeeping a repeated frame at `now_millis` would have done besides drawing.
     pub(super) fn repeat_built_frame(&mut self, now_millis: u64) {
-        self.finish_repeated_hud_paints(now_millis);
+        self.finish_repeated_hud_paints();
         // The replay touched the paints' animation components as their paints would; a build
         // ends its frame by retiring what nothing touched, and so does a repeat.
         self.screens.mod_ui.repeat_panel(now_millis as f64 / 1000.0);

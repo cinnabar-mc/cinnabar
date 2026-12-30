@@ -55,6 +55,15 @@ struct FrameActor {
     boxes: Range<usize>,
 }
 
+/// The store stamps snapshot mutations and changes to iteration order, including bulk motion.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GeometryKey {
+    revision: u64,
+    session: u64,
+    dimension: i32,
+    local: u64,
+}
+
 /// Published picking inputs contain no hit, classification or admission result.
 #[derive(Default, Clone)]
 struct Frame {
@@ -63,6 +72,7 @@ struct Frame {
     action_rotation: Option<Quat>,
     position_authority: PositionAuthorityGeneration,
     completed: bool,
+    geometry: Option<GeometryKey>,
     actors: Vec<FrameActor>,
     /// Indexed like `actors` only while tracing. Ordinary picks never copy diagnostic payloads.
     actor_captures: Vec<protocol::capture::PickState>,
@@ -112,6 +122,7 @@ impl Frame {
         if let Some(stream) = context.client_world.stream() {
             self.publish_actors(stream, context.network.pick_trace().map(AsRef::as_ref));
         } else {
+            self.geometry = None;
             self.actors.clear();
             self.actor_captures.clear();
             self.index.clear();
@@ -132,8 +143,19 @@ impl Frame {
             Some(state)
         });
         self.actor_captures.clear();
-        self.boxes.clear();
         let world = stream.authority();
+        let key = GeometryKey {
+            revision: world.actor_store_revision(),
+            session: world.actor_session_id(),
+            dimension: stream.current_dimension(),
+            local: stream.local_player_runtime_id(),
+        };
+        // Tracing also publishes per-frame clock and packet diagnostics.
+        if trace.is_none() && self.geometry == Some(key) {
+            return;
+        }
+        self.geometry = Some(key);
+        self.boxes.clear();
         let mut count = 0;
         let mut changed = false;
         for actor in world.remote_actors() {
@@ -144,7 +166,7 @@ impl Frame {
                 boxes: start..self.boxes.len(),
             };
             // Only the runtime ID order determines the index. Refresh even a reused ID's
-            // lifetime, boxes and motion on every publication.
+            // lifetime, boxes and motion when rebuilding.
             if let Some(slot) = self.actors.get_mut(count) {
                 changed |= slot.identity.runtime_id != actor.runtime_id;
                 *slot = retained;

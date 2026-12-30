@@ -286,6 +286,10 @@ pub struct ServerAtlas {
 
 /// Decode time a frame spends inline before spilling misses to workers or a later frame.
 const INLINE_DECODE_BUDGET: Duration = Duration::from_millis(2);
+const WORKER_INLINE_BUDGET: Duration = Duration::from_micros(250);
+const WORKER_INLINE_BYTES: usize = 64 * 1024;
+/// Highly compressed sheets can be small on disk and still expand to millions of pixels.
+const WORKER_INLINE_PIXELS: u64 = 256 * 256;
 /// Decoded pixels kept for repacking evicted textures.
 const MAX_DECODED_BYTES: usize = 32 * 1024 * 1024;
 /// Remembered undecodable keys and settled fallback lookups.
@@ -318,7 +322,7 @@ impl DecodeOn {
     /// workers everything decodes inline once the budget allows.
     fn choose(workers: bool, within_budget: bool, encoded_bytes: usize) -> Self {
         match (workers, within_budget) {
-            (true, true) if encoded_bytes as u64 <= MAX_INLINE_TEXTURE_BYTES => Self::Inline,
+            (true, true) if encoded_bytes <= WORKER_INLINE_BYTES => Self::Inline,
             (true, _) => Self::Worker,
             (false, true) => Self::Inline,
             (false, false) => Self::Later,
@@ -712,7 +716,11 @@ impl ServerAtlas {
                 });
             (area, *key)
         });
-        let deadline = self.work.deadline(INLINE_DECODE_BUDGET);
+        let deadline = self.work.deadline(if self.work.workers {
+            WORKER_INLINE_BUDGET
+        } else {
+            INLINE_DECODE_BUDGET
+        });
         let mut changed = Vec::new();
         let mut overflow = Vec::new();
         for key in missing {
@@ -784,6 +792,10 @@ impl ServerAtlas {
             {
                 return None;
             }
+            let [width, height] = source.size;
+            let small = u64::from(width) * u64::from(height) <= WORKER_INLINE_PIXELS;
+            let within_budget =
+                within_budget && (!self.work.workers || self.work.clock.is_none() || small);
             let decode_on = DecodeOn::choose(self.work.workers, within_budget, source.bytes.len());
             let rgba = self.decodes.get(key, &source, decode_on)?;
             (source.packed, rgba, Some(source))

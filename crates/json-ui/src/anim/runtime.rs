@@ -116,6 +116,7 @@ struct Component {
     /// Motion cadence for a component held by its last paint, including replay.
     hud_step_millis: Option<u64>,
     touched: bool,
+    first_replay: usize,
     destroyed: bool,
     cued: Option<f64>, // The latest transition clock it played.
 }
@@ -124,6 +125,7 @@ struct Component {
 #[derive(Clone)]
 struct DestroyedRoot {
     met: bool,
+    first_replay: usize,
     clock: Option<String>,
     /// Control creation time used when its named clock is absent.
     fallback_born: Option<f64>,
@@ -160,12 +162,15 @@ pub struct Animator {
     fade_moved: bool,
     /// Samples taken and removed roots met so far.
     uses: u64,
+    settled: settled::Settled,
 }
 
 /// What one paint did to an [`Animator`]: the components it sampled, the destroyed roots it
 /// kept removed, and whether a sampled animation was still changing afterwards.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnimationRecord {
+    /// Clones share identity. Structural equality still compares the recorded samples.
+    identity: Option<Arc<()>>,
     /// Components whose values the paint drew, and their turns when it did.
     sampled: Vec<(Arc<ControlAnims>, u32)>,
     /// Components the paint only ticked, for draws their settled alphas hid.
@@ -271,6 +276,7 @@ impl Animator {
     /// What the last layout took from a removed control's component, kept alive without ticking
     /// so a rebuilt layout can still read it. None once no component runs `anims`' program.
     pub(super) fn hold_layout(&mut self, anims: &ControlAnims) -> Option<LayoutSamples> {
+        self.invalidate_settled();
         let component = self.components.get_mut(&anims.key)?;
         if !component.anims.same_program(anims) {
             return None;
@@ -370,6 +376,7 @@ impl Animator {
         if !anims.graph.valid() {
             return Written::default();
         }
+        self.invalidate_settled();
         let born = anims
             .clock
             .as_ref()
@@ -431,6 +438,7 @@ impl Animator {
     /// Deliver button event `id`: plays or resets matching animations and
     /// resets components whose `animation_reset_name` it is.
     pub fn fire(&mut self, id: &str) {
+        self.invalidate_settled();
         for component in self.components.values_mut() {
             component.fire(id);
         }
@@ -450,6 +458,10 @@ impl Animator {
 
     /// [`Animator::is_destroyed`] for a paint, which keeps the removal alive.
     pub(crate) fn hides(&mut self, key: &str, clocks: Option<&BTreeMap<String, f64>>) -> bool {
+        if self.destroyed.is_empty() {
+            return false;
+        }
+        self.invalidate_settled();
         let mut hidden = false;
         self.destroyed.retain(|root, removed| {
             if under(key, root) {
@@ -491,10 +503,7 @@ impl Animator {
     /// Drop components no paint touched since the last call, so a control that
     /// comes back is created afresh.
     pub fn end_frame(&mut self) {
-        self.components
-            .retain(|_, component| std::mem::replace(&mut component.touched, false));
-        self.destroyed
-            .retain(|_, removed| std::mem::replace(&mut removed.met, false));
+        self.retire_untouched();
         self.fired.clear();
         self.laid_out.clear();
         self.finish_hit_sample();
@@ -581,6 +590,11 @@ impl Animator {
             keys.sort_unstable();
             keys.dedup();
         }
+        if !record.playing
+            && (!record.sampled.is_empty() || !record.ticked.is_empty() || !record.met.is_empty())
+        {
+            record.identity = Some(Arc::new(()));
+        }
         record
     }
 
@@ -597,6 +611,9 @@ impl Animator {
     /// texture waits retry on the motion grid. Held fades and flip-books
     /// rely on [`Self::replay`] to catch the exact tick their painted alpha or frame changes.
     pub fn holds_until(&self, record: &AnimationRecord) -> Option<f64> {
+        if self.settled.matches(record) {
+            return Some(f64::INFINITY);
+        }
         let kept = !record.playing
             && record.ticked.iter().all(|key| {
                 self.components
@@ -633,22 +650,42 @@ impl Animator {
             self.fade_moved = false;
             return false;
         }
+        if self.settled.take_repeat(record, now) {
+            self.fade_moved = false;
+            self.laid_out.clear();
+            self.holds_next = false;
+            return true;
+        }
+        let visit = self.begin_replay(record, now);
         let destroyed = self.destroyed.len();
         let mut holds = true;
-        for (anims, turns) in &record.sampled {
-            if let Some(component) = self.components.get_mut(&anims.key) {
-                component.sample(now, false, &mut self.events, &mut self.destroyed);
-                holds &= component.turns == *turns;
-            }
-        }
-        for key in &record.ticked {
+        let sampled = record
+            .sampled
+            .iter()
+            .map(|(anims, turns)| (&anims.key, Some(*turns)));
+        let ticked = record.ticked.iter().map(|key| (key, None));
+        for (key, turns) in sampled.chain(ticked) {
             if let Some(component) = self.components.get_mut(key) {
+                if !component.touched {
+                    component.first_replay = visit;
+                    if visit != 0 && component.playing() {
+                        self.settled.dirty = true;
+                    }
+                }
                 component.sample(now, false, &mut self.events, &mut self.destroyed);
+                holds &= turns.is_none_or(|turns| component.turns == turns);
+            } else {
+                self.settled.dirty = true;
             }
         }
         for root in &record.met {
             if let Some(removed) = self.destroyed.get_mut(root) {
+                if !removed.met {
+                    removed.first_replay = visit;
+                }
                 removed.met = true;
+            } else {
+                self.settled.dirty = true;
             }
         }
         holds &= self.destroyed.len() == destroyed;
@@ -670,6 +707,8 @@ impl Animator {
             // No paint takes what this screen's layout recorded, and the next screen's must not.
             self.laid_out.clear();
             self.holds_next = false;
+        } else {
+            self.invalidate_settled();
         }
         repeats
     }
@@ -766,6 +805,7 @@ impl Component {
             last: now,
             hud_step_millis: None,
             touched: true,
+            first_replay: 0,
             destroyed: false,
             cued: None,
         }
@@ -888,6 +928,7 @@ impl Component {
 }
 
 mod preview;
+mod settled;
 #[cfg(test)]
 mod tests;
 mod tick;

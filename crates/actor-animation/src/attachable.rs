@@ -577,6 +577,7 @@ impl AttachablesRuntime {
                 variables: owner_rig.animation_variables,
                 overrides: input.owner_variables,
             }),
+            hud::Output::Full,
         ) {
             Ok(evaluated) => evaluated,
             Err(_) => {

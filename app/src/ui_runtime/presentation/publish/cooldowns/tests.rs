@@ -254,7 +254,7 @@ fn stable_slots_reuse_even_missing_facts_until_item_or_generation_changes() {
     let missing = |network_id| ItemFacts {
         network_id,
         cooldown: None,
-        identifier: None,
+        attack: None,
     };
     cache.observe(&generation);
     cache.facts(0, 1, || missing(1));
@@ -263,8 +263,14 @@ fn stable_slots_reuse_even_missing_facts_until_item_or_generation_changes() {
     assert_eq!(cache.facts(0, 2, || missing(2)).network_id, 2);
     cache.observe(&Arc::new(()));
     let refreshed = cache.facts(0, 2, || ItemFacts {
-        identifier: Some("fixture:replacement".into()),
+        attack: Some(protocol::ItemAttackCooldown {
+            category: "fixture:replacement".into(),
+            ticks: 20,
+        }),
         ..missing(2)
     });
-    assert_eq!(refreshed.identifier.as_deref(), Some("fixture:replacement"));
+    assert_eq!(
+        refreshed.attack.as_ref().map(|c| c.category.as_ref()),
+        Some("fixture:replacement")
+    );
 }

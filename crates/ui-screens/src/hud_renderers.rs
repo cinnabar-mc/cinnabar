@@ -281,7 +281,10 @@ fn paint(
         "heart_renderer" => {
             let visible = visible_bounds(canvas);
             if visible[0] < visible[2] && visible[1] < visible[3] {
-                for cell in hud.hearts.visible_cells(top_left, canvas.px(), visible) {
+                for cell in hud
+                    .hearts
+                    .viewport_cells(top_left, canvas.px(), visible, true)
+                {
                     paint_cell(canvas, &cell, top_left, visible, alpha);
                 }
             }

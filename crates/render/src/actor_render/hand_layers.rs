@@ -280,7 +280,8 @@ impl HandLayers {
                 multiview_mask: None,
             });
             keep_depth = true;
-            pass.set_bind_group(1, &lightmap.bind_group, &[]);
+            let mut bound = None;
+            let mut page = None;
             for span in spans() {
                 let Some((_, _, group)) = self.pages.iter().find(|(page, ..)| *page == span.page)
                 else {
@@ -300,9 +301,15 @@ impl HandLayers {
                 if let Some(frame) = capture.as_deref_mut() {
                     frame.layer(world, gpu, id, span, group);
                 }
-                pass.set_render_pipeline(variant);
-                pass.set_bind_group(0, frame, &[view.offset]);
-                pass.set_bind_group(2, group, &[]);
+                phase::bind_pipeline(&mut pass, &mut bound, (id, variant));
+                if page.is_none() {
+                    pass.set_bind_group(0, frame, &[view.offset]);
+                    pass.set_bind_group(1, &lightmap.bind_group, &[]);
+                }
+                if page != Some(span.page) {
+                    pass.set_bind_group(2, group, &[]);
+                    page = Some(span.page);
+                }
                 gpu.draw_model(&mut pass, span);
             }
         }

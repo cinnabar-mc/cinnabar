@@ -212,83 +212,94 @@ impl Instance {
             Some(admission)
         };
         let started = slice.time.now();
-        if let Some((allowance, reservation)) = admission {
-            if entry && allowance == crate::WORLD_ENTRY_FRAME_FUEL {
-                self.world_entry.consume();
-            }
-            // Keep committed owners in native state; imports receive frozen reads and deltas.
-            let transaction = self.store.data().frame_transaction();
-            let store = self.store.suspend(transaction);
-            let mut invocation = InvocationStore {
-                store: Some(store),
-                reservation: reservation.clone(),
-                allowance,
-            };
-            let store = invocation.store.as_mut().expect("invocation store");
-            store.data_mut().begin_callback();
-            if let Err(error) =
-                crate::execution::arm_resumable(store, allowance, budget.time.epoch_yields())
-            {
-                reservation.settle(allowance - store.get_fuel().unwrap_or(0).min(allowance));
-                self.store
-                    .restore(invocation.store.take().expect("invocation store"));
-                return Err(error);
-            }
-            let exports = self.exports.clone();
-            let state = store.data();
-            let refused_before = state.exclusive.refused;
-            let grants = state.grants.clone();
-            let session = state.session.clone();
-            let world = state
-                .snapshot
-                .as_ref()
-                .map(|frame| (frame.session, frame.dimension));
-            let state_world = state.player_state.world.as_ref().map(|world| world.session);
-            self.continuation = Some(Continuation {
-                future: std::sync::Mutex::new(Box::pin(async move {
+        let (polled, current_frame, same_ui, refused_before) =
+            if let Some((allowance, reservation)) = admission {
+                if entry && allowance == crate::WORLD_ENTRY_FRAME_FUEL {
+                    self.world_entry.consume();
+                }
+                // Keep committed owners in native state; imports receive frozen reads and deltas.
+                let transaction = self.store.data().frame_transaction();
+                let store = self.store.suspend(transaction);
+                let mut invocation = InvocationStore {
+                    store: Some(store),
+                    reservation: reservation.clone(),
+                    allowance,
+                };
+                let store = invocation.store.as_mut().expect("invocation store");
+                store.data_mut().begin_callback();
+                if let Err(error) =
+                    crate::execution::arm_resumable(store, allowance, budget.time.epoch_yields())
+                {
+                    reservation.settle(allowance - store.get_fuel().unwrap_or(0).min(allowance));
+                    self.store
+                        .restore(invocation.store.take().expect("invocation store"));
+                    return Err(error);
+                }
+                let frame = self.exports.frame_export();
+                let state = store.data();
+                let refused_before = state.exclusive.refused;
+                // Only suspended calls need a second copy of the authority fence. Native
+                // grants and session stay parked and inaccessible to the guest during polling.
+                let mut future: FrameFuture = Box::pin(async move {
                     let store = invocation.store.as_mut().expect("invocation store");
-                    let result = exports.frame_async(&mut *store).await;
+                    let result = exports::Exports::frame_async(frame, &mut *store).await;
                     let used = allowance - store.get_fuel().unwrap_or(0).min(allowance);
                     invocation.reservation.settle(used);
                     let store = invocation.store.take().expect("completed invocation store");
                     (store, result, used)
-                })),
-                reservation,
-                origin_frame: slice.frame,
-                last_polled: None,
-                ui_generation: self.ui_generation,
-                refused_before,
-                grants,
-                session,
-                world,
-                observed_world: state_world,
-            });
-            // Input already frozen into this invocation must never be replayed by another.
-            self.store.data_mut().controls.finish_text_frame(false);
-            self.store.data_mut().touch.finish_frame(false);
-        }
-        let call = self
-            .continuation
-            .as_mut()
-            .expect("started frame invocation");
-        call.last_polled = Some(slice.frame);
-        let polled = poll_slice(
-            call.future.get_mut().expect("exclusive continuation"),
-            &slice,
-            started,
-        );
+                });
+                // Input already frozen into this invocation must never be replayed by another.
+                self.store.data_mut().controls.finish_text_frame(false);
+                self.store.data_mut().touch.finish_frame(false);
+                let polled = poll_slice(&mut future, &slice, started);
+                if polled.is_pending() {
+                    let state = self.store.data();
+                    self.continuation = Some(Continuation {
+                        future: std::sync::Mutex::new(future),
+                        reservation,
+                        origin_frame: slice.frame,
+                        last_polled: Some(slice.frame),
+                        ui_generation: self.ui_generation,
+                        refused_before,
+                        grants: state.grants.clone(),
+                        session: state.session.clone(),
+                        world: state
+                            .snapshot
+                            .as_ref()
+                            .map(|frame| (frame.session, frame.dimension)),
+                        observed_world: state
+                            .player_state
+                            .world
+                            .as_ref()
+                            .map(|world| world.session),
+                    });
+                }
+                (polled, true, true, refused_before)
+            } else {
+                let call = self
+                    .continuation
+                    .as_mut()
+                    .expect("started frame invocation");
+                call.last_polled = Some(slice.frame);
+                let polled = poll_slice(
+                    call.future.get_mut().expect("exclusive continuation"),
+                    &slice,
+                    started,
+                );
+                let current = call.origin_frame == slice.frame;
+                let same_ui = call.ui_generation == self.ui_generation;
+                let refused = call.refused_before;
+                if polled.is_ready() {
+                    self.continuation = None;
+                }
+                (polled, current, same_ui, refused)
+            };
         let outcome = match polled {
             Poll::Pending => {
                 self.last_fuel = 0;
                 CallbackOutcome::Suspended
             }
             Poll::Ready((store, result, used)) => {
-                let call = self
-                    .continuation
-                    .take()
-                    .expect("completed frame invocation");
-                let current_frame = call.origin_frame == slice.frame;
-                let same_ui = call.ui_generation == self.ui_generation;
                 let transaction = self.store.restore(store);
                 self.last_fuel = used;
                 if let Err(error) = result {
@@ -302,7 +313,7 @@ impl Instance {
                     transaction,
                     current_frame,
                     same_ui,
-                    call.refused_before,
+                    refused_before,
                 );
                 commit_frame_outputs(self.store.guest_mut(), true);
                 self.consecutive_frame_overruns = 0;

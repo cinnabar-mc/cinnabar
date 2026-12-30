@@ -67,7 +67,7 @@ impl HeartPaint {
     /// Enumerates cells lazily, preserving background-before-foreground order.
     #[cfg(any(test, feature = "test-support"))]
     pub fn iter(&self) -> impl Iterator<Item = Cell> + '_ {
-        self.cells(0..self.total)
+        self.cells(0..self.total, false)
     }
 
     /// Counts drawn containers and filled hearts without materializing them.
@@ -90,6 +90,17 @@ impl HeartPaint {
         px: f32,
         bounds: [f32; 4],
     ) -> impl Iterator<Item = Cell> + '_ {
+        self.viewport_cells(origin, px, bounds, false)
+    }
+
+    /// Keep health layers in fixed slots for incremental patching of damage flashes.
+    pub(super) fn viewport_cells(
+        &self,
+        origin: [f32; 2],
+        px: f32,
+        bounds: [f32; 4],
+        stable: bool,
+    ) -> impl Iterator<Item = Cell> + '_ {
         let indices = if px.is_finite() && px > 0.0 {
             let pitch = HEART_ROW_PITCH * px;
             // Include the preceding row for shake and regeneration lift.
@@ -103,12 +114,16 @@ impl HeartPaint {
         } else {
             0..0
         };
-        self.cells(indices)
+        self.cells(indices, stable)
     }
 
     /// Produces background, previous-health flash and current fill for each selected container.
-    fn cells(&self, indices: std::ops::Range<u32>) -> impl Iterator<Item = Cell> + '_ {
-        indices.flat_map(|index| {
+    fn cells(
+        &self,
+        indices: std::ops::Range<u32>,
+        stable: bool,
+    ) -> impl Iterator<Item = Cell> + '_ {
+        indices.flat_map(move |index| {
             let lift = heart_lift(
                 index,
                 self.health_hearts,
@@ -146,13 +161,51 @@ impl HeartPaint {
             };
             [self.sprites[0].as_ref(), previous, foreground]
                 .into_iter()
-                .flatten()
-                .map(move |sprite| {
-                    let mut cell = sprite.clone();
+                .filter_map(move |sprite| {
+                    let mut cell = match sprite {
+                        Some(sprite) => sprite.clone(),
+                        None if stable && index < self.health_hearts => {
+                            let mut blank = self.sprites[0].clone()?;
+                            blank.alpha = 0;
+                            blank
+                        }
+                        None => return None,
+                    };
                     cell.at = at;
-                    cell
+                    Some(cell)
                 })
         })
+    }
+}
+
+#[test]
+fn damage_keeps_health_slots_and_visible_sprite_order() {
+    let mut hearts = HeartPaint {
+        health_hearts: 10,
+        total: 10,
+        sprites: [
+            "back",
+            "full",
+            "half",
+            "gold",
+            "half_gold",
+            "flash",
+            "half_flash",
+        ]
+        .map(|path| Some(Cell::icon([0.0; 2], path))),
+        ..Default::default()
+    };
+    for (current, previous) in [(20, 0), (13, 20), (13, 0), (1, 13)] {
+        hearts.current = current;
+        hearts.previous = previous;
+        let slots = hearts.cells(0..hearts.total, true).collect::<Vec<_>>();
+        assert_eq!(slots.len(), 30);
+        assert!(
+            slots
+                .into_iter()
+                .filter(|cell| cell.alpha != 0)
+                .eq(hearts.iter())
+        );
     }
 }
 

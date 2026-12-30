@@ -179,6 +179,7 @@ pub struct HudScreens {
 /// One HUD screen's retained paint and the HUD state it was painted from.
 #[derive(Default)]
 struct RetainedHud {
+    cursor_only: bool,
     hidden: ui::mod_hud::HiddenElements,
     paint: RetainedPaint,
     /// The native renderers' state, item icons, and chat and mention colours the retained paint
@@ -218,17 +219,24 @@ impl RetainedHud {
         self.drawn
             .as_ref()
             .is_some_and(|(drawn, drawn_icons, drawn_colors)| {
-                drawn.paints_as(paint) && drawn_icons.as_slice() == icons && *drawn_colors == colors
+                let same = if self.cursor_only {
+                    drawn.crosshair == paint.crosshair
+                        && drawn.crosshair_blend == paint.crosshair_blend
+                } else {
+                    drawn.paints_as(paint)
+                };
+                same && drawn_icons.as_slice() == icons && *drawn_colors == colors
             })
             && self.hunger_holds(paint, hunger)
     }
 
     /// Whether every hunger control draws at its next update what it last drew.
     fn hunger_holds(&self, paint: &HudPaint, hunger: &HungerAnimation) -> bool {
-        self.hunger.iter().all(|control| {
-            let next = hunger.next(&control.key, control.instance);
-            paint.hunger.draws_alike(control.updates, next)
-        })
+        !paint.hunger.saturation_empty
+            || self.hunger.iter().all(|control| {
+                let next = hunger.next(&control.key, control.instance);
+                paint.hunger.draws_alike(control.updates, next)
+            })
     }
 }
 
@@ -478,6 +486,12 @@ impl HudScreens {
                 hunger_animation.advance(&control.key, control.instance);
             }
         } else {
+            // A pack can put other native renderers on its overlay. Keep their dependencies.
+            retained.cursor_only = crosshair
+                && screen.nodes().iter().all(|node| {
+                    !matches!(&node.draw, json_ui::Draw::Custom { renderer, .. }
+                    if renderer != crate::hud_renderers::CURSOR_RENDERER)
+                });
             retained.hidden = hidden;
             // Each screen keeps the other's states, which its own paint retains.
             for element in ui::mod_hud::VanillaElement::ALL {

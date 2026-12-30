@@ -251,16 +251,26 @@ fn forget_removed_chunks(
     }
 }
 
-type VisibilityInputs<'w, 's> = (visibility::ShownChunks<'w, 's>, Query<'w, 's, RenderEntity>);
+type VisibilityInputs<'w, 's> = (
+    visibility::ShownChunks<'w, 's>,
+    Query<'w, 's, RenderEntity>,
+    Option<Res<'w, visibility::ChunkVisibilitySet>>,
+);
 
 /// Checks change ticks in contiguous runs and resolves render entities only for changed chunks.
 fn extract_hidden_chunks(
     mut hidden: ResMut<ChunkHiddenEntities>,
     inputs: Extract<VisibilityInputs>,
 ) {
-    let (chunks, entities) = &*inputs;
+    use bevy::prelude::DetectChanges;
+    let (chunks, entities, published) = &*inputs;
     if !hidden.changed.is_empty() {
         hidden.changed.clear();
+    }
+    // The main pass already checked inherited visibility. Its resource tick spans skipped
+    // pack frames too. Standalone extractors without the publisher still scan directly.
+    if published.as_ref().is_some_and(|set| !set.is_changed()) {
+        return;
     }
     visibility::for_each_visibility_change(chunks, |main, shown| {
         let Ok(entity) = entities.get(main) else {

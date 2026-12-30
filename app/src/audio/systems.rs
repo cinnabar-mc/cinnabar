@@ -77,10 +77,12 @@ pub(crate) fn configure(app: &mut App) {
 
 /// Both sources publish before this point, even on a frame without a movement tick.
 fn predicted_cues_due(
-    attacks: Res<bevy::ecs::message::Messages<client_audio::audio::predicted::LocalAttackCue>>,
+    mut attacks: MessageReader<client_audio::audio::predicted::LocalAttackCue>,
     item: Option<Res<client_interaction::item_use::ItemUseRuntime>>,
 ) -> bool {
-    !attacks.is_empty() || item.is_some_and(|item| item.consume_step_pending())
+    let pending = !attacks.is_empty();
+    attacks.clear();
+    pending || item.is_some_and(|item| item.consume_step_pending())
 }
 
 pub(crate) fn drive_inventory_audio(
@@ -169,10 +171,21 @@ pub(crate) fn drive_local_motion(
     last_tick: Local<Option<u64>>,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
+    let flight = elytra_motion(&world, &physics);
+    if flight.is_none()
+        && world.stream().is_some()
+        && collisions.is_some()
+        && physics
+            .state()
+            .is_some_and(|state| *last_tick == Some(state.tick))
+    {
+        engine.update_elytra(None);
+        return;
+    }
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(RuntimeStage::Audio));
-    engine.update_elytra(elytra_motion(&world, &physics));
+    engine.update_elytra(flight);
     client_audio::audio::systems::drive_local_motion(
         client_audio::observations::WorldObservation {
             stream: world.stream(),
@@ -232,6 +245,13 @@ pub(crate) fn drive_weather_and_particles(
     pending_bolts: Local<Vec<(f32, [f32; 3])>>,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
+    if world.stream().is_none() {
+        if seen_bolts.is_empty() && pending_bolts.is_empty() {
+            return;
+        }
+    } else if !engine.has_bank() {
+        return;
+    }
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(RuntimeStage::Audio));
@@ -345,6 +365,34 @@ fn notify_audio_output_unavailable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_attack_messages_wake_once_and_reach_the_consumer_in_order() {
+        use client_audio::audio::predicted::LocalAttackCue;
+        #[derive(Default, bevy::prelude::Resource)]
+        struct Heard(Vec<Vec<&'static str>>);
+        fn collect(mut cues: MessageReader<LocalAttackCue>, mut heard: ResMut<Heard>) {
+            heard.0.push(cues.read().map(|cue| cue.event).collect());
+        }
+
+        let mut app = App::new();
+        app.add_message::<LocalAttackCue>()
+            .init_resource::<Heard>()
+            .add_systems(Update, collect.run_if(predicted_cues_due));
+        for event in ["attack.strong", "attack.weak"] {
+            app.world_mut().write_message(LocalAttackCue { event });
+        }
+        app.world_mut().run_schedule(Update);
+        app.world_mut().run_schedule(Update);
+        app.world_mut().write_message(LocalAttackCue {
+            event: "attack.strong",
+        });
+        app.world_mut().run_schedule(Update);
+        assert_eq!(
+            app.world().resource::<Heard>().0,
+            [vec!["attack.strong", "attack.weak"], vec!["attack.strong"]]
+        );
+    }
 
     struct Air;
 

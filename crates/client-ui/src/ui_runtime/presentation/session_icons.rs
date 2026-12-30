@@ -226,6 +226,7 @@ struct HeldSprite {
 struct Packing {
     source: Arc<SessionIcons>,
     done: crossbeam_channel::Receiver<Option<PackedIcons>>,
+    ready: std::task::Poll<Option<PackedIcons>>,
 }
 
 /// Inline packing bounds both copied texels and the allocated page to one minimal page.
@@ -355,7 +356,7 @@ pub(super) fn observe(runtime: &mut UiPresentationRuntime, icons: Option<&Arc<Se
         install(runtime, None, None);
         return;
     };
-    let packing = match runtime.images.session_icons.packing.take() {
+    let mut packing = match runtime.images.session_icons.packing.take() {
         Some(packing) if Arc::ptr_eq(&packing.source, icons) => packing,
         _ => {
             if inline_pack_fits(icons) {
@@ -374,23 +375,37 @@ pub(super) fn observe(runtime: &mut UiPresentationRuntime, icons: Option<&Arc<Se
             Packing {
                 source: Arc::clone(icons),
                 done,
+                ready: std::task::Poll::Pending,
             }
         }
     };
-    match packing.done.try_recv() {
-        Ok(packed) => install(runtime, Some(icons), packed),
-        Err(crossbeam_channel::TryRecvError::Empty) => {
-            runtime.images.session_icons.packing = Some(packing)
+    packing.poll();
+    match packing.ready {
+        std::task::Poll::Ready(page) => install(runtime, Some(icons), page),
+        std::task::Poll::Pending => runtime.images.session_icons.packing = Some(packing),
+    }
+}
+
+impl Packing {
+    /// Stage the result until a build checks its source. A failed worker supplies no page.
+    fn poll(&mut self) {
+        if self.ready.is_pending() {
+            self.ready = match self.done.try_recv() {
+                Ok(page) => std::task::Poll::Ready(page),
+                Err(crossbeam_channel::TryRecvError::Empty) => std::task::Poll::Pending,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => std::task::Poll::Ready(None),
+            };
         }
-        // A worker that died packed nothing; the set installs without a page.
-        Err(crossbeam_channel::TryRecvError::Disconnected) => install(runtime, Some(icons), None),
     }
 }
 
 impl SessionIconPage {
-    /// Whether the session's icons are still being packed on a worker.
-    pub(super) fn packing(&self) -> bool {
-        self.packing.is_some()
+    /// Whether a build can install the pending icon set.
+    pub(super) fn packing_ready(&mut self) -> bool {
+        self.packing.as_mut().is_some_and(|packing| {
+            packing.poll();
+            packing.ready.is_ready()
+        })
     }
 }
 

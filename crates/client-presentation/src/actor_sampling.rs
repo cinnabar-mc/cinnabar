@@ -1,7 +1,57 @@
 use chunk_pipeline::WorldStream;
-use sim::{Aabb, Vec3, sample_actor_liquid_submersion, sample_actor_liquids};
+use sim::{
+    Aabb, BlockPhysicsFacts, CollisionWorld, Vec3, WorldQueryError, sample_actor_liquid_submersion,
+    sample_actor_liquids,
+};
 
 use crate::observations::CollisionLookup;
+
+/// Shares the breathing cell between the body and eye probes of one immutable world read.
+/// Larger stacks and failed visits fall back to the original palette query.
+struct ProbeWorld<'a> {
+    world: &'a sim::PaletteWorld<'a>,
+    eye: [i32; 3],
+    layers: std::cell::Cell<Option<(BlockPhysicsFacts, Option<BlockPhysicsFacts>)>>,
+}
+
+impl CollisionWorld for ProbeWorld<'_> {
+    fn collision_boxes(
+        &self,
+        query: Aabb,
+    ) -> Result<sim::CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        self.world.collision_boxes(query)
+    }
+
+    fn visit_block_materials(
+        &self,
+        block: [i32; 3],
+        visitor: &mut dyn FnMut(BlockPhysicsFacts),
+    ) -> Result<(), WorldQueryError> {
+        if block != self.eye {
+            return self.world.visit_block_materials(block, visitor);
+        }
+        if let Some((first, second)) = self.layers.get() {
+            visitor(first);
+            if let Some(second) = second {
+                visitor(second);
+            }
+            return Ok(());
+        }
+        let mut layers = [None; 2];
+        let mut count = 0;
+        self.world.visit_block_materials(block, &mut |facts| {
+            if count < layers.len() {
+                layers[count] = Some(facts);
+            }
+            count += 1;
+            visitor(facts);
+        })?;
+        if count <= layers.len() {
+            self.layers.set(layers[0].map(|first| (first, layers[1])));
+        }
+        Ok(())
+    }
+}
 
 /// Retains result storage across actor ticks; each tick replaces all pending samples.
 #[derive(Default)]
@@ -28,13 +78,17 @@ impl ActorFluidSampler {
         let vector = |[x, y, z]: [f32; 3]| Vec3::new(f64::from(x), f64::from(y), f64::from(z));
         for probe in stream.authority().actor_fluid_probes() {
             let bounds = Aabb::new(vector(probe.min), vector(probe.max));
+            let eye = probe.breathing_point();
+            let world = ProbeWorld {
+                world: &world,
+                eye: eye.map(|v| v.floor() as i32),
+                layers: Default::default(),
+            };
             // Keep the previous sample when a probe crosses unavailable chunk data.
             if let Ok((water, lava)) = sample_actor_liquids(&world, bounds) {
                 self.fluids.push((probe.runtime_id, water, lava));
             }
-            if let Ok(submerged) =
-                sample_actor_liquid_submersion(&world, vector(probe.breathing_point()))
-            {
+            if let Ok(submerged) = sample_actor_liquid_submersion(&world, vector(eye)) {
                 self.breathing.push((probe.runtime_id, submerged));
             }
         }

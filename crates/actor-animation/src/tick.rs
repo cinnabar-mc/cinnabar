@@ -431,6 +431,7 @@ pub(super) fn evaluate_state(
     budget: &mut EvalBudget<'_>,
     pass: EvaluationPass,
     inheritance: Option<EvaluationInheritance<'_>>,
+    output: hud::Output<'_>,
 ) -> Result<EvaluatedState, EvalError> {
     let start_ops = budget.used;
     let advance_clocks = pass != EvaluationPass::Replay;
@@ -514,14 +515,17 @@ pub(super) fn evaluate_state(
     attachable::apply_context_variables(engine, &mut variables, actor, context, &observed);
     variables.clear_temporaries();
     variables.clear(engine.first_person_item_rotation_factor);
-    let samples_motion = state.motion_sampling.as_ref().is_some_and(|sampling| {
-        actor.is_creeper()
-            || sampling.uses_rotation()
-            || sampling.uses_walk()
-            || state.may_sample_camera
-            || state.samples_swing_poses
-    });
-    let mut render_frame = (pass != EvaluationPass::Effects
+    let full = matches!(output, hud::Output::Full);
+    let samples_motion = full
+        && state.motion_sampling.as_ref().is_some_and(|sampling| {
+            actor.is_creeper()
+                || sampling.uses_rotation()
+                || sampling.uses_walk()
+                || state.may_sample_camera
+                || state.samples_swing_poses
+        });
+    let mut render_frame = (full
+        && pass != EvaluationPass::Effects
         && (state.samples_layers(actor, context)
             || samples_motion
             || (state.samples_swing_poses
@@ -745,8 +749,7 @@ pub(super) fn evaluate_state(
         },
         &weighted_clips,
         budget,
-    )?
-    .into_vec();
+    )?;
     if let Some(capture) = pose_capture {
         render_frame.as_mut().unwrap().retained_pose_effects = variables.finish_effects(capture);
     }
@@ -766,10 +769,7 @@ pub(super) fn evaluate_state(
                 variables.finish_effects(capture);
         }
     }
-    let mut pose = vec![BoneTransform::default(); state.posed_bones().len()];
-    state
-        .compose_into(&local, &mut pose)
-        .ok_or(EvalError::Invalid)?;
+    let pose = output.compose(state, &local)?;
     let head_angles = state
         .head_rotation
         .and_then(|_| super::head_rotation::angles(&state.bones, &state.bone_names, &local));
@@ -815,7 +815,7 @@ pub(super) fn evaluate_state(
         frame.motion_poses = Some(super::render_frame::MotionPoses {
             previous: Vec::new(),
             previous_mask: Vec::new(),
-            current: local,
+            current: local.into_vec(),
             mask: state.motion_sampling.as_ref().unwrap().mask(
                 assets,
                 state.animated_skeleton().1,
@@ -845,6 +845,8 @@ pub(super) fn evaluate_state(
                 )
             })
             .collect();
+    } else if let hud::Output::Menu(menu) = output {
+        *menu = Some(local);
     }
     Ok(EvaluatedState {
         pose,

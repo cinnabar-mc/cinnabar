@@ -46,7 +46,8 @@ pub(crate) struct MovementSettings<'w> {
 /// Reads the interaction owners whose item use shapes movement and whose waiting work keeps a
 /// player getting off its mount seated, and the ray the last drawn frame left for clicks.
 #[derive(SystemParam)]
-pub(crate) struct InteractionOwners<'w> {
+pub(crate) struct InteractionOwners<'w, 's> {
+    equipment: bevy::prelude::Local<'s, gameplay::movement::local_facts::EquipmentEnchantments>,
     item_use: Option<Res<'w, client_interaction::item_use::ItemUseRuntime>>,
     melee: Option<Res<'w, client_interaction::melee::MeleeRuntime>>,
     block_use: Option<Res<'w, client_interaction::block_use::BlockUseRuntime>>,
@@ -68,7 +69,7 @@ pub(crate) fn advance_local_physics(
     mut view: ResMut<LocalViewPose>,
     settings: MovementSettings<'_>,
     player: Option<Res<PlayerRuntime>>,
-    interaction: InteractionOwners<'_>,
+    mut interaction: InteractionOwners<'_, '_>,
     mut locals: ResMut<LocomotionState>,
     network: Option<Res<NetworkHandle<PackApplication>>>,
 ) {
@@ -102,13 +103,14 @@ pub(crate) fn advance_local_physics(
         .origin
         .as_deref()
         .and_then(InteractionOriginSnapshot::outbound_ray);
-    let facts = gameplay::movement::local_facts::read(
+    let facts = gameplay::movement::local_facts::read_cached(
         player.as_deref().map(|player| &**player),
         stream.authority(),
         interaction
             .item_use
             .as_deref()
             .is_some_and(|item_use| item_use.is_using()),
+        &mut interaction.equipment,
     );
     let gameplay = settings
         .settings

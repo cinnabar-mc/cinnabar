@@ -311,7 +311,8 @@ fn ingress_cannot_spend_the_mesh_service_slice() {
         stream.mark_dirty_exact(key, Instant::now());
     }
     stream.begin_frame_work();
-    stream.budget.frame_deadline = Some(Instant::now() + Duration::from_secs(1));
+    stream.budget.presentation_budget = Duration::from_secs(1);
+    stream.budget.frame_deadline = Some(Instant::now() + stream.budget.presentation_budget);
     stream.budget.poll_deadline = Some(Instant::now());
     let report = stream.poll([0.0; 3], 32);
     assert!(

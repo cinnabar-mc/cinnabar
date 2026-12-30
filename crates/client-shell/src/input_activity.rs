@@ -23,15 +23,37 @@ use semantic_input::InputMode;
 pub const STICK_PRESS: f32 = 0.5;
 
 /// Systems that only act on raw input: a just-pressed or just-released key or mouse button, a
-/// buffered keyboard or keyboard-focus message, a touch or a gamepad. On a frame with none of
+/// fresh keyboard or keyboard-focus message, a touch or a gamepad. On a frame with none of
 /// these they would do nothing, so the set runs only under [`raw_input_activity`]. Readers of
 /// routed or deferred input, such as a world tap's Use press after its finger lifts, stay out.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RawInputReaders;
 
+/// Advances only this condition's cursor, leaving downstream readers independent.
+fn fresh<M: bevy::prelude::Message>(cursor: &mut MessageCursor<M>, messages: &Messages<M>) -> bool {
+    let unread = !cursor.is_empty(messages);
+    cursor.clear(messages);
+    unread
+}
+
+#[derive(Default)]
+struct ActivityCursors {
+    keyboard: MessageCursor<KeyboardInput>,
+    focus: MessageCursor<KeyboardFocusLost>,
+    #[cfg(not(target_arch = "wasm32"))]
+    buttons: MessageCursor<MouseButtonInput>,
+    #[cfg(not(target_arch = "wasm32"))]
+    wheel: MessageCursor<MouseWheel>,
+    #[cfg(not(target_arch = "wasm32"))]
+    touch: MessageCursor<TouchInput>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ime: MessageCursor<bevy::window::Ime>,
+}
+
 /// The raw input a frame can carry, read without consuming any of it.
 #[derive(SystemParam)]
 pub struct RawInput<'w, 's> {
+    cursors: Local<'s, std::cell::RefCell<ActivityCursors>>,
     keys: Option<Res<'w, ButtonInput<KeyCode>>>,
     mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
     keyboard: Option<Res<'w, Messages<KeyboardInput>>>,
@@ -42,7 +64,7 @@ pub struct RawInput<'w, 's> {
 
 impl RawInput<'_, '_> {
     /// Whether this frame carries raw input: a key or mouse button changed state, a keyboard or
-    /// keyboard-focus message is buffered, a touch is down or just ended, or a gamepad is
+    /// keyboard-focus message is unread, a touch is down or just ended, or a gamepad is
     /// connected. A missing input resource counts as input, so harnesses without one run every
     /// reader.
     pub fn active(&self) -> bool {
@@ -50,16 +72,20 @@ impl RawInput<'_, '_> {
             buttons.get_just_pressed().next().is_some()
                 || buttons.get_just_released().next().is_some()
         }
-        self.keys.as_deref().is_none_or(changed)
+        // Advance both even when a simultaneous button edge already woke this frame.
+        let mut cursors = self.cursors.borrow_mut();
+        let keyboard = self
+            .keyboard
+            .as_deref()
+            .is_none_or(|m| fresh(&mut cursors.keyboard, m));
+        let focus = self
+            .focus_lost
+            .as_deref()
+            .is_none_or(|m| fresh(&mut cursors.focus, m));
+        keyboard
+            || focus
+            || self.keys.as_deref().is_none_or(changed)
             || self.mouse.as_deref().is_none_or(changed)
-            || self
-                .keyboard
-                .as_deref()
-                .is_none_or(|messages| !messages.is_empty())
-            || self
-                .focus_lost
-                .as_deref()
-                .is_none_or(|messages| !messages.is_empty())
             || self.touches.as_deref().is_none_or(|touches| {
                 touches.iter().next().is_some()
                     || touches.iter_just_released().next().is_some()
@@ -270,12 +296,25 @@ pub fn menu_input_due(
 ) -> bool {
     use bevy::prelude::DetectChanges;
     use client_ui::ui_runtime::scene_stack::{Scene, SceneHost};
+    let active = input.active();
+    let mut cursors = input.cursors.borrow_mut();
+    let pointer_or_ime = pointer
+        .buttons
+        .as_deref()
+        .is_some_and(|m| fresh(&mut cursors.buttons, m))
+        | pointer
+            .wheel
+            .as_deref()
+            .is_some_and(|m| fresh(&mut cursors.wheel, m))
+        | touch
+            .events
+            .as_deref()
+            .is_some_and(|m| fresh(&mut cursors.touch, m))
+        | ime.as_deref().is_some_and(|m| fresh(&mut cursors.ime, m));
     let quiet = !launcher::TOUCH_PRIMARY
         && !menu.is_visible()
-        && !input.active()
-        && !pointer.buffered()
-        && !touch.pending()
-        && ime.is_none_or(|messages| messages.is_empty())
+        && !active
+        && !pointer_or_ime
         && !consent.is_some_and(|consent| consent.0)
         && focus.is_none_or(|focus| focus.available())
         && windows

@@ -104,6 +104,21 @@ impl ContainerScreen {
         self.preparing.is_some()
     }
 
+    /// Answer metadata requests on repeats, leaving installation to the normal build.
+    pub fn preparation_ready(&mut self, engine: &FormEngine) -> bool {
+        let catalog = self.inventory_catalog(engine);
+        let Some(pending) = &mut self.preparing else {
+            return false;
+        };
+        if !Arc::ptr_eq(&pending.catalog, catalog) {
+            return true;
+        }
+        if pending.ready.is_pending() {
+            pending.ready = pending.task.poll(engine).map(|result| result.map(Box::new));
+        }
+        pending.ready.is_ready()
+    }
+
     /// Prepares layout and textures without starting live bindings or painting the closed screen.
     pub fn prepare(
         &mut self,
@@ -146,7 +161,10 @@ impl ContainerScreen {
         if !Arc::ptr_eq(&pending.catalog, self.inventory_catalog(engine)) {
             return std::task::Poll::Ready(None);
         }
-        let result = if wait {
+        let result = if pending.ready.is_ready() {
+            std::mem::replace(&mut pending.ready, std::task::Poll::Pending)
+                .map(|result| result.map(|prepared| *prepared))
+        } else if wait {
             std::task::Poll::Ready(pending.task.finish(engine))
         } else {
             pending.task.poll(engine)
@@ -273,6 +291,7 @@ impl ContainerScreen {
                 revision: self.preparation_revision,
                 catalog: task_catalog,
                 task,
+                ready: std::task::Poll::Pending,
                 invalidate_measurements: false,
             });
         }
@@ -290,5 +309,6 @@ pub(super) struct PendingInventory {
     revision: u64,
     catalog: Arc<json_ui::Catalog>,
     task: LayoutTask<PreparedInventory>,
+    ready: std::task::Poll<Option<Box<PreparedInventory>>>,
     invalidate_measurements: bool,
 }

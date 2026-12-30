@@ -31,10 +31,10 @@ fn native_ambient_mt_matches_the_reference_stream_across_twist_boundaries() {
 }
 
 #[test]
-fn native_ambient_budget_starts_at_one_hundred_and_adapts_within_hard_bounds() {
+fn ambient_budget_starts_at_one_hundred_and_adapts_within_hard_bounds() {
     let mut sampler = Sampler::default();
     assert_eq!(sampler.sample_count, MIN_SAMPLES);
-    sampler.finish([0.0; 3], Duration::from_micros(125));
+    sampler.finish([0.0; 3], Duration::from_micros(50));
     assert_eq!(sampler.sample_count, MIN_SAMPLES * 2);
     sampler.finish([0.0; 3], Duration::from_micros(1));
     assert_eq!(sampler.sample_count, MAX_SAMPLES);

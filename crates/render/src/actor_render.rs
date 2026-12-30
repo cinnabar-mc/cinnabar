@@ -14,6 +14,7 @@ pub(crate) mod masks;
 pub(crate) mod motion;
 pub(crate) mod phase;
 pub(crate) mod pipeline;
+mod plan;
 #[cfg(feature = "publication-test-support")]
 pub(crate) mod publication_test_support;
 pub(crate) mod shaderpack_source;
@@ -212,6 +213,8 @@ pub(crate) struct ActorGpu {
     hand_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
     main_manifest: std::sync::Arc<[render_model::ActorDrawManifestEntry]>,
     sorted: dissolve::SortedDraws,
+    plan: plan::Inputs,
+    instance_writes: Vec<std::ops::Range<usize>>,
     instances: std::sync::Arc<[ActorGpuInstance]>,
     /// Equal-depth overlays share the native depth surface with their producing layers.
     pack_depth_dependency: bool,
@@ -316,6 +319,8 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         hand_spans: Vec::new(),
         main_manifest: std::sync::Arc::from([]),
         sorted: dissolve::SortedDraws::default(),
+        plan: default(),
+        instance_writes: default(),
         instances: std::sync::Arc::from([]),
         pack_depth_dependency: false,
         #[cfg(any(test, feature = "publication-test-support"))]
@@ -367,23 +372,28 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
 /// Compares the projected instance bytes, including remapped bone bases and material routes.
 /// A rejected publication may have partially overwritten storage, so it cannot be a cache hit.
 fn upload_actor_frame(
-    gpu: &ActorGpu,
+    gpu: &mut ActorGpu,
     prepared: &bones::BoneFrame,
     uploads: &crate::upload_staging::FrameUploads,
     rig: &render_model::ActorRigRenderFrame,
 ) -> bool {
     debug_assert_eq!(prepared.instances.len(), rig.instances.len());
-    let instances = bytemuck::cast_slice::<ActorGpuInstance, u8>(&prepared.instances);
-    let changed = gpu.frame_generation == u64::MAX
-        || gpu.instance_count == 0
-        || (!std::sync::Arc::ptr_eq(&gpu.instances, &prepared.instances)
-            && bytemuck::cast_slice::<ActorGpuInstance, u8>(&gpu.instances) != instances);
-    let instance_writes = usize::from(changed);
+    let writes = &mut gpu.instance_writes;
+    writes.clear();
+    if gpu.frame_generation == u64::MAX || gpu.instance_count == 0 {
+        writes.push(0..prepared.instances.len());
+    } else if !std::sync::Arc::ptr_eq(&gpu.instances, &prepared.instances) {
+        plan::changed_runs(writes, &gpu.instances, &prepared.instances);
+    }
+    let gpu = &*gpu;
+    let writes = &gpu.instance_writes;
+    let instance_writes = writes.len();
     let count = instance_writes + prepared.previous.len() + prepared.current.len();
     if count == 0 {
         return true;
     }
-    let bytes = instance_writes * instances.len() + prepared.uploaded_bytes();
+    let bytes = writes.iter().map(|run| run.len()).sum::<usize>() * size_of::<ActorGpuInstance>()
+        + prepared.uploaded_bytes();
     #[cfg(feature = "tracy")]
     let _span = bevy::log::info_span!(
         "actor.frame_upload",
@@ -403,7 +413,12 @@ fn upload_actor_frame(
         || {
             uploads.write_generated(count, |index| {
                 if index < instance_writes {
-                    return (&*gpu.instance_buffer, 0, instances);
+                    let run = &writes[index];
+                    return (
+                        &*gpu.instance_buffer,
+                        (run.start * size_of::<ActorGpuInstance>()) as u64,
+                        bytemuck::cast_slice(&prepared.instances[run.clone()]),
+                    );
                 }
                 let (current, offset, bytes) =
                     gpu.bones.write_at(prepared, index - instance_writes);
@@ -498,7 +513,7 @@ fn prepare_actor_resources(
             .then(|| gpu.bones.prepare(rig, &frame.closing_mask_riders))
             .flatten();
         if let Some(prepared) = prepared {
-            if !upload_actor_frame(&gpu, &prepared, &uploads, rig) {
+            if !upload_actor_frame(&mut gpu, &prepared, &uploads, rig) {
                 gpu.bones.recycle(prepared.previous, prepared.current);
                 gpu.bones.clear();
                 gpu.instance_count = 0;
@@ -506,28 +521,41 @@ fn prepare_actor_resources(
                 return;
             }
             let gpu = &mut *gpu;
+            let reuse = gpu.frame_generation != u64::MAX
+                && gpu.instance_count != 0
+                && gpu
+                    .plan
+                    .matches(&frame, &gpu.instances, &gpu.manifest, &prepared);
             gpu.instance_count = rig.instances.len() as u32;
-            gpu.pack_depth_dependency = draw_spans(
-                &mut gpu.spans,
-                &frame.instance_pages,
-                &prepared.instances,
-                &rig.geometry_spans,
-                &rig.rasters,
-                prepared.manifest.iter().map(|entry| entry.identity.layer),
-            );
-            gpu.mask_spans.clear();
-            hand_layers::split_spans(&mut gpu.spans, &prepared.manifest, &mut gpu.hand_spans);
+            if !reuse {
+                gpu.plan = plan::Inputs::from(&*frame);
+                gpu.pack_depth_dependency = draw_spans(
+                    &mut gpu.spans,
+                    &frame.instance_pages,
+                    &prepared.instances,
+                    &rig.geometry_spans,
+                    &rig.rasters,
+                    prepared.manifest.iter().map(|entry| entry.identity.layer),
+                );
+                gpu.mask_spans.clear();
+                hand_layers::split_spans(&mut gpu.spans, &prepared.manifest, &mut gpu.hand_spans);
+                if !frame.mask_only_runtime_ids.is_empty()
+                    || frame.main_pass_instance_count.is_some()
+                {
+                    std::mem::swap(&mut gpu.mask_spans, &mut gpu.spans);
+                    phase::visible_spans(
+                        &mut gpu.spans,
+                        &gpu.mask_spans,
+                        &prepared.manifest,
+                        &frame.mask_only_runtime_ids,
+                        frame.main_pass_instance_count,
+                    );
+                }
+                gpu.sorted.prepare(&gpu.spans, &prepared.manifest);
+            }
             if frame.mask_only_runtime_ids.is_empty() && frame.main_pass_instance_count.is_none() {
                 gpu.main_manifest = std::sync::Arc::clone(&prepared.manifest);
             } else {
-                std::mem::swap(&mut gpu.mask_spans, &mut gpu.spans);
-                phase::visible_spans(
-                    &mut gpu.spans,
-                    &gpu.mask_spans,
-                    &prepared.manifest,
-                    &frame.mask_only_runtime_ids,
-                    frame.main_pass_instance_count,
-                );
                 let main_count = gpu
                     .spans
                     .last()
@@ -538,16 +566,8 @@ fn prepare_actor_resources(
             gpu.bones.recycle(prepared.previous, prepared.current);
             gpu.manifest = prepared.manifest;
             gpu.instances = prepared.instances;
-            let ActorGpu {
-                sorted,
-                skin_faces,
-                spans,
-                manifest,
-                instances,
-                ..
-            } = gpu;
-            sorted.prepare(spans, manifest);
-            skin_faces.prepare(&frame, instances, &uploads.device, &uploads.queue);
+            gpu.skin_faces
+                .prepare(&frame, &gpu.instances, &uploads.device, &uploads.queue);
         } else {
             gpu.bones.clear();
             gpu.instance_count = 0;

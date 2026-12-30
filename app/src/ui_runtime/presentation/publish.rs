@@ -19,6 +19,7 @@ mod cooldowns;
 mod loading;
 mod menu_icons;
 mod roster;
+mod samples;
 use client_ui::ui_runtime::presentation::{
     ItemIconFrames, PendingUiPublication, PreviewCapture, capture_hud_frame_if_changed, nametags,
     player_preview,
@@ -67,6 +68,7 @@ pub(crate) struct PublishExtras<'w, 's> {
     server_camera: Option<Res<'w, client_presentation::camera::ServerCameraView>>,
     picked_actor: Option<Res<'w, crate::block_selection::CrosshairActor>>,
     spectator: Option<Res<'w, client_presentation::camera::SpectatorCamera>>,
+    samples: Local<'s, samples::Samples>,
     cooldown_cache: Local<'s, cooldowns::HotbarCache>,
     nametag_cache: Local<'s, nametags::NametagTextCache>,
     fatal_error: ResMut<'w, session_world::FatalError>,
@@ -138,6 +140,7 @@ pub(crate) fn prepare_ui_runtime(
         server_camera,
         picked_actor,
         spectator,
+        mut samples,
         mut nametag_cache,
         mut cooldown_cache,
         mut fatal_error,
@@ -584,10 +587,10 @@ pub(crate) fn prepare_ui_runtime(
     let player_block = local_frame
         .snapshot()
         .filter(|_| shows_position)
-        .map(|frame| {
-            let feet = frame.feet();
-            [feet.x, feet.y, feet.z].map(|axis| axis.floor() as i32)
-        });
+        .map(|frame| samples.block(frame.feet()));
+    let thunderstorm = samples.thunder(weather.last_changed(), system_ticks.this_run(), || {
+        weather.lightning_level() > 0.0
+    });
     let camera = cameras
         .single()
         .ok()
@@ -600,7 +603,7 @@ pub(crate) fn prepare_ui_runtime(
             .stream()
             .zip(camera)
             .and_then(|(stream, (transform, _))| {
-                stream.ambient_brightness_at(transform.translation.to_array())
+                samples.ambient(stream, transform.translation.to_array())
             });
     let in_world = client_world.session.is_some();
     let dimension = client_world
@@ -618,12 +621,7 @@ pub(crate) fn prepare_ui_runtime(
     });
     let locator_view = runtime.locator_view(dimension, || {
         let (transform, projection) = camera?;
-        Some(ui_screens::hud_renderers::LocatorView {
-            position: transform.translation.to_array(),
-            forward: transform.forward().to_array(),
-            right: transform.right().to_array(),
-            vertical_fov: projection.fov,
-        })
+        Some(samples.locator(*transform, projection.fov))
     });
     let days_played = Some(
         (client_presentation::environment::visual_world_time(*clock, time.elapsed_secs_f64())
@@ -635,7 +633,7 @@ pub(crate) fn prepare_ui_runtime(
         let hotbar_cooldowns = hotbar_cooldowns.map(ui_screens::hud_renderers::drawn_cooldown);
         let player_block_changed = store(&mut frame.player_block, player_block);
         let day_changed = store(&mut frame.days_played, days_played);
-        let weather_changed = store(&mut frame.thunderstorm, weather.lightning_level() > 0.0);
+        let weather_changed = store(&mut frame.thunderstorm, thunderstorm);
         // Light still being solved keeps the last brightness instead of flashing. Publication
         // itself checks whether the vignette still draws alike under it.
         frame.ambient_brightness =
@@ -708,9 +706,7 @@ pub(crate) fn prepare_ui_runtime(
     // Name tags draw outside the UI frame, so their bounds and anchors change no frame input.
     let nametag_presentation = presentation.bypass_change_detection();
     let camera = cameras.single().ok().map(|(_, transform, projection)| {
-        let transform = GlobalTransform::from(*transform);
-        let clip = projection.get_clip_from_view() * transform.to_matrix().inverse();
-        (transform, clip)
+        samples.camera(*transform, projection.get_clip_from_view())
     });
     let badges = runtime.session.player_roster.has_visible_badges();
     let nametags = client_world
@@ -718,6 +714,7 @@ pub(crate) fn prepare_ui_runtime(
         .filter(|_| {
             !hud_hidden || (!menu_visible && mod_presentation.shows_nametags_with_hidden_hud())
         })
+        .filter(|stream| (show_self_tag && show_names) || samples.project_remote(stream))
         .zip(camera)
         .map(|(stream, (transform, clip_from_world))| {
             let authority = stream.authority();

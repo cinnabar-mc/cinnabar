@@ -535,6 +535,8 @@ fn publish_chunk_visibility(
     fog: Option<Res<FogCulledViews>>,
     mut culled: Local<CulledList>,
 ) {
+    // The extractor uses the resource change tick, including newly hidden chunks that
+    // do not advance the visible-list revision. Borrow mutably only inside the callback.
     for_each_visibility_change(&shown, |entity, shown| set.set_shown(entity, shown));
     let set = &*set;
     let class = TypeId::of::<ChunkRenderInstance>();

@@ -280,6 +280,21 @@ fn hotbar_inventory_and_held_icons_share_charge_fire_and_authoritative_correctio
 }
 
 #[test]
+fn slots_without_crossbows_skip_tick_and_use_changes() {
+    let mut icons = IconFrames::default();
+    let registry = Arc::new(());
+    let inventory = Tick::new(1);
+    icons.read(Some(&registry), 1, [inventory; 2], Tick::new(2), |_| None);
+    icons.read(
+        Some(&registry),
+        2,
+        [inventory, Tick::new(3)],
+        Tick::new(4),
+        |_| panic!("no displayed crossbow"),
+    );
+}
+
+#[test]
 fn idle_icons_survive_skips_but_use_inventory_and_registry_changes_refresh_them() {
     let mut icons = IconFrames::default();
     let registry = Arc::new(());

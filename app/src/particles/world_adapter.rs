@@ -77,6 +77,44 @@ impl<'a> StreamParticleWorld<'a> {
         self.scan.borrow().world().primary_runtime_id(block).ok()
     }
 
+    /// Reuses the eight sections around a section corner for one immutable sampling pass.
+    /// Missing and empty sections have a uniform answer from the ordinary palette query.
+    pub(super) fn ambient_lookup(&self) -> impl FnMut([i32; 3]) -> Option<u32> + '_ {
+        #[derive(Clone, Copy)]
+        enum Section<'a> {
+            Uniform(Option<u32>),
+            Stored(&'a world::SubChunk),
+        }
+        let store = self.stream.collision_store();
+        let dimension = self.stream.current_dimension();
+        let mut sections = [None; 8];
+        move |block @ [x, y, z]| {
+            let key = SubChunkKey::new(dimension, x >> 4, y >> 4, z >> 4);
+            let index = ((key.x & 1) << 2 | (key.y & 1) << 1 | (key.z & 1)) as usize;
+            let section = match sections[index] {
+                Some((saved, section)) if saved == key => section,
+                _ => {
+                    let section = if store.is_sub_chunk_loaded(key)
+                        && let Some(chunk) = store.sub_chunk_ref(key)
+                        && !chunk.has_no_storages()
+                    {
+                        Section::Stored(chunk)
+                    } else {
+                        Section::Uniform(self.block_runtime_id(block))
+                    };
+                    sections[index] = Some((key, section));
+                    section
+                }
+            };
+            match section {
+                Section::Uniform(id) => id,
+                Section::Stored(chunk) => {
+                    chunk.runtime_id(0, (x & 15) as u8, (y & 15) as u8, (z & 15) as u8)
+                }
+            }
+        }
+    }
+
     /// Native colour shelter uses the un-reordered main/extra storage pair,
     /// not collision contributors or the below-block material admission.
     pub(super) fn seasonal_cell_shelters(&self, [x, y, z]: [i32; 3]) -> bool {

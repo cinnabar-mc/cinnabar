@@ -142,7 +142,7 @@ pub(super) struct ScreenStates {
     /// Every mod- and experience-owned surface.
     pub(super) mod_ui: mod_ui::ModUi,
     /// The container screens' layout and recipe rows.
-    containers: ui_screens::containers::ContainerScreen,
+    pub(super) containers: ui_screens::containers::ContainerScreen,
     /// The blink of the container screens' search or anvil name caret.
     container_caret: menu_caret::CaretBlink,
     /// The menu text caret's blink and its boxes' text.
@@ -177,7 +177,7 @@ type ContainerCells = std::sync::OnceLock<(
 #[derive(Default)]
 pub(super) struct FrameProjections {
     chat_painted: bool,
-    /// Only frames that service the closed inventory need another build to continue it.
+    /// Only poll the closed inventory while the current scene services it.
     pub(super) preparing_inventory: bool,
     /// A hidden player list needs no build for heads that finish.
     player_list_painted: bool,

@@ -3,6 +3,44 @@ use super::*;
 use crate::{ActorRigSurface, ActorRigVertex, EntityRigId};
 
 #[test]
+fn unchanged_substeps_share_output_and_keep_elapsed_time() {
+    let item = crate::hats::fixture::cloth();
+    let base = rig(item).pose(
+        RenderBoneTransform {
+            rotation: Quat::IDENTITY.to_array(),
+            translation_scale: [0.0, 1.5, 0.0, 1.0],
+            axis_scale: UNIT_AXIS_SCALE,
+        },
+        super::super::Motion::default(),
+    );
+    let mut state = ClothState::default();
+    let mut sample = |delta, contacts: &[Collider]| {
+        state
+            .pose(
+                item,
+                [base.clone(), base.clone()],
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+                (delta, 0.5),
+                contacts,
+            )
+            .unwrap()
+    };
+    let first = sample(0.0, &[]);
+    let (held, allocations) = test_alloc::count(|| sample(STEP * 0.5, &[]));
+    assert_eq!(allocations, 0);
+    assert!(Arc::ptr_eq(&first.0, &held.0) && Arc::ptr_eq(&first.1, &held.1));
+    let stepped = sample(STEP * 0.5, &[]);
+    assert!(!Arc::ptr_eq(&held.1, &stepped.1));
+    let contacts = [Collider::biped("body", base[0], Mat4::IDENTITY).unwrap()];
+    let changed = sample(0.0, &contacts);
+    assert!(!Arc::ptr_eq(&stepped.1, &changed.1));
+}
+
+#[test]
 fn admitted_cloth_expands_all_pose_channels_and_runs_through_the_native_rig() {
     let item = crate::hats::fixture::cloth();
     let model = rig(item);

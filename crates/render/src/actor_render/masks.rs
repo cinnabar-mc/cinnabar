@@ -799,6 +799,15 @@ fn draw(
                 if prepass && !paired {
                     continue;
                 }
+                // A depth-only group between coverage writers neither clears nor resolves.
+                if !prepass
+                    && paired
+                    && index + first != 0
+                    && (index + 1 != target.draws.len() || target.texture.sample_count() == 1)
+                    && draws.iter().all(|(span, _)| dissolve_depth(span.material))
+                {
+                    continue;
+                }
                 let mut attachment = depth.get_attachment(wgpu::StoreOp::Store);
                 attachment.depth_ops = Some(wgpu::Operations {
                     load: wgpu::LoadOp::Load,
@@ -840,7 +849,8 @@ fn draw(
                     viewport.physical_size.x,
                     viewport.physical_size.y,
                 );
-                pass.set_bind_group(1, &lightmap.bind_group, &[]);
+                let mut bound = None;
+                let mut page = None;
                 for (span, id) in draws {
                     if dissolve_depth(span.material) != prepass {
                         continue;
@@ -856,10 +866,16 @@ fn draw(
                     } else {
                         &target.placement_binding
                     };
-                    pass.set_render_pipeline(pipeline);
-                    pass.set_bind_group(0, frame, &[offset.offset]);
-                    pass.set_bind_group(2, artwork, &[]);
-                    pass.set_bind_group(3, mask, &[]);
+                    phase::bind_pipeline(&mut pass, &mut bound, (*id, pipeline));
+                    if page.is_none() {
+                        pass.set_bind_group(0, frame, &[offset.offset]);
+                        pass.set_bind_group(1, &lightmap.bind_group, &[]);
+                        pass.set_bind_group(3, mask, &[]);
+                    }
+                    if page != Some(span.page) {
+                        pass.set_bind_group(2, artwork, &[]);
+                        page = Some(span.page);
+                    }
                     gpu.draw_model(&mut pass, span);
                 }
             }

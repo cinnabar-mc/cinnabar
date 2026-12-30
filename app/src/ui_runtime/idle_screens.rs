@@ -37,8 +37,8 @@ pub(crate) fn screen_readers_due(
     let identity = local_emote_identity(&runtime, &player, world.as_deref());
     let identity_changed = *emote_identity != identity;
     *emote_identity = identity;
-    let busy = identity_changed
-        || input.active()
+    let busy = input.active()
+        || identity_changed
         || menu.as_deref().is_some_and(MenuRuntime::is_visible)
         || consent.is_some_and(|consent| consent.0)
         || consumed.is_some_and(|consumed| consumed.0)

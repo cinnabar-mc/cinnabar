@@ -10,6 +10,7 @@ mod tests;
 pub(super) struct IconFrames {
     registry: Option<Arc<()>>,
     tick: u64,
+    animated: bool,
     inventory: consumed::ConsumedTicks<1>,
     item_use: consumed::ConsumedTicks<1>,
     frames: ItemIconFrames,
@@ -29,15 +30,15 @@ impl IconFrames {
             *self = Self::default();
             return self.frames;
         };
-        if self.tick != tick
-            || !self.inventory.unchanged([inventory])
+        if !self.inventory.unchanged([inventory])
             || !self
                 .registry
                 .as_ref()
                 .is_some_and(|old| Arc::ptr_eq(old, registry))
-            || (!self.item_use.unchanged([item_use]) && self.frames.0.iter().any(Option::is_some))
+            || (self.animated && (self.tick != tick || !self.item_use.unchanged([item_use])))
         {
             self.frames = ItemIconFrames(std::array::from_fn(|slot| frame(slot as u8)));
+            self.animated = self.frames.0.iter().any(Option::is_some);
             self.registry = Some(Arc::clone(registry));
             self.tick = tick;
             self.inventory.record([inventory], now);

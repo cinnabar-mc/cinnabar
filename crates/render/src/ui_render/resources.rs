@@ -290,8 +290,16 @@ pub(crate) fn prepare_ui_resources(
         .zip(previous.as_ref())
         .map(|(ranges, old)| gpu.uploads.touches.patch(old, input, ranges));
     let patched = dirty.filter(|ranges| {
-        patch.as_ref().is_some_and(|patch| !patch.glyph_uv)
-            && gpu.textures.fonts.patch_vertices(input, ranges)
+        let gpu = &mut *gpu;
+        match &patch {
+            Some(patch) if patch.glyph_uv => gpu.textures.fonts.patch_resident_glyphs(
+                input,
+                ranges,
+                &gpu.uploads.touches.glyph_triangles,
+            ),
+            Some(_) => gpu.textures.fonts.patch_vertices(input, ranges),
+            None => false,
+        }
     });
     let patch = patch.filter(|_| patched.is_some());
     if patched.is_none()

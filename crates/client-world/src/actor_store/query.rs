@@ -358,6 +358,10 @@ impl ActorStore {
             appearance_ready: self.appearance_ready(self.actors.get(&runtime_id)?),
         })
     }
+    /// Advances whenever any actor is inserted, removed, cleared, or mutated in this store.
+    pub(crate) fn store_revision(&self) -> u64 {
+        self.actors.store_revision()
+    }
     /// Advances whenever the camera rotation or position that frame samples read changes.
     pub(crate) fn view_revision(&self) -> u64 {
         self.view.view_revision.0

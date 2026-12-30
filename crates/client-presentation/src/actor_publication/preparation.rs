@@ -468,13 +468,20 @@ pub fn advance_actor_frame(
                 )?;
                 presentation.submission.overlay_rgba8 =
                     crate::presentation::combat::overlay(actor, combat_visuals);
-                register_player_skin(
-                    &mut presentation,
-                    &rig,
-                    skin_rigs,
-                    equipment.as_deref_mut(),
-                    &mut geometries,
-                );
+                if let Some(geometry) = rig.skin_geometry
+                    && let Some(id) = hand_reuse.skin_rig()
+                    && skin_rigs.touch_registered(id, geometry)
+                {
+                    presentation.submission.input.rig = id;
+                } else {
+                    register_player_skin(
+                        &mut presentation,
+                        &rig,
+                        skin_rigs,
+                        equipment.as_deref_mut(),
+                        &mut geometries,
+                    );
+                }
                 java_hand.remember(&rig, input.local_equipment.main.as_ref());
                 Some(presentation)
             })
@@ -522,9 +529,10 @@ pub fn advance_actor_frame(
                 motion,
             };
             if let Some(reuse_key) = key.as_ref()
-                && let Some(source) = hand_reuse.take(reuse_key, motion)
+                && let Some(source) =
+                    hand_reuse.take(reuse_key, &inputs, equipment, &mut java_hand.native_pose)
             {
-                reused_source = true;
+                reused_source = !reuse_key.dynamic;
                 #[cfg(any(test, debug_assertions))]
                 {
                     equipment.begin_hand_readiness();
@@ -537,11 +545,15 @@ pub fn advance_actor_frame(
                         "a reused first-person source must match a fresh build"
                     );
                 }
-                *hand_key = None;
+                *hand_key = if reuse_key.dynamic {
+                    hand::source_key(stream, consume_ticks, item_animation, step.partial_tick)
+                } else {
+                    None
+                };
                 *ready_keyed = key.map(|key| super::hand_reuse::KeyedSource {
                     key,
                     reusable: true,
-                    retained: true,
+                    retained: reused_source,
                     readiness_checked: true,
                 });
                 return Some(source);
@@ -555,7 +567,7 @@ pub fn advance_actor_frame(
                 readiness_checked: true,
                 reusable: source
                     .as_ref()
-                    .is_some_and(|source| key.reusable(stream, source)),
+                    .is_some_and(|source| key.reusable(stream, source, equipment)),
                 key,
             });
             source
@@ -572,8 +584,7 @@ pub fn advance_actor_frame(
         .single()
         .ok()
         .and_then(|(_, projection)| crate::camera::first_person_hand_fov(projection));
-    // A reused source draws exactly what the last checked one drew, so its admission only
-    // changes with the geometry catalog, the projection or the hand motion its draws compose.
+    // Only unchanged placements can reuse admission. Moving recipes check their new draws.
     let ready_key = (
         hand_builder.0.geometry_revision(),
         fov.map(f32::to_bits),

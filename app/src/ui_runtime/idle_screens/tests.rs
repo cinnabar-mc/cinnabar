@@ -38,6 +38,17 @@ fn runs(app: &App) -> u32 {
     app.world().resource::<Runs>().0
 }
 
+#[test]
+fn focus_loss_settles_once_while_the_message_is_retained() {
+    let mut app = app();
+    app.update();
+    app.world_mut().write_message(KeyboardFocusLost);
+    for _ in 0..4 {
+        app.world_mut().run_schedule(Update);
+    }
+    assert_eq!(runs(&app), 2);
+}
+
 /// Quiet gameplay frames skip the readers; input runs them for its frame and the next, and an
 /// open or requested editor keeps them running.
 #[test]
