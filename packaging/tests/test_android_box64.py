@@ -22,7 +22,7 @@ PIN = RUNTIME["bds_translation"]
 
 class AndroidBox64Tests(unittest.TestCase):
     def test_box64_build_respects_toolchain_pools(self):
-        """A toolchain-defined link pool must survive the four-job compile setup."""
+        """Reserve capacity for mainobj without displacing a toolchain-defined pool."""
         cmake = shutil.which("cmake")
         if not (cmake and shutil.which("ninja") and shutil.which("cc")):
             self.skipTest("missing fixture: CMake, Ninja and C compiler")
@@ -34,6 +34,9 @@ class AndroidBox64Tests(unittest.TestCase):
                 "project(box64 C)\n"
                 "add_library(mainobj OBJECT helper.c)\n"
                 "add_executable(box64 main.c $<TARGET_OBJECTS:mainobj>)\n"
+                'file(GENERATE OUTPUT pools.txt CONTENT "'
+                '$<TARGET_PROPERTY:mainobj,JOB_POOL_COMPILE>|$<TARGET_PROPERTY:box64,JOB_POOL_COMPILE>|'
+                '$<TARGET_PROPERTY:box64,JOB_POOL_LINK>")\n'
             )
             (root / "helper.c").write_text("int helper(void) { return 0; }\n")
             (root / "main.c").write_text("int helper(void); int main(void) { return helper(); }\n")
@@ -49,6 +52,14 @@ class AndroidBox64Tests(unittest.TestCase):
                         check=True,
                     )
                     subprocess.run([cmake, "--build", build, "--parallel", "4"], check=True)
+                    main_pool, pass_pool, link_pool = (build / "pools.txt").read_text().split("|")
+                    self.assertEqual(main_pool, "")
+                    if case == "default":
+                        self.assertTrue(pass_pool)
+                        self.assertEqual(link_pool, "")
+                    else:
+                        self.assertEqual(pass_pool, "")
+                        self.assertEqual(link_pool, "link")
 
     def test_network_sources_are_reused_only_while_their_hashes_match(self):
         """The early fetch and Box64 configure can share verified files, including offline."""
