@@ -104,6 +104,7 @@ pub enum MenuDialog {
     SettingsResetGroup(settings_options::SettingsGroup),
     /// Confirms replacing the settings with the checked file.
     SettingsImport,
+    SettingsRestart(settings_options::restart::RestartPrompt),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,7 +223,7 @@ pub enum MenuAction {
     SettingsConfirmResetBindings(bool),
     SettingsConfirmResetGroup(settings_options::SettingsGroup),
     SettingsResetChat,
-    SettingsAdvancedGraphics,
+    SettingsRestart(settings_options::restart::RestartAction),
     /// The OreUI renderer and shader-pack pickers.
     SelectRenderer(RendererChoice),
     /// Opens the Shaders settings tab from Video.

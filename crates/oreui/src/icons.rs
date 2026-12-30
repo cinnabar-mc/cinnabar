@@ -36,6 +36,7 @@ pub(super) enum Icon {
     Off,
     Reload,
     Info,
+    Warning,
     Pin,
     Pinned,
     Star,
@@ -69,9 +70,13 @@ impl Icon {
             | Self::SkipForward
             | Self::MoveUp
             | Self::MoveDown => return None,
-            Self::Lock | Self::Trash | Self::Sun | Self::Off | Self::Reload | Self::Info => {
-                return None;
-            }
+            Self::Lock
+            | Self::Trash
+            | Self::Sun
+            | Self::Off
+            | Self::Reload
+            | Self::Info
+            | Self::Warning => return None,
         })
     }
 
@@ -189,6 +194,20 @@ impl Icon {
             ],
             Self::Info => &[
                 ".##.", ".##.", "....", "###.", ".##.", ".##.", ".##.", ".##.", "####",
+            ],
+            Self::Warning => &[
+                ".....##.....",
+                ".....##.....",
+                "....####....",
+                "....####....",
+                "...##..##...",
+                "...##..##...",
+                "..###..###..",
+                "..###..###..",
+                ".##########.",
+                ".####..####.",
+                "############",
+                "############",
             ],
             Self::Trash => &[
                 ".........",
@@ -382,6 +401,7 @@ mod tests {
             Icon::Off,
             Icon::Reload,
             Icon::Info,
+            Icon::Warning,
             Icon::Pin,
             Icon::Pinned,
             Icon::Star,

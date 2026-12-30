@@ -1025,3 +1025,31 @@ fn startup_summary_names_the_request_the_api_in_use_and_the_reason() {
         "{line}"
     );
 }
+
+/// Settings must explain the GPU in use, not a rule that another GPU's driver matched.
+#[test]
+fn settings_learn_the_driver_rules_of_the_gpu_in_use() {
+    const POLARIS: u32 = 0x67df;
+    let mut probed = ProbedAdapters::default();
+    for backend in [Backend::Dx12, Backend::Vulkan] {
+        let mut old = candidate(backend, wgpu::DeviceType::DiscreteGpu, NVIDIA_PCI_VENDOR);
+        old.identity.driver_version = "425.31".into();
+        probed.add(&old);
+        let mut polaris = candidate(backend, wgpu::DeviceType::DiscreteGpu, AMD_PCI_VENDOR);
+        polaris.identity.device = POLARIS;
+        polaris.identity.driver = "AMD proprietary driver".into();
+        probed.add(&polaris);
+    }
+    let describe = |gpu| {
+        let mut state = RendererState::new(Backend::Dx12, None, 0, false);
+        probed.describe(Platform::Windows, gpu, &mut state);
+        state
+    };
+    let nvidia = describe([NVIDIA_PCI_VENDOR, 1]);
+    assert!(nvidia.driver_rule(Backend::Vulkan).is_some());
+    assert_eq!(nvidia.driver_rule(Backend::Dx12), None);
+    assert_eq!(nvidia.preferred, None);
+    let polaris = describe([AMD_PCI_VENDOR, POLARIS]);
+    assert_eq!(polaris.driver_rule(Backend::Vulkan), None);
+    assert_eq!(polaris.preferred, Some(Backend::Vulkan));
+}

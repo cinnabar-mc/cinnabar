@@ -2,7 +2,7 @@
 //! view the renderers draw from.
 
 mod settings;
-pub use settings::{SettingsInteraction, VsyncView};
+pub use settings::{RendererView, SettingsInteraction, VsyncView};
 
 use crate::download::DownloadTracker;
 use std::collections::HashMap;
@@ -691,7 +691,7 @@ impl MenuView {
         if option.id == super::settings_options::graphics_api::OPTION.id {
             return super::settings_options::graphics_api::visible(
                 choice,
-                crate::graphics_backend::Platform::current(),
+                self.settings_options.platform(),
             );
         }
         option.id != super::settings_options::UPDATE_CHANNEL_OPTION.id

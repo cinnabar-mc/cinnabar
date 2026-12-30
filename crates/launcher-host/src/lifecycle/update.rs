@@ -114,6 +114,8 @@ struct State {
     ready: Option<Ready>,
     dismissed: bool,
     requested: bool,
+    /// A setting needs a fresh client; an accepted update's helper already starts one.
+    relaunch: bool,
     switch_now: bool,
     switch_available: bool,
     stable_available: bool,
@@ -130,6 +132,13 @@ struct State {
     waiting_for_channel: bool,
     announcement: Option<Announcement>,
     startup: StartupPhase,
+}
+
+/// The process a finished client leaves behind.
+enum ExitStep {
+    Update(Box<Ready>),
+    Relaunch,
+    Exit,
 }
 
 /// Good frames authorize confirmation; update checks begin once recovery has finished.
@@ -300,6 +309,7 @@ impl State {
             ready: None,
             dismissed: false,
             requested: false,
+            relaunch: false,
             switch_now: false,
             switch_available: false,
             stable_available: false,
@@ -394,6 +404,20 @@ impl State {
     /// Only the current worker may change stages, and accepted shutdown freezes its choice.
     fn accepts_worker(&self, generation: u64) -> bool {
         self.generation == generation && !self.requested
+    }
+
+    /// What the finished client starts, at most once: the update helper relaunches it itself.
+    fn exit_step(&mut self, now: OffsetDateTime) -> ExitStep {
+        let update = if self.updater.is_some() {
+            self.handoff_after_exit(now)
+        } else {
+            None
+        };
+        match update {
+            Some(ready) => ExitStep::Update(Box::new(ready)),
+            None if self.relaunch => ExitStep::Relaunch,
+            None => ExitStep::Exit,
+        }
     }
 
     /// Hands an accepted Restart to the helper even if expiry changes during shutdown.
@@ -586,7 +610,16 @@ pub fn act(action: Action) -> bool {
     quit
 }
 
-/// Starts the offline helper only for a click or the separately saved quit-time opt-in.
+/// Starts the client again once this one has exited, unless an update does so first.
+pub fn relaunch_after_exit() {
+    STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .relaunch = true;
+}
+
+/// Starts the offline helper only for a click or the separately saved quit-time opt-in, or
+/// relaunches the client for [`relaunch_after_exit`].
 /// Both `main` and the shutdown watchdog call this; only the first call starts a helper, and a
 /// later caller returns only after that handoff finishes, so neither exits under the other.
 pub fn apply_after_exit() {
@@ -603,25 +636,36 @@ fn once_at_exit(done: &Mutex<bool>, handoff: impl FnOnce()) {
     }
 }
 
-/// Copies and starts the helper for the accepted stage, reopening this client if that fails.
+/// Copies and starts the helper for the accepted stage, reopening this client if that fails, or
+/// relaunches the client when only a setting asked for it.
 fn start_exit_handoff() {
-    let ready = STATE
+    let step = STATE
         .lock()
-        .ok()
-        .filter(|state| state.updater.is_some())
-        .and_then(|mut state| state.handoff_after_exit(OffsetDateTime::now_utc()));
-    if ready.is_some() {
-        // The window is already hidden, so finishing here is cheaper than the helper starting over.
-        let deadline = std::time::Instant::now() + PREPARE_EXIT_WAIT;
-        while matches!(
-            PREPARING.try_lock(),
-            Err(std::sync::TryLockError::WouldBlock)
-        ) && std::time::Instant::now() < deadline
-        {
-            std::thread::sleep(Duration::from_millis(50));
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .exit_step(OffsetDateTime::now_utc());
+    let ready = match step {
+        ExitStep::Update(ready) => ready,
+        ExitStep::Relaunch => {
+            // The new client opens the same files, so this one's workers must be gone first.
+            if let Err(error) = crate::lifecycle::children::handoff_after_stopping(|| {
+                crate::lifecycle::crash::relaunch(&crate::lifecycle::crash::restart())
+            }) {
+                tracing::error!("could not restart the client: {error}");
+            }
+            return;
         }
+        ExitStep::Exit => return,
+    };
+    // The window is already hidden, so finishing here is cheaper than the helper starting over.
+    let deadline = std::time::Instant::now() + PREPARE_EXIT_WAIT;
+    while matches!(
+        PREPARING.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ) && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
     }
-    if let (Some(layout), Some(ready)) = (LAYOUT.get(), ready)
+    if let Some(layout) = LAYOUT.get()
         && let Err(error) = handoff::spawn_or_restart(
             || handoff::spawn(layout, &ready),
             || {

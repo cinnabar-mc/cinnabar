@@ -1,7 +1,10 @@
 //! Probes APIs separately, ranks eligible adapters, and exhausts device candidates.
 
 use anyhow::{Context, Result, bail};
-use launcher::graphics_backend::{Adapter, Backend, Platform, blocklist, preference};
+use launcher::{
+    graphics_backend::{Adapter, Backend, Platform, blocklist, preference},
+    menu::settings_options::restart::RendererState,
+};
 use launcher_host::renderer_startup::{Attempt, Stage, StartupGuard};
 
 use super::device::log;
@@ -291,6 +294,31 @@ impl AutoPolicy {
         if let Some(rule) = &self.used {
             log(format_args!("Renderer trying a flagged driver: {rule}"));
             self.skipped.retain(|skipped| skipped != rule);
+        }
+    }
+}
+
+/// Every adapter as each probed API lists it, so Settings can explain an API's driver rule.
+#[derive(Default)]
+pub(super) struct ProbedAdapters(Vec<(Backend, Adapter)>);
+
+impl ProbedAdapters {
+    pub(super) fn add<T>(&mut self, candidate: &Candidate<T>) {
+        self.0.push((candidate.backend, candidate.identity.clone()));
+    }
+
+    /// Adds the shipped driver rules and API preference for the GPU with this PCI vendor and
+    /// device to `state`.
+    pub(super) fn describe(&self, platform: Platform, gpu: [u32; 2], state: &mut RendererState) {
+        for (backend, adapter) in &self.0 {
+            if [adapter.vendor, adapter.device] != gpu {
+                continue;
+            }
+            if let Some(rule) = blocklist::rejection(platform, *backend, adapter) {
+                state.driver_rules[*backend as usize] = Some(rule);
+            } else if preference::reason(platform, *backend, adapter).is_some() {
+                state.preferred = Some(*backend);
+            }
         }
     }
 }

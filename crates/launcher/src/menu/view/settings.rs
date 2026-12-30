@@ -1,5 +1,13 @@
 use super::{MenuAction, MenuView, SettingsSliderPointer};
-use crate::menu::settings_options::SettingId;
+use crate::menu::settings_options::{
+    SettingDefinition, SettingId,
+    definitions::SettingChoice,
+    graphics_api,
+    layout::VideoTab,
+    notes,
+    restart::{PendingRestart, RendererState},
+};
+use crate::menu::{settings_sections::SettingSection, shader_pack_status::PackIssue};
 
 /// Transient settings controls shared by the live menu and its presented views.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -18,7 +26,18 @@ pub struct SettingsInteraction {
     pub slider_hovered: Option<u16>,
     pub slider_selected: Option<u16>,
     pub key_remap: Option<u16>,
-    pub advanced_graphics: bool,
+    pub renderer: RendererView,
+}
+
+/// Renderer facts that settings notes and the restart bar need.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RendererView {
+    /// What startup chose; `None` where the host picks the renderer itself.
+    pub launch: Option<RendererState>,
+    /// The loaded shader pack draws Far Terrain.
+    pub pack_far_terrain: bool,
+    /// The change the player put off, whose bar stays hidden.
+    pub answered: Option<u64>,
 }
 
 /// Session VSync state that the saved choice does not show.
@@ -38,9 +57,83 @@ impl MenuView {
             .unwrap_or_else(|| self.settings_options.vsync().enabled())
     }
 
-    /// VSync On already explains a frame rate held at display refresh.
-    pub fn refresh_cap_hint_shown(&self) -> bool {
-        self.vsync.held_at_refresh && !self.vsync_enabled()
+    /// Whether a shader pack draws the world; a failed pack leaves Vanilla rendering.
+    fn shader_pack_active(&self) -> bool {
+        self.render_mode == ui::RenderMode::ShaderPack
+            && !matches!(self.renderer_issue, Some(PackIssue::Failure(_)))
+    }
+
+    /// What notes depend on beyond the saved settings.
+    fn note_session(&self) -> notes::Session {
+        let shader_pack = self.shader_pack_active();
+        notes::Session {
+            renderer: self.settings.renderer.launch,
+            shader_pack,
+            far_terrain_blocked: shader_pack
+                && !self.shader_pack_loading
+                && !self.settings.renderer.pack_far_terrain,
+            vsync: self.vsync,
+        }
+    }
+
+    /// The caption of `option`'s `choice`; graphics APIs are named as their platform names them.
+    pub fn setting_choice_label(
+        &self,
+        option: &SettingDefinition,
+        choice: usize,
+        choices: &[SettingChoice],
+    ) -> &'static str {
+        (option.id == SettingId::GraphicsApi)
+            .then(|| graphics_api::backend(choice))
+            .flatten()
+            .map_or(choices[choice].label, |backend| {
+                backend.label(self.settings_options.platform())
+            })
+    }
+
+    /// The note under `id`'s row.
+    pub fn setting_note(&self, id: SettingId) -> Option<notes::Note> {
+        self.settings_options.note(id, &self.note_session())
+    }
+
+    /// Whether the launch environment decides `id`, so its row cannot be edited.
+    pub fn setting_locked(&self, id: SettingId) -> bool {
+        id == SettingId::GraphicsApi
+            && self
+                .settings
+                .renderer
+                .launch
+                .is_some_and(|renderer| renderer.environment_locked)
+    }
+
+    /// The saved change that waits for a restart.
+    pub fn pending_restart(&self) -> Option<PendingRestart> {
+        self.settings_options
+            .pending_restart(self.settings.renderer.launch.as_ref()?)
+    }
+
+    /// The pending change the player has not answered yet, which the restart bar offers.
+    pub fn unanswered_restart(&self) -> Option<PendingRestart> {
+        self.pending_restart()
+            .filter(|pending| self.settings.renderer.answered != Some(pending.revision))
+    }
+
+    /// Whether `section` holds the setting that waits for a restart.
+    pub fn section_awaits_restart(&self, section: SettingSection) -> bool {
+        self.pending_restart().is_some_and(|pending| {
+            let panels = pending.setting.definition().section;
+            panels.iter().any(|(panel, _)| panel.section() == section)
+        })
+    }
+
+    /// Whether `tab` holds the setting that waits for a restart.
+    pub fn tab_awaits_restart(&self, tab: VideoTab) -> bool {
+        self.pending_restart().is_some_and(|pending| {
+            let panels = pending.setting.definition().section;
+            panels
+                .iter()
+                .any(|(panel, _)| panel.video_tab() == Some(tab))
+        })
     }
 }
 
@@ -92,37 +185,51 @@ impl SettingsInteraction {
 mod tests {
     use super::*;
 
-    /// The hint must never appear beside a VSync choice that explains the frame rate.
+    /// Notes about a pack must not outlive its failure, when Vanilla rendering is back.
     #[test]
-    fn the_refresh_cap_hint_needs_a_detection_with_vsync_off() {
-        use render_api::VsyncMode::{Off, OffNoTearing, On};
-        for (held_at_refresh, forced, saved, expected) in [
-            (true, None, Off, true),
-            (true, None, OffNoTearing, true),
-            (true, None, On, false),
-            (true, Some(false), On, true),
-            (true, Some(true), Off, false),
-            (false, None, Off, false),
-        ] {
-            let mut view = MenuView::new(true, "Steve".into());
-            view.vsync = VsyncView {
-                forced,
-                held_at_refresh,
-            };
-            std::sync::Arc::make_mut(&mut view.settings_options)
-                .set(SettingId::Vsync.index(), saved as i32);
-            assert_eq!(
-                view.refresh_cap_hint_shown(),
-                expected,
-                "{forced:?} {saved:?}"
-            );
-        }
+    fn a_failed_or_loading_pack_is_never_blamed_for_far_terrain() {
+        let mut view = MenuView::new(true, "Steve".into());
+        view.render_mode = ui::RenderMode::ShaderPack;
+        let session = view.note_session();
+        assert!(session.shader_pack && session.far_terrain_blocked);
+        view.shader_pack_loading = true;
+        assert!(!view.note_session().far_terrain_blocked);
+        view.shader_pack_loading = false;
+        view.settings.renderer.pack_far_terrain = true;
+        assert!(!view.note_session().far_terrain_blocked);
+        view.renderer_issue = Some(PackIssue::Failure("bad pack".into()));
+        assert!(!view.note_session().shader_pack);
+    }
+
+    #[test]
+    fn an_answer_hides_the_bar_but_keeps_the_pending_change() {
+        use crate::graphics_backend::{Backend, Platform};
+        let mut view = MenuView::new(true, "Steve".into());
+        assert_eq!(view.pending_restart(), None, "no renderer was published");
+        view.settings.renderer.launch = Some(RendererState::new(Backend::Dx12, None, 0, false));
+        let options = std::sync::Arc::make_mut(&mut view.settings_options);
+        options.set_platform(Platform::Windows);
+        options.set(SettingId::GraphicsApi.index(), Backend::Vulkan as i32 + 1);
+        let pending = view.unanswered_restart().unwrap();
+        view.settings.renderer.answered = Some(pending.revision);
+        assert_eq!(view.unanswered_restart(), None);
+        assert_eq!(view.pending_restart(), Some(pending));
+        assert!(view.section_awaits_restart(SettingSection::Video));
+        assert!(!view.section_awaits_restart(SettingSection::Sound));
+        assert!(view.tab_awaits_restart(VideoTab::Display));
+        assert!(!view.tab_awaits_restart(VideoTab::Overview));
+        std::sync::Arc::make_mut(&mut view.settings_options)
+            .set(SettingId::GraphicsApi.index(), Backend::Gl as i32 + 1);
+        assert!(
+            view.unanswered_restart().is_some(),
+            "a new change asks again"
+        );
     }
 
     #[test]
     fn repeated_activations_refresh_the_revision_and_input_source() {
         let mut settings = SettingsInteraction::default();
-        let action = MenuAction::SettingsAdvancedGraphics;
+        let action = MenuAction::SettingsTab(VideoTab::Display);
         settings.record_activation(action, false);
         let first = settings;
         settings.record_activation(action, true);
@@ -136,7 +243,7 @@ mod tests {
 
     #[test]
     fn activation_revision_wraps_without_losing_the_action() {
-        let action = MenuAction::SettingsAdvancedGraphics;
+        let action = MenuAction::SettingsTab(VideoTab::Display);
         let mut settings = SettingsInteraction {
             control_activation: Some((action, u64::MAX)),
             ..Default::default()

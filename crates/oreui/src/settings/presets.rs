@@ -91,7 +91,10 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             .canvas
             .text(text, [left, y], width, CAPTION, TEXT_DIMMER, false)?;
     }
-    Ok(())
+    match content.view.settings_options.preset_note() {
+        Some(note) => content.note(&note),
+        None => Ok(()),
+    }
 }
 
 /// The most cells per row that keep every preset name on one line.

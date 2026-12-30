@@ -2,7 +2,10 @@
 
 use super::{
     MenuAction, MenuDialog, MenuView,
-    settings_options::SettingsGroup,
+    settings_options::{
+        SettingsGroup,
+        restart::{RestartAction, RestartPrompt, can_relaunch},
+    },
     settings_storage::StorageAction,
     settings_support::{SupportAction, SupportDialog, SupportLink},
     settings_transfer::SettingsTransferAction,
@@ -72,6 +75,7 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
             translated(translate, "gui.cancel", "Cancel"),
             MenuAction::SettingsTransfer(SettingsTransferAction::ConfirmImport),
         ),
+        MenuDialog::SettingsRestart(prompt) => return restart(view, prompt, translate),
         MenuDialog::SettingsResetBindings(gamepad) => (
             translated(
                 translate,
@@ -201,6 +205,61 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
         button2,
         confirm,
         dismiss: MenuAction::DismissDialog,
+    }
+}
+
+/// Asks to restart for a setting this launch cannot apply.
+fn restart(view: &MenuView, prompt: RestartPrompt, translate: Translate<'_>) -> Popup {
+    const LEAVES_WORLD: &str = "This leaves your current world.";
+    let platform = view.settings_options.platform();
+    let confirm = MenuAction::SettingsRestart(RestartAction::Confirm);
+    let later = MenuAction::SettingsRestart(RestartAction::Later);
+    if prompt == RestartPrompt::LeavingWorld {
+        return Popup {
+            title: "Restart now?".into(),
+            body: LEAVES_WORLD.into(),
+            button1: "Restart now".into(),
+            button2: translated(translate, "gui.cancel", "Cancel"),
+            confirm,
+            dismiss: MenuAction::DismissDialog,
+        };
+    }
+    let (title, waiting) = view.pending_restart().map_or_else(
+        || ("Restart needed".to_owned(), String::new()),
+        |pending| {
+            (
+                format!(
+                    "Restart needed to switch to {}",
+                    pending.target_label(platform)
+                ),
+                format!("Using {} now.", pending.active_label(platform)),
+            )
+        },
+    );
+    if !can_relaunch(platform) {
+        return Popup {
+            title,
+            body: format!(
+                "{waiting} Close and reopen {} to apply.",
+                crate::PRODUCT_NAME
+            ),
+            button1: translated(translate, "gui.ok", "OK"),
+            button2: String::new(),
+            confirm: later,
+            dismiss: later,
+        };
+    }
+    Popup {
+        title,
+        body: if view.over_world {
+            format!("{waiting} {LEAVES_WORLD}")
+        } else {
+            waiting
+        },
+        button1: "Restart now".into(),
+        button2: "Later".into(),
+        confirm,
+        dismiss: later,
     }
 }
 
@@ -381,6 +440,37 @@ mod tests {
         ] {
             assert_eq!(realm("R", &target, true).leave_id(), None, "{target}");
         }
+    }
+
+    /// Restarting from a world ends it, so every restart question asked there must say so.
+    #[test]
+    fn restart_questions_name_the_change_and_the_world_they_leave() {
+        use crate::{
+            graphics_backend::{Backend, Platform},
+            menu::settings_options::{SettingId, restart::RendererState},
+        };
+        let mut view = MenuView::new(true, "Steve".to_owned());
+        view.settings.renderer.launch = Some(RendererState::new(Backend::Vulkan, None, 0, false));
+        let ask = |view: &mut MenuView, platform, prompt| {
+            let options = Arc::make_mut(&mut view.settings_options);
+            options.set_platform(platform);
+            options.set(SettingId::GraphicsApi.index(), Backend::Gl as i32 + 1);
+            dialog(view, MenuDialog::SettingsRestart(prompt), &|_| None)
+        };
+        let confirm = MenuAction::SettingsRestart(RestartAction::Confirm);
+        let later = MenuAction::SettingsRestart(RestartAction::Later);
+        let popup = ask(&mut view, Platform::Windows, RestartPrompt::LeavingSettings);
+        assert_eq!(popup.title, "Restart needed to switch to OpenGL");
+        assert_eq!(popup.body, "Using Vulkan now.");
+        assert_eq!((popup.confirm, popup.dismiss), (confirm, later));
+        view.over_world = true;
+        for prompt in [RestartPrompt::LeavingSettings, RestartPrompt::LeavingWorld] {
+            let popup = ask(&mut view, Platform::Windows, prompt);
+            assert!(popup.body.contains("leaves your current world"));
+        }
+        let popup = ask(&mut view, Platform::Android, RestartPrompt::LeavingSettings);
+        assert!(popup.body.contains("Close and reopen"), "{}", popup.body);
+        assert_eq!((popup.confirm, popup.dismiss), (later, later));
     }
 
     #[test]

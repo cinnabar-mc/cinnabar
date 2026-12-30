@@ -2,6 +2,7 @@
 
 mod account_icon;
 mod button;
+mod callout;
 pub(super) mod controls;
 mod gui_scale;
 mod labels;
@@ -9,10 +10,12 @@ mod layout;
 mod localization;
 mod mods;
 mod navigation;
+mod notes;
 pub(super) mod picker;
 mod presets;
 mod renderer;
 mod resources;
+mod restart;
 mod search;
 mod sections;
 mod services;
@@ -136,7 +139,7 @@ pub(super) fn draw(
         37.6
     };
     let scale = (size[0] / canvas.r(width))
-        .min(size[1] / canvas.r(24.0))
+        .min(size[1] / canvas.r(24.0 + restart::room(view)))
         .min(1.0);
     let rem = canvas.r(scale);
     if !(scale.is_finite() && scale > 0.0 && rem.is_finite() && rem > 0.0) {
@@ -179,6 +182,10 @@ fn draw_fitted(
             0.0
         });
     let bottom = size[1];
+    let restart_bar =
+        restart::Bar::measure(canvas, view, body[1] - canvas.r(1.6) - body[0], translate)?;
+    // The restart bar stays below every page, including the shader options' own footer.
+    let floor = bottom - restart_bar.as_ref().map_or(0.0, restart::Bar::height);
     let content_focus =
         canvas.begin_focus_region(focus::CONTENT, [0.0, header, size[0], bottom], None, true)?;
     if view.shader_options.is_none() {
@@ -224,7 +231,7 @@ fn draw_fitted(
         panel[0] + canvas.r(EDGE),
         content_top + canvas.r(EDGE),
         body[1],
-        bottom - footer,
+        floor - footer,
     ];
     let selector = section.definition().name;
     let key = match options {
@@ -336,9 +343,9 @@ fn draw_fitted(
             options,
             [
                 panel[0] + canvas.r(EDGE),
-                bottom - footer,
+                floor - footer,
                 panel[2] - canvas.r(EDGE),
-                bottom,
+                floor,
             ],
             described,
         )?;
@@ -347,6 +354,9 @@ fn draw_fitted(
         description.index = None;
     }
     canvas.end_focus_region(tab_focus);
+    if let Some(bar) = &restart_bar {
+        bar.draw(canvas, view, panel)?;
+    }
     canvas.end_focus_region(detail_focus);
     canvas.end_focus_region(content_focus);
     canvas.end_focus_region(screen_focus);
@@ -664,7 +674,7 @@ impl Content<'_, '_> {
     pub(super) fn option_available(&self, id: SettingId) -> bool {
         use launcher::graphics_backend::Platform;
         use launcher::menu::settings_options::layout::SettingPanel;
-        let platform = Platform::current();
+        let platform = self.view.settings_options.platform();
         if id == SettingId::BorderlessFullscreen && platform != Platform::Macos {
             return false;
         }
@@ -716,6 +726,12 @@ impl Content<'_, '_> {
                 MenuAction::SettingsOption(index as u16, i32::from(!on)),
                 false,
             );
+        }
+        if self.view.setting_locked(id)
+            && let Some(renderer) = self.view.settings.renderer.launch
+        {
+            let active = renderer.active.label(self.view.settings_options.platform());
+            return self.locked_choice(&title, &description, active);
         }
         let star;
         match option.kind {
@@ -809,7 +825,9 @@ impl Content<'_, '_> {
                     .collect();
                 let labels: Vec<_> = visible
                     .iter()
-                    .map(|choice| self.word(choices[*choice].label))
+                    .map(|&choice| {
+                        self.word(self.view.setting_choice_label(&option, choice, choices))
+                    })
                     .collect();
                 let picker = labels.len() > 5
                     || self.column_width < self.canvas.r(15.0 * labels.len() as f32)
@@ -837,7 +855,11 @@ impl Content<'_, '_> {
                 let extra = control_height + self.canvas.r(if picker { 0.8 } else { 0.4 });
                 let b = self.row(&title, &description, right - left, None, extra)?;
                 star = self.texts(b, &title, &description, right - left, extra)?;
-                let current = self.word(choices[value as usize].label);
+                let current = self.word(self.view.setting_choice_label(
+                    &option,
+                    value as usize,
+                    choices,
+                ));
                 let control = [
                     left,
                     b[3] - control_height - self.canvas.r(1.2),

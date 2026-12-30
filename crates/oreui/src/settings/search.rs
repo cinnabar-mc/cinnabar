@@ -96,7 +96,7 @@ fn choices(content: &Content<'_, '_>, option: &SettingDefinition) -> String {
         .iter()
         .enumerate()
         .filter(|(index, _)| content.view.setting_choice_visible(option, *index))
-        .map(|(_, choice)| content.word(choice.label))
+        .map(|(index, _)| content.word(content.view.setting_choice_label(option, index, choices)))
         .collect::<Vec<_>>()
         .join(" ")
 }
