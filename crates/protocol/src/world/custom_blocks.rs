@@ -509,7 +509,13 @@ impl CustomBlocks {
                 skipped += 1;
                 continue;
             }
-            let Some(document) = read_root(bytes) else {
+            // Some third-party servers omit the empty compound root `[10, 0, 0]` for component-free blocks.
+            let effective_bytes = if bytes.is_empty() {
+                &[10_u8, 0, 0][..]
+            } else {
+                bytes
+            };
+            let Some(document) = read_root(effective_bytes) else {
                 skipped += 1;
                 continue;
             };

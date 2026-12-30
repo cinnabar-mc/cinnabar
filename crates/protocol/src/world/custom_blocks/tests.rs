@@ -1155,3 +1155,12 @@ fn material_instance_palette_fixture_keeps_every_packed_bit() {
         assert_eq!(aliased.packed_bools, target);
     }
 }
+
+#[test]
+fn empty_byte_definitions_decode_as_default_custom_blocks() {
+    let blocks = super::CustomBlocks::from_definitions([("test:empty_bytes", &[][..])]);
+    assert_eq!(blocks.skipped, 0);
+    assert_eq!(blocks.blocks.len(), 1);
+    assert_eq!(blocks.blocks[0].name.as_ref(), "test:empty_bytes");
+    assert_eq!(blocks.blocks[0].state_count, 1);
+}
