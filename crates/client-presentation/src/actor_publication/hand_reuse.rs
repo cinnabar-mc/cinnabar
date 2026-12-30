@@ -18,6 +18,7 @@ pub(super) struct ReuseKey {
     runtime_id: u64,
     main: Option<WornItem>,
     off: Option<WornItem>,
+    dial_frames: [Option<u32>; 2],
     pub(super) dynamic: bool,
     hand_use: (Option<u32>, Option<AnimationKey>),
     aspect: u32,
@@ -97,6 +98,7 @@ impl ReuseKey {
         stream: &WorldStream,
         presentation: &ActorRigPresentation,
         equipment: &ActorEquipmentInput,
+        runtime: &EquipmentRuntime,
         (consume_ticks, item_animation): (
             Option<u32>,
             Option<actor_animation::AttachableAnimationInput<'_>>,
@@ -132,6 +134,8 @@ impl ReuseKey {
             runtime_id,
             main: equipment.main.clone(),
             off: equipment.off.clone(),
+            dial_frames: [main, equipment.off.as_ref()]
+                .map(|item| item.and_then(|item| runtime.dial_frame(item))),
             dynamic,
             hand_use: (
                 consume_ticks,
@@ -187,7 +191,6 @@ impl ReuseKey {
                     (Some(item), Some((layer, _))) => {
                         layer.ordinary_block.is_some()
                             && layer.camera_space
-                            && assets::icon::dial::dial_strip(&item.identifier).is_none()
                             && item.identifier.as_ref() != assets::facts::FILLED_MAP_IDENTIFIER
                             && item.identifier.as_ref()
                                 != assets::facts::VanillaItem::Shield.identifier()

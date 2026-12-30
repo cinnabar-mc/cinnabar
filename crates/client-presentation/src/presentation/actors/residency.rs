@@ -20,10 +20,10 @@ pub(super) struct SkinAdmission {
 impl SkinAdmission {
     /// An empty admission for `bodies`. When their distinct skins exceed the arrays, it holds a
     /// layer for the default skin so every body keeps a texture.
-    pub fn for_bodies(bodies: &[ActorRigPresentation]) -> Self {
+    pub fn for_bodies<'a>(bodies: impl Iterator<Item = &'a ActorRigPresentation> + Clone) -> Self {
         let drawn = || {
             bodies
-                .iter()
+                .clone()
                 .filter(|body| {
                     body.submission.route != ActorRigRoute::NoDraw && body.artwork.is_none()
                 })
@@ -58,6 +58,61 @@ impl SkinAdmission {
         self.layers.push(skin.clone());
         self.layer_of.insert(skin.clone(), layer);
         Some(layer)
+    }
+}
+
+/// Batches the unique bodies admitted by the animation store, with the local skin first.
+/// Draining the caller's storage avoids rebuilding a runtime-id map and two body arrays.
+pub(crate) fn select_admitted_bodies(
+    local_runtime_id: u64,
+    local_visible: bool,
+    local: Option<ActorRigPresentation>,
+    remotes: &mut Vec<ActorRigPresentation>,
+) -> ActorPresentationBatch {
+    let local = local_visible
+        .then_some(local)
+        .flatten()
+        .filter(|local| local.submission.input.identity.runtime_id == local_runtime_id);
+    let count = remotes.len() + usize::from(local.is_some());
+    let mut artwork = BatchArtwork::for_bodies(count);
+    let mut skins = SkinAdmission::for_bodies(local.iter().chain(remotes.iter()));
+    let mut submissions = Vec::with_capacity(count);
+    for mut presentation in local.into_iter().chain(remotes.drain(..)) {
+        let hidden = presentation.submission.route == ActorRigRoute::NoDraw;
+        artwork.push(
+            presentation.submission.input.identity,
+            if hidden { None } else { presentation.artwork },
+        );
+        if hidden {
+            presentation.submission.texture_layer = u32::MAX;
+            submissions.push(presentation.submission);
+            continue;
+        }
+        if presentation.artwork.is_some() {
+            submissions.push(presentation.submission);
+            continue;
+        }
+        let Some(skin) = presentation.skin_rgba8 else {
+            presentation.submission.route = ActorRigRoute::NoDraw;
+            presentation.submission.texture_layer = u32::MAX;
+            submissions.push(presentation.submission);
+            continue;
+        };
+        let Some(layer) = skins.admit(&skin) else {
+            presentation.submission.route = ActorRigRoute::NoDraw;
+            presentation.submission.texture_layer = u32::MAX;
+            submissions.push(presentation.submission);
+            continue;
+        };
+        presentation.submission.texture_layer = layer;
+        submissions.push(presentation.submission);
+    }
+    artwork.skin_bytes = skins.bytes;
+    artwork.skin_count = skins.layers.len();
+    ActorPresentationBatch {
+        submissions,
+        skin_layers: skins.layers,
+        artwork,
     }
 }
 

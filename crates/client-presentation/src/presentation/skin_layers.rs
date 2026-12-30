@@ -44,6 +44,7 @@ pub struct ActorLayerCache {
     vacant: HashMap<(u16, u16), Vec<ActorArtworkLocation>>,
     poses: LayerPoseCache,
     extras: Vec<ActorRigSubmission>,
+    persona_bodies: Vec<usize>,
     decorations: Vec<(usize, EquipmentRaster, render_model::EntityRigId)>,
 }
 
@@ -368,7 +369,8 @@ impl ActorLayerCache {
                 self.decorations.push((index, raster, rig));
             }
         }
-        for body in &batch.submissions {
+        self.persona_bodies.clear();
+        for (index, body) in batch.submissions.iter().enumerate() {
             if body.input.identity.layer != ACTOR_LAYER_BODY || body.route == ActorRigRoute::NoDraw
             {
                 continue;
@@ -380,6 +382,9 @@ impl ActorLayerCache {
                 let Some(raster) = image_raster(&layer.image) else {
                     continue;
                 };
+                if self.persona_bodies.last() != Some(&index) {
+                    self.persona_bodies.push(index);
+                }
                 self.retain_image(raster);
             }
         }
@@ -395,11 +400,9 @@ impl ActorLayerCache {
                     .set(*index, draw.input.identity, Some(location));
             }
         }
-        for body in &batch.submissions {
-            if body.input.identity.layer != ACTOR_LAYER_BODY || body.route == ActorRigRoute::NoDraw
-            {
-                continue;
-            }
+        // Only these bodies had images to locate. Decorations above do not reorder draws.
+        for &index in &self.persona_bodies {
+            let body = &batch.submissions[index];
             let Some(rig) = rig_of(body.input.identity.runtime_id) else {
                 continue;
             };

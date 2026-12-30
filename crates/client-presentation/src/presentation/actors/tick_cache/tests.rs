@@ -218,6 +218,43 @@ fn step(runtime_id: u64, x: f32, yaw: f32) -> WorldEvent {
     }))
 }
 
+/// Reusing an upright basis keeps signed axes and follows a live controller scale change.
+#[test]
+fn cached_upright_basis_matches_fresh_placement_bit_for_bit() {
+    let mut world = world();
+    world.advance_actor_interpolation_frame(1);
+    let mut poses = PoseConversions::default();
+    let mut rig = world.actor_rig(PLAYER).unwrap();
+    let actor = world.actor(PLAYER).unwrap();
+    let profile = world.actor_player_profile(PLAYER);
+    rig.previous_body_yaw = 37.0;
+    rig.body_yaw = 37.0;
+    for (alpha, scale, axes) in [
+        (0.1, 1.0, [-1.0, 1.0, 1.0]),
+        (0.3, 1.0, [-1.0, 1.0, 1.0]),
+        (0.5, 1.0, [-0.0, 1.5, 1.0]),
+        (0.8, 1.5, [-1.0, 1.0, 1.0]),
+    ] {
+        poses.begin_frame();
+        rig.scale = scale;
+        rig.axis_scale = axes;
+        let cached =
+            actor_rig_presentation_cached(&rig, actor, profile, alpha, &mut poses).unwrap();
+        let fresh = actor_rig_presentation(&rig, actor, profile, alpha).unwrap();
+        assert_eq!(
+            cached
+                .submission
+                .world_from_actor
+                .map(|row| row.map(f32::to_bits)),
+            fresh
+                .submission
+                .world_from_actor
+                .map(|row| row.map(f32::to_bits)),
+        );
+    }
+    assert_eq!(poses.presentation_builds(), 2);
+}
+
 /// Every frame of a tick reuses one presentation and re-places it, matching an uncached build
 /// exactly; a new tick or a newly published skin rebuilds it.
 #[test]

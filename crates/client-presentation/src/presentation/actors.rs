@@ -30,9 +30,10 @@ pub use admission::{rig_may_be_visible, within_actor_candidate_cube, within_enti
 use boat::boat_hurt_tilted;
 pub use model_frame::ModelFrame;
 pub(crate) use model_frame::RigPlacement;
+use model_frame::{basis_key, place_model, sampled_yaw};
 mod residency;
 pub use residency::BatchArtwork;
-use residency::SkinAdmission;
+pub(crate) use residency::select_admitted_bodies;
 use thrown_trident::present_thrown_trident;
 mod tick_cache;
 pub use tick_cache::PoseConversions;
@@ -113,24 +114,29 @@ pub(crate) fn rig_with_equipment_may_be_visible(
         .fold(1.0_f32, |largest, axis| largest.max(axis.abs()));
     let scale = rig.scale * actor.render_scale() * largest_axis;
     let culling_bounds = actor_animation::actor_culling_bounds(authored, actor, scale);
-    // Culling places the model frame's box at the model origin, as the drawn submission does.
-    let (origin, bounds) = sampled_rig_placement(
-        rig,
-        actor,
-        partial_tick,
-        [
-            rig.scale,
-            rig.axis_scale[0],
-            rig.axis_scale[1],
-            rig.axis_scale[2],
-        ],
-    )
-    .map_or((feet, culling_bounds), |placement| {
-        (
-            placement.model_origin(),
-            placement.frame.culling_bounds(culling_bounds),
+    // Upright models turn about the feet. Only a rocking boat or a model with a raised
+    // pivot needs the drawn transform to locate its culling box.
+    let (origin, bounds) = if ModelFrame::of(actor).turns_about_feet(actor) {
+        (feet, culling_bounds)
+    } else {
+        sampled_rig_placement(
+            rig,
+            actor,
+            partial_tick,
+            [
+                rig.scale,
+                rig.axis_scale[0],
+                rig.axis_scale[1],
+                rig.axis_scale[2],
+            ],
         )
-    });
+        .map_or((feet, culling_bounds), |placement| {
+            (
+                placement.model_origin(),
+                placement.frame.culling_bounds(culling_bounds),
+            )
+        })
+    };
     if !equipment_in_view && !actor_bounds_are_visible(origin, scale, bounds, Some(view)) {
         return false;
     }
@@ -273,6 +279,8 @@ pub fn actor_rig_presentation_cached(
 #[derive(Clone, Debug)]
 struct TickPresentation {
     presentation: ActorRigPresentation,
+    /// The un-tilted upright basis, stored in the submission's otherwise unused transform.
+    basis: Option<[u32; 5]>,
 }
 
 /// Validates the tick's pose and builds everything but the frame placement.
@@ -296,6 +304,7 @@ fn tick_presentation(
 
     // A rejected submission retains exact ownership for observable NoDraw counts,
     // but contains no substitute pose and can never reach a GPU draw.
+    let cache_basis = poses.is_some() && rig.previous_body_yaw == rig.body_yaw;
     let (previous_bones, current_bones) = if rejected_pose {
         (Arc::from([]), Arc::from([]))
     } else if let Some(poses) = poses {
@@ -304,7 +313,15 @@ fn tick_presentation(
         (convert_bones(rig.previous)?, convert_bones(rig.current)?)
     };
     let (route, skin_rgba8) = player_route_and_skin(actor, profile, rig.fallback);
+    let mut world_from_actor = [[0.0; 4]; 3];
+    let basis = cache_basis.then(|| {
+        let yaw = sampled_yaw(rig, actor, 0.0);
+        let scale = rig.scale * actor.render_scale();
+        world_from_actor = scaled_axes(rig_world_from_actor([0.0; 3], yaw, scale), rig.axis_scale);
+        basis_key(yaw, scale, rig.axis_scale)
+    });
     Some(TickPresentation {
+        basis,
         presentation: ActorRigPresentation {
             submission: ActorRigSubmission {
                 material: Default::default(),
@@ -329,7 +346,7 @@ fn tick_presentation(
                     completed_tick: rig.completed_tick,
                     reset_generation: rig.reset_generation,
                 },
-                world_from_actor: [[0.0; 4]; 3],
+                world_from_actor,
                 position_remainder: [0.0; 3],
                 texture_layer: u32::MAX,
                 route,
@@ -357,7 +374,7 @@ fn place(
     partial_tick: f32,
 ) -> Option<ActorRigPresentation> {
     let alpha = partial_tick.clamp(0.0, 1.0);
-    let placement = sampled_rig_placement(
+    let placement = place_model(
         rig,
         actor,
         alpha,
@@ -367,6 +384,7 @@ fn place(
             rig.axis_scale[1],
             rig.axis_scale[2],
         ],
+        Some(&tick),
     )?;
     let mut presentation = tick.presentation;
     let submission = &mut presentation.submission;
@@ -404,46 +422,7 @@ pub(crate) fn sampled_rig_placement(
     alpha: f32,
     authored: [f32; 4],
 ) -> Option<RigPlacement> {
-    let alpha = alpha.clamp(0.0, 1.0);
-    let position = interpolated_position(actor, alpha)?;
-    let yaw = if rig.placement_frame.placement() == Some(assets::placement::ActorYawFrame::Absolute)
-    {
-        0.0
-    } else {
-        actor
-            .status
-            .predicted_render_yaw
-            .unwrap_or_else(|| lerp_degrees(rig.previous_body_yaw, rig.body_yaw, alpha))
-    };
-    let scale = authored[0] * actor.render_scale();
-    if !yaw.is_finite()
-        || !scale.is_finite()
-        || scale <= 0.0
-        || authored.iter().any(|x| !x.is_finite())
-    {
-        return None;
-    }
-    let frame = ModelFrame::of(actor);
-    let world_from_model = glide_tilted(
-        death_tilted(
-            scaled_axes(
-                boat_hurt_tilted(
-                    frame.world_from_model(actor, alpha, position, yaw, scale, authored[2]),
-                    actor,
-                    alpha,
-                ),
-                [authored[1], authored[2], authored[3]],
-            ),
-            actor.death_rotation_progress(alpha),
-        ),
-        spin_rotation(actor, alpha).or_else(|| glide_rotation(actor, alpha)),
-    );
-    Some(RigPlacement {
-        world_from_model,
-        position,
-        yaw,
-        frame,
-    })
+    place_model(rig, actor, alpha, authored, None)
 }
 
 pub fn local_diagnostic_presentation(
@@ -592,65 +571,13 @@ pub fn select_actor_presentations_for_view(
         }
     }
 
-    let local = local_visible
-        .then_some(local)
-        .flatten()
-        .filter(|local| local.submission.input.identity.runtime_id == local_runtime_id);
-    let mut selected = Vec::with_capacity(latest.len() + usize::from(local.is_some()));
-    if let Some(local) = local {
-        selected.push(local);
+    if view.is_some() {
+        latest.retain(|remote| {
+            remote.submission.route == ActorRigRoute::NoDraw
+                || actor_rig_submission_is_visible(&remote.submission, view)
+        });
     }
-    for remote in latest {
-        if remote.submission.route == ActorRigRoute::NoDraw {
-            selected.push(remote);
-            continue;
-        }
-        if !actor_rig_submission_is_visible(&remote.submission, view) {
-            continue;
-        }
-        selected.push(remote);
-    }
-
-    let mut artwork = BatchArtwork::for_bodies(selected.len());
-    let mut skins = SkinAdmission::for_bodies(&selected);
-    let mut submissions = Vec::with_capacity(selected.len());
-    for mut presentation in selected {
-        let hidden = presentation.submission.route == ActorRigRoute::NoDraw;
-        artwork.push(
-            presentation.submission.input.identity,
-            if hidden { None } else { presentation.artwork },
-        );
-        if hidden {
-            presentation.submission.texture_layer = u32::MAX;
-            submissions.push(presentation.submission);
-            continue;
-        }
-        if presentation.artwork.is_some() {
-            submissions.push(presentation.submission);
-            continue;
-        }
-        let Some(skin) = presentation.skin_rgba8 else {
-            presentation.submission.route = ActorRigRoute::NoDraw;
-            presentation.submission.texture_layer = u32::MAX;
-            submissions.push(presentation.submission);
-            continue;
-        };
-        let Some(layer) = skins.admit(&skin) else {
-            presentation.submission.route = ActorRigRoute::NoDraw;
-            presentation.submission.texture_layer = u32::MAX;
-            submissions.push(presentation.submission);
-            continue;
-        };
-        presentation.submission.texture_layer = layer;
-        submissions.push(presentation.submission);
-    }
-    artwork.skin_bytes = skins.bytes;
-    artwork.skin_count = skins.layers.len();
-    ActorPresentationBatch {
-        submissions,
-        skin_layers: skins.layers,
-        artwork,
-    }
+    select_admitted_bodies(local_runtime_id, local_visible, local, &mut latest)
 }
 
 /// Appends the layers `layers_for` builds on each body already in the batch, reading the bodies

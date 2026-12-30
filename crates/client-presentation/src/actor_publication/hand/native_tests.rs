@@ -293,6 +293,7 @@ pub(super) fn fixture_with_files(
                 &[sprite],
                 &[
                     "minecraft:bow",
+                    "minecraft:compass",
                     "minecraft:diamond_sword",
                     "minecraft:shield",
                     "minecraft:totem_of_undying",

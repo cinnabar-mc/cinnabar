@@ -69,6 +69,7 @@ pub(super) fn prepare(
                 stream,
                 presentation,
                 &equipment_input,
+                equipment,
                 hand_use,
                 (partial_tick, aspect, java_mode, session),
             );

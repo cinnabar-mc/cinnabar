@@ -316,6 +316,29 @@ fn ordinary_swords_reuse_their_artwork_in_both_modes() {
     }
 }
 
+/// An adopted dial keeps its artwork until its own strip advances, even between ticks.
+#[test]
+fn hand_reuse_tracks_the_held_dial_frame() {
+    let mut frames = Frames::new(Some("minecraft:compass"));
+    let draw = |frames: &mut Frames, compass, clock| {
+        frames
+            .world
+            .resource_mut::<EquipmentRuntime>()
+            .set_dial_frames(inventory::DialFrames {
+                compass: Some(compass),
+                clock: Some(clock),
+                ..Default::default()
+            });
+        frames.frame(3, None);
+        assert!(frames.drawn());
+        frames.reuses()
+    };
+    assert_eq!(draw(&mut frames, 0, 0), 0);
+    assert_eq!(draw(&mut frames, 0, 1), 1);
+    assert_eq!(draw(&mut frames, 1, 1), 1);
+    assert_eq!(draw(&mut frames, 1, 1), 2);
+}
+
 /// Invalid motion and missing projection must not inherit the last drawable result.
 #[test]
 fn a_retained_sword_rechecks_invalid_placements_and_projection() {

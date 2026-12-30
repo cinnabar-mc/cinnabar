@@ -50,6 +50,11 @@ impl<'a> LayerPoses<'a> {
                 continue;
             }
             let mut java = self.java_posed.contains_key(&id);
+            // Admission has already charged and stored the native sample. Java still has to
+            // finish its own biped even when it inherits controller layers from admission.
+            if !java && frame.sampled_layers(id).is_some() {
+                continue;
+            }
             if let Some(stream) = stream.filter(|_| has_equipment) {
                 let skin = batch.body_render_skin(index);
                 java &= skin == Some(true);

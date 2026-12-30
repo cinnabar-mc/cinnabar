@@ -123,9 +123,12 @@ impl EquipmentRuntime {
         let sprite = source.is_none()
             && item.kind == HeldKind::Sprite
             && item.use_facts.held_placement == render_api::HeldItemPlacement::Retail;
+        let dial = if sprite { self.dial_frame(item) } else { None };
         if sprite
             && let Some(index) = hand
-            && let Some(draw) = self.poses.sprite(body, layer, index, item, java, scale)
+            && let Some(draw) = self
+                .poses
+                .sprite(body, layer, index, (item, dial), java, scale)
         {
             layers.push(draw);
             return true;
@@ -137,10 +140,9 @@ impl EquipmentRuntime {
         }
         if sprite
             && let Some(draw) = layers.get(before)
-            && assets::icon::dial::dial_strip(&item.identifier).is_none()
             && HeldBlockEntity::from_item(&item.identifier).is_none()
         {
-            self.poses.remember_sprite(item, java, scale, draw);
+            self.poses.remember_sprite((item, dial), java, scale, draw);
         }
         layers.len() > before
     }

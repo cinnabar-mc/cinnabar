@@ -341,6 +341,7 @@ struct SpriteDraw {
     identifier: Arc<str>,
     metadata: u32,
     grip: assets::item::grip::ItemGrip,
+    dial: Option<u32>,
     java: Option<JavaGrip>,
     scale: u32,
     enchanted: bool,
@@ -371,7 +372,7 @@ impl PoseCaches {
         body: &ActorRigSubmission,
         layer: u8,
         hand: usize,
-        item: &WornItem,
+        (item, dial): (&WornItem, Option<u32>),
         java: Option<JavaGrip>,
         scale: f32,
     ) -> Option<EquipmentPresentation> {
@@ -387,6 +388,7 @@ impl PoseCaches {
             || draw.identifier != item.identifier
             || draw.metadata != item.metadata
             || draw.grip != item.grip
+            || draw.dial != dial
             || draw.java != java
             || draw.scale != scale.to_bits()
             || draw.enchanted != item.has_glint()
@@ -409,7 +411,7 @@ impl PoseCaches {
     /// Associates an admitted sprite with the endpoints just placed by `held_poses`.
     pub(super) fn remember_sprite(
         &mut self,
-        item: &WornItem,
+        (item, dial): (&WornItem, Option<u32>),
         java: Option<JavaGrip>,
         scale: f32,
         layer: &EquipmentPresentation,
@@ -422,6 +424,7 @@ impl PoseCaches {
                 identifier: Arc::clone(&item.identifier),
                 metadata: item.metadata,
                 grip: item.grip,
+                dial,
                 java,
                 scale: scale.to_bits(),
                 enchanted: item.has_glint(),

@@ -1077,7 +1077,21 @@ fn idle_layers_share_one_pose_across_fractions_and_due_snapshot_frames() {
     let hit = due(0, 2, 0.8);
     assert_eq!(evaluation::take_query_work(), 0);
     assert!(std::ptr::eq(&*baseline, &*hit));
-    let miss = due(1, 3, 0.8);
+    let mut turned =
+        ActorRenderFrame::new(&store, &snapshots[0], [8.0, 30.0], [4.0, 0.0, -5.0], 0.85);
+    turned.set_animation_lod(AnimationLod::at_fps(3, 1, 120));
+    turned.sample_remote_players(&[1]);
+    let turned = turned.layers_with_skin(1).unwrap();
+    assert!(std::ptr::eq(&*hit, &*turned));
+    let fresh = cache::uncached(|| {
+        ActorRenderFrame::new(&store, &snapshots[0], [8.0, 30.0], [4.0, 0.0, -5.0], 0.85)
+            .layers_with_skin(1)
+            .unwrap()
+    });
+    assert_eq!(turned.render, fresh.render);
+    assert_eq!(turned.visibility, fresh.visibility);
+    assert_eq!(turned.held_item_scale, fresh.held_item_scale);
+    let miss = due(1, 4, 0.8);
     assert!(!std::ptr::eq(&*hit, &*miss));
     assert_eq!(miss.render, baseline.render);
 }

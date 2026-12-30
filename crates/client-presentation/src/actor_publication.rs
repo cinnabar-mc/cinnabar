@@ -56,7 +56,7 @@ use crate::local_player::{LocalAvatarPresentation, LocalAvatarVisibilityCarrier,
 use crate::{
     actor_clock::authoritative_local_actor_eye,
     dropped_items::DroppedItemPublisher,
-    presentation::{actors::select_actor_presentations, equipment::EquipmentRuntime},
+    presentation::{actors::select_admitted_bodies, equipment::EquipmentRuntime},
 };
 use bevy::prelude::{Query, Transform, With};
 
@@ -388,11 +388,11 @@ pub fn prepare_actor_render_frame(
     // anchors no fishing line.
     let shadow_only_local =
         !local_visible && shadow_local && !coverage.contains(&bodies.local_runtime_id);
-    let mut batch = select_actor_presentations(
+    let mut batch = select_admitted_bodies(
         bodies.local_runtime_id,
         local_visible || coverage_local,
         local,
-        bodies.remotes.drain(..),
+        &mut bodies.remotes,
     );
     if let Some(stream) = stream {
         state.paintings.append(

@@ -466,7 +466,11 @@ impl ActorAnimationStore {
     }
 
     /// Both catalog changes and rig changes invalidate a presentation.
-    fn revision(&self, actor: ActorLifetimeId, state: &ActorRigState) -> PresentationRevision {
+    pub(super) fn revision(
+        &self,
+        actor: ActorLifetimeId,
+        state: &ActorRigState,
+    ) -> PresentationRevision {
         PresentationRevision::new(
             actor,
             self.catalog_revision.0,

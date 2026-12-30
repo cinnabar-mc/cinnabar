@@ -125,7 +125,7 @@ fn ordinary_sprite_reuses_only_matching_equipment_and_owner_poses() {
     body.light = 7;
     let held = runtime
         .poses
-        .sprite(&body, LAYER_MAIN_HAND, 0, &item, None, 1.0)
+        .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
         .unwrap();
     assert!(Arc::ptr_eq(
         &first.submission.input.current_bones,
@@ -141,11 +141,21 @@ fn ordinary_sprite_reuses_only_matching_equipment_and_owner_poses() {
     );
     assert_eq!(held.submission.world_from_actor, body.world_from_actor);
     assert_eq!(held.submission.light, 7);
+    let (mut fresh, _, _) = two_hand_fixture(HeldKind::Sprite, true);
+    let fresh = third_person(&mut fresh, &body, &item);
+    assert_eq!(held.submission, fresh.submission);
+    assert_eq!(held.location, fresh.location);
+    assert!(
+        runtime
+            .poses
+            .sprite(&body, LAYER_MAIN_HAND, 0, (&item, Some(1)), None, 1.0)
+            .is_none()
+    );
     item.enchanted = true;
     assert!(
         runtime
             .poses
-            .sprite(&body, LAYER_MAIN_HAND, 0, &item, None, 1.0)
+            .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
             .is_none()
     );
     let shiny = third_person(&mut runtime, &body, &item);
@@ -167,7 +177,7 @@ fn ordinary_sprite_reuses_only_matching_equipment_and_owner_poses() {
     assert!(
         runtime
             .poses
-            .sprite(&body, LAYER_MAIN_HAND, 0, &item, None, 1.0)
+            .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
             .is_none()
     );
 }

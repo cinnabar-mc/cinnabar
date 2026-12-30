@@ -208,17 +208,29 @@ impl<'a> ActorRenderFrame<'a> {
 
     /// Whether admission can spend this actor's frame budget before its body is sampled.
     pub fn samples_during_admission(&self, runtime_id: u64) -> bool {
-        self.samples_rig_scale(runtime_id) || self.may_use_occlusion_bypass_material(runtime_id)
+        self.body_and_actor(runtime_id)
+            .is_some_and(|(state, actor)| {
+                state.may_use_occlusion_bypass_material
+                    || state
+                        .render_frame
+                        .as_ref()
+                        .is_some_and(|frame| frame.samples_rig_scale(actor))
+            })
     }
 
     /// Looks up the current lifetime without sampling any of its controllers.
     fn body_state(&self, runtime_id: u64) -> Option<&ActorRigState> {
+        self.body_and_actor(runtime_id).map(|(state, _)| state)
+    }
+
+    /// Resolves both admission inputs against the same spawn.
+    fn body_and_actor(&self, runtime_id: u64) -> Option<(&ActorRigState, &dyn AnimatedActor)> {
         let actor = self.actors.animated_actor(runtime_id)?;
-        self.store
-            .runtime_to_lifetime
-            .get(&runtime_id)
-            .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
-            .and_then(|lifetime| self.store.rigs.get(lifetime))
+        let lifetime = self.store.runtime_to_lifetime.get(&runtime_id)?;
+        if lifetime.spawn_revision != actor.spawn_revision() {
+            return None;
+        }
+        Some((self.store.rigs.get(lifetime)?, actor))
     }
 
     /// Returns the conservative union of all body choices, including inactive controller branches.

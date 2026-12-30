@@ -251,15 +251,19 @@ pub(super) fn sample<'a>(
                         continue;
                     }
                     let remote_emote = emotes.get(&(rig.actor.runtime_id, actor.spawn_revision));
+                    let static_admission = render_frame
+                        .as_ref()
+                        .is_some_and(|frame| !frame.samples_during_admission(rig.actor.runtime_id));
                     let batch_body = !coverage
                         && rig.actor.runtime_id != local_runtime_id
                         && !java_mode
                         && matches!(actor.kind, protocol::ActorKind::Player { .. })
                         && remote_emote.is_none()
-                        && render_frame.as_ref().is_some_and(|frame| {
-                            !frame.samples_during_admission(rig.actor.runtime_id)
-                        });
+                        && static_admission;
                     let mut sample_scale = |rig| {
+                        if static_admission {
+                            return rig;
+                        }
                         render_frame
                             .as_mut()
                             .map_or(rig, |frame| frame.sample_rig_scale(rig))
@@ -298,11 +302,21 @@ pub(super) fn sample<'a>(
                             &rig,
                             render_frame.as_ref(),
                         );
-                    let measured = (cull_view.is_some()
+                    let measured = if cull_view.is_some()
                         && (layered_player
-                            || (matches!(actor.kind, protocol::ActorKind::Entity { .. })
-                                && occlusion::mob_has_equipment(stream, actor.runtime_id))))
-                    .then(&mut reach);
+                            || matches!(actor.kind, protocol::ActorKind::Entity { .. }))
+                    {
+                        occlusion::frustum_reach(
+                            stream,
+                            input,
+                            actor,
+                            cape_reach,
+                            remote_emote.is_some(),
+                            &mut reach,
+                        )
+                    } else {
+                        None
+                    };
                     let equipment_in_view = measured.zip(cull_view).is_some_and(|(reach, view)| {
                         occlusion::mob_equipment_in_view(
                             &rig,

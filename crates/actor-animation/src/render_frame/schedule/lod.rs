@@ -277,6 +277,14 @@ impl ActorRenderFrame<'_> {
         // Keep the snapshot stamp, but never apply a second pacing window to a due sample.
         match request {
             layers::Request::Java => request,
+            layers::Request::Remote(stamp)
+                if cache
+                    .retained
+                    .as_ref()
+                    .is_some_and(|sample| sample.likely_idle_hit(stamp)) =>
+            {
+                layers::Request::Idle(stamp)
+            }
             layers::Request::Remote(stamp) => layers::Request::Paced(Some(stamp)),
             _ => layers::Request::Paced(None),
         }

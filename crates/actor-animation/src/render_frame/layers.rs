@@ -11,6 +11,8 @@ pub(super) enum Request {
     Remote(u64),
     /// Samples now and keeps the result for the frames this actor skips.
     Paced(Option<u64>),
+    /// A due player whose last exact sample was independent of the frame clock.
+    Idle(u64),
     /// Reuses this tick's last sample, or its completed layers, without evaluating.
     Held,
 }
@@ -130,6 +132,40 @@ impl ActorAnimationStore {
         if *remaining_ops == 0 {
             return Some(fallback());
         }
+        let view = query::FrameInputs {
+            alpha: partial_tick,
+            camera_rotation,
+            camera_position,
+        };
+        let life_tick = self.completed_tick.saturating_sub(state.lifetime_epoch);
+        // Pacing already excludes local, camera-pose, urgent, and frame-dependent worn paths.
+        // Retain the lock on a miss so a changing player still takes it only once.
+        let mut locked = None;
+        let request = if let Request::Idle(stamp) = request {
+            let presentation = self.revision(*lifetime, state);
+            let cache = frame.cache.lock().unwrap();
+            if sample_skin
+                && cache::enabled()
+                && let Some(sample) = &cache.retained
+                && let Some(layers) = sample.idle(
+                    retained::Revision {
+                        stamp,
+                        presentation,
+                        due: true,
+                    },
+                    life_tick,
+                    actor,
+                    view,
+                    retained::Key::at_camera_tick(state, &frame.motion.context, partial_tick),
+                )
+            {
+                return Some(SharedRenderLayers::retained(layers, state, render));
+            }
+            locked = Some(cache);
+            Request::Paced(Some(stamp))
+        } else {
+            request
+        };
         let (assets, layout) = if state.pack {
             let pack = self.pack.as_ref()?;
             (pack.assets.as_ref(), pack.layout.as_ref())
@@ -211,14 +247,10 @@ impl ActorAnimationStore {
             anim_tick: frame.motion.anim_tick,
             anim_time: None,
             swell_amount: None,
-            frame: Some(query::FrameInputs {
-                alpha: partial_tick,
-                camera_rotation,
-                camera_position,
-            }),
+            frame: Some(view),
             presentation_alpha: None,
             query_history: None,
-            life_tick: self.completed_tick.saturating_sub(state.lifetime_epoch),
+            life_tick,
             finished: (false, false),
             state_time: 0.0,
             rest_pivots: Some(&state.layer_models.rest_pivots),
@@ -255,7 +287,7 @@ impl ActorAnimationStore {
             layers.visibility = visibility;
             return Some(SharedRenderLayers::from(layers));
         }
-        let mut scratch = frame.cache.lock().unwrap();
+        let mut scratch = locked.unwrap_or_else(|| frame.cache.lock().unwrap());
         let FrameSamplingCache {
             variables: variable_scratch,
             previous: previous_scratch,
@@ -282,7 +314,7 @@ impl ActorAnimationStore {
             {
                 Some(retained::Revision {
                     stamp,
-                    presentation: self.presentation_revision(actor.runtime_id())?,
+                    presentation: self.revision(*lifetime, state),
                     due: matches!(request, Request::Paced(_)),
                 })
             }

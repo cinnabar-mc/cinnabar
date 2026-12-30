@@ -512,6 +512,7 @@ pub fn advance_actor_frame(
                 stream,
                 &presentation,
                 &equipment_input,
+                equipment,
                 (consume_ticks, item_animation),
                 (step.partial_tick, aspect, java_mode, hand_reuse.session),
             );

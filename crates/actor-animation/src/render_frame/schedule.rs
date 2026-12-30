@@ -45,7 +45,12 @@ impl<'a> ActorRenderFrame<'a> {
 
     /// Samples actors already paced this frame, in order.
     pub fn sample_paced(&mut self, samples: &[PacedSample]) {
-        self.sample_batch(samples, |sample| sample.id, |_, sample| sample.request);
+        self.sample_batch(
+            samples,
+            |sample| sample.id,
+            |sample| Some(sample.request),
+            |_, sample| sample.request,
+        );
     }
 
     /// Paces and samples remote bodies in one step.
@@ -62,6 +67,7 @@ impl<'a> ActorRenderFrame<'a> {
         self.sample_batch(
             runtime_ids,
             |&id| id,
+            |_| None,
             |frame, &id| frame.pace(id, layers::Request::Layers),
         );
     }
@@ -84,6 +90,7 @@ impl<'a> ActorRenderFrame<'a> {
         &mut self,
         items: &[T],
         id: impl Fn(&T) -> u64,
+        planned: impl Fn(&T) -> Option<layers::Request>,
         paced: impl Fn(&mut Self, &T) -> layers::Request,
     ) {
         if items.len() < MIN_PARALLEL_SAMPLES
@@ -91,8 +98,14 @@ impl<'a> ActorRenderFrame<'a> {
             || rayon::current_num_threads() == 1
             || items
                 .iter()
-                .map(&id)
-                .filter(|id| !self.sampled_layers.contains_key(id) && self.needs_worker(*id))
+                .filter(|item| {
+                    let request = planned(item);
+                    !matches!(
+                        request,
+                        Some(layers::Request::Held | layers::Request::Idle(_))
+                    ) && !self.sampled_layers.contains_key(&id(item))
+                        && self.needs_worker(id(item))
+                })
                 .take(MIN_PARALLEL_SAMPLES)
                 .count()
                 < MIN_PARALLEL_SAMPLES
@@ -134,7 +147,9 @@ impl<'a> ActorRenderFrame<'a> {
             || (samples.len() >= MIN_PARALLEL_SAMPLES
                 && samples
                     .iter()
-                    .filter(|s| self.needs_worker(s.id))
+                    .filter(|s| {
+                        !matches!(s.request, layers::Request::Idle(_)) && self.needs_worker(s.id)
+                    })
                     .take(MIN_PARALLEL_SAMPLES)
                     .count()
                     == MIN_PARALLEL_SAMPLES)
@@ -171,7 +186,8 @@ impl<'a> ActorRenderFrame<'a> {
         FRAME_PASSES_PER_ACTOR * allowance.unwrap_or(MAX_MOLANG_OPS_PER_ACTOR_TICK)
     }
 
-    /// Keeps rigs that only return completed tick layers on the caller's inline path.
+    /// Keep completed ticks and likely cache hits inline. A missed prediction only changes
+    /// who runs the normal sampler, so it cannot skip a changing pose or reorder budget use.
     fn needs_worker(&self, id: u64) -> bool {
         self.actors.animated_actor(id).is_some_and(|actor| {
             self.store
