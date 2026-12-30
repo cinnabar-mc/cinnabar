@@ -16,20 +16,14 @@
         "normal": {
           "type": "image",
           "texture": "$texture",
-          "size": [
-            "100%",
-            "100%"
-          ]
+          "size": ["100%", "100%"]
         }
       },
       {
         "held": {
           "type": "image",
           "texture": "$held_texture",
-          "size": [
-            "100%",
-            "100%"
-          ],
+          "size": ["100%", "100%"],
           "layer": 1,
           "bindings": [
             {
@@ -48,10 +42,7 @@
       {
         "look": {
           "type": "input_panel",
-          "size": [
-            "100%",
-            "100%"
-          ],
+          "size": ["100%", "100%"],
           "button_mappings": [
             {
               "from_button_id": "button.menu_select",
@@ -71,10 +62,7 @@
             "-35%",
             "5%"
           ],
-          "size": [
-            "100%y",
-            "33.33333333333333%"
-          ],
+          "size": ["100%y", "33.33333333333333%"],
           "layer": 10,
           "button_mappings": [
             {
@@ -89,20 +77,14 @@
               "frame": {
                 "type": "image",
                 "texture": "textures/ui/joystick_frame",
-                "size": [
-                  "100%",
-                  "100%"
-                ]
+                "size": ["100%", "100%"]
               }
             },
             {
               "knob": {
                 "type": "draggable",
                 "draggable": "both",
-                "size": [
-                  "50%",
-                  "50%"
-                ],
+                "size": ["50%", "50%"],
                 "anchor_from": "center",
                 "anchor_to": "center",
                 "layer": 1,
@@ -111,10 +93,7 @@
                     "art": {
                       "type": "image",
                       "texture": "textures/ui/joystick_knob",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ]
+                      "size": ["100%", "100%"]
                     }
                   }
                 ]
@@ -138,10 +117,7 @@
             "-38%",
             "25%"
           ],
-          "size": [
-            "100%y",
-            "49.68%"
-          ],
+          "size": ["100%y", "49.68%"],
           "layer": 10,
           "bindings": [
             {
@@ -161,10 +137,7 @@
             {
               "up": {
                 "type": "panel",
-                "size": [
-                  "33.333%",
-                  "33.333%"
-                ],
+                "size": ["33.333%", "33.333%"],
                 "anchor_from": "center",
                 "anchor_to": "center",
                 "offset": [
@@ -176,20 +149,14 @@
                     "normal": {
                       "type": "image",
                       "texture": "textures/gui/controls/up",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ]
+                      "size": ["100%", "100%"]
                     }
                   },
                   {
                     "held": {
                       "type": "image",
                       "texture": "textures/gui/controls/up_pressed",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ],
+                      "size": ["100%", "100%"],
                       "layer": 1,
                       "bindings": [
                         {
@@ -205,10 +172,7 @@
             {
               "down": {
                 "type": "panel",
-                "size": [
-                  "33.333%",
-                  "33.333%"
-                ],
+                "size": ["33.333%", "33.333%"],
                 "anchor_from": "center",
                 "anchor_to": "center",
                 "offset": [
@@ -220,20 +184,14 @@
                     "normal": {
                       "type": "image",
                       "texture": "textures/gui/controls/down",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ]
+                      "size": ["100%", "100%"]
                     }
                   },
                   {
                     "held": {
                       "type": "image",
                       "texture": "textures/gui/controls/down_pressed",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ],
+                      "size": ["100%", "100%"],
                       "layer": 1,
                       "bindings": [
                         {
@@ -249,10 +207,7 @@
             {
               "left": {
                 "type": "panel",
-                "size": [
-                  "33.333%",
-                  "33.333%"
-                ],
+                "size": ["33.333%", "33.333%"],
                 "anchor_from": "center",
                 "anchor_to": "center",
                 "offset": [
@@ -264,20 +219,14 @@
                     "normal": {
                       "type": "image",
                       "texture": "textures/gui/controls/left",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ]
+                      "size": ["100%", "100%"]
                     }
                   },
                   {
                     "held": {
                       "type": "image",
                       "texture": "textures/gui/controls/left_pressed",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ],
+                      "size": ["100%", "100%"],
                       "layer": 1,
                       "bindings": [
                         {
@@ -293,10 +242,7 @@
             {
               "right": {
                 "type": "panel",
-                "size": [
-                  "33.333%",
-                  "33.333%"
-                ],
+                "size": ["33.333%", "33.333%"],
                 "anchor_from": "center",
                 "anchor_to": "center",
                 "offset": [
@@ -308,20 +254,14 @@
                     "normal": {
                       "type": "image",
                       "texture": "textures/gui/controls/right",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ]
+                      "size": ["100%", "100%"]
                     }
                   },
                   {
                     "held": {
                       "type": "image",
                       "texture": "textures/gui/controls/right_pressed",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ],
+                      "size": ["100%", "100%"],
                       "layer": 1,
                       "bindings": [
                         {
@@ -337,10 +277,7 @@
             {
               "up_left": {
                 "type": "panel",
-                "size": [
-                  "33.333%",
-                  "33.333%"
-                ],
+                "size": ["33.333%", "33.333%"],
                 "anchor_from": "center",
                 "anchor_to": "center",
                 "offset": [
@@ -352,20 +289,14 @@
                     "normal": {
                       "type": "image",
                       "texture": "textures/gui/controls/up_left",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ]
+                      "size": ["100%", "100%"]
                     }
                   },
                   {
                     "held": {
                       "type": "image",
                       "texture": "textures/gui/controls/up_left_pressed",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ],
+                      "size": ["100%", "100%"],
                       "layer": 1,
                       "bindings": [
                         {
@@ -387,10 +318,7 @@
             {
               "up_right": {
                 "type": "panel",
-                "size": [
-                  "33.333%",
-                  "33.333%"
-                ],
+                "size": ["33.333%", "33.333%"],
                 "anchor_from": "center",
                 "anchor_to": "center",
                 "offset": [
@@ -402,20 +330,14 @@
                     "normal": {
                       "type": "image",
                       "texture": "textures/gui/controls/up_right",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ]
+                      "size": ["100%", "100%"]
                     }
                   },
                   {
                     "held": {
                       "type": "image",
                       "texture": "textures/gui/controls/up_right_pressed",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ],
+                      "size": ["100%", "100%"],
                       "layer": 1,
                       "bindings": [
                         {
@@ -437,10 +359,7 @@
             {
               "jump": {
                 "type": "panel",
-                "size": [
-                  "33.333%",
-                  "33.333%"
-                ],
+                "size": ["33.333%", "33.333%"],
                 "anchor_from": "center",
                 "anchor_to": "center",
                 "offset": [
@@ -452,20 +371,14 @@
                     "normal": {
                       "type": "image",
                       "texture": "textures/gui/controls/jump_dpad",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ]
+                      "size": ["100%", "100%"]
                     }
                   },
                   {
                     "held": {
                       "type": "image",
                       "texture": "textures/gui/controls/jump_dpad_pressed",
-                      "size": [
-                        "100%",
-                        "100%"
-                      ],
+                      "size": ["100%", "100%"],
                       "layer": 1,
                       "bindings": [
                         {
@@ -489,10 +402,7 @@
             "32.5%",
             "0%"
           ],
-          "size": [
-            "100%y",
-            "13.75%"
-          ],
+          "size": ["100%y", "13.75%"],
           "$control": "cinnabar.touch.sprint",
           "$texture": "textures/ui/sprint",
           "$held_texture": "textures/ui/sprint_pressed",
@@ -507,10 +417,7 @@
             "42.5%",
             "-10%"
           ],
-          "size": [
-            "100%y",
-            "13.75%"
-          ],
+          "size": ["100%y", "13.75%"],
           "$control": "cinnabar.touch.jump",
           "$texture": "textures/ui/jump",
           "$held_texture": "textures/ui/jump_pressed",
@@ -531,10 +438,7 @@
             "42.5%",
             "10%"
           ],
-          "size": [
-            "100%y",
-            "13.75%"
-          ],
+          "size": ["100%y", "13.75%"],
           "$control": "cinnabar.touch.sneak",
           "$texture": "textures/ui/sneak",
           "$held_texture": "textures/ui/sneak_pressed",
@@ -549,10 +453,7 @@
             "32.5%",
             "20%"
           ],
-          "size": [
-            "100%y",
-            "13.75%"
-          ],
+          "size": ["100%y", "13.75%"],
           "$control": "cinnabar.touch.attack",
           "$texture": "textures/ui/attack",
           "$held_texture": "textures/ui/attack_pressed",
@@ -573,10 +474,7 @@
             "42.5%",
             "30%"
           ],
-          "size": [
-            "100%y",
-            "13.75%"
-          ],
+          "size": ["100%y", "13.75%"],
           "$control": "cinnabar.touch.use",
           "$texture": "textures/ui/interact",
           "$held_texture": "textures/ui/interact_pressed",
@@ -611,10 +509,7 @@
         "utilities": {
           "type": "stack_panel",
           "orientation": "horizontal",
-          "size": [
-            58,
-            18
-          ],
+          "size": [58, 18],
           "anchor_from": "top_middle",
           "anchor_to": "top_middle",
           "offset": [
@@ -631,10 +526,7 @@
             {
               "gap_before_chat": {
                 "type": "panel",
-                "size": [
-                  2,
-                  18
-                ]
+                "size": [2, 18]
               }
             },
             {
@@ -649,10 +541,7 @@
             {
               "gap_before_pause": {
                 "type": "panel",
-                "size": [
-                  2,
-                  18
-                ]
+                "size": [2, 18]
               }
             },
             {
@@ -666,10 +555,7 @@
       {
         "utilities_dismiss": {
           "type": "input_panel",
-          "size": [
-            "100%",
-            "100%"
-          ],
+          "size": ["100%", "100%"],
           "layer": 20,
           "bindings": [
             {
@@ -693,10 +579,7 @@
           "orientation": "vertical",
           "anchor_from": "top_left",
           "anchor_to": "top_left",
-          "size": [
-            116,
-            "100%c"
-          ],
+          "size": [116, "100%c"],
           "layer": 21,
           "bindings": [
             {
@@ -735,10 +618,7 @@
   "utility_button": {
     "type": "button",
     "$texture|default": "textures/gui/gui",
-    "size": [
-      18,
-      18
-    ],
+    "size": [18, 18],
     "layer": 10,
     "button_mappings": [
       {
@@ -758,20 +638,14 @@
             18,
             18
           ],
-          "size": [
-            "100%",
-            "100%"
-          ]
+          "size": ["100%", "100%"]
         }
       }
     ]
   },
   "utility_menu_item": {
     "type": "button",
-    "size": [
-      "100%",
-      28
-    ],
+    "size": ["100%", 28],
     "layer": 22,
     "button_mappings": [
       {
@@ -819,10 +693,7 @@
       6
     ],
     "keep_ratio": false,
-    "size": [
-      "100%",
-      "100% - 2px"
-    ],
+    "size": ["100%", "100% - 2px"],
     "controls": [
       {
         "content@cinnabar_touch.utility_content": {
@@ -849,10 +720,7 @@
       6
     ],
     "keep_ratio": false,
-    "size": [
-      "100%",
-      "100% - 2px"
-    ],
+    "size": ["100%", "100% - 2px"],
     "controls": [
       {
         "glyph_cover": {
@@ -873,10 +741,7 @@
             7,
             6
           ],
-          "size": [
-            "100% - 14px",
-            "100% - 12px"
-          ],
+          "size": ["100% - 14px", "100% - 12px"],
           "layer": 1
         }
       },
@@ -899,10 +764,7 @@
     "type": "panel",
     "anchor_from": "top_left",
     "anchor_to": "top_left",
-    "size": [
-      "100% - 8px",
-      "100% - 10px"
-    ],
+    "size": ["100% - 8px", "100% - 10px"],
     "layer": 2,
     "controls": [
       {
@@ -919,10 +781,7 @@
             4,
             0
           ],
-          "size": [
-            "100% - 18px",
-            "default"
-          ]
+          "size": ["100% - 18px", "default"]
         }
       },
       {
@@ -930,10 +789,7 @@
           "type": "image",
           "texture": "textures/ui/checkmark_white",
           "color": "$content_color",
-          "size": [
-            8,
-            6
-          ],
+          "size": [8, 6],
           "anchor_from": "right_middle",
           "anchor_to": "right_middle",
           "offset": [
@@ -987,10 +843,7 @@
       6
     ],
     "keep_ratio": false,
-    "size": [
-      "100%",
-      "100%"
-    ],
+    "size": ["100%", "100%"],
     "controls": [
       {
         "label@cinnabar_touch.mod_button_label": {
@@ -1013,10 +866,7 @@
       6
     ],
     "keep_ratio": false,
-    "size": [
-      "100%",
-      "100%"
-    ],
+    "size": ["100%", "100%"],
     "layer": 1,
     "controls": [
       {
@@ -1038,10 +888,7 @@
             7,
             6
           ],
-          "size": [
-            "100% - 14px",
-            "100% - 12px"
-          ],
+          "size": ["100% - 14px", "100% - 12px"],
           "layer": 1
         }
       },
@@ -1069,10 +916,7 @@
     "text_alignment": "center",
     "anchor_from": "center",
     "anchor_to": "center",
-    "size": [
-      "100% - 8px",
-      "default"
-    ],
+    "size": ["100% - 8px", "default"],
     "layer": 2,
     "bindings": [
       {
