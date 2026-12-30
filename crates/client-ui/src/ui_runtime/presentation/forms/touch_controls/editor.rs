@@ -367,6 +367,7 @@ fn builtin_label(name: &str) -> &str {
         "utilities" => "Menu",
         "jump" => "Jump",
         "sprint" => "Sprint",
+        "gyro_pause" => "Gyro Pause / Hold",
         "sneak" => "Sneak",
         "attack" => "Attack",
         "use" => "Use",

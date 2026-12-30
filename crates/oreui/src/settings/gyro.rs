@@ -152,6 +152,7 @@ mod tests {
     fn panel_exposes_each_preset_calibration_and_tuning() {
         let mut view =
             crate::test_support::settings_view(SettingPanel::Gyro.section().definition().name);
+        view.touch_input = true;
         view.settings.gyro.synthetic = true;
         view.settings.gyro.preview = [1., -1.];
         let (_, hits, _) = crate::review_tests::paint(Default::default(), |canvas| {
@@ -181,6 +182,13 @@ mod tests {
         assert!(has(MenuAction::SettingsFavorite(
             SettingId::GyroSensitivity
         )));
+        let sensitivity = SettingId::GyroSensitivity.definition();
+        for stop in [sensitivity.min, sensitivity.default, sensitivity.max] {
+            assert!(has(MenuAction::SettingsOption(
+                sensitivity.id.index() as u16,
+                stop
+            )));
+        }
         assert_eq!(
             reticle([50., 25.], [100., 50.], 2., view.settings.gyro.preview),
             [96., 0., 100., 4.]

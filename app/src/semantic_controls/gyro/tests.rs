@@ -2,6 +2,18 @@ use super::*;
 use semantic_input::GyroTouchConflict;
 
 #[test]
+fn sensor_sleeps_outside_gameplay_except_for_focused_preview_and_calibration() {
+    assert!(sensor_requested(true, false, true, || true));
+    assert!(!sensor_requested(true, false, false, || true));
+    assert!(!sensor_requested(true, false, true, || false));
+    assert!(!sensor_requested(false, false, true, || true));
+    for enabled in [false, true] {
+        assert!(sensor_requested(true, true, enabled, || false));
+        assert!(!sensor_requested(false, true, enabled, || false));
+    }
+}
+
+#[test]
 fn admits_only_focused_gameplay_without_a_screen() {
     let free = ScreenFocus::default();
     assert!(gameplay_allowed(true, true, &free));

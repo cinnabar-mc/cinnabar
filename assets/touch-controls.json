@@ -489,9 +489,9 @@
       },
       {
         "gyro_pause@cinnabar_touch.mod_button": {
-          "anchor_from": "right_middle",
-          "anchor_to": "right_middle",
-          "offset": [-8, -36],
+          "anchor_from": "center",
+          "anchor_to": "center",
+          "offset": ["25%", "-27%"],
           "size": [42, 22],
           "$control": "cinnabar.touch.gyro_pause",
           "$label_binding": "#touch_gyro_label",

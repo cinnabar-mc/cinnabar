@@ -331,7 +331,7 @@ impl CapturedContact {
 
 fn sample_contact(contact: &mut CapturedContact) -> Option<TouchContact> {
     let region = contact.region?;
-    if touch::is_drag_look_button(region.hit_id) {
+    if region.hit_id == touch::GYRO_PAUSE || touch::is_drag_look_button(region.hit_id) {
         contact.pulse_on_lift = false;
     }
     let delta = match region.hit_id {

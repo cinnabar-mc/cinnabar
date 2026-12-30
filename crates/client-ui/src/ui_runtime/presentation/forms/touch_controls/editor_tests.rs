@@ -3,12 +3,12 @@ use super::*;
 use crate::ui_runtime::presentation::forms::pack_harness;
 use launcher::menu::{
     MenuScreen, MenuView,
-    settings_options::{SettingsOptions, touch_layout::TouchLayout},
+    settings_options::{SettingId, SettingsOptions, touch_layout::TouchLayout},
 };
 
-/// Whether the crosshair mode, which most of these tests edit, offers a control for placement.
+/// The default crosshair setup has gyro disabled, so its ratchet has no editor card.
 fn crosshair_placeable(id: u16) -> bool {
-    !matches!(id, touch::LOOK_SURFACE | touch::DPAD)
+    !matches!(id, touch::LOOK_SURFACE | touch::DPAD | touch::GYRO_PAUSE)
 }
 
 /// Opens a real touch draft in the crosshair mode through the presentation route.
@@ -157,7 +157,10 @@ fn touch_editor_includes_every_button_and_keeps_layout_inside_resized_safe_area(
     };
     assert_eq!(
         p.screens.touch.editor.as_ref().unwrap().draft().cards.len(),
-        CONTROLS.len() - 2
+        CONTROLS
+            .iter()
+            .filter(|(_, id)| crosshair_placeable(*id))
+            .count()
     );
     for &(name, id) in CONTROLS {
         assert_eq!(
@@ -273,6 +276,30 @@ fn touch_editor_opens_an_oversized_saved_control_at_its_fitted_size() {
     assert!(y.abs() < 0.1 && (h - 720.).abs() < 0.1, "{y} {h}");
 }
 
+/// An optional ratchet has a card exactly when it has a touch target.
+#[test]
+fn touch_editor_ratchet_follows_gameplay_visibility() {
+    let size = [1280, 720];
+    let Some((mut p, runtime, mut view)) = setup(size) else {
+        return;
+    };
+    assert!(p.touch_editor_bounds("gyro_pause").is_none());
+    for shown in [true, false] {
+        p.close_touch_editor();
+        let options = Arc::make_mut(&mut view.settings_options);
+        options.set(
+            SettingId::GyroActivation.index(),
+            semantic_input::GyroActivation::AlwaysOn as i32,
+        );
+        options.set(SettingId::GyroPause.index(), i32::from(shown));
+        p.set_chat_settings_snapshot((view.settings_options.clone(), None));
+        p.set_touch_control_mode(TouchControlMode::Crosshair);
+        p.set_menu_view(Some(view.clone()));
+        paint(&mut p, &runtime, size);
+        assert_eq!(p.touch_editor_bounds("gyro_pause").is_some(), shown);
+    }
+}
+
 /// Every editable control must move its actual artwork and hit area, including packed utilities.
 #[test]
 fn touch_editor_saved_positions_move_every_control_hit_area() {
@@ -280,11 +307,17 @@ fn touch_editor_saved_positions_move_every_control_hit_area() {
         return;
     };
     let runtime = pack_harness::menu_runtime();
+    let mut options = SettingsOptions::default();
+    options.set(
+        SettingId::GyroActivation.index(),
+        semantic_input::GyroActivation::AlwaysOn as i32,
+    );
+    p.set_chat_settings_snapshot((Arc::new(options), None));
     p.enable_touch_controls(true);
     p.set_touch_control_mode(TouchControlMode::Crosshair);
     let metrics = TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.).unwrap(), None);
     for &(name, id) in CONTROLS {
-        if !crosshair_placeable(id) {
+        if !crosshair_placeable(id) && id != touch::GYRO_PAUSE {
             continue;
         }
         let mut layout = TouchLayout::default();

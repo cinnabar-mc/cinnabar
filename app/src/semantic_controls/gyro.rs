@@ -91,6 +91,16 @@ fn gameplay_allowed(focused: bool, gameplay: bool, focus: &ScreenFocus) -> bool 
     focused && gameplay && !focus.menu_visible && !focus.ui_focused && !focus.absorbs_input
 }
 
+/// Calibration and preview share the panel lifetime. Closing it cancels both immediately.
+fn sensor_requested(
+    focused: bool,
+    panel_open: bool,
+    enabled: bool,
+    gameplay: impl FnOnce() -> bool,
+) -> bool {
+    focused && (panel_open || (enabled && gameplay()))
+}
+
 /// Drains even on a blocked frame so discarded motion cannot replay after a screen closes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sample_gyro(
@@ -110,7 +120,15 @@ pub(crate) fn sample_gyro(
     let open = panel.open();
     let focused = driven.is_some() || window.is_some_and(|w| w.focused);
     let enabled = config.activation != GyroActivation::Off;
-    let active = focused && (enabled || open);
+    let active = sensor_requested(focused, open, enabled, || {
+        input.snapshot().is_some()
+            && !physical.previous.window_focus_lost
+            && gameplay_allowed(
+                driven.is_some() || cursor.is_none_or(|c| c.available()),
+                panel.gameplay(),
+                &focus,
+            )
+    });
     ingress::set_platform_gyro_active(active);
     turn.0 = [0.; 2];
     ingress::drain_platform_gyro_samples(&mut gyro.samples);
@@ -130,16 +148,6 @@ pub(crate) fn sample_gyro(
             return;
         }
     }
-    let play = enabled
-        && !open
-        && focused
-        && input.snapshot().is_some()
-        && gameplay_allowed(
-            driven.is_some() || cursor.is_none_or(|c| c.available()),
-            panel.gameplay(),
-            &focus,
-        )
-        && !physical.previous.window_focus_lost;
     let contacts = &physical.previous.touches;
     let touching = contacts
         .iter()
@@ -149,7 +157,8 @@ pub(crate) fn sample_gyro(
         .any(|t| t.hit_id.is_some_and(touch::is_look_source) && t.delta != [0.; 2]);
     let aiming = input.phase(Action::Use).held
         || fov.is_some_and(|v| v.spyglass_scoping || v.bow_draw_seconds.is_some());
-    let engaged = play
+    let engaged = active
+        && !open
         && config.engaged(
             aiming,
             touching,

@@ -293,6 +293,18 @@ fn ending_or_canceling_action_button_releases_button_and_look_stream() {
 }
 
 #[test]
+fn gyro_ratchet_releases_immediately_after_a_sampled_hold() {
+    let mut state = TouchControlState::default();
+    let pause = Some(region(touch::GYRO_PAUSE));
+    assert!(state.begin(1, [0.2, 0.8], 1, pause));
+    assert_eq!(state.sample()[0].hit_id, Some(touch::GYRO_PAUSE));
+    assert_eq!(state.end(1), None);
+    assert!(state.sample().is_empty());
+    assert!(state.begin(2, [0.2, 0.8], 2, pause));
+    assert_eq!(state.end(2).unwrap().hit_id, Some(touch::GYRO_PAUSE));
+}
+
+#[test]
 fn only_a_short_tap_routes_a_lifted_action_button() {
     let mut state = TouchControlState::default();
     let attack = Some(region(touch::ATTACK));

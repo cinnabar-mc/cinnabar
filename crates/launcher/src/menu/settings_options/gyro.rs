@@ -155,6 +155,21 @@ pub fn slider_label(id: SettingId, value: i32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resetting_only_the_preset_reapplies_its_tuning_and_keeps_calibration() {
+        let mut options = SettingsOptions::default();
+        let preset = SettingId::GyroPreset;
+        options.set_gyro_bias([0.01, 0., 0.]);
+        options.set(preset.index(), preset.definition().default);
+        let expected = options.gyro();
+        options.set(preset.index(), GyroPreset::BowSpyglass as i32);
+        options.set(SettingId::GyroAcceleration.index(), 180);
+        assert_ne!(options.gyro(), expected);
+        assert!(options.reset_one(preset));
+        assert_eq!(options.gyro(), expected);
+    }
+
     #[test]
     fn pause_can_be_bound_without_replacing_the_touch_control() {
         use semantic_input::{Action, PhysicalControl};

@@ -34,7 +34,7 @@ impl SettingsOptions {
     /// Removes the saved choice so the option follows its live default again.
     pub fn reset_one(&mut self, id: SettingId) -> bool {
         let changed = self.clear_option(id);
-        if changed && id != SettingId::GyroPreset {
+        if changed {
             self.update_gyro_preset(id.index(), true);
         }
         changed

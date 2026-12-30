@@ -504,6 +504,7 @@ public final class CinnabarActivity extends NativeActivity {
         private void stop() {
             if (listening) manager.unregisterListener(this);
             listening = hasGravity = false;
+            gx = gy = gz = 0f;
             lastTime = 0;
         }
 
@@ -529,11 +530,13 @@ public final class CinnabarActivity extends NativeActivity {
         @Override public void onSensorChanged(SensorEvent event) {
             if (!listening) return;
             if (event.sensor == gravity) {
+                float x = event.values[0], y = event.values[1], z = event.values[2];
+                if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) return;
                 // Low-pass accelerometer readings when no fused gravity sensor exists.
                 float blend = hasGravity && gravity.getType() == Sensor.TYPE_ACCELEROMETER ? 0.08f : 1f;
-                gx += blend * (event.values[0] - gx);
-                gy += blend * (event.values[1] - gy);
-                gz += blend * (event.values[2] - gz);
+                gx += blend * (x - gx);
+                gy += blend * (y - gy);
+                gz += blend * (z - gz);
                 hasGravity = true;
                 return;
             }
