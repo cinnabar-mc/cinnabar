@@ -323,9 +323,11 @@ impl UseScene<'_, '_> {
             palette.primary_runtime_id(*position).ok()?;
         }
         let bucket = identifier.is_some_and(has_bucket_name);
-        let server_decides = identifier
-            .zip(collisions.block_identifier(mode, target.runtime_id))
-            .is_some_and(|(item, block)| may_use_on_block(facts.traits, item, block));
+        // Without the build ability the item cannot change the block either.
+        let server_decides = item_caps.can_build
+            && identifier
+                .zip(collisions.block_identifier(mode, target.runtime_id))
+                .is_some_and(|(item, block)| may_use_on_block(facts.traits, item, block));
         Some(UsePlan {
             outcome,
             takes_press,

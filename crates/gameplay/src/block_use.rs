@@ -335,16 +335,17 @@ impl LocalUse {
     }
 }
 
-/// Which hands may still use their item in the air during the latest press.
+/// What the latest press has done so far, for the uses that may still follow it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum AirUseLeft {
+enum PressResult {
     #[default]
-    Both,
-    /// The main hand acted on a block later in the hold, or may have in a way only the server
-    /// knows.
-    Mainhand,
+    Nothing,
+    /// The main hand's click may have acted in a way only the server knows.
+    ServerDecides,
+    /// A held repeat used a block.
+    RepeatUsedBlock,
     /// A block interaction or placement consumed the press.
-    Neither,
+    Consumed,
 }
 
 /// Press latch and the held-repeat schedule.
@@ -362,7 +363,7 @@ pub struct BlockUseRuntime {
     slow_repeat: bool,
     /// Tick whose block interaction consumes the item-use press.
     interacted_tick: Option<u64>,
-    air_use_left: AirUseLeft,
+    press_result: PressResult,
     /// A target's claim on the pose survives a screen interrupting the hold.
     held_pose_suppressed: bool,
     position_authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
@@ -570,19 +571,25 @@ impl BlockUseRuntime {
     /// Whether the latest press went to the target's own use or placed something, so the held
     /// item's use skips it.
     pub const fn press_consumed(&self) -> bool {
-        matches!(self.air_use_left, AirUseLeft::Neither)
+        matches!(self.press_result, PressResult::Consumed)
     }
 
     /// Whether the off hand's air use must wait for a new press.
     pub fn holds_off_offhand(&self) -> bool {
-        self.air_use_left != AirUseLeft::Both
+        self.press_result != PressResult::Nothing
     }
 
-    /// Keeps the off hand idle until a new press, unless the press is already consumed.
-    pub fn hold_off_offhand(&mut self) {
-        if self.air_use_left == AirUseLeft::Both {
-            self.air_use_left = AirUseLeft::Mainhand;
+    /// Leaves the press to the main hand's click, unless the press is already consumed.
+    pub fn leave_press_to_server(&mut self) {
+        if self.press_result == PressResult::Nothing {
+            self.press_result = PressResult::ServerDecides;
         }
+    }
+
+    /// Whether the off hand stays off blocks too for the rest of the hold. The server's answer
+    /// can change the clicked block so that the main hand's item no longer acts on it.
+    pub fn server_decides_press(&self) -> bool {
+        self.press_result == PressResult::ServerDecides
     }
 
     /// Withhold the held-item pose until the press resolves, and for the rest of
@@ -603,7 +610,7 @@ impl BlockUseRuntime {
 
     /// A new press edge starts without the previous press's resolution.
     pub fn forget_press_resolution(&mut self) {
-        self.air_use_left = AirUseLeft::Both;
+        self.press_result = PressResult::Nothing;
         self.forget_held_pose_suppression();
     }
 
@@ -622,10 +629,10 @@ impl BlockUseRuntime {
         self.rejected_tick = None;
         self.latched_press = false;
         if trigger == ItemUseTrigger::PlayerInput {
-            self.air_use_left = if takes_press || local_use != LocalUse::Nothing {
-                AirUseLeft::Neither
+            self.press_result = if takes_press || local_use != LocalUse::Nothing {
+                PressResult::Consumed
             } else {
-                AirUseLeft::Both
+                PressResult::Nothing
             };
             self.held_pose_suppressed |= self.press_consumed();
             if local_use == LocalUse::Interact {
@@ -637,7 +644,9 @@ impl BlockUseRuntime {
         if local_use == LocalUse::Nothing {
             return;
         }
-        self.hold_off_offhand();
+        if self.press_result == PressResult::Nothing {
+            self.press_result = PressResult::RepeatUsedBlock;
+        }
         let moving = clock.speed.is_finite() && clock.speed > 0.0;
         self.last_use = Some(match trigger {
             ItemUseTrigger::SimulationTick if moving => {

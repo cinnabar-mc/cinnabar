@@ -805,17 +805,24 @@ fn an_axe_keeps_the_off_hand_from_placing_only_where_it_may_act() -> Result<()> 
 }
 
 /// The off hand does not throw either while the server decides, and the main hand's air click
-/// still goes out.
+/// still goes out. In Adventure mode the axe cannot strip the log, so the off hand is free.
 #[test]
 fn an_axe_keeps_the_off_hand_from_throwing_only_where_it_may_act() -> Result<()> {
     use ItemUseAction::{ClickAir, ClickBlock};
-    for (clicked, expected) in [
+    for (clicked, mode, expected) in [
         (
             "minecraft:oak_log",
+            PlayerGameMode::Survival,
             vec![(ClickBlock, HELD), (ClickAir, HELD)],
         ),
         (
+            "minecraft:oak_log",
+            PlayerGameMode::Adventure,
+            vec![(ClickBlock, HELD), (ClickAir, HELD), (ClickAir, 3)],
+        ),
+        (
             "minecraft:stone",
+            PlayerGameMode::Survival,
             vec![(ClickBlock, HELD), (ClickAir, HELD), (ClickAir, 3)],
         ),
     ] {
@@ -828,6 +835,7 @@ fn an_axe_keeps_the_off_hand_from_throwing_only_where_it_may_act() -> Result<()>
             ],
         )?;
         let air = protocol::NetworkItemStack::empty().block_runtime_id;
+        rig.set_mode(mode);
         hold(&mut rig, (HELD, air), (3, air));
         rig.place(clicked, [0, 1, 2])?;
         rig.face(0., 0.)?;
@@ -839,7 +847,7 @@ fn an_axe_keeps_the_off_hand_from_throwing_only_where_it_may_act() -> Result<()>
             .filter_map(|sent| sent.item_use().cloned())
             .map(|used| (used.action, used.item.network_id))
             .collect();
-        assert_eq!(uses, expected, "{clicked}");
+        assert_eq!(uses, expected, "{clicked} {mode:?}");
     }
     Ok(())
 }

@@ -328,7 +328,7 @@ impl Interactions {
             return Ok(());
         }
         if plan.server_decides {
-            self.blocks.hold_off_offhand();
+            self.blocks.leave_press_to_server();
         }
         self.blocks.intention.record(
             false,
