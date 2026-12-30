@@ -105,7 +105,8 @@ pub(super) fn record(
 }
 
 /// Stops the animations below the control at the end of `trail` that a culling layout reached
-/// through none of its `placed` children: hidden, or scrolled out of view.
+/// through none of its `placed` children: hidden, or a grid cell far
+/// from the view.
 pub(super) fn hide_unplaced(
     programs: &mut Programs,
     trail: &[usize],

@@ -117,7 +117,7 @@ pub(super) struct Placements {
     pinned: Option<Memo<usize, ()>>,
     /// Each scroll view's role controls when a layout last opened it, by record key.
     scroll_roles: Memo<usize, [Option<usize>; 5]>,
-    /// The size and offset animations ungated layouts found, whether or not they kept records.
+    /// The size and offset animations the layouts found, whether or not they kept records.
     pub(super) programs: Programs,
     /// The last output's draws and hit regions, shared with it.
     draws: Retained<DrawNode>,
