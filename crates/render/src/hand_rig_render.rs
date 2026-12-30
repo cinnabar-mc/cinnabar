@@ -51,6 +51,20 @@ mod tests;
 
 const HAND_RIG_SHADER: Handle<Shader> = uuid_handle!("6f2b1c74-4a2e-49d8-9c1a-2f7b0d5e3a61");
 
+/// Loads the hand rig shader into `cache` for isolated render tests that skip `HandRigRenderPlugin`.
+#[cfg(test)]
+pub(crate) fn insert_shader(cache: &mut PipelineCache) {
+    cache.set_shader(
+        HAND_RIG_SHADER.id(),
+        crate::shader_safety::from_actor_wesl(
+            include_str!("hand_rig.wesl"),
+            "hand_rig.wesl",
+            render_model::ACTOR_GPU_INSTANCE_WORDS,
+            render_model::ACTOR_RIG_VERTEX_WORDS,
+        ),
+    );
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct HandMaterialUniform {

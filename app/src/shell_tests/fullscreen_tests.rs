@@ -153,8 +153,12 @@ fn retained_video_settings_apply_and_hotkeys_preserve_other_settings() {
 fn fullscreen_changes_preserve_the_default_presentation_policy() {
     for from_hotkey in [true, false] {
         let (mut app, window) = app(true);
-        let initial_mode = app.world().get::<Window>(window).unwrap().present_mode;
         let presentation = PresentModeRuntime::from_startup(false, false, false, false);
+        let initial_mode = presentation.window_present_mode();
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .present_mode = initial_mode;
         let initial_preference = presentation.policy().preference();
         app.insert_resource(presentation).add_systems(
             Update,
