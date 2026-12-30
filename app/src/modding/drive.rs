@@ -6,6 +6,7 @@ use super::{actor_details::FrameActors, *};
 #[derive(SystemParam)]
 pub(super) struct ModObservation<'w, 's> {
     pointer: ResMut<'w, super::pointer::Pending>,
+    fresh_press: Option<ResMut<'w, input::FreshPress>>,
     environment: Option<ResMut<'w, crate::environment::ModEnvironment>>,
     action_filter: Local<'s, semantic_input::action_filter::ActionFilterState>,
     last_use_tick: Local<'s, Option<u64>>,
@@ -56,6 +57,7 @@ pub(super) fn drive_mod(
 ) {
     let ModObservation {
         mut pointer,
+        fresh_press,
         mut environment,
         mut action_filter,
         mut action_scope,
@@ -368,6 +370,7 @@ pub(super) fn drive_mod(
         .observe_hud(hud_viewport, hud_elements, label_metrics);
     let panel_layout = presentation.mod_ui().mod_panel_layout();
     let panel_press = presentation.mod_ui().mod_panel_press();
+    let fresh_press = fresh_press.and_then(|mut press| press.0.take());
     for index in 0..extension.hosts.host_count() {
         let owner = extension.panel_ui_owner(index);
         let host = extension.hosts.host_mut(index);
@@ -381,6 +384,7 @@ pub(super) fn drive_mod(
                 .as_ref()
                 .filter(|(pressed, _)| *pressed == owner)
                 .map(|(_, press)| press.clone()),
+            fresh_press == Some(owner),
         );
     }
     let panel_owner = extension.hosts.panel_owner();

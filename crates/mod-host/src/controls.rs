@@ -93,7 +93,11 @@ pub(super) struct ControlState {
     pub(crate) binding_writes: super::input_bindings::BindingWrites,
     pub text_events: Vec<ui::mod_panel::TextEvent>,
     pub field_events: Vec<ui::mod_panel::FieldEvent>,
-    in_frame_callback: bool,
+    pub(super) in_frame_callback: bool,
+    pub(super) fresh_press: bool,
+    pub(super) clipboard_attempts: usize,
+    pub(super) pending_clipboard: Option<String>,
+    pub(super) clipboard: Option<String>,
     pub panel: Option<Arc<Panel>>,
     pub bundle: Option<Arc<ValidPanelBundle>>,
     pub open: bool,
@@ -135,6 +139,10 @@ impl ControlState {
             text_events: self.text_events.clone(),
             field_events: self.field_events.clone(),
             in_frame_callback: self.in_frame_callback,
+            fresh_press: self.fresh_press,
+            clipboard_attempts: 0,
+            pending_clipboard: None,
+            clipboard: None,
             panel: self.panel.clone(),
             bundle: self.bundle.clone(),
             open: self.open,
@@ -164,6 +172,7 @@ impl ControlState {
         if same_ui {
             self.pending_panel = transaction.pending_panel;
         }
+        self.pending_clipboard = transaction.pending_clipboard;
         self.pending_settings = transaction.pending_settings;
         self.binding_writes.accept(transaction.binding_writes);
         self.pending_keys = transaction.pending_keys;
@@ -199,6 +208,10 @@ impl ControlState {
             text_events: _,
             field_events: _,
             in_frame_callback: _,
+            fresh_press: _,
+            clipboard_attempts: _,
+            pending_clipboard,
+            clipboard: _,
             panel: _,
             bundle: _,
             open: _,
@@ -221,6 +234,7 @@ impl ControlState {
             reads: _,
             writes: _,
         } = self;
+        *pending_clipboard = None;
         pointer.rollback();
         binding_writes.rollback();
         *pending_panel = None;
@@ -245,6 +259,10 @@ impl ControlState {
             text_events: Vec::new(),
             field_events: Vec::new(),
             in_frame_callback: false,
+            fresh_press: false,
+            clipboard_attempts: 0,
+            pending_clipboard: None,
+            clipboard: None,
             panel: None,
             bundle: None,
             open: false,
@@ -271,6 +289,7 @@ impl ControlState {
 
     /// Starts a callback's import budget without changing retained controls or pending output.
     pub(super) fn reset_budget(&mut self) {
+        self.clipboard_attempts = 0;
         self.reads = 0;
         self.writes = 0;
     }
@@ -284,6 +303,9 @@ impl ControlState {
     }
 
     pub fn commit(&mut self) {
+        if let Some(text) = self.pending_clipboard.take() {
+            self.clipboard = Some(text);
+        }
         self.pointer.commit();
         self.binding_writes.commit();
         if let Some(panel) = self.pending_panel.take() {
@@ -314,6 +336,9 @@ impl ControlState {
 
     pub fn revoke(&mut self) {
         self.pointer = Default::default();
+        self.fresh_press = false;
+        self.pending_clipboard = None;
+        self.clipboard = None;
         self.binding_writes = Default::default();
         self.text_events.clear();
         self.field_events.clear();
@@ -354,6 +379,7 @@ impl ControlState {
     /// Keeps input for a deferred frame while preventing unrelated callbacks from reading it.
     pub(super) fn finish_text_frame(&mut self, deferred: bool) {
         self.in_frame_callback = false;
+        self.fresh_press = false;
         if !deferred {
             self.text_events.clear();
             self.field_events.clear();

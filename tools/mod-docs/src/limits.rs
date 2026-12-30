@@ -83,6 +83,8 @@ pub(super) fn render() -> String {
         mod_api::MAX_INPUT_BINDING_WRITES => "Actions whose player binding changes may await application at once.",
         mod_api::MAX_INPUT_BINDINGS => "Physical binding entries per settings snapshot.",
         mod_api::MAX_INPUT_ACTION_BYTES => "Bytes per stable binding action name.",
+        mod_api::MAX_CLIPBOARD_BYTES => "UTF-8 bytes per clipboard write.",
+        mod_api::MAX_CLIPBOARD_WRITES => "Clipboard write attempts per callback, including refusals.",
         mod_api::MAX_CONTROL_KEYS => "Physical keys per held/admitted/pressed list, selection or reservation. Held and admitted lists truncate independently in physical-name order; above the cap, chord resolution can differ from the host gate.",
         mod_api::MAX_CONTROL_KEY_BYTES => "Bytes per physical key name.",
         ui::mod_panel::MAX_PANEL_BYTES => "Whole personal panel JSON bytes.",

@@ -40,6 +40,7 @@ pub(crate) mod bindings;
 pub(crate) mod block_geometry;
 mod block_search;
 mod chat_handler;
+mod clipboard;
 pub(crate) mod drawing_policy;
 mod drive;
 
@@ -515,6 +516,7 @@ fn configure_systems(app: &mut App, watching: bool) {
     if watching {
         configure_registration_systems(app);
     }
+    session_scope::SessionScopeExt::init_session_resource::<input::FreshPress>(app);
     session_scope::SessionScopeExt::init_session_resource::<gameplay::PresentedCamera>(app)
         .add_systems(Last, gameplay::capture_camera)
         .add_systems(Update, mod_frame_start());
@@ -534,6 +536,12 @@ fn configure_systems(app: &mut App, watching: bool) {
     .add_systems(
         Update,
         bindings::apply_binding_writes
+            .after(drive_mod)
+            .run_if(resource_exists::<ModRuntime>),
+    )
+    .add_systems(
+        Update,
+        clipboard::apply
             .after(drive_mod)
             .run_if(resource_exists::<ModRuntime>),
     );
