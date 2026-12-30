@@ -7,7 +7,7 @@ use {
 };
 
 /// Finds the rendered label contained by an action's hit area.
-fn label(nodes: &[UiNode], bounds: UiRect) -> String {
+pub(super) fn label(nodes: &[UiNode], bounds: UiRect) -> String {
     nodes
         .iter()
         .filter_map(|node| match node.visual() {

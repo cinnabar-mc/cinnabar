@@ -2,6 +2,8 @@
 //! view the renderers draw from.
 
 mod settings;
+#[cfg(test)]
+mod social_tests;
 pub use settings::{RendererView, SettingsInteraction, VsyncView};
 
 use crate::download::DownloadTracker;
@@ -426,6 +428,36 @@ pub struct MenuFriendCard {
     pub max_members: u32,
 }
 
+impl MenuFriendCard {
+    /// Rejects signed or nondecimal account strings before they can alias another join target.
+    pub fn social_xuid(&self) -> Option<u64> {
+        if self.xuid.starts_with('+') {
+            return None;
+        }
+        self.xuid.parse().ok()
+    }
+}
+
+/// Joinable friend worlds by host XUID; none while signed out, since cached lists outlive sign-in.
+pub fn matching_friend_worlds<'a>(
+    friends: &'a [MenuFriendCard],
+    auth: &AuthState,
+    query: &str,
+) -> impl Iterator<Item = (u64, &'a MenuFriendCard)> + use<'a> {
+    let signed_in = *auth == AuthState::Authenticated;
+    let query = query.trim().to_lowercase();
+    let mut seen = std::collections::HashSet::new();
+    friends.iter().filter_map(move |friend| {
+        let xuid = friend.social_xuid().filter(|_| signed_in)?;
+        // The join resolver selects the first listed world for an owner, even during search.
+        (seen.insert(xuid)
+            && (query.is_empty()
+                || friend.gamertag.to_lowercase().contains(&query)
+                || friend.world_name.to_lowercase().contains(&query)))
+        .then_some((xuid, friend))
+    })
+}
+
 /// One world found on the local network.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MenuLanCard {
@@ -684,6 +716,11 @@ impl From<CatalogFriend> for MenuFriendCard {
 }
 
 impl MenuView {
+    /// Lists visible friend worlds with the account identities used to join them.
+    pub fn joinable_friend_worlds(&self) -> impl Iterator<Item = (u64, &MenuFriendCard)> {
+        matching_friend_worlds(&self.friends, &self.auth_state, &self.friend_query)
+    }
+
     /// Hides a channel choice until the update service has verified that channel's release.
     pub fn setting_choice_visible(
         &self,

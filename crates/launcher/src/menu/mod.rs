@@ -177,6 +177,7 @@ pub enum MenuAction {
     /// Leaves the joined Realm with this service id after the player confirmed.
     ConfirmLeaveRealm(u32),
     PlayFriend(usize),
+    JoinSocialFriend(u64),
     PlayLan(usize),
     /// Pins or unpins a server within its section.
     ToggleServerPin(server_list::ServerRow),
@@ -187,6 +188,7 @@ pub enum MenuAction {
     AddPort,
     EditSkinName,
     SearchFriends,
+    SocialSettings,
     SearchSettings,
     ClearSettingsSearch,
     /// Opens a matching category and clears its search query.

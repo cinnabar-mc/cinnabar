@@ -82,6 +82,27 @@ fn listing(core: &mut Core) -> MenuRuntime {
 }
 
 #[test]
+fn social_invite_returns_to_the_world_drawer_on_close_or_cancel() {
+    for cancel in [false, true] {
+        let mut menu = paused(true);
+        menu.activate(MenuAction::Navigate(MenuScreen::Friends));
+        menu.activate(MenuAction::Invite(Action::Open));
+        assert_eq!(menu.screen(), MenuScreen::Invite);
+        assert!(menu.view().invite.is_some());
+        assert!(!menu.view().out_of_game());
+        if cancel {
+            menu.go_back_from_input();
+        } else {
+            menu.activate(MenuAction::AddBack);
+        }
+        assert_eq!(menu.screen(), MenuScreen::Friends);
+        assert!(!menu.uses_panorama());
+        menu.activate(MenuAction::AddBack);
+        assert_eq!(menu.screen(), MenuScreen::Pause);
+    }
+}
+
+#[test]
 fn only_a_hosted_world_offers_invites() {
     let mut menu = paused(false);
     let open = MenuAction::Invite(Action::Open);

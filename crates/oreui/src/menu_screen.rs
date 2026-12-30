@@ -419,7 +419,12 @@ impl Screen for OreUiScreen {
                         add_server::draw(canvas, view, size)
                     })?);
                 }
-                _ => friends::draw(&mut canvas, view, size)?,
+                MenuScreen::Friends => {
+                    focus = Some(paint_revealing(&mut canvas, scrolls, view, |canvas| {
+                        friends::draw(canvas, view, size)
+                    })?);
+                }
+                MenuScreen::Invite => {}
             }
         }
         let hits = canvas.hits;

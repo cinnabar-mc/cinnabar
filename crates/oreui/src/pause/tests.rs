@@ -35,6 +35,7 @@ fn pause_scales_actions_together_at_the_window_minimum() {
         for action in [
             MenuAction::PauseResume,
             MenuAction::PauseSettings,
+            MenuAction::Navigate(MenuScreen::Friends),
             MenuAction::PauseDisconnect,
             MenuAction::Navigate(MenuScreen::DressingRoom),
         ] {
@@ -59,6 +60,31 @@ fn pause_scales_actions_together_at_the_window_minimum() {
 }
 
 #[test]
+fn recording_keeps_social_and_save_reachable_in_compact_and_wide_layouts() {
+    let mut view = MenuView::new(true, "Fixture".into());
+    std::sync::Arc::make_mut(&mut view.settings_options).set(SettingId::RecordReplays.index(), 1);
+    for size in [ui::MIN_WINDOW_LOGICAL_SIZE, [480.0, 270.0], [1280.0, 720.0]] {
+        let (_, hits, _) = paint(Default::default(), |c| {
+            draw(c, &view, size, &|_| None).unwrap();
+        });
+        let mut bottom = 0.0;
+        for action in [
+            MenuAction::PauseResume,
+            MenuAction::PauseSettings,
+            MenuAction::Navigate(MenuScreen::Friends),
+            MenuAction::Replays(launcher::replays::Action::SaveRecent),
+            MenuAction::PauseDisconnect,
+        ] {
+            let bounds = hits.iter().find(|(found, _)| *found == action).unwrap().1;
+            assert!(bounds.min().y() >= bottom && bounds.height() > 0.0);
+            assert!(bounds.min().x() >= 0.0 && bounds.max().x() <= size[0]);
+            bottom = bounds.max().y();
+        }
+        assert!(bottom <= size[1]);
+    }
+}
+
+#[test]
 fn pause_keeps_existing_geometry_at_short_desktop_and_normal_sizes() {
     let view = MenuView::new(true, "Fixture".into());
     for size in [[1000.0, 560.0], [1920.0, 1080.0]] {
@@ -77,7 +103,7 @@ fn pause_keeps_existing_geometry_at_short_desktop_and_normal_sizes() {
             .unwrap()
             .1;
         assert!((resume.min().x() - ((size[0] - 780.0) * 0.5 + 24.0)).abs() < 0.001);
-        assert!((resume.min().y() - ((size[1] - 496.0) * 0.5 + 296.0)).abs() < 0.001);
+        assert!((resume.min().y() - ((size[1] - 496.0) * 0.5 + 236.0)).abs() < 0.001);
         assert!((resume.height() - 48.0).abs() < 0.001);
     }
 }

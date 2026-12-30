@@ -161,7 +161,9 @@ impl MenuRuntime {
             MenuAction::AddAccount | MenuAction::SwitchAccount(_) => {
                 self.show_notice("Sign out before using another account in this browser tab.");
             }
-            MenuAction::PlayRealm(_) | MenuAction::PlayFriend(_) => {
+            MenuAction::PlayRealm(_)
+            | MenuAction::PlayFriend(_)
+            | MenuAction::JoinSocialFriend(_) => {
                 self.show_notice(SERVICE_JOINS_UNAVAILABLE);
             }
             _ => return false,

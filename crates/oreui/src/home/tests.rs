@@ -203,6 +203,36 @@ fn compact_and_short_home_keep_all_actions_reachable() {
     }
 }
 
+/// The Social badge counts the worlds its drawer offers, not the raw cached list.
+#[test]
+fn social_badge_counts_only_the_drawers_joinable_worlds() {
+    let mut view = view();
+    view.friends = ["7", "7", "", "bad", "+8", "9"]
+        .into_iter()
+        .map(|xuid| launcher::menu::MenuFriendCard {
+            gamertag: "Host".into(),
+            world_name: "World".into(),
+            members: String::new(),
+            xuid: xuid.into(),
+            max_members: 0,
+        })
+        .collect();
+    let badge = |view: &MenuView| {
+        let (_, hits, nodes) = paint(HashMap::new(), |c| {
+            draw(c, view, [1280.0, 720.0], None).unwrap();
+        });
+        let social = MenuAction::Navigate(MenuScreen::Friends);
+        let bounds = hits.iter().find(|(found, _)| *found == social).unwrap().1;
+        crate::destructive_tests::label(&nodes, bounds)
+    };
+    assert_eq!(view.joinable_friend_worlds().count(), 2);
+    assert_eq!(badge(&view), "Social(2)");
+    view.friend_query = "nobody".into();
+    assert_eq!(badge(&view), "Social(2)", "a left-over search hides none");
+    view.auth_state = launcher::menu::auth::AuthState::Failed("Sign in again.".into());
+    assert_eq!(badge(&view), "Social");
+}
+
 #[test]
 fn signed_out_home_has_a_direct_sign_in_action() {
     let mut view = view();

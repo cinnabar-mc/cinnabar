@@ -775,6 +775,7 @@ impl MenuRuntime {
                 let mut actions = vec![
                     MenuAction::PauseResume,
                     MenuAction::PauseSettings,
+                    MenuAction::Navigate(MenuScreen::Friends),
                     MenuAction::Navigate(MenuScreen::DressingRoom),
                     MenuAction::PauseDisconnect,
                 ];
@@ -834,18 +835,14 @@ impl MenuRuntime {
                 actions
             }
             MenuScreen::Friends => {
-                let query = self.text.friend_query.as_str().to_lowercase();
-                let mut actions = vec![
-                    MenuAction::SearchFriends,
-                    MenuAction::Navigate(MenuScreen::Home),
-                ];
+                let mut actions = vec![MenuAction::AddBack, MenuAction::SocialSettings];
+                if self.hosting_world() {
+                    actions.push(MenuAction::Invite(launcher::menu::invite::Action::Open));
+                }
+                actions.push(MenuAction::SearchFriends);
                 actions.extend(
-                    self.catalog
-                        .friends
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, friend)| friend.gamertag.to_lowercase().contains(&query))
-                        .map(|(index, _)| MenuAction::PlayFriend(index)),
+                    self.social_friend_worlds(self.text.friend_query.as_str())
+                        .map(|(xuid, _)| MenuAction::JoinSocialFriend(xuid)),
                 );
                 actions
             }

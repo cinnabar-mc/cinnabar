@@ -268,7 +268,9 @@ impl MenuRuntime {
         self.nav.visible
             && match self.nav.screen {
                 MenuScreen::Pause | MenuScreen::Death | MenuScreen::Invite => false,
-                MenuScreen::Settings | MenuScreen::DressingRoom => !self.over_world(),
+                MenuScreen::Settings | MenuScreen::DressingRoom | MenuScreen::Friends => {
+                    !self.over_world()
+                }
                 _ => true,
             }
     }
@@ -490,6 +492,7 @@ impl MenuRuntime {
                     | MenuAction::PlayCatalog(_)
                     | MenuAction::PlayRealm(_)
                     | MenuAction::PlayFriend(_)
+                    | MenuAction::JoinSocialFriend(_)
                     | MenuAction::PlayLocalWorld(_)
                     | MenuAction::LocalWorld(_)
             )
@@ -690,6 +693,19 @@ impl MenuRuntime {
                     }
                 }
             }
+            MenuAction::JoinSocialFriend(xuid) => {
+                let address = self
+                    .social_friend_worlds("")
+                    .find(|(listed, _)| *listed == xuid)
+                    .map(|(_, friend)| {
+                        format!("{}{}", launcher::menu::FRIEND_ADDRESS_PREFIX, friend.xuid)
+                    });
+                if self.nav.screen == MenuScreen::Friends
+                    && let Some(address) = address
+                {
+                    self.request_connect(address);
+                }
+            }
             MenuAction::AddName
             | MenuAction::AddAddress
             | MenuAction::AddPort
@@ -731,6 +747,11 @@ impl MenuRuntime {
             }
             MenuAction::PauseSettings => {
                 self.enter(MenuScreen::Settings);
+            }
+            MenuAction::SocialSettings => {
+                use launcher::menu::settings_sections::SettingSection;
+                self.enter(MenuScreen::Settings);
+                self.activate_settings_section(SettingSection::Discord.definition().index);
             }
             MenuAction::EditSaved(index) => {
                 if let Some(server) = self.catalog.servers.get(index) {
