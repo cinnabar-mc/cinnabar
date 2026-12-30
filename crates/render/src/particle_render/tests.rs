@@ -617,6 +617,25 @@ fn equal_depths_keep_queue_ties_and_authored_sorting_information() {
 }
 
 #[test]
+fn compatible_particle_streams_join_only_after_the_final_depth_merge() {
+    let (entity, [_, add, other]) = ordering_fixture();
+    let mut phase = SortedRenderPhase::default();
+    let mut pending = ParticleViewDraws::default();
+    for index in 0..4 {
+        pending.push(
+            0,
+            ordered_item(entity, add, 0.0),
+            [(FloatOrd(index as f32), index)].into_iter(),
+        );
+    }
+    crate::transparent_phase::add(&mut phase, ordered_item(entity, other, 1.5));
+    let reference = per_instance_reference(&phase, &pending);
+    pending.merge(&mut phase);
+    assert_eq!(expanded(&phase), expanded(&reference));
+    assert_eq!(phase.items.len(), 3);
+}
+
+#[test]
 fn gaps_and_changed_pipelines_never_share_a_particle_run() {
     let (entity, [blend, _, _]) = ordering_fixture();
     let mut phase = SortedRenderPhase::default();

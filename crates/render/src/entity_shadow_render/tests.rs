@@ -109,6 +109,37 @@ fn unchanged_frames_upload_and_allocate_nothing() {
 }
 
 #[test]
+fn shadow_culling_reuses_only_the_same_publication_and_projection() {
+    let mut world = noop_world();
+    publish(&mut world, &[caster(0.0)]);
+    let mut prepare = IntoSystem::into_system(prepare_shadow_buffers);
+    prepare.initialize(&mut world);
+    prepare.run((), &mut world).unwrap();
+    let gpu = world.resource::<EntityShadowGpu>();
+    let (&entity, first) = gpu.views.iter().next().unwrap();
+    let rect = first.rect;
+    let uploads = gpu.uploads;
+    prepare.run((), &mut world).unwrap();
+    let batch = &world.resource::<EntityShadowGpu>().views[&entity];
+    assert_eq!((batch.culls, batch.rect), (1, rect));
+
+    world.get_mut::<ExtractedView>(entity).unwrap().viewport.z /= 2;
+    prepare.run((), &mut world).unwrap();
+    let gpu = world.resource::<EntityShadowGpu>();
+    assert_eq!(gpu.views[&entity].culls, 2);
+    assert_ne!(gpu.views[&entity].rect, rect);
+    assert_eq!(gpu.uploads, uploads);
+
+    // A fresh scene may start with the same revision as the previous one.
+    world.insert_resource(EntityShadowScene::default());
+    publish(&mut world, &[caster(1.0)]);
+    prepare.run((), &mut world).unwrap();
+    let gpu = world.resource::<EntityShadowGpu>();
+    assert_eq!(gpu.views[&entity].uploaded, [caster(1.0)]);
+    assert_eq!(gpu.uploads, uploads + 1);
+}
+
+#[test]
 fn the_instance_buffer_grows_to_fit_and_an_empty_frame_draws_nothing() {
     let mut world = noop_world();
     let many: Vec<_> = (0..100).map(|index| caster(index as f32)).collect();
@@ -230,6 +261,8 @@ fn moving_one_view_changes_only_its_batch() {
         .world_from_view = bevy::prelude::GlobalTransform::from_xyz(1000.0, 64.0, -64.0);
     prepare.run((), &mut world).unwrap();
     let gpu = world.resource::<EntityShadowGpu>();
+    assert_eq!(gpu.views[&first].culls, 1);
+    assert_eq!(gpu.views[&second].culls, 2);
     assert_eq!(gpu.views[&second].uploaded, [caster(1000.0)]);
     assert_eq!(gpu.uploads, uploads + 1);
     world.despawn(first);

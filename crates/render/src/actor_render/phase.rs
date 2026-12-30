@@ -330,6 +330,30 @@ pub(super) fn bind_pipeline<'w>(
     });
 }
 
+/// Consecutive whole-model opaque layers can share one native draw while each keeps
+/// its own mask, pack and publication receipt. Split faces retain their pass ordering.
+fn whole_layers(
+    spans: &[ActorDrawSpan],
+    mut split: impl FnMut(&ActorDrawSpan) -> bool,
+) -> (ActorDrawSpan, usize) {
+    let mut combined = spans[0];
+    let mut consumed = 1;
+    for span in &spans[1..] {
+        if span.first != combined.first + combined.count
+            || span.page != combined.page
+            || span.material != combined.material
+            || span.vertex_count != combined.vertex_count
+            || span.raster != combined.raster
+            || split(span)
+        {
+            break;
+        }
+        combined.count += span.count;
+        consumed += 1;
+    }
+    (combined, consumed)
+}
+
 pub(crate) struct DrawActors<const SORTED: bool>;
 
 impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
@@ -393,8 +417,10 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             None
         };
         let span_count = span_indices.map_or(gpu.spans.len(), |indices| indices.len());
-        for ordinal in 0..span_count {
+        let mut ordinal = 0;
+        while ordinal < span_count {
             let index = span_indices.map_or(ordinal, |indices| indices[ordinal]);
+            ordinal += 1;
             let span = &gpu.spans[index];
             if (!SORTED && sorted(span.material, &span.raster))
                 || (pack_actors && gpu.pack_supports_span(span))
@@ -422,8 +448,9 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
                 continue;
             }
             // A solid pipeline still compiling leaves the whole model to the alpha-tested one.
-            if !SORTED
-                && gpu.skin_faces.splits(span, &gpu.artwork, &mut page_matches)
+            let split = !SORTED && gpu.skin_faces.splits(span, &gpu.artwork, &mut page_matches);
+            let mut consumed = 1;
+            if split
                 && let Some(solid) = variant(&mut solids, span, || {
                     let word = crate::actor::material::solid_faces(span.material, &span.raster)?;
                     resolve(word, span.raster)
@@ -433,14 +460,27 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
                     .draw(pass, span, solid, model, &mut bound_pipeline);
             } else {
                 bind_pipeline(pass, &mut bound_pipeline, model);
-                gpu.draw_model(pass, span);
+                if !SORTED && !pack_actors && !split && ordinal < span_count {
+                    let (combined, layers) = whole_layers(&gpu.spans[index..], |next| {
+                        gpu.skin_faces.splits(next, &gpu.artwork, &mut page_matches)
+                    });
+                    gpu.draw_model(pass, &combined);
+                    consumed = layers;
+                    ordinal += layers - 1;
+                } else {
+                    gpu.draw_model(pass, span);
+                }
             }
-            gpu.submitted[index].store(true, std::sync::atomic::Ordering::Relaxed);
-            #[cfg(any(test, feature = "publication-test-support"))]
-            gpu.executed_instances
-                .fetch_add(span.count, std::sync::atomic::Ordering::Relaxed);
-            #[cfg(test)]
-            gpu.drawn_spans.lock().unwrap().push(*span);
+            for receipt in index..index + consumed {
+                gpu.submitted[receipt].store(true, std::sync::atomic::Ordering::Relaxed);
+                #[cfg(any(test, feature = "publication-test-support"))]
+                gpu.executed_instances.fetch_add(
+                    gpu.spans[receipt].count,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                #[cfg(test)]
+                gpu.drawn_spans.lock().unwrap().push(gpu.spans[receipt]);
+            }
         }
         RenderCommandResult::Success
     }
@@ -450,6 +490,44 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
 mod state_tests {
     use super::*;
     use render_api::render_state::{BlendState, RenderState};
+
+    #[test]
+    fn whole_layers_join_only_touching_draws_with_the_same_state() {
+        let span = ActorDrawSpan {
+            material: 0,
+            raster: RenderState::default(),
+            page: 1,
+            first: 0,
+            count: 2,
+            vertex_count: 36,
+        };
+        let spans = [0, 2, 4].map(|first| ActorDrawSpan { first, ..span });
+        assert_eq!(
+            whole_layers(&spans, |_| false),
+            (ActorDrawSpan { count: 6, ..span }, 3)
+        );
+        assert_eq!(whole_layers(&spans, |next| next.first == 2), (span, 1));
+        for incompatible in [
+            ActorDrawSpan {
+                first: 3,
+                ..spans[1]
+            },
+            ActorDrawSpan {
+                page: 2,
+                ..spans[1]
+            },
+            ActorDrawSpan {
+                material: 1,
+                ..spans[1]
+            },
+            ActorDrawSpan {
+                vertex_count: 18,
+                ..spans[1]
+            },
+        ] {
+            assert_eq!(whole_layers(&[span, incompatible], |_| false), (span, 1));
+        }
+    }
 
     #[test]
     fn page_changes_reuse_variants_but_material_raster_and_pass_changes_resolve_again() {

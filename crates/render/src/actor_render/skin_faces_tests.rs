@@ -210,7 +210,12 @@ impl Fixture {
 
     /// How many instances draw their faces separately.
     fn split(&self) -> usize {
-        self.faces.instances.iter().flatten().count()
+        self.faces
+            .runs
+            .iter()
+            .filter(|(_, faces)| faces.is_some())
+            .map(|(range, _)| range.len())
+            .sum()
     }
 }
 
@@ -557,6 +562,16 @@ fn a_joining_crowd_with_distinct_skins_and_one_mask_settles_into_two_draws() {
         fixture.prepare(&frame);
     }
     assert_eq!(fixture.split(), skins.len());
+    assert_eq!(fixture.faces.runs.len(), 1);
+    let instances = &frame.rig.instances;
+    assert!(fixture.faces.reusable(&frame, instances, instances, &[]));
+    let mut moved = instances.to_vec();
+    moved[71].world_from_actor[0][3] += 1.0;
+    let changed = 71..72;
+    let dirty = std::slice::from_ref(&changed);
+    assert!(fixture.faces.reusable(&frame, instances, &moved, dirty));
+    moved[71].tint = u32::MAX;
+    assert!(!fixture.faces.reusable(&frame, instances, &moved, dirty));
     frame.rig.geometry_revision += 1;
     let [solid, cutout] = fixture.prepare(&frame);
     assert_eq!(solid, [(Some(0..6), 0..128)]);

@@ -29,7 +29,6 @@ use bevy::{
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
-        extract_resource::ExtractResourcePlugin,
         render_phase::{
             DrawFunctionId, DrawFunctions, PhaseItem, PhaseItemExtraIndex, RenderCommand,
             RenderCommandResult, SetItemPipeline, TrackedRenderPass, ViewSortedRenderPhases,
@@ -136,8 +135,15 @@ fn phase_batch_range(index: usize) -> Range<u32> {
 pub(crate) fn install_nametag_render(app: &mut App) {
     crate::upload_staging::install(app);
     crate::pipeline_warmup::register::<NametagPipeline>(app);
-    app.init_resource::<NametagSceneResource>()
-        .add_plugins(ExtractResourcePlugin::<NametagSceneResource>::default());
+    app.init_resource::<NametagSceneResource>();
+    // The actor plugin installs both renderers. Isolated nametag views omit the actor source.
+    app.sub_app_mut(RenderApp).add_systems(
+        bevy::render::ExtractSchedule,
+        crate::extraction::resources!(
+            actors: render_scene::ActorRenderFrame,
+            nametags: NametagSceneResource,
+        ),
+    );
     load_internal_asset!(
         app,
         NAMETAG_SHADER_HANDLE,

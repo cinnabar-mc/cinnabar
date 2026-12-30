@@ -678,6 +678,44 @@ fn clock_only_frames_retain_instance_storage_until_pack_skinning_needs_the_words
 }
 
 #[test]
+fn a_local_clock_keeps_its_fraction_until_pack_skinning_restores_direct_bases() {
+    let mut app = fixture();
+    let mut frame = publication(1, &[20, 30, 40], 1);
+    for (instance, tick) in Arc::make_mut(&mut frame.rig.instances)
+        .iter_mut()
+        .zip([0.125, 0.25, 0.25])
+    {
+        instance.partial_tick = tick;
+    }
+    assert_eq!(draw_frame(&mut app, &frame).len(), 3);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.shared_tick, Some(0.25));
+    assert_eq!(gpu.mixed_instances[0].previous_bone_base, u32::MAX);
+    assert_eq!(gpu.mixed_instances[0].partial_tick, 0.125);
+    frame.rig.frame_generation += 1;
+    for instance in &mut Arc::make_mut(&mut frame.rig.instances)[1..] {
+        instance.partial_tick = 0.75;
+    }
+    assert_eq!(draw_frame(&mut app, &frame).len(), 3);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.shared_tick, Some(0.75));
+    assert!(gpu.instance_writes.is_empty());
+    app.sub_app_mut(RenderApp)
+        .insert_resource(crate::actor::gpu::ArtworkRawViews(true));
+    draw_frame(&mut app, &frame);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.shared_tick, None);
+    assert_eq!(
+        gpu.instance_writes.as_slice(),
+        std::slice::from_ref(&(0..3))
+    );
+    assert_eq!(
+        gpu.instances[0].previous_bone_base,
+        gpu.instances[0].current_bone_base
+    );
+}
+
+#[test]
 fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
     for label in [
         "shared actor rig vertices",

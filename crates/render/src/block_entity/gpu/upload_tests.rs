@@ -65,6 +65,53 @@ fn steady_uploads_portal_parameters_skip_unused_and_equal_frames() {
 }
 
 #[test]
+fn static_vertices_keep_their_storage_and_draw_bounds_until_the_publication_moves() {
+    use crate::upload_staging::BufferUploadStaging;
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let device = RenderDevice::from(device);
+    let mut world = World::new();
+    world.insert_resource(BufferUploadStaging::new(&device));
+    world.insert_resource(device);
+    world.insert_resource(RenderQueue::new(queue));
+    world.init_resource::<render_scene::BlockEntityFrameResource>();
+    world.init_resource::<render_scene::BlockSelectionFrameResource>();
+    world.run_system_once(init_gpu).unwrap();
+    let publish = |world: &mut World, x| {
+        let mut frame = world.resource_mut::<render_scene::BlockEntityFrameResource>();
+        frame.solid = Arc::from(
+            [BlockEntityVertex {
+                position: [x, 0.0, 0.5],
+                ..Default::default()
+            }; 6],
+        );
+        frame.revision += 1;
+    };
+    let snapshot = |world: &World| {
+        let list = &world.resource::<BlockEntityGpu>().solid;
+        (
+            list.buffer.as_ref().unwrap().id(),
+            list.runs.clone(),
+            world
+                .resource::<BufferUploadStaging>()
+                .stats()
+                .staged_writes,
+        )
+    };
+    publish(&mut world, 0.0);
+    world.run_system_once(prepare_resources).unwrap();
+    let first = snapshot(&world);
+    assert_eq!(first.1[0].vertices, 0..6);
+    world.run_system_once(prepare_resources).unwrap();
+    assert_eq!(snapshot(&world), first);
+    publish(&mut world, 2.0);
+    world.run_system_once(prepare_resources).unwrap();
+    let moved = snapshot(&world);
+    assert_eq!(moved.0, first.0);
+    assert_eq!(moved.1[0].low[0], 2.0);
+    assert_eq!(moved.2, first.2 + 1);
+}
+
+#[test]
 fn changed_spans_cover_every_differing_byte_and_skip_identical_lists() {
     let vertex = |x: f32| BlockEntityVertex {
         position: [x, 0.0, 0.0],

@@ -45,7 +45,6 @@ use bevy::{
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
-        extract_resource::ExtractResourcePlugin,
         render_phase::{
             BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
             PhaseItemExtraIndex, RenderCommand, RenderCommandResult, SetItemPipeline,
@@ -137,7 +136,6 @@ fn install_actor_render(app: &mut App) {
         .world()
         .resource::<render_scene::ActorDrawOutcome>()
         .clone();
-    app.add_plugins(ExtractResourcePlugin::<ActorRenderFrame>::default());
     load_rig_shader(app);
     load_internal_asset!(
         app,
@@ -215,6 +213,7 @@ pub(crate) struct ActorGpu {
     sorted: dissolve::SortedDraws,
     plan: plan::Inputs,
     instance_writes: Vec<std::ops::Range<usize>>,
+    mixed_instances: Vec<ActorGpuInstance>,
     instances: std::sync::Arc<[ActorGpuInstance]>,
     /// Equal-depth overlays share the native depth surface with their producing layers.
     pack_depth_dependency: bool,
@@ -227,7 +226,8 @@ pub(crate) struct ActorGpu {
     artwork_current: bool,
     instance_buffer: Buffer,
     clock_buffer: Buffer,
-    /// While set, resident instance fractions may be stale. Other words remain exact.
+    /// Shared fractions can be stale in storage. Native exceptions use the current base
+    /// for both endpoint buffers and keep their exact fraction.
     shared_tick: Option<f32>,
     previous_bone_buffer: Buffer,
     current_bone_buffer: Buffer,
@@ -324,6 +324,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         sorted: dissolve::SortedDraws::default(),
         plan: default(),
         instance_writes: default(),
+        mixed_instances: default(),
         instances: std::sync::Arc::from([]),
         pack_depth_dependency: false,
         #[cfg(any(test, feature = "publication-test-support"))]
@@ -393,16 +394,24 @@ fn upload_actor_frame(
 ) -> bool {
     debug_assert_eq!(prepared.instances.len(), rig.instances.len());
     let reset = gpu.frame_generation == u64::MAX || gpu.instance_count == 0;
-    // A full upload already carries the fractions. Stay in per-instance mode until
-    // a shared change can save a write, preserving sparse edits to individual rigs.
+    // Mark exceptions during the first mixed upload. Uniform frames can defer switching
+    // until the clock actually advances. Pack skinning always reads exact instance words.
     let tick = prepared.shared_tick.filter(|fraction| {
-        !pack
-            && !reset
-            && (gpu.shared_tick.is_some()
-                || gpu
-                    .instances
-                    .first()
-                    .is_some_and(|old| old.partial_tick.to_bits() != fraction.to_bits()))
+        if pack {
+            return false;
+        }
+        if reset {
+            return prepared.mixed;
+        }
+        gpu.shared_tick.is_some()
+            || gpu
+                .instances
+                .iter()
+                .zip(prepared.instances.iter())
+                .any(|(old, new)| {
+                    new.partial_tick.to_bits() == fraction.to_bits()
+                        && old.partial_tick.to_bits() != fraction.to_bits()
+                })
     });
     let clock = tick.map_or([0.0; 2], |fraction| [fraction, 1.0]);
     let write_clock = reset || gpu.shared_tick.map(f32::to_bits) != tick.map(f32::to_bits);
@@ -415,7 +424,6 @@ fn upload_actor_frame(
         tick,
     );
     gpu.shared_tick = tick;
-    let gpu = &*gpu;
     let writes = &gpu.instance_writes;
     let instance_writes = writes.len();
     let bone_writes = prepared.previous.len() + prepared.current.len();
@@ -423,6 +431,16 @@ fn upload_actor_frame(
     if count == 0 {
         return true;
     }
+    let mixed = tick.filter(|_| prepared.mixed && !writes.is_empty());
+    if let Some(tick) = mixed {
+        plan::encode_mixed(&mut gpu.mixed_instances, &prepared.instances, writes, tick);
+    }
+    let gpu = &*gpu;
+    let instances = if mixed.is_some() {
+        gpu.mixed_instances.as_slice()
+    } else {
+        prepared.instances.as_ref()
+    };
     let bytes = writes.iter().map(|run| run.len()).sum::<usize>() * size_of::<ActorGpuInstance>()
         + prepared.uploaded_bytes()
         + usize::from(write_clock) * size_of::<[f32; 2]>();
@@ -434,6 +452,9 @@ fn upload_actor_frame(
         bones = rig.current_bones.len(),
         bone_bytes = prepared.uploaded_bytes(),
         bone_writes,
+        instance_writes,
+        shared_clock = tick.is_some(),
+        mixed_clocks = prepared.mixed,
         write_clock,
         compacted = prepared.compacted,
         bytes,
@@ -453,7 +474,7 @@ fn upload_actor_frame(
                     return (
                         &*gpu.instance_buffer,
                         (run.start * size_of::<ActorGpuInstance>()) as u64,
-                        bytemuck::cast_slice(&prepared.instances[run.clone()]),
+                        bytemuck::cast_slice(&instances[run.clone()]),
                     );
                 }
                 let (current, offset, bytes) =
@@ -564,9 +585,13 @@ fn prepare_actor_resources(
             let gpu = &mut *gpu;
             let reuse = gpu.frame_generation != u64::MAX
                 && gpu.instance_count != 0
-                && gpu
-                    .plan
-                    .matches(&frame, &gpu.instances, &gpu.manifest, &prepared);
+                && gpu.plan.matches(
+                    &frame,
+                    &gpu.instances,
+                    &gpu.manifest,
+                    &prepared,
+                    &gpu.instance_writes,
+                );
             gpu.instance_count = rig.instances.len() as u32;
             if !reuse {
                 gpu.plan = plan::Inputs::from(&*frame);
@@ -594,21 +619,39 @@ fn prepare_actor_resources(
                 }
                 gpu.sorted.prepare(&gpu.spans, &prepared.manifest);
             }
-            if frame.mask_only_runtime_ids.is_empty() && frame.main_pass_instance_count.is_none() {
-                gpu.main_manifest = std::sync::Arc::clone(&prepared.manifest);
-            } else {
+            let same_receipt = reuse && std::sync::Arc::ptr_eq(&gpu.manifest, &prepared.manifest);
+            if !same_receipt {
                 let main_count = gpu
                     .spans
                     .last()
                     .map_or(0, |span| (span.first + span.count) as usize);
                 // Coverage-only submissions follow the contiguous visible prefix at publication.
-                gpu.main_manifest = std::sync::Arc::from(&prepared.manifest[..main_count]);
+                gpu.main_manifest = if frame.mask_only_runtime_ids.is_empty()
+                    && frame.main_pass_instance_count.is_none()
+                {
+                    std::sync::Arc::clone(&prepared.manifest)
+                } else {
+                    std::sync::Arc::from(&prepared.manifest[..main_count])
+                };
+            }
+            if !reuse
+                || !gpu.skin_faces.reusable(
+                    &frame,
+                    &gpu.instances,
+                    &prepared.instances,
+                    &gpu.instance_writes,
+                )
+            {
+                gpu.skin_faces.prepare(
+                    &frame,
+                    &prepared.instances,
+                    &uploads.device,
+                    &uploads.queue,
+                );
             }
             gpu.bones.recycle(prepared.previous, prepared.current);
             gpu.manifest = prepared.manifest;
             gpu.instances = prepared.instances;
-            gpu.skin_faces
-                .prepare(&frame, &gpu.instances, &uploads.device, &uploads.queue);
         } else {
             gpu.bones.clear();
             gpu.instance_count = 0;

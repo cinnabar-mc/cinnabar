@@ -27,7 +27,7 @@ struct ActorMaterialClass {
 // A WGSL struct containing vec4 rows would pad the array differently.
 // Group 0 holds the frame's buffers, 1 lighting, 2 the drawn page's artwork and 3 the pass's own.
 @group(0) @binding(0) var<uniform> view: View;
-// Shared fraction and enable flag. Mixed clocks and pack skinning use the instance word.
+// Shared fraction and enable flag. Native clock exceptions keep their own fraction.
 @group(0) @binding(15) var<uniform> actor_clock: vec2<f32>;
 @group(0) @binding(1) var<storage, read> instance_words: array<u32>;
 @group(0) @binding(2) var<storage, read> vertex_words: array<u32>;
@@ -181,11 +181,14 @@ fn actor_vertex(
     @builtin(instance_index) instance_index: u32,
 ) -> VertexOutput {
     let instance_base = instance_index * ACTOR_GPU_INSTANCE_WORDS;
-    let previous_bone_base = instance_words[instance_base + 12u];
+    let previous = instance_words[instance_base + 12u];
     let current_bone_base = instance_words[instance_base + 13u];
+    // Both endpoints occupy the same resident range. An exception borrows its current base.
+    let local_clock = previous == 0xffffffffu;
+    let previous_bone_base = select(previous, current_bone_base, local_clock);
     let geometry_id = instance_words[instance_base + 14u];
     let texture_layer = instance_words[instance_base + 15u];
-    let partial_tick = clamp(select(word_f32(instance_base + 16u), actor_clock.x, actor_clock.y != 0.0), 0.0, 1.0);
+    let partial_tick = clamp(select(word_f32(instance_base + 16u), actor_clock.x, actor_clock.y != 0.0 && !local_clock), 0.0, 1.0);
     let span = geometry_spans[geometry_id];
 
     var out: VertexOutput;

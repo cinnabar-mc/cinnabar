@@ -31,14 +31,25 @@ impl Inputs {
         instances: &Arc<[ActorGpuInstance]>,
         manifest: &Arc<[ActorDrawManifestEntry]>,
         next: &BoneFrame,
+        writes: &[Range<usize>],
     ) -> bool {
         self.prefix == frame.main_pass_instance_count
             && self.pages == frame.instance_pages
             && self.hidden == frame.mask_only_runtime_ids
             && self.rasters == frame.rig.rasters
             && instances.len() == next.instances.len()
-            && ((Arc::ptr_eq(instances, &next.instances) && Arc::ptr_eq(manifest, &next.manifest))
-                || instances
+            && if Arc::ptr_eq(manifest, &next.manifest) {
+                // A skipped record can differ only in its interpolation fraction.
+                writes.iter().all(|run| {
+                    run.clone().all(|i| {
+                        let (a, b) = (&instances[i], &next.instances[i]);
+                        a.geometry_id == b.geometry_id
+                            && a.material == b.material
+                            && a.raster == b.raster
+                    })
+                })
+            } else {
+                instances
                     .iter()
                     .zip(next.instances.iter())
                     .zip(manifest.iter().zip(next.manifest.iter()))
@@ -47,13 +58,15 @@ impl Inputs {
                         a.geometry_id == b.geometry_id
                             && a.material == b.material
                             && a.raster == b.raster
+                            && old.rig == new.rig
                             && x.layer == y.layer
                             && x.runtime_id == y.runtime_id
                             && x.session_id == y.session_id
                             && x.dimension == y.dimension
                             && x.spawn_revision == y.spawn_revision
                             && (!super::dissolve::coupled(b.material) || x == y)
-                    }))
+                    })
+            }
     }
 }
 
@@ -70,8 +83,8 @@ pub(super) fn instance_writes(
     out.clear();
     if reset || (previous.is_some() && tick.is_none()) {
         out.push(0..new.len());
-    } else if !Arc::ptr_eq(old, new) {
-        changed_runs(out, old, new, tick.is_some());
+    } else if !Arc::ptr_eq(old, new) || previous.map(f32::to_bits) != tick.map(f32::to_bits) {
+        changed_runs(out, old, new, previous, tick);
     }
 }
 
@@ -80,14 +93,23 @@ fn changed_runs(
     out: &mut Vec<Range<usize>>,
     old: &[ActorGpuInstance],
     new: &[ActorGpuInstance],
-    shared: bool,
+    previous: Option<f32>,
+    tick: Option<f32>,
 ) {
     let mut start = None;
     for (i, instance) in new.iter().enumerate() {
         if old.get(i).is_none_or(|prev| {
             let a = bytemuck::bytes_of(prev);
             let b = bytemuck::bytes_of(instance);
-            if !shared {
+            let Some(shared) = tick else {
+                return a != b;
+            };
+            let was_local = previous.is_some_and(|t| t.to_bits() != prev.partial_tick.to_bits());
+            let local = shared.to_bits() != instance.partial_tick.to_bits();
+            if was_local != local {
+                return true;
+            }
+            if local {
                 return a != b;
             }
             const TICK: usize = std::mem::offset_of!(ActorGpuInstance, partial_tick);
@@ -104,6 +126,31 @@ fn changed_runs(
     }
 }
 
+/// Marks native exceptions in the redundant endpoint base, leaving CPU receipts and pack
+/// inputs exact. Only dirty runs need encoding. Both endpoints use the same resident slot.
+pub(super) fn encode_mixed<'a>(
+    scratch: &'a mut Vec<ActorGpuInstance>,
+    instances: &[ActorGpuInstance],
+    writes: &[Range<usize>],
+    tick: f32,
+) -> &'a [ActorGpuInstance] {
+    let high = writes.last().map_or(0, |run| run.end);
+    if scratch.len() < high {
+        scratch.resize(high, ActorGpuInstance::default());
+    }
+    for run in writes {
+        let output = &mut scratch[run.clone()];
+        output.copy_from_slice(&instances[run.clone()]);
+        for instance in output {
+            if instance.partial_tick.to_bits() != tick.to_bits() {
+                debug_assert_eq!(instance.previous_bone_base, instance.current_bone_base);
+                instance.previous_bone_base = u32::MAX;
+            }
+        }
+    }
+    scratch
+}
+
 #[test]
 fn instance_writes_follow_changed_runs_and_ignore_retired_tail() {
     let old = [ActorGpuInstance::default(); 6];
@@ -112,11 +159,11 @@ fn instance_writes_follow_changed_runs_and_ignore_retired_tail() {
         next[index].texture_layer = 1;
     }
     let mut writes = Vec::new();
-    changed_runs(&mut writes, &old, &next, false);
+    changed_runs(&mut writes, &old, &next, None, None);
     assert_eq!(writes, [1..3, 4..5]);
     writes.clear();
-    changed_runs(&mut writes, &old, &old[..3], false);
+    changed_runs(&mut writes, &old, &old[..3], None, None);
     assert!(writes.is_empty());
-    changed_runs(&mut writes, &old[..3], &old, false);
+    changed_runs(&mut writes, &old[..3], &old, None, None);
     assert_eq!(writes.as_slice(), std::slice::from_ref(&(3..6)));
 }

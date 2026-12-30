@@ -5,11 +5,34 @@ use bevy::{
 };
 use render_scene::{AtmosphereFrame, EntityShadowScene};
 
+/// The exact inputs to the last completed cull. A new scene can reuse a revision.
+struct Visibility {
+    source: std::sync::Weak<[EntityShadow]>,
+    revision: u64,
+    projection: bevy::math::Mat4,
+    eye: bevy::math::Vec3,
+    viewport: [u32; 4],
+}
+
+impl Visibility {
+    /// A weak reference rules out address reuse without retaining retired scene data.
+    fn matches(&self, next: &Self) -> bool {
+        self.revision == next.revision
+            && self.source.ptr_eq(&next.source)
+            && self.projection == next.projection
+            && self.eye == next.eye
+            && self.viewport == next.viewport
+    }
+}
+
 /// Each camera retains its own caster order and upload until its visible set changes.
 pub(super) struct ShadowBatch {
     pub(super) instances: Buffer,
     pub(super) uploaded: Vec<EntityShadow>,
     pub(super) rect: Option<[u32; 4]>,
+    visibility: Option<Visibility>,
+    #[cfg(test)]
+    pub(super) culls: u64,
 }
 
 #[derive(Resource)]
@@ -309,6 +332,7 @@ pub(crate) fn prepare_shadow_buffers(
             // Keep the live camera's capacity so resuming needs no allocation.
             batch.uploaded.clear();
             batch.rect = None;
+            batch.visibility = None;
             if let Ok(mut state) = states.get_mut(*entity) {
                 state.bind_group = None;
             }
@@ -319,22 +343,33 @@ pub(crate) fn prepare_shadow_buffers(
         return;
     }
     for (entity, view, jitter, resolution) in &views {
-        let rect = visible_shadows(
-            shadow_projection(view, jitter, resolution),
-            view.world_from_view.translation(),
-            shadows,
-            view.viewport.to_array(),
-            &mut visible,
-        );
-        if rect.is_none() {
-            if let Some(batch) = gpu.views.get_mut(&entity) {
-                batch.rect = None;
-            }
+        let inputs = Visibility {
+            source: std::sync::Arc::downgrade(shadows),
+            revision: scene.0.revision,
+            projection: shadow_projection(view, jitter, resolution),
+            eye: view.world_from_view.translation(),
+            viewport: view.viewport.to_array(),
+        };
+        let entry = gpu.views.entry(entity);
+        if let Entry::Occupied(batch) = &entry
+            && batch
+                .get()
+                .visibility
+                .as_ref()
+                .is_some_and(|old| old.matches(&inputs))
+        {
             continue;
         }
-        let needed = visible.len() as u64;
-        let batch = match gpu.views.entry(entity) {
+        let rect = visible_shadows(
+            inputs.projection,
+            inputs.eye,
+            shadows,
+            inputs.viewport,
+            &mut visible,
+        );
+        let batch = match entry {
             Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(_) if rect.is_none() => continue,
             Entry::Vacant(entry) => {
                 let Some(instances) =
                     crate::gpu_allocation::buffer(&uploads.device, &instance_descriptor(64))
@@ -345,10 +380,22 @@ pub(crate) fn prepare_shadow_buffers(
                     instances,
                     uploaded: Vec::new(),
                     rect: None,
+                    visibility: None,
+                    #[cfg(test)]
+                    culls: 0,
                 })
             }
         };
+        #[cfg(test)]
+        {
+            batch.culls += 1;
+        }
         batch.rect = rect;
+        batch.visibility = Some(inputs);
+        if rect.is_none() {
+            continue;
+        }
+        let needed = visible.len() as u64;
         let capacity = batch.instances.size() / INSTANCE_BYTES;
         if needed > capacity {
             if let Some(instances) = crate::gpu_allocation::buffer(
@@ -359,6 +406,7 @@ pub(crate) fn prepare_shadow_buffers(
                 batch.uploaded.clear();
             } else {
                 // Draw the fitting prefix and retry growth next frame.
+                batch.visibility = None;
                 visible.truncate(capacity as usize);
             }
         }

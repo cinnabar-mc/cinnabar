@@ -87,6 +87,25 @@ pub(super) struct UiDrawState {
     pub(super) palette_base: u32,
 }
 
+impl UiDrawState {
+    /// Reuse the page binding and clip independently across palette changes and index gaps.
+    pub(super) fn bind<'w>(
+        self,
+        previous: &mut Option<Self>,
+        pass: &mut bevy::render::render_phase::TrackedRenderPass<'w>,
+        gpu: &'w UiGpu,
+    ) {
+        if previous.is_none_or(|old| old.bucket != self.bucket) {
+            pass.set_bind_group(0, gpu.textures.bucket_binding(self.bucket).unwrap(), &[]);
+        }
+        let scissor = self.scissor;
+        if previous.is_none_or(|old| old.scissor != scissor) {
+            pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+        }
+        *previous = Some(self);
+    }
+}
+
 /// Joins consecutive draws of equal state whose index ranges meet, keeping their order. A range
 /// with a partial triangle stays alone, so its leftover indices never join another range's.
 pub(super) fn merge_draws<S: PartialEq>(

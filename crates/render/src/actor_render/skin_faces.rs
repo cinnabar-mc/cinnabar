@@ -118,8 +118,9 @@ pub(super) struct SkinFaceDraws {
     skins: Arc<ActorSkinResidency>,
     pages: Option<Weak<[ActorTexturePage]>>,
     geometry_revision: u64,
-    /// Parallel to the prepared instances; `None` draws the whole model.
-    instances: Vec<Option<Faces>>,
+    /// Adjacent instances sharing both passes, in publication order.
+    runs: Vec<(Range<u32>, Option<Faces>)>,
+    pending: bool,
     /// Every draw made, and whether it used the solid pipeline.
     #[cfg(test)]
     drawn: std::sync::Mutex<Vec<(bool, FaceDraw)>>,
@@ -130,17 +131,21 @@ fn shows_plain_texture(
     instance: &ActorGpuInstance,
     rasters: &[render_api::render_state::RenderState],
 ) -> bool {
-    let item_glint_extent = instance.glint[5];
-    material::solid_faces(
-        instance.material,
-        &material::instance_raster(rasters, instance),
-    )
-    .is_some()
-        && instance.tint == 0
+    plain_inputs(instance)
+        && material::solid_faces(
+            instance.material,
+            &material::instance_raster(rasters, instance),
+        )
+        .is_some()
+}
+
+/// Texture-dependent inputs to face selection, independent of the retained pipeline.
+fn plain_inputs(instance: &ActorGpuInstance) -> bool {
+    instance.tint == 0
         && instance.uv_anim == render_model::IDENTITY_UV_ANIM
         && instance.multitexture_layers == [u32::MAX; 2]
         && instance.mask_layers == [u32::MAX; 2]
-        && item_glint_extent == 0.0
+        && instance.glint[5] == 0.0
 }
 
 /// The catalog page holding exactly this geometry, which is replaced whenever the model changes.
@@ -195,6 +200,29 @@ fn pack_indices(model: &[ActorRigVertex], sorted: &SkinFaces) -> Vec<u16> {
 }
 
 impl SkinFaceDraws {
+    /// Called for a matching span plan and manifest. Placements, light and clock changes
+    /// leave texture selection alone. Deferred sorts still need their next frame's budget.
+    pub(super) fn reusable(
+        &self,
+        frame: &ActorRenderFrame,
+        old: &[ActorGpuInstance],
+        new: &[ActorGpuInstance],
+        writes: &[Range<usize>],
+    ) -> bool {
+        !self.pending
+            && self.geometry_revision == frame.rig.geometry_revision
+            && Arc::ptr_eq(&self.skins, &frame.skins)
+            && self.pages.as_ref().is_some_and(|pages| {
+                std::ptr::addr_eq(pages.as_ptr(), Arc::as_ptr(&frame.artwork.pages))
+            })
+            && writes.iter().all(|run| {
+                run.clone().all(|i| {
+                    old[i].texture_layer == new[i].texture_layer
+                        && plain_inputs(&old[i]) == plain_inputs(&new[i])
+                })
+            })
+    }
+
     /// Only new model and texture pairs need sorting.
     pub(super) fn prepare(
         &mut self,
@@ -204,7 +232,8 @@ impl SkinFaceDraws {
         queue: &RenderQueue,
     ) {
         self.retire(frame);
-        self.instances.clear();
+        self.runs.clear();
+        self.pending = false;
         let mut budget = SORTED_PER_FRAME;
         for (index, instance) in instances.iter().enumerate() {
             let source = shows_plain_texture(instance, &frame.rig.rasters)
@@ -227,10 +256,18 @@ impl SkinFaceDraws {
                 self.sorted.insert(key, Sorted { model, faces });
                 faces
             } else {
+                self.pending |= budget == 0;
                 None
             };
-            self.instances
-                .push(faces.filter(|_| source != Source::Model));
+            let faces = faces.filter(|_| source != Source::Model);
+            let index = index as u32;
+            if let Some((range, last)) = self.runs.last_mut()
+                && *last == faces
+            {
+                range.end = index + 1;
+            } else {
+                self.runs.push((index..index + 1, faces));
+            }
         }
     }
 
@@ -376,11 +413,15 @@ impl SkinFaceDraws {
             .then_some(faces.cutout..faces.end)
     }
 
-    /// The prepared faces of a span's instances.
-    fn span(&self, span: &ActorDrawSpan) -> &[Option<Faces>] {
-        self.instances
-            .get(span.first as usize..(span.first + span.count) as usize)
-            .unwrap_or_default()
+    /// Clips retained face runs to the pass's visible interval, including split mask spans.
+    fn span(&self, span: &ActorDrawSpan) -> impl Iterator<Item = (Range<u32>, Option<Faces>)> {
+        let start = span.first;
+        let end = start + span.count;
+        let first = self.runs.partition_point(|(range, _)| range.end <= start);
+        self.runs[first..]
+            .iter()
+            .take_while(move |(range, _)| range.start < end)
+            .map(move |(range, faces)| (range.start.max(start)..range.end.min(end), *faces))
     }
 
     /// Only reuse the artwork match while the same page stays bound in this pass.
@@ -391,7 +432,7 @@ impl SkinFaceDraws {
         artwork: &GpuArtwork,
         page_matches: &mut Option<bool>,
     ) -> bool {
-        if !self.span(span).iter().any(Option::is_some) {
+        if !self.span(span).any(|(_, faces)| faces.is_some()) {
             return false;
         }
         let Some(index) = usize::from(span.page).checked_sub(1) else {
@@ -407,24 +448,23 @@ impl SkinFaceDraws {
         })
     }
 
+    /// The portion of one retained run that belongs to this pass.
+    fn face_draw(instances: Range<u32>, faces: Option<Faces>, solid: bool) -> Option<FaceDraw> {
+        let Some(faces) = faces else {
+            return (!solid).then_some((None, instances));
+        };
+        let indices = if solid {
+            faces.solid..faces.cutout
+        } else {
+            faces.cutout..faces.end
+        };
+        (!indices.is_empty()).then_some((Some(indices), instances))
+    }
+
     /// Adjacent instances with the same face ranges share a draw.
     fn draws(&self, span: &ActorDrawSpan, solid: bool) -> impl Iterator<Item = FaceDraw> {
-        let mut next = span.first;
         self.span(span)
-            .chunk_by(PartialEq::eq)
-            .filter_map(move |run| {
-                let instances = next..next + run.len() as u32;
-                next = instances.end;
-                let Some(faces) = run[0] else {
-                    return (!solid).then_some((None, instances));
-                };
-                let indices = if solid {
-                    faces.solid..faces.cutout
-                } else {
-                    faces.cutout..faces.end
-                };
-                (!indices.is_empty()).then_some((Some(indices), instances))
-            })
+            .filter_map(move |(instances, faces)| Self::face_draw(instances, faces, solid))
     }
 
     /// Skins draw solids first. Equipment keeps each run in instance order.
@@ -440,34 +480,32 @@ impl SkinFaceDraws {
             return;
         };
         pass.set_index_buffer(buffer.slice(..), IndexFormat::Uint16);
-        let mut batch = |span: &ActorDrawSpan| {
-            for (pipeline, is_solid) in [(solid, true), (cutout, false)] {
-                let mut draws = self.draws(span, is_solid).peekable();
-                if draws.peek().is_none() {
-                    continue;
-                }
-                phase::bind_pipeline(pass, bound, pipeline);
-                for (indices, instances) in draws {
-                    #[cfg(test)]
-                    self.drawn
-                        .lock()
-                        .unwrap()
-                        .push((is_solid, (indices.clone(), instances.clone())));
-                    match indices {
-                        Some(indices) => pass.draw_indexed(indices, 0, instances),
-                        None => pass.draw(0..span.vertex_count, instances),
-                    }
-                }
+        let mut emit = |is_solid: bool, (indices, instances): FaceDraw| {
+            phase::bind_pipeline(pass, bound, if is_solid { solid } else { cutout });
+            #[cfg(test)]
+            self.drawn
+                .lock()
+                .unwrap()
+                .push((is_solid, (indices.clone(), instances.clone())));
+            match indices {
+                Some(indices) => pass.draw_indexed(indices, 0, instances),
+                None => pass.draw(0..span.vertex_count, instances),
             }
         };
         if span.page == 0 {
-            return batch(span);
-        }
-        let mut part = *span;
-        for run in self.span(span).chunk_by(PartialEq::eq) {
-            part.count = run.len() as u32;
-            batch(&part);
-            part.first += part.count;
+            for solid in [true, false] {
+                for draw in self.draws(span, solid) {
+                    emit(solid, draw);
+                }
+            }
+        } else {
+            for (range, faces) in self.span(span) {
+                for solid in [true, false] {
+                    if let Some(draw) = Self::face_draw(range.clone(), faces, solid) {
+                        emit(solid, draw);
+                    }
+                }
+            }
         }
     }
 }

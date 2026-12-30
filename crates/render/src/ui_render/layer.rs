@@ -268,11 +268,9 @@ pub(super) fn draw_batches<'w>(
         |batch| batch_commands(batch, extent, output_extent, skip, damage, viewport),
         |batch| gpu.models.palette_base(batch),
     );
+    let mut previous = None;
     for (state, range) in draws {
-        let binding = gpu.textures.bucket_binding(state.bucket).unwrap();
-        pass.set_bind_group(0, binding, &[]);
-        let scissor = state.scissor;
-        pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+        state.bind(&mut previous, pass, gpu);
         if let Some((profile, stage)) = profile {
             profile.record_draw(stage, range.end - range.start);
         }

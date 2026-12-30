@@ -95,6 +95,13 @@ struct Slot {
     route: ActorRigRoute,
 }
 
+impl Slot {
+    /// A route change or reset refreshes the endpoints without moving this owner.
+    fn refreshes(&self, entry: &ActorDrawManifestEntry) -> bool {
+        self.reset != entry.reset_generation || self.route != entry.route
+    }
+}
+
 /// The last remapped receipt, reusable while the source manifest and slot layout match.
 struct ResidentManifest {
     source: Arc<[ActorDrawManifestEntry]>,
@@ -118,8 +125,9 @@ pub(super) struct BoneResidency {
 
 /// Exact GPU instance/receipt projection and the endpoint ranges this preparation changed.
 pub(super) struct BoneFrame {
-    /// Shared only when each instance uses the same interpolation fraction.
+    /// A majority clock survives cancellation of unequal pairs.
     pub shared_tick: Option<f32>,
+    pub mixed: bool,
     pub instances: Arc<[ActorGpuInstance]>,
     pub manifest: Arc<[ActorDrawManifestEntry]>,
     pub previous: render_model::FrameScratch<Range<usize>>,
@@ -211,10 +219,22 @@ impl BoneResidency {
                 {
                     reused[endpoint] = true;
                 }
+                if layout.refresh {
+                    // The endpoint mirror is exact. Re-submit only the reset ranges.
+                    dirty.extend(
+                        self.slots
+                            .iter()
+                            .zip(frame.manifest.iter())
+                            .filter(|(slot, entry)| slot.refreshes(entry))
+                            .map(|(slot, _)| slot.range.clone()),
+                    );
+                    coalesce(dirty);
+                }
                 dirty.finish_frame();
                 continue;
             }
             if direct
+                && !layout.refresh
                 && mirror
                     .get(..source.len())
                     .is_some_and(|m| identical(m, source))
@@ -228,12 +248,22 @@ impl BoneResidency {
                     source,
                     slot.sources[endpoint] as usize,
                     slot.range.clone(),
-                    !layout.stable && self.scratch.assignments[index].1,
+                    if layout.stable {
+                        layout.refresh && slot.refreshes(&frame.manifest[index])
+                    } else {
+                        self.scratch.assignments[index].1
+                    },
                     dirty,
                 );
             }
             dirty.finish_frame();
             coalesce(dirty);
+        }
+        if layout.stable && layout.refresh {
+            for (slot, entry) in self.slots.iter_mut().zip(frame.manifest.iter()) {
+                slot.reset = entry.reset_generation;
+                slot.route = entry.route;
+            }
         }
         let instances = if direct && !layout.routing {
             self.scratch.instances.trim_for_len(0);
@@ -287,6 +317,7 @@ impl BoneResidency {
         self.scratch.finish_frame();
         Some(BoneFrame {
             shared_tick: layout.shared_tick,
+            mixed: layout.mixed,
             instances,
             manifest,
             previous,
@@ -313,11 +344,7 @@ impl BoneResidency {
             let range = old
                 .filter(|slot| slot.range.len() == count)
                 .map(|slot| slot.range.clone());
-            let dirty = old.is_none_or(|slot| {
-                slot.reset != entry.reset_generation
-                    || slot.route != entry.route
-                    || slot.range.len() != count
-            });
+            let dirty = old.is_none_or(|slot| slot.refreshes(entry) || slot.range.len() != count);
             needs_placement |= range.is_none();
             assignments.push((range, dirty));
         }
@@ -455,6 +482,8 @@ fn valid_instance(
 
 struct Layout {
     shared_tick: Option<f32>,
+    mixed: bool,
+    refresh: bool,
     stable: bool,
     direct: bool,
     routing: bool,
@@ -471,11 +500,17 @@ fn validate(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<Layout> {
         return None;
     }
     let mut layout = Layout {
-        shared_tick: Some(frame.instances[0].partial_tick),
+        shared_tick: None,
+        mixed: false,
+        refresh: false,
         stable: slots.len() == frame.manifest.len(),
         direct: true,
         routing: false,
     };
+    // Cancel unequal pairs while validating. A strict majority survives regardless of order.
+    // Without a majority the candidate is still safe: each exception uses its own word.
+    let mut votes = 0usize;
+    let mut candidate = frame.instances[0].partial_tick;
     let mut total = 0usize;
     for (index, (entry, instance)) in frame
         .manifest
@@ -498,20 +533,26 @@ fn validate(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<Layout> {
         {
             return None;
         }
-        if layout.shared_tick.map(f32::to_bits) != Some(instance.partial_tick.to_bits()) {
-            layout.shared_tick = None;
+        if votes == 0 {
+            candidate = instance.partial_tick;
+        }
+        if candidate.to_bits() == instance.partial_tick.to_bits() {
+            votes += 1;
+        } else {
+            layout.mixed = true;
+            votes -= 1;
         }
         layout.routing |= super::dissolve::needs_routing(entry, instance);
         if layout.stable {
             let slot = &slots[index];
             layout.stable = slot.key == key(entry)
                 && slot.range.len() == count
-                && slot.reset == entry.reset_generation
-                && slot.route == entry.route
                 && slot.sources == [entry.previous_bone_base, entry.current_bone_base];
+            layout.refresh |= slot.refreshes(entry);
             layout.direct &= slot.sources == [slot.range.start as u32; 2];
         }
     }
+    layout.shared_tick = (votes != 0).then_some(candidate);
     Some(layout)
 }
 

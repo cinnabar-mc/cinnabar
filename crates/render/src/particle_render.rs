@@ -763,8 +763,15 @@ impl ParticleViewDraws {
             let stream = &mut self.streams[stream_index];
             let (_, index) = stream.instances[stream.next];
             stream.next += 1;
+            let template = stream.template.as_ref().unwrap();
+            // Separate custom lists can meet after sorting. Their GPU state and the
+            // contiguous instance interval determine whether they can share a draw.
             if let Some((previous, item)) = &mut run
-                && *previous == stream_index
+                && (*previous == stream_index
+                    || (item.pipeline == template.pipeline
+                        && item.draw_function == template.draw_function
+                        && item.entity == template.entity
+                        && item.indexed == template.indexed))
                 && let PhaseItemExtraIndex::IndirectParametersIndex { range, .. } =
                     &mut item.extra_index
                 && range.end == index
@@ -773,7 +780,6 @@ impl ParticleViewDraws {
                 continue;
             }
             self.order.flush_run(phase, &mut run, &mut next_key);
-            let template = stream.template.as_ref().unwrap();
             run = Some((
                 stream_index,
                 Transparent3d {

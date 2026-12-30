@@ -265,6 +265,70 @@ fn tick_rollover_and_reset_keep_the_shared_clock_separate_from_endpoint_writes()
 }
 
 #[test]
+fn mixed_crowd_only_rewrites_clock_exceptions_and_the_reset_owners_bones() {
+    use super::super::plan::{encode_mixed, instance_writes};
+    let mut source = frame(&(1..=80).map(|id| (id, 2)).collect::<Vec<_>>());
+    let mut cache = BoneResidency::default();
+    let first = prepare(&mut cache, &source);
+    let mut resident = first.instances.to_vec();
+    let mut old = first.instances;
+    let mut previous = None;
+    let mut scratch = Vec::new();
+    let mut writes = Vec::new();
+    for (tick, exceptions, expected) in [
+        (0.5, &[0usize, 33][..], vec![0..1, 33..34]),
+        (0.625, &[0, 33], vec![]),
+        (0.75, &[79], vec![0..1, 33..34, 79..80]),
+        (1.0, &[], std::iter::once(79..80).collect()),
+    ] {
+        for (i, instance) in Arc::make_mut(&mut source.instances).iter_mut().enumerate() {
+            instance.partial_tick = if exceptions.contains(&i) { 0.125 } else { tick };
+        }
+        if tick == 0.5 {
+            Arc::make_mut(&mut source.manifest)[0].reset_generation += 1;
+            Arc::make_mut(&mut source.instances)[0].reset_generation += 1;
+        }
+        let next = prepare(&mut cache, &source);
+        assert_eq!(next.shared_tick, Some(tick));
+        assert_eq!(
+            next.uploaded_bytes(),
+            if tick == 0.5 {
+                4 * ACTOR_BONE_MATRIX_BYTES
+            } else {
+                0
+            }
+        );
+        instance_writes(
+            &mut writes,
+            &old,
+            &next.instances,
+            false,
+            previous,
+            next.shared_tick,
+        );
+        assert_eq!(writes, expected);
+        let data = if next.mixed {
+            encode_mixed(&mut scratch, &next.instances, &writes, tick)
+        } else {
+            next.instances.as_ref()
+        };
+        for run in &writes {
+            resident[run.clone()].copy_from_slice(&data[run.clone()]);
+        }
+        for (mut actual, wanted) in resident.iter().copied().zip(next.instances.iter()) {
+            if actual.previous_bone_base == u32::MAX {
+                actual.previous_bone_base = actual.current_bone_base;
+            } else {
+                actual.partial_tick = tick;
+            }
+            assert_eq!(&actual, wanted);
+        }
+        previous = next.shared_tick;
+        old = next.instances;
+    }
+}
+
+#[test]
 fn stable_crowd_shares_projections_and_skips_each_unchanged_endpoint() {
     let mut source = frame(&(1..=150).map(|id| (id, 3)).collect::<Vec<_>>());
     let mut cache = BoneResidency::default();
@@ -303,6 +367,8 @@ fn shared_endpoints_follow_source_offsets_resets_routes_and_reordered_owners() {
     entries[0].reset_generation += 1;
     entries[2].route = ActorRigRoute::StaticFallback;
     let dirty = prepare(&mut cache, &source);
+    assert_eq!(dirty.shared, [true, true]);
+    assert!(Arc::ptr_eq(&dirty.instances, &source.instances));
     assert_eq!(dirty.previous.as_slice(), &[0..2, 4..6]);
     assert_eq!(dirty.current.as_slice(), &[0..2, 4..6]);
     apply_and_compare(&cache, &dirty, &source, &mut gpu);

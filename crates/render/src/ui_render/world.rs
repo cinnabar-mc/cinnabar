@@ -197,16 +197,15 @@ pub(crate) fn draw_ui_view(
                 ))
             });
         let mut bound = None;
+        let mut previous = None;
         for ((id, state), range) in merge_draws(draws) {
             if bound != Some(id) {
                 // `ready` admitted only compiled pipelines.
                 pass.set_render_pipeline(pipeline_cache.get_render_pipeline(id).unwrap());
                 bound = Some(id);
+                previous = None;
             }
-            let binding = gpu.textures.bucket_binding(state.bucket).unwrap();
-            pass.set_bind_group(0, binding, &[]);
-            let scissor = state.scissor;
-            pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
+            state.bind(&mut previous, &mut pass, gpu);
             pass.draw_indexed(range, 0, 0..1);
         }
     }
