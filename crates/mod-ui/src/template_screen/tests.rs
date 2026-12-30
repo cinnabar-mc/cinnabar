@@ -233,6 +233,30 @@ fn a_deselected_box_selects_again_on_the_next_press() {
     assert_eq!(second.edits, [("query".to_owned(), "stone".to_owned())]);
 }
 
+#[test]
+fn clicking_an_edit_box_fires_only_an_action_its_template_names() {
+    let on_box = Some([60.0, 50.0]);
+    let own = serde_json::json!([
+        { "from_button_id": "button.menu_select", "to_button_id": "demo.search_opened", "handle_select": true, "handle_deselect": false, "mapping_type": "pressed" }
+    ]);
+    for (frame, action) in [
+        (selectable_edit_frame("query"), None),
+        (
+            edit_frame_with("query", own),
+            Some(("demo.search_opened".to_owned(), None)),
+        ),
+    ] {
+        let mut screen = TemplateScreen {
+            frame: Some(frame),
+            ..TemplateScreen::default()
+        };
+        assert_eq!(screen.press(on_box, true, false), None);
+        screen.edit(on_box, true, &[], false, 0.0);
+        assert_eq!(screen.press(on_box, false, true), action);
+        assert!(screen.text_activation().is_some(), "the box stays selected");
+    }
+}
+
 // A template sharing a vanilla file's path keeps its own namespace and leaves vanilla's alone.
 #[test]
 fn template_named_after_a_vanilla_file_keeps_its_namespace() {
