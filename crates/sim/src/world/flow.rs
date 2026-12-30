@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::{
     BlockPhysicsFlags, ChunkKey, CollisionQuery, CollisionRegistry, PaletteWorld, Vec3,
-    WorldQueryError,
+    WorldQueryError, section::SectionCache,
 };
 
 pub(super) const NORMALIZATION_THRESHOLD: f32 = 0.0001;
@@ -76,6 +76,7 @@ impl LiquidCell {
 struct Samples<'a, 'world> {
     world: &'a PaletteWorld<'world>,
     chunks: BTreeSet<ChunkKey>,
+    section: &'a mut SectionCache<'world>,
 }
 
 impl Samples<'_, '_> {
@@ -86,8 +87,7 @@ impl Samples<'_, '_> {
 
     fn liquid(&mut self, block: [i32; 3]) -> Result<Option<LiquidCell>, WorldQueryError> {
         self.record(block);
-        let mut section = super::section::SectionCache::default();
-        let runtime_id = self.world.layers_at(block, &mut section)?.liquid();
+        let runtime_id = self.world.layers_at(block, self.section)?.liquid();
         let physics = self
             .world
             .registry
@@ -200,26 +200,30 @@ fn normalize([x, y, z]: [f32; 3]) -> [f32; 3] {
     }
 }
 
-pub(super) fn liquid_at(
-    world: &PaletteWorld<'_>,
+pub(super) fn liquid_at<'world>(
+    world: &PaletteWorld<'world>,
     block: [i32; 3],
+    section: &mut SectionCache<'world>,
 ) -> Result<CollisionQuery<Option<LiquidCell>>, WorldQueryError> {
     let mut samples = Samples {
         world,
         chunks: BTreeSet::new(),
+        section,
     };
     let value = samples.liquid(block)?;
     samples.finish(value)
 }
 
-pub(super) fn flow_at(
-    world: &PaletteWorld<'_>,
+pub(super) fn flow_at<'world>(
+    world: &PaletteWorld<'world>,
     block: [i32; 3],
     material: LiquidMaterial,
+    section: &mut SectionCache<'world>,
 ) -> Result<Option<CollisionQuery<Vec3>>, WorldQueryError> {
     let mut samples = Samples {
         world,
         chunks: BTreeSet::new(),
+        section,
     };
     let cell = samples
         .liquid(block)?

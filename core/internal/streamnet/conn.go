@@ -13,25 +13,30 @@ import (
 )
 
 const (
-	// MaxFrameLen is the largest local transport frame accepted by the bridge.
+	// MaxFrameLen is the largest frame ReadPacket accepts from a client.
 	MaxFrameLen = bridgecontract.MaxFrameLen
 	maxFrameLen = MaxFrameLen
+	// MaxCoreFrameLen is the largest frame Write sends, room for one whole upstream batch.
+	MaxCoreFrameLen = bridgecontract.MaxCoreFrameLen
 )
 
 var (
 	// ErrInvalidFrameLength is returned for an empty local transport frame.
 	ErrInvalidFrameLength = errors.New("streamnet: frame length must be positive")
-	// ErrFrameTooLarge is returned when a local transport frame exceeds MaxFrameLen.
-	ErrFrameTooLarge = errors.New("streamnet: frame exceeds 64 MiB")
+	// ErrFrameTooLarge is returned when a local transport frame exceeds its direction's limit.
+	ErrFrameTooLarge = errors.New("streamnet: frame too large")
 )
 
 // FramedConn wraps a net.Conn with an unsigned 32-bit big-endian length prefix.
 // Each Write is one complete frame and ReadPacket reads one complete frame.
 type FramedConn struct {
 	net.Conn
-	writeMu   sync.Mutex
-	closeOnce sync.Once
-	closeErr  error
+	writeMu     sync.Mutex
+	writeHeader [4]byte
+	parts       [3][]byte
+	buffers     net.Buffers
+	closeOnce   sync.Once
+	closeErr    error
 
 	aheadMu  sync.Mutex
 	ahead    chan framedRead // the read-ahead frame ReadPacket must return next
@@ -103,7 +108,7 @@ func (c *FramedConn) readFrame() ([]byte, error) {
 		return nil, fmt.Errorf("streamnet: read frame header: %w", classifyTerminalError(err))
 	}
 	length := binary.BigEndian.Uint32(header[:])
-	if err := validateFrameLength64(uint64(length)); err != nil {
+	if err := validateFrameLength(uint64(length), MaxFrameLen); err != nil {
 		return nil, err
 	}
 	var payload []byte
@@ -126,53 +131,53 @@ func (c *FramedConn) readFrame() ([]byte, error) {
 // Write writes b as one complete framed payload. Concurrent calls remain
 // frame-atomic and preserve mutex acquisition order.
 func (c *FramedConn) Write(b []byte) (int, error) {
-	if err := validateFrameLength(len(b)); err != nil {
+	return c.WriteParts(b, nil)
+}
+
+// WriteParts sends the concatenation as one frame without copying either part.
+func (c *FramedConn) WriteParts(b, tail []byte) (int, error) {
+	size := uint64(len(b)) + uint64(len(tail))
+	if err := validateFrameLength(size, MaxCoreFrameLen); err != nil {
 		return 0, err
 	}
 
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 
-	var header [4]byte
-	binary.BigEndian.PutUint32(header[:], uint32(len(b)))
+	header := c.writeHeader[:]
+	binary.BigEndian.PutUint32(header, uint32(size))
+	var written int64
+	var err error
 	if vectoredConn(c.Conn) {
-		buffers := net.Buffers{header[:], b}
-		written, err := buffers.WriteTo(c.Conn)
-		if err == nil && written < int64(len(header)+len(b)) {
-			// Windows sends net.Buffers with one WSASend that may complete short.
-			written, err = finishFrame(c.Conn, header[:], b, written)
+		c.parts = [3][]byte{header, b, tail}
+		c.buffers = c.parts[:2]
+		if len(tail) > 0 {
+			c.buffers = c.parts[:]
 		}
-		if err == nil {
-			return len(b), nil
-		}
-		if written < int64(len(header)) {
-			return 0, fmt.Errorf("streamnet: write frame header: %w", classifyTerminalError(err))
-		}
-		return int(written) - len(header), fmt.Errorf("streamnet: write frame payload: %w", classifyTerminalError(err))
+		written, err = c.buffers.WriteTo(c.Conn)
+		clear(c.parts[:])
+		c.buffers = nil
 	}
-	if _, err := writeFull(c.Conn, header[:]); err != nil {
+	if err == nil && written < int64(len(header))+int64(size) {
+		// A Windows WSASend may successfully complete only part of the frame.
+		written, err = finishFrame(c.Conn, header, b, tail, written)
+	}
+	if written < int64(len(header)) {
 		return 0, fmt.Errorf("streamnet: write frame header: %w", classifyTerminalError(err))
 	}
-	n, err := writeFull(c.Conn, b)
+	n := int(written) - len(header)
 	if err != nil {
 		return n, fmt.Errorf("streamnet: write frame payload: %w", classifyTerminalError(err))
 	}
 	return n, nil
 }
 
-func validateFrameLength(length int) error {
-	if length < 0 {
-		return ErrInvalidFrameLength
-	}
-	return validateFrameLength64(uint64(length))
-}
-
-func validateFrameLength64(length uint64) error {
+func validateFrameLength(length, maximum uint64) error {
 	if length == 0 {
 		return ErrInvalidFrameLength
 	}
-	if length > MaxFrameLen {
-		return fmt.Errorf("%w: got %d bytes, maximum is %d", ErrFrameTooLarge, length, MaxFrameLen)
+	if length > maximum {
+		return fmt.Errorf("%w: got %d bytes, maximum is %d", ErrFrameTooLarge, length, maximum)
 	}
 	return nil
 }
@@ -188,18 +193,22 @@ func vectoredConn(conn net.Conn) bool {
 	}
 }
 
-// finishFrame writes whatever part of header+payload a vectored write left and
-// returns the total bytes written.
-func finishFrame(w io.Writer, header, payload []byte, written int64) (int64, error) {
-	if written < int64(len(header)) {
-		n, err := writeFull(w, header[written:])
+// finishFrame resumes a partially written frame at its absolute byte offset.
+func finishFrame(w io.Writer, header, payload, tail []byte, written int64) (int64, error) {
+	skip := written
+	for _, part := range [][]byte{header, payload, tail} {
+		if skip >= int64(len(part)) {
+			skip -= int64(len(part))
+			continue
+		}
+		n, err := writeFull(w, part[skip:])
 		written += int64(n)
 		if err != nil {
 			return written, err
 		}
+		skip = 0
 	}
-	n, err := writeFull(w, payload[written-int64(len(header)):])
-	return written + int64(n), err
+	return written, nil
 }
 
 func writeFull(w io.Writer, p []byte) (int, error) {

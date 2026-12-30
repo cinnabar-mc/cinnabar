@@ -40,6 +40,37 @@ fn fishing_hook_ownership_is_available_to_item_presentation() {
 
     assert!(store.has_fishing_hook(10));
     assert!(!store.has_fishing_hook(11));
+    store.apply(1, 2, fishing_hook(5, 50, 10));
+    store.apply(
+        1,
+        3,
+        ActorEvent::Metadata(ActorMetadataUpdateEvent {
+            dimension: 0,
+            runtime_id: 4,
+            metadata: Arc::from([ActorMetadata {
+                key: ActorDataKey::Owner.wire_value(),
+                value: ActorMetadataValue::Int(11),
+            }]),
+            properties: Arc::from([]),
+            tick: 0,
+        }),
+    );
+    assert!(store.has_fishing_hook(10));
+    assert!(store.has_fishing_hook(11));
+    store.apply(1, 4, entity(5, 51, "minecraft:bee"));
+    assert!(!store.has_fishing_hook(10));
+    store.apply(
+        1,
+        5,
+        ActorEvent::Remove(ActorRemoveEvent {
+            dimension: 0,
+            unique_id: 40,
+        }),
+    );
+    assert!(!store.has_fishing_hook(11));
+    store.apply(1, 6, fishing_hook(4, 41, 12));
+    store.reset_dimension(1, 7, 1);
+    assert!(!store.has_fishing_hook(12));
 }
 
 #[test]
@@ -145,7 +176,7 @@ fn unrelated_actors_do_not_enter_effect_views_and_block_order_is_stable() {
     assert!(store.effect_members.crystals.is_empty());
     assert!(store.effect_members.dragons.is_empty());
     assert!(store.ropes(0.5).is_empty());
-    assert!(store.crystal_beams(0.5).is_empty());
+    assert!(store.crystal_beams(0.5).next().is_none());
     for (offset, runtime) in [500, 4, 257].into_iter().enumerate() {
         store.apply(
             1,

@@ -5,7 +5,7 @@ use hashbrown::HashMap;
 use std::sync::Arc;
 
 use super::super::{
-    ActorAnimationStore, BoneTransform, RuntimeBone, SkinRenderLayer,
+    ActorAnimationStore, BoneTransform, PresentationRevision, RuntimeBone, SkinRenderLayer,
     pose::{quat_multiply, rotate_vector, total_scale, with_scale},
 };
 
@@ -19,6 +19,7 @@ const BODY_SLOT: usize = 0;
 /// tick blends these, so they are kept while the parents and both poses stay bit-identical.
 #[derive(Debug, Default)]
 struct TickLocals {
+    revision: Option<PresentationRevision>,
     parents: Vec<Option<usize>>,
     previous: Vec<BoneTransform>,
     current: Vec<BoneTransform>,
@@ -105,7 +106,7 @@ fn same_bits(left: &[BoneTransform], right: &[BoneTransform]) -> bool {
 pub struct JavaRetargetCache {
     /// By runtime id and slot: the rig's own pose, then its skin layers.
     rigs: HashMap<(u64, usize), (TickLocals, u64)>,
-    posed: Vec<Option<BoneTransform>>,
+    posed: Vec<bool>,
     output: Vec<BoneTransform>,
     targets: Vec<Option<BoneTransform>>,
     frame: u64,
@@ -123,6 +124,7 @@ impl JavaRetargetCache {
     fn retarget(
         &mut self,
         key: (u64, usize),
+        revision: PresentationRevision,
         bones: &[RuntimeBone],
         [previous, current]: [&[BoneTransform]; 2],
         alpha: f32,
@@ -134,7 +136,11 @@ impl JavaRetargetCache {
         let frame = self.frame;
         let (locals, used) = self.rigs.entry(key).or_default();
         *used = frame;
-        locals.refresh(bones, previous, current);
+        // A stored revision covers the skeleton and both endpoints, including persona layers.
+        if locals.revision != Some(revision) {
+            locals.refresh(bones, previous, current);
+            locals.revision = Some(revision);
+        }
         retarget_with(
             bones,
             [previous, current],
@@ -182,11 +188,12 @@ fn retarget_with(
     alpha: f32,
     targets: &[Option<BoneTransform>],
     locals: &[Local],
-    posed: &mut Vec<Option<BoneTransform>>,
+    posed: &mut Vec<bool>,
     output: &mut Vec<BoneTransform>,
 ) -> Option<()> {
     posed.clear();
-    posed.resize(bones.len(), None);
+    posed.resize(bones.len(), false);
+    output.resize(bones.len(), BoneTransform::default());
     let frame = Frame {
         bones,
         poses,
@@ -196,11 +203,7 @@ fn retarget_with(
         locals,
     };
     for index in 0..bones.len() {
-        frame.bone(index, posed, 0)?;
-    }
-    output.clear();
-    for bone in posed.iter() {
-        output.push((*bone)?);
+        frame.bone(index, posed, output, 0)?;
     }
     Some(())
 }
@@ -221,11 +224,12 @@ impl Frame<'_> {
     fn bone(
         &self,
         index: usize,
-        posed: &mut [Option<BoneTransform>],
+        posed: &mut [bool],
+        output: &mut [BoneTransform],
         depth: usize,
     ) -> Option<BoneTransform> {
-        if let Some(done) = posed[index] {
-            return Some(done);
+        if posed[index] {
+            return Some(output[index]);
         }
         if depth > self.bones.len() {
             return None;
@@ -238,11 +242,12 @@ impl Frame<'_> {
             (None, None) => self.local(index, None),
             (None, Some(parent)) => {
                 let local = self.local(index, Some(parent));
-                let parent = self.bone(parent, posed, depth + 1)?;
+                let parent = self.bone(parent, posed, output, depth + 1)?;
                 compose(parent, local)
             }
         };
-        posed[index] = Some(bone);
+        output[index] = bone;
+        posed[index] = true;
         Some(bone)
     }
 
@@ -293,9 +298,10 @@ impl ActorAnimationStore {
         targets: &[Option<BoneTransform>],
         cache: &'c mut JavaRetargetCache,
     ) -> Option<&'c [BoneTransform]> {
-        let state = self.rigs.get(self.runtime_to_lifetime.get(&runtime_id)?)?;
+        let (state, revision) = self.rig_with_revision(runtime_id)?;
         cache.retarget(
             (runtime_id, BODY_SLOT),
+            revision,
             state.posed_bones(),
             [&state.previous, &state.current],
             alpha.clamp(0.0, 1.0),
@@ -304,31 +310,34 @@ impl ActorAnimationStore {
     }
 
     /// The animated skin layers at `alpha`, each retargeted by the targets `targets` writes
-    /// from its skeleton's bone names and rest pose, reusing the tick transforms in `cache`.
+    /// from its skeleton's biped indices and rest pose, reusing the tick transforms in `cache`.
     pub fn retargeted_layers(
         &self,
         runtime_id: u64,
         alpha: f32,
         mut targets: impl FnMut(
-            &[Box<str>],
+            &render_model::BipedBones,
             &[BoneTransform],
             &mut Vec<Option<BoneTransform>>,
         ) -> Option<()>,
         cache: &mut JavaRetargetCache,
     ) -> Option<Vec<SkinRenderLayer>> {
-        let state = self.rigs.get(self.runtime_to_lifetime.get(&runtime_id)?)?;
+        let (state, revision) = self.rig_with_revision(runtime_id)?;
         let skeletons = state
             .skin_skeleton()
             .map_or(&[][..], |skin| &skin.prepared.layers);
+        // Evaluation emits an ordered subset when a layer fails composition.
+        let mut skeletons = skeletons.iter();
         let mut layers = Vec::with_capacity(state.skin.layers.len());
         for (index, layer) in state.skin.layers.iter().enumerate() {
-            let skeleton = skeletons.iter().find(|skeleton| skeleton.poses(layer))?;
+            let skeleton = skeletons.find(|skeleton| skeleton.poses(layer))?;
             let mut layer_targets = std::mem::take(&mut cache.targets);
-            let written = targets(&skeleton.names, &skeleton.rest, &mut layer_targets);
+            let written = targets(&skeleton.biped, &skeleton.rest, &mut layer_targets);
             let pose = written.and_then(|()| {
                 cache
                     .retarget(
                         (runtime_id, BODY_SLOT + 1 + index),
+                        revision,
                         &skeleton.bones,
                         [&layer.previous, &layer.current],
                         alpha.clamp(0.0, 1.0),

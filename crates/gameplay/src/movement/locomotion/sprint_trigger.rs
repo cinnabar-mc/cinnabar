@@ -13,6 +13,8 @@ pub(super) struct SprintIntent {
     pub started: bool,
     /// The input and the preceding tick's motion let a running sprint continue.
     pub sustained: bool,
+    /// The touch button that started the sprint is up, which also ends a swim.
+    pub released: bool,
 }
 
 /// Sprint double taps count successful simulation ticks, including catch-up ticks.
@@ -22,7 +24,6 @@ pub(super) struct SprintTrigger {
     previous_forward: bool,
     previous_sneak: bool,
     started_by_button: bool,
-    automatic_sprint: bool,
 }
 
 impl SprintTrigger {
@@ -35,15 +36,16 @@ impl SprintTrigger {
     /// Forgets how the current sprint started, as every native stop request does.
     pub(super) fn clear_latch(&mut self) {
         self.started_by_button = false;
-        self.automatic_sprint = false;
     }
 
     /// Updates the seven-tick forward latch and applies start/continuation conditions.
+    /// `flying` is the flight the tick starts with, which lets a double tap start in midair.
     pub(super) fn select(
         &mut self,
         was_sprinting: bool,
         previous_feet: Option<Vec3>,
         intent: ModeIntent,
+        flying: bool,
         observed: ModeObservation,
     ) -> SprintIntent {
         // Only sprint admission sees the direction projection; physics and wire axes stay intact.
@@ -56,7 +58,12 @@ impl SprintTrigger {
         } else {
             observed
         };
-        self.double_tap_ticks = self.double_tap_ticks.saturating_sub(1);
+        // Item slowdown clears the first tap before the reduced forward input looks like key-up.
+        self.double_tap_ticks = if intent.sprint_start_blocked {
+            0
+        } else {
+            self.double_tap_ticks.saturating_sub(1)
+        };
         let forward = observed.move_forward >= SPRINT_THRESHOLD;
         let admission = forward
             && !intent.sprint_blocked
@@ -67,7 +74,7 @@ impl SprintTrigger {
         if !was_sprinting
             && admission
             && !observed.sprint_down
-            && (observed.on_ground || observed.in_water || intent.can_fly || intent.spectator)
+            && (observed.on_ground || observed.in_water || flying)
             && !self.previous_forward
             && !self.previous_sneak
         {
@@ -82,19 +89,23 @@ impl SprintTrigger {
         let started = !was_sprinting && start;
         if started {
             self.started_by_button = observed.sprint_down;
-            self.automatic_sprint = double_tap;
         }
-        let touch_release = observed.input_mode == protocol::PlayerInputMode::Touch
+        let released = (was_sprinting || start)
+            && observed.input_mode == protocol::PlayerInputMode::Touch
             && self.started_by_button
             && !observed.sprint_down;
-        let continuing =
-            was_sprinting && (observed.sprinting || observed.sprint_down || self.automatic_sprint);
-        let sustained = (continuing || start)
+        // A sprint that is on needs no request to go on, so a control released and pressed again
+        // between two ticks does not end it.
+        let sustained = (was_sprinting || start)
             && !intent.stop_sprinting
             && !intent.sprint_blocked
-            && !touch_release
+            && !released
             && can_sprint(was_sprinting, previous_feet, observed);
-        SprintIntent { started, sustained }
+        SprintIntent {
+            started,
+            sustained,
+            released,
+        }
     }
 }
 
@@ -156,8 +167,13 @@ mod tests {
         intent: ModeIntent,
         observed: ModeObservation,
     ) -> bool {
-        let SprintIntent { sustained, .. } =
-            trigger.select(was_sprinting, previous, intent, observed);
+        let SprintIntent { sustained, .. } = trigger.select(
+            was_sprinting,
+            previous,
+            intent,
+            intent.flight.is_flying(),
+            observed,
+        );
         if !sustained {
             trigger.clear_latch();
         }
@@ -239,7 +255,7 @@ mod tests {
                 expected
             );
         }
-        for (grounded, water, can_fly, expected) in [
+        for (grounded, water, flying, expected) in [
             (false, false, false, false),
             (true, false, false, true),
             (false, true, false, true),
@@ -251,7 +267,8 @@ mod tests {
             observed.on_ground = grounded;
             observed.in_water = water;
             let intent = ModeIntent {
-                can_fly,
+                can_fly: true,
+                flight: client_world::game_mode_capabilities::FlightAuthority::Mutable(flying),
                 ..Default::default()
             };
             assert!(!select(&mut trigger, false, None, intent, observed));

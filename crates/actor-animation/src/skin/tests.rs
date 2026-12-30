@@ -93,9 +93,17 @@ fn strip_using_the_player_model_samples_one_frame_of_the_body_texture() {
         rgba8: vec![255; 32 * 64 * 4].into(),
     }]
     .into();
-    let body = prepared_model(&mut store, source);
     let actor = super::super::tests::actor_with_metadata(HashMap::new());
-    let rig = store.get(actor.runtime_id).unwrap();
+    let runtime_id = actor.runtime_id;
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(runtime_id, actor)]);
+    warm_source(&mut store, &source);
+    store.advance_tick(&actors, None, None, true, true, |_| ActorTickContext {
+        skin_geometry: Some(Arc::clone(&source)),
+        ..ActorTickContext::default()
+    });
+    let rig = store.get(runtime_id).unwrap();
+    let body = rig.skin_geometry.unwrap();
     let [layer] = rig.skin_layers else {
         panic!("missing animated body")
     };
@@ -283,6 +291,7 @@ fn legacy_attack_targets_preserve_custom_skin_and_persona_geometry() {
         anim_tick: 0,
         anim_time: None,
         swell_amount: None,
+        frame: None,
         presentation_alpha: None,
         query_history: None,
         life_tick: 0,
@@ -297,6 +306,15 @@ fn legacy_attack_targets_preserve_custom_skin_and_persona_geometry() {
     assert_eq!(layers.len(), 1);
     let layer = &prepared.layers[0];
     let baseline = compose_pose(&layer.bones, &[]).unwrap();
+    let drivers = &state.skin_skeleton().unwrap().layer_drivers[0];
+    let mapped: Vec<_> = drivers
+        .iter()
+        .map(|driver| driver.map(|index| local[index]).unwrap_or_default())
+        .collect();
+    assert_eq!(
+        layers[0].current.as_ref(),
+        compose_pose(&layer.bones, &mapped).unwrap()
+    );
     assert_custom_attack(&layers[0].current, &baseline, &layer.names);
     assert_eq!(layers[0].previous, layers[0].current);
 }

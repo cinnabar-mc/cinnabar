@@ -323,6 +323,36 @@ fn player_motion(world: &World) -> Option<Value> {
     }))
 }
 
+/// Reports the session's admitted resource pack stack and live game definitions.
+/// A pack's ID, version and subpack identify its layer without establishing archive provenance.
+fn packs(world: &World) -> Option<Value> {
+    let stream = world.get_resource::<ClientWorld>()?.stream()?;
+    let (server, inputs) = world
+        .get_resource::<crate::runtime::network::PackReload>()?
+        .server_packs()?;
+    let resource_packs = server.packs().iter().map(|pack| json!({
+        "id": pack.pack_id().to_string(), "version": pack.version(), "subpack": pack.sub_pack_name(),
+    })).collect::<Vec<_>>();
+    let player = world.get_resource::<client_state::PlayerRuntime>()?;
+    let ledger = world
+        .get_resource::<UiRuntimeResource>()?
+        .inventory_ledger(player);
+    let custom_items = ledger
+        .negotiated_item_registry()
+        .into_iter()
+        .flat_map(|entries| entries.values())
+        .filter(|entry| !entry.identifier.starts_with("minecraft:"))
+        .count();
+    Some(json!({
+        "resource_packs": resource_packs,
+        "rejected_resource_packs": server.rejections().len(),
+        "custom_blocks": inputs.blocks.blocks.len(),
+        "custom_items": custom_items,
+        "synced_actor_property_schemas": stream.authority().synced_property_schema_count(),
+        "experiments": inputs.experiments.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
+    }))
+}
+
 pub(super) fn snapshot(world: &World) -> Value {
     let view = world.get_resource::<LocalViewPose>();
     let stream = world.resource::<ClientWorld>().stream();
@@ -445,6 +475,7 @@ pub(super) fn snapshot(world: &World) -> Value {
         "frame_count": world.get_resource::<bevy::diagnostic::FrameCount>().map(|count| count.0),
     });
     // Keep added diagnostics outside the large snapshot macro's expansion budget.
+    snapshot["packs"] = packs(world).unwrap_or(Value::Null);
     snapshot["placement_frames"] = json!(
         world
             .get_resource::<client_interaction::block_use::BlockUseRuntime>()
@@ -497,13 +528,14 @@ fn aim_forward(view: &LocalViewPose) -> [f32; 3] {
     bedrock_forward(yaw, pitch)
 }
 
-/// The HUD text a scripted test reads: the latest title and subtitle, and the
-/// action bar until its title timing ends or it is cleared, then null. A pack
-/// that keeps the action bar drawn longer than that timing is not reflected.
+/// The HUD text a scripted test reads: the title and subtitle until they are
+/// cleared, then empty, and the action bar until its title timing ends or it is
+/// cleared, then null. A pack that keeps the action bar drawn longer than that
+/// timing, or still binds a cleared title's text, is not reflected.
 fn hud_snapshot(hud: &ui::HudStore) -> Value {
     json!({
-        "title": hud.title_text(),
-        "subtitle": hud.subtitle_text(),
+        "title": hud.title_request().map_or("", |title| title.text.as_ref()),
+        "subtitle": hud.subtitle_request().map_or("", |subtitle| subtitle.text.as_ref()),
         "action_bar": hud.actionbar().map(|bar| bar.text.as_ref()),
     })
 }
@@ -669,6 +701,24 @@ mod hud_snapshot_tests {
     use std::sync::Arc;
 
     use super::hud_snapshot;
+
+    /// Titles are reported past their fade, but not past a clear, whose text
+    /// only pack bindings still read.
+    #[test]
+    fn titles_are_reported_until_they_are_cleared() {
+        let mut hud = ui::HudStore::default();
+        hud.set_title(Arc::from("Round 1"), 1, 0);
+        hud.set_subtitle(Arc::from("Fight"), 2, 0);
+        hud.expire(60_000);
+        assert!(hud.title().is_none());
+        assert_eq!(hud_snapshot(&hud)["title"], "Round 1");
+        assert_eq!(hud_snapshot(&hud)["subtitle"], "Fight");
+
+        hud.clear_titles();
+        assert_eq!(hud.title_text(), "Round 1");
+        assert_eq!(hud_snapshot(&hud)["title"], "");
+        assert_eq!(hud_snapshot(&hud)["subtitle"], "");
+    }
 
     /// The action bar is reported until its title timing ends, then as null.
     #[test]

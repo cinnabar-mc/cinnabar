@@ -4,13 +4,13 @@ use std::{collections::VecDeque, sync::Arc};
 
 use super::{
     atlas::Placement,
-    def::{Direction, EffectDef, Lifetime, Rate, Shape},
+    def::{Direction, EffectDef, EmitterDef, Lifetime, Rate, Shape, TextureSource},
     event_budget::EventBudget,
     molang::{
         Program, Queries, Rng, V_EMITTER_AGE, V_EMITTER_LIFETIME, V_EMITTER_RANDOM, V_PARTICLE_AGE,
-        V_PARTICLE_LIFETIME, V_PARTICLE_RANDOM,
+        V_PARTICLE_LIFETIME, V_PARTICLE_RANDOM, Variables,
     },
-    particle::{Particle, offset_exact},
+    particle::{Particle, ParticleVars, offset_exact},
 };
 
 mod events;
@@ -22,6 +22,21 @@ pub(super) use events::EventSource;
 mod lifetime_tests;
 #[cfg(test)]
 mod placement_tests;
+
+// Expand every alias from one coordinate/size pair, preserving append order.
+macro_rules! tile_variable_names {
+    ($($coordinate:literal, $size:literal);* $(;)?) => {
+        [$([concat!($coordinate, ".u"), concat!($coordinate, ".v"),
+            concat!($size, ".u"), concat!($size, ".v")]),*]
+    };
+}
+const TILE_VARIABLE_NAMES: [[&str; 4]; 5] = tile_variable_names! {
+    "emitter_texture_coordinate", "emitter_texture_size";
+    "emittertexturecoord", "emittertexturesize";
+    "dig_particle_texture_coordinate", "dig_particle_texture_size";
+    "ground_particle_texture_coordinate", "ground_particle_texture_size";
+    "surface_particle_texture_coordinate", "surface_particle_texture_size";
+};
 
 /// Pixels for one dynamic terrain tile.
 #[derive(Clone, Debug)]
@@ -50,6 +65,7 @@ pub struct SpawnRequest {
     /// Compiled controller initialization, run once after the emitter has its own context.
     pub initialization: Option<Arc<crate::actor::ActorInitialization>>,
     pub tile: Option<TileRequest>,
+    /// World-space velocity of the particle that triggered this spawn.
     pub inherit_velocity: Option<[f32; 3]>,
     /// Emit exactly this many particles from a manual-rate emitter.
     pub manual_count: Option<u32>,
@@ -75,8 +91,8 @@ pub struct Outputs {
 }
 
 pub const MAX_SPAWN_DEPTH: u8 = 4;
-const MAX_INSTANT_PARTICLES: f32 = 1000.0;
-const MAX_PARTICLES_PER_BURST: f32 = 512.0;
+const MAX_AUTOMATIC_PARTICLES: f32 = 1000.0;
+const MAX_MANUAL_PARTICLES: f32 = 2000.0;
 
 pub struct Emitter {
     pub id: u64,
@@ -104,14 +120,7 @@ pub struct Emitter {
     manual_pending: u32,
     /// Native biome-tinted effects share a manual emitter for each effect/RGBA8 pair.
     pub(super) biome_tinted_key: Option<[u8; 4]>,
-}
-
-fn set_var(vars: &mut Vec<f32>, slot: u16, value: f32) {
-    let slot = slot as usize;
-    if slot >= vars.len() {
-        vars.resize(slot + 1, f32::NAN);
-    }
-    vars[slot] = value;
+    pub(super) tick_source: Option<(u64, u64)>,
 }
 
 pub(super) fn transform(basis: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
@@ -121,6 +130,31 @@ pub(super) fn transform(basis: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
 pub(super) fn normalized(v: [f32; 3]) -> Option<[f32; 3]> {
     let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     (length > 1e-6).then(|| v.map(|c| c / length))
+}
+
+impl EmitterDef {
+    /// Position-only attachments follow translations without turning the particle.
+    pub(super) fn world_offset(&self, basis: &[[f32; 3]; 3], offset: [f32; 3]) -> [f32; 3] {
+        if self.local_rotation {
+            transform(basis, offset)
+        } else {
+            offset
+        }
+    }
+
+    /// A rotating particle carries its velocity in the same frame as its position.
+    pub(super) fn uses_local_velocity(&self) -> bool {
+        self.local_rotation || self.local_velocity
+    }
+
+    /// Returns the motion seen by world-space events and billboards.
+    pub(super) fn world_velocity(&self, basis: &[[f32; 3]; 3], velocity: [f32; 3]) -> [f32; 3] {
+        if self.uses_local_velocity() {
+            transform(basis, velocity)
+        } else {
+            velocity
+        }
+    }
 }
 
 impl Emitter {
@@ -135,12 +169,25 @@ impl Emitter {
         let mut vars = vec![f32::NAN; def.interner.len()];
         for (name, value) in &request.variables {
             if let Some(slot) = def.interner.get(name) {
-                set_var(&mut vars, slot, *value);
+                vars.set(slot, *value);
+            }
+        }
+        // Tile aliases override caller variables before the creation expression runs.
+        if request.tile.is_some()
+            && matches!(def.texture, TextureSource::Terrain | TextureSource::Items)
+        {
+            let uv = texture.normalized();
+            for names in TILE_VARIABLE_NAMES {
+                for (name, value) in names.into_iter().zip(uv) {
+                    if let Some(slot) = def.interner.get(name) {
+                        vars.set(slot, value);
+                    }
+                }
             }
         }
         for index in 0..4u16 {
             let value = rng.unit();
-            set_var(&mut vars, V_EMITTER_RANDOM + index, value);
+            vars.set(V_EMITTER_RANDOM + index, value);
         }
         let mut queries = request.queries.clone();
         queries.frame_alpha = 1.0;
@@ -155,8 +202,8 @@ impl Emitter {
             ),
             Lifetime::Expression { .. } => (f32::INFINITY, 0.0),
         };
-        set_var(&mut vars, V_EMITTER_LIFETIME, active_time);
-        set_var(&mut vars, V_EMITTER_AGE, 0.0);
+        vars.set(V_EMITTER_LIFETIME, active_time);
+        vars.set(V_EMITTER_AGE, 0.0);
         if let Some(initialization) = &request.initialization {
             queries.frame_alpha = request.queries.frame_alpha;
             initialization.apply(&def.interner, &mut vars, &mut rng, &queries);
@@ -174,21 +221,32 @@ impl Emitter {
         if let Some(attachment) = &mut actor_attachment {
             attachment.require(def.interner.actor_queries());
         }
+        let basis = request
+            .basis
+            .unwrap_or(glam::Mat3::IDENTITY.to_cols_array_2d());
+        // Combine both velocities in the child's simulation space. Locator axes can carry
+        // scale, so transposing the basis would change the speed inherited from the parent.
+        let inherit_velocity = match request.inherit_velocity {
+            Some(world) if def.emitter.uses_local_velocity() => {
+                (glam::Mat3::from_cols_array_2d(&basis).inverse_or_zero() * glam::Vec3::from(world))
+                    .to_array()
+            }
+            Some(world) => world,
+            None => [0.; 3],
+        };
         Self {
             id,
             def,
             texture,
             pos,
             remainder: request.position_remainder,
-            basis: request
-                .basis
-                .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+            basis,
             age: 0.0,
             vars,
             rng,
             queries,
             particles: VecDeque::new(),
-            inherit_velocity: request.inherit_velocity.unwrap_or([0.0; 3]),
+            inherit_velocity,
             depth: request.depth,
             done: false,
             bound: request.bound,
@@ -200,6 +258,7 @@ impl Emitter {
             accum: 0.0,
             manual_pending: request.manual_count.unwrap_or(1),
             biome_tinted_key: None,
+            tick_source: None,
         }
     }
 
@@ -219,7 +278,7 @@ impl Emitter {
     /// Advances the emitter clock, lifetime and spawning by `dt` seconds.
     pub fn advance(&mut self, dt: f32, output: &mut Outputs, live_budget: usize) {
         self.age += dt;
-        set_var(&mut self.vars, V_EMITTER_AGE, self.age);
+        self.vars.set(V_EMITTER_AGE, self.age);
         let def = Arc::clone(&self.def);
         if let Some(per_update) = &def.emitter.per_update {
             self.eval(per_update);
@@ -254,22 +313,22 @@ impl Emitter {
         match &def.emitter.rate {
             Rate::Instant { count } => {
                 if starting {
-                    to_spawn = self.eval(count).clamp(0.0, MAX_INSTANT_PARTICLES);
+                    to_spawn = self.eval(count).clamp(0.0, MAX_AUTOMATIC_PARTICLES);
                 }
             }
             Rate::Steady { per_second, max } => {
                 if active {
-                    let max = self.eval(max).clamp(0.0, MAX_PARTICLES_PER_BURST);
+                    let max = self.eval(max).clamp(0.0, MAX_AUTOMATIC_PARTICLES);
                     self.accum += self.eval(per_second).max(0.0) * dt;
                     let room = (max - self.particles.len() as f32).max(0.0);
                     to_spawn = self.accum.floor().min(room);
-                    self.accum -= to_spawn;
-                    self.accum = self.accum.min(1.0);
+                    // Capacity drops whole attempts. Only the fractional interval carries over.
+                    self.accum = self.accum.fract();
                 }
             }
             Rate::Manual { max } => {
                 if active {
-                    let max = self.eval(max).clamp(0.0, MAX_PARTICLES_PER_BURST);
+                    let max = self.eval(max).clamp(0.0, MAX_MANUAL_PARTICLES);
                     let room = (max - self.particles.len() as f32).max(0.0);
                     to_spawn = (self.manual_pending as f32).min(room);
                     self.manual_pending = 0;
@@ -300,18 +359,18 @@ impl Emitter {
         }
     }
 
-    fn eval3(&mut self, vars: &mut Vec<f32>, programs: &[Program; 3]) -> [f32; 3] {
+    fn eval3(&mut self, vars: &mut ParticleVars, programs: &[Program; 3]) -> [f32; 3] {
         std::array::from_fn(|i| programs[i].eval(vars, &mut self.rng, &self.queries))
     }
 
     fn spawn_particle(&mut self, output: &mut Outputs) {
         let def = Arc::clone(&self.def);
-        let mut vars = self.vars.clone();
+        let mut vars = ParticleVars::copy_from(&self.vars);
         for index in 0..4u16 {
             let value = self.rng.unit();
-            set_var(&mut vars, V_PARTICLE_RANDOM + index, value);
+            vars.set(V_PARTICLE_RANDOM + index, value);
         }
-        set_var(&mut vars, V_PARTICLE_AGE, 0.0);
+        vars.set(V_PARTICLE_AGE, 0.0);
         let lifetime = def
             .particle
             .max_lifetime
@@ -320,16 +379,17 @@ impl Emitter {
                 program.eval(&mut vars, &mut self.rng, &self.queries)
             })
             .max(1e-3);
-        set_var(&mut vars, V_PARTICLE_LIFETIME, lifetime);
+        vars.set(V_PARTICLE_LIFETIME, lifetime);
 
         let (offset, direction) = self.sample_shape(&mut vars);
-        let offset = if def.emitter.local_position {
+        // Position-only particles keep the orientation the shape had at emission.
+        let offset = if def.emitter.local_rotation {
             offset
         } else {
             transform(&self.basis, offset)
         };
         // Local-space velocity stays in the emitter frame and is rotated as the particle moves.
-        let local_velocity = def.emitter.local_velocity;
+        let local_velocity = def.emitter.uses_local_velocity();
         let direction = if local_velocity {
             direction
         } else {
@@ -377,7 +437,7 @@ impl Emitter {
         let source = EventSource {
             position,
             remainder,
-            velocity,
+            velocity: def.emitter.world_velocity(&self.basis, velocity),
         };
         for (index, event) in def.particle.creation_events.iter().enumerate() {
             if !self.run_event(event, source, output) {
@@ -407,7 +467,7 @@ impl Emitter {
     pub fn world_position(&self, index: usize) -> ([f32; 3], [f32; 3]) {
         let particle = &self.particles[index];
         if self.def.emitter.local_position {
-            let offset = transform(&self.basis, particle.pos);
+            let offset = self.def.emitter.world_offset(&self.basis, particle.pos);
             offset_exact(self.pos, self.remainder, offset)
         } else {
             (particle.pos, particle.remainder)
@@ -421,7 +481,7 @@ impl Emitter {
         self.basis = basis;
     }
 
-    fn sample_shape(&mut self, vars: &mut Vec<f32>) -> ([f32; 3], [f32; 3]) {
+    fn sample_shape(&mut self, vars: &mut ParticleVars) -> ([f32; 3], [f32; 3]) {
         let def = Arc::clone(&self.def);
         let shape = &def.emitter.shape;
         let base = self.eval3(vars, &shape.common.offset);
@@ -442,7 +502,7 @@ impl Emitter {
                 (self.sample_box(half, shape.common.surface_only), None)
             }
             Shape::EntityAabb => {
-                let dimension = |vars: &Vec<f32>, name: &str, default: f32| {
+                let dimension = |vars: &[f32], name: &str, default: f32| {
                     def.interner
                         .get(name)
                         .and_then(|slot| vars.get(slot as usize).copied())
@@ -607,26 +667,44 @@ mod tests {
     }
 
     #[test]
-    fn steady_rate_retains_its_existing_particle_limit() {
+    fn full_steady_emitter_does_not_bank_missed_emissions() {
         let json = INSTANT.replace(
             r#""minecraft:emitter_rate_instant":{"num_particles":5}"#,
-            r#""minecraft:emitter_rate_steady":{"spawn_rate":20000,"max_particles":1000}"#,
+            r#""minecraft:emitter_rate_steady":{"spawn_rate":8,"max_particles":1}"#,
         );
         let mut e = emitter(&json, 3);
-        e.advance(0.05, &mut Outputs::default(), 2000);
-        assert_eq!(e.particles.len(), MAX_PARTICLES_PER_BURST as usize);
+        let mut out = Outputs::default();
+        e.advance(0.125, &mut out, 10);
+        e.advance(0.1875, &mut out, 10);
+        assert_eq!(e.particles.len(), 1);
+        e.particles.clear();
+        e.advance(0.03125, &mut out, 10);
+        assert!(e.particles.is_empty());
+        e.advance(0.03125, &mut out, 10);
+        assert_eq!(e.particles.len(), 1);
     }
 
     #[test]
-    fn manual_rate_retains_its_existing_particle_limit() {
+    fn steady_rate_honors_authored_counts_up_to_one_thousand() {
         let json = INSTANT.replace(
             r#""minecraft:emitter_rate_instant":{"num_particles":5}"#,
-            r#""minecraft:emitter_rate_manual":{"max_particles":1000}"#,
+            r#""minecraft:emitter_rate_steady":{"spawn_rate":40000,"max_particles":3000}"#,
         );
         let mut e = emitter(&json, 3);
-        e.manual_pending = 1000;
-        e.advance(0.05, &mut Outputs::default(), 2000);
-        assert_eq!(e.particles.len(), MAX_PARTICLES_PER_BURST as usize);
+        e.advance(0.05, &mut Outputs::default(), 3000);
+        assert_eq!(e.particles.len(), 1000);
+    }
+
+    #[test]
+    fn manual_rate_allows_up_to_two_thousand_particles() {
+        let json = INSTANT.replace(
+            r#""minecraft:emitter_rate_instant":{"num_particles":5}"#,
+            r#""minecraft:emitter_rate_manual":{"max_particles":3000}"#,
+        );
+        let mut e = emitter(&json, 3);
+        e.manual_pending = 3000;
+        e.advance(0.05, &mut Outputs::default(), 3000);
+        assert_eq!(e.particles.len(), 2000);
     }
 
     #[test]

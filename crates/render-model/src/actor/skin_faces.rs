@@ -1,4 +1,4 @@
-//! Sorts a model's faces by the alpha of the skin they show, so a renderer can draw wholly
+//! Sorts a model's faces by the alpha of the texture they show, so a renderer can draw wholly
 //! opaque faces without an alpha test and leave out faces nothing shows on.
 
 use std::{collections::HashMap, ops::Range};
@@ -7,7 +7,7 @@ use glam::Vec3;
 
 use super::{ActorRigVertex, ONE_SIDED_BACK_UV, geometry::triangle_normal};
 
-/// Vertex indices of a model's visible faces under one skin, in the model's order. Faces whose
+/// Vertex indices of a model's visible faces under one texture, in the model's order. Faces whose
 /// texels are all fully transparent are in neither list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SkinFaces {
@@ -22,14 +22,25 @@ impl SkinFaces {
     /// Holds for the texture coordinates as stored, so not under a UV animation.
     #[must_use]
     pub fn sort(vertices: &[ActorRigVertex], texels: &[u8]) -> Option<Self> {
-        let side = (texels.len() / 4).isqrt();
-        if side == 0 || side * side * 4 != texels.len() {
+        let side = u16::try_from((texels.len() / 4).isqrt()).ok()?;
+        Self::sort_rgba8(vertices, texels, [side; 2])
+    }
+
+    /// Sorts against one unanimated texture layer, including rectangular equipment sheets.
+    #[must_use]
+    pub fn sort_rgba8(
+        vertices: &[ActorRigVertex],
+        texels: &[u8],
+        dimensions: [u16; 2],
+    ) -> Option<Self> {
+        let [width, height] = dimensions.map(usize::from);
+        if width == 0 || height == 0 || (width * height).checked_mul(4)? != texels.len() {
             return None;
         }
         let (triangles, []) = vertices.as_chunks::<3>() else {
             return None;
         };
-        let alpha = AlphaCounts::new(texels, side);
+        let alpha = AlphaCounts::new(texels, width, height);
         let mut cutouts = CutoutCorners::default();
         let mut faces = Self::default();
         for (index, triangle) in triangles.iter().enumerate() {
@@ -58,15 +69,15 @@ enum Coverage {
 /// Opaque and visible texels above and left of each texel corner, so counting any rectangle
 /// costs four reads however large the skin is.
 struct AlphaCounts {
-    side: usize,
+    dimensions: [usize; 2],
     counts: Vec<[u32; 2]>,
 }
 
 impl AlphaCounts {
-    fn new(texels: &[u8], side: usize) -> Self {
-        let stride = side + 1;
-        let mut counts = vec![[0; 2]; stride * stride];
-        for (y, row) in texels.chunks_exact(side * 4).enumerate() {
+    fn new(texels: &[u8], width: usize, height: usize) -> Self {
+        let stride = width + 1;
+        let mut counts = vec![[0; 2]; stride * (height + 1)];
+        for (y, row) in texels.chunks_exact(width * 4).enumerate() {
             let mut left = [0; 2];
             for (x, texel) in row.as_chunks::<4>().0.iter().enumerate() {
                 left[0] += u32::from(texel[3] == u8::MAX);
@@ -75,7 +86,10 @@ impl AlphaCounts {
                 counts[(y + 1) * stride + x + 1] = [above[0] + left[0], above[1] + left[1]];
             }
         }
-        Self { side, counts }
+        Self {
+            dimensions: [width, height],
+            counts,
+        }
     }
 
     /// Coverage of both sides of a triangle; the shaders discard the back of a one-sided plane.
@@ -100,13 +114,13 @@ impl AlphaCounts {
     /// Coverage of every texel a triangle with these coordinates touches, bounded as the actor
     /// shader bounds a face's chart.
     fn chart(&self, uvs: [[f32; 2]; 3]) -> Coverage {
-        let [columns, rows] = [0, 1].map(|axis| self.touched(uvs.map(|uv| uv[axis])));
+        let [columns, rows] =
+            [0, 1].map(|axis| Self::touched(uvs.map(|uv| uv[axis]), self.dimensions[axis]));
         let area = (columns.len() * rows.len()) as u32;
         let count = |kind: usize| {
-            let at = |x: usize, y: usize| self.counts[y * (self.side + 1) + x][kind];
-            at(columns.end, rows.end) + at(columns.start, rows.start)
-                - at(columns.start, rows.end)
-                - at(columns.end, rows.start)
+            let at = |x: usize, y: usize| self.counts[y * (self.dimensions[0] + 1) + x][kind];
+            let through = |y| at(columns.end, y) - at(columns.start, y);
+            through(rows.end) - through(rows.start)
         };
         if count(1) == 0 {
             Coverage::Empty
@@ -118,12 +132,12 @@ impl AlphaCounts {
     }
 
     /// Texels along one axis between the lowest and highest coordinate, at least one.
-    fn touched(&self, coordinates: [f32; 3]) -> Range<usize> {
-        let texels = coordinates.map(|value| value.clamp(0.0, 1.0) * self.side as f32);
+    fn touched(coordinates: [f32; 3], side: usize) -> Range<usize> {
+        let texels = coordinates.map(|value| value.clamp(0.0, 1.0) * side as f32);
         let low = texels.into_iter().fold(f32::INFINITY, f32::min);
         let high = texels.into_iter().fold(0.0, f32::max);
-        let first = (low.floor() as usize).min(self.side - 1);
-        first..(high.ceil() as usize).clamp(first + 1, self.side)
+        let first = (low.floor() as usize).min(side - 1);
+        first..(high.ceil() as usize).clamp(first + 1, side)
     }
 }
 

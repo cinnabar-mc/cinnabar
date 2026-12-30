@@ -93,36 +93,46 @@ pub fn prepare_environment(
     }
 }
 
-/// Collects fog definitions before biome routes while preserving pack priority.
-fn environment_files(view: &LayeredPackView) -> Vec<(String, Box<[u8]>)> {
-    let mut files = layered_json(view, "fogs/");
-    files.extend(layered_json(view, "biomes/"));
-    files
+/// Stream definitions before routes so lower layers can't exhaust a file list before overrides.
+fn environment_files(view: &LayeredPackView) -> impl Iterator<Item = (&str, Arc<[u8]>)> {
+    ["fogs/", "biomes/"]
+        .into_iter()
+        .flat_map(move |prefix| json_files(view, prefix))
 }
 
-/// Reads bounded JSON layers, allowing the higher pack to replace a named definition.
-fn layered_json(view: &LayeredPackView, prefix: &str) -> Vec<(String, Box<[u8]>)> {
-    let mut result = Vec::new();
-    let mut total = 0;
-    for pack in view.layers() {
-        for path in pack
-            .files_under(prefix)
-            .iter()
+/// Streams shared documents in layer and path order, including repeated paths across layers.
+fn json_files<'a>(
+    view: &'a LayeredPackView,
+    prefix: &'a str,
+) -> impl Iterator<Item = (&'a str, Arc<[u8]>)> {
+    // An empty stack has no PackLayer to record the lookup.
+    view.track_directory(prefix);
+    view.layers().flat_map(move |pack| {
+        pack.files_under(prefix)
+            .into_vec()
+            .into_iter()
             .filter(|path| path.ends_with(".json"))
-        {
-            let Some(bytes) = pack.read_file(path).ok().flatten() else {
-                continue;
-            };
-            total += bytes.len();
-            if total > resource_pack::MAX_WINNING_BYTES
-                || result.len() >= resource_pack::MAX_WINNING_FILES
-            {
-                return result;
-            }
-            result.push(((*path).to_owned(), bytes));
-        }
-    }
-    result
+            .filter_map(move |path| Some((path, pack.read_shared(path).ok()??)))
+    })
+}
+
+/// Bounds the source bytes parsed for one family without limiting the number of documents.
+fn layered_json<'a>(
+    view: &'a LayeredPackView,
+    prefix: &'a str,
+) -> impl Iterator<Item = (&'a str, Arc<[u8]>)> {
+    bounded_json(json_files(view, prefix))
+}
+
+/// Charges source bytes as the caller visits each document.
+fn bounded_json<'a>(
+    files: impl Iterator<Item = (&'a str, Arc<[u8]>)>,
+) -> impl Iterator<Item = (&'a str, Arc<[u8]>)> {
+    let mut total = 0usize;
+    files.take_while(move |(_, bytes)| {
+        total = total.saturating_add(bytes.len());
+        total <= resource_pack::MAX_WINNING_BYTES
+    })
 }
 
 /// Applies client-biome components only when their fog route resolves, retaining absent values.
@@ -135,24 +145,8 @@ fn overlay_biome_profile(
     let Some(identifier) = biome["description"]["identifier"].as_str() else {
         return;
     };
-    if identifier.is_empty() || identifier.len() > assets::MAX_ENVIRONMENT_IDENTIFIER_BYTES {
+    let Some(mut profile) = biome_profile(profiles, identifier) else {
         return;
-    }
-    let mut profile = match profiles.get(identifier) {
-        Some(profile) => profile.clone(),
-        None => {
-            if profiles.len() >= assets::MAX_ENVIRONMENT_PROFILES {
-                return;
-            }
-            let Some(mut fallback) = profiles
-                .get(assets::facts::dimension_fallback_biome(0).expect("pinned overworld biome"))
-                .cloned()
-            else {
-                return;
-            };
-            fallback.biome_identifier = identifier.into();
-            fallback
-        }
     };
     let components = &biome["components"];
     for (key, field, target) in [
@@ -190,6 +184,27 @@ fn overlay_biome_profile(
         return;
     }
     profiles.insert(identifier.into(), profile);
+}
+
+/// New biome names start with the overworld fallback's visual components.
+fn biome_profile(
+    profiles: &BTreeMap<Box<str>, BiomeVisualProfile>,
+    identifier: &str,
+) -> Option<BiomeVisualProfile> {
+    if identifier.is_empty() || identifier.len() > assets::MAX_ENVIRONMENT_IDENTIFIER_BYTES {
+        return None;
+    }
+    if let Some(profile) = profiles.get(identifier) {
+        return Some(profile.clone());
+    }
+    if profiles.len() >= assets::MAX_ENVIRONMENT_PROFILES {
+        return None;
+    }
+    let mut fallback = profiles
+        .get(assets::facts::dimension_fallback_biome(0)?)?
+        .clone();
+    fallback.biome_identifier = identifier.into();
+    Some(fallback)
 }
 
 #[cfg(test)]

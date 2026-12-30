@@ -67,18 +67,13 @@ pub fn with_ui_pages(
     let dynamic_start = textures.dynamic_start();
     let first = u16::try_from(dynamic_start).map_err(|_| PaintError::InvalidFontTexture)?;
     let mut pages = textures.pages()[..dynamic_start].to_vec();
-    let added = ui_pages.len();
     pages.extend(ui_pages);
-    pages.extend_from_slice(&textures.pages()[dynamic_start..]);
     let mut source = Sha256::new();
     source.update(b"ui-json-carrier-v1");
     source.update(textures.static_identity());
     source.update(assets.source_manifest_sha256());
-    let textures = UiRenderTextureArray::with_source_identity(
-        pages,
-        dynamic_start + added,
-        source.finalize().into(),
-    )
-    .map_err(|_| PaintError::InvalidFontTexture)?;
+    let textures = textures
+        .replace_static(pages, source.finalize().into())
+        .map_err(|_| PaintError::InvalidFontTexture)?;
     Ok((textures, first))
 }

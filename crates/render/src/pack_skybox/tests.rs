@@ -21,6 +21,7 @@ fn texture(gpu: &Gpu, width: u32, height: u32, pixels: &[u8]) -> wgpu::TextureVi
                 dimension: wgpu::TextureDimension::D2,
                 format: crate::atmosphere_render::textures::SKYBOX_TEXTURE_FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
@@ -307,6 +308,60 @@ fn draw_cube_view(
             ..Default::default()
         },
     )
+}
+
+#[test]
+fn turning_to_each_numbered_face_preserves_all_four_image_corners() {
+    use bevy::math::{Quat, Vec3};
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    let Some(gpu) = Gpu::for_fixture("pack skybox face orientation") else {
+        return;
+    };
+    let corners = |face: usize| {
+        let id = 30 * (face as u8 + 1);
+        [
+            [id, 0, 0, 255],
+            [id, 255, 0, 255],
+            [id, 0, 255, 255],
+            [id, 255, 255, 255],
+        ]
+    };
+    let images = std::array::from_fn(|face| texture(&gpu, 2, 2, corners(face).as_flattened()));
+    // North, east, south, west, then pitch up and down from north.
+    let rotations = [
+        Quat::IDENTITY,
+        Quat::from_rotation_y(-FRAC_PI_2),
+        Quat::from_rotation_y(PI),
+        Quat::from_rotation_y(FRAC_PI_2),
+        Quat::from_rotation_x(FRAC_PI_2),
+        Quat::from_rotation_x(-FRAC_PI_2),
+    ];
+    for (face, rotation) in rotations.into_iter().enumerate() {
+        let pixels = draw_cube_view(
+            &gpu,
+            &images,
+            AtmosphereFrame::default(),
+            SkyboxSettings {
+                native_vertical_offset: false,
+                ..Default::default()
+            },
+            1 << face,
+            Vec3::new(-1.0, 108.0, -27.0),
+            rotation,
+            false,
+        );
+        for ((x, y), expected) in [(32, 32), (223, 32), (32, 223), (223, 223)]
+            .into_iter()
+            .zip(corners(face))
+        {
+            let actual = &pixels[(y * 256 + x) * 4..][..4];
+            assert!(
+                actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) <= 1),
+                "face {face} at {x},{y}: {actual:?}, expected {expected:?}"
+            );
+        }
+    }
 }
 
 #[test]

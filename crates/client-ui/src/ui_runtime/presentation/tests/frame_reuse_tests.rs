@@ -64,7 +64,7 @@ fn fixture_presentation_with(
     presentation
         .enable_prepared_json_ui_with_sources(
             crate::ui_runtime::presentation::PreparedJsonUi::new(
-                crate::test_support::mini_carrier(),
+                crate::test_support::frame_reuse_carrier(),
             )
             .unwrap(),
             downloads,

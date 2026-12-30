@@ -48,7 +48,7 @@ impl UiPresentationRuntime {
         let screen = view.screen;
         self.menu.menu_scrolls.configure_motion(
             view.settings_options.value(SettingId::ScreenAnimations) != 0,
-            self.time.clock.seconds(),
+            self.time.clock.menu_seconds(),
         );
         let title_artwork = if screen == MenuScreen::Home && !progress {
             self.home_title_icon()
@@ -84,7 +84,7 @@ impl UiPresentationRuntime {
             content: size,
             translate,
             language: [0; 3],
-            now: self.time.clock.seconds(),
+            now: self.time.clock.menu_seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
             renderers: &mut [],
@@ -150,7 +150,7 @@ impl UiPresentationRuntime {
                 },
             )?;
             paint.apply_entrance(nodes, size)?;
-            if view.dressing_room.editor.is_some() || view.dressing_room.cosmetic_filter_open {
+            if view.dressing_room.editor.is_some() {
                 self.preview.menu_preview.control = None;
                 self.cancel_menu_player_preview_input();
                 let mut frame = PaintFrame {
@@ -343,12 +343,24 @@ impl UiPresentationRuntime {
         nodes: &mut Vec<UiNode>,
         next: &mut u32,
         size: [f32; 2],
+        inputs_changed: bool,
     ) -> Result<(), UiPresentationError> {
         let clock = &self.time.clock;
         Ok(self.screens.oreui.finish_motion(
             nodes,
             next,
-            &|| clock.seconds(),
+            &|| {
+                if self.menu.menu_view.is_none() {
+                    let millis = if inputs_changed {
+                        clock.motion_millis()
+                    } else {
+                        clock.hud_millis()
+                    };
+                    millis as f64 / 1_000.0
+                } else {
+                    clock.seconds()
+                }
+            },
             size,
             self.safe_area,
         )?)
@@ -442,7 +454,7 @@ impl UiPresentationRuntime {
     }
 
     /// The bed screen's hit rects from the last frame.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn bed_hits(&self) -> &[(BedHit, UiRect)] {
         self.screens.bed.hits()
     }
@@ -453,17 +465,21 @@ impl UiPresentationRuntime {
     }
 
     /// Section capture suppresses click activation until release, including outside the list.
+    /// A `touch` press captures only a section's grip.
     pub fn menu_server_list_pointer(
         &mut self,
         screen: Option<MenuScreen>,
         pointer: Option<UiPoint>,
-        held: bool,
-        pressed: bool,
+        (held, pressed): (bool, bool),
+        touch: bool,
     ) -> (bool, Option<MenuAction>) {
+        let [left, top] = self.oreui_origin();
+        let pointer = pointer.and_then(|p| UiPoint::new(p.x() - left, p.y() - top).ok());
         let (captured, action, scroll) = self.screens.oreui.server_list_pointer(
             screen,
             pointer,
             (held, pressed),
+            touch,
             self.time.clock.seconds(),
         );
         if scroll != 0.0 {
@@ -527,9 +543,8 @@ pub(in crate::ui_runtime::presentation) fn with_oreui_pages(
                 .map_err(|error| format!("{error:?}"))?,
         );
     }
-    let dynamic_start = pages.len();
-    pages.extend_from_slice(&textures.pages()[textures.dynamic_start()..]);
-    UiRenderTextureArray::with_source_identity(pages, dynamic_start, textures.static_identity())
+    textures
+        .replace_static(pages, textures.static_identity())
         .map_err(|error| format!("{error:?}"))
 }
 

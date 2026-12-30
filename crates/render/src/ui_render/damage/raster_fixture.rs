@@ -41,7 +41,7 @@ fn pipeline(
             .specialize(
                 UiPipelineKey {
                     msaa: ui::Msaa::Off,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     invert_blend: invert,
                     layer: true,
                     depth_test: depth.0,
@@ -124,6 +124,7 @@ pub(super) fn target(gpu: &Gpu, depth: bool) -> wgpu::Texture {
             } else {
                 wgpu::TextureUsages::COPY_SRC
             },
+        texture_binding_view_dimension: None,
         view_formats: &[],
     })
 }
@@ -202,6 +203,7 @@ impl Raster {
                 dimension: wgpu::TextureDimension::D2,
                 format: FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
@@ -253,6 +255,7 @@ impl Raster {
                 dimension: wgpu::TextureDimension::D2,
                 format: FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,

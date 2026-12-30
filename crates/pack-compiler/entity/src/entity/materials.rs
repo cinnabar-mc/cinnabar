@@ -238,7 +238,7 @@ impl MaterialStates {
             }
         }
         for (path, document) in documents {
-            if is_material_file(path) && !listed.contains(path) {
+            if is_unlisted_entity_material(path) && !listed.contains(path) {
                 states.notes.unlisted_files += 1;
                 states.read_with(document, &BTreeSet::new(), path);
             }
@@ -657,7 +657,13 @@ pub(crate) fn is_material_source(path: &str) -> bool {
     path == list::ENTITY_MATERIAL_LIST_PATH || is_material_file(path)
 }
 
-/// Whether `path` is a `materials/*.material` file.
+/// Files eligible for implicit entity material loading. Explicit list entries still
+/// take precedence, including for packs that share declarations across libraries.
+#[must_use]
+pub fn is_unlisted_entity_material(path: &str) -> bool {
+    is_material_file(path) && !path.eq_ignore_ascii_case("materials/particles.material")
+}
+
 fn is_material_file(path: &str) -> bool {
     path.starts_with("materials/") && path.ends_with(".material")
 }

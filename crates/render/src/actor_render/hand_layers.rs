@@ -12,7 +12,8 @@ use bevy::{
     render::{
         camera::ExtractedCamera,
         render_resource::{
-            LoadOp, Operations, RenderPassDepthStencilAttachment, StoreOp, TextureView,
+            BindGroupLayoutId, LoadOp, Operations, RenderPassDepthStencilAttachment, SamplerId,
+            StoreOp, TextureView, TextureViewId,
         },
         renderer::RenderContext,
         view::ViewTarget,
@@ -24,23 +25,37 @@ use render_model::ActorArtworkPageId;
 #[derive(Resource, Default)]
 pub(crate) struct HandLayers {
     /// Ordinary and multitexture page classes, placed at the hand.
-    materials: Option<[Buffer; 2]>,
+    materials: Option<([Buffer; 2], [MaterialClass; 2])>,
     /// One binding per artwork page the layers sample; empty draws nothing.
-    pages: Vec<(ActorArtworkPageId, BindGroup)>,
+    pages: Vec<(ActorArtworkPageId, PageBinding, BindGroup)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PageBinding {
+    layout: BindGroupLayoutId,
+    page: TextureViewId,
+    material: BufferId,
+    placeholder: TextureViewId,
+    glints: [TextureViewId; 2],
+    samplers: [SamplerId; 2],
 }
 
 /// Takes the hand's layers, which the published frame lists last, out of the scene's spans.
 pub(super) fn split_spans(
     spans: &mut Vec<ActorDrawSpan>,
     manifest: &[render_model::ActorDrawManifestEntry],
-) -> Vec<ActorDrawSpan> {
+    hand: &mut Vec<ActorDrawSpan>,
+) {
+    hand.clear();
     let layers = manifest
         .iter()
         .rev()
         .take_while(|entry| entry.identity.runtime_id == render_model::hand::HAND_LAYER_RUNTIME_ID)
         .count();
+    if layers == 0 {
+        return;
+    }
     let first = (manifest.len() - layers) as u32;
-    let mut hand = Vec::new();
     spans.retain_mut(|span| {
         let end = span.first + span.count;
         if end <= first {
@@ -55,14 +70,12 @@ pub(super) fn split_spans(
         span.count = start - span.first;
         span.count != 0
     });
-    hand
 }
 
 /// Binds the layers' artwork with their placement in the widest view, which the hand draws in.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     pipeline: Res<ActorPipeline>,
     gpu: Res<ActorGpu>,
@@ -70,21 +83,24 @@ pub(super) fn prepare(
     views: Query<&ExtractedView, bevy::prelude::With<ExtractedCamera>>,
     mut layers: ResMut<HandLayers>,
 ) {
-    layers.pages.clear();
     let Some(fov) = scene.and_then(|scene| scene.model_layers()) else {
+        layers.pages.clear();
         return;
     };
     if gpu.hand_spans.is_empty() || gpu.instance_count == 0 || !gpu.artwork_current {
+        layers.pages.clear();
         return;
     }
     let widest = views
         .iter()
         .filter(|view| view.viewport.z != 0 && view.viewport.w != 0)
         .max_by_key(|view| u64::from(view.viewport.z) * u64::from(view.viewport.w));
-    let (Some(view), Some(artwork)) = (
+    let (Some(view), Some((_, glint)), Some((_, item_glint))) = (
         widest,
-        ArtworkBindings::new(&device, &cache, &pipeline, &gpu),
+        gpu.artwork.glint.texture.as_ref(),
+        gpu.artwork.item_glint.texture.as_ref(),
     ) else {
+        layers.pages.clear();
         return;
     };
     let aspect = view.viewport.z as f32 / view.viewport.w as f32;
@@ -97,15 +113,18 @@ pub(super) fn prepare(
     let classes = [MaterialClass::NEUTRAL, MaterialClass::MULTITEXTURE]
         .map(|class| class.in_hand(world_from_hand, scale));
     let layers = &mut *layers;
-    if let Some(materials) = &layers.materials {
-        for (buffer, class) in materials.iter().zip(&classes) {
-            queue.write_buffer(buffer, 0, bytemuck::bytes_of(class));
+    if let Some((materials, uploaded)) = &mut layers.materials {
+        if bytemuck::bytes_of(uploaded) != bytemuck::bytes_of(&classes) {
+            uploads.write_generated(classes.len(), |index| {
+                (&materials[index], 0, bytemuck::bytes_of(&classes[index]))
+            });
+            *uploaded = classes;
         }
     } else {
         let [Some(neutral), Some(multitexture)] = classes.map(|class| {
             gpu_allocation::buffer_with_data(
-                &device,
-                &queue,
+                &uploads.device,
+                &uploads.queue,
                 "first-person model layer class",
                 bytemuck::bytes_of(&class),
                 BufferUsages::UNIFORM | BufferUsages::COPY_DST,
@@ -113,29 +132,62 @@ pub(super) fn prepare(
         }) else {
             return;
         };
-        layers.materials = Some([neutral, multitexture]);
+        layers.materials = Some(([neutral, multitexture], classes));
     }
-    let Some(materials) = &layers.materials else {
+    let Some((materials, _)) = &layers.materials else {
         return;
     };
+    let layout = cache.get_bind_group_layout(&pipeline.artwork_layout).id();
+    let mut used = 0;
     for span in &gpu.hand_spans {
-        if layers.pages.iter().any(|(page, _)| *page == span.page) {
+        if layers.pages[..used]
+            .iter()
+            .any(|(page, ..)| *page == span.page)
+        {
             continue;
         }
-        let bound = usize::from(span.page)
+        let Some(page) = usize::from(span.page)
             .checked_sub(1)
             .and_then(|page| gpu.artwork.page(page))
-            .map(|page| {
-                artwork.page(
-                    "first-person model layer bind group",
-                    &page.view,
-                    &materials[usize::from(page.multitexture)],
-                )
-            });
-        if let Some(group) = bound {
-            layers.pages.push((span.page, group));
-        }
+        else {
+            continue;
+        };
+        let material = &materials[usize::from(page.multitexture)];
+        let key = PageBinding {
+            layout,
+            page: page.view.id(),
+            material: material.id(),
+            placeholder: gpu.skins.placeholder.id(),
+            glints: [glint.id(), item_glint.id()],
+            samplers: [gpu.sampler.id(), gpu.glint_sampler.id()],
+        };
+        bind_page(&mut layers.pages, used, span.page, key, || {
+            ArtworkBindings::new(&uploads.device, &cache, &pipeline, &gpu)
+                .expect("both glint sheets are bound")
+                .page("first-person model layer bind group", &page.view, material)
+        });
+        used += 1;
     }
+    layers.pages.truncate(used);
+}
+
+/// Move a matching binding into this frame's prefix, even when the spans changed order.
+fn bind_page<T>(
+    pages: &mut Vec<(ActorArtworkPageId, PageBinding, T)>,
+    used: usize,
+    page: ActorArtworkPageId,
+    key: PageBinding,
+    create: impl FnOnce() -> T,
+) {
+    let index = pages[used..].iter().position(|(_, old, _)| *old == key);
+    let index = if let Some(offset) = index {
+        used + offset
+    } else {
+        pages.push((page, key, create()));
+        pages.len() - 1
+    };
+    pages.swap(used, index);
+    pages[used].0 = page;
 }
 
 /// Rows placing the hand's camera space in the world, and the scale taking the view's
@@ -173,7 +225,7 @@ impl HandLayers {
         self.pages.is_empty()
     }
 
-    /// Draws solid layers, then blended ones, each in the order the pack lists them. The hand's
+    /// Draws solid layers, then blended ones, each in submission order. The hand's
     /// depth is kept when `keep_depth` and cleared otherwise.
     pub(crate) fn draw(
         &self,
@@ -181,6 +233,7 @@ impl HandLayers {
         context: &mut RenderContext,
         view: &HandLayerView<'_>,
         keep_depth: bool,
+        mut capture: Option<&mut masks::hand::Frame>,
     ) {
         let (Some(gpu), Some(pipeline), Some(cache), Some(lightmap)) = (
             world.get_resource::<ActorGpu>(),
@@ -229,22 +282,64 @@ impl HandLayers {
             keep_depth = true;
             pass.set_bind_group(1, &lightmap.bind_group, &[]);
             for span in spans() {
-                let Some((_, group)) = self.pages.iter().find(|(page, _)| *page == span.page)
+                let Some((_, _, group)) = self.pages.iter().find(|(page, ..)| *page == span.page)
                 else {
                     continue;
                 };
-                let Some(variant) = pipeline
-                    .draw_variant(view.msaa, view.hdr, span.material, span.raster)
-                    .and_then(|id| cache.get_render_pipeline(id))
-                else {
+                let Some(id) = pipeline.draw_variant(
+                    view.msaa,
+                    view.scene_target.format(),
+                    span.material,
+                    span.raster,
+                ) else {
                     continue;
                 };
+                let Some(variant) = cache.get_render_pipeline(id) else {
+                    continue;
+                };
+                if let Some(frame) = capture.as_deref_mut() {
+                    frame.layer(world, gpu, id, span, group);
+                }
                 pass.set_render_pipeline(variant);
                 pass.set_bind_group(0, frame, &[view.offset]);
                 pass.set_bind_group(2, group, &[]);
-                pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+                gpu.draw_model(&mut pass, span);
             }
         }
+    }
+}
+
+#[test]
+fn hand_bindings_follow_reordered_pages_and_refresh_changed_inputs() {
+    let first = PageBinding {
+        layout: BindGroupLayoutId::new(),
+        page: TextureViewId::new(),
+        material: BufferId::new(),
+        placeholder: TextureViewId::new(),
+        glints: [TextureViewId::new(), TextureViewId::new()],
+        samplers: [SamplerId::new(), SamplerId::new()],
+    };
+    let second = PageBinding {
+        page: TextureViewId::new(),
+        ..first
+    };
+    let mut pages = vec![(1, first, 10), (2, second, 20)];
+    bind_page(&mut pages, 0, 1, second, || panic!("page already bound"));
+    bind_page(&mut pages, 1, 2, first, || panic!("page already bound"));
+    assert_eq!((pages[0].0, pages[0].2, pages[1].2), (1, 20, 10));
+    for key in [
+        PageBinding {
+            material: BufferId::new(),
+            ..first
+        },
+        PageBinding {
+            glints: [TextureViewId::new(), first.glints[1]],
+            ..first
+        },
+    ] {
+        bind_page(&mut pages, 0, 1, key, || 30);
+        assert_eq!(pages[0].2, 30);
+        assert!(pages[0].1 == key);
     }
 }
 

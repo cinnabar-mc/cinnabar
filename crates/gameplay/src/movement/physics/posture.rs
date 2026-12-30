@@ -116,23 +116,36 @@ impl From<&sim::MovementEnvironment> for ClimberFlags {
 /// Minimum squared displacement that marks the completed actor tick as moving.
 const MOVING_FLAG_DISTANCE_SQUARED: f32 = 0.001;
 
+/// The poses that size a body. An action that starts or ends any of them sizes it anew.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct BodyPoses {
+    sneaking: bool,
+    lying: super::super::PoseFlags,
+    spinning: bool,
+}
+
+impl BodyPoses {
+    fn height(self, profile: sim::SneakProfile) -> f64 {
+        if self.spinning || self.lying.horizontal() {
+            sim::PLAYER_WIDTH
+        } else {
+            sim::MovementMode::Walking.hitbox_height(self.sneaking, profile)
+        }
+    }
+}
+
 /// Accepted flag writes and size, independent of replay history and travel-mode selection.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct SyncState {
     pub flags: client_world::MovementFlagUpdate,
+    /// Size the client reports. A server write that a rewind repeats changes only this one.
     pub size: Option<[f32; 2]>,
-    explicit_size: bool,
+    /// Size of the collision box. Pose actions of the player and arriving server writes set it.
+    body: Option<[f32; 2]>,
     dimensions: client_world::ExplicitDimensions,
-    last_pose: (bool, bool),
+    last_poses: BodyPoses,
     previous_mode: sim::MovementMode,
     sneak_profile: sim::SneakProfile,
-}
-
-/// A pose correction and the resize it caused when accepted by the live actor.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct PoseWrite {
-    pub correction: server_flags::FlagCorrection,
-    pub resized: bool,
 }
 
 /// One accepted server edit retained in arrival order between completed ticks.
@@ -143,9 +156,9 @@ pub(super) enum ServerWrite {
         client_world::ExplicitDimensions,
     ),
     Flags(client_world::MovementFlagUpdate),
-    /// A live pose or resize whose flag bits replay copy-back can supersede.
-    LivePose(PoseWrite),
-    PoseCorrection(PoseWrite),
+    /// A live pose whose flag bits replay copy-back can supersede.
+    LivePose(server_flags::FlagCorrection),
+    PoseCorrection(server_flags::FlagCorrection),
     Controls(client_world::MovementFlagUpdate),
     Dimensions(client_world::ExplicitDimensions),
 }
@@ -166,6 +179,11 @@ pub(super) fn replay_actor_modes(writes: &[ServerWrite], modes: &mut ModeTracker
     }
 }
 
+/// Whether sneaking lowers the body in `mode`.
+const fn crouches(mode: sim::MovementMode) -> bool {
+    matches!(mode, sim::MovementMode::Walking | sim::MovementMode::Flying)
+}
+
 impl SyncState {
     /// Clears runtime state while retaining the level's dimension profile.
     pub(super) fn reset(&mut self) {
@@ -184,39 +202,24 @@ impl SyncState {
         *self = Self {
             flags,
             size: None,
-            explicit_size: false,
+            body: None,
             dimensions: Default::default(),
-            last_pose: (false, false),
+            last_poses: BodyPoses::default(),
             previous_mode: sim::MovementMode::Walking,
             sneak_profile: self.sneak_profile,
         };
         self.resize();
         self.apply_dimensions(dimensions);
+        self.size_body();
     }
 
     /// Updates flag and pose ownership without recording another replay edit.
     pub(super) fn apply_flags(&mut self, update: client_world::MovementFlagUpdate) {
         self.flags.merge(update);
-        if self.explicit_size && update.sneaking.is_some() {
-            // A matching local sneak does not request another resize.
-            self.last_pose.0 = self.sneaking_pose();
-        }
-        if !self.explicit_size
-            && [
-                update.sneaking,
-                update.gliding,
-                update.swimming,
-                update.crawling,
-                update.spinning,
-            ]
-            .iter()
-            .any(Option::is_some)
-        {
-            self.resize();
-        }
+        self.last_poses = self.poses();
     }
 
-    /// Applies a size arrival and reports whether it changed component ownership or lifetime.
+    /// Applies a size write to the reported size and returns whether it is a new write or lifetime.
     pub(super) fn apply_dimensions(
         &mut self,
         dimensions: client_world::ExplicitDimensions,
@@ -234,7 +237,7 @@ impl SyncState {
             }
             if self.dimensions.spawn_revision.is_some() {
                 self.size = None;
-                self.explicit_size = false;
+                self.body = None;
             }
             self.dimensions = client_world::ExplicitDimensions::for_spawn(revision);
             changed = true;
@@ -257,13 +260,18 @@ impl SyncState {
         }
         if resized {
             self.size = Some(size);
-            self.explicit_size = true;
         }
         changed || resized
     }
 
-    /// Replays accepted flag and dimension writes in their original order.
-    pub(super) fn replay_server<'a>(&mut self, writes: impl IntoIterator<Item = &'a ServerWrite>) {
+    /// Replays accepted flag and dimension writes in their original order. The tick a rewind
+    /// starts from had its writes before vanilla captured it, so there a size also sizes the
+    /// body. Later ticks repeat the reported size alone.
+    pub(super) fn replay_server<'a>(
+        &mut self,
+        writes: impl IntoIterator<Item = &'a ServerWrite>,
+        starts: bool,
+    ) {
         for write in writes {
             match *write {
                 ServerWrite::Replacement(flags, dimensions) => {
@@ -271,8 +279,10 @@ impl SyncState {
                 }
                 ServerWrite::Flags(flags) => self.apply_flags(flags),
                 ServerWrite::LivePose(write) | ServerWrite::PoseCorrection(write) => {
-                    self.flags.merge(write.correction.flags());
-                    self.apply_pose_resize(write);
+                    self.apply_flags(write.flags());
+                }
+                ServerWrite::Dimensions(dimensions) if starts => {
+                    self.receive_dimensions(dimensions);
                 }
                 ServerWrite::Dimensions(dimensions) => {
                     self.apply_dimensions(dimensions);
@@ -282,28 +292,32 @@ impl SyncState {
         }
     }
 
-    /// Keeps pending resize effects in arrival order under the replayed pose word.
+    /// Repeats the pending writes, except for poses the replayed pose word replaced.
     pub(super) fn replay_pending(&mut self, writes: &mut [ServerWrite]) {
         for write in writes {
             match write {
                 ServerWrite::LivePose(pose) => {
-                    // Copy-back replaced this pose, but its accepted resize still
-                    // precedes any dimensions received after it.
-                    pose.correction = Default::default();
-                    self.apply_pose_resize(*pose);
+                    *pose = Default::default();
+                    self.last_poses = self.poses();
                 }
-                ServerWrite::PoseCorrection(pose) => self.apply_pose_resize(*pose),
-                _ => self.replay_server(std::iter::once(&*write)),
+                ServerWrite::PoseCorrection(_) => self.last_poses = self.poses(),
+                _ => self.replay_server(std::iter::once(&*write), true),
             }
         }
     }
 
-    /// Preserves an accepted resize even when replay moved the flag correction earlier.
-    fn apply_pose_resize(&mut self, write: PoseWrite) {
-        if write.resized {
-            self.explicit_size = false;
-        }
-        self.resize();
+    /// Applies a size write as it arrives, which sizes the body even when it repeats the
+    /// reported size.
+    fn receive_dimensions(&mut self, dimensions: client_world::ExplicitDimensions) {
+        self.apply_dimensions(dimensions);
+        self.size_body();
+    }
+
+    /// Gives the body the reported size. No side shrinks below what the client keeps of any body.
+    fn size_body(&mut self) {
+        self.body = self
+            .size
+            .map(|size| size.map(|side| side.max(client_world::MIN_COLLISION_DIMENSION)));
     }
 
     /// Records producer writes after a successful movement tick.
@@ -320,44 +334,92 @@ impl SyncState {
         self.accept_poses(frame.modes.pose_flags(), state.spin_attack_ticks.is_some());
     }
 
-    /// Sizes the accepted pose word and reports whether it changed the sizing pose.
-    pub(super) fn accept_poses(&mut self, poses: super::super::PoseFlags, spinning: bool) -> bool {
+    /// Adopts the poses the player's own actions left, sizing the body for a changed one.
+    pub(super) fn accept_poses(&mut self, poses: super::super::PoseFlags, spinning: bool) {
+        self.set_poses(poses, spinning);
+        self.resize();
+    }
+
+    /// Adopts poses the server wrote, which never size the body.
+    pub(super) fn accept_server_poses(&mut self, poses: super::super::PoseFlags, spinning: bool) {
+        self.set_poses(poses, spinning);
+        self.last_poses = self.poses();
+    }
+
+    fn set_poses(&mut self, poses: super::super::PoseFlags, spinning: bool) {
         self.flags.gliding = Some(poses.gliding);
         self.flags.swimming = Some(poses.swimming);
         self.flags.crawling = Some(poses.crawling);
         self.flags.spinning = Some(spinning);
-        self.resize()
+    }
+
+    /// The height of the body.
+    pub(super) fn body_height(&self) -> Option<f64> {
+        self.body.map(|[_, height]| f64::from(height))
+    }
+
+    /// The body size a tick with `input` and the poses `lying` keeps, or `None` when an action
+    /// of the tick sizes the body.
+    pub(super) fn kept_body(
+        &self,
+        input: &MovementInput,
+        lying: super::super::PoseFlags,
+        spinning: bool,
+    ) -> Option<sim::KeptBody> {
+        let poses = BodyPoses {
+            sneaking: input.sneaking && crouches(input.mode),
+            lying,
+            spinning,
+        };
+        self.body_height()
+            .filter(|_| self.last_poses == poses || self.waits_for_size(poses))
+            .map(|height| sim::KeptBody {
+                height,
+                spinning,
+                server_sized: self.dimensions.height.is_some(),
+            })
     }
 
     /// Whether the accepted sneak bit requests a crouching upright size.
     fn sneaking_pose(&self) -> bool {
-        matches!(
-            self.previous_mode,
-            sim::MovementMode::Walking | sim::MovementMode::Flying
-        ) && self.flags.sneaking.unwrap_or(false)
+        crouches(self.previous_mode) && self.flags.sneaking.unwrap_or(false)
     }
 
-    /// A pose change replaces an explicit request; unchanged poses retain its dimensions.
-    fn resize(&mut self) -> bool {
-        let horizontal = self.flags.spinning == Some(true)
-            || [self.flags.gliding, self.flags.swimming, self.flags.crawling].contains(&Some(true));
-        let pose = (self.sneaking_pose(), horizontal);
-        let changed = pose != self.last_pose;
-        if changed {
-            self.explicit_size = false;
+    fn poses(&self) -> BodyPoses {
+        BodyPoses {
+            sneaking: self.sneaking_pose(),
+            lying: super::super::PoseFlags {
+                gliding: self.flags.gliding == Some(true),
+                swimming: self.flags.swimming == Some(true),
+                crawling: self.flags.crawling == Some(true),
+            },
+            spinning: self.flags.spinning == Some(true),
         }
-        self.last_pose = pose;
-        if !self.explicit_size {
-            self.size = Some([
-                sim::PLAYER_WIDTH as f32,
-                if horizontal {
-                    sim::PLAYER_WIDTH as f32
-                } else {
-                    sim::MovementMode::Walking.hitbox_height(pose.0, self.sneak_profile) as f32
-                },
-            ]);
+    }
+
+    /// Whether `poses` lie down with a body the server sizes. Vanilla keeps the upright body
+    /// then until the server sends the new height, while it stands up at once.
+    fn waits_for_size(&self, poses: BodyPoses) -> bool {
+        self.dimensions.height.is_some()
+            && (poses.spinning || poses.lying.horizontal())
+            && self
+                .body_height()
+                .is_some_and(|height| height > sim::PLAYER_WIDTH)
+    }
+
+    /// Sizes the body for its poses once one changed. Unchanged poses keep any size, and a body
+    /// that already fits leaves the reported size alone.
+    fn resize(&mut self) {
+        let poses = self.poses();
+        if (poses != self.last_poses && !self.waits_for_size(poses)) || self.body.is_none() {
+            let height = poses.height(self.sneak_profile);
+            let fitting = Some([sim::PLAYER_WIDTH, height].map(|side| side as f32));
+            if self.body != fitting {
+                self.body = fitting;
+                self.size = fitting;
+            }
         }
-        changed
+        self.last_poses = poses;
     }
 }
 
@@ -378,6 +440,8 @@ impl LocalPhysicsController {
         flags: client_world::MovementFlagUpdate,
         dimensions: client_world::ExplicitDimensions,
     ) {
+        self.discard_actor_data();
+        self.waited_flags = Default::default();
         self.posture.sync_state.replace_actor(flags, dimensions);
         self.replace_climber_authority(flags);
         self.posture
@@ -436,18 +500,24 @@ impl LocalPhysicsController {
     /// Records a server dimension write before any later local resize is evaluated.
     pub(crate) fn note_server_dimensions(&mut self, dimensions: client_world::ExplicitDimensions) {
         if self.posture.sync_state.apply_dimensions(dimensions) {
+            self.posture.sync_state.receive_dimensions(dimensions);
+            if let (Some(state), Some(height)) =
+                (self.state.as_mut(), self.posture.sync_state.body_height())
+            {
+                state.resize_body(height);
+            }
             self.posture
                 .sync_pending
                 .push(ServerWrite::Dimensions(dimensions));
         }
     }
 
-    /// Whether a newer explicit dimension request still owns the reported size.
-    pub(in crate::movement) fn prediction_sync_explicit_size(&self) -> bool {
-        self.posture.sync_state.explicit_size
+    /// Unscaled size of the collision box.
+    pub(in crate::movement) fn collision_size(&self) -> Option<[f32; 2]> {
+        self.posture.sync_state.body
     }
 
-    /// Returns the unscaled size after accepted server and completed local writes.
+    /// Returns the unscaled size the client reports.
     pub(in crate::movement) fn prediction_sync_size(&self) -> Option<[f32; 2]> {
         self.posture.sync_state.size
     }
@@ -471,7 +541,13 @@ impl LocalPhysicsController {
     /// Sets the level's pose rules until the next StartGame replaces it.
     pub fn set_base_game_version(&mut self, version: protocol::BaseGameVersion) {
         self.modes.set_base_game_version(version.version());
-        self.posture.sync_state.sneak_profile = self.modes.sneak_profile();
+        let profile = self.modes.sneak_profile();
+        if self.posture.sync_state.sneak_profile != profile {
+            // Another level sizes the body anew.
+            self.posture.sync_state.size = None;
+            self.posture.sync_state.body = None;
+        }
+        self.posture.sync_state.sneak_profile = profile;
     }
 
     /// Returns the level's sneaking dimensions for queries outside the tick.
@@ -482,410 +558,4 @@ impl LocalPhysicsController {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct OpenWorld;
-
-    impl CollisionWorld for OpenWorld {
-        /// Supplies empty terrain for the local pose and correction ticks.
-        fn collision_boxes(
-            &self,
-            _: sim::Aabb,
-        ) -> Result<sim::CollisionQuery<Vec<sim::Aabb>>, sim::WorldQueryError> {
-            Ok(sim::CollisionQuery::synthetic(Vec::new()))
-        }
-    }
-
-    /// Starts and immediately stops a glide, applying its stamped start live or by replay.
-    fn stopped_glide(replay: bool) -> LocalPhysicsController {
-        let mut physics = LocalPhysicsController::default();
-        physics.reanchor_network_position([0.5, 72.0, 0.5], 100, false);
-        let mut dimensions = client_world::ExplicitDimensions::for_spawn(1);
-        dimensions.record(
-            &protocol::ActorMetadata {
-                key: protocol_ids::ActorDataKey::Height.wire_value(),
-                value: protocol::ActorMetadataValue::Float(0.7),
-            },
-            1,
-        );
-        physics.note_server_dimensions(dimensions);
-        let anchor = physics
-            .advance(
-                simulation_clock::TICK_DURATION,
-                MovementInput::default(),
-                &OpenWorld,
-            )
-            .samples
-            .remove(0);
-        assert!(physics.posture.sync_state.explicit_size);
-        let start = client_world::MovementFlagUpdate {
-            gliding: Some(true),
-            ..Default::default()
-        };
-        if !replay {
-            assert_eq!(
-                physics.apply_server_movement_flags(anchor.tick, start),
-                None
-            );
-        }
-        let sample = physics
-            .advance(
-                simulation_clock::TICK_DURATION,
-                MovementInput::default(),
-                &OpenWorld,
-            )
-            .samples
-            .remove(0);
-        assert_eq!(sample.processed.mode, sim::MovementMode::Walking);
-        if replay {
-            assert_eq!(
-                physics.apply_server_movement_flags(anchor.tick, start),
-                Some(anchor.tick)
-            );
-            let plan = physics
-                .apply_correction(
-                    crate::movement::PhysicsAnchor {
-                        network_position: anchor.position,
-                        tick: anchor.tick,
-                        on_ground: false,
-                        velocity: Some(anchor.velocity),
-                    },
-                    crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
-                    &OpenWorld,
-                )
-                .unwrap();
-            assert_eq!(plan.replayed_samples.len(), 1);
-            assert_eq!(
-                plan.replayed_samples[0].processed.mode,
-                sim::MovementMode::Walking
-            );
-        }
-        physics
-    }
-
-    #[test]
-    fn replayed_glide_start_and_immediate_stop_report_standing_height() {
-        let physics = stopped_glide(true);
-        assert_eq!(
-            physics.prediction_sync_size(),
-            Some([sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32])
-        );
-        assert!(!physics.prediction_sync_explicit_size());
-    }
-
-    #[test]
-    fn replayed_glide_start_and_immediate_stop_match_live_sync_state() {
-        assert_eq!(
-            stopped_glide(true).posture.sync_state,
-            stopped_glide(false).posture.sync_state
-        );
-    }
-
-    #[test]
-    fn future_pose_resize_keeps_the_intervening_local_stop() {
-        let mut physics = LocalPhysicsController::default();
-        physics.reanchor_network_position([0.5, 72.0, 0.5], 100, false);
-        let anchor = physics
-            .advance(
-                simulation_clock::TICK_DURATION,
-                MovementInput::default(),
-                &OpenWorld,
-            )
-            .samples
-            .remove(0);
-        physics.apply_server_movement_flags(
-            anchor.tick,
-            client_world::MovementFlagUpdate {
-                gliding: Some(true),
-                ..Default::default()
-            },
-        );
-        let mut dimensions = client_world::ExplicitDimensions::for_spawn(1);
-        dimensions.record(
-            &protocol::ActorMetadata {
-                key: protocol_ids::ActorDataKey::Height.wire_value(),
-                value: protocol::ActorMetadataValue::Float(0.7),
-            },
-            1,
-        );
-        physics.note_server_dimensions(dimensions);
-        physics.advance(
-            simulation_clock::TICK_DURATION,
-            MovementInput::default(),
-            &OpenWorld,
-        );
-        assert_eq!(
-            physics.prediction_sync_size().unwrap()[1],
-            sim::PLAYER_HEIGHT as f32
-        );
-        physics.apply_server_movement_flags(
-            physics.state().unwrap().tick + 1,
-            client_world::MovementFlagUpdate {
-                spinning: Some(true),
-                ..Default::default()
-            },
-        );
-        let live = physics.posture.sync_state;
-        assert_eq!(live.size, Some([sim::PLAYER_WIDTH as f32; 2]));
-        physics
-            .apply_correction(
-                crate::movement::PhysicsAnchor {
-                    network_position: anchor.position,
-                    tick: anchor.tick,
-                    on_ground: false,
-                    velocity: Some(anchor.velocity),
-                },
-                crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
-                &OpenWorld,
-            )
-            .unwrap();
-        assert_eq!(physics.posture.sync_state, live);
-    }
-
-    #[test]
-    fn pending_dimensions_keep_their_order_with_retained_and_future_resizes() {
-        for retained in [false, true] {
-            for dimensions_first in [false, true] {
-                let mut physics = stopped_glide(false);
-                let anchor = physics.sample_at(101).unwrap().clone();
-                let mut dimensions = client_world::ExplicitDimensions::for_spawn(1);
-                dimensions.record(
-                    &protocol::ActorMetadata {
-                        key: protocol_ids::ActorDataKey::Height.wire_value(),
-                        value: protocol::ActorMetadataValue::Float(0.7),
-                    },
-                    2,
-                );
-                if dimensions_first {
-                    physics.note_server_dimensions(dimensions);
-                }
-                physics.apply_server_movement_flags(
-                    if retained {
-                        anchor.tick
-                    } else {
-                        physics.state().unwrap().tick + 1
-                    },
-                    client_world::MovementFlagUpdate {
-                        spinning: Some(true),
-                        ..Default::default()
-                    },
-                );
-                if !dimensions_first {
-                    physics.note_server_dimensions(dimensions);
-                }
-                let live = physics.posture.sync_state;
-                assert_eq!(live.explicit_size, !dimensions_first);
-                for _ in 0..2 {
-                    physics
-                        .apply_correction(
-                            crate::movement::PhysicsAnchor {
-                                network_position: anchor.position,
-                                tick: anchor.tick,
-                                on_ground: false,
-                                velocity: Some(anchor.velocity),
-                            },
-                            crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                            None,
-                            &OpenWorld,
-                        )
-                        .unwrap();
-                    assert_eq!(
-                        physics.posture.sync_state, live,
-                        "retained {retained}, dimensions first {dimensions_first}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn pending_pose_sizes_follow_replay_copy_back_and_newer_dimensions() {
-        for stamped in [false, true] {
-            for spinning in [false, true] {
-                let mut physics = stopped_glide(false);
-                let anchor = physics.sample_at(101).unwrap().clone();
-                physics.apply_server_movement_flags(
-                    if stamped {
-                        physics.state().unwrap().tick
-                    } else {
-                        0
-                    },
-                    client_world::MovementFlagUpdate {
-                        gliding: (!spinning).then_some(true),
-                        spinning: spinning.then_some(true),
-                        ..Default::default()
-                    },
-                );
-                let mut dimensions = client_world::ExplicitDimensions::for_spawn(1);
-                dimensions.record(
-                    &protocol::ActorMetadata {
-                        key: protocol_ids::ActorDataKey::Width.wire_value(),
-                        value: protocol::ActorMetadataValue::Float(0.8),
-                    },
-                    2,
-                );
-                physics.note_server_dimensions(dimensions);
-                physics
-                    .apply_correction(
-                        crate::movement::PhysicsAnchor {
-                            network_position: anchor.position,
-                            tick: anchor.tick,
-                            on_ground: false,
-                            velocity: Some(anchor.velocity),
-                        },
-                        crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                        None,
-                        &OpenWorld,
-                    )
-                    .unwrap();
-                assert_eq!(physics.prediction_sync_flags().gliding, Some(false));
-                assert_eq!(physics.prediction_sync_flags().spinning, Some(false));
-                assert_eq!(
-                    physics.prediction_sync_size(),
-                    Some([0.8, sim::PLAYER_HEIGHT as f32])
-                );
-                assert!(physics.prediction_sync_explicit_size());
-                if !stamped {
-                    let anchor = physics.sample_at(102).unwrap().clone();
-                    physics.advance(
-                        simulation_clock::TICK_DURATION,
-                        MovementInput::default(),
-                        &OpenWorld,
-                    );
-                    let live = physics.posture.sync_state;
-                    physics
-                        .apply_correction(
-                            crate::movement::PhysicsAnchor {
-                                network_position: anchor.position,
-                                tick: anchor.tick,
-                                on_ground: false,
-                                velocity: Some(anchor.velocity),
-                            },
-                            crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                            None,
-                            &OpenWorld,
-                        )
-                        .unwrap();
-                    assert_eq!(physics.posture.sync_state, live);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn pose_correction_and_dimension_order_survives_replay() {
-        for dimensions_first in [false, true] {
-            let mut physics = LocalPhysicsController::default();
-            physics.reanchor_network_position([0.5, 72.0, 0.5], 100, false);
-            let anchor = physics
-                .advance(
-                    simulation_clock::TICK_DURATION,
-                    MovementInput::default(),
-                    &OpenWorld,
-                )
-                .samples
-                .remove(0);
-            let mut dimensions = client_world::ExplicitDimensions::for_spawn(1);
-            dimensions.record(
-                &protocol::ActorMetadata {
-                    key: protocol_ids::ActorDataKey::Width.wire_value(),
-                    value: protocol::ActorMetadataValue::Float(0.8),
-                },
-                1,
-            );
-            if dimensions_first {
-                physics.note_server_dimensions(dimensions);
-            }
-            physics.apply_server_movement_flags(
-                0,
-                client_world::MovementFlagUpdate {
-                    gliding: Some(true),
-                    ..Default::default()
-                },
-            );
-            if !dimensions_first {
-                physics.note_server_dimensions(dimensions);
-            }
-            physics.advance_with_context(
-                simulation_clock::TICK_DURATION,
-                MovementInput::default(),
-                PhysicsSampleContext {
-                    mode_intent: ModeIntent {
-                        elytra_ready: true,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                &OpenWorld,
-            );
-            let live = physics.posture.sync_state;
-            assert_eq!(live.explicit_size, !dimensions_first);
-            assert_eq!(
-                live.size,
-                Some([
-                    if dimensions_first {
-                        sim::PLAYER_WIDTH as f32
-                    } else {
-                        0.8
-                    },
-                    sim::PLAYER_WIDTH as f32,
-                ])
-            );
-            physics
-                .apply_correction(
-                    crate::movement::PhysicsAnchor {
-                        network_position: anchor.position,
-                        tick: anchor.tick,
-                        on_ground: false,
-                        velocity: Some(anchor.velocity),
-                    },
-                    crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
-                    &OpenWorld,
-                )
-                .unwrap();
-            assert_eq!(
-                physics.posture.sync_state, live,
-                "dimensions first: {dimensions_first}"
-            );
-        }
-    }
-
-    #[test]
-    fn replacement_resets_every_sync_field_and_replays_as_one_write() {
-        let flags = client_world::MovementFlagUpdate::default();
-        let dimensions = client_world::ExplicitDimensions::for_spawn(2);
-        let mut dirty = SyncState {
-            flags: client_world::MovementFlagUpdate {
-                moving: Some(true),
-                spinning: Some(true),
-                ..Default::default()
-            },
-            size: Some([0.9, 0.7]),
-            explicit_size: true,
-            dimensions: client_world::ExplicitDimensions::for_spawn(1),
-            last_pose: (true, true),
-            previous_mode: sim::MovementMode::Gliding,
-            sneak_profile: sim::SneakProfile::default(),
-        };
-        let mut fresh = SyncState::default();
-        fresh.replace_actor(flags, dimensions);
-        dirty.replay_server(&[ServerWrite::Replacement(flags, dimensions)]);
-        assert_eq!(dirty, fresh);
-        assert_eq!(
-            dirty.size,
-            Some([sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32])
-        );
-    }
-
-    #[test]
-    fn moving_threshold_keeps_the_small_vertical_and_horizontal_contributions() {
-        assert!(moving_between(
-            Vec3::ZERO,
-            Vec3::new(0.005, 0.025, 0.01870828866958618),
-        ));
-    }
-}
+mod tests;

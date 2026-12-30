@@ -305,26 +305,36 @@ pub(super) fn collect_files_for_graphics_unless(
         .collect::<BTreeSet<_>>();
     textures.extend(paintings.iter().cloned());
     let mut colours = TextureSetColours::default();
-    for stem in textures {
-        if cancelled() {
-            return None;
+    let textures = textures.into_iter().collect::<Vec<_>>();
+    for batch in textures.chunks(rayon::current_num_threads().min(4)) {
+        // Keep colour conversions shared and cancellation observable between texture sets.
+        let mut resolved = Vec::with_capacity(batch.len());
+        for stem in batch {
+            if cancelled() {
+                return None;
+            }
+            resolved.push(texture_set_colour(view, stem, &mut colours));
         }
-        let fallback = if paintings.contains(&stem) {
-            None
-        } else {
-            vanilla_pack_dir
-        };
-        if let Some(texture) = texture_file(view, fallback, &stem, &mut colours) {
-            files.push(texture);
-        }
+        let rasters: Vec<_> = resolved
+            .into_par_iter()
+            .zip(batch.par_iter())
+            .map(|(colour, stem)| {
+                colour.or_else(|| {
+                    let fallback = vanilla_pack_dir.filter(|_| !paintings.contains(stem));
+                    plain_texture(view, fallback, stem)
+                })
+            })
+            .collect();
+        files.extend(rasters.into_iter().flatten());
     }
     Some((files, report))
 }
 
 /// Validated source images or converted PNGs, including failures, shared across texture sets.
-type TextureSetColours = HashMap<(image::ImageFormat, [u8; 32]), Option<Vec<u8>>>;
+pub(super) type TextureSetColours = HashMap<(image::ImageFormat, [u8; 32]), Option<Vec<u8>>>;
 
-/// All server formats have precedence over the installed vanilla layer.
+/// Resolves an isolated texture for the single-raster fixtures.
+#[cfg(test)]
 fn texture_file(
     view: &LayeredPackView,
     vanilla_pack_dir: Option<&Path>,
@@ -333,11 +343,15 @@ fn texture_file(
 ) -> Option<(Box<str>, Vec<u8>)> {
     // A valid texture set whose colour resolves wins over the plain image, as for terrain;
     // outside Vibrant Visuals an entity draws only its colour layer.
-    if let Some(set) = crate::pack_textures::PackTextureSet::find(view, stem)
-        && let Some(file) = texture_set_colour(&set, stem, colours)
-    {
-        return Some(file);
-    }
+    texture_set_colour(view, stem, colours).or_else(|| plain_texture(view, vanilla_pack_dir, stem))
+}
+
+/// All server formats have precedence over the installed vanilla layer.
+fn plain_texture(
+    view: &LayeredPackView,
+    vanilla_pack_dir: Option<&Path>,
+    stem: &str,
+) -> Option<CollectedFile> {
     let paths = [format!("{stem}.png"), format!("{stem}.tga")];
     for path in &paths {
         if let Some(bytes) = view.read(path) {
@@ -392,12 +406,13 @@ fn declared_texture_stem(path: &str) -> Option<String> {
 
 /// A texture set's colour layer as the entity raster at `{stem}.png` or `{stem}.tga`: a PNG or
 /// TGA image as authored, any other image or a uniform colour encoded as PNG.
-fn texture_set_colour(
-    set: &crate::pack_textures::PackTextureSet<'_>,
+pub(super) fn texture_set_colour(
+    view: &LayeredPackView,
     stem: &str,
     colours: &mut TextureSetColours,
 ) -> Option<(Box<str>, Vec<u8>)> {
     use pack_compile_input::texture_set::TextureSetLayer;
+    let set = crate::pack_textures::PackTextureSet::find(view, stem)?;
     let png = |image: image::RgbaImage| {
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
@@ -532,12 +547,12 @@ fn material_files(
         for path in layer
             .files_under("materials/")
             .into_iter()
-            .filter(|path| is_material_file(path))
+            .filter(|path| pack_entity_compiler::is_unlisted_entity_material(path))
         {
             if listed_paths.contains(&path.to_ascii_lowercase()) {
                 continue;
             }
-            let Ok(Some(bytes)) = layer.read_file(path) else {
+            let Ok(Some(bytes)) = layer.read_shared(path) else {
                 continue;
             };
             let Some(document) = parse_pack_json(&bytes) else {
@@ -672,7 +687,7 @@ fn merged_definitions(view: &LayeredPackView, prefix: &str, key: &str) -> Map<St
                     if !path.ends_with(".json") {
                         return None;
                     }
-                    let bytes = layer.read_file(path).ok()??;
+                    let bytes = layer.read_shared(path).ok()??;
                     let Value::Object(mut root) = parse_pack_json(&bytes)? else {
                         return None;
                     };
@@ -794,7 +809,7 @@ fn unshadowed_geometry(view: &LayeredPackView) -> Vec<(Box<str>, Vec<u8>)> {
                     if !path.ends_with(".json") {
                         return None;
                     }
-                    let bytes = layer.read_file(path).ok()??;
+                    let bytes = layer.read_shared(path).ok()??;
                     Some((path.into(), canonical_json(&bytes)?))
                 })
                 .collect::<Vec<_>>();

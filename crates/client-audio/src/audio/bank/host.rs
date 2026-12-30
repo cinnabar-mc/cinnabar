@@ -1,12 +1,11 @@
 //! Host-driven bank ranges over the same admission, decode and cache owners as native audio.
 
 use super::*;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Bounded sound work for a host that obtains bank entries without a filesystem.
 pub struct SoundDecodeDriver {
     jobs: Receiver<DecodeJob>,
-    results: SyncSender<DecodeResult>,
+    results: Completions,
     generation: Arc<AtomicU64>,
     server: CurrentServer,
     slots: Arc<Semaphore>,
@@ -15,7 +14,7 @@ pub struct SoundDecodeDriver {
 /// One admitted decode; its encoded-byte and concurrency permits last until completion.
 pub struct SoundDecodeRequest {
     job: DecodeJob,
-    results: SyncSender<DecodeResult>,
+    results: Completions,
     generation: Arc<AtomicU64>,
     server: CurrentServer,
     _slot: OwnedSemaphorePermit,
@@ -30,12 +29,12 @@ impl SoundBank {
     ) -> (Self, SoundDecodeDriver) {
         let mut bank = Self::from_index(index, catalog);
         let (jobs, requests) = sync_channel(MAX_QUEUED_DECODES);
-        let (results, done) = sync_channel(DECODE_WORKERS);
+        let (results, done) = Completions::channel();
         let generation = Arc::new(AtomicU64::new(bank.decode_generation));
         let server = Arc::new(Mutex::new((bank.decode_generation, None)));
         bank.decoder = Some(Decoder {
             jobs,
-            done: Mutex::new(done),
+            done,
             generation: Arc::clone(&generation),
             encoded_bytes: Arc::new(AtomicUsize::new(0)),
             server: Arc::clone(&server),
@@ -112,7 +111,7 @@ impl SoundDecodeRequest {
         };
         drop(permit);
         if epoch == self.generation.load(Ordering::Acquire) {
-            let _ = self.results.send((epoch, path, pcm)).await;
+            self.results.send(epoch, path, pcm).await;
         }
     }
 }

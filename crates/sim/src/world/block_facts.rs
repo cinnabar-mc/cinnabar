@@ -37,9 +37,7 @@ impl BlockPhysicsFlags {
         self.0 & other.0 == other.0
     }
 
-    /// Whether a block with these flags is climbable for an actor
-    /// (`Actor::onClimbableBlock`): any climbable block, or powder snow for a
-    /// wearer who can stand on it.
+    /// Powder snow also counts as climbable for an actor that can stand on it.
     #[must_use]
     pub const fn climbable_for(self, can_stand_on_snow: bool) -> bool {
         self.contains(Self::CLIMBABLE) || (can_stand_on_snow && self.contains(Self::POWDER_SNOW))
@@ -60,6 +58,10 @@ pub enum SurfaceResponse {
     BubbleDown,
     Geyser,
     Carpet,
+    /// Slows boats that touch it.
+    LilyPad,
+    /// Slime that a piston is moving, which throws a landing body back but slows no one on it.
+    MovedSlime,
 }
 
 impl SurfaceResponse {
@@ -75,6 +77,7 @@ impl SurfaceResponse {
             6 => Some(Self::BubbleDown),
             7 => Some(Self::Geyser),
             8 => Some(Self::Carpet),
+            9 => Some(Self::LilyPad),
             _ => None,
         }
     }
@@ -104,6 +107,23 @@ impl BlockPhysicsFacts {
 pub struct BlockPhysicsSample {
     pub layers: Box<[BlockPhysicsFacts]>,
     pub identity: WorldCollisionIdentity,
+}
+
+/// The two wire layers fit inline. Edited and synthetic worlds can supply more.
+pub enum PhysicsLayers {
+    Single(BlockPhysicsFacts),
+    Pair([BlockPhysicsFacts; 2]),
+    Owned(Box<[BlockPhysicsFacts]>),
+}
+
+impl AsRef<[BlockPhysicsFacts]> for PhysicsLayers {
+    fn as_ref(&self) -> &[BlockPhysicsFacts] {
+        match self {
+            Self::Single(layer) => std::slice::from_ref(layer),
+            Self::Pair(layers) => layers,
+            Self::Owned(layers) => layers,
+        }
+    }
 }
 
 impl BlockPhysicsSample {

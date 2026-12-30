@@ -12,7 +12,8 @@ const INITIAL_Y_BITS: u32 = 5;
 /// Growth stops at 2^20 cells; anything beyond stays in the overflow map.
 const MAX_CELL_BITS: u32 = 20;
 const PRESENT: u64 = 1 << 63;
-const MAX_CHANGES: usize = 4096;
+/// Cells per retained change. A full journal still sends a worker less than copying the grid.
+const CELLS_PER_CHANGE: usize = 8;
 static NEXT_GRID_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A graph change retained for incremental traversals within one slot layout.
@@ -21,24 +22,26 @@ pub(super) enum GraphChange {
     /// The key joined the graph, or its matrix gained connections.
     Opened(SubChunkKey),
     /// A matrix lost connections, so reachability can only have shrunk.
-    Narrowed,
+    Narrowed(SubChunkKey),
     /// The key left the graph, from this cell when it occupied one.
     Removed(SubChunkKey, Option<u32>),
     /// An overflow key moved into its emptied home cell.
     Promoted(SubChunkKey, u32),
 }
 
-/// The latest graph changes, dropping the oldest past [`MAX_CHANGES`].
+/// The latest graph changes, dropping the oldest past its capacity.
 #[derive(Clone, Default)]
 struct ChangeJournal {
     changes: VecDeque<GraphChange>,
+    /// Grows with the grid, so one row of a wide view entering or leaving fits.
+    capacity: usize,
     /// Changes dropped from the front since the layout last changed.
     start: usize,
 }
 
 impl ChangeJournal {
     fn record(&mut self, change: GraphChange) {
-        if self.changes.len() == MAX_CHANGES {
+        if self.changes.len() == self.capacity {
             self.changes.pop_front();
             self.start += 1;
         }
@@ -51,7 +54,7 @@ impl ChangeJournal {
 }
 
 #[derive(Clone, Copy)]
-struct Cell {
+pub(super) struct Cell {
     key: SubChunkKey,
     bits: u64, // `PRESENT` plus the connectivity matrix.
 }
@@ -120,7 +123,69 @@ impl Default for ConnectivityGrid {
     }
 }
 
+/// Final home cells and overflow entries since the last accepted worker request.
+pub(super) enum GridUpdate {
+    Reset(Box<ConnectivityGrid>),
+    Delta {
+        changes: Vec<(SubChunkKey, Cell, Option<FaceConnectivity>)>,
+        end: usize,
+        len: usize,
+    },
+}
+
+impl GridUpdate {
+    /// Mirrors the owner's exact slot choices, even when retain promoted a colliding key.
+    pub(super) fn apply(self, replica: &mut ConnectivityGrid) {
+        match self {
+            Self::Reset(grid) => *replica = *grid,
+            Self::Delta { changes, end, len } => {
+                for (key, cell, overflow) in changes {
+                    let index = replica.index(key);
+                    replica.cells[index] = cell;
+                    if let Some(value) = overflow {
+                        replica.overflow.insert(key, value);
+                        replica.overflow_homes.insert((index, key));
+                    } else if !replica.overflow.is_empty() {
+                        replica.remove_overflow(&key);
+                    }
+                }
+                replica.len = len;
+                replica.journal.changes.clear();
+                replica.journal.start = end;
+            }
+        }
+    }
+}
+
 impl ConnectivityGrid {
+    /// A layout change or a reader behind the journal needs a new baseline.
+    pub(super) fn worker_update(&self, previous: Option<(u64, u64, usize)>) -> GridUpdate {
+        let Some((_, _, offset)) = previous.filter(|&(id, epoch, offset)| {
+            id == self.identity && epoch == self.epoch && self.retains_changes(offset)
+        }) else {
+            return GridUpdate::Reset(Box::new(self.clone()));
+        };
+        let changes = self
+            .changes_since(offset)
+            .map(|change| {
+                let &(GraphChange::Opened(key)
+                | GraphChange::Narrowed(key)
+                | GraphChange::Removed(key, _)
+                | GraphChange::Promoted(key, _)) = change;
+                (
+                    key,
+                    self.cells[self.index(key)],
+                    self.overflow.get(&key).copied(),
+                )
+            })
+            .collect();
+        GridUpdate::Delta {
+            changes,
+            end: self.journal.end(),
+            len: self.len,
+        }
+    }
+
     /// Identifies this graph, its slot layout and the retained change history.
     pub(super) fn checkpoint(&self) -> (u64, u64, usize) {
         (self.identity, self.epoch, self.journal.end())
@@ -145,7 +210,10 @@ impl ConnectivityGrid {
     /// Retires incremental readers after a slot-layout change renumbers every cell.
     fn invalidate_traversals(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
-        self.journal = ChangeJournal::default();
+        self.journal = ChangeJournal {
+            capacity: self.cells.len() / CELLS_PER_CHANGE,
+            ..Default::default()
+        };
     }
 
     /// Lays the grid out once for a view `radius` chunks around its centre and `height`
@@ -154,6 +222,10 @@ impl ConnectivityGrid {
     /// only the outermost columns of a round view then share cells through the overflow map.
     /// A grid never shrinks; an empty one allocates the layout at its first insertion.
     pub(crate) fn reserve_view(&mut self, radius: u32, height: u32) {
+        // A detail limit can arrive after the server radius but before the first column.
+        if self.cells.is_empty() {
+            self.reserved = (INITIAL_XZ_BITS, INITIAL_Y_BITS);
+        }
         let bits = |extent: u32| extent.max(1).next_power_of_two().trailing_zeros();
         let y_bits = bits(height).max(self.reserved.1);
         let xz_bits = bits(radius.saturating_mul(2))
@@ -181,7 +253,7 @@ impl ConnectivityGrid {
         (self.xz_bits, self.y_bits)
     }
 
-    pub(super) const fn cell_count(&self) -> usize {
+    pub(crate) const fn cell_count(&self) -> usize {
         self.cells.len()
     }
 
@@ -247,7 +319,7 @@ impl ConnectivityGrid {
             Some(previous) => {
                 let (old, new) = (previous.bits(), value.bits());
                 if old & !new != 0 {
-                    self.journal.record(GraphChange::Narrowed);
+                    self.journal.record(GraphChange::Narrowed(key));
                 }
                 if new & !old != 0 {
                     self.journal.record(GraphChange::Opened(key));
@@ -333,6 +405,50 @@ impl ConnectivityGrid {
             .filter(|cell| cell.bits & PRESENT != 0)
             .map(|cell| cell.key)
             .chain(self.overflow.keys().copied())
+    }
+
+    /// A one-section crossing exposes one plane. Use its slots only when cheaper than the reached list.
+    pub(super) fn visit_crossed_plane(
+        &self,
+        from: SubChunkKey,
+        to: SubChunkKey,
+        reached: usize,
+        mut visit: impl FnMut(SubChunkKey),
+    ) -> bool {
+        let distance = from
+            .x
+            .abs_diff(to.x)
+            .saturating_add(from.y.abs_diff(to.y))
+            .saturating_add(from.z.abs_diff(to.z));
+        if distance != 1 {
+            return false;
+        }
+        let (shift, bits, axis): (_, _, fn(SubChunkKey) -> i32) = if from.x != to.x {
+            (0, self.xz_bits, |key| key.x)
+        } else if from.z != to.z {
+            (self.xz_bits, self.xz_bits, |key| key.z)
+        } else {
+            (2 * self.xz_bits, self.y_bits, |key| key.y)
+        };
+        if (self.cells.len() >> bits) + self.overflow.len() >= reached {
+            return false;
+        }
+        let width = 1_usize << shift;
+        let coordinate = axis(to);
+        let start = (coordinate as usize & ((1 << bits) - 1)) << shift;
+        for slab in self.cells.chunks_exact(width << bits) {
+            for cell in &slab[start..start + width] {
+                if cell.bits & PRESENT != 0 && axis(cell.key) == coordinate {
+                    visit(cell.key);
+                }
+            }
+        }
+        for &key in self.overflow.keys() {
+            if axis(key) == coordinate {
+                visit(key);
+            }
+        }
+        true
     }
 
     fn place(&mut self, key: SubChunkKey, value: FaceConnectivity) -> Option<FaceConnectivity> {
@@ -443,10 +559,10 @@ impl ConnectivityGrid {
     }
 
     fn reset(&mut self, xz_bits: u32, y_bits: u32) {
-        self.invalidate_traversals();
         self.xz_bits = xz_bits;
         self.y_bits = y_bits;
         self.cells = vec![EMPTY; 1 << (2 * xz_bits + y_bits)];
+        self.invalidate_traversals();
         self.overflow.clear();
         self.overflow_homes.clear();
         self.refused_overflow = 0;
@@ -476,6 +592,96 @@ pub(super) fn cell_index(xz_bits: u32, y_bits: u32, key: SubChunkKey) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replica_tracks_narrowing_overflow_promotion_and_journal_loss() {
+        let mut grid = ConnectivityGrid::default();
+        let mut replica = ConnectivityGrid::default();
+        let home = SubChunkKey::new(1, 0, 0, 0);
+        let alias = SubChunkKey {
+            x: 1 << INITIAL_XZ_BITS,
+            ..home
+        };
+        grid.insert(home, FaceConnectivity::all());
+        grid.insert(alias, FaceConnectivity::all());
+        grid.worker_update(None).apply(&mut replica);
+        grid.insert(alias, FaceConnectivity::none());
+        grid.remove(&home);
+        let update = grid.worker_update(Some(replica.checkpoint()));
+        assert!(matches!(&update, GridUpdate::Delta { changes, .. } if changes.len() == 3));
+        update.apply(&mut replica);
+        assert_eq!(grid.checkpoint(), replica.checkpoint());
+        assert_eq!(replica.get(&alias), Some(FaceConnectivity::none()));
+        assert!(!replica.contains_key(&home));
+        assert_home_index(&replica);
+        assert!(
+            matches!(grid.worker_update(Some(replica.checkpoint())), GridUpdate::Delta { changes, .. } if changes.is_empty())
+        );
+        for _ in 0..=grid.cell_count() / CELLS_PER_CHANGE {
+            grid.insert(home, FaceConnectivity::all());
+            grid.remove(&home);
+        }
+        assert!(matches!(
+            grid.worker_update(Some(replica.checkpoint())),
+            GridUpdate::Reset(_)
+        ));
+        ConnectivityGrid::default()
+            .worker_update(Some(replica.checkpoint()))
+            .apply(&mut replica);
+        assert_eq!(replica.cell_count(), 0);
+    }
+
+    /// A row of a wide view entering while another leaves must not make readers start over.
+    #[test]
+    fn a_wide_grid_retains_a_whole_row_crossing() {
+        let mut grid = ConnectivityGrid::default();
+        grid.reserve_view(64, 24);
+        let row =
+            |x| (-64..64).flat_map(move |z| (-4..20).map(move |y| SubChunkKey::new(0, x, y, z)));
+        for key in row(0) {
+            grid.insert(key, FaceConnectivity::all());
+        }
+        let (_, _, before) = grid.checkpoint();
+        for (left, entered) in row(0).zip(row(1)) {
+            grid.remove(&left);
+            grid.insert(entered, FaceConnectivity::all());
+        }
+        assert!(grid.retains_changes(before));
+        assert_eq!(grid.changes_since(before).len(), 2 * row(0).count());
+    }
+
+    /// A wrapped plane includes its overflow occupants and excludes its toroidal aliases.
+    #[test]
+    fn crossed_planes_match_loaded_keys_on_each_axis() {
+        let to = SubChunkKey::new(0, -1, -2, -3);
+        let mut grid = ConnectivityGrid::default();
+        for x in [to.x, to.x + 32] {
+            for y in [to.y, to.y + 32] {
+                for z in [to.z, to.z + 32] {
+                    grid.insert(SubChunkKey::new(0, x, y, z), FaceConnectivity::all());
+                }
+            }
+        }
+        for from in [
+            SubChunkKey::new(0, to.x - 1, to.y, to.z),
+            SubChunkKey::new(0, to.x, to.y + 1, to.z),
+            SubChunkKey::new(0, to.x, to.y, to.z - 1),
+        ] {
+            let mut found = BTreeSet::new();
+            assert!(grid.visit_crossed_plane(from, to, usize::MAX, |key| {
+                assert!(found.insert(key));
+            }));
+            let expected = grid
+                .keys()
+                .filter(|key| {
+                    (from.x == to.x || key.x == to.x)
+                        && (from.y == to.y || key.y == to.y)
+                        && (from.z == to.z || key.z == to.z)
+                })
+                .collect::<BTreeSet<_>>();
+            assert_eq!(found, expected);
+        }
+    }
 
     /// Compares the derived home index with its authoritative overflow entries.
     fn assert_home_index(grid: &ConnectivityGrid) {

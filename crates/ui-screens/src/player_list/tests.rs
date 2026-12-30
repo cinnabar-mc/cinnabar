@@ -16,9 +16,9 @@ impl TextureSource for Measure {
 fn row(name: &str, badged: bool) -> RosterRow {
     RosterRow {
         name: Arc::from(name),
-        badged,
+        badge: badged.then_some(Badge::Gem),
         annotation: None,
-        skin: None,
+        portrait: None,
     }
 }
 
@@ -44,8 +44,7 @@ fn render(list: &mut PlayerList) -> Vec<json_ui::DrawNode> {
         .with_var("name_offset", serde_json::json!(2.0 + HEAD_WIDTH))
         .with_var("name_width", serde_json::json!("100% - 26px"))
         .with_var("panel_width", serde_json::json!(164))
-        .with_var("panel_height", serde_json::json!(122))
-        .with_var("cinnabar_badge_texture", serde_json::json!(CINNABAR_BADGE));
+        .with_var("panel_height", serde_json::json!(122));
     let env = LayoutEnv {
         text: &Measure,
         textures: &Measure,
@@ -111,10 +110,71 @@ fn cinnabar_players_alone_carry_the_badge() {
     list.refresh(&roster, MAX_ROWS);
     let before = Arc::clone(&list.data);
     assert_eq!(badges(&render(&mut list)), 0);
-    roster[1].badged = true;
+    roster[1].badge = Some(Badge::Gem);
     list.refresh(&roster, MAX_ROWS);
     assert!(!Arc::ptr_eq(&before, &list.data));
     assert_eq!(badges(&render(&mut list)), 1);
+}
+
+/// A contributor's badge replaces the plain gem in the same place.
+#[test]
+fn contributor_badges_take_the_gems_place() {
+    let mut list = PlayerList::new();
+    let mut roster = names(2);
+    roster[1].badge = Some(Badge::Gem);
+    list.refresh(&roster, MAX_ROWS);
+    let plain: Vec<_> = render(&mut list)
+        .iter()
+        .filter(
+            |node| matches!(&node.draw, Draw::Sprite { texture, .. } if texture == CINNABAR_BADGE),
+        )
+        .map(|node| node.dest)
+        .collect();
+    roster[1].badge = Some(Badge::Contributor);
+    list.refresh(&roster, MAX_ROWS);
+    let nodes = render(&mut list);
+    let own: Vec<_> = nodes
+        .iter()
+        .filter(|node| {
+            matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == CONTRIBUTOR_RENDERER)
+        })
+        .map(|node| node.dest)
+        .collect();
+    assert_eq!(badges(&nodes), 0);
+    assert_eq!(own, plain);
+    assert_eq!(own.len(), 1);
+}
+
+/// An unverified build's grey gem has the plain gem's place and outline.
+#[test]
+fn unverified_badges_take_the_gems_place() {
+    let mut list = PlayerList::new();
+    let [gem, grey] = [
+        (Badge::Gem, CINNABAR_BADGE),
+        (Badge::Unverified, UNVERIFIED_BADGE),
+    ]
+    .map(|(badge, path)| {
+        let mut roster = names(2);
+        roster[1].badge = Some(badge);
+        list.refresh(&roster, MAX_ROWS);
+        render(&mut list)
+            .iter()
+            .filter(|node| matches!(&node.draw, Draw::Sprite { texture, .. } if texture == path))
+            .map(|node| node.dest)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(gem.len(), 1);
+    assert_eq!(gem, grey);
+    let [gem, grey] = [CINNABAR_BADGE_PNG, UNVERIFIED_BADGE_PNG]
+        .map(|png| image::load_from_memory(png).unwrap().into_rgba8());
+    assert_eq!(gem.dimensions(), grey.dimensions());
+    for (gem, grey) in gem.pixels().zip(grey.pixels()) {
+        assert_eq!(gem[3], grey[3]);
+        assert!(
+            grey[0] == grey[1] && grey[1] == grey[2],
+            "a colour in the grey gem"
+        );
+    }
 }
 
 /// Two players sharing a display name draw only the badge their own row carries.
@@ -303,28 +363,38 @@ fn heads_precede_names_and_padding_has_no_head() {
     }
 }
 
+/// A plain skin of one colour, `width` texels wide.
+fn plain_skin(width: u32, shade: u8) -> render_api::StandardSkin {
+    render_api::StandardSkin {
+        width,
+        height: 64,
+        rgba8: [shade, 100, 200, 255].repeat(64 * 64).into(),
+        cape: None,
+        geometry: None,
+    }
+}
+
 #[test]
-fn skin_changes_refresh_only_their_portrait_and_invalid_skins_use_default() {
+fn heads_appear_once_drawn_and_unusable_skins_keep_the_default() {
     let mut list = PlayerList::new();
     let mut rows = vec![row("Alex", false), row("Alex", true)];
     list.refresh(&rows, MAX_ROWS);
     let fallback = list.portraits[&list.heads[0]].identity();
     assert_eq!(list.portraits.len(), 1);
-    let skin = render_api::StandardSkin {
-        width: 64,
-        height: 64,
-        rgba8: [40, 100, 200, 255].repeat(64 * 64).into(),
-        cape: None,
-        geometry: None,
-    };
-    rows[0].skin = Some(skin);
+    let portrait = PendingPortrait::default();
+    rows[0].portrait = Some(portrait.clone());
+    list.refresh(&rows, MAX_ROWS);
+    assert_eq!(list.portraits[&list.heads[0]].identity(), fallback);
+    portrait.finish(&plain_skin(64, 40));
     list.refresh(&rows, MAX_ROWS);
     assert_ne!(list.portraits[&list.heads[0]].identity(), fallback);
     assert_eq!(list.portraits[&list.heads[1]].identity(), fallback);
     let before = Arc::clone(&list.data);
     list.refresh(&rows, MAX_ROWS);
     assert!(Arc::ptr_eq(&before, &list.data));
-    rows[0].skin.as_mut().unwrap().width = 1;
+    let unusable = PendingPortrait::default();
+    unusable.finish(&plain_skin(1, 40));
+    rows[0].portrait = Some(unusable);
     list.refresh(&rows, MAX_ROWS);
     assert_eq!(list.portraits[&list.heads[0]].identity(), fallback);
 }
@@ -391,19 +461,17 @@ fn header_count_and_rows_have_separate_readable_lines() {
     }
 }
 
-/// One join shifts every later row, which must not read their skins again.
+/// One join shifts every later row, and each keeps its own head.
 #[test]
 fn moved_rows_keep_their_portraits() {
     let mut list = PlayerList::new();
-    let skinned = |name: &str, shade: u8| RosterRow {
-        skin: Some(render_api::StandardSkin {
-            width: 64,
-            height: 64,
-            rgba8: [shade, 100, 200, 255].repeat(64 * 64).into(),
-            cape: None,
-            geometry: None,
-        }),
-        ..row(name, false)
+    let skinned = |name: &str, shade: u8| {
+        let portrait = PendingPortrait::default();
+        portrait.finish(&plain_skin(64, shade));
+        RosterRow {
+            portrait: Some(portrait),
+            ..row(name, false)
+        }
     };
     let mut rows = vec![skinned("Beth", 10), skinned("Carl", 20)];
     list.refresh(&rows, MAX_ROWS);
@@ -416,44 +484,4 @@ fn moved_rows_keep_their_portraits() {
         assert!(std::ptr::eq(moved.pixels(), kept.pixels()));
     }
     assert_ne!(portrait(&list, 0).identity(), before[0].identity());
-}
-
-/// Heads depend on pixels and model only, and a changed model must not keep the old head.
-#[test]
-fn heads_match_by_pixels_and_model() {
-    let model = |data: &str| {
-        Arc::new(render_api::SkinGeometrySource {
-            resource_patch: "".into(),
-            geometry_data: data.into(),
-            animations: Arc::from([]),
-        })
-    };
-    let skin = render_api::StandardSkin {
-        width: 64,
-        height: 64,
-        rgba8: [10, 100, 200, 255].repeat(64 * 64).into(),
-        cape: None,
-        geometry: Some(model("a")),
-    };
-    let caped = render_api::StandardSkin {
-        cape: Some(render_api::CapeImage {
-            width: 64,
-            height: 32,
-            rgba8: vec![0; 64 * 32 * 4].into(),
-        }),
-        ..skin.clone()
-    };
-    let remodelled = render_api::StandardSkin {
-        geometry: Some(model("b")),
-        ..skin.clone()
-    };
-    let resent = render_api::StandardSkin {
-        geometry: Some(model("a")),
-        ..skin.clone()
-    };
-    assert!(same_head(Some(&skin), Some(&caped)));
-    assert!(same_head(Some(&skin), Some(&resent)));
-    assert!(!same_head(Some(&skin), Some(&remodelled)));
-    assert!(!same_head(Some(&skin), None));
-    assert!(same_head(None, None));
 }

@@ -110,9 +110,6 @@ fn world_model_uvs_rotate_top_and_bottom_by_position_and_preserve_side_and_stati
     let view = gpu.buffer(&gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO), uniform);
     let empty = gpu.words(&[0; 64], storage);
     let clock = gpu.words(&[0; 4], uniform);
-    let lightmap = gpu.lightmap(bytemuck::cast_slice(
-        &render_model::LightmapInputs::default().build(),
-    ));
     let expected = gpu.buffer(&expected, uniform);
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("original asymmetric UV witness"),
@@ -126,6 +123,7 @@ fn world_model_uvs_rotate_top_and_bottom_by_position_and_preserve_side_and_stati
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let texels = (0..16)
@@ -167,12 +165,10 @@ fn world_model_uvs_rotate_top_and_bottom_by_position_and_preserve_side_and_stati
             crate::material_shader::BIOME_QUERY_TABLES_BINDING,
             query_tables.as_entire_binding(),
         ),
-        (20, lightmap.as_entire_binding()),
         (21, expected.as_entire_binding()),
     ]
     .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
-    let source = shader_source::standalone(include_str!("../../src/model.wesl"), &[])
-        .replace("@group(1) @binding(0)", "@group(0) @binding(20)");
+    let source = shader_source::standalone(include_str!("../../src/model.wesl"), &[]);
     let witness = WITNESS.replace(
         "INDICES",
         &chunk_constants::STATIC_QUAD_INDICES

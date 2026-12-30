@@ -25,28 +25,6 @@ MANIFEST = ROOT / "assets/oreui-icons-source.json"
 GIF_FRAME_MS = 100
 SLEEP_FRAME_MS = 500
 
-# The install names its sleep animations by content hash; screens match them by prefix.
-SLEEP_KEYS = {
-    "steve": "assets/sleep_steve-5b5b685f51e1ff074190.gif",
-    "alex": "assets/sleep_alex-fc863dc2c2fab9e7bc28.gif",
-    "apple": "assets/sleep_dream_apple-d5fc732fee97c54947d0.gif",
-    "creeper": "assets/sleep_dream_creeper-40220c8f629d9c72a3d1.gif",
-    "diamond": "assets/sleep_dream_diamond-638b3a14282031c9db66.gif",
-    "dirthut": "assets/sleep_dream_dirthut-88c2fdbcf83a4a1b272a.gif",
-    "pickaxe": "assets/sleep_dream_pickaxe-52045d79bd091ad561e7.gif",
-    "poppy": "assets/sleep_dream_poppy-30c798bd4883d33e12b0.gif",
-}
-SLEEP_STILLS = {
-    "steve": "assets/sleep_steve_still-2a5f77b5a8a28ee33767.png",
-    "alex": "assets/sleep_alex_still-03a8457d32eafa1b1b05.png",
-    "apple": "assets/sleep_dream_apple_still-326c4b99ab6651cfb463.png",
-    "creeper": "assets/sleep_dream_creeper_still-3769b288b3a9ec33dd2c.png",
-    "diamond": "assets/sleep_dream_diamond_still-2565c29be34f7c4e711c.png",
-    "dirthut": "assets/sleep_dream_dirthut_still-b48a2d94356013a9e4dd.png",
-    "pickaxe": "assets/sleep_dream_pickaxe_still-6613aa8d49affe4d26a8.png",
-    "poppy": "assets/sleep_dream_poppy_still-3ca37e5ab78ed5b85b98.png",
-}
-
 # Rust key constant -> drawings, in the constant's element order.
 ART = {
     "WORLD_CATEGORY_ICONS": tiles.WORLD_CATEGORIES,
@@ -94,11 +72,6 @@ def rust_keys():
     return keys
 
 
-def slug(key):
-    stem = key.removeprefix("assets/").rsplit(".", 1)[0]
-    return re.sub(r"[-.](?:[0-9a-f]{20}|[0-9a-f]{32})$", "", stem).replace("@", "-")
-
-
 def entries():
     """(key, [(relative file, canvas, millis or None)]) for every shipped image."""
     keys = rust_keys()
@@ -108,17 +81,20 @@ def entries():
             raise SystemExit(f"{name}: expected {len(drawings)} keys in {KEYS_SOURCE.name}")
         group = name.lower().removesuffix("_images").removesuffix("_icons").removesuffix("_image")
         for key, drawing in zip(keys[name], drawings):
-            base = f"{ART_DIR}/{group}/{slug(key)}"
+            stem = Path(key).stem.replace("@", "-")
+            base = f"{ART_DIR}/{group}/{stem}"
             if isinstance(drawing, list):
                 frames = [(f"{base}-{n:02}.png", f, GIF_FRAME_MS) for n, f in enumerate(drawing)]
             else:
                 frames = [(f"{base}.png", drawing, None)]
             out.append((key, frames))
-    for name, key in SLEEP_KEYS.items():
-        drawn = sleep.frames(name)
+    (sleep_prefix,) = keys["SLEEP_ANIMATION_PREFIX"]
+    for name, drawn in sleep.ANIMATIONS.items():
+        key = f"{sleep_prefix}{name}"
         base = f"{ART_DIR}/sleep/{name}"
-        out.append((key, [(f"{base}-{n:02}.png", f, SLEEP_FRAME_MS) for n, f in enumerate(drawn)]))
-        out.append((SLEEP_STILLS[name], [(f"{base}-still.png", drawn[0], None)]))
+        frames = [(f"{base}-{n:02}.png", f, SLEEP_FRAME_MS) for n, f in enumerate(drawn)]
+        out.append((f"{key}.gif", frames))
+        out.append((f"{key}_still.png", [(f"{base}-still.png", drawn[0], None)]))
     return out
 
 

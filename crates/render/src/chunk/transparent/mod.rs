@@ -9,3 +9,6 @@ pub(in crate::chunk) mod residents;
 pub(in crate::chunk) mod retirement;
 pub(in crate::chunk) mod sort;
 pub(in crate::chunk) mod visible_order;
+
+/// Longer change histories fall back to rebuilding the transparent lists.
+const MAX_LISTED_CHANGES: usize = 4096;

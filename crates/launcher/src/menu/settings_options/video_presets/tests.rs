@@ -120,13 +120,11 @@ fn balanced_matches_all_defaults_and_keeps_the_device_recommendation_live() {
     }
 }
 
-/// Quality once read High-tier Apple silicon as constrained because its recommendation is short.
 #[test]
-fn presets_size_distance_and_msaa_from_the_hardware_tier() {
+fn presets_size_distance_by_tier_and_reserve_eight_samples_for_ultra() {
     for (device, tier, recommended, native_maximum, distances) in DEVICES {
         let mut settings = settings_on(tier, recommended, native_maximum);
-        let quality_samples = if tier == High { 8 } else { 4 };
-        let samples = [1, 1, settings.value(SettingId::Msaa), quality_samples, 8];
+        let samples = [1, 1, 1, 4, 8];
         for (preset, (distance, samples)) in VideoPreset::ALL
             .into_iter()
             .zip(distances.into_iter().zip(samples))
@@ -202,20 +200,38 @@ fn light_presets_turn_effects_off_and_heavy_presets_turn_them_on() {
         ] {
             assert_eq!(settings.value(id), enabled, "{id:?}: {preset:?}");
         }
-        let smaa = if enabled == 1 {
-            ui::SmaaMode::Smaa
-        } else {
-            ui::SmaaMode::Off
-        };
-        assert_eq!(settings.user_settings().video.smaa_mode, smaa);
         assert_eq!(settings.value(SettingId::ChunkOcclusionCulling), 1);
     }
 }
 
-/// Quality below the High tier keeps to 4x MSAA when the device skips that count.
+/// Two edge filters at once cost frame rate and blur without smoothing more.
 #[test]
-fn quality_limits_msaa_below_the_high_tier() {
-    for tier in [Low, Mid] {
+fn presets_never_stack_smaa_on_msaa() {
+    for (device, tier, recommended, native_maximum, _) in DEVICES {
+        for counts in [
+            vec![1],
+            vec![1, 8],
+            vec![1, 4],
+            ui::ANTI_ALIASING_SAMPLE_COUNTS.to_vec(),
+        ] {
+            let mut settings = settings_on(tier, recommended, native_maximum);
+            settings.set_anti_aliasing_support(ui::AntiAliasingSupport::from_counts(counts));
+            for preset in VideoPreset::ALL {
+                settings.apply_video_preset(preset);
+                let msaa = settings.value(SettingId::Msaa) > 1;
+                let smaa = settings.user_settings().video.smaa_mode == ui::SmaaMode::Smaa;
+                assert!(!(msaa && smaa), "{device}: {preset:?}");
+                let heavy = matches!(preset, VideoPreset::Quality | VideoPreset::Ultra);
+                assert_eq!(msaa || smaa, heavy, "{device}: {preset:?}");
+            }
+        }
+    }
+}
+
+/// Quality falls back to a lower stop when the device skips 4×.
+#[test]
+fn quality_caps_msaa_on_every_tier() {
+    for tier in [Low, Mid, High] {
         for (counts, samples) in [
             (ui::ANTI_ALIASING_SAMPLE_COUNTS.to_vec(), 4),
             (vec![1, 2, 8], 2),
@@ -230,7 +246,7 @@ fn quality_limits_msaa_below_the_high_tier() {
 }
 
 #[test]
-fn quality_keeps_full_distance_and_msaa_on_high_tier_devices() {
+fn quality_keeps_full_distance_on_high_tier_devices() {
     for (recommended, native_maximum, distance) in [
         (16, 51, 32),
         (25, 51, 32),
@@ -242,7 +258,6 @@ fn quality_keeps_full_distance_and_msaa_on_high_tier_devices() {
         let mut settings = settings_on(High, recommended, native_maximum);
         settings.apply_video_preset(VideoPreset::Quality);
         assert_eq!(settings.value(SettingId::RenderDistance), distance);
-        assert_eq!(settings.value(SettingId::Msaa), 8);
         assert_eq!(settings.video_preset(), Some(VideoPreset::Quality));
     }
 }
@@ -265,6 +280,7 @@ fn presets_never_control_frame_pacing_or_render_resolution() {
         SettingId::MaxFramerate,
         SettingId::Vsync,
         SettingId::Vrr,
+        SettingId::Reflex,
         SettingId::RenderResolution,
     ] {
         assert!(!VideoPreset::controls(id), "{id:?}");
@@ -402,7 +418,7 @@ fn persistence_round_trips_presets_and_custom_without_a_preset_field() {
         settings.set(smooth_lighting, 1 - settings.get(smooth_lighting));
         settings.save(&path).unwrap();
         assert_eq!(SettingsOptions::load(&path).video_preset(), None);
-        assert!(settings.reset_group(SettingsGroup::Video));
+        assert!(settings.reset_group(SettingsGroup::VIDEO));
         assert_eq!(settings.video_preset(), Some(VideoPreset::Balanced));
     }
     std::fs::remove_file(path).unwrap();

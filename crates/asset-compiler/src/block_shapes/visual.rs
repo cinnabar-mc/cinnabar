@@ -3,6 +3,12 @@ use assets::facts::BlockProperty;
 use assets::{RegistryRecord, block_shapes::ShapeBox};
 use assets::{facts::shape::ShapeTraits, registry::BlockTraits};
 
+/// The end portal frame, which an inserted eye does not raise.
+pub(super) const END_PORTAL_FRAME: ShapeBox = ShapeBox {
+    min: [0.0; 3],
+    max: [1.0, 0.8125, 1.0],
+};
+
 /// Compiles class visual shapes that differ from movement boxes or their quantization.
 pub(super) fn shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<ShapeBox> {
     if record.model_family == assets::ModelFamily::Chest {
@@ -10,10 +16,7 @@ pub(super) fn shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<Shap
     }
     Some(match () {
         _ if shapes.intersects(
-            ShapeTraits::VISUAL_UNIT
-                | ShapeTraits::ANVIL
-                | ShapeTraits::CACTUS
-                | ShapeTraits::BREWING_STAND,
+            ShapeTraits::VISUAL_UNIT | ShapeTraits::CACTUS | ShapeTraits::BREWING_STAND,
         ) || record.traits.contains(BlockTraits::WATER)
             || record.traits.contains(BlockTraits::LAVA)
             || shapes.intersects(ShapeTraits::BUBBLE_COLUMN | ShapeTraits::CHORUS_PLANT) =>
@@ -30,7 +33,7 @@ pub(super) fn shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<Shap
         }
         _ if shapes.contains(ShapeTraits::LECTERN) => bounds([0.0; 3], [1.0, 0.9, 1.0]),
         _ if shapes.contains(ShapeTraits::CONDUIT) => bounds([0.25, 0.0, 0.25], [0.75, 0.5, 0.75]),
-        _ if shapes.contains(ShapeTraits::END_PORTAL_FRAME) => bounds([0.0; 3], [1.0, 0.8125, 1.0]),
+        _ if shapes.contains(ShapeTraits::END_PORTAL_FRAME) => END_PORTAL_FRAME,
         _ if (record.traits.contains(BlockTraits::PORTAL)
             && !record.traits.contains(BlockTraits::END_PORTAL)) =>
         {
@@ -62,7 +65,11 @@ pub(super) fn shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<Shap
                 "base" => (0.125, 0.0, 1.0),
                 _ => return None,
             };
-            let [x, _, z] = block_transform::random_offset::POINTED_DRIPSTONE.offset([0; 3]);
+            let [x, _, z] = if super::slides_in_column(record) {
+                block_transform::random_offset::POINTED_DRIPSTONE.offset([0; 3])
+            } else {
+                [0.0; 3]
+            };
             bounds(
                 [inset + x, bottom, inset + z],
                 [1.0 - inset + x, top, 1.0 - inset + z],

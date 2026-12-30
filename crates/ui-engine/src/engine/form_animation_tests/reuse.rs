@@ -255,3 +255,95 @@ fn a_removed_form_panel_stays_removed_through_repeats_and_a_hover() {
         assert_eq!(form.animator().take_events().len(), 1, "removed once");
     }
 }
+
+/// Slider changes and keystrokes rebind their rows while a static branch stays placed.
+#[test]
+fn custom_edits_match_fresh_forms_and_leave_unrelated_controls_alone() {
+    use crate::engine::server_form::FormTree;
+    use json_ui::{CustomElement, CustomForm, FormRender};
+
+    fn laid(form: &FormEngine) -> &FormRender {
+        let Some(FormTree::Static(laid)) = &form.cache.as_ref().unwrap().tree else {
+            panic!("expected a static form");
+        };
+        laid.render()
+    }
+
+    let custom = |fraction, text: &str| {
+        FormModel::Custom(CustomForm {
+            elements: vec![
+                CustomElement::Slider {
+                    text: format!("Value {fraction}"),
+                    enabled: true,
+                    fraction,
+                    timeout: 0.0,
+                    tooltip: String::new(),
+                },
+                CustomElement::Input {
+                    text: "Name".into(),
+                    enabled: true,
+                    value: text.into(),
+                    placeholder: String::new(),
+                    tooltip: String::new(),
+                },
+            ],
+            ..CustomForm::default()
+        })
+    };
+    let (namespace, root) = json_ui::form_template(&custom(0.0, ""))
+        .split_once('.')
+        .unwrap();
+    let label = |index, binding| {
+        json!({
+            "type":"label", "size":[100,10], "collection_index":index, "text":"#text",
+            "bindings":[{"binding_type":"collection", "binding_collection_name":"custom_form",
+                "binding_name":binding, "binding_name_override":"#text"}]
+        })
+    };
+    let mut controls = vec![
+        json!({"value": label(0, "#custom_slider_text")}),
+        json!({"name": label(1, "#custom_input_text")}),
+    ];
+    controls.extend((0..32).map(|i| json!({format!("fixed{i}"):{"type":"button","size":[8,8]}})));
+    let mut catalog = Catalog::default();
+    catalog.overlay_text("ui/custom.json", &json!({
+        "namespace":namespace,
+        (root):{"type":"panel","size":[200,100],"collection_name":"custom_form","controls":controls}
+    }).to_string());
+    let mut form = engine(catalog.clone());
+    let mut view = ViewState::default();
+    for (step, (fraction, text)) in [(0.0, "A"), (0.5, "A"), (0.5, "Ab"), (0.5, "Abc")]
+        .into_iter()
+        .enumerate()
+    {
+        let model = custom(fraction, text);
+        view.components
+            .set_slider_value(&format!("/{root}/value[0]"), fraction);
+        let mut cold = engine(catalog.clone());
+        let draw = |form: &mut FormEngine| {
+            paint(form, 0.0, |form, frame| {
+                form.render_retained(true, &model, &view, frame)
+            })
+        };
+        let actual = draw(&mut form);
+        let fresh = draw(&mut cold);
+        assert_same_frame(&actual, &fresh);
+        let (live, expected) = (laid(&form), laid(&cold));
+        assert_eq!(live.bound, expected.bound);
+        assert_eq!(live.nodes, expected.nodes);
+        for value in [text.to_owned(), format!("Value {fraction}")] {
+            assert!(live.nodes.iter().any(|node| matches!(&node.draw,
+                json_ui::Draw::Text { text, .. } if text == &value)));
+        }
+        if step > 0 {
+            let cache = form.cache.as_ref().unwrap();
+            let Some(FormTree::Static(rendered)) = &cache.tree else {
+                unreachable!()
+            };
+            assert!((1..=3).contains(&cache.binding.rebuilt()));
+            assert!((1..=3).contains(&rendered.placed()));
+        }
+        draw(&mut form);
+        assert_eq!(form.passes, [step + 1; 2]);
+    }
+}

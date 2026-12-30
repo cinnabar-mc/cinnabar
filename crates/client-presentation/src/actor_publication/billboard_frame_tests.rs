@@ -154,7 +154,7 @@ fn assert_billboards_follow_fresh_camera(cull_completed_tick: bool) {
             let mut batch = ActorPresentationBatch {
                 submissions: vec![presentation.submission],
                 skin_layers: Vec::new(),
-                artwork: std::collections::HashMap::from([(identity, location)]),
+                artwork: [(identity, location)].into(),
             };
             let layers = world.actor_render_frame(0.25).layers_with_skin(1).unwrap();
             apply_render_layers_cached(
@@ -264,7 +264,7 @@ fn sampled_authored_rig_scales_reach_layer_placement_including_zero_axes() {
         let mut batch = ActorPresentationBatch {
             submissions: vec![presentation.submission],
             skin_layers: Vec::new(),
-            artwork: std::collections::HashMap::from([(identity, location)]),
+            artwork: [(identity, location)].into(),
         };
         let mut layers = rig.render.to_vec();
         for layer in &mut layers {

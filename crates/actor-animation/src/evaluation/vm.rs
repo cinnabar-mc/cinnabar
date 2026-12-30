@@ -12,6 +12,7 @@ impl Evaluator<'_> {
         this: f32,
         budget: &mut EvalBudget<'_>,
         mut reads: Option<&mut ObservedInputs>,
+        validated: Option<&Inputs>,
     ) -> Result<MolangValue, EvalError> {
         let expression = self
             .expressions()
@@ -22,13 +23,10 @@ impl Evaluator<'_> {
             .checked_add(expression.op_count as usize)
             .ok_or(EvalError::Invalid)?;
         let ops = self.ops().get(first..end).ok_or(EvalError::Invalid)?;
-        if let Some(cacheable) = budget.static_draw.as_mut() {
-            *cacheable &= self.program.is_none()
-                && super::attachable::static_draw::expression_is_static(
-                    self.assets,
-                    expression_index,
-                    false,
-                );
+        if let Some(proof) = &mut budget.static_draw
+            && (self.program.is_some() || !proof.accepts(self.assets, ops))
+        {
+            budget.static_draw = None;
         }
         // Observed owner predicates restore their writes; ordinary evaluations clear temps here.
         if reads.is_none() {
@@ -41,11 +39,16 @@ impl Evaluator<'_> {
             && let Some(Some(program)) = self.layout.numeric.get(expression_index)
             && program.accepts(self, variables)
         {
-            match program.run(self, variables, this, budget, stack) {
+            match program.run(self, variables, this, budget, stack, validated)? {
                 numeric::Outcome::Complete(value) => return Ok(MolangValue::Number(value)),
                 numeric::Outcome::Resume(offset) => pc = offset,
             }
         }
+        let load = |symbol| {
+            validated
+                .and_then(|inputs| inputs.validated_query(self, symbol))
+                .unwrap_or_else(|| self.query(symbol, &[]))
+        };
         stack.reserve(expression.max_stack as usize);
         while let Some(op) = ops.get(pc) {
             budget.charge()?;
@@ -63,7 +66,7 @@ impl Evaluator<'_> {
                 }
                 MolangOp::LoadThis => stack.push(MolangValue::Number(this)),
                 MolangOp::LoadQuery(symbol) => {
-                    let value = self.query(symbol, &[]);
+                    let value = load(symbol);
                     if let Some(reads) = reads.as_mut() {
                         reads.query(symbol, &[], &value);
                     }
@@ -74,7 +77,11 @@ impl Evaluator<'_> {
                         .len()
                         .checked_sub(call.arguments as usize)
                         .ok_or(EvalError::Invalid)?;
-                    let value = self.query(call.symbol, &stack[start..]);
+                    let value = if call.arguments == 0 {
+                        load(call.symbol)
+                    } else {
+                        self.query(call.symbol, &stack[start..])
+                    };
                     if let Some(reads) = reads.as_mut() {
                         reads.query(call.symbol, &stack[start..], &value);
                     }

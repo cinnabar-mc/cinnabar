@@ -42,11 +42,20 @@ impl ActorStore {
             sequence,
             render_revision,
             fact,
+            &self.facts.property_registry,
             &mut self.hitbox_budget,
         );
         actor.interaction_traits = interaction_traits;
         self.bind_actor_seat(&actor);
         self.effect_members.update(&mut actor);
+        if let ActorKind::Player { uuid, .. } = &actor.kind {
+            self.roster.ready_appearances.changed(*uuid);
+            if self.remote_state_excluded_runtime_id != Some(runtime_id)
+                && !actor.attributes.contains_key(Attribute::Health.wire_name())
+            {
+                actor.apply_attributes(&[local_health::initial_player_health()]);
+            }
+        }
         self.actors.insert(runtime_id, actor);
         self.queue_rocket_launch_audio(runtime_id);
         if self.remote_state_excluded_runtime_id == Some(runtime_id) {
@@ -64,8 +73,13 @@ impl ActorStore {
         }
         self.unique_to_runtime.insert(unique_id, runtime_id);
         self.add_appeared_passenger(unique_id);
-        // A respawned boat restarts its prediction from the new spawn.
+        // The prediction of a respawned boat follows its new spawn.
         self.note_local_vehicle_pose(runtime_id);
+        if let Some(actor) = self.actors.get(&runtime_id) {
+            self.riding
+                .local_vehicle
+                .note_streamed_pose(runtime_id, actor.last_received_pose());
+        }
         self.adopt_spawned_unique_id(runtime_id);
         self.prune_unlisted_players();
         if let Some(actor) = self.actors.get(&runtime_id) {

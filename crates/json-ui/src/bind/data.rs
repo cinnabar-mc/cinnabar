@@ -55,19 +55,53 @@ impl CollectionItem {
 
 /// An immutable collection whose unchanged publications compare in constant time.
 #[derive(Clone, Debug)]
-pub(crate) struct SharedCollection(Arc<[CollectionItem]>);
+pub(crate) enum SharedCollection<T = CollectionItem> {
+    Whole(Arc<[T]>),
+    Rows(Arc<[Arc<T>]>),
+}
 
-impl PartialEq for SharedCollection {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+impl<T: PartialEq> SharedCollection<T> {
+    pub(crate) fn row(&self, index: usize) -> Option<&Arc<T>> {
+        match self {
+            Self::Rows(rows) => rows.get(index),
+            Self::Whole(_) => None,
+        }
+    }
+
+    /// Whether both publications share the entire backing array.
+    pub(crate) fn shares(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Whole(a), Self::Whole(b)) => Arc::ptr_eq(a, b),
+            (Self::Rows(a), Self::Rows(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// Reused rows can skip the property map comparison even after a neighbour changes.
+    pub(super) fn same_item(left: Option<&T>, right: Option<&T>) -> bool {
+        left.zip(right).is_some_and(|(a, b)| std::ptr::eq(a, b)) || left == right
+    }
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Whole(items) => items.len(),
+            Self::Rows(items) => items.len(),
+        }
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<&T> {
+        match self {
+            Self::Whole(items) => items.get(index),
+            Self::Rows(items) => items.get(index).map(AsRef::as_ref),
+        }
     }
 }
 
-impl std::ops::Deref for SharedCollection {
-    type Target = [CollectionItem];
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+impl<T: PartialEq> PartialEq for SharedCollection<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.shares(other)
+            || (self.len() == other.len()
+                && (0..self.len()).all(|index| Self::same_item(self.get(index), other.get(index))))
     }
 }
 
@@ -77,15 +111,15 @@ impl std::ops::Deref for SharedCollection {
 pub struct DataSource {
     /// Native creation values inherited by the screen's created subtree.
     pub(super) creation_values: Arc<BTreeMap<String, Scalar>>,
-    pub(crate) globals: BTreeMap<String, Scalar>,
+    pub(crate) globals: Arc<BTreeMap<String, Scalar>>,
     /// Controller answers selected by the originating control's `#index` bag value.
     pub(super) indexed_globals: BTreeMap<usize, BTreeMap<String, Scalar>>,
-    pub(crate) collections: BTreeMap<String, SharedCollection>,
+    pub(crate) collections: Arc<BTreeMap<String, SharedCollection>>,
     /// Values the controller writes straight into named controls' bags.
     pub(super) controls: BTreeMap<String, BTreeMap<String, Scalar>>,
-    pub(crate) collection_defaults: BTreeMap<String, BTreeMap<String, Scalar>>,
+    pub(crate) collection_defaults: Arc<BTreeMap<String, BTreeMap<String, Scalar>>>,
     /// Controls created through named factories (`chat_item_factory`, …).
-    pub(crate) factories: BTreeMap<String, Arc<[FactoryItem]>>,
+    pub(crate) factories: Arc<BTreeMap<String, SharedCollection<FactoryItem>>>,
     /// Screen-controller semantics: an unbound `#name` reads as `false` rather
     /// than leaving the template's literal in place.
     pub(super) strict: bool,
@@ -93,6 +127,8 @@ pub struct DataSource {
     pub(super) factory_id: Option<String>,
     /// What the screen's components wrote into their controls' bags.
     pub(crate) components: crate::component::Components,
+    /// Track control paths before the first component write so edits can rebind in isolation.
+    pub(crate) track_components: bool,
 }
 
 impl DataSource {
@@ -112,13 +148,13 @@ impl DataSource {
 
     /// Set a `global` binding value, keyed with its leading `#`.
     pub fn set_global(&mut self, name: impl Into<String>, value: Scalar) {
-        self.globals.insert(name.into(), value);
+        Arc::make_mut(&mut self.globals).insert(name.into(), value);
     }
 
     /// Removes a `global` binding value, so bindings read `name` as unbound again, exactly as
     /// before it was set. Returns the removed value.
     pub fn remove_global(&mut self, name: &str) -> Option<Scalar> {
-        self.globals.remove(name)
+        Arc::make_mut(&mut self.globals).remove(name)
     }
 
     /// Reads an ordinary global value so native adapters can share its formatted representation.
@@ -164,7 +200,7 @@ impl DataSource {
     /// Select `index` in the radio toggle group named `toggle_name`: the toggle
     /// whose `toggle_group_forced_index` matches reads as checked.
     pub fn select_radio(&mut self, toggle_name: &str, index: usize) {
-        self.globals
+        Arc::make_mut(&mut self.globals)
             .insert(format!("#radio:{toggle_name}"), Scalar::Num(index as f64));
     }
 
@@ -191,8 +227,12 @@ impl DataSource {
 
     /// Reuse an unchanged collection without copying its item bags.
     pub fn set_shared_collection(&mut self, name: impl Into<String>, items: Arc<[CollectionItem]>) {
-        self.collections
-            .insert(name.into(), SharedCollection(items));
+        Arc::make_mut(&mut self.collections).insert(name.into(), SharedCollection::Whole(items));
+    }
+
+    /// A change to one row shares every other row's property bags with the previous bind.
+    pub fn set_shared_rows(&mut self, name: impl Into<String>, items: Arc<[Arc<CollectionItem>]>) {
+        Arc::make_mut(&mut self.collections).insert(name.into(), SharedCollection::Rows(items));
     }
 
     /// Answer collection bindings when their indexed item is absent, without creating a row.
@@ -201,19 +241,25 @@ impl DataSource {
         name: impl Into<String>,
         values: BTreeMap<String, Scalar>,
     ) {
-        self.collection_defaults.insert(name.into(), values);
+        Arc::make_mut(&mut self.collection_defaults).insert(name.into(), values);
     }
 
     /// The controls the factory named `name` holds, oldest first.
     pub fn set_factory(&mut self, name: impl Into<String>, items: Vec<FactoryItem>) {
-        self.factories.insert(name.into(), items.into());
+        Arc::make_mut(&mut self.factories)
+            .insert(name.into(), SharedCollection::Whole(items.into()));
+    }
+
+    /// Publishes immutable factory rows shared with earlier frames, oldest first.
+    pub fn set_shared_factory(&mut self, name: impl Into<String>, items: Arc<[Arc<FactoryItem>]>) {
+        Arc::make_mut(&mut self.factories).insert(name.into(), SharedCollection::Rows(items));
     }
 
     /// Answer the global a `grid_dimension_binding` named `name` (with its `#`)
     /// binds, as vanilla's screen controller does: a `[columns, rows]` array.
     pub fn set_grid_dimensions(&mut self, name: impl Into<String>, dimensions: [u32; 2]) {
         let [columns, rows] = dimensions;
-        self.globals.insert(
+        Arc::make_mut(&mut self.globals).insert(
             name.into(),
             Scalar::Json(serde_json::json!([columns, rows])),
         );
@@ -228,14 +274,14 @@ impl DataSource {
         name: &str,
         items: Vec<CollectionItem>,
     ) {
-        self.collections.insert(
+        Arc::make_mut(&mut self.collections).insert(
             scoped_key(parent_key, index, name),
-            SharedCollection(items.into()),
+            SharedCollection::Whole(items.into()),
         );
     }
 
     pub(super) fn collection_len(&self, name: &str) -> usize {
-        self.collections.get(name).map_or(0, |items| items.len())
+        self.collections.get(name).map_or(0, SharedCollection::len)
     }
 }
 

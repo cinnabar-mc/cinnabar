@@ -48,7 +48,7 @@ mod correction_presentation;
 #[path = "teleport_ack_wiring_tests/dismount.rs"]
 mod dismount;
 #[path = "teleport_ack_wiring_tests/respawn.rs"]
-mod respawn;
+pub(crate) mod respawn;
 
 fn fixture_world_identity() -> WorldCollisionIdentity {
     WorldCollisionIdentity::new(
@@ -298,6 +298,24 @@ fn committed_teleport_snap_correction_dispatches_through_production_reconciliati
             vehicle_angular_velocity: None,
         }),
     );
+    app.insert_resource(client_presentation::camera::AutoFly::new(false))
+        .init_resource::<client_state::SemanticInputSnapshot>()
+        .add_systems(
+            Update,
+            super::advance_local_physics.after(reconcile_world_stream_before_physics),
+        );
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<MovementTicker>()
+            .pending_teleport_ack_admitted_ticks(),
+        None,
+        "a correction waits for the next tick"
+    );
+    // The fixture has no terrain to replay on, so the next tick snaps to the correction.
+    app.world_mut()
+        .resource_mut::<bevy::prelude::Time<bevy::time::Real>>()
+        .advance_by(simulation_clock::TICK_DURATION);
     app.update();
 
     let ticker = app.world().resource::<MovementTicker>();
@@ -406,7 +424,10 @@ fn change_dimension_clears_an_armed_assertion_through_production_reconciliation(
     );
     let physics = app.world().resource::<LocalPhysicsController>();
     assert_eq!(physics.state().unwrap().tick, 100);
-    assert_eq!(physics.network_position(), Some([240.75, 82.0, -17.25]));
+    assert_eq!(
+        physics.network_position(),
+        Some([240.75, 82.0 + protocol::PLAYER_NETWORK_OFFSET, -17.25])
+    );
     let world = app.world().resource::<ClientWorld>();
     assert!(world.dimension_transfer_active());
 }

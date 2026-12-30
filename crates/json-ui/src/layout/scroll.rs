@@ -19,7 +19,7 @@ use crate::widgets::{self, Draggable, OVERSCROLL};
 /// `#scrollbar_hit_bottom` latches within this many pixels of the end.
 const HIT_BOTTOM_EPSILON: f64 = 0.1;
 
-/// The named roles, in `ScrollRoles` order.
+/// Property names in the same order as the role indices below.
 const ROLE_KEYS: [&str; 5] = [
     "scroll_view_port",
     "scroll_content",
@@ -123,6 +123,27 @@ pub(super) fn pin(root: &ResolvedControl, pinned: &mut measure::Memo<usize, ()>)
         }
         stack.extend(&node.children);
     }
+}
+
+/// Only parents on the panel's path can measure its visibility. Other sizes are keyed by extent.
+pub(super) fn panel_dependencies(
+    view: &ResolvedControl,
+    ancestors: &[(&ResolvedControl, Rect, Rect)],
+) -> measure::Addresses {
+    let mut affected: measure::Addresses =
+        ancestors.iter().map(|(node, ..)| address(node)).collect();
+    let mut node = view;
+    affected.insert(address(view));
+    if let Some(path) = &roles(view)[PANEL] {
+        for &index in path {
+            let Some(child) = node.children.get(index) else {
+                break;
+            };
+            node = child;
+            affected.insert(address(node));
+        }
+    }
+    affected
 }
 
 /// Forget only the moved root; descendant allocations remain stable.

@@ -5,13 +5,16 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
@@ -19,6 +22,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/hashimthearab/rust-mcbe/core/localworld"
+	"github.com/pion/ice/v5"
 	"github.com/pion/webrtc/v5"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
@@ -26,6 +30,26 @@ import (
 
 // LocalTargetFunc supplies the local server's address and transport together.
 type LocalTargetFunc func(context.Context) (localworld.ConnectionTarget, bool, error)
+
+// Neither status requests nor offers may leave loopback through a proxy or redirect.
+var loopbackSignalingClient = &http.Client{
+	Timeout:       30 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	Transport: &http.Transport{
+		IdleConnTimeout:   90 * time.Second,
+		ForceAttemptHTTP2: true,
+		DialContext:       (&net.Dialer{Control: requireLoopbackIP}).DialContext,
+	},
+}
+
+// requireLoopbackIP checks the resolved destination before connect, even for a misconfigured localhost.
+func requireLoopbackIP(_, address string, _ syscall.RawConn) error {
+	destination, err := netip.ParseAddrPort(address)
+	if err != nil || !destination.Addr().IsLoopback() {
+		return fmt.Errorf("local signaling resolved outside loopback: %q", address)
+	}
+	return nil
+}
 
 // withLocalTarget never routes a selected local world through online discovery or authentication.
 func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resolvedUpstreamTarget, error)) func(context.Context) (*resolvedUpstreamTarget, error) {
@@ -54,19 +78,16 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 			if portErr != nil || portNumber == 0 {
 				return nil, fmt.Errorf("local NetherNet target has invalid port: %q", target.Address)
 			}
-			client := endpoint.ClientConfig{HTTPClient: &http.Client{
-				Timeout: 30 * time.Second,
-				// Local BDS never redirects: do not let a local target forward
-				// status requests or SDP offers to another origin.
-				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			}}.New()
+			client := endpoint.ClientConfig{HTTPClient: loopbackSignalingClient}.New()
 			return &resolvedUpstreamTarget{
 				address:         "http://" + target.Address,
+				localServer:     target.Address,
 				keylessFallback: true,
-				network: localNetherNetNetwork{NetherNet: minecraft.NetherNet{
-					Signaling: localSignaling{client},
-					Dialer:    nethernet.Dialer{API: localNetherNetAPI()},
-				}, status: client},
+				network: localNetherNetNetwork{
+					NetherNet:    minecraft.NetherNet{Signaling: localSignaling{client}},
+					status:       client,
+					loopbackOnly: target.LoopbackOnly,
+				},
 			}, nil
 		default:
 			return nil, fmt.Errorf("unsupported local transport %q", target.Transport)
@@ -74,12 +95,29 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 	}
 }
 
-// localNetherNetAPI includes same-device routes even when every external interface is down.
-// External candidates remain available for container port mappings.
-func localNetherNetAPI() *webrtc.API {
+// netherNetDialSettings gives one offer the same 4 and 24 ICE characters as
+// go-nethernet's default dialer. Pion keeps them for the life of the API,
+// so never share these settings between dials or with a listener.
+func netherNetDialSettings() webrtc.SettingEngine {
 	settings := nethernet.NewSettingEngine()
+	var random [21]byte
+	rand.Read(random[:])
+	settings.SetICECredentials(base64.StdEncoding.EncodeToString(random[:3]), base64.StdEncoding.EncodeToString(random[3:]))
+	return settings
+}
+
+// forDial applies the route policy to a fresh copy for each login attempt.
+func (n localNetherNetNetwork) forDial() minecraft.NetherNet {
+	settings := netherNetDialSettings()
 	settings.SetIncludeLoopbackCandidate(true)
-	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	if n.loopbackOnly {
+		// A higher-ranked LAN or VPN pair would delay loopback nomination by a check interval.
+		settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() })
+		settings.SetRemoteIPFilter(net.IP.IsLoopback)
+		settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	}
+	n.Dialer.API = webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	return n.NetherNet
 }
 
 // errLocalServerNoRoute reports a local server that answered a join without any ICE candidate.
@@ -131,25 +169,42 @@ func sdpHasCandidate(description string) bool {
 	return false
 }
 
-// Local BDS uses Mojang's GET status and full-ICE HTTP SDP exchange, without Xbox signaling.
+// Local worlds use either LAN discovery or HTTP signaling with a status endpoint.
 type localNetherNetNetwork struct {
 	minecraft.NetherNet
-	status *endpoint.Client
+	status       *endpoint.Client
+	loopbackOnly bool
 }
 
 func (n localNetherNetNetwork) PingContext(ctx context.Context, address string) ([]byte, error) {
+	if n.status == nil {
+		return n.NetherNet.PingContext(ctx, address)
+	}
 	return n.status.PingContext(ctx, address)
 }
 
 // DialContext is the signed-out dial. BDS requires a self-signed identity even with
 // online mode off; authenticated dials present the account's identity instead.
 func (n localNetherNetNetwork) DialContext(ctx context.Context, address string) (net.Conn, error) {
+	if n.status == nil {
+		return n.forDial().DialContext(ctx, address)
+	}
 	identity, err := selfSignedIdentity(time.Now())
 	if err != nil {
 		return nil, err
 	}
 	n.Dialer.Identity = identity
-	return n.NetherNet.DialContext(ctx, address)
+	return n.forDial().DialContext(ctx, address)
+}
+
+// DialContextIdentity binds a signed-out login to the connection key.
+func (n localNetherNetNetwork) DialContextIdentity(ctx context.Context, address, token string, key *ecdsa.PrivateKey) (net.Conn, error) {
+	return n.forDial().DialContextIdentity(ctx, address, token, key)
+}
+
+// DialContextIdentityProvider presents the signed-in login's identity.
+func (n localNetherNetNetwork) DialContextIdentityProvider(ctx context.Context, address, token string, key *ecdsa.PrivateKey, provider string) (net.Conn, error) {
+	return n.forDial().DialContextIdentityProvider(ctx, address, token, key, provider)
 }
 
 // selfSignedLifetime outlives a join left waiting on the server trust question, whose redial

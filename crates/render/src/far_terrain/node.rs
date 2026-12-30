@@ -4,14 +4,21 @@ use bevy::{
     prelude::World,
     render::{
         camera::ExtractedCamera,
-        render_resource::{PipelineCache, RenderPassDescriptor, StoreOp},
+        render_resource::{PipelineCache, RenderPassDescriptor},
         renderer::RenderContext,
         view::{ViewDepthStencilTexture, ViewTarget, ViewUniformOffset},
     },
 };
 
 use super::gpu::{FarBatch, FarDraw, FarTerrainView};
-use crate::scene_target::SceneTarget;
+use crate::scene_target::{SceneTarget, WorldPass};
+
+/// A nonempty far view can open both solid and translucent depth passes.
+pub(crate) fn reads_depth(world: &World, view: bevy::prelude::Entity) -> bool {
+    world
+        .get::<FarTerrainView>(view)
+        .is_some_and(|state| !state.is_empty())
+}
 
 type FarTerrainQuery = (
     &'static ExtractedCamera,
@@ -50,7 +57,8 @@ pub(crate) fn far_terrain<const AFTER_PACK: bool>(
     {
         return Ok(());
     }
-    let mut draw = |label, gamma, batches: &[&FarBatch], quads: fn(&FarDraw) -> &Range<u32>| {
+    type Quads = fn(&FarDraw) -> &Range<u32>;
+    let mut draw = |label, gamma, last, batches: &[&FarBatch], quads: Quads| {
         let mut batches = batches
             .iter()
             .filter(|batch| !batch.draws.is_empty())
@@ -62,10 +70,16 @@ pub(crate) fn far_terrain<const AFTER_PACK: bool>(
         if batches.peek().is_none() {
             return;
         }
+        let stage = if last {
+            WorldPass::Far
+        } else {
+            WorldPass::Intermediate
+        };
+        let (color, depth) = scene.world_attachments(target, depth, gamma, stage);
         let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some(label),
-            color_attachments: &[Some(scene.color_attachment(target, gamma))],
-            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            color_attachments: &[Some(color)],
+            depth_stencil_attachment: Some(depth),
             timestamp_writes: crate::gpu_timing::render_pass_timestamps(
                 world,
                 render_scene::RuntimeStage::GpuFarTerrain,
@@ -86,19 +100,22 @@ pub(crate) fn far_terrain<const AFTER_PACK: bool>(
             pass.set_bind_group(1, &lightmap.bind_group, &[]);
             for draw in draws {
                 let quads = quads(draw);
-                pass.draw(quads.start * 6..quads.end * 6, draw.slot..draw.slot + 1);
+                let instance = (draw.slot << 1) | u32::from(draw.fading);
+                pass.draw(quads.start * 6..quads.end * 6, instance..instance + 1);
             }
         }
     };
     draw(
         "far terrain",
         false,
-        &[&state.steady, &state.handoff],
+        state.translucent.draws.is_empty(),
+        &[&state.solid, &state.steady, &state.handoff],
         |draw| &draw.quads,
     );
     draw(
         "far terrain translucent",
         state.gamma,
+        true,
         &[&state.translucent],
         |draw| &draw.translucent,
     );

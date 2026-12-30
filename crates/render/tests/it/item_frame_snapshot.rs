@@ -204,6 +204,7 @@ fn render_face(
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     gpu.queue.write_texture(
@@ -239,7 +240,7 @@ fn render_face(
         },
         wgpu::BindGroupEntry {
             binding: 5,
-            resource: lightmap.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&lightmap),
         },
         wgpu::BindGroupEntry {
             binding: 6,

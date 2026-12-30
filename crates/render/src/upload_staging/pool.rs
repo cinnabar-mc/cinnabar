@@ -204,6 +204,9 @@ impl Pool {
     /// per-frame growth and never past its ceiling.
     pub(super) fn grow(&mut self) {
         let missed = std::mem::take(&mut self.missed_bytes);
+        if missed == 0 {
+            return;
+        }
         let wanted = usize::try_from(missed.div_ceil(self.shape.slot_bytes)).unwrap_or(usize::MAX);
         let added = wanted
             .min(self.shape.growth_slots)
@@ -265,7 +268,9 @@ impl Pool {
                 self.retire(piece.slot, &error);
                 break;
             }
-            slot.state.store(ACTIVE, Ordering::Release);
+            if piece.start == 0 {
+                slot.state.store(ACTIVE, Ordering::Release);
+            }
             slot.offset = end;
             if piece.extends {
                 let newest = self
@@ -350,47 +355,57 @@ impl Pool {
                 });
             }
         }
-        let aligned = |slot: &Slot| {
-            Self::cursor(slot).map(|cursor| {
-                let occupied = cursor > 0;
-                (
-                    occupied,
-                    cursor.div_ceil(wgpu::MAP_ALIGNMENT) * wgpu::MAP_ALIGNMENT,
-                )
-            })
-        };
-        for occupied in [true, false] {
-            for (index, slot) in self.slots.iter().enumerate() {
-                if let Some((used, start)) = aligned(slot)
-                    && used == occupied
-                    && start
-                        .checked_add(bytes)
-                        .is_some_and(|end| end <= slot_bytes)
-                {
-                    return Some(Piece {
-                        slot: index,
-                        start,
-                        bytes,
-                        extends: false,
-                    });
-                }
+        // The newest copy owns an active mapping until encode or retirement. Most
+        // frame writes change destinations but still fit in that same mapping.
+        if let Some(newest) = self.copies.last() {
+            let start = self.slots[newest.slot]
+                .offset
+                .next_multiple_of(wgpu::MAP_ALIGNMENT);
+            if slot_bytes.saturating_sub(start) >= bytes {
+                return Some(Piece {
+                    slot: newest.slot,
+                    start,
+                    bytes,
+                    extends: false,
+                });
             }
         }
-        self.slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
-                let (_, start) = aligned(slot)?;
-                let room = slot_bytes.checked_sub(start)? & !(wgpu::COPY_BUFFER_ALIGNMENT - 1);
-                (room > 0).then_some((index, start, room))
-            })
-            .max_by_key(|&(index, _, room)| (room, std::cmp::Reverse(index)))
-            .map(|(slot, start, room)| Piece {
-                slot,
-                start,
-                bytes: room.min(bytes),
-                extends: false,
-            })
+        Self::choose_piece(self.slots.iter().map(Self::cursor), slot_bytes, bytes)
+    }
+
+    /// Takes the first active fit, otherwise the first ready fit or largest aligned
+    /// fragment. Read each mapping state once and keep the earliest slot on ties.
+    fn choose_piece(
+        cursors: impl Iterator<Item = Option<u64>>,
+        slot_bytes: u64,
+        bytes: u64,
+    ) -> Option<Piece> {
+        let mut best = None;
+        let mut best_bytes = 0;
+        for (slot, cursor) in cursors.enumerate() {
+            let Some(cursor) = cursor else { continue };
+            let start = cursor.div_ceil(wgpu::MAP_ALIGNMENT) * wgpu::MAP_ALIGNMENT;
+            let room = slot_bytes.saturating_sub(start) & !(wgpu::COPY_BUFFER_ALIGNMENT - 1);
+            let available = room.min(bytes);
+            if cursor != 0 && available == bytes {
+                return Some(Piece {
+                    slot,
+                    start,
+                    bytes,
+                    extends: false,
+                });
+            }
+            if available > best_bytes {
+                best_bytes = available;
+                best = Some(Piece {
+                    slot,
+                    start,
+                    bytes: available,
+                    extends: false,
+                });
+            }
+        }
+        best
     }
 
     /// Finds writes that would otherwise execute before an older staged update to the same bytes.
@@ -425,7 +440,10 @@ impl Pool {
                 continue;
             }
             // Unmapping a destroyed buffer raises a validation error, so check it first.
-            let mapped = slot.buffer.slice(..wgpu::MAP_ALIGNMENT).get_mapped_range();
+            let mapped = slot
+                .buffer
+                .slice(..wgpu::MAP_ALIGNMENT)
+                .get_mapped_range_mut();
             if let Some(error) = mapped.err() {
                 self.retire(index, &error);
                 continue;

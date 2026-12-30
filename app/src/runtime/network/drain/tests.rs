@@ -1,5 +1,6 @@
 use client_runtime::ingress::WorldIngressDrain;
 use client_session::{WORLD_EVENT_CAPACITY, WorldIngress};
+use client_world::{COMMITTED_AUDIO_CAPACITY, COMMITTED_UI_CAPACITY, CommittedControlEvent};
 use protocol::{
     ActorEvent, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadataValue, ActorMoveEvent,
     ActorPositionOrigin, LevelChunkEvent, LevelChunkMode, WorldEvent,
@@ -115,22 +116,24 @@ fn submit(stream: &mut WorldStream, ingress: WorldIngress) -> u64 {
 #[test]
 fn world_ingress_rechecks_admission_after_consumer_fanout() {
     let mut stream = stream();
-    let retained = MAX_ADMITTED_WORLD_EVENTS / 4;
+    let count = MAX_ADMITTED_WORLD_EVENTS;
+    let remaining = count / 4;
+    let retained = COMMITTED_UI_CAPACITY - remaining;
     for sequence in 1..=retained as u64 {
         submit(&mut stream, metadata(sequence));
     }
-    let count = MAX_ADMITTED_WORLD_EVENTS / 2;
     let (sender, mut receiver) = tokio::sync::mpsc::channel(count);
     for sequence in retained + 1..=retained + count {
         sender.try_send(metadata(sequence as u64)).unwrap();
     }
     let mut pending = VecDeque::new();
     let mut consumed = drain_frame(&mut stream, &mut receiver, &mut pending);
-    assert_eq!(consumed.len(), retained);
-    assert_eq!(receiver.len() + pending.len(), count - retained);
+    assert_eq!(consumed.len(), remaining);
+    assert_eq!(receiver.len() + pending.len(), count - remaining);
     assert_eq!(stream.remaining_admission_capacity(), 0);
-    assert_eq!(stream.take_committed_controls().len(), retained * 2);
-    assert_eq!(stream.take_committed_ui().len(), retained * 2);
+    assert_eq!(stream.take_committed_controls().len(), retained + remaining);
+    assert!(drain_frame(&mut stream, &mut receiver, &mut pending).is_empty());
+    assert_eq!(stream.take_committed_ui().len(), retained + remaining);
 
     consumed.extend(drain_frame(&mut stream, &mut receiver, &mut pending));
     assert_eq!(
@@ -138,8 +141,8 @@ fn world_ingress_rechecks_admission_after_consumer_fanout() {
         ((retained + 1) as u64..=(retained + count) as u64).collect::<Vec<_>>()
     );
     assert_eq!(receiver.len(), 0);
-    assert_eq!(stream.take_committed_controls().len(), count - retained);
-    assert_eq!(stream.take_committed_ui().len(), count - retained);
+    assert_eq!(stream.take_committed_controls().len(), count - remaining);
+    assert_eq!(stream.take_committed_ui().len(), count - remaining);
 }
 
 #[test]
@@ -196,6 +199,68 @@ fn light_ingress_keeps_committing_while_heavy_admission_is_full() {
     assert_eq!(stream.inventory_committed_through(), Some(heavy + 9));
 }
 
+/// A full sound queue leaves the next knockback and movement in the same drain.
+#[test]
+fn sound_burst_preserves_audio_and_control_order_without_delaying_knockback() {
+    let mut stream = stream();
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(WORLD_EVENT_CAPACITY);
+    let count = COMMITTED_AUDIO_CAPACITY as u64;
+    let sound = WorldEvent::Audio(protocol::AudioEvent::Play(protocol::PlayAudioEvent {
+        name: Arc::from("burst"),
+        position: [0; 3],
+        volume: 1.0,
+        pitch: 1.0,
+        loop_count: 0,
+        server_sound_handle: None,
+    }));
+    // Start with three queued sounds so the burst and its followers fit in the receiver.
+    for sequence in 1..=3 {
+        stream.submit(sequence, sound.clone()).unwrap();
+    }
+    for sequence in 4..=count {
+        sender.try_send(event(sequence, sound.clone())).unwrap();
+    }
+    let motion = protocol::ActorMotionEvent {
+        actor_runtime_id: 1,
+        motion: [0.5, 0.25, -0.5],
+        tick: 42,
+    };
+    sender
+        .try_send(event(count + 1, WorldEvent::ActorMotion(motion)))
+        .unwrap();
+    sender.try_send(remote_move(count + 2)).unwrap();
+    sender
+        .try_send(event(count + 3, WorldEvent::NetworkStackLatency(43)))
+        .unwrap();
+    let mut pending = VecDeque::new();
+    let consumed = drain_frame(&mut stream, &mut receiver, &mut pending);
+    assert!(consumed.into_iter().eq(4..=count + 3));
+    assert_eq!(stream.committed_sequence(), count + 3);
+    assert!(pending.is_empty() && receiver.is_empty());
+    assert!(!stream.can_admit(&sound));
+    assert_eq!(
+        stream.take_committed_controls(),
+        [
+            CommittedControlEvent::LocalActorMotion {
+                sequence: count + 1,
+                event: motion
+            },
+            CommittedControlEvent::NetworkStackLatency {
+                sequence: count + 3,
+                creation_time: 43
+            },
+        ]
+    );
+    assert!(
+        stream
+            .take_committed_audio()
+            .iter()
+            .map(|row| row.sequence)
+            .eq(1..=count)
+    );
+    assert!(stream.can_admit(&sound));
+}
+
 /// A queued burst far above any per-frame count commits in a single drain.
 #[test]
 fn two_hundred_queued_moves_commit_in_one_drain() {
@@ -214,13 +279,13 @@ fn two_hundred_queued_moves_commit_in_one_drain() {
 }
 
 #[test]
-fn world_ingress_cursor_leaves_zero_admission_events_queued() {
+fn world_ingress_cursor_rechecks_the_head_after_consumer_backpressure() {
     let mut stream = stream();
-    let retained = MAX_ADMITTED_WORLD_EVENTS / 2;
+    let retained = COMMITTED_UI_CAPACITY;
     for sequence in 1..=retained as u64 {
         submit(&mut stream, metadata(sequence));
     }
-    assert_eq!(stream.light_admission_capacity(), 0);
+    assert_eq!(stream.light_admission_capacity(), MAX_ADMITTED_WORLD_EVENTS);
     let sequence = retained as u64 + 1;
     let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
     sender.try_send(metadata(sequence)).unwrap();

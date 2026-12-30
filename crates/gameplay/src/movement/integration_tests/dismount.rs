@@ -335,7 +335,10 @@ fn mounted_sneak_and_jump_replay_without_crouching_or_moving_the_seat() {
                 network_position: physics.network_position().unwrap(),
                 tick: physics.state().unwrap().tick,
                 on_ground: true,
-                velocity: Some([0.0; 3]),
+                velocity: physics
+                    .state()
+                    .map(|state| [state.velocity.x, state.velocity.y, state.velocity.z])
+                    .map(|velocity| velocity.map(|axis| axis as f32)),
             };
             let seat = [2.0, 3.0, 4.0];
             let frame = physics.advance_with_context(
@@ -379,7 +382,6 @@ fn mounted_sneak_and_jump_replay_without_crouching_or_moving_the_seat() {
                     .apply_correction(
                         anchor,
                         PhysicsCorrectionMode::ReplayIfRetained,
-                        None,
                         &VersionedFloor(1),
                     )
                     .unwrap();
@@ -432,6 +434,7 @@ fn boat_frame(server_owns_dismount: bool) -> super::PhysicsFrameInput {
     frame.facts.mount = Some(super::local_facts::MountFacts {
         position: [0.0; 3],
         motion: [0.0; 3],
+        seat: None,
         rider_scale: 1.0,
         server_owns_dismount,
     });
@@ -704,6 +707,27 @@ fn a_press_between_ticks_gets_off_on_the_next_tick() {
     rider.advance(boat_frame(false));
     assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
     assert_eq!(rider.sent.len(), 1);
+}
+
+/// A cancelled request can leave a tick hold to release even after the rider is no longer linked.
+#[test]
+fn a_retired_dismount_releases_the_next_frames_ticks() {
+    let mut rider = Rider::new();
+    assert!(!rider.locals.needs_tick_decision());
+    rider.advance(boat_frame(false));
+    rider.advance(sneak_press(Duration::ZERO));
+    assert!(rider.locals.needs_tick_decision());
+    rider.locals.decide_frame_ticks(&rider.ticker);
+    assert!(rider.locals.holds_ticks());
+    let mut off = boat_frame(false);
+    off.facts = off.facts.off_mount();
+    rider
+        .locals
+        .observe_dismount(&off, rider.ticker.session_generation());
+    assert!(rider.locals.needs_tick_decision());
+    rider.locals.decide_frame_ticks(&rider.ticker);
+    assert!(!rider.locals.holds_ticks());
+    assert!(!rider.locals.needs_tick_decision());
 }
 
 /// A mount whose dismounts only the server performs keeps its rider until the server moves it.

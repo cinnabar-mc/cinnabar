@@ -7,10 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"strings"
 	"time"
 
-	"github.com/df-mc/go-nethernet"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/pion/webrtc/v5"
 	"github.com/sandertv/gophertunnel/minecraft"
@@ -60,19 +58,24 @@ func NewSessionHandler(cfg SessionHandlerConfig) (*SessionHandler, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	network := remoteServerNetwork(logger, nil, nil)
-	network.HTTPClient = dialerHTTPClient(cfg.Dialer)
-	network.NetherNet.Dialer.API = peerFilteredAPI(cfg.AllowPeer)
 	transfers := new(TransferState)
 	prepared := newPreparedConnections("", cfg.Account, logger)
-	prepared.addressNetwork = network
-	prepared.httpClient = network.HTTPClient
+	prepared.httpClient = dialerHTTPClient(cfg.Dialer)
+	prepared.addressNetwork = func() minecraft.Network {
+		network := remoteServerNetwork(logger, nil, nil)
+		network.HTTPClient = prepared.httpClient
+		network.NetherNet.Dialer.API = peerFilteredAPI(cfg.AllowPeer)
+		return network
+	}
 	prepared.connectProgress = cfg.ConnectProgress
+	prepared.profileHash = (*authcache.Account).ProfileHash
 	dial := func(_ context.Context, address string) (*resolvedUpstreamTarget, error) {
-		return &resolvedUpstreamTarget{address: address, network: network}, nil
+		return &resolvedUpstreamTarget{address: address}, nil
 	}
 	prepared.dialTarget = consumeTransferOnDial(prepared.dialTarget, transfers)
-	prepared.resolveTarget = withPendingTransfer(transfers, dial, func(context.Context) (*resolvedUpstreamTarget, error) {
+	prepared.resolveTarget = withPendingTransfer(transfers, func(ctx context.Context, address string, _ bool) (*resolvedUpstreamTarget, error) {
+		return dial(ctx, address)
+	}, func(context.Context) (*resolvedUpstreamTarget, error) {
 		return nil, errors.New("proxy: session has no target")
 	})
 	var selectTarget func(ctx context.Context, kind, value string) (string, error)
@@ -99,7 +102,7 @@ func NewSessionHandler(cfg SessionHandlerConfig) (*SessionHandler, error) {
 // peerFilteredAPI exchanges packets only with peers allow admits, whether a server names their
 // address in its answer or checks connectivity from it.
 func peerFilteredAPI(allow func(netip.Addr) bool) *webrtc.API {
-	settings := nethernet.NewSettingEngine()
+	settings := netherNetDialSettings()
 	settings.SetRemoteIPFilter(func(ip net.IP) bool {
 		addr, ok := netip.AddrFromSlice(ip)
 		return ok && allow(addr.Unmap())
@@ -118,9 +121,9 @@ func dialerHTTPClient(dialer UpstreamDialer) *http.Client {
 	}}
 }
 
-// ServeConn runs one session on conn until it ends; the caller closes conn afterwards.
+// ServeConn serves legacy relay peers without a pack join identity or metadata support.
 func (handler *SessionHandler) ServeConn(ctx context.Context, conn net.Conn) error {
-	return handler.server.serveConn(ctx, conn)
+	return handler.server.serveConnWithPacks(ctx, conn, &sessionPackDelivery{})
 }
 
 // Close ends upstream preparations still in flight; callers first end every ServeConn.
@@ -129,10 +132,10 @@ func (handler *SessionHandler) Close() error {
 	return handler.server.prepared.shutdown()
 }
 
-// hopNetwork retains the relay's egress policy on transfer hops.
+// hopNetwork applies the relay's peer policy with fresh ICE credentials on every hop.
 func (connections *preparedConnections) hopNetwork(target *resolvedUpstreamTarget, address string) minecraft.Network {
-	if connections.addressNetwork != nil && !strings.EqualFold(address, target.address) {
-		return connections.addressNetwork
+	if connections.addressNetwork != nil {
+		return connections.addressNetwork()
 	}
 	return networkForAddress(target, address, connections.serverTrust)
 }

@@ -157,8 +157,7 @@ impl PaletteWorld<'_> {
         else {
             return None;
         };
-        let id = self.registry.shape_state_ids.get(state_identity)?;
-        let shape = self.registry.physics(*id)?.actor_visual?;
+        let shape = self.registry.shape_physics(state_identity)?.actor_visual?;
         Some((shape, *piston, *expanding))
     }
 

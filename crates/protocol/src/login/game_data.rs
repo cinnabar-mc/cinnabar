@@ -8,14 +8,14 @@ use bedrock_protocol_1_26_70::{
 };
 
 use crate::{
-    CLASSIC_OVERWORLD_RANGE, CustomBlocks, DeathRules, DimensionRange, GameModeUpdate, HudRules,
-    InventoryAuthority, ItemComponents, ItemRegistryEvent, LEGACY_OVERWORLD_RANGE,
-    MODERN_OVERWORLD_RANGE, PlayerGameMode, WorldBootstrap, WorldEnvironmentBootstrap,
-    WorldPacketError,
+    BaseGameVersion, CLASSIC_OVERWORLD_RANGE, CustomBlocks, DeathRules, DimensionRange,
+    GameModeUpdate, HudRules, InventoryAuthority, ItemComponents, ItemRegistryEvent,
+    LEGACY_OVERWORLD_RANGE, MODERN_OVERWORLD_RANGE, PlayerGameMode, WorldBootstrap,
+    WorldEnvironmentBootstrap, WorldPacketError,
     item::{normalize_item_registry, with_block_items},
 };
 
-/// What StartGame and its item registry establish for one session, read once at login.
+/// Pack negotiation, StartGame and item registry facts for one session, read once at login.
 /// `Default` is an otherwise empty StartGame with an empty registry.
 #[derive(Clone, Debug)]
 pub struct GameData {
@@ -24,15 +24,18 @@ pub struct GameData {
     pub level_name: Arc<str>,
     /// Initial local-player pitch and yaw in degrees, as supplied by the server.
     pub player_rotation: [f32; 2],
+    /// Network NBT describing the player's synchronized properties in index order.
+    pub player_property_data: Arc<[u8]>,
     pub environment: WorldEnvironmentBootstrap,
     pub settings: StartupSettings,
+    /// The pack stack has its own experiments and version, independent of level settings.
+    pub pack_metadata: Option<Arc<bridge::PackMetadata>>,
     pub items: StartupItems,
     /// StartGame's custom block definitions; malformed ones are skipped.
     pub custom_blocks: CustomBlocks,
     /// Every block definition StartGame carried, including vanilla and skipped ones.
     pub block_definition_count: usize,
-    /// Hash of StartGame's seed, level ID and name, when the server supplies a level ID.
-    /// An absent ID cannot establish which world a later connection visits.
+    /// Cache candidate from the seed, level ID and name. Terrain probes establish a match.
     pub level_identity: Option<u64>,
 }
 
@@ -42,6 +45,10 @@ pub struct StartupSettings {
     /// The level's base game version as sent; [`crate::BaseGameVersion::parse`]
     /// resolves the effective version that version-gated behavior reads.
     pub base_game_version: String,
+    /// Level experiment names and enabled states in packet order, including unknown names.
+    pub experiments: Box<[(Arc<str>, bool)]>,
+    /// The level's independent history flag, even if every toggle is currently off.
+    pub experiments_previously_used: bool,
     /// The block-breaking negotiation, separate from authority over any one block.
     pub server_authoritative_block_breaking: bool,
     /// The retained prediction window, in ticks.
@@ -61,6 +68,17 @@ pub struct StartupSettings {
     pub overworld_range: DimensionRange,
 }
 
+impl StartupSettings {
+    /// Only the current level toggle enables off-hand use, independently of pack or world history.
+    pub fn offhand_parity(&self) -> bool {
+        self.experiments
+            .iter()
+            .rev()
+            .find(|(name, _)| &**name == "offhand_parity")
+            .is_some_and(|(_, enabled)| *enabled)
+    }
+}
+
 /// The StartGame item registry and the facts its component data declares.
 #[derive(Clone, Debug)]
 pub struct StartupItems {
@@ -78,17 +96,31 @@ impl GameData {
     /// Reads every startup fact from the decoded StartGame and item registry.
     pub(crate) fn from_wire(start_game: &StartGame, item_registry: &ItemRegistry) -> Self {
         let movement = &start_game.movement_settings;
+        let base_game_version = start_game
+            .settings
+            .base_game_version
+            .to_string_lossy()
+            .into_owned();
         Self {
             world: WorldBootstrap::from_start_game(start_game),
             level_name: Arc::from(start_game.level_name.to_string_lossy()),
             player_rotation: start_game.rotation.to_array(),
+            player_property_data: Arc::from(start_game.player_property_data.0.as_ref()),
             environment: WorldEnvironmentBootstrap::from_start_game(start_game),
+            pack_metadata: None,
             settings: StartupSettings {
-                base_game_version: start_game
+                base_game_version: base_game_version.clone(),
+                experiments: start_game
                     .settings
-                    .base_game_version
-                    .to_string_lossy()
-                    .into_owned(),
+                    .experiments
+                    .toggles
+                    .iter()
+                    .map(|toggle| (Arc::from(toggle.name.to_string_lossy()), toggle.enabled))
+                    .collect(),
+                experiments_previously_used: start_game
+                    .settings
+                    .experiments
+                    .experiments_ever_toggled,
                 server_authoritative_block_breaking: movement.server_authoritative_block_breaking,
                 rewind_history_size: movement.rewind_history_size.0,
                 hardcore: start_game.settings.is_hardcore,
@@ -107,25 +139,38 @@ impl GameData {
                 player_game_mode_uses_world_default: PlayerGameMode::bootstrap_uses_world_default(
                     start_game,
                 ),
-                overworld_range: generator_overworld_range(start_game.settings.generator_type),
+                overworld_range: generator_overworld_range(
+                    start_game.settings.generator_type,
+                    BaseGameVersion::parse(&base_game_version),
+                ),
             },
             items: StartupItems::from_wire(&with_block_items(item_registry, start_game)),
             custom_blocks: CustomBlocks::from_start_game(start_game),
             block_definition_count: start_game.block_properties.len(),
-            level_identity: level_identity(start_game),
+            level_identity: Some(level_identity(start_game)),
         }
     }
 }
 
+/// The level base game version that introduced the modern overworld height.
+const CAVES_AND_CLIFFS_VERSION: [u16; 3] = [1, 18, 0];
+
 /// The overworld range vanilla derives from the level generator when no overworld
 /// dimension is defined. Legacy ("Old") worlds keep the 128-block Pocket Edition
-/// height and unrecognised generators use 0..256. Overworld, Flat and Void keep the
-/// modern range; vanilla can also give them 0..256 from level state not modelled here.
-const fn generator_overworld_range(generator: LevelGeneratorType) -> DimensionRange {
+/// height and unrecognised generators use 0..256. Overworld, Flat and Void use the
+/// modern range unless the level's base game version predates 1.18.0, which keeps
+/// the classic 256-block overworld; any version keeps the modern range.
+fn generator_overworld_range(
+    generator: LevelGeneratorType,
+    base_game_version: BaseGameVersion,
+) -> DimensionRange {
     match generator {
         LevelGeneratorType::Legacy => LEGACY_OVERWORLD_RANGE,
         LevelGeneratorType::Overworld | LevelGeneratorType::Flat | LevelGeneratorType::Void => {
-            MODERN_OVERWORLD_RANGE
+            match base_game_version.version() {
+                Some(version) if version < CAVES_AND_CLIFFS_VERSION => CLASSIC_OVERWORLD_RANGE,
+                _ => MODERN_OVERWORLD_RANGE,
+            }
         }
         LevelGeneratorType::Nether
         | LevelGeneratorType::TheEnd
@@ -135,16 +180,13 @@ const fn generator_overworld_range(generator: LevelGeneratorType) -> DimensionRa
 }
 
 /// Length-framed so the seed, ID and name cannot run into one another.
-fn level_identity(start_game: &StartGame) -> Option<u64> {
-    if start_game.level_id.is_empty() {
-        return None;
-    }
+fn level_identity(start_game: &StartGame) -> u64 {
     let mut bytes = start_game.settings.seed.0.to_le_bytes().to_vec();
     for text in [&start_game.level_id, &start_game.level_name] {
         bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
         bytes.extend_from_slice(text.as_bytes());
     }
-    Some(xxhash_rust::xxh64::xxh64(&bytes, 0))
+    xxhash_rust::xxh64::xxh64(&bytes, 0)
 }
 
 impl Default for GameData {
@@ -195,6 +237,41 @@ mod tests {
     use bedrock_protocol_1_26_70::types::ItemData;
     use bedrock_protocol_1_26_70::wire;
 
+    #[test]
+    fn startup_preserves_player_schema_and_independent_experiment_history() {
+        use bedrock_protocol_1_26_70::types::LevelExperimentToggle;
+        let schema = b"\x0a\x00\x09\x0aproperties\x0a\x00\x00";
+        let mut start = StartGame {
+            player_property_data: wire::NetworkNbt(bytes::Bytes::from_static(schema)),
+            ..Default::default()
+        };
+        start.settings.experiments.toggles = vec![
+            LevelExperimentToggle {
+                name: "future_toggle".into(),
+                enabled: false,
+            },
+            LevelExperimentToggle {
+                name: "another_toggle".into(),
+                enabled: true,
+            },
+        ];
+        let data = GameData::from_wire(&start, &ItemRegistry::default());
+        assert_eq!(&*data.player_property_data, schema);
+        assert_eq!(
+            &*data.settings.experiments,
+            &[
+                (Arc::from("future_toggle"), false),
+                (Arc::from("another_toggle"), true)
+            ]
+        );
+        assert!(!data.settings.experiments_previously_used);
+        start.settings.experiments.toggles.clear();
+        start.settings.experiments.experiments_ever_toggled = true;
+        let settings = GameData::from_wire(&start, &ItemRegistry::default()).settings;
+        assert!(settings.experiments.is_empty());
+        assert!(settings.experiments_previously_used);
+    }
+
     /// The display label is retained independently from the optional hashed identity.
     #[test]
     fn level_name_survives_bootstrap_without_a_level_id() {
@@ -204,7 +281,7 @@ mod tests {
         };
         let data = GameData::from_wire(&start, &ItemRegistry::default());
         assert_eq!(&*data.level_name, "Example World");
-        assert!(data.level_identity.is_none());
+        assert!(data.level_identity.is_some());
         assert!(GameData::default().level_name.is_empty());
     }
 
@@ -238,16 +315,22 @@ mod tests {
         assert_ne!(base, identity(1, "ab", "d"));
     }
 
-    /// Names and seeds alone may be shared by unrelated worlds on the same endpoint.
+    /// The empty ID still frames a stable candidate for terrain probes.
     #[test]
-    fn missing_level_id_does_not_claim_a_stable_world_identity() {
-        let mut start_game = StartGame::default();
-        start_game.settings.seed = wire::U64LE(42);
-        start_game.level_name = "Shared world name".into();
-        assert_eq!(
-            GameData::from_wire(&start_game, &ItemRegistry::default()).level_identity,
-            None
-        );
+    fn lod_empty_level_id_preserves_seed_and_name() {
+        let mut start = StartGame::default();
+        let key = |start: &StartGame| {
+            GameData::from_wire(start, &ItemRegistry::default())
+                .level_identity
+                .unwrap()
+        };
+        let empty = key(&start);
+        assert_eq!(empty, key(&StartGame::default()));
+        start.settings.seed = wire::U64LE(42);
+        let seeded = key(&start);
+        assert_ne!(empty, seeded);
+        start.level_name = "Shared world name".into();
+        assert_ne!(seeded, key(&start));
     }
 
     /// Old Pocket Edition worlds report the Legacy generator and only 128 blocks of height.
@@ -272,6 +355,34 @@ mod tests {
                 "generator {classic}"
             );
         }
+    }
+
+    /// Levels whose base game version predates 1.18.0 keep the classic overworld
+    /// height, which matches the server's sub-chunk bounds. Any version keeps the
+    /// generator's modern range.
+    #[test]
+    fn pre_caves_and_cliffs_base_game_version_uses_the_classic_overworld_range() {
+        let range = |raw: i32, version: &str| {
+            let mut start_game = StartGame::default();
+            start_game.settings.generator_type = LevelGeneratorType::from(raw);
+            start_game.settings.base_game_version = version.into();
+            GameData::from_wire(&start_game, &ItemRegistry::default())
+                .settings
+                .overworld_range
+        };
+        for modern in [1, 2, 5] {
+            assert_eq!(
+                range(modern, "1.16.100"),
+                CLASSIC_OVERWORLD_RANGE,
+                "generator {modern}"
+            );
+            assert_eq!(range(modern, "1.17.41"), CLASSIC_OVERWORLD_RANGE);
+            assert_eq!(range(modern, "1.18.0"), MODERN_OVERWORLD_RANGE);
+            assert_eq!(range(modern, "1.20.10"), MODERN_OVERWORLD_RANGE);
+            assert_eq!(range(modern, "*"), MODERN_OVERWORLD_RANGE);
+        }
+        assert_eq!(range(0, "1.16.100"), LEGACY_OVERWORLD_RANGE);
+        assert_eq!(range(3, "1.16.100"), CLASSIC_OVERWORLD_RANGE);
     }
 
     #[test]

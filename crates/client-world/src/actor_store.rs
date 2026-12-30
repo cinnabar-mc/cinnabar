@@ -14,19 +14,20 @@ mod construction;
 mod effect_members;
 pub use colliders::{ActorCollider, ActorCollisionBounds};
 pub use local_vehicle::{LocalVehicleFeed, VehicleRevision};
+pub use rider_ticks::RiderSeats;
 mod death_visibility;
 mod local_presentation;
 mod local_vehicle;
 mod native_facts;
+mod rider_ticks;
 #[cfg(test)]
 pub(crate) use appearance_preparation::MAX_APPEARANCES_PUBLISHED_PER_FRAME;
 
 use protocol::{
     ActorAttribute, ActorEvent, ActorKind, ActorLinkEvent, ActorMetadataValue, ActorMoveEvent,
     ActorPositionOrigin, ActorProperty, ActorSpawnEvent, EquipmentEvent, ItemActorEvent,
-    MAX_ACTOR_ATTRIBUTES, MAX_ACTOR_METADATA_ENTRIES, MAX_ACTOR_PROPERTIES,
-    MAX_PLAYER_LIST_SKIN_BYTES, MovePlayerEvent, MovePlayerMode, PLAYER_NETWORK_OFFSET,
-    PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
+    MAX_ACTOR_ATTRIBUTES, MAX_ACTOR_METADATA_ENTRIES, MovePlayerEvent, MovePlayerMode,
+    PLAYER_NETWORK_OFFSET, PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
 };
 
 use crate::item::ItemStateStore;
@@ -36,7 +37,9 @@ use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS}
 pub(crate) const MAX_TRACKED_ACTORS: usize = MAX_ANIMATED_ACTORS;
 pub(crate) const MAX_TRACKED_PLAYERS: usize = 4_096;
 pub(crate) const MAX_TRACKED_ACTOR_LINKS: usize = MAX_TRACKED_ACTORS;
-pub(crate) const MAX_TRACKED_PLAYER_SKIN_BYTES: usize = MAX_PLAYER_LIST_SKIN_BYTES;
+/// Packed bytes the roster keeps for listed skins: a full roster of detailed 256-pixel skins, or
+/// about a thousand 512-pixel ones. Past it a new player wears the default; leavers free theirs.
+pub(crate) const MAX_TRACKED_PLAYER_SKIN_BYTES: usize = 256 * 1024 * 1024;
 
 /// Remote swings and server animations admitted between completed ticks.
 pub(crate) const MAX_ACTION_EVENTS_PER_TICK: usize = 4_096;
@@ -46,8 +49,8 @@ const DEFAULT_ACTOR_COLLISION_HEIGHT: f32 = 1.8;
 
 /// A sleeping player's offset from its feet to its native actor-state position (its eye).
 pub const SLEEPING_PLAYER_NETWORK_OFFSET: f32 = 0.2;
-/// A vanilla falling block's network offset, for its vanilla box height.
-const FALLING_BLOCK_HEIGHT: f32 = 0.98;
+/// Width and height of a falling block whose size the server omits.
+const FALLING_BLOCK_SIZE: f32 = 0.98;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActorApplyResult {
@@ -356,10 +359,10 @@ impl ActorSnapshot {
             Some(ActorMetadataValue::Float(height)) if height.is_finite() && *height >= 0.0 => {
                 *height
             }
-            _ => FALLING_BLOCK_HEIGHT,
+            _ => FALLING_BLOCK_SIZE,
         };
         let offset =
-            self.entity_fact.network_y_offset * height * self.render_scale() / FALLING_BLOCK_HEIGHT;
+            self.entity_fact.network_y_offset * height * self.render_scale() / FALLING_BLOCK_SIZE;
         if offset.is_finite() {
             offset
         } else {
@@ -453,43 +456,73 @@ impl ActorSnapshot {
                 rejected = true;
                 continue;
             }
+            if &*attribute.name == protocol_ids::Attribute::Movement.wire_name() {
+                self.status.movement_speed =
+                    crate::MovementSpeedAttribute::from_attribute(attribute);
+            }
             self.attributes
                 .insert(attribute.name.clone(), attribute.clone());
         }
         rejected
     }
 
-    fn apply_properties(&mut self, properties: &[ActorProperty]) -> bool {
+    /// Merge valid updates by shared index, preserving untouched and rejected slots.
+    fn apply_properties(
+        &mut self,
+        registry: &properties::PropertyRegistry,
+        values: &[ActorProperty],
+    ) -> bool {
+        if values.is_empty() {
+            return false;
+        }
+        let (limit, accepted) = registry.normalized(&self.kind, values);
         let mut rejected = false;
-        for property in properties {
-            match *property {
+        for property in accepted {
+            let index = properties::index(&property);
+            if self.int_properties.len() + self.float_properties.len() >= limit
+                && !self.int_properties.contains_key(&index)
+                && !self.float_properties.contains_key(&index)
+            {
+                rejected = true;
+                continue;
+            }
+            match property {
                 ActorProperty::Int { index, value } => {
-                    if !self.int_properties.contains_key(&index)
-                        && !self.float_properties.contains_key(&index)
-                        && self.int_properties.len() + self.float_properties.len()
-                            >= MAX_ACTOR_PROPERTIES
-                    {
-                        rejected = true;
-                        continue;
-                    }
                     self.float_properties.remove(&index);
                     self.int_properties.insert(index, value);
                 }
                 ActorProperty::Float { index, value } => {
-                    if !self.float_properties.contains_key(&index)
-                        && !self.int_properties.contains_key(&index)
-                        && self.int_properties.len() + self.float_properties.len()
-                            >= MAX_ACTOR_PROPERTIES
-                    {
-                        rejected = true;
-                        continue;
-                    }
                     self.int_properties.remove(&index);
                     self.float_properties.insert(index, value);
                 }
             }
         }
         rejected
+    }
+
+    /// Keep compatible values when a schema changes and discard stale wire slots.
+    fn reconcile_properties(
+        &mut self,
+        old: Option<&properties::Schema>,
+        schema: &properties::Schema,
+    ) {
+        use ActorProperty::{Float, Int};
+        self.int_properties.retain(|&index, slot| {
+            let value = *slot;
+            let Some(Int { value, .. }) = schema.revalidate(old, Int { index, value }) else {
+                return false;
+            };
+            *slot = value;
+            true
+        });
+        self.float_properties.retain(|&index, slot| {
+            let value = *slot;
+            let Some(Float { value, .. }) = schema.revalidate(old, Float { index, value }) else {
+                return false;
+            };
+            *slot = value;
+            true
+        });
     }
 }
 
@@ -633,7 +666,10 @@ struct LocalHands {
     local_hands: [Option<std::sync::Arc<str>>; 2],
     local_equipment_count: u8,
     local_slot_ids: LocalSlotIds,
-    local_slot_items: std::sync::Arc<actor_animation::SlotItems>,
+    local_slot_items: Option<(
+        std::sync::Arc<()>,
+        std::sync::Arc<actor_animation::SlotItems>,
+    )>,
     local_held_network_ids: [i32; 2],
     local_main_metadata: u32,
     local_held_variants: [actor_animation::StackVariant; 2],
@@ -713,6 +749,7 @@ struct Riding {
     max_actor_links: usize,
     /// The vehicle the local player steers, whose pose the client predicts.
     local_vehicle: local_vehicle::LocalVehicle,
+    drawn_mount: rider_ticks::DrawnMount,
     /// Each vehicle's passenger list in vanilla's order, including linked riders whose actors
     /// do not exist yet; the inverse of `rider_to_ridden`.
     vehicle_riders: HashMap<i64, Vec<i64>>,
@@ -741,6 +778,8 @@ struct PlayerRoster {
     max_player_skin_bytes: usize,
     retained_player_skin_bytes: usize,
     players: HashMap<[u8; 16], PlayerProfile>,
+    /// Tab-list heads of listed players, drawn on a worker.
+    portraits: portraits::Portraits,
     /// Appearances of spawned players removed from the roster, retained until despawn.
     unlisted_players: HashMap<[u8; 16], PlayerProfile>,
     ready_appearances: appearance_preparation::ReadyAppearances,
@@ -752,7 +791,7 @@ struct ActorNotices {
     /// Status events awaiting a particle or sound consumer.
     status_notices: Vec<ActorStatusNotice>,
     pickup_visuals: Vec<dropped::PickupVisual>,
-    particle_effects: std::collections::VecDeque<crate::CommittedParticleEvent>,
+    particle_effects: crate::ParticleQueue,
     synchronized_audio: synchronized_audio::SynchronizedAudio,
 }
 
@@ -833,6 +872,7 @@ mod hitbox;
 mod hurt;
 mod last_death;
 mod local_health;
+mod wither_particles;
 pub use local_health::DEFAULT_PLAYER_HEALTH;
 mod dimensions;
 mod lifecycle;
@@ -842,6 +882,7 @@ mod unspawned_local;
 pub use movement_flags::MovementFlagUpdate;
 mod lightning;
 mod mob_effect_particles;
+pub use mob_effect_particles::VisibleEffects;
 mod mount;
 mod movement_interpolation;
 #[cfg(test)]
@@ -865,28 +906,14 @@ pub use entities::{
 };
 pub use hitbox::ActorHitBoxes;
 pub use hurt::{
-    ActorDamageState, ActorPickup, ActorStatus, ActorStatusNotice, DEATH_DURATION_TICKS,
-    FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, MAX_STATUS_NOTICES,
-    PICKUP_DURATION_TICKS,
+    ActorDamageState, ActorMovementEffects, ActorPickup, ActorStatus, ActorStatusNotice,
+    DEATH_DURATION_TICKS, FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA,
+    MAX_STATUS_NOTICES, PICKUP_DURATION_TICKS,
 };
 pub use lightning::LightningBoltView;
 pub use placement::{ActorFluidProbe, RideSeat, SeatViewLock, seat_world_offset};
 pub use properties::PropertyDefault;
 pub use shadow::ActorShadowCaster;
-
-fn retained_skin_bytes(skin: &PlayerSkin) -> usize {
-    match skin {
-        PlayerSkin::Standard(skin) => {
-            skin.rgba8.len()
-                + skin.cape.as_ref().map_or(0, |cape| cape.rgba8.len())
-                + skin
-                    .geometry
-                    .as_ref()
-                    .map_or(0, |geometry| geometry.byte_len())
-        }
-        PlayerSkin::Unavailable(_) => 0,
-    }
-}
 
 fn event_dimension(event: &ActorEvent) -> Option<i32> {
     match event {
@@ -912,11 +939,14 @@ mod local_presentation_tests;
 #[cfg(test)]
 mod local_tests;
 mod player_appearance;
+mod portraits;
 mod profiles;
+use profiles::retained_skin_bytes;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
 mod roster_identity_tests;
+mod skin_unpacking;
 mod skin_update;
 #[cfg(test)]
 mod tests;

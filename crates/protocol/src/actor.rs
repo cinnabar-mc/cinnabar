@@ -32,7 +32,8 @@ pub(crate) use skin_update::normalize_skin_update;
 mod status;
 use skin::normalize_player_skin;
 pub use skin::{
-    PlayerSkin, PlayerSkinUnavailable, normalize_classic_skin_rgba8, normalize_custom_skin_rgba8,
+    PackedSkin, PackedSkinId, PlayerSkin, PlayerSkinUnavailable, normalize_classic_skin_rgba8,
+    normalize_custom_skin_rgba8,
 };
 pub use status::{ActorStatusEvent, ActorStatusKind, ActorTakeItemEvent};
 pub(crate) use status::{
@@ -52,11 +53,9 @@ pub const MAX_ACTOR_ATTRIBUTE_MODIFIERS: usize = 64;
 pub const MAX_ACTOR_METADATA_STRING_BYTES: usize = 64 * 1024;
 pub const MAX_ACTOR_METADATA_NBT_BYTES: usize = 1_048_576;
 pub const MAX_PLAYER_LIST_RECORDS: usize = 4_096;
-pub const MAX_PLAYER_LIST_SKIN_BYTES: usize = 64 * 1024 * 1024;
 
-/// Native ItemActor origin above collision-box feet. Current ctor sets
-/// collision height to .25 and this offset to half that height. AddItemActor and
-/// both absolute/delta movement carry the native origin, not collision feet.
+/// Item spawn and movement packets report the origin half a collision height above the feet.
+/// The collision box is 0.25 blocks tall.
 pub const ITEM_ACTOR_NETWORK_OFFSET: f32 = 0.125;
 
 const ACTOR_DATA_ID_FLAGS: u32 = protocol_ids::ActorDataKey::Flags.wire_value();
@@ -692,7 +691,6 @@ pub(crate) fn normalize_player_list(
     let count = packet.entries.len();
     check_count("player_list", count, MAX_PLAYER_LIST_RECORDS)?;
     let mut entries = Vec::with_capacity(count);
-    let mut retained_skin_bytes = 0usize;
     for entry in packet.entries {
         match entry {
             PlayerListData::AddEntry {
@@ -713,7 +711,7 @@ pub(crate) fn normalize_player_list(
                     .trusted_skin_flag
                     .as_bytes()
                     .eq_ignore_ascii_case(b"true");
-                let skin = normalize_player_skin(*serialized_skin, &mut retained_skin_bytes);
+                let skin = normalize_player_skin(*serialized_skin).packed();
                 entries.push(PlayerListEntry::Add {
                     uuid: *uuid.as_bytes(),
                     unique_id: actor_unique_id.0,

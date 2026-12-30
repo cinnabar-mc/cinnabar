@@ -131,6 +131,7 @@ impl Lane {
 pub(super) struct SchedulerRefresh<const L: usize> {
     previous: [Lane; L],
     view: Option<SchedulerView>,
+    woken_members: HashSet<SubChunkKey>,
     woken: Vec<SubChunkKey>, // nearby work made ready without a new scan record
 }
 
@@ -139,6 +140,7 @@ impl<const L: usize> Default for SchedulerRefresh<L> {
         Self {
             previous: std::array::from_fn(|_| Lane::default()),
             view: None,
+            woken_members: HashSet::new(),
             woken: Vec::new(),
         }
     }
@@ -154,13 +156,14 @@ impl<const L: usize> SchedulerRefresh<L> {
 
     /// Keeps an unexamined key for a later dispatch, even if the camera has moved.
     pub(super) fn requeue_woken(&mut self, key: SubChunkKey) {
-        if !self.woken.contains(&key) {
+        if self.woken_members.insert(key) {
             self.woken.push(key);
         }
     }
 
     /// Drains the keys [`Self::wake_near`] offered since the last dispatch.
     pub(super) fn take_woken(&mut self) -> Vec<SubChunkKey> {
+        self.woken_members.clear();
         std::mem::take(&mut self.woken)
     }
 
@@ -206,15 +209,18 @@ impl<const L: usize> SchedulerRefresh<L> {
 
 /// A queued record superseded by a newer revision of its key.
 pub(super) trait PendingJob: Copy {
-    /// Whether pending revisions join the ordinary deferred retry rotation.
-    const RECHECK_DEFERRED: bool;
+    /// Mesh retries start at enqueue. Light retries start when a higher section takes the slot.
+    const RETRY_ON_ENQUEUE: bool;
+    /// Bound new arrivals so older candidates can progress through a blocked window.
+    const INGRESS_LIMIT: usize;
 
     fn revision(&self) -> u64;
     fn urgent(&self) -> bool;
 }
 
 impl PendingJob for PendingLight {
-    const RECHECK_DEFERRED: bool = false;
+    const RETRY_ON_ENQUEUE: bool = false;
+    const INGRESS_LIMIT: usize = MAX_PENDING_SCHEDULER_SCANS_PER_POLL;
 
     fn revision(&self) -> u64 {
         self.revision
@@ -225,7 +231,8 @@ impl PendingJob for PendingLight {
 }
 
 impl PendingJob for PendingMesh {
-    const RECHECK_DEFERRED: bool = true;
+    const RETRY_ON_ENQUEUE: bool = true;
+    const INGRESS_LIMIT: usize = MAX_PENDING_MESH_QUEUE_WORK_PER_POLL;
 
     fn revision(&self) -> u64 {
         self.revision
@@ -244,6 +251,8 @@ pub(super) struct KeyedJobs<P, J, const L: usize> {
     /// Startup dependencies, ingressed after urgent records and before ordinary ones.
     pub(super) startup_scan: VecDeque<(SubChunkKey, u64)>,
     pub(super) lanes: [Lane; L],
+    /// Changes observed before a saturated scheduler has assigned the revision a rank.
+    unranked_notifications: HashMap<SubChunkKey, usize>,
     pub(super) refresh: SchedulerRefresh<L>,
     /// Ordinary retries keep their order and cooldown across camera refreshes.
     pub(super) retries: rechecks::RecheckQueue,
@@ -257,6 +266,7 @@ impl<P, J, const L: usize> Default for KeyedJobs<P, J, L> {
             scan: VecDeque::new(),
             startup_scan: VecDeque::new(),
             lanes: std::array::from_fn(|_| Lane::default()),
+            unranked_notifications: HashMap::new(),
             refresh: SchedulerRefresh::default(),
             retries: rechecks::RecheckQueue::default(),
             in_flight: HashMap::new(),
@@ -316,8 +326,7 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
             .copied()
     }
 
-    /// Returns proven-ready work at the checked view's rank without replacing pending age
-    /// or ordinary retry history. Unrouted work keeps its existing ingress.
+    /// Restores the current candidate at the new rank, preserving its age and retry history.
     pub(super) fn wake_deferred(&mut self, lane: usize, key: SubChunkKey, view: SchedulerView) {
         let Some(mut candidate) = self.deferred_candidate(lane, key) else {
             return;
@@ -326,37 +335,6 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
         candidate.urgent |= self.pending[&key].urgent();
         self.retire_lane_ownership(&key);
         self.lanes[lane].ready.push(candidate);
-    }
-
-    /// Reports a revision's pending dependency check in either refresh generation.
-    pub(super) fn has_dependency_notification(
-        &self,
-        lane: usize,
-        key: SubChunkKey,
-        revision: u64,
-    ) -> bool {
-        [&self.lanes[lane], &self.refresh.previous[lane]]
-            .into_iter()
-            .any(|lane| {
-                lane.notified
-                    .get(&key)
-                    .is_some_and(|queued| queued.revision == revision)
-            })
-    }
-
-    /// Coalesces dependency changes across generations while preserving the deferred owner.
-    /// Readiness is checked only when this notification competes for geometry dispatch.
-    pub(super) fn notify_deferred(&mut self, lane: usize, key: SubChunkKey) {
-        let Some(mut candidate) = self.deferred_candidate(lane, key) else {
-            return;
-        };
-        if self.has_dependency_notification(lane, key, candidate.revision) {
-            return;
-        }
-        if let Some(view) = self.refresh.view {
-            candidate.refresh_rank(view);
-        }
-        self.requeue_dependency_notification(lane, candidate);
     }
 
     /// Startup dependencies enter ingress ahead of ordinary work but behind urgent records.
@@ -373,7 +351,7 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
         } else {
             self.rescan(key, pending.revision(), pending.urgent());
         }
-        if P::RECHECK_DEFERRED {
+        if P::RETRY_ON_ENQUEUE {
             self.retries.enqueue(key, pending.revision());
         }
         self.pending.insert(key, pending);
@@ -401,6 +379,7 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
 
     /// Retires a key from both lane generations without scanning unrelated candidates.
     fn retire_lane_ownership(&mut self, key: &SubChunkKey) {
+        self.unranked_notifications.remove(key);
         for lane in self.lanes.iter_mut().chain(&mut self.refresh.previous) {
             for kind in QueueKind::all() {
                 lane.heap_mut(kind).remove(key);
@@ -412,6 +391,7 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
     /// Drops queued work; dispatched jobs keep their records.
     pub(super) fn clear_queued(&mut self) {
         self.pending.clear();
+        self.unranked_notifications.clear();
         self.scan.clear();
         self.startup_scan.clear();
         self.retries.clear();
@@ -442,8 +422,7 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
             .refresh(view, &mut self.lanes, deadline, is_current);
         compact_scheduler_scan(&mut self.scan, pending.len(), is_current);
         compact_scheduler_scan(&mut self.startup_scan, pending.len(), is_current);
-        let ingress_budget =
-            (self.scan.len() + self.startup_scan.len()).min(MAX_PENDING_MESH_QUEUE_WORK_PER_POLL);
+        let ingress_budget = (self.scan.len() + self.startup_scan.len()).min(P::INGRESS_LIMIT);
         let mut ingressed = false;
         for index in 0..ingress_budget {
             if deadline.is_some_and(|deadline| Instant::now() >= deadline)
@@ -491,6 +470,9 @@ impl<P: PendingJob, J, const L: usize> KeyedJobs<P, J, L> {
                 QueueKind::Deferred
             };
             self.lanes[lane].heap_mut(kind).push(candidate);
+            if self.unranked_notifications.remove(&key) == Some(lane) && !ready {
+                self.lanes[lane].notified.push(candidate);
+            }
         }
         let mut deferred_budget = MAX_PENDING_SCHEDULER_SCANS_PER_POLL;
         for lane in &mut self.lanes {

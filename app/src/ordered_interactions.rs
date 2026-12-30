@@ -110,8 +110,13 @@ pub(crate) fn is_blocked(runtime: Option<&InteractionRuntime>) -> bool {
 /// Keeps held placement behind accepted work and edges waiting for camera publication.
 pub(crate) fn pending(world: &World) -> bool {
     let Some(runtime) = world.get_resource::<InteractionRuntime>() else {
+        // Unordered use observes its press before waiting for the selected hand.
         return false;
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if selection_pending(world) {
+        return true;
+    }
     runtime.maintenance_pending(world.resource::<SemanticInputSnapshot>())
         || accepted_work_pending(world)
 }
@@ -226,8 +231,34 @@ fn cancel_pending_owners(world: &mut World) {
         .cancel_pending_input();
 }
 
+/// Only the ordered batch and hand state must survive mutable dispatch into the world.
+struct DispatchFrame {
+    input_mode: semantic_input::InputMode,
+    authority_generation: semantic_input::identity::InputAuthorityGeneration,
+    frame_sequence: semantic_input::identity::InputSequence,
+    authority_released: bool,
+    hand_held: bool,
+    ordered: semantic_input::OrderedActions,
+}
+
+impl DispatchFrame {
+    /// Leaves the raw admitted controls and the other action phases in their original snapshot.
+    fn read(input: &ActionSnapshot) -> Option<Self> {
+        Some(Self {
+            ordered: input.ordered.clone()?,
+            input_mode: input.input_mode,
+            authority_generation: input.authority_generation,
+            frame_sequence: input.frame_sequence,
+            authority_released: input.authority_released,
+            hand_held: [Action::Attack, Action::Use]
+                .into_iter()
+                .any(|action| input.phases[action as usize].held),
+        })
+    }
+}
+
 /// Captures the geometry published at this action's dispatch boundary.
-fn capture(world: &mut World, input: &ActionSnapshot, phase: DispatchPhase) -> CapturedContext {
+fn capture(world: &mut World, input: &DispatchFrame, phase: DispatchPhase) -> CapturedContext {
     let position = world
         .resource::<MovementTicker>()
         .position_authority_identity()
@@ -255,30 +286,72 @@ fn capture(world: &mut World, input: &ActionSnapshot, phase: DispatchPhase) -> C
     }
 }
 
+/// Whether this frame's screen and player state allow gameplay to own input.
+pub(crate) fn gameplay_owns_input(
+    window_focused: bool,
+    focus: &client_state::ScreenFocus,
+    player: &player_state::PlayerState,
+    world: Option<&session_world::ClientWorld>,
+) -> bool {
+    window_focused
+        && !focus.menu_visible
+        && !focus.ui_focused
+        && !focus.absorbs_input
+        && player.facts.player_game_mode() != Some(protocol::PlayerGameMode::Spectator)
+        && !world.is_some_and(session_world::ClientWorld::respawn_holds_input)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn selection_pending(world: &World) -> bool {
+    world
+        .get_resource::<crate::modding::inventory::DeferredSelection>()
+        .is_some_and(crate::modding::inventory::DeferredSelection::pending)
+}
+
+fn active_gameplay(world: &World, windows: &mut PrimaryWindows) -> bool {
+    gameplay_owns_input(
+        windows.single(world).is_ok_and(|window| window.focused),
+        world.resource::<client_state::ScreenFocus>(),
+        world.resource::<client_state::PlayerRuntime>(),
+        world.get_resource::<session_world::ClientWorld>(),
+    )
+}
+
 /// Consumes each frame's edges once; unavailable actions never become later-frame input.
 pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut PrimaryWindows) {
     let snapshot = world
         .resource::<SemanticInputSnapshot>()
         .snapshot()
-        .cloned();
-    let Some(snapshot) = snapshot.filter(|input| input.ordered.is_some()) else {
+        .and_then(DispatchFrame::read);
+    let Some(snapshot) = snapshot else {
         world
             .resource_mut::<ItemUseRuntime>()
             .finish_ordered_use_buttons();
-        run_cached(world, crate::item_use::ordered::synchronize_scope, ())
-            .expect("item-use scope synchronization");
-        run_cached(
-            world,
-            crate::item_use::ordered::synchronize_server_events,
-            (),
-        )
-        .expect("item-use server events");
+        crate::item_use::ordered::synchronize_scope(world);
+        crate::item_use::ordered::synchronize_server_events(world);
         if world.remove_resource::<InteractionRuntime>().is_some() {
             cancel_pending_owners(world);
         }
+        // Movement may have drained since the normal unordered equipment flush.
+        #[cfg(not(target_arch = "wasm32"))]
+        if selection_pending(world) {
+            let active = world
+                .resource::<SemanticInputSnapshot>()
+                .snapshot()
+                .is_some()
+                && active_gameplay(world, windows);
+            if !crate::modding::inventory::drain_deferred_selection(world, active) && active {
+                run_cached(world, crate::hotbar::flush_hotbar_selection, ())
+                    .expect("unordered selection carrier");
+                if phase == DispatchPhase::AfterMovement {
+                    crate::melee::resume_unordered_press(world);
+                    crate::block_use::resume_unordered_press(world);
+                }
+            }
+        }
         return;
     };
-    let ordered = snapshot.ordered.as_ref().expect("ordered snapshot");
+    let ordered = &snapshot.ordered;
     // The runtime stays in the world as an empty placeholder while this drain owns it, sparing
     // a resource removal and insertion every call. Only edge dispatch reads it, and dispatch
     // removes the placeholder first so its systems still see no runtime.
@@ -303,23 +376,10 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
         world
             .resource_mut::<ItemUseRuntime>()
             .finish_ordered_use_buttons();
-        run_cached(world, crate::item_use::ordered::synchronize_scope, ())
-            .expect("item-use scope synchronization");
+        crate::item_use::ordered::synchronize_scope(world);
         runtime.ingested = 0;
     }
-    let focused = windows.single(world).is_ok_and(|window| window.focused)
-        && !world.resource::<client_state::ScreenFocus>().menu_visible
-        && !world.resource::<client_state::ScreenFocus>().ui_focused
-        && !world.resource::<client_state::ScreenFocus>().absorbs_input;
-    let active = focused
-        && world
-            .resource::<client_state::PlayerRuntime>()
-            .facts
-            .player_game_mode()
-            != Some(protocol::PlayerGameMode::Spectator)
-        && !world
-            .resource::<session_world::ClientWorld>()
-            .respawn_holds_input();
+    let active = active_gameplay(world, windows);
     let invalidation = runtime
         .frames
         .synchronize(scope, (new_frame && snapshot.authority_released) || !active);
@@ -338,12 +398,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             world.resource_mut::<ItemUseRuntime>().cancel_for_respawn();
         }
     }
-    run_cached(
-        world,
-        crate::item_use::ordered::synchronize_server_events,
-        (),
-    )
-    .expect("ordered item-use server events");
+    crate::item_use::ordered::synchronize_server_events(world);
     let start = runtime.ingested;
     let tail = ordered.events().get(start..).unwrap_or_default();
     if ordered.overflowed() {
@@ -359,8 +414,25 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
     } else {
         runtime.frames.observe_neutral(ordered.neutral());
     }
-    run_cached(world, crate::item_use::ordered::flush_release, ())
-        .expect("ordered release carrier");
+    if world.resource::<MovementTicker>().has_held_release() {
+        run_cached(world, crate::item_use::ordered::flush_release, ())
+            .expect("ordered release carrier");
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let selection_pending = {
+        // A newer slot choice supersedes a waiting request before it can interrupt use.
+        // An earlier hand action still needs the slot it was issued against.
+        let superseded = selection_pending(world)
+            && !runtime.frames.quarantined()
+            && tail
+                .iter()
+                .copied()
+                .find(|&edge| selects_slot(edge) || announces_selection(edge))
+                .is_some_and(selects_slot);
+        crate::modding::inventory::drain_deferred_selection(world, active && !superseded)
+    };
+    #[cfg(target_arch = "wasm32")]
+    let selection_pending = false;
     let stop_ready = crate::block_use::ordered::run_fence(
         world,
         !active || snapshot.authority_released || runtime.frames.quarantined(),
@@ -369,6 +441,7 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
         && !snapshot.authority_released
         && !runtime.frames.quarantined()
         && stop_ready
+        && !selection_pending
         && !tail.is_empty()
     {
         world.remove_resource::<InteractionRuntime>();
@@ -424,10 +497,16 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
     {
         // A blocked suffix expires only at its final opportunity, without replay next frame.
         if active && !snapshot.authority_released && !runtime.frames.quarantined() {
-            for edge in ordered.events().iter().copied().skip(runtime.ingested) {
+            for (index, &edge) in ordered.events().iter().enumerate().skip(runtime.ingested) {
                 runtime
                     .frames
                     .observe_build_button(edge.action, edge.pressed);
+                if edge.action == Action::Use
+                    && edge.pressed
+                    && !ordered.buttons_at(index).held(Action::Use)
+                {
+                    world.resource_mut::<BlockUseRuntime>().expire_press();
+                }
                 // Native selection has no pending-work gate. An accepted release keeps the
                 // charge it belongs to, so only that press still expires.
                 if selects_slot(edge)
@@ -447,11 +526,10 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             .finish_ordered_use_buttons();
     }
     // Held hand actions keep capturing the selected stack, so they still announce it now.
-    let selection_ready = ![Action::Attack, Action::Use]
-        .into_iter()
-        .any(|action| snapshot.phases[action as usize].held)
-        || run_cached(world, crate::hotbar::ordered::flush_existing, ())
-            .expect("older selection carrier");
+    let selection_ready = !selection_pending
+        && (!snapshot.hand_held
+            || run_cached(world, crate::hotbar::ordered::flush_existing, ())
+                .expect("older selection carrier"));
     runtime.barrier_pending = !stop_ready || !selection_ready || maintenance_carrier_pending(world);
     match world.get_resource_mut::<InteractionRuntime>() {
         Some(mut placed) => *placed = runtime,

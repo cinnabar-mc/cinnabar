@@ -24,13 +24,13 @@ struct VertexOutput {
     @location(0) offset: vec3<f32>,
     @location(1) cell: vec2<f32>,
     @location(2) @interpolate(flat) light: vec3<f32>,
-    @location(3) @interpolate(flat) layer: u32,
+    @location(3) @interpolate(flat) instance: u32,
     @location(4) @interpolate(flat) shade: f32,
     // Coarser tiles hide per fragment over near columns: the tile origin in blocks, the
-    // owning block relative to it, and whether to test at all.
+    // owning block relative to it, and its detail level.
     @location(5) @interpolate(flat) origin: vec2<i32>,
     @location(6) owner_block: vec2<f32>,
-    @location(7) @interpolate(flat) coarse: u32,
+    @location(7) @interpolate(flat) level: u32,
     // Zero for each cell's own colour, else one past the cell whose colour is taken; a
     // translucent quad's names its cell and opacity instead.
     @location(8) @interpolate(flat) colour: u32,
@@ -127,11 +127,11 @@ fn near_column(column: vec2<i32>) -> bool {
 }
 
 @vertex
-fn far_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) slot: u32) -> VertexOutput {
+fn far_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> VertexOutput {
     let quad = far_quad(quads[vertex / 6u]);
     var triangles = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u);
     let corner = triangles[vertex % 6u];
-    let tile = tiles[slot];
+    let tile = tiles[instance >> 1u];
     let normal = far_normal(quad.face);
     let local = far_corner(quad, corner);
     let cell_blocks = f32(1u << tile.level);
@@ -150,11 +150,11 @@ fn far_vertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) slot:
     // Sample the cell that owns the face: sides belong to the cell behind them.
     out.cell = local.xz - normal.xz * 0.5;
     out.light = terrain_light_colour(terrain_light_levels(quad.light));
-    out.layer = slot;
+    out.instance = instance;
     out.shade = face_shade(normal, false);
     out.origin = origin;
     out.owner_block = out.cell * cell_blocks;
-    out.coarse = select(0u, 1u, tile.level > 0u);
+    out.level = tile.level;
     out.colour = quad.colour;
     return out;
 }
@@ -207,22 +207,45 @@ fn drawn_cell(in: VertexOutput) -> vec2<i32> {
     return clamp(vec2<i32>(floor(in.cell)), vec2(0), vec2(last));
 }
 
-// Drops fragments near terrain covers, and reads the presentation of the cell drawn, whichever
-// cell's colour it takes.
-fn far_presentation(in: VertexOutput) -> u32 {
-    if (in.coarse != 0u) {
+// Texture position and channel of the column byte after the colour rows.
+fn presentation_address(cell: vec2<i32>, level: u32) -> vec3<i32> {
+    let column = (vec2<u32>(cell) << vec2(level)) >> vec2(4u);
+    let side = (FAR_TERRAIN_TILE_CELLS << level) >> 4u;
+    let index = column.y * side + column.x;
+    let pos = cell_at(index / 4u) + vec2(0, i32(FAR_TERRAIN_TILE_CELLS));
+    return vec3(pos, i32(index % 4u));
+}
+
+// A merged face can borrow another cell's colour. Its drawn column owns the handoff.
+fn far_presentation(in: VertexOutput, cell: vec2<i32>) -> u32 {
+    if (in.level != 0u) {
         let block = in.origin + vec2<i32>(floor(in.owner_block));
         if (near_column(vec2(block.x >> 4u, block.y >> 4u))) {
             discard;
         }
     }
-    return u32(round(textureLoad(colours, drawn_cell(in), i32(in.layer), 0).a * 255.0));
+    if ((in.instance & 1u) == 0u) {
+        return FAR_TERRAIN_HANDOFF_STEPS;
+    }
+    let at = presentation_address(cell, in.level);
+    let codes = textureLoad(colours, at.xy, i32(in.instance >> 1u), 0);
+    return u32(round(codes[at.z] * 255.0));
 }
 
-// The gamma colour of a texel under the surface's light, shade and fog.
-fn far_colour(in: VertexOutput, texel: vec2<i32>) -> vec3<f32> {
-    let lit = textureLoad(colours, texel, i32(in.layer), 0).rgb * in.shade * in.light;
+fn far_colour(in: VertexOutput, rgb: vec3<f32>) -> vec3<f32> {
+    let lit = rgb * in.shade * in.light;
     return actor_distance_fog(lit, in.offset, vec3(0.0));
+}
+
+fn solid_cell(in: VertexOutput, cell: vec2<i32>) -> vec2<i32> {
+    return select(cell_at(in.colour - 1u), cell, in.colour == 0u);
+}
+
+@fragment
+fn far_fragment_solid(in: VertexOutput) -> @location(0) vec4<f32> {
+    let cell = solid_cell(in, drawn_cell(in));
+    let rgb = textureLoad(colours, cell, i32(in.instance >> 1u), 0).rgb;
+    return tint_to_linear(vec4(far_colour(in, rgb), 1.0));
 }
 
 struct Surface {
@@ -232,12 +255,13 @@ struct Surface {
 
 // Shared coverage and lighting for steady and transitioning pipeline variants.
 fn far_surface(in: VertexOutput) -> Surface {
-    let presentation = far_presentation(in);
+    let cell = drawn_cell(in);
+    let presentation = far_presentation(in, cell);
     if (ordered_sample(vec2<u32>(in.position.xy)) >= solid_samples(presentation)) {
         discard;
     }
-    let texel = select(cell_at(in.colour - 1u), drawn_cell(in), in.colour == 0u);
-    return Surface(tint_to_linear(vec4(far_colour(in, texel), 1.0)), depth_rank(presentation));
+    let rgb = textureLoad(colours, solid_cell(in, cell), i32(in.instance >> 1u), 0).rgb;
+    return Surface(tint_to_linear(vec4(far_colour(in, rgb), 1.0)), depth_rank(presentation));
 }
 
 @fragment
@@ -268,10 +292,13 @@ fn far_fragment_handoff(in: VertexOutput) -> HandoffOutput {
 // Water, ice and glass over the finished solid terrain, in gamma. Background and surface take
 // the same fog, so blending keeps it applied once.
 fn far_translucent(in: VertexOutput) -> vec4<f32> {
-    if (!draws_translucent(far_presentation(in), ordered_sample(vec2<u32>(in.position.xy)))) {
+    let cell = drawn_cell(in);
+    let presentation = far_presentation(in, cell);
+    if (!draws_translucent(presentation, ordered_sample(vec2<u32>(in.position.xy)))) {
         discard;
     }
-    return vec4(far_colour(in, cell_at(translucent_cell(in.colour))), translucent_opacity(in.colour));
+    let rgb = textureLoad(colours, cell_at(translucent_cell(in.colour)), i32(in.instance >> 1u), 0).rgb;
+    return vec4(far_colour(in, rgb), translucent_opacity(in.colour));
 }
 
 // Blends encoded colour, as near water does in ordinary views.

@@ -22,15 +22,18 @@ pub struct DragonDeathView {
 }
 
 impl ActorStore {
-    pub(crate) fn dragon_death_rays(&self, partial_tick: f32) -> Vec<DragonDeathView> {
-        if !partial_tick.is_finite() {
-            return Vec::new();
-        }
+    pub(crate) fn dragon_death_rays(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = DragonDeathView> + '_ {
+        let valid = partial_tick.is_finite();
         let partial_tick = partial_tick.clamp(0.0, 1.0);
-        let mut rays = self
-            .actors
-            .values()
-            .filter_map(|actor| {
+        self.effect_members
+            .dragons
+            .iter()
+            .take_while(move |_| valid)
+            .filter_map(move |runtime| {
+                let actor = self.actors.get(runtime)?;
                 if !actor.is_dying_dragon() || actor.status.death_ticks() < 2 {
                     return None;
                 }
@@ -58,9 +61,6 @@ impl ActorStore {
                         duration_ticks: f32::from(DRAGON_DEATH_TICKS),
                     })
             })
-            .collect::<Vec<_>>();
-        rays.sort_unstable_by_key(|ray| ray.runtime_id);
-        rays
     }
 }
 
@@ -105,11 +105,11 @@ mod tests {
     fn ray_view_begins_after_the_death_event_and_tracks_lift_with_partial_pose() {
         let mut store = ActorStore::new(1, 0);
         store.apply(1, 1, spawn("minecraft:ender_dragon", Some(10.0)));
-        assert!(store.dragon_death_rays(0.5).is_empty());
+        assert!(store.dragon_death_rays(0.5).next().is_none());
         kill(&mut store);
-        assert!(store.dragon_death_rays(0.5).is_empty());
+        assert!(store.dragon_death_rays(0.5).next().is_none());
         store.advance_interpolation_ticks(1);
-        let ray = store.dragon_death_rays(0.5)[0];
+        let ray = store.dragon_death_rays(0.5).next().unwrap();
         assert_eq!(ray.death_ticks, 2);
         assert!((ray.owner_position[1] - 2.05).abs() < 1e-5);
         assert!((ray.center[1] - 7.05).abs() < 1e-5);
@@ -119,7 +119,7 @@ mod tests {
         assert_eq!(ray.duration_ticks, f32::from(DRAGON_DEATH_TICKS));
         assert_eq!(ray.seed, RAY_SEED);
         store.reset_dimension(1, 3, 2);
-        assert!(store.dragon_death_rays(0.5).is_empty());
+        assert!(store.dragon_death_rays(0.5).next().is_none());
     }
 
     #[test]
@@ -128,18 +128,18 @@ mod tests {
         ordinary.apply(1, 1, spawn("minecraft:bee", Some(10.0)));
         kill(&mut ordinary);
         ordinary.advance_interpolation_ticks(2);
-        assert!(ordinary.dragon_death_rays(0.5).is_empty());
+        assert!(ordinary.dragon_death_rays(0.5).next().is_none());
         for height in [None, Some(f32::NAN), Some(-1.0)] {
             let mut dragon = ActorStore::new(1, 0);
             dragon.apply(1, 1, spawn("minecraft:ender_dragon", height));
             kill(&mut dragon);
             dragon.advance_interpolation_ticks(1);
-            let ray = dragon.dragon_death_rays(0.0)[0];
+            let ray = dragon.dragon_death_rays(0.0).next().unwrap();
             assert_eq!(
                 ray.center[1] - ray.owner_position[1],
                 DRAGON_COLLISION_HEIGHT * 0.5
             );
-            assert!(dragon.dragon_death_rays(f32::NAN).is_empty());
+            assert!(dragon.dragon_death_rays(f32::NAN).next().is_none());
         }
     }
 }

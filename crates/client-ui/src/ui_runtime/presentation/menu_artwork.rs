@@ -16,6 +16,7 @@ use std::{
 use crossbeam_channel::{Receiver, Sender};
 
 use image::{ImageReader, Limits, imageops::FilterType};
+use launcher::menu::server_list::ServerGroup;
 
 use super::UiPresentationRuntime;
 use ui::IconRef;
@@ -657,14 +658,8 @@ pub fn view_paths(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
             .map(|friend| (friend.picture_path.clone(), THUMBNAIL_SIDE))
             .collect();
     }
-    // The Servers tab shows the first experience until a server is picked.
-    let shown = match view.feeds.selected_saved {
-        Some(_) => None,
-        None => Some(view.feeds.selected_featured.unwrap_or(0)),
-    };
-    let selected = shown
-        .and_then(|index| view.featured.get(index))
-        .and_then(|server| view.feeds.details.get(&server.address));
+    let rows = view.server_rows();
+    let selected = rows.shown().and_then(|row| rows.details(row));
     let portraits = std::iter::once(view.feeds.profile.picture_path.clone())
         .chain(
             view.feeds
@@ -677,9 +672,14 @@ pub fn view_paths(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
                 .filter_map(|account| account.picture_path.clone()),
         )
         .map(|path| (path, THUMBNAIL_SIDE));
+    let listed = [ServerGroup::Partner, ServerGroup::Popular]
+        .into_iter()
+        .flat_map(|group| rows.group(group))
+        .filter_map(|row| rows.catalog_server(row));
     let thumbnails = view
         .featured
         .iter()
+        .chain(listed)
         .map(|server| (server.image_path.clone(), THUMBNAIL_SIDE));
     let full = home_art(&view.feeds.home)
         .into_iter()
@@ -702,9 +702,14 @@ pub fn view_paths(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
                     .map(move |game| (game.image_path.clone(), side)),
             )
         });
+        let avatars = view.servers.iter().filter_map(|server| {
+            let path = view.feeds.server_avatars.get(&server.address)?.as_ref()?;
+            Some((path.clone(), THUMBNAIL_SIDE))
+        });
         return portraits
             .chain(thumbnails)
             .chain(server_art)
+            .chain(avatars)
             .filter(|(path, _)| !path.is_empty())
             .collect();
     }

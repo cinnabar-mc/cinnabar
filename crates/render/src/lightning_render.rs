@@ -80,6 +80,7 @@ fn has_bolts(scene: Res<LightningScene>) -> bool {
 #[derive(Resource)]
 struct LightningGpu {
     record_buffer: Buffer,
+    uploaded: Vec<BoltRecord>,
     record_count: u32,
     bind_group: Option<BindGroup>,
     view_buffer_id: Option<BufferId>,
@@ -93,6 +94,7 @@ fn init_lightning_gpu(mut commands: Commands, render_device: Res<RenderDevice>) 
     });
     commands.insert_resource(LightningGpu {
         record_buffer,
+        uploaded: Vec::new(),
         record_count: 0,
         bind_group: None,
         view_buffer_id: None,
@@ -106,12 +108,12 @@ fn prepare_lightning_records(
 ) {
     let count = scene.records.len().min(MAX_BOLT_RECORDS);
     gpu.record_count = u32::try_from(count).expect("bounded bolt record count");
-    if count > 0 {
-        uploads.write(
-            &gpu.record_buffer,
-            0,
-            bytemuck::cast_slice::<BoltRecord, u8>(&scene.records[..count]),
-        );
+    let records = &scene.records[..count];
+    let bytes = bytemuck::cast_slice::<_, u8>(records);
+    if count > 0 && bytemuck::cast_slice::<_, u8>(&gpu.uploaded) != bytes {
+        uploads.write(&gpu.record_buffer, 0, bytes);
+        gpu.uploaded.clear();
+        gpu.uploaded.extend_from_slice(records);
     }
 }
 
@@ -200,7 +202,7 @@ impl FromWorld for LightningPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct LightningPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
 }
 
 impl Specializer<RenderPipeline> for LightningPipelineSpecializer {
@@ -215,11 +217,7 @@ impl Specializer<RenderPipeline> for LightningPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -282,7 +280,7 @@ fn queue_lightning(
         return;
     }
     let draw_function = draw_functions.read().id::<DrawLightningCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         if pack.replaces(view_entity, |drawn| drawn.lightning) {
             continue;
         }
@@ -293,7 +291,7 @@ fn queue_lightning(
             &pipeline_cache,
             LightningPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
             },
         ) else {
             continue;
@@ -374,7 +372,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for LightningPipeline {
             cache,
             LightningPipelineKey {
                 msaa: view.msaa,
-                hdr: view.hdr,
+                format: view.format,
             },
         )?);
         Ok(())
@@ -494,5 +492,26 @@ mod tests {
             1
         );
         assert!(world.run_system_once(has_bolts).unwrap());
+        let prepare = |world: &mut World| {
+            world.run_system_once(prepare_lightning_records).unwrap();
+            world
+                .resource::<BufferUploadStaging>()
+                .stats()
+                .staged_writes
+        };
+        assert_eq!(prepare(world), 1);
+        world.resource_mut::<LightningScene>().records.clear();
+        assert_eq!(prepare(world), 1);
+        assert_eq!(world.resource::<LightningGpu>().record_count, 0);
+        world
+            .resource_mut::<LightningScene>()
+            .records
+            .push(bytemuck::Zeroable::zeroed());
+        assert_eq!(prepare(world), 1);
+        assert_eq!(world.resource::<LightningGpu>().record_count, 1);
+        world.resource_mut::<LightningScene>().records[0].intensity = 0.5;
+        assert_eq!(prepare(world), 2);
+        world.run_system_once(init_lightning_gpu).unwrap();
+        assert_eq!(prepare(world), 3);
     }
 }

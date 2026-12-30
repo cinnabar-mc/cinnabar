@@ -1,8 +1,10 @@
 """Cache compiler outputs and restore timestamps only for identical tracked inputs."""
 
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 import glob
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -21,6 +23,11 @@ CACHE_LIMIT = 10_000_000_000
 BUDGETS = Path(__file__).resolve().with_name("budgets.json")
 # A cache over its budget stops being saved, so warn while there is still room to act.
 BUDGET_WARNING_PERCENT = 90
+# The longest `retention-days` in action.yml: older artifact caches have expired.
+ARTIFACT_RETENTION = timedelta(days=7)
+# GitHub lists artifacts by ID, and one with a lower ID can be created later: by 43 minutes at most
+# among 2,000 artifacts in December 2026. A page covers hours, so this margin rarely costs a request.
+LISTING_SKEW = timedelta(hours=2)
 
 
 def command(*args, cwd=None):
@@ -290,8 +297,11 @@ def without_symlinks(member):
 LINKED_SUFFIXES = {"", ".exe", ".pdb", ".o", ".dwo", ".dwp"}
 
 
-# The hash Cargo appends to a unit's output files and build directories.
-UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./\\]|$)")
+# A 16-hex Cargo unit hash directory name (Cargo 1.100+ `build/<pkg>/<hash>/`).
+HEX_HASH = re.compile(r"^[0-9a-f]{16}$")
+
+# The hash Cargo puts in legacy names (`-<hash>`) and 1.100+ paths (`build/<pkg>/<hash>/`).
+UNIT_HASH = re.compile(r"(?:-|(?:^|[/\\])build[/\\][^/\\]+[/\\])([0-9a-f]{16})(?=[./\\]|$)")
 
 
 def live_units(messages):
@@ -333,11 +343,43 @@ def read_live_units(env):
     return live
 
 
-def linked_output(relative, is_dir, live=None):
+def is_cargo_profile(path):
+    """Whether `path` is a Cargo profile directory in legacy or Cargo 1.100+ layout."""
+    if not path.is_dir():
+        return False
+    if (
+        (path / ".fingerprint").is_dir()
+        or (path / ".cargo-build-lock").is_file()
+        or (path / ".cargo-lock").is_file()
+    ):
+        return True
+    build = path / "build"
+    return build.is_dir() and any(
+        (unit / "fingerprint").is_dir()
+        for pkg in build.iterdir() if pkg.is_dir()
+        for unit in pkg.iterdir() if unit.is_dir()
+    )
+
+
+def is_build_script_unit(unit_dir):
+    """Whether a Cargo 1.100+ unit directory under `build/<pkg>/<hash>` belongs to a build script."""
+    if (unit_dir / "run").is_dir():
+        return True
+    fingerprint = unit_dir / "fingerprint"
+    if not fingerprint.is_dir():
+        return False
+    return any(
+        entry.name.startswith(("build-script-", "run-build-script-"))
+        for entry in fingerprint.iterdir()
+    )
+
+
+def linked_output(relative, is_dir, live=None, build_script=False):
     """Whether a path relative to a Cargo profile directory is left out of saved caches.
 
-    With `live` unit hashes, `deps/` files and `build/` directories of other units are left out
-    too: Cargo never deletes superseded units, so they would otherwise grow every saved cache.
+    With `live` unit hashes, superseded units in `deps/` and `build/` (both legacy
+    `build/<pkg>-<hash>` and Cargo 1.100+ `build/<pkg>/<hash>`) are left out too: Cargo never
+    deletes superseded units, so they would otherwise grow every saved cache.
     """
     parts = relative.split("/")
     if parts[0] in ("examples", "incremental"):
@@ -346,6 +388,14 @@ def linked_output(relative, is_dir, live=None):
         unit = UNIT_HASH.search(parts[1])
         if unit and unit.group(1) not in live:
             return True
+    if live is not None and len(parts) == 3 and parts[0] == "build" and HEX_HASH.fullmatch(parts[2]):
+        if parts[2] not in live:
+            return True
+    if len(parts) == 5 and parts[0] == "build" and parts[3] == "out" and HEX_HASH.fullmatch(parts[2]):
+        if build_script:
+            return False
+        suffix = PurePosixPath(parts[-1]).suffix
+        return suffix == ".dSYM" if is_dir else suffix in LINKED_SUFFIXES
     if len(parts) > (2 if parts[0] == "deps" else 1):
         return False
     suffix = PurePosixPath(parts[-1]).suffix
@@ -379,14 +429,32 @@ def cache_entries(paths, live=None, pinned=None):
     for index, root, matches in archive_roots(paths):
         for match in matches:
             yield index, root, match, True
-            # Only Cargo profile directories have fingerprints; Go's cache names have no suffix.
-            profile = (match / ".fingerprint").is_dir()
+            # Only Cargo profile directories have fingerprints or lock files; Go caches do not.
+            profile = is_cargo_profile(match)
+            build_scripts = {}
             for directory, dirs, files in os.walk(match):
                 for name in sorted(dirs) + sorted(files):
                     path = Path(directory, name)
                     relative = path.relative_to(match).as_posix()
-                    kept = not (profile and linked_output(relative, name in dirs, live)
-                                or match.name == "git" and stale_checkout(relative, pinned))
+                    build_script = False
+                    if profile:
+                        parts = relative.split("/")
+                        if (
+                            len(parts) == 5
+                            and parts[0] == "build"
+                            and parts[3] == "out"
+                            and HEX_HASH.fullmatch(parts[2])
+                        ):
+                            unit_key = (parts[1], parts[2])
+                            if unit_key not in build_scripts:
+                                build_scripts[unit_key] = is_build_script_unit(
+                                    match / "build" / parts[1] / parts[2]
+                                )
+                            build_script = build_scripts[unit_key]
+                    kept = not (
+                        profile and linked_output(relative, name in dirs, live, build_script)
+                        or match.name == "git" and stale_checkout(relative, pinned)
+                    )
                     if not kept and name in dirs:
                         dirs.remove(name)
                     yield index, root, path, kept
@@ -536,23 +604,40 @@ def trusted_run(run, env):
 
 
 def trusted_artifacts(listed, run_of, env):
-    """Keep unexpired artifacts whose run, looked up with `run_of`, is trusted; newest first."""
-    found = [artifact for artifact in listed if not artifact["expired"]
-             and (artifact.get("workflow_run") or {}).get("id") is not None
-             and trusted_run(run_of(artifact["workflow_run"]["id"]), env)]
-    return sorted(found, key=lambda artifact: artifact["created_at"], reverse=True)
+    """Yield unexpired artifacts whose run, looked up with `run_of`, is trusted; newest first."""
+    for artifact in sorted(listed, key=lambda artifact: artifact["created_at"], reverse=True):
+        run = (artifact.get("workflow_run") or {}).get("id")
+        if not artifact["expired"] and run is not None and trusted_run(run_of(run), env):
+            yield artifact
 
 
-def artifacts(env, name):
-    """List trusted artifacts for a compatible prefix, including older unsuffixed names."""
+def artifacts(env, name, newest=False):
+    """List trusted artifacts for a compatible prefix, including older unsuffixed names; newest first.
+
+    The repository keeps thousands of other artifacts for months, and every job shares its hourly API
+    limit, so reading ends at a page made wholly before the retention or, for only the `newest`, before
+    the one found, by more than the listing's skew.
+    """
     repo = env["GITHUB_REPOSITORY"]
-    pages = json.loads(command("gh", "api", "--paginate", "--slurp", f"repos/{repo}/actions/artifacts?per_page=100"))
-    return trusted_artifacts(
-        [entry for page in pages for entry in page["artifacts"]
-         if entry["name"] == name or entry["name"].startswith(name + "-")],
-        lambda run_id: json.loads(command("gh", "api", f"repos/{repo}/actions/runs/{run_id}")),
-        env,
-    )
+    oldest = datetime.now(timezone.utc) - ARTIFACT_RETENTION - LISTING_SKEW
+    found = []
+    for page in itertools.count(1):
+        listed = json.loads(command("gh", "api", f"repos/{repo}/actions/artifacts?per_page=100&page={page}"))
+        # GitHub may leave `created_at` null: such an artifact can't show that a page is old, or be ordered.
+        recent = [entry for entry in listed["artifacts"]
+                  if entry["created_at"] is None or datetime.fromisoformat(entry["created_at"]) >= oldest]
+        if not recent:
+            return sorted(found, key=lambda artifact: artifact["created_at"], reverse=True)
+        trusted = trusted_artifacts(
+            [entry for entry in recent if entry["created_at"] is not None
+             and (entry["name"] == name or entry["name"].startswith(name + "-"))],
+            lambda run_id: json.loads(command("gh", "api", f"repos/{repo}/actions/runs/{run_id}")),
+            env,
+        )
+        if newest:
+            trusted = list(itertools.islice(trusted, 1))
+            oldest = max([oldest, *(datetime.fromisoformat(artifact["created_at"]) - LISTING_SKEW for artifact in trusted)])
+        found += trusted
 
 
 def restore_artifact(env):
@@ -561,7 +646,7 @@ def restore_artifact(env):
     name = env["CACHE_PREFIX"].rstrip("-")
     download = Path(env["RUNNER_TEMP"]) / f"{name}.zip"
     try:
-        found = artifacts(env, name)
+        found = artifacts(env, name, newest=True)
         if not found:
             print(f"No trusted artifact named {name}; building without a cache")
             return

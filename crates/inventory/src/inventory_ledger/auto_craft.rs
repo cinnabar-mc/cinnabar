@@ -169,7 +169,9 @@ impl PlayerInventoryLedger {
                 }
             }
         }
-        self.submit(submission?)
+        let request = self.submit(submission?)?;
+        self.record_book_result(Some(recipe));
+        Ok(request)
     }
 
     /// Plans one recipe-book request of `crafts` without reserving an ID or changing cells;
@@ -180,7 +182,6 @@ impl PlayerInventoryLedger {
         crafts: u8,
     ) -> Result<Submission, InventoryGestureError> {
         let personal_generation = self.gesture_preflight(true)?;
-        self.check_surfaces([Cell::Cursor, Cell::CreatedOutput])?;
         let output = recipe.output();
         let entry = self
             .negotiated_item_entry(output.network_id)
@@ -327,7 +328,6 @@ impl PlayerInventoryLedger {
             actions,
             groups,
             personal_generation,
-            requires_distinct_stack_ids: true,
             registry_bound_merge,
         })
     }

@@ -11,6 +11,7 @@ mod depth_smaa;
 mod gpu_snapshot;
 pub use depth_smaa::DepthSmaaPlugin;
 mod lighting;
+mod lightmap_texture;
 
 #[cfg(test)]
 mod render_test_support;
@@ -36,6 +37,7 @@ mod device_poll;
 pub mod device_settings;
 
 mod entity_shadow_render;
+mod extraction;
 pub use entity_shadow_render::EntityShadowRenderPlugin;
 mod far_terrain;
 pub use far_terrain::FarTerrainRenderPlugin;
@@ -48,12 +50,13 @@ pub use gpu_timing::{DetailedGpuTiming, GpuTimingPlugin};
 mod dropped_item_render;
 mod frame_boundary;
 mod hand_rig_render;
+mod held_flipbook;
 pub use device_poll::{FrameCompletion, FrameSubmissions, FrameWork};
 pub use frame_boundary::{FrameEnd, FrameStart};
 #[cfg(not(target_arch = "wasm32"))]
 mod input_pacing;
 #[cfg(not(target_arch = "wasm32"))]
-pub use input_pacing::{FramePacing, InputPacingPlugin};
+pub use input_pacing::{FramePacing, InputPacingPlugin, ReflexPacing};
 
 mod lightning_render;
 mod media;

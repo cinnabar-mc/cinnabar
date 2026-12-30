@@ -14,7 +14,7 @@ use bevy::{
     },
     transform::{
         plugins::TransformSystems,
-        systems::{propagate_parent_transforms, sync_simple_transforms},
+        systems::{propagate_transforms, sync_simple_transforms},
     },
 };
 
@@ -41,7 +41,7 @@ fn replace_parallel_sync(world: &mut World) {
         );
         schedule.add_systems(
             sync_simple_transforms_serially
-                .after(propagate_parent_transforms)
+                .after(propagate_transforms)
                 .in_set(TransformSystems::Propagate),
         );
     });

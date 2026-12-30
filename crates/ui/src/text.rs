@@ -59,14 +59,10 @@ pub const TEXT_BOLD_OFFSET_64: u32 = FONT_DESIGN_PIXEL_TEXELS * 64;
 
 const FIXED_POINT_DENOMINATOR: i64 = 64;
 const REPLACEMENT_CODEPOINT: char = '\u{fffd}';
-// A std B-tree node currently holds several keys, values, and edge pointers.
-// Charging a full 8 KiB node to every retained entry deliberately overcounts
-// shared and partially occupied nodes, keeping the public byte cap conservative.
-const CONSERVATIVE_BTREE_NODE_BYTES: usize = 8_192;
 const ALLOCATOR_METADATA_BYTES: usize = 2 * size_of::<usize>();
-const CONSERVATIVE_ALLOCATION_GRANULARITY: usize = 4_096;
+const CONSERVATIVE_ALLOCATION_GRANULARITY: usize = 16;
 
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum BedrockColor {
     Black,
     DarkBlue,
@@ -102,7 +98,7 @@ pub enum BedrockColor {
     PartyBlue,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TextStyle {
     pub color: BedrockColor,
     pub obfuscated: bool,
@@ -138,7 +134,7 @@ impl Deref for TextSpans {
     }
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TextLayoutKey {
     pub content_sha256: [u8; 32],
     pub style: TextStyle,
@@ -163,7 +159,7 @@ impl TextLayoutKey {
 }
 
 /// Where each wrapped line sits within the wrap width.
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum TextLineAlign {
     #[default]
     Left,
@@ -172,7 +168,7 @@ pub enum TextLineAlign {
 }
 
 /// How a word wider than the whole line breaks.
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum WordChop {
     /// Before the first glyph that overflows; strict requests reject a wider glyph.
     #[default]
@@ -184,7 +180,7 @@ pub enum WordChop {
 }
 
 /// A label's wrapping options beyond its width.
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TextWrap {
     pub align: TextLineAlign,
     /// Additional pen advance after each character, in output 1/64 pixels.
@@ -204,6 +200,8 @@ pub struct TextWrap {
     /// Keeps the requested line boxes and baseline when glyph ink extends above or below them.
     /// JSON-UI labels let bitmap icons overflow without enlarging their content height.
     pub allow_vertical_overflow: bool,
+    /// Distance from the label top to its paint origin in output 1/64 pixels.
+    pub label_inset_64: u32,
     /// Lines past this drop and the last kept one ends in `...`.
     pub max_lines: Option<u16>,
     /// The grid, in 1/65536 output pixels, that alignment offsets truncate onto, as vanilla
@@ -266,10 +264,14 @@ impl LineRows {
 pub struct TextLayout {
     id: u64,
     key: TextLayoutKey,
-    glyphs: Box<[GlyphQuad]>,
+    glyphs: Arc<[GlyphQuad]>,
     /// Some glyph is `§k` text, whose glyphs change every frame.
     obfuscated: bool,
-    source_indices: Box<[Option<usize>]>,
+    source_indices: Arc<[Option<usize>]>,
+    /// Unaligned advances in output units, kept for paint after measurement.
+    widths_64: Box<[i64]>,
+    /// An earlier shaping pass may have needed more lines than the final one.
+    lines_needed: usize,
     line_rows: LineRows,
     line_count: u16,
     size_64: [u32; 2],

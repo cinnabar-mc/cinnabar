@@ -61,7 +61,7 @@ pub mod texture_atlas;
 
 pub use debug_overlay::DebugLines;
 pub use hud_layout::HudFrame;
-use hud_layout::{HudGeometry, HudLayout};
+use hud_layout::HudLayout;
 use launcher::menu::{MenuAction, MenuView};
 use primitives::rect;
 #[cfg(any(test, feature = "test-support"))]
@@ -115,6 +115,38 @@ impl From<ui_engine::engine::screen::PaintError> for UiPresentationError {
     }
 }
 
+/// A GUI coordinate space inside the window's safe area.
+#[derive(Clone, Copy)]
+struct GuiGeometry {
+    /// Logical pixels per GUI pixel.
+    scale: f32,
+    gui_width: f32,
+    gui_height: f32,
+}
+
+impl GuiGeometry {
+    fn new(
+        physical_size: [u32; 2],
+        dpi_scale: f32,
+        safe_area: SafeArea,
+        scale: f32,
+    ) -> Option<Self> {
+        if !(dpi_scale.is_finite() && dpi_scale > 0.0 && scale.is_finite() && scale > 0.0) {
+            return None;
+        }
+        let gui_width =
+            (physical_size[0] as f32 / dpi_scale - safe_area.left() - safe_area.right()) / scale;
+        let gui_height =
+            (physical_size[1] as f32 / dpi_scale - safe_area.top() - safe_area.bottom()) / scale;
+        (gui_width.is_finite() && gui_width > 0.0 && gui_height.is_finite() && gui_height > 0.0)
+            .then_some(Self {
+                scale,
+                gui_width,
+                gui_height,
+            })
+    }
+}
+
 pub struct UiPresentationRuntime {
     text: UiText,
     local_player_identity: local_player_identity::LocalPlayerIdentity,
@@ -122,6 +154,7 @@ pub struct UiPresentationRuntime {
     debug: DebugPresentation,
     /// Bedrock desktop GUI-scale preference: `None`/0 selects the auto rule.
     gui_scale_preference: Option<u8>,
+    gui_scale_modifier: ui::GuiScaleModifier,
     /// Platform safe-area insets in logical px, applied to the HUD geometry,
     /// the retained tree layout, and the render viewport alike.
     safe_area: SafeArea,
@@ -180,7 +213,7 @@ struct FramePublication {
     /// Scene assembly keeps its capacity across unchanged frames and failed builds.
     assembly_nodes: Vec<UiNode>,
     /// Immutable geometry reuses storage only after all render readers release it.
-    vertex_buffers: render_model::FrameBuffers<render_model::UiRenderVertex>,
+    vertex_buffers: render_model::UiVertexBuffers,
     #[cfg(test)]
     tree_builds: usize,
     /// Nodes emitted again by frames drawn from the last frame's draw list.
@@ -214,6 +247,10 @@ struct HudPresentation {
     hud_cache: forms::hud::SemanticHud,
     /// Which of the engine HUD and its crosshair overlay the last build painted.
     hud_painted: [bool; 2],
+    /// Keeps the last toast's animation clocks alive between slide samples.
+    toast_animation: Option<(json_ui::AnimationRecord, u64)>,
+    /// Package screens draw without a retained paint. Replay their animations between samples.
+    modal_animation: Option<(json_ui::AnimationRecord, u64)>,
     /// What the presentation's renderers drew the engine HUD and its crosshair overlay from.
     hud_renderers: [forms::hud::HudRendererInputs; 2],
     /// The HUD vignette's light, smoothed once per engine HUD paint, repeated ones included.
@@ -231,7 +268,10 @@ struct NametagPresentation {
     /// This frame's world-space tags, including scores, and their retained glyph atlas.
     nametag_anchors: Vec<nametags::NametagAnchor>,
     nametag_local_actor: Option<u64>,
+    /// Style and opacity of the published anchors, retired whenever the anchors or owner change.
+    published_style: Option<(Option<ui::mod_presentation::NametagStyle>, f32)>,
     nametag_atlas: nametag_atlas::NametagAtlas,
+    quads: nametags::retained::Quads,
     nametag_bounds: nametags::bounds::BoundsCache,
     primitive_text: primitive_shapes::PrimitiveTextRasterizer,
 }
@@ -264,6 +304,8 @@ struct PlayerPreviewState {
     equipment_catalog: Option<Arc<assets::RuntimeEquipmentCatalog>>,
     preview_equipment_selection: player_preview::selection::EquipmentSelection,
     player_preview_pixels: Option<player_preview::PlayerPreviewRasters>,
+    /// The preview page the rasters are drawn on, once one was needed.
+    preview_canvas: Option<render_model::UiPageCanvas>,
     preview_dirty: bool,
     player_preview_icon: Option<IconRef>,
 }

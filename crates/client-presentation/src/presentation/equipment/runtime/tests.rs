@@ -808,11 +808,16 @@ fn review_render_pack_replacement_invalidates_only_pack_armor_maps() {
     let vanilla = (1, equipment_rig_id(0));
     let pack = (1, render_model::pack_equipment_rig_id(0));
     for key in [vanilla, pack] {
-        runtime.worn.armor_maps.insert(key, Arc::from([Some(0)]));
+        runtime
+            .worn
+            .armor_maps
+            .insert(key, folded_armor::ArmorBones::authored([Some(0)]).into());
+        runtime.worn.folded_armor.insert(key.1, None);
     }
     runtime.set_pack_layer(None);
     assert_eq!(runtime.worn.armor_maps.len(), 1);
     assert!(runtime.worn.armor_maps.contains_key(&vanilla));
+    assert!(runtime.worn.folded_armor.keys().eq([&vanilla.1]));
 }
 
 #[test]
@@ -1054,6 +1059,7 @@ fn owner_layer(
         multitexture: None,
         color: [1.0; 4],
         overlay: [0.0; 4],
+        suppress_overlay: false,
         hidden_bones: Arc::from([]),
         uv_anim: render_model::IDENTITY_UV_ANIM,
         geometry,

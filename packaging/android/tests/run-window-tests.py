@@ -34,7 +34,7 @@ def main():
         (out / child).mkdir(exist_ok=True)
     package = "app.cinnabar.windowtests"
     minimum_api = "30"
-    for name in ("ImmersiveMode.java", "WindowGeometry.java"):
+    for name in ("ImmersiveMode.java", "WindowGeometry.java", "FilePicker.java"):
         source = (here.parent / name).read_text().replace("@APPLICATION_ID@", package)
         (out / "src" / name).write_text(source)
     run("javac", "--release", "8", "-Xlint:-options", "-classpath", str(android), "-d", str(out / "classes"),

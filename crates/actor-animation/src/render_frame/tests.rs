@@ -10,7 +10,7 @@ mod reuse;
 mod rotation;
 mod walk;
 
-struct Snapshots<'a>(&'a HashMap<u64, TestActor>, u64);
+pub(super) struct Snapshots<'a>(pub(super) &'a HashMap<u64, TestActor>, pub(super) u64);
 
 impl AnimatedActors for Snapshots<'_> {
     fn animated_actor(&self, id: u64) -> Option<&dyn AnimatedActor> {
@@ -58,6 +58,18 @@ pub(crate) fn add_layer_geometry(
     }]
     .into();
     compiled
+}
+
+/// Java replaces both bone endpoints and keeps every controller and equipment property.
+fn assert_java_style(native: &ActorRenderLayers<'_>, java: &ActorRenderLayers<'_>) {
+    let mut style = native.render.to_vec();
+    for layer in &mut style {
+        layer.previous_pose = Arc::from([]);
+        layer.pose = Arc::from([]);
+    }
+    assert_eq!(&*java.render, style.as_slice());
+    assert_eq!(java.visibility, native.visibility);
+    assert_eq!(java.held_item_scale, native.held_item_scale);
 }
 
 /// Captures only authored VM/controller/clock state that render evaluation must not commit.

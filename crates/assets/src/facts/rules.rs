@@ -115,14 +115,51 @@ impl Rule {
         state: &BTreeMap<String, Scalar>,
         family: ModelFamily,
     ) -> bool {
+        self.matches_values(
+            name,
+            state.len(),
+            |key| property(state, key).map(|scalar| &scalar.value),
+            family,
+        )
+    }
+
+    /// Matches already decoded state envelopes under the same namespace rules.
+    pub(super) fn matches_fields(
+        &self,
+        name: &str,
+        fields: &serde_json::Map<String, serde_json::Value>,
+        family: ModelFamily,
+    ) -> bool {
+        self.matches_values(
+            name,
+            fields.len(),
+            |key| {
+                fields
+                    .iter()
+                    .find(|(name, _)| bare_identifier(name) == bare_identifier(key))?
+                    .1
+                    .get("value")
+            },
+            family,
+        )
+    }
+
+    /// Both generator scalars and runtime fields use these selectors.
+    fn matches_values<'a>(
+        &self,
+        name: &str,
+        len: usize,
+        get: impl Fn(&str) -> Option<&'a serde_json::Value>,
+        family: ModelFamily,
+    ) -> bool {
         if self.exclude_members.iter().any(|m| m == name)
             || self
                 .exclude_contains
                 .as_ref()
                 .is_some_and(|s| name.contains(s))
             || self.state_minimum.iter().any(|(key, minimum)| {
-                property(state, key)
-                    .and_then(|s| s.value.as_i64())
+                get(key)
+                    .and_then(serde_json::Value::as_i64)
                     .is_none_or(|value| value < *minimum)
             })
             || self.state_maximum.as_ref().is_some_and(|key| {
@@ -131,12 +168,12 @@ impl Rule {
                         super::PropertyDomain::Int(values) => values.iter().max().copied(),
                         _ => None,
                     });
-                property(state, key).and_then(|s| s.value.as_i64()) != maximum.map(i64::from)
+                get(key).and_then(serde_json::Value::as_i64) != maximum.map(i64::from)
             })
             || self
                 .state_values
                 .iter()
-                .any(|(key, value)| property(state, key).is_none_or(|s| &s.value != value))
+                .any(|(key, value)| get(key).is_none_or(|s| s != value))
         {
             return false;
         }
@@ -151,13 +188,10 @@ impl Rule {
             || self
                 .state_property
                 .as_ref()
-                .is_some_and(|s| property(state, s).is_some())
+                .is_some_and(|s| get(s).is_some())
             || (!self.state_properties.is_empty()
-                && self
-                    .state_properties
-                    .iter()
-                    .all(|s| property(state, s).is_some())
-                && (!self.exact_properties || state.len() == self.state_properties.len()))
+                && self.state_properties.iter().all(|s| get(s).is_some())
+                && (!self.exact_properties || len == self.state_properties.len()))
             || self
                 .model_family
                 .iter()
@@ -274,12 +308,18 @@ pub fn evaluate(
 }
 
 /// Supplies facts omitted by BREG1003 before any consumer receives its records.
-pub(crate) fn restore_historical(record: &mut RegistryRecord) -> Result<(), serde_json::Error> {
+pub(crate) fn restore_historical(
+    record: &mut RegistryRecord,
+    fields: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), serde_json::Error> {
     if record.name.as_ref() == super::block::RESERVED_BLOCK_NAME {
         record.survival = SurvivalRule::Unresolved;
         return Ok(());
     }
-    let state = serde_json::from_str(&record.canonical_state)?;
+    let state = fields
+        .iter()
+        .map(|(name, field)| Ok((name.clone(), Scalar::deserialize(field)?)))
+        .collect::<Result<BTreeMap<_, _>, serde_json::Error>>()?;
     (record.traits, record.survival, _) = evaluate(
         &record.name,
         &state,

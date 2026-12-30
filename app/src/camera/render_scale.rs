@@ -67,14 +67,18 @@ fn extract_scale_requests(
     player: Extract<Option<Res<PlayerRuntime>>>,
     owners: Extract<Query<RenderEntity, With<FlyCamera>>>,
     previous: Query<(Entity, &RenderScaleRequest)>,
-    upscaling: Option<Res<render::RenderScaleUpscaling>>,
+    upscaling: Option<ResMut<render::RenderScaleUpscaling>>,
 ) {
     let mode = settings
         .as_ref()
         .map_or(render_api::UpscalingMode::DEFAULT, |settings| {
             settings.user_settings_update().1.video.upscaling
         });
-    if upscaling.is_none_or(|current| current.0 != mode) {
+    if let Some(mut current) = upscaling {
+        if current.0 != mode {
+            current.0 = mode;
+        }
+    } else {
         commands.insert_resource(render::RenderScaleUpscaling(mode));
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -226,6 +230,7 @@ mod tests {
                 sorted_camera_index_for_target: 0,
                 exposure: 1.0,
                 hdr: false,
+                tonemap_in_shader: false,
             },
             ExtractedView {
                 retained_view_entity: RetainedViewEntity::new(Entity::PLACEHOLDER.into(), None, 0),

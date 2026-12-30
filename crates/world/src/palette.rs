@@ -71,6 +71,31 @@ pub struct PalettedStorage {
     work: std::sync::Arc<EditWork>,
 }
 
+/// A complete packed layer whose physical slots are logical palette indices.
+#[derive(Clone, Copy)]
+pub struct PackedIndices<'a> {
+    words: &'a [u32],
+    reciprocal: u32,
+    mask: u16,
+    per_word: u8,
+    bits: u8,
+}
+
+impl PackedIndices<'_> {
+    /// Reads one index in X, Z, Y order. Panics outside the sub-chunk.
+    #[inline]
+    #[must_use]
+    pub fn index(self, linear: usize) -> usize {
+        assert!(linear < BLOCKS_PER_SUB_CHUNK);
+        let layout = Packing {
+            per_word: usize::from(self.per_word),
+            reciprocal: self.reciprocal as usize,
+        };
+        let (word, slot) = layout.locate(linear);
+        ((self.words[word] >> (slot * usize::from(self.bits))) & u32::from(self.mask)) as usize
+    }
+}
+
 /// Test-only work counts follow a snapshot lineage through production preparation.
 #[cfg(test)]
 #[derive(Debug, Default)]
@@ -198,6 +223,26 @@ impl PalettedStorage {
         self.words()
     }
 
+    /// Borrows packed indices without repacking edits. Uniform, remapped or short layers return `None`.
+    #[must_use]
+    pub fn packed_indices(&self) -> Option<PackedIndices<'_>> {
+        let bits = self.bits_per_index;
+        if bits == 0
+            || self.edits.as_ref().is_some_and(|edits| !edits.direct)
+            || self.words.len() < word_count(bits)
+        {
+            return None;
+        }
+        let layout = packing(bits);
+        Some(PackedIndices {
+            words: &self.words,
+            reciprocal: layout.reciprocal as u32,
+            mask: ((1_u32 << bits) - 1) as u16,
+            per_word: layout.per_word as u8,
+            bits,
+        })
+    }
+
     /// Palette referenced by the packed indices.
     #[must_use]
     pub fn palette(&self) -> &Palette {
@@ -242,7 +287,7 @@ impl PalettedStorage {
             return;
         }
         let bits = usize::from(self.bits_per_index);
-        let per_word = 32 / bits;
+        let per_word = packing(self.bits_per_index).per_word;
         let mask = (1_u32 << self.bits_per_index) - 1;
         for (word_index, chunk) in out.chunks_mut(per_word).enumerate() {
             let Some(&word) = self.words.get(word_index) else {
@@ -279,24 +324,27 @@ impl PalettedStorage {
             return;
         }
         let bits = u32::from(self.bits_per_index);
-        let per_word = (32 / bits) as usize;
+        let layout = packing(self.bits_per_index);
         let mask = (1_u32 << bits) - 1;
         let first = (usize::from(x) << 8) | (usize::from(z) << 4);
-        let (mut word, mut slot) = (first / per_word, first % per_word);
+        let (mut word, mut slot) = layout.locate(first);
         for value in out {
             *value = self.words.get(word).map_or(u16::MAX, |packed| {
                 ((packed >> (slot as u32 * bits)) & mask) as u16
             });
             slot += 1;
-            if slot == per_word {
+            if slot == layout.per_word {
                 slot = 0;
                 word += 1;
             }
         }
     }
 
-    /// Resolves a physical slot into the currently exposed logical palette.
-    pub(crate) fn palette_index(&self, linear: usize) -> Option<usize> {
+    /// Returns the logical palette index at `x << 8 | z << 4 | y`, including any edits.
+    /// Missing words return `None`. Check the index against the layer's palette before use.
+    #[inline]
+    #[must_use]
+    pub fn palette_index(&self, linear: usize) -> Option<usize> {
         let slot = self.physical_index(linear)?;
         match &self.edits {
             Some(edits) => edits
@@ -309,6 +357,7 @@ impl PalettedStorage {
     }
 
     /// Reads the stable packed slot without forcing canonical word materialization.
+    #[inline]
     fn physical_index(&self, linear: usize) -> Option<usize> {
         if linear >= BLOCKS_PER_SUB_CHUNK {
             return None;
@@ -318,9 +367,9 @@ impl PalettedStorage {
         }
 
         let bits = usize::from(self.bits_per_index);
-        let values_per_word = 32 / bits;
-        let word = *self.words.get(linear / values_per_word)?;
-        let shift = (linear % values_per_word) * bits;
+        let (word, slot) = packing(self.bits_per_index).locate(linear);
+        let word = *self.words.get(word)?;
+        let shift = slot * bits;
         let mask = (1_u32 << self.bits_per_index) - 1;
         Some(((word >> shift) & mask) as usize)
     }
@@ -339,7 +388,7 @@ impl PalettedStorage {
         // Every packed storage a server sends passes through here, so cells are read a word at a
         // time. Missing words, padding slots and surplus words keep their bits.
         let bits = usize::from(self.bits_per_index);
-        let per_word = 32 / bits;
+        let per_word = packing(self.bits_per_index).per_word;
         let mask = (1_u32 << bits) - 1;
         // The early return bounds the length below the 16-bit index capacity.
         let palette_len = palette_len as u32;
@@ -360,6 +409,32 @@ impl PalettedStorage {
 
     pub(crate) fn uniform(runtime_id: u32) -> Self {
         Self::new(0, Vec::new(), vec![runtime_id])
+    }
+
+    /// Packs resolved cells in first-appearance order, retaining live counts for later edits.
+    pub(crate) fn from_runtime_ids(values: &[u32; BLOCKS_PER_SUB_CHUNK]) -> Self {
+        let first = values[0];
+        if values.iter().all(|&value| value == first) {
+            return Self::uniform(first);
+        }
+        let mut palette = vec![first];
+        let mut counts = vec![0_u16];
+        let mut others = HashMap::new();
+        let mut cells = [0_u32; BLOCKS_PER_SUB_CHUNK];
+        for (cell, &value) in cells.iter_mut().zip(values) {
+            if value != first {
+                *cell = *others.entry(value).or_insert_with(|| {
+                    palette.push(value);
+                    counts.push(0);
+                    (palette.len() - 1) as u32
+                });
+            }
+            counts[*cell as usize] += 1;
+        }
+        let bits = bits_for_palette_len(palette.len());
+        let mut storage = Self::new(bits, pack_cells(bits, &cells, |index| index), palette);
+        storage.edits = Some(PaletteEdits::new(counts));
+        storage
     }
 
     /// Repeats one value over every Y of each column, given in `x << 4 | z` order, with the
@@ -405,8 +480,16 @@ impl PalettedStorage {
         true
     }
 
-    /// Applies a whole layer's final mutations with one palette-map build and
-    /// one packed-word allocation, regardless of duplicate coordinates.
+    /// Falls back to normalization when patching would change canonical palette order.
+    pub(crate) fn apply_block_edits(&mut self, updates: &[(usize, u32)]) -> bool {
+        if let &[(linear, runtime_id)] = updates {
+            return self.apply_runtime_update(linear, runtime_id);
+        }
+        self.patch_batch(updates)
+            .unwrap_or_else(|| self.apply_runtime_updates(updates))
+    }
+
+    /// Rebuilds a layer's final mutations with one palette-map build and one packed allocation.
     pub(crate) fn apply_runtime_updates(&mut self, updates: &[(usize, u32)]) -> bool {
         #[cfg(test)]
         self.work
@@ -483,16 +566,10 @@ impl PalettedStorage {
             .packed_cells
             .fetch_add(BLOCKS_PER_SUB_CHUNK, std::sync::atomic::Ordering::Relaxed);
         self.bits_per_index = bits_for_palette_len(palette.len());
-        let mut words = vec![0; word_count(self.bits_per_index)];
-        if self.bits_per_index != 0 {
-            let bits = usize::from(self.bits_per_index);
-            for (word, cells) in words.iter_mut().zip(cells.chunks(32 / bits)) {
-                for (slot, &cell) in cells.iter().enumerate() {
-                    *word |= palette_indices[cell as usize] << (slot * bits);
-                }
-            }
-        }
-        self.words = words.into_boxed_slice();
+        self.words = pack_cells(self.bits_per_index, &cells, |id| {
+            palette_indices[id as usize]
+        })
+        .into_boxed_slice();
         self.palette = Palette::new(palette);
         self.edits = palette_counts
             .iter()
@@ -548,7 +625,7 @@ impl PalettedStorage {
             return true;
         }
         let bits = usize::from(self.bits_per_index);
-        let per_word = 32 / bits;
+        let per_word = packing(self.bits_per_index).per_word;
         self.words.iter().enumerate().all(|(index, &word)| {
             let slots = (BLOCKS_PER_SUB_CHUNK - index * per_word).min(per_word);
             let used_bits = slots * bits;
@@ -558,7 +635,7 @@ impl PalettedStorage {
 
     /// Uses the live palette after edits; untouched decoded storage keeps its lenient lookup.
     pub(crate) fn contains_only(&self, runtime_id: u32) -> bool {
-        if self.edits.is_some() {
+        if self.edits.is_some() || self.bits_per_index == 0 {
             return self.palette.values.as_ref() == [runtime_id];
         }
         (0..BLOCKS_PER_SUB_CHUNK).all(|linear| {
@@ -579,12 +656,53 @@ const fn canonical_heap_bytes(words: usize) -> usize {
         .next_multiple_of(std::mem::align_of::<usize>())
 }
 
+#[derive(Clone, Copy)]
+struct Packing {
+    per_word: usize,
+    reciprocal: usize,
+}
+
+impl Packing {
+    // Rounding the reciprocal up adds less than 1/32 to any quotient in a section.
+    const SCALE: usize = BLOCKS_PER_SUB_CHUNK * u32::BITS as usize;
+
+    /// Splits a section index into its word and slot, excluding padding bits.
+    #[inline]
+    const fn locate(self, linear: usize) -> (usize, usize) {
+        let word = (linear * self.reciprocal) >> Self::SCALE.ilog2();
+        (word, linear - word * self.per_word)
+    }
+}
+
+/// Precomputes the padded word layout for each nonzero storage width.
+#[inline]
+const fn packing(bits: u8) -> Packing {
+    const COUNT: usize = PACKED_BITS[PACKED_BITS.len() - 1] as usize + 1;
+    const TABLE: [Packing; COUNT] = {
+        let mut table = [Packing {
+            per_word: 0,
+            reciprocal: 0,
+        }; COUNT];
+        let mut i = 0;
+        while i < PACKED_BITS.len() {
+            let bits = PACKED_BITS[i] as usize;
+            let per_word = u32::BITS as usize / bits;
+            table[bits] = Packing {
+                per_word,
+                reciprocal: Packing::SCALE.div_ceil(per_word),
+            };
+            i += 1;
+        }
+        table
+    };
+    TABLE[bits as usize]
+}
+
 pub(crate) const fn word_count(bits_per_index: u8) -> usize {
     if bits_per_index == 0 {
         return 0;
     }
-    let values_per_word = 32 / bits_per_index as usize;
-    BLOCKS_PER_SUB_CHUNK.div_ceil(values_per_word)
+    packing(bits_per_index).locate(BLOCKS_PER_SUB_CHUNK - 1).0 + 1
 }
 
 fn bits_for_palette_len(palette_len: usize) -> u8 {
@@ -595,15 +713,32 @@ fn bits_for_palette_len(palette_len: usize) -> u8 {
         .expect("16-bit palettes cover every sub-chunk block")
 }
 
+/// Packs one layer using its final palette indices, leaving word and tail padding zero.
+fn pack_cells(
+    bits: u8,
+    cells: &[u32; BLOCKS_PER_SUB_CHUNK],
+    index: impl Fn(u32) -> u32,
+) -> Vec<u32> {
+    let mut words = vec![0; word_count(bits)];
+    if bits != 0 {
+        for (word, cells) in words.iter_mut().zip(cells.chunks(packing(bits).per_word)) {
+            for (slot, &cell) in cells.iter().enumerate() {
+                *word |= index(cell) << (slot * usize::from(bits));
+            }
+        }
+    }
+    words
+}
+
 fn write_palette_index(words: &mut [u32], bits_per_index: u8, linear: usize, index: usize) {
     if bits_per_index == 0 {
         debug_assert_eq!(index, 0);
         return;
     }
     let bits = usize::from(bits_per_index);
-    let values_per_word = 32 / bits;
-    let word = &mut words[linear / values_per_word];
-    let shift = (linear % values_per_word) * bits;
+    let (word, slot) = packing(bits_per_index).locate(linear);
+    let word = &mut words[word];
+    let shift = slot * bits;
     let mask = ((1_u32 << bits_per_index) - 1) << shift;
     *word = (*word & !mask) | (((index as u32) << shift) & mask);
 }

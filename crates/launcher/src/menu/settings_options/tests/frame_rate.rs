@@ -78,13 +78,13 @@ fn frame_rate_slider_ends_at_480_then_unlimited() {
     let translate = |key: &str| format!("<{key}>");
     let top = option.max - option.step;
     assert_eq!(frame_rate_limit(top), fixed(480));
-    assert_eq!(frame_rate_label(top, &translate), "480");
+    assert_eq!(frame_rate_label(top, false, &translate), "<480 FPS>");
     assert_eq!(
         frame_rate_limit(option.max),
         render_api::FrameRateLimit::Unlimited
     );
     assert_eq!(
-        frame_rate_label(option.max, &translate),
+        frame_rate_label(option.max, false, &translate),
         "<options.framerateLimit.max>"
     );
 }
@@ -100,25 +100,29 @@ fn choosing_unlimited_survives_saves_and_video_reset_restores_unlimited() {
     let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
     assert_eq!(limit(&loaded), FrameRateLimit::Unlimited);
     loaded.set(SettingId::MaxFramerate.index(), MIN_FIXED_FRAME_RATE);
-    loaded.reset_group(SettingsGroup::Video);
+    loaded.reset_group(SettingsGroup::VIDEO);
     assert_eq!(limit(&loaded), FrameRateLimit::Unlimited);
 }
 
 #[test]
 fn frame_rate_caption_names_caps_and_unlimited() {
     let translate = |key: &str| format!("<{key}>");
-    assert_eq!(frame_rate_label(144, &translate), "144");
+    assert_eq!(frame_rate_label(144, true, &translate), "<144 FPS>");
+    assert_eq!(
+        frame_rate_label(FRAME_RATE_UNLIMITED, true, &translate),
+        "<options.framerateLimit.max> (VSync)"
+    );
     for value in [-1, 0, FRAME_RATE_UNLIMITED, i32::MAX] {
         assert_eq!(
-            frame_rate_label(value, &translate),
+            frame_rate_label(value, false, &translate),
             "<options.framerateLimit.max>"
         );
     }
 }
 
-/// Every slider stop applies the selected limit and survives a settings round trip.
+/// Every cap that can be typed applies and survives a settings round trip.
 #[test]
-fn frame_rate_slider_stops_cover_every_cap_and_unlimited() {
+fn every_frame_rate_cap_and_unlimited_apply() {
     use render_api::FrameRateLimit::Unlimited;
 
     let index = index("max_framerate");
@@ -137,7 +141,7 @@ fn frame_rate_slider_stops_cover_every_cap_and_unlimited() {
         assert_eq!(limit(&settings), expected);
         let reloaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert_eq!(limit(&reloaded), expected);
-        settings.reset_group(SettingsGroup::Video);
+        settings.reset_group(SettingsGroup::VIDEO);
         assert_eq!(limit(&settings), render_api::FrameRateLimit::default());
     }
 }

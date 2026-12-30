@@ -96,23 +96,28 @@ pub(super) fn observe(
         None
     };
     runtime.observe_armor_equip(armor_equip, armor_slot.is_some());
+    let (hand, selection, inventory_revision, air_use, main_miss) = runtime.air_selection(
+        player_runtime,
+        stream.authority(),
+        selection,
+        inventory_revision,
+        air_use,
+        context.block_use.holds_off_offhand(),
+    );
+    let selection =
+        context
+            .block_use
+            .inventory
+            .air_use_selection(hand, selection, inventory_revision);
     let riptide_at = |position| {
-        selected_riptide_use(
-            player_runtime,
-            stream.authority(),
-            context
-                .physics
+        let wet = context.physics.as_deref().is_some_and(|physics| {
+            let rain = context
+                .weather
                 .as_deref()
-                .is_some_and(|physics| physics.in_water())
-                || riptide::in_rain(
-                    stream,
-                    position,
-                    context
-                        .weather
-                        .as_deref()
-                        .map_or(0.0, |weather| weather.current_rain_level),
-                ),
-        )
+                .map_or(0.0, |weather| weather.current_rain_level);
+            physics.in_water() || riptide::in_rain(stream, position, physics.body_size()[1], rain)
+        });
+        gameplay::item_use::selection::riptide_use(player_runtime, stream.authority(), wet, hand)
     };
     // The completed local pose remains available while its movement input waits in the FIFO.
     // Server reconciliation reads item facts; only local action observation captures releases.
@@ -121,6 +126,7 @@ pub(super) fn observe(
         && let Some(edge) = movement.build_action_state()
     {
         let first = runtime.observe_riptide_release(
+            hand,
             edge.tick.saturating_add(1),
             held,
             riptide_at(edge.position),
@@ -152,6 +158,8 @@ pub(super) fn observe(
         || (context.ordered.is_some() && context.melee.has_queued_work(movement))
         || crate::ordered_interactions::is_blocked(context.ordered.as_deref());
     let frame = UseFrame {
+        main_miss,
+        hand,
         riptide: riptide_at(sample.position),
         riptide_facing: release_facing,
         tick: sample.tick,
@@ -162,7 +170,18 @@ pub(super) fn observe(
         air_use,
         ready: match air_use {
             Some(AirUse::Hold { needs, .. }) => {
-                creative || needs_met(player_runtime, stream.authority(), needs)
+                creative || hand_needs_met(player_runtime, stream.authority(), needs, hand)
+            }
+            Some(AirUse::ServerRepeat {
+                shooter: Some(_), ..
+            }) => {
+                creative
+                    || hand_needs_met(
+                        player_runtime,
+                        stream.authority(),
+                        assets::item_use::ItemUseRequirement::Arrow,
+                        hand,
+                    )
             }
             Some(AirUse::GlideRocket) => context.physics.as_deref().is_some_and(|physics| {
                 physics.is_active() && physics.mode() == sim::MovementMode::Gliding
@@ -171,7 +190,7 @@ pub(super) fn observe(
         },
         creative,
         inventory_revision,
-        charge_projectile: loading_projectile(player_runtime, stream.authority(), creative),
+        charge_projectile: hand_projectile(player_runtime, stream.authority(), creative, hand),
         press_consumed: before_flush
             || press_pending
             || attack_holds_off(&context.melee, now_millis, runtime.pulse_pending())
@@ -237,10 +256,18 @@ pub(crate) fn admit(
         movement.request_riptide(physics, launch.level, launch.rotation);
     }
     if let Some((slot, revision, change)) = runtime.take_inventory_change() {
+        player_runtime.inventory.ledger_mut().settle_hand_change(
+            frozen.frame.hand,
+            slot,
+            revision,
+            &change,
+        );
+    }
+    if let Some(source) = runtime.take_ammunition() {
         player_runtime
             .inventory
             .ledger_mut()
-            .settle_use_slot_change(slot, revision, &change);
+            .settle_ammunition(source);
     }
     if let Some((revision, change)) = runtime.take_armor_change() {
         player_runtime

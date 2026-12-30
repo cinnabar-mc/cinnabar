@@ -2,6 +2,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 mod ingress;
 
+use crate::CommitSlots;
 use protocol::{BlockUpdateEvent, SyncedBlockUpdateEvent, WorldEvent};
 
 use super::{
@@ -88,7 +89,7 @@ struct Entry {
 }
 
 /// What one commit pass may spend.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommitBudget {
     /// Heavy terrain steps are allowed; light steps always are.
     pub heavy: bool,
@@ -126,6 +127,7 @@ pub struct OrderedCommitState {
     ingress: usize,
     /// Light slots reserved by payloads still owned by the ingress adapter.
     ingress_light: usize,
+    reserved_commits: CommitSlots,
     pending_sub_chunks: Option<PendingSubChunkCommit>,
     /// The block batch awaiting decode, with the last sequence it merged.
     blocking_block_updates: Option<(u64, u64)>,
@@ -133,6 +135,10 @@ pub struct OrderedCommitState {
     applying: Option<u64>,
     last_step_heavy: bool,
     earlier: EarlierEvents,
+    /// First sequence outside the blocked prefix folded into `earlier`, for this allowance.
+    scan: Option<(u64, CommitBudget)>,
+    #[cfg(test)]
+    pub(crate) scanned_entries: usize,
     /// Chunk data a pass without the chunk-data allowance skips, for its lookahead.
     skipped_chunk_data: EarlierEvents,
     completion_observer: Option<fn(u64)>, // sees each finished sequence; diagnostics only
@@ -153,12 +159,16 @@ impl OrderedCommitState {
             deferred: 0,
             ingress: 0,
             ingress_light: 0,
+            reserved_commits: CommitSlots::default(),
             pending_sub_chunks: None,
             blocking_block_updates: None,
             block_update_range_end: None,
             applying: None,
             last_step_heavy: false,
             earlier: EarlierEvents::default(),
+            scan: None,
+            #[cfg(test)]
+            scanned_entries: 0,
             skipped_chunk_data: EarlierEvents::default(),
             completion_observer: None,
             unannounced: Vec::new(),
@@ -275,13 +285,12 @@ impl OrderedCommitState {
         }
     }
 
-    /// Reserves one slot in the event's lane: heavy terrain against its own bound, every
-    /// other event against the light bound shared with retained committed consumers.
+    /// Reserves ordering and output capacity before starting preparation.
     pub fn admit(
         &mut self,
         sequence: u64,
         footprint: Footprint,
-        retained_commits: usize,
+        queued: CommitSlots,
     ) -> Result<(), WorldStreamError> {
         self.validate_sequence(sequence)?;
         let held = if footprint.heavy {
@@ -291,9 +300,10 @@ impl OrderedCommitState {
             self.heavy += 1;
             Held::Heavy
         } else {
-            if self.light_capacity(retained_commits) == 0 {
+            if !self.can_admit_light(&footprint, queued) {
                 return Err(self.full(sequence));
             }
+            self.reserved_commits.reserve(footprint.commits);
             self.light += 1;
             Held::Light
         };
@@ -308,23 +318,17 @@ impl OrderedCommitState {
         &mut self,
         sequence: u64,
         footprint: Footprint,
-        retained_commits: usize,
+        queued: CommitSlots,
     ) -> Result<(), WorldStreamError> {
+        if !footprint.heavy {
+            return self.admit(sequence, footprint, queued);
+        }
         self.validate_sequence(sequence)?;
-        let held = if footprint.heavy {
-            if self.deferred_capacity() == 0 {
-                return Err(self.full(sequence));
-            }
-            self.deferred += 1;
-            Held::Deferred
-        } else {
-            if self.light_capacity(retained_commits) == 0 {
-                return Err(self.full(sequence));
-            }
-            self.light += 1;
-            Held::Light
-        };
-        self.insert_entry(sequence, footprint, held);
+        if self.deferred_capacity() == 0 {
+            return Err(self.full(sequence));
+        }
+        self.deferred += 1;
+        self.insert_entry(sequence, footprint, Held::Deferred);
         Ok(())
     }
 
@@ -350,6 +354,7 @@ impl OrderedCommitState {
     }
 
     fn insert_entry(&mut self, sequence: u64, footprint: Footprint, held: Held) {
+        self.invalidate_prefix(sequence);
         self.unfinished += 1;
         self.entries.insert(
             sequence,
@@ -388,6 +393,7 @@ impl OrderedCommitState {
                 },
             ) => {
                 entry.slot = Slot::Ready(event);
+                self.invalidate_prefix(sequence);
                 Ok(())
             }
             _ => Err(WorldStreamError::DuplicateOrPast { sequence, next }),
@@ -399,17 +405,24 @@ impl OrderedCommitState {
     pub fn normalize(&mut self, sequence: u64) {
         if let Some(entry) = self.entries.get_mut(&sequence) {
             entry.footprint.heavy = false;
+            self.invalidate_prefix(sequence);
         }
     }
 
-    fn release_held(&mut self, held: Held) {
-        match held {
-            Held::Light => self.light -= 1,
+    fn release_held(&mut self, entry: &Entry) {
+        match entry.held {
+            Held::Light => {
+                self.light -= 1;
+                self.reserved_commits.release(entry.footprint.commits);
+            }
             Held::Heavy => self.heavy -= 1,
             Held::Deferred => self.deferred -= 1,
             Held::Ingress { light_reserved } => {
                 self.ingress -= 1;
-                self.ingress_light -= usize::from(light_reserved);
+                if light_reserved {
+                    self.ingress_light -= 1;
+                    self.reserved_commits.release(entry.footprint.commits);
+                }
             }
         }
         self.debug_check_accounting();
@@ -418,8 +431,9 @@ impl OrderedCommitState {
     /// Rolls back admission when preparing an accepted event cannot be queued.
     pub fn cancel_admission(&mut self, sequence: u64) {
         if let Some(entry) = self.entries.remove(&sequence) {
+            self.invalidate_prefix(sequence);
             self.unfinished -= 1;
-            self.release_held(entry.held);
+            self.release_held(&entry);
         }
     }
 
@@ -438,6 +452,7 @@ impl OrderedCommitState {
             )
         {
             self.blocking_block_updates = None;
+            self.scan = None;
             self.release_range(sequence, end, false);
             return Ok(DecodeCommit::BlockUpdates(event));
         }
@@ -585,23 +600,36 @@ impl OrderedCommitState {
         })
     }
 
-    /// Scans in wire order for the first ready event no earlier unfinished event blocks.
-    /// Leaves `earlier` summarising everything before the returned sequence.
+    /// A changed entry can unblock work only if it contributed to the saved prefix.
+    fn invalidate_prefix(&mut self, sequence: u64) {
+        if self.scan.is_some_and(|(next, _)| sequence < next) {
+            self.scan = None;
+        }
+    }
+
+    /// Resumes before the last winner, so an active fence still joins the next prefix.
     fn scan_unblocked(&mut self, budget: CommitBudget) -> Option<u64> {
-        self.earlier.clear();
-        let mut expected = self.frontier;
-        for (&sequence, entry) in self.entries.range(self.frontier..) {
-            if sequence
-                != self
-                    .finished_through_before(expected, sequence)
-                    .saturating_add(1)
-            {
-                self.earlier.add_unknown();
+        let mut expected = match self.scan {
+            Some((next, previous)) if previous == budget => next.max(self.frontier),
+            _ => {
+                self.earlier.clear();
+                self.frontier
             }
-            if self.earlier.is_barrier() {
+        };
+        self.scan = Some((expected, budget));
+        for (&sequence, entry) in self.entries.range(expected..) {
+            #[cfg(test)]
+            {
+                self.scanned_entries += 1;
+            }
+            if self.earlier.is_barrier()
+                || sequence
+                    != self
+                        .finished_through_before(expected, sequence)
+                        .saturating_add(1)
+            {
                 return None;
             }
-            expected = sequence.saturating_add(1);
             match &entry.slot {
                 Slot::Ready(event)
                     if (budget.heavy || !(entry.footprint.heavy || entry.footprint.barrier))
@@ -615,6 +643,8 @@ impl OrderedCommitState {
                 }
                 _ => self.earlier.add(&entry.footprint, budget.couple_position),
             }
+            expected = sequence.saturating_add(1);
+            self.scan = Some((expected, budget));
         }
         None
     }
@@ -622,6 +652,7 @@ impl OrderedCommitState {
     /// Finds chunk data that can progress when a ready later event waits only on chunk data.
     /// A queued sub-chunk batch first needs the active batch to release its shared slot.
     fn chunk_data_holding_ready_work(&mut self, couple_position: bool) -> Option<u64> {
+        self.scan = None;
         self.earlier.clear();
         self.skipped_chunk_data.clear();
         let mut first_skipped = None;
@@ -767,6 +798,7 @@ impl OrderedCommitState {
                 return false;
             }
             self.pending_sub_chunks = None;
+            self.scan = None;
         }
         let end = self.block_update_range_end.take().unwrap_or(sequence);
         self.release_range(sequence, end, true);
@@ -781,8 +813,9 @@ impl OrderedCommitState {
             let Some(entry) = self.entries.remove(&sequence) else {
                 continue;
             };
+            self.invalidate_prefix(sequence);
             self.unfinished -= 1;
-            self.release_held(entry.held);
+            self.release_held(&entry);
             match self.completion_observer {
                 Some(observer) if announce => observer(sequence),
                 Some(_) => self.unannounced.push(sequence),
@@ -880,23 +913,19 @@ impl OrderedCommitState {
             .count()
     }
 
-    /// Light-lane headroom left after retained committed consumers.
+    /// Ordering slots held only until an event finishes.
     #[must_use]
-    pub const fn light_capacity(&self, retained_commits: usize) -> usize {
-        self.light_capacity_with_reservations(retained_commits, self.ingress_light)
+    pub const fn light_capacity(&self) -> usize {
+        MAX_ADMITTED_WORLD_EVENTS - self.light - self.ingress_light
     }
 
-    /// Counts ordinary and reserved light credit against the same consumer bound.
-    const fn light_capacity_with_reservations(
-        &self,
-        retained_commits: usize,
-        reservations: usize,
-    ) -> usize {
-        MAX_ADMITTED_WORLD_EVENTS.saturating_sub(
-            self.light
-                .saturating_add(retained_commits)
-                .saturating_add(reservations),
-        )
+    /// Both the ordering slot and this event's own output queues must have room.
+    #[must_use]
+    pub fn can_admit_light(&self, footprint: &Footprint, queued: CommitSlots) -> bool {
+        self.light_capacity() > 0
+            && queued
+                .available(self.reserved_commits)
+                .covers(footprint.commits)
     }
 
     /// Heavy decode admission headroom.
@@ -913,7 +942,7 @@ impl OrderedCommitState {
 
     /// Headroom for any next event, light or terrain, before the outbound-request bound.
     #[must_use]
-    pub const fn remaining_admission_capacity(&self, retained_commits: usize) -> usize {
+    pub fn remaining_admission_capacity(&self, queued: CommitSlots) -> usize {
         let terrain = self
             .deferred_capacity()
             .saturating_add(if self.deferred == 0 {
@@ -921,8 +950,9 @@ impl OrderedCommitState {
             } else {
                 0
             });
-        let light = self.light_capacity(retained_commits);
-        if light < terrain { light } else { terrain }
+        self.light_capacity()
+            .min(terrain)
+            .min(queued.available(self.reserved_commits).guaranteed())
     }
 }
 

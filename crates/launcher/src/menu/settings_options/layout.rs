@@ -18,7 +18,7 @@ macro_rules! panels {
 }
 
 panels! {
-AccessibilityGameplay,AccessibilityUi,VideoDisplay,VideoPerformance,VideoGraphics,VideoClouds,VideoCamera,VideoAccessibility,VideoHud,VideoCrosshair,Appearance,VideoAdvanced,VideoOverview,Audio,Keyboard,Controller,Touch,General,GeneralPause,GeneralNetwork,Replays,GlobalResources,Updates,ModUpdates,GeneralAdvanced,CreatorCoordinates,Chat,Discord,DiscordDetails
+AccessibilityGameplay,AccessibilityUi,VideoDisplay,VideoPerformance,VideoGraphics,VideoClouds,VideoCamera,VideoAccessibility,VideoHud,VideoCrosshair,Appearance,VideoRenderer,VideoOverview,Audio,Keyboard,Controller,Touch,General,GeneralPause,GeneralNetwork,Replays,GlobalResources,Updates,ModUpdates,GeneralAdvanced,CreatorCoordinates,Chat,Discord,DiscordDetails,Privacy
 }
 
 /// Derives ordered rows once and rejects duplicate or missing row positions.
@@ -72,7 +72,7 @@ impl SettingPanel {
             | Self::VideoAccessibility
             | Self::VideoHud
             | Self::VideoCrosshair
-            | Self::VideoAdvanced
+            | Self::VideoRenderer
             | Self::VideoOverview => SettingSection::Video,
             Self::Audio => SettingSection::Sound,
             Self::Keyboard => SettingSection::KeyboardAndMouse,
@@ -88,6 +88,7 @@ impl SettingPanel {
             Self::CreatorCoordinates => SettingSection::Creator,
             Self::Chat => SettingSection::Chat,
             Self::Discord | Self::DiscordDetails => SettingSection::Discord,
+            Self::Privacy => SettingSection::Privacy,
         }
     }
 
@@ -138,7 +139,7 @@ impl SettingPanel {
     pub fn video_tab(self) -> Option<VideoTab> {
         Some(match self {
             Self::VideoOverview => VideoTab::Overview,
-            Self::VideoDisplay | Self::VideoAdvanced => VideoTab::Display,
+            Self::VideoDisplay | Self::VideoRenderer => VideoTab::Display,
             Self::VideoPerformance => VideoTab::Performance,
             Self::VideoGraphics | Self::VideoClouds => VideoTab::Graphics,
             Self::VideoCamera | Self::VideoAccessibility => VideoTab::Camera,
@@ -157,6 +158,11 @@ pub enum SettingsFilter {
 }
 
 impl SettingsFilter {
+    /// Whether a query or filter replaces the selected settings category with results.
+    pub fn search_active(self, query: &str) -> bool {
+        self != Self::All || !query.trim().is_empty()
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::All => "Search results",

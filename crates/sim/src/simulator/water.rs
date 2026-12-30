@@ -1,8 +1,8 @@
 //! Vanilla liquid drag, jump ascent and swimming pitch steering.
 
 use crate::{
-    Aabb, BlockPhysicsFlags, CollisionQuery, CollisionWorld, Vec3, WorldQueryError,
-    math::minecraft_sin,
+    Aabb, BlockPhysicsFlags, CollisionQuery, CollisionWorld, Vec3, WorldCollisionIdentity,
+    WorldQueryError, math::minecraft_sin,
 };
 
 use super::{
@@ -190,7 +190,7 @@ pub(super) fn climb_out(
     let (liquid, mut identity) = super::environment::contains_liquid(world, probe, samples)?;
     if !liquid {
         let occupied = super::collision::has_collision(world, probe)?;
-        identity = identity.merge(&occupied.identity)?;
+        identity.merge_in_place(&occupied.identity)?;
         if !occupied.value {
             velocity.y = f64::from(LIQUID_EXIT_VELOCITY);
         }
@@ -232,11 +232,48 @@ pub(super) fn sink(velocity_y: &mut f64) {
     *velocity_y = f64::from(*velocity_y as f32 + WATER_SINK_ACCELERATION);
 }
 
-/// Steers vertical velocity toward the look pitch. An upward look stops instead of rising
-/// when `can_rise` is false.
+/// Steers a swimmer in water, or a flyer that kept its swimming flag, by its look.
 ///
 /// A swimmer's held jump replaces this step, while a flyer has no jumping state to do so.
-pub(super) fn steer(
+pub(super) fn steer_swimmer(
+    world: &impl CollisionWorld,
+    player: &mut super::PlayerState,
+    input: &MovementInput,
+    sampled: &mut super::environment::SampledEnvironment,
+    identity: &mut WorldCollisionIdentity,
+) -> Result<(), WorldQueryError> {
+    if !sampled.movement.in_water {
+        return Ok(());
+    }
+    let can_rise = match input.travel() {
+        MovementMode::Flying if input.swim_flag => {
+            let rises = flight_swim_rises(world, player, input, sampled)?;
+            identity.merge_in_place(&rises.identity)?;
+            rises.value
+        }
+        MovementMode::Swimming if !input.jumping => match input.liquid_attach_height {
+            Some(height) => {
+                let attach = sample_attach(world, player.position, height, sampled.block_samples)?;
+                identity.merge_in_place(&attach.identity)?;
+                sampled.block_samples += 1;
+                attach.value
+            }
+            None => true,
+        },
+        _ => return Ok(()),
+    };
+    steer(
+        &mut player.velocity.y,
+        input,
+        player.previous_rotation,
+        can_rise,
+    );
+    Ok(())
+}
+
+/// Steers vertical velocity toward the look pitch. An upward look stops instead of rising
+/// when `can_rise` is false.
+fn steer(
     velocity_y: &mut f64,
     input: &MovementInput,
     previous_rotation: Option<[f32; 2]>,

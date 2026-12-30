@@ -17,6 +17,8 @@ pub(crate) fn press(
     let now = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     runtime.synchronize(movement.interaction_authority_identity());
     if pressed {
+        // The newest press replaces one still waiting for a server release.
+        runtime.clear_press();
         runtime.forget_press_resolution();
     }
     // Eating or another item use ignores the press for block and actor use, and a held-action
@@ -70,14 +72,15 @@ pub(crate) fn press(
         if let Some(actor) = actor_use::prepare(
             &context,
             &input.context.origin,
+            &player,
             &selection,
-            pick,
+            &pick,
             &state,
             mode,
             clock.now,
             clock,
         ) {
-            return actor_use::advance(&mut context, &mut runtime, &actor);
+            return actor_use::advance(&mut context, &mut runtime, &mut movement, &actor);
         }
         let Some(observed) = observe_use_target(
             &player,
@@ -120,7 +123,10 @@ pub(crate) fn press(
             &mut build,
         )
     })();
-    runtime.clear_press();
+    // Held maintenance starts a press that waits for a server release, even after button-up.
+    if runtime.deferred_target().is_none() {
+        runtime.clear_press();
+    }
     resolved
 }
 

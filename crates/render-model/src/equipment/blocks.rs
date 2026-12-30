@@ -20,6 +20,8 @@ mod tests;
 mod bamboo_gates;
 mod buttons;
 mod fences;
+mod flipbooks;
+pub use flipbooks::{FaceAnimation, HeldSheet, SheetAnimation};
 mod gates;
 mod panes;
 mod pressure_plates;
@@ -64,6 +66,8 @@ pub fn block_alpha_modes(
 /// Composed block-item sheets and the visual IDs that select them.
 pub struct BlockSheets {
     pub sheets: Vec<IconSprite>,
+    /// Timelines indexed by sheet, shared by visuals with identical face materials.
+    pub animations: BTreeMap<usize, Arc<SheetAnimation>>,
     /// Block visual id to its sheet index.
     pub by_visual: BTreeMap<u32, usize>,
     /// Exact carried models with sheet-relative UVs, in centred block coordinates.
@@ -123,6 +127,7 @@ pub fn prepare_held(
     let mut blocks = world.map_or_else(
         || BlockSheets {
             sheets: Vec::new(),
+            animations: BTreeMap::new(),
             by_visual: BTreeMap::new(),
             models: BTreeMap::new(),
         },
@@ -138,11 +143,16 @@ pub fn prepare_held(
             sheet.visual.0 < entities.block_visual_count()
                 && !blocks.models.contains_key(&sheet.visual.0)
         }) {
+            let sprite = &icons.sprites()[sheet.sprite as usize];
+            if let Some(&index) = blocks.by_visual.get(&sheet.visual.0)
+                && blocks.animations.contains_key(&index)
+                && blocks.sheets[index] == *sprite
+            {
+                continue;
+            }
             let index = *carried.entry(sheet.sprite).or_insert_with(|| {
                 let index = blocks.sheets.len();
-                blocks
-                    .sheets
-                    .push(icons.sprites()[sheet.sprite as usize].clone());
+                blocks.sheets.push(sprite.clone());
                 index
             });
             blocks.by_visual.insert(sheet.visual.0, index);
@@ -262,12 +272,14 @@ fn collect_shapes(
     display: Option<&DisplayState<'_>>,
 ) -> BlockSheets {
     let mut sheets = Vec::new();
+    let mut animations = BTreeMap::new();
     let mut by_materials = BTreeMap::<[u32; 6], usize>::new();
     let mut by_visual = BTreeMap::new();
     let mut models = BTreeMap::new();
     if !world.provenance().is_complete() {
         return BlockSheets {
             sheets,
+            animations,
             by_visual,
             models,
         };
@@ -348,7 +360,10 @@ fn collect_shapes(
                 let Some(sheet) = compose_sheet(world, &materials) else {
                     continue;
                 };
-                sheets.push(sheet);
+                if let Some(animation) = sheet.animation {
+                    animations.insert(sheets.len(), animation);
+                }
+                sheets.push(sheet.sprite);
                 by_materials.insert(materials, sheets.len() - 1);
                 sheets.len() - 1
             }
@@ -360,6 +375,7 @@ fn collect_shapes(
     }
     BlockSheets {
         sheets,
+        animations,
         by_visual,
         models,
     }
@@ -580,21 +596,24 @@ fn cube_materials(world: &RuntimeAssets, visual: u32) -> Option<[u32; 6]> {
 }
 
 /// Composes the six admitted face materials into their shared sheet layout.
-fn compose_sheet(world: &RuntimeAssets, materials: &[u32; 6]) -> Option<IconSprite> {
-    let mut tiles = Vec::with_capacity(BlockFace::ALL.len());
-    for id in materials {
-        let material = world.materials().get(*id as usize)?;
-        let page = world
-            .texture_pages()
-            .get(material.texture.page() as usize)?;
-        tiles.push(face_tile(
-            material,
-            &page.texture,
-            *world.texture_source_size(material.texture).iter().max()?,
-            world.texture_source_grid(material.texture),
-        )?);
-    }
-    compose_block_item_sheet(&tiles.try_into().ok()?)
+fn compose_sheet(world: &RuntimeAssets, materials: &[u32; 6]) -> Option<HeldSheet> {
+    flipbooks::compose(
+        *materials,
+        world.materials(),
+        world.animations(),
+        world.animation_frames(),
+        |material| {
+            let page = world
+                .texture_pages()
+                .get(material.texture.page() as usize)?;
+            face_tile(
+                &material,
+                &page.texture,
+                *world.texture_source_size(material.texture).iter().max()?,
+                world.texture_source_grid(material.texture),
+            )
+        },
+    )
 }
 
 /// A session cube's face sheet, including blended and cutout cube templates.
@@ -603,7 +622,7 @@ pub fn overlay_sheet(
     visual: usize,
     base: Option<&RuntimeAssets>,
 ) -> Option<IconSprite> {
-    overlay_cube_sheet(overlay, visual, base, &|_| None)
+    Some(overlay_cube_sheet(overlay, visual, base, &|_| None)?.sprite)
 }
 
 /// Resolves a cube's carried faces with the caller's admitted inventory tint.
@@ -612,7 +631,7 @@ fn overlay_cube_sheet(
     visual: usize,
     base: Option<&RuntimeAssets>,
     tint: &dyn Fn(u32) -> Option<[u8; 3]>,
-) -> Option<IconSprite> {
+) -> Option<HeldSheet> {
     let block = overlay.visuals.get(visual)?;
     let cube = match block.kind {
         VisualKind::Cube => block.flags.contains(BlockFlags::CUBE_GEOMETRY),
@@ -649,7 +668,7 @@ pub fn overlay_item(
     visual: usize,
     base: Option<&RuntimeAssets>,
     tint: &dyn Fn(u32) -> Option<[u8; 3]>,
-) -> Option<(IconSprite, Option<Vec<crate::ActorRigVertex>>)> {
+) -> Option<(HeldSheet, Option<Vec<crate::ActorRigVertex>>)> {
     if let Some(sheet) = overlay_cube_sheet(overlay, visual, base, tint) {
         return Some((sheet, None));
     }
@@ -802,53 +821,55 @@ pub fn overlay_face_sheet(
     faces: [u32; 6],
     base: Option<&RuntimeAssets>,
 ) -> Option<IconSprite> {
-    overlay_face_sheet_tinted(overlay, faces, base, &|_| None)
+    Some(overlay_face_sheet_tinted(overlay, faces, base, &|_| None)?.sprite)
 }
 
 /// Bakes resolved per-material tints into shared held faces; unknown tint routes stay absent.
-fn overlay_face_sheet_tinted(
+pub fn overlay_face_sheet_tinted(
     overlay: &BlockOverlay,
     faces: [u32; 6],
     base: Option<&RuntimeAssets>,
     tint: &dyn Fn(u32) -> Option<[u8; 3]>,
-) -> Option<IconSprite> {
-    let mut tiles = Vec::with_capacity(BlockFace::ALL.len());
-    for id in faces {
-        let material = overlay
-            .materials
-            .get(id as usize)
-            .filter(|_| id != DIAGNOSTIC_MATERIAL)?;
-        let mut material = *material;
-        let color = if material.flags & assets::MATERIAL_FLAG_TINT_MASK != 0 {
-            Some(tint(material.flags)?)
-        } else {
-            None
-        };
-        material.flags &= !assets::MATERIAL_FLAG_TINT_MASK;
-        let rotated = matches!(
-            material.flags & assets::MATERIAL_FLAG_UV_MASK,
-            assets::MATERIAL_FLAG_UV_ROTATE_180 | assets::MATERIAL_FLAG_UV_INVERT
-        );
-        if rotated {
-            material.flags &= !assets::MATERIAL_FLAG_UV_MASK;
-        }
-        let mut tile = overlay_face_tile(overlay, &material, base)?;
-        if rotated {
-            Arc::make_mut(&mut tile.rgba8)
-                .as_chunks_mut::<4>()
-                .0
-                .reverse();
-        }
-        if let Some(color) = color {
-            for pixel in Arc::make_mut(&mut tile.rgba8).as_chunks_mut::<4>().0 {
-                for axis in 0..3 {
-                    pixel[axis] = (u16::from(pixel[axis]) * u16::from(color[axis]) / 255) as u8;
+) -> Option<HeldSheet> {
+    if faces.contains(&DIAGNOSTIC_MATERIAL) {
+        return None;
+    }
+    flipbooks::compose(
+        faces,
+        &overlay.materials,
+        &overlay.animations,
+        &overlay.animation_frames,
+        |mut material| {
+            let color = if material.flags & assets::MATERIAL_FLAG_TINT_MASK != 0 {
+                Some(tint(material.flags)?)
+            } else {
+                None
+            };
+            material.flags &= !assets::MATERIAL_FLAG_TINT_MASK;
+            let rotated = matches!(
+                material.flags & assets::MATERIAL_FLAG_UV_MASK,
+                assets::MATERIAL_FLAG_UV_ROTATE_180 | assets::MATERIAL_FLAG_UV_INVERT
+            );
+            if rotated {
+                material.flags &= !assets::MATERIAL_FLAG_UV_MASK;
+            }
+            let mut tile = overlay_face_tile(overlay, &material, base)?;
+            if rotated {
+                Arc::make_mut(&mut tile.rgba8)
+                    .as_chunks_mut::<4>()
+                    .0
+                    .reverse();
+            }
+            if let Some(color) = color {
+                for pixel in Arc::make_mut(&mut tile.rgba8).as_chunks_mut::<4>().0 {
+                    for axis in 0..3 {
+                        pixel[axis] = (u16::from(pixel[axis]) * u16::from(color[axis]) / 255) as u8;
+                    }
                 }
             }
-        }
-        tiles.push(tile);
-    }
-    compose_block_item_sheet(&tiles.try_into().ok()?)
+            Some(tile)
+        },
+    )
 }
 
 /// Selects mips in exposed source pixels and resamples the admitted grid into a held face.

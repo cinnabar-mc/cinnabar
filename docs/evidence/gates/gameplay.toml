@@ -111,6 +111,14 @@ summary = "Boats and rafts take the liquid hit even over blocks whose own use de
 closes_when = "Those blocks win the hit and boat use is predicted."
 
 [[gap]]
+id = "gameplay-offhand-parity"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/plan.rs", "crates/gameplay/src/item_use/selection.rs", "crates/protocol/src/interaction.rs", "docs/reference/held-block-placement.md"]
+summary = "Experimental off-hand use lacks a matched retail comparison of transaction bytes, hand priority, ordering, timing and corrections for placement, actor interactions and sustained uses."
+closes_when = "Matched retail and Cinnabar inputs agree on both hands, resulting slots, corrections and packet sequences with the toggle on and off."
+
+[[gap]]
 id = "gameplay-suspended-item-uses"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -146,9 +154,17 @@ closes_when = "Both comparisons pass."
 id = "gameplay-planting"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/gameplay/src/placement_support.rs"]
-summary = "Planting on undeclared solid blocks and legacy names such as grass is incomplete, without matched planting or eating captures."
-closes_when = "Both work and match captures."
+paths = ["crates/gameplay/src/block_use/seed.rs", "crates/gameplay/src/placement_support.rs"]
+summary = "Planting on undeclared surfaces with unresolved face support or unresolved legacy target names still waits for the server."
+closes_when = "The remaining support and legacy target cases work, and planting and eating match retail captures."
+
+[[gap]]
+id = "gameplay-seed-stack-prediction"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/plan.rs"]
+summary = "Planting, refused clicks, interactive block precedence and held use with the crop block on the seed stack lack a matched retail comparison."
+closes_when = "Packet bodies, order, timing and visible cells match retail for these seed stacks."
 
 [[gap]]
 id = "gameplay-placement-families"
@@ -226,11 +242,11 @@ closes_when = "Each matches a live server."
 
 [[gap]]
 id = "gameplay-shooter-items"
-kind = "defect"
+kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/gameplay/src/item_use/classify.rs", "crates/client-world/src/item/use_profile.rs"]
-summary = "minecraft:shooter items with ammunition entries or charge_on_draw do not work."
-closes_when = "Both shoot as native."
+paths = ["crates/gameplay/src/item_use.rs", "crates/gameplay/src/item_use/selection.rs", "crates/client-world/src/item/use_profile.rs"]
+summary = "Custom shooter release timing, ammunition prediction and use or attack cooldowns lack paired retail packet captures."
+closes_when = "Instant shots, early releases, completed charges and firing a loaded stack match retail packets, inventory and cooldowns."
 
 [[gap]]
 id = "gameplay-zero-use-duration"
@@ -356,6 +372,38 @@ summary = "Entity-backed storage closes beyond 11.5 blocks, confirmed live only 
 closes_when = "A retail run sets each rule."
 
 [[gap]]
+id = "gameplay-late-inventory-answers"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/queue.rs", "docs/reference/inventory-sparse-prediction.md"]
+summary = "A request unanswered after 1.5 seconds is dropped by the next full refresh, or once its window's close goes unanswered as long; a replaced or server-closed window drops its requests at once; so a later acceptance can leave stale cells; the native client keeps the prediction until the answer or the close reply."
+closes_when = "Late answers settle as native, and gestures over a slow server match retail."
+
+[[gap]]
+id = "gameplay-large-item-retail-comparison"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/item.rs", "crates/protocol/src/item/display.rs", "crates/inventory/src/inventory_ledger/queue.rs"]
+summary = "Items over 64 KiB, response names over 1,024 bytes, lore past 32 lines, and clicks made or registries changed before an answer have no side-by-side retail run."
+closes_when = "Version-matched retail and Cinnabar runs show the same items, tooltips and request packets."
+
+[[gap]]
+id = "gameplay-pending-inventory-refusals"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/gesture.rs", "crates/inventory/src/inventory_ledger/queue.rs", "crates/inventory/src/inventory_ledger/screen_actions.rs"]
+summary = "Unanswered requests still refuse gestures while their container closes, once 256 are waiting, for a loom result whose banner was just placed, and on a stack whose rejected change was built on a dropped request."
+closes_when = "Each refusal is gone or matches native."
+
+[[gap]]
+id = "gameplay-large-item-data"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/item/user_data.rs", "crates/protocol/src/item/nbt_edit.rs", "crates/protocol/src/item/facts.rs"]
+summary = "Item data over 1 MiB, a bound of ours, lists no blocks it can be placed on or destroy and cannot stack or swap with the same item; a server rename or damage change that would exceed it shows but is not written into the item; and past about 1.3 MB a stack's tooltip facts can be read again on every lookup instead of cached."
+closes_when = "The bounds are gone or match native, and an unchanged stack is read once."
+
+[[gap]]
 id = "gameplay-client-inventory-actions"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -436,6 +484,14 @@ summary = "Vanilla keeps some block items, such as slabs and leaves, apart by bl
 closes_when = "A version-matched packet comparison passes."
 
 [[gap]]
+id = "gameplay-creative-capacity"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/creative.rs", "crates/ui-screens/src/recipe_book.rs"]
+summary = "The shared Creative record budget and selection of entries beyond the first 65,536 lack a matched retail comparison."
+closes_when = "Matched clients retain the same catalogs and groups across the budget boundary and select the same items in late rows."
+
+[[gap]]
 id = "gameplay-creative-order"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
@@ -466,6 +522,30 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/screen_actions.rs", "crates/ui-screens/src/container_actions.rs"]
 summary = "Items a result take consumes and the loom's free pattern list are provisional, and the client builds no loom result data."
 closes_when = "Native rules and results replace them."
+
+[[gap]]
+id = "gameplay-cartography-map-data"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/screen_recipes.rs", "crates/protocol/src/world/block_side.rs"]
+summary = "The cartography table offers to zoom out a map already at the largest scale and to change a map whose data has not arrived, because received map scale and lock state are not kept."
+closes_when = "The table reads both from received map data and refuses the same crafts as retail."
+
+[[gap]]
+id = "gameplay-cartography-placeholder"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/presentation/publish/recipes.rs"]
+summary = "The cartography name box labels an unnamed locator or explorer map with its plain item name."
+closes_when = "The placeholder follows the map's own description."
+
+[[gap]]
+id = "gameplay-cartography-retail"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/screen_recipes.rs", "crates/client-ui/src/ui_runtime/cartography.rs"]
+summary = "Cartography requests, name edits and predicted results have no packet comparison with the retail client."
+closes_when = "The same crafts match a retail capture."
 
 [[gap]]
 id = "gameplay-crafting-extra-results"
@@ -536,16 +616,24 @@ id = "gameplay-tooltips"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs", "docs/reference/item-display-names.md"]
-summary = "Tooltips lack confirmed equipment line order, colour and units; unknown shulker contents are omitted; the selected-item label lists none; JSON lore shows raw; lore keeps 32 lines; and #hover_text omits enchantments, attributes, descriptions and name colours."
+summary = "Tooltips lack confirmed equipment line order, colour and units; unknown shulker contents are omitted; the selected-item label lists none; JSON lore shows raw; and #hover_text omits enchantments, attributes, descriptions and name colours."
 closes_when = "Matched retail tooltips pass per family."
 
 [[gap]]
 id = "gameplay-potion-tooltips"
-kind = "provisional"
+kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["docs/reference/potion-tooltips.md", "crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs"]
-summary = "Lingering durations are divided by four, and base potions, tipped arrows and attribute lines omit native text."
-closes_when = "Native tooltip captures match."
+summary = "Bottles omit level I and the No Effects line, and potion tooltips omit attribute modifiers."
+closes_when = "Bottles show the expected level and empty-effect text, and tooltips list applicable attribute modifiers."
+
+[[gap]]
+id = "gameplay-potion-tooltip-captures"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["docs/reference/potion-tooltips.md", "crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs"]
+summary = "Potion tooltips lack matched retail captures, including confirmation that lingering potions show a quarter of the drinkable duration."
+closes_when = "Retail captures match the effect text, colours and durations for each item form."
 
 [[gap]]
 id = "gameplay-durability-corrections"
@@ -562,6 +650,22 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/client-ui/src/ui_runtime/book_screen.rs", "crates/protocol/src/inventory/client_packets.rs"]
 summary = "Signed books send no XUID, and book photos are not supported."
 closes_when = "Both match a retail packet."
+
+[[gap]]
+id = "gameplay-lectern-updates"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/ui_runtime/interaction.rs", "crates/client-ui/src/ui_runtime/book_screen.rs", "crates/client-ui/src/ui_runtime/presentation/publish/observations.rs", "crates/inventory/src/inventory_ledger.rs"]
+summary = "Lectern opening, page turns, closing and book removal lack a matched retail packet capture."
+closes_when = "Restoring a saved spread, reaching an odd final page, closing with or without a turn or reply, and removing the book match retail packet bodies, order and tick offsets."
+
+[[gap]]
+id = "gameplay-recipe-book-filter"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/screen_recipes.rs", "crates/ui-screens/src/recipe_book.rs"]
+summary = "Recipe visibility and red cells after spending the last ingredient lack a matched retail run."
+closes_when = "Both grids match retail rows, clicks and packet bodies, order and timing through filter and tab changes."
 
 [[gap]]
 id = "gameplay-recipe-panel-clicks"
@@ -602,3 +706,35 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["app/src/semantic_controls/physical/ordered.rs", "crates/client-interaction/src/hotbar.rs"]
 summary = "In Bedrock 26.30 any hotbar selection, digit keys included, uses up the frame's wheel step, but the one-step limit here counts wheel events only."
 closes_when = "A wheel event after a digit key in the same frame leaves the digit's slot selected."
+
+[[gap]]
+id = "gameplay-server-transaction-reply"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/runtime/world.rs", "crates/gameplay/src/transaction_reply.rs"]
+summary = "Replies to server inventory transactions have not been compared with retail packets."
+closes_when = "Matching requests give the same reply bytes on retail and here."
+
+[[gap]]
+id = "gameplay-server-transaction-item-effects"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/transaction_reply.rs"]
+summary = "Server item use, item attack and release transactions are answered without running the item's local effects."
+closes_when = "Each action has the same local effects as on retail."
+
+[[gap]]
+id = "gameplay-server-transaction-block-effects"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/interaction.rs"]
+summary = "Server block use and destruction transactions are ignored instead of changing the block locally."
+closes_when = "Both actions change the block as on retail."
+
+[[gap]]
+id = "gameplay-mislabelled-item-blocks"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory/air_blocks.rs", "app/src/runtime/network/equipment.rs"]
+summary = "Bedrock 26.30 drops any block a server names that is not the item's and restores the item's own, but here only air is dropped, a block item labelled with air is left with none, and a held item known only from its equipment packet keeps the label."
+closes_when = "A mislabelled block item is sent with its own block, and held items known only from equipment follow the same rule."

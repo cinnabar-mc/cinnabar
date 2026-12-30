@@ -39,7 +39,7 @@ pub struct Request {
     pub options: Option<PathBuf>,
     pub dimension: String,
     pub environment: Environment,
-    /// Whether this backend needs integer-backed fused dot accumulation.
+    /// Whether this adapter needs integer-backed fused dot accumulation.
     #[serde(default)]
     pub software_fused_dot: bool,
     pub purpose: Purpose,

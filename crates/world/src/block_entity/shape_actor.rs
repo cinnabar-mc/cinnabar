@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::PistonMotion;
+use super::{PistonMotion, ShulkerLid};
 use crate::block_state_identity::{StateValue, state_identity};
 use crate::{BlockEntityNbt, NbtValue};
 
@@ -25,20 +25,20 @@ pub enum ShapeActor {
         piston: [i32; 3],
         expanding: bool,
     },
+    ShulkerBox(ShulkerLid),
 }
 
 impl ShapeActor {
     /// Projects admitted actor NBT into finite geometry inputs without retaining a parsed tree.
     pub(super) fn from_nbt(nbt: &BlockEntityNbt) -> Self {
-        if !matches!(nbt.id(), Some("PistonArm" | "MovingBlock")) {
+        if !matches!(nbt.id(), Some("PistonArm" | "MovingBlock" | "ShulkerBox")) {
             return Self::None;
         }
         let Some(root) = nbt.parse() else {
             return Self::None;
         };
         if nbt.id() == Some("PistonArm") {
-            // A client reads only the state (`PistonBlockActor::load`); a missing or mistyped
-            // byte loads as retracted.
+            // Only `State` sets the arm's motion. Missing or mistyped values mean retracted.
             let state = match root.get("State") {
                 Some(NbtValue::Byte(value)) => value.to_le_bytes()[0],
                 _ => 0,
@@ -47,6 +47,13 @@ impl ShapeActor {
                 motion: PistonMotion::reported_state(state),
                 attached: attached_blocks(root.list("AttachedBlocks").unwrap_or(&[])),
             };
+        }
+        if nbt.id() == Some("ShulkerBox") {
+            let facing = match root.get("facing") {
+                Some(NbtValue::Byte(value)) => value.to_le_bytes()[0],
+                _ => 0,
+            };
+            return Self::ShulkerBox(ShulkerLid::shut(facing));
         }
         let Some(block) = root.compound("movingBlock") else {
             return Self::None;

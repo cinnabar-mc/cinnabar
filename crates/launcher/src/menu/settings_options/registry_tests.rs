@@ -8,6 +8,46 @@ use crate::menu::settings_sections::{SECTION_DEFINITIONS, SETTINGS_TABS, Setting
 use std::collections::BTreeSet;
 
 #[test]
+fn reflex_requires_an_explicit_choice_and_resets_with_video() {
+    use render_api::ReflexMode;
+    let id = SettingId::Reflex;
+    for bytes in [b"{}".as_slice(), br#"{"values":{"nvidia_reflex":9}}"#] {
+        let settings = SettingsOptions::decode(bytes).unwrap();
+        assert_eq!(settings.user_settings().video.reflex, ReflexMode::Off);
+    }
+    let SettingKind::Dropdown(choices) = id.definition().kind else {
+        panic!("missing Reflex selector")
+    };
+    let modes = [
+        (ReflexMode::Off, "Off"),
+        (ReflexMode::On, "On"),
+        (ReflexMode::OnBoost, "On + Boost"),
+    ];
+    assert_eq!(choices.len(), modes.len());
+    for (mode, label) in modes {
+        assert_eq!(choices[mode as usize].label, label);
+        let mut settings = SettingsOptions::default();
+        settings.set(id.index(), mode as i32);
+        let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(loaded.user_settings().video.reflex, mode);
+        loaded.reset_group(SettingsGroup::VIDEO);
+        assert_eq!(loaded.user_settings().video.reflex, ReflexMode::Off);
+    }
+}
+
+#[test]
+fn fog_defaults_on_in_older_settings_and_resets_with_video() {
+    let id = SettingId::RenderFog;
+    let mut settings = SettingsOptions::decode(br#"{"values":{"render_clouds":0}}"#).unwrap();
+    assert_eq!(settings.value(id), 1);
+    settings.set(id.index(), 0);
+    let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(saved.value(id), 0);
+    saved.reset_group(SettingsGroup::VIDEO);
+    assert_eq!(saved.value(id), 1);
+}
+
+#[test]
 fn nametag_background_percentage_persists_clamps_and_resets() {
     let id = SettingId::NametagBackgroundOpacity;
     let mut settings = SettingsOptions::default();
@@ -17,7 +57,7 @@ fn nametag_background_percentage_persists_clamps_and_resets() {
         settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert_eq!(settings.value(id), expected);
     }
-    settings.reset_group(SettingsGroup::Video);
+    settings.reset_group(SettingsGroup::VIDEO);
     assert_eq!(settings.value(id), id.definition().default);
 }
 
@@ -48,6 +88,21 @@ fn cinnabar_badge_display_is_independent_and_defaults_on() {
         .position(|id| *id == SettingId::CinnabarVisible)
         .unwrap();
     assert_eq!(network[visibility + 1], SettingId::CinnabarBadges);
+}
+
+#[test]
+fn retired_unastar_override_is_ignored_without_losing_other_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(super::SETTINGS_FILE);
+    let bytes = br#"{"values":{"experimental_unastar_server":1,"verbose_logging":1}}"#;
+    std::fs::write(&path, bytes).unwrap();
+    let loaded = SettingsOptions::load(&path);
+    assert_eq!(loaded, SettingsOptions::decode(bytes).unwrap());
+    assert!(loaded.verbose_logging());
+    assert_eq!(SettingId::from_name("experimental_unastar_server"), None);
+    loaded.save(&path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(saved["values"].get("experimental_unastar_server").is_none());
 }
 
 #[test]
@@ -108,6 +163,22 @@ fn section_rows_keep_order_and_shared_controls_from_the_registry() {
     );
 }
 
+#[test]
+fn video_groups_frame_pacing_controls_in_overview_and_performance() {
+    use SettingId::{FieldOfView, Gamma, MaxFramerate, Reflex, RenderDistance, Vrr, Vsync};
+    let rows = |panel: SettingPanel| panel.options().map(|row| row.id).collect::<Vec<_>>();
+    assert_eq!(
+        rows(SettingPanel::VideoOverview),
+        [FieldOfView, RenderDistance, Gamma, MaxFramerate, Vsync]
+    );
+    assert!(rows(SettingPanel::VideoPerformance).starts_with(&[MaxFramerate, Vsync, Vrr, Reflex]));
+    assert!(
+        rows(SettingPanel::VideoDisplay)
+            .iter()
+            .all(|id| !matches!(id, Vsync | Vrr))
+    );
+}
+
 /// Keeps the outer range, optional drawer and near-detail radius beside each other.
 #[test]
 fn far_terrain_distance_controls_are_adjacent() {
@@ -153,11 +224,12 @@ fn resolution_controls_are_adjacent() {
 #[test]
 fn every_reset_changes_only_its_registered_members_and_keeps_bindings() {
     for group in [
-        SettingsGroup::Video,
-        SettingsGroup::Accessibility,
-        SettingsGroup::Audio,
-        SettingsGroup::Chat,
-        SettingsGroup::Discord,
+        SettingsGroup::VIDEO,
+        SettingsGroup::APPEARANCE,
+        SettingsGroup::ACCESSIBILITY,
+        SettingsGroup::AUDIO,
+        SettingsGroup::CHAT,
+        SettingsGroup::DISCORD,
     ] {
         let mut options = SettingsOptions::default();
         for row in SETTINGS_OPTIONS {
@@ -173,7 +245,7 @@ fn every_reset_changes_only_its_registered_members_and_keeps_bindings() {
         let before = options.clone();
         assert!(options.reset_group(group));
         for row in SETTINGS_OPTIONS {
-            let expected = if row.reset_group.contains(&group) {
+            let expected = if group.contains(row) {
                 SettingsOptions::default().value(row.id)
             } else {
                 before.value(row.id)
@@ -190,7 +262,7 @@ fn every_reset_changes_only_its_registered_members_and_keeps_bindings() {
 }
 
 #[test]
-fn shared_section_metadata_drives_titles_tabs_and_reset_routes() {
+fn shared_section_metadata_drives_titles_and_tabs() {
     let mut indices = BTreeSet::new();
     for section in SECTION_DEFINITIONS {
         assert!(indices.insert(section.index));
@@ -200,26 +272,6 @@ fn shared_section_metadata_drives_titles_tabs_and_reset_routes() {
             assert!(SETTINGS_TABS.contains(&(section.name, title)));
         }
     }
-    assert_eq!(
-        SettingSection::Video.definition().reset_group,
-        Some(SettingsGroup::Video)
-    );
-    assert_eq!(
-        SettingSection::Accessibility.definition().reset_group,
-        Some(SettingsGroup::Accessibility)
-    );
-    assert_eq!(
-        SettingSection::Sound.definition().reset_group,
-        Some(SettingsGroup::Audio)
-    );
-    assert_eq!(
-        SettingSection::Chat.definition().reset_group,
-        Some(SettingsGroup::Chat)
-    );
-    assert_eq!(
-        SettingSection::Discord.definition().reset_group,
-        Some(SettingsGroup::Discord)
-    );
 }
 
 #[test]
@@ -426,7 +478,7 @@ fn accessibility_keeps_chat_preferences_in_the_chat_panel() {
     }
     settings.set(SettingId::ToastNotificationDuration.index(), 1);
     let before = settings.clone();
-    assert!(settings.reset_group(SettingsGroup::Accessibility));
+    assert!(settings.reset_group(SettingsGroup::ACCESSIBILITY));
     for option in SettingPanel::Chat.options() {
         assert_eq!(settings.value(option.id), before.value(option.id));
     }
@@ -444,7 +496,7 @@ fn chat_panel_reset_restores_shared_values_and_persists_defaults() {
         .options()
         .map(|option| option.name)
         .collect();
-    let reset: BTreeSet<_> = SettingsGroup::Chat
+    let reset: BTreeSet<_> = SettingsGroup::CHAT
         .options()
         .map(|option| option.name)
         .collect();
@@ -463,7 +515,7 @@ fn chat_panel_reset_restores_shared_values_and_persists_defaults() {
     for option in SettingPanel::Chat.options() {
         assert_ne!(saved.value(option.id), option.default);
     }
-    assert!(settings.reset_group(SettingsGroup::Chat));
+    assert!(settings.reset_group(SettingsGroup::CHAT));
     let restored = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
     for option in SettingPanel::Chat.options() {
         assert_eq!(restored.value(option.id), option.default);
@@ -480,12 +532,12 @@ fn discord_panel_reset_restores_all_presence_preferences() {
         .chain(SettingPanel::DiscordDetails.options())
         .map(|option| option.name)
         .collect();
-    let reset: BTreeSet<_> = SettingsGroup::Discord
+    let reset: BTreeSet<_> = SettingsGroup::DISCORD
         .options()
         .map(|option| option.name)
         .collect();
     assert_eq!(displayed, reset);
-    for option in SettingsGroup::Discord.options() {
+    for option in SettingsGroup::DISCORD.options() {
         let changed = if option.default == option.min {
             option.max
         } else {
@@ -493,8 +545,8 @@ fn discord_panel_reset_restores_all_presence_preferences() {
         };
         assert!(settings.set(option.id.index(), changed));
     }
-    assert!(settings.reset_group(SettingsGroup::Discord));
-    for option in SettingsGroup::Discord.options() {
+    assert!(settings.reset_group(SettingsGroup::DISCORD));
+    for option in SettingsGroup::DISCORD.options() {
         assert_eq!(settings.value(option.id), option.default);
     }
 }
@@ -697,6 +749,30 @@ fn plain_inventory_defaults_off_persists_and_resets_with_the_accessibility_group
             .options()
             .any(|row| row.id == id)
     );
-    settings.reset_group(SettingsGroup::Accessibility);
+    settings.reset_group(SettingsGroup::ACCESSIBILITY);
     assert_eq!(settings.value(id), 0);
+}
+
+/// Play on listed servers counts by default, and neither a shared file nor a backup undoes an opt-out.
+#[test]
+fn an_import_never_turns_play_counting_back_on() {
+    let index = SettingId::CountServerPlay.index();
+    let defaults = SettingsOptions::default();
+    assert_eq!(defaults.value(SettingId::CountServerPlay), 1);
+    let mut opted_out = defaults.clone();
+    opted_out.set(index, 0);
+    let restarted = SettingsOptions::decode(&serde_json::to_vec(&opted_out).unwrap()).unwrap();
+    assert_eq!(restarted.value(SettingId::CountServerPlay), 0);
+    let mut shared = defaults.encode_transfer().unwrap();
+    shared["values"][SettingId::CountServerPlay.name()] = 1.into();
+    let mut imported = SettingsOptions::decode_transfer(&shared).unwrap();
+    imported.prepare_import(&opted_out).unwrap();
+    assert_eq!(imported.value(SettingId::CountServerPlay), 0);
+    let mut backup = defaults.clone();
+    backup.adopt_runtime_state(&opted_out);
+    assert_eq!(
+        backup.value(SettingId::CountServerPlay),
+        0,
+        "restored backup"
+    );
 }

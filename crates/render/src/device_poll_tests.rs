@@ -99,6 +99,20 @@ fn frames_without_a_swap_chain_stay_within_the_in_flight_bound() {
     }
 }
 
+/// A submission without a waitable index still delivers completion callbacks.
+#[test]
+fn polling_without_an_index_runs_callbacks_without_tracking_a_frame() {
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let frames = FramesInFlight::default();
+    let completed = Arc::new(AtomicBool::new(false));
+    let receipt = Arc::clone(&completed);
+    queue.on_submitted_work_done(move || receipt.store(true, Ordering::Release));
+    assert!(!completed.load(Ordering::Acquire));
+    frames.finish_frame(&device, None).expect("frame poll");
+    assert!(completed.load(Ordering::Acquire));
+    assert!(frames.0.lock().unwrap().is_empty());
+}
+
 /// Stands in for the render graph: records one command and submits the frame.
 fn submit_frame(
     device: Res<RenderDevice>,
@@ -223,6 +237,27 @@ fn a_frame_without_a_graph_submission_sends_its_staged_writes() {
     assert_eq!(*written, STAGED);
 }
 
+#[test]
+fn deferred_polls_keep_the_subscriptions_of_their_own_frame() {
+    let mut hooks = super::FrameSubmitted::default();
+    let empty = hooks.clone();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let first = calls.clone();
+    hooks.subscribe(move || {
+        first.fetch_add(1, Ordering::Relaxed);
+    });
+    let pending = hooks.clone();
+    let second = calls.clone();
+    hooks.subscribe(move || {
+        second.fetch_add(10, Ordering::Relaxed);
+    });
+    empty.notify();
+    pending.notify();
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    hooks.notify();
+    assert_eq!(calls.load(Ordering::Relaxed), 12);
+}
+
 /// Hooks see a frame whose graph submits nothing only after its fallback submission sends the
 /// staged writes, and before the poll records the frame.
 #[test]
@@ -232,8 +267,8 @@ fn frame_submitted_hooks_run_after_the_fallback_submission() {
     let frames = app.world().resource::<FramesInFlight>().clone();
     let seen = Arc::new(std::sync::Mutex::new(None));
     let (hook_queue, hook_seen) = (queue.clone(), Arc::clone(&seen));
-    app.world()
-        .resource::<super::FrameSubmitted>()
+    app.world_mut()
+        .resource_mut::<super::FrameSubmitted>()
         .subscribe(move || {
             let recorded = frames.0.lock().unwrap().len();
             *hook_seen.lock().unwrap() = Some((submission_marker(&hook_queue), recorded));
@@ -351,6 +386,121 @@ struct AfterGraph(Arc<AtomicBool>);
 fn register_after_graph(completion: super::FrameCompletion, after: Res<AfterGraph>) {
     let after = after.0.clone();
     completion.after_submit(move || after.store(true, Ordering::Release));
+}
+
+/// A profiled render world with a render thread, whose graph submits in the tail if `deferred`.
+fn profiled_tail_app(
+    profiler: &render_scene::RuntimeStageProfiler,
+    deferred: bool,
+) -> bevy::app::App {
+    use bevy::render::renderer::{FrameSubmission, FrameTailOnRenderThread, RenderFrameTail};
+    let (mut app, _) = crate::queue_review_support::app();
+    app.add_schedule(Render::base_schedule())
+        .init_resource::<PendingCommandBuffers>()
+        .init_resource::<RenderFrameTail>()
+        .init_resource::<FrameSubmission>()
+        .insert_resource(profiler.clone())
+        .insert_resource(FrameTailOnRenderThread);
+    super::install(app.main_mut());
+    crate::runtime_profile_trace::install_surface_trace(app.main_mut());
+    let graph = if deferred {
+        submit_frame_in_tail.into_configs()
+    } else {
+        submit_frame.into_configs()
+    };
+    app.add_systems(
+        Render,
+        graph
+            .in_set(RenderSystems::Render)
+            .after(crate::runtime_profile_trace::before_graph)
+            .before(crate::runtime_profile_trace::after_graph),
+    );
+    app
+}
+
+/// Borrowed and retained completion handles register against the same deferred submission.
+#[test]
+fn borrowed_and_owned_callbacks_follow_the_frame_in_registration_order() {
+    use bevy::render::renderer::{FrameSubmission, FrameTailOnRenderThread, RenderFrameTail};
+    let (mut app, _) = crate::queue_review_support::app();
+    app.add_schedule(Render::base_schedule())
+        .init_resource::<PendingCommandBuffers>()
+        .init_resource::<RenderFrameTail>()
+        .init_resource::<FrameSubmission>()
+        .insert_resource(FrameTailOnRenderThread);
+    super::install(app.main_mut());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let register = move |completion: super::FrameCompletion| {
+        let owned = completion.work();
+        let event = |name| {
+            let record = record.clone();
+            move || record.lock().unwrap().push(name)
+        };
+        completion.after_submit(event("submit"));
+        owned.after_submit(event("owned submit"));
+        completion.on_frame_complete(event("complete"));
+        owned.on_frame_complete(event("owned complete"));
+    };
+    app.add_systems(
+        Render,
+        (
+            submit_frame_in_tail
+                .in_set(RenderSystems::Render)
+                .before(FrameSubmissions),
+            register.in_set(FrameSubmissions),
+        ),
+    );
+    app.world_mut().run_schedule(Render);
+    assert!(seen.lock().unwrap().is_empty());
+    app.world().resource::<RenderFrameTail>().run();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["submit", "owned submit", "complete", "owned complete"]
+    );
+}
+
+/// A deferred submit and poll belong to the tail. A headless frame has no presentation.
+#[test]
+fn profile_records_only_the_work_deferred_into_the_tail() {
+    use bevy::render::renderer::RenderFrameTail;
+    use render_scene::{RuntimeStage, RuntimeStageProfiler};
+    for deferred in [false, true] {
+        let profiler = RuntimeStageProfiler::new(true);
+        let mut app = profiled_tail_app(&profiler, deferred);
+        let counts = || {
+            let samples = profiler.stage_samples().unwrap();
+            [
+                RuntimeStage::RenderTail,
+                RuntimeStage::RenderSubmit,
+                RuntimeStage::RenderPresent,
+                RuntimeStage::RenderDevicePoll,
+            ]
+            .map(|stage| samples[stage as usize].count)
+        };
+        app.world_mut().run_schedule(Render);
+        assert_eq!(counts(), [0; 4]);
+        app.world().resource::<RenderFrameTail>().run();
+        assert_eq!(counts(), [1, u64::from(deferred), 0, 1]);
+    }
+}
+
+/// Players report stalls from ordinary builds, where a bare tail time would not name the cause.
+#[test]
+fn ordinary_play_splits_the_frame_tail() {
+    use bevy::render::renderer::RenderFrameTail;
+    use render_scene::{RuntimeStage, RuntimeStageProfiler};
+    let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+    let mut app = profiled_tail_app(&profiler, true);
+    profiler.begin_frame(true, false);
+    app.world_mut().run_schedule(Render);
+    app.world().resource::<RenderFrameTail>().run();
+    profiler.begin_frame(true, false);
+    let means = profiler.recent_performance().unwrap().stage_means;
+    let parts = means.get(RuntimeStage::RenderSubmit) + means.get(RuntimeStage::RenderDevicePoll);
+    assert!(!means.get(RuntimeStage::RenderSubmit).is_zero());
+    assert!(!means.get(RuntimeStage::RenderDevicePoll).is_zero());
+    assert!(parts <= means.get(RuntimeStage::RenderTail));
 }
 
 /// A graph submitted in the frame tail keeps later work, the frame's bound and its poll behind

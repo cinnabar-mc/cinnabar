@@ -21,6 +21,18 @@ impl PendingLocalDamage {
 /// Initial health range of a player without a streamed health attribute.
 pub const DEFAULT_PLAYER_HEALTH: f32 = 20.0;
 
+/// Health before the server supplies a player attribute or a local health update.
+pub(super) fn initial_player_health() -> ActorAttribute {
+    ActorAttribute {
+        name: Attribute::Health.wire_name().into(),
+        min: 0.0,
+        max: DEFAULT_PLAYER_HEALTH,
+        current: DEFAULT_PLAYER_HEALTH,
+        default: None,
+        modifiers: Default::default(),
+    }
+}
+
 impl ActorStore {
     /// Enables health-drop animations and resets the local death and hurt clocks at PlayerSpawn.
     pub(crate) fn mark_local_player_spawned(&mut self, runtime_id: u64) {
@@ -31,7 +43,7 @@ impl ActorStore {
         if let Some(actor) = self.actors.get_mut(&runtime_id) {
             actor.status.hurt_time = 0;
             actor.status.death_time = 0;
-            actor.status.native_death_ticks = 0;
+            actor.status.elapsed_death_ticks = 0;
         }
     }
 
@@ -53,14 +65,7 @@ impl ActorStore {
             .and_then(|actor| actor.attributes.get(Attribute::Health.wire_name()))
             .cloned()
             .or_else(|| self.vitals.pending_local_health.take())
-            .unwrap_or_else(|| ActorAttribute {
-                name: Attribute::Health.wire_name().into(),
-                min: 0.0,
-                max: DEFAULT_PLAYER_HEALTH,
-                current: DEFAULT_PLAYER_HEALTH,
-                default: None,
-                modifiers: Default::default(),
-            });
+            .unwrap_or_else(initial_player_health);
         if !health.min.is_finite() || !health.max.is_finite() || health.min > health.max {
             self.skip_local_health();
             return;
@@ -83,6 +88,10 @@ impl ActorStore {
                 }
             }
         } else {
+            self.update_unspawned_local_actor(runtime_id, |actor, _, _| {
+                actor.apply_attributes(std::slice::from_ref(&health));
+                actor.sync_status_from_health();
+            });
             self.vitals.pending_local_health = Some(health);
             if dropped {
                 let pending = self

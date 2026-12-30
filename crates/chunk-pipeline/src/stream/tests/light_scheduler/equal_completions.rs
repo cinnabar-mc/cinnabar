@@ -74,7 +74,7 @@ fn equal_packed_completion_skips_worker_boundary_work() {
     let result = completion.result.unwrap();
     assert!(!result.light_levels_changed);
     assert!(!result.direct_sky_changed);
-    assert_eq!(result.changed_faces, [false; 6]);
+    assert_eq!(result.boundary.changed, [false; 6]);
     assert_eq!(
         work, [0; 4],
         "complete equality needs no worker boundary comparison"
@@ -137,7 +137,7 @@ fn independently_owned_packed_channels_and_provenance_reuse_equality() {
         prepare_output(&mut stream, key, replacement, direct_bit([0, 5, 7]))
     });
     assert_eq!(worker, [0; 4]);
-    assert!(completion.result.as_ref().unwrap().equal_prior.is_some());
+    assert!(completion.result.as_ref().unwrap().boundary_prior.is_some());
     let before = stream.stats();
 
     let (_, owner) =
@@ -163,7 +163,7 @@ fn equal_uniform_outputs_skip_both_boundary_predicates() {
         });
         assert_eq!(worker, [0; 4]);
         assert_eq!(
-            completion.result.as_ref().unwrap().changed_faces,
+            completion.result.as_ref().unwrap().boundary.changed,
             [false; 6]
         );
         let before = stream.stats();
@@ -193,7 +193,7 @@ fn missing_or_invalid_prior_provenance_keeps_original_work_and_policy() {
             prepare_output(&mut stream, key, replacement, DirectSkyMask::Uniform(false))
         });
         let solved = completion.result.as_ref().unwrap();
-        assert!(solved.equal_prior.is_none());
+        assert!(solved.boundary_prior.is_none());
         assert!(!solved.light_levels_changed);
         assert!(solved.direct_sky_changed);
         assert_eq!(worker[0], LIGHT_NEIGHBOUR_OFFSETS.len());
@@ -234,7 +234,7 @@ fn same_generation_mask_replacement_falls_back_for_gains_losses_and_equal_values
         stream.lighting.sections.direct_sky_mut(key).mask = Arc::new(mask(captured));
         let replacement = stream.lighting.store.light(key).unwrap().as_ref().clone();
         let completion = prepare_output(&mut stream, key, replacement, mask(captured));
-        assert!(completion.result.as_ref().unwrap().equal_prior.is_some());
+        assert!(completion.result.as_ref().unwrap().boundary_prior.is_some());
         let direct = stream.lighting.sections.direct_sky_mut(key);
         let revision = direct.light_revision;
         direct.mask = Arc::new(mask(current));
@@ -360,7 +360,7 @@ fn equality_identity_does_not_retain_retired_snapshots() {
         .result
         .as_ref()
         .unwrap()
-        .equal_prior
+        .boundary_prior
         .as_ref()
         .unwrap();
     assert!(prior.matches(
@@ -376,7 +376,7 @@ fn equality_identity_does_not_retain_retired_snapshots() {
 }
 
 #[test]
-fn changed_outputs_keep_original_worker_and_owner_boundary_work() {
+fn changed_outputs_match_the_reference_without_owner_boundary_work() {
     for case in 0..4 {
         let (mut stream, key) = packed_stream();
         if case == 3 {
@@ -402,7 +402,7 @@ fn changed_outputs_keep_original_worker_and_owner_boundary_work() {
         } else {
             DirectSkyMask::Uniform(false)
         };
-        let (expected_changed, worker_before) = lighting::equality::work::measure(|| {
+        let (expected_changed, _) = lighting::equality::work::measure(|| {
             LIGHT_NEIGHBOUR_OFFSETS.map(|offset| {
                 light_face_changed(
                     Some(&previous),
@@ -413,20 +413,21 @@ fn changed_outputs_keep_original_worker_and_owner_boundary_work() {
                 )
             })
         });
-        let (_, owner_before) = lighting::equality::work::measure(|| {
+        let (expected_monotonic, _) = lighting::equality::work::measure(|| {
             stream.monotonic_light_faces(key, &replacement, &direct)
         });
         let (completion, worker_after) = lighting::equality::work::measure(|| {
             prepare_output(&mut stream, key, replacement, direct)
         });
         let solved = completion.result.as_ref().unwrap();
-        assert!(solved.equal_prior.is_none());
-        assert_eq!(solved.changed_faces, expected_changed);
-        assert_eq!(worker_after, worker_before);
+        assert!(solved.boundary_prior.is_some());
+        assert_eq!(solved.boundary.changed, expected_changed);
+        assert_eq!(solved.boundary.monotonic, expected_monotonic);
+        assert_eq!(worker_after[1], 16 * 16 * 16 - 14 * 14 * 14);
 
         let (_, owner_after) =
             lighting::equality::work::measure(|| stream.accept_light_completion(completion));
 
-        assert_eq!(owner_after, owner_before);
+        assert_eq!(owner_after, [0; 4]);
     }
 }

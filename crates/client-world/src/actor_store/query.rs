@@ -29,8 +29,10 @@ impl ActorStore {
         vehicle_unique_id: i64,
     ) -> impl Iterator<Item = i64> + Clone + '_ {
         self.riding
-            .rider_to_ridden
-            .keys()
+            .vehicle_riders
+            .get(&vehicle_unique_id)
+            .into_iter()
+            .flatten()
             .copied()
             .filter(move |rider| self.rides(*rider, vehicle_unique_id))
     }
@@ -164,6 +166,14 @@ impl ActorStore {
     /// Borrows the retained skin of a listed UUID, whether or not its actor has spawned.
     pub(crate) fn player_list_skin(&self, uuid: &[u8; 16]) -> Option<&PlayerSkin> {
         self.roster.players.get(uuid).map(|profile| &profile.skin)
+    }
+
+    /// A listed player's Tab-list head; absent when their skin cannot be drawn.
+    pub(crate) fn player_list_portrait(
+        &self,
+        uuid: &[u8; 16],
+    ) -> Option<&render_model::actor::skin_portrait::PendingPortrait> {
+        self.roster.portraits.get(uuid)
     }
 
     /// Counts named entries in the authoritative roster.
@@ -436,7 +446,7 @@ impl ActorStore {
         runtime_id: u64,
         alpha: f32,
         targets: impl FnMut(
-            &[Box<str>],
+            &render_model::BipedBones,
             &[actor_animation::BoneTransform],
             &mut Vec<Option<actor_animation::BoneTransform>>,
         ) -> Option<()>,
@@ -451,6 +461,10 @@ impl ActorStore {
                 .get(&rig.actor.runtime_id)
                 .is_some_and(|actor| self.appearance_ready(actor))
         })
+    }
+    /// Identifies the evaluated controller set, including inter-tick rig changes.
+    pub(crate) fn particle_controller_revision(&self) -> u64 {
+        self.animation.particle_controller_revision()
     }
     pub(crate) fn actor_particle_controllers(
         &self,

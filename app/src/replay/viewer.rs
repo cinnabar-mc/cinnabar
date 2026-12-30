@@ -19,7 +19,7 @@ use client_presentation::environment::{
 use client_ui::ui_runtime::presentation::standalone::StandalonePainter;
 use launcher::{
     menu::settings_options::SettingsOptions,
-    replays::{Camera, Editor, EditorAction, Panel, VideoFormat},
+    replays::{Camera, Editor, EditorAction, Panel, VideoFormat, VideoOutput},
 };
 use meshing::{BlockClassifier, CameraMedium, ChunkMesh, MeshScratch};
 use render_scene::{
@@ -31,7 +31,7 @@ use std::{collections::BTreeMap, ops::Bound, sync::Arc, time::Duration};
 use world::{MeshNeighbourhood, SubChunk, SubChunkKey};
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-mod export;
+pub(crate) mod export;
 mod overlay;
 
 const KEYFRAME_LIMIT: usize = 128;
@@ -68,7 +68,7 @@ struct Playback {
     shader_disabled: bool,
     panel: Option<Panel>,
     interface_hidden: bool,
-    export_request: Option<VideoFormat>,
+    export_request: Option<VideoOutput>,
     exporting: bool,
     message: Option<String>,
 }
@@ -78,7 +78,7 @@ pub(crate) fn install(
     path: &std::path::Path,
     assets: Arc<RuntimeAssets>,
     video_directory: std::path::PathBuf,
-    export_request: Option<VideoFormat>,
+    export_request: Option<VideoOutput>,
     settings: Arc<SettingsOptions>,
     painter: StandalonePainter,
 ) -> Result<()> {
@@ -325,7 +325,7 @@ impl Playback {
             EditorAction::ToggleShader => self.shader_disabled = !self.shader_disabled,
             EditorAction::Export(format) => {
                 self.panel = None;
-                self.export_request = Some(format);
+                self.export_request = Some(format.into());
             }
             EditorAction::ToggleInterface => self.interface_hidden = !self.interface_hidden,
             EditorAction::Drag(_) | EditorAction::Close => {}
@@ -678,7 +678,7 @@ mod tests {
         world.insert_resource(input);
         world.run_system_once(update_playback).unwrap();
         let playback = world.resource::<Playback>();
-        assert_eq!(playback.export_request, Some(VideoFormat::Landscape));
+        assert_eq!(playback.export_request, Some(VideoFormat::Landscape.into()));
         assert_eq!(playback.path.len(), 1);
         assert_eq!(
             *world.get::<Transform>(camera).unwrap(),
@@ -715,7 +715,7 @@ mod tests {
         playback.act(EditorAction::TogglePlay, view);
         assert!(!playback.playing);
         assert!(playback.editor(None).exporting);
-        assert_eq!(playback.export_request, Some(VideoFormat::Portrait));
+        assert_eq!(playback.export_request, Some(VideoFormat::Portrait.into()));
     }
 
     #[test]

@@ -7,6 +7,8 @@ use super::model::MASK_WORKGROUP as WORKGROUP;
 
 /// A visibility write never changes addresses, references, counts or primitive order.
 pub struct UnitMasks {
+    #[cfg(test)]
+    pub(super) dispatches: [std::sync::atomic::AtomicUsize; 2],
     pipeline: wgpu::ComputePipeline,
     clear_pipeline: wgpu::ComputePipeline,
     clear: wgpu::Buffer,
@@ -69,6 +71,8 @@ impl UnitMasks {
             usage: wgpu::BufferUsages::STORAGE,
         });
         Self {
+            #[cfg(test)]
+            dispatches: Default::default(),
             pipeline: pipeline("mask_units"),
             clear_pipeline: pipeline("clear_units"),
             clear,
@@ -128,6 +132,7 @@ impl UnitMasks {
     }
 
     /// Sets referenced flags, or clears every retained slot even when no units are selected.
+    #[cfg(test)]
     pub fn encode(
         &self,
         device: &wgpu::Device,
@@ -136,35 +141,60 @@ impl UnitMasks {
         visibility: bool,
         count: u32,
     ) {
-        let count = if visibility {
-            count
-        } else {
-            IndexedUnitPage::capacity_for(bindings.page.size()) as u32
-        };
-        if count == 0 {
-            return;
+        self.encode_pages(device, encoder, visibility, [(bindings, count)]);
+    }
+
+    /// Shares a pass across independent pages. Fallback must clear retained, unselected slots.
+    pub fn encode_pages<'a>(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        visibility: bool,
+        pages: impl IntoIterator<Item = (&'a UnitMaskBindings, u32)>,
+    ) -> bool {
+        let mut pages = pages
+            .into_iter()
+            .filter_map(|(bindings, count)| {
+                let count = if visibility {
+                    count
+                } else {
+                    IndexedUnitPage::capacity_for(bindings.page.size()) as u32
+                };
+                (count != 0).then_some((bindings, count))
+            })
+            .peekable();
+        if pages.peek().is_none() {
+            return false;
         }
-        let (pipeline, group) = if visibility {
-            (
-                &self.pipeline,
-                &bindings
-                    .visibility
-                    .as_ref()
-                    .expect("prepared occlusion bindings")
-                    .1,
-            )
-        } else {
-            (&self.clear_pipeline, &bindings.clear)
-        };
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("ordinary terrain visibility"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, group, &[]);
-        let groups = count.div_ceil(WORKGROUP);
-        let width = groups.min(device.limits().max_compute_workgroups_per_dimension);
-        pass.dispatch_workgroups(width, groups.div_ceil(width), 1);
+        pass.set_pipeline(if visibility {
+            &self.pipeline
+        } else {
+            &self.clear_pipeline
+        });
+        let limit = device.limits().max_compute_workgroups_per_dimension;
+        for (bindings, count) in pages {
+            let group = if visibility {
+                &bindings
+                    .visibility
+                    .as_ref()
+                    .expect("prepared occlusion bindings")
+                    .1
+            } else {
+                &bindings.clear
+            };
+            pass.set_bind_group(0, group, &[]);
+            let groups = count.div_ceil(WORKGROUP);
+            let width = groups.min(limit);
+            pass.dispatch_workgroups(width, groups.div_ceil(width), 1);
+            #[cfg(test)]
+            self.dispatches[usize::from(visibility)]
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        true
     }
 }
 
@@ -259,6 +289,36 @@ mod tests {
                 "clearing visibility must preserve the reference region"
             );
         }
+    }
+
+    #[test]
+    fn empty_visibility_pages_skip_the_pass_and_live_pages_share_it() {
+        let (device, queue) = wgpu::Device::noop(&Default::default());
+        let masks = UnitMasks::new(&device);
+        let storage = || {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 256,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            })
+        };
+        let bits = storage();
+        let [a, b] = std::array::from_fn(|_| {
+            let mut bindings = None;
+            masks.prepare(&device, &storage(), Some(&bits), &mut bindings);
+            bindings.unwrap()
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        assert!(!masks.encode_pages(&device, &mut encoder, true, []));
+        assert!(!masks.encode_pages(&device, &mut encoder, true, [(&a, 0), (&b, 0)]));
+        assert!(masks.encode_pages(&device, &mut encoder, true, [(&a, 0), (&b, 1), (&a, 1)]));
+        assert_eq!(
+            masks.dispatches[1].load(std::sync::atomic::Ordering::Relaxed),
+            2
+        );
+        assert!(masks.encode_pages(&device, &mut encoder, false, [(&a, 0)]));
+        queue.submit([encoder.finish()]);
     }
 
     #[test]

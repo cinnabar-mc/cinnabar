@@ -6,8 +6,8 @@ use std::{
 use crate::{
     BiomeStorage, BlockEntityError, BlockEntityKey, BlockEntityNbt, BlockIds, BlockPos,
     BlockUpdate, Chunk, ChunkKey, CollisionRevisionError, DecodeError, DecodedBiomeColumn,
-    DecodedBlockEntities, DecodedSubChunk, MAX_BLOCK_ENTITIES_PER_CHUNK,
-    MAX_BLOCK_ENTITY_BYTES_PER_CHUNK, MutationError, NeighbourReach, SubChunk, SubChunkKey,
+    DecodedBlockEntities, DecodedSubChunk, MAX_BLOCK_ENTITY_BYTES_PER_CHUNK, MutationError,
+    NeighbourReach, SubChunk, SubChunkKey,
     collision_revision::{CollisionRevisionAllocator, process_collision_revisions},
 };
 
@@ -113,6 +113,9 @@ pub struct ChunkStore {
     simulation_tick: u64,
     /// Piston arm actors whose client motion may still change.
     moving_pistons: BTreeSet<BlockEntityKey>,
+    /// Shulker boxes whose lid does not rest shut.
+    open_lids: BTreeSet<BlockEntityKey>,
+    skipped_block_entities: u64, // see [`Self::skipped_block_entities`]
 }
 
 impl Default for ChunkStore {
@@ -128,6 +131,8 @@ impl Default for ChunkStore {
             content: ContentRevisions::default(),
             simulation_tick: 0,
             moving_pistons: BTreeSet::new(),
+            open_lids: BTreeSet::new(),
+            skipped_block_entities: 0,
         }
     }
 }
@@ -285,6 +290,12 @@ impl ChunkStore {
         self.chunk(key.chunk())?.block_entity(key)
     }
 
+    /// Counts the block-entity records committed terrain arrived with but could not keep.
+    #[must_use]
+    pub const fn skipped_block_entities(&self) -> u64 {
+        self.skipped_block_entities
+    }
+
     /// Decodes and applies one successful SubChunk response payload. The
     /// returned key identifies the changed storage; call
     /// [`SubChunkKey::mesh_dependents`] before scheduling culling meshes.
@@ -330,20 +341,23 @@ impl ChunkStore {
     }
 
     /// Atomically commits one worker-decoded SubChunk block prefix and replaces
-    /// only the sparse block entities belonging to that exact 16³ scope.
+    /// only the sparse block entities belonging to that exact 16³ scope. Entities
+    /// past the column's byte limit are skipped without rejecting the blocks.
     pub fn commit_decoded_sub_chunk(
         &mut self,
         key: SubChunkKey,
         decoded: DecodedSubChunk,
     ) -> Result<Option<SubChunkKey>, DecodeError> {
         let (sub_chunk, mut block_entities) = decoded.into_parts();
+        let column_bytes =
+            block_entities.fit_column(self.block_entity_bytes_outside_sub_chunk(key));
+        self.skipped_block_entities += block_entities.skipped() as u64;
         self.report_pistons(key.chunk(), block_entities.entities_mut());
-        let replacement_bytes =
-            self.validate_sub_chunk_block_entity_replacement(key, &block_entities)?;
         let actor_revision =
             self.reserve_actor_replacement(key.chunk(), Some(key), block_entities.entities())?;
         let changed = self.commit_sub_chunk(key, sub_chunk)?;
-        self.replace_sub_chunk_block_entities(key, block_entities, replacement_bytes);
+        self.replace_sub_chunk_block_entities(key, block_entities, column_bytes);
+        self.forget_removed_lids();
         self.apply_reserved_revision(key.chunk(), actor_revision);
         Ok(changed)
     }
@@ -370,13 +384,9 @@ impl ChunkStore {
             return Ok(false);
         }
         let previous = self.chunks.get(&key.chunk());
-        let replacing = previous.and_then(|chunk| chunk.block_entities.get(&key));
-        let previous_count = previous.map_or(0, |chunk| chunk.block_entities.len());
-        if replacing.is_none() && previous_count == MAX_BLOCK_ENTITIES_PER_CHUNK {
-            return Err(BlockEntityError::TooManyEntities {
-                max: MAX_BLOCK_ENTITIES_PER_CHUNK,
-            });
-        }
+        let replacing = previous
+            .and_then(|chunk| chunk.block_entities.get(&key))
+            .map(AsRef::as_ref);
         let previous_bytes = replacing.map_or(0, |previous| previous.bytes().len());
         let retained_bytes = previous
             .map_or(0, |chunk| chunk.block_entity_bytes)
@@ -384,12 +394,12 @@ impl ChunkStore {
             .expect("stored block-entity byte total matches its sparse map");
         let replacement_bytes = retained_bytes.saturating_add(nbt.bytes().len());
         ensure_chunk_block_entity_bytes(replacement_bytes)?;
-        let motion = nbt.report_piston(replacing.map(AsRef::as_ref), self.simulation_tick);
-        let actor_revision = self.reserve_actor_change(
-            key.chunk(),
-            replacing.map_or(&crate::ShapeActor::None, |nbt| nbt.shape_actor())
-                != nbt.shape_actor(),
-        )?;
+        let motion = nbt.report_piston(replacing, self.simulation_tick);
+        nbt.keep_lid(replacing);
+        let actor_revision = self.reserve_actor_update(key.chunk(), replacing, Some(&nbt))?;
+        if nbt.shulker_lid().is_none() {
+            self.open_lids.remove(&key);
+        }
         let chunk = self
             .chunks
             .column_or_default(&mut self.content, key.chunk());
@@ -413,10 +423,7 @@ impl ChunkStore {
         else {
             return Ok(false);
         };
-        let actor_revision = self.reserve_actor_change(
-            key.chunk(),
-            previous.shape_actor() != &crate::ShapeActor::None,
-        )?;
+        let actor_revision = self.reserve_actor_update(key.chunk(), Some(previous), None)?;
         let chunk = self
             .chunks
             .column_mut(&mut self.content, key.chunk())
@@ -431,6 +438,7 @@ impl ChunkStore {
         self.remove_empty_chunk(key.chunk());
         self.apply_reserved_revision(key.chunk(), actor_revision);
         self.moving_pistons.remove(&key);
+        self.open_lids.remove(&key);
         Ok(true)
     }
 
@@ -441,6 +449,7 @@ impl ChunkStore {
         key: ChunkKey,
         mut replacement: DecodedBlockEntities,
     ) -> Result<(), CollisionRevisionError> {
+        self.skipped_block_entities += replacement.skipped() as u64;
         self.report_pistons(key, replacement.entities_mut());
         let actor_revision = self.reserve_actor_replacement(key, None, replacement.entities())?;
         let mut replacement = replacement.into_entities();
@@ -465,6 +474,7 @@ impl ChunkStore {
             .sum();
         chunk.block_entities = Arc::new(replacement);
         self.remove_empty_chunk(key);
+        self.forget_removed_lids();
         self.apply_reserved_revision(key, actor_revision);
         Ok(())
     }
@@ -482,6 +492,7 @@ impl ChunkStore {
             self.reserve_actor_replacement(key.chunk(), Some(key), std::iter::empty())?;
         let changed = self.remove_sub_chunk(key)?;
         self.clear_sub_chunk_block_entities(key);
+        self.forget_removed_lids();
         self.apply_reserved_revision(key.chunk(), actor_revision);
         Ok(changed)
     }
@@ -522,15 +533,20 @@ impl ChunkStore {
         updates: &[BlockUpdate],
         air_runtime_id: u32,
     ) -> Result<Vec<SubChunkKey>, MutationError> {
-        let previous = self.sub_chunk(key);
-        let prepared =
-            Self::prepare_sub_chunk_blocks(key, previous.as_deref(), updates, air_runtime_id)?;
+        let previous = self.sub_chunk_ref(key);
+        if let [update] = updates {
+            update.validate()?;
+            if previous.map_or(update.runtime_id == air_runtime_id, |section| {
+                !section.has_no_storages() && section.matches_updates(updates, air_runtime_id)
+            }) {
+                return Ok(Vec::new());
+            }
+        }
+        let prepared = Self::prepare_sub_chunk_blocks(key, previous, updates, air_runtime_id)?;
         self.commit_prepared_block_updates(vec![prepared])
     }
 
-    /// Builds one packed replacement without mutating a store. Duplicate
-    /// coordinates use their final value. Single-cell edits defer canonical
-    /// repacking; larger batches rebuild each affected layer once.
+    /// Builds a snapshot-safe replacement. Duplicate cells use their last write.
     pub fn prepare_sub_chunk_blocks(
         key: SubChunkKey,
         previous: Option<&SubChunk>,
@@ -655,6 +671,7 @@ impl ChunkStore {
                 retired.push(chunk);
             }
         }
+        self.forget_removed_lids();
         (removed, retired)
     }
 
@@ -733,7 +750,7 @@ impl ChunkStore {
         &mut self,
         key: SubChunkKey,
         replacement: DecodedBlockEntities,
-        replacement_bytes: usize,
+        column_bytes: usize,
     ) {
         let mut replacement = replacement.into_entities();
         if let Some(previous) = self.chunks.get(&key.chunk()) {
@@ -748,73 +765,69 @@ impl ChunkStore {
             }
         }
 
-        let has_previous = self.chunks.get(&key.chunk()).is_some_and(|chunk| {
-            chunk
-                .block_entities
-                .keys()
-                .any(|entity| entity.sub_chunk() == key)
-        });
-        if replacement.is_empty() && !has_previous {
+        let removed: Vec<_> = self
+            .chunks
+            .get(&key.chunk())
+            .into_iter()
+            .flat_map(|chunk| chunk.sub_chunk_block_entities(key))
+            .filter(|(entity, _)| !replacement.contains_key(entity))
+            .map(|(entity, _)| entity)
+            .collect();
+        if removed.is_empty() && replacement.is_empty() {
             return;
         }
         let chunk = self
             .chunks
             .column_or_default(&mut self.content, key.chunk());
         let entities = Arc::make_mut(&mut chunk.block_entities);
-        entities.retain(|entity, _| entity.sub_chunk() != key);
+        for entity in removed {
+            entities.remove(&entity);
+        }
         entities.extend(replacement);
-        chunk.block_entity_bytes = replacement_bytes;
+        chunk.block_entity_bytes = column_bytes;
         self.remove_empty_chunk(key.chunk());
     }
 
-    fn validate_sub_chunk_block_entity_replacement(
-        &self,
-        key: SubChunkKey,
-        replacement: &DecodedBlockEntities,
-    ) -> Result<usize, BlockEntityError> {
-        let previous = self.chunks.get(&key.chunk());
-        let (previous_count, previous_bytes) = previous.map_or((0, 0), |chunk| {
-            (chunk.block_entities.len(), chunk.block_entity_bytes)
-        });
-        let (removed_count, removed_bytes) = previous.map_or((0, 0), |chunk| {
+    /// Bytes of block-entity NBT the column retains for its other sub-chunks.
+    fn block_entity_bytes_outside_sub_chunk(&self, key: SubChunkKey) -> usize {
+        self.chunks.get(&key.chunk()).map_or(0, |chunk| {
+            let inside: usize = chunk
+                .sub_chunk_block_entities(key)
+                .map(|(_, entity)| entity.bytes().len())
+                .sum();
             chunk
-                .block_entities
-                .iter()
-                .filter(|(entity_key, _)| entity_key.sub_chunk() == key)
-                .fold((0_usize, 0_usize), |(count, bytes), (_, entity)| {
-                    (count + 1, bytes + entity.bytes().len())
-                })
-        });
-        let replacement_count = replacement.len();
-        let proposed_count = previous_count - removed_count + replacement_count;
-        if proposed_count > MAX_BLOCK_ENTITIES_PER_CHUNK {
-            return Err(BlockEntityError::TooManyEntities {
-                max: MAX_BLOCK_ENTITIES_PER_CHUNK,
-            });
-        }
-        let replacement_bytes = replacement.entities().fold(0_usize, |bytes, (_, nbt)| {
-            bytes.saturating_add(nbt.bytes().len())
-        });
-        let proposed_bytes = previous_bytes
-            .checked_sub(removed_bytes)
-            .expect("stored block-entity byte total matches its sparse map")
-            .saturating_add(replacement_bytes);
-        ensure_chunk_block_entity_bytes(proposed_bytes)?;
-        Ok(proposed_bytes)
+                .block_entity_bytes
+                .checked_sub(inside)
+                .expect("stored block-entity byte total matches its sparse map")
+        })
     }
 
     fn clear_sub_chunk_block_entities(&mut self, key: SubChunkKey) {
-        let Some(chunk) = self.chunks.column_mut(&mut self.content, key.chunk()) else {
+        let removed: Vec<_> = self
+            .chunks
+            .get(&key.chunk())
+            .into_iter()
+            .flat_map(|chunk| chunk.sub_chunk_block_entities(key))
+            .map(|(entity, _)| entity)
+            .collect();
+        if removed.is_empty() {
             return;
-        };
-        let mut removed_bytes = 0_usize;
-        Arc::make_mut(&mut chunk.block_entities).retain(|entity, nbt| {
-            let retain = entity.sub_chunk() != key;
-            if !retain {
-                removed_bytes = removed_bytes.saturating_add(nbt.bytes().len());
-            }
-            retain
-        });
+        }
+        let chunk = self
+            .chunks
+            .column_mut(&mut self.content, key.chunk())
+            .expect("resident entities");
+        let entities = Arc::make_mut(&mut chunk.block_entities);
+        let removed_bytes: usize = removed
+            .into_iter()
+            .map(|key| {
+                entities
+                    .remove(&key)
+                    .expect("resident entity")
+                    .bytes()
+                    .len()
+            })
+            .sum();
         chunk.block_entity_bytes = chunk
             .block_entity_bytes
             .checked_sub(removed_bytes)
@@ -869,3 +882,4 @@ mod collision_revision_allocator_tests;
 #[cfg(test)]
 mod content_revision_tests;
 mod shape_revisions;
+mod shulker_lids;

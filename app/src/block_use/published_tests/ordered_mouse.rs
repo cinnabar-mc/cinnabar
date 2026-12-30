@@ -47,6 +47,17 @@ fn mouse_frame_after_collection(
     states: &[ButtonState],
     edit: impl FnOnce(&mut semantic_input::DesktopEvents),
 ) {
+    route_mouse(world, button, states, edit);
+    admit_mouse(world);
+}
+
+/// Finalizes the physical sample before the action filter runs.
+fn route_mouse(
+    world: &mut World,
+    button: MouseButton,
+    states: &[ButtonState],
+    edit: impl FnOnce(&mut semantic_input::DesktopEvents),
+) {
     let window = world
         .query_filtered::<Entity, With<PrimaryWindow>>()
         .single(world)
@@ -77,6 +88,10 @@ fn mouse_frame_after_collection(
     world
         .run_system_cached(crate::semantic_controls::finalize_semantic_input_after_ui_authority)
         .unwrap();
+}
+
+/// Processes a finalized sample through the ordinary interaction systems.
+fn admit_mouse(world: &mut World) {
     world
         .run_system_cached(crate::melee::prepare_melee)
         .unwrap();
@@ -317,7 +332,57 @@ fn ordered_mouse_unfocused_taps_do_not_replay_after_focus_returns() {
     assert_eq!(attack_count(&mut captured), 1);
 }
 
+#[path = "ordered_mouse/click_aim.rs"]
+mod click_aim;
 #[path = "ordered_mouse/idle.rs"]
 mod idle;
 #[path = "ordered_mouse/ordering.rs"]
 mod ordering;
+
+#[test]
+fn act_use_matches_physical_tap_packets_and_does_not_repeat() {
+    let run = |requested: bool| {
+        let (mut world, mut captured) = mouse_fixture();
+        // The fixture starts with use held. Finish its physical release first.
+        mouse_frame(&mut world, MouseButton::Right, &[]);
+        captured.drain();
+        let states = [ButtonState::Pressed, ButtonState::Released];
+        route_mouse(
+            &mut world,
+            MouseButton::Right,
+            if requested { &[] } else { &states },
+            |_| {},
+        );
+        world
+            .resource_mut::<client_state::SemanticInputSnapshot>()
+            .filter_actions(
+                &mut Default::default(),
+                None,
+                0,
+                [false; 2],
+                requested,
+                |_| unreachable!(),
+            );
+        let phase = world
+            .resource::<client_state::SemanticInputSnapshot>()
+            .phase(Action::Use);
+        assert!(phase.pressed && phase.released && !phase.held);
+        admit_mouse(&mut world);
+        let packets = captured.drain();
+        assert!(
+            packets
+                .iter()
+                .filter_map(observe_transaction)
+                .any(|tx| tx.actor_use().is_some())
+        );
+        mouse_frame(&mut world, MouseButton::Right, &[]);
+        assert!(
+            captured
+                .drain()
+                .iter()
+                .all(|p| observe_transaction(p).is_none())
+        );
+        packets
+    };
+    assert_eq!(run(true), run(false));
+}

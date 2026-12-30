@@ -1,0 +1,20 @@
+{
+  "scenario": {
+    "name": "synthetic_strafe",
+    "description": "Transpose the first seven flat_walk ticks onto the X axis.",
+    "world": [{"from": [-2, 99, -2], "to": [2, 99, 2], "block": {"name": "minecraft:stone"}}],
+    "start": {"feet": [0.5, 100, 0.5]},
+    "inputs": [{"ticks": 5}, {"ticks": 2, "strafe": 1}]
+  },
+  "trace": {
+    "ticks": [
+        {"tick":1,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":2,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":3,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":4,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":5,"position":{"value":[0.5,101.62001,0.5],"bits":["3f000000","42cb3d72","3f000000"]},"on_ground":true},
+        {"tick":6,"position":{"value":[0.598,101.62001,0.5],"bits":["3f191687","42cb3d72","3f000000"]},"velocity":{"value":[0.05350801,-0.0784,0.0],"bits":["3d5b2b37","bda0902e","00000000"]},"on_ground":true},
+        {"tick":7,"position":{"value":[0.749508,101.62001,0.5],"bits":["3f3fdfc2","42cb3d72","3f000000"]},"on_ground":true}
+    ]
+  }
+}

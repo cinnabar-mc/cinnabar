@@ -1,8 +1,6 @@
-//! Stage C: turn raw controls into the resolved tree, in the vanilla
-//! `UIResolvedDef` order: `ignored` evaluates in the enclosing scope, then the
-//! control's `$` declarations and selected `variables` blocks form its frame, and
-//! its properties, factory and children resolve in that scope. Base references on
-//! child keys are resolved here because they may hold `$var`s only the scope knows.
+//! A control evaluates `ignored` in the enclosing scope before applying its own `$` values
+//! and `variables`. Properties, factories, children and base references on child keys
+//! resolve in the resulting scope.
 
 use serde_json::{Map, Value};
 
@@ -16,6 +14,8 @@ use crate::tree::{ControlRef, Factory, ResolvedControl};
 pub(crate) const MAX_DEPTH: usize = 256;
 /// Property recording the `$vars` a factory's or grid's created controls see.
 pub(crate) const FACTORY_SCOPE: &str = "factory_scope";
+/// Captured aliases whose source cannot be inferred from the name.
+pub(crate) const FACTORY_CHANNELS: &str = "__factory_text_channels";
 /// A digest of [`FACTORY_SCOPE`], so equal scopes are recognised without comparing.
 pub(crate) const FACTORY_SCOPE_KEY: &str = "factory_scope_key";
 pub(crate) const MAX_NODES: usize = 200_000;
@@ -157,9 +157,24 @@ impl<'a> Resolver<'a> {
         let template = factory
             .as_ref()
             .is_some_and(|factory| factory.control_name.is_some());
-        if template || properties.contains_key("grid_item_template") {
-            let scope = self.local_scope(env);
-            let key = scope_key(&scope);
+        let inherit = template || properties.contains_key("grid_item_template");
+        let mut captured = if inherit {
+            env.above(&self.root.clone().unwrap_or_default())
+        } else {
+            crate::FactoryVars::default()
+        };
+        if let Some(factory) = factory.as_ref().filter(|f| f.control_name.is_none()) {
+            env.capture_channels(&mut captured, factory);
+        }
+        if inherit || !captured.channels.is_empty() {
+            let scope = Value::Object(captured.values.into_iter().collect());
+            let key = scope_key(&scope, &captured.channels);
+            if !captured.channels.is_empty() {
+                properties.insert(
+                    FACTORY_CHANNELS.to_owned(),
+                    Value::Object(captured.channels),
+                );
+            }
             properties.insert(FACTORY_SCOPE.to_owned(), scope);
             properties.insert(FACTORY_SCOPE_KEY.to_owned(), Value::String(key));
         }
@@ -183,13 +198,6 @@ impl<'a> Resolver<'a> {
             children,
             factory,
         }
-    }
-
-    /// The variables `env` holds beyond the root scope, which the controls a
-    /// factory or grid creates resolve with, as they would inside it.
-    fn local_scope(&self, env: &Env) -> Value {
-        let root = self.root.clone().unwrap_or_default();
-        Value::Object(env.above(&root).into_iter().collect())
     }
 
     /// Link the control's animation references (named or inline, in the
@@ -387,8 +395,8 @@ impl<'a> Resolver<'a> {
         let mut env = parent.child();
         for (key, value) in props {
             if let Some(name) = key.strip_prefix('$') {
-                let value = evaluate(value, &env);
-                env.set(name, value);
+                let channels = env.text_channels(value);
+                env.declare(name.to_owned(), evaluate(value, &env), channels);
             }
         }
         if let Some(blocks) = props.get("variables") {
@@ -427,6 +435,7 @@ impl<'a> Resolver<'a> {
             let Some(name) = key.strip_prefix('$') else {
                 continue;
             };
+            let mut channels = env.text_channels(value);
             let mut value = value.clone();
             for _ in 0..MAX_BLOCK_HOPS {
                 if !value.as_str().is_some_and(|text| text.starts_with('$')) {
@@ -436,9 +445,10 @@ impl<'a> Resolver<'a> {
                 if next == value {
                     break;
                 }
+                channels |= env.text_channels(&next);
                 value = next;
             }
-            env.set(name, value);
+            env.declare(name.to_owned(), value, channels);
         }
     }
 
@@ -543,10 +553,10 @@ impl<'a> Resolver<'a> {
 const MAX_BLOCK_HOPS: usize = 8;
 
 /// A stable digest of a scope's serialized vars.
-fn scope_key(scope: &Value) -> String {
+fn scope_key(scope: &Value, channels: &Map<String, Value>) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_string(scope)
+    serde_json::to_string(&(scope, channels))
         .unwrap_or_default()
         .hash(&mut hasher);
     format!("{:016x}", hasher.finish())
@@ -568,6 +578,46 @@ fn build_properties(
         }
         if control_ids_consumed && key == "control_ids" {
             continue;
+        }
+        if matches!(
+            key.as_str(),
+            FACTORY_CHANNELS
+                | crate::hud::TEXT_SOURCE
+                | crate::hud::CHILD_TEXT_SOURCES
+                | crate::hud::BAG_TEXT_SOURCES
+        ) {
+            continue;
+        }
+        if matches!(key.as_str(), "property_bag" | "property_bag_for_children")
+            && let Some(bag) = value.as_object().or_else(|| {
+                // Structured variables are evaluated member by member during substitution.
+                env.get(value.as_str()?.strip_prefix('$')?)?.as_object()
+            })
+        {
+            let sources: serde_json::Map<_, _> = bag
+                .iter()
+                .filter_map(|(name, raw)| {
+                    let bits = env.text_channels(raw);
+                    (bits != 0).then(|| (name.clone(), Value::from(bits)))
+                })
+                .collect();
+            if !sources.is_empty() {
+                properties.insert(
+                    if key == "property_bag" {
+                        crate::hud::BAG_TEXT_SOURCES
+                    } else {
+                        crate::hud::CHILD_TEXT_SOURCES
+                    }
+                    .to_owned(),
+                    Value::Object(sources),
+                );
+            }
+        }
+        if key == "text" {
+            let channels = env.text_channels(value);
+            if channels != 0 {
+                properties.insert(crate::hud::TEXT_SOURCE.to_owned(), Value::from(channels));
+            }
         }
         properties.insert(key.clone(), substitute(value, env, missing));
     }

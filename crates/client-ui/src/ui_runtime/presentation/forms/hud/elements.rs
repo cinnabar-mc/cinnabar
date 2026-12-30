@@ -74,12 +74,14 @@ impl HudElements {
         self.states[VanillaElement::StatusEffects.index()] = ElementState {
             visible: drawn.effects,
             bounds: effects.map(|extent| offset(extent, [0.; 2])),
+            ..ElementState::default()
         };
         self.states[VanillaElement::Hunger.index()] = ElementState {
             visible: drawn.hunger.is_some(),
             bounds: custom(HUNGER_RENDERER)
                 .zip(drawn.hunger)
                 .map(|(node, extent)| offset(extent, [node.dest.x as f32, node.dest.y as f32])),
+            ..ElementState::default()
         };
         self.states[VanillaElement::Sidebar.index()] = ElementState {
             visible: drawn.sidebar,
@@ -87,6 +89,7 @@ impl HudElements {
                 .sidebar
                 .then(|| union(nodes, |node| under(node, SIDEBAR_CONTROL)))
                 .flatten(),
+            ..ElementState::default()
         };
         self.states[VanillaElement::Position.index()] = ElementState {
             visible: drawn.position,
@@ -94,22 +97,32 @@ impl HudElements {
                 .position
                 .then(|| union(nodes, |node| under(node, POSITION_CONTROL)))
                 .flatten(),
+            ..ElementState::default()
         };
     }
 
-    /// Records the crosshair overlay with the HUD root's GUI-unit origin removed.
-    pub fn observe_crosshair(&mut self, nodes: &[DrawNode], visible: bool, hud_origin: [f32; 2]) {
+    /// Records the crosshair overlay with the HUD root's GUI-unit origin removed. `artwork` is
+    /// everything the overlay painted, which a pack may draw without the native cursor.
+    pub fn observe_crosshair(
+        &mut self,
+        nodes: &[DrawNode],
+        artwork: Option<[f32; 4]>,
+        visible: bool,
+        hud_origin: [f32; 2],
+    ) {
+        let from_hud = |mut bounds: [f32; 4]| {
+            bounds[0] -= hud_origin[0];
+            bounds[1] -= hud_origin[1];
+            bounds
+        };
         self.states[VanillaElement::Crosshair.index()] = ElementState {
             visible,
             bounds: union(
                 nodes,
                 |node| matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == CURSOR_RENDERER),
             )
-            .map(|mut bounds| {
-                bounds[0] -= hud_origin[0];
-                bounds[1] -= hud_origin[1];
-                bounds
-            }),
+            .map(from_hud),
+            artwork: artwork.map(from_hud),
         };
     }
 
@@ -118,11 +131,21 @@ impl HudElements {
         self.states[VanillaElement::Crosshair.index()].visible = false;
     }
 
+    /// Clears what container screens and touch controls reported, which nothing else paints over
+    /// once they close.
+    pub fn begin_frame(&mut self) {
+        self.states[VanillaElement::ItemTooltips.index()] = ElementState::default();
+        self.states[VanillaElement::TouchControls.index()] = ElementState::default();
+    }
+
     /// Clears what a hidden HUD can no longer report.
     pub fn hide_all(&mut self) {
-        for state in &mut self.states {
+        // The enum interface retains its last measured bounds across skipped scenes.
+        let (legacy, named) = self.states.split_at_mut(VanillaElement::Health.index());
+        for state in legacy {
             state.visible = false;
         }
+        named.fill(ElementState::default());
     }
 }
 
@@ -138,9 +161,13 @@ fn offset(extent: [f32; 4], origin: [f32; 2]) -> [f32; 4] {
 
 /// Whether `node` lies under a control named `control`.
 fn under(node: &DrawNode, control: &str) -> bool {
-    node.key
-        .split('/')
-        .any(|part| part.split(['[', '~']).next() == Some(control))
+    node.key.match_indices(control).any(|(start, _)| {
+        (start == 0 || node.key.as_bytes()[start - 1] == b'/')
+            && matches!(
+                node.key.as_bytes().get(start + control.len()),
+                None | Some(b'/' | b'[' | b'~')
+            )
+    })
 }
 
 /// The union `[x, y, width, height]` of matching nodes' destinations.
@@ -215,7 +242,8 @@ mod tests {
             state(&elements, VanillaElement::Hunger),
             ElementState {
                 visible: true,
-                bounds: Some([20., 200., 81., 9.])
+                bounds: Some([20., 200., 81., 9.]),
+                ..ElementState::default()
             },
             "the drawn row of shanks extends left of the renderer's origin"
         );
@@ -240,7 +268,8 @@ mod tests {
             state(&elements, VanillaElement::Position),
             ElementState {
                 visible: true,
-                bounds: Some([2., 2., 100., 12.])
+                bounds: Some([2., 2., 100., 12.]),
+                ..ElementState::default()
             },
             "the line and its background, without the days-played line"
         );
@@ -256,12 +285,13 @@ mod tests {
             state(&elements, VanillaElement::Position),
             ElementState {
                 visible: true,
-                bounds: None
+                ..ElementState::default()
             },
             "a hidden line still shows natively but is laid out nowhere"
         );
         elements.observe_crosshair(
             &[node("cross", CURSOR_RENDERER, [312., 172., 16., 16.])],
+            None,
             true,
             [0., 0.],
         );

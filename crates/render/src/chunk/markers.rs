@@ -368,13 +368,15 @@ fn marker_texture(assets: &RuntimeAssets, texture: TextureRef) -> MarkerTexture 
     }
 }
 
+type MarkerInputs<'w> = (
+    Option<Res<'w, TerrainMarkerLayers>>,
+    Res<'w, TerrainMarkerSections>,
+    Res<'w, ChunkTextureAssets>,
+);
+
 /// Copies shown markers into the render world; hidden layers cost one comparison.
-fn extract_markers(
-    layers: Extract<Option<Res<TerrainMarkerLayers>>>,
-    sections: Extract<Res<TerrainMarkerSections>>,
-    textures: Extract<Res<ChunkTextureAssets>>,
-    mut batch: ResMut<MarkerBatch>,
-) {
+fn extract_markers(inputs: Extract<MarkerInputs>, mut batch: ResMut<MarkerBatch>) {
+    let (layers, sections, textures) = &*inputs;
     let layers = layers.as_deref().map_or(0, |layers| layers.0);
     if layers == 0 {
         if batch.inputs.is_some() {
@@ -393,7 +395,7 @@ fn extract_markers(
     let mut by_faces = HashMap::new();
     let mut boxes = Vec::new();
     marker_instances(
-        &sections,
+        sections,
         layers,
         |block, position| {
             let faces = (*by_block
@@ -463,6 +465,11 @@ fn init_marker_gpu(mut commands: Commands, device: Res<RenderDevice>) {
         bind_group: None,
         bound: None,
     });
+}
+
+/// Runs the last hide frame to release the previous publication's GPU storage.
+fn marker_work_pending(batch: Res<MarkerBatch>, gpu: Res<MarkerGpu>) -> bool {
+    !batch.instances.is_empty() || !gpu.chunks.is_empty() || gpu.tables.is_some()
 }
 
 /// Writes a changed batch into its instance buffers and tables, and frees them once hidden.
@@ -744,7 +751,7 @@ fn table_entry(binding: u32, record: usize) -> BindGroupLayoutEntry {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct MarkerPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
 }
 
 impl Specializer<RenderPipeline> for MarkerSpecializer {
@@ -759,11 +766,7 @@ impl Specializer<RenderPipeline> for MarkerSpecializer {
         let target = descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap();
-        target.format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        target.format = key.format;
         Ok(key)
     }
 }
@@ -779,7 +782,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for MarkerPipeline {
             cache,
             MarkerPipelineKey {
                 msaa: view.msaa,
-                hdr: view.hdr,
+                format: view.format,
             },
         )?);
         Ok(())
@@ -800,7 +803,7 @@ fn queue_markers(
         return;
     }
     let draw_function = draw_functions.read().id::<DrawMarkers>();
-    for (view_entity, main_entity, view, camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -808,7 +811,7 @@ fn queue_markers(
             &pipeline_cache,
             MarkerPipelineKey {
                 msaa: *msaa,
-                hdr: camera.hdr,
+                format: view.target_format,
             },
         ) else {
             continue;
@@ -922,7 +925,8 @@ pub(in crate::chunk) fn install(app: &mut App) {
                 queue_markers
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
-            ),
+            )
+                .run_if(marker_work_pending),
         );
 }
 

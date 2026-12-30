@@ -241,11 +241,6 @@ impl ViewSortKey {
         if !camera_position.is_finite() {
             return Err(TransparentSortError::InvalidCameraTransform);
         }
-        debug_assert!(
-            sorted_allocations
-                .windows(2)
-                .all(|pair| pair[0].key < pair[1].key)
-        );
         Ok(Self {
             order_camera: TransparentFaceMetric::new(camera_position)
                 .order_camera_with_near(any_near),
@@ -434,6 +429,10 @@ pub struct TransparentSortState {
     pub(in crate::chunk) requested: Option<(ViewSortGeneration, ViewSortKey)>,
     pub(in crate::chunk) committed: Option<TransparentOrderedSnapshot>,
     pub(in crate::chunk) staged: Option<TransparentStagedSnapshot>,
+    /// Mixed face addresses in the idle slot, valid only until the next staged sort.
+    pub(in crate::chunk) mixed_upload: Option<crate::chunk::transparent::mixed::MixedUpload>,
+    /// Visible sheets borrow the tail of the committed slot until it changes owner.
+    pub(in crate::chunk) sheets: Option<crate::chunk::transparent::batching::SheetBatches>,
     pub(in crate::chunk) upload_cap: usize,
     /// Committed-slot ranges whose GPU refs lag the CPU slot, most urgent first.
     pub(in crate::chunk) pending_patch: VecDeque<Range<usize>>,
@@ -483,6 +482,8 @@ impl TransparentSortState {
             requested: None,
             committed: None,
             staged: None,
+            mixed_upload: None,
+            sheets: None,
             upload_cap: if upload_cap == 0 { 1 } else { upload_cap },
             pending_patch: VecDeque::new(),
             urgent_patch: 0,
@@ -511,6 +512,7 @@ impl TransparentSortState {
         });
         if !address_identity_is_safe {
             self.committed = None;
+            self.sheets = None;
         }
         if let Some(staged) = self.staged.as_ref().filter(|snapshot| {
             snapshot.key.address_identity_eq(key) || staged_addresses_are_resident
@@ -576,6 +578,9 @@ impl TransparentSortState {
                 }
                 // Keep deferred writes only where the resized slot still has refs.
                 let refs_len = committed.refs.len();
+                if let Some(sheets) = &mut self.sheets {
+                    sheets.reserve_sorted(refs_len);
+                }
                 let lagging = std::mem::take(&mut self.pending_patch)
                     .into_iter()
                     .filter_map(|span| {
@@ -588,11 +593,15 @@ impl TransparentSortState {
                 return Ok(true);
             }
         }
+        self.mixed_upload = None;
         let buffer_slot = self
             .committed
             .as_ref()
             .map_or(0, |snapshot| 1 - snapshot.buffer_slot);
         if result.refs.is_empty() {
+            if let Some(sheets) = &mut self.sheets {
+                sheets.invalidate();
+            }
             self.committed = Some(TransparentOrderedSnapshot::new(
                 result.generation,
                 result.key,
@@ -644,6 +653,9 @@ impl TransparentSortState {
         staged.uploaded += uploaded;
         if staged.uploaded == staged.refs.len() {
             let staged = self.staged.take().expect("staged snapshot exists");
+            if let Some(sheets) = &mut self.sheets {
+                sheets.invalidate();
+            }
             self.committed = Some(TransparentOrderedSnapshot::new(
                 staged.generation,
                 staged.key,
@@ -761,6 +773,8 @@ impl TransparentSortState {
         self.requested = None;
         self.committed = None;
         self.staged = None;
+        self.mixed_upload = None;
+        self.sheets = None;
         self.clear_patch();
     }
 }

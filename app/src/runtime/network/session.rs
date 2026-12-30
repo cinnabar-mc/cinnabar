@@ -33,7 +33,7 @@ pub struct NetworkConfig {
     /// The carrier catalog initial server UI resolves against on the worker.
     pub ui_catalog: Option<std::sync::Arc<json_ui::Catalog>>,
     /// The player's active packs as the join starts.
-    pub globals: Option<std::sync::Arc<resource_pack::ValidatedPackStack>>,
+    pub(crate) globals: Option<super::pack_reload::JoinLayers>,
     /// Startup carriers server-pack entities resolve against.
     pub entity_context: pack_runtime::entity_pack::CompileContext,
     /// Where an opted-in packet capture goes by default.

@@ -72,9 +72,14 @@ impl ViewState {
     /// Whether `other` lays out the same: hover, press, focus and component
     /// writes only gate what draws or binds.
     pub fn same_layout(&self, other: &ViewState) -> bool {
+        self.same_geometry(other, true)
+    }
+
+    /// A layout without pointer-following controls is independent of pointer motion.
+    pub(crate) fn same_geometry(&self, other: &ViewState, tracks_pointer: bool) -> bool {
         self.scroll == other.scroll
             && self.scroll_state == other.scroll_state
-            && self.pointer == other.pointer
+            && (!tracks_pointer || self.pointer == other.pointer)
             && self.drags == other.drags
     }
 
@@ -316,6 +321,10 @@ impl ScrollMetrics {
 /// Side results gathered while laying out.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayoutReport {
+    /// The viewport's width and height in virtual pixels.
+    pub viewport: [f64; 2],
+    /// The root control's placed `[x, y, width, height]` in virtual pixels.
+    pub root_rect: [f64; 4],
     pub scrolls: BTreeMap<String, ScrollMetrics>,
     /// Each control with a `clip_state_change_event`: the event and whether the
     /// control lies wholly outside its clip. A change between layouts fires it.

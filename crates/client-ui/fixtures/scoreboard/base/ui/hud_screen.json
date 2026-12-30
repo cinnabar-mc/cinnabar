@@ -4,6 +4,23 @@
     "type": "screen",
     "controls": [
       {"sidebar@scoreboard.scoreboard_sidebar": {}},
+      {"hotbar": {
+        "type": "label",
+        "size": [90, 12],
+        "anchor_from": "bottom_middle",
+        "anchor_to": "bottom_middle",
+        "text": "Hotbar row",
+        "bindings": [{"binding_name": "#hotbar_visible", "binding_name_override": "#visible"}]
+      }},
+      {"status": {
+        "type": "label",
+        "size": [90, 12],
+        "anchor_from": "bottom_middle",
+        "anchor_to": "bottom_middle",
+        "offset": [0, -16],
+        "text": "Centered row",
+        "bindings": [{"binding_name": "#hud_visible_centered_gui_elements", "binding_name_override": "#visible"}]
+      }},
       {"title": {
         "type": "label",
         "size": [200, 20],

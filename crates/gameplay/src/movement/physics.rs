@@ -17,13 +17,14 @@ mod climber_authority;
 mod controller_frame;
 mod correction;
 mod dimension_wait;
-mod prediction_corrections;
+mod rewind;
 mod riding;
 mod riptide;
 mod server_flags;
 mod speed;
 mod sprint_retention;
 use controller_frame::ControllerFrame;
+pub(crate) use rewind::Edit;
 mod eye;
 mod fixed_ticks;
 mod flag_frame;
@@ -138,6 +139,8 @@ fn item_use_factor(modifier: f64) -> f64 {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PhysicsSampleContext {
+    /// Allow an automatic ground jump on a reachable ledge during this tick.
+    pub touch_auto_jump: bool,
     /// Accepted attribute replacement awaiting a completed tick, even if its value is unchanged.
     pub movement_speed_attribute: Option<client_world::MovementSpeedAttribute>,
     /// A captured held-use modifier applied only through its release-facing tick.
@@ -151,6 +154,9 @@ pub struct PhysicsSampleContext {
     /// Analog-axis sample of the controlling device.
     pub analogue_move_vector: [f32; 2],
     pub mode_intent: ModeIntent,
+    /// The rider's seat for each tick of the frame. Without it every tick reads
+    /// [`ModeIntent::ride_seat`].
+    pub ride_seats: Option<client_world::RiderSeats>,
     pub input: super::TickInput,
 }
 
@@ -194,12 +200,6 @@ impl PhysicsMovementSample {
     pub fn jumping_state(&self) -> bool {
         self.jumping && self.processed.mode != sim::MovementMode::Flying
     }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct PhysicsCorrectionConfirmation {
-    pub position: [f32; 3],
-    pub world_identity: WorldCollisionIdentity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +250,8 @@ pub struct LocalPhysicsFrame {
     pub dropped_ticks: u64,
     pub blocked_tick_index: Option<usize>,
     pub blocked: Option<SimulationError>,
+    /// The last tick jumped off its mount. The time after it waits in the clock.
+    pub ride_ended: bool,
     pub samples: Vec<PhysicsMovementSample>,
 }
 
@@ -267,8 +269,6 @@ struct RetainedTicks {
     last_world_identity: Option<WorldCollisionIdentity>,
     sample_history: VecDeque<PhysicsMovementSample>,
     controller_history: VecDeque<ControllerFrame>,
-    /// Earliest timeline edit not yet incorporated by a successful replay.
-    rewind_pending: Option<u64>,
     history_capacity: usize,
 }
 
@@ -276,6 +276,8 @@ struct RetainedTicks {
 #[derive(Debug, Clone)]
 struct ViewOffsets {
     previous_position: Vec3,
+    /// Upright `[yaw, pitch]` the last tick started from, or the aim a server snap turned to.
+    previous_aim: Option<[f32; 2]>,
     eye_offset: eye::LocalEyeOffset,
     visual_correction: visual_correction::VisualCorrection,
 }
@@ -306,7 +308,8 @@ struct JumpState {
 #[derive(Debug, Clone)]
 struct PostureState {
     live_climber: Option<ClimberFlags>,
-    pending_climber: climber_authority::PendingClimberWrites,
+    /// Accepted climber bits no live input has consumed.
+    pending_climber: climber_authority::ClimberWrite,
     /// Server sprint/sneak states awaiting adoption by the control latches.
     server_control_flags: Option<ServerControlFlags>,
     /// Accepted server posture newer than the latest completed sample.
@@ -325,16 +328,11 @@ struct MotionLog {
     motion_anchor: Option<motion_ticks::CompletedMotionTick>,
 }
 
-/// Server placements waiting for the next completed tick.
+/// Server writes waiting for the next tick or the next rewind.
 #[derive(Debug, Clone)]
 struct PendingCorrections {
     actor_position_pending: Option<actor_move::ActorPositionUpdate>,
-    /// A correction of the current tick, waiting for the next one to complete.
-    current_correction: Option<super::PhysicsAnchor>,
-    /// A server ground flag the next completed tick starts with, adopted after any pending
-    /// actor position.
-    server_ground_pending: Option<bool>,
-    deferred_corrections: prediction_corrections::DeferredPredictionCorrections,
+    writes: rewind::PendingWrites,
 }
 
 /// A server move being eased and the height and aim it leaves.
@@ -346,6 +344,8 @@ struct MoveEasing {
     network_height: Option<movement_lerp::NetworkHeight>,
     /// Completed interpolation aim awaiting publication to the view.
     eased_rotation: Option<[f32; 2]>,
+    /// The last eased aim published, which ticks start from until the view turns.
+    shown_aim: Option<movement_lerp::ShownAim>,
 }
 
 /// Locally predicted fixed-tick player state and render interpolation.
@@ -368,8 +368,6 @@ pub struct LocalPhysicsController {
     replayed_speed: Option<super::speed_authority::EffectiveMovementSpeed>,
     posture: PostureState,
     motion: MotionLog,
-    /// Server velocity replacements, retained while a replay can still reach them.
-    server_motions: VecDeque<sim::MotionOverlay>,
     corrections: PendingCorrections,
     easing: MoveEasing,
     /// One admitted release waiting for a successful movement tick.
@@ -379,6 +377,8 @@ pub struct LocalPhysicsController {
     modes: ModeTracker,
     last_environment: sim::MovementEnvironment,
     dimension_waiting: bool,
+    /// What the last ticks that waited for a dimension held, since they leave no frame.
+    waited_flags: dimension_wait::WaitedFlags,
     /// What a tick without terrain sends for its controls: those of the last tick that read
     /// them, or neutral ones after a hold or death.
     held_controls: Option<terrain_wait::HeldControls>,
@@ -397,12 +397,12 @@ impl Default for LocalPhysicsController {
                 last_world_identity: None,
                 sample_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),
                 controller_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),
-                rewind_pending: None,
                 history_capacity: LOCAL_PHYSICS_HISTORY_CAPACITY,
             },
             state: None,
             view: ViewOffsets {
                 previous_position: Vec3::ZERO,
+                previous_aim: None,
                 eye_offset: eye::LocalEyeOffset::default(),
                 visual_correction: visual_correction::VisualCorrection::default(),
             },
@@ -436,23 +436,22 @@ impl Default for LocalPhysicsController {
                 motion_ticks: VecDeque::with_capacity(MAX_LOCAL_PHYSICS_TICKS_PER_FRAME),
                 motion_anchor: None,
             },
-            server_motions: VecDeque::new(),
             corrections: PendingCorrections {
-                current_correction: None,
                 actor_position_pending: None,
-                server_ground_pending: None,
-                deferred_corrections: Default::default(),
+                writes: Default::default(),
             },
             easing: MoveEasing {
                 movement_lerp: None,
                 network_height: None,
                 eased_rotation: None,
+                shown_aim: None,
             },
             riptide_pending: None,
             boosts: Default::default(),
             modes: ModeTracker::default(),
             last_environment: sim::MovementEnvironment::default(),
             dimension_waiting: false,
+            waited_flags: Default::default(),
             held_controls: None,
             prediction_sync: Default::default(),
             vehicle: Default::default(),
@@ -461,11 +460,6 @@ impl Default for LocalPhysicsController {
 }
 
 impl LocalPhysicsController {
-    /// Returns the prediction state retained for one authoritative tick.
-    pub(super) fn retained_state(&self, tick: u64) -> Option<&PlayerState> {
-        self.retained.history.state_at(tick)
-    }
-
     #[must_use]
     pub const fn is_active(&self) -> bool {
         self.state.is_some()
@@ -539,9 +533,12 @@ impl LocalPhysicsController {
         Some(feet)
     }
 
-    /// Preserves the clock phase when other actors continue during a local pause.
+    /// The clock's phase within a tick, which other actors follow and keep during a local pause.
+    /// Whole ticks held back for a later frame are no part of it.
     pub(super) fn tick_remainder(&self) -> Duration {
-        Duration::from_secs_f64(self.clock.accumulated_seconds)
+        let accrued = self.clock.accumulated_seconds;
+        let held = fixed_ticks::whole_ticks(accrued) as f64 * LOCAL_PHYSICS_TICK_SECONDS;
+        Duration::from_secs_f64((accrued - held).max(0.0))
     }
 
     /// How far the frame sits between the last two completed ticks, `0..=1`.
@@ -592,11 +589,11 @@ impl LocalPhysicsController {
         self.state.as_ref()
     }
 
-    /// The player's width and height before the server's scale: the size the server last gave
-    /// it, or a standing player's.
+    /// The width and height of the player's collision box before the server's scale, or a
+    /// standing player's.
     #[must_use]
     pub fn body_size(&self) -> [f32; 2] {
-        self.prediction_sync_size()
+        self.collision_size()
             .unwrap_or([sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32])
     }
 
@@ -637,15 +634,14 @@ impl LocalPhysicsController {
 
     /// The retained completed-tick sample for `tick`, for diagnostics.
     pub fn sample_at(&self, tick: u64) -> Option<&PhysicsMovementSample> {
-        self.retained
-            .sample_history
-            .iter()
-            .find(|sample| sample.tick == tick)
+        let samples = &self.retained.sample_history;
+        let index = sim::retained_tick_index(samples, tick, |sample| sample.tick)?;
+        samples.get(index)
     }
 
     #[must_use]
     pub fn history_len(&self) -> usize {
-        self.retained.history.len()
+        self.retained.history.len().min(self.addressable_ticks())
     }
 
     #[must_use]

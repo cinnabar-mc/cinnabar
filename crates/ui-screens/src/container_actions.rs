@@ -18,7 +18,7 @@ pub enum InventoryCellHit {
     CreativeSearch,
     /// An entry of the engine-drawn recipe book (the creative catalog in
     /// creative) by position in its list.
-    RecipeBook(u16),
+    RecipeBook(usize),
 }
 
 impl InventoryCellHit {
@@ -65,9 +65,11 @@ pub enum Widget {
     /// One loom pattern by position in the whole list.
     LoomPatternAt(u8),
     AnvilName,
+    /// The cartography table's map-name text box.
+    CartographyName,
     /// Opens or closes the recipe book.
     BookToggle,
-    /// Flips the survival recipe book between craftable-only and every recipe.
+    /// Toggles the recipe book's ingredient filter.
     RecipeFilter,
     /// Picks the inventory layout by its radio index: survival, recipe book, or
     /// the creative wide list.

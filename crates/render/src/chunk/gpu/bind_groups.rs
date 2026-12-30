@@ -226,26 +226,32 @@ pub(in crate::chunk) struct PreparedChunkTextureAssets {
 #[derive(Resource)]
 pub(in crate::chunk) struct ChunkGpuAnimationClock {
     pub(in crate::chunk) buffer: Buffer,
+    uploaded: ChunkAnimationClock,
 }
 
 pub(in crate::chunk) fn init_chunk_gpu_animation_clock(
     mut commands: Commands,
     render_device: Res<RenderDevice>,
 ) {
+    let uploaded = ChunkAnimationClock::default();
     let buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("global chunk animation clock"),
-        contents: bytemuck::bytes_of(&ChunkAnimationClock::default()),
+        contents: bytemuck::bytes_of(&uploaded),
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
     });
-    commands.insert_resource(ChunkGpuAnimationClock { buffer });
+    commands.insert_resource(ChunkGpuAnimationClock { buffer, uploaded });
 }
 
 pub(in crate::chunk) fn prepare_chunk_animation_clock(
     clock: Res<ChunkAnimationClock>,
-    gpu_clock: Res<ChunkGpuAnimationClock>,
+    mut gpu_clock: ResMut<ChunkGpuAnimationClock>,
     uploads: crate::upload_staging::FrameUploads,
 ) {
-    uploads.write(&gpu_clock.buffer, 0, bytemuck::bytes_of(&*clock));
+    let bytes = bytemuck::bytes_of(&*clock);
+    if bytemuck::bytes_of(&gpu_clock.uploaded) != bytes {
+        uploads.write(&gpu_clock.buffer, 0, bytes);
+        gpu_clock.uploaded = *clock;
+    }
 }
 
 type PreparedReplacement = (
@@ -405,12 +411,13 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
         tint_cache: None,
     };
     if pipeline.tint_cache {
-        let quad_capacity = arena.quad_capacity;
+        let quad_capacity = super::tint_cache::slots(arena.geometry_stream_capacity);
         arena.tint_cache.prepare(
             &render_device,
             quad_capacity,
             super::tint_cache::TintInputs {
                 materials: buffers.materials,
+                templates: buffers.model_templates,
                 biome_tints: buffers.biome_tints,
                 biome_tint_table: buffers.biome_tint_table,
             },
@@ -429,6 +436,7 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
         biome_tints.identity,
     );
     if pipeline.tint_cache
+        && arena.tint_cache.needs_bake_bindings(rebuilding)
         && let Some(tint_bake) = &tint_bake
     {
         let layouts = tint_bake.layouts(&pipeline_cache);
@@ -443,6 +451,8 @@ pub(in crate::chunk) fn prepare_chunk_bind_group(
                 materials: &texture_assets.material_buffer,
                 biome_records: &arena.biome_buffer,
                 biome_tints: &biome_tints.buffer,
+                templates: &texture_assets.model_template_buffer,
+                geometry: &arena.geometry_stream_buffer,
                 query_tables: &biome_tints.query_tables,
             },
         );

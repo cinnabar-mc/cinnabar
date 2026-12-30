@@ -6,6 +6,11 @@ on:
     - cron: "17 7 * * *"
   workflow_dispatch:
 
+# An overlapping run would delete the branch of the one still opening its PR.
+concurrency:
+  group: agents-block-sync
+  cancel-in-progress: false
+
 permissions:
   contents: write
   pull-requests: write

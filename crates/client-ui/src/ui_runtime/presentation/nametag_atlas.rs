@@ -14,6 +14,7 @@ use ui::{
 };
 
 mod badge;
+pub(super) use badge::badge_cell;
 mod packing;
 mod raster;
 use raster::{measure_line, rasterize_line};
@@ -92,6 +93,10 @@ pub struct NametagAtlas {
     rebuild_pending: bool,
     rebuilt_this_frame: bool,
     prepared_texts: Vec<Arc<str>>,
+    prepared_lines: Vec<AtlasLine>,
+    prepared_font: Option<assets::FontCatalogIdentity>,
+    cell_font: Option<assets::FontCatalogIdentity>,
+    prepared_seed: Option<u64>,
     prepared_badge: bool,
     /// Cleared by every change to `cells`, so the next publication advances `revision`.
     published: Option<Arc<[NametagAtlasRect]>>,
@@ -136,6 +141,23 @@ struct AtlasShelf {
 }
 
 impl NametagAtlas {
+    /// Revision of the cell packing last handed to a scene.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// A complete static packing needs no animation, retry or font refresh on a repeated scene,
+    /// including one that only fit after a rebuild.
+    pub(super) fn reusable(&self, font: &RuntimeFontCatalog) -> bool {
+        self.frame_active
+            && !self.rebuild_pending
+            && !self.rebuilt_this_frame
+            && self
+                .prepared_seed
+                .is_none_or(|seed| seed == self.animation_seed)
+            && self.prepared_font == Some(font.identity())
+    }
+
     /// Resolves the predicted budget before any records capture UVs, retrying fragmentation once.
     pub(super) fn prepare_frame<'p>(
         &mut self,
@@ -147,6 +169,25 @@ impl NametagAtlas {
     ) {
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("nametag.atlas.prepare").entered();
+        if self
+            .cell_font
+            .is_some_and(|identity| identity != font.identity())
+        {
+            self.reset();
+        }
+        self.cell_font = Some(font.identity());
+        if self.reusable(font)
+            && badge == self.prepared_badge
+            && texts.len() == self.prepared_lines.len()
+            && texts == self.prepared_texts
+            && texts == self.frame_lines
+        {
+            // The same complete order pins exactly the same cells as last frame.
+            self.frame_lines.clear();
+            self.reclamation = None;
+            self.exhausted = false;
+            return;
+        }
         if texts != self.prepared_texts || badge != self.prepared_badge {
             self.rebuilt_lines = None;
         }
@@ -164,18 +205,31 @@ impl NametagAtlas {
                 self.badge();
             }
             for text in texts {
-                self.line(text, font, layouts, pages);
+                if let Some(line) = self.line(text, font, layouts, pages) {
+                    self.prepared_lines.push(line);
+                }
             }
         }
         self.frame_lines.clear();
         self.prepared_texts.clear();
         self.prepared_texts.extend_from_slice(texts);
         self.prepared_badge = badge;
+        if self.prepared_lines.len() == texts.len() {
+            self.prepared_font = Some(font.identity());
+        } else {
+            self.prepared_lines.clear();
+        }
     }
 
-    /// Uses the UI frame's seed for same-width animated glyph substitutions.
+    /// Shares the HUD's glyph cadence even when its frame is reused.
     pub(super) fn set_animation_seed(&mut self, seed: u64) {
         self.animation_seed = seed;
+    }
+
+    /// Advances standalone atlas fixtures at the default glyph cadence.
+    #[cfg(test)]
+    pub(super) fn set_animation_time(&mut self, now_millis: u64) {
+        self.set_animation_seed(now_millis / super::frame::OBFUSCATION_STEP_MILLIS);
     }
     /// Retires cached line pixels when the active formatting colors change.
     pub(super) fn set_palette(&mut self, palette: ui::FormattingPalette) {
@@ -189,6 +243,9 @@ impl NametagAtlas {
     /// Protects all potential hits in the draw-budget prefix before reclaiming unused cells.
     /// A stable request order gets one fresh packing attempt, including late budget admissions.
     pub(super) fn begin_frame<'a>(&mut self, texts: impl Iterator<Item = &'a Arc<str>>) {
+        self.prepared_font = None;
+        self.prepared_seed = None;
+        self.prepared_lines.clear();
         if self
             .rebuilt_lines
             .as_ref()
@@ -220,7 +277,16 @@ impl NametagAtlas {
         pages: &impl Fn(usize) -> Option<GlyphPage<'p>>,
     ) -> Option<AtlasLine> {
         if self.frame_active {
+            let index = self.frame_lines.len();
             self.frame_lines.push(Arc::clone(text));
+            if self.prepared_font == Some(font.identity())
+                && self
+                    .prepared_seed
+                    .is_none_or(|seed| seed == self.animation_seed)
+                && self.prepared_texts.get(index) == Some(text)
+            {
+                return self.prepared_lines.get(index).copied();
+            }
             if self.requested.insert(Arc::clone(text)) {
                 // Rejected earlier lines can leave budget for a later, initially unpinned line.
                 self.reclamation = None;
@@ -249,6 +315,9 @@ impl NametagAtlas {
                     self.published = None;
                 }
                 cell.animation = Some(self.animation_seed);
+            }
+            if self.cells[index].animation.is_some() {
+                self.prepared_seed = Some(self.animation_seed);
             }
             return Some(self.cells[index].line);
         }
@@ -315,6 +384,9 @@ impl NametagAtlas {
         };
         self.reclamation = None;
         self.lines.insert(Arc::clone(text), self.cells.len());
+        if animated {
+            self.prepared_seed = Some(self.animation_seed);
+        }
         self.cells.push(AtlasCell {
             text: Some(Arc::clone(text)),
             line,
@@ -356,6 +428,8 @@ impl NametagAtlas {
         self.rebuilt_this_frame = false;
         self.prepared_texts.clear();
         self.prepared_badge = false;
+        self.prepared_font = None;
+        self.prepared_lines.clear();
     }
 
     /// Checks capacity for uncached lines only; callers must exclude their hits.
@@ -625,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn bold_multiline_nametag_grows_only_its_lines_plate_and_retains_reset_line_centering() {
+    fn bold_multiline_nametag_grows_the_shared_plate_and_retains_reset_line_centering() {
         let font = stem_font();
         let build = |name: &str| {
             super::super::nametags::build_nametag_scene(
@@ -639,17 +713,16 @@ mod tests {
         };
         let plain = build("AB\nA");
         let bold = build("§lAB\n§rA");
-        assert_eq!(plain.records.len(), 4);
-        assert_eq!(bold.records.len(), 4);
+        assert_eq!(plain.records.len(), 3);
+        assert_eq!(bold.records.len(), 3);
         assert_eq!(bold.records[0].rect[0], plain.records[0].rect[0] - 1.0);
         assert_eq!(bold.records[0].rect[2], plain.records[0].rect[2] + 1.0);
         assert_eq!(bold.records[0].color, plain.records[0].color);
-        assert_eq!(bold.records[1].rect, plain.records[1].rect);
-        assert_eq!(bold.records[3].rect, plain.records[3].rect);
+        assert_eq!(bold.records[2].rect, plain.records[2].rect);
         for scene in [&plain, &bold] {
             assert!(scene.records.iter().all(|record| record.depth_tested == 0));
             assert!(
-                scene.records[2..]
+                scene.records[1..]
                     .iter()
                     .all(|record| record.color == [1.0; 4])
             );

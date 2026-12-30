@@ -15,12 +15,248 @@ const NO_BOUNDS: [f64; 4] = [
     f64::NEG_INFINITY,
 ];
 
+/// Links each resident vertex to every index that references it, including shared corners.
+#[derive(Default)]
+pub(super) struct VertexUses {
+    first: Vec<u32>,
+    next: Vec<u32>,
+}
+
+/// Conservative changes to pixels and batch state for one pair of admitted publications.
+pub(super) struct Patch {
+    before: std::sync::Weak<UiRenderInput>,
+    after: std::sync::Weak<UiRenderInput>,
+    pixels: UiDamage,
+    added: UiTiles,
+    pub(super) glint: bool,
+    pub(super) glyph_uv: bool,
+    pub(super) backdrop: bool,
+}
+
+impl VertexUses {
+    /// Rebuild lazily after topology replacement.
+    pub(super) fn clear(&mut self) {
+        self.first.clear();
+    }
+
+    /// Follows only the triangles incident on changed vertices after the initial index build.
+    pub(super) fn patch(
+        &mut self,
+        old: &Arc<UiRenderInput>,
+        new: &Arc<UiRenderInput>,
+        ranges: &[Range<usize>],
+    ) -> Patch {
+        if self.first.len() != new.vertices.len() {
+            self.first.clear();
+            self.first.resize(new.vertices.len(), u32::MAX);
+            self.next.clear();
+            for (i, &v) in new.indices.iter().enumerate() {
+                self.next
+                    .push(std::mem::replace(&mut self.first[v as usize], i as u32));
+            }
+        }
+        let mut patch = Patch {
+            before: Arc::downgrade(old),
+            after: Arc::downgrade(new),
+            pixels: UiDamage::Unchanged,
+            added: UiTiles::EMPTY,
+            glint: false,
+            glyph_uv: false,
+            backdrop: false,
+        };
+        if !old.models.is_empty() || !new.models.is_empty() {
+            let all = 0..new.batches.len();
+            patch.pixels = model_damage((old, &all), (new, &all));
+        }
+        for v in ranges.iter().cloned().flatten() {
+            let mut at = self.first[v];
+            while at != u32::MAX {
+                let batch =
+                    &new.batches[new.batches.partition_point(|batch| batch.first_index <= at) - 1];
+                patch.glyph_uv |= old.vertices[v].uv != new.vertices[v].uv
+                    && new.textures.pages()[batch.texture_page as usize]
+                        .font_atlas_side()
+                        .is_some();
+                if !batch.index_count.is_multiple_of(3) {
+                    patch.pixels = UiDamage::Full;
+                    patch.glint = true;
+                    patch.backdrop = true;
+                }
+                let start = at - (at - batch.first_index) % 3;
+                if start + 3 <= batch.first_index + batch.index_count {
+                    let triangle = &new.indices[start as usize..start as usize + 3];
+                    patch.include(old, new, batch, triangle.try_into().unwrap());
+                }
+                at = self.next[at as usize];
+            }
+        }
+        patch
+    }
+}
+
+impl Patch {
+    /// Includes both footprints, as a single changed corner can move an entire triangle.
+    fn include(
+        &mut self,
+        old: &UiRenderInput,
+        new: &UiRenderInput,
+        batch: &UiRenderBatch,
+        indices: [u32; 3],
+    ) {
+        self.backdrop |= super::backdrop::is_backdrop(batch);
+        if !draws_in_layer(batch) {
+            return;
+        }
+        if batch.blend_mode != UI_BLEND_ALPHA || batch.filter_group.is_some() {
+            self.pixels = UiDamage::Full;
+            self.glint = true;
+            self.added = UiTiles::FULL;
+            return;
+        }
+        for input in [old, new] {
+            let vertices = indices.map(|i| &input.vertices[i as usize]);
+            self.glint |= vertices.iter().any(|v| v.style_flags & UI_STYLE_GLINT != 0);
+            let area = triangle_damage(input, (batch, vertices));
+            self.pixels = self.pixels.union(area);
+            if vertices
+                .iter()
+                .any(|v| v.style_flags & render_api::UI_STYLE_MODEL_VERTEX != 0)
+            {
+                self.added.mark(batch.scissor);
+            } else {
+                match area {
+                    UiDamage::Full => self.added = UiTiles::FULL,
+                    UiDamage::Rect(rect) => self.added.mark(rect),
+                    UiDamage::Unchanged => {}
+                }
+            }
+        }
+    }
+
+    /// Skipped publications and newly allocated layers must use the general damage planner.
+    pub(super) fn between(&self, old: &UiRenderInput, new: &UiRenderInput) -> Option<UiDamage> {
+        (std::ptr::eq(self.before.as_ptr(), old) && std::ptr::eq(self.after.as_ptr(), new))
+            .then_some(self.pixels)
+    }
+
+    /// A moved triangle can leave extra occupied tiles until the next full coverage pass.
+    pub(super) fn extend(&self, tiles: &mut UiTiles) {
+        for (row, extra) in tiles.0.iter_mut().zip(self.added.0) {
+            *row |= extra;
+        }
+    }
+}
+
 /// The pixels that must be restored and replayed before retaining the current publication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum UiDamage {
     Full,
     Unchanged,
     Rect(UiScissor),
+}
+
+/// One bit per 64-pixel tile, in row order. Larger views use the full mask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct UiTiles([u64; u64::BITS as usize]);
+
+impl UiTiles {
+    const SIDE: u32 = u64::BITS;
+    pub(super) const FULL: Self = Self([u64::MAX; Self::SIDE as usize]);
+    pub(super) const EMPTY: Self = Self([0; Self::SIDE as usize]);
+
+    /// Covers every alpha segment of an admitted publication, including unchanged pixels.
+    pub(super) fn coverage(input: &UiRenderInput) -> Self {
+        if input
+            .viewport_size
+            .iter()
+            .any(|&n| n > Self::SIDE * Self::SIDE)
+            || input.batches.iter().any(|batch| {
+                !batch.first_index.is_multiple_of(3)
+                    || !batch.index_count.is_multiple_of(3)
+                    || super::filter::filtered(batch)
+                    || super::backdrop::is_backdrop(batch)
+            })
+        {
+            return Self::FULL;
+        }
+        let mut tiles = Self::EMPTY;
+        for batch in input.batches.iter() {
+            if !draws_in_layer(batch) || batch.blend_mode == render_model::UI_BLEND_INVERT {
+                continue;
+            }
+            for vertices in batch_triangles(input, batch) {
+                // The scissor bounds every pose, so palette-only updates keep the same mask.
+                let posed = vertices
+                    .iter()
+                    .any(|v| v.style_flags & render_api::UI_STYLE_MODEL_VERTEX != 0);
+                let rect = if posed {
+                    batch.scissor
+                } else {
+                    match projected_damage(input, batch, vertices) {
+                        UiDamage::Full => return Self::FULL,
+                        UiDamage::Unchanged => continue,
+                        UiDamage::Rect(rect) => rect,
+                    }
+                };
+                if rect.x == 0 && rect.y == 0 && [rect.width, rect.height] == input.viewport_size {
+                    return Self::FULL;
+                }
+                tiles.mark(rect);
+                if rect == batch.scissor {
+                    break;
+                }
+            }
+        }
+        tiles
+    }
+
+    /// Marks a nonempty half-open rectangle, clipping model bounds at the grid edges.
+    pub(super) fn mark(&mut self, rect: UiScissor) {
+        let first = rect.x / Self::SIDE;
+        let top = rect.y / Self::SIDE;
+        if first >= Self::SIDE || top >= Self::SIDE {
+            return;
+        }
+        let last = (rect.x.saturating_add(rect.width - 1) / Self::SIDE).min(Self::SIDE - 1);
+        let bottom = (rect.y.saturating_add(rect.height - 1) / Self::SIDE).min(Self::SIDE - 1);
+        let bits = (u64::MAX << first) & (u64::MAX >> (Self::SIDE - 1 - last));
+        for row in &mut self.0[top as usize..=bottom as usize] {
+            *row |= bits.to_le();
+        }
+    }
+
+    /// The uniform mask is followed by one four-byte instance per horizontal run.
+    /// Alternating bits produce the maximum of 32 runs on each of 64 rows.
+    pub(super) const BUFFER_BYTES: u64 = size_of::<Self>() as u64
+        + (Self::SIDE * (Self::SIDE / 2)) as u64 * size_of::<[u8; 4]>() as u64;
+
+    /// Converts occupied tiles into nonoverlapping half-open spans on coverage changes only.
+    pub(super) fn sparse_spans(&self, extent: [u32; 2]) -> Option<Vec<[u8; 4]>> {
+        let [cols, rows] = extent.map(|n| n.div_ceil(Self::SIDE));
+        if cols == 0 || rows == 0 || cols > Self::SIDE || rows > Self::SIDE {
+            return None;
+        }
+        let occupied = self.0.iter().map(|row| row.count_ones()).sum::<u32>();
+        if occupied * 100 > cols * rows * 35 {
+            return None;
+        }
+        let mut spans = Vec::with_capacity(occupied as usize);
+        for (y, row) in self.0[..rows as usize].iter().enumerate() {
+            let mut bits = u64::from_le(*row) & (u64::MAX >> (Self::SIDE - cols));
+            while bits != 0 {
+                let start = bits.trailing_zeros();
+                let end = start + (bits >> start).trailing_ones();
+                spans.push([start as u8, end as u8, y as u8, 0]);
+                bits &= u64::MAX.checked_shl(end).unwrap_or_default();
+            }
+        }
+        Some(spans)
+    }
+
+    /// Pairs of rows form the composite uniform's 16-byte vectors.
+    pub(super) fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.0)
+    }
 }
 
 impl UiDamage {
@@ -228,15 +464,20 @@ fn triangles<'a>(
     input.batches[segment.clone()]
         .iter()
         .filter(|batch| draws_in_layer(batch))
-        .flat_map(move |batch| {
-            let start = batch.first_index as usize;
-            let indices = &input.indices[start..start + batch.index_count as usize];
-            indices
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(move |triangle| (batch, triangle.map(|index| &input.vertices[index as usize])))
-        })
+        .flat_map(move |batch| batch_triangles(input, batch).map(move |vertices| (batch, vertices)))
+}
+
+/// Complete triangles in a batch whose index and vertex ranges passed admission.
+fn batch_triangles<'a>(
+    input: &'a UiRenderInput,
+    batch: &UiRenderBatch,
+) -> impl DoubleEndedIterator<Item = [&'a UiRenderVertex; 3]> + Clone {
+    let start = batch.first_index as usize;
+    input.indices[start..start + batch.index_count as usize]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(move |triangle| triangle.map(|index| &input.vertices[index as usize]))
 }
 
 /// Whether two triangles draw the same pixels, wherever their buffers place them.
@@ -269,6 +510,15 @@ fn triangle_damage(input: &UiRenderInput, (batch, vertices): Triangle<'_>) -> Ui
             None => UiDamage::Full,
         };
     }
+    projected_damage(input, batch, vertices)
+}
+
+/// Coverage of screen-space vertices without a model palette.
+fn projected_damage(
+    input: &UiRenderInput,
+    batch: &UiRenderBatch,
+    vertices: [&UiRenderVertex; 3],
+) -> UiDamage {
     let mut bounds = NO_BOUNDS;
     for vertex in vertices {
         if !supported_vertex(vertex, input.viewport_size) {
@@ -415,9 +665,8 @@ fn supported(input: &UiRenderInput, segment: &Range<usize>) -> bool {
             || !batch.index_count.is_multiple_of(3)
             || batch.texture_page as usize >= input.textures.pages().len()
             || (segment.contains(&index)
-                && batch.world_projection == 0
-                && batch.blend_mode != UI_BLEND_ALPHA
-                && !super::backdrop::is_backdrop(batch))
+                && draws_in_layer(batch)
+                && (batch.blend_mode != UI_BLEND_ALPHA || batch.filter_group.is_some()))
             || batch.depth_test > 1
             || batch.depth_write > 1
             || ((batch.depth_test != 0 || batch.depth_write != 0)
@@ -485,14 +734,13 @@ fn changed_vertices(
     );
     let mut changed = 0..0;
     for (chunk, (old, new)) in old.chunks(CHUNK).zip(new.chunks(CHUNK)).enumerate() {
-        if !all_supported(new, viewport) {
+        let equal = bytemuck::cast_slice::<_, u8>(old) == bytemuck::cast_slice::<_, u8>(new);
+        // Uncertified inputs can share invalid coordinates, even in byte-identical runs.
+        if !all_supported(new, viewport) || (!equal && !all_supported(old, viewport)) {
             return None;
         }
-        if bytemuck::cast_slice::<_, u8>(old) == bytemuck::cast_slice::<_, u8>(new) {
+        if equal {
             continue;
-        }
-        if !all_supported(old, viewport) {
-            return None;
         }
         let start = drawn.start + chunk * CHUNK;
         if changed.is_empty() {

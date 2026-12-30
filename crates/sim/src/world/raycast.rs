@@ -159,22 +159,35 @@ impl<'a> PaletteWorld<'a> {
         let halo = self.registry.selection_ray_halo();
         let inspection_limit = inspection_limit(ray, halo)?;
         let mut state = TraversalState::new(origin, direction, max_distance)?;
+        let eyes = state.cell;
         let mut inspected = InspectedCells::new(ray, halo);
         let mut inspected_count = 0_usize;
         let mut reads = RayReads::new(expected_identity);
         let mut best: Option<Candidate> = None;
-
+        let mut inspect = |cell, best: &mut Option<Candidate>| {
+            inspected.visit(self, &mut reads, cell, [0; 3], |block, section, reads| {
+                inspected_count = inspected_count
+                    .checked_add(1)
+                    .ok_or(WorldQueryError::RayInspectionLimitExceeded)?;
+                if inspected_count > inspection_limit {
+                    return Err(WorldQueryError::RayInspectionLimitExceeded);
+                }
+                if block == eyes
+                    && let Some(liquid) = self.liquid_around_eyes(block, section.blocks, ray)
+                {
+                    if best
+                        .as_ref()
+                        .is_none_or(|previous| candidate_precedes(&liquid, previous))
+                    {
+                        *best = Some(liquid);
+                    }
+                    return Ok(());
+                }
+                self.inspect_block(block, section, (ray, direction), reads, best)
+            })
+        };
         loop {
-            self.inspect_halo(
-                state.cell,
-                (ray, direction),
-                &mut inspected,
-                &mut inspected_count,
-                inspection_limit,
-                &mut reads,
-                &mut best,
-            )?;
-
+            inspect(state.cell, &mut best)?;
             let next = state.next_crossing();
             if best
                 .as_ref()
@@ -185,15 +198,7 @@ impl<'a> PaletteWorld<'a> {
                 break;
             }
             for tied_cell in state.advance(next)? {
-                self.inspect_halo(
-                    tied_cell,
-                    (ray, direction),
-                    &mut inspected,
-                    &mut inspected_count,
-                    inspection_limit,
-                    &mut reads,
-                    &mut best,
-                )?;
+                inspect(tied_cell, &mut best)?;
             }
         }
 
@@ -216,55 +221,62 @@ impl<'a> PaletteWorld<'a> {
         }))
     }
 
-    /// Inspects the cells within the registry's halo of `cell` that this ray has not met yet.
-    #[allow(clippy::too_many_arguments)]
-    fn inspect_halo(
+    /// The hit of a liquid pick whose ray starts inside a liquid: that cell, however deep its
+    /// liquid flows and whatever lies behind it, at the face the look leaves it through.
+    fn liquid_around_eyes(
         &self,
-        cell: [i32; 3],
-        trace: (FloatRay, Vec3),
-        inspected: &mut InspectedCells,
-        inspected_count: &mut usize,
-        inspection_limit: usize,
-        reads: &mut RayReads<'a, '_>,
-        best: &mut Option<Candidate>,
-    ) -> Result<(), WorldQueryError> {
-        let halo = self.registry.selection_ray_halo();
-        let [x_met, y_met, z_met] = inspected.enter(cell);
-        for x in halo[0].0..=halo[0].1 {
-            for y in halo[1].0..=halo[1].1 {
-                let row_met = x_met.contains(&x) && y_met.contains(&y);
-                let mut z = halo[2].0;
-                while z <= halo[2].1 {
-                    if row_met && z_met.contains(&z) {
-                        z = z_met.end;
-                        continue;
-                    }
-                    let block = checked_offset(cell, [x, y, z])?;
-                    if inspected.insert(block) {
-                        *inspected_count = inspected_count
-                            .checked_add(1)
-                            .ok_or(WorldQueryError::RayInspectionLimitExceeded)?;
-                        if *inspected_count > inspection_limit {
-                            return Err(WorldQueryError::RayInspectionLimitExceeded);
-                        }
-                        self.inspect_block(block, trace, reads, best)?;
-                    }
-                    z += 1;
-                }
-            }
+        block: [i32; 3],
+        section: Option<&world::SubChunk>,
+        ray: FloatRay,
+    ) -> Option<Candidate> {
+        let runtime_id = BlockLayers::new(section, block, self.registry.air_runtime_id)
+            .iter()
+            .find(|runtime_id| {
+                self.registry.physics(*runtime_id).is_some_and(|physics| {
+                    physics.pick_rule == assets::block_shapes::PickRule::LiquidSource
+                })
+            })?;
+        self.liquid_sensitive
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if !self.pick_context.liquids {
+            return None;
         }
-        Ok(())
+        let [x, y, z] = block.map(f64::from);
+        let offset = Vec3::new(x, y, z);
+        let cell = Aabb::new(offset, offset + Vec3::ONE);
+        if !strictly_inside(ray.point(0.0), cell) {
+            return None;
+        }
+        let hit = cell.clip_segment_point(ray.point(0.0), ray.point(1.0), false)?;
+        let face = (0..3).find_map(|axis| {
+            if hit[axis] == cell.max[axis] {
+                Some(max_face(axis))
+            } else {
+                (hit[axis] == cell.min[axis]).then(|| min_face(axis))
+            }
+        })?;
+        Some(Candidate {
+            block_pos: block,
+            face,
+            hit_local: hit - offset,
+            hit_world: hit,
+            runtime_id,
+            distance: ray.distance(hit),
+            fraction: 0.0,
+            shape_index: 0,
+            overlay: None,
+        })
     }
 
     /// Offers the ray's hits on one block's pickable layers and overlays as candidates.
     fn inspect_block(
         &self,
         block: [i32; 3],
+        section: reads::RaySection<'a>,
         (ray, direction): (FloatRay, Vec3),
         reads: &mut RayReads<'a, '_>,
         best: &mut Option<Candidate>,
     ) -> Result<(), WorldQueryError> {
-        let section = reads.section(self, block)?;
         // Bedrock's ordinary pick reads only the cell's primary block; extra
         // blocks join only a liquid pick. A plant left in the extra layer under
         // air therefore stays untargetable, and the ray reaches what is behind.
@@ -301,7 +313,7 @@ impl<'a> PaletteWorld<'a> {
                     )?;
                     self.primary_runtime_id(neighbour)
                 })?,
-                None => self.block_collision_shapes(
+                None => self.block_fallback_pick_shapes(
                     block,
                     physics,
                     Aabb::new(offset, offset + Vec3::ONE),
@@ -824,8 +836,8 @@ impl TraversalState {
     ) -> Result<impl Iterator<Item = [i32; 3]>, WorldQueryError> {
         let mut axes = [0; 3];
         let mut count = 0;
-        for axis in 0..3 {
-            if simultaneous_crossing(self.next[axis], crossing) {
+        for (axis, &next) in self.next.iter().enumerate() {
+            if simultaneous_crossing(next, crossing) {
                 axes[count] = axis;
                 count += 1;
             }
@@ -854,3 +866,5 @@ impl TraversalState {
 
 #[cfg(test)]
 mod shared_reads_tests;
+#[cfg(test)]
+pub(super) use {inspected::CELL_VISITS, shared_reads_tests::trace_without_sharing};

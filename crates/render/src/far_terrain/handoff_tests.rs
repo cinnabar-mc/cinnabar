@@ -526,8 +526,15 @@ fn pipelines_write_only_the_depth_they_need() {
     let gpu = FarTerrainGpu::new(&device);
     let source = crate::shader_source::standalone(include_str!("../far_terrain.wesl"), &[]);
     let module = naga::front::wgsl::parse_str(&source).expect("far terrain shader parses");
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap();
     for pass in [
         FarPass::Steady,
+        FarPass::Solid,
         FarPass::Fading,
         FarPass::Translucent { gamma: false },
         FarPass::Translucent { gamma: true },
@@ -548,11 +555,15 @@ fn pipelines_write_only_the_depth_they_need() {
         assert_eq!(depth.depth_write_enabled, Some(!blends), "{pass:?}");
         assert_eq!(depth.depth_compare, Some(CompareFunction::GreaterEqual));
         let name = fragment.entry_point.unwrap();
-        let entry = module
+        let (index, entry) = module
             .entry_points
             .iter()
-            .find(|entry| entry.name == name)
+            .enumerate()
+            .find(|(_, entry)| entry.name == name)
             .expect("pipeline entry point");
+        if pass == FarPass::Solid {
+            assert!(!info.get_entry_point(index).may_kill);
+        }
         let output = entry.function.result.as_ref().expect("fragment output");
         let is_depth = |binding: Option<&naga::Binding>| {
             matches!(
@@ -568,4 +579,96 @@ fn pipelines_write_only_the_depth_they_need() {
             );
         assert_eq!(writes_depth, pass == FarPass::Fading);
     }
+}
+
+#[test]
+fn solid_tiles_are_nearest_first_and_exclude_unranked_fades_and_coarse_masks() {
+    let (device, queue) = device(16);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let keys = [5, 0, -2].map(|x| TileKey { level: 0, x, z: 0 });
+    let tiles = meshes(keys);
+    assert!(gpu.apply_tiles(&device, &queue, &tiles));
+    let mut steady = gpu.draws.clone();
+    let mut solid = Vec::new();
+    gpu.split_solid(&mut steady, &mut solid, Vec3::ZERO);
+    assert!(steady.is_empty());
+    assert_eq!(
+        solid.iter().map(|d| d.key).collect::<Vec<_>>(),
+        [keys[1], keys[2], keys[0]]
+    );
+    gpu.resident.get_mut(&keys[1]).unwrap().settled = false;
+    let mut steady = gpu.draws.clone();
+    solid.clear();
+    gpu.split_solid(&mut steady, &mut solid, Vec3::ZERO);
+    assert_eq!(steady.len(), 1);
+    assert_eq!(steady[0].key, keys[1]);
+    let mask = NearMask::around([0, 0], 8, 2, []);
+    let coarse = TileKey {
+        level: 1,
+        ..keys[1]
+    };
+    assert!(!views::vertex_mask_suffices(coarse, Some(&mask)));
+    assert!(!views::vertex_mask_suffices(coarse, None));
+    assert!(views::vertex_mask_suffices(
+        TileKey { x: -3, ..coarse },
+        Some(&mask)
+    ));
+    assert!(views::vertex_mask_suffices(keys[1], Some(&mask)));
+}
+
+/// Unrelated resident terrain adds no column-sized allocation to an empty handoff.
+#[test]
+fn lod_fade_cost_is_independent_of_unrelated_coverage() {
+    let measure = |unrelated: i32| {
+        let (device, queue) = device(16);
+        let mut gpu = FarTerrainGpu::new(&device);
+        let mut tiles = meshes((1..=unrelated).map(|x| TileKey {
+            level: LEVEL_COUNT - 1,
+            x,
+            z: 0,
+        }));
+        let old = TileKey {
+            level: 0,
+            x: 0,
+            z: 0,
+        };
+        tiles.extend(meshes([old]));
+        populate(&mut gpu, &device, &queue, &tiles);
+        tiles.pop();
+        gpu.set_empty_coverage(Some(&old.columns().collect()));
+        assert!(gpu.apply_tiles_at(&device, &queue, &tiles, Some(START)));
+        gpu.advance_handoffs(&device, &queue, at(1));
+        let before = test_alloc::thread_allocated_bytes();
+        gpu.advance_handoffs(&device, &queue, at(2));
+        test_alloc::thread_allocated_bytes() - before
+    };
+    let (alone, crowded) = (measure(0), measure(6));
+    assert!(crowded <= alone + 1024);
+}
+
+/// A quantized step changes one presentation byte per column and leaves RGB alone.
+#[test]
+fn lod_fade_uploads_only_presentation() {
+    let (device, queue) = device(4);
+    let mut gpu = FarTerrainGpu::new(&device);
+    let old = TileKey {
+        level: 0,
+        x: 0,
+        z: 0,
+    };
+    populate(&mut gpu, &device, &queue, &meshes([old]));
+    let fading = |gpu: &FarTerrainGpu| {
+        let mut draws = Vec::new();
+        gpu.batch_draws(|_| true, &mut draws, None);
+        assert_eq!(draws.len(), 1);
+        draws[0].fading
+    };
+    assert!(!fading(&gpu));
+    gpu.set_empty_coverage(Some(&old.columns().collect()));
+    assert!(gpu.apply_tiles_at(&device, &queue, &[], Some(START)));
+    let (_, writes) = render_scene::runtime_profile_uploads::measure(|| {
+        gpu.advance_handoffs(&device, &queue, at(1));
+    });
+    assert!(fading(&gpu));
+    assert_eq!(writes, (1, old.columns().count() as u64));
 }

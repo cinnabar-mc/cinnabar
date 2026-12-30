@@ -49,6 +49,7 @@ fn server_reconciliation_leaves_riptide_release_facing_to_the_input() {
     };
     let mut runtime = world.resource_mut::<ItemUseRuntime>();
     assert!(runtime.observe_riptide_release(
+        protocol::ItemUseHand::Mainhand,
         tick,
         false,
         Some(gameplay::item_use::RiptideUse {
@@ -78,7 +79,11 @@ fn release_and_select(world: &mut World, release: bool) {
 }
 
 /// Runs one complete desktop batch through the production ordered pre-physics adapter.
-fn ordered_frame(world: &mut World, events: semantic_input::DesktopEvents, mouse_buttons: Vec<u8>) {
+pub(super) fn ordered_frame(
+    world: &mut World,
+    events: semantic_input::DesktopEvents,
+    mouse_buttons: Vec<u8>,
+) {
     let snapshot = world
         .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
         .route_and_finalize(semantic_input::DeviceFrame {
@@ -119,6 +124,7 @@ fn observed_release() -> (World, client_session::CapturedPackets) {
         world
             .resource_mut::<ItemUseRuntime>()
             .observe_riptide_release(
+                protocol::ItemUseHand::Mainhand,
                 edge.tick,
                 false,
                 Some(gameplay::item_use::RiptideUse {
@@ -210,6 +216,81 @@ fn ordered_riptide_observed_release_precedes_later_selection() {
             .selected_slot,
         2,
         "the next announcement coalesces both later selections"
+    );
+}
+
+/// A mod's slot change waits for the captured release, then applies before later edges.
+#[test]
+fn ordered_riptide_observed_release_precedes_a_mod_selection() {
+    let (mut world, mut captured) = observed_release();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    let selected = |world: &World| {
+        world
+            .resource::<client_state::PlayerRuntime>()
+            .selected_hotbar_slot()
+    };
+    world
+        .run_system_cached_with(crate::modding::inventory::apply_selection, 2)
+        .unwrap();
+    ordered_frame(&mut world, Default::default(), Vec::new());
+    assert_eq!(selected(&world), Some(0));
+    assert!(world.resource::<ItemUseRuntime>().is_using());
+
+    tick(&mut world);
+    world
+        .run_system_cached(crate::item_use::prepare_item_release)
+        .unwrap();
+    assert!(world.resource::<MovementTicker>().has_held_release());
+    flush_and_acknowledge(&mut world);
+    captured.drain();
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    let release = captured.drain();
+    assert_eq!(release.len(), 1);
+    assert!(
+        protocol::test_support::transactions::observe_transaction(&release[0])
+            .unwrap()
+            .release()
+            .is_some()
+    );
+    assert_eq!(selected(&world), Some(2));
+    assert!(tick(&mut world).processed.spin_started);
+}
+
+/// A menu ends a mod's waiting slot change, so it cannot apply once the release is gone.
+#[test]
+fn ordered_riptide_observed_release_drops_a_mod_selection_when_a_menu_opens() {
+    let (mut world, mut captured) = observed_release();
+    world.init_resource::<crate::modding::inventory::DeferredSelection>();
+    world
+        .run_system_cached_with(crate::modding::inventory::apply_selection, 2)
+        .unwrap();
+    for menu in [true, false] {
+        world
+            .resource_mut::<client_state::ScreenFocus>()
+            .menu_visible = menu;
+        ordered_frame(&mut world, Default::default(), Vec::new());
+    }
+    tick(&mut world);
+    world
+        .run_system_cached(crate::item_use::prepare_item_release)
+        .unwrap();
+    flush_and_acknowledge(&mut world);
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    captured.drain();
+    ordered_frame(&mut world, Default::default(), Vec::new());
+    assert!(!crate::ordered_interactions::release_pending(
+        world.resource::<ItemUseRuntime>(),
+        world.resource::<MovementTicker>(),
+    ));
+    assert_eq!(
+        world
+            .resource::<client_state::PlayerRuntime>()
+            .selected_hotbar_slot(),
+        Some(0)
     );
 }
 

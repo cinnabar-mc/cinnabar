@@ -10,9 +10,8 @@ use std::time::Instant;
 #[derive(Debug)]
 pub(super) struct MenuDisplay {
     pub(super) gui_scale_preference: Option<u8>,
-    pub(super) gui_scale_offset: i8,
-    pub(super) gui_scale_display_offset: i8,
-    pub(super) gui_scale_choices: Vec<ui::DesktopGuiScaleChoice>,
+    pub(super) gui_scale: ui::GuiScaleModifier,
+    pub(super) desktop_scale: Option<ui::DesktopGuiScale>,
     pub(super) fullscreen: bool,
     pub(super) fullscreen_change: Option<bool>,
     pub(super) video_settings_writer: Option<writer::Writer>,
@@ -22,6 +21,16 @@ pub(super) struct MenuDisplay {
 }
 
 impl MenuRuntime {
+    /// Whether the active window offers Reflex in Video settings.
+    pub fn reflex_available(&self) -> bool {
+        self.preferences.settings.renderer.reflex_available
+    }
+
+    /// Keeps capability changes separate from the saved choice.
+    pub fn set_reflex_available(&mut self, available: bool) {
+        self.preferences.settings.renderer.reflex_available = available;
+    }
+
     /// Publishes whether the driver or display holds frames at the refresh rate with VSync off.
     pub fn set_held_at_refresh(&mut self, held: bool) {
         self.display.vsync.held_at_refresh = held;
@@ -37,10 +46,30 @@ impl MenuRuntime {
 /// Run after the fullscreen and GUI adapters so the stored tuple is the applied
 /// mode plus the raw modifier. A viewport clamp never changes the saved value.
 pub fn persist_video_settings(mut menu: ResMut<MenuRuntime>) {
-    if menu.external.is_some() || menu.preferences.transfer.saving() {
+    if menu.external.is_some() || menu.preferences.transfer.saving() || menu.settings_slider_held()
+    {
         return;
     }
     sync_video_settings(&mut menu);
+}
+
+/// Submits and drains pending video preferences during orderly shutdown, even while a drag is held.
+pub(super) fn flush_video_settings(menu: &mut MenuRuntime) -> std::io::Result<()> {
+    if menu.external.is_some() || menu.preferences.transfer.saving() {
+        return Ok(());
+    }
+    let settings = menu.video_preferences();
+    let result = if let Some(mut writer) = menu.display.video_settings_writer.take() {
+        writer.submit(settings).and_then(|()| writer.finish())
+    } else if settings != menu.display.last_saved_video_settings {
+        save(&menu.layout.user_config_root, settings).map_err(|error| format!("{error:#}"))
+    } else {
+        return Ok(());
+    };
+    result.map_err(|error| std::io::Error::other(format!("video settings: {error}")))?;
+    menu.display.last_saved_video_settings = settings;
+    menu.display.failed_video_settings_save = None;
+    Ok(())
 }
 
 /// Also queues edits that overtook a confirmed import during the last frame.

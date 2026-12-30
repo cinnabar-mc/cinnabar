@@ -1,6 +1,6 @@
 use super::*;
 
-/// Bounds local proof work before falling back to the complete search.
+/// Bounds local proof work before an exact search is handed to the worker.
 pub(super) const CAMERA_PROOF_BUDGET: usize = 64;
 
 #[derive(Clone, Copy)]
@@ -9,24 +9,28 @@ struct ProbeNode {
     state: u8,
 }
 
+/// An unrestricted traversal closed over every new seed covers all paths from the new camera.
+pub(super) fn covered_seeds(
+    camera: SubChunkKey,
+    grid: &ConnectivityGrid,
+    scratch: &CaveVisibilityScratch,
+) -> Option<u8> {
+    let seeds = touched_faces(grid.get(&camera)?.bits()) as u8;
+    let required = REACHED | seeds;
+    (incremental::reached_state(camera, grid, scratch) & required == required).then_some(seeds)
+}
+
 /// The new camera's exits must already be reached; its probe must recover all old camera exits.
 /// These two inclusions prove that the complete reachable sets are equal.
 pub(super) fn same_region(
     camera: SubChunkKey,
+    seeds: u8,
     grid: &ConnectivityGrid,
     scratch: &mut CaveVisibilityScratch,
 ) -> bool {
     let Some(previous) = scratch.camera else {
         return false;
     };
-    let Some(bits) = grid.get(&camera).map(|value| value.bits()) else {
-        return false;
-    };
-    let seeds = touched_faces(bits) as u8;
-    let required = REACHED | seeds;
-    if incremental::reached_state(camera, grid, scratch) & required != required {
-        return false;
-    }
     let Some(previous_bits) = grid.get(&previous).map(|value| value.bits()) else {
         return false;
     };
@@ -37,7 +41,7 @@ pub(super) fn same_region(
         state: 0,
     }; CAMERA_PROOF_BUDGET + 1];
     let mut queue = [(0_usize, 0_u8); CAMERA_PROOF_BUDGET + 1];
-    nodes[0].state = required;
+    nodes[0].state = REACHED | seeds;
     queue[0] = (0, seeds);
     let (mut count, mut head, mut tail) = (1, 0, 1);
     while head < tail {

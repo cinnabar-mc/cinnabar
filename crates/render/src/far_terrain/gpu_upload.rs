@@ -25,7 +25,6 @@ impl TileUpload<'_> {
                 mesh,
                 self.slot,
                 self.quads.as_ref().expect("reserved quads"),
-                &presentation,
             );
         })?;
         self.gpu.resident.insert(
@@ -37,6 +36,7 @@ impl TileUpload<'_> {
                 visible: false,
                 presentation,
                 ranked: false,
+                settled: true,
             },
         );
         Ok(())

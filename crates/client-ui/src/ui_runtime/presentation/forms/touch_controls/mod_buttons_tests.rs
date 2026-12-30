@@ -76,3 +76,22 @@ fn taps_resolve_to_presented_owners_and_ids() {
     assert_eq!(presentation.take_mod_touch_taps(), [(2, "b".to_owned())]);
     assert!(presentation.take_mod_touch_taps().is_empty());
 }
+
+#[test]
+fn named_elements_keep_mod_buttons_visible_and_interactive_after_layout_changes() {
+    use ui::mod_hud::{HiddenElements, VanillaElement::TouchControls};
+
+    let mut presentation = crate::test_support::mini_engine_presentation();
+    presentation.enable_touch_controls(true);
+    presentation
+        .mod_ui_mut()
+        .set_hidden_hud_elements(HiddenElements::from_elements([TouchControls]));
+    let buttons = [button("a", "Menu"), button("b", "Open")];
+    for count in [1, 2, 2, 0] {
+        presentation.set_mod_touch_buttons(buttons[..count].iter().map(|button| (1, button)));
+        assert_eq!(widest_text(&mut presentation) > 0, count > 0);
+        let hits = &presentation.screens.touch.frame.as_ref().unwrap().hits;
+        assert_eq!(hits.len(), count);
+        assert!(hits.iter().all(|hit| is_mod_button(&hit.key)));
+    }
+}

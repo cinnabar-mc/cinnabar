@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -32,10 +33,12 @@ type sessionConn struct {
 
 	terminalDelivered atomic.Bool // a complete terminal frame reached the local transport
 	transferWritten   func()      // when set, runs once a Transfer message reached the local transport
+	server            string      // address of the upstream server; empty makes every transfer ask for trust
 
-	writeMu sync.Mutex
-	pending []byte // the Batch frame being formed, kind byte included
-	ended   bool   // a terminal message was written
+	writeMu  sync.Mutex
+	pending  []byte // the Batch frame being formed, kind byte included
+	overflow []byte // remaining packets once the reusable prefix is full
+	ended    bool   // a terminal message was written
 
 	trace       *latencytrace.Trace // nil unless tracing; the rest are guarded by writeMu
 	traceConn   int64
@@ -146,9 +149,10 @@ func (session *sessionConn) WritePacketRaw(data []byte) error {
 			session.observeItemRegistry(data)
 		case packet.IDTransfer:
 			if transfer, ok := decodeSessionPacket(session.serverPool, data, 0, false).(*packet.Transfer); ok {
-				if _, err := transferAddress(transfer.Address, transfer.Port); err == nil {
+				if address, err := transferAddress(transfer.Address, transfer.Port); err == nil {
 					err := session.endLocked(bridgecontract.SessionKindTransfer, sessionTransfer{
 						Address: transfer.Address, Port: transfer.Port, ReloadWorld: transfer.ReloadWorld,
+						Loopback: isLoopbackTransfer(session.server, address),
 					})
 					if err == errSessionEnded && session.transferWritten != nil {
 						session.transferWritten()
@@ -161,12 +165,30 @@ func (session *sessionConn) WritePacketRaw(data []byte) error {
 	if len(session.pending) == 0 {
 		session.pending = append(session.pending, bridgecontract.SessionKindBatch)
 	}
-	session.pending = appendSessionBatchPacket(session.pending, data)
+	if session.needsOverflow(data) {
+		session.overflow = appendSessionBatchPacket(session.overflow, data)
+	} else {
+		session.pending = appendSessionBatchPacket(session.pending, data)
+	}
 	if session.trace != nil {
 		id, _ := sessionPacketID(data)
 		session.traceIDs = append(session.traceIDs, id)
 	}
 	return nil
+}
+
+// needsOverflow keeps the first packet in the main buffer and subsequent packets
+// in wire order without growing a full reusable buffer to copy its contents.
+func (session *sessionConn) needsOverflow(data []byte) bool {
+	if len(session.overflow) > 0 {
+		return true
+	}
+	remaining := bridgecontract.SessionPackChunkBytes - len(session.pending) - len(data)
+	if len(session.pending) == 1 || remaining >= binary.MaxVarintLen64 {
+		return false
+	}
+	var prefix [binary.MaxVarintLen64]byte
+	return remaining < binary.PutUvarint(prefix[:], uint64(len(data)))
 }
 
 // traceBatchRead stamps the forming batch with when its upstream batch was read and decoded.
@@ -243,7 +265,8 @@ func (session *sessionConn) flushLocked() error {
 	if session.trace != nil {
 		began = session.trace.Now()
 	}
-	_, err := session.conn.Write(session.pending)
+	_, err := session.conn.WriteParts(session.pending, session.overflow)
+	session.overflow = nil
 	if session.trace != nil {
 		if err == nil { // a failed write never reached the client
 			session.traceFrames++
@@ -251,11 +274,16 @@ func (session *sessionConn) flushLocked() error {
 		}
 		session.traceIDs, session.traceRead = session.traceIDs[:0], 0
 	}
-	// Write has returned, so the buffer is reused unless one large batch grew it.
-	if cap(session.pending) > bridgecontract.SessionPackChunkBytes {
-		session.pending = nil
-	} else {
+	const limit = bridgecontract.SessionPackChunkBytes
+	switch {
+	case cap(session.pending) <= limit:
 		session.pending = session.pending[:0]
+	case err == nil && len(session.pending) <= limit:
+		// Only append's spare capacity crossed the limit. Give the next batch room
+		// to grow without retaining the oversized backing array.
+		session.pending = make([]byte, 0, limit)
+	default:
+		session.pending = nil
 	}
 	return err
 }

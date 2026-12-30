@@ -14,10 +14,7 @@ use {
 fn compact_hand_uploads_both_pose_endpoints_with_four_storage_buffers() {
     use bevy::ecs::system::RunSystemOnce;
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
-        required_limits: wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 4,
-            ..Default::default()
-        },
+        required_limits: crate::device_settings::with_storage_buffer_limit(Default::default(), 4),
         ..Default::default()
     });
     let mut world = World::new();
@@ -64,10 +61,7 @@ fn compact_hand_uploads_both_pose_endpoints_with_four_storage_buffers() {
 fn changed_pose_under_a_reused_revision_uploads() {
     use bevy::ecs::system::RunSystemOnce;
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
-        required_limits: wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 4,
-            ..Default::default()
-        },
+        required_limits: crate::device_settings::with_storage_buffer_limit(Default::default(), 4),
         ..Default::default()
     });
     let mut world = World::new();
@@ -99,10 +93,7 @@ fn changed_pose_under_a_reused_revision_uploads() {
 fn scene_only_publications_keep_unchanged_pose_streams() {
     use bevy::ecs::system::RunSystemOnce;
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
-        required_limits: wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 4,
-            ..Default::default()
-        },
+        required_limits: crate::device_settings::with_storage_buffer_limit(Default::default(), 4),
         ..Default::default()
     });
     let mut world = World::new();
@@ -197,7 +188,12 @@ fn reshaped_hand_glint_reuploads_shared_pixels_and_retains_unchanged_shapes() {
             height,
             rgba8: Arc::clone(&pixels),
         }));
-        upload_glint(&mut gpu, &device, &queue, scene.frame().unwrap());
+        assert!(upload_glint(
+            &mut gpu,
+            &device,
+            &queue,
+            scene.frame().unwrap()
+        ));
         let texture = &gpu.glint.as_ref().unwrap()._texture;
         let size = [texture.width(), texture.height()];
         assert_eq!(size, [u32::from(width), u32::from(height)]);
@@ -229,7 +225,7 @@ fn oversized_hand_glint_is_fitted_and_unchanged_uploads_are_retained() {
         rgba8: Arc::clone(&pixels),
     }));
     let frame = scene.frame().unwrap();
-    upload_glint(&mut gpu, &device, &queue, frame);
+    assert!(upload_glint(&mut gpu, &device, &queue, frame));
     let glint = gpu.glint.as_ref().unwrap();
     assert_eq!(
         [glint._texture.width(), glint._texture.height()],
@@ -238,7 +234,7 @@ fn oversized_hand_glint_is_fitted_and_unchanged_uploads_are_retained() {
     assert!(Arc::ptr_eq(glint.pixels.as_ref().unwrap(), &pixels));
     let id = glint._texture.id();
     let allocations = test_alloc::thread_allocations();
-    upload_glint(&mut gpu, &device, &queue, frame);
+    assert!(upload_glint(&mut gpu, &device, &queue, frame));
     assert_eq!(test_alloc::thread_allocations() - allocations, 0);
     assert_eq!(gpu.glint.as_ref().unwrap()._texture.id(), id);
 }
@@ -321,6 +317,70 @@ fn recurring_hand_pose_updates_allocate_no_gpu_staging_buffers() {
             initial_buffers,
             "a changed hand pose must not allocate another Metal staging buffer"
         );
+    }
+}
+
+/// Failed artwork must not pair a new pose with stale pixels in either hand pass.
+#[test]
+fn failed_artwork_deactivates_the_rig_until_a_complete_retry() {
+    use bevy::ecs::system::RunSystemOnce;
+    for label in [
+        "first-person rig skin",
+        "first-person item atlas",
+        "first-person item glint",
+    ] {
+        let (mut app, _) = crate::queue_review_support::app();
+        let world = app.world_mut();
+        world.run_system_once(init_gpu).unwrap();
+        let mut scene = HandRigScene::default();
+        let publish = |scene: &mut HandRigScene, value: u8| {
+            let pixels = vec![value; render_model::STANDARD_SKIN_BYTES].into();
+            assert!(scene.publish(single_instance_frame(), pixels, light(), 1.2, value.into()));
+            scene.set_item_atlases([
+                Some(HandItemAtlas {
+                    animation: None,
+                    width: 1,
+                    height: 1,
+                    layers: 1,
+                    rgba8: vec![value; 4].into(),
+                }),
+                None,
+            ]);
+            scene.set_item_glint(Some(render_model::EquipmentRaster {
+                width: 1,
+                height: 1,
+                rgba8: vec![value; 4].into(),
+            }));
+        };
+        publish(&mut scene, 1);
+        world.insert_resource(scene);
+        world.run_system_once(prepare).unwrap();
+        let view = |gpu: &HandRigGpu| match label {
+            "first-person rig skin" => gpu.skin.as_ref().unwrap().view.id(),
+            "first-person item atlas" => gpu.atlases[0].as_ref().unwrap().view.id(),
+            _ => gpu.glint.as_ref().unwrap().view.id(),
+        };
+        let old = view(world.resource::<HandRigGpu>());
+        publish(&mut world.resource_mut::<HandRigScene>(), 2);
+        {
+            let _failure = crate::gpu_allocation::inject(move |site, _| site == label);
+            world.run_system_once(prepare).unwrap();
+        }
+        let gpu = world.resource::<HandRigGpu>();
+        assert_eq!(gpu.publication, None, "{label}");
+        assert_eq!(gpu.instance_count, 0);
+        assert!(gpu.bind_group.is_none());
+        assert_eq!(view(gpu), old);
+        assert!(shaderpack_source::shaderpack_hand(world).is_none());
+        world.run_system_once(prepare).unwrap();
+        let gpu = world.resource::<HandRigGpu>();
+        assert_eq!(
+            gpu.publication,
+            world.resource::<HandRigScene>().publication()
+        );
+        assert_eq!(gpu.instance_count, 1);
+        assert!(gpu.bind_group.is_some());
+        assert_ne!(view(gpu), old);
     }
 }
 
@@ -505,6 +565,7 @@ fn publish_rejects_an_empty_rig_and_clears_a_prior_frame() {
 #[test]
 fn item_atlas_is_kept_only_when_its_pixel_count_matches_and_a_frame_is_active() {
     let atlas = |bytes: usize| HandItemAtlas {
+        animation: None,
         width: 2,
         height: 2,
         layers: 2,
@@ -524,6 +585,7 @@ fn item_atlas_is_kept_only_when_its_pixel_count_matches_and_a_frame_is_active() 
     assert!(scene.frame().unwrap().item_atlases[1].is_none());
     scene.set_item_atlases([
         Some(HandItemAtlas {
+            animation: None,
             width: u16::MAX,
             height: u16::MAX,
             layers: u32::MAX,
@@ -592,19 +654,26 @@ fn pose_updates_reuse_their_buffers() {
     let off_pixels: render_model::PagePixels = vec![127; 48].into();
     scene.set_item_atlases([
         Some(HandItemAtlas {
+            animation: None,
             width: 2,
             height: 2,
             layers: 1,
             rgba8: main_pixels.clone(),
         }),
         Some(HandItemAtlas {
+            animation: None,
             width: 4,
             height: 1,
             layers: 3,
             rgba8: off_pixels.clone(),
         }),
     ]);
-    upload_atlas(&mut gpu, &device, &queue, scene.frame().unwrap());
+    assert!(upload_atlas(
+        &mut gpu,
+        &device,
+        &queue,
+        scene.frame().unwrap()
+    ));
     assert_eq!(gpu.atlases[0].as_ref().unwrap().size, [2, 2, 1]);
     assert_eq!(gpu.atlases[1].as_ref().unwrap().size, [4, 1, 3]);
     assert!(gpu.atlases[1].as_ref().unwrap().pixels.ptr_eq(&off_pixels));
@@ -614,7 +683,7 @@ fn pose_updates_reuse_their_buffers() {
     for light in [light().with_java_lighting(Mat4::IDENTITY), light()] {
         let previous = gpu.atlases[0].as_ref().unwrap()._texture.id();
         frame.light = light;
-        upload_atlas(&mut gpu, &device, &queue, frame);
+        assert!(upload_atlas(&mut gpu, &device, &queue, frame));
         let atlas = gpu.atlases[0].as_ref().unwrap();
         assert_ne!(atlas._texture.id(), previous);
         assert_eq!(
@@ -622,7 +691,7 @@ fn pose_updates_reuse_their_buffers() {
             bindings::hand_artwork_format(&light)
         );
         let uploaded = atlas._texture.id();
-        upload_atlas(&mut gpu, &device, &queue, frame);
+        assert!(upload_atlas(&mut gpu, &device, &queue, frame));
         assert_eq!(gpu.atlases[0].as_ref().unwrap()._texture.id(), uploaded);
     }
 
@@ -631,7 +700,7 @@ fn pose_updates_reuse_their_buffers() {
     for light in [light().with_java_lighting(Mat4::IDENTITY), light()] {
         let previous = gpu.atlases[0].as_ref().unwrap()._texture.id();
         frame.light = light;
-        upload_atlas(&mut gpu, &device, &queue, frame);
+        assert!(upload_atlas(&mut gpu, &device, &queue, frame));
         let atlas = gpu.atlases[0].as_ref().unwrap();
         assert_ne!(atlas._texture.id(), previous);
         assert_eq!(
@@ -639,38 +708,51 @@ fn pose_updates_reuse_their_buffers() {
             bindings::hand_artwork_format(&light)
         );
         let uploaded = atlas._texture.id();
-        upload_atlas(&mut gpu, &device, &queue, frame);
+        assert!(upload_atlas(&mut gpu, &device, &queue, frame));
         assert_eq!(gpu.atlases[0].as_ref().unwrap()._texture.id(), uploaded);
     }
 
     // The same pixel allocation with new dimensions is not the same texture.
     scene.set_item_atlases([
         Some(HandItemAtlas {
+            animation: None,
             width: 1,
             height: 4,
             layers: 1,
             rgba8: main_pixels,
         }),
         Some(HandItemAtlas {
+            animation: None,
             width: 4,
             height: 1,
             layers: 3,
             rgba8: off_pixels.clone(),
         }),
     ]);
-    upload_atlas(&mut gpu, &device, &queue, scene.frame().unwrap());
+    assert!(upload_atlas(
+        &mut gpu,
+        &device,
+        &queue,
+        scene.frame().unwrap()
+    ));
     assert_eq!(gpu.atlases[0].as_ref().unwrap().size, [1, 4, 1]);
     assert_eq!(gpu.atlases[1].as_ref().unwrap().size, [4, 1, 3]);
     scene.set_item_atlases([
         None,
         Some(HandItemAtlas {
+            animation: None,
             width: 4,
             height: 1,
             layers: 3,
             rgba8: off_pixels,
         }),
     ]);
-    upload_atlas(&mut gpu, &device, &queue, scene.frame().unwrap());
+    assert!(upload_atlas(
+        &mut gpu,
+        &device,
+        &queue,
+        scene.frame().unwrap()
+    ));
     assert!(gpu.atlases[0].is_none());
     assert!(gpu.atlases[1].is_some());
 }
@@ -690,13 +772,14 @@ fn switching_back_to_a_held_item_reuses_its_texture() {
     assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 1));
     let mut hold = |gpu: &mut HandRigGpu, pixels: Option<&Arc<[u8]>>, width: u16| {
         let atlas = pixels.map(|pixels| HandItemAtlas {
+            animation: None,
             width,
             height: (pixels.len() / 4 / usize::from(width)) as u16,
             layers: 1,
             rgba8: Arc::clone(pixels).into(),
         });
         scene.set_item_atlases([atlas, None]);
-        upload_atlas(gpu, &device, &queue, scene.frame().unwrap());
+        assert!(upload_atlas(gpu, &device, &queue, scene.frame().unwrap()));
         gpu.atlases[0].as_ref().map(|atlas| atlas._texture.id())
     };
     let layer = |value: u8| Arc::<[u8]>::from(vec![value; 16]);
@@ -740,6 +823,7 @@ fn review_render_hand_atlas_rejects_device_dimension_and_layer_limits() {
     for (width, layer_count) in [(wide, 1), (1, layers)] {
         scene.set_item_atlases([
             Some(HandItemAtlas {
+                animation: None,
                 width,
                 height: 1,
                 layers: layer_count,
@@ -747,7 +831,12 @@ fn review_render_hand_atlas_rejects_device_dimension_and_layer_limits() {
             }),
             None,
         ]);
-        upload_atlas(&mut gpu, &device, &queue, scene.frame().unwrap());
+        assert!(upload_atlas(
+            &mut gpu,
+            &device,
+            &queue,
+            scene.frame().unwrap()
+        ));
         assert!(gpu.atlases[0].is_none());
     }
 }
@@ -767,14 +856,14 @@ fn native_skin_hand_uploads_match_source_dimensions_and_reuse_textures() {
         let mut scene = HandRigScene::default();
         assert!(scene.publish(single_instance_frame(), pixels, light(), 1.2, 7));
         let frame = scene.frame().unwrap();
-        upload_skin(&mut gpu, &device, &queue, frame);
+        assert!(upload_skin(&mut gpu, &device, &queue, frame));
         let texture = &gpu.skin.as_ref().unwrap()._texture;
         assert_eq!(
             (texture.width(), texture.height()),
             (side as u32, side as u32)
         );
         let id = texture.id();
-        upload_skin(&mut gpu, &device, &queue, frame);
+        assert!(upload_skin(&mut gpu, &device, &queue, frame));
         assert_eq!(gpu.skin.as_ref().unwrap()._texture.id(), id);
         assert!(!HandRigScene::accepts_skin_and_fov(
             &vec![0; side * side * 4 - 1].into(),
@@ -784,11 +873,11 @@ fn native_skin_hand_uploads_match_source_dimensions_and_reuse_textures() {
     let mut scene = HandRigScene::default();
     assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 1));
     let frame = &mut scene.frame().unwrap().clone();
-    upload_skin(&mut gpu, &device, &queue, frame);
+    assert!(upload_skin(&mut gpu, &device, &queue, frame));
     for light in [light().with_java_lighting(Mat4::IDENTITY), light()] {
         let previous = gpu.skin.as_ref().unwrap()._texture.id();
         frame.light = light;
-        upload_skin(&mut gpu, &device, &queue, frame);
+        assert!(upload_skin(&mut gpu, &device, &queue, frame));
         let skin = gpu.skin.as_ref().unwrap();
         assert_ne!(skin._texture.id(), previous);
         assert_eq!(
@@ -796,7 +885,7 @@ fn native_skin_hand_uploads_match_source_dimensions_and_reuse_textures() {
             bindings::hand_artwork_format(&light)
         );
         let uploaded = skin._texture.id();
-        upload_skin(&mut gpu, &device, &queue, frame);
+        assert!(upload_skin(&mut gpu, &device, &queue, frame));
         assert_eq!(gpu.skin.as_ref().unwrap()._texture.id(), uploaded);
     }
 }
@@ -804,8 +893,8 @@ fn native_skin_hand_uploads_match_source_dimensions_and_reuse_textures() {
 #[test]
 fn animated_hand_pipeline_matches_every_scene_sample_count_and_format() {
     for samples in [1, 2, 4, 8] {
-        for hdr in [false, true] {
-            let descriptor = specialized_pipeline(hand_rig_layout(), samples, hdr, false);
+        for format in render_scene::SCENE_FORMATS {
+            let descriptor = specialized_pipeline(hand_rig_layout(), samples, format, false);
             assert_eq!(descriptor.multisample.count, samples);
             assert_eq!(
                 descriptor.depth_stencil.unwrap().format,
@@ -816,11 +905,7 @@ fn animated_hand_pipeline_matches_every_scene_sample_count_and_format() {
                     .as_ref()
                     .unwrap()
                     .format,
-                if hdr {
-                    render_scene::SCENE_HDR_FORMAT
-                } else {
-                    render_scene::SCENE_COLOR_FORMAT
-                }
+                format
             );
         }
     }
@@ -842,6 +927,7 @@ fn hand_artwork_allows_raw_views_only_while_a_pack_draws() {
     assert!(scene.publish(single_instance_frame(), skin(), light(), 1.2, 1));
     scene.set_item_atlases([
         Some(HandItemAtlas {
+            animation: None,
             width: 2,
             height: 2,
             layers: 1,
@@ -852,9 +938,9 @@ fn hand_artwork_allows_raw_views_only_while_a_pack_draws() {
     for pack in [false, true, false] {
         gpu.raw_views = ArtworkRawViews(pack);
         let frame = scene.frame().unwrap();
-        upload_skin(&mut gpu, &device, &queue, frame);
-        upload_atlas(&mut gpu, &device, &queue, frame);
-        upload_glint(&mut gpu, &device, &queue, frame);
+        assert!(upload_skin(&mut gpu, &device, &queue, frame));
+        assert!(upload_atlas(&mut gpu, &device, &queue, frame));
+        assert!(upload_glint(&mut gpu, &device, &queue, frame));
         let textures = [
             &gpu.skin.as_ref().unwrap()._texture,
             &gpu.atlases[0].as_ref().unwrap()._texture,
@@ -886,25 +972,84 @@ fn bedrock_sdr_hands_use_gamma_blending_independently_of_java_and_hdr() {
     }
     let mut entries = std::array::from_fn(|_| None);
     let mut created = 0;
-    for encoded in [false, true, false, true] {
-        let id = memoized_pipeline(&mut entries, 1, false, encoded, || {
-            created += 1;
-            created
-        })
-        .unwrap();
-        assert_eq!(id, if encoded { 2 } else { 1 });
-        let descriptor = specialized_pipeline(hand_rig_layout(), 1, false, encoded);
-        assert_eq!(
-            descriptor.fragment.unwrap().targets[0]
-                .as_ref()
-                .unwrap()
-                .format,
-            if encoded {
-                TextureFormat::Rgba8Unorm
-            } else {
-                render_scene::SCENE_COLOR_FORMAT
+    for samples in [1, 2] {
+        for format in render_scene::SCENE_FORMATS
+            .into_iter()
+            .filter(TextureFormat::has_srgb_suffix)
+        {
+            let first = created + 1;
+            for encoded in [false, true, false, true] {
+                let id = memoized_pipeline(&mut entries, samples, format, encoded, || {
+                    created += 1;
+                    created
+                })
+                .unwrap();
+                assert_eq!(id, first + u32::from(encoded));
+                let descriptor = specialized_pipeline(hand_rig_layout(), samples, format, encoded);
+                assert_eq!(descriptor.multisample.count, samples);
+                assert_eq!(
+                    descriptor.fragment.unwrap().targets[0]
+                        .as_ref()
+                        .unwrap()
+                        .format,
+                    if encoded {
+                        format.remove_srgb_suffix()
+                    } else {
+                        format
+                    }
+                );
             }
-        );
+        }
     }
-    assert_eq!(created, 2);
+    assert_eq!(created, 8);
+}
+
+#[test]
+fn only_opaque_or_cutout_hands_admit_a_linear_final_resolve() {
+    let mut world = World::new();
+    let formats = [
+        render_scene::SCENE_COLOR_FORMAT,
+        render_scene::SCENE_BGRA_FORMAT,
+    ];
+    for format in formats {
+        assert!(node::permits_direct(&world, 2, format));
+    }
+    let mut foil = ActorGpuInstance::default();
+    foil.glint[5] = 1.;
+    for (instance, allowed) in [
+        (ActorGpuInstance::default(), true),
+        (
+            ActorGpuInstance {
+                texture_layer: HAND_ITEM_LAYER_FLAG | HAND_CUTOUT_LAYER_FLAG,
+                ..default()
+            },
+            true,
+        ),
+        (
+            ActorGpuInstance {
+                texture_layer: HAND_ITEM_LAYER_FLAG | HAND_BLEND_LAYER_FLAG,
+                ..default()
+            },
+            false,
+        ),
+        (
+            ActorGpuInstance {
+                material: assets::EntityRenderMaterial::Glint as u32,
+                ..default()
+            },
+            false,
+        ),
+        (foil, false),
+    ] {
+        let mut rig = single_instance_frame();
+        rig.instances = Arc::from([ActorGpuInstance::default(), instance]);
+        let mut scene = HandRigScene::default();
+        assert!(scene.publish(rig, skin(), light(), 1.2, 1));
+        world.insert_resource(scene);
+        for samples in [1, 2] {
+            for format in formats {
+                assert_eq!(node::permits_direct(&world, samples, format), allowed);
+            }
+        }
+    }
 }

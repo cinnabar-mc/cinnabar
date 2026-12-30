@@ -30,6 +30,15 @@ pub const fn pack_equipment_rig_id(geometry_index: u32) -> EntityRigId {
     equipment_rig_id(assets::PACK_EQUIPMENT_INDEX_BASE + geometry_index)
 }
 
+/// Offset, inside the vanilla and the pack equipment ranges, of models cut at the dance joints.
+const FOLDED_EQUIPMENT_ID_OFFSET: u32 = 0x0800_0000;
+
+/// Rig id of the render-only version of equipment `rig` that bends with a dancing body.
+#[must_use]
+pub const fn folded_equipment_rig_id(rig: EntityRigId) -> EntityRigId {
+    EntityRigId(rig.0 + FOLDED_EQUIPMENT_ID_OFFSET)
+}
+
 /// Offset, inside the vanilla and the pack entity ranges, of render-controller layer geometry.
 const LAYER_GEOMETRY_ID_OFFSET: u32 = 0x2000_0000;
 

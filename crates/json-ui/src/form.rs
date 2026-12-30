@@ -165,6 +165,16 @@ pub struct FormRender {
     pub root_panel: Option<RectOut>,
 }
 
+impl FormRender {
+    /// A tooltip can depend on a pointer follower outside the culled tree.
+    pub fn same_layout(&self, last: &ViewState, next: &ViewState) -> bool {
+        let tracks = self.report.tracks_pointer
+            || (last.pointer != next.pointer
+                && self.hits.iter().any(|hit| hit.widget.tooltip.is_some()));
+        last.same_geometry(next, tracks)
+    }
+}
+
 /// The `server_form_factory` id the screen controller selects for a model; a
 /// modal form opens the popup instead.
 pub fn form_factory_id(model: &FormModel) -> Option<&'static str> {
@@ -210,6 +220,19 @@ pub fn form_context(model: &FormModel, base: &Context) -> Context {
         );
     }
     context
+}
+
+/// Changes a modal's `context` and `data` to the popup's one-button layout, whose only button is
+/// vanilla's middle one, labelled `label`. For the launcher's own notices: a server's modal form
+/// always shows both buttons.
+pub fn single_button_modal(context: Context, data: &mut DataSource, label: &str) -> Context {
+    data.set_global(
+        Binding::ModalMiddleButtonText.as_str(),
+        Scalar::Text(label.to_owned()),
+    );
+    context
+        .with_flag(Variable::TwoButtonsVisible.key(), false)
+        .with_flag(Variable::SingleButtonVisible.key(), true)
 }
 
 const PACK_TEXTURE_FS: &str = "InUserPackage";
@@ -558,7 +581,7 @@ impl ControlLibrary for CatalogLibrary<'_> {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> std::collections::BTreeMap<String, serde_json::Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<ResolvedControl> {
         self.bounded(crate::resolve::MAX_NODES)
             .resolve_with(reference, key, vars)
@@ -596,13 +619,11 @@ impl ControlLibrary for BoundedCatalogLibrary<'_> {
         &self,
         reference: &ControlRef,
         _key: &str,
-        vars: &dyn Fn() -> std::collections::BTreeMap<String, serde_json::Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<ResolvedControl> {
-        let mut context = self.library.context.clone();
-        for (name, value) in vars() {
-            context = context.with_var(name.trim_start_matches('$'), value);
-        }
-        self.resolve_in(reference, &context.root_env(self.library.catalog))
+        let mut root = self.library.context.root_env(self.library.catalog);
+        vars().install(&mut root);
+        self.resolve_in(reference, &root)
     }
 }
 
@@ -655,14 +676,14 @@ pub struct CachedLibrary<'a> {
 
 impl ControlLibrary for CachedLibrary<'_> {
     fn resolve(&self, reference: &ControlRef) -> Option<ResolvedControl> {
-        self.resolve_with(reference, "", &std::collections::BTreeMap::new)
+        self.resolve_with(reference, "", &crate::FactoryVars::default)
     }
 
     fn resolve_with(
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> std::collections::BTreeMap<String, serde_json::Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<ResolvedControl> {
         self.resolve_shared(reference, key, vars)
             .map(Arc::unwrap_or_clone)
@@ -672,7 +693,7 @@ impl ControlLibrary for CachedLibrary<'_> {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> std::collections::BTreeMap<String, serde_json::Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<Arc<ResolvedControl>> {
         let cache_key = (reference.clone(), key.to_owned());
         let library = self.library.bounded(self.cache.node_limit());
@@ -689,13 +710,11 @@ impl ControlLibrary for CachedLibrary<'_> {
         let vars = vars();
         // A null `$var` reads as unset rather than masking a global, which a
         // scope over the shared root cannot express.
-        let resolved = if vars.values().any(serde_json::Value::is_null) {
+        let resolved = if vars.values.values().any(serde_json::Value::is_null) {
             library.resolve_with(reference, key, &|| vars.clone())
         } else {
             let mut root = memo.root.child();
-            for (name, value) in vars {
-                root.set(name.trim_start_matches('$'), value);
-            }
+            vars.install(&mut root);
             library.resolve_in(reference, &root.settle())
         }
         .map(Arc::new);
@@ -730,29 +749,7 @@ pub fn bind_form_over(
     components: &crate::Components,
     templates: &mut FormTemplates,
 ) -> Option<ResolvedControl> {
-    // Each element takes at least one node. Dropdown options take none until shown.
-    let elements = match model {
-        FormModel::Action(form) => form.elements.len(),
-        FormModel::Custom(form) => form.elements.len(),
-        FormModel::Modal(_) => 0,
-    };
-    if elements > crate::resolve::MAX_NODES {
-        return None;
-    }
-    let template = templates.get(model, catalog, context);
-    let root = template.root.as_ref()?;
-    let mut data = form_data_source(model, &template.context);
-    data.set_components(components.clone());
-    if let Some(id) = template.factory_id {
-        data.set_factory_id(id);
-    }
-    let library = CachedLibrary {
-        library: CatalogLibrary {
-            catalog,
-            context: &template.context,
-        },
-        cache: &template.prototypes,
-    };
+    let (root, data, library) = templates.inputs(model, catalog, context, components)?;
     let mut state = BindState::new();
     let (bound, _) = bind_stateful(root, &data, &library, &mut state);
     (!state.node_budget_exceeded).then_some(bound)
@@ -827,8 +824,19 @@ pub fn render_bound_gated(
     state: &ViewState,
     measures: &mut MeasureCache,
 ) -> FormRender {
-    let neutral = state.layout_part();
-    lay_out_and_emit(bound, root_size, env, &neutral, Some((measures, true)))
+    render_bound_interactive(bound, root_size, env, &state.layout_part(), measures)
+}
+
+/// Gated draws with hits for the current view. Reuse requires both
+/// [`FormRender::same_layout`] and [`FormRender::same_hit_state`].
+pub fn render_bound_interactive(
+    bound: ResolvedControl,
+    root_size: [f64; 2],
+    env: &LayoutEnv,
+    state: &ViewState,
+    measures: &mut MeasureCache,
+) -> FormRender {
+    lay_out_and_emit(bound, root_size, env, state, Some((measures, true)))
 }
 
 /// Lay out, emit, and collect input for a bound tree.

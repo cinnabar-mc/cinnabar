@@ -30,6 +30,17 @@ impl CollisionRegistry {
             return false;
         };
         block.door = Some(state);
+        block.include_offset_halo(&mut self.offset_halo);
+        true
+    }
+
+    /// Marks a block whose box stretches with the lid of the shulker box actor in its cell.
+    /// Returns whether the id is registered.
+    pub fn set_shulker_box(&mut self, runtime_id: u32) -> bool {
+        let Some(block) = Arc::make_mut(&mut self.blocks).get_mut(runtime_id) else {
+            return false;
+        };
+        block.shulker_box = true;
         true
     }
 }
@@ -89,6 +100,9 @@ impl PaletteWorld<'_> {
                     .moving_block_collision(position)
                     .map_or(Cow::Borrowed(&[][..]), |shape| Cow::Owned(vec![shape])));
             }
+            if let Some(stretched) = self.stretched_shulker_box(position, physics) {
+                return Ok(Cow::Owned(vec![stretched]));
+            }
             return Ok(Cow::Borrowed(&physics.shapes));
         };
         let offset = Vec3::new(position[0] as f64, position[1] as f64, position[2] as f64);
@@ -102,6 +116,45 @@ impl PaletteWorld<'_> {
             self.resolved_door_shape(position, physics)?
                 .expect("door physics has one resolved shape"),
         ]))
+    }
+
+    /// Resolves fallback pick geometry for blocks without compiled selection shapes.
+    ///
+    /// Shulker boxes keep their closed cube for picks even while their collision box stretches.
+    pub(super) fn block_fallback_pick_shapes<'a>(
+        &self,
+        position: [i32; 3],
+        physics: &'a BlockPhysics,
+        query: Aabb,
+    ) -> Result<Cow<'a, [Aabb]>, WorldQueryError> {
+        if physics.shulker_box {
+            return Ok(Cow::Borrowed(&physics.shapes));
+        }
+        self.block_collision_shapes(position, physics, query)
+    }
+
+    /// The box of the shulker box at `position` while its lid reaches out of the cell. `None`
+    /// unless `physics` is that of the cell's primary block: the actor can outlive a predicted
+    /// break, and water shares its cell.
+    fn stretched_shulker_box(&self, position: [i32; 3], physics: &BlockPhysics) -> Option<Aabb> {
+        if !physics.shulker_box {
+            return None;
+        }
+        let [x, y, z] = position;
+        let key = world::BlockEntityKey::new(self.dimension, x, y, z);
+        let lid = self.store.shulker_lid_on(key, self.tick())?;
+        let primary = self.primary_runtime_id(position).ok()?;
+        if !std::ptr::eq(self.registry.physics(primary)?, physics) {
+            return None;
+        }
+        let reach = f64::from(lid.reach_at(self.tick()));
+        let direction = lid.direction()?.map(f64::from);
+        let mut stretched = Aabb::new(Vec3::ZERO, Vec3::ONE);
+        for (axis, step) in direction.into_iter().enumerate() {
+            stretched.min[axis] += step.min(0.0) * reach;
+            stretched.max[axis] += step.max(0.0) * reach;
+        }
+        Some(stretched)
     }
 
     /// Resolves the paired door plane on the stack for frequent visibility queries.

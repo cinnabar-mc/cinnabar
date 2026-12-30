@@ -24,8 +24,16 @@ pub(super) struct FullDetail {
     ordered_columns: BTreeSet<ChunkKey>,
     /// Membership eligibility and unfinished refresh work during interrupted restoration.
     checkpoint: Option<DetailCheckpoint>,
+    /// Columns promoted while too new for the checkpoint. They count as near terrain, and their
+    /// air can join the cave graph, only once it clears.
+    late_members: BTreeSet<ChunkKey>,
     /// Near-drawn columns past the band, still meshed until far terrain covers them.
     handoffs: BTreeMap<ChunkKey, Handoff>,
+    /// Every handoff, plus withdrawn columns until the renderer has given up their meshes, which
+    /// it still draws while they fade, and returning ones until it has their new meshes.
+    leaving: crate::culling::KeptColumns,
+    /// The radius changed and its scan has not visited every column yet.
+    limit_changing: bool,
     scan: Option<DetailScan>,
     /// The first limit must also visit columns that were drawn without one.
     scan_residents: bool,
@@ -59,6 +67,13 @@ struct Handoff {
 }
 
 impl FullDetail {
+    /// Starts over, keeping only what the renderer still draws. Returns the rest to be dropped.
+    fn restart(&mut self) -> Self {
+        let mut retired = std::mem::take(self);
+        self.leaving = std::mem::take(&mut retired.leaving);
+        retired
+    }
+
     /// Adds membership and its resumable scan index together.
     fn insert_column(&mut self, column: ChunkKey) {
         if self.columns.insert(column) {
@@ -119,7 +134,7 @@ impl WorldStream {
             && !self.full_detail.scan_residents
             && self.full_detail.scan.is_none()
         {
-            let retired = std::mem::take(&mut self.full_detail);
+            let retired = self.full_detail.restart();
             if !retired.columns.is_empty() || !retired.handoffs.is_empty() {
                 workers::detach(move || drop(retired));
             }
@@ -137,6 +152,9 @@ impl WorldStream {
         self.full_detail.demotion_cursor = None;
         self.full_detail.scan_residents |= radius.is_none() || self.full_detail.radius.is_none();
         self.full_detail.radius = radius;
+        self.full_detail.limit_changing = true;
+        self.bump_connectivity_generation();
+        self.reserve_connectivity_for_view();
         self.full_detail.centre = None;
         self.full_detail.scan = None;
         if !self.budget.between_frames_service {
@@ -150,6 +168,52 @@ impl WorldStream {
         self.full_detail.radius
     }
 
+    /// Whether a changed radius is still being applied, so columns await promotion or withdrawal.
+    pub(super) const fn full_detail_limit_changing(&self) -> bool {
+        self.full_detail.limit_changing
+    }
+
+    /// Columns the renderer may still draw on their way out of near terrain.
+    pub(super) const fn leaving_columns(&self) -> &crate::culling::KeptColumns {
+        &self.full_detail.leaving
+    }
+
+    /// Every section height of a dimension, loaded or not.
+    fn section_heights(&self, dimension: i32) -> std::ops::Range<i32> {
+        self.dimension_range(dimension).map_or(0..0, |range| {
+            let base = range.base_sub_chunk_y;
+            base..base.saturating_add(i32::try_from(range.sub_chunk_count).unwrap_or(i32::MAX))
+        })
+    }
+
+    /// Starts or ends the protection of a column on its way out of near terrain.
+    fn set_leaving(&mut self, column: ChunkKey, leaving: bool) {
+        let changed = if leaving {
+            let heights = self.section_heights(column.dimension);
+            self.full_detail.leaving.insert(column, heights)
+        } else {
+            self.full_detail.leaving.remove(column)
+        };
+        if changed {
+            self.bump_connectivity_generation();
+        }
+    }
+
+    /// Ends a column's protection once it is not handing over and the renderer has acknowledged
+    /// all it was sent: removals, which it applies only after the meshes have faded, or the new
+    /// meshes of a column that came back.
+    pub(super) fn settle_leaving_column(&mut self, column: ChunkKey) {
+        if self.full_detail.leaving.contains(column)
+            && !self.full_detail.handoffs.contains_key(&column)
+            && self
+                .section_heights(column.dimension)
+                .map(|y| SubChunkKey::from_chunk(column, y))
+                .all(|key| self.mesh.revisions.dirty(key).is_none())
+        {
+            self.set_leaving(column, false);
+        }
+    }
+
     /// True when `column` is meshed and uploaded; every column is without a radius.
     pub(super) fn wants_mesh(&self, column: ChunkKey) -> bool {
         self.full_detail
@@ -158,6 +222,11 @@ impl WorldStream {
 
     /// Light is solved one column past full detail, so edge meshes sample current light.
     pub(super) fn wants_light(&self, column: ChunkKey) -> bool {
+        self.borders_full_detail(column)
+    }
+
+    /// True within or beside full detail, leaving out columns on their way out of it.
+    pub(super) fn borders_full_detail(&self, column: ChunkKey) -> bool {
         self.full_detail.radius.is_none()
             || (-1..=1).any(|dx| {
                 (-1..=1).any(|dz| {
@@ -267,6 +336,7 @@ impl WorldStream {
                                 self.promote_full_detail_column(column);
                             } else {
                                 self.full_detail.insert_column(column);
+                                self.connect_air_around(column);
                             }
                         } else {
                             let (_, last) = disk.row(column.x).expect("a kept column has a row");
@@ -294,16 +364,26 @@ impl WorldStream {
                     if needs_refresh {
                         self.refresh_full_detail_column(column);
                         self.full_detail.handoffs.remove(&column);
+                        self.settle_leaving_column(column);
                     }
+                    self.connect_air(column);
                     self.full_detail.insert_column(column);
                 }
+            } else if self.full_detail.radius.is_some()
+                && let Some(column) = self.full_detail.late_members.pop_first()
+            {
+                // Without a radius the scan has just connected every column as it went.
+                self.connect_air_around(column);
             } else if let Some(column) = scan.entering.as_mut().and_then(Iterator::next) {
                 if !self.full_detail.columns.contains(&column) {
                     self.promote_full_detail_column(column);
                 }
             } else {
+                if std::mem::take(&mut self.full_detail.limit_changing) {
+                    self.bump_connectivity_generation();
+                }
                 if self.full_detail.radius.is_none() {
-                    let retired = std::mem::take(&mut self.full_detail);
+                    let retired = self.full_detail.restart();
                     workers::detach(move || drop(retired));
                     self.full_detail.centre = Some(centre);
                 }
@@ -351,6 +431,11 @@ impl WorldStream {
         self.full_detail.insert_column(column);
         self.full_detail.handoffs.remove(&column);
         self.refresh_full_detail_column(column);
+        self.settle_leaving_column(column);
+        self.connect_air_around(column);
+        if !self.wants_mesh(column) {
+            self.full_detail.late_members.insert(column);
+        }
         for neighbour in unlit {
             if !self.wants_mesh(neighbour) {
                 let keys: Vec<_> = self.residency.resident.column(neighbour).copied().collect();
@@ -361,7 +446,7 @@ impl WorldStream {
         }
     }
 
-    /// Relights and remeshes every section a column already holds.
+    /// Relights every section a column already holds and remeshes those not yet published as air.
     fn refresh_full_detail_column(&mut self, column: ChunkKey) {
         let keys: Vec<SubChunkKey> = self
             .residency
@@ -370,7 +455,9 @@ impl WorldStream {
             .chain(self.residency.known_air.column(column))
             .copied()
             .collect();
-        self.mark_changed_sources(keys, Instant::now());
+        self.mark_unchanged_sources(keys, Instant::now());
+        // Removals queued while the column was far may still await credit.
+        self.prioritize_air_column(column);
         self.note_near_drawn(column);
     }
 
@@ -381,6 +468,8 @@ impl WorldStream {
         if self.column_has_published_mesh(column) {
             let handoff = self.pending_handoff();
             self.full_detail.handoffs.insert(column, handoff);
+            self.connect_air_around(column);
+            self.set_leaving(column, true);
             self.note_far_column_complete(column);
         } else {
             self.withdraw_full_detail_column(column);
@@ -412,6 +501,7 @@ impl WorldStream {
         for key in keys {
             self.mark_dirty_exact_ungated(key, now, false);
         }
+        self.release_connectivity(column);
         if self.residency.loaded_columns.contains(&column) {
             self.note_far_column_complete(column);
         }
@@ -501,18 +591,29 @@ impl WorldStream {
     }
 
     /// Drops handoffs and checkpoint membership that a replacement resident cannot inherit.
-    pub(super) fn forget_full_detail_columns(&mut self, columns: &BTreeSet<ChunkKey>) {
+    /// Returns the columns that held near terrain, whose borders may leave the cave graph.
+    pub(super) fn forget_full_detail_columns(
+        &mut self,
+        columns: &BTreeSet<ChunkKey>,
+    ) -> Vec<ChunkKey> {
+        let limited = self.full_detail.radius.is_some();
+        let near = columns
+            .iter()
+            .filter(|column| limited && self.wants_mesh(**column))
+            .copied()
+            .collect();
         for column in columns {
             self.full_detail.handoffs.remove(column);
             if self.full_detail.checkpoint.is_some() {
                 self.full_detail.remove_column(*column);
             }
         }
+        near
     }
 }
 
 /// The column and its eight neighbours.
-fn neighbourhood(column: ChunkKey) -> impl Iterator<Item = ChunkKey> {
+pub(super) fn neighbourhood(column: ChunkKey) -> impl Iterator<Item = ChunkKey> {
     (-1..=1).flat_map(move |dx| {
         (-1..=1).map(move |dz| {
             ChunkKey::new(

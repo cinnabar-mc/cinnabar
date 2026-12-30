@@ -41,6 +41,25 @@ pub fn recipe_book_icons(
     sources: BookIconSources,
     icon: impl Fn(&protocol::NetworkItemStack) -> Option<IconRef>,
 ) -> std::sync::Arc<[Option<IconRef>]> {
+    if player_runtime.facts.player_game_mode() == Some(protocol::PlayerGameMode::Creative)
+        && !ui_screens::furnace_book::active(player_runtime)
+        && let Some(matches) =
+            crate::ui_runtime::inventory_actions::visible_creative_entries(player_runtime, runtime)
+                .identity()
+    {
+        return runtime.recipe_book_icons.lock().unwrap().creative_icons(
+            matches,
+            &runtime.screen_state().creative_expanded,
+            sources,
+            || {
+                recipe_book_entries(player_runtime, runtime)
+                    .iter()
+                    .map(BookEntry::stack)
+                    .collect()
+            },
+            icon,
+        );
+    }
     let stacks = if ui_screens::furnace_book::active(player_runtime) {
         super::furnace_book::entries(player_runtime, runtime)
             .iter()
@@ -63,18 +82,18 @@ pub fn recipe_book_icons(
 pub fn recipe_book_hover(
     player_runtime: &player_state::PlayerState,
     runtime: &UiRuntime,
-    index: u16,
+    index: usize,
 ) -> Option<(protocol::NetworkItemStack, Option<std::sync::Arc<str>>)> {
     if ui_screens::furnace_book::active(player_runtime) {
         return Some((
             ui_screens::furnace_book::output_stack(
-                super::furnace_book::entries(player_runtime, runtime).get(usize::from(index))?,
+                super::furnace_book::entries(player_runtime, runtime).get(index)?,
             ),
             None,
         ));
     }
     let entries = recipe_book_entries(player_runtime, runtime);
-    let entry = entries.get(usize::from(index))?;
+    let entry = entries.get(index)?;
     let name = match entry {
         BookEntry::Group { group, .. } => Some(
             runtime

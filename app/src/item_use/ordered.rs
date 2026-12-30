@@ -1,27 +1,41 @@
 //! Attempts each item-use edge once; accepted held uses keep their gameplay state.
 
 use super::*;
-use bevy::prelude::In;
+use bevy::prelude::{In, World};
 use client_presentation::local_player::LocalViewPose;
 
 /// Retires the previous session and dimension before any input or server write is consumed.
-pub(crate) fn synchronize_scope(
-    ui: Res<UiRuntimeResource>,
-    client_world: Res<ClientWorld>,
-    movement: Res<MovementTicker>,
-    mut runtime: ResMut<ItemUseRuntime>,
-) {
-    runtime.synchronize(ui.session_id());
-    runtime.observe_world(
-        movement.interaction_authority_identity().0,
-        client_world
-            .stream()
-            .map_or(0, |stream| stream.current_dimension()),
-    );
+pub(crate) fn synchronize_scope(world: &mut World) {
+    let session = world.resource::<UiRuntimeResource>().session_id();
+    let authority = world
+        .resource::<MovementTicker>()
+        .interaction_authority_identity()
+        .0;
+    let dimension = world
+        .resource::<ClientWorld>()
+        .stream()
+        .map_or(0, |stream| stream.current_dimension());
+    let mut runtime = world.resource_mut::<ItemUseRuntime>();
+    runtime.synchronize(session);
+    runtime.observe_world(authority, dimension);
 }
 
 /// Applies server events before the ordered batch can select a slot or use an item.
-pub(crate) fn synchronize_server_events(
+pub(crate) fn synchronize_server_events(world: &mut World) {
+    if world
+        .resource::<ItemUseRuntime>()
+        .has_local_using_item_write()
+        || world
+            .get_resource::<client_interaction::movement::LocalPhysicsController>()
+            .is_some_and(|physics| physics.has_server_item_use_write())
+    {
+        crate::ordered_interactions::run_cached(world, apply_server_events, ())
+            .expect("item-use server events");
+    }
+}
+
+/// Preserves the stop, local write and server flag order whenever either owner has work.
+fn apply_server_events(
     mut runtime: ResMut<ItemUseRuntime>,
     mut physics: Option<ResMut<client_interaction::movement::LocalPhysicsController>>,
 ) {
@@ -105,6 +119,7 @@ pub(crate) fn press(
             );
         }
     });
+    runtime.keep_deferred_press(pending);
 }
 
 /// Delivers an already-admitted release carrier before the next mutating event.

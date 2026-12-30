@@ -276,8 +276,9 @@ fn runtime_light_metadata_propagates_across_a_known_air_seam() {
     let air = SubChunkKey::new(0, 0, 0, 0);
     stream.record_known_air(air);
     stream.mark_changed(air, Instant::now());
-    complete_one_light(&mut stream, [-8.0, 8.0, 8.0]);
+    assert!(stream.light_is_current(emitter));
     complete_one_light(&mut stream, [8.0, 8.0, 8.0]);
+    assert!(stream.lighting.jobs.pending.is_empty());
 
     assert_eq!(
         stream
@@ -388,7 +389,10 @@ fn urgent_light_completion_keeps_follow_on_work_urgent() {
         stream.lighting.jobs.pending[&neighbour].revision,
         ordinary_revision
     );
-    assert!(stream.lighting.jobs.pending[&neighbour].woken);
+    assert_eq!(
+        stream.lighting.jobs.scan.front(),
+        Some(&(neighbour, ordinary_revision))
+    );
 }
 
 #[test]

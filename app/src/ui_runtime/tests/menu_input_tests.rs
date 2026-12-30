@@ -575,7 +575,20 @@ fn chat_typing_consumes_movement_keys_and_mouse_input() {
             PrimaryWindow,
         ))
         .id();
+    // Camera motion alone leaves gameplay in control, then chat takes the very first key.
+    app.world_mut()
+        .resource_mut::<AccumulatedMouseMotion>()
+        .delta = Vec2::ONE;
+    for _ in 0..3 {
+        app.update();
+        assert!(!app.world().resource::<UiRuntimeResource>().chat_focused());
+        assert_eq!(
+            app.world().resource::<AccumulatedMouseMotion>().delta,
+            Vec2::ONE
+        );
+    }
     press_key(&mut app, window, KeyCode::KeyT, Some("t"));
+    assert!(app.world().resource::<UiRuntimeResource>().chat_focused());
     app.update();
     assert!(app.world().resource::<UiRuntimeResource>().chat_focused());
     assert_eq!(

@@ -178,10 +178,11 @@ impl PreparedActorArtwork {
             ),
         };
         if let Some(blocks) = blocks {
-            let (pages, locations) = prepared
+            let (mut pages, locations) = prepared
                 .resources
                 .pages
                 .with_equipment_rasters(&blocks.rasters);
+            pages.register_sheet_animations(&locations, &blocks.animations);
             prepared.resources.pages = pages;
             prepared.resources.block_items = Some(PlacedBlockItems {
                 source: blocks,
@@ -197,11 +198,7 @@ impl PreparedActorArtwork {
         self.icons_source = icons.cloned();
         self.session_icons = icons.and_then(|icons| {
             let staged = StagedSessionIcons::stage_icons(icons)?;
-            let (pages, locations) = self
-                .resources
-                .pages
-                .clone()
-                .with_equipment_rasters(staged.rasters());
+            let (pages, locations) = staged.place(self.resources.pages.clone());
             Some(PlacedSessionIcons {
                 staged,
                 pages,

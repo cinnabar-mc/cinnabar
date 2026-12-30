@@ -56,7 +56,7 @@ use {
         camera::CameraSettingsAuthority,
         local_player::{
             InteractionOriginSnapshot, LocalPlayerFrameCarrier, LocalPlayerFrameReset,
-            LocalViewPose,
+            LocalViewPose, bedrock_aim,
         },
     },
     session_world::{
@@ -130,6 +130,7 @@ pub(crate) struct WorldPollInputs<'w, 's> {
     melee: Option<ResMut<'w, client_interaction::melee::MeleeRuntime>>,
     locomotion: ResMut<'w, client_interaction::movement::LocomotionState>,
     look_smoother: ResMut<'w, client_presentation::camera::look::LookSmoother>,
+    aim_assist: Option<ResMut<'w, client_presentation::aim_assist::AimAssistFrame>>,
     #[cfg(not(target_arch = "wasm32"))]
     menu: Option<Res<'w, client_shell::menu::MenuRuntime>>,
     #[cfg(target_arch = "wasm32")]
@@ -170,6 +171,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
         mut melee,
         mut locomotion,
         mut look_smoother,
+        mut aim_assist,
         #[cfg(not(target_arch = "wasm32"))]
         menu,
         #[cfg(target_arch = "wasm32")]
@@ -205,6 +207,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
         pending_surface_spawn,
         dimension_transfer,
         respawn,
+        requested_items,
         ..
     }) = client_world.session.as_mut()
     else {
@@ -275,8 +278,10 @@ pub(crate) fn reconcile_world_stream_before_physics(
         stream.current_dimension(),
         &mut server_camera,
     );
+    // A cooldown behind a waiting item attack must not show in its reply.
     crate::item_use::server_cooldowns::apply(
         stream,
+        requested_items.next_item_attack(),
         movement.completed_tick(),
         item_use.as_deref_mut(),
         melee.as_deref_mut(),
@@ -293,18 +298,25 @@ pub(crate) fn reconcile_world_stream_before_physics(
     respawn.synchronize_session(Some(clock.session_generation()));
     let controls = stream.take_committed_controls();
     respawn.retain_committed_input_hold(&controls);
-    if network
+    requested_items.retire(stream.committed_sequence(), &controls);
+    if let Some(item_use) = item_use.as_deref_mut() {
+        for (sequence, held) in requested_items.releases() {
+            item_use.receive_server_release(sequence, held);
+        }
+    }
+    let latency_blocked = network
         .as_ref()
-        .is_some_and(|network| network.flush_latency_reply().is_err())
-    {
+        .is_some_and(|network| network.flush_latency_reply().is_err());
+    // The UI drain still runs when a latency reply holds back the control queue.
+    client_shell::ui_resources::update(&mut ui_runtime, |ui| {
+        refresh_player_list_cache_for_controls(stream, ui, &controls)
+    });
+    if latency_blocked {
         movement.set_control_fence_pending(true);
         stream.restore_committed_controls(controls.into_iter());
         return;
     }
     movement.set_control_fence_pending(false);
-    client_shell::ui_resources::update(&mut ui_runtime, |ui| {
-        refresh_player_list_cache_for_controls(stream, ui, &controls)
-    });
 
     let mut controls = controls.into_iter();
     while let Some(control) = controls.next() {
@@ -338,7 +350,11 @@ pub(crate) fn reconcile_world_stream_before_physics(
             dimension_transfer.acknowledge(dimension_epoch);
             continue;
         }
-        if let CommittedControlEvent::NetworkStackLatency { creation_time, .. } = control {
+        if matches!(
+            control,
+            CommittedControlEvent::NetworkStackLatency { .. }
+                | CommittedControlEvent::TransactionRequest { .. }
+        ) {
             // Earlier controls already applied; the reply and later ones wait for older inputs to send.
             if movement.has_unsent_inputs() {
                 movement.set_control_fence_pending(true);
@@ -350,9 +366,45 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 stream.restore_committed_controls(std::iter::once(control).chain(controls));
                 return;
             };
-            match network.send_latency_reply(creation_time) {
+            let reply = || match control {
+                CommittedControlEvent::NetworkStackLatency { creation_time, .. } => {
+                    Some(protocol::network_stack_latency_reply(creation_time))
+                }
+                CommittedControlEvent::TransactionRequest { sequence, request } => {
+                    let held = requested_items.take(sequence)?;
+                    // Vanilla refuses every transaction while the player is dead. The death
+                    // itself already cleared what a release behind it owes.
+                    if respawn.awaiting_respawn()
+                        && request != protocol::TransactionRequestEvent::ReleaseItem
+                    {
+                        return None;
+                    }
+                    gameplay::transaction_reply::transaction_reply(
+                        request,
+                        gameplay::transaction_reply::ReplyContext {
+                            sequence,
+                            held,
+                            player_position: movement.completed_position(),
+                            tick: movement.completed_tick(),
+                            world: stream.authority(),
+                            physics: &mut local_physics,
+                            item_use: item_use.as_deref_mut().map(|item_use| &mut **item_use),
+                            melee: melee.as_deref_mut().map(|melee| &mut **melee),
+                        },
+                    )
+                }
+                _ => None,
+            };
+            match network.send_control_reply(reply) {
                 Ok(()) => {
                     movement.set_control_fence_pending(network.has_pending_latency_reply());
+                    crate::item_use::server_cooldowns::apply(
+                        stream,
+                        requested_items.next_item_attack(),
+                        movement.completed_tick(),
+                        item_use.as_deref_mut(),
+                        melee.as_deref_mut(),
+                    );
                     gameplay::movement::trace_server_control(&movement, &local_physics, &control)
                 }
                 Err(protocol::BatchSendError::Full) => {
@@ -389,7 +441,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
             // Movement flags drive physics, not the HUD; skip marking PlayerRuntime changed.
             let facts = &mut player_runtime.bypass_change_detection().facts;
             if replacement {
-                facts.clear_actor_movement_authority(clock.session_generation());
+                facts.clear_actor_movement_flags(clock.session_generation());
             }
             let previous = facts.is_immobile();
             facts.apply_local_movement_flags(clock.session_generation(), flags);
@@ -400,12 +452,18 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 );
             }
         }
-        if let CommittedControlEvent::LocalMovementSpeed { modifiers, .. } = control {
+        if let CommittedControlEvent::LocalMovementSpeed {
+            modifiers,
+            replacement,
+            ..
+        } = control
+        {
             // Movement modifiers drive physics, not the HUD; skip marking PlayerRuntime changed.
-            player_runtime
-                .bypass_change_detection()
-                .facts
-                .apply_movement_modifiers(clock.session_generation(), modifiers);
+            let facts = &mut player_runtime.bypass_change_detection().facts;
+            if replacement {
+                facts.clear_movement_modifiers(clock.session_generation());
+            }
+            facts.apply_movement_modifiers(clock.session_generation(), modifiers);
         }
         if respawn.consume_nonspatial_phase(
             clock.session_generation(),
@@ -488,6 +546,14 @@ pub(crate) fn reconcile_world_stream_before_physics(
             ControlDisposition::Handled => continue,
             ControlDisposition::Aim => {
                 apply_committed_aim(control, &mut view, &mut local_physics, &mut rotation_filter);
+                // Even a move to the look the view already has, which the ray may still trail.
+                if matches!(control, CommittedControlEvent::MovePlayer { movement, .. }
+                    if movement.mode.is_rotation_only())
+                {
+                    let aim = bedrock_aim(view.rotation());
+                    local_physics.snap_frame_aim(aim);
+                    interaction.turn(aim);
+                }
                 continue;
             }
             ControlDisposition::Environment => {
@@ -514,8 +580,13 @@ pub(crate) fn reconcile_world_stream_before_physics(
         ) = (control, corrected)
         {
             control_apply::apply_vehicle_correction(&mut view, previous, position);
+            local_physics.snap_frame_aim(bedrock_aim(view.rotation()));
             continue;
         }
+        let corrects = matches!(
+            control,
+            CommittedControlEvent::PlayerMovementCorrection { .. }
+        );
         apply_committed_control(
             control,
             &mut view,
@@ -523,5 +594,9 @@ pub(crate) fn reconcile_world_stream_before_physics(
             pending_surface_spawn,
             &mut rotation_filter,
         );
+        local_physics.snap_frame_aim(bedrock_aim(view.rotation()));
+        if !corrects && let Some(aim_assist) = aim_assist.as_deref_mut() {
+            aim_assist.forget_target();
+        }
     }
 }

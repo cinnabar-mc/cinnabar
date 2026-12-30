@@ -45,3 +45,24 @@ fn owner_held_scale_composes_with_authored_models_in_each_view() {
         }
     }
 }
+
+#[test]
+fn held_reach_covers_static_rasters_and_declines_unbounded_motion() {
+    let actor = owner();
+    let names = [Box::from("rightItem")];
+    let rig = owner_rig(&actor, &names);
+    let input = held("test:held");
+    for dynamic in [false, true] {
+        let mut files = static_held_pack();
+        if dynamic {
+            let source = String::from_utf8(files[2].1.clone()).unwrap();
+            files[2].1 = source
+                .replace("c.is_first_person ? 50 : 2", "query.life_time")
+                .into_bytes();
+        }
+        let (mut runtime, _) = pack_runtime(files);
+        let reach = runtime.reach(&input, &rig);
+        assert_eq!(reach.is_finite(), !dynamic);
+        assert!(reach > 1.0);
+    }
+}

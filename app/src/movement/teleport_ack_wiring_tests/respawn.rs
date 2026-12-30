@@ -54,6 +54,105 @@ fn local_death_without_respawn_search_withholds_input_across_dimensions() {
     }
 }
 
+/// Loads empty air around the origin, from sea level up to y 96.
+pub(crate) fn stream_of_air() -> WorldStream {
+    let mut stream = fixture_stream_in_dimension(0);
+    let slots = protocol::vanilla_dimension_range(0)
+        .unwrap()
+        .sub_chunk_count;
+    let mut payload = vec![1, 0];
+    payload.extend(std::iter::repeat_n(0xff, slots - 1));
+    payload.push(0);
+    let cells = [[-1, -1], [-1, 0], [0, -1], [0, 0]];
+    let mut sequence = 0;
+    for [x, z] in cells {
+        sequence += 1;
+        stream
+            .submit(
+                sequence,
+                WorldEvent::LevelChunk(protocol::LevelChunkEvent {
+                    dimension: 0,
+                    x,
+                    z,
+                    mode: protocol::LevelChunkMode::LimitlessRequests,
+                    payload: payload.clone(),
+                }),
+            )
+            .unwrap();
+    }
+    let entries = cells
+        .into_iter()
+        .flat_map(|[x, z]| {
+            (3..=5).map(move |y| protocol::SubChunkEntryEvent {
+                diagnostics: None,
+                position: [x, y, z],
+                result: protocol::SubChunkResult::AllAir,
+            })
+        })
+        .collect();
+    stream
+        .submit(
+            sequence + 1,
+            WorldEvent::SubChunks(protocol::SubChunkBatchEvent {
+                dimension: 0,
+                entries,
+            }),
+        )
+        .unwrap();
+    test_time::eventually("air to decode", || {
+        stream.poll([0.0, 70.0, 0.0], 128);
+        stream.stats().queued_decode_jobs == 0 && stream.stats().in_flight_decode_jobs == 0
+    });
+    stream
+}
+
+/// A joining player still ticks and sends inputs, but falls only once the client is loaded.
+#[test]
+fn a_joining_player_stays_still_until_the_client_is_loaded() {
+    let initial = [0.0, 70.0, 0.0];
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(initial, 100, false);
+    let mut app = wiring_app(authorized_ticker(false), physics);
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream_of_air());
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .session_mut()
+        .joining = true;
+    app.insert_resource(client_presentation::camera::AutoFly::new(false))
+        .init_resource::<client_state::SemanticInputSnapshot>()
+        .add_systems(
+            Update,
+            super::super::advance_local_physics.after(reconcile_world_stream_before_physics),
+        );
+    let tick = |app: &mut App| {
+        app.world_mut()
+            .resource_mut::<bevy::prelude::Time<bevy::time::Real>>()
+            .advance_by(std::time::Duration::from_millis(50));
+        app.update();
+        let physics = app.world().resource::<LocalPhysicsController>();
+        (
+            physics.network_position().unwrap(),
+            app.world().resource::<MovementTicker>().completed_tick(),
+        )
+    };
+    let (position, held) = tick(&mut app);
+    assert_eq!(position, initial);
+    let (position, tick_after) = tick(&mut app);
+    assert_eq!(position, initial);
+    assert!(tick_after > held);
+    assert!(app.world().resource::<MovementTicker>().has_unsent_inputs());
+
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .session_mut()
+        .joining = false;
+    tick(&mut app);
+    let (position, _) = tick(&mut app);
+    assert!(position[1] < initial[1], "{position:?}");
+}
+
 /// Exercises the production input FIFO from death through a cross-dimension respawn.
 fn assert_respawn_input_lifecycle(dimension: i32, death: WorldEvent) {
     let life_death = !matches!(death, WorldEvent::Respawn(_));

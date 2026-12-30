@@ -60,6 +60,7 @@ fn texture(gpu: &Gpu, page: usize) -> wgpu::Texture {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
     });
     for (level, size) in [(0, 2), (1, 1)] {
@@ -272,6 +273,7 @@ fn native_leaf_point_mip_filter_preserves_alpha_without_changing_carried_mips() 
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
     });
     for (level, mip) in native.iter().enumerate() {

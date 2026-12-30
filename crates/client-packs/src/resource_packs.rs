@@ -263,7 +263,10 @@ pub fn compile_application(
         changes.icons = true;
         changes.entities = true;
     }
-    let fingerprint = stack.fingerprint();
+    // Initialize before parallel subscribers can contend on the same lazy archive digest.
+    if changes.blocks || changes.icons || changes.entities || changes.glyphs {
+        let _ = stack.fingerprint();
+    }
     let (mut blocks, mut icons, mut language, mut glyphs) = (None, None, None, None);
     let (mut entities, mut artwork, mut ui, mut sounds) = (None, None, None, None);
     let mut aim_assist = None;
@@ -307,7 +310,7 @@ pub fn compile_application(
                 previous.and_then(|old| old.block_overlay.clone()),
                 |view| {
                     cached_block_overlay(
-                        fingerprint,
+                        stack.fingerprint(),
                         view,
                         custom_blocks,
                         hashed_block_ids,
@@ -335,13 +338,19 @@ pub fn compile_application(
             {
                 bevy::log::warn!(gaps = ?compiled.gaps, "server block visuals are incomplete");
             }
+            let icons_changed = changes.icons || changes.blocks;
+            let icon_key = if icons_changed {
+                disk_cache::icon_key(&stack, &inputs, max_layers, fancy_graphics)
+            } else {
+                None
+            };
             icons = compile_icons(
                 &stack,
                 cancelled,
-                changes.icons || changes.blocks,
+                icons_changed,
                 previous.and_then(|old| old.item_icons.clone()),
                 icon_keys,
-                disk_cache::icon_key(&stack, &inputs, max_layers, fancy_graphics),
+                icon_key,
                 |view| {
                     let item_overlay = block_overlay::compile_block_item_overlay(
                         view,
@@ -425,7 +434,7 @@ pub fn compile_application(
                 previous.and_then(|old| old.entities.clone()),
                 |view| {
                     let compiled = pack_runtime::entity_pack::compile_session_entities(
-                        fingerprint,
+                        stack.fingerprint(),
                         view,
                         entity_context,
                         cancelled,

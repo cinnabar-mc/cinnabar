@@ -1,4 +1,5 @@
-//! Runs the bundled `assetc prepare` and publishes the finished carriers.
+//! Runs the bundled `assetc prepare`, or the compiler linked into this process where an app cannot
+//! start one, and publishes the finished carriers.
 
 use std::{
     ffi::OsString,
@@ -11,12 +12,15 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
-use assets::carriers;
+use assets::carriers::{
+    self,
+    preparation::{Event, Selection},
+};
 use diagnostics::session_log::SharedLog;
-use serde::Deserialize;
 
 use super::fs_retry;
 
+pub(super) mod linked;
 mod process;
 use process::CompilerChild;
 
@@ -33,41 +37,6 @@ impl std::fmt::Display for Cancelled {
 }
 
 impl std::error::Error for Cancelled {}
-
-/// What `assetc prepare --check` found stale.
-#[derive(Debug, Deserialize)]
-pub(super) struct Selection {
-    pub stale: Vec<String>,
-    pub needs_pack: bool,
-}
-
-impl Selection {
-    pub(super) fn is_current(&self) -> bool {
-        self.stale.is_empty()
-    }
-}
-
-/// One progress line from `assetc prepare --json`.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(tag = "event", rename_all = "snake_case")]
-pub(super) enum Event {
-    Plan {
-        stale: Vec<String>,
-    },
-    Start {
-        name: String,
-        label: String,
-    },
-    Done {
-        name: String,
-    },
-    Failed {
-        name: String,
-        label: String,
-        required: bool,
-        error: String,
-    },
-}
 
 /// The bundled compiler, run against the kit's inputs with the pack below `workspace`.
 pub(super) struct Compiler<'a> {
@@ -100,6 +69,9 @@ impl Compiler<'_> {
 
     /// The carriers in `out` that the kit's pins make stale.
     pub(super) fn check(&self, out: &Path) -> Result<Selection> {
+        if let Some(linked) = linked::instead_of(&self.kit) {
+            return linked.check(self, out);
+        }
         let mut args = self.prepare_args(out);
         args.push("--check".into());
         let mut selection = None;
@@ -112,9 +84,20 @@ impl Compiler<'_> {
     }
 
     /// Rebuilds the stale carriers in `out`, handing each progress event to `progress`.
-    pub(super) fn prepare(&self, out: &Path, progress: impl FnMut(&Event)) -> Result<()> {
+    pub(super) fn prepare(
+        &self,
+        out: &Path,
+        fetch_font: bool,
+        progress: impl FnMut(&Event),
+    ) -> Result<()> {
+        if let Some(linked) = linked::instead_of(&self.kit) {
+            return linked.prepare(self, out, fetch_font, progress);
+        }
         let mut args = self.prepare_args(out);
         args.push("--json".into());
+        if fetch_font {
+            args.push("--accept-eula".into());
+        }
         self.prepare_with(&args, progress)
     }
 
@@ -518,25 +501,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(format!("{error:#}"), "Compiling HUD sprites: missing atlas");
         assert_eq!(seen.len(), 2);
-    }
-
-    #[test]
-    fn progress_lines_decode_into_events() {
-        let start: Event = serde_json::from_str(
-            r#"{"event":"start","name":"world","label":"Compiling world assets"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            start,
-            Event::Start {
-                name: "world".into(),
-                label: "Compiling world assets".into()
-            }
-        );
-        let check: Selection =
-            serde_json::from_str(r#"{"current":false,"stale":["font"],"needs_pack":false}"#)
-                .unwrap();
-        assert!(!check.is_current() && !check.needs_pack);
     }
 
     #[test]

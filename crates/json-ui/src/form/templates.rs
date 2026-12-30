@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::{
-    ActionElement, ActionForm, ButtonImage, CustomElement, CustomForm, FormButton, FormModel,
-    ModalForm, ResolveCache, bind_form_over, form_context, form_factory_id, form_template,
+    ActionElement, ActionForm, BindState, ButtonImage, CachedLibrary, CatalogLibrary,
+    CustomElement, CustomForm, DataSource, FormButton, FormModel, ModalForm, ResolveCache,
+    bind_form_over, form_context, form_data_source, form_factory_id, form_template,
 };
 use crate::catalog::Catalog;
 use crate::tree::ResolvedControl;
@@ -23,15 +24,74 @@ pub struct FormTemplates {
 
 /// One form kind's resolution under its own context.
 #[derive(Debug)]
-pub(super) struct FormTemplate {
-    pub(super) context: Context,
-    pub(super) root: Option<Arc<ResolvedControl>>,
+struct FormTemplate {
+    context: Context,
+    root: Option<Arc<ResolvedControl>>,
     /// The id the screen's content factory creates; none when `root` is the bare template.
-    pub(super) factory_id: Option<&'static str>,
-    pub(super) prototypes: ResolveCache,
+    factory_id: Option<&'static str>,
+    prototypes: ResolveCache,
 }
 
 impl FormTemplates {
+    /// Refreshes one form kind. A new template or rejected bind starts without a previous tree.
+    pub fn bind_incremental(
+        &mut self,
+        model: &FormModel,
+        catalog: &Catalog,
+        context: &Context,
+        components: &crate::Components,
+        state: &mut BindState,
+        previous: Option<crate::BoundTree>,
+    ) -> Option<crate::BoundTree> {
+        let (root, mut data, library) = self.inputs(model, catalog, context, components)?;
+        data.track_components = true;
+        let data = Arc::new(data);
+        let bound = if let Some(mut tree) = previous {
+            // Changed fields must see fresh creation and once bindings, as a cold form does.
+            state.restart(&data);
+            tree.rebind(root, &data, &library, state);
+            tree
+        } else {
+            *state = BindState::new();
+            crate::BoundTree::new(crate::bind_incremental(root, &data, &library, state))
+        };
+        (!state.node_budget_exceeded).then_some(bound)
+    }
+
+    /// Resolves the form route and applies the same admission checks to initial and live binds.
+    pub(super) fn inputs<'a>(
+        &'a mut self,
+        model: &FormModel,
+        catalog: &'a Catalog,
+        context: &Context,
+        components: &crate::Components,
+    ) -> Option<(&'a Arc<ResolvedControl>, DataSource, CachedLibrary<'a>)> {
+        // Each element takes at least one node. Dropdown options take none until shown.
+        let elements = match model {
+            FormModel::Action(form) => form.elements.len(),
+            FormModel::Custom(form) => form.elements.len(),
+            FormModel::Modal(_) => 0,
+        };
+        if elements > crate::resolve::MAX_NODES {
+            return None;
+        }
+        let template = self.get(model, catalog, context);
+        let root = template.root.as_ref()?;
+        let mut data = form_data_source(model, &template.context);
+        data.set_components(components.clone());
+        if let Some(id) = template.factory_id {
+            data.set_factory_id(id);
+        }
+        let library = CachedLibrary {
+            library: CatalogLibrary {
+                catalog,
+                context: &template.context,
+            },
+            cache: &template.prototypes,
+        };
+        Some((root, data, library))
+    }
+
     /// Resolves every form kind and the controls its elements create, so a session's first form
     /// only binds. Off the frame thread this costs what that form otherwise would on it.
     pub fn prepare(catalog: &Catalog, base: &Context) -> Self {
@@ -45,12 +105,7 @@ impl FormTemplates {
     }
 
     /// `model`'s kind, resolved on its first use.
-    pub(super) fn get(
-        &mut self,
-        model: &FormModel,
-        catalog: &Catalog,
-        base: &Context,
-    ) -> &FormTemplate {
+    fn get(&mut self, model: &FormModel, catalog: &Catalog, base: &Context) -> &FormTemplate {
         self.kinds
             .entry(form_template(model))
             .or_insert_with(|| FormTemplate::new(model, catalog, base))

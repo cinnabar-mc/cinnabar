@@ -25,7 +25,9 @@ pub mod tiles;
 #[global_allocator]
 static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
 
-pub use atlas::{ATLAS_SIDE, AtlasPatch, FALLBACK_TEXEL, TILE_SLOT, particle_textures_fit};
+pub use atlas::{
+    ATLAS_SIDE, AtlasPatch, FALLBACK_TEXEL, ParticleTexturePlan, TILE_SLOT, particle_textures_fit,
+};
 pub use brush_dust::brush_dust_request;
 pub use dragon_egg::dragon_egg_teleport_requests;
 pub use draw::{DrawLists, ParticleInstance, ParticleView};
@@ -44,7 +46,13 @@ pub use triggers::{
     item_icon_request, named_request, native_request, parse_molang_variables, terrain_request,
     totem_activation_request,
 };
-pub use world::{BlockIdentity, BlockList, EmptyWorld, Fluid, ParticleWorld};
+pub use world::{BlockIdentity, BlockList, CollisionBoxes, EmptyWorld, Fluid, ParticleWorld};
+
+/// Checks whether the runtime can load a replacement before discarding the previous effect.
+#[must_use]
+pub fn is_valid_effect(bytes: &[u8], materials: &ParticleMaterials) -> bool {
+    def::parse_effect_with(bytes, materials).is_some()
+}
 
 #[cfg(test)]
 mod eating_tests;

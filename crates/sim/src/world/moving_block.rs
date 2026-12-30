@@ -5,7 +5,7 @@
 //! for its shape. It fills both the cell the last piston update started from and the cell it
 //! reached.
 
-use assets::block_shapes::PISTON_DIRECTIONS;
+use assets::block_shapes::{PISTON_DIRECTIONS, SelectionContext};
 use world::{ChunkKey, PistonMotion, PistonStep, ShapeActor};
 
 use super::{Aabb, PaletteWorld, SurfaceResponse, Vec3};
@@ -28,6 +28,25 @@ struct Slide {
 }
 
 impl MovingBlock {
+    /// A block with `bounds` whose piston faces `direction`.
+    pub(super) fn new(
+        bounds: Aabb,
+        direction: [i32; 3],
+        expanding: bool,
+        step: PistonStep,
+        bounces: bool,
+    ) -> Self {
+        Self {
+            bounds,
+            slide: Some(Slide {
+                direction,
+                expanding,
+                step,
+            }),
+            bounces,
+        }
+    }
+
     /// The carried bounds relative to the moving block's cell with the piston at `progress`.
     fn bounds_at(&self, progress: impl Fn(PistonStep) -> f32) -> Aabb {
         let Some(slide) = self.slide else {
@@ -56,13 +75,7 @@ impl PaletteWorld<'_> {
     /// The local collision of the moving block at `position`, or `None` when its actor is
     /// absent or carries a block without collision.
     pub(super) fn moving_block_collision(&self, position: [i32; 3]) -> Option<Aabb> {
-        let settled = self
-            .pistons_settled
-            .load(std::sync::atomic::Ordering::Relaxed);
-        let block = self.moving_block(position, |motion| {
-            let step = motion.step_at(self.tick());
-            if settled { step.settled() } else { step }
-        })?;
+        let block = self.moving_block(position, |motion| motion.step_at(self.tick()))?;
         Some(block.collision())
     }
 
@@ -72,6 +85,26 @@ impl PaletteWorld<'_> {
             ShapeActor::Moving { piston, .. } => Some(*piston),
             _ => None,
         }
+    }
+
+    /// Whether `runtime_id` at `position` is a moving block that a landing body bounces off.
+    ///
+    /// Bedrock asks the cell at the lower corner of the block's collision. A push along a positive
+    /// axis starts in the cell before, which holds no slime any more.
+    pub(super) fn carries_slime(&self, runtime_id: u32, position: [i32; 3]) -> bool {
+        let moving = |cell| self.moving_block(cell, |motion| motion.step_at(self.tick()));
+        self.registry
+            .physics(runtime_id)
+            .is_some_and(|physics| physics.selection_context == SelectionContext::MovingBlock)
+            && moving(position).is_some_and(|block| {
+                let corner = block.collision().min;
+                let steps = [corner.x, corner.y, corner.z].map(|axis| axis.floor() as i32);
+                match steps {
+                    [0, 0, 0] => block.bounces,
+                    _ => moving(std::array::from_fn(|axis| position[axis] + steps[axis]))
+                        .is_some_and(|block| block.bounces),
+                }
+            })
     }
 
     /// Resolves the moving block at `position` with its piston at `step` of its motion. A piston
@@ -90,9 +123,7 @@ impl PaletteWorld<'_> {
         else {
             return None;
         };
-        let carried = self
-            .registry
-            .physics(*self.registry.shape_state_ids.get(state_identity)?)?;
+        let carried = self.registry.shape_physics(state_identity)?;
         let bounds = carried.shapes.iter().copied().reduce(union)?;
         let slide = self
             .piston_motion(*piston)
@@ -122,6 +153,6 @@ impl PaletteWorld<'_> {
 }
 
 /// The smallest box around both boxes.
-fn union(a: Aabb, b: Aabb) -> Aabb {
+pub(super) fn union(a: Aabb, b: Aabb) -> Aabb {
     Aabb::new(a.min.component_min(b.min), a.max.component_max(b.max))
 }

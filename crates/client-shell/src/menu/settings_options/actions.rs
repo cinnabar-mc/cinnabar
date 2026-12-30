@@ -5,11 +5,19 @@ use {
     crate::menu::MenuRuntime,
     launcher::menu::{
         MenuAction, MenuField,
-        settings_options::{SettingId, macro_row},
+        settings_options::{SettingId, macro_row, reset::Reset},
     },
 };
 
 impl MenuRuntime {
+    /// Whether the settings category is replaced by search results.
+    pub(in crate::menu) fn settings_search_active(&self) -> bool {
+        self.preferences
+            .settings
+            .filter
+            .search_active(self.text.settings_query.as_str())
+    }
+
     pub(in crate::menu) fn focus_settings_search(&mut self) -> bool {
         if self.nav.screen != launcher::menu::MenuScreen::Settings
             || self.nav.dialog.is_some()
@@ -60,6 +68,9 @@ impl MenuRuntime {
                 } else {
                     filter
                 };
+                if self.settings_search_active() {
+                    self.clear_website_link();
+                }
                 self.preferences.settings.slider_selected = None;
                 self.preferences.settings.key_remap = None;
                 self.preferences.settings.dropdown = None;
@@ -78,9 +89,6 @@ impl MenuRuntime {
                 self.activate_settings_section(panel.section().definition().index);
                 if let Some(tab) = panel.video_tab() {
                     self.preferences.settings.video_tab = tab;
-                }
-                if panel == launcher::menu::settings_options::layout::SettingPanel::VideoAdvanced {
-                    self.preferences.settings.advanced_graphics = true;
                 }
                 let target = if let MenuAction::SettingsLocate(_, id) = target {
                     let index = id.index() as u16;
@@ -120,18 +128,14 @@ impl MenuRuntime {
                 self.nav.focused = 0;
             }
             MenuAction::SettingsResetChat => self.reset_chat_settings(),
-            MenuAction::SettingsAdvancedGraphics => {
-                self.preferences.settings.advanced_graphics =
-                    !self.preferences.settings.advanced_graphics;
-            }
-            MenuAction::SettingsScale(offset) => self.set_gui_scale_offset(offset),
+            MenuAction::SettingsScale(percent) => self.set_gui_scale_percent(percent),
             MenuAction::SettingsFullscreen(fullscreen) => {
                 self.display.fullscreen = fullscreen;
                 self.display.fullscreen_change = Some(fullscreen);
             }
             MenuAction::SettingsSection(section) => {
                 if section != self.preferences.settings.section {
-                    self.apply_global_resources_on_leave();
+                    self.leave_settings_page();
                 }
                 self.text.settings_query.set_text("");
                 self.preferences.settings.slider_selected = None;
@@ -197,11 +201,9 @@ impl MenuRuntime {
                     return;
                 }
                 self.nav.dialog = None;
-                Arc::make_mut(&mut self.preferences.settings_options).reset_bindings(gamepad);
-                self.preferences.settings.key_remap = None;
-                self.preferences.settings_dirty = true;
-                self.preferences.settings_apply = true;
+                self.apply_reset(Reset::Mappings { gamepad });
             }
+            MenuAction::SettingsUndoReset(action) => self.answer_undo(action),
             MenuAction::SettingsKey(index) => self.preferences.settings.key_remap = Some(index),
             MenuAction::SettingsMacroCommand(slot) => {
                 self.focus_field(MenuField::MacroCommand(slot));

@@ -3,6 +3,8 @@
     reason = "shared GPU helpers serve different shader test targets"
 )]
 
+use crate::lightmap_texture;
+
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -14,7 +16,8 @@ use std::{
 use wgpu::util::DeviceExt;
 
 pub const SNAPSHOT_SIDE: u32 = 256;
-const POINT_LIGHT_GROUP: u32 = 1;
+const LIGHTING_GROUP: u32 = 1;
+const LIGHTMAP_SAMPLER: u32 = 3;
 const POINT_LIGHT_BINDING: u32 = 2;
 /// Color retained by pixels where a fixture fragment is discarded.
 pub const CLEAR_COLOR: wgpu::Color = wgpu::Color {
@@ -49,6 +52,8 @@ pub struct RasterState {
     pub actor_fragment: Option<&'static str>,
     /// Optional separate module holding the fragment entry point.
     pub fragment_source: Option<String>,
+    /// Optional blend replacing the actor material's own in the actor raster fixture.
+    pub actor_blend: Option<wgpu::BlendState>,
     /// Optional dissolve companion, rendered with its independent coverage parameter.
     pub actor_companion: Option<render_model::ActorMaterial>,
     /// Optional material class words for the actor raster fixture; zeros bind when absent.
@@ -86,6 +91,7 @@ impl Default for RasterState {
             clear_color: CLEAR_COLOR,
             actor_fragment: None,
             fragment_source: None,
+            actor_blend: None,
             actor_companion: None,
             actor_class: None,
             depth_target: None,
@@ -128,65 +134,99 @@ fn fixture_adapter<T>(name: &str, result: Result<T, wgpu::RequestAdapterError>) 
     }
 }
 
-/// Finds the point-light buffer size when the selected draw or explicit layout needs it.
-fn point_light_size(source: &str, vertex: &str, fragment: &str, explicit: bool) -> Option<u32> {
+/// Fixtures supply their own lightmap view and atmosphere in group zero. Group one
+/// supplies the shared clamp sampler and a disabled point light when the draw uses them.
+fn lighting_bindings(
+    source: &str,
+    vertex: &str,
+    fragment: &str,
+    explicit: bool,
+) -> (Option<u32>, bool) {
     let module = naga::front::wgsl::parse_str(source).expect("fixture shader parses");
-    let (handle, global) = module.global_variables.iter().find(|(_, global)| {
-        global.name.as_deref() == Some("world_point_light")
-            && global.binding.as_ref().is_some_and(|binding| {
-                binding.group == POINT_LIGHT_GROUP && binding.binding == POINT_LIGHT_BINDING
-            })
-    })?;
-    if !explicit {
-        let info = naga::valid::Validator::new(
+    let binding = |slot| {
+        module.global_variables.iter().find(|(_, global)| {
+            global
+                .binding
+                .as_ref()
+                .is_some_and(|binding| binding.group == LIGHTING_GROUP && binding.binding == slot)
+        })
+    };
+    let point = binding(POINT_LIGHT_BINDING)
+        .filter(|(_, global)| global.name.as_deref() == Some("world_point_light"));
+    let sampler = binding(LIGHTMAP_SAMPLER).filter(|(_, global)| {
+        matches!(
+            module.types[global.ty].inner,
+            naga::TypeInner::Sampler { .. }
+        )
+    });
+    if point.is_none() && sampler.is_none() {
+        return (None, false);
+    }
+    let info = (!explicit).then(|| {
+        naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         )
         .validate(&module)
-        .expect("fixture shader validates");
-        let used = module
-            .entry_points
-            .iter()
-            .enumerate()
-            .any(|(index, entry)| {
-                ((entry.stage == naga::ShaderStage::Vertex && entry.name == vertex)
-                    || (entry.stage == naga::ShaderStage::Fragment && entry.name == fragment))
-                    && !info.get_entry_point(index)[handle].is_empty()
-            });
-        if !used {
-            return None;
-        }
-    }
-    let naga::TypeInner::Struct { span, .. } = module.types[global.ty].inner else {
-        panic!("point-light uniform must be a struct");
+        .expect("fixture shader validates")
+    });
+    let used = |handle: naga::Handle<naga::GlobalVariable>| {
+        info.as_ref().is_none_or(|info| {
+            module
+                .entry_points
+                .iter()
+                .enumerate()
+                .any(|(index, entry)| {
+                    ((entry.stage == naga::ShaderStage::Vertex && entry.name == vertex)
+                        || (entry.stage == naga::ShaderStage::Fragment && entry.name == fragment))
+                        && !info.get_entry_point(index)[handle].is_empty()
+                })
+        })
     };
-    Some(span)
+    let size = point
+        .filter(|(handle, _)| used(*handle))
+        .map(|(_, global)| {
+            let naga::TypeInner::Struct { span, .. } = module.types[global.ty].inner else {
+                panic!("point-light uniform must be a struct");
+            };
+            span
+        });
+    (size, sampler.is_some_and(|(handle, _)| used(handle)))
 }
 
 impl Gpu {
-    /// Keeps explicit fixture layouts compatible with the shared world point-light group.
-    pub fn point_light_layout(&self) -> wgpu::BindGroupLayout {
+    /// Keeps explicit fixture layouts compatible with the shared world lighting group.
+    pub fn lighting_layout(&self) -> wgpu::BindGroupLayout {
         self.device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("disabled fixture point light"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: POINT_LIGHT_BINDING,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                label: Some("fixture lighting"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: POINT_LIGHT_BINDING,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    wgpu::BindGroupLayoutEntry {
+                        binding: LIGHTMAP_SAMPLER,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
             })
     }
 
     /// A zeroed, and so disabled, world point-light uniform sized for `source`'s declaration,
     /// for fixtures that remap the point-light binding into their own group.
     pub fn disabled_point_light(&self, source: &str) -> wgpu::Buffer {
-        let size =
-            point_light_size(source, "", "", true).expect("fixture declares the world point light");
+        let size = lighting_bindings(source, "", "", true)
+            .0
+            .expect("fixture declares the world point light");
         self.zeroed_point_light(size)
     }
 
@@ -200,16 +240,23 @@ impl Gpu {
         })
     }
 
-    /// Uploads both the raw and byte-truncated tables using the production lightmap layout.
-    pub fn lightmap(&self, values: &[f32]) -> wgpu::Buffer {
+    /// Uploads the same truncated RGBA texture as the renderer.
+    pub fn lightmap(&self, values: &[f32]) -> wgpu::TextureView {
         let raw: &[[f32; 4]; 256] = bytemuck::cast_slice(values)
             .try_into()
             .expect("256 RGBA light entries");
-        let table = render_model::LightmapUniform::new(*raw);
-        self.buffer(
-            bytemuck::cast_slice(bytemuck::bytes_of(&table)),
-            wgpu::BufferUsages::UNIFORM,
-        )
+        let view = lightmap_texture::create(&self.device);
+        lightmap_texture::upload(
+            &self.queue,
+            &view,
+            &render_model::native_lightmap_texels(raw),
+        );
+        view
+    }
+
+    /// Uses the production sampler for both inferred and manually supplied fixture layouts.
+    pub fn lightmap_sampler(&self) -> wgpu::Sampler {
+        lightmap_texture::sampler(&self.device)
     }
 
     /// Uploads `frame` with its fog colour appended in encoded RGB, as production does.
@@ -390,6 +437,7 @@ impl Gpu {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
             .create_view(&Default::default())
@@ -575,6 +623,7 @@ impl Gpu {
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
         };
@@ -672,20 +721,30 @@ impl Gpu {
                     .or_insert_with(create)
                     .clone()
             };
-            let point_light =
-                point_light_size(source, vertex, draw.fragment, state.layout.is_some()).map(
-                    |size| {
-                        let buffer = self.zeroed_point_light(size);
-                        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("disabled fixture point light"),
-                            layout: &pipeline.get_bind_group_layout(POINT_LIGHT_GROUP),
-                            entries: &[wgpu::BindGroupEntry {
-                                binding: POINT_LIGHT_BINDING,
-                                resource: buffer.as_entire_binding(),
-                            }],
-                        })
-                    },
-                );
+            let (size, sampled) =
+                lighting_bindings(source, vertex, draw.fragment, state.layout.is_some());
+            let lighting = (size.is_some() || sampled).then(|| {
+                let point = size.map(|size| self.zeroed_point_light(size));
+                let sampler = sampled.then(|| self.lightmap_sampler());
+                let mut entries = Vec::new();
+                if let Some(buffer) = &point {
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: POINT_LIGHT_BINDING,
+                        resource: buffer.as_entire_binding(),
+                    });
+                }
+                if let Some(sampler) = &sampler {
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: LIGHTMAP_SAMPLER,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    });
+                }
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("fixture lighting"),
+                    layout: &pipeline.get_bind_group_layout(LIGHTING_GROUP),
+                    entries: &entries,
+                })
+            });
             let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &pipeline.get_bind_group_layout(0),
@@ -724,8 +783,8 @@ impl Gpu {
             });
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
-            if let Some(point_light) = &point_light {
-                pass.set_bind_group(POINT_LIGHT_GROUP, point_light, &[]);
+            if let Some(lighting) = &lighting {
+                pass.set_bind_group(LIGHTING_GROUP, lighting, &[]);
             }
             pass.draw(
                 draw.vertices.clone(),

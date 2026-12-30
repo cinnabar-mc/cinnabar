@@ -39,6 +39,7 @@ fn view_world() -> (World, Entity) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Bgra8UnormSrgb,
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let target: NormalizedRenderTarget =
@@ -73,6 +74,7 @@ fn view_world() -> (World, Entity) {
                 sorted_camera_index_for_target: 0,
                 exposure: 1.0,
                 hdr: false,
+                tonemap_in_shader: false,
             },
             ExtractedView {
                 retained_view_entity: bevy::render::view::RetainedViewEntity::new(
@@ -151,6 +153,22 @@ fn pyramid_halves_the_scene_and_stops_at_its_last_level_or_texel() {
     assert_eq!(pyramid_extent([1920, 1080]), ([960, 540], PYRAMID_LEVELS));
     assert_eq!(pyramid_extent([64, 16]), ([32, 8], 6));
     assert_eq!(pyramid_extent([1, 1]), ([1, 1], 1));
+}
+
+#[test]
+fn effect_demand_tracks_replaced_batches_even_with_equal_lengths() {
+    let mut store = UiBackdropStore::default();
+    let batch = |blend| UiRenderBatch::new(0, UiScissor::new(0, 0, 16, 16), 0, 6, blend);
+    let mut batches: Arc<[UiRenderBatch]> = Arc::from([batch(UI_BLEND_ALPHA)]);
+    assert_eq!(store.effects(&batches), (false, false));
+    Arc::make_mut(&mut batches)[0] = batch(UI_BLEND_BACKDROP);
+    assert_eq!(store.effects(&batches), (true, false));
+    let allocations = test_alloc::thread_allocations();
+    assert_eq!(store.effects(&batches), (true, false));
+    assert_eq!(test_alloc::thread_allocations(), allocations);
+    Arc::make_mut(&mut batches)[0] = batch(render_model::UI_BLEND_FILTER);
+    assert_eq!(store.effects(&batches), (false, true));
+    assert_eq!(store.effects(&Arc::from([])), (false, false));
 }
 
 #[test]

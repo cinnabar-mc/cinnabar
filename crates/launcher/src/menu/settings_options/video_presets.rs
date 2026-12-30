@@ -6,8 +6,6 @@ use super::{SETTINGS_OPTIONS, SettingDefinition, SettingId, SettingsOptions};
 
 /// No preset renders farther than this many chunks.
 const MAX_PRESET_DISTANCE: u8 = 64;
-/// Quality's MSAA ceiling below the High tier.
-const CONSTRAINED_QUALITY_SAMPLES: u32 = 4;
 
 /// The graphics hardware found at startup. It sizes presets and is never saved.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,8 +74,8 @@ enum Value {
     RecommendedUpTo(u8),
     QualityDistance,
     UltraDistance,
-    QualitySamples,
-    HighestSamples,
+    /// Spatial smoothing only where the device lacks the preset's MSAA, never on top of it.
+    SmaaWithoutMsaa,
 }
 
 struct PresetOption {
@@ -85,9 +83,7 @@ struct PresetOption {
     values: [Value; VideoPreset::ALL.len()],
 }
 
-use Value::{
-    Default, Fixed, HighestSamples, QualityDistance, QualitySamples, RecommendedUpTo, UltraDistance,
-};
+use Value::{Default, Fixed, QualityDistance, RecommendedUpTo, SmaaWithoutMsaa, UltraDistance};
 
 const CLOUD_DISTANCE: SettingDefinition = SettingId::CloudDistance.definition();
 
@@ -111,8 +107,8 @@ const PRESET_OPTIONS: &[PresetOption] = &[
             Fixed(ui::ANTI_ALIASING_SAMPLE_COUNTS[0] as i32),
             Fixed(ui::ANTI_ALIASING_SAMPLE_COUNTS[0] as i32),
             Default,
-            QualitySamples,
-            HighestSamples,
+            Fixed(4),
+            Fixed(SettingId::Msaa.definition().max),
         ],
     },
     PresetOption {
@@ -121,8 +117,8 @@ const PRESET_OPTIONS: &[PresetOption] = &[
             Fixed(ui::SmaaMode::Off as i32),
             Fixed(ui::SmaaMode::Off as i32),
             Default,
-            Fixed(ui::SmaaMode::Smaa as i32),
-            Fixed(ui::SmaaMode::Smaa as i32),
+            SmaaWithoutMsaa,
+            SmaaWithoutMsaa,
         ],
     },
     PresetOption {
@@ -200,23 +196,23 @@ impl PresetOption {
                     .min(distances.native_maximum),
             )
         };
-        let highest_samples = |limit: u32| {
-            settings
-                .anti_aliasing_support()
-                .counts()
-                .rfind(|count| *count <= limit)
-                .unwrap_or(1) as i32
-        };
         let value = match self.values[preset.index()] {
             Default => settings.option_default(&SETTINGS_OPTIONS[self.index()]),
             Fixed(value) => value,
             RecommendedUpTo(maximum) => i32::from(distances.recommended.min(maximum)),
             QualityDistance => within_device(quality_distance(tier, distances.recommended)),
             UltraDistance => within_device(ultra_distance(tier, distances.recommended)),
-            QualitySamples if tier < HardwareTier::High => {
-                highest_samples(CONSTRAINED_QUALITY_SAMPLES)
+            SmaaWithoutMsaa => {
+                let msaa = PRESET_OPTIONS
+                    .iter()
+                    .find(|option| option.id == SettingId::Msaa)
+                    .is_some_and(|option| option.value(settings, preset) > 1);
+                (if msaa {
+                    ui::SmaaMode::Off
+                } else {
+                    ui::SmaaMode::Smaa
+                }) as i32
             }
-            QualitySamples | HighestSamples => highest_samples(u32::MAX),
         };
         if self.id == SettingId::Msaa {
             settings.anti_aliasing_support().select(value as u32) as i32
@@ -235,6 +231,25 @@ impl SettingsOptions {
     /// Replaces the detected hardware without changing saved choices.
     pub fn set_detected_hardware(&mut self, hardware: DetectedHardware) {
         self.detected_hardware = hardware;
+    }
+
+    /// The farthest terrain this device draws comfortably: its memory limit, or Ultra's distance
+    /// below the High tier, whose Ultra stops at the preset limit rather than the device's.
+    pub(super) fn comfortable_render_distance(&self) -> u8 {
+        const MAX: u8 = render_api::MAX_DEVICE_VIEW_DISTANCE_CHUNKS;
+        let distances = self.render_distance_defaults();
+        // Unread memory leaves the smallest defaults, which say nothing about the device.
+        if distances == ui::RenderDistanceDefaults::default() {
+            return MAX;
+        }
+        let tier = self.detected_hardware.tier;
+        let budget = match tier {
+            HardwareTier::High => distances.native_maximum,
+            HardwareTier::Low | HardwareTier::Mid => {
+                ultra_distance(tier, distances.recommended).min(distances.native_maximum)
+            }
+        };
+        budget.max(distances.recommended).min(MAX)
     }
 
     /// Derives the selected preset from effective option values; None means Custom.

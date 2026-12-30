@@ -14,11 +14,14 @@ pub mod keybindings;
 pub mod language;
 pub mod layout;
 pub mod macro_modifier;
+pub mod notes;
 pub mod persistence;
 pub mod render_distance;
 pub mod render_resolution;
 pub mod reset;
+pub mod restart;
 pub mod runtime;
+pub mod sliders;
 pub mod touch_control_mode;
 pub mod touch_layout;
 pub mod transfer;
@@ -33,8 +36,6 @@ mod registry_tests;
 mod tests;
 
 use std::collections::BTreeMap;
-
-use serde::{Deserialize, Serialize};
 
 pub use bindings::{BindingId, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, KEY_BINDINGS};
 pub use command_macros::{
@@ -82,38 +83,33 @@ impl OptionPreference {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SettingsOptions {
     /// Version of the stored settings format.
-    #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
-    #[serde(skip_serializing_if = "favorites::Favorites::is_empty")]
     favorites: favorites::Favorites,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,
-    #[serde(skip)]
     anti_aliasing_support: ui::AntiAliasingSupport,
-    #[serde(skip)]
     render_distance_defaults: ui::RenderDistanceDefaults,
     /// The device and window's world resolution; `None` means the platform default.
-    #[serde(skip)]
     render_resolution_default: Option<u8>,
     keys: BTreeMap<String, u16>,
     /// Layout labels observed this session, independent of persisted bindings.
-    #[serde(skip)]
     key_labels: BTreeMap<u16, String>,
     language: Option<String>,
     /// None means no macro command has been stored yet.
     command_macros: Option<[Option<String>; COMMAND_MACRO_COUNT]>,
     /// None means the original custom catalog supplies first-run defaults.
-    emote_slots: Option<[Option<String>; EMOTE_SLOT_COUNT]>,
+    emote_slots: Option<[Option<String>; emotes::VANILLA_EMOTE_SLOTS]>,
+    /// Stored apart because older clients accept only four `emote_slots`.
+    corner_emote_slots: [Option<String>; emotes::CORNER_EMOTE_SLOTS],
     server_list: super::server_list::ServerListPreferences,
     touch_layout: touch_layout::TouchLayout,
     touch_profiles: touch_layout::TouchProfiles,
-    #[serde(skip)]
     detected_hardware: video_presets::DetectedHardware,
+    platform: crate::graphics_backend::Platform,
 }
 
 impl Default for SettingsOptions {
@@ -131,10 +127,12 @@ impl Default for SettingsOptions {
             language: None,
             command_macros: None,
             emote_slots: None,
+            corner_emote_slots: Default::default(),
             server_list: super::server_list::ServerListPreferences::default(),
             touch_layout: Default::default(),
             touch_profiles: Default::default(),
             detected_hardware: Default::default(),
+            platform: crate::graphics_backend::Platform::current(),
         }
     }
 }
@@ -223,7 +221,7 @@ impl SettingsOptions {
         };
         let value = self.saved_or_default(definition);
         if definition.id == SettingId::GraphicsApi
-            && !graphics_api::visible(value as usize, crate::graphics_backend::Platform::current())
+            && !graphics_api::visible(value as usize, self.platform)
         {
             return 0;
         }

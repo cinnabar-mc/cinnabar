@@ -5,7 +5,7 @@ use super::{section::SectionCache, *};
 // Collision revision allocation starts at one; zero identifies an absent column.
 const UNLOADED_BOUNDARY_REVISION: u64 = 0;
 // Extend beyond valid i32 coordinates so f32-rounded queries overlap at both limits.
-const UNLOADED_BOUNDARY_VERTICAL_LIMIT: f64 = -(i32::MIN as f64) * 2.0;
+pub(super) const COLUMN_VERTICAL_LIMIT: f64 = -(i32::MIN as f64) * 2.0;
 /// Blocks between a dimension's lowest block row and the top of the floor beneath it.
 const DIMENSION_FLOOR_DEPTH: i32 = 40;
 
@@ -21,20 +21,28 @@ impl WorldCollisionIdentity {
 }
 
 impl<'a> PaletteWorld<'a> {
-    /// Keeps anchors in absent terrain blocked until their own feet region arrives.
-    pub(super) fn require_movement_origin(&self, feet: Vec3) -> Result<(), WorldQueryError> {
-        validate_collision_query(Aabb::new(feet, feet))?;
-        let [x, y, z] = block_floor(feet)?;
-        let section = SubChunkKey::new(self.dimension, x >> 4, y >> 4, z >> 4);
-        if self.unloaded_collision_barriers && !self.store.is_sub_chunk_loaded(section) {
-            return Err(WorldQueryError::UnloadedChunk(section.chunk()));
+    /// Keeps a mover blocked while the column at its own position is absent or the block there
+    /// is the stand-in for a missing section, which a server can also place. Like in vanilla, a
+    /// received column has air outside the dimension's height, so it never blocks there.
+    pub(super) fn require_movement_origin(&self, position: Vec3) -> Result<(), WorldQueryError> {
+        validate_collision_query(Aabb::new(position, position))?;
+        let block = block_floor(position)?;
+        if !self.unloaded_collision_barriers {
+            return Ok(());
+        }
+        let column = ChunkKey::new(self.dimension, block[0] >> 4, block[2] >> 4);
+        if self.unloaded_boundary_revision(column).is_some()
+            || Some(self.primary_runtime_id(block)?) == self.registry.unloaded_section_runtime_id
+        {
+            return Err(WorldQueryError::UnloadedChunk(column));
         }
         Ok(())
     }
 
     /// Borrows movement terrain with solid unloaded-column collision barriers.
-    /// Prediction still waits for the column containing the player's feet.
-    /// Partially received columns still require authoritative data for every queried section.
+    /// Prediction still waits for the section holding the mover's own position. Like in vanilla,
+    /// every other missing section of a received column is solid inside the dimension's height
+    /// and air outside it.
     #[must_use]
     pub fn for_movement(
         store: &'a ChunkStore,
@@ -65,8 +73,8 @@ impl<'a> PaletteWorld<'a> {
         let x = f64::from(chunk.x) * side;
         let z = f64::from(chunk.z) * side;
         let shape = Aabb::new(
-            Vec3::new(x, -UNLOADED_BOUNDARY_VERTICAL_LIMIT, z),
-            Vec3::new(x + side, UNLOADED_BOUNDARY_VERTICAL_LIMIT, z + side),
+            Vec3::new(x, -COLUMN_VERTICAL_LIMIT, z),
+            Vec3::new(x + side, COLUMN_VERTICAL_LIMIT, z + side),
         );
         shape.intersects(query).then_some(shape)
     }
@@ -75,13 +83,13 @@ impl<'a> PaletteWorld<'a> {
     /// for queries whose top is below the dimension's lowest block row, spans the query's
     /// horizontal extent and ends [`DIMENSION_FLOOR_DEPTH`] blocks under that row.
     fn dimension_floor_shape(&self, query: Aabb) -> Option<Aabb> {
-        let bottom = self.dimension_bottom?;
+        let bottom = self.dimension_rows.as_ref()?.start;
         if query.max.y >= f64::from(bottom) {
             return None;
         }
         let top = f64::from(bottom) - f64::from(DIMENSION_FLOOR_DEPTH);
         let shape = Aabb::new(
-            Vec3::new(query.min.x, -UNLOADED_BOUNDARY_VERTICAL_LIMIT, query.min.z),
+            Vec3::new(query.min.x, -COLUMN_VERTICAL_LIMIT, query.min.z),
             Vec3::new(query.max.x, top, query.max.z),
         );
         shape.intersects(query).then_some(shape)
@@ -104,7 +112,7 @@ impl<'a> PaletteWorld<'a> {
         query: Aabb,
         emit: &mut impl FnMut(CollisionInstance),
     ) -> Result<WorldCollisionIdentity, WorldQueryError> {
-        let identity = self.visit_terrain_instances(query, emit)?;
+        let identity = self.visit_terrain_instances(ActorMover::Player, query, emit)?;
         self.emit_actor_instances(ActorMover::Player, query, emit);
         Ok(identity)
     }
@@ -124,6 +132,7 @@ impl<'a> PaletteWorld<'a> {
                 self.column_revision(column)?;
             }
             flow = self.scan_terrain(
+                ActorMover::Player,
                 query,
                 bounds,
                 &mut |owner| self.column_revision(owner).map(|_| ()),
@@ -144,10 +153,11 @@ impl<'a> PaletteWorld<'a> {
         Ok(())
     }
 
-    /// Emits the terrain colliders of `query` and returns the scanned columns' identity;
+    /// Emits the terrain colliders `mover` meets in `query` and returns the scanned columns' identity;
     /// on error the instances already emitted must be discarded.
     pub(super) fn visit_terrain_instances(
         &self,
+        mover: ActorMover,
         query: Aabb,
         emit: &mut impl FnMut(CollisionInstance),
     ) -> Result<WorldCollisionIdentity, WorldQueryError> {
@@ -161,6 +171,7 @@ impl<'a> PaletteWorld<'a> {
         // Piston arm collision follows its owner's actor, which may sit outside the scan.
         let mut owner_columns = Vec::new();
         let _ = self.scan_terrain(
+            mover,
             query,
             bounds,
             &mut |column| {
@@ -188,6 +199,7 @@ impl<'a> PaletteWorld<'a> {
     /// A break from `emit` ends the scan and is returned.
     pub(super) fn scan_terrain(
         &self,
+        mover: ActorMover,
         query: Aabb,
         [min, max]: [[i32; 3]; 2],
         visit_owner: &mut impl FnMut(ChunkKey) -> Result<(), WorldQueryError>,
@@ -199,6 +211,26 @@ impl<'a> PaletteWorld<'a> {
             .chain(self.dimension_floor_shape(query));
         for shape in unattributed {
             if emit(CollisionInstance::unattributed(shape)).is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
+        let carried = self.carried_blocks(min, max);
+        for block in &carried {
+            visit_owner(ChunkKey::new(
+                self.dimension,
+                block.piston[0] >> 4,
+                block.piston[2] >> 4,
+            ))?;
+            if block.shape.intersects(query)
+                && emit(CollisionInstance {
+                    shape: block.shape,
+                    block: Some(block.from),
+                    runtime_id: Some(block.runtime_id),
+                    cell_has_scaffolding: Some(false),
+                    powder_snow: false,
+                })
+                .is_break()
+            {
                 return Ok(ControlFlow::Break(()));
             }
         }
@@ -221,17 +253,31 @@ impl<'a> PaletteWorld<'a> {
                 }
                 for y in min[1]..=max[1] {
                     let block = [x, y, z];
+                    if carried.iter().any(|carried| carried.from == block) {
+                        continue;
+                    }
                     let layers = self.layers_at(block, &mut section)?;
                     // Every shape of the cell carries its any-layer scaffolding fact. An unknown
                     // layer fails below in scan order, discarding the whole query.
-                    let cell_has_scaffolding = layers
-                        .iter()
-                        .filter_map(|runtime_id| self.registry.physics(runtime_id))
-                        .any(|physics| physics.flags.contains(BlockPhysicsFlags::SCAFFOLDING));
-                    for runtime_id in layers.iter() {
-                        let physics = self
-                            .registry
-                            .physics(runtime_id)
+                    let resolve = |id| (id, self.registry.physics(id));
+                    let mut common = [(0, None); 2];
+                    let extra;
+                    let resolved = if layers.len() <= common.len() {
+                        for (slot, id) in common.iter_mut().zip(layers.iter()) {
+                            *slot = resolve(id);
+                        }
+                        &common[..layers.len()]
+                    } else {
+                        extra = layers.iter().map(resolve).collect::<Vec<_>>();
+                        &extra[..]
+                    };
+                    let cell_has_scaffolding = resolved.iter().any(|(_, physics)| {
+                        physics.is_some_and(|physics| {
+                            physics.flags.contains(BlockPhysicsFlags::SCAFFOLDING)
+                        })
+                    });
+                    for &(runtime_id, physics) in resolved {
+                        let physics = physics
                             .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })?;
                         let shapes = self.block_collision_shapes(block, physics, query)?;
                         if let Some(owner) = self.collision_actor_owner(block, physics)? {
@@ -244,15 +290,18 @@ impl<'a> PaletteWorld<'a> {
                         if shapes.is_empty() {
                             // Powder snow has no shape of its own; a mover-aware
                             // query decides whether its block box collides.
+                            // An End gateway is solid for some movers only.
                             let cell = unit_block_box(block);
-                            if physics.flags.contains(BlockPhysicsFlags::POWDER_SNOW)
+                            let powder_snow =
+                                physics.flags.contains(BlockPhysicsFlags::POWDER_SNOW);
+                            if (powder_snow || self.end_gateway_blocks(physics, mover))
                                 && cell.intersects(query)
                                 && emit(CollisionInstance {
                                     shape: cell,
                                     block: Some(block),
                                     runtime_id: Some(runtime_id),
                                     cell_has_scaffolding: Some(cell_has_scaffolding),
-                                    powder_snow: true,
+                                    powder_snow,
                                 })
                                 .is_break()
                             {
@@ -280,15 +329,40 @@ impl<'a> PaletteWorld<'a> {
                 }
             }
         }
+        for chunk in self.columns_in([min, max]) {
+            for instance in self.full_height_instances(query, chunk) {
+                if emit(instance).is_break() {
+                    return Ok(ControlFlow::Break(()));
+                }
+            }
+        }
         Ok(ControlFlow::Continue(()))
     }
 
     /// The boxes of the solid actors that block `mover` and meet `query`.
-    fn actor_bounds(&self, mover: ActorMover, query: Aabb) -> impl Iterator<Item = Aabb> + '_ {
+    pub(super) fn actor_bounds(
+        &self,
+        mover: ActorMover,
+        query: Aabb,
+    ) -> impl Iterator<Item = Aabb> + '_ {
         self.actor_colliders
             .iter()
             .flat_map(|all| all.iter())
             .filter(move |collider| collider.blocks(mover) && collider.bounds.intersects(query))
+            .map(|collider| collider.bounds)
+    }
+
+    /// The boxes of the falling blocks that meet `query`, without the collidable ones that
+    /// already block players on every side.
+    pub(super) fn falling_blocks(&self, query: Aabb) -> impl Iterator<Item = Aabb> + '_ {
+        self.actor_colliders
+            .iter()
+            .flat_map(|all| all.iter())
+            .filter(move |collider| {
+                collider.falling_block
+                    && !collider.blocks(ActorMover::Player)
+                    && collider.bounds.intersects(query)
+            })
             .map(|collider| collider.bounds)
     }
 
@@ -331,14 +405,118 @@ mod tests {
         (store, registry)
     }
 
-    /// The overworld's lowest block row, which puts its floor top at Y -104.
-    const OVERWORLD_BOTTOM: i32 = -64;
+    #[test]
+    fn geyser_palette_checks_cross_sections_and_keep_snapshot_contents() {
+        let (mut store, mut registry) = terrain();
+        registry
+            .register_physics(
+                7,
+                [],
+                0.6,
+                1.0,
+                1.0,
+                0.0,
+                BlockPhysicsFlags::default(),
+                SurfaceResponse::Geyser,
+            )
+            .unwrap();
+        let dry = PaletteWorld::for_movement(&store, &registry, 0)
+            .snapshot()
+            .unwrap();
+        store
+            .update_block(
+                SubChunkKey::new(0, 0, -1, 0),
+                world::BlockUpdate::new(8, 15, 8, 0, 7),
+                0,
+            )
+            .unwrap();
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        let surface = SurfaceResponse::Geyser;
+        assert!(!dry.may_have_surface([8, -1, 8], 22, surface));
+        assert!(!world.may_have_surface([8, 0, 8], 22, surface));
+        assert!(world.may_have_surface([8, -1, 8], 22, surface));
+        assert!(
+            world
+                .snapshot()
+                .unwrap()
+                .may_have_surface([8, -1, 8], 22, surface)
+        );
+    }
+
+    #[test]
+    fn repeated_layer_reads_share_the_identity_and_keep_both_layers_inline() {
+        let (mut store, mut registry) = terrain();
+        registry.register(1, []).unwrap();
+        registry.register(2, []).unwrap();
+        let key = SubChunkKey::new(0, 0, 0, 0);
+        for layer in 0..2 {
+            store
+                .update_block(key, world::BlockUpdate::new(8, 8, 8, layer, layer + 1), 0)
+                .unwrap();
+            let world = PaletteWorld::for_movement(&store, &registry, 0);
+            let expected = world.block_physics([8; 3]).unwrap();
+            let mut identity = Some(expected.identity.clone());
+            let (layers, allocations) =
+                test_alloc::count(|| world.sample_layers([8; 3], &mut identity).unwrap());
+            assert_eq!(allocations, 0);
+            assert_eq!(layers.as_ref(), expected.layers.as_ref());
+            assert_eq!(identity, Some(expected.identity));
+        }
+    }
+
+    #[test]
+    fn secondary_scaffolding_annotates_the_primary_shape_without_changing_scan_order() {
+        let (mut store, mut registry) = terrain();
+        registry.register(1, [unit_block_box([0; 3])]).unwrap();
+        registry
+            .register_physics(
+                2,
+                [],
+                0.6,
+                1.0,
+                1.0,
+                0.0,
+                BlockPhysicsFlags::SCAFFOLDING,
+                SurfaceResponse::None,
+            )
+            .unwrap();
+        let key = SubChunkKey::new(0, 0, 0, 0);
+        store
+            .update_sub_chunk_blocks(
+                key,
+                &[
+                    world::BlockUpdate::new(8, 8, 8, 0, 1),
+                    world::BlockUpdate::new(8, 8, 8, 1, 2),
+                ],
+                0,
+            )
+            .unwrap();
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        let mut hits = Vec::new();
+        let result = world
+            .scan_terrain(
+                ActorMover::Player,
+                unit_block_box([8; 3]),
+                [[8; 3]; 2],
+                &mut |_| Ok(()),
+                &mut |hit| {
+                    hits.push((hit.runtime_id, hit.cell_has_scaffolding));
+                    ControlFlow::Continue(())
+                },
+            )
+            .unwrap();
+        assert!(result.is_continue());
+        assert_eq!(hits, [(Some(1), Some(true))]);
+    }
+
+    /// The overworld's block rows, which put its floor top at Y -104.
+    const OVERWORLD_ROWS: std::ops::Range<i32> = -64..320;
 
     #[test]
     fn dimension_floor_spans_queries_entirely_below_the_dimension() {
         let (store, registry) = terrain();
         let world =
-            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_floor(OVERWORLD_BOTTOM);
+            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_rows(OVERWORLD_ROWS);
         let query = Aabb::new(Vec3::new(7.7, -104.5, 7.7), Vec3::new(8.3, -102.7, 8.3));
         let boxes = world.collision_boxes(query).unwrap();
         assert_eq!(boxes.value.len(), 1);
@@ -360,7 +538,7 @@ mod tests {
     fn dimension_floor_is_absent_when_the_query_reaches_the_dimension_or_no_floor_is_set() {
         let (store, registry) = terrain();
         let floored =
-            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_floor(OVERWORLD_BOTTOM);
+            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_rows(OVERWORLD_ROWS);
         let reaching = Aabb::new(Vec3::new(7.7, -110.0, 7.7), Vec3::new(8.3, -64.0, 8.3));
         assert!(floored.collision_boxes(reaching).unwrap().value.is_empty());
         let below = Aabb::new(Vec3::new(7.7, -104.5, 7.7), Vec3::new(8.3, -102.7, 8.3));
@@ -381,7 +559,7 @@ mod tests {
     fn falling_players_land_on_the_floor_forty_blocks_below_the_dimension() {
         let (store, registry) = terrain();
         let world =
-            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_floor(OVERWORLD_BOTTOM);
+            PaletteWorld::for_movement(&store, &registry, 0).with_dimension_rows(OVERWORLD_ROWS);
         let mut state = PlayerState::new(Vec3::new(8.0, -103.9, 8.0));
         state.velocity.y = -0.5;
         let result = Simulator::default()
@@ -406,6 +584,7 @@ mod tests {
             vehicle: Vec3::new(x, 80.0, 8.5),
             vehicle_motion: Vec3::ZERO,
             seat: Vec3::new(x, 80.0, 8.5),
+            seated: Vec3::new(x, 80.0, 8.5),
             rider_width: crate::PLAYER_WIDTH,
             rider_height: crate::PLAYER_HEIGHT,
         };
@@ -458,6 +637,7 @@ mod tests {
             vehicle: Vec3::new(8.5, y + 0.375, 8.5),
             vehicle_motion: Vec3::ZERO,
             seat: Vec3::new(8.5, y, 8.5),
+            seated: Vec3::new(8.5, y, 8.5),
             rider_width: crate::PLAYER_WIDTH,
             rider_height: height,
         }

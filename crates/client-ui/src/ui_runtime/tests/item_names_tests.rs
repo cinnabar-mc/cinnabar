@@ -73,3 +73,52 @@ fn potions_and_tipped_arrows_are_named_by_their_aux() {
     assert_eq!(name("minecraft:arrow", 15), "Arrow of Swiftness");
     assert_eq!(name("minecraft:arrow", 0), "Arrow");
 }
+
+/// A server language table with both forms of custom item key.
+fn custom_item_language(runtime: &mut UiRuntime) {
+    let input = b"item.test:jar.red=Crimson Vessel\nitem.test:display=Stand\nitem.test:display.name=Display Stand\n";
+    runtime.set_server_lang(assets::ServerLangOverlay::read(input.len(), |target| {
+        target.copy_from_slice(input);
+        true
+    }));
+}
+
+#[test]
+fn custom_item_tooltip_uses_the_unsuffixed_key_as_a_fallback() {
+    use crate::ui_runtime::presentation::inventory_tooltip::default_name;
+    let mut runtime = UiRuntime::new(1);
+    custom_item_language(&mut runtime);
+    assert_eq!(default_name(&runtime, "test:jar.red", 0), "Crimson Vessel");
+    assert_eq!(default_name(&runtime, "test:display", 0), "Display Stand");
+}
+
+#[test]
+fn creative_search_matches_the_unsuffixed_custom_item_translation() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = crate::test_support::creative_with(&mut player, 1);
+    custom_item_language(&mut runtime);
+    player
+        .inventory
+        .ledger_mut()
+        .apply_registry(&protocol::ItemRegistryEvent {
+            entries: [protocol::ItemRegistryEntry {
+                network_id: 1,
+                identifier: "test:jar.red".into(),
+                component_based: true,
+                components: None,
+                version: protocol::ItemRegistryVersion::None,
+                component_digest: [0; 32],
+                negotiated_max_stack_size: Some(64),
+                canonical_empty_component_data: true,
+                item_tags: Arc::from([]),
+            }]
+            .into(),
+        });
+    runtime.screen_state_mut().search = "crimson".into();
+    assert_eq!(
+        inventory_actions::visible_creative_entries(&player, &runtime).len(),
+        1
+    );
+    runtime.screen_state_mut().search = "absent".into();
+    assert!(inventory_actions::visible_creative_entries(&player, &runtime).is_empty());
+}

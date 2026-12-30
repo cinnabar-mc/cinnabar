@@ -27,7 +27,8 @@ pub(in crate::app) enum WorldInput {
     },
 }
 
-/// A join may consume world data only after the complete prepared bundle is installed.
+/// The complete world bundle is installed; until then no join may consume world data, and renderer
+/// recovery that covers pipeline warm-up stays pending.
 #[derive(Resource)]
 pub(crate) struct WorldReady;
 
@@ -74,7 +75,11 @@ impl WorldPreparation {
                         input: Some(prepare),
                         worker: None,
                     })
-                    .add_systems(Last, poll.after(super::timing::log_presented_menu));
+                    .add_systems(
+                        Last,
+                        poll.after(super::timing::log_presented_menu)
+                            .run_if(bevy::prelude::resource_exists::<PendingWorld>),
+                    );
             }
         }
     }
@@ -104,12 +109,11 @@ fn poll(world: &mut World) {
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         match result {
             Ok(mut queue) => queue.apply(world),
-            Err(error) => {
-                session_world::record_fatal_error(
-                    &mut world.resource_mut::<session_world::FatalError>().0,
-                    format!("World startup failed: {error:#}"),
-                );
-            }
+            Err(error) => crate::runtime::shutdown::world_startup_failed(
+                world,
+                error,
+                cfg!(target_os = "ios"),
+            ),
         }
     } else {
         world.insert_resource(pending);

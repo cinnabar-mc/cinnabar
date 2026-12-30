@@ -3,7 +3,7 @@
 
 use super::GpuTimestamps;
 use crate::{device_poll::FrameCompletion, input_pacing::InputPacer};
-use bevy::prelude::Res;
+use bevy::{prelude::Res, render::renderer::RenderAdapterInfo};
 use render_scene::gpu_times::ticks_to_duration;
 use std::{
     sync::atomic::Ordering,
@@ -21,6 +21,9 @@ pub(super) struct SettledFrame {
 /// How long one clock reading serves. GPU and CPU clocks drift apart by microseconds per second,
 /// far inside input pacing's margin.
 const CALIBRATION_INTERVAL: Duration = Duration::from_secs(2);
+/// How far past `now` a held reading may place a finished frame before it is taken again. The
+/// clocks drift, and a frame that just ended has no slack.
+const FORWARD_DRIFT: Duration = Duration::from_micros(500);
 /// Oldest completion a held reading may place; an older one means the GPU counter restarted.
 const MAX_COMPLETION_AGE: Duration = Duration::from_secs(1);
 
@@ -48,9 +51,10 @@ impl ClockSample {
 struct ClockCalibration(Option<ClockSample>);
 
 impl ClockCalibration {
-    /// Places a finished frame's `ticks` on the CPU clock. Takes a new reading through `sample`
-    /// when the held one is too old or puts the frame in the future or the distant past. Ticks
-    /// ahead of a new reading are corrupt and give `None`.
+    /// Places a finished frame's `ticks` on the CPU clock, never after `now`. Takes a new reading
+    /// through `sample` when the held one is too old or puts the frame further ahead than
+    /// [`FORWARD_DRIFT`] or in the distant past. Ticks ahead of a new reading are corrupt and
+    /// give `None`.
     fn place(
         &mut self,
         ticks: u64,
@@ -63,9 +67,10 @@ impl ClockCalibration {
             .filter(|held| now.saturating_duration_since(held.at) < CALIBRATION_INTERVAL)
             .and_then(|held| held.place(ticks, period_ns))
             .filter(|end| {
-                now.checked_duration_since(*end)
-                    .is_some_and(|age| age <= MAX_COMPLETION_AGE)
-            });
+                end.saturating_duration_since(now) <= FORWARD_DRIFT
+                    && now.saturating_duration_since(*end) <= MAX_COMPLETION_AGE
+            })
+            .map(|end| end.min(now));
         if held.is_some() {
             return held;
         }
@@ -140,9 +145,21 @@ fn feed(
     }
 }
 
+/// Only DX12 can anchor the GPU queue model to a CPU clock. When adapter metadata is
+/// unavailable, let the native clock probe decide.
+pub(crate) fn queue_clock_available(info: Option<&RenderAdapterInfo>) -> bool {
+    info.is_none_or(|info| info.backend == wgpu::Backend::Dx12)
+}
+
 /// Marks the frame queued right after its submission, which may run in the render frame tail.
-fn mark_submission(pacer: Option<Res<InputPacer>>, completion: FrameCompletion) {
-    if let Some(pacer) = pacer {
+fn mark_submission(
+    pacer: Option<Res<InputPacer>>,
+    info: Option<Res<RenderAdapterInfo>>,
+    completion: FrameCompletion,
+) {
+    if let Some(pacer) =
+        pacer.filter(|pacer| pacer.enabled() && queue_clock_available(info.as_deref()))
+    {
         let pacer = pacer.clone();
         completion.after_submit(move || {
             pacer.gpu_submitted();
@@ -172,6 +189,7 @@ pub(super) fn install(render_app: &mut bevy::app::SubApp) {
 fn feed_input_pacing(
     timestamps: Option<bevy::prelude::ResMut<GpuTimestamps>>,
     pacer: Option<Res<InputPacer>>,
+    info: Option<Res<RenderAdapterInfo>>,
     queue: Res<bevy::render::renderer::RenderQueue>,
     mut calibration: bevy::prelude::Local<ClockCalibration>,
 ) {
@@ -182,6 +200,9 @@ fn feed_input_pacing(
     // A replacement device counts from its own origin.
     if queue.is_changed() {
         *calibration = ClockCalibration::default();
+    }
+    if !pacer.enabled() || !queue_clock_available(info.as_deref()) {
+        return;
     }
     feed(
         &mut timestamps,

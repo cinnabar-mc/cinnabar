@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "tag": "unastar-v1.26.70.4",
+  "commit": "6f955606eb1851dc4d02bea72e4f9c783cb82512",
+  "protocol": 2259,
+  "game_version": "1.26.70",
+  "targets": {
+    "aarch64-apple-darwin": {
+      "asset": "unastar-aarch64-apple-darwin.tar.gz",
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.4/unastar-aarch64-apple-darwin.tar.gz",
+      "sha256": "41ca8427f531bf6bce73033c24b939cd167551f9c776da03c3cb793dbbb2d134",
+      "size": 26046246,
+      "binary": "unastar"
+    },
+    "x86_64-apple-darwin": {
+      "asset": "unastar-x86_64-apple-darwin.tar.gz",
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.4/unastar-x86_64-apple-darwin.tar.gz",
+      "sha256": "4a33bd33540e2a51bd40f1f96b70152989aacf1a06fdc3e47e58ca1574bc5888",
+      "size": 28105099,
+      "binary": "unastar"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "asset": "unastar-x86_64-unknown-linux-gnu.tar.gz",
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.4/unastar-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "a9d1065147f99b9b6bbf1e162b63a59e6055e6e354b704582b780719fd33a277",
+      "size": 28875567,
+      "binary": "unastar"
+    },
+    "aarch64-unknown-linux-gnu": {
+      "asset": "unastar-aarch64-unknown-linux-gnu.tar.gz",
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.4/unastar-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "43cb4b03cd15d792e18d42a22b7e575f8f361d198b981f1dacfcbf9a5e7197b9",
+      "size": 26588506,
+      "binary": "unastar"
+    },
+    "x86_64-pc-windows-msvc": {
+      "asset": "unastar-x86_64-pc-windows-msvc.zip",
+      "url": "https://github.com/cinnabar-mc/axolotl-stack/releases/download/unastar-v1.26.70.4/unastar-x86_64-pc-windows-msvc.zip",
+      "sha256": "d1f2433e9ccccc25855cdd3fb4484da49b45cc64fe6c237824adaffc5c8958b4",
+      "size": 29158449,
+      "binary": "unastar.exe"
+    }
+  },
+  "manifest_url": "https://github.com/cinnabar-mc/axolotl-stack/releases/latest/download/unastar-release-manifest.json",
+  "artifact_policy": "local-only"
+}

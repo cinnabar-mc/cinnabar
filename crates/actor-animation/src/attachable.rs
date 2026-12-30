@@ -19,6 +19,7 @@ pub struct AttachableAnimationInput<'a> {
     pub first_person: bool,
     /// Whether the owner belongs to the current game window.
     pub is_local_player: bool,
+    /// The acting hand on a local owner sample, then the rendered hand after `for_hand`.
     pub off_hand: bool,
     /// Sampled owner main-hand scale, applied by equipment placement outside the item VM.
     pub held_item_scale: Option<f32>,
@@ -32,9 +33,11 @@ pub struct AttachableAnimationInput<'a> {
     pub frame_alpha: f32,
     /// Elapsed render time for clip application; absent inputs use the actor timestep.
     pub delta_seconds: Option<f32>,
-    /// Animation frame of the owner's main-hand item, visible to either rendered hand.
+    /// Animation frame of the selected item, shared unless the off hand has its own frame.
     pub animation_frame: u32,
-    /// Owner's elapsed main-hand use ticks, also visible to offhand attachables.
+    /// Frame and charge sampled for an independently usable off-hand ranged item.
+    pub offhand_frame: Option<(u32, bool)>,
+    /// Owner's elapsed use ticks, visible to both attachables.
     pub use_elapsed_ticks: Option<u32>,
     pub max_use_ticks: u32,
     pub hand_charged: bool,
@@ -68,13 +71,20 @@ impl AttachableAnimationInput<'_> {
     /// Selects the rendered hand from the owner's first-person use frame.
     pub fn for_hand(self, off_hand: bool) -> Self {
         if off_hand {
+            let (animation_frame, hand_charged) =
+                self.offhand_frame.unwrap_or((self.animation_frame, false));
             Self {
                 off_hand,
-                hand_charged: false,
+                animation_frame,
+                hand_charged,
                 ..self
             }
         } else {
-            self
+            Self {
+                off_hand,
+                use_elapsed_ticks: self.use_elapsed_ticks.filter(|_| !self.off_hand),
+                ..self
+            }
         }
     }
 }
@@ -171,9 +181,9 @@ pub enum AttachableBoneParent<'a> {
 }
 
 impl<'a> AttachableRigSnapshot<'a> {
-    /// Whether the controllers hid the whole model or masked every bone on every layer.
+    /// Whether the controllers are inactive or leave no visible primitives on any layer.
     /// A missing texture or sampler alone does not establish that intent.
-    pub fn hides_model(&self) -> bool {
+    pub fn hides_model(&self, geometries: &[assets::EntityGeometry]) -> bool {
         if self.render.is_empty() {
             // An active controller can also lose its draw to an incomplete material.
             return self.visibility.controllers == crate::ControllerActivity::Inactive;
@@ -184,7 +194,21 @@ impl<'a> AttachableRigSnapshot<'a> {
             } else {
                 self.bone_names.len()
             };
-            bones != 0 && layer.hidden_bones.len() == bones
+            if bones != 0 && layer.hidden_bones.len() == bones {
+                return true;
+            }
+            let index = layer.geometry.unwrap_or(self.geometry) as usize;
+            geometries.get(index).is_some_and(|geometry| {
+                // Inherited bones may supply faces absent from the local definition.
+                geometry.inherits.is_none()
+                    && geometry.bones.iter().enumerate().all(|(i, bone)| {
+                        bone.never_render == Some(true)
+                            || (bone.cubes.is_empty()
+                                && bone.texture_meshes.is_empty()
+                                && !bone.has_polygons())
+                            || layer.hidden_bones.binary_search(&(i as u32)).is_ok()
+                    })
+            })
         })
     }
 
@@ -279,8 +303,9 @@ impl AttachableState {
     fn reuses_static(
         &mut self,
         identifier: &str,
+        owner: &dyn AnimatedActor,
         owner_rig: &ActorRigSnapshot<'_>,
-        input: &static_draw::Inputs,
+        input: AttachableAnimationInput<'_>,
         evaluation: u64,
     ) -> bool {
         if self.identifier.as_ref() != identifier {
@@ -288,7 +313,7 @@ impl AttachableState {
         }
         self.discard_preview();
         let unchanged = self.static_draw.as_mut().is_some_and(|cached| {
-            cached.input == *input
+            cached.input.matches(owner, owner_rig, input)
                 && cached
                     .owner_names
                     .matches(owner_rig.bone_names, owner_rig.presentation_revision)
@@ -311,6 +336,7 @@ impl AttachableState {
 pub struct AttachablesRuntime {
     assets: Arc<RuntimeEntityAssets>,
     layout: VariableLayout,
+    prepared_variables: BTreeMap<usize, Option<static_draw::Preparation>>,
     states: BTreeMap<AttachableKey, AttachableState>,
     evaluations: u64,
     previewing: bool,
@@ -332,6 +358,7 @@ impl AttachablesRuntime {
             selection_stack: Vec::new(),
             selections: selection::SelectionCache::default(),
             assets,
+            prepared_variables: BTreeMap::new(),
             states: BTreeMap::new(),
             evaluations: 0,
             previewing: false,
@@ -344,6 +371,7 @@ impl AttachablesRuntime {
     /// Discards owner lifetimes when a session ends or its active asset catalog changes.
     pub fn clear(&mut self) {
         self.layout.plans.clear();
+        self.prepared_variables.clear();
         self.states.clear();
         self.selections = selection::SelectionCache::default();
         self.previewed.clear();
@@ -397,11 +425,10 @@ impl AttachablesRuntime {
             input.worn,
             if input.worn { input.worn_slot } else { 0 },
         );
-        let static_input = static_draw::Inputs::new(owner, owner_rig, input);
         // An unchanged result needs neither the definition search nor the state admission below.
         if !self.previewing
             && self.states.get_mut(&key).is_some_and(|state| {
-                state.reuses_static(identifier, owner_rig, &static_input, self.evaluations + 1)
+                state.reuses_static(identifier, owner, owner_rig, input, self.evaluations + 1)
             })
         {
             self.evaluations += 1;
@@ -502,8 +529,13 @@ impl AttachablesRuntime {
             work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
             used: 0,
             stack: OperandStack::lease(),
-            static_draw: (!self.previewing)
-                .then_some(self.assets.rig_bindings()[binding].geometry_count == 1),
+            static_draw: self
+                .prepared_variables
+                .entry(binding)
+                .or_insert_with(|| static_draw::prepared_variables(&self.assets, binding))
+                .as_ref()
+                .filter(|_| !self.previewing)
+                .map(static_draw::Proof::selecting),
         };
         let geometry = if self.previewing {
             geometry::reselect_geometry_preview(
@@ -554,10 +586,11 @@ impl AttachablesRuntime {
                 return None;
             }
         };
-        let retain_static = budget.static_draw == Some(true)
-            && evaluated.render.is_some()
-            && static_draw::clocks_are_timeless(&self.assets, &evaluated.clip_clocks)
-            && static_draw::eligible(&self.assets, state, &evaluated.controllers);
+        let retain_static = budget.static_draw.filter(|_| {
+            evaluated.render.is_some()
+                && static_draw::clocks_are_timeless(&self.assets, &evaluated.clip_clocks)
+                && static_draw::eligible(&self.assets, state, &evaluated.controllers)
+        });
         if self.previewing {
             entry.preview = Some(Preview {
                 evaluated,
@@ -576,11 +609,16 @@ impl AttachablesRuntime {
             if !drawable {
                 return None;
             }
-            if retain_static {
+            if let Some(proof) = retain_static {
                 let mut owner_names = OwnerBoneNames::default();
                 owner_names.retain(owner_rig.bone_names, owner_rig.presentation_revision);
                 entry.static_draw = Some(static_draw::StaticDraw {
-                    input: static_input,
+                    input: static_draw::Inputs::new(
+                        owner,
+                        owner_rig,
+                        input,
+                        proof.reads_attack_time,
+                    ),
                     owner_names,
                     owner_layers: static_draw::owner_layer_models(owner_rig).collect(),
                 });

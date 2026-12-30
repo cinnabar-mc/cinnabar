@@ -612,7 +612,7 @@ impl Binder<'_> {
     }
 
     /// Run one view: its first bind applies the target, registration writes a
-    /// present value, and a changed value writes again. `true` on a write.
+    /// present value, and a changed value writes again. Return whether readers need another pass.
     fn notify(
         &mut self,
         root: &mut Node,
@@ -620,30 +620,49 @@ impl Binder<'_> {
         index: usize,
         source: Option<&[usize]>,
     ) -> bool {
+        let mut inputs = super::hud_inputs::Inputs::default();
         let observed = source.and_then(|source| {
             let node = node_at(root, path);
             let Kind::View {
                 source: expression,
                 scope,
+                target,
                 ..
             } = &node.bindings[index].kind
             else {
                 return None;
             };
-            let bag = &node_at(root, source).own;
-            observe(expression, bag, &self.env).or_else(|| {
+            let origin = node_at(root, source);
+            let bag = &origin.own;
+            let mut fallback = None;
+            let value = observe(expression, bag, &self.env).or_else(|| {
                 // A view on its own control reads a property its bag lacks from the
                 // screen controller, as server packs that pick layouts by
                 // `#title_text` rely on.
                 if *scope != ViewScope::Own {
                     return None;
                 }
+                fallback = Some(self.data);
                 let answered = Answered {
                     bag,
                     data: self.data,
                 };
                 observe_in(expression, &answered, &self.env)
-            })
+            });
+            // Read before the target write, which can replace the source itself.
+            if value.is_some()
+                && (node.memory.creation_views.contains(&index)
+                    || node.memory.views.get(&index) != Some(&value)
+                    || node
+                        .memory
+                        .hud_inputs
+                        .get(target)
+                        .is_some_and(|prior| prior.writer == Some(index)))
+            {
+                inputs = super::hud_inputs::Inputs::view(origin, expression, fallback);
+                inputs.writer = Some(index);
+            }
+            value
         });
         let source_key = source.map(|source| node_at(root, source).key);
         let node = node_at_mut(root, path);
@@ -655,6 +674,7 @@ impl Binder<'_> {
         let first = node.memory.once.insert(index);
         let registered = node.memory.views.contains_key(&index);
         let mut wrote = false;
+        let mut sources_changed = false;
         let mut touched = first;
         if source.is_some() {
             let refreshed = observed.is_some() && node.memory.creation_views.remove(&index);
@@ -663,6 +683,16 @@ impl Binder<'_> {
             if !registered || node.memory.views.get(&index) != Some(&observed) {
                 node.memory.views.insert(index, observed.clone());
                 touched = true;
+            }
+            // A formatter may erase the only difference between two titles. Notify
+            // downstream views of the new source without replaying a native write.
+            if inputs.writer.is_some() {
+                let prior = node.memory.hud_inputs.get(target);
+                sources_changed = prior != Some(&inputs);
+                if sources_changed {
+                    node.memory.write_inputs(target, inputs);
+                    touched = true;
+                }
             }
             if let (true, Some(value)) = (fire, observed) {
                 wrote = node.own.get(target) != Some(&value);
@@ -689,12 +719,14 @@ impl Binder<'_> {
         }
         if wrote || first {
             self.radio_after_view(node);
+        }
+        if wrote || first || sources_changed {
             self.bag_writes.mark(node.key);
         }
         if touched && !node.track.touched {
             touch(root, path);
         }
-        wrote
+        wrote || sources_changed
     }
 }
 

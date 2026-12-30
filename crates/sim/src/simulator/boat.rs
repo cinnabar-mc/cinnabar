@@ -1,15 +1,23 @@
 //! Movement of a boat that the local player drives and the client predicts.
 //!
-//! One tick runs, in order: paddle force from the rider's input, momentum from the block
-//! the boat sits in or on, steering, an unstepped collision move, then buoyancy (wave
-//! timer, float test, gravity and the float push). Arithmetic stays in `f32` where the
+//! One tick runs, in order: the push of flowing water, paddle force from the rider's input,
+//! momentum from the block the boat sits in or on, steering, an unstepped collision move, the
+//! blocks the boat is inside, then buoyancy (wave timer, float test, gravity and the float
+//! push). Arithmetic stays in `f32` where the
 //! boat's own state is single precision.
 
 use crate::{
-    Aabb, BlockPhysicsFlags, CollisionWorld, Vec3, WorldCollisionIdentity, WorldQueryError,
+    Aabb, ActorMover, BlockPhysicsFlags, CollisionWorld, Vec3, WorldCollisionIdentity,
+    WorldQueryError,
 };
 
-use super::{collision::resolve_boat_motion, depenetration::Depenetration};
+use super::{
+    boat_inside,
+    buoyancy::{self, FloatDecision, Wave},
+    collision::resolve_boat_motion,
+    depenetration::Depenetration,
+    met_shapes::{KeptShapes, Move, MoveShapes},
+};
 
 /// A boat's collision box and position origin, from its actor facts.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,6 +46,10 @@ impl BoatBody {
 const PADDLE_FORCE: f32 = 3.0;
 /// A new paddle stroke begins this many ticks after the previous one.
 const STROKE_TICKS: i64 = 10;
+/// Share of a paddle's force left after a tick whose keys do not reach it, and the force at or
+/// below which nothing is left.
+const COASTING_FORCE: f32 = 0.5;
+const COASTING_LIMIT: f32 = 0.01;
 /// Force lost between stroke starts.
 const STROKE_FORCE_LOSS: f32 = 0.1;
 /// Reversing scales the paddle input by this factor.
@@ -63,12 +75,9 @@ const OUT_OF_CONTROL_TICKS: u32 = 25;
 /// Buoyancy gravity and drag.
 const GRAVITY: f32 = 0.04;
 const VERTICAL_DRAG: f32 = 0.98;
-/// Float strength of a fully submerged boat.
-const BASE_BUOYANCY: f32 = 1.0;
-/// Wave height and timer.
-const WAVE_AMPLITUDE: f32 = 0.035;
+/// Wave timer.
 const WAVE_SPEED_SCALE: f64 = 30.0;
-const WAVE_TIMER_STEP: f64 = 0.05;
+const WAVE_TIMER_STEP: f64 = 0.05_f32 as f64;
 const BIG_WAVE_PROBABILITY: f32 = 0.03;
 const BIG_WAVE_SPEED: f32 = 10.0;
 
@@ -113,6 +122,8 @@ pub struct BoatState {
     /// Phase of the surface wave.
     pub wave_timer: f64,
     pub(super) depenetration: Depenetration,
+    /// Multiplier on the next move from the web or powder snow the boat is inside.
+    slowdown: Option<[f32; 3]>,
     /// The box the last tick moved. Its rounding carries into the next tick, so it is kept
     /// rather than rebuilt while it still stands at `position`.
     moved_box: Option<Aabb>,
@@ -133,8 +144,16 @@ impl BoatState {
             out_of_control_ticks: 0,
             wave_timer: 0.0,
             depenetration: Depenetration::NONE,
+            slowdown: None,
             moved_box: None,
         }
+    }
+
+    /// Restores the next move of a boat that stayed in place between rides.
+    pub fn resume_motion(&mut self, last: &Self) {
+        self.velocity = last.velocity;
+        self.angular_velocity = last.angular_velocity;
+        self.slowdown = last.slowdown;
     }
 
     /// Collision box at the current position.
@@ -191,51 +210,65 @@ pub fn boat_paddle_power(move_vector: [f32; 2]) -> [f32; 2] {
     [magnitude * left, magnitude * right]
 }
 
-/// Whether the boat floats on or must resurface through the liquid it sits in.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct BoatFloat {
-    pub can_float: bool,
-    pub resurface: bool,
-}
-
 /// Where a tick's buoyancy decision comes from.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BoatBuoyancy {
     /// A live tick: test the liquid and advance the wave with this uniform draw in `[0, 1)`.
     Live { wave_draw: f32 },
-    /// A replayed tick reuses the recorded float decision and leaves the wave alone.
-    Replay(BoatFloat),
+    /// A replayed tick reuses what its first run recorded and leaves the wave alone.
+    Replay(BoatRecord),
+}
+
+/// What a replay of a tick repeats of its first run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoatRecord {
+    float: FloatDecision,
+    shapes: KeptShapes,
 }
 
 /// One completed boat tick.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoatTick {
     pub state: BoatState,
-    /// The float decision this tick used, for replay.
-    pub float: BoatFloat,
+    /// The float decision and block shapes this tick met, for replay.
+    pub record: BoatRecord,
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
     pub identity: WorldCollisionIdentity,
 }
 
-/// Advances a driven boat by one tick with the paddle power from [`boat_paddle_power`].
+/// Advances a driven boat by one tick with the paddle power from [`boat_paddle_power`]. `None`
+/// is the tick after the rider got in, whose keys do not reach the paddles yet.
 pub fn tick_boat(
     world: &impl CollisionWorld,
     previous: &BoatState,
-    paddle_power: [f32; 2],
+    paddle_power: impl Into<Option<[f32; 2]>>,
     buoyancy: BoatBuoyancy,
 ) -> Result<BoatTick, WorldQueryError> {
-    let [x, _, z] = previous.position;
-    world.ensure_movement_origin(Vec3::new(
-        f64::from(x),
-        f64::from(previous.feet_y()),
-        f64::from(z),
-    ))?;
+    let [x, y, z] = previous.position.map(f64::from);
+    world.ensure_movement_origin(Vec3::new(x, y, z))?;
     let mut state = *previous;
-    drive_paddles(&mut state.paddles, paddle_power);
+    let current = world.liquid_current(state.collision_box())?;
+    if let Some(current) = &current {
+        for (velocity, push) in
+            state
+                .velocity
+                .iter_mut()
+                .zip([current.value.x, current.value.y, current.value.z])
+        {
+            *velocity += push as f32;
+        }
+    }
+    match paddle_power.into() {
+        Some(power) => drive_paddles(&mut state.paddles, power),
+        None => coast_paddles(&mut state.paddles),
+    }
 
-    let start_float = float_test(world, &state)?;
+    let start_float = buoyancy::float_test(world, state.position, false)?;
     let mut identity = start_float.identity;
+    if let Some(current) = current {
+        identity = identity.merge(&current.identity)?;
+    }
     let (momentum, airborne) = momentum(world, &mut state, start_float.value, &mut identity)?;
     state.velocity[0] *= momentum;
     state.velocity[2] *= momentum;
@@ -244,15 +277,36 @@ pub fn tick_boat(
         steer(&mut state, momentum, airborne);
     }
 
-    let request = super::move_limits::shorten(state.velocity);
-    let motion = resolve_boat_motion(
-        world,
-        state.collision_box(),
-        Vec3::new(
-            f64::from(request[0]),
-            f64::from(request[1]),
-            f64::from(request[2]),
+    let start = state.collision_box();
+    let mut request = state.velocity;
+    if let Some(slowdown) = state.slowdown.take() {
+        request = std::array::from_fn(|axis| request[axis] * slowdown[axis]);
+        state.velocity = [0.0; 3];
+    }
+    let request = super::move_limits::shorten(request);
+    let [dx, dy, dz] = request.map(f64::from);
+    let [x, y, z] = state.position.map(f64::from);
+    let request_move = Move {
+        mover: ActorMover::Boat,
+        origin: Vec3::new(x, y, z),
+        start,
+        velocity: Vec3::new(dx, dy, dz),
+        step_height: 0.0,
+    };
+    let (met, kept) = match &buoyancy {
+        BoatBuoyancy::Live { .. } => {
+            let mut kept = KeptShapes::NONE;
+            (MoveShapes::first(world, request_move, &mut kept), kept)
+        }
+        BoatBuoyancy::Replay(record) => (
+            MoveShapes::again(world, request_move, &record.shapes),
+            record.shapes.clone(),
         ),
+    };
+    let motion = resolve_boat_motion(
+        &met,
+        start,
+        request_move.velocity,
         state.depenetration.boat_limit(),
     )?;
     state.depenetration = state.depenetration.after_move(motion.overlapped, false);
@@ -274,21 +328,33 @@ pub fn tick_boat(
         }
     }
 
+    state.slowdown = boat_inside::after_move(
+        world,
+        start,
+        motion.aabb,
+        &mut state.velocity,
+        &mut identity,
+    )?;
+
     let float = match buoyancy {
         BoatBuoyancy::Live { wave_draw } => {
             advance_wave(&mut state, wave_draw);
-            let tested = float_test(world, &state)?;
+            let tested = buoyancy::float_test(world, state.position, false)?;
             identity = identity.merge(&tested.identity)?;
             tested.value
         }
-        BoatBuoyancy::Replay(float) => float,
+        BoatBuoyancy::Replay(record) => record.float,
     };
     state.velocity[1] = (state.velocity[1] - GRAVITY) * VERTICAL_DRAG;
-    apply_float(&mut state, float);
+    let wave = Wave::Rolling.height(state.wave_timer);
+    state.velocity[1] = buoyancy::push(state.velocity[1], state.position[1], float, wave);
 
     Ok(BoatTick {
         state,
-        float,
+        record: BoatRecord {
+            float,
+            shapes: kept,
+        },
         horizontal_collision: collided[0] || collided[2],
         vertical_collision: collided[1],
         identity,
@@ -312,11 +378,24 @@ fn drive_paddles(paddles: &mut BoatPaddles, power: [f32; 2]) {
     paddles.clock = paddles.clock.wrapping_add(1);
 }
 
+/// Lets what is left of the last strokes fade. A paddle pulled backwards stops at once.
+fn coast_paddles(paddles: &mut BoatPaddles) {
+    paddles.stroke_start = [-1; 2];
+    for force in &mut paddles.force {
+        *force = if *force <= COASTING_LIMIT {
+            0.0
+        } else {
+            *force * COASTING_FORCE
+        };
+    }
+    paddles.clock = paddles.clock.wrapping_add(1);
+}
+
 /// Momentum and whether the paddles find no surface, from the block at the boat's position.
 fn momentum(
     world: &impl CollisionWorld,
     state: &mut BoatState,
-    float: BoatFloat,
+    float: FloatDecision,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<(f32, bool), WorldQueryError> {
     if float.can_float {
@@ -413,49 +492,6 @@ fn advance_wave(state: &mut BoatState, draw: f32) {
         step *= f64::from(BIG_WAVE_SPEED);
     }
     state.wave_timer += f64::from((step * WAVE_TIMER_STEP) as f32);
-}
-
-/// Floating needs liquid at the boat's position with open air above; resurfacing needs
-/// liquid both there and above.
-fn float_test(
-    world: &impl CollisionWorld,
-    state: &BoatState,
-) -> Result<crate::CollisionQuery<BoatFloat>, WorldQueryError> {
-    let block = state.block();
-    let here = world.block_physics(block)?;
-    let above = world.block_physics([block[0], block[1] + 1, block[2]])?;
-    let identity = here.identity.merge(&above.identity)?;
-    let liquid = |facts: &crate::BlockPhysicsFacts| facts.flags.contains(BlockPhysicsFlags::WATER);
-    let in_liquid = liquid(here.primary());
-    let liquid_above = liquid(above.primary());
-    let below_surface =
-        state.position[1] < crate::fluid::liquid_surface_y(*here.primary(), block[1]);
-    Ok(crate::CollisionQuery {
-        value: BoatFloat {
-            can_float: in_liquid && !liquid_above && below_surface,
-            resurface: in_liquid && liquid_above,
-        },
-        identity,
-    })
-}
-
-/// Pushes a floating boat towards the surface, bobbing on the wave.
-fn apply_float(state: &mut BoatState, float: BoatFloat) {
-    let (submersion, wave) = if float.can_float {
-        let y = state.position[1];
-        let submersion = ((BASE_BUOYANCY - (y - y.floor())) * 0.9 + 0.1).clamp(0.0, 1.0);
-        if submersion == 0.0 {
-            return;
-        }
-        let wave = (state.wave_timer.sin() as f32 + 1.0) * WAVE_AMPLITUDE;
-        (submersion, wave)
-    } else if float.resurface {
-        (1.0, 0.0)
-    } else {
-        return;
-    };
-    let target = (submersion - wave - 0.1) * 0.15;
-    state.velocity[1] = target.min(state.velocity[1] * 0.7 + 0.05);
 }
 
 #[cfg(test)]

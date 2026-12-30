@@ -12,7 +12,7 @@ pub(super) const ROTATION_FRAME: u8 = 8;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MotionSampling {
-    frame_queries: Option<Arc<[u32]>>,
+    frame_queries: Option<Arc<[cache::Read]>>,
     uses_swell: bool,
     uses_rotation: bool,
     uses_walk: bool,
@@ -20,16 +20,21 @@ pub(crate) struct MotionSampling {
     weighted_symbols: Box<[u32]>,
     timed_symbols: Box<[u32]>,
     render_writes: bool,
+    pub(super) camera_output: bool,
     queries: Box<[u32]>,
     properties: bool,
     selection_effects: bool,
+    pose_effects: bool,
+    controller_count: usize,
     rig_scale: bool,
     masks: Box<[ClipMasks]>,
 }
 
 /// Resamples every channel of `bones` from both endpoints.
-pub(super) fn full_mask(bones: usize) -> Vec<[u8; 3]> {
-    vec![[TRANSLATION | ROTATION | SCALE | ROTATION_FRAME; 3]; bones]
+pub(super) fn full_mask(bones: usize, mask: &mut Vec<[u8; 3]>) -> &[[u8; 3]] {
+    mask.clear();
+    mask.resize(bones, [TRANSLATION | ROTATION | SCALE | ROTATION_FRAME; 3]);
+    mask
 }
 
 impl MotionSampling {
@@ -42,8 +47,29 @@ impl MotionSampling {
         controllers: &[ControllerState],
         extra_clips: &[usize],
     ) -> Arc<Self> {
-        let expressions =
-            super::sampling::pose_expressions(assets, rig, geometry, controllers, extra_clips);
+        let animations =
+            super::sampling::animation_expressions(assets, rig, geometry, controllers, extra_clips);
+        let pose_effects = animations
+            .iter()
+            .copied()
+            .chain(
+                assets.rig_bindings()[rig]
+                    .scale_expressions
+                    .into_iter()
+                    .flatten(),
+            )
+            .any(|expression| {
+                has_effects(assets, expression)
+                    || ops(assets, expression).iter().any(|op| {
+                        matches!(
+                            op,
+                            MolangOp::ForEachStart(_)
+                                | MolangOp::ForEachNext(_)
+                                | MolangOp::Arrow(_)
+                        )
+                    })
+            });
+        let expressions = super::sampling::pose_expressions(assets, rig, animations);
         let frame_queries =
             super::cache::Inputs::queries(assets, expressions.iter().copied()).query_plan();
         let uses_swell = expressions.iter().any(|&expression| {
@@ -181,7 +207,11 @@ impl MotionSampling {
             })
             .map(|clip| clip.symbol)
             .collect();
-        let render_writes = super::sampling::render_output_expressions(assets, rig)
+        let outputs = super::sampling::render_output_expressions(assets, rig);
+        let camera_output = outputs
+            .iter()
+            .any(|&id| layout.expression_inputs(id as usize).camera);
+        let render_writes = outputs
             .into_iter()
             .any(|expression| has_effects(assets, expression));
         let rig_scale = assets.rig_bindings()[rig]
@@ -193,9 +223,12 @@ impl MotionSampling {
             uses_rotation,
             uses_walk,
             render_writes,
+            camera_output,
             queries: freeze(queries),
             properties,
             selection_effects,
+            pose_effects,
+            controller_count: controllers.len(),
             expressions: freeze(expressions),
             weighted_symbols: freeze(weighted_symbols),
             timed_symbols: freeze(timed_symbols),
@@ -219,8 +252,11 @@ impl MotionSampling {
             uses_rotation: _,
             uses_walk: _,
             render_writes: _,
+            camera_output: _,
             properties: _,
             selection_effects: _,
+            pose_effects: _,
+            controller_count: _,
             rig_scale: _,
             masks,
         } = self;
@@ -238,7 +274,7 @@ impl MotionSampling {
                 let extra = match frame_queries {
                     Some(queries) => queries
                         .len()
-                        .checked_mul(std::mem::size_of::<u32>())?
+                        .checked_mul(std::mem::size_of::<cache::Read>())?
                         .checked_add(2 * std::mem::size_of::<usize>())?,
                     None => 0,
                 };
@@ -256,7 +292,7 @@ impl MotionSampling {
     }
 
     /// Returns live-query dependencies analyzed with this exact rig and clip topology.
-    pub(super) fn frame_queries(&self) -> Option<Arc<[u32]>> {
+    pub(super) fn frame_queries(&self) -> Option<Arc<[cache::Read]>> {
         self.frame_queries.clone()
     }
 
@@ -277,6 +313,16 @@ impl MotionSampling {
     /// Whether a retained dependency changes the authored uniform or axis scale.
     pub(super) fn samples_rig_scale(&self) -> bool {
         self.rig_scale
+    }
+
+    /// Persona controllers may be appended after the plan was bound.
+    pub(super) fn covers(&self, controllers: usize) -> bool {
+        self.controller_count == controllers
+    }
+
+    /// Only controllers covered by the plan can be omitted from a bone replay.
+    pub(super) fn independent_pose(&self, controllers: usize) -> bool {
+        self.covers(controllers) && !self.pose_effects && !self.rig_scale
     }
 
     /// Replaces only dependent scale slots, retaining the completed ordinary rig scale.
@@ -341,25 +387,28 @@ impl MotionSampling {
         clips: impl IntoIterator<Item = tick::WeightedClip>,
         geometry: Option<u32>,
     ) -> Vec<[u8; 3]> {
-        self.mask_with(
+        let mut mask = vec![[0; 3]; names.len()];
+        self.add_channels(
             assets,
-            names.len(),
             pose::ChannelBones::new(names),
             clips,
             geometry,
-        )
+            0,
+            &mut mask,
+        );
+        mask
     }
 
-    /// Builds an uncached union over `bones` slots, resolving channels through `channel_bones`.
-    fn mask_with<'a>(
+    /// Adds unbound channels, skipping any prefix already resolved by a prepared mask.
+    fn add_channels<'a>(
         &self,
         assets: &'a RuntimeEntityAssets,
-        bones: usize,
         mut channel_bones: pose::ChannelBones<'a>,
         clips: impl IntoIterator<Item = tick::WeightedClip>,
         geometry: Option<u32>,
-    ) -> Vec<[u8; 3]> {
-        let mut mask = vec![[0; 3]; bones];
+        first_bone: usize,
+        mask: &mut [[u8; 3]],
+    ) {
         for weighted in clips {
             let weighted = match geometry {
                 Some(geometry) => match render::clip_for_layer(assets, weighted, geometry) {
@@ -376,7 +425,9 @@ impl MotionSampling {
             let first = clip.first_channel as usize;
             for channel in &assets.animation_channels()[first..first + clip.channel_count as usize]
             {
-                let index = channel_bones.resolve(channel);
+                let index = channel_bones
+                    .resolve(channel)
+                    .filter(|&index| index >= first_bone);
                 let Some(bone) = index.and_then(|index| mask.get_mut(index)) else {
                     continue;
                 };
@@ -414,7 +465,6 @@ impl MotionSampling {
                 }
             }
         }
-        mask
     }
 }
 

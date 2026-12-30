@@ -146,7 +146,7 @@ fn vertices(scene: &mut BlockEntityScene, kind: &BlockEntityKind) -> Vec<Vec3> {
         kind: kind.clone(),
     };
     let frame: &BlockEntityFrame = scene.update(SceneClock::default(), &[], &[submission]);
-    let drawn: Vec<_> = [&frame.solid, &frame.overlay]
+    let drawn: Vec<_> = [&frame.solid, &frame.decal, &frame.overlay]
         .into_iter()
         .flat_map(|layer| layer.iter())
         .map(|vertex| Vec3::from_array(vertex.position))

@@ -62,6 +62,8 @@ pub struct RetainedDraw {
     runs: Vec<UiDrawBatch>,
     counts: DrawCounts,
     list: UiDrawList,
+    spare: Option<UiDrawList>,
+    spare_runs: Vec<UiDrawBatch>,
     /// Repeated updates retain storage for dirty nodes and their replacement emissions.
     scratch: UpdateScratch,
 }
@@ -193,6 +195,8 @@ impl RetainedDraw {
             positions,
             runs: Vec::new(),
             counts,
+            spare: None,
+            spare_runs: Vec::new(),
             list: UiDrawList {
                 revision: layout.revision,
                 vertices: Vec::new(),
@@ -303,11 +307,49 @@ impl RetainedDraw {
         if moved && self.relayout(nodes, dirty).is_err() {
             return None;
         }
+        self.emit_dirty(nodes, effects, scratch)
+    }
+
+    /// Re-rolls only obfuscated text in the exact node list this draw last retained. The caller
+    /// must keep layout, palette and all other inputs fixed, and discard the draw on failure.
+    pub fn reroll_text(
+        &mut self,
+        nodes: &[UiNode],
+        effects: TextEffects<'_>,
+    ) -> Option<DrawUpdate> {
+        if nodes.len() != self.positions.len() || effects.palette.copied() != self.frame.palette {
+            return None;
+        }
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.dirty.clear();
+        scratch.dirty.extend(
+            self.placed
+                .iter()
+                .map(|place| obfuscated(&nodes[place.node])),
+        );
+        self.emit_dirty(nodes, effects, scratch)
+    }
+
+    /// Replaces the dirty emissions after placement, admitting their aggregate before drawing.
+    fn emit_dirty(
+        &mut self,
+        nodes: &[UiNode],
+        effects: TextEffects<'_>,
+        mut scratch: UpdateScratch,
+    ) -> Option<DrawUpdate> {
+        scratch.emitted.clear();
+        scratch.emitted.extend(
+            scratch
+                .dirty
+                .iter()
+                .enumerate()
+                .filter_map(|(position, &dirty)| dirty.then_some(position)),
+        );
         let mut counts = self.counts;
-        for (position, _) in dirty.iter().enumerate().filter(|(_, dirty)| **dirty) {
+        for &position in &scratch.emitted {
             counts = subtract(counts, self.placed[position].counts);
         }
-        for (position, _) in dirty.iter().enumerate().filter(|(_, dirty)| **dirty) {
+        for &position in &scratch.emitted {
             let place = &self.placed[position];
             let node = &nodes[place.node];
             let clip = draw_clip(node, place.inherited).ok()?;
@@ -321,11 +363,9 @@ impl RetainedDraw {
         scratch
             .emissions
             .resize_with(self.placed.len(), Scratch::default);
-        scratch.emitted.clear();
-        for (position, _) in dirty.iter().enumerate().filter(|(_, dirty)| **dirty) {
+        for &position in &scratch.emitted {
             self.emit(nodes, position, effects, &mut scratch.emissions[position])
                 .ok()?;
-            scratch.emitted.push(position);
         }
         self.counts = counts;
         let mut update = DrawUpdate {
@@ -371,13 +411,7 @@ impl RetainedDraw {
             counts = counts.add(node.place.counts).ok()?;
         }
         counts.budget().ok()?;
-        let mut list = UiDrawList {
-            revision: self.list.revision,
-            vertices: Vec::with_capacity(self.list.vertices.len()),
-            indices: Vec::with_capacity(self.list.indices.len()),
-            batches: Vec::with_capacity(self.list.batches.len()),
-        };
-        let mut runs = Vec::with_capacity(self.runs.len());
+        let (mut list, mut runs) = self.replacement();
         let mut placed = Vec::with_capacity(nodes.len());
         let mut scratch = Scratch::default();
         let mut emitted = 0;
@@ -407,9 +441,9 @@ impl RetainedDraw {
         self.placed = placed;
         self.positions.clear();
         self.positions.extend(0..nodes.len());
-        self.runs = runs;
+        self.spare_runs = std::mem::replace(&mut self.runs, runs);
         self.counts = counts;
-        self.list = list;
+        self.spare = Some(std::mem::replace(&mut self.list, list));
         last.clear();
         last.extend_from_slice(nodes);
         Some(DrawUpdate {
@@ -429,8 +463,9 @@ impl RetainedDraw {
             return None;
         }
         let scale = self.frame.scale.get();
-        // How far nodes after every inserted or removed one moved within the list.
+        // Track local shifts between edits as well as the final suffix displacement.
         let shift = last.len() as isize - nodes.len() as isize;
+        let mut cursor = 0usize;
         let mut reshaped: Vec<Reshaped> = Vec::with_capacity(nodes.len());
         // Nodes whose subtrees are still open, innermost last, with the clip and depth of clips
         // their children draw under.
@@ -460,14 +495,22 @@ impl RetainedDraw {
                 None => scale_rect(node.bounds, origin, scale).ok()?,
             };
             let clip = draw_clip(node, inherited).ok()?;
-            let keeps = [Some(position), position.checked_add_signed(shift)]
-                .into_iter()
-                .flatten()
-                .find(|&kept| {
-                    last.get(kept).is_some_and(|old| draws_alike(node, old))
-                        && self.placed[kept].bounds == bounds
-                        && self.placed[kept].inherited == inherited
-                });
+            let keeps = [
+                Some(cursor),
+                Some(cursor + 1),
+                Some(position),
+                position.checked_add_signed(shift),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|&kept| {
+                last.get(kept).is_some_and(|old| draws_alike(node, old))
+                    && self.placed[kept].bounds == bounds
+                    && self.placed[kept].inherited == inherited
+            });
+            if let Some(kept) = keeps {
+                cursor = kept + 1;
+            }
             let counts = match keeps {
                 Some(kept) => self.placed[kept].counts,
                 None => {
@@ -570,24 +613,35 @@ impl RetainedDraw {
             && scratch.batches[..] == self.runs[place.runs.clone()]
     }
 
+    /// Keep four glyphs of growth in the spare buffers without padding any draw.
+    fn replacement(&mut self) -> (UiDrawList, Vec<UiDrawBatch>) {
+        let mut list = self.spare.take().unwrap_or_else(|| UiDrawList {
+            revision: self.list.revision,
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            batches: Vec::new(),
+        });
+        list.revision = self.list.revision;
+        list.vertices.clear();
+        list.indices.clear();
+        list.batches.clear();
+        list.vertices
+            .reserve_exact((self.list.vertices.len() + 4 * 4).min(UiLimits::MAX_UI_VERTICES));
+        list.indices
+            .reserve_exact((self.list.indices.len() + 4 * 6).min(UiLimits::MAX_UI_INDICES));
+        list.batches.reserve(self.list.batches.len());
+        let mut runs = std::mem::take(&mut self.spare_runs);
+        runs.clear();
+        runs.reserve(self.runs.len());
+        (list, runs)
+    }
+
     /// Rebuilds the list from unchanged nodes' output and the fresh emissions, in draw order.
     fn splice(&mut self, emitted: &[usize], emissions: &[Scratch]) -> Result<(), UiError> {
         let mut fresh = emitted.iter().peekable();
-        let revision = self.list.revision;
-        let old_list = std::mem::replace(
-            &mut self.list,
-            UiDrawList {
-                revision,
-                vertices: Vec::new(),
-                indices: Vec::new(),
-                batches: Vec::new(),
-            },
-        );
-        self.list.vertices.reserve(old_list.vertices.len());
-        self.list.indices.reserve(old_list.indices.len());
-        self.list.batches.reserve(old_list.batches.len());
-        let old_runs = std::mem::take(&mut self.runs);
-        self.runs.reserve(old_runs.len());
+        let (list, runs) = self.replacement();
+        let old_list = std::mem::replace(&mut self.list, list);
+        let old_runs = std::mem::replace(&mut self.runs, runs);
         for position in 0..self.placed.len() {
             let vertex_start = self.list.vertices.len();
             let index_start = self.list.indices.len();
@@ -609,6 +663,8 @@ impl RetainedDraw {
             place.indices = index_start..self.list.indices.len();
             place.runs = run_start..self.runs.len();
         }
+        self.spare = Some(old_list);
+        self.spare_runs = old_runs;
         check_limits(&self.list)
     }
 }

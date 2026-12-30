@@ -102,10 +102,13 @@ pub struct DrivenInput;
 pub struct ConsentInput(pub bool);
 
 /// A join requested by the menu and consumed by the session controller.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct JoinIntent {
     pub address: String,
     pub auth_cache: Option<std::path::PathBuf>,
+    /// An invite or a transfer chose this server, even if the player retries it. A transfer
+    /// between two loopback servers does not count.
+    pub requires_server_trust: bool,
     /// Joins the launcher core's opened local world instead of the address.
     pub local_world: bool,
 }

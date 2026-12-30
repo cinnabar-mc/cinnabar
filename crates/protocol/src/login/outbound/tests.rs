@@ -18,7 +18,7 @@ fn session_reading<R: tokio::io::AsyncRead + Unpin>(
 ) -> (TestSession<R>, DuplexStream, impl Future<Output = ()>) {
     let (write, peer) = tokio::io::duplex(128 * 1024);
     let (reader, frames, writer) =
-        bridge::tasks::prepare_connection(read, write, bridge::MAX_FRAME_LEN);
+        bridge::tasks::prepare_connection(read, write, bridge::FrameLimits::CLIENT);
     let transport = crate::session_transport::SessionTransport::new(reader, frames, &[]);
     (
         PlaySession::new(transport, Some(crate::ClientBlobCache::default()), 1, false),
@@ -168,6 +168,25 @@ async fn reset_before_acceptance_retires_only_status_and_preserves_the_ordinary_
     assert_eq!(status.missing_ids, [wire::U64LE(2)]);
 }
 
+/// Waits for the asynchronous guest while keeping the socket writer paused.
+#[cfg(unix)]
+async fn finish_guest(outbound: &mut PlayOutbound) {
+    poll_fn(|cx| {
+        let pending = outbound.pending.front_mut().expect("retained send");
+        assert!(
+            pending
+                .poll(&outbound.writer, &outbound.cache_status, cx)
+                .is_pending()
+        );
+        if matches!(pending.state, BatchState::Preparing(_)) {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn reset_before_acceptance_preserves_the_first_relay_replacement() {
@@ -201,6 +220,7 @@ async fn reset_before_acceptance_preserves_the_first_relay_replacement() {
                 std::pin::pin!(outbound.send_batch(vec![ordinary()], Some(Moment::default())));
             assert!(poll_once(send.as_mut()).is_pending());
         }
+        finish_guest(&mut outbound).await;
         assert_eq!(relay.state().outbound.len(), 1);
         session.reset_blob_cache_pending();
         // Repeated epoch changes must neither replay the guest nor discard its replacement.
@@ -453,6 +473,7 @@ async fn relay_replacements_survive_cancelled_outbound_flushes() {
         let mut send = std::pin::pin!(outbound.send_batch(vec![ordinary()], None));
         assert!(poll_once(send.as_mut()).is_pending());
     }
+    finish_guest(&mut outbound).await;
     assert_eq!(relay.state().outbound.len(), 1);
     let mut writer = std::pin::pin!(writer);
     assert!(poll_once(writer.as_mut()).is_pending());
@@ -690,6 +711,80 @@ fn relay_replacements_do_not_guess_between_identical_packet_producers() {
     }
 }
 
+/// Only a flushed initialization for this player can release the join hold.
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_recovery_requires_the_relay_to_forward_initialization() {
+    use crate::packet_relay::tests::{FakeRelay, body};
+    use std::sync::Arc;
+
+    let completion = |id| {
+        let packets = crate::login::startup::loading_finished(id);
+        crate::session_transport::batch_frame(&packets).unwrap()[1..].to_vec()
+    };
+    for (replacement, sent) in [
+        (Vec::new(), false),
+        (body(&[42]), false),
+        (completion(2), false),
+        (completion(1), true),
+    ] {
+        let (mut session, mut peer, writer) = session();
+        let relay = Arc::new(FakeRelay::default());
+        relay.state().outbound_replies = [None, Some(replacement.clone())].into();
+        session.transport.set_relay(relay);
+        classify(&mut session, 1, 0).await;
+        let mut outbound = session.outbound().unwrap();
+        let writer = tokio::spawn(writer);
+        let start = Moment::default();
+        outbound.send_batch(vec![], Some(start)).await.unwrap();
+        read_frame(&mut peer).await;
+        let expiry = start
+            .checked_add(crate::login::blob_recovery::BLOB_RECOVERY_INTERVAL)
+            .unwrap();
+        outbound
+            .send_batch(vec![ordinary()], Some(expiry))
+            .await
+            .unwrap();
+        assert_eq!(outbound.initialization_pending(), !sent);
+        if !replacement.is_empty() {
+            assert_eq!(&read_frame(&mut peer).await[1..], replacement);
+        }
+        assert!(poll_once(std::pin::pin!(read_frame(&mut peer))).is_pending());
+        assert_eq!(initializes(&outbound.take_finish_loading()), !sent);
+        writer.abort();
+    }
+}
+
+#[tokio::test]
+async fn cancelled_startup_recovery_waits_for_the_original_flush() {
+    let (mut session, mut peer, writer) = session();
+    classify(&mut session, 1, 0).await;
+    let mut outbound = session.outbound().unwrap();
+    let mut writer = std::pin::pin!(writer);
+    let start = Moment::default();
+    {
+        let mut send = std::pin::pin!(outbound.send_batch(vec![], Some(start)));
+        assert!(poll_once(send.as_mut()).is_pending());
+        assert!(poll_once(writer.as_mut()).is_pending());
+        send.await.unwrap();
+    }
+    read_frame(&mut peer).await;
+    let expiry = start
+        .checked_add(crate::login::blob_recovery::BLOB_RECOVERY_INTERVAL)
+        .unwrap();
+    {
+        let mut send = std::pin::pin!(outbound.send_batch(vec![], Some(expiry)));
+        assert!(poll_once(send.as_mut()).is_pending());
+    }
+    assert!(outbound.initialization_pending());
+    assert!(outbound.take_finish_loading().is_empty());
+    assert!(poll_once(writer.as_mut()).is_pending());
+    outbound.send_batch(vec![], None).await.unwrap();
+    assert!(!outbound.initialization_pending());
+    assert!(initializes(&decode(read_frame(&mut peer).await)));
+    assert!(poll_once(std::pin::pin!(read_frame(&mut peer))).is_pending());
+}
+
 #[tokio::test]
 async fn unanswered_startup_column_initializes_once_and_keeps_late_terrain() {
     let (mut session, mut peer, writer) = session();
@@ -713,10 +808,12 @@ async fn unanswered_startup_column_initializes_once_and_keeps_late_terrain() {
         .await
         .unwrap();
     assert_eq!(decode(read_frame(&mut peer).await).len(), 1);
+    assert!(outbound.initialization_pending());
     outbound
         .send_batch(vec![ordinary()], Some(later))
         .await
         .unwrap();
+    assert!(!outbound.initialization_pending());
     let frame = decode(read_frame(&mut peer).await);
     assert_eq!(frame.len(), 3);
     assert!(matches!(*frame[0].data, packets::Packet::SetTime(_)));

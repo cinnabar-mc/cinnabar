@@ -752,3 +752,343 @@ fn import_requires_confirmation_and_cancel_retains_the_reviewed_preview() {
     );
     assert!(repeated.state.is_none());
 }
+
+#[test]
+fn addon_import_discovers_profile_and_shared_packs_without_applying_world_content() {
+    let root = tempfile::tempdir().unwrap();
+    let mut library = library(root.path());
+    let data = root.path().join("profile");
+    let shared = root.path().join("shared");
+    let id = "11111111-1111-1111-1111-111111111111";
+    let other = "22222222-2222-2222-2222-222222222222";
+    for (base, folder, name, uuid, kind, scope) in [
+        (&data, "resource_packs", "Default", id, "resources", "any"),
+        (
+            &shared,
+            "development_resource_packs",
+            "Dev",
+            other,
+            "resources",
+            "global",
+        ),
+        (&data, "behavior_packs", "Logic", other, "data", "world"),
+        (
+            &shared,
+            "development_behavior_packs",
+            "Script",
+            id,
+            "script",
+            "world",
+        ),
+        (
+            &data,
+            "resource_packs",
+            "World",
+            "33333333-3333-3333-3333-333333333333",
+            "resources",
+            "world",
+        ),
+    ] {
+        let directory = base.join(folder).join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        let manifest = serde_json::json!({
+            "format_version": 2,
+            "header": {"uuid":uuid,"name":name,"version":[1,0,0],"pack_scope":scope},
+            "modules": [{"type":kind}],
+        });
+        std::fs::write(
+            directory.join("manifest.json"),
+            format!("// local pack\n{manifest}"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        data.join("global_resource_packs.json"),
+        format!(r#"[{{"pack_id":"{other}","version":[1,0,0]}}]"#),
+    )
+    .unwrap();
+    let source = locations::Source {
+        root: data,
+        shared: Some(shared),
+        label: "combined".into(),
+    };
+    let mut service =
+        Service::new_with_data_root(root.path().join("cinnabar"), source.root.clone());
+    service.sources.push(source);
+    service.select(0, &state(), &library).unwrap();
+    let preview = service.preview.as_ref().unwrap();
+    assert_eq!(preview.selection.len(), 1, "{}", preview.body);
+    assert_eq!(preview.selection[0].id.to_string(), other);
+    assert_eq!(preview.packs.len(), 2);
+    assert!(
+        preview.body.contains("Logic") && preview.body.contains("Script"),
+        "{}",
+        preview.body
+    );
+    assert!(preview.body.contains("Edit World → Behaviour packs"));
+    assert!(preview.body.contains("Edit World → Resource packs"));
+    assert_eq!(preview.skipped, 0);
+    assert!(library.available().is_empty());
+    let result = apply(&mut service, state(), &mut library);
+    assert!(
+        result
+            .snapshot
+            .body
+            .contains("Edit World → Behaviour packs")
+    );
+    assert_eq!(library.available().len(), 2);
+    assert_eq!(library.active().len(), 1);
+    assert_eq!(library.active()[0].id.to_string(), other);
+}
+
+#[test]
+fn addon_import_keeps_large_local_packs_through_preview_and_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let mut library = library(root.path());
+    let data = root.path().join("profile");
+    for (name, id) in [
+        ("one", "11111111-1111-1111-1111-111111111111"),
+        ("two", "22222222-2222-2222-2222-222222222222"),
+    ] {
+        sized_pack(
+            &data.join("resource_packs"),
+            name,
+            id,
+            resource_pack::MAX_ARCHIVE_BYTES,
+        );
+    }
+    let source = locations::Source {
+        root: data,
+        shared: None,
+        label: "large".into(),
+    };
+    let preview = preview::prepare(&source, &state(), &library);
+    assert_eq!(preview.packs.len(), 2, "{}", preview.body);
+    for pack in preview.packs {
+        let report = library.import_prepared(pack).unwrap();
+        library.activate(report.imported[0].id).unwrap();
+    }
+    library.apply().unwrap();
+    let mut reopened = GlobalPackLibrary::open(root.path().join("packs"), [1, 26, 50]).unwrap();
+    assert_eq!(reopened.preview().unwrap().packs().len(), 2);
+}
+
+/// The profile Minecraft started last wins over newer files, and nothing is read without consent.
+#[test]
+fn last_played_profile_needs_consent_and_follows_minecrafts_last_start() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("cinnabar");
+    let install = |name: &str, profile: &str, started: Option<u64>| {
+        let users = root.path().join(name);
+        let folder = users.join(profile).join("games/com.mojang/minecraftpe");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("clientId.txt"), "1").unwrap();
+        if let Some(seconds) = started {
+            let file = std::fs::File::create(folder.join("telemetry_info.json")).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
+        }
+        (
+            folder,
+            locations::Location {
+                path: users,
+                label: name.to_owned(),
+                profiles: true,
+            },
+        )
+    };
+    let (_, first) = install("first", "100", Some(10));
+    let (latest, _) = install("first", "200", Some(30));
+    let (_, second) = install("second", "300", Some(20));
+    install("second", "400", None);
+    let unasked = || panic!("folders were listed without consent");
+
+    assert_eq!(last_played(&config, unasked), None);
+    for answer in [false, true] {
+        storage::answer(&config, answer).unwrap();
+        assert_eq!(last_played(&config, unasked), None);
+    }
+    storage::share_client_id(&config, true).unwrap();
+    assert_eq!(last_played(&config, || vec![first, second]), Some(latest));
+    assert_eq!(last_played(&config, Vec::new), None);
+}
+
+/// Gives the service's profile a client ID and the marker of Minecraft's last start.
+fn play_minecraft(service: &Service) {
+    let profile = service.locations[0].path.join("minecraftpe");
+    std::fs::write(profile.join("clientId.txt"), "42").unwrap();
+    std::fs::write(profile.join("telemetry_info.json"), "{}").unwrap();
+}
+
+/// The Minecraft client ID the next signed-in join would claim, read as after a restart.
+fn shared_client_id(service: &Service) -> Option<String> {
+    let profile = last_played(&service.config_root, || service.locations.clone())?;
+    Some(std::fs::read_to_string(profile.join("clientId.txt")).unwrap())
+}
+
+/// Previewing reads Minecraft's data but shares nothing, so cancelling at any step keeps Cinnabar's ID.
+#[test]
+fn a_cancelled_import_never_shares_minecrafts_client_id() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = service(root.path());
+    let mut library = library(root.path());
+    play_minecraft(&service);
+    for (action, phase) in [
+        (Action::Begin, Phase::Preview),
+        (Action::Close, Phase::Idle),
+        (Action::Begin, Phase::Preview),
+        (Action::Apply, Phase::ConfirmImport),
+        (Action::Close, Phase::Preview),
+        (Action::Close, Phase::Idle),
+    ] {
+        let request = Request {
+            action,
+            state: state(),
+        };
+        assert_eq!(service.act(request, &mut library).snapshot.phase, phase);
+        assert_eq!(
+            shared_client_id(&service),
+            None,
+            "{action:?} shared the client ID"
+        );
+    }
+}
+
+/// Only a confirmed import shares the ID. Cancelling a revert or a later preview keeps it, and a
+/// confirmed revert withdraws it.
+#[test]
+fn a_reverted_import_stops_sharing_minecrafts_client_id() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = service(root.path());
+    let mut library = library(root.path());
+    play_minecraft(&service);
+    for (action, shared) in [
+        (Action::Begin, false),
+        (Action::Apply, false),
+        (Action::ConfirmApply, true),
+        (Action::Begin, true),
+        (Action::Close, true),
+        (Action::Revert, true),
+        (Action::Close, true),
+        (Action::Revert, true),
+        (Action::ConfirmRevert, false),
+    ] {
+        let request = Request {
+            action,
+            state: state(),
+        };
+        service.act(request, &mut library);
+        assert_eq!(
+            shared_client_id(&service).as_deref(),
+            shared.then_some("42"),
+            "after {action:?}"
+        );
+    }
+}
+
+/// Without a usable backup the prompt offers only to stop sharing the ID. Confirming it restores nothing,
+/// even when the backup is readable again by then.
+#[test]
+fn an_unusable_backup_still_lets_the_player_stop_sharing_minecrafts_client_id() {
+    for damaged in [Some("{"), None] {
+        let root = tempfile::tempdir().unwrap();
+        let mut service = service(root.path());
+        let mut library = library(root.path());
+        play_minecraft(&service);
+        let mut act = |service: &mut Service, action| {
+            let request = Request {
+                action,
+                state: state(),
+            };
+            service.act(request, &mut library)
+        };
+        for action in [Action::Begin, Action::Apply, Action::ConfirmApply] {
+            act(&mut service, action);
+        }
+        let backup = service.config_root.join("minecraft-import-backup.json");
+        let usable = std::fs::read(&backup).unwrap();
+        match damaged {
+            Some(text) => std::fs::write(&backup, text).unwrap(),
+            None => std::fs::remove_file(&backup).unwrap(),
+        }
+        assert!(startup_at(&service.config_root, &service.locations).can_revert);
+        let prompt = act(&mut service, Action::Revert).snapshot;
+        assert_eq!(shared_client_id(&service).as_deref(), Some("42"));
+        std::fs::write(&backup, usable).unwrap();
+        let confirmed = act(&mut service, prompt.actions()[0]);
+        assert_eq!(shared_client_id(&service), None);
+        assert!(
+            confirmed.state.is_none() && confirmed.stack.is_none(),
+            "a prompt that offered only to stop sharing restored preferences"
+        );
+        assert!(confirmed.snapshot.can_revert);
+    }
+}
+
+/// A backup outlives its revert, so a later prompt must not promise to stop what already stopped.
+#[test]
+fn a_revert_prompt_names_minecrafts_client_id_only_while_it_is_shared() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = service(root.path());
+    let mut library = library(root.path());
+    for (action, names_id) in [
+        (Action::Begin, None),
+        (Action::Apply, None),
+        (Action::ConfirmApply, None),
+        (Action::Revert, Some(true)),
+        (Action::ConfirmRevert, None),
+        (Action::Revert, Some(false)),
+    ] {
+        let request = Request {
+            action,
+            state: state(),
+        };
+        let snapshot = service.act(request, &mut library).snapshot;
+        if let Some(names_id) = names_id {
+            assert_eq!(snapshot.body().contains("client ID"), names_id);
+        }
+    }
+}
+
+/// Sharing ends before anything that can fail, so a failed restore says so, but only when it did end.
+#[test]
+fn a_failed_pack_restore_reports_that_the_client_id_is_no_longer_sent() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = service(root.path());
+    let mut library = library(root.path());
+    play_minecraft(&service);
+    let id = "11111111-1111-1111-1111-111111111111";
+    let archive = sized_pack(root.path(), "active", id, 16);
+    let imported = library.import(&archive).unwrap();
+    library.activate(imported.imported[0].id).unwrap();
+    library.apply().unwrap();
+    for action in [Action::Begin, Action::Apply, Action::ConfirmApply] {
+        let request = Request {
+            action,
+            state: state(),
+        };
+        service.act(request, &mut library);
+    }
+    let mut without_the_pack =
+        GlobalPackLibrary::open(root.path().join("other-packs"), [1, 26, 50]).unwrap();
+    for was_shared in [true, false] {
+        assert_eq!(shared_client_id(&service).is_some(), was_shared);
+        for action in [Action::Revert, Action::ConfirmRevert] {
+            let request = Request {
+                action,
+                state: state(),
+            };
+            let outcome = service.act(request, &mut without_the_pack);
+            assert!(outcome.state.is_none());
+        }
+        assert_eq!(shared_client_id(&service), None);
+        assert_eq!(service.snapshot.phase, Phase::Result);
+        assert_eq!(
+            service
+                .snapshot
+                .body
+                .contains("client ID is no longer sent"),
+            was_shared
+        );
+    }
+}

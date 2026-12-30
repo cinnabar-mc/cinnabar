@@ -663,3 +663,106 @@ fn local_actor_reports_admitted_local_metadata() {
         Some(ActorMetadataValue::Int(0x4C_0003))
     );
 }
+
+/// Proxies freeze the player, send it to the next dimension and release it there.
+#[test]
+fn a_dimension_change_leaves_every_flag_as_it_is() {
+    let mut authority = spawn_authority();
+    let write = |flags: &[ActorFlag]| {
+        let word = |index| {
+            flags
+                .iter()
+                .map(|flag| flag.wire_value())
+                .filter(|bit| bit / 64 == index)
+                .fold(0_u64, |word, bit| word | 1 << (bit % 64))
+        };
+        WorldEvent::Actor(ActorEvent::Metadata(ActorMetadataUpdateEvent {
+            dimension: 2,
+            runtime_id: 41,
+            tick: 0,
+            metadata: [
+                (ActorDataKey::Flags, ActorMetadataValue::Flags(word(0))),
+                (
+                    ActorDataKey::FlagsTwo,
+                    ActorMetadataValue::FlagsExtended(word(1)),
+                ),
+                (
+                    ActorDataKey::FlagsThird,
+                    ActorMetadataValue::FlagsExtended(word(2)),
+                ),
+            ]
+            .map(|(key, value)| ActorMetadata {
+                key: key.wire_value(),
+                value,
+            })
+            .into(),
+            properties: [].into(),
+        }))
+    };
+    let local_flags = |authority: &mut WorldAuthority| {
+        authority
+            .take_committed_controls()
+            .into_iter()
+            .find_map(|control| match control {
+                CommittedControlEvent::LocalMovementFlags { flags, .. } => Some(flags),
+                _ => None,
+            })
+            .expect("local movement flags")
+    };
+    for (sequence, spawned) in [(1, false), (5, true)] {
+        if spawned {
+            authority
+                .apply_ordered_event(
+                    WorldEvent::Actor(ActorEvent::Spawn(spawn_with_use(None))),
+                    Some(sequence),
+                )
+                .unwrap();
+        }
+        authority
+            .apply_ordered_event(
+                write(&[
+                    ActorFlag::NoAI,
+                    ActorFlag::Sneaking,
+                    ActorFlag::PushTowardsClosestSpace,
+                    ActorFlag::Crawling,
+                    ActorFlag::UsesLegacyFriction,
+                    ActorFlag::UsesUniformAirDrag,
+                ]),
+                Some(sequence + 1),
+            )
+            .unwrap();
+        authority.take_committed_controls();
+        authority.reset_dimension(sequence + 2, 2);
+        assert!(
+            authority.take_committed_controls().is_empty(),
+            "spawned {spawned}"
+        );
+        let player = authority.actors.actor_authority(41).unwrap();
+        for flag in [ActorFlag::NoAI, ActorFlag::Sneaking, ActorFlag::Crawling] {
+            let index = flag.wire_value();
+            let key = [ActorDataKey::Flags, ActorDataKey::FlagsTwo][(index / 64) as usize];
+            let word = match player.metadata[&key.wire_value()] {
+                ActorMetadataValue::Flags(word) | ActorMetadataValue::FlagsExtended(word) => word,
+                ref other => panic!("{other:?}"),
+            };
+            assert_ne!(word & 1 << (index % 64), 0, "{flag:?} spawned {spawned}");
+        }
+        authority
+            .apply_ordered_event(
+                write(&[ActorFlag::HasGravity, ActorFlag::HasCollision]),
+                Some(sequence + 3),
+            )
+            .unwrap();
+        let released = local_flags(&mut authority);
+        assert_eq!(released.immobile, Some(false), "spawned {spawned}");
+        assert_eq!(released.has_gravity, Some(true), "spawned {spawned}");
+        assert_eq!(released.has_collision, Some(true), "spawned {spawned}");
+        assert_eq!(
+            released.push_towards_closest_space,
+            Some(false),
+            "spawned {spawned}"
+        );
+        assert_eq!(released.legacy_friction, Some(false), "spawned {spawned}");
+        assert_eq!(released.uniform_air_drag, Some(false), "spawned {spawned}");
+    }
+}

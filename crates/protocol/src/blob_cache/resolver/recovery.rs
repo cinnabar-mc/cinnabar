@@ -131,6 +131,7 @@ fn sub_chunk_recoveries(
 
 pub(super) fn cached_sub_chunk_admission(
     packet: &PendingPacket,
+    cache_reply_id: u64,
 ) -> Option<SubChunkReplyAdmissionEvent> {
     let PendingPacket::SubChunk(packet) = packet else {
         return None;
@@ -146,6 +147,7 @@ pub(super) fn cached_sub_chunk_admission(
     (!positions.is_empty()).then_some(SubChunkReplyAdmissionEvent {
         dimension: dimension_id(&packet.dimension_type),
         positions,
+        cache_reply_id,
     })
 }
 
@@ -192,6 +194,7 @@ impl BlobCacheResolver {
             self.recover_retained_cached_transactions()?;
         }
         self.immediate_ready = BTreeMap::new();
+        self.by_column.clear();
         self.stats.ordinary_ready_events = 0;
         self.stats.ordinary_ready_bytes = 0;
         Ok(())
@@ -221,6 +224,8 @@ impl BlobCacheResolver {
         self.pending_accounted_bytes = 0;
         self.ready_accounted_bytes = 0;
         self.retained_column_slots = 0;
+        self.by_column
+            .retain(|&(_, sequence)| self.immediate_ready.contains_key(&sequence));
         self.enqueue_recoveries(recoveries);
         self.refresh_pending_accounting()
     }
@@ -244,10 +249,10 @@ impl BlobCacheResolver {
         self.ready_accounted_bytes = 0;
         self.retained_column_slots = 0;
         self.immediate_ready = BTreeMap::new();
+        self.by_column.clear();
         self.recovery_ready = BTreeMap::new();
         self.fast_transfer_reset_armed = false;
         self.ordinary_lane_stalled = false;
-        self.next_ready_sequence = 0;
         self.stats.pending_transactions = 0;
         self.stats.pending_bytes = 0;
         self.stats.retained_cached_transactions = 0;
@@ -284,6 +289,7 @@ impl BlobCacheResolver {
             .recovery_ready
             .remove(&key)
             .expect("first recovery key remains present");
+        self.stats.recovery_ready_bytes -= recovery.retained_bytes();
         self.refresh_pending_accounting()
             .expect("retained recovery accounting cannot overflow after a pop");
         Some(recovery.into_event())

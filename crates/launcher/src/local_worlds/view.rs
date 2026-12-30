@@ -2,6 +2,7 @@
 
 use super::form::{CreateForm, EditForm};
 use super::model::Screen;
+use super::options::WorldOption;
 use super::packs::WorldPacks;
 use super::progress::Progress;
 use super::prompt::Prompt;
@@ -48,32 +49,50 @@ impl WorldsView {
             .to_string()
     }
 
-    /// Whether the sidebar can open `tab`: pack tabs need a BDS world, the rest need options.
+    /// Whether `tab` has anything to change for the active form's server.
     pub fn tab_available(&self, tab: Tab) -> bool {
-        if tab == Tab::General {
+        // Every new world chooses its seed and terrain.
+        if tab == Tab::General || (tab == Tab::Advanced && self.edit.is_none()) {
             return true;
         }
         if tab.pack_kind().is_some() {
-            return if self.edit.is_some() {
-                self.edited
-                    .as_ref()
-                    .is_some_and(|world| world.backend == Backend::Bds)
-            } else {
-                true
-            };
+            return self.backend() == Some(Backend::Bds);
         }
-        tab.supported() && self.options_available()
+        WorldOption::ALL
+            .iter()
+            .any(|&id| id.definition().tab == tab && self.option_supported(id))
     }
 
-    /// Whether the active form uses the BDS backend that supports world options, with level
-    /// data small enough to read and write them.
-    pub fn options_available(&self) -> bool {
+    /// The server for the current form, once the edited world is known.
+    fn backend(&self) -> Option<Backend> {
         if self.edit.is_some() {
-            self.edited
-                .as_ref()
-                .is_some_and(|world| world.backend == Backend::Bds && !world.options_unavailable)
+            self.edited.as_ref().map(|world| world.backend)
         } else {
-            true
+            Some(self.create.backend)
         }
+    }
+
+    /// Whether the active form can show and save `id` for its server.
+    pub fn option_supported(&self, id: WorldOption) -> bool {
+        self.options_available()
+            && self
+                .backend()
+                .is_some_and(|backend| id.supported_by(backend))
+    }
+
+    /// Whether the active form's settings can be read and written.
+    pub fn options_available(&self) -> bool {
+        matches!(self.backend(), Some(Backend::Bds | Backend::Unastar))
+            && self
+                .edited
+                .as_ref()
+                .is_none_or(|world| !world.options_unavailable)
+    }
+
+    /// Unastar keeps its own save format outside the Bedrock level directory.
+    pub fn export_available(&self) -> bool {
+        self.edited
+            .as_ref()
+            .is_some_and(|world| world.backend != Backend::Unastar)
     }
 }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use render_model::UiTexturePage;
+use render_model::{UiPageCanvas, UiTexturePage};
 use ui_engine::pages::{
     GLYPH_PAGES, MOD_UI_PAGES, MODAL_UI_PAGES, SERVER_UI_PAGES, SESSION_ICON_PAGE,
 };
@@ -51,12 +51,6 @@ pub(super) fn observe_session(runtime: &mut UiPresentationRuntime, session: u64)
 pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
     let width = render_model::UI_DYNAMIC_PAGE_SIDE;
     let height = render_model::UI_DYNAMIC_PAGE_SIDE;
-    let layer_bytes = (width * height * 4) as usize;
-    let mut rgba8 = if runtime.preview.preview_dirty {
-        vec![0; layer_bytes]
-    } else {
-        Vec::new()
-    };
     let first_dynamic = runtime.images.textures.dynamic_start();
     let mut player_preview_page = runtime.preview.player_preview_page;
     let mut player_preview_icon = runtime.preview.player_preview_icon;
@@ -66,6 +60,12 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
     let mut offhand_viewmodel_icon = runtime.hands.offhand_viewmodel_icon;
 
     if runtime.preview.preview_dirty {
+        if runtime.preview.preview_canvas.is_none() {
+            runtime.preview.preview_canvas = UiPageCanvas::new([width, height]).ok();
+        }
+        if let Some(canvas) = &mut runtime.preview.preview_canvas {
+            canvas.clear();
+        }
         player_preview_page = None;
         player_preview_icon = None;
         left_hand_icon = None;
@@ -82,63 +82,37 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
         && height >= player_preview::PREVIEW_HEIGHT.saturating_add(player_preview::HAND_HEIGHT);
     let viewmodel_fits = width >= item_viewmodel::MAIN_ORIGIN[0] + item_viewmodel::SIDE
         && height >= item_viewmodel::OFFHAND_ORIGIN[1] + item_viewmodel::SIDE;
-    if preview_fits {
+    if preview_fits && let Some(canvas) = &mut runtime.preview.preview_canvas {
         let page = first_dynamic as u16;
-        let layer_start = 0;
-        let texture_width = width as usize;
-        let copy_raster = |target: &mut [u8],
-                           raster: &[u8],
-                           origin: [u32; 2],
-                           raster_width: u32,
-                           raster_height: u32| {
-            let raster_width = raster_width as usize;
-            let raster_height = raster_height as usize;
-            for row in 0..raster_height {
-                let source_start = row * raster_width * 4;
-                let target_start = layer_start
-                    + ((origin[1] as usize + row) * texture_width + origin[0] as usize) * 4;
-                target[target_start..target_start + raster_width * 4]
-                    .copy_from_slice(&raster[source_start..source_start + raster_width * 4]);
-            }
-        };
         if let Some(rasters) = runtime.preview.player_preview_pixels.as_ref() {
-            for row in 0..player_preview::PREVIEW_HEIGHT as usize {
-                let source_start = row * player_preview::PREVIEW_WIDTH as usize * 4;
-                let target_start = layer_start + row * texture_width * 4;
-                let target_end = target_start + player_preview::PREVIEW_WIDTH as usize * 4;
-                rgba8[target_start..target_end].copy_from_slice(
-                    &rasters.preview
-                        [source_start..source_start + player_preview::PREVIEW_WIDTH as usize * 4],
-                );
-            }
-            copy_raster(
-                &mut rgba8,
-                &rasters.left_hand,
-                [0, player_preview::PREVIEW_HEIGHT],
-                player_preview::HAND_WIDTH,
-                player_preview::HAND_HEIGHT,
+            let hand = [player_preview::HAND_WIDTH, player_preview::HAND_HEIGHT];
+            canvas.blit(
+                [0, 0],
+                [
+                    player_preview::PREVIEW_WIDTH,
+                    player_preview::PREVIEW_HEIGHT,
+                ],
+                &rasters.preview,
             );
-            copy_raster(
-                &mut rgba8,
-                &rasters.right_hand,
+            canvas.blit(
+                [0, player_preview::PREVIEW_HEIGHT],
+                hand,
+                &rasters.left_hand,
+            );
+            canvas.blit(
                 [player_preview::HAND_WIDTH, player_preview::PREVIEW_HEIGHT],
-                player_preview::HAND_WIDTH,
-                player_preview::HAND_HEIGHT,
+                hand,
+                &rasters.right_hand,
             );
         }
+        let viewmodel = [item_viewmodel::SIDE; 2];
         if viewmodel_fits {
             if let Some(main) = runtime
                 .hands
                 .held_viewmodel_source
                 .and_then(|icon| item_viewmodel::render(&runtime.images.textures, icon, false))
             {
-                copy_raster(
-                    &mut rgba8,
-                    &main,
-                    item_viewmodel::MAIN_ORIGIN,
-                    item_viewmodel::SIDE,
-                    item_viewmodel::SIDE,
-                );
+                canvas.blit(item_viewmodel::MAIN_ORIGIN, viewmodel, &main);
                 held_viewmodel_icon =
                     Some(item_viewmodel::icon_at(page, item_viewmodel::MAIN_ORIGIN));
             }
@@ -147,13 +121,7 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
                 .offhand_viewmodel_source
                 .and_then(|icon| item_viewmodel::render(&runtime.images.textures, icon, true))
             {
-                copy_raster(
-                    &mut rgba8,
-                    &offhand,
-                    item_viewmodel::OFFHAND_ORIGIN,
-                    item_viewmodel::SIDE,
-                    item_viewmodel::SIDE,
-                );
+                canvas.blit(item_viewmodel::OFFHAND_ORIGIN, viewmodel, &offhand);
                 offhand_viewmodel_icon = Some(item_viewmodel::icon_at(
                     page,
                     item_viewmodel::OFFHAND_ORIGIN,
@@ -197,10 +165,10 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
     }
 
     let preview = if runtime.preview.preview_dirty {
-        let Ok(page) = UiTexturePage::owned([width, height], rgba8.into()) else {
+        let Some(canvas) = &mut runtime.preview.preview_canvas else {
             return;
         };
-        page
+        canvas.publish()
     } else {
         runtime.images.textures.pages()[first_dynamic].clone()
     };
@@ -306,15 +274,19 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
             .cloned()
             .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
     }));
-    // Unused art pages keep their old pixels; nothing references them.
+    // Keep the installed atlas until a replacement arrives, then release its unused slots.
     let art_pages = previous
         .len()
         .saturating_sub(art_start)
         .min(render_model::MAX_UI_ART_PAGES);
     for offset in 0..art_pages {
-        let page = match fresh.and_then(|packed| packed.pages.get(offset)) {
-            Some(page) => page.clone(),
-            _ => previous[art_start + offset].clone(),
+        let page = match fresh {
+            Some(packed) => packed
+                .pages
+                .get(offset)
+                .cloned()
+                .unwrap_or_else(UiTexturePage::empty_server_image),
+            None => previous[art_start + offset].clone(),
         };
         dynamic.push(page);
     }
@@ -377,6 +349,42 @@ fn warn_rebuild_failed(reason: &render_model::UiRenderRejectReason) {
 #[cfg(test)]
 mod tests {
     use {super::*, ui::IconRef};
+
+    /// A smaller atlas releases the old second page only when its replacement arrives.
+    #[test]
+    fn menu_artwork_reclaims_unused_slots_after_replacement() {
+        let mut runtime =
+            UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+        runtime.finish_menu_artwork();
+        let title = runtime.images.textures.clone();
+        let first = title.dynamic_start() + render_model::MAX_UI_DYNAMIC_PAGES;
+        let side = render_model::UI_ART_PAGE_SIDE;
+        let full =
+            UiTexturePage::owned([side; 2], vec![41; (side * side * 4) as usize].into()).unwrap();
+        runtime
+            .menu
+            .menu_artwork_loader
+            .set_pending_fixture(vec![full.clone(), full.clone()], Default::default());
+        rebuild(&mut runtime);
+        rebuild(&mut runtime);
+        let large = runtime.images.textures.clone();
+        assert_eq!(large.pages()[first + 1].identity(), full.identity());
+        runtime
+            .menu
+            .menu_artwork_loader
+            .set_pending_fixture(vec![title.pages()[first].clone()], Default::default());
+        rebuild(&mut runtime);
+        let small = &runtime.images.textures;
+        assert_eq!(small.static_identity(), large.static_identity());
+        assert_eq!(small.fixed_budget_bytes(), large.fixed_budget_bytes());
+        assert_eq!(small.resident_plan(), title.resident_plan());
+        assert_eq!(small.pages()[first + 1].byte_len(), 4);
+        assert!(small.pages()[first + 1].is_blank());
+        let server = small.dynamic_start() + render_model::UI_SERVER_IMAGE_PAGE_OFFSET;
+        let locations = small.resident_plan().locations();
+        assert_eq!(locations[first + 1], locations[server]);
+        assert!(large.resident_plan().bytes() - small.resident_plan().bytes() >= full.byte_len());
+    }
 
     #[test]
     fn rejected_rebuild_keeps_pending_artwork_and_preview_for_retry() {

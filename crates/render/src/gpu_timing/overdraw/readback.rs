@@ -39,6 +39,7 @@ impl Target {
             dimension: wgpu::TextureDimension::D2,
             format: super::FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());

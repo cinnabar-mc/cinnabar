@@ -129,8 +129,9 @@ fn authority_obeys_session_fifo_dimension_and_replacement_ordering() {
     assert!(!authority.apply(7, 3, 1, attribute(0.5, 0.5, None)));
     assert_eq!(authority.current(), Some(0.25));
     authority.set_sprinting(true);
+    let sprinting = authority.current();
     authority.replace_dimension(7, 1);
-    assert_eq!(authority.current(), None);
+    assert_eq!(authority.current(), sprinting);
     assert!(!authority.apply(7, 1, 0, attribute(0.75, 0.75, None)));
     assert!(authority.apply(7, 1, 1, attribute(0.0, 0.0, None)));
     authority.set_sprinting(false);
@@ -260,7 +261,10 @@ fn speed_effect_before_the_first_attribute_uses_the_default_and_local_sprint() {
         },
     );
     assert!((authority.current().unwrap() - 0.208).abs() < 1e-7);
+    // The server need not repeat the speed or the effect in the next dimension.
     authority.replace_dimension(7, 1);
+    assert!((authority.current().unwrap() - 0.208).abs() < 1e-7);
+    authority.replace_actor(7, 1);
     assert_eq!(authority.current(), None);
 }
 
@@ -512,5 +516,35 @@ fn recorded_and_replayed_speed_preserve_reporting_outside_the_collision_budget()
             assert_eq!(authority.reported_current(), Some(f64::from(expected)));
             assert!(authority.current().unwrap() < 1.0);
         }
+    }
+}
+
+#[test]
+fn weaker_slowness_keeps_movement_and_reported_speed_until_removed() {
+    use protocol::ActorEffectAction::{Add, Remove, Update};
+    let mut authority = started(0.1);
+    for (sequence, action, amplifier, expected) in [
+        (2, Add, 9, 0.0),
+        (3, Update, 1, 0.0),
+        (4, Remove, 0, 0.1),
+        (5, Add, 1, 0.07),
+    ] {
+        authority.apply_effect(
+            7,
+            sequence,
+            protocol::ActorEffectEvent {
+                dimension: 0,
+                actor_runtime_id: 42,
+                action,
+                effect_id: protocol_ids::Effect::Slowness.wire_value(),
+                amplifier,
+                particles: false,
+                ambient: false,
+                duration_ticks: 600,
+                tick: 100,
+            },
+        );
+        assert!((authority.current().unwrap() - expected).abs() < 1e-7);
+        assert_eq!(authority.reported_current(), authority.current());
     }
 }

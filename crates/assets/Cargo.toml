@@ -16,6 +16,7 @@ reads = [
     "assets/cinnangles-ten-source.json",
     "assets/geyser-mappings-source.json",
     "assets/hud-source-v2259.json",
+    "assets/java-font-source.json",
     "assets/noto-sans-source.json",
     "assets/oreui-icons-source.json",
     "assets/vanilla-source.json",
@@ -34,6 +35,7 @@ reads = [
 test-support = []
 
 [dependencies]
+pack-json = { path = "../pack-json" }
 fontdue = { version = "0.9.3", default-features = false, features = ["std"] }
 protocol-ids = { path = "../protocol-ids" }
 render-api = { path = "../render-api" }

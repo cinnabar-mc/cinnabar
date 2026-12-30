@@ -56,6 +56,10 @@ pub trait PhysicsObservation {
     fn tick_alpha(&self) -> f32 {
         1.0
     }
+    /// The `[yaw, pitch]` this frame picks along while the view looks along `live`.
+    fn frame_aim(&self, live: [f32; 2]) -> [f32; 2] {
+        live
+    }
 }
 
 /// Collision-resolved camera observations borrowed from the movement owner.
@@ -72,6 +76,13 @@ pub struct CameraMovementTick {
 
 /// Collision facts used by camera obstruction and actor surface queries.
 pub trait CollisionLookup {
+    /// Shares world and registry data for actor scripts with computed block coordinates.
+    fn actor_block_tags(
+        &self,
+        _stream: &WorldStream,
+    ) -> Option<std::sync::Arc<dyn actor_animation::ActorBlockTags>> {
+        None
+    }
     /// Borrows the registry matching the stream's runtime ID mode.
     fn registry(&self, mode: NetworkIdMode) -> &CollisionRegistry;
     /// Returns the sleep heading compiled from the registry's direction state.

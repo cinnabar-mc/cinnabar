@@ -150,6 +150,7 @@ fn retirement_closes_old_ingress_and_releases_payloads_off_the_transition_thread
             hud_rules: Default::default(),
             death_rules: Default::default(),
             crafting_rules: Default::default(),
+            offhand_parity: false,
             packs: Pack(dropped),
             terrain_before_spawn: false,
             level_identity: None,
@@ -182,6 +183,7 @@ fn leave_then_immediate_rejoin_keeps_old_and_new_ingress_separate() {
             target: client_session::SessionTransferTarget {
                 host: "old.example".into(),
                 port: 19132,
+                loopback: false,
             },
             decode_error_count: 0,
         })

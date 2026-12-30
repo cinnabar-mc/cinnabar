@@ -7,29 +7,38 @@ impl ActorStore {
         uuid: [u8; 16],
         skin: PlayerSkin,
     ) -> ActorApplyResult {
-        let Some(profile) = self
-            .roster
+        let roster = &mut self.roster;
+        let listed = roster.players.contains_key(&uuid);
+        let Some(profile) = roster
             .players
-            .get_mut(&uuid)
-            .or_else(|| self.roster.unlisted_players.get_mut(&uuid))
+            .get(&uuid)
+            .or_else(|| roster.unlisted_players.get(&uuid))
         else {
             return ActorApplyResult::MissingActor;
         };
         if matches!(skin, PlayerSkin::Unavailable(_)) {
             return ActorApplyResult::CapacityRejected;
         }
-        let retained = self
-            .roster
+        let retained = roster
             .retained_player_skin_bytes
             .saturating_sub(retained_skin_bytes(&profile.skin));
         let Some(total) = retained
             .checked_add(retained_skin_bytes(&skin))
-            .filter(|total| *total <= self.roster.max_player_skin_bytes)
+            .filter(|total| *total <= roster.max_player_skin_bytes)
         else {
             return ActorApplyResult::CapacityRejected;
         };
-        profile.skin = skin;
-        self.roster.retained_player_skin_bytes = total;
+        if listed {
+            roster.draw_portrait(uuid, &skin);
+        }
+        roster
+            .players
+            .get_mut(&uuid)
+            .or_else(|| roster.unlisted_players.get_mut(&uuid))
+            .expect("found above")
+            .skin = skin;
+        roster.ready_appearances.changed(uuid);
+        roster.retained_player_skin_bytes = total;
         if self.synthetic.synthetic_local_uuid == Some(uuid) {
             self.synthetic.synthetic_local_skin_pending = false;
         }

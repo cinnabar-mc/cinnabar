@@ -246,3 +246,144 @@ fn adaptive_visibility_uses_restored_msaa_for_settled_views() {
         );
     }
 }
+
+#[test]
+fn offscreen_changes_preserve_a_settled_view_but_exposing_geometry_does_not() {
+    let (device, _queue) = wgpu::Device::noop(&Default::default());
+    let mut state = DirectOcclusion::new(&RenderDevice::from(device));
+    let mut world = World::new();
+    let mut allocation = crate::chunk::tests::retirement_test_allocation().gpu;
+    allocation.metadata_index = 0;
+    let visible = world.spawn(allocation.clone()).id();
+    allocation.key = SubChunkKey::new(0, -20, 0, 0);
+    allocation.metadata_index = 1;
+    let outside = world.spawn(allocation).id();
+    let mut hidden = ChunkHiddenEntities::default();
+    let mut changes = bevy::ecs::system::SystemState::<ChangedAllocations>::new(&mut world);
+    let mut sync = |state: &mut DirectOcclusion,
+                    world: &World,
+                    removed: Option<Entity>,
+                    hidden: &mut ChunkHiddenEntities| {
+        state.frame += 1;
+        state.sync_records(
+            &changes.get(world).unwrap(),
+            removed.into_iter(),
+            ChunkBiomeTintIdentity::default(),
+            hidden,
+        );
+    };
+    sync(&mut state, &world, None, &mut hidden);
+    let projection =
+        glam::camera::rh::proj::directx::orthographic(0.0, 16.0, 0.0, 16.0, -32.0, 32.0);
+    let basis = OcclusionBasis {
+        eye: [0.0; 3],
+        view_rotation: Mat3::IDENTITY.to_cols_array(),
+        clip_from_view: projection.to_cols_array(),
+        viewport: [0, 0, 64, 64],
+        depth_size: [64, 64],
+        depth_samples: 1,
+        world: state.history.world(),
+    };
+    let frustum = Frustum(bevy::shape::ViewFrustum::from_clip_from_world(&projection));
+    state.last_view = Some((Entity::PLACEHOLDER, basis, frustum));
+    let tag = VerdictTag {
+        frame: state.frame,
+        basis,
+        slots: 2,
+    };
+    for _ in 0..super::super::occlusion::REQUIRED_OCCLUDED_READBACKS {
+        state.history.apply(&tag, &[3]);
+    }
+    assert!(state.history.settled(&basis) && state.history.skips(0, &basis));
+    world.increment_change_tick();
+    world
+        .get_mut::<GpuChunkAllocation>(outside)
+        .unwrap()
+        .generation += 1;
+    hidden.changed.push(outside);
+    sync(&mut state, &world, None, &mut hidden);
+    assert!(state.history.settled(&basis) && state.history.skips(0, &basis));
+    assert!(
+        !state.history.skips(1, &basis),
+        "a changed slot never inherits old bits"
+    );
+    let mut other = tag;
+    other.basis.eye[0] = -320.0;
+    let pending = state.verdicts.acquire(other).unwrap();
+    hidden.changed.push(outside);
+    sync(&mut state, &world, None, &mut hidden);
+    assert_eq!(
+        state.stats.world_invalidations, 1,
+        "a different in-flight view may see that section"
+    );
+    state.verdicts.release(pending);
+    let basis = OcclusionBasis {
+        world: state.history.world(),
+        ..basis
+    };
+    state.last_view = Some((Entity::PLACEHOLDER, basis, frustum));
+    let tag = VerdictTag {
+        frame: state.frame,
+        basis,
+        ..tag
+    };
+    for _ in 0..super::super::occlusion::REQUIRED_OCCLUDED_READBACKS {
+        state.history.apply(&tag, &[1]);
+    }
+    world.despawn(outside);
+    sync(&mut state, &world, Some(outside), &mut hidden);
+    assert_eq!(state.stats.world_invalidations, 1);
+    assert!(state.history.skips(0, &basis));
+    world.increment_change_tick();
+    world.get_mut::<GpuChunkAllocation>(visible).unwrap().key = SubChunkKey::new(0, 20, 0, 0);
+    sync(&mut state, &world, None, &mut hidden);
+    assert_eq!(
+        state.stats.world_invalidations, 2,
+        "the old bounds were visible"
+    );
+    assert!(!state.history.skips(0, &basis));
+}
+
+#[test]
+fn same_frame_masks_clear_only_when_the_pass_falls_back() {
+    let (mut app, _) = chunk_app(
+        noop_render_plugin(WgpuFeatures::empty()),
+        Msaa::Off,
+        camera_transform(),
+    );
+    {
+        let mut state = app
+            .sub_app_mut(RenderApp)
+            .world_mut()
+            .resource_mut::<DirectOcclusion>();
+        state.same_frame = true;
+        state.adaptive = false;
+    }
+    insert_meshes(&mut app, &KEYS);
+    for _ in 0..8 {
+        frame(&mut app);
+    }
+    let counts = |app: &App| {
+        let masks = &app
+            .sub_app(RenderApp)
+            .world()
+            .resource::<DirectOcclusion>()
+            .masks;
+        masks
+            .dispatches
+            .each_ref()
+            .map(|count| count.swap(0, Ordering::Relaxed))
+    };
+    counts(&app);
+    frame(&mut app);
+    let [clears, masks] = counts(&app);
+    assert!(masks > 0);
+    assert_eq!(clears, 0);
+    app.world_mut()
+        .resource_mut::<render_scene::ChunkOcclusionCulling>()
+        .0 = false;
+    frame(&mut app);
+    let [clears, masks] = counts(&app);
+    assert!(clears > 0);
+    assert_eq!(masks, 0);
+}

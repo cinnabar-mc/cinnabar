@@ -114,8 +114,7 @@ impl BlockEntityArtworkPreparer {
         if !self.accepts_size(assets.atlas_size()) {
             return None;
         }
-        let mut atlas = BlockEntityAtlas::from_assets(assets);
-        atlas.append_textures(&self.textures);
+        let atlas = BlockEntityAtlas::prepare(assets, &self.textures);
         let held = Arc::new(super::held::PreparedHeldBlockModels::with_heads(
             &atlas,
             &self.heads,

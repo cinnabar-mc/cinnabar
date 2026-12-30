@@ -3,6 +3,7 @@ use world::{SUB_CHUNK_SIDE, SubChunkKey};
 
 impl WorldAuthority {
     /// Moves the session into `change`'s dimension and queues the control that moves the player.
+    /// The packet names the feet, unlike the other player moves, which name the network position.
     /// The caller drops the old dimension's terrain.
     pub fn commit_dimension_change(
         &mut self,
@@ -10,7 +11,9 @@ impl WorldAuthority {
         change: ChangeDimensionEvent,
     ) -> ResolvedServerPosition {
         self.reset_dimension(sequence, change.dimension);
-        let resolved = self.resolve_position(sequence, change.position);
+        let [x, feet, z] = change.position;
+        let resolved =
+            self.resolve_position(sequence, [x, feet + protocol::PLAYER_NETWORK_OFFSET, z]);
         self.push_committed_control(CommittedControlEvent::ChangeDimension {
             sequence,
             change,
@@ -113,6 +116,22 @@ mod tests {
         assert_eq!(probe(&authority, -1.0), Some([0.5, 50.0, -0.5]));
         authority.reset_dimension(2, 42);
         assert_eq!(probe(&authority, 4000.0), Some([0.5, 4000.0, -0.5]));
+    }
+
+    #[test]
+    fn a_dimension_change_puts_the_feet_at_the_packet_position() {
+        let mut authority = authority();
+        let resolved = authority.commit_dimension_change(
+            1,
+            ChangeDimensionEvent {
+                dimension: 1,
+                position: [0.5, 200.0, -0.5],
+                ..Default::default()
+            },
+        );
+        let expected = [0.5, 200.0 + protocol::PLAYER_NETWORK_OFFSET, -0.5];
+        assert_eq!(resolved.position, expected);
+        assert_eq!(authority.resolved_server_position().position, expected);
     }
 
     #[test]

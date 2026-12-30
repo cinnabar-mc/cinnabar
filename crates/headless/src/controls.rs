@@ -4,16 +4,17 @@ use developer_control::{
     protocol::{InputCommand, Look},
 };
 use semantic_input::{
-    Action, ActionSnapshot, ControlSettings, DeviceFrame, KeyboardMouseFrame, PhysicalControl,
-    SemanticInputRouter,
+    Action, ActionSnapshot, ButtonEdges, ControlSettings, DeviceFrame, KeyboardMouseFrame,
+    PhysicalControl, SemanticInputRouter,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A physical control the built-in layout binds.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Held {
     Key(u16),
     Mouse(u8),
+    SwapOffhand,
 }
 
 /// How much of the selected stack one drop press throws.
@@ -27,8 +28,12 @@ pub enum Throw {
 pub struct Controls {
     router: SemanticInputRouter,
     held: BTreeMap<Held, Option<u32>>,
+    /// Controls that went down or up since the last tick, so a tap between two ticks still counts.
+    pressed: BTreeSet<Held>,
+    released: BTreeSet<Held>,
     look: Option<Look>,
     drops: Vec<Throw>,
+    swap_offhand: bool,
     sequence: u64,
 }
 
@@ -49,8 +54,10 @@ fn resolve(control: &Control) -> Result<Held> {
             "key.sneak" => Action::Sneak,
             "key.attack" => Action::Attack,
             "key.use" => Action::Use,
+            "key.swapOffhand" => return Ok(Held::SwapOffhand),
             _ => bail!("unsupported binding {name}"),
         },
+        Control::Key(name) if name == "KeyF" => return Ok(Held::SwapOffhand),
         Control::Mouse(MouseButton::Left) => Action::Attack,
         Control::Mouse(MouseButton::Right) => Action::Use,
         Control::Mouse(_) | Control::Key(_) => bail!("expected a gameplay binding"),
@@ -86,6 +93,19 @@ fn take_drops(taps: &mut Vec<Control>) -> Vec<Throw> {
     vec![drop; count]
 }
 
+/// Sorts gameplay controls into key usages and mouse buttons.
+fn split<'a>(controls: impl IntoIterator<Item = &'a Held>) -> (Vec<u16>, Vec<u8>) {
+    let (mut keys, mut buttons) = (Vec::new(), Vec::new());
+    for control in controls {
+        match *control {
+            Held::Key(usage) => keys.push(usage),
+            Held::Mouse(button) => buttons.push(button),
+            Held::SwapOffhand => {}
+        }
+    }
+    (keys, buttons)
+}
+
 impl Controls {
     pub fn driven(&self) -> bool {
         !self.held.is_empty() || self.look.is_some()
@@ -99,8 +119,11 @@ impl Controls {
         );
         if plan.release_control {
             self.held.clear();
+            self.pressed.clear();
+            self.released.clear();
             self.look = None;
             self.drops.clear();
+            self.swap_offhand = false;
             return Ok(());
         }
         let drops = take_drops(&mut plan.tap);
@@ -108,19 +131,13 @@ impl Controls {
             self.drops.len() + drops.len() <= MAX_QUEUED_DROPS,
             "too many drops in one tick"
         );
-        let mut held = self.held.clone();
-        if plan.release_all {
-            held.clear();
-        }
-        for control in &plan.release {
-            held.remove(&resolve(control)?);
-        }
-        for control in &plan.hold {
-            held.insert(resolve(control)?, None);
-        }
-        for control in &plan.tap {
-            held.insert(resolve(control)?, Some(plan.tap_frames));
-        }
+        let resolve =
+            |controls: &[Control]| -> Result<Vec<Held>> { controls.iter().map(resolve).collect() };
+        let (mut release, hold, tap) = (
+            resolve(&plan.release)?,
+            resolve(&plan.hold)?,
+            resolve(&plan.tap)?,
+        );
         if let Some(mut look) = plan.look {
             if look.relative {
                 look.pitch += pitch;
@@ -136,9 +153,38 @@ impl Controls {
         } else if plan.release_all {
             self.look = None;
         }
-        self.held = held;
+        if plan.release_all {
+            release.extend(self.held.keys());
+        }
+        for control in release {
+            self.release(control);
+        }
+        for control in hold {
+            self.press(control, None);
+        }
+        for control in tap {
+            self.press(control, Some(plan.tap_frames));
+        }
         self.drops.extend(drops);
         Ok(())
+    }
+
+    /// Puts `control` down for `ticks`, or until released. One already down only changes how long.
+    fn press(&mut self, control: Held, ticks: Option<u32>) {
+        if self.held.insert(control, ticks).is_none() {
+            self.pressed.insert(control);
+        }
+    }
+
+    fn release(&mut self, control: Held) {
+        if self.held.remove(&control).is_some() {
+            self.released.insert(control);
+        }
+    }
+
+    /// Both the physical key and the binding name report the same one-tick edge.
+    pub fn take_offhand_swap(&mut self) -> bool {
+        std::mem::take(&mut self.swap_offhand)
     }
 
     /// Takes the drop presses made since the last tick.
@@ -157,22 +203,36 @@ impl Controls {
         }
         rotation[1] = sim::wrap_degrees(rotation[1]);
         self.sequence += 1;
-        let mut keyboard = KeyboardMouseFrame {
+        let (keys, mouse_buttons) = split(self.held.keys());
+        let (keys_pressed, mouse_pressed) = split(&self.pressed);
+        let (keys_released, mouse_released) = split(&self.released);
+        self.swap_offhand = self.pressed.contains(&Held::SwapOffhand);
+        self.pressed.clear();
+        self.released.clear();
+        let keyboard = KeyboardMouseFrame {
             activity_sequence: self.sequence,
+            keys,
+            mouse_buttons,
+            key_edges: ButtonEdges {
+                pressed: keys_pressed,
+                released: keys_released,
+            },
+            mouse_edges: ButtonEdges {
+                pressed: mouse_pressed,
+                released: mouse_released,
+            },
             ..Default::default()
         };
-        for control in self.held.keys() {
-            match *control {
-                Held::Key(usage) => keyboard.keys.push(usage),
-                Held::Mouse(button) => keyboard.mouse_buttons.push(button),
+        let released = &mut self.released;
+        self.held.retain(|control, left| {
+            let Some(ticks) = left else {
+                return true;
+            };
+            *ticks -= 1;
+            if *ticks == 0 {
+                released.insert(*control);
             }
-        }
-        self.held.retain(|_, left| match left {
-            None => true,
-            Some(frames) => {
-                *frames -= 1;
-                *frames > 0
-            }
+            *ticks > 0
         });
         self.router
             .route(DeviceFrame {
@@ -187,6 +247,49 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offhand_swap_f_and_binding_share_a_single_edge() -> Result<()> {
+        let mut controls = Controls::default();
+        let mut rotation = [0.; 2];
+        for name in ["KeyF", "key.swapOffhand"] {
+            let press = InputCommand {
+                hold: vec![name.into()],
+                ..Default::default()
+            };
+            controls.apply(&press, rotation)?;
+            controls.frame(&mut rotation)?;
+            assert!(controls.take_offhand_swap());
+            controls.apply(&press, rotation)?;
+            controls.frame(&mut rotation)?;
+            assert!(!controls.take_offhand_swap());
+            controls.apply(
+                &InputCommand {
+                    release_all: true,
+                    ..Default::default()
+                },
+                rotation,
+            )?;
+        }
+        let tap = InputCommand {
+            press: vec!["KeyF".into(), "key.swapOffhand".into()],
+            ..Default::default()
+        };
+        controls.apply(&tap, rotation)?;
+        controls.frame(&mut rotation)?;
+        assert!(controls.take_offhand_swap());
+        assert!(!controls.take_offhand_swap());
+        controls.apply(&tap, rotation)?;
+        controls.apply(
+            &InputCommand {
+                release_control: true,
+                ..Default::default()
+            },
+            rotation,
+        )?;
+        assert!(!controls.take_offhand_swap());
+        Ok(())
+    }
 
     #[test]
     fn invalid_command_cannot_partially_release_movement() -> Result<()> {
@@ -353,6 +456,58 @@ mod tests {
         )?;
         controls.frame(&mut rotation)?;
         assert!(rotation[1].is_finite());
+        Ok(())
+    }
+
+    fn hold(control: &str) -> InputCommand {
+        InputCommand {
+            hold: vec![control.into()],
+            ..Default::default()
+        }
+    }
+
+    fn press(control: &str) -> InputCommand {
+        InputCommand {
+            press: vec![control.into()],
+            ..Default::default()
+        }
+    }
+
+    fn release(control: &str) -> InputCommand {
+        InputCommand {
+            release: vec![control.into()],
+            ..Default::default()
+        }
+    }
+
+    /// Taps between two ticks reach the game however the control went up, even right after a hold.
+    #[test]
+    fn a_tap_between_ticks_presses_once() -> Result<()> {
+        let mut rotation = [0.; 2];
+        let release_all = || InputCommand {
+            release_all: true,
+            ..Default::default()
+        };
+        for held_before in [false, true] {
+            for down in [hold("key.attack"), press("key.attack")] {
+                for up in [release("key.attack"), release_all()] {
+                    let mut controls = Controls::default();
+                    if held_before {
+                        controls.apply(&hold("key.attack"), rotation)?;
+                        controls.frame(&mut rotation)?;
+                        controls.apply(&up, rotation)?;
+                    }
+                    for command in [&down, &up, &up] {
+                        controls.apply(command, rotation)?;
+                    }
+                    let phase = |frame: ActionSnapshot| frame.phases[Action::Attack as usize];
+                    assert!(phase(controls.frame(&mut rotation)?).pressed);
+                    let next = phase(controls.frame(&mut rotation)?);
+                    assert!(!next.pressed && !next.held);
+                    assert!(!controls.driven());
+                }
+            }
+        }
         Ok(())
     }
 }

@@ -41,7 +41,7 @@ pub(super) fn configure(app: &mut App) {
             )
                 .chain()
                 .before(NativeGamepadInput)
-                .before(bevy::input::InputSystems),
+                .before(bevy::window::WindowEventSystems),
         )
         .add_systems(Last, sync_pointer_lock);
 }

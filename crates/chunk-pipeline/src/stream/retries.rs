@@ -6,6 +6,7 @@ impl WorldStream {
         key: SubChunkKey,
         mut collision_authoritative: bool,
     ) {
+        self.requests.forget_confirmation(key);
         self.requests.cancel_retry(key);
         let chunk = key.chunk();
         if collision_authoritative && self.authority.mark_sub_chunk_loaded(key).is_err() {
@@ -44,50 +45,111 @@ impl WorldStream {
                     let removed = expected.remove(&key.y);
                     (removed, expected.is_empty())
                 });
-        if let Some(pending) = removed
-            && (pending.pending_transport_attempts != 0 || pending.confirmed_attempts != 0)
+        if let Some(attempts) = removed.and_then(PendingSubChunk::unanswered)
+            && !self.requests.correlated_attempts.contains_key(&key)
         {
-            self.requests.correlated_attempts.insert(
-                key,
-                CorrelatedSubChunkAttempts {
-                    demand: pending.demand,
-                    answered_transport_packet: pending.answered_transport_packet,
-                    pending_transport_attempts: pending.pending_transport_attempts,
-                    confirmed_attempts: pending.confirmed_attempts,
-                },
-            );
+            self.requests.correlated_attempts.insert(key, attempts);
         }
         if completed {
             self.requests.requested.remove(&chunk);
             if self.requests.collision_failures.contains(&chunk) {
                 self.unload_column(chunk);
-                return;
             }
-            self.residency.loaded_columns.insert(chunk);
-            if self.authority.mark_chunk_loaded(chunk).is_err() {
-                self.unload_column(chunk);
-                self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
-            } else {
-                self.note_far_column_complete(chunk);
-            }
+            self.finish_requested_column(chunk);
         }
     }
-    pub(super) fn record_sub_chunk_reply_admissions(&mut self, batch: &SubChunkBatchEvent) {
+    pub(super) fn record_sub_chunk_reply_admissions(
+        &mut self,
+        sequence: u64,
+        batch: &SubChunkBatchEvent,
+    ) {
         for entry in &batch.entries {
-            self.record_sub_chunk_reply_admission_position(batch.dimension, entry.position);
+            let [x, y, z] = entry.position;
+            let key = SubChunkKey::new(batch.dimension, x, y, z);
+            let cache_id = entry
+                .diagnostics
+                .map_or(0, |metadata| metadata.cache_reply_id);
+            if self
+                .requests
+                .hold_reply(key, sequence, cache_id, entry.result.terrain_payload())
+            {
+                self.confirm_reply(key);
+                continue;
+            }
+            self.record_sub_chunk_reply_admission_position(sequence, key, cache_id);
         }
     }
     pub(super) fn record_sub_chunk_reply_admission(
         &mut self,
+        sequence: u64,
         admission: &SubChunkReplyAdmissionEvent,
     ) {
         for position in &admission.positions {
-            self.record_sub_chunk_reply_admission_position(admission.dimension, *position);
+            let [x, y, z] = *position;
+            let key = SubChunkKey::new(admission.dimension, x, y, z);
+            if self
+                .requests
+                .defer_cache_admission(key, sequence, admission.cache_reply_id)
+            {
+                continue;
+            }
+            // A retained ingress event may be submitted after dispatch. Its sequence
+            // still identifies the original reply as older than that dispatch.
+            if admission.cache_reply_id != 0
+                && let Some(pending) = self
+                    .requests
+                    .requested
+                    .get_mut(&key.chunk())
+                    .and_then(|column| column.get_mut(&key.y))
+                && sequence <= pending.reply_after_sequence
+            {
+                pending.reply_after_cache_id =
+                    pending.reply_after_cache_id.max(admission.cache_reply_id);
+            }
+            self.record_sub_chunk_reply_admission_position(sequence, key, admission.cache_reply_id);
         }
     }
-    fn record_sub_chunk_reply_admission_position(&mut self, dimension: i32, position: [i32; 3]) {
-        let key = SubChunkKey::new(dimension, position[0], position[1], position[2]);
-        if !self.column_is_data_interesting(key.chunk()) {
+    /// Only one confirmation request per slot can wait for outbound capacity.
+    fn confirm_reply(&mut self, key: SubChunkKey) {
+        if self.requests.retry_is_queued(key) {
+            return;
+        }
+        if !self.requests.confirmation_exhausted(key) {
+            match self.try_schedule_exact_retry(key) {
+                RetrySchedule::Scheduled => {
+                    self.requests.disarm_deadline(key);
+                    self.record_retry_scheduled(key);
+                    return;
+                }
+                RetrySchedule::NotExpected => return,
+                RetrySchedule::CapacityFull => {}
+            }
+        }
+        // Direct handoffs have no write receipt to arm normal timeout recovery.
+        if let Some(pending) = self
+            .requests
+            .requested
+            .get_mut(&key.chunk())
+            .and_then(|column| column.get_mut(&key.y))
+            && pending.response_deadline.is_none()
+        {
+            let due = Instant::now();
+            pending.response_deadline = Some(due);
+            self.requests.deadlines.insert((due, key));
+        }
+    }
+
+    fn record_sub_chunk_reply_admission_position(
+        &mut self,
+        sequence: u64,
+        key: SubChunkKey,
+        cache_reply_id: u64,
+    ) {
+        if !self.column_is_data_interesting(key.chunk())
+            || self
+                .requests
+                .reply_predates_dispatch(key, sequence, cache_reply_id)
+        {
             return;
         }
         let expected = self.requests.is_expected(key);
@@ -146,10 +208,8 @@ impl WorldStream {
                 false
             }
             RetrySchedule::CapacityFull => {
-                self.record_normalization_error(
-                    NormalizationErrorReason::DeferredRetryCapacityFailure,
-                );
-                true
+                self.requests.waiting_retries.insert(key);
+                false
             }
             RetrySchedule::NotExpected => true,
         }
@@ -207,6 +267,15 @@ impl WorldStream {
         let mut checked = 0;
         while checked == 0 || !self.poll_budget_exhausted() {
             checked += 1;
+            if let Some(&key) = self.requests.waiting_retries.first() {
+                match self.try_schedule_exact_retry(key) {
+                    RetrySchedule::Scheduled => self.record_retry_scheduled(key),
+                    RetrySchedule::CapacityFull => break,
+                    RetrySchedule::NotExpected => {}
+                }
+                self.requests.waiting_retries.remove(&key);
+                continue;
+            }
             let Some(&(deadline, key)) = self.requests.deadlines.first() else {
                 break;
             };
@@ -276,6 +345,9 @@ impl WorldStream {
     /// Marks sub-chunk `key` abandoned; the next recovery pass asks for it again after a delay
     /// that doubles each time it is abandoned, up to [`MAX_SUB_CHUNK_RECOVERY_DELAY`].
     fn schedule_sub_chunk_recovery(&mut self, key: SubChunkKey) {
+        let Some(demand) = self.requests.demand(key) else {
+            return;
+        };
         let recovery = self
             .requests
             .recoveries
@@ -283,6 +355,16 @@ impl WorldStream {
             .or_default()
             .entry(key.y)
             .or_default();
+        // Supersede the previous round, but keep any older column's conflicting write.
+        if self
+            .requests
+            .correlated_attempts
+            .get(&key)
+            .is_some_and(|old| old.demand == recovery.demand)
+        {
+            self.requests.correlated_attempts.remove(&key);
+        }
+        recovery.demand = demand;
         recovery.rounds = recovery.rounds.saturating_add(1);
         recovery.due = None;
     }
@@ -321,7 +403,12 @@ impl WorldStream {
             let recoveries = self.requests.recoveries.get_mut(&chunk).unwrap();
             let mut due = Vec::new();
             for (&y, recovery) in recoveries {
-                if expected.is_some_and(|column| column.contains_key(&y)) {
+                if expected.is_some_and(|column| column.contains_key(&y))
+                    || self
+                        .requests
+                        .admitted_replies
+                        .contains_key(&SubChunkKey::from_chunk(chunk, y))
+                {
                     continue;
                 }
                 let at = *recovery.due.get_or_insert_with(|| {

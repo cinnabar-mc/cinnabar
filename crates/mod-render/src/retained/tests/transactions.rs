@@ -81,3 +81,23 @@ fn successful_delta_does_not_replace_newer_native_entity_state() {
     assert!(native.snapshot().geometry.contains_key(&geometry));
     assert!(native.snapshot().entities.is_empty());
 }
+
+#[test]
+fn accepting_a_suspended_callback_keeps_unpublished_local_edits() {
+    let mut store = Store::default();
+    let mut transaction = store.transaction();
+    let remote = transaction.create_geometry(mesh()).unwrap();
+    let local = store.create_geometry(mesh()).unwrap();
+    store.accept(transaction);
+    assert!(store.snapshot().geometry.contains_key(&remote));
+    assert!(!store.snapshot().geometry.contains_key(&local));
+    for geometry in [local, remote] {
+        store
+            .create(drawing(geometry), DrawingPermissions::ALL)
+            .unwrap();
+    }
+    store.commit();
+    assert_eq!(store.snapshot().geometry.len(), 2);
+    assert_eq!(store.snapshot().instances.len(), 2);
+    assert_eq!(store.snapshot().geometry_revision, 2);
+}

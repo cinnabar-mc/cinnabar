@@ -1,5 +1,6 @@
 //! Implements presentation's borrowed queries on the existing gameplay owners.
 
+use assets::facts::block::{AIR_IDENTIFIER, AIR_TAG, LAVA_TAG, WATER_TAG};
 use client_presentation::observations::{CollisionLookup, ItemUseObservation, PhysicsObservation};
 
 impl PhysicsObservation for crate::movement::LocalPhysicsController {
@@ -49,8 +50,66 @@ impl PhysicsObservation for crate::movement::LocalPhysicsController {
     fn tick_alpha(&self) -> f32 {
         std::ops::Deref::deref(self).tick_alpha()
     }
+    fn frame_aim(&self, live: [f32; 2]) -> [f32; 2] {
+        std::ops::Deref::deref(self).frame_aim(live)
+    }
 }
+
+/// A tick's palette and chunks must use the same network ID mode and dimension.
+#[derive(Debug)]
+struct ActorBlocks {
+    chunks: std::sync::Arc<world::ChunkStore>,
+    registries: gameplay::movement::PhysicsCollisionRegistries,
+    mode: assets::NetworkIdMode,
+    dimension: i32,
+}
+
+impl actor_animation::ActorBlockTags for ActorBlocks {
+    fn has_tag(&self, position: [i32; 3], tag: &str) -> bool {
+        let world = sim::PaletteWorld::new(
+            &self.chunks,
+            self.registries.registry(self.mode),
+            self.dimension,
+            Default::default(),
+        );
+        let Ok(id) = world.primary_runtime_id(position) else {
+            return false;
+        };
+        if self
+            .registries
+            .block_tags(self.mode, id)
+            .iter()
+            .any(|name| name.as_ref() == tag)
+        {
+            return true;
+        }
+        // Some native families have no explicit tags in the collision palette.
+        let registry = self.registries.registry(self.mode);
+        match tag {
+            AIR_TAG => self.registries.block_identifier(self.mode, id) == Some(AIR_IDENTIFIER),
+            LAVA_TAG => registry
+                .movement_facts(id)
+                .is_some_and(|facts| facts.flags.contains(sim::BlockPhysicsFlags::LAVA)),
+            WATER_TAG => registry
+                .movement_facts(id)
+                .is_some_and(|facts| facts.flags.contains(sim::BlockPhysicsFlags::WATER)),
+            _ => false,
+        }
+    }
+}
+
 impl CollisionLookup for crate::movement::PhysicsCollisionRegistries {
+    fn actor_block_tags(
+        &self,
+        stream: &chunk_pipeline::WorldStream,
+    ) -> Option<std::sync::Arc<dyn actor_animation::ActorBlockTags>> {
+        Some(std::sync::Arc::new(ActorBlocks {
+            chunks: stream.collision_store().collision_snapshot(),
+            registries: std::ops::Deref::deref(self).clone(),
+            mode: stream.network_id_mode(),
+            dimension: stream.current_dimension(),
+        }))
+    }
     /// Borrows the existing registry without duplicating its ownership.
     fn registry(&self, mode: assets::NetworkIdMode) -> &sim::CollisionRegistry {
         std::ops::Deref::deref(self).registry(mode)

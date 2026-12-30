@@ -155,6 +155,14 @@ impl RuntimeStageProfiler {
         }
     }
 
+    /// Refreshes an extracted identity without retaining another handle to the same recorder.
+    pub fn extract_frame_from(&mut self, source: &Self) {
+        if !Arc::ptr_eq(&self.state, &source.state) {
+            self.state = Arc::clone(&source.state);
+        }
+        self.frame_id = Some(source.frame_id());
+    }
+
     /// Hands an owned snapshot to the process queue after releasing recorder locks.
     fn report(&self, report: impl std::fmt::Display + Send + 'static) {
         if let Some(sink) = self.state.diagnostic_sink.get() {
@@ -309,7 +317,8 @@ impl RuntimeStageProfiler {
     }
 
     /// Whether either aggregate profiling or gameplay attribution needs stage spans.
-    fn active(&self) -> bool {
+    #[must_use]
+    pub fn active(&self) -> bool {
         self.state.enabled || self.state.slow.is_some()
     }
 
@@ -444,11 +453,19 @@ pub fn end_stage_span<const S: usize>(
     let Some((started, frame_id)) = spans.open[S].take() else {
         return;
     };
-    let elapsed = started.elapsed();
+    // An early acquisition belongs to the drawable wait, even inside view preparation.
+    const SURFACE: usize = RuntimeStage::SurfacePreparation as usize;
+    let wait = if S == RuntimeStage::RenderPrepareViews as usize {
+        spans.last[SURFACE]
+    } else {
+        Duration::ZERO
+    };
+    let elapsed = started.elapsed().saturating_sub(wait);
     spans.last[S] = elapsed;
-    let cpu = spans.cpu_open[S]
-        .take()
-        .and_then(|start| profiler.as_ref()?.state.thread_cpu.get()?.elapsed(start));
+    let cpu = spans.cpu_open[S].take().and_then(|start| {
+        let total = profiler.as_ref()?.state.thread_cpu.get()?.elapsed(start)?;
+        thread_cpu::excluding_wait(total, wait, spans.cpu_last[SURFACE])
+    });
     spans.cpu_last[S] = cpu.map(|cpu| (std::thread::current().id(), cpu));
     if let Some(profiler) = profiler
         && profiler.active()

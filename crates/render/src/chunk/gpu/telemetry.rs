@@ -63,7 +63,7 @@ pub(in crate::chunk) fn log_arena_capacity(arena: &ChunkGpuArena, event: &'stati
         .migration
         .as_ref()
         .map_or(0, |migration| migration.buffer.size());
-    // The tint cache follows quad capacity; a replaced cache is released once its last
+    // The tint cache follows geometry capacity; a replaced cache is released once its last
     // submission completes, so growth briefly holds both.
     let tint_cache_bytes = arena.tint_cache.capacity_bytes();
     let tracked_capacity_bytes = total_capacity_bytes([

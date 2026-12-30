@@ -588,7 +588,7 @@ fn the_server_list_builds_only_visible_rows() {
             .menu
             .menu_hit_targets
             .iter()
-            .filter(|(action, _)| matches!(action, launcher::menu::MenuAction::SelectSaved(_)))
+            .filter(|(action, _)| matches!(action, launcher::menu::MenuAction::SelectServer(_)))
             .count();
         (input.vertices.len(), saved)
     };
@@ -624,9 +624,9 @@ fn oreui_texts(view: &launcher::menu::MenuView) -> Vec<String> {
 // Generator labels survive every world view; the Docker prompt links to Docker.
 #[test]
 fn world_types_carry_the_owner_labels_everywhere_they_show() {
-    use bridge::{Backend, GameMode, WorldState};
+    use bridge::{Backend, GameMode};
     use launcher::local_worlds::world::{
-        Difficulty, Generator, Prefs, Setup, SetupState, UnavailableReason, World, WorldStatus,
+        BdsStatus, Difficulty, Generator, Prefs, Setup, SetupState, UnavailableReason, World,
     };
     use launcher::local_worlds::{
         Event, FLAT_WORLD_LABEL, Input, NORMAL_WORLD_LABEL, PromptButton, Tab, WorldsMenu,
@@ -687,16 +687,9 @@ fn world_types_carry_the_owner_labels_everywhere_they_show() {
         runtime: "none".to_owned(),
         reason: None,
     };
-    let no_docker = WorldStatus {
-        state: WorldState::Idle,
-        world_id: None,
-        backend: None,
-        paused: false,
-        pause_supported: true,
-        error: None,
+    let no_docker = BdsStatus {
         setup: Some(setup),
-        backend_unavailable_reason: Some(UnavailableReason::DockerMissing),
-        max_players: None,
+        unavailable: Some(UnavailableReason::DockerMissing),
     };
     menu.apply(Event::Prefs(Prefs::default(), no_docker.clone()));
     menu.update(Input::BeginCreate);

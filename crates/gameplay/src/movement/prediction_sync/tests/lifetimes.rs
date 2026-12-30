@@ -201,7 +201,6 @@ fn sync_lifetime_network_dimensions_replace_a_synthetic_actor() {
                 velocity: Some(anchor.velocity),
             },
             crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &OpenWorld,
         )
         .unwrap();
@@ -243,9 +242,10 @@ fn sync_lifetime_later_server_use_wins_after_replacement() {
     assert_use(&world, &mut physics, &runtime, true);
 }
 
-/// Synthetic recreation retires explicit dimensions even without a local pose change.
+/// Synthetic recreation retires explicit dimensions even without a local pose change. In the next
+/// dimension the player is the same actor and keeps them.
 #[test]
-fn sync_lifetime_synthetic_recreation_clears_old_bounds() {
+fn sync_lifetime_only_a_new_actor_clears_old_bounds() {
     for dimension_reset in [false, true] {
         let mut world = local_actor_authority();
         let mut physics = due_physics();
@@ -277,10 +277,15 @@ fn sync_lifetime_synthetic_recreation_clears_old_bounds() {
         }
         world.sync_local_player_pose(&super::super::presentation_tests::feed());
         super::state_updates::apply_controls(&mut world, &mut physics);
+        let expected = if dimension_reset {
+            [1.0, 0.9, 0.7]
+        } else {
+            [1.0, sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32]
+        };
         for _ in 0..2 {
             assert_eq!(
                 super::state_updates::reported_box(&mut physics, &world),
-                [1.0, sim::PLAYER_WIDTH as f32, sim::PLAYER_HEIGHT as f32],
+                expected,
                 "dimension reset: {dimension_reset}"
             );
             physics.advance(
@@ -371,7 +376,6 @@ fn sync_lifetime_replacement_reseeds_controlled_mount_moving() {
                         velocity: Some(anchor.velocity),
                     },
                     crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                    None,
                     &OpenWorld,
                 )
                 .unwrap();
@@ -549,7 +553,6 @@ fn sync_lifetime_replacement_mode_clear_survives_replay() {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();
@@ -586,11 +589,19 @@ fn apply_cached_authority(
         } = control
         {
             if replacement {
-                facts.clear_actor_movement_authority(1);
+                facts.clear_actor_movement_flags(1);
             }
             facts.apply_local_movement_flags(1, flags);
         }
-        if let CommittedControlEvent::LocalMovementSpeed { modifiers, .. } = control {
+        if let CommittedControlEvent::LocalMovementSpeed {
+            modifiers,
+            replacement,
+            ..
+        } = control
+        {
+            if replacement {
+                facts.clear_movement_modifiers(1);
+            }
             facts.apply_movement_modifiers(1, modifiers);
         }
         crate::committed_control::CommittedGameplayState {
@@ -604,6 +615,200 @@ fn apply_cached_authority(
         }
         .apply(control, &OpenWorld, |_| {});
     }
+}
+
+/// A player frozen before a dimension change holds still in the next one, and moves like a
+/// player that was never frozen once the server releases it.
+#[test]
+fn sync_lifetime_dimension_change_stays_frozen_until_the_server_releases() {
+    let write = |world: &mut client_world::WorldAuthority, sequence, flags: [ActorFlag; 2]| {
+        let event = protocol::ActorMetadataUpdateEvent {
+            dimension: world.current_dimension(),
+            runtime_id: 7,
+            tick: 0,
+            metadata: [protocol::ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: ActorMetadataValue::Flags(
+                    flags
+                        .iter()
+                        .fold(0, |word, flag| word | 1 << flag.wire_value()),
+                ),
+            }]
+            .into(),
+            properties: [].into(),
+        };
+        world
+            .apply_ordered_event(
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Metadata(event)),
+                Some(sequence),
+            )
+            .unwrap();
+    };
+    let walk = |physics: &mut LocalPhysicsController, facts: &client_world::LocalPlayerFacts| {
+        let input = sim::MovementInput {
+            forward: 1.0,
+            immobile: facts.is_immobile(),
+            vertical_physics: sim::VerticalPhysics {
+                has_gravity: facts.has_gravity(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        physics
+            .advance(simulation_clock::TICK_DURATION, input, &OpenWorld)
+            .samples
+            .remove(0)
+            .movement
+    };
+    let mut world = local_actor_authority();
+    let mut physics = due_physics();
+    let mut speed = crate::movement::LocalMovementSpeedAuthority::default();
+    speed.begin_session(1, 0);
+    let mut facts = client_world::LocalPlayerFacts::new(1);
+    write(&mut world, 2, [ActorFlag::NoAI, ActorFlag::HasCollision]);
+    world.reset_dimension(3, 1);
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    physics.reanchor_network_position([0.5, 72.0, 0.5], 100, false);
+    for _ in 0..2 {
+        assert_eq!(walk(&mut physics, &facts), [0.0; 3]);
+    }
+
+    write(
+        &mut world,
+        4,
+        [ActorFlag::HasGravity, ActorFlag::HasCollision],
+    );
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    let mut never_frozen = due_physics();
+    let unfrozen = client_world::LocalPlayerFacts::new(1);
+    let mut moved = [0.0; 3];
+    for _ in 0..3 {
+        moved = walk(&mut physics, &facts);
+        assert_eq!(moved, walk(&mut never_frozen, &unfrozen));
+    }
+    assert!(moved[1] < 0.0 && moved[2] > 0.0, "{moved:?}");
+}
+
+/// The player in the next dimension is the same actor, so it keeps its speed and air drag until the
+/// server sends other ones.
+#[test]
+fn sync_lifetime_dimension_change_keeps_the_attributes() {
+    let mut world = local_actor_authority();
+    let mut physics = due_physics();
+    let mut speed = crate::movement::LocalMovementSpeedAuthority::default();
+    speed.begin_session(1, 0);
+    let mut facts = client_world::LocalPlayerFacts::new(1);
+    let attribute = |name: protocol_ids::Attribute, current| protocol::ActorAttribute {
+        name: name.wire_name().into(),
+        min: 0.0,
+        max: f32::MAX,
+        current,
+        default: Some(current),
+        modifiers: [].into(),
+    };
+    let event = protocol::ActorAttributesUpdateEvent {
+        dimension: 0,
+        runtime_id: 7,
+        tick: 0,
+        attributes: [
+            attribute(protocol_ids::Attribute::Movement, 0.2),
+            attribute(protocol_ids::Attribute::AirDragModifier, 2.0),
+        ]
+        .into(),
+    };
+    world
+        .apply_ordered_event(
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Attributes(event)),
+            Some(2),
+        )
+        .unwrap();
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    let before = speed.current().expect("the received speed");
+    assert!((before - 0.2).abs() < 1.0e-6, "{before}");
+
+    world.commit_dimension_change(
+        3,
+        protocol::ChangeDimensionEvent {
+            dimension: 1,
+            position: [0.5, 72.0, 0.5],
+            ..Default::default()
+        },
+    );
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    assert_eq!(speed.current(), Some(before));
+    assert_eq!(speed.reported_current(), Some(before));
+    assert_eq!(facts.movement_modifiers().air_drag, Some(2.0));
+}
+
+/// A sprinting glider keeps both in the next dimension, and with them the sprint's speed, while
+/// the server says nothing about them.
+#[test]
+fn sync_lifetime_dimension_change_keeps_sprint_and_glide() {
+    let mut world = local_actor_authority();
+    let mut physics = due_physics();
+    let mut speed = crate::movement::LocalMovementSpeedAuthority::default();
+    speed.begin_session(1, 0);
+    let mut facts = client_world::LocalPlayerFacts::new(1);
+    let flags = [ActorFlag::Sprinting, ActorFlag::Gliding]
+        .into_iter()
+        .fold(0, |word, flag| word | 1_u64 << flag.wire_value());
+    let mut spawn = local_actor_spawn(Vec::new());
+    spawn.metadata = [protocol::ActorMetadata {
+        key: ActorDataKey::Flags.wire_value(),
+        value: ActorMetadataValue::Flags(flags),
+    }]
+    .into();
+    world
+        .apply_ordered_event(
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
+            Some(2),
+        )
+        .unwrap();
+    world
+        .apply_ordered_event(
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Attributes(
+                protocol::ActorAttributesUpdateEvent {
+                    dimension: 0,
+                    runtime_id: 7,
+                    tick: 0,
+                    attributes: [protocol::ActorAttribute {
+                        name: protocol_ids::Attribute::Movement.wire_name().into(),
+                        min: 0.0,
+                        max: f32::MAX,
+                        current: 0.26,
+                        default: Some(0.2),
+                        modifiers: [].into(),
+                    }]
+                    .into(),
+                },
+            )),
+            Some(3),
+        )
+        .unwrap();
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    let running = speed.reported_current();
+    assert!(
+        running.is_some_and(|value| (value - 0.26).abs() < 1.0e-6),
+        "{running:?}"
+    );
+    let kept = |physics: &LocalPhysicsController| {
+        let flags = physics.prediction_sync_flags();
+        (flags.sprinting, flags.gliding, physics.pose_flags())
+    };
+    let before = kept(&physics);
+    assert_eq!((before.0, before.1), (Some(true), Some(true)));
+
+    world.commit_dimension_change(
+        4,
+        protocol::ChangeDimensionEvent {
+            dimension: 1,
+            position: [0.5, 72.0, 0.5],
+            ..Default::default()
+        },
+    );
+    apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
+    assert_eq!(kept(&physics), before);
+    assert_eq!(speed.reported_current(), running);
 }
 
 /// Creating a body preserves accepted effects and values retained after skipped updates.
@@ -767,7 +972,6 @@ fn sync_lifetime_multiple_replacements_keep_mode_end() {
                     velocity: Some(anchor.velocity),
                 },
                 crate::movement::PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &OpenWorld,
             )
             .unwrap();

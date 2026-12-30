@@ -192,7 +192,8 @@ pub(crate) fn update_atmosphere_frame(
         })
         .with_vision_effects(blindness, darkness, vision.night_vision);
     // Blindness and darkness shorten the native fog range, so it stays while either is active.
-    let next_frame = if fog_suppression.covers(medium.0) && blindness <= 0.0 && darkness <= 0.0 {
+    let can_suppress_fog = blindness <= 0.0 && darkness <= 0.0;
+    let next_frame = if can_suppress_fog && fog_suppression.covers(medium.0) {
         next_frame.without_distance_fog()
     } else {
         next_frame
@@ -203,7 +204,17 @@ pub(crate) fn update_atmosphere_frame(
         ),
         None => next_frame,
     };
-    *frame = apply_boss_environment(next_frame, medium.0, state);
+    let next_frame = apply_boss_environment(next_frame, medium.0, state);
+    // The player's switch also covers distance fog requested by a boss.
+    *frame = if can_suppress_fog
+        && options
+            .as_ref()
+            .is_some_and(|options| options.value(SettingId::RenderFog) == 0)
+    {
+        next_frame.without_distance_fog()
+    } else {
+        next_frame
+    };
     let mut sunrise = frame.sunrise_band();
     for c in &mut sunrise[..3] {
         *c = if *c <= 0.0031308 {

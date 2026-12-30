@@ -64,9 +64,11 @@ pub(crate) fn dispatch() {
             if let Err(error) = run(*args) {
                 fail(&error);
             }
-            launcher_host::lifecycle::update::apply_after_exit();
+            // A relaunched client archives this session's log, so finish it first.
             diagnostics::console::flush_before_exit();
             crash::announce_exit(0);
+            launcher_host::lifecycle::update::apply_after_exit();
+            diagnostics::console::flush_before_exit();
         }
         Err(error) => {
             eprintln!("{error}");

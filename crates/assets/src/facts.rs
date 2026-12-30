@@ -9,7 +9,7 @@ pub mod rules;
 pub use block::{
     ALLOW_BLOCK_IDENTIFIER, BlockFact, BlockFacts, BlockStateIdentity, DENY_BLOCK_IDENTIFIER,
 };
-mod placement;
+pub(crate) mod placement;
 pub use placement::{BLOCK_PLACEMENT_SOURCE_PATH, PlacementRule, SupportKind, placement_catalog};
 pub mod shape;
 mod vessel;
@@ -20,8 +20,8 @@ mod properties;
 mod properties_generated;
 mod property_domains_generated;
 
-pub(crate) use properties::decode;
 pub use properties::{PropertyDomain, StateValue, block_property_domain};
+pub(crate) use properties::{decode, decode_fields};
 pub use properties_generated::BlockProperty;
 
 mod block_aux;
@@ -31,14 +31,17 @@ mod item;
 pub use dropped_item::{DroppedItemPresentation, dropped_item_presentation};
 mod item_carrier;
 pub use block_aux::block_item_has_aux_states;
+mod block_use;
+pub use block_use::may_use_on_block;
 pub use item::{
-    ARROW_IDENTIFIER, ArmourMaterial, BANNER_IDENTIFIER, BRUSH_IDENTIFIER, ContainerRoles,
-    EMPTY_BUCKET_IDENTIFIER, ENDER_EYE_IDENTIFIER, FILLED_MAP_IDENTIFIER,
-    FIREWORK_ROCKET_IDENTIFIER, FIREWORK_STAR_IDENTIFIER, FISHING_ROD_IDENTIFIER,
-    FROG_SPAWN_IDENTIFIER, GLASS_BOTTLE_IDENTIFIER, GOAT_HORN_IDENTIFIER, HARNESS_TAG, ItemFact,
-    ItemFactRecord, ItemFactsPayload, ItemRepairMaterial, ItemTag, ItemTagDefinition, ItemTagSet,
-    ItemTier, ItemTraits, ItemUseAnimationFact, LEGACY_ITEM_ALIASES, LILY_PAD_IDENTIFIER,
-    PotionForm, SPAWN_EGG_IDENTIFIER, SPAWN_EGG_SUFFIX, TIPPED_ARROW_ATLAS_KEY, TOTEM_IDENTIFIER,
+    ARROW_IDENTIFIER, ArmourMaterial, BANNER_IDENTIFIER, BRUSH_IDENTIFIER, COMPASS_IDENTIFIER,
+    ContainerRoles, EMPTY_BUCKET_IDENTIFIER, EMPTY_MAP_IDENTIFIER, ENDER_EYE_IDENTIFIER,
+    FILLED_MAP_IDENTIFIER, FIREWORK_ROCKET_IDENTIFIER, FIREWORK_STAR_IDENTIFIER,
+    FISHING_ROD_IDENTIFIER, FROG_SPAWN_IDENTIFIER, GLASS_BOTTLE_IDENTIFIER, GLASS_PANE_IDENTIFIER,
+    GOAT_HORN_IDENTIFIER, HARNESS_TAG, ItemFact, ItemFactRecord, ItemFactsPayload,
+    ItemRepairMaterial, ItemTag, ItemTagDefinition, ItemTagSet, ItemTier, ItemTraits,
+    ItemUseAnimationFact, LEGACY_ITEM_ALIASES, LILY_PAD_IDENTIFIER, PAPER_IDENTIFIER, PotionForm,
+    SPAWN_EGG_IDENTIFIER, SPAWN_EGG_SUFFIX, TIPPED_ARROW_ATLAS_KEY, TOTEM_IDENTIFIER,
     harness_color, has_bucket_name, is_boat_item, is_bundle_item, native_interact_text,
 };
 pub use item_carrier::{

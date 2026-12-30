@@ -7,7 +7,7 @@ impl ActorStore {
     pub(super) fn update_unspawned_local_actor(
         &mut self,
         runtime_id: u64,
-        update: impl FnOnce(&mut ActorSnapshot, &mut hitbox::Budget),
+        update: impl FnOnce(&mut ActorSnapshot, &mut hitbox::Budget, &properties::PropertyRegistry),
     ) {
         if self.remote_state_excluded_runtime_id != Some(runtime_id) {
             return;
@@ -41,11 +41,38 @@ impl ActorStore {
                     self.local_feed.local_actor_revision,
                     self.allocate_render_revision(),
                     EntityFacts::pinned().player(),
+                    &self.facts.property_registry,
                     &mut self.hitbox_budget,
                 )
             });
-        update(&mut actor, &mut self.hitbox_budget);
+        update(
+            &mut actor,
+            &mut self.hitbox_budget,
+            &self.facts.property_registry,
+        );
         self.local_feed.pending_local_actor = Some(actor);
+    }
+
+    /// Keeps what the server set on the local player for the next dimension, where it is the
+    /// same actor. Its health is kept with the vitals. Call it before the actors of the old
+    /// dimension are dropped.
+    pub(super) fn carry_local_authority(&mut self) {
+        let Some(actor) = self
+            .remote_state_excluded_runtime_id
+            .and_then(|runtime_id| self.actors.get(&runtime_id))
+        else {
+            // Without a body the data already waits for one.
+            return;
+        };
+        let mut kept = actor.clone();
+        kept.attributes
+            .remove(protocol_ids::Attribute::Health.wire_name());
+        self.update_unspawned_local_actor(kept.runtime_id, |actor, _, _| {
+            actor.metadata = kept.metadata;
+            actor.hitboxes = kept.hitboxes;
+            actor.explicit_dimensions = kept.explicit_dimensions;
+            actor.attributes = kept.attributes;
+        });
     }
 
     /// Starts the source lifetime before any data for its presentation actor can arrive.
@@ -75,7 +102,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unspawned_local_data_does_not_cross_dimension_reset() {
+    fn attributes_cross_every_dimension_reset() {
         let mut store = ActorStore::new(1, 0);
         store.exclude_remote_state_for(7);
         let name = protocol_ids::Attribute::Movement.wire_name();
@@ -97,8 +124,38 @@ mod tests {
                 .into(),
             }),
         );
-        store.reset_dimension(1, 2, 1);
-        store.sync_local_player(7, 70, &super::super::local_tests::local_feed(0.0, 0.0));
-        assert!(!store.actors[&7].attributes.contains_key(name));
+        for (revision, dimension) in [(2, 1), (3, 0)] {
+            store.reset_dimension(1, revision, dimension);
+            store.sync_local_player(7, 70, &super::super::local_tests::local_feed(0.0, 0.0));
+            assert_eq!(store.actors[&7].attributes[name].current, 0.2);
+        }
+    }
+
+    #[test]
+    fn a_dimension_reset_keeps_the_metadata_of_a_player_with_a_body() {
+        let mut store = ActorStore::new(1, 0);
+        store.exclude_remote_state_for(7);
+        let key = ActorDataKey::Flags.wire_value();
+        store.apply(
+            1,
+            1,
+            ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                dimension: 0,
+                runtime_id: 7,
+                tick: 0,
+                metadata: [protocol::ActorMetadata {
+                    key,
+                    value: ActorMetadataValue::Flags(1 << ActorFlag::NoAI.wire_value()),
+                }]
+                .into(),
+                properties: [].into(),
+            }),
+        );
+        for (revision, dimension) in [(2, 1), (3, 0)] {
+            store.reset_dimension(1, revision, dimension);
+            store.sync_local_player(7, 70, &super::super::local_tests::local_feed(0.0, 0.0));
+            assert!(store.actors[&7].flag(ActorFlag::NoAI.wire_value()));
+        }
+        assert!(!store.actors[&7].flag(ActorFlag::HasGravity.wire_value()));
     }
 }

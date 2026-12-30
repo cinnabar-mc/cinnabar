@@ -54,7 +54,7 @@ type Config struct {
 	AccountXUID     func(context.Context, *authcache.Account) string
 	Remove          func(path string) error
 
-	Featured                  func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error)
+	Featured                  func(context.Context, *authcache.Account) ([]catalog.FeaturedServer, error) // ErrServersPartial comes beside a result
 	ExperienceCounts          func(context.Context, *authcache.Account) ([]gatherings.ExperiencePlayerCount, error)
 	Profile                   func(context.Context, *authcache.Account) (catalog.Profile, error)
 	ProfileFeaturedScreenshot func(context.Context, *authcache.Account, string) (catalog.Image, error)
@@ -395,31 +395,46 @@ func (s *Service) SignOut() error {
 	return nil
 }
 
-// PublishSignedIn reports the signed-in state with the gamertag when it can be read.
+// PublishSignedIn reports the signed-in state with the XUID as soon as a cached token names it, then
+// again with the gamertag when it can be read.
 func (s *Service) PublishSignedIn(ctx context.Context) {
 	if s.cfg.Store == nil || s.cfg.Account == nil {
 		return
 	}
-	state := control.AuthV1{State: control.AuthSignedIn}
+	state := control.AuthV1{State: control.AuthSignedIn, XUID: s.cfg.AccountXUID(ctx, s.cfg.Account)}
+	if state.XUID != "" {
+		s.setSignedIn(state)
+	}
 	if tag, err := s.cfg.Gamertag(ctx, s.cfg.Account); err == nil {
 		state.Gamertag = tag
 	}
-	if _, err := s.source(); err != nil {
-		return
+	// The lookup fetches a first sign-in's token, but a token rotation can also have dropped it.
+	if xuid := s.cfg.AccountXUID(ctx, s.cfg.Account); xuid != "" {
+		state.XUID = xuid
 	}
-	s.cfg.Store.SetAuth(state)
+	s.setSignedIn(state)
 }
 
-// ReportRejectedSignIn waits until Microsoft rejects the account's saved sign-in and then reports
-// the failure, unless the player signed out. It returns when ctx or the account ends.
-func (s *Service) ReportRejectedSignIn(ctx context.Context) {
-	if s.cfg.Store == nil || s.cfg.Account == nil || !s.cfg.Account.WaitRejected(ctx) {
+// setSignedIn publishes state unless the account signed out or ended.
+func (s *Service) setSignedIn(state control.AuthV1) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.source(); err == nil {
+		s.cfg.Store.SetAuth(state)
+	}
+}
+
+// ReportEndedSignIn waits until the account's saved sign-in is rejected, replaced or removed, then
+// withdraws its identity by reporting a failure, on which the client checks the saved sign-in again.
+// It reports nothing if the player signed out, and returns when ctx or the account ends.
+func (s *Service) ReportEndedSignIn(ctx context.Context) {
+	if s.cfg.Store == nil || s.cfg.Account == nil || !s.cfg.Account.WaitSignInEnded(ctx) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.signedOut.Load() {
-		s.cfg.Store.SetAuth(control.AuthV1{State: control.AuthFailed, Reason: "Your Microsoft sign-in expired. Sign in again."})
+		s.cfg.Store.SetAuth(control.AuthV1{State: control.AuthFailed, Reason: "Your Microsoft sign-in is no longer valid. Sign in again."})
 	}
 }
 

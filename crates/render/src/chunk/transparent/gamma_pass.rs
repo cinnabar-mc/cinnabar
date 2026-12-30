@@ -6,15 +6,13 @@ mod encoding_tests;
 mod tests;
 
 use crate::chunk::*;
-use crate::scene_target::SceneTarget;
+use crate::scene_target::{SceneTarget, WorldPass};
 use bevy::{
     camera::{MainPassResolutionOverride, Viewport},
     core_pipeline::Core3d,
     render::{
-        render_phase::DrawFunctionId,
-        render_resource::{RenderPassDescriptor, StoreOp},
-        renderer::RenderContext,
-        view::ViewDepthStencilTexture,
+        render_phase::DrawFunctionId, render_resource::RenderPassDescriptor,
+        renderer::RenderContext, view::ViewDepthStencilTexture,
     },
 };
 
@@ -60,7 +58,7 @@ pub(crate) fn install_graph(world: &mut World) {
 }
 
 #[derive(Resource)]
-struct TransparentInstalled;
+pub(crate) struct TransparentInstalled;
 
 type GammaView = (
     &'static ExtractedCamera,
@@ -168,12 +166,19 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     // Phase encoding holds the shared draw-functions lock, so worker ranges cannot draw
     // concurrently. Keep their ordered colour-space passes in one encoder without a worker wait.
     let mut ranges = ranges().peekable();
-    while let Some(gamma) = ranges.peek().map(|(_, gamma)| *gamma) {
-        let attachments = [Some(scene.color_attachment(target, gamma))];
+    while let Some((range, gamma)) = ranges.peek() {
+        let gamma = *gamma;
+        let stage = if range.end == phase.items.len() {
+            WorldPass::Transparent
+        } else {
+            WorldPass::Intermediate
+        };
+        let (color, depth) = scene.world_attachments(target, depth, gamma, stage);
+        let attachments = [Some(color)];
         let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("sorted ordinary transparent colour-space range"),
             color_attachments: &attachments,
-            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+            depth_stencil_attachment: Some(depth),
             timestamp_writes: crate::gpu_timing::render_pass_timestamps(
                 world,
                 render_scene::RuntimeStage::GpuTransparent,

@@ -1,6 +1,10 @@
 //! Builds the launcher presentation from the active menu and account state.
 
-use {super::*, launcher::menu::auth::AuthState, launcher::menu::view::MenuView};
+use {
+    super::*,
+    launcher::menu::auth::AuthState,
+    launcher::menu::view::{MenuView, SettingsInteraction},
+};
 
 impl MenuRuntime {
     /// Presents current interaction state while retaining each owner's published list storage.
@@ -36,6 +40,7 @@ impl MenuRuntime {
             touch_input: self.nav.input_mode.touch(),
             touch_available: self.nav.touch_available,
             touch_editor_open: self.touch_editor_shown(),
+            website_link: self.account.website_link.view(),
             touch_layout: self.preferences.touch_layout.view(),
             server_tab: self.nav.server_tab,
             profile_tab: self.nav.profile_tab,
@@ -44,6 +49,7 @@ impl MenuRuntime {
             friend_query: self.text.friend_query.as_str().to_owned(),
             settings_query: self.text.settings_query.as_str().to_owned(),
             storage_query: self.text.storage_query.as_str().to_owned(),
+            setting_value: self.text.setting_value.as_str().to_owned(),
             caret: self.caret(),
             name: self.text.name.as_str().to_owned(),
             address: self.text.address.as_str().to_owned(),
@@ -56,13 +62,9 @@ impl MenuRuntime {
             death_loading: self.death.death_loading,
             death_presentation: self.death.death_presentation,
             death_controls_visible: self.death_controls_ready(),
-            gui_scale_offset: self.display.gui_scale_display_offset,
-            gui_scale_modifier: self
-                .display
-                .gui_scale_preference
-                .is_none()
-                .then_some(self.display.gui_scale_offset),
-            gui_scale_choices: self.display.gui_scale_choices.clone(),
+            gui_scale_percent: self.displayed_gui_scale_percent(),
+            gui_scale_modified: self.display.gui_scale_preference.is_some()
+                || !self.display.gui_scale.is_default(),
             fullscreen: self.display.fullscreen,
             render_mode: self.renderer.render_mode,
             shader_packs: std::sync::Arc::clone(&self.renderer.shader_packs),
@@ -108,7 +110,10 @@ impl MenuRuntime {
             editing: self.text.editing,
             local_worlds: self.worlds.local_worlds.clone(),
             local: self.local_view(),
-            settings: self.preferences.settings,
+            settings: SettingsInteraction {
+                undo: self.preferences.undo.as_ref().map(|undo| undo.reset),
+                ..self.preferences.settings
+            },
             settings_options: std::sync::Arc::clone(&self.preferences.settings_options),
             storage: std::sync::Arc::clone(&self.preferences.storage),
             settings_transfer: self.preferences.transfer.view(),

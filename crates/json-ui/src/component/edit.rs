@@ -7,7 +7,7 @@ use super::{Components, descendant, text_of};
 use crate::input::HitRegion;
 use crate::label::LabelShape;
 use crate::layout::{LaidOut, TextMeasure};
-use crate::widgets::bound_bool;
+use crate::widgets::{self, bound_bool, prop_str};
 
 /// Seconds between caret blinks.
 pub const CARET_BLINK_SECONDS: f64 = 0.3;
@@ -45,15 +45,16 @@ pub struct EditMeta {
     pub can_be_deselected: bool,
     pub always_listening: bool,
     pub placeholder_hover_color: Option<Value>,
-    /// The text the box was laid out with.
+    /// The bound text, even when layout culled its label.
     pub text: String,
 }
 
 impl EditMeta {
     pub(crate) fn read(node: &LaidOut) -> Self {
         let control = node.control;
-        let target = |key: &str| text_of(control, key).and_then(|name| descendant(node, &name));
-        let text_node = target("text_control");
+        let target = |key: &str| prop_str(control, key).and_then(|name| descendant(node, name));
+        let text =
+            prop_str(control, "text_control").and_then(|name| widgets::descendant(control, name));
         EditMeta {
             name: text_of(control, "text_box_name"),
             grid_collection: text_of(control, "text_edit_box_grid_collection_name"),
@@ -69,14 +70,15 @@ impl EditMeta {
                 _ => TextType::ExtendedAscii,
             },
             keyboard_buffer: target("virtual_keyboard_buffer_control").map(|n| n.key.clone()),
-            text: text_node
-                .and_then(|n| n.control.properties.get("text"))
+            text: text
+                .and_then(|label| label.properties.get("text"))
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned(),
-            text_target: text_node.map(|n| {
-                let scale = crate::label::font_scale(n.control);
-                (n.key.clone(), [n.rect.w, n.rect.h], scale)
+            text_target: text.and_then(|label| {
+                let n = descendant(node, &label.name).filter(|n| std::ptr::eq(n.control, label))?;
+                let scale = crate::label::font_scale(label);
+                Some((n.key.clone(), [n.rect.w, n.rect.h], scale))
             }),
             placeholder: target("place_holder_control").map(|n| n.key.clone()),
             can_be_deselected: bound_bool(control, "#can_be_deselected")

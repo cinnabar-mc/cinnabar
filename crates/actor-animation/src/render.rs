@@ -3,11 +3,7 @@ mod pass;
 
 use pass::Pass;
 
-use super::{
-    evaluation::Evaluator,
-    pose::{compose_pose, sample_clips_reused},
-    *,
-};
+use super::{evaluation::Evaluator, pose::sample_clips_reused, *};
 use assets::entity_render_pattern_matches as pattern_matches;
 
 /// Controller activation distinguishes intentional no-draw from unavailable artwork.
@@ -74,6 +70,8 @@ pub struct RenderTextureLayer {
     pub color: [f32; 4],
     /// Blended over the texture; alpha 0 when unset.
     pub overlay: [f32; 4],
+    /// An active, transparent hurt colour cancels the inherited damage flash.
+    pub suppress_overlay: bool,
     /// Bones this layer does not draw.
     pub hidden_bones: Arc<[u32]>,
     /// `uv_anim` `[offset u, offset v, scale u, scale v]`: `uv = offset + uv * scale`.
@@ -97,15 +95,55 @@ pub struct RenderTextureLayer {
     pub pack: bool,
 }
 
+impl ActorRigState {
+    /// Includes geometry choices that only a frame-time expression can select.
+    pub(super) fn may_replace_geometry(&self, base: u32) -> bool {
+        !self.initialized
+            || self
+                .layer_models
+                .skeletons
+                .first_key_value()
+                .is_some_and(|(geometry, _)| *geometry != base)
+            || self
+                .layer_models
+                .skeletons
+                .last_key_value()
+                .is_some_and(|(geometry, _)| *geometry != base)
+    }
+
+    /// These actions need fresh samples even inside a remote player's reuse window.
+    pub(super) fn urgent_pose(
+        &self,
+        actor: &dyn AnimatedActor,
+        context: &ActorTickContext,
+    ) -> bool {
+        context.is_riding
+            || actor.is_dead()
+            || actor.shows_damage()
+            || actor.hurt_time() > 0
+            || actor.is_using_item()
+            || self.local_swing.is_some()
+            || self.remote_swing().is_some()
+    }
+}
+
 /// Bones of a geometry a render controller draws beside the rig's own.
 #[derive(Clone, Debug)]
 pub(super) struct LayerSkeleton {
     pub(super) bones: Vec<RuntimeBone>,
     pub(super) names: Vec<Box<str>>,
     pub(super) channels: Arc<pose::ChannelBindings>,
+    pub(super) composition: Arc<pose::Composition>,
 }
 
 impl LayerSkeleton {
+    /// Missing channels retain their rest transforms.
+    pub(super) fn compose(&self, local: &[pose::LocalDelta]) -> Option<Vec<BoneTransform>> {
+        self.composition.compose(&self.bones, |index| {
+            local.get(index).copied().unwrap_or_default()
+        })
+    }
+
     /// The skeleton's bones and their lowercase names.
     pub(super) fn rest(&self) -> (&[RuntimeBone], &[Box<str>]) {
         (&self.bones, &self.names)
@@ -157,6 +195,7 @@ pub(super) fn layer_skeletons(
                 let (bones, names) = resolve_bones(assets, choice.geometry as usize)?;
                 Some(Arc::new(LayerSkeleton {
                     channels: Arc::new(pose::ChannelBindings::new(&names)),
+                    composition: Arc::new(pose::Composition::new(&bones)?),
                     bones,
                     names,
                 }))
@@ -180,6 +219,7 @@ pub(super) fn pose_layers(
     budget: &mut EvalBudget<'_>,
 ) -> Result<(), EvalError> {
     let mut failure = None;
+    let mut mapped = Vec::new();
     for index in 0..layers.len() {
         let Some(geometry) = layers[index].geometry else {
             continue;
@@ -192,19 +232,27 @@ pub(super) fn pose_layers(
             .find(|earlier| earlier.geometry == Some(geometry))
         {
             Some(earlier) => Some(Arc::clone(&earlier.pose)),
-            None => sample_layer_local(evaluator, variables, skeletons, clips, geometry, budget)
-                .inspect_err(|error| {
-                    failure.get_or_insert(*error);
-                })
-                .ok()
-                .and_then(|local| {
-                    let pose = compose_pose(&skeleton.bones, &local).map(Arc::from);
-                    if let Some(locals) = locals.as_deref_mut() {
-                        locals.insert(geometry, local.into_vec());
-                    }
-                    pose
-                })
-                .or_else(|| compose_pose(&skeleton.bones, &[]).map(Arc::from)),
+            None => sample_layer_local(
+                evaluator,
+                variables,
+                skeletons,
+                clips,
+                geometry,
+                &mut mapped,
+                budget,
+            )
+            .inspect_err(|error| {
+                failure.get_or_insert(*error);
+            })
+            .ok()
+            .and_then(|local| {
+                let pose = skeleton.compose(&local).map(Arc::from);
+                if let Some(locals) = locals.as_deref_mut() {
+                    locals.insert(geometry, local.into_vec());
+                }
+                pose
+            })
+            .or_else(|| skeleton.compose(&[]).map(Arc::from)),
         };
         if let Some(pose) = pose {
             layers[index].pose = pose;
@@ -222,6 +270,7 @@ pub(super) fn sample_layer_local(
     skeletons: &BTreeMap<u32, Option<Arc<LayerSkeleton>>>,
     clips: &[super::tick::WeightedClip],
     geometry: u32,
+    mapped: &mut Vec<super::tick::WeightedClip>,
     budget: &mut EvalBudget<'_>,
 ) -> Result<pose::PoseBuffer, EvalError> {
     let skeleton = skeletons
@@ -229,10 +278,12 @@ pub(super) fn sample_layer_local(
         .and_then(Option::as_ref)
         .ok_or(EvalError::Invalid)?;
     let assets = evaluator.assets;
-    let mapped: Vec<_> = clips
-        .iter()
-        .filter_map(|weighted| clip_for_layer(assets, *weighted, geometry))
-        .collect();
+    mapped.clear();
+    mapped.extend(
+        clips
+            .iter()
+            .filter_map(|weighted| clip_for_layer(assets, *weighted, geometry)),
+    );
     // Keyframe scripts already ran for the rig; scratch variables keep their writes isolated.
     let mut scratch = variables.isolate();
     let local = sample_clips_reused(
@@ -240,7 +291,7 @@ pub(super) fn sample_layer_local(
         &mut scratch,
         &skeleton.bones,
         pose::ChannelBones::bound(&skeleton.names, &skeleton.channels),
-        &mapped,
+        mapped,
         budget,
     )?;
     Ok(local)
@@ -648,8 +699,12 @@ fn evaluate_layer_into(
         [1.0; 4]
     };
     let tint = color(evaluator, variables, layer.color, default_tint, budget)?;
-    let fire = fire_overlay(evaluator);
-    let overlay = if let Some(default) = fire {
+    let hurt = layer.hurt_color.is_some() && evaluator.actor.shows_damage();
+    // A death mask reads its coverage from the hurt colour even without a damage flash.
+    let death_mask = material == assets::EntityRenderMaterial::DissolveDepth
+        && evaluator.actor.is_dead()
+        && layer.hurt_color.is_some();
+    let overlay = if !death_mask && let Some(default) = fire_overlay(evaluator) {
         if layer.on_fire_color.is_some() {
             color(evaluator, variables, layer.on_fire_color, [0.0; 4], budget)?
         } else {
@@ -657,7 +712,7 @@ fn evaluate_layer_into(
         }
     } else {
         let overlay = color(evaluator, variables, layer.overlay_color, [0.0; 4], budget)?;
-        if evaluator.actor.shows_damage() {
+        if hurt || death_mask {
             color(evaluator, variables, layer.hurt_color, overlay, budget)?
         } else {
             overlay
@@ -761,6 +816,7 @@ fn evaluate_layer_into(
         multitexture: grouped,
         color: tint,
         overlay,
+        suppress_overlay: hurt && overlay[3] <= 0.0,
         hidden_bones: Arc::clone(&hidden_bones),
         uv_anim,
         geometry,

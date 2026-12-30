@@ -16,7 +16,8 @@ mod target;
 pub use target::{
     ActorHit, Crosshair, TargetRange, actor_is_pickable, actor_pick_unique_id, block_pick_distance,
     classify, classify_block_hit, obstructs_placement, pick_actor, pick_actor_by, pick_box,
-    pick_distance, pick_presented_actor, ray_box_entry, trim_actor_pick,
+    pick_distance, pick_observed_actors, pick_presented_actor, pick_world_actor, ray_box_entry,
+    trim_actor_pick,
 };
 
 /// Bedrock swing length in ticks, with the stronger Haste or Conduit Power taking priority.
@@ -41,7 +42,7 @@ mod attack_sound;
 mod queue;
 pub use admission::{
     AttackAdmission, AttackEffects, AttackFrame, HeldBreakFrame, admit_attack_frame,
-    admit_attack_press, predict_held_break,
+    admit_attack_press, predict_held_break, resume_attack_press,
 };
 pub use attack_sound::{AttackSound, AttackerState, PLAYER_ATTACK_DAMAGE, attack_sound, is_mob};
 

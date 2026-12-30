@@ -4,6 +4,7 @@ use json_ui::{Draw, LayoutEnv, Rect, Scalar, TextMeasure, TextureMeta, TextureSo
 use ui::{DpiScale, FONT_DESIGN_PIXEL_TEXELS};
 
 mod animation;
+mod texture_metadata;
 
 struct DisplayMeasure {
     metrics: TextMetrics,
@@ -43,6 +44,37 @@ impl TextureSource for DisplayMeasure {
 /// Counts expanded binding nodes rather than just the visible emitted primitives.
 fn expanded_nodes(tree: &ResolvedControl) -> usize {
     1 + tree.children.iter().map(expanded_nodes).sum::<usize>()
+}
+
+#[test]
+fn missing_root_is_known_only_until_the_catalog_supplies_it() {
+    let mut screen = CachedScreen::default();
+    assert!(!screen.missing_root());
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), None);
+    let measure = DisplayMeasure { metrics, px: 2.0 };
+    let env = LayoutEnv {
+        text: &measure,
+        textures: &measure,
+    };
+    let mut catalog = Catalog::default();
+    for missing in [true, false] {
+        if !missing {
+            catalog.overlay_text(
+                "ui/hud.json",
+                r#"{"namespace":"hud","root":{"type":"panel"}}"#,
+            );
+        }
+        let drawn = screen.render(
+            "hud.root",
+            &Arc::new(catalog.clone()),
+            &Context::default(),
+            Arc::new(DataSource::new()),
+            ([100.0; 2], 2.0, [0; 3]),
+            &env,
+        );
+        assert_eq!(drawn.is_none(), missing);
+        assert_eq!(screen.missing_root(), missing);
+    }
 }
 
 #[test]
@@ -294,4 +326,67 @@ fn unobserved_data_changes_reuse_the_laid_out_screen() {
         "unchanged screen allocated {allocations} times"
     );
     assert!(Arc::ptr_eq(&nodes, &current));
+}
+
+#[test]
+fn gated_hover_reuses_layout_but_a_pointer_follower_moves() {
+    for follows in [false, true] {
+        let mut catalog = Catalog::default();
+        catalog.overlay_text("ui/cache.json", &serde_json::json!({
+            "namespace":"cache", "root":{"type":"panel","size":[100,100],"controls":[
+                {"press":{"type":"button","size":[40,20],"default_control":"normal","hover_control":"over","controls":[
+                    {"normal":{"type":"label","text":"default"}},
+                    {"over":{"type":"label","text":"hover","visible":false}}
+                ]}},
+                {"cursor":{"type":"label","text":"x","follows_cursor":follows}}
+            ]}
+        }).to_string());
+        let catalog = Arc::new(catalog);
+        let measure = DisplayMeasure {
+            metrics: TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), None),
+            px: 2.0,
+        };
+        let env = LayoutEnv {
+            text: &measure,
+            textures: &measure,
+        };
+        let mut cache = CachedScreen::default();
+        cache.gate_interaction();
+        let draw = |screen: &mut CachedScreen, state: &ViewState| {
+            screen
+                .render_with(
+                    "cache.root",
+                    &catalog,
+                    &Context::default(),
+                    DataSource::new(),
+                    ([100.0; 2], 2.0, [0; 3]),
+                    &env,
+                    state,
+                )
+                .unwrap()
+                .clone()
+        };
+        let before = draw(&mut cache, &ViewState::default());
+        assert!(!cache.shown_nodes().iter().any(|node| node.name == "over"));
+        let view = ViewState {
+            hovered: Some("/root/press".into()),
+            pointer: Some([30.0, 40.0]),
+            ..Default::default()
+        };
+        let after = draw(&mut cache, &view);
+        assert!(cache.shown_nodes().iter().any(|node| node.name == "over"));
+        let mut cold = CachedScreen::default();
+        cold.gate_interaction();
+        let fresh = draw(&mut cold, &view);
+        assert_eq!(after.nodes, fresh.nodes);
+        assert_eq!(after.hits, fresh.hits);
+        assert!(
+            after
+                .nodes
+                .iter()
+                .any(|node| node.name == "over" && node.shown(&view))
+        );
+        assert_eq!(Arc::ptr_eq(&before.nodes, &after.nodes), !follows);
+        assert_eq!(cache.passes, 1 + usize::from(follows));
+    }
 }

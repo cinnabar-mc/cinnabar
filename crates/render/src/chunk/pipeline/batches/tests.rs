@@ -34,7 +34,8 @@ fn queue(
     let mut admitted = 0;
     retained
         .refresh_view(view, Some(visible), &changes, reusable)
-        .drawable(|_, _| {
+        .0
+        .drawable(&changes, |_, _| {
             admitted += 1;
             None
         });
@@ -85,7 +86,8 @@ fn admitted(
     let mut admitted = Vec::new();
     let drawable = retained
         .refresh_view(view, Some(&class(visible)), &changes, true)
-        .drawable(|entity, main| {
+        .0
+        .drawable(&changes, |entity, main| {
             admitted.push(entity);
             Some(DrawableTerrain {
                 entity,
@@ -180,7 +182,7 @@ fn views_not_queued_in_the_latest_run_are_forgotten() {
 }
 
 #[test]
-fn indirect_cubes_sort_again_only_for_a_moved_view_and_requeue_only_for_a_new_order() {
+fn indirect_cubes_sort_only_for_new_cells_or_new_drawables() {
     let mut world = World::new();
     let [near, far] = [(); 2].map(|_| world.spawn_empty().id());
     let terrain = |entity, x| DrawableTerrain {
@@ -196,38 +198,244 @@ fn indirect_cubes_sort_again_only_for_a_moved_view_and_requeue_only_for_a_new_or
     lists
         .source
         .extend([near, far].map(|entity| (entity, MainEntity::from(entity))));
-    lists.drawable(|entity, _| Some(terrain(entity, if entity == near { 0 } else { 2 })));
-    let pose = |transform: Transform| {
-        let affine = transform.compute_affine();
-        (
-            Mat4::from(affine),
-            ViewRangefinder3d::from_world_from_view(&affine),
-        )
-    };
-    let east = |x| Transform::from_xyz(x, 8.0, 8.0).looking_at(Vec3::new(64.0, 8.0, 8.0), Vec3::Y);
-
-    let (matrix, rangefinder) = pose(east(-16.0));
-    let first = lists.indirect_lists(matrix, &rangefinder, false);
+    lists.drawable(&TerrainBatchChanges::default(), |entity, _| {
+        Some(terrain(entity, if entity == near { 0 } else { 2 }))
+    });
+    let eye = Vec3::new(-16.0, 8.0, 8.0);
+    let first = lists.indirect_lists(eye, false);
     let mut entity_order = [near, far];
     entity_order.sort();
     assert_eq!(first.visible.as_deref(), Some(&entity_order[..]));
     assert_eq!(first.cubes.as_deref(), Some(&[near, far][..]));
-    let still = lists.indirect_lists(matrix, &rangefinder, false);
+    let still = lists.indirect_lists(eye, false);
     assert!(still.visible.is_none() && still.cubes.is_none() && !still.sorted);
-
-    let (matrix, rangefinder) = pose(east(-15.0));
-    let moved = lists.indirect_lists(matrix, &rangefinder, false);
-    assert!(moved.sorted, "a moved view sorts its cubes again");
-    assert!(moved.cubes.is_none(), "an unchanged order keeps the batch");
-
-    let west = Transform::from_xyz(64.0, 8.0, 8.0).looking_at(Vec3::new(-64.0, 8.0, 8.0), Vec3::Y);
-    let (matrix, rangefinder) = pose(west);
-    let turned = lists.indirect_lists(matrix, &rangefinder, false);
+    let moved = lists.indirect_lists(eye + Vec3::X, false);
+    assert!(!moved.sorted && moved.cubes.is_none());
+    let crossed = lists.indirect_lists(Vec3::ZERO, false);
+    assert!(crossed.sorted && crossed.cubes.is_none());
+    let far_eye = Vec3::new(64.0, 8.0, 8.0);
+    let turned = lists.indirect_lists(far_eye, false);
     assert_eq!(turned.cubes.as_deref(), Some(&[far, near][..]));
     assert!(turned.visible.is_none());
 
-    let requeued = lists.indirect_lists(matrix, &rangefinder, true);
+    let requeued = lists.indirect_lists(far_eye, true);
+    assert!(!requeued.sorted);
     assert!(requeued.visible.is_some() && requeued.cubes.is_some());
+}
+
+#[test]
+fn gpu_only_frame_cannot_hide_a_changed_allocation_from_the_next_cpu_frame() {
+    let mut world = World::new();
+    let [a, view] = [(); 2].map(|_| world.spawn_empty().id());
+    let mut retained = RetainedTerrainBatches::default();
+    admitted(&mut retained, view, &[a], &[]);
+    retained.changes.record(a, Some(MainEntity::from(a)));
+    let changes = retained.begin_frame();
+    retained.refresh_view(view, Some(&class(&[a])), &changes, true);
+    assert_eq!(admitted(&mut retained, view, &[a], &[]), [a]);
+}
+
+#[test]
+fn remeshing_requeues_commands_but_only_changed_keys_force_a_resort() {
+    let mut world = World::new();
+    let [a, b, view] = [(); 3].map(|_| world.spawn_empty().id());
+    let mut retained = RetainedTerrainBatches::default();
+    let mut queue = |key| {
+        retained.changes.record(a, Some(MainEntity::from(a)));
+        let changes = retained.begin_frame();
+        let (lists, _) = retained.refresh_view(view, Some(&class(&[a, b])), &changes, true);
+        lists.drawable(&changes, |entity, main| {
+            let mut allocation = mixed_allocation();
+            if entity == a {
+                allocation.key = key;
+            }
+            Some(DrawableTerrain::new(entity, main, &allocation, false))
+        });
+        lists.indirect_lists(Vec3::ZERO, false)
+    };
+    let first = queue(KEYS[0]);
+    let replacement = queue(KEYS[0]);
+    assert!(first.sorted && !replacement.sorted);
+    assert!(Arc::ptr_eq(
+        &first.cubes.unwrap(),
+        &replacement.cubes.unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &first.visible.unwrap(),
+        &replacement.visible.unwrap()
+    ));
+    assert!(queue(KEYS[1]).sorted);
+}
+
+/// A solid run, a cutout suffix, both model streams and a depth liquid.
+fn mixed_allocation() -> GpuChunkAllocation {
+    let mut allocation = crate::chunk::tests::retirement_test_allocation().gpu;
+    allocation.cube_layout = CubeQuadLayout::from_solid_counts([1, 0, 0, 0, 0, 0]);
+    allocation.model_range = Some(24..28);
+    allocation.model_lighting_range = Some(28..30);
+    allocation.model_draw_range = Some(30..34);
+    allocation.transparent_model_draw_range = Some(34..36);
+    allocation.has_depth_liquid = true;
+    allocation.depth_liquid_range = Some(3..4);
+    allocation
+}
+
+#[test]
+fn allocation_changes_update_model_counts_and_evict_cached_commands_even_on_overflow() {
+    let mut app = App::new();
+    app.init_resource::<RetainedTerrainBatches>()
+        .init_resource::<ChunkBiomeTints>()
+        .add_systems(Update, track_terrain_batch_changes);
+    let mixed = mixed_allocation();
+    let mut other = mixed.clone();
+    other.tint_identity = ChunkBiomeTintIdentity::new(3, 1);
+    let a = app.world_mut().spawn(mixed.clone()).id();
+    let b = app.world_mut().spawn(other.clone()).id();
+    let source = [a, b].map(|entity| (entity, MainEntity::from(entity)));
+    let active = ActiveFrameProbe::default();
+    let probe = active.scope();
+    app.update();
+    {
+        let mut retained = app.world_mut().resource_mut::<RetainedTerrainBatches>();
+        assert_eq!(
+            retained.resident_models(),
+            summarize_model_workload([&mixed, &other])
+        );
+        let visible = retained
+            .models
+            .visible(&source, &probe, mixed.tint_identity);
+        assert_eq!(visible, summarize_model_workload([&mixed]));
+        assert!(visible.model_ref_count > 0 && visible.model_draw_ref_count > 0);
+        retained.indirect.section(a, || Some(&mixed)).unwrap();
+        retained.indirect.section(b, || Some(&other)).unwrap();
+        retained.begin_frame();
+    }
+    for _ in 0..=MAX_TRACKED_CHANGES {
+        app.world_mut()
+            .spawn(crate::chunk::tests::retirement_test_allocation().gpu);
+    }
+    // Removal and reinsertion in the same frame must use the new model ranges.
+    let mut replacement = mixed.clone();
+    replacement.generation += 1;
+    replacement.transparent_model_draw_range = None;
+    app.world_mut()
+        .entity_mut(a)
+        .remove::<GpuChunkAllocation>()
+        .insert(replacement.clone());
+    app.world_mut().despawn(b);
+    app.update();
+    let retained = app.world().resource::<RetainedTerrainBatches>();
+    assert!(retained.changes.all);
+    assert!(retained.indirect.sections.is_empty());
+    assert_eq!(
+        retained.resident_models(),
+        summarize_model_workload([&replacement])
+    );
+    assert_eq!(
+        retained
+            .models
+            .visible(&source, &probe, mixed.tint_identity),
+        retained.resident_models()
+    );
+}
+
+#[test]
+fn paired_passes_match_independent_draws_across_eyes_and_tint_changes() {
+    let mut world = World::new();
+    let [a, b, c, missing] = [(); 4].map(|_| world.spawn_empty().id());
+    let mixed = mixed_allocation();
+    let mut invalid_cube = mixed.clone();
+    invalid_cube.cube_lighting_range = None;
+    let mut other = mixed.clone();
+    other.tint_identity = ChunkBiomeTintIdentity::new(3, 1);
+    let allocations = [(a, &mixed), (b, &invalid_cube), (c, &other)];
+    let order: Arc<[Entity]> = Arc::from([a, missing, b, c]);
+    let active = ActiveFrameProbe::default();
+    let mut cache = IndirectInputs::default();
+    for (tint, camera, probing) in [
+        (mixed.tint_identity, None, false),
+        (mixed.tint_identity, Some([32.0; 3]), false),
+        (other.tint_identity, Some([-32.0; 3]), false),
+        (mixed.tint_identity, None, true),
+    ] {
+        if probing {
+            active.begin(FrameProbe::begin(
+                crate::chunk::tests::target_expectation(Instant::now(), []),
+                [],
+                [mixed.frame_identity(a)],
+            ));
+        }
+        let probe = active.scope();
+        let [mut solid, mut cutout, mut model, mut liquid] = std::array::from_fn(|_| {
+            let mut batch = ChunkIndirectBatch::default();
+            batch.queue(Arc::clone(&order));
+            batch
+        });
+        let mut inputs = BatchInputs {
+            cache: &mut cache,
+            allocation: |entity| {
+                allocations
+                    .iter()
+                    .find(|(id, _)| *id == entity)
+                    .map(|(_, value)| *value)
+            },
+            probe: &probe,
+            tint,
+            probing,
+        };
+        inputs.cubes(&mut solid, &mut cutout, camera);
+        inputs.models_and_liquids(&mut model, &mut liquid);
+        let expected = [
+            pipeline::solid::prepare_solid_indirect_batch_draws(allocations, camera, &probe, tint),
+            prepare_indirect_batch_draws(allocations, &probe, tint),
+            prepare_model_indirect_batch_draws(allocations, &probe, tint),
+            prepare_depth_liquid_indirect_batch_draws(allocations, &probe, tint),
+        ];
+        for (batch, (commands, drawn)) in [solid, cutout, model, liquid].into_iter().zip(expected) {
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&batch.commands),
+                bytemuck::cast_slice::<_, u8>(&commands)
+            );
+            assert_eq!(batch.drawn_allocations, drawn);
+            assert_eq!(batch.stale, probing);
+        }
+    }
+}
+
+#[test]
+fn large_indirect_rebuild_reads_only_evicted_allocations() {
+    let mut world = World::new();
+    let order: Arc<[Entity]> = (0..50_000).map(|_| world.spawn_empty().id()).collect();
+    let active = ActiveFrameProbe::default();
+    let probe = active.scope();
+    let mut cache = IndirectInputs::default();
+    let allocation = mixed_allocation();
+    let mut batches = [(); 4].map(|_| ChunkIndirectBatch::default());
+    for expected_reads in [order.len(), 1] {
+        let mut reads = 0;
+        for batch in &mut batches {
+            batch.queue(Arc::clone(&order));
+        }
+        let [solid, cutout, model, liquid] = &mut batches;
+        let mut inputs = BatchInputs {
+            cache: &mut cache,
+            allocation: |_| {
+                reads += 1;
+                Some(&allocation)
+            },
+            probe: &probe,
+            tint: allocation.tint_identity,
+            probing: false,
+        };
+        inputs.cubes(solid, cutout, None);
+        inputs.models_and_liquids(model, liquid);
+        assert_eq!(reads, expected_reads);
+        for batch in &batches {
+            assert_eq!(batch.commands.len(), order.len());
+            assert_eq!(batch.drawn_allocations.len(), order.len());
+        }
+        cache.sections.remove(&order[0]);
+    }
 }
 
 fn stats(app: &App) -> TerrainBatchStats {
@@ -318,8 +526,7 @@ fn a_still_direct_view_rebuilds_its_lists_only_for_visible_changes() {
     assert!(queued_terrain(&app) > queued);
 }
 
-/// The CPU-planned indirect path: a still view rebuilds no pass, a move inside one facing cell
-/// only sorts its cubes again, and crossing a sub-chunk face plane rebuilds only the solid pass.
+/// Moving inside a cell keeps all commands. Crossing a face plane rebuilds only solid runs.
 #[test]
 fn a_still_indirect_view_keeps_its_commands_and_a_plane_crossing_rebuilds_only_solid_runs() {
     let (mut app, _) = chunk_app(
@@ -378,7 +585,7 @@ fn a_still_indirect_view_keeps_its_commands_and_a_plane_crossing_rebuilds_only_s
     };
     let inside = translate(&mut app, -5.5);
     assert_eq!(inside.batches_rebuilt, still.batches_rebuilt, "{inside:?}");
-    assert!(inside.cube_sorts > still.cube_sorts);
+    assert_eq!(inside.cube_sorts, still.cube_sorts);
     let crossed = translate(&mut app, 1.0);
     assert_eq!(
         crossed.batches_rebuilt - inside.batches_rebuilt,

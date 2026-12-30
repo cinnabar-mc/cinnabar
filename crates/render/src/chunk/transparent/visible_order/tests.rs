@@ -17,6 +17,46 @@ fn water(x: i32, entity: u64) -> VisibleWater {
 }
 
 #[test]
+fn water_key_cursor_matches_binary_search_across_dense_and_sparse_views() {
+    let keys: Vec<_> = (0..4096)
+        .map(|x| SubChunkKey::new(0, x * 2, 0, 0))
+        .collect();
+    for stride in [1, 2, 3, 17, 128, 4095, 8191] {
+        let mut cursor = WaterKeyCursor::default();
+        for x in (-1..8200).step_by(stride) {
+            let target = SubChunkKey::new(0, x, 0, 0);
+            assert_eq!(
+                cursor.find(&keys, target, |key| *key),
+                keys.binary_search(&target).ok()
+            );
+        }
+    }
+    let mut dense = WaterKeyCursor::default();
+    let mut comparisons = 0;
+    for (index, &target) in keys.iter().enumerate() {
+        assert_eq!(
+            dense.find(&keys, target, |key| {
+                comparisons += 1;
+                *key
+            }),
+            Some(index)
+        );
+    }
+    assert_eq!(comparisons, keys.len());
+
+    let mut sparse = WaterKeyCursor::default();
+    let mut comparisons = 0;
+    assert_eq!(
+        sparse.find(&keys, keys[4000], |key| {
+            comparisons += 1;
+            *key
+        }),
+        Some(4000)
+    );
+    assert!(comparisons <= 2 * keys.len().ilog2() + 2);
+}
+
+#[test]
 fn duplicate_keys_draw_the_indexed_resident() {
     let key = SubChunkKey::new(0, 1, 0, 0);
     let (older, newer) = (water(1, 1), water(1, 7));
@@ -68,6 +108,7 @@ fn allocation(
     );
     let water = matches!(content, Content::Water | Content::ModelsAndWater);
     GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key,
         generation,
@@ -85,6 +126,7 @@ fn allocation(
         has_transparent_liquid: water,
         depth_liquid_range: None,
         order_independent_liquid: generation.is_multiple_of(2),
+        water_sheet: None,
         metadata_index: 1,
     }
 }
@@ -128,6 +170,7 @@ fn extracted_camera() -> ExtractedCamera {
         sorted_camera_index_for_target: 0,
         exposure: 1.0,
         hdr: false,
+        tonemap_in_shader: false,
     }
 }
 
@@ -481,4 +524,86 @@ fn losing_the_view_forgets_its_entries() {
     assert_eq!(chunks.view(), None);
     assert_eq!(chunks.sorted_models().count(), 0);
     assert!(chunks.models().is_empty() && chunks.water().is_empty());
+}
+
+/// An opaque upload burst must not rescan a 100k-section view or rebuild its sparse lists.
+#[test]
+fn sparse_visibility_visits_only_changed_transparent_sections() {
+    use std::cell::Cell;
+
+    const COUNT: usize = 100_000;
+    let mut uploads = (0..COUNT)
+        .map(|i| {
+            let content = match i % 1_000 {
+                0 => Content::Water,
+                1 => Content::ModelsAndWater,
+                _ => Content::Cubes,
+            };
+            allocation(SubChunkKey::new(0, i as i32, 0, 0), 1, content, tint(0))
+        })
+        .collect::<Vec<_>>();
+    let entity = |i: usize| Entity::from_bits(i as u64 + 1);
+    let mut pairs = (0..COUNT)
+        .map(|i| (entity(i), MainEntity::from(entity(i))))
+        .collect::<Vec<_>>();
+    pairs.sort_unstable_by_key(|&(_, main)| main);
+    let mut class = RenderVisibleEntitiesClass::default();
+    class.update_cpu_culled_entities(&pairs);
+    let mut chunks = VisibleTransparentChunks::default();
+    let visits = Cell::new(0);
+    let update = |chunks: &mut VisibleTransparentChunks,
+                  class: &RenderVisibleEntitiesClass,
+                  uploads: &[GpuChunkAllocation]| {
+        visits.set(0);
+        chunks.update(
+            Some(ViewVisibility {
+                entity: Entity::PLACEHOLDER,
+                class: Some(class),
+                refreshed: true,
+            }),
+            |entity| {
+                visits.set(visits.get() + 1);
+                Some(&uploads[entity.to_bits() as usize - 1])
+            },
+            |entity| Some(MainEntity::from(entity)),
+            tint(0),
+        );
+        visits.get()
+    };
+    assert_eq!(update(&mut chunks, &class, &uploads), COUNT);
+    class.prepare_for_new_frame();
+    let revision = chunks.model_revision();
+    let residents = TransparentLiquidResidents::default();
+    let (_, calls) = test_alloc::count(|| {
+        for _ in 0..4 {
+            for (i, gpu) in uploads.iter().enumerate().take(10_000) {
+                if !gpu.has_transparent_liquid {
+                    chunks.record_change(entity(i), Some(gpu));
+                }
+            }
+            assert_eq!(update(&mut chunks, &class, &uploads), 0);
+            assert_eq!(each_visible_key(chunks.water(), &residents).count(), 200);
+            assert_eq!(chunks.models().len(), 100);
+            assert_eq!(chunks.model_revision(), revision);
+        }
+    });
+    assert_eq!(calls, 0);
+
+    uploads[1] = allocation(uploads[1].key, 2, Content::Cubes, tint(0));
+    uploads[2] = allocation(uploads[2].key, 2, Content::Water, tint(0));
+    for i in [1, 2] {
+        chunks.record_change(entity(i), Some(&uploads[i]));
+    }
+    assert_eq!(update(&mut chunks, &class, &uploads), 2);
+    assert_eq!(chunks.water().len(), 200);
+    assert_eq!(chunks.water()[1].entity, entity(2));
+    assert!(chunks.water()[1].order_independent);
+    assert_eq!(chunks.models().len(), 99);
+    assert_ne!(chunks.model_revision(), revision);
+
+    pairs.retain(|&(render, _)| render != entity(0));
+    class.update_cpu_culled_entities(&pairs);
+    assert_eq!(update(&mut chunks, &class, &uploads), 0);
+    assert_eq!(chunks.water().len(), 199);
+    assert_eq!(chunks.water()[0].entity, entity(2));
 }

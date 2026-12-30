@@ -34,7 +34,7 @@ const STANDING_BAR_LOW: u16 = 10;
 const STANDING_BAR_HIGH: u16 = 12;
 const LEG_HIGH: u16 = 13;
 
-/// How a bell is mounted, in native `AttachmentType` order.
+/// Bell mounts in the order of the attachment states.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Attachment {
     Standing,

@@ -91,6 +91,14 @@ fn reduced_layers_defer_full_output_to_the_upscaler_and_follow_resize() {
             "integer-load composite needs matching output pixels"
         );
     }
+    // The direct composite cannot apply the display's HDR transfer function.
+    world
+        .entity_mut(entity)
+        .insert(bevy::render::view::ViewDisplayTarget(
+            bevy::window::DisplayTarget::default().resolve(bevy::window::SurfaceColorSpace::Pq),
+        ));
+    world.run_system_once(prepare_ui_layers).unwrap();
+    assert!(!world.get::<UiLayerTexture>(entity).unwrap().direct_output);
 }
 
 /// Without a texture to compare while preparing, only a window's sole camera composites straight
@@ -114,6 +122,38 @@ fn a_deferred_swap_chain_keeps_direct_output_for_its_only_camera() {
         assert!(target.out_texture().is_none(), "nothing is acquired yet");
         let layer = world.get::<UiLayerTexture>(entity).unwrap();
         assert_eq!(layer.direct_output, direct);
+    }
+}
+
+#[test]
+fn retained_masks_upload_only_when_coverage_or_projection_changes() {
+    use super::super::profile::UiProfile;
+    use crate::swap_chain::tests::surface;
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = layer_world();
+    let window = world.spawn_empty().id();
+    surface::open_window(&mut world, window, [800, 600], || {});
+    world.init_resource::<bevy::render::view::window::DeferSwapChainAcquisition>();
+    let entity = world.spawn(camera_view(window_target(window))).id();
+    surface::prepare_views(&mut world);
+    let mut publication = input();
+    Arc::make_mut(&mut publication).viewport_size = [800, 600];
+    {
+        let mut gpu = world.resource_mut::<UiGpu>();
+        gpu.batches = publication.batches.clone();
+        gpu.accepted_revision = Some(publication.revision);
+        gpu.last_admitted_publication = Arc::downgrade(&publication);
+    }
+    world.init_resource::<UiProfile>();
+    for (custom, uploads) in [(false, 1), (false, 1), (true, 2), (false, 3)] {
+        world.get_mut::<ExtractedCamera>(entity).unwrap().viewport =
+            custom.then(bevy::camera::Viewport::default);
+        world.run_system_once(prepare_ui_layers).unwrap();
+        assert_eq!(world.get::<UiLayerTexture>(entity).unwrap().tiled, !custom);
+        assert_eq!(
+            world.resource::<UiProfile>().submitted_uploads()[0][2],
+            uploads
+        );
     }
 }
 
@@ -276,6 +316,51 @@ fn unchanged_publication_pixels_reuse_across_revisions_but_motion_has_damage() {
     );
 }
 
+#[test]
+fn unrelated_vertex_patch_replays_the_whole_filtered_layer() {
+    use super::super::{
+        damage::{UiDamage, VertexUses},
+        layer::damage_for_passes,
+    };
+    let mut old = input();
+    let layer = Arc::make_mut(&mut old);
+    let plain = layer.batches[0];
+    let group = UiRenderBatch {
+        first_index: 3,
+        filter_group: Some(1),
+        ..plain
+    };
+    let composite = UiRenderBatch {
+        first_index: 6,
+        blend_mode: render_model::UI_BLEND_FILTER,
+        ..plain
+    };
+    layer.batches = Arc::from([plain, group, composite]);
+    layer.indices = Arc::from([0, 1, 2, 3, 4, 5, 3, 4, 5]);
+    let mut vertices = layer.vertices.repeat(2);
+    for vertex in &mut vertices[3..] {
+        vertex.position = vertex.position.map(|axis| axis + 15.0);
+    }
+    layer.vertices = vertices.into();
+    let mut next = Arc::clone(&old);
+    let changed = Arc::make_mut(&mut next);
+    changed.revision += 1;
+    Arc::make_mut(&mut changed.vertices)[0].position[0] = 8.0;
+    let patch = VertexUses::default().patch(&old, &next, std::slice::from_ref(&(0..1)));
+    let held = held(old);
+    let content = UiLayerContent {
+        revision: next.revision,
+        ..held.content.clone()
+    };
+    let rect = held.damage_with_patch(Some(&patch), &content, &next, next.viewport_size);
+    assert!(matches!(rect, UiDamage::Rect(_)));
+    let replay = |batches: &[UiRenderBatch]| damage_for_passes(rect, batches, true, |_| true);
+    assert_eq!(replay(&next.batches), UiDamage::Full);
+    assert_eq!(replay(&[plain, group]), UiDamage::Full);
+    assert_eq!(replay(&[plain, composite]), UiDamage::Full);
+    assert_eq!(replay(&[plain]), rect);
+}
+
 /// A layer whose next segment holds another batch replays only what that batch covers.
 #[test]
 fn an_added_batch_damages_its_own_bounds() {
@@ -390,19 +475,23 @@ fn damage_clear_warmup_and_drawing_reuse_one_pipeline() {
         let mut pipeline = UiCompositePipeline::from_world(&mut World::new());
         let key = UiCompositeKey {
             format: render_scene::SCENE_COLOR_FORMAT,
+            tiled: false,
         };
         if draw_first {
             pipeline.specialize(cache, key).unwrap();
         }
         let mut expected = pipeline.clear;
-        for (msaa, hdr) in [(Msaa::Off, false), (Msaa::Sample4, true)] {
+        for (msaa, format) in [
+            (Msaa::Off, render_scene::SCENE_COLOR_FORMAT),
+            (Msaa::Sample4, render_scene::SCENE_HDR_FORMAT),
+        ] {
             let mut ids = Vec::new();
             pipeline
                 .prewarm(
                     cache,
                     WarmView {
                         msaa,
-                        hdr,
+                        format,
                         shader_pack: false,
                         output: None,
                     },

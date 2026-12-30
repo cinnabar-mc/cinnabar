@@ -1,28 +1,64 @@
 //! Anonymous player rosters with badges and original head artwork.
 
 use super::Fixture;
+use render_model::actor::skin_portrait::PendingPortrait;
 use std::sync::Arc;
-use ui_screens::player_list::RosterRow;
+use ui_screens::player_list::{Badge, RosterRow};
 
-/// Badges two Cinnabar players, one of them sharing a name with an unbadged player.
+/// Shows each badge once, one of them beside an unbadged player of the same name.
 pub(super) fn badges(visible: bool) -> Fixture {
     Fixture::TabList(
         [
-            ("Alex", true),
-            ("Alex", false),
-            ("Riley", false),
-            ("Steve", visible),
-            ("Zoe", false),
+            ("Alex", Some(Badge::Gem)),
+            ("Alex", None),
+            ("Riley", visible.then_some(Badge::Unverified)),
+            ("Steve", visible.then_some(Badge::Contributor)),
+            ("Zoe", None),
         ]
-        .map(|(name, badged)| RosterRow {
+        .map(|(name, badge)| RosterRow {
             name: Arc::from(name),
-            badged,
+            badge,
             annotation: None,
-            skin: None,
+            portrait: None,
         })
         .into(),
         "",
     )
+}
+
+/// A head whose worker has finished with `skin`.
+fn drawn(skin: render_api::StandardSkin) -> Option<PendingPortrait> {
+    let portrait = PendingPortrait::default();
+    portrait.finish(&skin);
+    Some(portrait)
+}
+
+/// The roster and HUD share the same eyes and hat on a face of the requested colour.
+pub(super) fn head_skin(face: [u8; 4]) -> render_api::StandardSkin {
+    let side = assets::starter_skins::STARTER_SKIN_SIDE;
+    let mut pixels = vec![0; (side * side * 4) as usize];
+    for y in 8..16 {
+        for x in 8..16 {
+            let color = if (y == 11 || y == 12) && (x == 9 || x == 10 || x == 13 || x == 14) {
+                [240, 240, 255, 255]
+            } else {
+                face
+            };
+            let offset = ((y * side + x) * 4) as usize;
+            pixels[offset..offset + 4].copy_from_slice(&color);
+            if y < 10 {
+                let hat = ((y * side + x + 32) * 4) as usize;
+                pixels[hat..hat + 4].copy_from_slice(&[35, 60, 110, 255]);
+            }
+        }
+    }
+    render_api::StandardSkin {
+        width: side,
+        height: side,
+        rgba8: pixels.into(),
+        cape: None,
+        geometry: None,
+    }
 }
 
 /// Distinct original head texels alongside missing and invalid skins that must show Steve.
@@ -35,34 +71,14 @@ pub(super) fn heads() -> Fixture {
         .enumerate()
         .filter(|(i, _)| matches!(i, 0 | 2))
     {
-        let side = assets::starter_skins::STARTER_SKIN_SIDE;
-        let mut pixels = vec![0; (side * side * 4) as usize];
-        for y in 8..16 {
-            for x in 8..16 {
-                let color = if (y == 11 || y == 12) && (x == 9 || x == 10 || x == 13 || x == 14) {
-                    [240, 240, 255, 255]
-                } else if index == 0 {
-                    [60, 155, 100, 255]
-                } else {
-                    [110, 80, 180, 255]
-                };
-                let offset = ((y * side + x) * 4) as usize;
-                pixels[offset..offset + 4].copy_from_slice(&color);
-                if y < 10 {
-                    let hat = ((y * side + x + 32) * 4) as usize;
-                    pixels[hat..hat + 4].copy_from_slice(&[35, 60, 110, 255]);
-                }
-            }
-        }
-        row.skin = Some(render_api::StandardSkin {
-            width: side,
-            height: side,
-            rgba8: pixels.into(),
-            cape: None,
-            geometry: None,
-        });
+        let face = if index == 0 {
+            [60, 155, 100, 255]
+        } else {
+            [110, 80, 180, 255]
+        };
+        row.portrait = drawn(head_skin(face));
     }
-    rows.last_mut().unwrap().skin = Some(render_api::StandardSkin {
+    rows.last_mut().unwrap().portrait = drawn(render_api::StandardSkin {
         width: 1,
         height: 1,
         rgba8: vec![0; 4].into(),

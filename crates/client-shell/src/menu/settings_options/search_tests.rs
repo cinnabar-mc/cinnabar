@@ -152,17 +152,12 @@ fn binding_search_links_reveal_the_matching_control_without_starting_capture() {
 #[test]
 fn fixed_gui_scale_keeps_its_individual_reset() {
     use launcher::menu::settings_options::{SettingId, layout::SettingsFilter};
-    for (fixed, physical, offset) in [(3, [2560, 1440], -2), (2, [1280, 720], 0)] {
+    for (fixed, physical, percent) in [(3, [2560, 1440], 60), (2, [1280, 720], 100)] {
         let mut menu = MenuRuntime::new(true, fixed, "Player".into());
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));
-        let desktop = ui::DesktopGuiScale::for_window(physical);
-        let scale = ui::gui_scale(physical, menu.gui_scale_preference()) as i8;
-        menu.sync_gui_scale(
-            scale - desktop.scale_for_offset(0) as i8,
-            desktop.choices().collect(),
-        );
-        assert_eq!(menu.gui_scale_offset(), 0);
-        assert_eq!(menu.view().gui_scale_offset, offset);
+        menu.sync_gui_scale(ui::DesktopGuiScale::for_window(physical));
+        assert!(menu.view().gui_scale_modified);
+        assert_eq!(menu.view().gui_scale_percent.get(), percent);
         menu.activate(MenuAction::SettingsFilter(SettingsFilter::Modified));
         let mut presentation = client_ui::test_support::mini_engine_presentation();
         let player = player_state::PlayerState::new(1);
@@ -186,28 +181,24 @@ fn modified_scale_reset_clears_the_saved_offset_when_the_window_clamps_it() {
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
     menu.activate(MenuAction::Navigate(MenuScreen::Settings));
     let desktop = ui::DesktopGuiScale::for_window([2560, 1440]);
-    menu.sync_gui_scale(0, desktop.choices().collect());
-    menu.activate(MenuAction::SettingsScale(-1));
-    assert_eq!(menu.gui_scale_offset(), -1);
-    menu.sync_gui_scale(
-        menu.gui_scale_offset(),
-        ui::DesktopGuiScale::for_window([640, 360])
-            .choices()
-            .collect(),
-    );
+    menu.sync_gui_scale(desktop);
+    menu.set_gui_scale_preference(None);
+    menu.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(-1);
+    assert_eq!(menu.view().gui_scale_percent.get(), 80);
+    menu.sync_gui_scale(ui::DesktopGuiScale::for_window([640, 360]));
     menu.activate(MenuAction::SettingsFilter(SettingsFilter::Modified));
     let mut presentation = client_ui::test_support::mini_engine_presentation();
     let player = player_state::PlayerState::new(1);
     let reset = MenuAction::SettingsResetOption(SettingId::GuiScale);
     let view = menu.view();
-    assert_eq!(view.gui_scale_offset, 0);
+    assert_eq!(view.gui_scale_percent, ui::GuiScalePercent::DEFAULT);
     assert!(
         client_ui::test_support::draw_menu_actions(&player, &mut presentation, &view)
             .contains(&reset)
     );
     menu.activate(reset);
-    assert_eq!(menu.gui_scale_offset(), 0);
-    menu.sync_gui_scale(0, desktop.choices().collect());
+    assert_eq!(menu.gui_scale_modifier(), ui::GuiScaleModifier::default());
+    menu.sync_gui_scale(desktop);
     assert!(
         !client_ui::test_support::draw_menu_actions(&player, &mut presentation, &menu.view())
             .contains(&reset)
@@ -312,7 +303,7 @@ fn jumping_after_an_edit_in_the_same_frame_uses_the_live_toggle() {
 }
 
 #[test]
-fn video_search_links_open_the_owning_tab_and_expand_advanced() {
+fn video_search_links_open_the_owning_tab() {
     use launcher::menu::settings_options::layout::{SettingPanel, VideoTab};
     for &panel in SettingPanel::ALL {
         let Some(tab) = panel.video_tab() else {
@@ -326,12 +317,6 @@ fn video_search_links_open_the_owning_tab_and_expand_advanced() {
             let settings = menu.view().settings;
             assert_eq!(settings.section, SettingSection::Video.definition().index);
             assert_eq!(settings.video_tab, tab, "{:?}", option.id);
-            assert_eq!(
-                settings.advanced_graphics,
-                panel == SettingPanel::VideoAdvanced,
-                "{:?}",
-                option.id
-            );
         }
     }
 }

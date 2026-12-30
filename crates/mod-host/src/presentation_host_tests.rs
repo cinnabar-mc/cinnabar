@@ -362,7 +362,7 @@ fn empty_annotations_are_dropped_and_writes_are_bounded() {
     state.presentation.commit();
     assert!(state.presentation.output().0.annotations.is_empty());
     state.presentation.begin();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_IMPORT_WRITES {
         state.set_chat_actions(Vec::new()).unwrap().unwrap();
     }
     assert!(state.set_chat_actions(Vec::new()).is_err(), "budget traps");
@@ -437,6 +437,10 @@ fn world_teardown_clears_item_scales_but_not_the_gui_scale() {
 fn only_frame_callbacks_publish_the_gui_scale() {
     let mut state = hud(false, false);
     let mut transaction = state.frame_transaction();
+    assert!(Arc::ptr_eq(
+        &transaction.presentation.committed,
+        &state.presentation.committed
+    ));
     transaction.set_gui_scale(Some(2.5)).unwrap().unwrap();
     state.accept_frame(transaction, false, true, 0);
     state.presentation.commit_frame();
@@ -448,4 +452,91 @@ fn only_frame_callbacks_publish_the_gui_scale() {
     state.presentation.begin();
     state.presentation.commit_frame();
     assert_eq!(state.presentation.gui_scale(), None, "the next frame");
+}
+
+/// Builds a single replacement for the requested actor.
+fn display_name(runtime_id: u64, text: &str) -> wit::DisplayName {
+    wit::DisplayName {
+        runtime_id,
+        text: text.into(),
+    }
+}
+
+#[test]
+fn display_names_require_grants_and_commit_only_on_success() {
+    let mut denied = state(ModGrants {
+        players: true,
+        ..Default::default()
+    });
+    assert!(
+        denied
+            .set_display_names(vec![display_name(1, "a")])
+            .unwrap()
+            .is_err()
+    );
+    let mut only = hud(false, false);
+    assert!(
+        only.set_display_names(vec![display_name(1, "a")])
+            .unwrap()
+            .is_err()
+    );
+    only.set_display_names(vec![]).unwrap().unwrap();
+    for mut host in [hud(true, false), hud(false, true)] {
+        host.set_display_names(vec![display_name(1, "a")])
+            .unwrap()
+            .unwrap();
+        assert!(host.presentation.output().0.is_empty());
+        host.presentation.commit();
+        let revision = host.presentation.output().1;
+        host.presentation.begin();
+        host.set_display_names(vec![display_name(2, "b")])
+            .unwrap()
+            .unwrap();
+        // A failed callback never commits its staged rows.
+        host.presentation.begin();
+        host.presentation.commit();
+        assert_eq!(host.presentation.output().1, revision);
+        assert_eq!(&*host.presentation.output().0.display_names[&1], "a");
+        host.set_display_names(vec![]).unwrap().unwrap();
+        host.presentation.commit();
+        assert!(host.presentation.output().0.is_empty());
+    }
+}
+
+#[test]
+fn display_names_bound_rows_text_and_calls() {
+    let mut host = hud(true, true);
+    let max = "é".repeat(MAX_DISPLAY_NAME_BYTES / 2);
+    let rows = |count| {
+        (1..=count)
+            .map(|id| display_name(id as u64, &max))
+            .collect()
+    };
+    host.set_display_names(rows(MAX_DISPLAY_NAMES))
+        .unwrap()
+        .unwrap();
+    host.presentation.commit();
+    for invalid in [
+        rows(MAX_DISPLAY_NAMES + 1),
+        vec![display_name(0, "a")],
+        vec![display_name(1, "a"), display_name(1, "b")],
+        vec![display_name(1, "")],
+        vec![display_name(1, "  ")],
+        vec![display_name(1, "a\nb")],
+        vec![display_name(1, "§a")],
+        vec![display_name(1, &format!("{max}a"))],
+    ] {
+        host.presentation.begin();
+        assert!(host.set_display_names(invalid).unwrap().is_err());
+        host.presentation.commit();
+        assert_eq!(
+            host.presentation.output().0.display_names.len(),
+            MAX_DISPLAY_NAMES
+        );
+    }
+    host.presentation.begin();
+    for _ in 0..MAX_PRESENTATION_WRITES {
+        host.set_display_names(vec![]).unwrap().unwrap();
+    }
+    assert!(host.set_annotations(vec![]).is_err());
 }

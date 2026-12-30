@@ -22,6 +22,8 @@ mod menu_keyboard;
 #[cfg(feature = "test-support")]
 mod npc_dialogue;
 mod panorama;
+mod parity;
+pub(crate) use parity::Capture;
 #[cfg(feature = "test-support")]
 mod settings_draft;
 mod tiled_image;
@@ -88,7 +90,7 @@ impl RemoteSource for Offline {
 /// Paints a named state at fixed times and encodes deterministic RGBA PNG bytes.
 #[cfg(test)]
 pub fn png(state: &State, dir: &Path) -> Result<Vec<u8>, Error> {
-    png_at(state, dir, CAPTURE_SECONDS, None)
+    png_at(state, dir, CAPTURE_SECONDS, None, &mut Capture::default())
 }
 
 /// Samples caller-owned UI and cosmetic animation time without reading the clock.
@@ -97,8 +99,16 @@ pub fn png_at(
     dir: &Path,
     seconds: f64,
     resource_pack: Option<&Path>,
+    capture: &mut Capture,
 ) -> Result<Vec<u8>, Error> {
-    png_fixture(state, (state.fixture)(), dir, seconds, resource_pack)
+    png_fixture(
+        state,
+        (state.fixture)(),
+        dir,
+        seconds,
+        resource_pack,
+        capture,
+    )
 }
 
 /// Renders an authored panel at an explicit animation sample without creating a window.
@@ -109,6 +119,7 @@ pub fn panel_png(
     seconds: f64,
     dir: &Path,
     resource_pack: Option<&Path>,
+    capture: &mut Capture,
 ) -> Result<Vec<u8>, Error> {
     panel.validate()?;
     let state = State {
@@ -123,6 +134,7 @@ pub fn panel_png(
         dir,
         seconds,
         resource_pack,
+        capture,
     )
 }
 
@@ -133,7 +145,9 @@ fn png_fixture(
     dir: &Path,
     seconds: f64,
     resource_pack: Option<&Path>,
+    capture: &mut Capture,
 ) -> Result<Vec<u8>, Error> {
+    capture.validate(&fixture)?;
     #[cfg(feature = "test-support")]
     if let Fixture::ArmorTrims { trimmed } = &fixture {
         return trims::png(state.size, dir, resource_pack, *trimmed);
@@ -142,7 +156,7 @@ fn png_fixture(
         return crosshair_coverage::png(state.size, *fixed, resource_pack);
     }
     if let Fixture::TiledImage { scale } = &fixture {
-        return tiled_image::png(state.size, *scale);
+        return tiled_image::png(state.size, *scale, capture);
     }
     #[cfg(feature = "test-support")]
     if matches!(&fixture, Fixture::ControlLocked) {
@@ -199,7 +213,8 @@ fn png_fixture(
         Fixture::Menu(view) => view.out_of_game(),
         Fixture::Loading(stage) => stage.is_world_entry(),
         Fixture::ResourcePackLoading => false,
-        Fixture::Chat { .. }
+        Fixture::ServerFormParity
+        | Fixture::Chat { .. }
         | Fixture::TabList(..)
         | Fixture::EditSelection
         | Fixture::ReplayEditor(_)
@@ -226,7 +241,15 @@ fn png_fixture(
         | Fixture::CosmeticParticles { .. }
         | Fixture::ArmorTrims { .. } => false,
     };
-    let mut carriers = carriers::load(dir, menu || matches!(&fixture, Fixture::BackupFont))?;
+    let parity_form = matches!(&fixture, Fixture::ServerFormParity);
+    let heads = matches!(&fixture, Fixture::HudSurface(surface) if surface.bindings.values().any(|value| value.player_head().is_some()));
+    let mut carriers = if parity_form || heads {
+        parity::assets(capture.calibration_font)?
+    } else if capture.calibration_font {
+        carriers::load_with_font(dir, parity::font(true)?)?
+    } else {
+        carriers::load(dir, menu || matches!(&fixture, Fixture::BackupFont))?
+    };
     #[cfg(feature = "test-support")]
     let craft_icons = matches!(
         &fixture,
@@ -259,14 +282,18 @@ fn png_fixture(
         renderers: &mut [],
     };
     match fixture {
+        Fixture::ServerFormParity => {
+            frame.now = seconds;
+            parity::paint(&carriers, &mut frame, capture)?;
+        }
         Fixture::CreativeCatalogDelete => {
             let mut engine = json_engine(&carriers)?;
-            creative_delete::paint(&engine, &mut frame)?;
+            creative_delete::paint(&engine, &mut frame, capture)?;
             add_server_pages(&mut engine, &mut carriers.pages);
         }
         Fixture::BackupFont => {
             let engine = json_engine(&carriers)?;
-            backup_font::paint(&engine, &mut frame)?;
+            backup_font::paint(&engine, &mut frame, capture)?;
         }
         Fixture::CrosshairCoverage { .. } | Fixture::TiledImage { .. } => {
             unreachable!("asset-free capture returned above")
@@ -322,13 +349,10 @@ fn png_fixture(
                 slide: 1.0,
             };
             frame.now = seconds;
-            ui_screens::toast_screen::paint(
-                &mut ui_engine::cached_screen::CachedScreen::default(),
-                &engine,
-                &shown,
-                &mut frame,
-            )
-            .map_err(|error| error.to_string())?;
+            let mut screen = ui_engine::cached_screen::CachedScreen::default();
+            ui_screens::toast_screen::paint(&mut screen, &engine, &shown, &mut frame)
+                .map_err(|error| error.to_string())?;
+            capture.record(screen.shown_nodes());
             add_server_pages(&mut engine, &mut carriers.pages);
         }
         #[cfg(feature = "test-support")]
@@ -336,15 +360,31 @@ fn png_fixture(
             unreachable!("touch editor uses the complete presentation path")
         }
         Fixture::HudSurface(surface) => {
-            let mut engine = json_engine(&carriers)?;
+            let mut engine = if heads {
+                engine_with_catalog(&carriers, json_ui::Catalog::default())
+            } else {
+                json_engine(&carriers)?
+            };
+            let skins = heads.then(crate::fixtures::hud_surface::skins);
             let surface = Arc::new(*surface);
             let mut ui = mod_ui::ModUi::default();
             ui.set_hud_surfaces(std::iter::once(mod_ui::PublishedHudSurface {
                 owner: mod_ui::PanelUiOwner::Environment(0),
                 revision: 1,
                 surface: &surface,
-                authority: Default::default(),
+                authority: mod_ui::ActorAuthority {
+                    players: heads,
+                    entities: false,
+                },
             }));
+            if let Some(skins) = skins {
+                let images: Vec<_> = skins
+                    .iter()
+                    .map(render_model::actor::skin_portrait::extract)
+                    .collect();
+                ui.set_player_heads(|id| images.get(id.checked_sub(1)? as usize)?.as_ref());
+                ui.prepare_player_heads(&engine);
+            }
             // The first paint lays out the root the projection then measures against.
             for _ in 0..2 {
                 frame.nodes.clear();
@@ -486,7 +526,7 @@ fn png_fixture(
                 if let (Some(preview), Some(page)) = (&paint.character_preview, character_page) {
                     character::paint(preview.control, page, &mut frame)?;
                 }
-                if view.dressing_room.editor.is_some() || view.dressing_room.cosmetic_filter_open {
+                if view.dressing_room.editor.is_some() {
                     screen
                         .paint_dressing_overlay(&paint, &view, size, &artwork, &mut frame)
                         .map_err(|error| error.to_string())?;
@@ -697,6 +737,7 @@ fn png_fixture(
                     );
                 }
             }
+            capture.record(screen.nodes());
             if screen.nodes().is_empty() {
                 return Err(Error::Invalid("native chat screen did not resolve".into()));
             }
@@ -730,7 +771,7 @@ fn png_fixture(
     if show_panorama {
         panorama::composite(&mut pixels, state.size, &carriers.ui)?;
     }
-    if !menu {
+    if !menu && !parity_form {
         // An anonymous backdrop makes transparent in-world UI visible in an ordinary image viewer.
         for pixel in pixels.as_chunks_mut::<4>().0 {
             let alpha = f32::from(pixel[3]) / 255.0;
@@ -763,6 +804,11 @@ fn json_engine(carriers: &carriers::Carriers) -> Result<FormEngine, Error> {
             .map(|file| (&*file.path, &*file.bytes)),
     )
     .map_err(|error| error.to_string())?;
+    Ok(engine_with_catalog(carriers, catalog))
+}
+
+/// Uses the same atlas for carrier-backed and standalone surface catalogs.
+fn engine_with_catalog(carriers: &carriers::Carriers, catalog: json_ui::Catalog) -> FormEngine {
     let mut engine = FormEngine::new(
         Arc::clone(&carriers.ui),
         catalog,
@@ -776,7 +822,7 @@ fn json_engine(carriers: &carriers::Carriers) -> Result<FormEngine, Error> {
             .with_image_work(ImageWork::inline()),
         (carriers.pages.len() + ui_engine::pages::SERVER_UI_PAGE) as u16,
     );
-    Ok(engine)
+    engine
 }
 
 /// Loads only a custom panel's referenced pack images through the shared atlas input path.
@@ -886,10 +932,14 @@ fn menu_icons(
                 .iter()
                 .filter_map(|item| Some((item.icon_key(), item.icon.as_ref()?))),
         );
-    for (key, png) in icons {
-        let image = image::load_from_memory(png)
-            .map_err(|error| error.to_string())?
-            .to_rgba8();
+    let decoded =
+        icons.map(|(key, png)| image::load_from_memory(png).map(|image| (key, image.into_rgba8())));
+    let avatars = view.feeds.server_avatars.values().flatten().map(|path| {
+        let image = image::RgbaImage::from_pixel(256, 256, image::Rgba([40, 183, 155, 255]));
+        Ok((path.clone(), image))
+    });
+    for result in decoded.chain(avatars) {
+        let (key, image) = result.map_err(|error| error.to_string())?;
         let (width, height) = image.dimensions();
         let page = u16::try_from(pages.len()).map_err(|error| error.to_string())?;
         artwork.insert(

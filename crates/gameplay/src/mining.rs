@@ -136,6 +136,20 @@ impl QueuedMiningInteraction {
     }
 }
 
+/// Reads the selected item's explicit permission before falling back to native tool traits.
+pub(crate) fn can_destroy_in_creative(
+    ledger: &inventory::PlayerInventoryLedger,
+    network_id: i32,
+) -> bool {
+    ledger
+        .negotiated_item_entry(network_id)
+        .and_then(|entry| entry.components.as_ref())
+        .and_then(|components| components.can_destroy_in_creative)
+        .unwrap_or_else(|| {
+            crate::survival_mining::destroys_in_creative(ledger.item_facts().get(network_id))
+        })
+}
+
 /// Freezes selected player backing when its inventory slot is known.
 pub fn verified_selection(player: &player_state::PlayerState) -> Option<FrozenMiningSelection> {
     let selected = player
@@ -146,7 +160,8 @@ pub fn verified_selection(player: &player_state::PlayerState) -> Option<FrozenMi
         PlayerInventorySlot::Empty => protocol::NetworkItemStack::empty(),
         PlayerInventorySlot::Present(stack) => stack.clone(),
     };
-    let item = VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()?;
+    let digest = stack.nbt_digest;
+    let item = VerifiedNetworkItemStack::try_new(stack, digest).ok()?;
     Some(FrozenMiningSelection {
         slot: selected.slot,
         item,
@@ -178,7 +193,8 @@ pub fn hand_interaction_selection(
         }
         PlayerInventorySlot::Present(stack) => stack.clone(),
     };
-    let item = VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()?;
+    let digest = stack.nbt_digest;
+    let item = VerifiedNetworkItemStack::try_new(stack, digest).ok()?;
     Some(FrozenMiningSelection {
         slot: selected.slot,
         item,

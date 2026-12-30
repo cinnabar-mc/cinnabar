@@ -1,6 +1,9 @@
+use client_world::game_mode_capabilities::FlightAuthority;
 use sim::{Aabb, BlockPhysicsFacts, BlockPhysicsSample, CollisionQuery};
 
 use super::*;
+
+mod flight_toggles;
 
 struct Ceiling(Option<f64>);
 
@@ -342,6 +345,91 @@ fn mounting_overrides_every_other_mode_and_dismounting_resumes_walking() {
     );
 }
 
+/// `intent` while riding the minecart `mount`.
+fn riding(mount: i64, intent: ModeIntent) -> ModeIntent {
+    ModeIntent {
+        ride: Some(RideKind::Minecart),
+        mount_unique_id: Some(mount),
+        ..intent
+    }
+}
+
+/// A player that flew onto a mount falls once it is gone, until the server sends flight anew.
+#[test]
+fn mounting_ends_flight() {
+    let mut tracker = ModeTracker::default();
+    let flying = ModeIntent {
+        can_fly: true,
+        flight: FlightAuthority::Mutable(true),
+        ..ModeIntent::default()
+    };
+    let mounted = riding(1, flying);
+    assert_eq!(pick(&mut tracker, flying, airborne()), MovementMode::Flying);
+    for _ in 0..2 {
+        assert_eq!(
+            pick(&mut tracker, mounted, airborne()),
+            MovementMode::Riding
+        );
+    }
+    assert_eq!(
+        pick(&mut tracker, flying, airborne()),
+        MovementMode::Walking
+    );
+    let renewed = ModeIntent {
+        ability_sequence: Some(1),
+        ..flying
+    };
+    assert_eq!(
+        pick(&mut tracker, renewed, airborne()),
+        MovementMode::Flying
+    );
+}
+
+/// Flight the server renews during a ride lasts on that mount and ends on the next one.
+#[test]
+fn changing_mounts_ends_flight_renewed_on_the_first() {
+    for (next_mount, after) in [(1, MovementMode::Flying), (2, MovementMode::Walking)] {
+        let mut tracker = ModeTracker::default();
+        let flying = ModeIntent {
+            can_fly: true,
+            flight: FlightAuthority::Mutable(true),
+            ability_sequence: Some(1),
+            ..ModeIntent::default()
+        };
+        pick(&mut tracker, flying, airborne());
+        pick(&mut tracker, riding(1, flying), airborne());
+        assert!(!tracker.flying());
+        let renewed = ModeIntent {
+            ability_sequence: Some(2),
+            ..flying
+        };
+        pick(&mut tracker, riding(1, renewed), airborne());
+        assert!(tracker.flying());
+        assert_eq!(
+            pick(&mut tracker, riding(next_mount, renewed), airborne()),
+            MovementMode::Riding
+        );
+        assert_eq!(tracker.flying(), after == MovementMode::Flying);
+        assert_eq!(pick(&mut tracker, renewed, airborne()), after);
+    }
+}
+
+/// Getting on clears only the ordinary flight ability, never one a higher layer fixes.
+#[test]
+fn mounting_keeps_flight_fixed_by_a_higher_layer() {
+    let mut tracker = ModeTracker::default();
+    let fixed = ModeIntent {
+        flight: FlightAuthority::Fixed(true),
+        ..ModeIntent::default()
+    };
+    pick(&mut tracker, fixed, airborne());
+    for mount in [1, 1, 2] {
+        pick(&mut tracker, riding(mount, fixed), airborne());
+        assert!(tracker.flying(), "mount {mount}");
+    }
+    assert_eq!(pick(&mut tracker, fixed, airborne()), MovementMode::Flying);
+}
+
 #[test]
 fn rides_classify_by_native_facts() {
     for (id, kind) in [
@@ -632,9 +720,10 @@ fn creative_double_tap_switches_a_glide_to_flight() {
     );
 }
 
-/// A server-ended glide never carries its tick count into the next glide.
+/// The tick count of a glide the server ended lasts into the next tick: a press on that
+/// tick starts and ends a glide, and the count starts again on the tick after it.
 #[test]
-fn an_ended_glide_restarts_the_cancel_window() {
+fn a_glide_the_server_ended_refuses_one_on_the_next_tick() {
     let mut tracker = ModeTracker::default();
     let intent = ModeIntent {
         elytra_ready: true,
@@ -647,6 +736,24 @@ fn an_ended_glide_restarts_the_cancel_window() {
     let mut poses = tracker.pose_flags();
     poses.gliding = false;
     tracker.adopt_pose_flags(poses);
+    let mut later = tracker;
+    let refused = tracker
+        .select(intent, pressed(airborne()), &Ceiling(None))
+        .unwrap();
+    assert_eq!(
+        (refused.mode, refused.refused_glide),
+        (MovementMode::Walking, true)
+    );
+    pick(&mut later, intent, airborne());
+    for mut tracker in [tracker, later] {
+        let choice = tracker
+            .select(intent, pressed(airborne()), &Ceiling(None))
+            .unwrap();
+        assert_eq!(
+            (choice.mode, choice.refused_glide),
+            (MovementMode::Gliding, false)
+        );
+    }
     assert_eq!(
         pick(&mut tracker, intent, pressed(airborne())),
         MovementMode::Gliding
@@ -929,13 +1036,14 @@ fn a_wet_non_swimmer_stops_sprinting_after_a_held_jump() {
     for (previous, jumping, expected) in [
         (MovementMode::Walking, false, true),
         (MovementMode::Walking, true, false),
-        // Flight clears the native jumping state.
+        // Flight leaves no jump behind.
         (MovementMode::Flying, true, true),
     ] {
         let mut tracker = ModeTracker {
             mode: previous,
             sprinting: true,
             previous_jumping: jumping,
+            previous_flight: previous == MovementMode::Flying,
             ..ModeTracker::default()
         };
         let choice = tracker

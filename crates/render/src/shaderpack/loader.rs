@@ -141,8 +141,8 @@ pub(crate) struct PackGpu {
     pub depth_format: TextureFormat,
     /// `depthtex0..2` some program samples with the comparison sampler.
     pub depth_compare: [bool; 3],
-    /// `depthtex0..2` some program samples as floats; the others are never copied.
-    pub depth_sampled: [bool; 3],
+    /// Float copies required by the resolved samplers and attachment aliases.
+    pub float_depths: [bool; 3],
     pub constants: ConstantTextures,
     pub custom_images: Vec<shaderpack::CustomImage>,
     /// Texture format of each custom image.
@@ -152,7 +152,7 @@ pub(crate) struct PackGpu {
     /// Storage-buffer bindings with their byte sizes.
     pub shader_storage: Vec<(u32, u64)>,
     pub settings: PackSettings,
-    pub custom_uniforms: shaderpack::CustomUniforms,
+    pub(super) uniform_plans: super::uniforms::UniformPlans,
     /// One filtering sampler per [`SamplerClass`], in [`SamplerClass::ALL`] order.
     pub filtering: [wgpu::Sampler; SamplerClass::ALL.len()],
     pub comparison: wgpu::Sampler,
@@ -257,10 +257,10 @@ fn host_environment() -> Environment {
     }
 }
 
-/// Uses exact dot steps on DX12 and CPU adapters without requiring optional float64 support.
-fn software_fused_dot(gpu: &GpuContext) -> bool {
-    let info = gpu.adapter.get_info();
-    info.backend == wgpu::Backend::Dx12 || info.device_type == wgpu::DeviceType::Cpu
+/// Whether an adapter needs exact integer dot steps: only CPU ones do. The steps grow pack shaders
+/// over tenfold, so GPUs run native `fma`, even on DX12, where the driver may leave it unfused.
+pub(super) fn software_fused_dot(info: &wgpu::AdapterInfo) -> bool {
+    info.device_type == wgpu::DeviceType::Cpu
 }
 
 /// Stops retired workers before opening files or submitting another GPU construction batch.
@@ -305,7 +305,7 @@ pub(super) fn load(
         options: options.map(Path::to_owned),
         dimension: dimension.to_owned(),
         environment: host_environment(),
-        software_fused_dot: software_fused_dot(gpu),
+        software_fused_dot: software_fused_dot(&gpu.adapter.get_info()),
         purpose: shaderpack::worker::Purpose::Render,
     };
     let mut worker = shaderpack::worker::Running::start(compiler, &request)?;
@@ -364,7 +364,7 @@ pub(crate) fn build(
 ) -> Result<PackGpu, String> {
     let config = TranslateConfig {
         options: values.clone(),
-        software_fused_dot: software_fused_dot(gpu),
+        software_fused_dot: software_fused_dot(&gpu.adapter.get_info()),
         ..translate_config(pack, dimension)
     };
     let started = std::time::Instant::now();
@@ -828,6 +828,7 @@ fn build_translation(
                 program,
                 read_alt: 0,
                 writes: vec![],
+                full_write: 0,
                 mipmaps: vec![],
                 mipmapped: 0,
             })
@@ -857,12 +858,21 @@ fn build_translation(
             &custom_uniforms,
         );
         progress.record_built(all.len() + selected_draws.len(), steps);
+        let attached_reads_depth = draws.iter().any(|draw| {
+            super::targets::draws_into_geometry_depth(draw.kind)
+                && programs[draw.program]
+                    .textures
+                    .iter()
+                    .any(|source| matches!(source, TextureSource::Depth { index: 0, .. }))
+        });
+        let float_depths =
+            super::targets::float_depths(draws.is_empty(), depth_sampled, attached_reads_depth);
         let host = host_pipelines(
             &gpu.device,
             &buffer_formats,
             depth_format,
             depth_compare.contains(&true) || !draws.is_empty(),
-            super::targets::float_depths(draws.is_empty(), depth_sampled),
+            float_depths,
             &mipmap_formats,
             &shadow_depth_formats,
             (!center_depth.is_empty()).then_some(if draws.is_empty() {
@@ -905,6 +915,12 @@ fn build_translation(
         let lightmap = constants.lightmap_slot();
         let constants = constants.finish();
         let loaded = PackGpu {
+            uniform_plans: super::uniforms::UniformPlans::new(
+                name,
+                &programs,
+                &draws,
+                custom_uniforms,
+            ),
             name: name.to_string(),
             warnings: translation
                 .programs
@@ -922,14 +938,13 @@ fn build_translation(
             atomic_buffers,
             depth_format,
             depth_compare,
-            depth_sampled,
+            float_depths,
             constants,
             custom_images: translation.properties.images.clone(),
             image_formats,
             atomic_images,
             shader_storage,
             settings,
-            custom_uniforms,
             filtering,
             comparison,
             zero_uniforms,

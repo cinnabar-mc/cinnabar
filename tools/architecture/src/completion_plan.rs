@@ -6,7 +6,13 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::{ArchitectureError, policy::Policy, read};
+use crate::{
+    ArchitectureError,
+    policy::{CompletionPlan, Policy},
+    read, read_policy,
+};
+
+mod witnesses;
 
 const REQUIRED_COMPLETION_IDS: &[&str] = &[
     "P2.5-NATIVE-BIOME",
@@ -122,6 +128,40 @@ pub(super) fn check_completion_plan(
     let Some(plan) = &policy.completion_plan else {
         return Ok(());
     };
+    let ledger = read_ledger(root, plan, diagnostics)?;
+    witnesses::check_directory(
+        root,
+        &root.join(&plan.ledger).with_file_name("witnesses"),
+        policy,
+        &ledger,
+        diagnostics,
+    )
+}
+
+/// Checks one witness against the checkout's target, domain ledgers and test sources.
+pub fn verify_witness(
+    root: &Path,
+    path: &Path,
+    fixture: Option<&[u8]>,
+) -> Result<Vec<String>, ArchitectureError> {
+    let policy = read_policy(&root.join("tools/architecture/policy.toml"))?;
+    let Some(plan) = &policy.completion_plan else {
+        return Ok(vec!["missing completion plan".into()]);
+    };
+    let mut diagnostics = Vec::new();
+    let ledger = read_ledger(root, plan, &mut diagnostics)?;
+    if let Some(mut checks) = witnesses::Checks::new(root, &policy, &ledger, &mut diagnostics)? {
+        checks.check_file(path, fixture, &mut diagnostics)?;
+    }
+    Ok(diagnostics)
+}
+
+/// Collects gate and gap identities while enforcing the roadmap contract.
+fn read_ledger(
+    root: &Path,
+    plan: &CompletionPlan,
+    diagnostics: &mut Vec<String>,
+) -> Result<Ledger, ArchitectureError> {
     let roadmap = read(&root.join(&plan.roadmap))?;
     diagnostics.extend(
         roadmap_failures(&roadmap)
@@ -163,7 +203,7 @@ pub(super) fn check_completion_plan(
             .into_iter()
             .map(|failure| format!("{}: {failure}", plan.ledger)),
     );
-    Ok(())
+    Ok(ledger)
 }
 
 /// The names of the `<domain>.toml` files in `directory`.

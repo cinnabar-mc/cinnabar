@@ -142,7 +142,7 @@ fn blended_and_additive_particles_keep_their_translucent_pipeline() {
                     world.resource::<PipelineCache>(),
                     ParticlePipelineKey {
                         msaa: Msaa::Off,
-                        hdr: false,
+                        format: render_scene::SCENE_COLOR_FORMAT,
                         material,
                         custom: None,
                     },

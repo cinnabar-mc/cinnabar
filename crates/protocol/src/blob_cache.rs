@@ -1,7 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem::size_of;
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bedrock_protocol_1_26_70::enums::SubChunkRequestResult;
@@ -23,7 +21,9 @@ use crate::{
 use bytes::Bytes;
 
 #[cfg(test)]
-static RECOVERY_ORDER_COMPARISONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static RECOVERY_ORDER_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 mod persistence;
 pub use persistence::{BlobCacheStore, WeakClientBlobCache};
@@ -66,8 +66,8 @@ pub const MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS: usize = 2_048;
 /// Ordinary decoded work is retained independently from cache transactions. At its quota,
 /// bounded raw read-ahead receives missing bodies while retaining later ordinary packets.
 pub const MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS: usize = 64;
-/// The transport retains at most 16 MiB of deferred raw packet data. Two frames of headroom cover
-/// decoded container allocation overhead without coupling ordinary traffic to cache limits.
+/// Accounted bytes the ordinary lane retains before read-ahead takes over. A single packet larger
+/// than this, such as a full roster's skins, may exceed it once.
 pub const MAX_CLIENT_BLOB_ORDINARY_READY_BYTES: usize = 32 * 1024 * 1024;
 /// Cinnabar's maximum aggregate payload bytes allocated while reconstructing one cached packet.
 ///
@@ -259,16 +259,29 @@ impl ClientBlobCache {
         self.store.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    fn get(&self, hash: u64) -> Option<Arc<[u8]>> {
+    /// Takes one ordered snapshot, preserving duplicate references and their LRU order.
+    fn get_batch(&self, hashes: &[u64]) -> Result<Vec<Arc<[u8]>>, BlobCacheError> {
+        let mut blobs = Vec::with_capacity(hashes.len());
         let mut store = self.lock();
-        store.clock = store.clock.saturating_add(1);
-        let clock = store.clock;
-        let entry = store.entries.get_mut(&hash)?;
-        entry.last_used = clock;
-        let payload = entry.payload.clone();
+        for &hash in hashes {
+            store.clock = store.clock.saturating_add(1);
+            let clock = store.clock;
+            let Some(entry) = store.entries.get_mut(&hash) else {
+                drop(store);
+                self.touch(&hashes[..blobs.len()]);
+                return Err(BlobCacheError::MissingResolvedBlob(hash));
+            };
+            entry.last_used = clock;
+            blobs.push(Arc::clone(&entry.payload));
+        }
         drop(store);
-        self.touch(&[hash]);
-        Some(payload)
+        self.touch(hashes);
+        Ok(blobs)
+    }
+
+    #[cfg(test)]
+    fn get(&self, hash: u64) -> Option<Arc<[u8]>> {
+        self.get_batch(&[hash]).ok()?.pop()
     }
 
     fn classify(&self, hashes: &[u64], pin: bool) -> (Vec<u64>, Vec<u64>, usize) {
@@ -359,6 +372,7 @@ enum PendingPacket {
 #[derive(Debug)]
 struct PendingTransaction {
     packet: PendingPacket,
+    cache_reply_id: u64,
     hashes: Vec<u64>,
     unique_hashes: Vec<u64>,
     owned_hashes: Vec<u64>,
@@ -378,6 +392,7 @@ struct PendingBlob {
 #[derive(Debug)]
 struct ReadyTransaction {
     value: ResolverReady,
+    cache_reply_id: u64,
     columns: Vec<ColumnKey>,
     accounted_bytes: usize,
     sequence: u64,
@@ -430,7 +445,7 @@ struct ColumnKey {
 impl Ord for ColumnKey {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         #[cfg(test)]
-        RECOVERY_ORDER_COMPARISONS.fetch_add(1, AtomicOrdering::Relaxed);
+        RECOVERY_ORDER_COMPARISONS.set(RECOVERY_ORDER_COMPARISONS.get() + 1);
         self.dimension
             .cmp(&other.dimension)
             .then_with(|| self.x.cmp(&other.x))
@@ -494,6 +509,7 @@ pub struct BlobCacheResolver {
     requested_hashes: RequestedBlobHashes,
     pending: HashMap<u64, PendingTransaction>,
     pending_order: BTreeSet<u64>,
+    by_column: BTreeSet<(ColumnKey, u64)>, // All three ordered lanes, including multi-column events.
     /// Only SubChunk replies can be fetched again through exact scheduler recovery.
     retryable_pending: BTreeSet<u64>,
     pending_by_hash: HashMap<u64, PendingBlob>,

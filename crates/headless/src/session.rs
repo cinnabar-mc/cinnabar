@@ -227,6 +227,7 @@ impl Session {
                     player_game_mode,
                     world_default_game_mode,
                     player_game_mode_uses_world_default,
+                    offhand_parity,
                     server_authoritative_block_breaking,
                     player_rotation,
                     overworld_range,
@@ -239,6 +240,10 @@ impl Session {
                 } => {
                     self.identity = identity;
                     let mut player = PlayerState::new(session_generation.get());
+                    player
+                        .inventory
+                        .ledger_mut()
+                        .set_offhand_parity(offhand_parity);
                     player
                         .inventory
                         .publish_local_runtime_id(
@@ -329,8 +334,9 @@ impl Session {
                 }
                 Control::Transferred { target, .. } => return Ok(Some(target)),
                 Control::Stopped { .. } => bail!("session ended"),
-                // Headless tracks no request send times, chat acknowledgements or cache statistics.
-                Control::SubChunkRequestSent { .. }
+                // Headless already queues initialization at bootstrap.
+                Control::StartupInitializationSent
+                | Control::SubChunkRequestSent { .. }
                 | Control::ChatPacketSent { .. }
                 | Control::BlobCacheTelemetry { .. } => {}
             }
@@ -412,6 +418,10 @@ pub(crate) fn apply(
     let inventory = &mut t.items.player.inventory;
     match event {
         WorldEvent::Inventory(event) => {
+            let event = match t.authority.block_network_id(t.authority.air_block_id()) {
+                Some(air) => event.without_air_blocks(air),
+                None => event,
+            };
             inventory
                 .enqueue_inventory_event(inventory.session_id(), sequence, event)
                 .map_err(refused)?;
@@ -440,6 +450,10 @@ mod state_tests {
     use super::*;
     use crate::terrain::tests::{fixture, registries};
     use protocol::UiEvent;
+    use render_api::primitive_shapes::{
+        PrimitiveShapeChange, PrimitiveShapeData, PrimitiveShapeKind, PrimitiveShapeUpdate,
+        PrimitiveShapesEvent,
+    };
 
     /// Server state this client does not model must show up in `state`.
     #[test]
@@ -482,6 +496,44 @@ mod state_tests {
         assert_eq!(
             json!(terrain.ignored),
             json!({"Objective": 1, "ShowCredits": 2})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn state_counts_the_shapes_a_server_draws() -> Result<()> {
+        let mut rig = crate::interact::tests::Rig::new(crate::items::tests::holding(3))?;
+        let line = |network_id| {
+            PrimitiveShapeChange::Upsert(PrimitiveShapeUpdate {
+                network_id,
+                kind: PrimitiveShapeKind::Line,
+                location: None,
+                rotation: None,
+                scale: None,
+                color: None,
+                total_time_left: None,
+                maximum_render_distance: None,
+                dimension: None,
+                attached_actor: None,
+                data: PrimitiveShapeData::None,
+            })
+        };
+        for changes in [
+            vec![line(1), line(2), line(2)],
+            vec![PrimitiveShapeChange::Remove { network_id: 1 }],
+        ] {
+            let event = PrimitiveShapesEvent {
+                changes,
+                skipped_entries: 1,
+            };
+            rig.terrain
+                .apply(WorldEvent::PrimitiveShapes(event), &rig.physics)?;
+        }
+        let session = Session::fixture(rig.net, rig.terrain);
+        let state = session.state(Some(&rig.physics));
+        assert_eq!(
+            state["primitive_shapes"],
+            json!({"shapes": 1, "skipped_entries": 2})
         );
         Ok(())
     }

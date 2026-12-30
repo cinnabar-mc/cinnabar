@@ -36,6 +36,14 @@ impl ActorSnapshot {
         matches!(self.kind, ActorKind::Player { .. }) || self.entity_fact.living_mount
     }
 
+    /// Whether the server lets this actor float on liquid.
+    pub fn is_buoyant(&self) -> bool {
+        matches!(
+            self.metadata.get(&ActorDataKey::IsBuoyant.wire_value()),
+            Some(ActorMetadataValue::Byte(1))
+        )
+    }
+
     /// The passenger index whose input steers this vehicle; 0 unless the server sets one.
     fn controlling_seat_index(&self) -> usize {
         let index = match self
@@ -92,6 +100,39 @@ impl super::ActorStore {
             && self.controlling_passenger(vehicle) == Some(rider)
     }
 
+    /// Whether `rider` may sprint on its vehicle: it steers a camel.
+    pub(crate) fn rider_can_sprint(&self, rider: i64) -> bool {
+        self.ridden_unique_id(rider)
+            .and_then(|vehicle| self.snapshot_by_unique(vehicle))
+            .is_some_and(|mount| {
+                mount.entity_fact.native_class == assets::facts::entity::NativeEntityClass::Camel
+                    && self.controlling_passenger(mount.unique_id) == Some(rider)
+            })
+    }
+
+    /// Whether `rider` gets off its vehicle by jumping. A boat keeps jumping riders, and so
+    /// does a mount that spends the jump itself on the rider in its controlling seat: one that
+    /// leaps with a jump strength, dashes or moves vertically.
+    pub(crate) fn jump_leaves_vehicle(&self, rider: i64) -> bool {
+        use assets::facts::entity::NativeEntityClass;
+        use protocol_ids::{ActorFlag, Attribute};
+        let Some(mount) = self
+            .ridden_unique_id(rider)
+            .and_then(|vehicle| self.snapshot_by_unique(vehicle))
+        else {
+            return false;
+        };
+        let has = |flag: ActorFlag| mount.flag(flag.wire_value());
+        let leaps = has(ActorFlag::PowerJump)
+            && mount
+                .attributes
+                .contains_key(Attribute::HorseJumpStrength.wire_name());
+        let spends_jump =
+            leaps || has(ActorFlag::Dash) || has(ActorFlag::CanUseVerticalMovementAction);
+        mount.entity_fact.native_class != NativeEntityClass::Boat
+            && !(spends_jump && self.controlling_passenger(mount.unique_id) == Some(rider))
+    }
+
     /// The vehicle's passengers in seat order, the one ordering that seats, driver selection
     /// and fallback seats all read: its passenger list, filtered to riders whose actors exist.
     /// No passengers without the vehicle.
@@ -119,10 +160,8 @@ impl super::ActorStore {
             .map(|actor| matches!(actor.kind, ActorKind::Player { .. }))
     }
 
-    /// Adds a linked rider to its vehicle's passenger list as vanilla's `Actor::addPassenger`
-    /// does: a player added behind a front rider that is not a known player takes the front
-    /// seat; any other rider goes to the back. A rider still unknown goes to the back until
-    /// its actor appears.
+    /// A known player takes the front seat unless another known player holds it.
+    /// All other riders, including those awaiting spawn, join at the back.
     fn add_passenger(&mut self, rider: i64, vehicle: i64) {
         let front = self
             .riding
@@ -248,5 +287,32 @@ impl super::ActorStore {
         self.riding.rider_to_ridden.clear();
         self.riding.vehicle_riders.clear();
         self.riding.tick_links.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_riders_follow_relinks_and_local_dismounts() {
+        let mut store = super::super::ActorStore::new(1, 0);
+        let link = |rider_unique_id, ridden_unique_id| ActorLinkEvent {
+            rider_unique_id,
+            ridden_unique_id,
+            dimension: 0,
+            link_type: ActorLinkType::Passenger,
+            immediate: false,
+            rider_initiated: false,
+        };
+        store.apply_link_inner(link(1, 4));
+        store.apply_link_inner(link(2, 4));
+        store.apply_link_inner(link(3, 2));
+        assert_eq!(store.riders_of(4).collect::<Vec<_>>(), [1, 2]);
+        store.riding.local_vehicle.left_rider = Some(2);
+        assert_eq!(store.riders_of(4).collect::<Vec<_>>(), [1]);
+        store.apply_link_inner(link(1, 5));
+        assert_eq!(store.riders_of(4).count(), 0);
+        assert_eq!(store.riders_of(5).next(), Some(1));
     }
 }

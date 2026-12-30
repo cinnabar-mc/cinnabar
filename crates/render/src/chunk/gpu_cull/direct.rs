@@ -3,7 +3,6 @@
 //! readbacks only for an unchanged view. Both paths test depth from static opaque terrain;
 //! asynchronous feedback admits work and never authorizes stale visibility after camera motion.
 
-use crate::queue_writes::ProfiledQueue as _;
 use render_scene::{ChunkBiomeTints, ChunkRenderInstance, RuntimeStageProfiler};
 
 use std::sync::{
@@ -12,7 +11,7 @@ use std::sync::{
 };
 
 use bevy::{
-    camera::{MainPassResolutionOverride, Viewport},
+    camera::{MainPassResolutionOverride, Viewport, primitives::Frustum},
     core_pipeline::{Core3d, Core3dSystems},
     render::{
         render_phase::DrawFunctionId,
@@ -202,6 +201,7 @@ pub(in crate::chunk) struct DirectOcclusion {
     capture_masks: bool,
     depth_pipelines: HashMap<CachedRenderPipelineId, CachedRenderPipelineId>,
     storage: Option<OcclusionStorage>,
+    uploaded_uniform: Option<CullViewUniform>,
     pub(super) ready: bool,
     failed: crate::gpu_allocation::FailedRequests<u32>,
     readbacks: Vec<wgpu::Buffer>,
@@ -216,7 +216,7 @@ pub(in crate::chunk) struct DirectOcclusion {
     skip_view: Option<Entity>,
     skipped: HashSet<Entity>,
     /// The view as last prepared, which decides whether the next frame wants a verdict.
-    last_view: Option<(Entity, OcclusionBasis)>,
+    last_view: Option<(Entity, OcclusionBasis, Frustum)>,
     plan: Option<TerrainPassPlan>,
     pub(in crate::chunk) stats: DirectOcclusionStats,
 }
@@ -297,6 +297,7 @@ impl DirectOcclusion {
             capture_masks: crate::gpu_timing::query_health_requested(),
             depth_pipelines: default(),
             storage: None,
+            uploaded_uniform: None,
             ready: false,
             failed: default(),
             readbacks: Vec::new(),
@@ -323,7 +324,7 @@ impl DirectOcclusion {
         view: &ExtractedView,
         msaa: Msaa,
     ) -> bool {
-        !self.last_view.is_some_and(|(last_entity, last)| {
+        !self.last_view.is_some_and(|(last_entity, last, _)| {
             last_entity == entity
                 && OcclusionBasis {
                     depth_size: last.depth_size,
@@ -337,50 +338,6 @@ impl DirectOcclusion {
     /// Whether `view` skips `entity`'s opaque terrain this frame.
     pub(in crate::chunk) fn skips(&self, view: Entity, entity: Entity) -> bool {
         !self.same_frame && self.skip_view == Some(view) && self.skipped.contains(&entity)
-    }
-
-    fn sync_records(
-        &mut self,
-        changed: &ChangedAllocations,
-        removed: impl Iterator<Item = Entity>,
-        tint: ChunkBiomeTintIdentity,
-        hidden: &mut ChunkHiddenEntities,
-    ) {
-        let none = HashSet::new();
-        // One void per batch: clearing every run per removal is quadratic on a session reset.
-        let mut uncovered = false;
-        for entity in removed {
-            if self.table.contains(entity) {
-                self.table.remove(entity);
-                self.generations.remove(&entity);
-                uncovered = true;
-            }
-        }
-        uncovered |= self.tint.replace(tint).is_some_and(|old| old != tint);
-        for (entity, allocation, instance) in changed {
-            let record = cull_record(allocation, instance);
-            let slot = allocation.metadata_index;
-            let fresh = !self.table.contains(entity);
-            let same = self.generations.insert(entity, allocation.generation)
-                == Some(allocation.generation)
-                && self.table.records().get(slot as usize) == Some(&record);
-            if fresh || !same {
-                uncovered |= !fresh;
-                self.history.assign(slot, self.frame);
-            }
-            self.table
-                .update(entity, slot, allocation.tint_identity, record, &none);
-        }
-        // Cave culling hid or revealed something; what it hid may have occluded others.
-        if !hidden.changed.is_empty() {
-            hidden.changed.clear();
-            uncovered = true;
-        }
-        if uncovered {
-            self.history.invalidate_world();
-            self.stats.world_invalidations += 1;
-        }
-        self.table.trim();
     }
 
     /// Consumes settled readbacks for legacy history and optional current-frame work diagnostics.
@@ -452,10 +409,9 @@ type ChangedAllocations<'w, 's> = Query<
 #[allow(clippy::too_many_arguments)]
 fn upload_direct_occlusion(
     mut occlusion: ResMut<DirectOcclusion>,
-    mut hidden: ResMut<ChunkHiddenEntities>,
+    hidden: Res<ChunkHiddenEntities>,
     changed: ChangedAllocations,
     mut removed: RemovedComponents<GpuChunkAllocation>,
-    mut removed_instances: RemovedComponents<ChunkRenderInstance>,
     biome_tints: Res<ChunkBiomeTints>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -469,18 +425,25 @@ fn upload_direct_occlusion(
     occlusion.suppress_publication();
     occlusion.skip_view = None;
     occlusion.skipped.clear();
-    for entity in removed_instances.read() {
-        hidden.hidden.remove(&entity);
-    }
     occlusion.sync_records(
         &changed,
         removed.read(),
         biome_tints.table_identity(),
-        &mut hidden,
+        &hidden,
     );
     occlusion.ready = occlusion.upload(&device, &queue).is_ok();
     // Readbacks mapped by the previous frame's device poll.
     occlusion.apply_verdicts();
+}
+
+/// Only a depth pass or reusable verdicts need per-candidate allocation lookups.
+pub(super) fn needs_candidates(
+    terrain_pass: bool,
+    same_frame: bool,
+    history: &OcclusionHistory,
+    current: &OcclusionBasis,
+) -> bool {
+    terrain_pass || (!same_frame && history.active_basis() == Some(current))
 }
 
 /// Plans the direct terrain pass only after queueing has admitted complete storage.
@@ -490,11 +453,11 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
     frame: Res<DirectOcclusionFrame>,
     allocations: Query<(&GpuChunkAllocation, &MainEntity)>,
     views: Query<CullViewComponents>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     draws: Res<DrawFunctions<Opaque3d>>,
 ) {
+    let device = &uploads.device;
     let occlusion = &mut *occlusion;
     occlusion.last_view = None;
     let Some(queued) = frame.view.filter(|_| occlusion.ready) else {
@@ -512,7 +475,18 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
         ..view_basis(extracted, msaa.samples())
     };
     occlusion.skip_view = Some(queued.entity);
-    occlusion.last_view = Some((queued.entity, current));
+    occlusion.last_view = Some((queued.entity, current, *frustum));
+    occlusion.stats.candidates = frame.candidates.len() as u32;
+    if !needs_candidates(
+        queued.terrain_pass,
+        occlusion.same_frame,
+        &occlusion.history,
+        &current,
+    ) {
+        occlusion.stats.skipped = 0;
+        occlusion.stats.solid_drawn = 0;
+        return;
+    }
     let mut solid = Vec::new();
     for &(entity, has_solid) in &frame.candidates {
         let Ok((allocation, _)) = allocations.get(entity) else {
@@ -524,24 +498,26 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
             solid.push((entity, allocation.key));
         }
     }
-    occlusion.stats.candidates = frame.candidates.len() as u32;
     occlusion.stats.skipped = occlusion.skipped.len() as u32;
     occlusion.stats.solid_drawn = solid.len() as u32;
-    if !queued.terrain_pass {
+    if !queued.terrain_pass || occlusion.table.slot_count() == 0 {
         return;
     }
     // Newly queued variants have no readable descriptor until the cache processes them.
     if occlusion.same_frame && cache.get_render_pipeline(queued.solid_pipeline).is_none() {
         return;
     }
-    let solid = front_to_back_cube_entities(solid, &extracted.rangefinder3d())
-        .into_iter()
-        .filter_map(|entity| Some((entity, *allocations.get(entity).ok()?.1)))
-        .collect();
+    let solid = front_to_back_cube_entities(
+        solid,
+        super::order::eye_sub_chunk(extracted.world_from_view.translation()),
+    )
+    .into_iter()
+    .filter_map(|entity| Some((entity, *allocations.get(entity).ok()?.1)))
+    .collect();
     prepare_pyramid(
         &mut occlusion.pyramid,
         &occlusion.kernels,
-        &device,
+        device,
         depth,
         *msaa,
     );
@@ -561,18 +537,28 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
             storage.capacity,
             occlusion.kernels.workgroup,
         );
+        if occlusion
+            .uploaded_uniform
+            .as_ref()
+            .is_none_or(|old| bytemuck::bytes_of(old) != bytemuck::bytes_of(&uniform))
         {
+            occlusion.uploaded_uniform = None;
             #[cfg(feature = "tracy")]
             let _span =
                 bevy::log::info_span!("terrain.occlusion_uniform_write", frame = occlusion.frame)
                     .entered();
-            crate::gpu_allocation::terrain_write(
-                &device,
+            if crate::gpu_allocation::terrain_write(
+                device,
                 "terrain occlusion uniform upload",
                 std::mem::size_of_val(&uniform) as u64,
-                || queue.profiled_write_buffer(&storage.uniform, 0, bytemuck::bytes_of(&uniform)),
+                || uploads.write(&storage.uniform, 0, bytemuck::bytes_of(&uniform)),
             )
-            .ok()?;
+            .is_err()
+            {
+                occlusion.bind_group = None;
+                return None;
+            }
+            occlusion.uploaded_uniform = Some(uniform);
         }
         if occlusion
             .bind_group
@@ -751,36 +737,53 @@ pub(crate) fn terrain_pass(
     query: bevy::render::renderer::ViewQuery<TerrainQuery>,
     mut render_context: RenderContext,
 ) -> bevy::ecs::error::Result {
-    let view_entity = query.entity();
-    let (camera, target, scene_target, depth, resolution_override) = query.into_inner();
-    let render_context = &mut render_context;
     let Some(occlusion) = world.get_resource::<DirectOcclusion>() else {
         return Ok(());
     };
-    let batches = world.resource::<pipeline::units::TerrainUnitBatches>();
-    if occlusion.same_frame || occlusion.reset_masks {
-        batches.encode_masks(
-            view_entity,
-            &occlusion.masks,
-            world.resource::<RenderDevice>().wgpu_device(),
-            render_context.command_encoder(),
-            None,
-        );
+    let entity = query.entity();
+    let masks = |context: &mut RenderContext, bits: Option<&wgpu::Buffer>| {
+        world
+            .resource::<pipeline::units::TerrainUnitBatches>()
+            .encode_masks(
+                entity,
+                &occlusion.masks,
+                world.resource::<RenderDevice>().wgpu_device(),
+                context.command_encoder(),
+                bits,
+            );
+    };
+    // Legacy depth can draw the retained colour pages, so reset before that pass.
+    if occlusion.reset_masks {
+        masks(&mut render_context, None);
     }
-    let Some(plan) = occlusion
+    let bits = encode_terrain_pass(world, query, &mut render_context, occlusion);
+    if occlusion.same_frame {
+        // Every selected flag is overwritten. Only a skipped pass needs a full clear.
+        masks(&mut render_context, bits);
+    }
+    Ok(())
+}
+
+/// Returns fresh mask bits only after this view's depth and occlusion dispatches were encoded.
+fn encode_terrain_pass<'a>(
+    world: &World,
+    query: bevy::render::renderer::ViewQuery<TerrainQuery>,
+    render_context: &mut RenderContext,
+    occlusion: &'a DirectOcclusion,
+) -> Option<&'a wgpu::Buffer> {
+    let view_entity = query.entity();
+    let (camera, target, scene_target, depth, resolution_override) = query.into_inner();
+    let plan = occlusion
         .plan
         .as_ref()
-        .filter(|plan| plan.view == view_entity)
-    else {
-        return Ok(());
-    };
+        .filter(|plan| plan.view == view_entity)?;
     if occlusion.same_frame
         && world
             .resource::<PipelineCache>()
             .get_render_pipeline(plan.solid_pipeline)
             .is_none()
     {
-        return Ok(());
+        return None;
     }
     let color = if occlusion.same_frame {
         Vec::new()
@@ -802,12 +805,10 @@ pub(crate) fn terrain_pass(
         if let Some(viewport) =
             Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
         {
-            let Some(viewport) = crate::render_bounds::viewport(
+            let viewport = crate::render_bounds::viewport(
                 &viewport,
                 crate::render_bounds::extent(scene_target.color_view(false)),
-            ) else {
-                return Ok(());
-            };
+            )?;
             pass.set_camera_viewport(&viewport);
         }
         use crate::atmosphere_render::sky_pass;
@@ -847,31 +848,22 @@ pub(crate) fn terrain_pass(
         }
     }
     if !occlusion.same_frame && plan.verdict.is_none() {
-        return Ok(());
+        return None;
     }
     let (Some(prepared), Some((group, _)), Some(storage)) = (
         occlusion.pyramid.as_ref(),
         occlusion.bind_group.as_ref(),
         occlusion.storage.as_ref(),
     ) else {
-        return Ok(());
+        return None;
     };
     let encoder = render_context.command_encoder();
-    occlusion
-        .kernels
-        .encode_pyramid(encoder, &prepared.pyramid, &prepared.bindings, None);
-    occlusion
-        .kernels
-        .encode_occlusion(encoder, group, plan.slots);
-    if occlusion.same_frame {
-        batches.encode_masks(
-            view_entity,
-            &occlusion.masks,
-            world.resource::<RenderDevice>().wgpu_device(),
-            encoder,
-            Some(&storage.occluded),
-        );
-    }
+    occlusion.kernels.encode_occlusion(
+        encoder,
+        Some((&prepared.pyramid, &prepared.bindings)),
+        group,
+        plan.slots,
+    );
     if let Some(slot) = plan.verdict {
         encoder.copy_buffer_to_buffer(
             &storage.occluded,
@@ -882,7 +874,7 @@ pub(crate) fn terrain_pass(
         );
     }
     plan.encoded.store(true, Ordering::Release);
-    Ok(())
+    Some(&storage.occluded)
 }
 
 /// Skips a direct terrain draw the occlusion verdicts hid from this view.
@@ -916,7 +908,7 @@ fn select_visibility(
     let previous = occlusion.same_frame;
     if occlusion.adaptive {
         // A settled still view already has safe CPU verdicts and needs no repeated depth work.
-        let settled = occlusion.last_view.is_some_and(|(entity, _)| {
+        let settled = occlusion.last_view.is_some_and(|(entity, _, _)| {
             views
                 .get(entity)
                 .is_ok_and(|(view, msaa)| !occlusion.wants_verdict(entity, view, *msaa))
@@ -932,26 +924,24 @@ fn select_visibility(
 pub(super) fn install(render_app: &mut SubApp, device: &RenderDevice) {
     let worker_device = device.clone();
     crate::deferred_resource::install(render_app, move || DirectOcclusion::new(&worker_device));
-    render_app
-        .init_resource::<ChunkHiddenEntities>()
-        .add_systems(ExtractSchedule, super::prepare::extract_hidden_chunks)
-        .add_systems(
-            Render,
-            (
-                upload_direct_occlusion
-                    .after(super::super::plugin::publication_schedule::ChunkPublicationStage::ModelSort)
-                    .before(select_visibility)
-                    .before(RenderSystems::Queue),
-                select_visibility
-                    .after(RenderSystems::PrepareViews)
-                    .before(RenderSystems::Queue),
-                prepare_direct_occlusion
-                    .in_set(RenderSystems::PrepareResources)
-                    .after(prepare_gpu_chunks)
-                    .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
-                submit_direct_occlusion.in_set(crate::device_poll::FrameSubmissions),
-            ).run_if(bevy::prelude::resource_exists::<DirectOcclusion>),
-        );
+    render_app.add_systems(
+        Render,
+        (
+            upload_direct_occlusion
+                .after(super::super::plugin::publication_schedule::ChunkPublicationStage::ModelSort)
+                .before(select_visibility)
+                .before(RenderSystems::Queue),
+            select_visibility
+                .after(RenderSystems::PrepareViews)
+                .before(RenderSystems::Queue),
+            prepare_direct_occlusion
+                .in_set(RenderSystems::PrepareResources)
+                .after(prepare_gpu_chunks)
+                .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
+            submit_direct_occlusion.in_set(crate::device_poll::FrameSubmissions),
+        )
+            .run_if(bevy::prelude::resource_exists::<DirectOcclusion>),
+    );
     install_graph(render_app.world_mut());
 }
 

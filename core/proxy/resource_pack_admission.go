@@ -9,7 +9,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -221,9 +220,50 @@ func (budget *resourcePackAcquisitionBudget) admit(_ uuid.UUID, _ string, index,
 	return total == len(budget.accepted) && index >= 0 && index < total && budget.accepted[index]
 }
 
+const packSizeCorrection = "handle ResourcePackDataInfo: pack had a different size in ResourcePacksInfo than in ResourcePackDataInfo"
+
+// packTransferLog keeps the dialer's transfer-size correction at debug level
+// when the advertised pack expands to more bytes than its archive.
+type packTransferLog struct{ slog.Handler }
+
+func (log packTransferLog) Handle(ctx context.Context, record slog.Record) error {
+	if record.Level == slog.LevelWarn && record.Message == packSizeCorrection {
+		var offer, archive uint64
+		record.Attrs(func(attr slog.Attr) bool {
+			if attr.Value.Kind() == slog.KindUint64 {
+				switch attr.Key {
+				case "packs_info_size":
+					offer = attr.Value.Uint64()
+				case "data_info_size":
+					archive = attr.Value.Uint64()
+				}
+			}
+			return true
+		})
+		if archive > 0 && archive < offer {
+			if !log.Enabled(ctx, slog.LevelDebug) {
+				return nil
+			}
+			record.Level = slog.LevelDebug
+		}
+	}
+	return log.Handler.Handle(ctx, record)
+}
+
+func (log packTransferLog) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return packTransferLog{log.Handler.WithAttrs(attrs)}
+}
+
+func (log packTransferLog) WithGroup(name string) slog.Handler {
+	return packTransferLog{log.Handler.WithGroup(name)}
+}
+
 // withResourcePackAcquisitionBudget routes pack admission, acquisition events and
 // ResourcePacksInfo observation through budget, preserving existing observers.
 func withResourcePackAcquisitionBudget(dialer minecraft.Dialer, budget *resourcePackAcquisitionBudget) minecraft.Dialer {
+	if dialer.ErrorLog != nil {
+		dialer.ErrorLog = slog.New(packTransferLog{dialer.ErrorLog.Handler()})
+	}
 	dialer.DownloadResourcePack = budget.admit
 	dialer.ResourcePackProgress = budget.event
 	return withPacketObserver(dialer, minecraft.PacketObserver{
@@ -390,6 +430,7 @@ type preparedConnection struct {
 	packetDelay   *PacketDelay
 	downstream    packetSession // attached when Accept transfers the prepared session
 	upstream      upstreamSession
+	server        string // host:port of the server that admitted the login, after any transfers
 	releasePacks  func() // holds cached archives until the client session ends
 	releaseTarget func() error
 	packAdmission *resourcePackAdmissionTelemetry
@@ -450,11 +491,12 @@ type preparedConnections struct {
 	currentAccount              func() *authcache.Account // nil keeps account
 	logger                      *slog.Logger
 	upstreamClientCache         bool
+	profileHash                 ProfileHashFunc // nil keeps the client's claim
 	connectPrepared             func(context.Context, dialerDownstream) (*preparedConnection, error)
 	resolveTarget               func(context.Context) (*resolvedUpstreamTarget, error)
-	httpClient                  *http.Client          // nil keeps the native pack downloader
-	addressNetwork              minecraft.Network     // joins transfer hops; nil uses remoteServerNetwork
-	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed servers
+	httpClient                  *http.Client             // nil keeps the native pack downloader
+	addressNetwork              func() minecraft.Network // web relay transport for each dial, including transfers
+	serverTrust                 minecraft.ServerTrust    // decides transfer hops to addressed servers
 	loopbackAccountWait         time.Duration
 	dialTarget                  func(context.Context, *resolvedUpstreamTarget, minecraft.Dialer) (upstreamSession, error)
 	captureResourcePackStack    func(upstreamSession, func(*resource.Pack) bool) (*selectedResourcePackStack, error)
@@ -495,6 +537,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
 			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.joinAccount())), logger)
+			connections.claimPersona(ctx, target, &attempt)
 			login := func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
 				return dialLogin(ctx, attempt, network, address)
 			}
@@ -505,7 +548,8 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 			}
 			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address), attempt)
-			if local, ok := network.(localNetherNetNetwork); ok && target.keylessFallback && strings.EqualFold(address, target.address) {
+			target.lastHop = target.serverAt(address)
+			if local, ok := network.(localNetherNetNetwork); ok && target.keylessFallback && target.matchesAddress(address) {
 				observed := &localBDSAuthNetwork{localNetherNetNetwork: local}
 				upstream, err := dialMinecraftUpstream(ctx, observed, address, dial)
 				if err != nil {
@@ -513,7 +557,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 				return upstream, err
 			}
-			if (target.keylessFallback || target.lanFallback) && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
+			if (target.keylessFallback || target.lanFallback) && attempt.TokenSource != nil && target.matchesAddress(address) {
 				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, login)
 			}
 			return dialMinecraftUpstream(ctx, network, address, dial)
@@ -664,6 +708,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 	}
 	clientCache := connections.upstreamClientCache
 	if isSession {
+		target.signedIn = session.sessionSignedInClaims()
 		clientCache = clientCache && session.sessionClientCache()
 	}
 	for {
@@ -721,6 +766,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 	packAdmission.observeOffer(upstream)
 	result = &preparedConnection{
 		upstream:      upstream,
+		server:        target.lastHop,
 		releaseTarget: target.close,
 		packAdmission: packAdmission,
 		packStack:     packStack,

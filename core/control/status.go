@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"sync"
 
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
@@ -86,6 +87,8 @@ type Store struct {
 	network   *NetworkObservation
 
 	auth        AuthV1
+	authContext context.Context
+	cancelAuth  context.CancelFunc
 	disconnect  *DisconnectV1
 	disconnects uint64
 
@@ -93,6 +96,7 @@ type Store struct {
 	trustAnswer func(id uint64, trusted bool) bool // resolves a trust question
 
 	cinnabarRelease *CinnabarReleaseV1 // newest release the Cinnabar API announced
+	cinnabarServers uint64             // newest server directory revision the Cinnabar API announced
 }
 
 func NewStore() *Store {

@@ -24,11 +24,13 @@ pub fn publish_bootstrap_inventory(
     true
 }
 
-/// Queues a sequenced inventory event and returns its FIFO commit position.
+/// Queues a sequenced inventory event and returns its FIFO commit position. `air` is the air
+/// block as the server names it, which its items may carry in place of no block.
 pub fn route_inventory_ingress(
     player_runtime: &mut client_state::PlayerRuntime,
     runtime: &mut UiRuntime,
     sequenced: SequencedWorldEvent,
+    air: Option<u32>,
 ) -> Result<u64, UiRuntimeError> {
     let SequencedWorldEvent {
         session_generation,
@@ -39,6 +41,10 @@ pub fn route_inventory_ingress(
         unreachable!("inventory routing accepts only inventory world events")
     };
     super::item_diagnostics::inventory(&event);
+    let event = match air {
+        Some(air) => event.without_air_blocks(air),
+        None => event,
+    };
     runtime.enqueue_inventory_event(
         player_runtime,
         session_generation.get(),

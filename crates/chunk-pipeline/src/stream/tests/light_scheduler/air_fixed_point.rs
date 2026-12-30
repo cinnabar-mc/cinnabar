@@ -263,6 +263,10 @@ fn air_fixed_point_rejects_noncurrent_nonuniform_and_retained_luminous_inputs() 
         let target = SubChunkKey::new(0, 0, 19, 0);
         let source = SubChunkKey::new(0, 1, 19, 0);
         install_current_light(&mut stream, target, 0, 15, true);
+        // Exercise replacements with a retained boundary, independent of first arrivals.
+        if matches!(case, 0..=6 | 9 | 15 | 16) {
+            install_current_light(&mut stream, source, 0, 15, true);
+        }
         match case {
             0 => {
                 stream.lighting.sections.take_ownership(target);
@@ -577,7 +581,7 @@ fn later_air_source_light_publication_still_requeues_preserved_target() {
 }
 
 #[test]
-fn mixed_changed_source_sets_preserve_non_air_face_invalidation() {
+fn first_emitter_invalidates_a_settled_face_only_after_solving() {
     let mut stream = lit_stream(0);
     let target = SubChunkKey::new(0, 0, 19, 0);
     let air = SubChunkKey::new(0, 1, 19, 0);
@@ -590,6 +594,9 @@ fn mixed_changed_source_sets_preserve_non_air_face_invalidation() {
         .unwrap();
     stream.sync_resident(emitter);
     stream.mark_light_changed_sources([air, emitter]);
+    assert!(stream.light_is_current(target));
+    assert!(!stream.lighting.jobs.pending.contains_key(&target));
+    complete_one_light(&mut stream, [-8.0, 312.0, 8.0]);
     assert!(stream.lighting.jobs.pending.contains_key(&target));
     settle(&mut stream);
     assert_full_solve(&stream, &[air, target, emitter]);
@@ -657,4 +664,59 @@ fn incremental_air_neighbor_refresh_timing() {
             minimal[5].as_micros()
         );
     }
+}
+
+/// Each new column borders a settled column or one still awaiting acceptance.
+#[test]
+fn flight_frontier_solves_transparent_geometry_once() {
+    let mut stream = lit_stream(0);
+    let mut keys = Vec::new();
+    for x in 0..8 {
+        let column = (16..=19)
+            .map(|y| SubChunkKey::new(0, x, y, 0))
+            .collect::<Vec<_>>();
+        for &key in &column {
+            stream
+                .authority
+                .commit_sub_chunk(key, super::uniform_sub_chunk(3))
+                .unwrap();
+            stream.sync_resident(key);
+        }
+        stream.mark_changed_sources(column.iter().copied(), Instant::now());
+        if x % 2 == 0 {
+            assert_eq!(
+                stream.dispatch_light_jobs([x as f32 * 16.0, 280.0, 8.0], 1),
+                column.len()
+            );
+        } else {
+            settle(&mut stream);
+        }
+        keys.extend(column);
+    }
+    assert_full_solve(&stream, &keys);
+    let stats = stream.stats();
+    assert_eq!((stats.noop_light_jobs, stats.stale_light_jobs), (0, 0));
+    assert_eq!(stats.accepted_light_jobs, keys.len() as u64);
+}
+
+/// A dark roof shifts the sky seed even if its solve reports no changed light levels.
+#[test]
+fn first_taller_roof_extinguishes_the_previous_sky_seed() {
+    let mut stream = lit_stream(0);
+    let lower = *column_keys(0, 0).last().unwrap();
+    let roof = offset_sub_chunk_key(lower, [0, 1, 0]).unwrap();
+    stream.record_known_air(lower);
+    stream.mark_light_changed_sources([lower]);
+    settle(&mut stream);
+    assert!(stream.lighting.sections.sky(lower).mask.get(0, 15, 0));
+    stream
+        .authority
+        .commit_sub_chunk(roof, super::uniform_sub_chunk(2))
+        .unwrap();
+    stream.sync_resident(roof);
+    stream.mark_light_changed_sources([roof]);
+    assert!(!stream.light_is_current(lower));
+    settle(&mut stream);
+    assert!(!stream.lighting.sections.sky(lower).mask.get(0, 15, 0));
+    assert_full_solve(&stream, &[roof, lower]);
 }

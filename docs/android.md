@@ -2,7 +2,7 @@
 
 The Android client is the desktop client built for arm64-v8a Android 8+ devices.
 Auto considers Vulkan first and also supports OpenGL ES 3.2. Select **GLES** in
-**Settings → Video → Display → Advanced → Graphics API** and restart to request it explicitly.
+**Settings → Video → Display → Graphics API** and restart to request it explicitly.
 If the app crashes while Auto prepares graphics behind the first menu, the next launch tries GLES
 until the app updates or the setting changes. GLES requires
 `GL_OES_texture_view` or `GL_EXT_texture_view` plus sufficient vertex and fragment storage.
@@ -148,6 +148,10 @@ when you lift your finger off the stick or open a screen. Crouch stays hold-only
 and while flying, and tapping it to leave a mount doesn't turn it on. If **Always Sprint**
 is on, you can still sprint automatically with the sprint button off.
 
+Enable **Auto-jump** under **Settings > Touch** to jump onto one-block ledges while
+walking with the joystick or D-pad. It defaults to off. Crouch to approach a ledge
+without jumping.
+
 The stick moves, dragging elsewhere turns, and separate fingers hold jump, sneak, sprint,
 attack and use; use also opens a held book. The top-right buttons open pause and the inventory,
 and tapping a hotbar slot selects it. Screens without touch handling of their own, such as the
@@ -156,6 +160,9 @@ as the pointer; the inventory's close button closes it. Drop items by releasing 
 outside the inventory. Swipe Settings content or drag its scrollbar to scroll. Tapping a setting
 still activates it; a swipe does not. Settings > Touch adjusts look sensitivity and explains
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
+
+For frame drops, open **Settings > General** and scroll to **Advanced**. Tap **Copy** beside
+**Copy performance report**, then paste the result into your bug report.
 
 In **Settings > Touch**, choose Survival, PvP or Bridging for the two-, three- or
 four-finger starting layouts. **Edit layout** saves your changes to the active slot.
@@ -167,7 +174,7 @@ Menus account for display cutouts on Android 9 and newer and rounded corners on 
 and newer. The game world still fills the screen.
 
 Import buttons for resource packs, mods, skins and capes open Android's document picker.
-A skin PNG imports without its separate geometry JSON; import a skin pack to keep custom geometry.
+For custom geometry, select the skin PNG and its matching JSON together or choose one `.mcpack`.
 
 Launcher text fields, including server addresses and the People drawer, and the in-game chat
 request the on-screen keyboard; tap the chat draft to reopen it after dismissing it. People
@@ -249,7 +256,7 @@ sign-in, whose code you enter on another device.
 The touch utility menu's emote wheel and player list are untested on a device.
 These stay keyboard, mouse or controller only: dropping the held item from the hotbar, pick
 block, perspective, and mod or server Experience key bindings. Also missing are Back during
-gameplay, clipboard, opening links, Microsoft sign-in while the app is in the background,
+gameplay, clipboard access in text fields, opening links, Microsoft sign-in while the app is in the background,
 touch scrolling in forms and menus outside Settings,
 and the native touch layouts, remapping and control customization. Device performance, audio
 and suspend/resume are untested. See

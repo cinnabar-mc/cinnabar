@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 )
 
 type stubScreens struct {
@@ -59,6 +61,41 @@ func (stubScreens) Ping(_ context.Context, addresses []string) []PingResult {
 		results[index] = PingResult{Address: address, Online: true, Players: 3}
 	}
 	return results
+}
+
+type avatarScreens struct {
+	stubScreens
+	avatar string
+}
+
+func (s avatarScreens) Ping(ctx context.Context, addresses []string) []PingResult {
+	results := s.stubScreens.Ping(ctx, addresses)
+	for index := range results {
+		if results[index].Address == "a.test:19132" {
+			results[index].AvatarURL = s.avatar
+		}
+	}
+	return results
+}
+
+func TestPingWireCarriesAFullBatchOfAvatars(t *testing.T) {
+	const base = "https://example.test/image?"
+	avatar := base + strings.Repeat("&", bridgecontract.MaxServerAvatarURLBytes-len(base))
+	dir := startServices(t, NewStore(), &avatarScreens{avatar: avatar})
+	addresses := strings.Repeat(`"a.test:19132",`, bridgecontract.MaxPingTargets-1) + `"b.test:19132"`
+	reply := rpc(t, dir, methodPing, `{"addresses":[`+addresses+`]}`)
+	var result pingResultV1
+	if reply.Error != nil || json.Unmarshal(reply.Result, &result) != nil || len(result.Servers) != bridgecontract.MaxPingTargets {
+		t.Fatalf("ping reply has %d servers and error %+v", len(result.Servers), reply.Error)
+	}
+	for _, server := range result.Servers[:len(result.Servers)-1] {
+		if server.AvatarURL != avatar || !server.Online || server.Players != 3 {
+			t.Fatal("ping reply lost the avatar or status")
+		}
+	}
+	if strings.Count(string(reply.Result), `"avatar_url"`) != bridgecontract.MaxPingTargets-1 {
+		t.Fatal("ping reply should omit the avatar for the server without one")
+	}
 }
 
 func TestScreenFeedsServeWhenTheBackendSupportsThem(t *testing.T) {

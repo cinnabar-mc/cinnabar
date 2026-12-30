@@ -58,7 +58,11 @@ fn synthetic_and_network_dimensions_share_lifetime_order() {
     assert_eq!(store.reset_dimension(1, 4, 1), ActorApplyResult::Reset);
     store.sync_local_player(7, 70, &feed);
     assert_ne!(store.get(7).unwrap().render_spawn_revision, render_revision);
-    assert!(store.get(7).unwrap().explicit_dimensions.spawn_revision > current.spawn_revision);
+    assert_eq!(
+        store.get(7).unwrap().explicit_dimensions,
+        current,
+        "the player of the next dimension is the same actor"
+    );
     let previous_session = store.lifetime(7).unwrap();
     store.begin_session(2, 0);
     store.sync_local_player(7, 70, &feed);

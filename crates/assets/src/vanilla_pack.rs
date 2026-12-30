@@ -3,7 +3,7 @@
 
 mod entries;
 mod extract;
-mod publish;
+pub(crate) mod publish;
 #[cfg(test)]
 mod tests;
 
@@ -11,6 +11,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use sha2::{Digest, Sha256};
@@ -19,10 +20,28 @@ use crate::VanillaSource;
 
 /// Workspace directory that holds verified archive downloads.
 pub const DOWNLOAD_DIR: &str = ".local/assets/downloads";
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often a download that waits on the network checks whether it was cancelled.
+pub const CANCEL_POLL: Duration = Duration::from_millis(100);
+/// Applies to each read so slow downloads can keep making progress.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// Every manifest `cache_dir` must stay below this workspace directory.
 const CACHE_ROOT: &str = ".local/assets/";
-/// Exists only inside a complete pack.
+/// The resource-pack block texture bindings.
 const MARKER: &str = "resource_pack/blocks.json";
+/// Block definitions needed to compile the pinned pack's component visuals.
+pub const BEHAVIOR_BLOCKS_DIR: &str = "behavior_pack/blocks";
+
+/// Names the first required file or directory missing from a pack root.
+fn missing_requirement(root: &Path) -> Option<&'static str> {
+    if !root.join(MARKER).is_file() {
+        Some(MARKER)
+    } else if !root.join(BEHAVIOR_BLOCKS_DIR).is_dir() {
+        Some(BEHAVIOR_BLOCKS_DIR)
+    } else {
+        None
+    }
+}
 
 /// Extraction bounds, checked against the central directory and again against written bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,12 +105,42 @@ impl PackPaths {
     /// True once a complete pack is published at `cache`.
     #[must_use]
     pub fn is_unpacked(&self) -> bool {
-        self.cache.join(MARKER).is_file()
+        missing_requirement(&self.cache).is_none()
     }
 
-    /// Removes staging directories abandoned beside the cache by killed runs; returns how many.
+    /// Returns whether the cache is complete, or explains what prevents a fresh extraction.
+    pub fn check_cache(&self) -> Result<bool, UnpackError> {
+        let Some(missing) = missing_requirement(&self.cache) else {
+            return Ok(true);
+        };
+        match fs::symlink_metadata(&self.cache) {
+            Ok(_) => Err(rejected(format!(
+                "cache directory exists without required {missing}: {}; move this directory aside and retry",
+                self.cache.display()
+            ))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(UnpackError::io(format!("inspect {}", self.cache.display()))(error)),
+        }
+    }
+
+    /// Removes staging directories that killed runs abandoned beside this cache or another pack
+    /// version's; returns how many. Skips linked versions and any that a process is extracting.
     pub fn reclaim_stale_staging(&self) -> usize {
-        publish::reclaim_stale_staging(&self.cache, std::time::SystemTime::now())
+        let (Some(name), Some(versions)) = (
+            self.cache.file_name(),
+            self.cache.parent().and_then(Path::parent),
+        ) else {
+            return 0;
+        };
+        if !publish::is_real_directory(versions) {
+            return 0;
+        }
+        fs::read_dir(versions).map_or(0, |versions| {
+            versions
+                .flatten()
+                .map(|version| publish::reclaim_abandoned(&version.path().join(name)))
+                .sum()
+        })
     }
 }
 
@@ -211,38 +260,21 @@ pub fn unpack(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Unpacked, UnpackError> {
     paths.reclaim_stale_staging();
-    if paths.is_unpacked() {
+    if paths.check_cache()? {
         return Ok(Unpacked::AlreadyPresent);
-    }
-    if paths.cache.exists() {
-        return Err(rejected(format!(
-            "cache directory exists without {MARKER}: {}",
-            paths.cache.display()
-        )));
     }
     let parent = paths
         .cache
         .parent()
         .ok_or_else(|| rejected("cache directory has no parent"))?;
     fs::create_dir_all(parent).map_err(UnpackError::io(format!("create {}", parent.display())))?;
-    let staging = publish::create_staging(&paths.cache)?;
-    let result = extract::extract(&paths.archive, &staging, limits, cancelled).and_then(|()| {
-        let root = normalized_root(&staging)?;
-        publish::rename_no_replace(&root, &paths.cache)?;
-        if root != staging {
-            fs::remove_dir(&staging)
-                .map_err(UnpackError::io(format!("remove {}", staging.display())))?;
-        }
-        Ok(())
-    });
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&staging);
-    }
-    result?;
-    if !paths.is_unpacked() {
+    let staging = publish::Staging::create(&paths.cache)?;
+    extract::extract(&paths.archive, staging.path(), limits, cancelled)?;
+    publish::rename_no_replace(&normalized_root(staging.path())?, &paths.cache)?;
+    if let Some(missing) = missing_requirement(&paths.cache) {
         return Err(rejected(format!(
-            "normalized source was not published: {}",
-            paths.cache.join(MARKER).display()
+            "normalized source is missing {missing}: {}",
+            paths.cache.display()
         )));
     }
     Ok(Unpacked::Published)
@@ -251,7 +283,7 @@ pub fn unpack(
 /// The staged directory holding `resource_pack/`: staging itself or its single top-level child.
 fn normalized_root(staging: &Path) -> Result<PathBuf, UnpackError> {
     if staging.join(MARKER).is_file() {
-        return Ok(staging.to_path_buf());
+        return checked_root(staging.to_path_buf());
     }
     let children = fs::read_dir(staging)
         .and_then(Iterator::collect::<io::Result<Vec<_>>>)
@@ -266,9 +298,13 @@ fn normalized_root(staging: &Path) -> Result<PathBuf, UnpackError> {
             "archive must contain exactly one top-level directory",
         ));
     }
-    let root = only.path();
-    if !root.join(MARKER).is_file() {
-        return Err(rejected(format!("archive is missing {MARKER}")));
+    checked_root(only.path())
+}
+
+/// Validates the entire pack before it can be published from staging.
+fn checked_root(root: PathBuf) -> Result<PathBuf, UnpackError> {
+    if let Some(missing) = missing_requirement(&root) {
+        return Err(rejected(format!("archive is missing {missing}")));
     }
     Ok(root)
 }

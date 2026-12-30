@@ -458,6 +458,7 @@ fn face_uvs(faces: &Map<String, Value>) -> Option<EntityGeometryUv> {
     let face = |name: &str| {
         let face = faces.get(name)?;
         Some(EntityGeometryFaceUv {
+            uv_rotation: crate::entity::FaceRotation::from_json(face.get("uv_rotation")),
             uv: vector(face.get("uv"))?,
             uv_size: vector(face.get("uv_size")),
         })

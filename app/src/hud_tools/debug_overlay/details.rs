@@ -223,12 +223,26 @@ impl DebugContext<'_, '_> {
                     window.physical_height(),
                     window.scale_factor()
                 )?;
-                if let Some(scale) = presentation.gui_scale_preference() {
-                    write!(line, "{scale}")
-                } else {
-                    line.push_str("auto");
-                    Ok(())
+                let physical = [window.physical_width(), window.physical_height()];
+                write!(
+                    line,
+                    "{:.3} (saved ",
+                    presentation.effective_gui_scale(physical)
+                )?;
+                match presentation.gui_scale_modifier() {
+                    ui::GuiScaleModifier::Percent(percent) => write!(line, "{}%", percent.get())?,
+                    ui::GuiScaleModifier::LegacyOffset(offset) => {
+                        write!(line, "legacy {offset:+}")?
+                    }
                 }
+                if let Some(scale) = presentation.gui_scale_preference() {
+                    write!(line, ", CLI {scale}")?;
+                }
+                if let Some(scale) = presentation.mod_ui().gui_scale() {
+                    write!(line, ", mod {scale:.3}")?;
+                }
+                line.push(')');
+                Ok(())
             });
             right.push(format_args!(
                 "Window: {} | mouse: {}",
@@ -263,9 +277,7 @@ impl DebugContext<'_, '_> {
         {
             right.push(format_args!("GPU: {}", graphics.adapter));
             right.push(format_args!("Renderer: {}", graphics.backend));
-            if !graphics.driver.is_empty() {
-                right.push(format_args!("Driver: {}", graphics.driver));
-            }
+            right.push(format_args!("Driver: {}", graphics.driver_label()));
             right.push(format_args!(
                 "Present: {}{}",
                 if graphics.present_mode_proven {

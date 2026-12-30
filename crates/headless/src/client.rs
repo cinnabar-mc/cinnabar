@@ -6,7 +6,7 @@ use crate::{
     session::Session,
 };
 use anyhow::{Context, Result, bail, ensure};
-use client_session::{MAX_TRANSFER_CHAIN_HOPS, SessionTransferTarget};
+use client_session::{MAX_TRANSFER_CHAIN_HOPS, SessionTransferTarget, connection::core_target};
 use developer_control::protocol::{Command, InputCommand};
 use gameplay::movement::PhysicsCollisionRegistries;
 use serde_json::{Value, json};
@@ -54,7 +54,12 @@ impl Client {
     pub fn state(&self) -> Value {
         match &self.session {
             Some(session) => session.state(self.physics.as_ref()),
-            None => json!({"in_world":false, "session_active":false, "driven":false}),
+            None => json!({
+                "in_world": false,
+                "session_active": false,
+                "driven": false,
+                "primitive_shapes": {"shapes": 0, "skipped_entries": 0},
+            }),
         }
     }
 
@@ -77,7 +82,7 @@ impl Client {
                 let address = local_address::parse(&address)?;
                 self.failure = None;
                 self.transfers_left = MAX_TRANSFER_CHAIN_HOPS;
-                self.join(address.to_string())?;
+                self.join(address.to_string(), false)?;
             }
             Command::Disconnect => {
                 self.session = None;
@@ -145,14 +150,15 @@ impl Client {
             .transfers_left
             .checked_sub(1)
             .context("server transfer limit reached")?;
-        self.join(address.to_string())
+        self.join(address.to_string(), !target.loopback)
     }
 
     /// Starts a session at `address` on the shared core, carrying nothing over from the last.
-    fn join(&mut self, address: String) -> Result<()> {
+    fn join(&mut self, address: String, requires_server_trust: bool) -> Result<()> {
         self.session = None;
         self.generation += 1;
-        let core = self.core.select(&self.root, &address)?;
+        let target = core_target(&address, requires_server_trust);
+        let core = self.core.select(&self.root, &target)?;
         self.session = Some(Session::start(core, address, self.generation)?);
         Ok(())
     }

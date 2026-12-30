@@ -351,6 +351,9 @@ fn piston_arm_collision_follows_owner_progress() {
         collision: true,
         selection: false,
     };
+    let mut cache = crate::ColliderCache::default();
+    store.mark_chunk_loaded(ChunkKey::new(0, 0, -1)).unwrap();
+    store.mark_chunk_loaded(ChunkKey::new(0, 1, -1)).unwrap();
     // Expanding for two ticks extends the arm; retracting for one draws it half a block in.
     for (state, ticks, shift) in [(1_i8, 2, 0.0), (3, 1, -0.5)] {
         let mut root = NbtCompound::default();
@@ -366,6 +369,24 @@ fn piston_arm_collision_follows_owner_progress() {
             .set_simulation_tick(store.simulation_tick() + ticks)
             .unwrap();
         let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+        use crate::CollisionWorld;
+        let query = Aabb::new(Vec3::new(15.5, 0.1, 0.1), Vec3::new(16.9, 0.9, 0.9));
+        let mut direct = Vec::new();
+        let mut cached = Vec::new();
+        world
+            .visit_colliders(query, &mut |shape| {
+                direct.push(shape);
+                std::ops::ControlFlow::Continue(())
+            })
+            .unwrap();
+        world
+            .visit_colliders_cached(query, Vec3::ONE, &mut cache, &mut |shape| {
+                cached.push(shape);
+                std::ops::ControlFlow::Continue(())
+            })
+            .unwrap();
+        assert!(!direct.is_empty());
+        assert_eq!(cached, direct);
         let sample = TerrainSampler::default()
             .sample(&world, [16, 0, 0], [1, 1, 1], collision, 64)
             .unwrap();
@@ -379,5 +400,51 @@ fn piston_arm_collision_follows_owner_progress() {
             &sample.shape_boxes[range.start * 6..range.end * 6],
             [0.25 + shift, 0.25, 0.25, 0.75 + shift, 0.75, 0.75]
         );
+    }
+}
+
+/// One runtime ID covers a shut and an open box, so only the actor in the cell tells them apart.
+#[test]
+fn shulker_box_collision_follows_the_lid_of_each_cell() {
+    use world::{BlockEntityKey, BlockEntityNbt, NbtCompound, NbtValue};
+    let mut registry = registry();
+    assert!(registry.set_shulker_box(STONE));
+    let mut store = ChunkStore::new();
+    store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
+    let mut root = NbtCompound::default();
+    root.insert("id", NbtValue::String("ShulkerBox".into()));
+    root.insert("facing", NbtValue::Byte(1));
+    let actor = BlockEntityNbt::decode_prefix(&root.encode_root().unwrap())
+        .unwrap()
+        .0;
+    let [shut, open] = [[3, 4, 5], [4, 4, 5]];
+    for at in [shut, open] {
+        set(&mut store, at, 0, STONE);
+        store
+            .commit_block_entity_update(BlockEntityKey::new(0, at[0], at[1], at[2]), actor.clone())
+            .unwrap();
+    }
+    store
+        .turn_shulker_lid(BlockEntityKey::new(0, open[0], open[1], open[2]), true)
+        .unwrap();
+    store.set_simulation_tick(40).unwrap();
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let (min, size) = (shut, [2, 1, 1]);
+    let collision = TerrainGeometry {
+        collision: true,
+        selection: false,
+    };
+    let sample = TerrainSampler::default()
+        .sample(&world, min, size, collision, 64)
+        .unwrap();
+    assert_eq!(sample.palette.len(), 1);
+    assert_eq!(sample.palette[0].collision, TerrainShapeBinding::PerCell);
+    for (at, top) in [(shut, 1.0), (open, 1.5)] {
+        let slot = cell(&sample, min, size, at) as u32;
+        let found = sample.overrides.iter().find(|entry| entry.slot == slot);
+        let Some(TerrainShape::Known(index)) = found.unwrap().collision else {
+            panic!("shulker box collision is per cell");
+        };
+        assert_eq!(shape(&sample, index), [0.0, 0.0, 0.0, 1.0, top, 1.0]);
     }
 }

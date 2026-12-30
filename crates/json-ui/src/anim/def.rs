@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::ease::Easing;
 
-/// What an animation writes (`ui::AnimationType`).
+/// The property or frame sequence an animation controls, or a pause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AnimKind {
     Alpha,

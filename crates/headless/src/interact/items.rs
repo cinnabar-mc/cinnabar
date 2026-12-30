@@ -5,9 +5,7 @@ use gameplay::{
     block_use::block_takes_use_press,
     item_use::{
         AirUse, ArmorEquip, RiptideFacing, UseFrame, admit_on_tick,
-        selection::{
-            loading_projectile, needs_met, selected_air_use_with_projectile, selected_riptide_use,
-        },
+        selection::{hand_needs_met, hand_projectile, selected_air_use_with_projectile},
     },
     melee::swing_duration,
     mining::{hand_interaction_selection, verified_selection},
@@ -138,7 +136,10 @@ impl Interactions {
             player
                 .inventory
                 .ledger_mut()
-                .settle_use_slot_change(slot, revision, &change);
+                .settle_hand_change(frame.hand, slot, revision, &change);
+        }
+        if let Some(source) = self.item_use.take_ammunition() {
+            player.inventory.ledger_mut().settle_ammunition(source);
         }
         if let Some((revision, change)) = self.item_use.take_armor_change() {
             player
@@ -191,9 +192,29 @@ impl Interactions {
                     .predicted_selection(&server, inventory_revision.unwrap_or(0))
                     .unwrap_or(server)
             });
+        let (hand, selection, inventory_revision, air_use, main_miss) =
+            self.item_use.air_selection(
+                player,
+                world,
+                selection,
+                inventory_revision,
+                air_use,
+                self.blocks.holds_off_offhand(),
+            );
+        let selection =
+            self.blocks
+                .inventory
+                .air_use_selection(hand, selection, inventory_revision);
         UseFrame {
+            main_miss,
+            hand,
             // Rain needs biome weather this client does not track, so only water counts as wet.
-            riptide: selected_riptide_use(player, world, physics.in_water()),
+            riptide: gameplay::item_use::selection::riptide_use(
+                player,
+                world,
+                physics.in_water(),
+                hand,
+            ),
             riptide_facing: RiptideFacing {
                 rotation: scene.motion.rotation,
                 assisted: false,
@@ -205,13 +226,26 @@ impl Interactions {
             selection,
             air_use,
             ready: match air_use {
-                Some(AirUse::Hold { needs, .. }) => creative || needs_met(player, world, needs),
+                Some(AirUse::Hold { needs, .. }) => {
+                    creative || hand_needs_met(player, world, needs, hand)
+                }
+                Some(AirUse::ServerRepeat {
+                    shooter: Some(_), ..
+                }) => {
+                    creative
+                        || hand_needs_met(
+                            player,
+                            world,
+                            assets::item_use::ItemUseRequirement::Arrow,
+                            hand,
+                        )
+                }
                 Some(AirUse::GlideRocket) => physics.mode() == sim::MovementMode::Gliding,
                 _ => false,
             },
             creative,
             inventory_revision,
-            charge_projectile: loading_projectile(player, world, creative),
+            charge_projectile: hand_projectile(player, world, creative, hand),
             press_consumed: self.blocks.press_pending()
                 || self.melee.press_pending()
                 || self.melee.blocks_use_at(scene.now_millis())

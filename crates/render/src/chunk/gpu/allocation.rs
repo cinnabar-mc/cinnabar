@@ -2,6 +2,7 @@
 
 use super::arena::{INITIAL_ARENA_CAPACITIES, INITIAL_INDIRECT_CAPACITY, SharedBiomeRanges};
 use super::telemetry::ArenaMemoryTelemetry;
+use crate::chunk::water_sheet::WATER_SHEET_INDICES;
 use crate::chunk::*;
 use crate::gpu_allocation::{initialize, initialized_buffer};
 
@@ -111,7 +112,9 @@ impl ChunkGpuArena {
                 render_device,
                 &BufferInitDescriptor {
                     label: Some("shared chunk quad indices"),
-                    contents: bytemuck::cast_slice(&STATIC_QUAD_INDICES),
+                    contents: bytemuck::cast_slice(
+                        &[&STATIC_QUAD_INDICES[..], &WATER_SHEET_INDICES[..]].concat(),
+                    ),
                     usage: BufferUsages::INDEX,
                 },
             )?,
@@ -163,7 +166,7 @@ impl ChunkGpuArena {
             limits,
             free_quads: FreeRanges::default(),
             free_geometry_stream_words: FreeRanges::default(),
-            free_origins: Vec::new(),
+            free_origins: default(),
             free_biomes: FreeRanges::default(),
             shared_biome_ranges: SharedBiomeRanges::default(),
             allocations: ResidentAllocations::default(),
@@ -177,7 +180,7 @@ impl ChunkGpuArena {
                 MAX_TRANSPARENT_RETIRED_BYTES,
             ),
             migration: None,
-            growth_blocked: false,
+            growth: default(),
             release_revision: 0,
             tint_cache: Default::default(),
             memory: Default::default(),

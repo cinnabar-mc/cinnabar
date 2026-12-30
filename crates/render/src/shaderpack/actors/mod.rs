@@ -54,10 +54,12 @@ mod sources;
 mod tests;
 mod view;
 
+pub(super) use classify::DrawValues;
 pub(crate) use classify::hand_projection;
 pub(crate) use compatibility::{instance_supported, raster_supported};
 pub(crate) use compose::LayerCompose;
-pub(crate) use frame::{prepare, record};
+pub(crate) use frame::prepare;
+pub(super) use frame::record;
 pub(crate) use skin::{ActorSkinPipelines, load_shaders, required_storage_buffers};
 pub(crate) use sources::{
     ActorSources, BlockEntityList, BlockEntitySource, Hand, LayerTexture, RigBuffers, RigInstance,

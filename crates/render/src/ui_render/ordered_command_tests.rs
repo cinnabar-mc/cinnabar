@@ -17,7 +17,7 @@ fn world_projection_specializes_native_test_and_write_modes_at_each_msaa_sample_
                 .specialize(
                     UiPipelineKey {
                         msaa,
-                        hdr: true,
+                        format: render_scene::SCENE_HDR_FORMAT,
                         invert_blend: false,
                         layer: false,
                         depth_test,

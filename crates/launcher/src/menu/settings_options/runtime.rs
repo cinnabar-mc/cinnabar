@@ -1,11 +1,12 @@
 //! Converts stored values into the existing subsystem settings.
 use std::num::NonZeroU16;
 
-use super::SettingId;
 use super::{
     ANIMATIONS_OPTION, FRAME_RATE_UNLIMITED, MOTION_BLUR_OPTION, MOUSE_SENSITIVITY_OPTION,
     SMAA_OPTION, SettingsOptions,
 };
+use super::{SettingId, sliders::format_number};
+use crate::graphics_backend::Platform;
 use render_api::FrameRateLimit;
 use semantic_input::PerspectiveMode;
 
@@ -21,11 +22,21 @@ pub fn frame_rate_limit(value: i32) -> FrameRateLimit {
     }
 }
 
-/// The Max Framerate caption: a numeric cap or Unlimited.
-pub fn frame_rate_label(value: i32, translate: &dyn Fn(&str) -> String) -> String {
+/// A cap in frames per second or localized Unlimited with the active VSync constraint.
+pub fn frame_rate_label(value: i32, vsync: bool, translate: &dyn Fn(&str) -> String) -> String {
     match frame_rate_limit(value) {
-        FrameRateLimit::Unlimited => translate("options.framerateLimit.max"),
-        FrameRateLimit::Fixed(fps) => fps.to_string(),
+        FrameRateLimit::Unlimited => {
+            let label = translate("options.framerateLimit.max");
+            if vsync {
+                format!("{label} (VSync)")
+            } else {
+                label
+            }
+        }
+        FrameRateLimit::Fixed(fps) => format_number(
+            &translate(super::sliders::FRAME_RATE_FORMAT),
+            i32::from(fps.get()),
+        ),
     }
 }
 
@@ -39,6 +50,14 @@ pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
 }
 
 impl SettingsOptions {
+    /// The player's choice before any launch override; iOS surfaces are always synchronized.
+    pub fn vsync(&self) -> render_api::VsyncMode {
+        if self.platform() == Platform::Ios {
+            return render_api::VsyncMode::On;
+        }
+        render_api::VsyncMode::from_value(self.value(SettingId::Vsync))
+    }
+
     /// Before schema 4 the fixed caps ended at 240, so any higher saved value meant Unlimited.
     pub(super) fn keep_unlimited_frame_rate(&mut self) {
         const OLD_MAX_FIXED_FRAME_RATE: i32 = 240;
@@ -67,9 +86,10 @@ impl SettingsOptions {
         settings.video.camera_shake = self.value(SettingId::CameraShake) != 0;
         settings.video.damage_bob = self.value(SettingId::DamageBob) as f32 / 100.0;
         settings.video.frame_rate_limit = frame_rate_limit(self.value(SettingId::MaxFramerate));
-        settings.video.vsync = render_api::VsyncMode::from_value(self.value(SettingId::Vsync));
+        settings.video.vsync = self.vsync();
         settings.video.vrr =
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));
+        settings.video.reflex = render_api::ReflexMode::from_value(self.value(SettingId::Reflex));
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;
         settings.video.render_scale_percent = self.value(SettingId::RenderResolution) as u8;
         settings.video.upscaling =
@@ -108,6 +128,7 @@ impl SettingsOptions {
         settings.controls.mouse_sensitivity =
             self.value(MOUSE_SENSITIVITY_OPTION.id) as f32 / MOUSE_SENSITIVITY_OPTION.max as f32;
         settings.controls.invert_mouse_y = self.value(SettingId::KeyboardMouseInvertYAxis) != 0;
+        settings.gameplay.touch_auto_jump = self.value(SettingId::TouchAutoJump) != 0;
         settings.gameplay.touch_toggle_sprint = self.value(SettingId::TouchToggleSprint) != 0;
         settings.gameplay.touch_toggle_sneak = self.value(SettingId::TouchToggleSneak) != 0;
         settings.gameplay.always_sprint = self.value(SettingId::AlwaysSprint) != 0;
@@ -140,7 +161,7 @@ mod tests {
         assert!(options.set(SettingId::ShowOtherPlayerCosmetics.index(), 0));
         let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
         assert!(!restored.user_settings().video.show_other_player_cosmetics);
-        restored.reset_group(super::super::SettingsGroup::Video);
+        restored.reset_group(super::super::SettingsGroup::APPEARANCE);
         assert!(restored.user_settings().video.show_other_player_cosmetics);
     }
 
@@ -151,7 +172,7 @@ mod tests {
         assert!(options.set(SettingId::ChunkOcclusionCulling.index(), 0));
         let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
         assert!(!restored.user_settings().video.chunk_occlusion_culling);
-        restored.reset_group(super::super::SettingsGroup::Video);
+        restored.reset_group(super::super::SettingsGroup::VIDEO);
         assert!(restored.user_settings().video.chunk_occlusion_culling);
     }
 
@@ -167,7 +188,7 @@ mod tests {
             restored.apply_video_preset(preset);
             assert!(enabled(&restored), "{preset:?}");
         }
-        restored.reset_group(super::super::SettingsGroup::Video);
+        restored.reset_group(super::super::SettingsGroup::VIDEO);
         assert!(!enabled(&restored));
     }
 
@@ -184,7 +205,7 @@ mod tests {
             restored.apply_video_preset(preset);
             assert_eq!(distance(&restored), EntityDistance::from_percent(50));
         }
-        restored.reset_group(super::super::SettingsGroup::Video);
+        restored.reset_group(super::super::SettingsGroup::VIDEO);
         assert_eq!(distance(&restored), EntityDistance::FULL);
     }
 

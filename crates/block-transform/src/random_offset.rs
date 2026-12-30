@@ -17,6 +17,14 @@ pub struct RandomOffsetComponent {
 }
 
 impl RandomOffsetComponent {
+    /// Whether every coordinate resolves to zero displacement.
+    #[must_use]
+    pub fn is_always_zero(self) -> bool {
+        self.axes.into_iter().all(|axis| {
+            (axis.range[0] == axis.range[1] || axis.steps == 1) && axis.sample(0) == 0.0
+        })
+    }
+
     /// Resolves X, Y and Z from signed X/Z coordinates, independent of column height.
     #[must_use]
     pub fn offset(self, position: [i32; 3]) -> [f32; 3] {

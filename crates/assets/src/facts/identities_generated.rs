@@ -45,6 +45,7 @@ pub enum VanillaEntity {
     Boat,
     ChestBoat,
     Player,
+    Wither,
 }
 impl VanillaEntity {
     /// Resolves this native asset request without a runtime name table.
@@ -53,6 +54,7 @@ impl VanillaEntity {
             Self::Boat => "minecraft:boat",
             Self::ChestBoat => "minecraft:chest_boat",
             Self::Player => "minecraft:player",
+            Self::Wither => "minecraft:wither",
         }
     }
 }

@@ -19,6 +19,8 @@ pub struct StationOutput {
     pub stack: NetworkItemStack,
     pub icon: Option<IconRef>,
     pub durability: Option<f32>,
+    /// The item's own name, resolved only for the cartography table's name box.
+    pub default_name: Option<Arc<str>>,
 }
 
 /// The client's authority as the container screens read it; the client's adapter answers from
@@ -55,6 +57,10 @@ pub struct ScreenView<'a> {
     pub anvil_name: &'a str,
     /// The anvil name box's caret while it takes typing.
     pub anvil_caret: Option<launcher::menu::MenuCaret>,
+    /// The cartography table's map-name text box.
+    pub cartography_name: &'a str,
+    /// The cartography name box's caret while it takes typing.
+    pub cartography_caret: Option<launcher::menu::MenuCaret>,
     /// The predicted anvil cost, when no server output takes precedence.
     pub anvil_cost: Option<AnvilCost>,
     /// The stonecutter recipe the player picked.

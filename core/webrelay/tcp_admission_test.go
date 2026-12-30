@@ -242,6 +242,7 @@ func TestTCPAdmissionWaitsForAnOrdinaryHTTPHandler(t *testing.T) {
 }
 
 func TestFallbackIncompleteHTTPBodyCannotHoldAdmission(t *testing.T) {
+	t.Parallel()
 	relay := testRelay(t)
 	server := admittedTLSServer(t, relay)
 	ctx, cancel := context.WithTimeout(t.Context(), helloTimeout)

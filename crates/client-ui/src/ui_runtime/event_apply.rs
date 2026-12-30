@@ -45,7 +45,6 @@ impl UiRuntime {
             envelope.session_id,
             envelope.fifo_sequence,
             envelope.local_millis,
-            envelope.server_tick,
         )?;
         let timed_event = matches!(
             envelope.event,
@@ -84,6 +83,30 @@ impl UiRuntime {
     /// Whether [`Self::apply`] with `event` may write the player as well as the UI.
     pub const fn event_writes_player(event: &UiEvent) -> bool {
         matches!(event, UiEvent::GameMode(_) | UiEvent::DefaultGameMode(_))
+    }
+
+    /// Whether [`Self::apply`] with `event` would change nothing a frame draws because the server
+    /// repeats what already stands. Repeated timed text restarts its fade, so it is a change.
+    pub fn restates(&self, event: &UiEvent) -> bool {
+        let session = &self.session;
+        match event {
+            UiEvent::Score(event) => self.restates_scores(event),
+            UiEvent::Boss(event) => session
+                .boss_bars
+                .restates(&scoreboard_adapter::boss(event.clone())),
+            UiEvent::Title(event) => restates_title(&session.hud, event),
+            UiEvent::Hud(HudEvent::Health { health }) => {
+                u16::try_from(*health).is_ok_and(|health| {
+                    session.hud.health() == BoundedStat::new(health, health.max(20))
+                        && session.last_known_local_player_alive == Some(health > 0)
+                        && session.local_player_health_available
+                })
+            }
+            UiEvent::Hud(HudEvent::PlayerStatus(status)) => {
+                session.hud.player_status() == Some(hud_adapter::player_status(*status))
+            }
+            _ => false,
+        }
     }
 
     /// Applies an event that only reads the player.
@@ -585,6 +608,11 @@ impl UiRuntime {
         self.session.hud.push_toast(toast);
     }
 
+    /// Drops the queued toasts, the one on screen included, at `now_millis`.
+    pub fn clear_toasts(&mut self, now_millis: u64) {
+        self.session.hud.clear_toasts(now_millis);
+    }
+
     /// Stands a client toast that stays while its cause lasts.
     pub fn stand_toast(&mut self, toast: ui::StandingToast) {
         self.session.hud.stand_toast(toast);
@@ -593,5 +621,29 @@ impl UiRuntime {
     /// Slides the standing toast out from `now_millis`.
     pub fn retire_standing_toast(&mut self, now_millis: u64) {
         self.session.hud.retire_standing_toast(now_millis);
+    }
+}
+
+/// Whether `event` leaves the HUD's titles and action bar as they are.
+fn restates_title(hud: &HudStore, event: &TitleEvent) -> bool {
+    match event.action {
+        TitleAction::Clear => hud.titles_cleared(),
+        TitleAction::Reset => hud.titles_cleared() && hud.durations() == TitleDurations::default(),
+        TitleAction::SetDurations => {
+            TitleDurations::from_wire(event.fade_in_ticks, event.stay_ticks, event.fade_out_ticks)
+                == Some(hud.durations())
+        }
+        // An empty title or action bar leaves the shown one to fade.
+        TitleAction::SetTitle
+        | TitleAction::SetTitleJson
+        | TitleAction::ActionBar
+        | TitleAction::ActionBarJson => {
+            event.text.is_empty()
+                && event
+                    .document
+                    .as_ref()
+                    .is_none_or(|document| !document.has_unresolved_components())
+        }
+        TitleAction::SetSubtitle | TitleAction::SetSubtitleJson => false,
     }
 }

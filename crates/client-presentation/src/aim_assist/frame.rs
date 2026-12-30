@@ -1,11 +1,13 @@
 use protocol_ids::ActorDataKey;
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use bevy::prelude::{Resource, Vec3};
 use client_world::{ActorSnapshot, WorldAuthority};
 use protocol::{ActorMetadataValue, CameraAimAssistTargetMode};
+use session_scope::SessionScoped;
 use sim::PaletteWorld;
 
+use super::blocks::BlockKey;
 use super::{AimAssistCandidate, AimAssistFrustum, AimAssistTarget, ServerAimAssist, TargetKind};
 
 /// Vanilla bounds actor admission before visibility and ranking.
@@ -20,7 +22,10 @@ pub struct AimAssistFrame {
     pub skipped_queries: u64,
     pub visibility_queries: u64,
     pub(super) entities: Vec<AimAssistCandidate>,
+    pub(super) ranked: Vec<(usize, AimAssistTarget)>,
+    pub(super) block_priorities: bevy::platform::collections::HashMap<u32, Option<i32>>,
     pub(super) blocks: Vec<sim::CameraBlockHit>,
+    pub(super) seen_blocks: HashSet<BlockKey>,
     frustum: Option<AimAssistFrustum>,
     held_item: Option<Arc<str>>,
     last_tick: Option<u64>,
@@ -38,7 +43,10 @@ impl Default for AimAssistFrame {
             skipped_queries: 0,
             visibility_queries: 0,
             entities: Vec::with_capacity(MAX_ENTITY_CANDIDATES),
+            ranked: Vec::with_capacity(MAX_ENTITY_CANDIDATES),
             blocks: Vec::with_capacity(MAX_BLOCK_SAMPLE_RAYS),
+            seen_blocks: HashSet::new(),
+            block_priorities: bevy::platform::collections::HashMap::with_capacity(32),
             frustum: None,
             held_item: None,
             last_tick: None,
@@ -47,6 +55,13 @@ impl Default for AimAssistFrame {
             target_liquids: false,
             max_steps: 0,
         }
+    }
+}
+
+impl SessionScoped for AimAssistFrame {
+    /// Ticks and candidate identities belong to the world that supplied them.
+    fn next_session(&mut self) -> Self {
+        Self::default()
     }
 }
 
@@ -65,14 +80,20 @@ impl AimAssistFrame {
     /// Clear and policy replacement invalidate targets before the next simulation tick.
     pub fn synchronize(&mut self, state: &ServerAimAssist) {
         if self.revision != state.revision() || state.settings().is_none() {
-            self.target = None;
-            self.frustum = None;
-            self.entities.clear();
-            self.blocks.clear();
-            self.last_tick = None;
-            self.aim_tick = 0;
+            self.forget_target();
             self.revision = state.revision();
         }
+    }
+
+    /// Drops the target and restarts the search, as when a server move leaves its geometry behind.
+    pub fn forget_target(&mut self) {
+        self.target = None;
+        self.frustum = None;
+        self.entities.clear();
+        self.blocks.clear();
+        self.seen_blocks.clear();
+        self.last_tick = None;
+        self.aim_tick = 0;
     }
 
     /// Evaluates each observed simulation tick once and retains the result between ticks.
@@ -114,6 +135,7 @@ impl AimAssistFrame {
                     }
                 };
             self.blocks.clear();
+            self.seen_blocks.clear();
             self.entities.clear();
             self.capture_entities(state, world, local_actor);
             if self.target.is_some_and(|target| matches!(target.kind, TargetKind::Actor(lifetime) if world.actor(lifetime.runtime_id).is_none_or(|actor| actor.status.dead))) {
@@ -137,8 +159,8 @@ impl AimAssistFrame {
             local_actor,
             ActorDataKey::AimAssistPriorityCategoryID.wire_value(),
         );
-        for index in 0..self.entities.len() {
-            let mut candidate = self.entities[index];
+        self.ranked.clear();
+        for (index, mut candidate) in self.entities.iter().copied().enumerate() {
             if let TargetKind::Actor(lifetime) = candidate.kind {
                 candidate.priority = state.player_priority(
                     preset_index,
@@ -149,23 +171,11 @@ impl AimAssistFrame {
                     ),
                 );
             }
-            let delta = candidate.point - frustum.origin;
-            let visibility_end = candidate.point
-                + if self.target_liquids {
-                    Vec3::Y * 0.2
-                } else {
-                    Vec3::ZERO
-                };
-            candidate.obstructed = self.obstructed(blocks, frustum.origin, visibility_end);
-            if !candidate.obstructed && settings.target_mode == CameraAimAssistTargetMode::Distance
-            {
-                candidate.obstructed = self.entities.iter().any(|other| {
-                    other.kind != candidate.kind
-                        && segment_intersects(frustum.origin, delta, other.minimum, other.maximum)
-                });
+            if let Some(target) = frustum.select(settings.target_mode, [candidate]) {
+                self.ranked.push((index, target));
             }
-            self.keep_best(frustum.select(settings.target_mode, [candidate]));
         }
+        self.select_entity(blocks, frustum, settings.target_mode);
         let held_item = self.held_item.clone();
         self.select_blocks(
             blocks,
@@ -247,12 +257,43 @@ impl AimAssistFrame {
         }
     }
 
-    /// Keeps the earlier target when weighted scores tie.
-    pub(super) fn keep_best(&mut self, candidate: Option<AimAssistTarget>) {
-        if let Some(candidate) = candidate
-            && self.target.is_none_or(|old| candidate.score < old.score)
-        {
-            self.target = Some(candidate);
+    /// Equal finite scores, including signed zeros, keep admission order.
+    pub(super) fn rank_targets(&mut self) {
+        self.ranked.sort_unstable_by(|(a, left), (b, right)| {
+            left.score.partial_cmp(&right.score).unwrap().then(a.cmp(b))
+        });
+    }
+
+    /// Equal finite scores keep admission order. All admitted boxes still occlude the winner.
+    fn select_entity(
+        &mut self,
+        blocks: &PaletteWorld<'_>,
+        frustum: AimAssistFrustum,
+        mode: CameraAimAssistTargetMode,
+    ) {
+        self.rank_targets();
+        for index in 0..self.ranked.len() {
+            let (_, target) = self.ranked[index];
+            let delta = target.point - frustum.origin;
+            let visibility_end = target.point
+                + if self.target_liquids {
+                    Vec3::Y * 0.2
+                } else {
+                    Vec3::ZERO
+                };
+            if self.obstructed(blocks, frustum.origin, visibility_end) {
+                continue;
+            }
+            if mode == CameraAimAssistTargetMode::Distance
+                && self.entities.iter().any(|other| {
+                    other.kind != target.kind
+                        && segment_intersects(frustum.origin, delta, other.minimum, other.maximum)
+                })
+            {
+                continue;
+            }
+            self.target = Some(target);
+            break;
         }
     }
 

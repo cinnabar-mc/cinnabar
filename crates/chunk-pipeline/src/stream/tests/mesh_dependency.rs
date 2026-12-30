@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use protocol::WorldBootstrap;
@@ -15,6 +16,55 @@ fn stream() -> WorldStream {
         air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         block_network_ids_are_hashes: false,
     })
+}
+
+/// Sparse and overlapping sections cross both ends of the packed height window.
+#[test]
+fn column_fanout_matches_individual_mesh_dependencies() {
+    let sources = [-2, -1, 1, 59, 60, 61, 71]
+        .map(|y| SubChunkKey::new(0, -3, y, 8))
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let targets = sources
+        .iter()
+        .copied()
+        .flat_map(SubChunkKey::mesh_neighbourhood_dependents)
+        .collect::<BTreeSet<_>>();
+    for (ao, liquid) in [(false, false), (true, false), (false, true)] {
+        let mut stream = stream();
+        let now = Instant::now();
+        for &target in &targets {
+            stream.residency.resident.insert(target);
+            let generation = stream.mark_dirty_exact(target, now);
+            assert!(stream.register_mesh_dependency_mask(
+                target,
+                generation,
+                MeshDependencyMask::new(ao, liquid),
+            ));
+        }
+        stream.mesh.mesh_jobs.pending.clear();
+        stream.mark_inline_changed_sources(sources.clone(), [], &BTreeSet::new(), now);
+        let expected = targets
+            .iter()
+            .copied()
+            .filter(|&target| {
+                ao || sources.iter().any(|source| {
+                    source.mesh_dependents().any(|key| key == target)
+                        || (liquid && source.liquid_mesh_dependents().any(|key| key == target))
+                })
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            stream
+                .mesh
+                .mesh_jobs
+                .pending
+                .keys()
+                .copied()
+                .collect::<BTreeSet<_>>(),
+            expected
+        );
+    }
 }
 
 #[test]

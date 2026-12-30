@@ -1,5 +1,6 @@
 //! Bounded owner-only actor coverage, using the scene's exact meshes, poses and cutouts.
 
+pub(crate) mod hand;
 use super::*;
 use bevy::render::render_resource::BufferInitDescriptor;
 use bevy::{
@@ -16,6 +17,7 @@ use bevy::{
 use mod_api::drawing::{
     DrawingHandle, MAX_MASK_ATTACHMENT_BYTES, MAX_MASK_VERTICES, MaskDepth, MaskEntity,
 };
+use mod_render::masks::Subjects;
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
@@ -147,10 +149,15 @@ pub(crate) struct MaskTarget {
     /// The placement with the companion depth the dissolve-colour pass samples.
     dissolve_binding: Option<BindGroup>,
     placement: Buffer,
+    uploaded_placement: [f32; 4],
     placement_binding: BindGroup,
     draws: Vec<Vec<(crate::actor::gpu::ActorDrawSpan, CachedRenderPipelineId)>>,
+    subjects: Subjects,
+    remaining_vertices: u64,
     frame_generation: u64,
     ready: bool,
+    /// Whether a selected actor cannot draw yet. A first-person draw still publishes without it.
+    actors_pending: bool,
     encoded: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ledger: Option<mod_render::GpuLedger>,
     _allocation: mod_render::GpuAllocation<()>,
@@ -180,6 +187,7 @@ impl MaskTarget {
                 dimension: TextureDimension::D2,
                 format: FORMAT,
                 usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
         };
@@ -196,6 +204,7 @@ impl MaskTarget {
                         dimension: TextureDimension::D2,
                         format: CORE_3D_DEPTH_FORMAT,
                         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                        texture_binding_view_dimension: None,
                         view_formats: &[],
                     }),
                 )
@@ -226,10 +235,14 @@ impl MaskTarget {
             dissolve_view: dissolve.create_view(&default()),
             dissolve_binding: None,
             placement,
+            uploaded_placement: [0.0; 4],
             placement_binding,
             draws: Vec::new(),
+            subjects: Subjects::default(),
+            remaining_vertices: 0,
             frame_generation: 0,
             ready: false,
+            actors_pending: false,
             encoded: Default::default(),
             ledger: ledger.cloned(),
             _allocation: allocation,
@@ -241,6 +254,12 @@ impl MaskTarget {
         self._allocation.clone()
     }
 
+    /// Whether anything can publish. Only a frame without a native first-person draw or selected
+    /// actors is known to be empty; one that cannot draw yet leaves the mask missing.
+    fn part_ready(&self, captured: bool, replayed: bool) -> bool {
+        replayed || !self.actors_pending && (!captured || !self.draws.is_empty())
+    }
+
     /// Reallocates on physical size or sample-count changes, never by logical UI dimensions.
     fn matches(&self, depth: &ViewDepthStencilTexture) -> bool {
         self.texture.size() == depth.texture().size()
@@ -250,6 +269,8 @@ impl MaskTarget {
 
 #[derive(Resource)]
 pub(crate) struct MaskGpu {
+    hands: hand::Views,
+    hand_pipelines: hand::Pipelines,
     variants: Variants<RenderPipeline, MaskSpecializer>,
     pub(crate) targets: HashMap<(Entity, DrawingHandle), MaskTarget>,
     pub(crate) attachment_bytes: u64,
@@ -262,6 +283,8 @@ impl FromWorld for MaskGpu {
         let descriptor =
             actor_pipeline_descriptor(world.resource::<ActorPipeline>().bind_group_layout.clone());
         Self {
+            hands: default(),
+            hand_pipelines: default(),
             variants: Variants::new(MaskSpecializer, descriptor),
             targets: HashMap::new(),
             attachment_bytes: 0,
@@ -296,7 +319,8 @@ pub(super) fn install(app: &mut SubApp) {
     )
     .add_systems(
         Render,
-        prepare
+        (prepare, hand::warm)
+            .chain()
             .run_if(masks_due)
             .in_set(RenderSystems::PrepareBindGroups)
             .after(prepare_actor_bind_group),
@@ -359,6 +383,7 @@ fn compatible(a: &mod_render::masks::Mask, b: &mod_render::masks::Mask) -> bool 
     a.session.connection == b.session.connection
         && a.session.dimension == b.session.dimension
         && a.depth == b.depth
+        && a.subjects == b.subjects
         && a.entities == b.entities
         && a.position == b.position
 }
@@ -393,6 +418,9 @@ fn selection(
     mask: &mod_render::masks::Mask,
     gpu: &ActorGpu,
 ) -> Option<Vec<crate::actor::gpu::ActorDrawSpan>> {
+    if mask.entities.is_empty() {
+        return Some(Vec::new());
+    }
     if gpu.instance_count == 0 {
         return None;
     }
@@ -452,16 +480,17 @@ pub(crate) fn prepare(
     scene: Option<Res<render_scene::ModRenderScene>>,
     gpu: Option<Res<ActorGpu>>,
     mut masks: ResMut<MaskGpu>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     views: Query<(Entity, &Msaa, &ViewDepthStencilTexture)>,
 ) {
+    masks.hands.clear();
+    let device = &*uploads.device;
     let mut retired = Vec::new();
     let (Some(scene), Some(gpu)) = (scene, gpu) else {
         let old = std::mem::take(&mut masks.targets);
         if !old.is_empty() {
-            crate::device_poll::on_frame_complete(&queue, move || drop(old));
+            crate::device_poll::on_frame_complete(&uploads.queue, move || drop(old));
         }
         masks.attachment_bytes = 0;
         return;
@@ -469,7 +498,9 @@ pub(crate) fn prepare(
     let active: Vec<_> = scene
         .masks
         .iter()
-        .filter(|mask| mask.authorized() && !mask.entities.is_empty())
+        .filter(|mask| {
+            mask.authorized() && (!mask.entities.is_empty() || mask.subjects != Subjects::default())
+        })
         .collect();
     let costs = views
         .iter()
@@ -539,7 +570,7 @@ pub(crate) fn prepare(
                     retired.push(old);
                 }
                 let Some(target) = MaskTarget::new(
-                    &device,
+                    device,
                     &cache,
                     depth,
                     mod_render::GpuReservation::ledger_for(
@@ -553,11 +584,14 @@ pub(crate) fn prepare(
             }
             let spans = selection(mask, &gpu);
             let mut draws = BTreeMap::<_, Vec<_>>::new();
-            let mut ready = spans.is_some();
+            let named = mask.subjects != Subjects::default();
+            // Over budget skips the whole mask, but undrawn actors leave a named subject alone.
+            let admitted = spans.is_some() || named && gpu.instance_count == 0;
+            let mut actors_ready = spans.is_some();
             for span in spans.into_iter().flatten() {
                 let actor = ActorPipelineKey {
                     msaa: *msaa,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     material: span.material,
                     raster: span.raster,
                 };
@@ -568,11 +602,11 @@ pub(crate) fn prepare(
                         depth: mask.depth,
                     },
                 ) else {
-                    ready = false;
+                    actors_ready = false;
                     continue;
                 };
-                ready &= cache.get_render_pipeline(id).is_some();
-                ready &=
+                actors_ready &= cache.get_render_pipeline(id).is_some();
+                actors_ready &=
                     (span.page == 0 || gpu.artwork_current) && gpu.bind_groups(span.page).is_some();
                 let kind = span.material & assets::EntityRenderMaterialState::KIND_MASK;
                 let companion = dissolve_depth(span.material)
@@ -583,12 +617,27 @@ pub(crate) fn prepare(
                 });
                 draws.entry(owner).or_default().push((span, id));
             }
+            if named && admitted {
+                masks.hands.entry(entity).or_default();
+            }
             let target = masks.targets.get_mut(&key).unwrap();
+            target.subjects = mask.subjects;
+            if named {
+                target.remaining_vertices = MAX_MASK_VERTICES
+                    - draws
+                        .values()
+                        .flatten()
+                        .map(|(span, _)| u64::from(span.vertex_count))
+                        .sum::<u64>();
+            }
             let displacement = displacement(mask, &gpu);
-            queue.write_buffer(&target.placement, 0, bytemuck::cast_slice(&displacement));
+            if bytemuck::bytes_of(&target.uploaded_placement) != bytemuck::bytes_of(&displacement) {
+                uploads.write(&target.placement, 0, bytemuck::bytes_of(&displacement));
+                target.uploaded_placement = displacement;
+            }
             if target.dissolve_binding.is_none() {
                 target.dissolve_binding =
-                    gpu_allocation::checked(&device, "mask dissolve binding", 0, || {
+                    gpu_allocation::checked(device, "mask dissolve binding", 0, || {
                         device.create_bind_group(
                             "mask dissolve binding",
                             &cache.get_bind_group_layout(&mask_layout(Some(msaa.samples() > 1))),
@@ -605,9 +654,14 @@ pub(crate) fn prepare(
                         )
                     });
             }
-            target.draws = draws.into_values().collect();
-            ready &= target.dissolve_binding.is_some();
-            target.ready = ready;
+            actors_ready &= target.dissolve_binding.is_some();
+            target.actors_pending = !actors_ready;
+            target.ready = admitted && (named || actors_ready);
+            target.draws = if actors_ready {
+                draws.into_values().collect()
+            } else {
+                Vec::new()
+            };
             target
                 .encoded
                 .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -615,7 +669,49 @@ pub(crate) fn prepare(
         }
     }
     if !retired.is_empty() {
-        crate::device_poll::on_frame_complete(&queue, move || drop(retired));
+        crate::device_poll::on_frame_complete(&uploads.queue, move || drop(retired));
+    }
+}
+
+/// Only the last coverage pass publishes the union and retires its MSAA samples.
+fn coverage_ops(first: bool, resolve: bool) -> wgpu::Operations<wgpu::Color> {
+    wgpu::Operations {
+        load: if first {
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+        } else {
+            wgpu::LoadOp::Load
+        },
+        store: if resolve {
+            wgpu::StoreOp::Discard
+        } else {
+            wgpu::StoreOp::Store
+        },
+    }
+}
+
+/// Private depth prepasses never touch this attachment.
+fn coverage_attachment(
+    target: &MaskTarget,
+    index: usize,
+    count: usize,
+) -> RenderPassColorAttachment<'_> {
+    let resolve = index + 1 == count && target.texture.sample_count() > 1;
+    RenderPassColorAttachment {
+        view: &target.render_view,
+        depth_slice: None,
+        resolve_target: resolve.then_some(&target.view),
+        ops: coverage_ops(index == 0, resolve),
+    }
+}
+
+#[test]
+fn coverage_preserves_intermediate_samples_and_single_sample_output() {
+    for first in [true, false] {
+        for resolve in [true, false] {
+            let ops = coverage_ops(first, resolve);
+            assert_eq!(matches!(ops.load, wgpu::LoadOp::Clear(_)), first);
+            assert_eq!(ops.store == wgpu::StoreOp::Discard, resolve);
+        }
     }
 }
 
@@ -645,35 +741,55 @@ fn draw(
         if *owner_view != entity || !drawn.insert(target.view.id()) {
             continue;
         }
-        let attachments = [Some(RenderPassColorAttachment {
-            view: &target.render_view,
-            depth_slice: None,
-            resolve_target: (target.texture.sample_count() > 1).then_some(&target.view),
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                store: wgpu::StoreOp::Store,
-            },
-        })];
-        // Clear the union once; each actor's companion gets independent private depth.
-        drop(context.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("clear owner actor coverage"),
-            color_attachments: &attachments,
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        }));
-        if !target.ready || target.frame_generation != gpu.frame_generation {
-            continue;
-        }
-        let Some(viewport) = crate::render_bounds::camera_viewport(
+        let ready = target.ready && target.frame_generation == gpu.frame_generation;
+        let viewport = crate::render_bounds::camera_viewport(
             camera.viewport.as_ref(),
             resolution,
             crate::render_bounds::extent(&target.render_view),
-        ) else {
+        );
+        let captured = (target.subjects != Subjects::default())
+            .then(|| masks.hands.get(&entity)?.get())
+            .flatten();
+        let ready = ready
+            && captured.is_none_or(|frame| {
+                frame
+                    .vertices()
+                    .is_some_and(|n| n <= target.remaining_vertices)
+            });
+        let hand = captured
+            .filter(|_| ready)
+            .and_then(|frame| frame.replay(cache, &masks.hand_pipelines, target.subjects));
+        // Either part of a mixed mask draws while the other compiles or loads.
+        let ready = ready && target.part_ready(captured.is_some(), hand.is_some());
+        let Some(viewport) = viewport
+            .as_ref()
+            .filter(|_| ready && (!target.draws.is_empty() || hand.is_some()))
+        else {
+            let attachments = [Some(coverage_attachment(target, 0, 1))];
+            drop(context.begin_tracked_render_pass(RenderPassDescriptor {
+                label: Some("clear empty actor coverage"),
+                color_attachments: &attachments,
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            }));
+            if ready && target.draws.is_empty() && viewport.is_some() {
+                target
+                    .encoded
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             continue;
         };
-        for draws in &target.draws {
+        if let Some(replay) = &hand
+            && replay
+                .encode(world, &mut context, target, offset.offset)
+                .is_none()
+        {
+            continue;
+        }
+        let first = usize::from(hand.is_some());
+        for (index, draws) in target.draws.iter().enumerate() {
             let paired = draws.iter().any(|(span, _)| {
                 let kind = span.material & assets::EntityRenderMaterialState::KIND_MASK;
                 dissolve_depth(span.material)
@@ -696,15 +812,11 @@ fn draw(
                     }),
                     stencil_ops: None,
                 };
-                let attachments = [Some(RenderPassColorAttachment {
-                    view: &target.render_view,
-                    depth_slice: None,
-                    resolve_target: (target.texture.sample_count() > 1).then_some(&target.view),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })];
+                let attachments = [Some(coverage_attachment(
+                    target,
+                    index + first,
+                    target.draws.len() + first,
+                ))];
                 let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
                     label: Some(if prepass {
                         "private mask dissolve depth"
@@ -721,7 +833,7 @@ fn draw(
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                pass.set_camera_viewport(&viewport);
+                pass.set_camera_viewport(viewport);
                 pass.set_scissor_rect(
                     viewport.physical_position.x,
                     viewport.physical_position.y,
@@ -748,7 +860,7 @@ fn draw(
                     pass.set_bind_group(0, frame, &[offset.offset]);
                     pass.set_bind_group(2, artwork, &[]);
                     pass.set_bind_group(3, mask, &[]);
-                    pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+                    gpu.draw_model(&mut pass, span);
                 }
             }
         }

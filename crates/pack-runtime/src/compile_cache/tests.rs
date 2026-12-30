@@ -140,3 +140,24 @@ fn invalid_compressed_lengths_and_streams_are_rejected_with_valid_checksums() {
         assert!(cache.load(&[5; 32]).is_none());
     }
 }
+
+#[test]
+fn worker_entries_round_trip_through_the_standalone_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cache = CompileCache::new(dir.path().into(), 1 << 20);
+    cache.schedule = |write| std::thread::spawn(write).join().unwrap();
+    let stack = resource_pack::validate_handoff(Default::default());
+    let original = resource_pack::LayeredPackView::tracked(stack.clone());
+    let output = cache.get_or_compile(&[7; 32], &original, || {
+        original.track_file("textures/missing.png", 200);
+        vec![23_u8; 4096]
+    });
+    let reopened = CompileCache::new(dir.path().into(), 1 << 20);
+    let view = resource_pack::LayeredPackView::tracked(stack);
+    let loaded: Vec<u8> = reopened.get_or_compile(&[7; 32], &view, || panic!("cache miss"));
+    assert_eq!(loaded, output);
+    assert_eq!(
+        view.dependencies().unwrap().snapshot(),
+        original.dependencies().unwrap().snapshot()
+    );
+}

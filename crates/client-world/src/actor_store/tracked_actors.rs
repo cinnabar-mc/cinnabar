@@ -8,6 +8,8 @@ use super::{ActorSnapshot, HashMap};
 pub(super) struct TrackedActors {
     actors: HashMap<u64, ActorSnapshot>,
     revisions: HashMap<u64, u64>,
+    /// A whole-store mutation supersedes every older per-actor stamp in one write.
+    bulk_revision: u64,
 }
 
 /// A process-wide stamp for when the camera frame samples read last changed. Debug output omits
@@ -56,7 +58,9 @@ impl actor_animation::AnimatedActors for TrackedActors {
 impl TrackedActors {
     /// The actor's current presentation revision: equal values mean the snapshot is unchanged.
     pub(super) fn revision(&self, runtime_id: u64) -> Option<u64> {
-        self.revisions.get(&runtime_id).copied()
+        self.revisions
+            .get(&runtime_id)
+            .map(|&stamp| stamp.max(self.bulk_revision))
     }
 
     /// Borrows one actor for mutation, assuming it changes.
@@ -82,6 +86,21 @@ impl TrackedActors {
         Some(result)
     }
 
+    /// Stamp only actors selected for a type-specific update.
+    pub(super) fn matching_mut(
+        &mut self,
+        matches: impl Fn(&ActorSnapshot) -> bool,
+    ) -> impl Iterator<Item = &mut ActorSnapshot> {
+        let revisions = &mut self.revisions;
+        self.actors.iter_mut().filter_map(move |(id, actor)| {
+            if !matches(actor) {
+                return None;
+            }
+            revisions.insert(*id, next_revision());
+            Some(actor)
+        })
+    }
+
     /// Borrows every actor for mutation, assuming each changes.
     pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut ActorSnapshot> {
         self.iter_mut().map(|(_, actor)| actor)
@@ -89,10 +108,7 @@ impl TrackedActors {
 
     /// Borrows every actor for mutation, assuming each changes.
     pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&u64, &mut ActorSnapshot)> {
-        let revision = next_revision();
-        for stamp in self.revisions.values_mut() {
-            *stamp = revision;
-        }
+        self.bulk_revision = next_revision();
         self.actors.iter_mut()
     }
 

@@ -1,12 +1,17 @@
 //! Owner-cell reach for compiled interaction geometry, independent of movement.
 
-use super::super::CollisionRegistry;
+use super::super::{
+    CollisionRegistry, PaletteWorld,
+    bamboo::union_halo,
+    section::{Reach, section_ids},
+};
 use assets::block_shapes::{CompiledBlockShapes, PISTON_DIRECTIONS, SelectionContext};
 
 /// Accumulates admitted selection bounds and possible carried-actor translations.
 #[derive(Debug, Clone, Default)]
 pub(in crate::world) struct SelectionHalo {
     selection: [(i32, i32); 3],
+    pub(in crate::world) displaced: [(i32, i32); 3],
     actor_visual: [(i32, i32); 3],
     moving: bool,
 }
@@ -44,8 +49,17 @@ impl SelectionHalo {
         self.moving |= shapes.selection_context == SelectionContext::MovingBlock;
     }
 
+    /// Includes offset pick owners in the selection and lenient diagnostic ranges.
+    pub(in crate::world) fn with_displacement(
+        &self,
+        collision: [(i32, i32); 3],
+    ) -> [(i32, i32); 3] {
+        union_halo(collision, self.displaced)
+    }
+
     /// Unions selection owner reach with movement and any registered moving-actor reach.
     pub(in crate::world) fn combined(&self, collision: [(i32, i32); 3]) -> [(i32, i32); 3] {
+        let collision = self.with_displacement(collision);
         std::array::from_fn(|axis| {
             let mut range = (
                 collision[axis].0.min(self.selection[axis].0),
@@ -72,5 +86,42 @@ impl CollisionRegistry {
     /// Covers every owner whose movement or admitted selection geometry can meet a ray cell.
     pub(in crate::world) fn selection_ray_halo(&self) -> [(i32, i32); 3] {
         self.selection_halo.combined(self.collision_halo)
+    }
+}
+
+impl PaletteWorld<'_> {
+    /// Contextual geometry may read neighbours or actor owners even when its boxes miss.
+    pub(in crate::world) fn selection_reach(
+        &self,
+        blocks: Option<&world::SubChunk>,
+        overlays: bool,
+    ) -> Option<Reach> {
+        if overlays {
+            return None;
+        }
+        let mut reach = Reach::default();
+        for id in section_ids(blocks, self.registry.air_runtime_id) {
+            let block = self.registry.physics(id)?;
+            if block.door.is_some()
+                || block.selection_context != SelectionContext::Static
+                || block.outline_context != assets::block_shapes::OutlineContext::Static
+            {
+                return None;
+            }
+            let shapes = block.pick_shapes.as_deref().unwrap_or(&block.shapes);
+            for shape in shapes.iter().chain(block.outline.iter()) {
+                for axis in 0..3 {
+                    // Only cell-local boxes with sub-block offsets fit a one-cell mask.
+                    if shape.min[axis] < 0.0 || shape.max[axis] > 1.0 {
+                        return None;
+                    }
+                    if let Some((offset, origin)) = block.random_offset {
+                        let [low, high] = offset.axes[axis].range;
+                        reach.include(axis, high > origin[axis], low < origin[axis]);
+                    }
+                }
+            }
+        }
+        Some(reach)
     }
 }

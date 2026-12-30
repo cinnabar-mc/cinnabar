@@ -6,8 +6,8 @@ use bevy::{
         mouse::MouseButtonInput,
         touch::TouchInput,
     },
+    math::Vec2,
     prelude::{App, Entity, IntoScheduleConfigs, ResMut, Resource, Update},
-    window::CursorMoved,
 };
 
 #[derive(Resource, Default)]
@@ -33,6 +33,69 @@ fn app() -> App {
 
 fn runs(app: &App) -> u32 {
     app.world().resource::<Runs>().0
+}
+
+/// A hidden menu settles, but an input edge or a newly opened screen may never wait for a tick.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_quiet_menu_wakes_immediately_for_keys_clicks_and_screens() {
+    if launcher::TOUCH_PRIMARY {
+        return;
+    }
+    use crate::{menu::MenuRuntime, ui_resources::UiRuntimeResource};
+    let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<Touches>()
+        .init_resource::<Runs>()
+        .add_message::<KeyboardInput>()
+        .add_message::<KeyboardFocusLost>()
+        .insert_resource(MenuRuntime::new(false, 2, "Test".into()))
+        .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
+        .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+            1,
+        )))
+        .add_systems(Update, count.run_if(menu_input_due));
+    app.world_mut().spawn((
+        Window {
+            focused: true,
+            ..Default::default()
+        },
+        PrimaryWindow,
+    ));
+    for _ in 0..4 {
+        app.update();
+    }
+    let before = runs(&app);
+    app.update();
+    assert_eq!(runs(&app), before);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyE);
+    app.update();
+    assert_eq!(runs(&app), before + 1);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    app.update();
+    app.update();
+    let before = runs(&app);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    assert_eq!(runs(&app), before + 1);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+    app.update();
+    app.update();
+    let before = runs(&app);
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .set_visible(true);
+    app.update();
+    assert_eq!(runs(&app), before + 1);
 }
 
 /// Readers skip a frame without input and run on every frame that carries some.
@@ -198,11 +261,10 @@ fn key(key_code: KeyCode) -> WindowEvent {
     })
 }
 
-fn moved(delta: Vec2) -> WindowEvent {
-    WindowEvent::CursorMoved(CursorMoved {
+fn moved(position: Vec2) -> WindowEvent {
+    WindowEvent::CursorMoved(RawCursorMoved {
         window: Entity::PLACEHOLDER,
-        position: Vec2::ONE,
-        delta: Some(delta),
+        physical_position: position.as_dvec2(),
     })
 }
 
@@ -210,7 +272,10 @@ fn moved(delta: Vec2) -> WindowEvent {
 #[test]
 fn a_screen_keeps_the_mode_until_another_device_is_used() {
     let (mut app, pad) = screen_app();
-    assert_eq!(after(&mut app, None), InputMode::KeyboardMouse);
+    assert_eq!(
+        after(&mut app, Some(moved(Vec2::ZERO))),
+        InputMode::KeyboardMouse
+    );
 
     let press = |app: &mut App, down: bool| {
         let mut pad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();

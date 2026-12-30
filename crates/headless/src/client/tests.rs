@@ -10,14 +10,20 @@ use client_session::{NetworkControlEvent, NetworkHandle};
 use developer_control::{protocol::Condition, server::Reply};
 use protocol::TextKind;
 
-/// A session in a loaded world that the server has just sent to `host`.
+/// A session in a loaded world that a remote server has just sent to `host`.
 fn transferring_to(host: &str) -> Result<Session> {
+    transferring(host, false)
+}
+
+/// [`transferring_to`], with the core's finding whether both servers are on this machine.
+fn transferring(host: &str, loopback: bool) -> Result<Session> {
     let (network, controls) = NetworkHandle::stub_with_control_sender();
     controls
         .try_send(NetworkControlEvent::Transferred {
             target: SessionTransferTarget {
                 host: host.to_owned(),
                 port: 19134,
+                loopback,
             },
             decode_error_count: 0,
         })
@@ -114,27 +120,33 @@ fn unknown_servers_are_trusted_only_on_this_machine() -> Result<()> {
     Ok(())
 }
 
-/// A followed transfer keeps the process but nothing the old server sent.
+/// A followed transfer keeps the process but nothing the old server sent, and skips the key check
+/// only between two servers on this machine.
 #[test]
 fn a_server_transfer_starts_a_clean_session_on_the_same_core() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let mut client = Client::new(root.path().to_owned(), stand_in);
-    client.command(connect("127.0.0.1:19132"))?;
-    let core = client.core.id();
-    client.session = Some(transferring_to("localhost")?);
-    assert!(client.command(Command::State)?["ignored_events"].is_object());
+    use bridge::contract::{NETHERNET_SIGNALING_HTTP, NETHERNET_TARGET_PREFIX};
 
-    client.advance();
-    let state = client.command(Command::State)?;
-    assert_eq!(state["session_active"], true);
-    assert_eq!(state["in_world"], false);
-    assert!(state["ignored_events"].is_null());
-    assert_eq!(client.generation(), 2);
-    assert_eq!(client.core.id(), core);
-    assert_eq!(
-        requests(client.core.core_mut()),
-        ["127.0.0.1:19132", LEAVING, "127.0.0.1:19134"]
-    );
+    let checked = format!("{NETHERNET_TARGET_PREFIX}{NETHERNET_SIGNALING_HTTP}/127.0.0.1:19134");
+    for (loopback, target) in [(false, checked.as_str()), (true, "127.0.0.1:19134")] {
+        let root = tempfile::tempdir()?;
+        let mut client = Client::new(root.path().to_owned(), stand_in);
+        client.command(connect("127.0.0.1:19132"))?;
+        let core = client.core.id();
+        client.session = Some(transferring("localhost", loopback)?);
+        assert!(client.command(Command::State)?["ignored_events"].is_object());
+
+        client.advance();
+        let state = client.command(Command::State)?;
+        assert_eq!(state["session_active"], true);
+        assert_eq!(state["in_world"], false);
+        assert!(state["ignored_events"].is_null());
+        assert_eq!(client.generation(), 2);
+        assert_eq!(client.core.id(), core);
+        assert_eq!(
+            requests(client.core.core_mut()),
+            ["127.0.0.1:19132", LEAVING, target]
+        );
+    }
     Ok(())
 }
 
@@ -181,6 +193,7 @@ fn joining(mode: NetworkIdMode) -> Result<(Session, impl Sized)> {
             hud_rules: Default::default(),
             death_rules: Default::default(),
             crafting_rules: Default::default(),
+            offhand_parity: false,
             packs: 0,
             terrain_before_spawn: true,
             level_identity: None,

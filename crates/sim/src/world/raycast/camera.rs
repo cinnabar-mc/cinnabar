@@ -1,12 +1,11 @@
 //! Borrowed visibility queries share interaction geometry without allocating hit provenance.
 
 use super::{
-    super::section::SectionCache, Candidate, FloatRay, TraversalState, candidate_precedes,
-    checked_offset, crossing_order, ray_box, ray_union_box, validate_ray,
+    super::section::BlockLayers, Candidate, FloatRay, InspectedCells, RayReads, TraversalState,
+    candidate_precedes, crossing_order, ray_box, ray_union_box, validate_ray,
 };
 use crate::{Aabb, PaletteWorld, Vec3, WorldQueryError};
 use std::borrow::Cow;
-use world::SubChunkKey;
 
 mod aim;
 
@@ -25,7 +24,7 @@ pub struct CameraBlockHit {
 }
 
 impl PaletteWorld<'_> {
-    /// Finds a selection-shape intercept with no heap allocation or retained chunk revisions.
+    /// Finds a selection-shape intercept without retaining chunk revisions.
     pub fn camera_visibility_ray(
         &self,
         origin: Vec3,
@@ -38,35 +37,33 @@ impl PaletteWorld<'_> {
         let mut state = TraversalState::new(origin, direction, max_distance)?;
         let mut best = None;
         let mut bounds = Aabb::new(Vec3::ZERO, Vec3::ZERO);
-        let mut section = SectionCache::default();
+        let ray = state.ray;
+        let mut reads = RayReads::camera();
+        let mut inspected = InspectedCells::new(ray, self.registry.selection_ray_halo());
+        let mut inspect = |cell, best: &mut Option<Candidate>| {
+            inspected.visit(self, &mut reads, cell, [0; 3], |block, section, _| {
+                if let Some(chunk) = section.blocks.filter(|chunk| !chunk.storages().is_empty()) {
+                    for id in
+                        BlockLayers::new(Some(chunk), block, self.registry.air_runtime_id).iter()
+                    {
+                        self.inspect_camera_block(block, id, ray, direction, best, &mut bounds)?;
+                    }
+                }
+                Ok(())
+            })
+        };
         loop {
-            self.inspect_camera_halo(
-                state.cell,
-                origin,
-                direction,
-                max_distance,
-                &mut best,
-                &mut bounds,
-                &mut section,
-            )?;
+            inspect(state.cell, &mut best)?;
             let next = state.next_crossing();
             if best
                 .as_ref()
-                .is_some_and(|hit: &Candidate| crossing_order(hit.fraction, next).is_lt())
+                .is_some_and(|hit| crossing_order(hit.fraction, next).is_lt())
                 || next > 1.0
             {
                 break;
             }
             for cell in state.advance(next)? {
-                self.inspect_camera_halo(
-                    cell,
-                    origin,
-                    direction,
-                    max_distance,
-                    &mut best,
-                    &mut bounds,
-                    &mut section,
-                )?;
+                inspect(cell, &mut best)?;
             }
         }
         Ok(best.map(|hit| CameraBlockHit {
@@ -80,63 +77,13 @@ impl PaletteWorld<'_> {
         }))
     }
 
-    /// Inspects borrowed palette layers, including selection boxes extending into adjacent cells.
-    #[allow(clippy::too_many_arguments)]
-    fn inspect_camera_halo(
-        &self,
-        cell: [i32; 3],
-        origin: Vec3,
-        direction: Vec3,
-        distance: f64,
-        best: &mut Option<Candidate>,
-        bounds: &mut Aabb,
-        section: &mut SectionCache,
-    ) -> Result<(), WorldQueryError> {
-        let halo = self.registry.selection_ray_halo();
-        for x in halo[0].0..=halo[0].1 {
-            for y in halo[1].0..=halo[1].1 {
-                for z in halo[2].0..=halo[2].1 {
-                    let block = checked_offset(cell, [x, y, z])?;
-                    let key = SubChunkKey::new(
-                        self.dimension,
-                        block[0] >> 4,
-                        block[1] >> 4,
-                        block[2] >> 4,
-                    );
-                    let Some(loaded) = section.get(self, key) else {
-                        return Err(WorldQueryError::UnloadedChunk(key.chunk()));
-                    };
-                    let Some(chunk) = loaded else {
-                        continue;
-                    };
-                    for layer in 0..chunk.storages().len() {
-                        let id = chunk
-                            .runtime_id(
-                                layer,
-                                block[0].rem_euclid(16) as u8,
-                                block[1].rem_euclid(16) as u8,
-                                block[2].rem_euclid(16) as u8,
-                            )
-                            .expect("validated palette storage resolves every local coordinate");
-                        self.inspect_camera_block(
-                            block, id, origin, direction, distance, best, bounds,
-                        )?;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Tests registry shapes and the current paired-door plane using stack storage.
-    #[allow(clippy::too_many_arguments)]
+    /// Tests the current paired-door plane or the registered selection shapes.
     fn inspect_camera_block(
         &self,
         block: [i32; 3],
         runtime_id: u32,
-        origin: Vec3,
+        ray: FloatRay,
         direction: Vec3,
-        max_distance: f64,
         best: &mut Option<Candidate>,
         bounds: &mut Aabb,
     ) -> Result<(), WorldQueryError> {
@@ -166,7 +113,7 @@ impl PaletteWorld<'_> {
             f64::from(block[1]),
             f64::from(block[2]),
         );
-        let ray = FloatRay::new(origin, direction, max_distance);
+        let shape_offset = physics.shape_offset(block);
         for (shape_index, &shape) in shapes.iter().enumerate() {
             if shape.min.x == shape.max.x
                 || shape.min.y == shape.max.y
@@ -174,9 +121,9 @@ impl PaletteWorld<'_> {
             {
                 continue;
             }
-            let shape = shape.translated(physics.shape_offset(block));
+            let shape = shape.translated(shape_offset);
             let Some((fraction, distance, face, point)) =
-                ray_union_box(ray, direction, shape, &shapes, physics.shape_offset(block))
+                ray_union_box(ray, direction, shape, &shapes, shape_offset)
             else {
                 continue;
             };

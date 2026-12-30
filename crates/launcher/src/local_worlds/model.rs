@@ -1,12 +1,12 @@
 use super::world::{
-    Difficulty, Generator, NewWorld, Prefs, Setup, SetupState, UnavailableReason, World,
+    BdsStatus, Difficulty, Generator, NewWorld, Prefs, Setup, SetupState, UnavailableReason, World,
     WorldStatus, WorldUpdate,
 };
 use bridge::{Backend, GameMode, WorldState};
 use std::path::PathBuf;
 
 use super::form::{CreateForm, EditForm, validate_name};
-use super::packs::{PackKind, PackState, StagedPack, WorldPacks};
+use super::packs::{PackKind, PackState, StagedPack, SubpackSelection, WorldPacks};
 use super::progress::{self, Progress};
 use super::prompt::{DOCKER_URL, Prompt, PromptButton, PromptFor, PromptKind};
 use super::tab::Tab;
@@ -48,6 +48,7 @@ pub enum Input {
     SelectTab(Tab),
     SetName(String),
     SetSeed(String),
+    SetBackend(Backend),
     /// Game mode of the create or edit form, whichever is up.
     SetGameMode(GameMode),
     SetDifficulty(Difficulty),
@@ -80,8 +81,8 @@ pub enum Input {
     RemovePack(PackKind, usize),
     /// Moves the pack at this index one place toward the front (`true`) or back of its list.
     MovePack(PackKind, usize, bool),
-    /// Copies the pack at this index, which the edited world lists without holding, from the
-    /// Bedrock game's pack folders.
+    CycleSubpack(PackKind, usize),
+    /// Copies the missing pack at this index from Bedrock's pack folders.
     FindPack(PackKind, usize),
     /// Cancels the current screen; while opening it also closes the world.
     Back,
@@ -107,8 +108,7 @@ pub enum Effect {
     },
     /// Reads the packs of a saved world.
     LoadPacks(String),
-    /// Asks for a pack file and checks it for the world being created, as the Create form of the
-    /// given generation.
+    /// Picks and checks a pack for this generation of the Create form.
     StagePack(PackKind, u64),
     /// Asks for a pack file and adds it to the front of the world's list of this kind.
     AddPack {
@@ -134,6 +134,11 @@ pub enum Effect {
         kind: PackKind,
         pack: String,
         to: usize,
+    },
+    SelectSubpack {
+        id: String,
+        kind: PackKind,
+        selection: SubpackSelection,
     },
     Open(String),
     /// Reads the open world's status once it changes, or after a short wait.
@@ -161,6 +166,7 @@ pub enum Effect {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Event {
     Listed(Vec<World>),
+    ListFailed(String),
     Created(World),
     Deleted(String),
     Updated(World),
@@ -185,14 +191,13 @@ pub enum Event {
         id: String,
         message: String,
     },
-    /// The pack file chosen for the new world, or `None` when the dialog was cancelled, for the
-    /// Create form of the given generation.
+    /// The chosen pack for this Create form generation, or `None` on cancellation.
     PackStaged(u64, Option<StagedPack>),
     /// A pack file chosen for the new world of the given Create form was refused.
     PackStageFailed(u64, String),
     Status(WorldStatus),
-    Prefs(Prefs, WorldStatus),
-    EulaRequired,
+    Prefs(Prefs, BdsStatus),
+    EulaRequired(String),
     EulaAccepted,
     /// Where an export was saved, or `None` when the dialog was cancelled.
     Exported(Option<PathBuf>),
@@ -206,14 +211,6 @@ pub enum Event {
 }
 
 pub const EULA_URL: &str = "https://www.minecraft.net/eula";
-
-/// What a Docker modal or EULA gate resumes once cleared.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Pending {
-    Create,
-    SubmitCreate,
-    Play,
-}
 
 /// State of the world-management screens; pure, so it runs without a window or core.
 #[derive(Debug, Default)]
@@ -233,11 +230,13 @@ pub struct WorldsMenu {
     ready: Option<String>,
     error: Option<String>,
     busy: bool,
+    /// Only an explicit refresh holds input. Leaving also refreshes the list.
+    listing: bool,
     /// A submitted disk mutation still owns the busy state after navigation.
     mutation_pending: bool,
     setup: Option<Setup>,
     unavailable: Option<UnavailableReason>,
-    pending: Option<Pending>,
+    pending: Option<PromptFor>,
     /// A Docker probe is in flight behind the modal, which offers only Cancel meanwhile.
     checking: bool,
     eula_for: Option<String>,
@@ -284,7 +283,7 @@ impl WorldsMenu {
             error: self.error.clone(),
             prompt: self.prompt(),
             progress: self.progress(),
-            busy: self.busy,
+            busy: self.busy(),
             bds_can_run: self.bds_can_run(),
             bds_unavailable: self.unavailable,
             exported: self.exported.clone(),
@@ -305,9 +304,9 @@ impl WorldsMenu {
         self.error.as_deref()
     }
 
-    /// True while a request is in flight; the UI should disable its buttons.
+    /// Blocks new requests until the worker replies or the caller takes the pending join.
     pub fn busy(&self) -> bool {
-        self.busy
+        self.busy || self.listing || self.ready.is_some()
     }
 
     /// Takes the id of a world that finished opening; the caller then joins the session endpoint.
@@ -350,11 +349,10 @@ impl WorldsMenu {
         Some(progress::progress(self.opening_status.as_ref(), name))
     }
 
-    /// False once the dedicated server is reported unable to run here.
+    /// Whether this machine can run BDS.
     pub fn bds_can_run(&self) -> bool {
-        self.setup
-            .as_ref()
-            .is_none_or(|setup| setup.state != SetupState::Unsupported)
+        let state = self.setup.as_ref().map(|setup| setup.state);
+        state != Some(SetupState::Unsupported)
     }
 
     /// The Docker modal, while [`Screen::BackendPrompt`] is up.
@@ -362,14 +360,9 @@ impl WorldsMenu {
         if self.screen != Screen::BackendPrompt {
             return None;
         }
-        let blocking = match self.pending? {
-            Pending::Create => return None,
-            Pending::SubmitCreate => PromptFor::CreateBds,
-            Pending::Play => PromptFor::Play,
-        };
         Some(Prompt {
             kind: self.prompt_kind()?,
-            blocking,
+            blocking: self.pending?,
         })
     }
 
@@ -384,24 +377,21 @@ impl WorldsMenu {
         }
     }
 
-    fn note_status(&mut self, status: &WorldStatus) {
-        self.unavailable = status.backend_unavailable_reason;
-        if status.setup.is_some() {
-            self.setup.clone_from(&status.setup);
+    /// Updates BDS menu availability even when a Rust BDS world is open.
+    fn note_setup(&mut self, setup: &Option<Setup>, unavailable: Option<UnavailableReason>) {
+        self.unavailable = unavailable;
+        if setup.is_some() {
+            self.setup.clone_from(setup);
         }
     }
 
     /// Runs `pending` now, or parks it behind the Docker modal.
-    fn gate(&mut self, pending: Pending) -> Vec<Effect> {
-        let blocking = match pending {
-            Pending::Create => None,
-            Pending::SubmitCreate => Some(PromptFor::CreateBds),
-            Pending::Play => self
-                .selected()
-                .is_some_and(|w| w.backend == Backend::Bds)
-                .then_some(PromptFor::Play),
+    fn gate(&mut self, pending: PromptFor) -> Vec<Effect> {
+        let backend = match pending {
+            PromptFor::CreateBds => Some(self.create.backend),
+            PromptFor::Play => self.selected().map(|world| world.backend),
         };
-        if blocking.is_some() && self.prompt_kind().is_some() {
+        if backend == Some(Backend::Bds) && self.prompt_kind().is_some() {
             // The verdict may predate installing or starting Docker, so probe again before asking.
             self.pending = Some(pending);
             self.screen = Screen::BackendPrompt;
@@ -418,21 +408,14 @@ impl WorldsMenu {
         }]
     }
 
-    fn proceed(&mut self, pending: Pending) -> Vec<Effect> {
+    fn proceed(&mut self, pending: PromptFor) -> Vec<Effect> {
         self.pending = None;
         match pending {
-            Pending::Create => {
-                self.create = CreateForm::default();
-                self.packs.begin_create();
-                self.option_text.clear();
-                self.tab = Tab::General;
-                self.form_error = None;
-                self.screen = Screen::Create;
-                Vec::new()
-            }
-            Pending::SubmitCreate => match self.create.build() {
+            PromptFor::CreateBds => match self.create.build() {
                 Ok(mut new_world) => {
-                    new_world.packs = self.packs.files();
+                    if self.create.backend == Backend::Bds {
+                        new_world.packs = self.packs.files();
+                    }
                     self.form_error = None;
                     self.busy = true;
                     self.mutation_pending = true;
@@ -445,7 +428,7 @@ impl WorldsMenu {
                     Vec::new()
                 }
             },
-            Pending::Play => {
+            PromptFor::Play => {
                 let Some(id) = self.selected().map(|w| w.id.clone()) else {
                     self.screen = Screen::List;
                     return Vec::new();
@@ -460,7 +443,6 @@ impl WorldsMenu {
         self.in_world.reset();
         self.opening = Some(id.clone());
         self.opening_status = None;
-        self.ready = None;
         self.screen = Screen::Opening;
         vec![Effect::Open(id)]
     }
@@ -489,6 +471,7 @@ impl WorldsMenu {
         self.error = Some(message.into());
         self.screen = Screen::Error;
         self.busy = false;
+        self.listing = false;
     }
 
     pub fn update(&mut self, input: Input) -> Vec<Effect> {
@@ -500,12 +483,12 @@ impl WorldsMenu {
                 .into_iter()
                 .collect();
         }
-        if self.busy && !matches!(input, Input::Back) {
+        if self.busy() && !matches!(input, Input::Back) {
             return Vec::new();
         }
         match input {
             Input::Refresh => {
-                self.busy = true;
+                self.listing = true;
                 vec![Effect::List]
             }
             Input::Select(index) => {
@@ -515,7 +498,13 @@ impl WorldsMenu {
                 Vec::new()
             }
             Input::BeginCreate if matches!(self.screen, Screen::List | Screen::Templates) => {
-                self.gate(Pending::Create)
+                self.create = CreateForm::default();
+                self.packs.begin_create();
+                self.option_text.clear();
+                self.tab = Tab::General;
+                self.form_error = None;
+                self.screen = Screen::Create;
+                Vec::new()
             }
             Input::OpenTemplates if self.screen == Screen::List => {
                 self.screen = Screen::Templates;
@@ -523,6 +512,17 @@ impl WorldsMenu {
             }
             Input::SetName(name) => {
                 self.create.name = name;
+                Vec::new()
+            }
+            Input::SetBackend(backend)
+                if self.screen == Screen::Create
+                    && super::form::CREATE_BACKENDS.contains(&backend) =>
+            {
+                self.create.backend = backend;
+                if !self.view().tab_available(self.tab) {
+                    self.tab = Tab::General;
+                }
+                self.form_error = None;
                 Vec::new()
             }
             Input::SetSeed(seed) => {
@@ -538,10 +538,14 @@ impl WorldsMenu {
             Input::AddPack(_)
             | Input::RemovePack(..)
             | Input::MovePack(..)
+            | Input::CycleSubpack(..)
             | Input::FindPack(..)
-                if matches!(self.screen, Screen::Edit | Screen::Create) =>
+                if matches!(self.screen, Screen::Edit | Screen::Create)
+                    && self.view().tab_available(Tab::ResourcePacks) =>
             {
-                self.pack_request(input)
+                let effect = self.packs.request(input);
+                self.busy |= effect.is_some();
+                effect.into_iter().collect()
             }
             Input::SetGameMode(mode) => {
                 match (&mut self.edit, self.screen) {
@@ -574,7 +578,7 @@ impl WorldsMenu {
             }
             Input::SetOption(id, value)
                 if matches!(self.screen, Screen::Create | Screen::Edit)
-                    && self.view().options_available() =>
+                    && self.view().option_supported(id) =>
             {
                 self.form_error = None;
                 let options = match (&mut self.edit, self.screen) {
@@ -596,7 +600,7 @@ impl WorldsMenu {
             }
             Input::SetOptionText(id, text)
                 if matches!(self.screen, Screen::Create | Screen::Edit)
-                    && self.view().options_available() =>
+                    && self.view().option_supported(id) =>
             {
                 let value = text.parse::<i32>().ok().filter(|value| id.accepts(*value));
                 self.option_text.insert(id, text);
@@ -617,7 +621,7 @@ impl WorldsMenu {
                 if self.refuse_option_text() {
                     return Vec::new();
                 }
-                self.gate(Pending::SubmitCreate)
+                self.gate(PromptFor::CreateBds)
             }
             Input::BeginEdit(index) if self.screen == Screen::List => {
                 if let Some(world) = self.worlds.get(index) {
@@ -661,14 +665,16 @@ impl WorldsMenu {
                 vec![Effect::Delete(id)]
             }
             Input::Play if self.screen == Screen::List && self.selected().is_some() => {
-                self.gate(Pending::Play)
+                self.gate(PromptFor::Play)
             }
             Input::AcceptEula if self.screen == Screen::Eula => {
                 self.busy = true;
                 vec![Effect::AcceptEula]
             }
             Input::OpenEulaLink => vec![Effect::OpenUrl(EULA_URL)],
-            Input::Export if self.screen == Screen::Edit => self.begin_export(),
+            Input::Export if self.screen == Screen::Edit && self.view().export_available() => {
+                self.begin_export()
+            }
             Input::Import if self.screen == Screen::List => self.begin_import(None),
             Input::ImportFiles(files) if self.screen == Screen::List && !files.is_empty() => {
                 self.begin_import(Some(files))
@@ -726,8 +732,10 @@ impl WorldsMenu {
             (Some(edit), Screen::Edit) => (&edit.options, true),
             _ => (&self.create.options, false),
         };
+        let view = self.view();
         let invalid = self.option_text.iter().any(|(&id, text)| {
-            options.editable(id, editing)
+            view.option_supported(id)
+                && options.editable(id, editing)
                 && !text.parse::<i32>().is_ok_and(|value| id.accepts(value))
         });
         if invalid {
@@ -736,20 +744,13 @@ impl WorldsMenu {
         invalid
     }
 
-    /// Runs a pack edit of the edited world, holding the form until the worker answers.
-    fn pack_request(&mut self, input: Input) -> Vec<Effect> {
-        let effect = self.packs.request(input);
-        self.busy |= effect.is_some();
-        effect.into_iter().collect()
-    }
-
     fn back(&mut self) -> Vec<Effect> {
         self.checking = false;
         match self.screen {
             Screen::Edit if self.exporting() => Vec::new(),
             Screen::Edit => {
                 self.after_save = AfterSave::Close;
-                if self.busy {
+                if self.busy() {
                     Vec::new()
                 } else {
                     self.submit_edit()
@@ -773,7 +774,7 @@ impl WorldsMenu {
                 self.screen = Screen::Edit;
                 Vec::new()
             }
-            Screen::BackendPrompt if self.pending == Some(Pending::SubmitCreate) => {
+            Screen::BackendPrompt if self.pending == Some(PromptFor::CreateBds) => {
                 self.pending = None;
                 self.busy = false;
                 self.screen = Screen::Create;
@@ -803,14 +804,13 @@ impl WorldsMenu {
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Listed(worlds) => {
-                let keep = self.selected().map(|w| w.id.clone());
+                let keep = self
+                    .selected()
+                    .and_then(|old| worlds.iter().position(|w| w.id == old.id));
                 self.worlds = worlds;
-                let index = keep
-                    .and_then(|id| self.worlds.iter().position(|w| w.id == id))
-                    .or(Some(0));
-                self.select_clamped(index);
-                self.busy = self.mutation_pending;
-                Vec::new()
+                self.select_clamped(keep.or(Some(0)));
+                self.listing = false;
+                self.packs.retry_load(self.edit.as_ref())
             }
             Event::Created(world) => {
                 let open = self.mutation_pending && self.screen == Screen::Create;
@@ -819,7 +819,7 @@ impl WorldsMenu {
                 self.selected = Some(0);
                 self.busy = false;
                 if open {
-                    self.gate(Pending::Play)
+                    self.gate(PromptFor::Play)
                 } else {
                     Vec::new()
                 }
@@ -877,12 +877,14 @@ impl WorldsMenu {
                 Vec::new()
             }
             Event::Status(status) => {
-                self.note_status(&status);
+                if status.backend != Some(Backend::Unastar) {
+                    self.note_setup(&status.setup, status.backend_unavailable_reason);
+                }
                 self.apply_status(status)
             }
             Event::Prefs(_, status) => {
                 self.checking = false;
-                self.note_status(&status);
+                self.note_setup(&status.setup, status.unavailable);
                 self.busy = self.mutation_pending;
                 // The Docker probe outlives startup; keep reading until it reports a verdict.
                 let detecting = status
@@ -904,12 +906,13 @@ impl WorldsMenu {
                 }
                 effects
             }
-            Event::EulaRequired => {
+            Event::EulaRequired(id) if self.opening.as_ref() == Some(&id) => {
                 self.eula_for = self.opening.take();
                 self.busy = false;
                 self.screen = Screen::Eula;
                 Vec::new()
             }
+            Event::EulaRequired(_) => Vec::new(),
             Event::EulaAccepted => {
                 self.busy = false;
                 match self.eula_for.take() {
@@ -940,7 +943,8 @@ impl WorldsMenu {
                 self.error = Some(message);
                 Vec::new()
             }
-            Event::Failed(message) | Event::FailedPrefs(message) => {
+            Event::ListFailed(_) if !self.listing => Vec::new(),
+            Event::Failed(message) | Event::FailedPrefs(message) | Event::ListFailed(message) => {
                 self.mutation_pending = false;
                 self.after_save = AfterSave::Close;
                 self.opening = None;
@@ -958,6 +962,9 @@ impl WorldsMenu {
             return Vec::new();
         }
         let state = status.state;
+        let backend = status
+            .backend
+            .or_else(|| self.selected().map(|world| world.backend));
         let error = status.error.clone();
         self.opening_status = Some(status);
         match state {
@@ -972,8 +979,10 @@ impl WorldsMenu {
                 self.opening = None;
                 self.opening_status = None;
                 // Docker stopped since it was detected: offer Retry instead of a dead end.
-                if self.unavailable == Some(UnavailableReason::DockerNotRunning) {
-                    self.pending = Some(Pending::Play);
+                if self.unavailable == Some(UnavailableReason::DockerNotRunning)
+                    && backend == Some(Backend::Bds)
+                {
+                    self.pending = Some(PromptFor::Play);
                     self.screen = Screen::BackendPrompt;
                 } else {
                     self.fail(error.unwrap_or_else(|| FALLBACK_ERROR.to_owned()));

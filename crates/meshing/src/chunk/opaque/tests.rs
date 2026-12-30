@@ -176,9 +176,11 @@ fn exposed_faces_match_every_voxels_own_answer_beside_every_kind_of_neighbour() 
                 neighbourhood: &neighbourhood,
             };
             for face in Face::ALL {
+                let expected = shows(&packed, &answers, neighbour, face);
+                let slices = expected.iter().flatten().fold(0, |mask, bits| mask | bits);
                 assert_eq!(
                     exposed_columns(context, face, &masks, &neighbour_facts, &leaves),
-                    shows(&packed, &answers, neighbour, face),
+                    (expected, slices),
                     "section {own_index} {face:?} beside {neighbour_index}"
                 );
             }

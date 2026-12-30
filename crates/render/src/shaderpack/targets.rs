@@ -20,12 +20,17 @@ mod image_clears;
 use std::sync::Arc;
 use wgpu::{Device, TextureFormat, TextureUsages, TextureView};
 
-/// Which float `depthtexN` copies a pack allocates, only where something reads them:
-/// `depthtex0` when there is no geometry depth (`no_draws`) to read instead, `depthtex1`
-/// always (it stands in for `depthtex0` in draws into the geometry depth and the Vanilla
-/// overlay tests against it), `depthtex2` when some program samples it.
-pub(crate) fn float_depths(no_draws: bool, sampled: [bool; 3]) -> [bool; 3] {
-    [no_draws && sampled[0], true, sampled[2]]
+/// Geometry sampling its attached depth reads the opaque float copy instead.
+pub(super) fn float_depths(
+    no_draws: bool,
+    sampled: [bool; 3],
+    attached_reads_depth: bool,
+) -> [bool; 3] {
+    [
+        no_draws && sampled[0],
+        sampled[1] || attached_reads_depth,
+        sampled[2],
+    ]
 }
 
 /// A texture with its default view.
@@ -53,6 +58,7 @@ fn target(
         dimension: wgpu::TextureDimension::D2,
         format,
         usage,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
@@ -163,9 +169,8 @@ impl ViewTargets {
             ));
         }
         let sampled = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
-        let allocated = float_depths(pack.draws.is_empty(), pack.depth_sampled);
         let depth = std::array::from_fn(|i| {
-            allocated[i].then(|| {
+            pack.float_depths[i].then(|| {
                 target(
                     device,
                     &format!("shader pack depthtex{i}"),
@@ -251,6 +256,7 @@ impl ViewTargets {
                         } else {
                             TextureUsages::empty()
                         },
+                    texture_binding_view_dimension: None,
                     view_formats: &[],
                 });
                 let view = texture.create_view(&Default::default());
@@ -270,6 +276,7 @@ impl ViewTargets {
                         dimension: image.dimension(),
                         format: image.format(),
                         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                        texture_binding_view_dimension: None,
                         view_formats: &[],
                     });
                     let view = texture.create_view(&Default::default());
@@ -314,17 +321,29 @@ impl ViewTargets {
             geometry_depth,
             sky,
             screen,
+            image_clears: None,
             images,
-            image_clears: pack
-                .custom_images
-                .iter()
-                .any(|image| image.clear)
-                .then(|| image_clears::ImageClears::new(device)),
             storage,
             snapshots,
             image_snapshots,
             parity: 0,
         }
+    }
+
+    /// Allocate last so optional scratch cannot displace required view resources.
+    pub(super) fn prepare_image_clears(
+        &mut self,
+        device: &Device,
+        images: &[shaderpack::CustomImage],
+    ) -> Result<(), String> {
+        self.image_clears = image_clears::ImageClears::new(
+            device,
+            images
+                .iter()
+                .zip(&self.images)
+                .filter_map(|(image, (texture, _))| image.clear.then_some(texture)),
+        )?;
+        Ok(())
     }
 
     /// Clears only custom images that request per-frame clearing, before any programs run.
@@ -670,6 +689,9 @@ pub(crate) struct ViewBindings {
     pub shadowcomp: Vec<[Groups; 2]>,
     /// Parallel to `PackGpu::draws`; groups follow the atlas through [`Self::bind_draws`].
     pub draws: Vec<DrawBinding>,
+    /// Only this view's geometry and shadow depth are copied through these pipelines.
+    pub depth_copies:
+        bevy::platform::collections::HashMap<(wgpu::RenderPipeline, TextureView), wgpu::BindGroup>,
     /// Per mipmapped buffer and side.
     pub downsample: [Vec<Downsample>; 2],
     /// Per view target format, as `PackGpu::host.present`.
@@ -780,6 +802,7 @@ impl ViewBindings {
             post,
             shadowcomp,
             draws,
+            depth_copies: Default::default(),
             downsample,
             present,
         }
@@ -936,5 +959,29 @@ mod atlas_tests {
             128
         );
         assert!(!binding.update_atlas_size(&block, [256, 128]));
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::float_depths;
+
+    #[test]
+    fn float_copies_follow_explicit_and_attached_depth_reads() {
+        for no_draws in [true, false] {
+            assert_eq!(float_depths(no_draws, [false; 3], false), [false; 3]);
+            assert_eq!(
+                float_depths(no_draws, [false, true, false], false),
+                [false, true, false]
+            );
+            assert_eq!(
+                float_depths(no_draws, [true, false, true], false),
+                [no_draws, false, true]
+            );
+        }
+        assert_eq!(
+            float_depths(false, [true, false, false], true),
+            [false, true, false]
+        );
     }
 }

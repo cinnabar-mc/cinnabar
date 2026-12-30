@@ -16,25 +16,29 @@ pub(super) const SERVICE_JOINS_UNAVAILABLE: &str =
 pub(super) struct ExternalServices {
     intent: Option<AccountIntent>,
     pub(super) preferences_dirty: bool,
-    gui_scale_offset: i8,
+    gui_scale: ui::GuiScaleModifier,
     identity: Option<String>,
 }
 
 impl MenuRuntime {
     /// Selects externally driven services before the first menu frame.
-    pub fn use_external_services(&mut self, servers: Vec<SavedServer>, gui_scale_offset: i8) {
+    pub fn use_external_services(
+        &mut self,
+        servers: Vec<SavedServer>,
+        gui_scale: ui::GuiScaleModifier,
+    ) {
         self.stop_catalog();
         self.account.auth_process = None;
         self.account.auth_attempted = true;
         self.account.auth_restart_requested = false;
         self.external = Some(ExternalServices {
-            gui_scale_offset,
+            gui_scale,
             ..Default::default()
         });
         self.catalog.servers.replace(servers);
+        self.catalog.retain_saved_avatars();
         self.display.gui_scale_preference = None;
-        self.display.gui_scale_offset = gui_scale_offset;
-        self.display.gui_scale_display_offset = gui_scale_offset;
+        self.display.gui_scale = gui_scale;
         self.account.control_auth = Some(AuthState::SignedOut);
         self.show_home();
     }
@@ -105,14 +109,16 @@ impl MenuRuntime {
 
     /// Signals a preference edit. Save the favorites from `settings_snapshot` alongside this pair.
     /// The host reports write failures.
-    pub fn take_external_preferences(&mut self) -> Option<(Vec<SavedServer>, i8)> {
+    pub fn take_external_preferences(
+        &mut self,
+    ) -> Option<(Vec<SavedServer>, ui::GuiScaleModifier)> {
         let external = self.external.as_mut()?;
-        external.preferences_dirty |= external.gui_scale_offset != self.display.gui_scale_offset;
-        external.gui_scale_offset = self.display.gui_scale_offset;
+        external.preferences_dirty |= external.gui_scale != self.display.gui_scale;
+        external.gui_scale = self.display.gui_scale;
         if !std::mem::take(&mut external.preferences_dirty) {
             return None;
         }
-        Some((self.catalog.servers.to_vec(), self.display.gui_scale_offset))
+        Some((self.catalog.servers.to_vec(), self.display.gui_scale))
     }
 
     /// Whether a dialog currently covers the menu screen.
@@ -164,26 +170,22 @@ impl MenuRuntime {
     }
 
     /// Queues addressed joins without a native account cache or helper cleanup barrier.
-    pub(super) fn request_external_connect(&mut self, address: String) {
+    pub(super) fn request_external_connect(&mut self, intent: client_state::JoinIntent) {
         if !matches!(
-            super::target_for(&address),
+            super::target_for(&intent.address),
             bridge::contract::ConnectTarget::Server(_)
         ) {
             self.show_notice(SERVICE_JOINS_UNAVAILABLE);
             return;
         }
-        if address.trim().is_empty() {
+        if intent.address.trim().is_empty() {
             self.show_notice("That server has no address.");
             return;
         }
         bridge::join_profile::JoinProfile::begin();
         self.remember_session_origin();
-        self.remember_retry_target(&address, None, false);
-        self.play.intents.join = Some(client_state::JoinIntent {
-            address,
-            auth_cache: None,
-            local_world: false,
-        });
+        self.remember_retry_target(&intent);
+        self.play.intents.join = Some(intent);
         self.play.disconnect_message = None;
         self.show_connecting();
     }

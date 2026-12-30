@@ -289,8 +289,7 @@ fn a_fresh_compile_returns_before_its_disk_entry_is_written() {
     );
 }
 
-// Deferred writes run in order on one thread, never one thread per join; while one runs and
-// another waits, a third is skipped rather than holding a third pack.
+// One cold join fits on the writer, and only a fourth outstanding write is skipped.
 #[test]
 fn deferred_writes_run_one_at_a_time_on_one_writer() {
     use std::sync::mpsc::channel;
@@ -304,19 +303,23 @@ fn deferred_writes_run_one_at_a_time_on_one_writer() {
             as Box<dyn FnOnce() + Send>
     };
     super::store_in_background(Box::new(move || {
-        started.send(()).unwrap();
+        started.send(std::thread::current().id()).unwrap();
         held.recv().unwrap();
     }));
-    running.recv_timeout(timeout).unwrap();
-    super::store_in_background(report("waiting"));
+    let writer = running.recv_timeout(timeout).unwrap();
+    assert_ne!(writer, std::thread::current().id());
+    super::store_in_background(report("icons"));
+    super::store_in_background(report("entities"));
     super::store_in_background(report("skipped"));
+    assert_eq!(
+        super::PENDING_STORES.load(std::sync::atomic::Ordering::Acquire),
+        super::MAX_PENDING_STORES
+    );
     release.send(()).unwrap();
-    let waiting = runs.recv_timeout(timeout).unwrap();
+    assert_eq!(runs.recv_timeout(timeout).unwrap(), ("icons", writer));
     super::store_in_background(report("later"));
-    let later = runs.recv_timeout(timeout).unwrap();
-    assert_eq!((waiting.0, later.0), ("waiting", "later"));
-    assert_eq!(waiting.1, later.1, "one writer thread");
-    assert_ne!(waiting.1, std::thread::current().id());
+    assert_eq!(runs.recv_timeout(timeout).unwrap(), ("entities", writer));
+    assert_eq!(runs.recv_timeout(timeout).unwrap(), ("later", writer));
 }
 
 // A cancelled join stops its entity compile at the next step and keeps nothing, so a later
@@ -830,4 +833,57 @@ fn disk_entries_stream_large_equipment_rasters_without_staging_copies() {
         "loading {pixels} pixel bytes allocated {} bytes",
         load.bytes
     );
+}
+
+#[test]
+fn attachable_parent_setup_survives_a_disk_hit_with_its_item_condition() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = crate::compile_cache::CompileCache::new(dir.path().into(), 1 << 30);
+    let stack = crate::test_support::stack(&[(
+        "attachables/vest.json",
+        br#"{
+        "format_version":"1.10.0",
+        "minecraft:attachable":{"description":{
+            "identifier":"fixture:player_vest",
+            "item":{"fixture:vest":"query.owner_identifier == 'minecraft:player'"},
+            "materials":{"default":"entity_alphatest"},
+            "textures":{"default":"textures/entity/vest"},
+            "geometry":{"default":"geometry.player.armor.chestplate"},
+            "scripts":{"parent_setup":["variable.hide = 1;", "variable.show = !variable.hide;"]},
+            "render_controllers":["controller.render.vest"]
+        }}
+    }"#,
+    )]);
+    for cached in [false, true] {
+        let view = resource_pack::LayeredPackView::tracked(stack.clone());
+        let pack = super::EntityCache::default()
+            .get_or_compile(
+                inputs(None),
+                &view,
+                Some(&disk),
+                &|| false,
+                |view, vanilla, dir, equipment, fancy, encode, cancelled| {
+                    assert!(!cached, "expected a disk hit");
+                    super::super::compile_encoded(
+                        view, vanilla, dir, equipment, fancy, encode, cancelled,
+                    )
+                },
+            )
+            .flatten()
+            .unwrap();
+        let [setup] = pack.assets.parent_setups() else {
+            panic!("missing vest mapping");
+        };
+        assert_eq!(&*setup.item, "fixture:vest");
+        assert!(setup.condition.is_some());
+        let script = setup.script.as_ref().unwrap();
+        assert_eq!(
+            script
+                .ops
+                .iter()
+                .filter(|op| matches!(op, assets::MolangOp::StoreVariable(_)))
+                .count(),
+            2
+        );
+    }
 }

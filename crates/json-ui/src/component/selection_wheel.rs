@@ -21,7 +21,7 @@ pub struct SelectionWheelMeta {
 }
 
 impl SelectionWheelMeta {
-    pub(crate) fn read(control: &ResolvedControl) -> Self {
+    pub fn read(control: &ResolvedControl) -> Self {
         let slice_count = bound_number(control, "slice_count")
             .filter(|count| *count >= 1.0 && *count <= f64::from(u32::MAX) && count.fract() == 0.0)
             .map_or(1, |count| count as usize);

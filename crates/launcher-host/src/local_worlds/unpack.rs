@@ -227,7 +227,23 @@ pub(super) fn extract_archive(
     limits: &UnpackLimits,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<u64, WorldError> {
-    let (files, dirs) = plan_extraction(root, &mut open_archive(archive, limits.label)?, limits)?;
+    extract_selected(root, archive, limits, cancelled, |_| true)
+}
+
+/// Checks the complete archive but writes only the selected relative paths.
+pub(super) fn extract_selected(
+    root: &Path,
+    archive: &Path,
+    limits: &UnpackLimits,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    select: impl Fn(&Path) -> bool,
+) -> Result<u64, WorldError> {
+    let (files, dirs) = plan_extraction(
+        root,
+        &mut open_archive(archive, limits.label)?,
+        limits,
+        select,
+    )?;
     for dir in &dirs {
         create_private_dir(dir).map_err(|error| failed(error.to_string()))?;
     }
@@ -276,6 +292,7 @@ fn plan_extraction(
     root: &Path,
     zip: &mut ZipArchive<File>,
     limits: &UnpackLimits,
+    select: impl Fn(&Path) -> bool,
 ) -> Result<(Vec<PlannedFile>, BTreeSet<PathBuf>), WorldError> {
     let label = limits.label;
     if zip.len() as u64 > limits.max_entries {
@@ -292,8 +309,11 @@ fn plan_extraction(
         let entry = zip.by_index_raw(index).map_err(|_| corrupt(label))?;
         let name = entry.name().to_owned();
         let target = entry_target(root, &name, label)?;
+        let selected = select(target.strip_prefix(root).map_err(|_| corrupt(label))?);
         if entry.is_dir() {
-            dirs.insert(target);
+            if selected {
+                dirs.insert(target);
+            }
             continue;
         }
         let mode = entry.unix_mode().unwrap_or(0);
@@ -326,6 +346,9 @@ fn plan_extraction(
         if total > limits.max_total_bytes {
             return Err(too_large(label, "unpacks", limits.max_total_bytes));
         }
+        if !selected {
+            continue;
+        }
         if let Some(parent) = target.parent() {
             dirs.insert(parent.to_path_buf());
         }
@@ -351,14 +374,11 @@ fn plan_extraction(
 /// The path of an archive entry under `root`, rejecting names that escape it.
 fn entry_target(root: &Path, name: &str, label: &str) -> Result<PathBuf, WorldError> {
     let unsafe_path = |why: &str| WorldError::Rejected(format!("the {label} entry {name:?} {why}"));
-    let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
-    let absolute = name.starts_with('/')
-        || (cfg!(windows) && (name.starts_with('\\') || name.as_bytes().get(1) == Some(&b':')));
-    if absolute {
+    if name.starts_with(['/', '\\']) || name.as_bytes().get(1) == Some(&b':') {
         return Err(unsafe_path("is absolute"));
     }
     let mut parts: Vec<&str> = Vec::new();
-    for part in name.split(separators) {
+    for part in name.split(['/', '\\']) {
         match part {
             "" | "." => {}
             ".." => {

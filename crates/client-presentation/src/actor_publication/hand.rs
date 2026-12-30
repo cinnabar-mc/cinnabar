@@ -105,6 +105,7 @@ pub(super) fn decorated_item_atlas(
         layer.presentation.submission.input.rig = rig;
         layer.pack_model = false;
         HandItemAtlas {
+            animation: None,
             width: raster.width,
             height: raster.height,
             layers: 1,
@@ -270,8 +271,8 @@ pub(super) struct HandSource {
     pub(super) skins: Vec<ActorRigSubmission>,
     /// Whether a pack leaves an empty hand no arm, which no fallback arm then replaces.
     pub(super) hides_empty_hand: bool,
-    /// An equipped offhand the pack explicitly chose not to draw.
-    pub(super) hidden_offhand: bool,
+    /// Equipped items the pack explicitly chose not to draw.
+    pub(super) hidden_items: [bool; 2],
     pub(super) items: [Option<(FirstPersonItem, HandItemAtlas)>; 2],
     pub(super) maps: maps::MapLayers,
     /// Models and textures a pack's controllers draw on the player besides its skin.
@@ -403,6 +404,21 @@ pub(super) struct HandInputs<'a> {
     pub(super) aspect: f32,
 }
 
+impl HandInputs<'_> {
+    /// Only the acting hand raises food, even if both held stacks are edible.
+    pub(super) fn consumption_for(&self, offhand: bool) -> Option<u32> {
+        self.consume_ticks
+            .filter(|_| self.item_animation.is_some_and(|input| input.off_hand) == offhand)
+    }
+
+    /// Follow the accepted use clock, independently of the main hand's equip transition.
+    pub(super) fn offhand_consume(&self) -> Option<(f32, f32, f32)> {
+        let (elapsed, duration) =
+            local_consume(self.item_animation.as_ref(), self.consumption_for(true))?;
+        Some((elapsed, duration, self.aspect))
+    }
+}
+
 /// Whether the camera alone places everything this hand shows, so no sampled bone reaches a draw.
 /// An ordinary main item also hides the arms, unless it turns out to have no artwork.
 fn draws_in_camera_space(
@@ -448,6 +464,7 @@ pub(super) fn vanilla_hand_source(
         native_pose.apply(&mut inputs);
         rig.held_item_scale = native_pose.held_item_scale;
     }
+    let offhand_consume = inputs.offhand_consume();
     let mut map_inputs = inputs.clone();
     let HandInputs {
         stream,
@@ -467,7 +484,7 @@ pub(super) fn vanilla_hand_source(
     };
     let body_camera =
         bare.then(|| render_model::legacy_combat::legacy_first_person_arm(hand.swing, hand.equip));
-    let mut hidden_offhand = false;
+    let mut hidden_items = [false; 2];
     let mut items = std::array::from_fn(|index| {
         let item = [equipment_input.main.as_ref(), equipment_input.off.as_ref()][index]?;
         if item.identifier.as_ref() == assets::facts::FILLED_MAP_IDENTIFIER {
@@ -479,53 +496,19 @@ pub(super) fn vanilla_hand_source(
             let render_input =
                 attachable_hand_input(equipment_input, owner_equipment, render_input, index == 1);
             let actor = stream.authority().actor(runtime_id)?;
-            let (selected, selected_input) = if index == 0 {
-                if let Some((selected, selected_input)) = main_selection {
-                    (selected, selected_input)
-                } else {
-                    let selected =
-                        equipment.select_held_item(item, actor, &rig, render_input, java_mode);
-                    icon_fallback = selected.uses_icon_fallback();
-                    if icon_fallback {
-                        return equipment.first_person_item_icon_with_use(
-                            &presentation.submission,
-                            item,
-                            hand,
-                            profile,
-                            render_input,
-                        );
-                    }
-                    let layer = equipment.first_person_selected_attachable(
-                        &presentation.submission,
-                        item,
-                        &selected,
-                        actor,
-                        &rig,
-                        render_input,
-                        None,
-                    );
-                    return layer.ok();
-                }
+            let selection;
+            let (selected, selected_input) = if let Some(retained) =
+                main_selection.filter(|_| index == 0)
+            {
+                retained
             } else {
-                let selected =
-                    equipment.select_held_item(item, actor, &rig, render_input, java_mode);
-                icon_fallback = selected.uses_icon_fallback();
-                if icon_fallback {
-                    return equipment.first_person_offhand_icon(&presentation.submission, item);
-                }
-                let layer = equipment.first_person_selected_attachable(
-                    &presentation.submission,
-                    item,
-                    &selected,
-                    actor,
-                    &rig,
-                    render_input,
-                    None,
-                );
-                hidden_offhand = matches!(layer, Err(Undrawn::Hidden));
-                return layer.ok();
+                selection = equipment.select_held_item(item, actor, &rig, render_input, java_mode);
+                (&selection, render_input)
             };
             icon_fallback = selected.uses_icon_fallback();
+            if icon_fallback {
+                return None;
+            }
             let layer = equipment.first_person_selected_attachable(
                 &presentation.submission,
                 item,
@@ -535,9 +518,10 @@ pub(super) fn vanilla_hand_source(
                 selected_input,
                 None,
             );
+            hidden_items[index] = matches!(layer, Err(Undrawn::Hidden));
             layer.ok()
         });
-        if hidden_offhand {
+        if hidden_items[index] {
             return None;
         }
         let mut layer = modern.or_else(|| {
@@ -591,10 +575,14 @@ pub(super) fn vanilla_hand_source(
                             }),
                     )
                 }
-            } else if icon_fallback {
-                equipment.first_person_offhand_icon(&presentation.submission, item)
             } else {
-                equipment.first_person_offhand(&presentation.submission, item)
+                equipment.first_person_offhand_with_use(
+                    &presentation.submission,
+                    item,
+                    icon_fallback,
+                    item_animation.unwrap_or_default().for_hand(true),
+                    offhand_consume,
+                )
             }
         })?;
         let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
@@ -617,7 +605,7 @@ pub(super) fn vanilla_hand_source(
             .as_ref()
             .map(|item| item.identifier.as_ref()),
     )
-    .with_undrawn_main(items[0].is_some());
+    .with_undrawn_main(items[0].is_some() || hidden_items[0]);
     let held_models = models::take_held(&mut items);
     let presentation = if unposed && (arms.right || arms.left) {
         // The main item has no artwork, so the posed arm shows in its place.
@@ -637,6 +625,7 @@ pub(super) fn vanilla_hand_source(
         equipment.mask_first_person(&presentation.submission, arms)
     };
     (body.is_some()
+        || hidden_items[0]
         || !held_models.is_empty()
         || items.iter().any(Option::is_some)
         || maps.paper.iter().any(Option::is_some))
@@ -646,7 +635,7 @@ pub(super) fn vanilla_hand_source(
         body,
         skins: Vec::new(),
         hides_empty_hand: false,
-        hidden_offhand,
+        hidden_items,
         items,
         maps,
         models: Vec::new(),
@@ -714,6 +703,9 @@ pub(super) fn item_atlas(
         layer.into_owned().into()
     };
     Some(HandItemAtlas {
+        animation: artwork
+            .sheet_animation(location.page(), location.layer())
+            .cloned(),
         width,
         height,
         layers: 1,
@@ -770,7 +762,7 @@ pub(super) fn source(
                 body: None,
                 skins: Vec::new(),
                 hides_empty_hand: false,
-                hidden_offhand: false,
+                hidden_items: [false; 2],
                 items: [None, None],
                 maps: Default::default(),
                 models: Vec::new(),
@@ -780,12 +772,15 @@ pub(super) fn source(
                 body_camera: None,
             })
         })?;
+    let [hidden_main, hidden_off] = source.hidden_items;
+    let no_offhand = empty_offhand || hidden_off;
     if let Some(pack) = pack {
         // The controller sees the selected stack before it reaches the hand. A missing
         // retained stack still needs fallback, even if the offhand is hidden.
-        let empty_display =
-            (empty_offhand || source.hidden_offhand) && rig.main_hand_equipped.is_none();
+        let empty_display = no_offhand && (rig.main_hand_equipped.is_none() || hidden_main);
         source.apply_pack(pack, empty_handed || empty_display);
+    } else if hidden_main && no_offhand && source.body.is_none() {
+        source.hides_empty_hand = true;
     }
     for (layer, _) in source.items.iter_mut().flatten() {
         let material = &mut layer.presentation.submission.material;
@@ -820,11 +815,11 @@ fn unmasked_source(
     {
         return Some(source);
     }
-    let mut hand = hand_progress(rig.hand, inputs.consume_ticks, inputs.alpha);
+    let main_consume = inputs.consumption_for(false);
+    let mut hand = hand_progress(rig.hand, main_consume, inputs.alpha);
     let alpha = rig.java.local_swing_alpha.unwrap_or(inputs.alpha);
     hand.swing = hand_progress(rig.hand, None, alpha).swing;
-    hand.consume =
-        local_consume(inputs.item_animation.as_ref(), inputs.consume_ticks).or(hand.consume);
+    hand.consume = local_consume(inputs.item_animation.as_ref(), main_consume).or(hand.consume);
     hand.aspect = inputs.aspect;
     let rendered = ActorEquipmentInput {
         main: cache
@@ -853,7 +848,7 @@ fn unmasked_source(
     )
 }
 
-type AnimationFrameKey = (u32, Option<u32>, u32, bool, u32);
+type AnimationFrameKey = (u32, Option<u32>, u32, bool, bool, Option<(u32, bool)>, u32);
 
 /// Local hand source inputs whose changes require reselection after interaction admission.
 #[derive(PartialEq)]
@@ -868,6 +863,7 @@ pub(super) struct SourceKey {
     sampled_consume: Option<(f32, f32)>,
     sampled_body_yaw: f32,
     equipped: Option<actor_animation::JavaHeldItem>,
+    sword_blocking: bool,
     use_frame: (Option<u32>, Option<AnimationFrameKey>),
 }
 
@@ -878,9 +874,9 @@ pub(super) fn source_key(
     animation: Option<actor_animation::AttachableAnimationInput<'_>>,
     alpha: f32,
 ) -> Option<SourceKey> {
-    let rig = stream
-        .authority()
-        .actor_rig(stream.local_player_runtime_id())?;
+    let authority = stream.authority();
+    let runtime_id = stream.local_player_runtime_id();
+    let rig = authority.actor_rig(runtime_id)?;
     let mut java = rig.java;
     java.local_swing_alpha = None;
     java.body_frame_alpha = None;
@@ -901,6 +897,12 @@ pub(super) fn source_key(
         hand: rig.hand,
         java,
         equipped: rig.java_equipped.cloned(),
+        sword_blocking: rig.java_equipped.is_some_and(|item| {
+            render_model::java_animation::is_java_sword(&item.identifier)
+                && authority
+                    .actor(runtime_id)
+                    .is_some_and(client_world::ActorSnapshot::is_using_item)
+        }),
         use_frame: (
             consume,
             animation.map(|input| {
@@ -909,6 +911,8 @@ pub(super) fn source_key(
                     input.use_elapsed_ticks,
                     input.max_use_ticks,
                     input.hand_charged,
+                    input.off_hand,
+                    input.offhand_frame,
                     input.frame_alpha.to_bits(),
                 )
             }),

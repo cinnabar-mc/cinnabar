@@ -59,13 +59,18 @@ type Config struct {
 	// falls back to Upstream. Upstream may then be empty.
 	LocalTarget LocalTargetFunc
 	PacketDelay *PacketDelay
-	// ServerTrust, when set, decides whether to join NetherNet servers reached by address.
+	// ServerTrust decides addressed joins and transfers, except loopback servers chosen by the player
+	// or by another loopback server.
 	ServerTrust minecraft.ServerTrust
 	// SessionTarget, when set, maps a session Connect's connect.v1 target to a proxy target for that
 	// session alone and drops any pending transfer, as connect.v1 does; nil rejects targeted Connects.
 	SessionTarget func(ctx context.Context, kind, value string) (string, error)
 	// Device, when set, is the install's device, claimed on every session login in place of the client's.
 	Device *device.Profile
+	// LoginDeviceID, when set, is claimed by signed-in logins; offline ones claim Device.ID.
+	LoginDeviceID login.DeviceID
+	// ProfileHash, when set, supplies the persona hash claimed on signed-in logins.
+	ProfileHash ProfileHashFunc
 	// LAN, when set, resolves the NetherNet LAN worlds the launcher lists.
 	LAN LANWorlds
 
@@ -97,6 +102,7 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	prepared.connectProgress = cfg.ConnectProgress
 	prepared.serverTrust = cfg.ServerTrust
 	prepared.upstreamClientCache = cfg.UpstreamClientCache
+	prepared.profileHash = cfg.ProfileHash
 	transfers := cfg.Transfers
 	if transfers == nil {
 		transfers = new(TransferState)
@@ -115,23 +121,31 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	online := func(ctx context.Context) (*resolvedUpstreamTarget, error) {
 		return dial(ctx, cfg.Upstream)
 	}
+	// Explicit signaling asks about an unknown server, even on this device.
+	transfer := func(ctx context.Context, address string, loopback bool) (*resolvedUpstreamTarget, error) {
+		if loopback {
+			return dial(ctx, address)
+		}
+		return dial(ctx, netherNetHTTPPrefix+address)
+	}
 	prepared.dialTarget = consumeTransferOnDial(prepared.dialTarget, transfers)
-	prepared.resolveTarget = withPendingTransfer(transfers, dial, withSelectedTarget(cfg.Selector, dial, withLocalTarget(cfg.LocalTarget, online)))
+	prepared.resolveTarget = withPendingTransfer(transfers, transfer, withSelectedTarget(cfg.Selector, dial, withLocalTarget(cfg.LocalTarget, online)))
 	sessionListener, err := streamnet.ListenSession(cfg.SocketDir)
 	if err != nil {
 		return errors.Join(fmt.Errorf("proxy: listen for sessions: %w", err), prepared.shutdown())
 	}
 	sessionEndpoint := &sessionServer{
-		listener:     sessionListener,
-		prepared:     prepared,
-		transfers:    transfers,
-		onDisconnect: cfg.OnDisconnect,
-		onNetwork:    cfg.NetworkObservation,
-		selectTarget: cfg.SessionTarget,
-		device:       cfg.Device,
-		dialTarget:   dial,
-		delay:        cfg.PacketDelay,
-		logger:       logger,
+		listener:      sessionListener,
+		prepared:      prepared,
+		transfers:     transfers,
+		onDisconnect:  cfg.OnDisconnect,
+		onNetwork:     cfg.NetworkObservation,
+		selectTarget:  cfg.SessionTarget,
+		device:        cfg.Device,
+		loginDeviceID: cfg.LoginDeviceID,
+		dialTarget:    dial,
+		delay:         cfg.PacketDelay,
+		logger:        logger,
 	}
 	sessionEndpoint.start(serveCtx)
 	reportListenerReady(logger, cfg.SocketDir)
@@ -226,10 +240,13 @@ func connectUpstream(
 // networkForAddress keeps the resolved transport for the target itself; a server transfer
 // names a plain host:port, which vanilla joins like any addressed server, whatever the target was.
 func networkForAddress(target *resolvedUpstreamTarget, address string, trust minecraft.ServerTrust) minecraft.Network {
-	if strings.EqualFold(address, target.address) {
+	if target.matchesAddress(address) {
 		return target.network
 	}
-	return remoteServerNetwork(slog.Default(), trust, target.relay)
+	if isLoopbackTransfer(target.lastHop, address) {
+		return loopbackServerNetwork(slog.Default(), trust)
+	}
+	return checkedServerNetwork(slog.Default(), address, trust, target.relay)
 }
 
 func dialFollowingTransfers(
@@ -286,8 +303,9 @@ type dialerDownstream interface {
 	Proto() minecraft.Protocol
 }
 
-// maxUpstreamDecompressedBatch bounds one decompressed upstream network batch.
-const maxUpstreamDecompressedBatch = 256 * 1024 * 1024
+// maxUpstreamDecompressedBatch bounds one decompressed upstream network batch, which must fit one
+// client frame behind its kind byte.
+const maxUpstreamDecompressedBatch = streamnet.MaxCoreFrameLen - 1
 
 // newUpstreamDialerForAdmission observes incoming pack negotiation before filtering
 // subclients and leaves payload observation to callers that need packet bodies.

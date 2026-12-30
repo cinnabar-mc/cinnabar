@@ -8,6 +8,7 @@ fn solid(bounds: ActorCollisionBounds) -> ActorCollider {
         bounds,
         collidable: true,
         stackable: false,
+        falling_block: false,
         ejection_limit: [0.1, 2.0, 0.1],
     }
 }
@@ -29,6 +30,7 @@ fn unchanged_source_reuses_conversion_without_allocating() {
             bounds: sim::Aabb::new(sim::Vec3::new(1.0, 2.0, 3.0), sim::Vec3::new(4.0, 5.0, 6.0)),
             collidable: true,
             stackable: false,
+            falling_block: false,
             ejection_limit: source[0].ejection_limit,
         }
     );

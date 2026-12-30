@@ -2,6 +2,8 @@
 
 #[path = "scene_target/clear.rs"]
 pub(crate) mod clear;
+#[path = "scene_target/frame.rs"]
+mod frame;
 #[path = "scene_target/nodes.rs"]
 pub(crate) mod nodes;
 #[path = "scene_target/resolve_lut.rs"]
@@ -39,6 +41,7 @@ pub(crate) struct SceneTarget {
     format: TextureFormat,
     /// Bevy's main textures when the scene draws into them; `None` when it owns `texture`.
     main: Option<[reuse::MainColour; 2]>,
+    frame: frame::Frame,
     resolved: AtomicBool,
     /// The last opaque pass began without clearing colour; see `clear`.
     skipped_clear: AtomicBool,
@@ -57,7 +60,13 @@ impl SceneTarget {
         samples: u32,
     ) -> Option<Self> {
         let encoded_format = format.remove_srgb_suffix();
-        let view_formats = (format != encoded_format).then_some([format]);
+        // Some Vulkan resolves use the image format even when the attachment view is sRGB.
+        let (storage, alternate) = if samples == 2 {
+            (format, encoded_format)
+        } else {
+            (encoded_format, format)
+        };
+        let view_formats = (storage != alternate).then_some([alternate]);
         let bytes = u64::from(size.width)
             * u64::from(size.height)
             * u64::from(samples)
@@ -70,7 +79,7 @@ impl SceneTarget {
                     mip_level_count: 1,
                     sample_count: samples,
                     dimension: TextureDimension::D2,
-                    format: encoded_format,
+                    format: storage,
                     usage: TextureUsages::RENDER_ATTACHMENT
                         | match samples {
                             1 => TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
@@ -78,10 +87,14 @@ impl SceneTarget {
                             2 => TextureUsages::TEXTURE_BINDING,
                             _ => TextureUsages::empty(),
                         },
+                    texture_binding_view_dimension: None,
                     view_formats: view_formats.as_ref().map_or(&[], |formats| formats),
                 })
             })?;
-        let encoded = texture.create_view(&TextureViewDescriptor::default());
+        let encoded = texture.create_view(&TextureViewDescriptor {
+            format: Some(encoded_format),
+            ..default()
+        });
         let linear = texture.create_view(&TextureViewDescriptor {
             format: Some(format),
             ..default()
@@ -92,6 +105,7 @@ impl SceneTarget {
             linear,
             format,
             main: None,
+            frame: default(),
             resolved: AtomicBool::new(false),
             skipped_clear: AtomicBool::new(false),
             pending: AtomicBool::new(false),
@@ -113,6 +127,15 @@ impl SceneTarget {
 
     /// Selects the material's blend colour space without changing the underlying samples.
     pub(crate) fn color_view(&self, encoded: bool) -> &TextureView {
+        if let Some(output) = self.direct_output()
+            && self.texture.sample_count() == 1
+        {
+            return if encoded {
+                &output.encoded
+            } else {
+                &output.linear
+            };
+        }
         if encoded { &self.encoded } else { &self.linear }
     }
 
@@ -124,7 +147,7 @@ impl SceneTarget {
     ) -> RenderPassColorAttachment<'a> {
         let mut load = target.get_unsampled_color_attachment().ops.load;
         if encoded
-            && self.format.is_srgb()
+            && self.format.has_srgb_suffix()
             && let LoadOp::Clear(colour) = load
         {
             let colour = Srgba::from(LinearRgba::new(
@@ -212,7 +235,11 @@ impl SceneTarget {
         target: &ViewTarget,
         lazy: bool,
     ) {
-        if lazy && !self.resolved.load(Ordering::Relaxed) && self.texture.sample_count() == 2 {
+        if lazy
+            && self.direct_output().is_none()
+            && !self.resolved.load(Ordering::Relaxed)
+            && self.texture.sample_count() == 2
+        {
             self.pending.store(true, Ordering::Relaxed);
             return;
         }
@@ -234,7 +261,7 @@ impl SceneTarget {
         world: &World,
         target: &ViewTarget,
     ) {
-        if self.pending.swap(false, Ordering::Relaxed) {
+        if self.pending.load(Ordering::Relaxed) && self.pending.swap(false, Ordering::Relaxed) {
             self.finish(context, world, target);
         }
     }
@@ -245,11 +272,15 @@ impl SceneTarget {
             return;
         }
         if self.texture.sample_count() == 1 {
-            self.copy_to_main(context, target);
+            if self.direct_output().is_none() {
+                self.copy_to_main(context, target);
+            }
             self.resolved.store(true, Ordering::Relaxed);
             return;
         }
-        let attachments = [Some(self.final_attachment(target.main_texture_view()))];
+        let attachments = [Some(
+            self.final_attachment(self.resolve_destination(target)),
+        )];
         context
             .command_encoder()
             .begin_render_pass(&RenderPassDescriptor {
@@ -268,33 +299,65 @@ impl SceneTarget {
 
 /// Registers the retained main attachment before any consumer prepares its view resources.
 pub(crate) fn install(app: &mut App) {
+    use bevy::render::{
+        renderer::{RenderGraph, RenderGraphSystems},
+        view::window::{create_surfaces, need_surface_configuration, prepare_windows},
+    };
     app.add_systems(Last, admit_copy_destination);
     install_formats(app.sub_app_mut(RenderApp));
     app.sub_app_mut(RenderApp)
+        .add_systems(
+            Render,
+            (
+                need_surface_configuration
+                    .pipe(
+                        |In(needed), mut pending: ResMut<SurfaceConfigurationPending>| {
+                            pending.0 = needed
+                        },
+                    )
+                    .after(RenderSystems::ExtractCommands)
+                    .before(create_surfaces),
+                frame::configure_surface
+                    .run_if(resource_equals(SurfaceConfigurationPending(true)))
+                    .after(create_surfaces)
+                    .before(prepare_windows),
+            ),
+        )
+        .add_systems(
+            RenderGraph,
+            (
+                frame::plan.in_set(RenderGraphSystems::Begin),
+                frame::release.in_set(RenderGraphSystems::Finish),
+            ),
+        )
         .init_resource::<WithheldSamples>()
         .init_resource::<MultisampleFallback>()
         .add_systems(Render, render_systems())
         .add_systems(bevy::render::RenderStartup, resolve_lut::init);
 }
 
-#[derive(Resource)]
-struct SceneFormatsInstalled;
+/// Bevy clears the resize and recovery conditions before we can inspect the new Metal pool.
+#[derive(Resource, Default, PartialEq)]
+struct SurfaceConfigurationPending(bool);
 
 /// Gives every custom renderer the same scene formats, even without retained terrain attachments.
 pub(crate) fn install_formats(render_app: &mut SubApp) {
     if render_app
         .world()
-        .contains_resource::<SceneFormatsInstalled>()
+        .contains_resource::<SurfaceConfigurationPending>()
     {
         return;
     }
     render_app
-        .insert_resource(SceneFormatsInstalled)
+        .init_resource::<SurfaceConfigurationPending>()
         .init_resource::<CameraMainPassTextureFormats>()
+        .add_systems(bevy::render::RenderStartup, init_bgra_scene_samples)
         .add_systems(
             Render,
             prepare_scene_formats
                 .in_set(RenderSystems::PrepareViews)
+                .after(bevy::render::view::window::prepare_windows)
+                .before(withhold_view_samples)
                 .before(bevy::render::view::prepare_view_targets),
         );
 }
@@ -317,26 +380,109 @@ fn render_systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::S
             .after(prepare_view_targets),
         resolve_lut::build
             .in_set(RenderSystems::PrepareResources)
-            .run_if(resource_exists::<resolve_lut::ResolveLutBuilder>)
-            .run_if(not(resource_exists::<resolve_lut::ResolveLut>)),
+            .run_if(resource_exists::<resolve_lut::ResolveLutBuilder>),
     )
         .into_configs()
 }
 
-/// Keeps material blending in the scene's colour space, independently of the output image format.
+/// BGRA sample support belongs to the device and survives surface reconfiguration.
+#[derive(Resource)]
+struct BgraSceneSamples {
+    backend: wgpu::Backend,
+    flags: wgpu::TextureFormatFeatureFlags,
+}
+
+/// Backends whose SDR window scenes can use BGRA attachments.
+fn supports_bgra(backend: wgpu::Backend) -> bool {
+    matches!(
+        backend,
+        wgpu::Backend::Metal | wgpu::Backend::Dx12 | wgpu::Backend::Vulkan
+    )
+}
+
+/// Refresh the supported sample counts when Bevy acquires a new device.
+fn init_bgra_scene_samples(mut commands: Commands, adapter: Option<Res<RenderAdapter>>) {
+    if let Some(adapter) = adapter
+        && supports_bgra(adapter.get_info().backend)
+    {
+        commands.insert_resource(BgraSceneSamples {
+            backend: adapter.get_info().backend,
+            flags: resolve_lut::resolve_flags(&adapter, render_scene::SCENE_BGRA_FORMAT),
+        });
+    } else {
+        commands.remove_resource::<BgraSceneSamples>();
+    }
+}
+
+type SceneFormatView<'a> = (
+    Entity,
+    &'a mut ExtractedCamera,
+    &'a mut ExtractedView,
+    Option<&'a Msaa>,
+    Option<&'a bevy::render::view::Tonemapping>,
+);
+
+/// Match SDR window byte order even when swap-chain acquisition is deferred.
 fn prepare_scene_formats(
     mut formats: ResMut<CameraMainPassTextureFormats>,
-    mut views: Query<(Entity, &ExtractedCamera, &mut ExtractedView), With<Camera3d>>,
+    mut views: Query<SceneFormatView, With<Camera3d>>,
+    bgra: Option<Res<BgraSceneSamples>>,
+    windows: Query<(
+        &bevy::render::sync_world::MainEntity,
+        &bevy::render::view::window::ExtractedWindow,
+    )>,
 ) {
-    for (entity, camera, mut view) in &mut views {
+    use bevy::camera::NormalizedRenderTarget;
+    use render_scene::{SCENE_BGRA_FORMAT, SCENE_COLOR_FORMAT, SCENE_HDR_FORMAT};
+    for (entity, mut camera, mut view, msaa, tonemapping) in &mut views {
         let format = if camera.hdr {
-            render_scene::SCENE_HDR_FORMAT
+            SCENE_HDR_FORMAT
+        } else if let Some(NormalizedRenderTarget::Window(window)) = &camera.target
+            && let Some(bgra) = bgra.as_deref()
+            && bgra
+                .flags
+                .sample_count_supported(msaa.map_or(1, Msaa::samples))
+            && (bgra.backend == wgpu::Backend::Metal
+                || windows.iter().any(|(main, extracted)| {
+                    main.id() == window.entity()
+                        && extracted.swap_chain_texture_view_format == Some(SCENE_BGRA_FORMAT)
+                        && extracted.resolved_color_space
+                            == Some(bevy::window::SurfaceColorSpace::Srgb)
+                }))
+        {
+            SCENE_BGRA_FORMAT
         } else {
-            render_scene::SCENE_COLOR_FORMAT
+            SCENE_COLOR_FORMAT
         };
+        // Bevy's separate tonemapping pass requires a floating-point main texture.
+        camera.tonemap_in_shader =
+            !camera.hdr && tonemapping.is_some_and(|method| method.is_enabled());
         view.target_format = format;
         formats.insert(entity, format);
     }
+}
+
+/// Eager pipeline builds only need the formats the backend can select.
+pub(crate) fn pipeline_formats(
+    backend: wgpu::Backend,
+) -> impl Iterator<Item = TextureFormat> + Clone {
+    render_scene::SCENE_FORMATS
+        .into_iter()
+        .filter(move |&format| format != render_scene::SCENE_BGRA_FORMAT || supports_bgra(backend))
+}
+
+const HAND_SAMPLES: [u32; 4] = [1, 2, 4, 8];
+
+/// One hand pipeline per scene format and supported sample count.
+pub(crate) const HAND_VARIANTS: usize = render_scene::SCENE_FORMATS.len() * HAND_SAMPLES.len();
+
+/// Both hand renderers share the same bounded set of scene attachment variants.
+pub(crate) fn hand_slot(samples: u32, format: TextureFormat) -> Option<usize> {
+    let sample = HAND_SAMPLES.iter().position(|n| *n == samples)?;
+    let color = render_scene::SCENE_FORMATS
+        .iter()
+        .position(|f| *f == format)?;
+    Some(sample * render_scene::SCENE_FORMATS.len() + color)
 }
 
 /// 3D sample counts hidden from Bevy's view-target allocation for the current frame.
@@ -505,6 +651,17 @@ pub(crate) fn prepare_scene_targets(
     }
 }
 
+/// Only the last pass using an attachment may discard its contents.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WorldPass {
+    Intermediate,
+    Opaque,
+    LateCull,
+    Far,
+    Transparent,
+    WorldUi,
+}
+
 /// Boundaries that share multisampled scene colour in the main camera schedule.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ScenePass {
@@ -571,6 +728,7 @@ pub(crate) fn install_graph(world: &mut World) {
                     Some(render_scene::RuntimeStage::GpuBlit),
                     "EndMainPass",
                 )
+                .run_if(nodes::needs_finish)
                 .in_set(ScenePass::Finish),
             ));
         })

@@ -12,6 +12,94 @@ fn placed_actor(runtime_id: u64, position: Vec3) -> ActorSnapshot {
 }
 
 #[test]
+fn only_multiline_actor_text_turns_with_the_eye_and_all_rows_share_its_plane() {
+    let actor = placed_actor(1, Vec3::new(1.0, 0.0, -5.0));
+    let boards = ui::ScoreboardStore::default();
+    let mut previous = None;
+    for eye in [Vec3::new(-2., 1., 0.), Vec3::new(3., 1., 0.)] {
+        let extract = |text: &str| {
+            extract_nametag(&actor, view(eye), None, text.into(), &boards, 1.0).unwrap()
+        };
+        assert_eq!(extract("Player").facing, 0);
+        let mut tag = extract("Title\n \nWide footer");
+        let expected = NametagRecord::billboard_facing(eye - tag.position);
+        assert_ne!(expected, 0);
+        assert_ne!(previous, Some(expected));
+        previous = Some(expected);
+        assert_eq!(tag.facing, expected);
+        let remainder = Vec3::X * 0.125;
+        tag.set_position_remainder(remainder, view(eye));
+        let expected = NametagRecord::billboard_facing(eye - tag.position - remainder);
+        let painted = scene(&[tag]);
+        assert!(!painted.records.is_empty());
+        assert!(
+            painted
+                .records
+                .iter()
+                .all(|record| record.facing == expected)
+        );
+    }
+}
+
+/// Tilted coplanar quads interpolate different depths, so no shadow of a turned label may write the
+/// depth that its glyphs test. Camera-aligned labels share one depth and keep their record order.
+#[test]
+fn turned_sneaking_labels_draw_shadows_before_any_glyph_writes_depth() {
+    let mut actor = placed_actor(1, Vec3::new(1.0, 0.0, -5.0));
+    actor.metadata.insert(
+        0,
+        ActorMetadataValue::Flags(1 << ActorFlag::Sneaking.wire_value()),
+    );
+    let boards = ui::ScoreboardStore::default();
+    let camera = view(Vec3::new(-2., 1., 0.));
+    let counter = Arc::new(ui::mod_presentation::Spans {
+        spans: [ui::mod_presentation::Span {
+            text: "2".into(),
+            color: [1.; 4],
+        }]
+        .into(),
+        position: ui::mod_presentation::SpanPosition::Above,
+    });
+    for (name, counter, turned) in [
+        ("AB", None, false),
+        ("AB", Some(counter), true),
+        ("AB\n \nAB", None, true),
+    ] {
+        let mut tag = extract_nametag(&actor, camera, None, name.into(), &boards, 1.0).unwrap();
+        tag.cinnabar_badge = Some(Badge::Gem);
+        tag.set_annotation(counter, camera);
+        assert!(tag.depth_tested);
+        let plain = scene(&[tag]);
+        let mut styled = plain.clone();
+        let style = ui::mod_presentation::NametagStyle {
+            shadow: true,
+            border_color: Some([1.; 4]),
+            ..Default::default()
+        };
+        style_scene(&mut styled, &style, None);
+        let glyphs: Vec<_> = plain.records.iter().filter(|r| r.text != 0).collect();
+        assert!(glyphs.len() > 1);
+        assert_eq!(styled.records.len(), 5 + 2 * glyphs.len());
+        assert_eq!(styled.labels[0].records, 0..styled.records.len());
+        let (ink, shadows): (Vec<&NametagRecord>, Vec<&NametagRecord>) = styled.records[5..]
+            .iter()
+            .partition(|record| record.color[..3] != [0.; 3]);
+        assert_eq!(ink, glyphs);
+        assert_eq!(shadows.len(), glyphs.len());
+        for (shadow, glyph) in shadows.iter().zip(&glyphs) {
+            assert_eq!(shadow.rect, glyph.rect.map(|edge| edge + 1.0));
+            assert_eq!(shadow.color[3], glyph.color[3] * 0.8);
+            assert_ne!(shadow.depth_tested, 0);
+            assert_eq!(shadow.text, if turned { 0 } else { glyph.text });
+        }
+        let writes: Vec<_> = styled.records.iter().map(|r| r.text != 0).collect();
+        let quads = 5 + if turned { glyphs.len() } else { 0 };
+        assert!(writes[..quads].iter().all(|writes| !writes), "{name:?}");
+        assert!(writes[quads..].iter().all(|writes| *writes), "{name:?}");
+    }
+}
+
+#[test]
 fn third_person_labels_sort_by_camera_depth_instead_of_viewer_distance() {
     let camera = NametagView {
         camera_position: Vec3::new(0.0, 1.62, 4.0),
@@ -172,6 +260,58 @@ fn camera_changes_refresh_cached_depth_and_score_range() {
 }
 
 #[test]
+fn sidebar_ticks_reuse_nearby_nametag_lines() {
+    let actor = actor();
+    let mut cache = NametagTextCache::default();
+    let name = Arc::from("Name");
+    let mut boards = ui::ScoreboardStore::default();
+    let mut lines = |boards: &ui::ScoreboardStore| {
+        cache
+            .extract(
+                &actor,
+                view(Vec3::new(0., 1.62, 5.)),
+                None,
+                Arc::clone(&name),
+                Some(boards),
+                0.5,
+            )
+            .unwrap()
+            .lines
+    };
+    boards
+        .apply(
+            1,
+            ui::ScoreboardEvent::DisplayObjective {
+                display_slot: "sidebar".into(),
+                objective_name: "time".into(),
+                display_name: "Time".into(),
+                criteria_name: "dummy".into(),
+                sort_order: 0,
+            },
+        )
+        .unwrap();
+    let before = lines(&boards);
+    for sequence in 2..8 {
+        let entry = ui::ScoreEntry {
+            action: ui::ScoreAction::Change,
+            scoreboard_id: 1,
+            objective_name: "time".into(),
+            score: sequence as i32,
+            owner: ui::ScoreOwner::Player(actor.unique_id),
+        };
+        boards
+            .apply(
+                sequence,
+                ui::ScoreboardEvent::Scores {
+                    entries: [entry].into(),
+                },
+            )
+            .unwrap();
+        assert!(Arc::ptr_eq(&before, &lines(&boards)));
+    }
+}
+
+#[test]
 fn nearer_plates_attenuate_farther_text_in_every_sneak_combination() {
     for far_sneaking in [false, true] {
         for near_sneaking in [false, true] {
@@ -260,12 +400,12 @@ fn pitched_camera_sorts_lifted_multiline_planes_and_keeps_label_passes_together(
             let far_anchor = single.position.to_array();
             let scene = scaled_scene(&[multiline, single], scale);
             assert!(
-                scene.records[..NAMETAG_RECORDS_PER_LINE]
+                scene.records[..SINGLE_LINE_RECORDS]
                     .iter()
                     .all(|record| record.anchor == far_anchor)
             );
             assert!(
-                scene.records[NAMETAG_RECORDS_PER_LINE..]
+                scene.records[SINGLE_LINE_RECORDS..]
                     .iter()
                     .all(|record| record.anchor == near_anchor)
             );
@@ -320,7 +460,7 @@ fn pitched_camera_sorts_lifted_multiline_planes_and_keeps_label_passes_together(
 fn lifted_sorting_uses_the_line_count_that_fits_the_record_budget() {
     let forward = Vec3::new(0.0, -1.0, -1.0).normalize();
     let mut single = anchor("A");
-    let placed_lines = (MAX_NAMETAG_RECORDS - NAMETAG_RECORDS_PER_LINE) / NAMETAG_RECORDS_PER_LINE;
+    let placed_lines = MAX_NAMETAG_LINES - SINGLE_LINE_RECORDS;
     let head_depth = MAX_NAMETAG_LINES as f32 * EXTRA_LINE_LIFT;
     let full_depth = head_depth + forward.y * EXTRA_LINE_LIFT * (MAX_NAMETAG_LINES - 1) as f32;
     let truncated_depth = head_depth + forward.y * EXTRA_LINE_LIFT * (placed_lines - 1) as f32;
@@ -333,21 +473,19 @@ fn lifted_sorting_uses_the_line_count_that_fits_the_record_budget() {
     multiline.position = forward * head_depth;
     multiline.view_depth = head_depth;
     multiline.camera_forward_y = forward.y;
+    let placed_records = 1 + placed_lines;
     let far_anchor = single.position.to_array();
     let near_anchor = multiline.position.to_array();
     let scene = scene(&[multiline, single]);
     // The full lift would put the multiline plane nearer than the already admitted single line.
     // Its shorter prefix remains farther away and must draw first.
     assert!(
-        scene.records[placed_lines * NAMETAG_RECORDS_PER_LINE..]
+        scene.records[placed_records..]
             .iter()
             .all(|record| record.anchor == far_anchor)
     );
-    assert_eq!(
-        scene.records.len(),
-        NAMETAG_RECORDS_PER_LINE + placed_lines * NAMETAG_RECORDS_PER_LINE
-    );
-    for record in &scene.records[..placed_lines * NAMETAG_RECORDS_PER_LINE] {
+    assert_eq!(scene.records.len(), SINGLE_LINE_RECORDS + placed_records);
+    for record in &scene.records[..placed_records] {
         assert_eq!(record.anchor, near_anchor);
         assert_eq!(
             record.line_lift,

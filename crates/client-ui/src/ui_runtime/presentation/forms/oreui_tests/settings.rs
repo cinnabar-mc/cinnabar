@@ -156,7 +156,7 @@ fn settings_focus_includes_offscreen_edits_and_reveals_the_selected_control() {
     let mut view = settings_view("accessibility_forced_index");
     let size = [1280.0, 720.0];
     present(&mut presentation, &view, size);
-    let action = MenuAction::SettingsResetGroup(SettingsGroup::Accessibility);
+    let action = MenuAction::SettingsResetGroup(SettingsGroup::ACCESSIBILITY);
     assert!(
         presentation
             .menu
@@ -186,9 +186,9 @@ fn settings_focus_includes_offscreen_edits_and_reveals_the_selected_control() {
 fn each_section_reset_is_reachable_and_routes_to_its_own_group() {
     let size = [1280.0, 720.0];
     for (section, group) in [
-        ("video_forced_index", SettingsGroup::Video),
-        ("accessibility_forced_index", SettingsGroup::Accessibility),
-        ("sound_forced_index", SettingsGroup::Audio),
+        ("video_forced_index", SettingsGroup::VIDEO),
+        ("accessibility_forced_index", SettingsGroup::ACCESSIBILITY),
+        ("sound_forced_index", SettingsGroup::AUDIO),
     ] {
         let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
         let mut view = settings_view(section);
@@ -276,7 +276,7 @@ fn settings_focus_returns_from_header_and_reveals_the_same_body_control() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
     let mut view = settings_view("accessibility_forced_index");
     let size = [1280.0, 720.0];
-    let action = MenuAction::SettingsResetGroup(SettingsGroup::Accessibility);
+    let action = MenuAction::SettingsResetGroup(SettingsGroup::ACCESSIBILITY);
     view.focused_action = Some(action);
     present(&mut presentation, &view, size);
     let bounds = presentation
@@ -455,58 +455,38 @@ fn settings_slider_capture_clamps_outside_the_bar_on_both_axes() {
 }
 
 #[test]
-fn settings_scale_slider_capture_clamps_to_its_end_modifiers() {
+fn settings_scale_slider_keeps_its_captured_track_if_the_live_track_disappears() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let mut view = settings_view("accessibility_forced_index");
-    view.gui_scale_choices = ui::DesktopGuiScale::for_window([2560, 1440])
-        .choices()
-        .collect();
-    let (first, last) = (
-        view.gui_scale_choices.first().unwrap().offset,
-        view.gui_scale_choices.last().unwrap().offset,
-    );
-    view.focused_action = Some(MenuAction::SettingsScale(last));
-    presentation.set_menu_view(Some(view.clone()));
+    let view = settings_view("accessibility_forced_index");
     present(&mut presentation, &view, [1280.0, 720.0]);
-    for choice in &view.gui_scale_choices {
-        assert!(
-            presentation
-                .menu
-                .menu_hit_targets
-                .iter()
-                .any(|(action, _)| *action == MenuAction::SettingsScale(choice.offset)),
-            "every modifier has a slider stop"
-        );
-    }
-    for (point, offset) in [
-        (UiPoint::new(-1000.0, -1000.0).unwrap(), first),
-        (UiPoint::new(4000.0, 4000.0).unwrap(), last),
-    ] {
-        assert_eq!(
-            presentation.gui_scale_drag_action(point, None),
-            Some(MenuAction::SettingsScale(offset)),
-            "a captured drag beyond the track clamps to its end modifier"
-        );
-    }
-    let live = presentation
+    let track = presentation
         .gui_scale_slider_track()
-        .expect("the OreUI GUI-scale row publishes its track");
-    let y = (live.min().y() + live.max().y()) * 0.5;
-    let point = UiPoint::new(live.min().x() + live.width() * 0.4, y).unwrap();
-    let middle = view.gui_scale_choices[1].offset;
+        .expect("GUI-scale track");
+    let action = |value| {
+        Some(MenuAction::SettingsScale(
+            ui::GuiScalePercent::new(value).unwrap(),
+        ))
+    };
+    for (x, expected) in [(track.min().x() - 1.0, 1), (track.max().x() + 1.0, 200)] {
+        assert_eq!(
+            presentation.gui_scale_drag_action(UiPoint::new(x, track.min().y()).unwrap(), None),
+            action(expected),
+        );
+    }
+    let point = UiPoint::new(track.min().x() + track.width() * 0.4, track.min().y()).unwrap();
+    presentation.projections.oreui_slider_tracks.clear();
+    assert_eq!(presentation.gui_scale_drag_action(point, None), None);
     assert_eq!(
-        presentation.gui_scale_drag_action(point, None),
-        Some(MenuAction::SettingsScale(middle))
+        presentation.gui_scale_drag_action(point, Some(track)),
+        action(81)
     );
-    let captured = ui::UiRect::new(
-        live.min(),
-        UiPoint::new(live.min().x() + live.width() * 0.5, live.max().y()).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        presentation.gui_scale_drag_action(point, Some(captured)),
-        Some(MenuAction::SettingsScale(last)),
-        "a held pointer maps through the track it captured, not the relaid-out one"
+    assert!(
+        (presentation
+            .gui_scale_drag_fraction(point, Some(track))
+            .unwrap()
+            - 0.4)
+            .abs()
+            < 1e-5
     );
 }
 

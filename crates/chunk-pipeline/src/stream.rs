@@ -78,6 +78,7 @@ mod meshing;
 mod model;
 mod near_drawn;
 pub use near_drawn::{TerrainPublicationCursor, TerrainTargetMaps};
+mod block_changes;
 mod particle_events;
 mod polling;
 mod prediction;
@@ -146,6 +147,7 @@ pub const MAX_PENDING_MESH_CHANGES: usize = 512;
 const UNSENT_COLUMN_GRACE: Duration = Duration::from_secs(1);
 /// Completed meshes held for a publication permit rather than remeshed.
 const MAX_STAGED_MESH_COMPLETIONS: usize = 256;
+/// Staged bytes past which only urgent sections start meshing. A finished mesh is still staged.
 const MAX_STAGED_MESH_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_PENDING_SCHEDULER_SCANS_PER_POLL: usize = 128;
 /// Block batches within both bounds prepare on the commit thread.
@@ -384,11 +386,12 @@ struct MeshWork {
     revisions: RevisionTracker,
     sections: MeshSections,
     mesh_jobs: scheduler::KeyedJobs<PendingMesh, MeshJob, 2>,
+    wait_profile: Option<Box<meshing::timing::MeshWaitProfile>>,
     admitted_mesh_jobs: Arc<AtomicUsize>,
     mesh_memory: meshing::memory::MeshMemoryBudget,
     air_removals: AirRemovals,
     staged_mesh_completions: VecDeque<MeshCompletion>,
-    staged_mesh_bytes: u64,
+    urgent_overtakes: usize, // urgent meshes let past the staged ones since the last turn
     publication_allowance: Option<PublicationAllowance>,
     mesh_changes: MeshChangeQueue,
 }
@@ -425,6 +428,8 @@ struct PollBudget {
     frame_deadline: Option<Instant>,
     /// A live block change left urgent light or mesh work to dispatch.
     urgent_work_due: bool,
+    /// An ingress drain dispatches urgent work once, after its last commit.
+    ingress_draining: bool,
     /// Per-frame ingress, commit and scheduling allocation.
     poll_budget: Duration,
     polling: bool,
@@ -457,6 +462,8 @@ struct PollBudget {
 
 /// View radii and the bounded pass that retires columns outside them.
 struct Retention {
+    /// Landing columns to commit under the same budget as old-view retirement.
+    landing_columns: VecDeque<cohort::EarlyColumn>,
     unsent_column_deadlines: BTreeMap<ChunkKey, Instant>,
     /// A deferred retention re-evaluation awaits the next poll.
     retention_due: bool,
@@ -465,6 +472,9 @@ struct Retention {
     /// Resident columns due to retire when unfinished retention retired one beside them, so left
     /// unmarked. A restarted pass keeps them; any that outlive its scan are marked whole.
     unmarked_neighbours: BTreeSet<ChunkKey>,
+    /// Published sections outside draw distance whose neighbours retired.
+    edge_meshes: BTreeMap<ChunkKey, BTreeSet<i32>>,
+    edge_cursor: Option<ChunkKey>,
     chunk_radius: Option<i32>,
     /// The view radius the player asked the server for; it sets the render distance.
     requested_radius: Option<i32>,
@@ -482,6 +492,7 @@ pub struct WorldStream {
     mesh_inputs: MeshInputs,
     // Field order closes the decode, mesh and light result queues in turn on drop.
     decode: DecodeQueue,
+    block_observers: block_changes::Observers,
     predictions: prediction::DeferredPredictions,
     mesh: MeshWork,
     lighting: lighting::Lighting,

@@ -26,6 +26,7 @@ fn custom_label_colour_matches_each_attachment_colour_space() {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
         wgpu::util::TextureDataOrder::LayerMajor,
@@ -115,11 +116,15 @@ fn coplanar_sneaking_shadow_never_rejects_the_following_glyph() {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8Unorm,
         usage: TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let atlas = texture.create_view(&default());
     let sampler = gpu.device.create_sampler(&default());
-    for yaw in [0.0, 0.4, 1.1] {
+    for (yaw, tilted) in [0.0, 0.4, 1.1]
+        .map(|yaw| [(yaw, false), (yaw, true)])
+        .concat()
+    {
         for distance in [2.0, 16.0, 63.0] {
             let rotation = Quat::from_euler(bevy::math::EulerRot::YXZ, yaw, -0.3, 0.);
             let eye = Vec3::new(16.3, 2.1, 40.7);
@@ -129,8 +134,15 @@ fn coplanar_sneaking_shadow_never_rejects_the_following_glyph() {
             let mut words = crate::gpu_snapshot::view(clip, eye);
             words[48..64].copy_from_slice(&camera.to_cols_array());
             let uniform = gpu.buffer(bytemuck::cast_slice(&words), BufferUsages::UNIFORM);
+            let aside = if tilted { 0.3 * distance } else { 0. };
+            let anchor = eye + rotation * Vec3::new(aside, 0., -distance);
             let glyph = NametagRecord {
-                anchor: (eye + rotation * Vec3::new(0., 0., -distance)).to_array(),
+                anchor: anchor.to_array(),
+                facing: if tilted {
+                    NametagRecord::billboard_facing(eye - anchor)
+                } else {
+                    0
+                },
                 rect: [-16., -8., 16., 8.],
                 uv: [0., 0., -1., -1.],
                 color: [1., 1., 1., render_model::NAMETAG_DIM_TEXT_ALPHA],
@@ -138,11 +150,12 @@ fn coplanar_sneaking_shadow_never_rejects_the_following_glyph() {
                 text: 1,
                 ..default()
             };
-            let shadow = NametagRecord {
-                rect: [-15., -7., 17., 9.],
-                color: [0., 0., 0., glyph.color[3] * 0.8],
-                ..glyph
-            };
+            let shadow = glyph.shadow(1.0);
+            assert_eq!(shadow.rect, [-15., -7., 17., 9.]);
+            // Camera-aligned shadows write depth, as their glyphs do.
+            let writes = |record| NametagDepth::of(record) == NametagDepth::TestedText;
+            assert_eq!(writes(&shadow), !tilted);
+            assert!(writes(&glyph));
             let records = gpu.buffer(
                 bytemuck::cast_slice(&[shadow, glyph]),
                 BufferUsages::STORAGE,
@@ -181,12 +194,21 @@ fn coplanar_sneaking_shadow_never_rejects_the_following_glyph() {
             let actual = gpu.render_with_state(
                 &source,
                 "nametag_vertex",
-                &[draw(0..6, true), draw(6..12, true)],
+                &[draw(0..6, writes(&shadow)), draw(6..12, writes(&glyph))],
                 RasterState::default(),
             );
+            if tilted {
+                let glyph_only = gpu.render_with_state(
+                    &source,
+                    "nametag_vertex",
+                    &[draw(6..12, true)],
+                    RasterState::default(),
+                );
+                assert!(glyph_only != expected, "the tilted shadow stays in view");
+            }
             assert!(
                 actual == expected,
-                "yaw {yaw}, distance {distance}: shadow depth changed {} channels",
+                "yaw {yaw}, tilted {tilted}, distance {distance}: shadow depth changed {} channels",
                 actual.iter().zip(&expected).filter(|(a, b)| a != b).count()
             );
         }

@@ -27,6 +27,7 @@ use render_scene::{
         ShaderPackRequest, ShaderPackStatus,
     },
 };
+use std::sync::Arc;
 
 use crate::environment::{
     CameraMediumState, ClientPartEnvironment, FixedTime, VisualTimeOverride, rendered_clock,
@@ -245,10 +246,13 @@ type PlayerSources<'w> = (
     Res<'w, FrameTimeCounterPin>,
 );
 
+type BiomeGrid = [[[Option<u32>; BIOME_BLEND_SPAN]; BIOME_BLEND_SPAN]; BIOME_BLEND_SPAN];
+
 /// The biomes sampled around the camera, re-read only when the camera or its terrain changes.
 #[derive(Default)]
 struct CameraSamples {
     feet_biome: chunk_pipeline::TerrainSampleCache<[u32; 3], Option<u32>>,
+    grid: chunk_pipeline::TerrainSampleCache<[i64; 3], Arc<BiomeGrid>>,
     sky_biomes: chunk_pipeline::TerrainSampleCache<[u32; 3], [(u32, f32); SKY_BIOME_SLOTS]>,
 }
 
@@ -394,20 +398,58 @@ fn publish_camera_inputs(
     samples: &mut CameraSamples,
 ) {
     let position = camera.translation.to_array();
-    next.sky_biomes = samples
-        .sky_biomes
-        .sample(stream, position.map(f32::to_bits), |stream, _| {
-            sky_biomes(position, |block| {
-                stream.camera_biome_id(block.map(|v| v as f32))
-            })
-        });
+    next.sky_biomes = samples.sky(stream, position, |block| {
+        stream.camera_biome_id(block.map(|v| v as f32))
+    });
 }
 
-/// The biomes around `position` with Java's Gaussian blend weights, heaviest first and
-/// normalised over the kept slots; `biome_at` reads the biome at a block.
+impl CameraSamples {
+    /// A stationary camera also reuses its weights. Both entries expire on terrain changes.
+    fn sky(
+        &mut self,
+        stream: &WorldStream,
+        position: [f32; 3],
+        biome_at: impl Fn([i32; 3]) -> Option<u32>,
+    ) -> [(u32, f32); SKY_BIOME_SLOTS] {
+        self.sky_biomes
+            .sample(stream, position.map(f32::to_bits), |stream, _| {
+                blend_sky(position, |base| {
+                    self.grid
+                        .sample(stream, base, |_, base| sample_grid(*base, biome_at))
+                })
+            })
+    }
+}
+
+/// Read zero-weight edge cells too, since a later position in this quart can use them.
+fn sample_grid(base: [i64; 3], biome_at: impl Fn([i32; 3]) -> Option<u32>) -> Arc<BiomeGrid> {
+    let block = |axis: usize, offset: usize| -> Option<i32> {
+        base[axis]
+            .checked_add(offset as i64 - 2)?
+            .checked_mul(i64::from(QUART_BLOCKS))?
+            .try_into()
+            .ok()
+    };
+    Arc::new(std::array::from_fn(|x| {
+        std::array::from_fn(|y| {
+            std::array::from_fn(|z| biome_at([block(0, x)?, block(1, y)?, block(2, z)?]))
+        })
+    }))
+}
+
+/// Direct sampling for comparison with a moving camera.
+#[cfg(test)]
 fn sky_biomes(
     position: [f32; 3],
     biome_at: impl Fn([i32; 3]) -> Option<u32>,
+) -> [(u32, f32); SKY_BIOME_SLOTS] {
+    blend_sky(position, |base| sample_grid(base, biome_at))
+}
+
+/// Recompute fractional weights in the original traversal order, including ties.
+fn blend_sky(
+    position: [f32; 3],
+    grid_at: impl FnOnce([i64; 3]) -> Arc<BiomeGrid>,
 ) -> [(u32, f32); SKY_BIOME_SLOTS] {
     if !position.iter().all(|value| value.is_finite()) {
         return [(0, 0.0); SKY_BIOME_SLOTS];
@@ -423,27 +465,17 @@ fn sky_biomes(
         });
         (base as i64, weights)
     });
+    let grid = grid_at(axes.map(|(base, _)| base));
     let mut totals: Vec<(u32, f32)> = Vec::new();
-    for x in 0..BIOME_BLEND_SPAN {
-        for y in 0..BIOME_BLEND_SPAN {
-            for z in 0..BIOME_BLEND_SPAN {
+    for (x, plane) in grid.iter().enumerate() {
+        for (y, row) in plane.iter().enumerate() {
+            for (z, &cell) in row.iter().enumerate() {
                 let quart = [x, y, z];
                 let weight: f32 = (0..3).map(|axis| axes[axis].1[quart[axis]]).product();
                 if weight <= 0.0 {
                     continue;
                 }
-                let block: [Option<i32>; 3] = std::array::from_fn(|axis| {
-                    axes[axis]
-                        .0
-                        .checked_add(quart[axis] as i64 - 2)?
-                        .checked_mul(i64::from(QUART_BLOCKS))?
-                        .try_into()
-                        .ok()
-                });
-                let [Some(x), Some(y), Some(z)] = block else {
-                    continue;
-                };
-                let Some(biome) = biome_at([x, y, z]) else {
+                let Some(biome) = cell else {
                     continue;
                 };
                 match totals.iter_mut().find(|(id, _)| *id == biome) {
@@ -570,6 +602,72 @@ fn eye_medium(medium: CameraMedium) -> i32 {
 /// `current / maximum` clamped to `0..=1`; `None` without a positive maximum.
 fn fraction(current: u16, maximum: u16) -> Option<f32> {
     (maximum > 0).then(|| (f32::from(current) / f32::from(maximum)).min(1.0))
+}
+
+#[cfg(test)]
+#[test]
+fn sky_grid_reuses_quarts_but_reweights_edges_and_expires_on_dimension_change() {
+    let stream_in = |dimension| {
+        WorldStream::new(protocol::WorldBootstrap {
+            local_player_unique_id: 1,
+            local_player_runtime_id: 1,
+            dimension,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+            block_network_ids_are_hashes: false,
+        })
+    };
+    let stream = stream_in(SkyKind::Nether as i32);
+    let mut samples = CameraSamples::default();
+    let calls = std::cell::Cell::new(0);
+    let biome = |[x, y, z]: [i32; 3]| (y >= 0).then_some(u32::from(x + z >= 0));
+    let read = |block| {
+        calls.set(calls.get() + 1);
+        biome(block)
+    };
+    let first = [-2., 2., 2.];
+    let second = [1.75, 3., 2.];
+    let a = samples.sky(&stream, first, read);
+    let b = samples.sky(&stream, second, read);
+    assert_ne!(a, b);
+    assert_eq!(a, sky_biomes(first, biome));
+    assert_eq!(b, sky_biomes(second, biome));
+    assert_eq!(calls.get(), BIOME_BLEND_SPAN.pow(3));
+    let boundary = [2., 3., 2.];
+    assert_eq!(
+        samples.sky(&stream, boundary, read),
+        sky_biomes(boundary, biome)
+    );
+    assert_eq!(calls.get(), 2 * BIOME_BLEND_SPAN.pow(3));
+    samples.sky(&stream_in(SkyKind::End as i32), boundary, read);
+    assert_eq!(calls.get(), 3 * BIOME_BLEND_SPAN.pow(3));
+}
+
+#[cfg(test)]
+#[test]
+fn terrain_edits_expire_both_the_grid_and_the_stationary_blend() {
+    let (mut world, _capture) = crate::block_use::published_tests::fixture();
+    let mut client = world.resource_mut::<ClientWorld>();
+    let stream = client.stream_mut().unwrap();
+    let mut samples = CameraSamples::default();
+    let eye = [4.5, 2.5, 8.5];
+    assert_eq!(samples.sky(stream, eye, |_| Some(7))[0], (7, 1.));
+    let next = stream.committed_sequence() + 1;
+    let update = protocol::BlockUpdateEvent {
+        dimension: stream.current_dimension(),
+        position: [4, 2, 6],
+        layer: 0,
+        network_id: stream.air_block_id(),
+    };
+    stream
+        .submit(next, protocol::WorldEvent::BlockUpdates(vec![update]))
+        .unwrap();
+    test_time::eventually("terrain edit", || {
+        stream.poll(eye, 0);
+        stream.committed_sequence() >= next
+    });
+    assert_eq!(samples.sky(stream, eye, |_| Some(8))[0], (8, 1.));
 }
 
 #[cfg(test)]

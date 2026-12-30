@@ -6,7 +6,21 @@ use std::sync::Arc;
 use super::frame::{MAX_BLOCK_SAMPLE_RAYS, vector};
 use super::{AimAssistCandidate, AimAssistCategory, AimAssistFrame, AimAssistFrustum, TargetKind};
 
+pub(super) type BlockKey = ([i32; 3], [u64; 6]);
+
 impl AimAssistFrame {
+    /// Keep the first sample across both ticks, including its targetability and runtime ID.
+    pub(super) fn remember_block(&mut self, hit: sim::CameraBlockHit) {
+        let min = hit.selection_bounds.min;
+        let max = hit.selection_bounds.max;
+        let bounds = [min.x, min.y, min.z, max.x, max.y, max.z];
+        // Match floating-point equality: signed zeros coincide and NaNs never do.
+        let bits = bounds.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
+        if bounds.into_iter().any(f64::is_nan) || self.seen_blocks.insert((hit.block_pos, bits)) {
+            self.blocks.push(hit);
+        }
+    }
+
     /// Odd ticks sample the upper half; even ticks append the lower half to the same cache.
     pub(super) fn capture_blocks(
         &mut self,
@@ -21,6 +35,9 @@ impl AimAssistFrame {
         if columns.saturating_mul(rows).saturating_mul(2) > MAX_BLOCK_SAMPLE_RAYS {
             self.skipped_queries += 1;
             return;
+        }
+        if odd {
+            self.seen_blocks.reserve(columns * rows * 2);
         }
         let row_offset = if odd { 0 } else { rows };
         let top_left =
@@ -45,11 +62,7 @@ impl AimAssistFrame {
                 let Some(hit) = hit else {
                     continue;
                 };
-                if !self.blocks.iter().any(|old| {
-                    old.block_pos == hit.block_pos && old.selection_bounds == hit.selection_bounds
-                }) {
-                    self.blocks.push(hit);
-                }
+                self.remember_block(hit);
             }
         }
     }
@@ -64,42 +77,59 @@ impl AimAssistFrame {
         identifier: impl Fn(u32) -> Option<&'a str>,
         tags: impl Fn(u32) -> &'a [Arc<str>],
     ) {
-        for index in 0..self.blocks.len() {
-            let hit = self.blocks[index];
+        self.ranked.clear();
+        self.block_priorities.clear();
+        for hit in &self.blocks {
             if !hit.targetable {
                 continue;
             }
-            let Some(identifier) = identifier(hit.runtime_id) else {
-                continue;
-            };
-            let Some(priority) = rules.block_priority(identifier, tags(hit.runtime_id)) else {
+            let priority = self
+                .block_priorities
+                .entry(hit.runtime_id)
+                .or_insert_with(|| {
+                    rules.block_priority(identifier(hit.runtime_id)?, tags(hit.runtime_id))
+                });
+            let Some(priority) = *priority else {
                 continue;
             };
             let minimum = render_vector(hit.selection_bounds.min);
             let maximum = render_vector(hit.selection_bounds.max);
+            let center = (minimum + maximum) * 0.5;
+            let extent = (maximum - minimum) * 0.5;
             for face in 0..6 {
                 let normal = face_normal(face);
-                let center = (minimum + maximum) * 0.5;
-                let point = center + normal * ((maximum - minimum) * 0.5);
-                if (frustum.origin - point).dot(normal) <= 0.0
-                    || self.obstructed(blocks, point + normal * 0.01, frustum.origin)
-                {
+                let point = center + normal * extent;
+                if (frustum.origin - point).dot(normal) <= 0.0 {
                     continue;
                 }
-                self.keep_best(frustum.select(
-                    mode,
-                    [AimAssistCandidate {
-                        kind: TargetKind::Block {
-                            position: hit.block_pos,
-                            face,
-                        },
-                        minimum,
-                        maximum,
-                        point,
-                        priority,
-                        obstructed: false,
-                    }],
-                ));
+                let candidate = AimAssistCandidate {
+                    kind: TargetKind::Block {
+                        position: hit.block_pos,
+                        face,
+                    },
+                    minimum,
+                    maximum,
+                    point,
+                    priority,
+                    obstructed: false,
+                };
+                if let Some(target) = frustum.select(mode, [candidate])
+                    && self.target.is_none_or(|old| target.score < old.score)
+                {
+                    self.ranked.push((self.ranked.len(), target));
+                }
+            }
+        }
+        self.rank_targets();
+        for index in 0..self.ranked.len() {
+            let (_, target) = self.ranked[index];
+            let TargetKind::Block { face, .. } = target.kind else {
+                unreachable!()
+            };
+            let start = target.point + face_normal(face) * 0.01;
+            if !self.obstructed(blocks, start, frustum.origin) {
+                self.target = Some(target);
+                break;
             }
         }
     }

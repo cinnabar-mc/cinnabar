@@ -23,6 +23,7 @@ impl SessionController {
                 generation: self.generation,
                 address: address.unwrap_or_default().to_owned(),
                 auth_cache: None,
+                requires_server_trust: false,
                 local_world: false,
                 stage: JoinStage::Launcher(ready),
             };

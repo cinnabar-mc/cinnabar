@@ -5,7 +5,37 @@ use super::{
 };
 
 use super::SettingId;
-/// Client presentation preference; the built-in bottom placement remains the default.
+use render_api::DevicePlatform;
+
+/// The chat choices a profile without saved ones uses, and Reset Chat Settings restores.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChatDefaults {
+    /// Chat Position starts at Top rather than Bottom.
+    pub top: bool,
+    /// Chat Input starts as Bedrock rather than Java.
+    pub bedrock_input: bool,
+}
+
+impl ChatDefaults {
+    /// The defaults of the platform this build targets.
+    pub const CURRENT: Self = Self::for_platform(DevicePlatform::CURRENT);
+
+    /// Follows the platform, never the attached input devices, so launches always agree.
+    pub const fn for_platform(platform: DevicePlatform) -> Self {
+        match platform {
+            DevicePlatform::Android | DevicePlatform::Ios => Self {
+                top: true,
+                bedrock_input: true,
+            },
+            DevicePlatform::Computer => Self {
+                top: false,
+                bedrock_input: false,
+            },
+        }
+    }
+}
+
+/// Selects the edge for built-in HUD chat and Java-style focused history.
 pub const CHAT_POSITION_OPTION: SettingDefinition =
     super::SettingId::CinnabarChatPosition.definition();
 
@@ -35,7 +65,7 @@ pub const MENTIONS_TARGETS: &[SettingChoice] = &[
     },
 ];
 
-/// Client presentation preference; Java's input line over the game remains the default.
+/// Selects the built-in presentation for open chat.
 pub const CHAT_INPUT_OPTION: SettingDefinition = super::SettingId::CinnabarChatInput.definition();
 
 /// The open chat's input presentations, in saved-value order. Each choice's name is also the
@@ -104,7 +134,12 @@ impl SettingsOptions {
 
     /// Scales the bundled chat font independently of any retired typeface preference.
     pub fn chat_font_scale(&self) -> f64 {
-        f64::from(self.value(SettingId::ChatFontSize)) / 10.0
+        f64::from(self.value(SettingId::ChatFontSize)) / 100.0
+    }
+
+    /// Scales each individual chat message's maximum width.
+    pub fn chat_message_max_width(&self) -> f64 {
+        f64::from(self.value(SettingId::ChatMessageMaxWidth)) / 100.0
     }
 
     /// Applies vanilla's one-decimal padding plus its nonzero epsilon.

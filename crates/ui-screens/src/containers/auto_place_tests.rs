@@ -163,6 +163,21 @@ fn frame_of(screen: &str) -> EngineFrame {
 }
 
 #[test]
+fn creative_book_hit_preserves_indices_beyond_u16() {
+    let index = usize::from(u16::MAX) + 1;
+    let mut frame = frame();
+    for region in std::sync::Arc::make_mut(&mut frame.hits) {
+        region.collection = Some(crate::recipe_book::COLLECTION.into());
+        region.collection_index = Some(index);
+    }
+    let layout = ScreenLayout::Personal { book: true };
+    assert_eq!(
+        layout.hit(&frame, [10.0, 10.0]),
+        Some(InventoryCellHit::RecipeBook(index))
+    );
+}
+
+#[test]
 fn shift_clicks_on_creative_hotbar_slots_destroy_the_stack() {
     assert!(engine_auto_place_destroys(&frame(), [40.0, 10.0]));
 }
@@ -211,6 +226,19 @@ fn covered_cell_is_listed(fixture: &str) {
         .find(|(hit, _)| *hit == InventoryCellHit::Player(0))
         .expect("the covered slot is listed");
     assert_eq!(layout.hit(&frame, point), Some(hit));
+    let boxes: Vec<_> = layout.cell_boxes(&frame).collect();
+    let [(collection, index, bounds, press)] = boxes[..] else {
+        panic!("one slot is drawn: {boxes:?}");
+    };
+    assert_eq!((collection, index), ("hotbar_items", 0));
+    assert_eq!(
+        bounds,
+        [0., 0., 20., 20.],
+        "the box is the whole drawn slot"
+    );
+    #[allow(clippy::cast_possible_truncation, reason = "GUI coordinates are small")]
+    let press = press.map(|axis| axis as f32);
+    assert_eq!(layout.hit(&frame, press), Some(hit));
 }
 
 /// Every drawn cell is listed once with a point that presses it, so a named click takes the
@@ -275,4 +303,115 @@ fn layout_cells_scale_with_stacked_covers() {
         .find(|(hit, _)| *hit == InventoryCellHit::Player(0))
         .expect("the strip under every cover is found");
     assert!(point[0] < 1.0, "the point lies in the exposed strip");
+}
+
+#[test]
+fn screen_cells_use_transformed_clipped_rows_and_skip_hidden_slots() {
+    let mut frame = frame();
+    let hits = std::sync::Arc::make_mut(&mut frame.hits);
+    for (index, region) in hits.iter_mut().enumerate() {
+        region.collection = Some("hotbar_items".into());
+        region.collection_index = Some(index);
+    }
+    hits[0].clip.w = 0.;
+    hits[1].transform = Some(json_ui::transform::Affine {
+        translation: [0., -15.],
+        ..json_ui::transform::Affine::IDENTITY
+    });
+    hits[1].clip.y = 0.;
+    let layout = ScreenLayout::Personal { book: false };
+    assert_eq!(
+        layout.cell_boxes(&frame).collect::<Vec<_>>(),
+        [("hotbar_items", 1, [30., 0., 50., 5.], [40., 2.5])]
+    );
+}
+
+/// The vanilla crafter draws a disabled slot's button slightly off its cell, whose edge then
+/// still takes presses. A pack may cover the cell exactly.
+#[test]
+fn screen_cells_place_a_disabled_crafter_slot_at_its_button() {
+    use crate::container_actions::Widget;
+    let kind = crate::container_kinds::window_kind(protocol::WindowKind::Crafter).unwrap();
+    let layout = ScreenLayout::Station(kind);
+    for (left, edge) in [
+        (0., InventoryCellHit::Widget(Widget::CrafterSlot(0))),
+        (0.5, InventoryCellHit::Storage(0)),
+    ] {
+        let mut frame = frame();
+        let hits = std::sync::Arc::make_mut(&mut frame.hits);
+        for (region, index) in [(0, 0), (2, 1)] {
+            hits[region].collection = Some("container_items".into());
+            hits[region].collection_index = Some(index);
+            hits[region].enabled = true;
+        }
+        hits[1].name = "disabled_slot_0_button".into();
+        hits[1].rect.x = left;
+        assert_eq!(layout.hit(&frame, [0.25, 10.]), Some(edge));
+        let button = [left, 0., left + 20., 20.];
+        assert_eq!(
+            layout.cell_boxes(&frame).collect::<Vec<_>>(),
+            [
+                ("container_items", 0, button, [left + 10., 10.]),
+                ("container_items", 1, [60., 0., 80., 20.], [70., 10.]),
+            ]
+        );
+    }
+}
+
+/// A control inside a slot takes presses for the same slot, which still has one row.
+#[test]
+fn screen_cells_list_a_slot_with_a_nested_control_once() {
+    let full_cover = COVERED.replace(
+        "\"size\": [8, 8], \"offset\": [6, 6]",
+        "\"size\": [52, 20], \"offset\": [0, 0]",
+    );
+    let behind = r#"{"namespace":"slots","screen":{"type":"screen","controls":[
+        {"slot":{"type":"button","size":[20,20],"anchor_from":"top_left","anchor_to":"top_left",
+        "controls":[{"icon":{"type":"button","layer":-1,"size":[8,8]}}]}}
+    ]}}"#;
+    assert_eq!(frame_of(behind).hits[0].name, "icon");
+    let oversized = behind.replace("[8,8]", "[24,24]");
+    for source in [COVERED, full_cover.as_str(), behind, oversized.as_str()] {
+        let mut frame = frame_of(source);
+        for region in std::sync::Arc::make_mut(&mut frame.hits) {
+            region.collection = Some("hotbar_items".into());
+            region.collection_index = Some(0);
+        }
+        let layout = ScreenLayout::Personal { book: false };
+        let boxes: Vec<_> = layout.cell_boxes(&frame).collect();
+        let [("hotbar_items", 0, bounds, [x, y])] = boxes[..] else {
+            panic!("one slot is drawn: {boxes:?}");
+        };
+        assert_eq!(bounds, [0., 0., 20., 20.], "the box is the outer slot");
+        assert!((bounds[0]..bounds[2]).contains(&x));
+        assert!((bounds[1]..bounds[3]).contains(&y));
+        #[allow(clippy::cast_possible_truncation, reason = "GUI coordinates are small")]
+        let press = [x as f32, y as f32];
+        assert_eq!(layout.hit(&frame, press), Some(InventoryCellHit::Player(0)));
+    }
+}
+
+/// Every offer nests its items in single-cell collections of the same name.
+#[test]
+fn screen_cells_keep_the_same_row_of_each_trade_offer() {
+    let kind =
+        crate::container_kinds::window_kind(protocol::WindowKind::Trade { modern: true }).unwrap();
+    let mut frame = frame();
+    for (row, region) in std::sync::Arc::make_mut(&mut frame.hits)
+        .iter_mut()
+        .enumerate()
+    {
+        region.collection = Some("trade_item_1".into());
+        region.collection_index = Some(0);
+        region.collections = [("trade_tiers", 0), ("trades", row), ("trade_item_1", 0)]
+            .map(|(name, index)| (name.to_owned(), index))
+            .into();
+    }
+    assert_eq!(
+        ScreenLayout::Station(kind)
+            .cell_boxes(&frame)
+            .map(|(collection, index, [left, ..], _)| (collection, index, left))
+            .collect::<Vec<_>>(),
+        [("trade_item_1", 0, 0.), ("trade_item_1", 0, 30.)]
+    );
 }

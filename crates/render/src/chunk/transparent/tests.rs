@@ -6,6 +6,7 @@ pub(super) fn resident_transparent_allocation(
     tint_identity: ChunkBiomeTintIdentity,
 ) -> GpuChunkAllocation {
     GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key: identity.key,
         generation: identity.mesh_generation,
@@ -22,6 +23,7 @@ pub(super) fn resident_transparent_allocation(
         has_transparent_liquid: true,
         depth_liquid_range: None,
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: identity.metadata_index,
     }
 }
@@ -232,6 +234,20 @@ fn retirement_budget_backpressures_without_overcommit_and_recovers_after_release
     assert!(budget.try_reserve(1, 32));
     assert_eq!(budget.items(), 2);
     assert_eq!(budget.bytes(), 64);
+}
+
+/// One allocation larger than the whole budget could otherwise never retire, and its waiting
+/// removal would hold back every fresh upload.
+#[test]
+fn retirement_budget_admits_one_allocation_larger_than_itself() {
+    let mut budget = TransparentRetirementBudget::with_limits(4, 64);
+    assert!(budget.try_reserve(1, 32));
+    assert!(!budget.can_reserve(1, 33), "an ordinary allocation waits");
+    assert!(budget.try_reserve(1, 65));
+    assert!(!budget.can_reserve(1, 65));
+    assert!(!budget.can_reserve(1, 1));
+    budget.release(1, 65);
+    assert!(budget.try_reserve(1, 32));
 }
 
 #[test]

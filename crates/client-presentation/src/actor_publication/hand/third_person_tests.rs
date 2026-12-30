@@ -170,11 +170,12 @@ fn assert_native_body_sample(equipment_parent: bool, case: BodyCase) {
                     predicted_eye: Some(EYE.to_array()),
                     predicted_feet: Some(FEET.to_array()),
                     local_equipment: (input.clone()).into(),
+                    uses_offhand: false,
                     swing_progress: None,
                     renders_game: true,
                     hide_hand: false,
                     remote_emotes: Vec::new(),
-                    remote_hats: Vec::new(),
+                    remote_hats: Default::default(),
                     custom_emote: match case {
                         BodyCase::Emote => Some((cosmetics::test_support::playback_emote(), 0.1)),
                         BodyCase::InvalidEmote => {

@@ -126,7 +126,6 @@ fn resource_swaps_reapply_cached_coverage_before_draw_queues_and_preserve_withdr
             centre: instance.key.chunk(),
             horizon: 32,
             near: std::sync::Arc::new(HashMap::new()),
-            retained: std::sync::Arc::new(HashSet::from([instance.key])),
             empty_far: std::sync::Arc::new(HashSet::new()),
         });
         app.world_mut()
@@ -359,6 +358,40 @@ fn reload_leaves_flat_water_unsorted() {
     assert!(committed.refs().is_empty());
 }
 
+/// A reload lacks the live tint table, so it must not merge water over several biomes.
+#[test]
+fn reload_merges_full_water_only_over_one_biome() {
+    let one = PackedBiomeRecord::fallback();
+    let ids = world::RawBiomeIds { default_biome: 0 };
+    let column = world::DecodedBiomeColumn::decode(0, 1, &[1, 2], &ids);
+    // The absent neighbours read biome zero.
+    let mixed = PackedBiomeRecord::from_storage(&column.storage(0).unwrap(), |id| id);
+    for (biome, merges) in [(one, true), (mixed, false)] {
+        let mut instance = water(ChunkBiomeTintIdentity::default());
+        instance.biome = biome;
+        instance.liquid_quads = (0..=255_u8)
+            .map(|cell| {
+                let origin = [cell % 16, 0, cell / 16];
+                PackedLiquidQuad::try_pack(origin, Face::PositiveY, [227; 4], 0, 0, [0; 2], false)
+                    .unwrap()
+            })
+            .collect();
+        instance.liquid_lighting = Arc::from([PackedQuadLighting::new([0; 4]); 256]);
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let candidate = PreparedResourceGeometry::build(
+            &[instance],
+            ChunkTextureAssets::default(),
+            RenderDevice::from(device),
+            RenderQueue::new(queue),
+            None,
+        )
+        .unwrap();
+        let allocation = &candidate.arena.allocations.values().next().unwrap().gpu;
+        assert!(allocation.order_independent_liquid);
+        assert_eq!(allocation.water_sheet.is_some(), merges);
+    }
+}
+
 #[test]
 fn review_render_stale_resource_geometry_preserves_active_arena() {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
@@ -507,6 +540,7 @@ fn model_sort_app() -> (App, Entity, TransparentModelSortKey) {
     instance.transparent_model_draw_refs = Arc::from([PackedModelDrawRef::new(0, 0)]);
     let entity = app.world_mut().spawn(instance.clone()).id();
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key: instance.key,
         generation: instance.generation,
@@ -523,6 +557,7 @@ fn model_sort_app() -> (App, Entity, TransparentModelSortKey) {
         has_transparent_liquid: false,
         depth_liquid_range: None,
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: 0,
     };
     app.world_mut().entity_mut(entity).insert(allocation);
@@ -558,6 +593,7 @@ fn model_sort_app() -> (App, Entity, TransparentModelSortKey) {
             sorted_camera_index_for_target: 0,
             exposure: 1.0,
             hdr: false,
+            tonemap_in_shader: false,
         },
         visible,
     ));
@@ -785,6 +821,7 @@ fn model_groups_app(
             .collect();
         let identity_range = base + 4..base + 4 + 2 * refs;
         let gpu = GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key,
             generation: instance.generation,
@@ -801,6 +838,7 @@ fn model_groups_app(
             has_transparent_liquid: false,
             depth_liquid_range: None,
             order_independent_liquid: false,
+            water_sheet: None,
             metadata_index: index as u32,
         };
         let entity = app.world_mut().spawn((instance, gpu.clone())).id();

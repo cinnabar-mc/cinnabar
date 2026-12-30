@@ -15,6 +15,10 @@ pub enum RuntimeStage {
     WorldStream,
     /// Summed between-frames service polls, received as a sample when the stream returns.
     WorldService,
+    /// Per-job mesh waits received on completion, outside the frame budget.
+    MeshDependencyWait,
+    MeshReadyQueueWait,
+    MeshDispatchWait,
     /// Frame-thread wait for the world-stream service to hand the stream back.
     WorldServiceReclaim,
     CaveVisibility,
@@ -99,14 +103,26 @@ pub enum RuntimeStage {
     /// Render-thread work after `RenderFrame` hands the render world back: deferred submission,
     /// `Present` and the device poll, with any GPU wait in them. Absent without a render thread.
     RenderTail,
+    /// Deferred work on the render thread, after handing the world back.
+    RenderSubmit,
+    RenderPresent,
+    RenderDevicePoll,
     /// `RenderFrame` time outside every named stage, split where the render schedule already
     /// waits: extracted commands, assets and views; terrain publication, queues and resource
     /// preparation; and the work around submission, then cleanup.
     RenderSetup,
+    /// Render setup phases. Surface creation runs during view preparation.
+    RenderExtractCommands,
+    RenderPrepareAssets,
+    RenderPrepareViews,
+    RenderCreateSurfaces,
     RenderPrepare,
     RenderFinish,
     /// Main-thread wait for the render thread to hand its world back, then extraction into it.
     RenderHandoff,
+    /// Time until Bevy returns the render world, then its extraction callback.
+    RenderHandoffWait,
+    RenderExtract,
     /// Update start, when input is sampled, to the end of that frame's render extraction.
     InputAge,
     /// Main-thread wait that delays the next input sample to its cadence slot or toward
@@ -197,6 +213,9 @@ impl RuntimeStage {
         Self::NetworkIngestion,
         Self::WorldStream,
         Self::WorldService,
+        Self::MeshDependencyWait,
+        Self::MeshReadyQueueWait,
+        Self::MeshDispatchWait,
         Self::WorldServiceReclaim,
         Self::CaveVisibility,
         Self::RenderQueueApplication,
@@ -248,10 +267,19 @@ impl RuntimeStage {
         Self::ShaderpackRecord,
         Self::RenderFrame,
         Self::RenderTail,
+        Self::RenderSubmit,
+        Self::RenderPresent,
+        Self::RenderDevicePoll,
         Self::RenderSetup,
+        Self::RenderExtractCommands,
+        Self::RenderPrepareAssets,
+        Self::RenderPrepareViews,
+        Self::RenderCreateSurfaces,
         Self::RenderPrepare,
         Self::RenderFinish,
         Self::RenderHandoff,
+        Self::RenderHandoffWait,
+        Self::RenderExtract,
         Self::InputAge,
         Self::InputPacingWait,
         Self::FramePacingLateness,
@@ -406,6 +434,9 @@ impl RuntimeStage {
             Self::NetworkIngestion => "network_ingestion",
             Self::WorldStream => "world_stream",
             Self::WorldService => "world_service",
+            Self::MeshDependencyWait => "mesh_dependency_wait",
+            Self::MeshReadyQueueWait => "mesh_ready_queue_wait",
+            Self::MeshDispatchWait => "mesh_dispatch_wait",
             Self::WorldServiceReclaim => "world_service_reclaim",
             Self::CaveVisibility => "cave_visibility",
             Self::RenderQueueApplication => "render_queue_application",
@@ -457,10 +488,19 @@ impl RuntimeStage {
             Self::ShaderpackRecord => "shaderpack_record",
             Self::RenderFrame => "render_frame",
             Self::RenderTail => "render_tail",
+            Self::RenderSubmit => "render_submit",
+            Self::RenderPresent => "render_present",
+            Self::RenderDevicePoll => "render_device_poll",
             Self::RenderSetup => "render_setup",
+            Self::RenderExtractCommands => "render_extract_commands",
+            Self::RenderPrepareAssets => "render_prepare_assets",
+            Self::RenderPrepareViews => "render_prepare_views",
+            Self::RenderCreateSurfaces => "render_create_surfaces",
             Self::RenderPrepare => "render_prepare",
             Self::RenderFinish => "render_finish",
             Self::RenderHandoff => "render_handoff",
+            Self::RenderHandoffWait => "render_handoff_wait",
+            Self::RenderExtract => "render_extract",
             Self::InputAge => "input_age",
             Self::InputPacingWait => "input_pacing_wait",
             Self::FramePacingLateness => "frame_pacing_lateness",

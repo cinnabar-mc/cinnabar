@@ -252,6 +252,7 @@ fn unchanged_gallery_polls_and_installs_worker_results_and_resets_its_request() 
     view.screen = MenuScreen::DressingRoom;
     runtime.sync_menu_artwork_view(&view);
     runtime.finish_menu_artwork();
+    assert!(!runtime.sync_menu_artwork_view(&view));
     assert!(runtime.menu.menu_artwork_loader.gallery.is_some());
     let requested = runtime.menu.menu_artwork_loader.requested;
     let (done, results) = crossbeam_channel::unbounded();
@@ -278,7 +279,7 @@ fn unchanged_gallery_polls_and_installs_worker_results_and_resets_its_request() 
         )]),
     })
     .unwrap();
-    runtime.sync_menu_artwork_view(&view);
+    assert!(runtime.sync_menu_artwork_view(&view));
     assert_eq!(runtime.menu.menu_artwork_loader.requested, requested);
     let icon = runtime.menu_artwork_icon("completed-gallery").unwrap();
     assert_eq!(
@@ -312,7 +313,7 @@ impl ui_engine::sources::LocalPack for LocalImage {
 fn a_file_read_in_the_background_publishes_its_slot_page() {
     let mut runtime = presentation();
     let mut bytes = png(19);
-    bytes.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+    bytes.resize(resource_pack::MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
     let textures = &mut runtime.engine.as_mut().unwrap().textures;
     let (first, server) = (textures.first_page, textures.server_page);
     *textures = TextureSet::new(

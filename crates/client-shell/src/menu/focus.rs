@@ -1,6 +1,7 @@
 //! Keyboard and gamepad focus: the actions each launcher screen cycles
 //! through, and moving or activating the focused one.
 
+use launcher::menu::server_list::{ServerGroup, ServerRow};
 use launcher::menu::settings_options::{SETTINGS_OPTIONS, SettingKind};
 use launcher::menu::view::{SettingsFocusAxis, SettingsFocusLandmark, SettingsFocusTarget};
 use {
@@ -19,6 +20,8 @@ pub(super) struct SettingsInput {
     pub(super) actions: Vec<MenuAction>,
     pub(super) geometry: SettingsFocusGeometry,
     pub(super) slider_drag: Option<u16>,
+    /// The stop the mouse grabbed `slider_drag` on, until it reaches another one.
+    pub(super) slider_rest: Option<MenuAction>,
     pub(super) shader_slider_drag: Option<(u32, u16, u16)>,
 }
 
@@ -37,6 +40,7 @@ impl MenuRuntime {
             }
         }) {
             self.nav.focused = index;
+            self.skins.focused_cosmetic = None;
             self.nav.navigation_focus.record_input(Some(action));
             self.preferences.settings_input.geometry.reset_anchor();
             self.preferences.settings_input.geometry.remember(action);
@@ -46,7 +50,7 @@ impl MenuRuntime {
 
     /// Transfers editable-field ownership only after a settings slider captures input.
     pub(super) fn capture_settings_slider(&mut self, index: u16) {
-        self.text.field = None;
+        self.leave_field();
         self.focus_pointer(MenuAction::SettingsOption(
             index,
             self.preferences.settings_options.get(usize::from(index)),
@@ -61,10 +65,8 @@ impl MenuRuntime {
         }
         let length = actions.len() as i32;
         self.nav.focused = (self.nav.focused as i32 + direction).rem_euclid(length) as usize;
-        match actions[self.nav.focused].text_field() {
-            Some(field) => self.focus_field(field),
-            None => self.text.field = None,
-        }
+        self.skins.focused_cosmetic = None;
+        self.follow_focus(actions[self.nav.focused]);
         self.nav
             .navigation_focus
             .record_input(Some(actions[self.nav.focused]));
@@ -84,6 +86,9 @@ impl MenuRuntime {
     }
 
     pub fn activate_focused(&mut self) {
+        if self.commit_setting_value() {
+            return;
+        }
         let actions = self.focus_actions();
         // A modal can replace the controls while the old focus index remains.
         self.nav.focused = self.nav.focused.min(actions.len().saturating_sub(1));
@@ -292,10 +297,7 @@ impl MenuRuntime {
             .position(|action| same_control(*action, next))
         {
             self.nav.focused = index;
-            match next.text_field() {
-                Some(field) => self.focus_field(field),
-                None => self.text.field = None,
-            }
+            self.follow_focus(next);
             self.nav.navigation_focus.record_input(Some(next));
             self.preferences.settings_input.geometry.remember(next);
             self.retain_settings_slider_selection();
@@ -303,40 +305,30 @@ impl MenuRuntime {
     }
 
     /// Selects or releases the GUI-scale slider for directional adjustment, like other
-    /// settings sliders. A window with a single modifier has nothing to adjust.
+    /// settings sliders.
     fn toggle_gui_scale_slider_selection(&mut self) {
         let row =
-            MenuAction::SettingsScale(self.display.gui_scale_display_offset).settings_slider_row();
+            MenuAction::SettingsScale(self.displayed_gui_scale_percent()).settings_slider_row();
         self.text.field = None;
-        let adjustable = self.display.gui_scale_choices.len() > 1;
         let selected = self.preferences.settings.slider_selected;
-        self.preferences.settings.slider_selected =
-            row.filter(|row| adjustable && selected != Some(*row));
+        self.preferences.settings.slider_selected = row.filter(|row| selected != Some(*row));
     }
 
-    /// Moves a selected GUI-scale slider one modifier in `direction`, stopping at either end.
+    /// Moves a selected GUI-scale slider one percentage point in `direction`, stopping at either end.
     /// Returns whether the GUI-scale slider owned the input.
     fn step_selected_gui_scale(&mut self, direction: i32) -> bool {
         let row =
-            MenuAction::SettingsScale(self.display.gui_scale_display_offset).settings_slider_row();
+            MenuAction::SettingsScale(self.displayed_gui_scale_percent()).settings_slider_row();
         if self.nav.screen != MenuScreen::Settings
             || self.nav.dialog.is_some()
             || self.preferences.settings.slider_selected != row
         {
             return false;
         }
-        let current = self
-            .display
-            .gui_scale_choices
-            .iter()
-            .position(|choice| choice.offset == self.display.gui_scale_display_offset);
-        let next = current.and_then(|index| {
-            index
-                .checked_add_signed(direction.signum() as isize)
-                .and_then(|next| self.display.gui_scale_choices.get(next))
-        });
-        if let Some(next) = next {
-            self.activate_from_navigation(MenuAction::SettingsScale(next.offset));
+        let current = self.displayed_gui_scale_percent();
+        let next = current.step(direction.signum());
+        if next != current {
+            self.activate_from_navigation(MenuAction::SettingsScale(next));
         }
         true
     }
@@ -534,6 +526,22 @@ impl MenuRuntime {
                 ),
                 MenuAction::DismissDialog,
             ],
+            MenuDialog::SettingsRestart(prompt) => {
+                use launcher::menu::settings_options::restart::{
+                    RestartAction, RestartPrompt, can_relaunch,
+                };
+                let confirm = MenuAction::SettingsRestart(RestartAction::Confirm);
+                let later = MenuAction::SettingsRestart(RestartAction::Later);
+                match prompt {
+                    RestartPrompt::LeavingWorld => vec![confirm, MenuAction::DismissDialog],
+                    RestartPrompt::LeavingSettings
+                        if can_relaunch(self.preferences.settings_options.platform()) =>
+                    {
+                        vec![confirm, later]
+                    }
+                    RestartPrompt::LeavingSettings => vec![later],
+                }
+            }
             MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
             MenuDialog::DeathQuit => {
                 vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]
@@ -558,6 +566,12 @@ impl MenuRuntime {
                 vec![MenuAction::ConfirmLeaveRealm(id), MenuAction::DismissDialog]
             }
         }
+    }
+
+    /// Joining each server of the service catalog.
+    fn catalog_plays(&self) -> impl Iterator<Item = MenuAction> {
+        let row = |index| ServerRow::new(ServerGroup::Featured, index);
+        (0..self.catalog.featured.len()).map(move |index| MenuAction::PlayCatalog(row(index)))
     }
 
     /// The route's own controls once nothing covers them.
@@ -588,8 +602,7 @@ impl MenuRuntime {
                 }
                 actions.extend((0..self.catalog.friends.len().min(1)).map(MenuAction::PlayFriend));
                 actions.extend((0..self.catalog.realms.len().min(1)).map(MenuAction::PlayRealm));
-                actions
-                    .extend((0..self.catalog.featured.len().min(2)).map(MenuAction::PlayFeatured));
+                actions.extend(self.catalog_plays().take(2));
                 actions
             }
             MenuScreen::Play => {
@@ -671,8 +684,7 @@ impl MenuRuntime {
                 ]);
                 match self.nav.server_tab {
                     MenuServerTab::Featured => {
-                        actions
-                            .extend((0..self.catalog.featured.len()).map(MenuAction::PlayFeatured));
+                        actions.extend(self.catalog_plays());
                     }
                     MenuServerTab::Favorites => actions.extend(
                         self.catalog
@@ -740,12 +752,9 @@ impl MenuRuntime {
             MenuScreen::Settings => {
                 let mut actions = nav();
                 actions.push(MenuAction::SettingsFullscreen(!self.display.fullscreen));
-                actions.extend(
-                    self.display
-                        .gui_scale_choices
-                        .iter()
-                        .map(|choice| MenuAction::SettingsScale(choice.offset)),
-                );
+                actions.push(MenuAction::SettingsScale(
+                    self.displayed_gui_scale_percent(),
+                ));
                 actions
             }
             MenuScreen::AddServer => {

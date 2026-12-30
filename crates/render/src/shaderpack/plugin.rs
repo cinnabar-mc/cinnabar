@@ -7,6 +7,7 @@ use super::draws::DrawKind;
 use super::effects::textures::{ShaderpackEffectTextures, prepare_effect_textures};
 use super::effects::{Effect, EffectCamera, EffectInputs};
 use super::frame_geometry::{FrameGeometry, TerrainDraws};
+use super::geometry::shadow_cull::ShadowBounds;
 use super::geometry::{
     GeometryCategory, ShaderpackBlockIds, ShaderpackGeometry, ShaderpackGeometryPlugin,
     ShaderpackGeometrySettings, ShadowFrustum, UNASSIGNED_BLOCK_ID, device_geometry_budget,
@@ -25,13 +26,13 @@ use bevy::{
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
-        extract_resource::{ExtractResource, extract_resource},
+        extract_resource::ExtractResource,
         renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
         sync_component::SyncComponentPlugin,
         view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
     },
 };
-use render_scene::device_memory::DedicatedGraphicsMemory;
+use render_scene::device_memory::GraphicsMemory;
 use render_scene::shaderpack::{
     ShaderPackActorIds, ShaderPackDrawnCategories, ShaderPackEffects, ShaderPackFrameInputs,
     ShaderPackIdMaps, ShaderPackLoadProgress, ShaderPackRendering, ShaderPackRequest,
@@ -58,6 +59,50 @@ const MIN_PACK_FAR: f32 = 32.0;
 #[extract_app(bevy::render::RenderApp)]
 pub(crate) struct LoadedShaderPack(pub Option<Arc<PackGpu>>);
 
+/// Shadow casters must cover the same cameras and full render distance as the draw pass.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct TerrainViews<'w, 's> {
+    pack: Option<Res<'w, LoadedShaderPack>>,
+    frame: Option<Res<'w, ShaderPackFrameInputs>>,
+    cameras: Query<'w, 's, &'static ExtractedView, With<ShaderPackRendering>>,
+}
+
+impl TerrainViews<'_, '_> {
+    /// Unclamped by the geometry budget, which depends on this frame's expansion.
+    pub(crate) fn render_distance(&self) -> Option<f32> {
+        self.frame
+            .as_deref()
+            .map(|frame| frame.render_distance)
+            .filter(|far| *far > 0.0)
+    }
+
+    /// A standalone geometry adapter has no pack directives and must keep every caster.
+    pub(crate) fn shadow_bounds(&self) -> ShadowBounds {
+        let Some(pack) = self.pack.as_deref().and_then(|loaded| loaded.0.as_deref()) else {
+            return ShadowBounds::ALL;
+        };
+        if pack.shadow.is_some()
+            && pack.draws.iter().any(|draw| match draw.kind {
+                DrawKind::ShadowSolid | DrawKind::ShadowCutout => pack.shadow_terrain,
+                DrawKind::ShadowTranslucent => pack.shadow_translucent,
+                _ => false,
+            })
+        {
+            let eyes = self
+                .cameras
+                .iter()
+                .map(|view| view.world_from_view.translation().as_dvec3());
+            ShadowBounds::new(
+                &pack.settings.shadow,
+                self.render_distance().unwrap_or_default(),
+                eyes,
+            )
+        } else {
+            ShadowBounds::NONE
+        }
+    }
+}
+
 /// Render-world state of every view drawing through the pack.
 #[derive(Resource, Default)]
 pub(crate) struct ShaderPackViews {
@@ -78,7 +123,7 @@ fn configure_geometry(
     pack: Option<Res<LoadedShaderPack>>,
     cameras: Query<(), With<ShaderPackRendering>>,
     mut settings: ResMut<ShaderpackGeometrySettings>,
-    memory: Option<Res<DedicatedGraphicsMemory>>,
+    memory: Option<Res<GraphicsMemory>>,
     (mut shown, mut revisions): (Local<Option<usize>>, Local<BlockIdRevisions>),
 ) {
     let pack = pack
@@ -88,7 +133,7 @@ fn configure_geometry(
         enabled: pack.is_some(),
         separate_ao: pack.as_ref().is_some_and(|p| p.separate_ao),
         old_lighting: pack.as_ref().is_some_and(|p| p.old_lighting),
-        budget_bytes: device_geometry_budget(memory.map_or(0, |memory| memory.0)),
+        budget_bytes: device_geometry_budget(memory.as_deref().copied().unwrap_or_default()),
         layout: pack
             .as_ref()
             .map_or(super::geometry::TerrainLayout::WIDE, |p| p.terrain_layout),
@@ -616,7 +661,19 @@ fn shaderpack_post(
         destination: post.destination,
         destination_format,
         geometry,
-        timestamps: world.get_resource::<crate::gpu_timing::GpuTimestamps>(),
+        // Whole-frame timing needs no encoder boundaries between terrain draws.
+        timestamps: world
+            .get_resource::<crate::gpu_timing::GpuTimestamps>()
+            .filter(|_| {
+                world
+                    .get_resource::<RuntimeStageProfiler>()
+                    .is_some_and(RuntimeStageProfiler::enabled)
+                    || world
+                        .get_resource::<crate::gpu_timing::DetailedGpuTiming>()
+                        .is_some_and(|detail| detail.0)
+                    || crate::gpu_timing::splits_opaque_pass(world)
+                    || crate::gpu_timing::ui_profiling_requested()
+            }),
     };
     let _timer = world
         .get_resource::<RuntimeStageProfiler>()
@@ -744,10 +801,12 @@ pub(super) fn finish(app: &mut App) {
             bevy::render::ExtractSchedule,
             (
                 super::scheduling::extract_cameras,
-                extract_resource::<LoadedShaderPack, RenderApp, ()>,
-                extract_resource::<ShaderPackFrameInputs, RenderApp, ()>,
-                extract_resource::<ShaderPackActorIds, RenderApp, ()>,
-                extract_resource::<DedicatedGraphicsMemory, RenderApp, ()>,
+                crate::extraction::resources!(
+                    loaded: LoadedShaderPack,
+                    inputs: ShaderPackFrameInputs,
+                    actors: ShaderPackActorIds,
+                    memory: GraphicsMemory,
+                ),
                 crate::actor::gpu::extract_artwork_raw_views,
             )
                 .in_set(super::scheduling::ShaderPackSystems),

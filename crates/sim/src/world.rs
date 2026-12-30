@@ -1,6 +1,6 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use world::{ChunkCollisionRevision, ChunkKey, ChunkStore, SubChunkKey};
 
@@ -15,19 +15,23 @@ mod collision;
 mod contracts;
 mod current;
 mod door;
+mod end_gateway;
 mod flow;
+mod full_height;
 mod moving_block;
 mod one_way;
+mod particle_collision;
 mod pistons;
 mod selection;
 mod terrain;
 pub use actor_collider::{ActorCollider, ActorMover};
-pub use block_facts::{BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, SurfaceResponse};
-pub use camera_collision::CameraShapeCache;
+pub use block_facts::{
+    BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, PhysicsLayers, SurfaceResponse,
+};
 pub use collider_cache::ColliderCache;
-pub use contracts::CollisionWorld;
+pub use contracts::{CameraSegmentEntry, CollisionWorld};
 pub use flow::FlowBlockFacts;
-pub use pistons::PistonPush;
+pub use particle_collision::{ParticleCollisionScan, ParticleCollisionScratch};
 pub use terrain::{
     TERRAIN_EMPTY_SHAPE, TERRAIN_NO_LAYER, TerrainColumn, TerrainGeometry, TerrainSample,
     TerrainSampleError, TerrainSampler, TerrainShape, TerrainShapeBinding, TerrainShapeOverride,
@@ -55,6 +59,8 @@ use validate::{validate_facts, validate_shapes};
 pub const DEFAULT_SURFACE_FRICTION: f64 = 0.6;
 /// Maximum width, height, or depth of a collision query in blocks.
 pub const MAX_COLLISION_QUERY_EXTENT: f64 = 128.0;
+/// Coordinates up to this magnitude survive the native single-precision shape origin.
+const EXACT_COORDINATE: i32 = 1 << f32::MANTISSA_DIGITS;
 /// Inclusive coordinate bounds checked before scanning collision owner cells.
 pub(super) const COLLISION_QUERY_COORDINATE_RANGE: [f64; 2] =
     [i32::MIN as f64 + 1.0, i32::MAX as f64 - 1.0];
@@ -80,71 +86,6 @@ pub struct CollisionRegistryIdentity {
 pub struct WorldCollisionIdentity {
     pub registry: CollisionRegistryIdentity,
     pub chunks: Box<[ChunkCollisionRevision]>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorldIdentityWire {
-    protocol: u32,
-    id_space: CollisionIdSpace,
-    preg_sha256: [u8; 32],
-    chunks: Vec<ChunkRevisionWire>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ChunkRevisionWire {
-    dimension: i32,
-    x: i32,
-    z: i32,
-    revision: u64,
-}
-
-impl Serialize for WorldCollisionIdentity {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        WorldIdentityWire {
-            protocol: self.registry.protocol,
-            id_space: self.registry.id_space,
-            preg_sha256: self.registry.preg_sha256,
-            chunks: self
-                .chunks
-                .iter()
-                .map(|revision| ChunkRevisionWire {
-                    dimension: revision.chunk.dimension,
-                    x: revision.chunk.x,
-                    z: revision.chunk.z,
-                    revision: revision.revision,
-                })
-                .collect(),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for WorldCollisionIdentity {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let wire = WorldIdentityWire::deserialize(deserializer)?;
-        Self::new(
-            CollisionRegistryIdentity {
-                protocol: wire.protocol,
-                id_space: wire.id_space,
-                preg_sha256: wire.preg_sha256,
-            },
-            wire.chunks
-                .into_iter()
-                .map(|revision| ChunkCollisionRevision {
-                    chunk: ChunkKey::new(revision.dimension, revision.x, revision.z),
-                    revision: revision.revision,
-                }),
-        )
-        .map_err(D::Error::custom)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,10 +118,14 @@ impl<T> CollisionQuery<T> {
 pub struct CollisionRegistry {
     identity: CollisionRegistryIdentity,
     blocks: Arc<physics_table::PhysicsTable>,
-    shape_state_ids: Arc<BTreeMap<[u8; 32], u32>>,
+    shape_state_ids: Arc<HashMap<[u8; 32], [u32; 2]>>,
     air_runtime_id: u32,
+    /// The block movement meets in a section that has not arrived, when the registry has one.
+    unloaded_section_runtime_id: Option<u32>,
     collision_halo: [(i32, i32); 3],
+    offset_halo: [(i32, i32); 3],
     selection_halo: selection::halo::SelectionHalo,
+    full_height: full_height::FullHeightBlocks,
 }
 
 #[derive(Debug, Clone)]
@@ -193,15 +138,19 @@ struct BlockPhysics {
     )>,
     door: Option<DoorState>,
     one_way: bool,
+    raises_occupant: bool,
+    end_gateway: bool,
+    /// An open lid stretches the block's collision box.
+    shulker_box: bool,
     flow: Option<FlowBlockFacts>,
     /// Shared among every state registered with bit-identical shapes.
     shapes: Arc<[Aabb]>,
     /// Shapes the interaction ray targets instead of `shapes` (selection boxes).
-    pick_shapes: Option<Box<[Aabb]>>,
+    pick_shapes: Option<Arc<[Aabb]>>,
     pick_rule: assets::block_shapes::PickRule,
     shape_flags: assets::block_shapes::ShapeFlags,
     selection_context: assets::block_shapes::SelectionContext,
-    contextual_selection: Box<[Aabb]>,
+    contextual_selection: Arc<[Aabb]>,
     outline: Option<Aabb>,
     connected_outline: Option<Aabb>,
     outline_context: assets::block_shapes::OutlineContext,
@@ -255,10 +204,13 @@ impl CollisionRegistry {
         Self {
             identity,
             blocks: Arc::new(physics_table::PhysicsTable::new(identity.id_space)),
-            shape_state_ids: Arc::new(BTreeMap::new()),
+            shape_state_ids: Arc::new(HashMap::new()),
             air_runtime_id: 0,
+            unloaded_section_runtime_id: None,
             collision_halo: [(0, 0); 3],
+            offset_halo: [(0, 0); 3],
             selection_halo: selection::halo::SelectionHalo::default(),
+            full_height: Default::default(),
         }
     }
 
@@ -269,6 +221,12 @@ impl CollisionRegistry {
 
     pub fn set_air_runtime_id(&mut self, runtime_id: u32) {
         self.air_runtime_id = runtime_id;
+    }
+
+    /// Sets the block that stands in for a missing section of a column that has arrived. Movement
+    /// waits at such a section without one.
+    pub fn set_unloaded_section_runtime_id(&mut self, runtime_id: u32) {
+        self.unloaded_section_runtime_id = Some(runtime_id);
     }
 
     pub fn register(
@@ -357,13 +315,16 @@ impl CollisionRegistry {
                 random_offset: None,
                 door: None,
                 one_way: false,
+                raises_occupant: false,
+                end_gateway: false,
+                shulker_box: false,
                 flow: None,
                 shapes,
                 pick_shapes: None,
                 pick_rule: assets::block_shapes::PickRule::Always,
                 shape_flags: assets::block_shapes::ShapeFlags::empty(),
                 selection_context: assets::block_shapes::SelectionContext::Static,
-                contextual_selection: Box::new([]),
+                contextual_selection: Arc::default(),
                 outline: None,
                 connected_outline: None,
                 outline_context: assets::block_shapes::OutlineContext::Static,
@@ -558,10 +519,10 @@ pub struct LenientCollisionBoxes {
 /// Read-only collision adapter over the palette-packed world store.
 pub struct PaletteWorld<'a> {
     read_observation: Option<observation::ReadObservation>,
+    liquid_sensitive: std::sync::atomic::AtomicBool,
     unsupported_actor_selections: std::sync::atomic::AtomicU32,
     /// The client simulation tick whose piston arm progress the geometry shows.
     tick: std::sync::atomic::AtomicU64,
-    pistons_settled: std::sync::atomic::AtomicBool,
     pick_context: assets::block_shapes::PickContext,
     store: &'a ChunkStore,
     registry: &'a CollisionRegistry,
@@ -569,7 +530,8 @@ pub struct PaletteWorld<'a> {
     unloaded_collision_barriers: bool,
     actor_colliders: Option<std::sync::Arc<[ActorCollider]>>,
     mobs: Vec<Aabb>,
-    dimension_bottom: Option<i32>,
+    /// The block rows the dimension has, when known.
+    dimension_rows: Option<std::ops::Range<i32>>,
     /// Resolves the block states of the cell overlays the interaction ray also picks; without
     /// it overlays cannot be picked.
     overlay_ids: Option<&'a (dyn world::BlockIds + Sync)>,
@@ -587,13 +549,16 @@ struct CollisionInstance {
 }
 
 /// Colliders for a mover's own move: those every mover meets, and the powder
-/// snow cells whose collision depends on the mover.
+/// snow cells and falling blocks whose collision depends on the mover.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MoverColliders {
     /// The colliders of [`CollisionWorld::collision_boxes_with_provenance`].
     pub colliders: Vec<ProvenancedCollider>,
     /// Powder snow cells whose block box intersects the query.
     pub powder_snow: Vec<[i32; 3]>,
+    /// Falling blocks that meet the query and are not among `colliders`, solid only to a mover
+    /// whose feet are at or above their top.
+    pub falling_blocks: Vec<Aabb>,
 }
 
 impl CollisionInstance {
@@ -638,9 +603,9 @@ impl<'a> PaletteWorld<'a> {
     ) -> Self {
         Self {
             read_observation: None,
+            liquid_sensitive: std::sync::atomic::AtomicBool::new(false),
             unsupported_actor_selections: std::sync::atomic::AtomicU32::new(0),
             tick: std::sync::atomic::AtomicU64::new(store.simulation_tick()),
-            pistons_settled: std::sync::atomic::AtomicBool::new(false),
             pick_context,
             store,
             registry,
@@ -648,7 +613,7 @@ impl<'a> PaletteWorld<'a> {
             unloaded_collision_barriers: false,
             actor_colliders: None,
             mobs: Vec::new(),
-            dimension_bottom: None,
+            dimension_rows: None,
             overlay_ids: None,
         }
     }
@@ -671,11 +636,12 @@ impl<'a> PaletteWorld<'a> {
         self
     }
 
-    /// Adds the solid floor under the dimension whose lowest block row is `bottom`, and retains
-    /// it in prediction snapshots. Without it, terrain below the dimension has no floor.
+    /// Sets the block rows the dimension has, and retains them in prediction snapshots. Movement
+    /// meets air outside them, down to a solid floor under the dimension. Without them, missing
+    /// sections block it at every height and there is no floor.
     #[must_use]
-    pub fn with_dimension_floor(mut self, bottom: i32) -> Self {
-        self.dimension_bottom = Some(bottom);
+    pub fn with_dimension_rows(mut self, rows: std::ops::Range<i32>) -> Self {
+        self.dimension_rows = Some(rows);
         self
     }
 
@@ -738,8 +704,8 @@ impl<'a> PaletteWorld<'a> {
 
 impl CollisionWorld for PaletteWorld<'_> {
     /// Keeps absent-column material fallbacks confined to neighbouring travel regions.
-    fn ensure_movement_origin(&self, feet: Vec3) -> Result<(), WorldQueryError> {
-        self.require_movement_origin(feet)
+    fn ensure_movement_origin(&self, position: Vec3) -> Result<(), WorldQueryError> {
+        self.require_movement_origin(position)
     }
 
     fn registry_identity(&self) -> CollisionRegistryIdentity {
@@ -751,8 +717,16 @@ impl CollisionWorld for PaletteWorld<'_> {
         actor_collider::ejection_limit(colliders, mover, body)
     }
 
+    fn actor_boxes(&self, mover: ActorMover, query: Aabb) -> Vec<Aabb> {
+        self.actor_bounds(mover, query).collect()
+    }
+
     fn is_one_way(&self, runtime_id: u64) -> bool {
         self.registry.is_one_way(runtime_id)
+    }
+
+    fn raises_occupant(&self, runtime_id: u64) -> bool {
+        self.registry.raises_occupant(runtime_id)
     }
 
     fn mobs_within(&self, region: Aabb) -> u32 {
@@ -770,7 +744,7 @@ impl CollisionWorld for PaletteWorld<'_> {
                 value.push(instance.provenanced());
             }
         };
-        let identity = self.visit_terrain_instances(query, &mut emit)?;
+        let identity = self.visit_terrain_instances(ActorMover::Boat, query, &mut emit)?;
         self.emit_actor_instances(ActorMover::Boat, query, &mut emit);
         Ok(CollisionQuery { value, identity })
     }
@@ -798,21 +772,13 @@ impl CollisionWorld for PaletteWorld<'_> {
 
     fn begin_tick(&self, tick: u64) {
         self.tick.store(tick, std::sync::atomic::Ordering::Relaxed);
-        self.pistons_settled
-            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
-    fn settle_pistons(&self) {
-        self.pistons_settled
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    fn piston_pushes(
+    fn moved_slime(
         &self,
         query: Aabb,
-        tick: u64,
-    ) -> Result<Option<CollisionQuery<Vec<PistonPush>>>, WorldQueryError> {
-        self.moved_pistons(query, tick).map(Some)
+    ) -> Result<Option<CollisionQuery<Vec<Aabb>>>, WorldQueryError> {
+        self.slime_moved_near(query).map(Some)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
@@ -861,6 +827,7 @@ impl CollisionWorld for PaletteWorld<'_> {
                 _ => value.colliders.push(instance.provenanced()),
             },
         )?;
+        value.falling_blocks.extend(self.falling_blocks(query));
         Ok(CollisionQuery { value, identity })
     }
 
@@ -888,7 +855,12 @@ impl CollisionWorld for PaletteWorld<'_> {
         origin: Vec3,
         delta: Vec3,
     ) -> Result<(Option<f64>, LenientSkipCounts), WorldQueryError> {
-        self.camera_segment_entry_lenient(origin, delta)
+        let [entry] = self.trace_camera_segments([origin], delta);
+        entry
+    }
+
+    fn camera_segment_entries(&self, origins: [Vec3; 8], delta: Vec3) -> [CameraSegmentEntry; 8] {
+        self.trace_camera_segments(origins, delta)
     }
 
     /// Reads the same layers and availability as `block_physics`, without its owned result.
@@ -911,16 +883,24 @@ impl CollisionWorld for PaletteWorld<'_> {
         Ok(())
     }
 
+    fn sample_layers(
+        &self,
+        block: [i32; 3],
+        identity: &mut Option<WorldCollisionIdentity>,
+    ) -> Result<PhysicsLayers, WorldQueryError> {
+        self.read_layers(block, identity)
+    }
+
+    fn may_have_surface(&self, bottom: [i32; 3], top: i32, surface: SurfaceResponse) -> bool {
+        self.section_may_have_surface(bottom, top, surface)
+    }
+
     fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
         let identity = self.identity_for_block(block)?;
         let layers = self
             .layers_at(block, &mut section::SectionCache::default())?
             .iter()
-            .map(|runtime_id| {
-                self.registry
-                    .movement_facts(runtime_id)
-                    .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })
-            })
+            .map(|runtime_id| self.facts_at(runtime_id, block))
             .collect::<Result<Box<[_]>, WorldQueryError>>()?;
         Ok(BlockPhysicsSample { layers, identity })
     }
@@ -980,3 +960,6 @@ fn convert_block_coords(
 
 #[cfg(test)]
 mod review_default_tests;
+
+#[cfg(test)]
+mod tests;

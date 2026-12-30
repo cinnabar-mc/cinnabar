@@ -13,12 +13,7 @@ use super::{
 use crate::RuntimeAssets;
 use serde::Deserialize;
 use std::path::PathBuf;
-use std::{
-    fs::File,
-    io::{self, Read},
-    path::Path,
-    sync::Arc,
-};
+use std::{fs::File, io, path::Path, sync::Arc};
 
 #[derive(Deserialize)]
 struct VanillaSource {
@@ -60,6 +55,19 @@ pub fn load_runtime_assets_observed(
     selection: AssetSelection,
     observer: &impl CarrierLoadObserver,
 ) -> Result<LoadedAssets, AssetStartupError> {
+    load_runtime_assets_with_world_verifier(
+        selection,
+        observer,
+        world_provenance::verify_world_carrier,
+    )
+}
+
+/// Loads startup carriers with the supplied world verifier.
+pub(super) fn load_runtime_assets_with_world_verifier(
+    selection: AssetSelection,
+    observer: &impl CarrierLoadObserver,
+    verify_world: impl FnOnce(&Path, &RuntimeAssets) -> Result<(), AssetStartupError>,
+) -> Result<LoadedAssets, AssetStartupError> {
     let item_facts = observer.observe("item-facts", || super::require_item_facts(&selection.path));
     let source: VanillaSource = serde_json::from_str(VANILLA_SOURCE_JSON)?;
     let path = selection.path.as_path();
@@ -68,7 +76,7 @@ pub fn load_runtime_assets_observed(
             scope.spawn(|| observer.observe("atmosphere", || load_atmosphere_assets(path)));
         let entities = scope.spawn(|| observer.observe("entity", || load_entity_assets(path)));
         let fonts = scope.spawn(|| observer.observe("font", || load_font_assets(path)));
-        let world = observer.observe("world", || load_world_carrier(path));
+        let world = observer.observe("world", || load_world_carrier(path, verify_world));
         (world, join(atmosphere), join(entities), join(fonts))
     });
     let world = world?;
@@ -134,7 +142,9 @@ pub fn load_world_assets_observed(
         let item_facts =
             scope.spawn(|| observer.observe("item-facts", || super::require_item_facts(path)));
         (
-            observer.observe("world", || load_world_carrier(path)),
+            observer.observe("world", || {
+                load_world_carrier(path, world_provenance::verify_world_carrier)
+            }),
             join(item_facts),
         )
     });
@@ -177,7 +187,10 @@ struct LoadedWorldAssets {
 }
 
 /// The decoded world carrier and its SHA-256, or `None` when it is absent.
-fn load_world_carrier(path: &Path) -> Result<Option<LoadedWorldAssets>, AssetStartupError> {
+fn load_world_carrier(
+    path: &Path,
+    verify_world: impl FnOnce(&Path, &RuntimeAssets) -> Result<(), AssetStartupError>,
+) -> Result<Option<LoadedWorldAssets>, AssetStartupError> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -188,34 +201,15 @@ fn load_world_carrier(path: &Path) -> Result<Option<LoadedWorldAssets>, AssetSta
             });
         }
     };
-    if file
-        .metadata()
+    let bytes = super::reader::read_sized_carrier(file, MAX_RUNTIME_BLOB_BYTES)
         .map_err(|source| AssetStartupError::Read {
             path: path.to_owned(),
             source,
         })?
-        .len()
-        > MAX_RUNTIME_BLOB_BYTES
-    {
-        return Err(AssetStartupError::TooLarge {
+        .ok_or_else(|| AssetStartupError::TooLarge {
             path: path.to_owned(),
             max_bytes: MAX_RUNTIME_BLOB_BYTES,
-        });
-    }
-
-    let mut bytes = Vec::new();
-    file.take(MAX_RUNTIME_BLOB_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|source| AssetStartupError::Read {
-            path: path.to_owned(),
-            source,
         })?;
-    if bytes.len() as u64 > MAX_RUNTIME_BLOB_BYTES {
-        return Err(AssetStartupError::TooLarge {
-            path: path.to_owned(),
-            max_bytes: MAX_RUNTIME_BLOB_BYTES,
-        });
-    }
 
     let (runtime, identity) =
         RuntimeAssets::decode_sealed(&bytes).map_err(|source| AssetStartupError::Decode {
@@ -226,7 +220,7 @@ fn load_world_carrier(path: &Path) -> Result<Option<LoadedWorldAssets>, AssetSta
     let runtime = Arc::new(runtime);
     let material_keys = load_material_keys(path, runtime.material_count());
     let vanilla_entity_refs = load_vanilla_entity_refs(path);
-    world_provenance::verify_world_carrier(path, &runtime)?;
+    verify_world(path, &runtime)?;
     Ok(Some(LoadedWorldAssets {
         runtime,
         blob_sha256: format_sha256(identity),
@@ -337,7 +331,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let world = directory.path().join(crate::carriers::WORLD.output);
         std::fs::write(&world, vec![0; 16_970_339]).unwrap();
-        let error = load_world_carrier(&world).err().unwrap();
+        let error = load_world_carrier(&world, world_provenance::verify_world_carrier)
+            .err()
+            .unwrap();
         assert!(matches!(error, AssetStartupError::Decode { .. }), "{error}");
     }
 

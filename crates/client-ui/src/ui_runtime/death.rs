@@ -78,7 +78,7 @@ impl UiRuntime {
         fifo_sequence: u64,
         local_millis: u64,
     ) -> Result<(), UiRuntimeError> {
-        self.validate_identity(session_id, fifo_sequence, local_millis, None)?;
+        self.validate_identity(session_id, fifo_sequence, local_millis)?;
         self.session.local_player_respawn_ready = true;
         self.session.last_fifo_sequence = Some(fifo_sequence);
         self.session.last_local_millis = Some(local_millis);

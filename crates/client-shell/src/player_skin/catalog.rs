@@ -8,7 +8,7 @@ use std::io::{Cursor, Read};
 use std::path::{Component, PathBuf};
 use {super::*, launcher::install_layout::InstallLayout};
 
-pub(crate) const MAX_PNG_BYTES: u64 = resource_pack::MAX_PACK_TEXTURE_BYTES;
+pub(crate) const MAX_PNG_BYTES: u64 = resource_pack::MAX_INLINE_TEXTURE_BYTES;
 const MAX_IMPORTED_CAPES: usize = 256;
 /// Lets a full library save, at 2 KiB per item.
 const MAX_PREFERENCES_BYTES: u64 = (MAX_IMPORTED_SKINS + MAX_IMPORTED_CAPES) as u64 * 2048;
@@ -23,6 +23,8 @@ mod custom;
 pub(crate) mod memory;
 pub(crate) use custom::change_model;
 pub use custom::import;
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) use custom::import_picked;
 mod default_capes;
 mod default_capes_loader;
 mod edits;

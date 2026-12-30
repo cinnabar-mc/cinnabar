@@ -1,7 +1,7 @@
 // Ambient occlusion moves center light outwards only when the center's
 // solid-render bit is set;
 // the independent boundary flag moves the tangential AO/light sampling plane.
-use super::{LightingInputs, MeshLightSample, bake_quad_with};
+use super::{LightingInputs, MeshLightSample, QuadLightingPath, bake_quad_with};
 use crate::Face;
 
 struct NativeFacePlanes {
@@ -38,7 +38,7 @@ fn native_boundary_model_center_light_uses_the_own_solid_bit() {
             [0, 0, 0],
             Face::PositiveY,
             [[256, 256, 256]; 4],
-            true,
+            QuadLightingPath::Template,
             false,
         );
         assert_eq!(result.samples()[0] & 15, 7, "outward solid={outward_solid}");
@@ -56,7 +56,7 @@ fn native_boundary_solid_center_and_tangential_light_stay_outward() {
         [0, 0, 0],
         Face::PositiveY,
         [[256, 256, 256]; 4],
-        true,
+        QuadLightingPath::Template,
         false,
     );
     assert_eq!(result.samples()[0] & 15, 15);
@@ -74,7 +74,7 @@ fn native_inset_face_keeps_center_and_tangential_light_in_the_own_plane() {
         [0, 0, 0],
         Face::PositiveY,
         [[256, 128, 256]; 4],
-        true,
+        QuadLightingPath::Template,
         false,
     );
     assert_eq!(result.samples()[0] & 15, 11);

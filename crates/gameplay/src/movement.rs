@@ -44,13 +44,15 @@ pub use collision_registries::{PhysicsCollisionRegistries, PhysicsCollisionRegis
 pub use control_trace::{trace_local_attributes, trace_server_control};
 pub use coordination::physics_authority_fault_for_frame;
 pub use correction_shape::CorrectionShape;
+#[cfg(test)]
+pub(crate) use correction_shape::reconcile_prediction_correction;
 pub use correction_shape::{
     PhysicsAnchor, reconcile_candidate_physics_correction, reconcile_physics_anchor,
 };
 pub use correction_shape::{
     reconcile_committed_correction, reconcile_move_player_reset, reconcile_move_player_teleport,
-    reconcile_prediction_correction, reconcile_timeline_rewind, reconcile_vehicle_correction,
-    settle_current_correction,
+    reconcile_timeline_rewind, reconcile_vehicle_correction, record_prediction_correction,
+    settle_server_writes,
 };
 pub use diagnostics::{
     CorrectionContext, CorrectionContextLine, CorrectionContextLog, CorrectionKind,
@@ -72,7 +74,7 @@ pub use outbox::{
     InteractionSample, MovementOutboxReconciliation, UnsentSampleView,
     flush_player_auth_inputs_guarded,
 };
-use physics::PhysicsCorrectionConfirmation;
+pub(crate) use physics::Edit;
 pub use physics::{
     LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,
     MovementEffectSource, PhysicsCorrectionMode, PhysicsCorrectionOutcome, PhysicsMotionSample,
@@ -81,6 +83,7 @@ pub use physics::{
 pub use prediction_sync::{send_movement_prediction_sync, send_movement_prediction_sync_for_actor};
 use sim::WorldCollisionIdentity;
 pub use speed_authority::LocalMovementSpeedAuthority;
+pub(crate) use speed_authority::MovementSpeedUpdate;
 pub use state::{PoseFlags, ProcessedMovementState};
 pub use teleport_ack::ServerTeleportKind;
 use tokio::sync::watch;
@@ -107,8 +110,7 @@ struct QueuedPhysicsSample {
     sampled_at: Option<Duration>,
     session_generation: u64,
     snapshot: PlayerAuthInputSnapshot,
-    /// Live pitch and yaw of a tick without terrain, whose snapshot keeps the body's.
-    waiting_facing: Option<[f32; 2]>,
+    waited_for_terrain: bool,
     displacement: [f32; 3],
     world_identity: WorldCollisionIdentity,
     evidence: PhysicsTickSampleEvidence,
@@ -182,6 +184,7 @@ struct ReleaseFence {
 struct StagedInput {
     next_tick_flags: PlayerInputFlags,
     next_tick_rotation: Option<(f32, f32)>,
+    next_tick_click_aim: Option<[f32; 2]>,
     emote_ticks: u32,
     /// The touch control mode's interaction model, reported while input is touch.
     touch_interaction_model: protocol::PlayerInteractionModel,
@@ -284,6 +287,7 @@ impl MovementTicker {
             staged: StagedInput {
                 next_tick_flags: PlayerInputFlags::NONE,
                 next_tick_rotation: None,
+                next_tick_click_aim: None,
                 emote_ticks: 0,
                 touch_interaction_model: protocol::PlayerInteractionModel::default(),
             },
@@ -407,14 +411,16 @@ impl MovementTicker {
         &mut self,
         completed: PhysicsMovementSample,
     ) -> Result<(), PhysicsAuthorityFault> {
-        self.enqueue_completed_physics_at(completed, None)
+        self.enqueue_completed_physics_at(completed, None, None)
     }
 
-    /// Retains the frame's sampling time with the completed tick through transport retries.
+    /// Retains the frame's sampling time and the aim it reports with the completed tick through
+    /// transport retries.
     fn enqueue_completed_physics_at(
         &mut self,
         completed: PhysicsMovementSample,
         sampled_at: Option<Duration>,
+        interaction_aim: Option<[f32; 3]>,
     ) -> Result<(), PhysicsAuthorityFault> {
         if !self.accepting_physics_admissions() {
             return Err(PhysicsAuthorityFault::Unauthorized);
@@ -454,7 +460,7 @@ impl MovementTicker {
             return Err(fault);
         }
         self.observe_admitted_tick_for_teleport_ack();
-        let snapshot = self.snapshot(&completed);
+        let snapshot = self.snapshot(&completed, interaction_aim);
         let jump_started = snapshot.flags.bits() & PlayerInputFlags::START_JUMPING.bits() != 0
             || completed.jump_repeated;
         let evidence = PhysicsTickSampleEvidence {
@@ -474,7 +480,7 @@ impl MovementTicker {
             sampled_at,
             session_generation: self.session_generation,
             snapshot,
-            waiting_facing: completed.input.terrain_wait.map(|wait| wait.facing),
+            waited_for_terrain: completed.input.terrain_wait.is_some(),
             displacement: completed.movement,
             world_identity: completed.world_identity,
             evidence,
@@ -509,7 +515,11 @@ impl MovementTicker {
         self.clear_pending_teleport_ack();
     }
 
-    fn snapshot(&mut self, sample: &PhysicsMovementSample) -> PlayerAuthInputSnapshot {
+    fn snapshot(
+        &mut self,
+        sample: &PhysicsMovementSample,
+        interaction_aim: Option<[f32; 3]>,
+    ) -> PlayerAuthInputSnapshot {
         let current_input = HeldInput::from(sample);
         // Samples carry right-positive x; the wire vectors are left-positive.
         let wire = |vector: [f32; 2]| [if vector[0] == 0.0 { 0.0 } else { -vector[0] }, vector[1]];
@@ -528,6 +538,12 @@ impl MovementTicker {
             .next_tick_rotation
             .take()
             .unwrap_or((sample.pitch, sample.yaw));
+        let interact_rotation = self
+            .staged
+            .next_tick_click_aim
+            .take()
+            .or_else(|| interaction_aim.and_then(interaction_rotation::from_direction))
+            .unwrap_or_else(|| interaction_rotation::from_facing(sample.live_facing()));
         let interaction_model = self.staged.touch_interaction_model;
         let snapshot = PlayerAuthInputSnapshot {
             tick: self.next_tick,
@@ -541,7 +557,7 @@ impl MovementTicker {
             yaw,
             head_yaw: sample.head_yaw,
             camera_orientation: sample.camera_orientation,
-            interact_rotation: interaction_rotation::from_facing(sample.live_facing()),
+            interact_rotation,
             flags: input_flags(sample, self.previous_input)
                 | Self::block_breaking_delay_flag(interaction_model)
                 | self.take_next_tick_flags()
@@ -576,20 +592,6 @@ impl MovementTicker {
     #[must_use]
     fn pop_pending(&mut self) -> Option<QueuedPhysicsSample> {
         self.queues.outbox.pop_front()
-    }
-
-    fn sent_confirmation(&self, tick: u64) -> Option<PhysicsCorrectionConfirmation> {
-        self.queues
-            .sent_history
-            .iter()
-            .rev()
-            .find(|sample| {
-                sample.session_generation == self.session_generation && sample.tick == tick
-            })
-            .map(|sample| PhysicsCorrectionConfirmation {
-                position: sample.position,
-                world_identity: sample.world_identity.clone(),
-            })
     }
 
     fn next_send_identity(&self, sample: &QueuedPhysicsSample) -> PhysicsSendIdentity {
@@ -815,6 +817,11 @@ impl MovementTicker {
         self.queues.tick_evidence.drain(..).collect()
     }
 
+    /// Releases admitted tick evidence without allocating a copy for a discarded batch.
+    pub fn discard_tick_evidence(&mut self) {
+        self.queues.tick_evidence.clear();
+    }
+
     #[must_use]
     pub const fn session_generation(&self) -> u64 {
         self.session_generation
@@ -919,9 +926,9 @@ mod zeqa_tests;
 pub use teleport_ack::TELEPORT_ACK_ADMITTED_TICK_BUDGET;
 
 mod frame;
+use frame::camera_yaw;
 pub use frame::{
     LocomotionState, PhysicsFrameHold, PhysicsFrameInput, SeatedInteractions, frame_simulates_tick,
-    wire_head_yaw,
 };
 
 #[cfg(test)]

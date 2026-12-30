@@ -9,6 +9,9 @@ use particles::{
     actor::{ActorEffect, ActorEffectKey, ClipEffect},
 };
 
+mod hand;
+use hand::HandPlacement;
+
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +29,7 @@ pub(super) struct ActorParticleFrame<'a> {
     stream: &'a WorldStream,
     alpha: f32,
     render: ActorRenderFrame<'a>,
+    hand: Option<HandPlacement<'a>>,
     samples: HashMap<u64, ActorParticleSample<'a>>,
 }
 
@@ -41,6 +45,7 @@ impl<'a> ActorParticleFrame<'a> {
             stream,
             alpha,
             render: stream.authority().actor_render_frame(alpha),
+            hand: None,
             samples: HashMap::new(),
         }
     }
@@ -66,16 +71,28 @@ pub(super) fn queue_actor_particles(
     queue: &mut Vec<ActorParticleCommand>,
 ) {
     let stream = frame.stream;
-    system.actor_emitters.begin_frame();
-    for state in stream.authority().actor_particle_controllers() {
+    if !system.actor_emitters.begin_if_changed(
+        stream.authority().particle_controller_revision(),
+        system.actor_bindings.revision(),
+    ) {
+        return;
+    }
+    let controllers = system
+        .actor_bindings
+        .has_controller_effects()
+        .then(|| stream.authority().actor_particle_controllers());
+    for state in controllers.into_iter().flatten() {
+        let mut effects = system
+            .actor_bindings
+            .effects_for(state.entity, state.controller, state.state)
+            .peekable();
+        if effects.peek().is_none() {
+            continue;
+        }
         let Some(actor) = stream.authority().actor(state.actor.runtime_id) else {
             continue;
         };
-        for (index, effect) in system
-            .actor_bindings
-            .effects_for(state.entity, state.controller, state.state)
-            .enumerate()
-        {
+        for (index, effect) in effects.enumerate() {
             if !system.has_effect(effect.identifier) {
                 continue;
             }
@@ -112,15 +129,9 @@ fn spawn_request(
     entered_tick: u64,
 ) -> Option<SpawnRequest> {
     let alpha = frame.alpha;
+    let hand = frame.hand_for(actor.runtime_id);
     let sample = frame.sample(actor.runtime_id);
-    let (transform, position_remainder) =
-        client_presentation::presentation::actors::actor_emitter_transform(
-            actor,
-            sample.rig.as_ref(),
-            &sample.layers,
-            effect.locator,
-            alpha,
-        )?;
+    let (transform, position_remainder) = sample.placement(actor, effect.locator, alpha, hand)?;
     let queries: std::collections::BTreeSet<_> = effect
         .initialization
         .into_iter()
@@ -210,15 +221,11 @@ fn sound_position(
     locator: Option<&str>,
 ) -> [f32; 3] {
     let alpha = frame.alpha;
+    let hand = frame.hand_for(actor.runtime_id);
     let sample = frame.sample(actor.runtime_id);
-    client_presentation::presentation::actors::actor_emitter_transform(
-        actor,
-        sample.rig.as_ref(),
-        &sample.layers,
-        locator,
-        alpha,
-    )
-    .map_or(actor.position, |(transform, _)| transform.position)
+    sample
+        .placement(actor, locator, alpha, hand)
+        .map_or(actor.position, |(transform, _)| transform.position)
 }
 
 /// Applies queued starts and stops and records each spawn attempt.
@@ -295,15 +302,10 @@ pub(super) fn follow_actor_particles(
         if actor.spawn_revision != attachment.spawn_revision {
             return ActorAttachmentUpdate::Removed;
         }
+        let hand = frame.hand_for(actor.runtime_id);
         let sample = frame.sample(actor.runtime_id);
         let Some((transform, position_remainder)) =
-            client_presentation::presentation::actors::actor_emitter_transform(
-                actor,
-                sample.rig.as_ref(),
-                &sample.layers,
-                attachment.locator.as_deref(),
-                alpha,
-            )
+            sample.placement(actor, attachment.locator.as_deref(), alpha, hand)
         else {
             return ActorAttachmentUpdate::Pending;
         };

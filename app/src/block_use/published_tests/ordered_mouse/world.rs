@@ -91,6 +91,65 @@ fn held_count(world: &World) -> u16 {
         .count()
 }
 
+/// One top-face press followed by the server's single replacement must leave air above it.
+#[test]
+fn the_last_crafting_table_does_not_leave_a_phantom_above_leaf_litter() {
+    let eye = [4.5, 2.620_01, 8.5];
+    let litter = [4, 1, 7];
+    let above = [4, 2, 7];
+    let table = block_id("minecraft:crafting_table");
+    let air = block_id("minecraft:air");
+    let aim = Quat::from_rotation_x(-0.9601);
+    let (mut world, mut captured) = floor_fixture(eye, aim);
+    set_blocks(&mut world, eye, &[(litter, "minecraft:leaf_litter")]);
+    {
+        let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+        let ledger = player.inventory.ledger_mut();
+        let mut stack = ledger.displayed_stack(0).unwrap().clone();
+        stack.count = 1;
+        stack.network_id = 58;
+        stack.block_runtime_id = i32::try_from(table).unwrap();
+        ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
+            identity: SlotIdentity {
+                container: ContainerIdentity::window(0),
+                slot: 0,
+            },
+            stack,
+            storage_item: None,
+        }));
+    }
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    frame_picks::retain(&mut world, eye, aim);
+    world.run_system_cached(produce_block_use).unwrap();
+    let placements = captured
+        .drain()
+        .iter()
+        .filter_map(frame_picks::successful_placement)
+        .map(|placement| (placement.position, placement.face))
+        .collect::<Vec<_>>();
+    assert_eq!(placements, [(litter, 1)]);
+    assert_eq!(held_count(&world), 0);
+    assert_eq!(cell(&world, above).unwrap(), air);
+    assert_eq!(
+        world
+            .resource::<BlockUseRuntime>()
+            .last_success_destination(),
+        Some(litter)
+    );
+
+    hold_use(&mut world);
+    frame_picks::retain(&mut world, eye, aim);
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(Duration::from_millis(50));
+    world.run_system_cached(produce_block_use).unwrap();
+    assert!(transaction_targets(&mut captured).is_empty());
+
+    set_blocks(&mut world, eye, &[(litter, "minecraft:crafting_table")]);
+    assert_eq!(cell(&world, litter).unwrap(), table);
+    assert_eq!(cell(&world, above).unwrap(), air);
+}
+
 /// Loads a corner-crossing ray whose clicked, destination and obstruction columns differ.
 fn boundary_fixture() -> (App, client_session::CapturedPackets) {
     let (mut app, mut captured) = app_fixture(8);

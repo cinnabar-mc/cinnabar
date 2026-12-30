@@ -1,5 +1,78 @@
 use super::*;
 
+/// Only transparent water needs the biome lattice and distance fade.
+#[test]
+fn depth_writing_liquids_skip_water_vertex_work() {
+    for compact in [false, true] {
+        let [.., transparent, depth] = descriptors::build(compact, false);
+        let liquid = include_str!("../../liquid.wesl");
+        for (descriptor, source, water) in [
+            (unit_descriptor(&depth), liquid, false),
+            (depth, liquid, false),
+            (
+                transparent,
+                include_str!("../../transparent_terrain.wesl"),
+                true,
+            ),
+        ] {
+            let vertex = &descriptor.vertex;
+            let definitions: Vec<&str> = vertex
+                .shader_defs
+                .iter()
+                .filter_map(|def| match def {
+                    bevy::shader::ShaderDefVal::Bool(name, true) => Some(name.as_ref()),
+                    _ => None,
+                })
+                .collect();
+            let source = crate::shader_source::composed(source, &definitions);
+            let module = naga::front::wgsl::parse_str(&source).unwrap();
+            let info = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap();
+            let reads = |entry: &str, group, binding| {
+                let index = module
+                    .entry_points
+                    .iter()
+                    .position(|ep| ep.name == entry)
+                    .unwrap();
+                module.global_variables.iter().any(|(handle, global)| {
+                    global.binding == Some(naga::ResourceBinding { group, binding })
+                        && !info.get_entry_point(index)[handle].is_empty()
+                })
+            };
+            let name = vertex.entry_point.as_deref().unwrap();
+            for binding in [7, crate::material_shader::BIOME_QUERY_TABLES_BINDING, 15] {
+                assert_eq!(
+                    reads(name, 0, binding),
+                    water,
+                    "{name} {definitions:?} binding {binding}"
+                );
+            }
+            if !water {
+                let fragment = descriptor.fragment.as_ref().unwrap();
+                assert_eq!(vertex.shader_defs, fragment.shader_defs);
+                assert!(!reads(name, 1, 0), "lighting uses the fragment lightmap");
+                assert!(reads(name, 0, 11), "animation clock");
+                let fragment = fragment.entry_point.as_deref().unwrap();
+                assert!(
+                    module
+                        .entry_points
+                        .iter()
+                        .filter(|ep| ep.stage == naga::ShaderStage::Fragment)
+                        .map(|ep| ep.name.as_str())
+                        .eq([fragment]),
+                    "the depth-writing module should omit the transparent fragment"
+                );
+                assert!(reads(fragment, 1, 0), "lightmap");
+                assert!(reads(fragment, 0, 15), "fog");
+            }
+        }
+    }
+}
+
 #[test]
 fn liquid_vertex_shader_avoids_dynamic_constant_array_access() {
     let source = crate::shader_source::composed(include_str!("../../liquid.wesl"), &[]);
@@ -28,10 +101,10 @@ fn cutout_cube_offset_does_not_move_adjacent_opaque_models_or_liquids() {
     let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
     let mut pipelines = ChunkPipeline::from_world(&mut World::new());
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             let key = ChunkPipelineKey {
                 msaa,
-                hdr,
+                format,
                 tint_cache: false,
             };
             for (variants, cutout) in [
@@ -40,6 +113,7 @@ fn cutout_cube_offset_does_not_move_adjacent_opaque_models_or_liquids() {
                 (&mut pipelines.model_variants, false),
                 (&mut pipelines.depth_liquid_variants, false),
                 (&mut pipelines.transparent_variants, false),
+                (&mut pipelines.mixed_variants, false),
             ]
             .into_iter()
             .chain(
@@ -73,10 +147,10 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
     let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
     let mut pipelines = ChunkPipeline::from_world(&mut World::new());
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             let key = ChunkPipelineKey {
                 msaa,
-                hdr,
+                format,
                 tint_cache: false,
             };
             for (variants, shader, source, blended) in [
@@ -94,6 +168,12 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                 ),
                 (
                     &mut pipelines.transparent_variants,
+                    TRANSPARENT_SHADER_HANDLE,
+                    include_str!("../../transparent_terrain.wesl"),
+                    true,
+                ),
+                (
+                    &mut pipelines.mixed_variants,
                     TRANSPARENT_SHADER_HANDLE,
                     include_str!("../../transparent_terrain.wesl"),
                     true,
@@ -127,7 +207,16 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                 // The transparent shader composes the liquid and model modules; only the
                 // composer can resolve their shared names.
                 let module = if shader == TRANSPARENT_SHADER_HANDLE {
-                    crate::shader_source::composed(source, &[])
+                    let def = descriptors::ORDERED_FACES_DEF;
+                    let ordered = descriptor.vertex.shader_defs.contains(&def.into());
+                    crate::shader_source::composed(
+                        source,
+                        if ordered {
+                            std::slice::from_ref(&def)
+                        } else {
+                            &[]
+                        },
+                    )
                 } else {
                     crate::shader_source::standalone(source, &[])
                 };
@@ -157,19 +246,17 @@ fn vanilla_base_pipeline_construction_matches_baseline() {
                 let colour = fragment_state.targets[0].as_ref().unwrap();
                 assert_eq!(
                     colour.format,
-                    if hdr {
-                        render_scene::SCENE_HDR_FORMAT
-                    } else if blended {
-                        render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
+                    if blended {
+                        format.remove_srgb_suffix()
                     } else {
-                        render_scene::SCENE_COLOR_FORMAT
+                        format
                     }
                 );
                 assert_eq!(
                     fragment_state
                         .shader_defs
                         .contains(&"NATIVE_GAMMA_BLEND".into()),
-                    blended && !hdr
+                    blended && format.has_srgb_suffix()
                 );
                 assert_eq!(colour.blend, blended.then_some(BlendState::ALPHA_BLENDING));
                 assert_eq!(
@@ -286,10 +373,10 @@ fn solid_cube_pipeline_culls_back_faces_without_fragment_discards() {
     );
     assert!(!discards(&module, entry("fragment_solid")));
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             let key = ChunkPipelineKey {
                 msaa,
-                hdr,
+                format,
                 tint_cache: false,
             };
             let solid = pipelines.solid_variants.specialize(&cache, key).unwrap();
@@ -335,14 +422,14 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
     for unit_supported in [false, true] {
         pipelines.unit_supported = unit_supported;
         for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-            for hdr in [false, true] {
+            for format in render_scene::SCENE_FORMATS {
                 let mut ids = Vec::new();
                 pipelines
                     .prewarm(
                         cache,
                         WarmView {
                             msaa,
-                            hdr,
+                            format,
                             shader_pack: false,
                             output: None,
                         },
@@ -351,7 +438,7 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
                     .unwrap();
                 let key = ChunkPipelineKey {
                     msaa,
-                    hdr,
+                    format,
                     tint_cache: false,
                 };
                 for variants in [&mut pipelines.variants, &mut pipelines.model_variants] {
@@ -368,38 +455,37 @@ fn cutout_pipeline_warmup_covers_every_sample_count() {
     }
 }
 
-/// The tint-cache bit keeps the cached cube program only while a complete cache is bound;
-/// programs that never read the cache never gain its definition.
+/// Only a bound cache enables reads, even when some entries still need baking.
 #[test]
-fn tint_cache_key_selects_the_cached_cube_program_only_when_bound() {
+fn tint_cache_key_selects_cached_terrain_only_when_bound() {
     let (mut app, _) = crate::queue_review_support::app();
     let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
     let def = crate::chunk::gpu::tint_cache::SHADER_DEF;
     let key = |tint_cache| ChunkPipelineKey {
         msaa: Msaa::Off,
-        hdr: false,
+        format: render_scene::SCENE_COLOR_FORMAT,
         tint_cache,
     };
     let cached_descriptors = descriptors::build(false, true);
-    for index in [0, 1] {
+    for index in [0, 1, 2] {
         let mut variants =
             Variants::new(ChunkPipelineSpecializer, cached_descriptors[index].clone());
         let cached = variants.specialize(&cache, key(true)).unwrap();
         let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, cached);
         assert!(
             descriptor.vertex.shader_defs.contains(&def.into()),
-            "a bound cache keeps the cached cube program"
+            "a bound cache keeps the cached terrain program"
         );
         let uncached = variants.specialize(&cache, key(false)).unwrap();
         let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, uncached);
         assert!(
             !descriptor.vertex.shader_defs.contains(&def.into()),
-            "without a complete cache the cube program computes the blend"
+            "without a cache binding the terrain program computes the blend"
         );
     }
-    let mut model = Variants::new(ChunkPipelineSpecializer, cached_descriptors[2].clone());
+    let mut liquid = Variants::new(ChunkPipelineSpecializer, cached_descriptors[4].clone());
     for bound in [true, false] {
-        let id = model.specialize(&cache, key(bound)).unwrap();
+        let id = liquid.specialize(&cache, key(bound)).unwrap();
         let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, id);
         assert!(
             !descriptor.vertex.shader_defs.contains(&def.into()),
@@ -539,6 +625,26 @@ fn page_size_query_guards(
 /// Every cube fragment samples, so textures that fill their page must not pay for a size query.
 #[test]
 fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
+    assert_guarded_page_queries("cube", include_str!("../../chunk.wesl"));
+}
+
+/// Model and liquid sampling share the same full-page shortcut on all terrain paths.
+#[test]
+fn model_and_liquid_fragments_only_query_sizes_for_rescaled_references() {
+    for (name, shader) in [
+        ("model", include_str!("../../model.wesl")),
+        ("liquid", include_str!("../../liquid.wesl")),
+        (
+            "transparent",
+            include_str!("../../transparent_terrain.wesl"),
+        ),
+    ] {
+        assert_guarded_page_queries(name, shader);
+    }
+}
+
+/// Checks each reachable size query against full-page and rescaled GPU references.
+fn assert_guarded_page_queries(name: &str, shader: &str) {
     use crate::material_shader::gpu_grid_texture_ref;
     let page_size = assets::TILE_SIZE;
     for definitions in [
@@ -547,13 +653,13 @@ fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
         &["TERRAIN_UNITS"][..],
         &[crate::alpha_coverage::SHADER_DEF][..],
     ] {
-        let source = crate::shader_source::composed(include_str!("../../chunk.wesl"), definitions);
+        let source = crate::shader_source::composed(shader, definitions);
         let module = naga::front::wgsl::parse_str(&source).unwrap();
         for entry in &module.entry_points {
             if entry.stage != naga::ShaderStage::Fragment {
                 continue;
             }
-            let label = format!("{definitions:?} {}", entry.name);
+            let label = format!("{name} {definitions:?} {}", entry.name);
             let mut guards = Vec::new();
             page_size_query_guards(
                 &module,
@@ -695,6 +801,7 @@ fn page_filling_cube_textures_sample_like_explicitly_sized_ones() {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
@@ -732,5 +839,54 @@ fn page_filling_cube_textures_sample_like_explicitly_sized_ones() {
             actual.abs_diff(*expected) <= 1,
             "byte {index}: {actual} instead of {expected}"
         );
+    }
+}
+
+#[test]
+fn solid_model_units_keep_cube_winding_and_omit_discard_and_alpha_coverage() {
+    use crate::chunk::pipeline::units::{MODEL_CUTOUT, MODEL_SOLID};
+    let (mut app, _) = crate::queue_review_support::app();
+    let mut cache = app.world_mut().remove_resource::<PipelineCache>().unwrap();
+    let mut pipelines = ChunkPipeline::from_world(&mut World::new());
+    for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
+        let key = ChunkPipelineKey {
+            msaa,
+            format: render_scene::SCENE_COLOR_FORMAT,
+            tint_cache: false,
+        };
+        let mut descriptor = |i: usize| {
+            let id = pipelines.unit_variants[i].specialize(&cache, key).unwrap();
+            crate::queue_review_support::queued_descriptor(&mut cache, id).clone()
+        };
+        let solid = descriptor(MODEL_SOLID);
+        let cutout = descriptor(MODEL_CUTOUT);
+        assert_eq!(solid.primitive, descriptor(0).primitive);
+        assert_eq!(
+            solid.primitive.cull_mode,
+            Some(bevy::render::render_resource::Face::Back)
+        );
+        assert_eq!(cutout.primitive.cull_mode, None);
+        assert!(!solid.multisample.alpha_to_coverage_enabled);
+        assert_eq!(
+            cutout.multisample.alpha_to_coverage_enabled,
+            msaa.samples() > 1
+        );
+        assert_eq!(solid.depth_stencil, cutout.depth_stencil);
+        assert_eq!(
+            solid.fragment.unwrap().entry_point.as_deref(),
+            Some("fragment_solid")
+        );
+    }
+    let source =
+        crate::shader_source::standalone(include_str!("../../model.wesl"), &["TERRAIN_UNITS"]);
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    for (entry, expected) in [("fragment_solid", false), ("fragment", true)] {
+        let function = &module
+            .entry_points
+            .iter()
+            .find(|item| item.name == entry)
+            .unwrap()
+            .function;
+        assert_eq!(discards(&module, &function.body), expected);
     }
 }

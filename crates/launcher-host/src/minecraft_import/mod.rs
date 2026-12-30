@@ -3,6 +3,7 @@
 mod locations;
 mod packs;
 mod preview;
+pub mod revert;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,21 @@ pub fn game_data_roots() -> Vec<PathBuf> {
         }
     }
     roots
+}
+
+/// The `minecraftpe` folder of the release profile played last, while the player shares its client ID.
+pub(crate) fn last_played_profile(config_root: &Path) -> Option<PathBuf> {
+    last_played(config_root, locations::release)
+}
+
+/// `locations` lists folders, so it runs only while the player shares the ID.
+fn last_played(
+    config_root: &Path,
+    locations: impl FnOnce() -> Vec<locations::Location>,
+) -> Option<PathBuf> {
+    storage::shares_client_id(config_root)
+        .then(locations)
+        .and_then(|locations| locations::last_played(&locations))
 }
 
 /// All player preferences replaced by import, also used as the durable restore snapshot.
@@ -75,7 +91,8 @@ fn startup_at(config_root: &Path, locations: &[locations::Location]) -> Snapshot
         } else {
             Phase::Idle
         },
-        can_revert: storage::has_backup(config_root),
+        can_revert: storage::can_revert(config_root),
+        shares_client_id: storage::shares_client_id(config_root),
         ..Default::default()
     }
 }
@@ -133,7 +150,8 @@ impl Service {
                 (None, None)
             }
         };
-        self.snapshot.can_revert = storage::has_backup(&self.config_root);
+        self.snapshot.can_revert = storage::can_revert(&self.config_root);
+        self.snapshot.shares_client_id = storage::shares_client_id(&self.config_root);
         Outcome {
             snapshot: self.snapshot.clone(),
             state,
@@ -151,6 +169,7 @@ impl Service {
         match action {
             Action::NotNow => {
                 storage::answer(&self.config_root, false)?;
+                storage::share_client_id(&self.config_root, false)?;
                 self.preview = None;
                 self.snapshot.phase = Phase::Idle;
             }
@@ -220,21 +239,25 @@ impl Service {
                 state.servers = servers;
                 skipped += server_skips;
                 state.active = library.active().to_vec();
+                storage::share_client_id(&self.config_root, true)?;
                 self.snapshot.phase = Phase::Result;
                 self.snapshot.body = format!(
                     "Settings and servers imported; resource packs are being applied. Skipped {skipped} entries. Revert restores the previous preferences and active pack order; copied packs stay installed."
                 );
+                if !preview.world_guidance.is_empty() {
+                    self.snapshot.body.push(' ');
+                    self.snapshot.body.push_str(&preview.world_guidance);
+                }
                 return Ok((Some(state), Some(stack)));
             }
-            Action::Revert => {
-                storage::restore(&self.config_root)?;
-                self.snapshot.phase = Phase::Revert;
-                self.snapshot.body = "Restore the settings, server list and active pack order saved before the last import? This also replaces changes you made since that import. Copied packs stay installed.".to_owned();
+            Action::Revert => self.show(revert::prompt(&self.config_root)?),
+            Action::StopSharing
+                if matches!(self.snapshot.phase, Phase::Revert | Phase::StopSharing) =>
+            {
+                self.show(revert::stop_sharing(&self.config_root)?)
             }
             Action::ConfirmRevert if self.snapshot.phase == Phase::Revert => {
-                let mut restored = storage::restore(&self.config_root)?;
-                let stack = library.stage_selection(&restored.active)?;
-                restored.active = library.active().to_vec();
+                let (restored, stack) = revert::restore(&self.config_root, library)?;
                 self.snapshot.phase = Phase::Result;
                 self.snapshot.body = "Previous settings and servers restored; previous resource packs are being applied. Copied packs remain installed.".to_owned();
                 return Ok((Some(restored), Some(stack)));
@@ -242,6 +265,12 @@ impl Service {
             _ => {}
         }
         Ok((None, None))
+    }
+
+    /// Moves to a step whose text is fixed.
+    fn show(&mut self, (phase, body): (Phase, &str)) {
+        self.snapshot.phase = phase;
+        self.snapshot.body = body.to_owned();
     }
 
     /// Replaces the previous preview only after selecting a discovered profile index.

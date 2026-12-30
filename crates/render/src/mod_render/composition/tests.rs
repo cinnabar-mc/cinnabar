@@ -140,6 +140,7 @@ fn texture(
             | TextureUsages::TEXTURE_BINDING
             | TextureUsages::RENDER_ATTACHMENT
             | TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     queue.profiled_write_texture(
@@ -241,6 +242,7 @@ fn composed(
         usage: TextureUsages::RENDER_ATTACHMENT
             | TextureUsages::COPY_SRC
             | TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let output_view = output.create_view(&default());

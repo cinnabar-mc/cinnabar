@@ -19,6 +19,8 @@ pub(super) fn food_use() -> (ItemUseRuntime, UseFrame) {
         extra_data,
     };
     let frame = UseFrame {
+        main_miss: None,
+        hand: protocol::ItemUseHand::Mainhand,
         tick: 100,
         now_millis: 5000,
         position: [0.0; 3],
@@ -29,6 +31,7 @@ pub(super) fn food_use() -> (ItemUseRuntime, UseFrame) {
                 .unwrap(),
         }),
         air_use: Some(AirUse::Hold {
+            shooter: None,
             max_ticks: 32,
             needs: assets::item_use::ItemUseRequirement::Nothing,
             slowdown: 0.35,

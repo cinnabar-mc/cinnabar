@@ -634,3 +634,85 @@ fn a_font_past_its_pixel_limit_is_counted() {
     assert_eq!(compile(both), (vec!['\u{e102}', '\u{e202}'], 0));
     assert_eq!(compile(both - 1), (vec!['\u{e102}'], 1));
 }
+
+/// A higher GUI pack may supply strings while the lower pack supplies the glyph page.
+#[test]
+fn layered_language_and_high_resolution_icons_reach_the_session() {
+    let lower = "item.demo:wand.name=§bWand## note\ntile.demo:ore.name=Ore\tcomment\nentity.demo:owl.name=Owl\nform.title=Lower";
+    let upper = "  ## notes\nform.title=§a\u{e112} %1$s §r%2$s  ## note";
+    let stack = view(vec![
+        archive(2, &[("texts/en_US.lang", upper.as_bytes().to_vec())]),
+        archive(
+            1,
+            &[
+                ("texts/en_US.lang", lower.as_bytes().to_vec()),
+                ("font/glyph_E1.png", crate::test_support::png(512, 512)),
+            ],
+        ),
+    ]);
+    let mut runtime = client_ui::ui_runtime::UiRuntime::new(1);
+    runtime.set_server_lang(pack_runtime::pack_language::merged_server_lang(&stack));
+    runtime.set_session_glyphs(super::decode_now(&stack));
+    let translation = runtime.translator();
+    assert_eq!(runtime.localized_item_name("demo:wand"), "§bWand");
+    assert_eq!(runtime.localized_item_name("demo:ore"), "Ore");
+    let label = protocol::format_translation(
+        &translation.lookup("form.title").unwrap(),
+        &[
+            translation
+                .lookup("entity.demo:owl.name")
+                .unwrap()
+                .to_string(),
+            "Ready".into(),
+        ],
+    );
+    let spans = ui::parse_bedrock_text(&label, label.len()).unwrap();
+    assert_eq!(spans.plain_text(), "\u{e112} Owl Ready  ");
+    assert_eq!(spans[0].style.color, ui::BedrockColor::Green);
+    for codepoint in ['\u{e112}', '\u{e113}', '\u{e114}', '\u{e115}', '\u{e118}'] {
+        let glyph = runtime
+            .session_glyphs()
+            .glyphs()
+            .iter()
+            .find(|g| g.metrics.codepoint == codepoint)
+            .unwrap();
+        assert_eq!(
+            glyph.draw_size_64,
+            [32 * assets::texel_size_64(0xe1, 32); 2]
+        );
+    }
+
+    let mut player = player_state::PlayerState::new(1);
+    client_ui::test_support::pack_harness::admit_action_form(
+        &mut runtime,
+        &mut player,
+        "",
+        &[&label],
+    );
+    let input = client_ui::test_support::mini_engine_presentation()
+        .build(
+            &player,
+            &runtime,
+            0,
+            [640, 360],
+            ui::DpiScale::new(1.0).unwrap(),
+        )
+        .unwrap();
+    assert!(
+        input.batches.iter().any(|batch| {
+            let page = &input.textures.pages()[batch.texture_page as usize];
+            let first = batch.first_index as usize;
+            let end = first + batch.index_count as usize;
+            page.is_glyph_sheet()
+                && input.indices[first..end]
+                    .iter()
+                    .any(|&index| input.vertices[index as usize].color == [255; 4])
+                && page
+                    .pixels()
+                    .as_chunks::<4>()
+                    .0
+                    .contains(&[64, 32, 96, 255])
+        }),
+        "the green form label must preserve the sheet's RGB"
+    );
+}

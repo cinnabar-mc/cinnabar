@@ -14,7 +14,7 @@ use url::Url;
 
 use super::{
     Cancel, create_private_dir,
-    provision::Provisioner,
+    provision::{HostCheck, Provisioner},
     world::{WorldError, failed},
 };
 
@@ -124,7 +124,11 @@ pub(super) async fn bounded<T>(
 impl Provisioner {
     /// A client that sends only to accepted hosts, redirects included.
     pub(super) fn client(&self) -> Result<reqwest::Client, WorldError> {
-        let allowed = self.allow_host.clone();
+        Self::client_with_redirects(self.allow_host.clone())
+    }
+
+    /// A download can restrict redirects to a subset of the provisioner's sources.
+    pub(super) fn client_with_redirects(allowed: HostCheck) -> Result<reqwest::Client, WorldError> {
         reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
                 if attempt.previous().len() >= MAX_REDIRECTS {
@@ -141,7 +145,7 @@ impl Provisioner {
     }
 
     /// Fetches `link` from byte `from` onwards; a ranged request also accepts 206 and 416.
-    async fn get(
+    pub(super) async fn get(
         &self,
         client: &reqwest::Client,
         link: &str,
@@ -273,7 +277,7 @@ impl Provisioner {
 
     /// Appends the rest of `link` to `file`, hashing what is already there, and starts over when
     /// the server cannot resume.
-    async fn fetch_into(
+    pub(super) async fn fetch_into(
         &self,
         client: &reqwest::Client,
         file: &mut File,

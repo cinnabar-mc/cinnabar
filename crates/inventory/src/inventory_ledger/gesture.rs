@@ -50,7 +50,6 @@ pub(super) enum StackRequestActionKind {
 pub(super) struct Built {
     pub(super) action: StackRequestAction,
     pub(super) group: DeltaGroup,
-    pub(super) requires_distinct_stack_ids: bool,
     pub(super) registry_bound_merge: bool,
 }
 
@@ -107,7 +106,6 @@ pub(super) fn counted_transfer(
             destination_id: None,
             capacity: None,
         },
-        requires_distinct_stack_ids: amount < stack.count,
         registry_bound_merge: false,
     })
 }
@@ -153,7 +151,6 @@ pub(super) fn counted_merge(
             destination_id: Some(destination_stack.stack_network_id),
             capacity: Some(capacity),
         },
-        requires_distinct_stack_ids: amount < source_stack.count,
         registry_bound_merge: true,
     })
 }
@@ -180,7 +177,6 @@ pub(super) fn swap(
             source_id: source_stack.stack_network_id,
             destination_id: destination_stack.stack_network_id,
         },
-        requires_distinct_stack_ids: false,
         registry_bound_merge: false,
     })
 }
@@ -242,7 +238,6 @@ impl PlayerInventoryLedger {
     ) -> Result<i32, InventoryGestureError> {
         let personal_generation = self.gesture_preflight(!matches!(target, Cell::Storage(_)))?;
         self.check_target(target)?;
-        self.check_surfaces([target, Cell::Cursor])?;
         let target_held = self.view().get(target).cloned();
         let cursor_held = self.view().get(Cell::Cursor).cloned();
         if [target_held.as_ref(), cursor_held.as_ref()]
@@ -389,7 +384,6 @@ impl PlayerInventoryLedger {
             actions: vec![built.action],
             groups: vec![built.group],
             personal_generation,
-            requires_distinct_stack_ids: built.requires_distinct_stack_ids,
             registry_bound_merge: built.registry_bound_merge,
         })
     }
@@ -411,7 +405,7 @@ impl PlayerInventoryLedger {
                     .storage
                     .as_ref()
                     .ok_or(InventoryGestureError::InvalidStorageSlot(slot))?;
-                if storage.identity.is_none() || storage.resync_required {
+                if storage.identity.is_none() {
                     return Err(InventoryGestureError::ResyncRequired);
                 }
                 if !self.confirmed.contains(target) {
@@ -467,29 +461,17 @@ impl PlayerInventoryLedger {
             .ok_or(InventoryGestureError::InvalidRequest)
     }
 
-    /// Refuses a gesture touching any surface still waiting for authority.
-    pub(super) fn check_surfaces(
-        &self,
-        cells: impl IntoIterator<Item = Cell>,
-    ) -> Result<(), InventoryGestureError> {
-        if cells
-            .into_iter()
-            .any(|cell| self.surface_flagged(cell.surface()))
-        {
-            return Err(InventoryGestureError::ResyncRequired);
-        }
-        Ok(())
-    }
-
-    /// Submits a request that also carries anvil text for its filter index.
+    /// Submits a request that also carries screen text for its filter index.
     pub(super) fn submit_filtered(
         &mut self,
         submission: Submission,
         filter_strings: Vec<String>,
+        filter_origin: protocol::FilterTextOrigin,
     ) -> Result<i32, InventoryGestureError> {
         let request_id = self.submit(submission)?;
         if let Some(pending) = self.queue.back_mut() {
             pending.filter_strings = filter_strings;
+            pending.filter_origin = filter_origin;
         }
         Ok(request_id)
     }
@@ -509,13 +491,13 @@ impl PlayerInventoryLedger {
         if self.authority == Some(protocol::InventoryAuthority::Client) {
             self.validate_legacy_submission(&submission)?;
         }
-        self.check_surfaces(submission.groups.iter().flat_map(DeltaGroup::touched))?;
         let request_id = self.peek_request_id()?;
         self.next_request_id -= 2;
         self.enqueue(PendingRequest {
             request_id,
             actions: submission.actions,
             filter_strings: Vec::new(),
+            filter_origin: protocol::FilterTextOrigin::AnvilText,
             groups: submission.groups,
             state: InventoryPendingState::AwaitingTransport,
             unsent: Default::default(),
@@ -523,14 +505,12 @@ impl PlayerInventoryLedger {
             deadline_millis: None,
             timed_out: false,
             awaiting_refresh: Vec::new(),
-            refresh_gates: Vec::new(),
             session_generation: self.session_generation,
             storage_generation: self.storage.as_ref().map(|storage| storage.generation),
             personal_generation: submission.personal_generation,
             storage_identity: self.storage_identity(),
             bundle: None,
             trade_purchase: None,
-            requires_distinct_stack_ids: submission.requires_distinct_stack_ids,
             registry_bound_merge: submission.registry_bound_merge,
             quick_move_route: None,
             predicted: Vec::new(),
@@ -548,6 +528,5 @@ pub(super) struct Submission {
     pub(super) actions: Vec<StackRequestAction>,
     pub(super) groups: Vec<DeltaGroup>,
     pub(super) personal_generation: Option<u64>,
-    pub(super) requires_distinct_stack_ids: bool,
     pub(super) registry_bound_merge: bool,
 }

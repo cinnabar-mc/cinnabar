@@ -1,7 +1,10 @@
 //! Reuses a screen's last paint while everything it read is unchanged and its animations settled
 //! or only wait, repeating only the paint's bookkeeping: animation clocks and destroyed roots.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
 
 use json_ui::{AnimationRecord, DrawNode, FormRender, ViewState};
 use ui::{SafeArea, UiNode};
@@ -16,6 +19,9 @@ mod tests;
 #[derive(Default)]
 pub struct RetainedPaint {
     last: Option<Painted>,
+    // An edit or transient overlay can repeat with the whole frame, but never by layout alone.
+    transient: Option<(AnimationRecord, u64)>,
+    pub(super) controls: super::control_paint::Controls,
     /// Paints run rather than reused, for cache tests and profiling.
     pub paints: usize,
     /// The atlas keys the screen last required, kept across paints and replays.
@@ -25,8 +31,10 @@ pub struct RetainedPaint {
 /// A completed paint and everything it read that a later frame compares.
 pub(super) struct Painted {
     pub(super) inputs: PaintInputs,
-    /// The painted layout; holding it keeps a later layout from reusing its identity.
-    pub(super) layout: Arc<[DrawNode]>,
+    pub(super) base: Option<usize>,
+    pub(super) clip: Option<([f32; 4], ui::UiNodeId)>,
+    /// Reserves the allocation identity without forcing a copy on incremental layout.
+    pub(super) layout: Weak<[DrawNode]>,
     pub(super) textures: TextureRevision,
     pub(super) events_fired: u64,
     pub(super) animation: AnimationRecord,
@@ -49,6 +57,8 @@ pub(super) struct PaintInputs {
     nearest_sampling: bool,
     opacity_scale: Option<f32>,
     pixel_snap_offset: [f64; 2],
+    // Pack-bound hover text can follow the pointer even without a tooltip override.
+    pointer: Option<[f32; 2]>,
     clocks: Option<BTreeMap<String, f64>>,
     view: Option<ViewState>,
 }
@@ -67,6 +77,7 @@ impl PaintInputs {
             nearest_sampling: art.nearest_sampling,
             opacity_scale: art.opacity_scale,
             pixel_snap_offset: art.pixel_snap_offset,
+            pointer: art.pointer,
             clocks: art.clocks.cloned(),
             view: art.view.cloned(),
         }
@@ -83,6 +94,7 @@ impl PaintInputs {
             && self.nearest_sampling == art.nearest_sampling
             && self.opacity_scale == art.opacity_scale
             && self.pixel_snap_offset == art.pixel_snap_offset
+            && self.pointer == art.pointer
             && self.clocks.as_ref() == art.clocks
             && match (&self.view, art.view) {
                 (Some(painted), Some(view)) => painted.same_drawing(view),
@@ -91,13 +103,11 @@ impl PaintInputs {
     }
 }
 
-/// Whether a paint under `art` reads only state a retained paint compares: no pointer, tooltip,
-/// edit feedback, caller overlay, omitted controls, downloaded images or bounds observer.
+/// Whether a paint under `art` reads only state a retained paint compares.
 pub(super) fn reusable(art: &ScreenArt<'_>) -> bool {
     art.paint_bounds.is_none()
         && art.omit_controls.is_empty()
         && art.tooltip.is_none()
-        && art.pointer.is_none()
         && art.images.is_none()
         && art.edit.is_none()
         && art.overlay.is_empty()
@@ -106,8 +116,35 @@ pub(super) fn reusable(art: &ScreenArt<'_>) -> bool {
 impl RetainedPaint {
     /// Drops the last paint, so the next one runs in full, and the keys resolved for its layout.
     pub fn forget(&mut self) {
-        self.last = None;
+        self.controls = Default::default();
         self.required.clear();
+        self.invalidate();
+    }
+
+    /// Number of eligible leaves painted from scratch in the last partial paint.
+    pub fn rebuilt_controls(&self) -> usize {
+        self.controls.rebuilt
+    }
+
+    /// A failed or incomplete paint cannot replay. Its independently keyed texture requests can.
+    pub(super) fn invalidate(&mut self) {
+        self.last = None;
+        self.transient = None;
+    }
+
+    pub(super) fn remember_transient(&mut self, animation: AnimationRecord, events: u64) {
+        self.transient = Some((animation, events));
+    }
+
+    fn recording(&self) -> Option<(&AnimationRecord, u64)> {
+        self.last
+            .as_ref()
+            .map(|last| (&last.animation, last.events_fired))
+            .or_else(|| {
+                self.transient
+                    .as_ref()
+                    .map(|(record, events)| (record, *events))
+            })
     }
 
     /// Keeps a completed paint whose animations have all settled or only wait.
@@ -126,22 +163,26 @@ impl RetainedPaint {
         animator
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .holds_until(&self.last.as_ref()?.animation)
+            .holds_until(self.recording()?.0)
     }
 
     /// Repeats the kept paint's animation bookkeeping at `now` for a frame that is not painted,
     /// as reusing it would; `false` when the paint would now draw differently: a button event
     /// fired, a `wait` it drew ended, or a ticked animation fired an event or destroyed a control.
     pub(super) fn repeat(&self, animator: &std::sync::Mutex<json_ui::Animator>, now: f64) -> bool {
-        let Some(last) = self.last.as_ref() else {
+        let Some((animation, fired)) = self.recording() else {
             return false;
         };
         let mut animator = animator.lock().unwrap_or_else(|poison| poison.into_inner());
         let events = animator.pending_events();
-        animator.events_fired() == last.events_fired
-            && animator.can_replay(&last.animation)
-            && animator.replay(&last.animation, now)
+        animator.events_fired() == fired
+            && animator.can_replay(animation)
+            && animator.replay(animation, now)
             && animator.pending_events() == events
+    }
+
+    pub(super) fn clip(&self) -> Option<([f32; 4], ui::UiNodeId)> {
+        self.last.as_ref()?.clip
     }
 
     /// Appends the last paint's output to `frame` and repeats its bookkeeping, when `render`
@@ -152,9 +193,14 @@ impl RetainedPaint {
         frame: &mut PaintFrame<'_>,
         art: ScreenArt<'_>,
         render: &FormRender,
+        base: Option<usize>,
     ) -> Option<EngineFrame> {
         let last = self.last.as_ref()?;
-        if !Arc::ptr_eq(&last.layout, &render.nodes) || !last.inputs.matches(frame, &art) {
+        if last.animation.waits_for_render()
+            || last.base != base
+            || !last.layout.ptr_eq(&Arc::downgrade(&render.nodes))
+            || !last.inputs.matches(frame, &art)
+        {
             return None;
         }
         let atlas = textures.set.lock();

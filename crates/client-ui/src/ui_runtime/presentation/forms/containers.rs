@@ -40,6 +40,8 @@ impl<'a> ContainerAuthority<'a> {
             mount_equipment: state.mount_equipment,
             anvil_name: &state.anvil_name,
             anvil_caret: None,
+            cartography_name: &state.cartography_name,
+            cartography_caret: None,
             anvil_cost: if runtime
                 .inventory_ledger(player)
                 .created_output_stack()
@@ -116,6 +118,8 @@ impl ContainerAuthority<'_> {
             book.caret = Some(caret);
         } else if state.anvil_focused {
             self.screen.anvil_caret = Some(caret);
+        } else if state.cartography_focused {
+            self.screen.cartography_caret = Some(caret);
         } else {
             self.screen.search_caret = Some(caret);
         }
@@ -278,8 +282,7 @@ pub fn beacon_pyramid_level(
     Some(4)
 }
 
-/// Reads the open station's block for its screen: the beacon's pyramid level,
-/// the crafter's disabled slots and its `triggered_bit`.
+/// Returns whether the open station or mount supplied new screen state.
 pub fn observe_station_block(
     player_runtime: &player_state::PlayerState,
     runtime: &mut UiRuntime,
@@ -287,12 +290,12 @@ pub fn observe_station_block(
     station_triggered: impl FnOnce([i32; 3]) -> Option<bool>,
     beacon_level: impl FnOnce([i32; 3]) -> Option<u8>,
     now_millis: u64,
-) {
+) -> bool {
     let ledger = runtime.inventory_ledger(player_runtime);
     let (Some(kind), Some(position), Some(world)) =
         (ledger.window_kind(), ledger.window_position(), world)
     else {
-        return;
+        return false;
     };
     if kind == WindowKind::Horse {
         let identifier = ledger
@@ -307,27 +310,30 @@ pub fn observe_station_block(
             .map_or(MountEquipment::Unresolved, |unique| {
                 world.actor_mount_equipment(unique)
             });
-        runtime.screen_state_mut().mount_identifier = identifier;
-        runtime.screen_state_mut().mount_equipment = equipment;
-        return;
+        let screen = runtime.screen_state_mut();
+        let changed = screen.mount_identifier != identifier || screen.mount_equipment != equipment;
+        screen.mount_identifier = identifier;
+        screen.mount_equipment = equipment;
+        return changed;
     }
     let nbt = world.block_entity_compound(position.into());
     let integer = |key: &str| nbt.as_ref().and_then(|nbt| nbt.integer(key));
     match kind {
         // The level is not part of the beacon's block data; it comes from the blocks below.
         WindowKind::Beacon => {
-            runtime.screen_state_mut().beacon_level = beacon_level(position)
+            let level = beacon_level(position)
                 .or_else(|| integer("Levels").and_then(|levels| u8::try_from(levels).ok()));
+            std::mem::replace(&mut runtime.screen_state_mut().beacon_level, level) != level
         }
         WindowKind::Crafter => {
             let disabled = integer("disabled_slots").map_or(0, |mask| mask as u16);
             let powered = station_triggered(position);
-            runtime
-                .screen_state_mut()
-                .crafter
-                .observe(disabled, powered, now_millis);
+            let crafter = &mut runtime.screen_state_mut().crafter;
+            let previous = crafter.clone();
+            crafter.observe(disabled, powered, now_millis);
+            *crafter != previous
         }
-        _ => {}
+        _ => false,
     }
 }
 
@@ -407,6 +413,7 @@ impl UiPresentationRuntime {
             size,
             true,
         );
+        self.projections.preparing_inventory = self.engine_inventory_preparation_pending();
     }
 
     /// Requests closed-screen artwork only when its retained preparation sources changed.
@@ -463,9 +470,8 @@ impl UiPresentationRuntime {
         });
         let mut source = ContainerAuthority::new(player_runtime, runtime);
         if !prepare {
-            let now = self.time.clock.seconds();
             let blink = &mut self.screens.container_caret;
-            source.show_caret(|revision| blink.shown(revision, now));
+            source.show_caret(|revision| blink.tracked(revision, &self.time.clock));
         }
         let items = container_frame(&self.hud.hud_frame);
         let id_aux = id_aux_icons(&source, &items, |id| self.item_icon(id, 0));
@@ -478,12 +484,14 @@ impl UiPresentationRuntime {
             .and_then(|_| tooltip_text(&window_text.tooltip));
         let preview_view = std::cell::Cell::new(None);
         let mut preview = PreviewRenderer {
+            pair: self.live_pair_bounds(),
             preview: self.hud.hud_frame.player_preview,
             view: Some(&preview_view),
             ..PreviewRenderer::default()
         };
         let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut preview];
         let translate = |key: &str| runtime.translation(key);
+        let time = self.time.clock.engine();
         let mut paint_frame = PaintFrame {
             layouts: &mut self.text.layouts,
             font: &self.text.font,
@@ -493,7 +501,7 @@ impl UiPresentationRuntime {
             content: [width, height],
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.time.clock.seconds(),
+            now: time.seconds(),
             nodes,
             next,
             renderers: &mut renderers,
@@ -506,8 +514,16 @@ impl UiPresentationRuntime {
             controller: runtime.screen_state().controller.position().is_some(),
             tooltip: tooltip.as_deref(),
             clocks: &self.time.scene_clock,
+            dynamic_renderer: PreviewRenderer::handles,
             id_aux: &id_aux,
         };
+        let element = ui::mod_hud::VanillaElement::ItemTooltips;
+        // The hover text over a tab or button names no item.
+        self.screens.containers.hide_item_tooltip = runtime
+            .screen_state()
+            .hover
+            .is_none_or(|hit| hit.is_item_cell())
+            .then(|| self.screens.mod_ui.hidden_hud_elements().contains(element));
         let drawn = if prepare {
             let translator = runtime.translator();
             let resources = ui_engine::engine::layout_task::LayoutResources {
@@ -532,6 +548,23 @@ impl UiPresentationRuntime {
                 .containers
                 .paint(renderer, &source, &items, input, &mut paint_frame)
         };
+        if drawn.is_some() {
+            self.hud.hud_elements.states[element.index()] = self.screens.containers.item_tooltip;
+        }
+        if prepare {
+            time.holds_until(Some(f64::INFINITY));
+        } else if let (Some(old), Some(new)) = (previous, &drawn)
+            && old.hits == new.hits
+            && old.scale == new.scale
+            && old.origin == new.origin
+        {
+            time.holds_until(
+                self.screens
+                    .containers
+                    .retained_paint()
+                    .and_then(|paint| renderer.retained_holds_until(paint)),
+            );
+        }
         if let Some(view) = preview_view.get() {
             self.preview.player_preview_view = view;
         }
@@ -582,6 +615,14 @@ impl UiPresentationRuntime {
     /// The container frame the last build drew, if any.
     pub fn engine_container_frame(&self) -> Option<&EngineFrame> {
         self.projections.container.as_ref().map(|(frame, _)| frame)
+    }
+
+    /// The drawn frame paired with the layout that resolves its collection rows.
+    pub fn engine_container_projection(&self) -> Option<(&EngineFrame, ScreenLayout)> {
+        self.projections
+            .container
+            .as_ref()
+            .map(|(frame, layout)| (frame, *layout))
     }
 
     /// The layout the open container's text field last painted with, for stepping its caret.

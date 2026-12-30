@@ -35,17 +35,27 @@ const MAX_RUNTIME_POSE_WORK_PER_ACTOR_FRAME: usize =
     FRAME_PASSES_PER_ACTOR * MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK;
 const MAX_RUNTIME_BINDINGS_PER_RIG: usize = 4_096;
 
+/// Completed death ticks at which the Wither's overlay alpha reaches one.
+pub const WITHER_DEATH_TICKS: u16 = 200;
+
+/// White overlay strength after the given number of completed Wither death ticks.
+#[must_use]
+pub fn wither_death_overlay_alpha(death_ticks: u16) -> f32 {
+    f32::from(death_ticks.min(WITHER_DEATH_TICKS)) / f32::from(WITHER_DEATH_TICKS)
+}
+
 mod background;
 mod catalog;
 pub use catalog::ActorAnimationCatalog;
 
 mod actor;
-pub use actor::{AnimatedActor, AnimatedActors, MAX_ANIMATED_ACTORS};
+pub use actor::{ActorBlockTags, AnimatedActor, AnimatedActors, MAX_ANIMATED_ACTORS};
 mod fire;
 pub use fire::{FIRE_FADE_TICKS, default_on_fire_color};
 pub mod consumables;
 mod properties;
 mod rest_pivots;
+pub use rest_pivots::RootLocators;
 mod rig_plans;
 pub use properties::{PropertyDefinition, PropertyKind};
 mod head_rotation;
@@ -75,10 +85,11 @@ mod clip_events;
 pub use clip_events::ActorClipEffects;
 mod clock;
 pub mod custom_emotes;
-pub use custom_emotes::{CustomEmotePose, sample_custom_emote};
+pub use custom_emotes::{CustomEmotePose, custom_emote_skin, sample_custom_emote};
 mod evaluation;
 mod geometry;
 mod horse;
+pub use horse::step_rearing;
 mod hud;
 mod java;
 mod legacy_swing;
@@ -94,10 +105,12 @@ pub use portrait::ActorPortraitPose;
 mod pose;
 pub use particles::{ActorParticleController, ActorParticleQueries, ActorQueryArgument};
 mod query;
+pub use query::{wither_invulnerable_ticks, wither_shield_powered, wither_spawn_overlay_alpha};
 mod render;
 mod render_frame;
 pub use render_frame::{
-    ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork, SharedRenderLayers,
+    ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork, PacedSample,
+    SharedRenderLayers,
 };
 mod brandish;
 mod brush;
@@ -162,4 +175,4 @@ static TEST_ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAlloc
 /// Owner-bone placement shared by world and live UI equipment.
 pub mod attachment;
 
-pub use background::run_browser_job;
+pub use background::{run_browser_job, spawn as spawn_background};

@@ -32,7 +32,7 @@ pub(super) fn unpublished_attack_fixture(z: f32) -> (World, client_session::Capt
 }
 
 /// Supplies one selectable actor and publishes the frame before its attack.
-pub(super) fn attack_fixture(z: f32) -> (World, client_session::CapturedPackets) {
+pub(crate) fn attack_fixture(z: f32) -> (World, client_session::CapturedPackets) {
     let (mut world, captured) = unpublished_attack_fixture(z);
     // Publish the frame before the attack without pressing the attack button.
     world
@@ -65,7 +65,7 @@ pub(super) fn actor_pick_lifetime(world: &World) -> actor_animation::ActorLifeti
 }
 
 /// Admits a fresh attack through the production pick and packet producers.
-pub(super) fn attack(world: &mut World) {
+pub(crate) fn attack(world: &mut World) {
     let snapshot = world
         .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
         .route_and_finalize(semantic_input::DeviceFrame {
@@ -134,6 +134,42 @@ pub(super) fn move_actor(world: &mut World, position: [Option<f32>; 3], ticks: u
     stream.poll([4.5, 2.620_01, 8.5], 0);
     assert_eq!(stream.committed_sequence(), sequence);
     stream.advance_actor_interpolation_frame(ticks);
+}
+
+#[test]
+fn repeated_actor_publication_refreshes_boxes_lifetimes_and_removals() {
+    let (mut world, _captured) = attack_fixture(7.5);
+    let publish = |world: &mut World| {
+        world
+            .run_system_cached(crate::melee::complete_melee_actor_frame)
+            .unwrap();
+        world
+            .run_system_cached(crate::melee::prepare_melee)
+            .unwrap();
+        world.resource::<crate::melee::MeleeTarget>().crosshair
+    };
+    for z in [7.6, 7.7, 7.8, 7.5] {
+        move_actor(&mut world, [None, None, Some(z)], 1);
+        let point = picked_point(&world);
+        assert!(
+            matches!(publish(&mut world), Some(gameplay::melee::Crosshair::Actor(hit))
+            if hit.runtime_id == 99 && hit.point == point)
+        );
+    }
+    let original = actor_pick_lifetime(&world);
+    actor_use_tests::remove(&mut world);
+    actor_use_tests::spawn(&mut world, 7.9);
+    assert_ne!(actor_pick_lifetime(&world), original);
+    let point = picked_point(&world);
+    assert!(
+        matches!(publish(&mut world), Some(gameplay::melee::Crosshair::Actor(hit))
+        if hit.runtime_id == 99 && hit.point == point)
+    );
+    actor_use_tests::remove(&mut world);
+    assert!(!matches!(
+        publish(&mut world),
+        Some(gameplay::melee::Crosshair::Actor(_))
+    ));
 }
 
 #[test]

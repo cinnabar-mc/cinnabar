@@ -205,8 +205,11 @@ type serveFunc func(context.Context, proxy.Config) error
 // Replaced in tests that must not reach the network or change process-wide state.
 var (
 	startVerifierPreload = proxy.StartVerifierPreload
-	keepAccountFresh     = (*authcache.Account).KeepFresh
-	installDiagnostics   = installProcessDiagnostics
+	keepAccountFresh     = func(account *authcache.Account, ctx context.Context) {
+		go func() { _, _ = account.ProfileHash(ctx) }() // so the first join need not wait; joins report failures
+		account.KeepFresh(ctx)
+	}
+	installDiagnostics = installProcessDiagnostics
 )
 
 // installProcessDiagnostics makes logger the process default, so library and lifeline records share
@@ -358,7 +361,9 @@ func runWithResourcePackCacheFactory(
 			return err
 		}
 		if statusStore != nil {
-			statusStore.SetAuth(control.AuthV1{State: control.AuthSignedIn})
+			// Names a cached account at once: profiles fail until services start, and a failed profile
+			// with an unnamed account leaves a local world without a host.
+			statusStore.SetAuth(control.AuthV1{State: control.AuthSignedIn, XUID: account.XUID(ctx)})
 		}
 	}
 	logger.Info("authentication ready", "mode", authentication)
@@ -467,7 +472,7 @@ func runWithResourcePackCacheFactory(
 		if opts.cinnabarAPI {
 			api := service.StartCinnabarAPI(ctx, func(release cinnabarapi.Release) {
 				statusStore.ObserveCinnabarRelease(release)
-			})
+			}, statusStore.ObserveCinnabarServers)
 			defer api.Close()
 			controlServer.SetCinnabarAPI(api)
 		}
@@ -477,7 +482,7 @@ func runWithResourcePackCacheFactory(
 		if account != nil {
 			go func() {
 				service.PublishSignedIn(ctx)
-				service.ReportRejectedSignIn(ctx)
+				service.ReportEndedSignIn(ctx)
 			}()
 			service.Prefetch()
 		}
@@ -546,6 +551,8 @@ func runWithResourcePackCacheFactory(
 		ServerTrust:                 serverTrust,
 		SessionTarget:               sessionTarget,
 		Device:                      &deviceProfile,
+		LoginDeviceID:               authcache.NativeLoginDeviceID(),
+		ProfileHash:                 (*authcache.Account).ProfileHash,
 		LAN:                         lanWorlds,
 	})
 	if controlServer != nil {

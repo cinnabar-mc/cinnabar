@@ -3,8 +3,12 @@
 //! Generations and the world budget are settled serially; rigs evaluate together only in a run
 //! whose remaining world budget covers each rig's whole actor budget, so none can exhaust it.
 
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{
+    Condvar, Mutex, PoisonError,
+    atomic::{AtomicUsize, Ordering},
+};
 
+use super::store::recycle;
 use super::*;
 
 mod offscreen;
@@ -26,7 +30,7 @@ enum Step {
     },
 }
 
-struct TickJob<'a> {
+pub(super) struct TickJob<'a> {
     lifetime: ActorLifetimeId,
     state: &'a mut ActorRigState,
     actor: &'a dyn AnimatedActor,
@@ -63,23 +67,19 @@ impl ActorAnimationStore {
         exempt: Option<u64>,
         admit: impl Fn(&A) -> bool,
     ) -> bool {
-        // Almost every rig is initialized, so that is settled before looking up its actor.
-        self.rigs
-            .iter()
-            .filter(|(_, state)| !state.initialized)
-            .any(|(lifetime, state)| {
-                actors.get(&lifetime.runtime_id).is_some_and(|actor| {
-                    admit(actor)
-                        && initially_admitted(
-                            state,
-                            actor,
-                            view,
-                            exempt,
-                            self.assets.as_deref(),
-                            self.pack.as_ref(),
-                        )
-                })
+        self.rigs.pending().any(|(lifetime, state)| {
+            actors.get(&lifetime.runtime_id).is_some_and(|actor| {
+                admit(actor)
+                    && initially_admitted(
+                        state,
+                        actor,
+                        view,
+                        exempt,
+                        self.assets.as_deref(),
+                        self.pack.as_ref(),
+                    )
             })
+        })
     }
 
     /// [`Self::advance_tick`] with each context built in two parts, so a rig outside the view
@@ -171,6 +171,7 @@ impl ActorAnimationStore {
             layout,
             pack,
             rigs,
+            tick_scratch,
             skin_preparation,
             runtime_to_lifetime,
             first_starved,
@@ -182,30 +183,36 @@ impl ActorAnimationStore {
             ..
         } = self;
         let completed_tick = *completed_tick;
-        let mut ordered: Vec<(ActorLifetimeId, &mut ActorRigState)> = if refresh_view {
+        let mut ordered: Vec<(ActorLifetimeId, &mut ActorRigState)> =
+            recycle(std::mem::take(&mut tick_scratch.ordered));
+        if refresh_view {
             let local = refresh_local.and_then(|id| runtime_to_lifetime.get(&id).copied());
-            // Only the admitted rigs change, so only they take a new presentation revision.
-            rigs.iter_mut_where(|lifetime, state| {
-                Some(*lifetime) == local
-                    || (initialize_new
-                        && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
-                            initially_admitted(
-                                state,
-                                actor,
-                                view,
-                                exempt,
-                                Some(&assets),
-                                pack.as_ref(),
-                            )
-                        }))
-            })
-            .map(|(lifetime, state)| (*lifetime, state))
-            .collect()
+            if !initialize_new || rigs.pending().next().is_none() {
+                ordered.extend(local.and_then(|id| rigs.get_mut(&id).map(|state| (id, state))));
+            } else {
+                // Only the admitted rigs take a new presentation revision.
+                ordered.extend(
+                    rigs.iter_mut_where(|lifetime, state| {
+                        Some(*lifetime) == local
+                            || (!state.initialized
+                                && actors.get(&lifetime.runtime_id).is_some_and(|actor| {
+                                    initially_admitted(
+                                        state,
+                                        actor,
+                                        view,
+                                        exempt,
+                                        Some(&assets),
+                                        pack.as_ref(),
+                                    )
+                                }))
+                    })
+                    .map(|(lifetime, state)| (*lifetime, state)),
+                );
+            }
         } else {
-            rigs.iter_mut()
-                .map(|(lifetime, state)| (*lifetime, state))
-                .collect()
-        };
+            ordered.reserve(rigs.len());
+            ordered.extend(rigs.iter_mut().map(|(lifetime, state)| (*lifetime, state)));
+        }
         // A requested local draw refresh keeps its budget priority over new rigs.
         if refresh_view
             && let Some(index) = ordered
@@ -219,9 +226,10 @@ impl ActorAnimationStore {
             let first = ordered.partition_point(|(lifetime, _)| *lifetime < start);
             ordered.rotate_left(first);
         }
-        let mut jobs = Vec::with_capacity(ordered.len());
-        let mut offscreen_jobs = Vec::new();
-        for (lifetime, state) in ordered {
+        let mut jobs = recycle(std::mem::take(&mut tick_scratch.visible));
+        jobs.reserve(ordered.len());
+        let mut offscreen_jobs = recycle(std::mem::take(&mut tick_scratch.offscreen));
+        for (lifetime, state) in ordered.drain(..) {
             let Some(owned) = actors.get(&lifetime.runtime_id) else {
                 continue;
             };
@@ -321,6 +329,10 @@ impl ActorAnimationStore {
         // Rigs in view spend the world budget first, and only they warm up.
         let in_view = jobs.len();
         jobs.append(&mut offscreen_jobs);
+        let parallel =
+            parallel && jobs.len() >= RIGS_PER_HELPER && rayon::current_num_threads() > 1;
+        tick_scratch.ordered = recycle(ordered);
+        tick_scratch.offscreen = recycle(offscreen_jobs);
         let catalogs = OwnedCatalogs {
             vanilla: (Arc::clone(&assets), Arc::clone(layout)),
             pack: pack
@@ -367,13 +379,13 @@ impl ActorAnimationStore {
                     end += 1;
                 }
             }
-            if evaluating < 2 {
+            if evaluating < RIGS_PER_HELPER {
                 let end = end.max(next + 1);
                 for job in &mut jobs[next..end] {
                     if job.evaluates() && world_left > 0 {
                         job.outcome = Some(evaluate_job(job, catalogs.view(), &mut world_left));
                     }
-                    ledger.apply(job);
+                    ledger.apply_current(job);
                 }
                 next = end;
                 continue;
@@ -383,13 +395,15 @@ impl ActorAnimationStore {
                 if let Some(outcome) = &job.outcome {
                     world_left = world_left.saturating_sub(outcome.used);
                 }
-                ledger.apply(job);
+                ledger.apply_current(job);
             }
             next = end;
         }
         for index in warm_failed {
             jobs[index].state.culled = false;
         }
+        tick_scratch.visible = recycle(jobs);
+        rigs.retire_presented();
         let starved = ledger.starved;
         clip_events::publish(
             &assets,
@@ -507,6 +521,7 @@ impl OwnedCatalogs {
 /// Rigs of one run, claimed one at a time by the caller and any helper that wakes in time.
 struct Board {
     claims: Mutex<Claims>,
+    next: AtomicUsize,
     settled: Condvar,
     jobs: JobsPtr,
     len: usize,
@@ -515,18 +530,17 @@ struct Board {
 }
 
 struct Claims {
-    next: usize,
     /// Cleared once the caller stops waiting; a later helper then touches nothing.
     open: bool,
-    /// Rigs claimed and not yet finished.
+    /// Helpers holding a borrow, including the caller.
     busy: usize,
     panic: Option<Box<dyn std::any::Any + Send>>,
 }
 
 struct JobsPtr(*mut TickJob<'static>);
 
-// SAFETY: the pointer is dereferenced only for a claimed index while the board is open, and the
-// caller keeps the jobs alive and untouched until every claim settles (`evaluate_concurrently`).
+// SAFETY: only helpers admitted while open may dereference a uniquely claimed job. The caller
+// keeps all jobs alive and untouched until every admitted helper settles (`evaluate_with_helpers`).
 unsafe impl Send for JobsPtr {}
 // SAFETY: as above; distinct claims never alias.
 unsafe impl Sync for JobsPtr {}
@@ -557,8 +571,8 @@ impl Board {
     /// Holds a borrowed run until all claimed jobs settle; late helpers see a closed board.
     fn new(jobs: &mut [TickJob<'_>], catalogs: OwnedCatalogs, pass: Pass) -> Self {
         Self {
+            next: AtomicUsize::new(0),
             claims: Mutex::new(Claims {
-                next: 0,
                 open: true,
                 busy: 0,
                 panic: None,
@@ -584,33 +598,35 @@ impl Board {
         });
     }
 
-    /// Keeps every claim alive through evaluation and panic cleanup before signalling settlement.
+    /// One lifetime lock per helper on entry and exit. The cursor only assigns unique indices.
     fn help_with(&self, evaluate: impl Fn(&mut TickJob<'_>)) {
-        loop {
-            let index = {
-                let mut claims = self.lock();
-                if !claims.open || claims.next == self.len {
-                    return;
-                }
-                claims.next += 1;
-                claims.busy += 1;
-                claims.next - 1
-            };
-            // SAFETY: `index` was claimed exactly once while the board was open, so no other
-            // thread holds this job, and the caller waits for `busy` to reach zero before the
-            // borrow behind `jobs` ends.
-            let job = unsafe { &mut *self.jobs.0.add(index) };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                evaluate(job);
-            }));
+        let mut index = {
             let mut claims = self.lock();
-            claims.busy -= 1;
-            if let Err(panic) = result {
-                claims.panic.get_or_insert(panic);
+            if !claims.open {
+                return;
             }
-            if claims.busy == 0 {
-                self.settled.notify_all();
+            let first = self.next.fetch_add(1, Ordering::Relaxed);
+            if first >= self.len {
+                return;
             }
+            claims.busy += 1;
+            first
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            while index < self.len {
+                // SAFETY: fetch_add grants this index once. The caller waits for busy to reach
+                // zero under the same mutex before any job can be read, moved or released.
+                evaluate(unsafe { &mut *self.jobs.0.add(index) });
+                index = self.next.fetch_add(1, Ordering::Relaxed);
+            }
+        }));
+        let mut claims = self.lock();
+        claims.busy -= 1;
+        if let Err(panic) = result {
+            claims.panic.get_or_insert(panic);
+        }
+        if !claims.open && claims.busy == 0 {
+            self.settled.notify_one();
         }
     }
 }
@@ -833,13 +849,26 @@ impl Ledger<'_> {
         self.starved.get_or_insert(lifetime);
     }
 
+    /// Warm-ups need the same context again for the current tick.
     fn apply(&mut self, job: &mut TickJob<'_>) {
+        job.state.query_context.clone_from(&job.context);
+        self.settle(job);
+    }
+
+    /// Transfer the finished context without cloning held items, armor and skin references.
+    fn apply_current(&mut self, job: &mut TickJob<'_>) {
+        self.settle(job);
+        if !job.runs_effects_only() {
+            std::mem::swap(&mut job.state.query_context, &mut job.context);
+        }
+    }
+
+    /// Commits one ordered result, preserving the held item facts of effects-only rigs.
+    fn settle(&mut self, job: &mut TickJob<'_>) {
         let effects_only = job.runs_effects_only();
         let state = &mut *job.state;
         if effects_only {
             hold_culled(state, &job.context, true, self.tick);
-        } else {
-            state.query_context.clone_from(&job.context);
         }
         match job.step {
             Step::Hold => {}

@@ -6,6 +6,7 @@ import (
 	"github.com/df-mc/dragonfly/server/session"
 	"github.com/df-mc/dragonfly/server/world"
 	"github.com/google/uuid"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
@@ -48,11 +49,12 @@ func (l *flySpeedPacketListener) Disconnect(conn session.Conn, reason string) er
 
 type flySpeedConn struct {
 	session.Conn
-	players func(uuid.UUID) (*world.EntityHandle, bool)
-	id      uuid.UUID
-	remote  string
-	handle  *world.EntityHandle
-	pending *packet.PlayerAuthInput
+	players      func(uuid.UUID) (*world.EntityHandle, bool)
+	id           uuid.UUID
+	remote       string
+	handle       *world.EntityHandle
+	pending      *packet.PlayerAuthInput
+	lifecycleAck int32
 }
 
 // ReadPacket applies the previous input before blocking for another packet.
@@ -66,6 +68,7 @@ func (c *flySpeedConn) ReadPacket() (packet.Packet, error) {
 			handle, _ = c.players(c.id)
 		}
 		if handle != nil {
+			var fixtureErr error
 			task := handle.Do(func(_ *world.Tx, e world.Entity) {
 				p, ok := e.(*player.Player)
 				if !ok {
@@ -80,9 +83,16 @@ func (c *flySpeedConn) ReadPacket() (packet.Packet, error) {
 				}
 				if h, ok := p.Handler().(*localPlayerHandler); ok {
 					h.flight.tick(p, input)
+					if h.fog != nil {
+						fixtureErr = h.fog.tick(p, c.Conn, c.lifecycleAck)
+					}
 				}
 			})
 			<-task.Done()
+			c.lifecycleAck = 0
+			if fixtureErr != nil {
+				return nil, fixtureErr
+			}
 			if err := task.Err(); err != nil {
 				return nil, err
 			}
@@ -91,6 +101,12 @@ func (c *flySpeedConn) ReadPacket() (packet.Packet, error) {
 	pk, err := c.Conn.ReadPacket()
 	if input, ok := pk.(*packet.PlayerAuthInput); ok && err == nil {
 		c.pending = input
+	}
+	if action, ok := pk.(*packet.PlayerAction); ok {
+		switch action.ActionType {
+		case protocol.PlayerActionDimensionChangeDone, protocol.PlayerActionRespawn:
+			c.lifecycleAck = action.ActionType
+		}
 	}
 	return pk, err
 }

@@ -506,6 +506,88 @@ fn horse_control_requires_saddled_and_tamed() {
     assert!(!store.rider_controls_vehicle(10));
 }
 
+/// A jump gets the rider off unless the mount in its control spends the jump itself.
+#[test]
+fn jumping_leaves_a_mount_that_does_not_spend_the_jump() {
+    use assets::facts::entity::NativeEntityClass;
+    use protocol_ids::{ActorFlag, Attribute};
+    let mut store = player_on_boat(None, false);
+    assert!(!store.jump_leaves_vehicle(10), "a boat keeps its rider");
+    let mount = |store: &mut ActorStore, class, flag: Option<ActorFlag>| {
+        let mount = store.actors.get_mut(&20).unwrap();
+        mount.entity_fact.native_class = class;
+        let word = |flag: ActorFlag, word: u32| {
+            if flag.wire_value() / 64 == word {
+                1 << (flag.wire_value() % 64)
+            } else {
+                0
+            }
+        };
+        for (index, key) in [(0, ActorDataKey::Flags), (1, ActorDataKey::FlagsTwo)] {
+            mount.metadata.insert(
+                key.wire_value(),
+                protocol::ActorMetadataValue::Flags(flag.map_or(0, |flag| word(flag, index))),
+            );
+        }
+    };
+    mount(&mut store, NativeEntityClass::Minecart, None);
+    assert!(store.jump_leaves_vehicle(10));
+    mount(
+        &mut store,
+        NativeEntityClass::Horse,
+        Some(ActorFlag::PowerJump),
+    );
+    assert!(store.jump_leaves_vehicle(10), "it has no jump strength");
+    let strength = Attribute::HorseJumpStrength.wire_name();
+    store.actors.get_mut(&20).unwrap().attributes.insert(
+        strength.into(),
+        protocol::ActorAttribute {
+            name: strength.into(),
+            min: 0.0,
+            max: 2.0,
+            current: 0.7,
+            default: Some(0.7),
+            modifiers: [].into(),
+        },
+    );
+    assert!(!store.jump_leaves_vehicle(10));
+    mount(&mut store, NativeEntityClass::Horse, None);
+    assert!(
+        store.jump_leaves_vehicle(10),
+        "an unsaddled horse cannot leap"
+    );
+    for flag in [ActorFlag::Dash, ActorFlag::CanUseVerticalMovementAction] {
+        mount(&mut store, NativeEntityClass::Ordinary, Some(flag));
+        assert!(!store.jump_leaves_vehicle(10));
+    }
+    store.apply(1, 20, spawn(5, 5));
+    store.apply_link(1, 21, link(5, 20, ActorLinkType::Passenger));
+    assert!(
+        store.jump_leaves_vehicle(5),
+        "only the driver's jump is spent"
+    );
+    store.apply_link(1, 22, link(10, 20, ActorLinkType::Remove));
+    assert!(!store.jump_leaves_vehicle(10));
+}
+
+/// Only a camel's driver sprints while riding.
+#[test]
+fn a_camel_lets_its_driver_sprint() {
+    use assets::facts::entity::NativeEntityClass;
+    let mut store = player_on_boat(None, false);
+    store.apply(1, 20, spawn(5, 5));
+    store.apply_link(1, 21, link(5, 20, ActorLinkType::Passenger));
+    for (class, sprints) in [
+        (NativeEntityClass::Boat, false),
+        (NativeEntityClass::Horse, false),
+        (NativeEntityClass::Camel, true),
+    ] {
+        store.actors.get_mut(&20).unwrap().entity_fact.native_class = class;
+        assert_eq!(store.rider_can_sprint(10), sprints, "{class:?}");
+        assert!(!store.rider_can_sprint(5));
+    }
+}
+
 /// Removing a controlling player preserves the remaining passenger order.
 #[test]
 fn vehicle_control_does_not_promote_a_later_player_after_removal() {
@@ -530,9 +612,8 @@ fn vehicle_control_does_not_promote_a_later_player_after_removal() {
     assert!(store.rider_controls_vehicle(5));
 }
 
-/// Vanilla's 26.30 `ActorLinkSystem::_tick` applies queued links in arrival order once per
-/// tick, skipping and dropping any whose actor is missing then. A player that spawns in its link's tick keeps
-/// its place ahead of a later player; one that spawns after a tick boards behind.
+/// In 26.30, a player spawning in the same tick as the link keeps that link's place in
+/// arrival order. A player spawning later boards behind the other players.
 #[test]
 fn vehicle_control_resolves_an_earlier_unknown_player() {
     for (kind, ticked) in [ActorLinkType::Rider, ActorLinkType::Passenger]
@@ -585,9 +666,7 @@ fn vehicle_control_resolves_an_earlier_unknown_nonplayer() {
     assert!(!store.rider_controls_vehicle(5));
 }
 
-/// An unresolved earlier rider never holds back a later one: vanilla's 26.30
-/// `ActorLinkSystem::_tick` skips a link whose actor is missing and applies the rest. Removing or moving that rider leaves
-/// the known player in control.
+/// Removing or moving an unknown rider leaves the next player in control.
 #[test]
 fn vehicle_control_releases_a_cancelled_unknown_rider() {
     for cancellation in 0..3 {

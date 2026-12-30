@@ -84,9 +84,7 @@ pub fn predicts_bites(consumption: assets::item_use::ItemConsumption) -> bool {
     )
 }
 
-/// Voices mining hits and the predicted break of the mined block. Placement has no local sound:
-/// vanilla's client-side `LevelSoundManager::broadcastSoundEvent` returns early, so only the
-/// server's `place` event voices it.
+/// Plays mining hits and predicted breaks. Placement audio waits for the server's `place` event.
 #[allow(clippy::too_many_arguments)]
 pub fn drive_block_cues(
     mut cues: MessageReader<LocalBlockCue>,

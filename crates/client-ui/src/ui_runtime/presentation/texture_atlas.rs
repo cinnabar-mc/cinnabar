@@ -370,14 +370,9 @@ pub(super) fn font_texture_array_with_hud_and_icons(
             blank.clone()
         }
     }));
-    let art_side = render_model::UI_ART_PAGE_SIDE;
-    let blank_art = UiTexturePage::owned(
-        [art_side, art_side],
-        vec![0; art_side as usize * art_side as usize * 4].into(),
-    )
-    .map_err(|_| UiPresentationError::InvalidFontTexture)?;
+    // Unused menu artwork shares the unopened server slots' transparent texel.
     pages.extend(std::iter::repeat_n(
-        blank_art,
+        blank_slot.clone(),
         render_model::MAX_UI_ART_PAGES,
     ));
     pages.extend(std::iter::repeat_n(

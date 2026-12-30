@@ -1,6 +1,7 @@
 //! Local ability, hunger and equipment facts that gate movement modes.
 
 use client_world::game_mode_capabilities::{FlightAuthority, ability_bit, resolved_layer};
+use inventory::inventory_ledger::InventoryTarget;
 use protocol::AbilitiesUpdate;
 use protocol_ids::Enchantment;
 
@@ -18,15 +19,21 @@ pub struct LocalMovementFacts {
     pub vertical_physics: sim::VerticalPhysics,
     pub push_towards_closest_space: bool,
     pub ride: Option<super::RideKind>,
+    /// The mount's identity, known even before its actor is; set exactly when `ride` is.
+    pub mount_unique_id: Option<i64>,
     /// Runtime identity of the retained mount, when its actor is available.
     pub mount_runtime_id: Option<u64>,
     pub ride_seat: Option<[f32; 3]>,
+    /// The seat for each tick a frame can run, as the mount moves between them.
+    pub ride_seats: Option<client_world::RiderSeats>,
     /// The retained mount's placement, which places the player when it gets off.
     pub mount: Option<MountFacts>,
-    /// The boat the player steers from its controlling seat.
+    /// The vehicle the player steers from its controlling seat.
     pub vehicle: Option<super::vehicle::SteeredVehicle>,
     /// The current vehicle selects the local player as its controller.
     pub vehicle_controlled_locally: bool,
+    /// A tick the player jumps in ends its ride.
+    pub jump_leaves_mount: bool,
     /// Abilities permit flight.
     pub can_fly: bool,
     pub flight: FlightAuthority,
@@ -41,6 +48,7 @@ pub struct LocalMovementFacts {
     pub depth_strider: u8,
     pub soul_speed: u8,
     pub swift_sneak: u8,
+    /// Hunger bars sprinting on foot, and all but a camel's driver while riding.
     pub sprint_blocked: bool,
     pub sprint_start_blocked: bool,
     /// Native swim continuation stops without usable food above the sprint floor,
@@ -62,11 +70,15 @@ impl LocalMovementFacts {
     pub fn off_mount(self) -> Self {
         Self {
             ride: None,
+            mount_unique_id: None,
             mount_runtime_id: None,
             ride_seat: None,
+            ride_seats: None,
             mount: None,
             vehicle: None,
             vehicle_controlled_locally: false,
+            sprint_blocked: self.swim_hunger_blocked,
+            jump_leaves_mount: false,
             ..self
         }
     }
@@ -75,11 +87,13 @@ impl LocalMovementFacts {
 /// Where the player's mount is and how it moves, as getting off it reads them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MountFacts {
-    /// The mount's native origin in its stored current pose, which a boat or minecart keeps
+    /// The mount's native origin where its interpolation ends, which a boat or minecart keeps
     /// above its feet.
     pub position: [f32; 3],
-    /// How far the mount moved over its last actor tick.
+    /// The way to `position` from where the mount last stood.
     pub motion: [f32; 3],
+    /// The rider's seat feet with the mount at `position`.
+    pub seat: Option<[f32; 3]>,
     /// The server's scale of the player's own box.
     pub rider_scale: f32,
     /// Only the server moves riders off this mount.
@@ -94,40 +108,62 @@ pub fn read(
     let Some(player) = player else {
         return LocalMovementFacts::default();
     };
-    let [_, chestplate, leggings, boots] = player.inventory.local_armor();
-    let chestplate_damage = player.inventory.local_armor_damage_corrections()[1];
-    let chestplate_traits = (player.inventory.item_facts())
-        .get(chestplate.network_id)
-        .traits;
-    let elytra_ready = !chestplate.is_empty()
-        && chestplate_traits.contains(assets::facts::ItemTraits::GLIDER)
-        && stream
-            .canonical_item_stack(&chestplate)
-            .is_some_and(|stack| elytra_flies(&stack, chestplate_traits, chestplate_damage));
-    let can_stand_on_snow = !boots.is_empty()
-        && player
+    let armor = |slot| {
+        player
             .inventory
-            .item_facts()
-            .get(boots.network_id)
-            .traits
-            .contains(assets::facts::ItemTraits::POWDER_SNOW_WALKER);
+            .ledger()
+            .target_stack(InventoryTarget::Armor(slot))
+    };
+    let boots = armor(3);
+    let elytra_ready = armor(1)
+        .filter(|item| !item.is_empty())
+        .is_some_and(|chestplate| {
+            let traits = player
+                .inventory
+                .item_facts()
+                .get(chestplate.network_id)
+                .traits;
+            traits.contains(assets::facts::ItemTraits::GLIDER)
+                && stream
+                    .canonical_item_stack(chestplate)
+                    .is_some_and(|stack| {
+                        elytra_flies(
+                            &stack,
+                            traits,
+                            player.inventory.local_armor_damage_corrections()[1],
+                        )
+                    })
+        });
+    let can_stand_on_snow = boots.is_some_and(|boots| {
+        !boots.is_empty()
+            && player
+                .inventory
+                .item_facts()
+                .get(boots.network_id)
+                .traits
+                .contains(assets::facts::ItemTraits::POWDER_SNOW_WALKER)
+    });
     let capabilities = player.facts.game_mode_capabilities();
     let can_fly = capabilities.is_some_and(|capabilities| capabilities.can_fly);
     let spectator = player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator);
     let no_clip = capabilities.is_some_and(|caps| !caps.has_collision);
-    let hunger_exempt = can_fly || spectator;
     let hunger_below_floor = player.facts.hunger().map(|hunger| {
         u32::from(hunger.current()) <= u32::from(SPRINT_HUNGER_FLOOR) * u32::from(hunger.scale())
     });
-    let boots_level = |id| protocol::item_enchantment_level(&boots.extra_data, id).unwrap_or(0);
+    let level = |item: Option<&protocol::NetworkItemStack>, enchantment: Enchantment| {
+        item.and_then(|item| {
+            protocol::item_enchantment_level(&item.extra_data, i16::from(enchantment.wire_value()))
+        })
+        .unwrap_or(0)
+    };
     // A mount the player got off on the client is left until the server's links change.
     let mount_unique_id = player
         .facts
         .mount_unique_id()
         .filter(|_| !stream.local_player_left_mount());
-    let ride = mount_unique_id.map(|unique| {
-        stream
-            .actor_by_unique_id(unique)
+    let mount = mount_unique_id.and_then(|unique| stream.actor_by_unique_id(unique));
+    let ride = mount_unique_id.map(|_| {
+        mount
             .map(|actor| super::RideKind::from_native_class(actor.entity_fact.native_class))
             .unwrap_or(super::RideKind::Other)
     });
@@ -147,30 +183,26 @@ pub fn read(
         },
         push_towards_closest_space: player.facts.pushes_towards_closest_space(),
         ride,
-        mount_runtime_id: mount_unique_id
-            .and_then(|unique| stream.actor_by_unique_id(unique))
-            .map(|actor| actor.runtime_id),
+        mount_unique_id,
+        mount_runtime_id: mount.map(|actor| actor.runtime_id),
         ride_seat: ride
-            .and(stream.local_rider_seat_pose())
+            .and_then(|_| stream.local_rider_seat_pose())
             .map(|(position, _)| position),
-        mount: mount_unique_id
-            .and_then(|unique| stream.actor_by_unique_id(unique))
-            .map(|mount| MountFacts {
-                position: mount.native_position(),
-                motion: std::array::from_fn(|axis| {
-                    mount.position[axis] - mount.previous_pose.position[axis]
+        ride_seats: ride.and_then(|_| stream.local_rider_seats()),
+        mount: mount.map(|mount| MountFacts {
+            position: mount.exit_origin(),
+            motion: mount.exit_motion(),
+            seat: stream.local_rider_exit_seat(),
+            rider_scale: stream
+                .actor(stream.local_player_runtime_id())
+                .map_or(1.0, |rider| {
+                    super::prediction_sync::box_scale(&rider.metadata)
                 }),
-                rider_scale: stream
-                    .actor(stream.local_player_runtime_id())
-                    .map_or(1.0, |rider| {
-                        super::prediction_sync::box_scale(&rider.metadata)
-                    }),
-                server_owns_dismount: mount.server_owns_dismount(),
-            }),
-        vehicle: (ride == Some(super::RideKind::Boat))
-            .then(|| steered_vehicle(stream))
-            .flatten(),
+            server_owns_dismount: mount.server_owns_dismount(),
+        }),
+        vehicle: ride.and_then(|_| steered_vehicle(stream)),
         vehicle_controlled_locally: stream.local_vehicle_controlled(),
+        jump_leaves_mount: ride.is_some() && stream.local_jump_leaves_mount(),
         can_fly,
         flight: capabilities.map(|caps| caps.flight).unwrap_or_default(),
         ability_sequence: player.facts.local_abilities_sequence(),
@@ -186,44 +218,109 @@ pub fn read(
         elytra_ready,
         instabuild: player.facts.instabuild().unwrap_or(false),
         can_stand_on_snow,
-        depth_strider: boots_level(i16::from(Enchantment::DepthStrider.wire_value())),
-        soul_speed: boots_level(i16::from(Enchantment::SoulSpeed.wire_value())),
-        swift_sneak: protocol::item_enchantment_level(
-            &leggings.extra_data,
-            i16::from(Enchantment::SwiftSneak.wire_value()),
-        )
-        .unwrap_or(0),
-        swim_hunger_blocked: !hunger_exempt && hunger_below_floor.unwrap_or(true),
-        sprint_blocked: !hunger_exempt && hunger_below_floor.unwrap_or(true),
+        depth_strider: level(boots, Enchantment::DepthStrider),
+        soul_speed: level(boots, Enchantment::SoulSpeed),
+        swift_sneak: level(armor(2), Enchantment::SwiftSneak),
+        swim_hunger_blocked: !can_fly && hunger_below_floor.unwrap_or(true),
+        sprint_blocked: if ride.is_some() {
+            !stream.local_rider_can_sprint()
+        } else {
+            !can_fly && hunger_below_floor.unwrap_or(true)
+        },
         sprint_start_blocked: item_in_use,
     }
 }
 
-/// The boat the local player steers, with its seat in the boat's frame.
+/// The vehicle the local player steers, with its seat in the vehicle's frame.
 fn steered_vehicle(stream: &impl crate::GameplayWorld) -> Option<super::vehicle::SteeredVehicle> {
+    use super::vehicle::SteeredBody;
+    use assets::facts::entity::NativeEntityClass;
     let vehicle = stream.local_controlled_vehicle()?;
     let (seat, _) = stream.local_rider_seat_on([0.0; 3], 0.0)?;
+    let [width, height] = body_size(vehicle)?;
+    let boat = vehicle.entity_fact.native_class == NativeEntityClass::Boat;
+    // A boat starts from where the server put it, a horse from where its motion has it.
+    let (body, position, yaw) = if boat {
+        let body = sim::BoatBody {
+            width,
+            height,
+            height_offset: vehicle.network_position_offset(),
+        };
+        (
+            SteeredBody::Boat(body),
+            vehicle.last_received_native_position(),
+            vehicle.last_received_pose().yaw,
+        )
+    } else {
+        let body = sim::MountBody { width, height };
+        (
+            SteeredBody::Horse {
+                body,
+                attributes: horse_attributes(vehicle),
+                floats: vehicle.is_buoyant(),
+                placed: super::vehicle::Placement {
+                    position: vehicle.last_received_native_position(),
+                    yaw: vehicle.last_received_pose().yaw,
+                },
+            },
+            vehicle.native_position(),
+            vehicle.yaw,
+        )
+    };
     Some(super::vehicle::SteeredVehicle {
         runtime_id: vehicle.runtime_id,
         unique_id: vehicle.unique_id,
-        body: boat_body(vehicle)?,
-        position: vehicle.last_received_native_position(),
-        yaw: vehicle.last_received_pose().yaw,
+        body,
+        position,
+        yaw,
         velocity: vehicle.native_velocity(),
         seat,
         revision: stream.local_vehicle_revision(),
+        placed_at: vehicle.movement_revision.max(vehicle.spawn_revision),
     })
 }
 
-/// The boat's collision body, measured at the origin so its size never depends on how
-/// precisely its world position is held.
-fn boat_body(vehicle: &client_world::ActorSnapshot) -> Option<sim::BoatBody> {
+/// Width and height of the vehicle's collision box, measured at the origin so its size never
+/// depends on how precisely its world position is held.
+fn body_size(vehicle: &client_world::ActorSnapshot) -> Option<[f32; 2]> {
     let (min, max) = vehicle.bounding_box_at([0.0; 3])?;
-    Some(sim::BoatBody {
-        width: max[0] - min[0],
-        height: max[1] - min[1],
-        height_offset: vehicle.network_position_offset(),
-    })
+    Some([max[0] - min[0], max[1] - min[1]])
+}
+
+/// The attributes and effects the server gave a horse.
+fn horse_attributes(horse: &client_world::ActorSnapshot) -> sim::HorseAttributes {
+    use protocol_ids::Attribute;
+    let current = |attribute: Attribute, default: f32| {
+        horse
+            .attributes
+            .get(attribute.wire_name())
+            .map_or(default, |attribute| attribute.current)
+    };
+    // The simulation rejects speeds outside this range, which would stop the rider's movement.
+    let speed = |value: f32| {
+        value.clamp(
+            0.0,
+            super::speed_authority::MAX_SIMULABLE_MOVEMENT_SPEED as f32,
+        )
+    };
+    let liquid = sim::DEFAULT_LIQUID_MOVEMENT_SPEED as f32;
+    let effects = horse.status.movement_effects;
+    sim::HorseAttributes {
+        speed: horse.status.movement_speed.map_or_else(
+            // A spawn packet names the speed without the default that modifiers need.
+            || speed(current(Attribute::Movement, 0.0)),
+            |movement| speed(movement.current as f32),
+        ),
+        jump_strength: current(Attribute::HorseJumpStrength, 0.0),
+        underwater_speed: speed(current(Attribute::UnderwaterMovement, liquid)),
+        lava_speed: speed(current(Attribute::LavaMovement, liquid)),
+        effects: sim::MovementEffects {
+            jump_boost: effects.jump_boost,
+            levitation: effects.levitation,
+            slow_falling: effects.slow_falling,
+            ..Default::default()
+        },
+    }
 }
 
 /// An elytra flies until its damage reaches one below its maximum. An accepted
@@ -260,6 +357,8 @@ mod tests {
 
     use super::*;
 
+    mod reboarding;
+
     /// Resolves the fixture's movement traits from the pinned carrier.
     fn flies(stack: &client_world::CanonicalItemStack, corrected_damage: Option<u32>) -> bool {
         let traits = assets::facts::ItemFacts::builtin()
@@ -292,6 +391,14 @@ mod tests {
 
     /// An authority holding a boat, unique id 70 and runtime id 7, spawned at `x`.
     fn authority_with_boat_at(x: f32) -> client_world::WorldAuthority {
+        let boat = protocol::ActorKind::Entity {
+            identifier: "minecraft:boat".into(),
+        };
+        authority_with(spawn_event(70, 7, boat, [x, 64.0, 0.0]))
+    }
+
+    /// An authority holding the spawned actor.
+    fn authority_with(spawn: protocol::ActorSpawnEvent) -> client_world::WorldAuthority {
         use std::sync::Arc;
         let mut authority = client_world::WorldAuthority::new(
             protocol::WorldBootstrap {
@@ -308,10 +415,6 @@ mod tests {
             [0.0; 3],
             None,
         );
-        let boat = protocol::ActorKind::Entity {
-            identifier: "minecraft:boat".into(),
-        };
-        let spawn = spawn_event(70, 7, boat, [x, 64.0, 0.0]);
         authority
             .apply_ordered_event(
                 protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
@@ -373,6 +476,41 @@ mod tests {
             .unwrap();
     }
 
+    /// A teleport takes the player off its mount before the server's unlink, unless it names a
+    /// vehicle that exists. Other moves leave it seated.
+    #[test]
+    fn a_teleport_takes_the_player_off_its_mount() {
+        use protocol::MovePlayerMode::{Normal, Reset, Teleport};
+        for (mode, riding_runtime_id, rides) in [
+            (Teleport, 0, false),
+            (Teleport, 99, false),
+            (Teleport, 7, true),
+            (Normal, 0, true),
+            (Reset, 0, true),
+        ] {
+            let mut authority = authority_with_boat_at(0.0);
+            ride_boat(&mut authority, 2);
+            let mut player = PlayerState::new(1);
+            player.facts.set_mount(Some(70));
+            let movement = protocol::MovePlayerEvent {
+                runtime_id: 1,
+                position: [8.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                mode,
+                on_ground: true,
+                teleported: mode.is_teleport(),
+                riding_runtime_id,
+                source_tick: 0,
+                teleport_cause: None,
+            };
+            authority.commit_local_player_move(3, movement, None);
+            let ride = read(Some(&player), &authority, false).ride;
+            assert_eq!(ride.is_some(), rides, "{mode:?} naming {riding_runtime_id}");
+        }
+    }
+
     /// Movement rides nothing once the player got off on the client, and rides its boat again
     /// when the server sends the same link again.
     #[test]
@@ -383,6 +521,7 @@ mod tests {
         player.facts.set_mount(Some(70));
         let seated = read(Some(&player), &authority, false);
         assert_eq!(seated.ride, Some(super::super::RideKind::Boat));
+        assert_eq!(seated.mount_unique_id, Some(70));
         assert_eq!(seated.mount_runtime_id, Some(7));
         authority.leave_local_mount();
         let left = read(Some(&player), &authority, false);
@@ -442,10 +581,150 @@ mod tests {
 
     #[test]
     fn a_boat_far_from_the_origin_keeps_its_collision_size() {
-        let near = boat_body(&boat_at(0.0)).expect("near boat body");
-        let far = boat_body(&boat_at(16_777_216.0)).expect("far boat body");
-        assert!(near.width > 0.0);
+        let near = body_size(&boat_at(0.0)).expect("near boat body");
+        let far = body_size(&boat_at(16_777_216.0)).expect("far boat body");
+        assert!(near[0] > 0.0);
         assert_eq!(far, near);
+    }
+
+    /// A tamed, saddled horse is steered with the speed, leap and effects the server gave it.
+    #[test]
+    fn a_steered_horse_carries_its_attributes_and_effects() {
+        use protocol_ids::{ActorDataKey, ActorFlag, Attribute};
+        let attribute = |attribute: Attribute, current| protocol::ActorAttribute {
+            name: attribute.wire_name().into(),
+            min: 0.0,
+            max: f32::MAX,
+            current,
+            default: Some(current),
+            modifiers: [].into(),
+        };
+        let horse = protocol::ActorKind::Entity {
+            identifier: "minecraft:horse".into(),
+        };
+        let flags = 1 << ActorFlag::Saddled.wire_value() | 1 << ActorFlag::Tamed.wire_value();
+        let spawn = protocol::ActorSpawnEvent {
+            metadata: [
+                protocol::ActorMetadata {
+                    key: ActorDataKey::Flags.wire_value(),
+                    value: protocol::ActorMetadataValue::Flags(flags),
+                },
+                protocol::ActorMetadata {
+                    key: ActorDataKey::IsBuoyant.wire_value(),
+                    value: protocol::ActorMetadataValue::Byte(1),
+                },
+            ]
+            .into(),
+            attributes: [
+                attribute(Attribute::Movement, 0.25),
+                attribute(Attribute::HorseJumpStrength, 0.9),
+            ]
+            .into(),
+            ..spawn_event(70, 7, horse, [0.5, 64.0, 0.5])
+        };
+        let mut authority = authority_with(spawn);
+        let rider = protocol::ActorKind::Player {
+            uuid: [0; 16],
+            username: "Rider".into(),
+        };
+        authority
+            .apply_ordered_event(
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn_event(
+                    1, 1, rider, [0.0; 3],
+                ))),
+                Some(2),
+            )
+            .unwrap();
+        ride_boat(&mut authority, 3);
+        let mut player = PlayerState::new(1);
+        player.facts.set_mount(Some(70));
+        let mut speed = |id: i32, action, sequence| {
+            if let Some(action) = action {
+                authority
+                    .apply_ordered_event(
+                        protocol::WorldEvent::ActorEffect(protocol::ActorEffectEvent {
+                            dimension: 0,
+                            actor_runtime_id: 7,
+                            action,
+                            effect_id: id,
+                            amplifier: 1,
+                            particles: false,
+                            ambient: false,
+                            duration_ticks: 100,
+                            tick: 0,
+                        }),
+                        Some(sequence),
+                    )
+                    .unwrap();
+            }
+            let steered = read(Some(&player), &authority, false).vehicle.unwrap();
+            let super::super::vehicle::SteeredBody::Horse {
+                attributes, floats, ..
+            } = steered.body
+            else {
+                panic!("steers {steered:?}");
+            };
+            assert!(floats);
+            assert_eq!(attributes.jump_strength, 0.9);
+            attributes
+        };
+        use protocol::ActorEffectAction::{Add, Remove};
+        assert_eq!(speed(1, None, 0).speed, 0.25);
+        assert_eq!(speed(1, Some(Add), 4).speed, 0.25 * 1.4);
+        assert_eq!(speed(1, Some(Remove), 5).speed, 0.25);
+        assert_eq!(speed(8, Some(Add), 6).effects.jump_boost, Some(1));
+
+        authority
+            .apply_ordered_event(
+                protocol::WorldEvent::ActorMotion(protocol::ActorMotionEvent {
+                    actor_runtime_id: 7,
+                    motion: [0.3, 0.4, -0.2],
+                    tick: 0,
+                }),
+                Some(7),
+            )
+            .unwrap();
+        let pushed = read(Some(&player), &authority, false).vehicle.unwrap();
+        assert_eq!(pushed.velocity, [0.3, 0.4, -0.2]);
+        assert_eq!(pushed.revision.motion, 1);
+    }
+
+    /// The simulation refuses speeds below zero or without bound, which would stop the rider.
+    #[test]
+    fn a_horse_s_odd_speeds_stay_simulable() {
+        use protocol_ids::Attribute;
+        for (sent, usable) in [(-0.5, 0.0), (1.0e30, 32.0), (0.3, 0.3)] {
+            let attribute = |attribute: Attribute| protocol::ActorAttribute {
+                name: attribute.wire_name().into(),
+                min: -f32::MAX,
+                max: f32::MAX,
+                current: sent,
+                default: Some(sent),
+                modifiers: [].into(),
+            };
+            let horse = protocol::ActorKind::Entity {
+                identifier: "minecraft:horse".into(),
+            };
+            let authority = authority_with(protocol::ActorSpawnEvent {
+                attributes: [
+                    protocol::ActorAttribute {
+                        default: None,
+                        ..attribute(Attribute::Movement)
+                    },
+                    attribute(Attribute::UnderwaterMovement),
+                    attribute(Attribute::LavaMovement),
+                ]
+                .into(),
+                ..spawn_event(70, 7, horse, [0.5, 64.0, 0.5])
+            });
+            let horse = authority.actor_by_unique_id(70).unwrap();
+            let attributes = super::horse_attributes(horse);
+            assert_eq!(attributes.speed, usable, "the speed a spawn packet names");
+            assert_eq!(
+                [attributes.underwater_speed, attributes.lava_speed],
+                [usable; 2]
+            );
+        }
     }
 
     #[test]

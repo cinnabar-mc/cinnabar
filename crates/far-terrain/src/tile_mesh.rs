@@ -30,11 +30,20 @@ impl TileGrid {
     /// edge faces show.
     #[must_use]
     pub fn build(key: TileKey, columns: &[(ColumnPos, SurfaceColumn)]) -> Self {
+        Self::reduce(key, columns.iter().map(|(pos, column)| (*pos, column)))
+    }
+
+    /// Retains only the requested level inside the tile and edge levels in the halo.
+    pub(crate) fn reduce<C: std::borrow::Borrow<SurfaceColumn>>(
+        key: TileKey,
+        columns: impl IntoIterator<Item = (ColumnPos, C)>,
+    ) -> Self {
         let [origin_x, origin_z] = key.origin().map(|block| block / COLUMN_SIDE as i32);
         let side = key.width_blocks() / COLUMN_SIDE as i32;
         let mut inside = vec![None; (side * side) as usize];
         let mut ring = BTreeMap::new();
-        for (pos, column) in columns {
+        let covered = columns.into_iter().map(|(pos, column)| {
+            let column = column.borrow();
             let offset = [pos.x - origin_x, pos.z - origin_z];
             match offset.map(|at| (0..side).contains(&at)) {
                 [true, true] => {
@@ -48,12 +57,14 @@ impl TileGrid {
                     ring.insert(offset, levels.collect());
                 }
             }
-        }
+            pos
+        });
+        let coverage = TileCoverage::from_columns(key, covered);
         Self {
             key,
             columns: inside.into_boxed_slice(),
             ring,
-            coverage: TileCoverage::from_columns(key, columns.iter().map(|(pos, _)| *pos)),
+            coverage,
         }
     }
 

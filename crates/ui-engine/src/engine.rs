@@ -10,14 +10,14 @@ use std::{borrow::Borrow, sync::Arc};
 
 use assets::{RuntimeFontCatalog, RuntimeUiAssets};
 use json_ui::{
-    Catalog, Context, DataSource, Draw, DrawNode, FormModel, FormRender, LayoutEnv, RectOut,
-    ViewState,
+    Catalog, Context, DataSource, Draw, DrawNode, FormRender, LayoutEnv, RectOut, ViewState,
 };
 use ui::{TextLayoutCache, TextShadow, UiNode, UiNodeId, UiPoint, UiRect, UiVisual};
 
 use {crate::text_metrics::TextMetrics, ui::FONT_DESIGN_PIXEL_TEXELS};
 
 mod banner_renderer;
+mod control_paint;
 mod dependencies;
 mod fill_renderers;
 mod filter;
@@ -33,7 +33,7 @@ pub mod item_renderer;
 mod ownership_tests;
 pub mod pack_catalog;
 mod paint_bounds;
-pub use paint_bounds::{PaintBounds, PaintObserver};
+pub use paint_bounds::{PaintBounds, PaintObserver, PaintSelection};
 pub mod layout_task;
 mod paint_transform;
 pub mod pixel_snap;
@@ -44,6 +44,7 @@ mod rounded;
 pub mod screen;
 pub mod screen_cache;
 mod server_form;
+pub use server_form::FormCache;
 mod sprites;
 pub mod text_paint;
 mod vector_paths;
@@ -107,16 +108,6 @@ pub enum ImageUpdate {
     Readiness,
     /// Image dimensions or source metadata changed, including during the previous paint.
     Metadata,
-}
-
-pub struct FormCache {
-    model: FormModel,
-    components: json_ui::Components,
-    catalog: Arc<Catalog>,
-    /// A rejected bind retains its input key without publishing a partial tree.
-    tree: Option<server_form::FormTree>,
-    /// What `tree` was laid out under; none when it needs a layout.
-    laid: Option<server_form::LaidInputs>,
 }
 
 /// Borrowed texture sources a paint reads.
@@ -419,6 +410,7 @@ impl FormEngine {
         art.view = Some(view);
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let dpi_scale = frame.metrics.dpi_scale.get();
+        let font = frame.font.identity().carrier_sha256;
         let text = frame.language;
         render_with(self.art(), frame, art, |env, root| {
             let key = screen_cache::ScreenKey {
@@ -430,6 +422,7 @@ impl FormEngine {
                 root,
                 px,
                 dpi_scale,
+                font,
                 text,
                 texture_metadata: env.textures.metadata_revision(),
             };
@@ -458,6 +451,7 @@ pub struct ScreenArt<'a> {
     /// Keeps this screen's sprites on the shared nearest sampler, including pack overrides.
     pub nearest_sampling: bool,
     /// Optional bounds observation of selected screen artwork, across renderer types.
+    pub select_paint: Option<PaintSelection<'a>>,
     pub paint_bounds: Option<PaintObserver<'a>>,
     /// GUI offset into the source coordinate system used for physical-pixel snapping.
     /// Cached artwork adds this before snapping each control and removes it afterward.
@@ -669,7 +663,7 @@ impl Canvas<'_> {
         let alpha = |color: [u8; 4]| node.alpha(color);
         let drawn = match node.renderer {
             json_ui::vector_path::RENDERER => self
-                .vector_path(data, dest, &alpha)
+                .vector_path(node.key, data, dest, &alpha)
                 .map(|visual| (visual, dest)),
             json_ui::rounded::RENDERER => {
                 self.rounded_shadow(data, dest, &alpha)?;
@@ -775,24 +769,12 @@ impl Canvas<'_> {
         self.push(visual, bounds)
     }
 
-    /// Paints one draw node, then moves what it pushed by its paint transform.
-    fn paint(
-        &mut self,
-        node: &DrawNode,
-        renderers: &mut [&mut dyn CustomRenderer],
-    ) -> Result<(), PaintError> {
-        let start = self.nodes.len();
-        let painted = self.paint_draw(node, renderers);
-        self.transform_painted(start);
-        self.tag_filtered(start);
-        self.length_scale = 1.0;
-        painted
-    }
-
     fn paint_draw(
         &mut self,
         node: &DrawNode,
         renderers: &mut [&mut dyn CustomRenderer],
+        slot: Option<control_paint::Slot<'_>>,
+        suppressed: bool,
     ) -> Result<(), PaintError> {
         if let Draw::Sprite { texture, .. } = &node.draw
             && node
@@ -824,6 +806,27 @@ impl Canvas<'_> {
         } else {
             self.logical(&drawn.clip)
         };
+        // The animation has ticked. Invisible draws need no localization, font lookup or snapping.
+        let opacity = drawn.opacity * self.art.opacity_scale.unwrap_or(1.0).clamp(0.0, 1.0);
+        if drawn.hidden
+            || clip[2] <= clip[0]
+            || clip[3] <= clip[1]
+            || opacity <= 0.0
+            || self
+                .edit
+                .is_some_and(|edit| edit.placeholder == Some(node.key.as_str()))
+        {
+            return Ok(());
+        }
+        if let Some(slot) = &slot
+            && self.art.text_format.is_none()
+            && self.edit.is_none()
+            && drawn.transform.is_none()
+            && matches!(&node.draw, Draw::Text { options, .. } if !options.caret)
+            && slot.replay_label(self, node, clip)?
+        {
+            return Ok(());
+        }
         let label = if let Draw::Text {
             text: text_key,
             localize,
@@ -864,17 +867,8 @@ impl Canvas<'_> {
             }
             None => dest,
         };
-        let opacity = drawn.opacity * self.art.opacity_scale.unwrap_or(1.0).clamp(0.0, 1.0);
-        if self
-            .edit
-            .is_some_and(|edit| edit.placeholder == Some(node.key.as_str()))
-            || drawn.hidden
-            || clip[2] <= clip[0]
-            || clip[3] <= clip[1]
-            // Custom renderers can use a point or line as their painting origin.
-            || (!matches!(&node.draw, Draw::Custom { .. })
-                && (dest[2] <= dest[0] || dest[3] <= dest[1]))
-            || opacity <= 0.0
+        // Custom renderers can use a point or line as their painting origin.
+        if !matches!(&node.draw, Draw::Custom { .. }) && (dest[2] <= dest[0] || dest[3] <= dest[1])
         {
             return Ok(());
         }
@@ -918,70 +912,82 @@ impl Canvas<'_> {
                 localize: false,
                 options,
             };
+            if let Some(slot) = slot.filter(|_| style.edit.is_none()) {
+                return slot.paint(self, node, clip, Some((text, face.identity())), |canvas| {
+                    canvas.text_in(text, face, dest, clip, style)
+                });
+            }
             return self.text_in(text, face, dest, clip, style);
         }
-        self.group(clip)?;
-        let (visual, bounds) = match &node.draw {
-            Draw::Solid { color } => (
-                UiVisual::Solid {
-                    texture_page: self.solid_page,
-                    color: alpha(*color),
-                },
-                dest,
-            ),
-            Draw::Sprite {
-                texture,
-                uv,
-                color,
-                filter,
-                ..
-            } => {
-                let uv = drawn.uv.unwrap_or(*uv);
-                let color = drawn.color.unwrap_or(*color);
-                if self.paint_native_sprite(
+        let mut paint = |canvas: &mut Canvas<'_>| {
+            canvas.group(clip)?;
+            let (visual, bounds) = match &node.draw {
+                Draw::Solid { color } => (
+                    UiVisual::Solid {
+                        texture_page: canvas.solid_page,
+                        color: alpha(*color),
+                    },
+                    dest,
+                ),
+                Draw::Sprite {
                     texture,
                     uv,
-                    alpha(color),
-                    *filter,
-                    dest,
-                    drawn.repeat,
-                )? {
-                    return Ok(());
+                    color,
+                    filter,
+                    ..
+                } => {
+                    let uv = drawn.uv.unwrap_or(*uv);
+                    let color = drawn.color.unwrap_or(*color);
+                    if canvas.paint_native_sprite(
+                        texture,
+                        uv,
+                        alpha(color),
+                        *filter,
+                        dest,
+                        drawn.repeat,
+                    )? {
+                        return Ok(());
+                    }
+                    let Some(visual) =
+                        canvas.sprite_with_repeat(texture, uv, alpha(color), *filter, drawn.repeat)
+                    else {
+                        return Ok(());
+                    };
+                    (visual, dest)
                 }
-                let Some(visual) =
-                    self.sprite_with_repeat(texture, uv, alpha(color), *filter, drawn.repeat)
-                else {
-                    return Ok(());
-                };
-                (visual, dest)
+                // Drawn above.
+                Draw::Text { .. } => return Ok(()),
+                Draw::Custom { renderer, data } if renderer == tooltip::RENDERER => {
+                    let text = canvas
+                        .art
+                        .tooltip
+                        .or_else(|| data.get("#hover_text")?.as_str())
+                        .filter(|text| !text.is_empty());
+                    return match text {
+                        Some(text) => canvas.tooltip(text, data, dest, &alpha),
+                        None => Ok(()),
+                    };
+                }
+                Draw::Custom { renderer, data } => {
+                    let custom = CustomDraw {
+                        suppressed,
+                        key: &node.key,
+                        renderer,
+                        data,
+                        dest,
+                        opacity,
+                    };
+                    return canvas.custom(&custom, renderers);
+                }
+            };
+            if canvas.is_window_backdrop(node, &drawn) {
+                return canvas.push_over_window(visual);
             }
-            // Drawn above.
-            Draw::Text { .. } => return Ok(()),
-            Draw::Custom { renderer, data } if renderer == tooltip::RENDERER => {
-                let text = self
-                    .art
-                    .tooltip
-                    .or_else(|| data.get("#hover_text")?.as_str())
-                    .filter(|text| !text.is_empty());
-                return match text {
-                    Some(text) => self.tooltip(text, data, dest, &alpha),
-                    None => Ok(()),
-                };
-            }
-            Draw::Custom { renderer, data } => {
-                let custom = CustomDraw {
-                    key: &node.key,
-                    renderer,
-                    data,
-                    dest,
-                    opacity,
-                };
-                return self.custom(&custom, renderers);
-            }
+            canvas.push(visual, bounds)
         };
-        if self.is_window_backdrop(node, &drawn) {
-            return self.push_over_window(visual);
+        match slot {
+            Some(slot) => slot.paint(self, node, clip, None, paint),
+            None => paint(self),
         }
-        self.push(visual, bounds)
     }
 }

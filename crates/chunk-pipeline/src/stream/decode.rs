@@ -17,8 +17,7 @@ impl WorldStream {
         {
             Ok(DecodeCommit::Queued) => {}
             Ok(DecodeCommit::BlockUpdates(event)) => {
-                self.apply_prepared(event);
-                self.reapply_deferred_predictions();
+                self.commit_deferred_batch(event);
                 self.order.announce_applied();
                 if !self.budget.polling {
                     self.apply_ready();
@@ -38,8 +37,8 @@ impl WorldStream {
                 Ok((key, update)) if self.column_is_data_interesting(key.chunk()) => {
                     grouped.entry(key).or_default().push(update);
                 }
-                Ok(_) => {
-                    self.record_normalization_error(NormalizationErrorReason::InactiveBlockUpdate)
+                Ok((key, update)) => {
+                    self.stage_early_block_update(key, update, event.position[1]);
                 }
                 Err(_) => {
                     self.record_normalization_error(NormalizationErrorReason::MalformedBlockUpdate)
@@ -48,13 +47,55 @@ impl WorldStream {
         }
         grouped
             .into_iter()
-            .map(|(key, updates)| BlockMutationBatch {
-                key,
-                previous: self.authority.terrain().sub_chunk(key),
-                updates,
+            .map(|(key, updates)| {
+                self.claim_early_column_for_mutation(key.chunk());
+                BlockMutationBatch {
+                    key,
+                    previous: self.authority.terrain().sub_chunk(key),
+                    updates,
+                }
             })
             .collect()
     }
+    /// Keeps only valid live writes to an already announced, inactive column.
+    fn stage_early_block_update(&mut self, key: SubChunkKey, update: BlockUpdate, y: i32) -> bool {
+        if update.layer < world::MAX_STORAGE_COUNT as u32
+            && block_y_is_valid(self.authority.dimension_range(key.dimension), y)
+            && let Some(column) = self.publisher.early_columns.get_mut(key.chunk())
+        {
+            column
+                .blocks
+                .entry(key)
+                .or_default()
+                .insert(([update.x, update.y, update.z], update.layer), update);
+            return true;
+        }
+        self.record_normalization_error(NormalizationErrorReason::InactiveBlockUpdate);
+        false
+    }
+
+    /// Publishes live writes that followed a claimed snapshot using the normal mutation path.
+    pub(super) fn apply_early_block_updates(&mut self, updates: cohort::EarlyBlockUpdates) {
+        if updates.is_empty() {
+            return;
+        }
+        let ids = self.decode_ids(self.current_dimension());
+        for (key, writes) in updates {
+            let batches = vec![BlockMutationBatch {
+                key,
+                previous: self.authority.terrain().sub_chunk(key),
+                updates: writes.into_values().collect(),
+            }];
+            let committed = client_world::ingestion::prepare_block_mutations(batches, &ids)
+                .is_ok_and(|prepared| {
+                    self.commit_block_mutations_with_relight(prepared.mutations, &prepared.relight)
+                });
+            if !committed {
+                self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
+            }
+        }
+    }
+
     /// Starts decode work queued by ingress now rather than at the next poll, so a fast decode
     /// can commit in the same frame's poll.
     pub fn dispatch_ingress_decode(&mut self) {
@@ -68,6 +109,7 @@ impl WorldStream {
         let _zone = tracing::info_span!("decode.dispatch").entered();
         let budget = DECODE_DISPATCH_BUDGET_PER_POLL
             .min(MAX_IN_FLIGHT_DECODE_JOBS.saturating_sub(self.decode.in_flight_decode_jobs));
+        let mut dispatch = workers::WORKERS.batch(workers::Lane::Decode);
         // Enqueueing is count-bounded; spent commit time must not idle the decode lane.
         for _ in 0..budget {
             if self.service_yield_requested() {
@@ -84,7 +126,7 @@ impl WorldStream {
                 .decode_jobs_dispatched
                 .saturating_add(1);
             let tx = self.decode.decode_tx.clone();
-            workers::WORKERS.spawn(workers::Lane::Decode, move || {
+            dispatch.spawn(false, move || {
                 #[cfg(feature = "tracy")]
                 let _zone = tracing::info_span!("decode.work").entered();
                 let completion = job.run(queued_at);
@@ -116,6 +158,22 @@ impl WorldStream {
                     if event.update.layer <= 1 && self.column_is_data_interesting(key.chunk()) =>
                 {
                     true
+                }
+                Ok((key, update)) if event.update.layer <= 1 => {
+                    if self.stage_early_block_update(key, update, event.update.position[1])
+                        && event.update.layer == 0
+                        && event.sync.actor_unique_id != -1
+                        && event.sync.message != 0
+                        && !self
+                            .publisher
+                            .early_columns
+                            .stage_actor_sync(key.chunk(), *event)
+                    {
+                        self.record_normalization_error(
+                            NormalizationErrorReason::ActorBlockSyncCapacity,
+                        );
+                    }
+                    false
                 }
                 Ok(_) => {
                     self.record_normalization_error(NormalizationErrorReason::InactiveBlockUpdate);

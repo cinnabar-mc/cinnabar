@@ -278,3 +278,143 @@ fn command_macro_suppresses_a_held_key_until_physical_release() {
             .pressed
     );
 }
+
+/// Bind a gameplay action and an Alt macro to the same button.
+fn bind_mouse_macro(app: &mut App, control: PhysicalControl, binding: &str) {
+    arm(app, control);
+    let row = launcher::menu::settings_options::KEY_BINDINGS
+        .iter()
+        .position(|(_, name)| *name == binding)
+        .unwrap();
+    let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+    assert!(menu_fixture::remap_control(&mut menu, row, control));
+    let controls = menu.settings_snapshot().0.controls().unwrap();
+    let mut settings = app
+        .world_mut()
+        .resource_mut::<client_state::RuntimeSettings>();
+    let mut replacement = settings.user_settings_update().1.clone();
+    replacement.controls = controls;
+    settings.0.replace_user_settings(replacement);
+    app.update();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn command_macro_consumes_injected_and_x11_presses_of_the_same_binding() {
+    let mut app = crate::tests::gameplay_click::gameplay_app(false);
+    app.add_message::<WindowEvent>();
+    bind_mouse_macro(&mut app, PhysicalControl::MouseButton(6), "key.attack");
+    key(&mut app, KeyCode::AltLeft, ButtonState::Pressed, true);
+    mouse(&mut app, MouseButton::Other(5), true);
+    mouse(&mut app, MouseButton::Other(10), true);
+    app.update();
+
+    let runtime = app.world().resource::<UiRuntimeResource>();
+    assert_eq!(runtime.pending_chat_sends().len(), 2);
+    let result = app
+        .world()
+        .resource::<SemanticInputSnapshot>()
+        .snapshot()
+        .unwrap();
+    assert!(
+        result
+            .ordered
+            .as_ref()
+            .unwrap()
+            .events()
+            .iter()
+            .all(|event| event.action != Action::Attack)
+    );
+}
+
+/// A macro's own press stays out of gameplay when its button was released earlier in the frame.
+#[test]
+fn command_macro_consumes_a_press_after_a_release_in_the_same_frame() {
+    for (binding, action) in [("key.attack", Action::Attack), ("key.use", Action::Use)] {
+        let mut app = crate::tests::gameplay_click::gameplay_app(false);
+        app.add_message::<WindowEvent>();
+        let button = MouseButton::Back;
+        let control = PhysicalControl::MouseButton(
+            client_shell::physical_input::mouse_button_code(button).unwrap(),
+        );
+        bind_mouse_macro(&mut app, control, binding);
+        mouse(&mut app, button, true);
+        app.update();
+        let snapshot = app.world().resource::<SemanticInputSnapshot>();
+        assert!(snapshot.phase(action).held, "{binding}");
+        clear_edges(&mut app);
+
+        let release = MouseButtonInput {
+            button,
+            state: ButtonState::Released,
+            window: window(&mut app),
+        };
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(button);
+        app.world_mut()
+            .write_message(WindowEvent::MouseButtonInput(release));
+        key(&mut app, KeyCode::AltLeft, ButtonState::Pressed, true);
+        mouse(&mut app, button, true);
+        for _ in 0..2 {
+            app.update();
+            clear_edges(&mut app);
+            let sent = app.world().resource::<UiRuntimeResource>();
+            assert_eq!(sent.pending_chat_sends().len(), 1, "{binding}");
+            let snapshot = app.world().resource::<SemanticInputSnapshot>();
+            assert!(!snapshot.phase(action).held, "{binding}");
+            let admitted = &snapshot.snapshot().unwrap().admitted_desktop;
+            assert!(!admitted.contains(&control), "{binding}");
+        }
+    }
+}
+
+/// A button a mod reserves opens no screen bound to it from the ordered window events either.
+#[test]
+fn reserved_mouse_buttons_open_no_bound_screen_from_ordered_presses() {
+    use launcher::menu::settings_options::{EXTRA_KEYS, KEY_BINDINGS};
+    for (binding, button, name) in [
+        ("key.inventory", MouseButton::Back, "MouseBack"),
+        ("key.chat", MouseButton::Forward, "MouseForward"),
+        ("key.command", MouseButton::Other(5), "Mouse6"),
+    ] {
+        for reserved in [false, true] {
+            let mut app = crate::tests::gameplay_click::gameplay_app(false);
+            app.add_message::<WindowEvent>();
+            app.world_mut()
+                .resource_mut::<client_state::PlayerRuntime>()
+                .inventory
+                .publish_inventory_authority(protocol::InventoryAuthority::Server);
+            let control = PhysicalControl::MouseButton(
+                client_shell::physical_input::mouse_button_code(button).unwrap(),
+            );
+            let row = KEY_BINDINGS
+                .iter()
+                .map(|(_, name)| *name)
+                .chain(EXTRA_KEYS.iter().map(|(name, _)| *name))
+                .position(|name| name == binding)
+                .unwrap();
+            let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+            assert!(menu_fixture::remap_control(&mut menu, row, control));
+            app.update();
+            mouse(&mut app, button, true);
+            if reserved {
+                // A reservation also takes the button out of the shared state.
+                app.world_mut()
+                    .resource_mut::<ButtonInput<MouseButton>>()
+                    .reset(button);
+                app.insert_resource(crate::semantic_controls::ReservedControls {
+                    keys: vec![name.into()],
+                    scroll: false,
+                });
+            }
+            app.update();
+            let runtime = app.world().resource::<UiRuntimeResource>();
+            assert_eq!(
+                runtime.inventory_open() || runtime.chat_focused(),
+                !reserved,
+                "{binding} reserved={reserved}"
+            );
+        }
+    }
+}

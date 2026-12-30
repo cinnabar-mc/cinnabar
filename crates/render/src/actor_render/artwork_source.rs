@@ -28,6 +28,22 @@ impl TextureKey {
             && self.page.rgba8.ptr_eq(&page.rgba8)
     }
 
+    /// Keeps the fingerprint and adopts the new storage when a slot receives identical pixels.
+    pub(super) fn adopt_pixels(&mut self, page: &ActorTexturePage) -> bool {
+        if !self.matches_pixels(page) {
+            return false;
+        }
+        self.page = page.clone();
+        true
+    }
+
+    /// Material flags do not change the uploaded texels.
+    fn matches_pixels(&self, page: &ActorTexturePage) -> bool {
+        self.page.dimensions() == page.dimensions()
+            && self.page.layers == page.layers
+            && self.page.rgba8 == page.rgba8
+    }
+
     /// Reports whether uploaded source layers cover every layer requested by a fallback.
     pub(super) fn contains_layers(&self, layers: u32) -> bool {
         self.page.layers >= layers
@@ -37,11 +53,7 @@ impl TextureKey {
 impl PartialEq for TextureKey {
     /// Source dimensions and exact pixels define texture reuse independently of material flags.
     fn eq(&self, other: &Self) -> bool {
-        self.fingerprint == other.fingerprint
-            && self.page.width == other.page.width
-            && self.page.height == other.page.height
-            && self.page.layers == other.page.layers
-            && self.page.rgba8 == other.page.rgba8
+        self.fingerprint == other.fingerprint && self.matches_pixels(&other.page)
     }
 }
 impl Eq for TextureKey {}

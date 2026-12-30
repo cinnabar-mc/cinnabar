@@ -3,7 +3,7 @@ use {super::*, inventory::crossbow_animation_frame};
 fn crossbow(tick: u64, held: bool) -> UseFrame {
     UseFrame {
         air_use: classify("minecraft:crossbow", false, 0, None),
-        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow),
+        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
         ..frame(tick, held)
     }
 }
@@ -12,9 +12,11 @@ fn charged(
     runtime: &ItemUseRuntime,
     frame: &UseFrame,
 ) -> Option<Option<assets::item_use::ItemProjectileRole>> {
-    runtime
-        .crossbows
-        .verified_projectile(frame.selection.as_ref()?, frame.inventory_revision)
+    runtime.crossbows.verified_projectile(
+        frame.hand,
+        frame.selection.as_ref()?,
+        frame.inventory_revision,
+    )
 }
 
 fn load() -> ItemUseRuntime {
@@ -75,6 +77,36 @@ fn full_charge_persists_until_another_press_fires_without_recharging() {
     );
     runtime.observe_press(true);
     assert!(runtime.step(&crossbow(44, true)).started);
+}
+
+#[test]
+fn an_offhand_crossbow_fires_its_predicted_charge_without_touching_the_hotbar() {
+    let offhand = |tick, held| UseFrame {
+        hand: protocol::ItemUseHand::Offhand,
+        ..crossbow(tick, held)
+    };
+    let mut runtime = ItemUseRuntime::default();
+    runtime.synchronize(1);
+    runtime.observe_press(true);
+    assert!(runtime.step(&offhand(10, true)).started);
+    assert!(runtime.step(&offhand(35, true)).packets.is_empty());
+    assert_eq!(
+        charged(&runtime, &offhand(36, true)),
+        Some(Some(assets::item_use::ItemProjectileRole::Arrow))
+    );
+    // The same stack in the selected hotbar slot is a different crossbow.
+    assert_eq!(charged(&runtime, &crossbow(36, true)), None);
+    runtime.step(&offhand(37, false));
+    runtime.observe_press(true);
+    let fired = runtime.step(&offhand(38, true));
+    assert_eq!(kinds(&fired), ["use"]);
+    assert!(!fired.started && !runtime.is_using());
+    assert_eq!(charged(&runtime, &offhand(38, true)), Some(None));
+    let corrected = UseFrame {
+        inventory_revision: Some(2),
+        ..offhand(39, false)
+    };
+    assert_eq!(charged(&runtime, &corrected), None);
 }
 
 #[test]
@@ -140,7 +172,7 @@ fn loading_uses_the_projectile_present_when_charge_completes() {
     runtime.observe_press(true);
     runtime.step(&crossbow(10, true));
     let completed = UseFrame {
-        charge_projectile: Some(assets::item_use::ItemProjectileRole::Firework),
+        charge_projectile: Some(assets::item_use::ItemProjectileRole::Firework.into()),
         ..crossbow(35, true)
     };
     runtime.step(&completed);

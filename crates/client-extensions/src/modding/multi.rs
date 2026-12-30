@@ -733,6 +733,13 @@ pub fn run_frame_callbacks(
             Some(controls)
         })
         .collect();
+    let observations = mod_host::FrameObservations::new(
+        input.world_observation.cloned(),
+        input.fps,
+        input.sidebar,
+        input.chat,
+        input.modules.cloned().unwrap_or_default(),
+    );
     for offset in 0..runtime.host_count() {
         let index = (first + offset) % runtime.host_count();
         let Some(mut controls) = controls[index].take() else {
@@ -758,19 +765,18 @@ pub fn run_frame_callbacks(
             .player_state
             .then(|| input.player_state.cloned())
             .flatten();
-        let observed = host.observe_presentation(
-            input.world_observation.cloned(),
-            input.fps,
-            input.sidebar.cloned(),
-            input.chat.to_vec(),
-        );
-        let observed = observed
-            .and_then(|()| host.observe_modules(input.modules.cloned().unwrap_or_default()))
-            .and_then(|()| host.observe_gameplay(input.gameplay_facts));
-        if let Err(error) = observed {
+        let observations = match &observations {
+            Ok(frame) => frame,
+            Err(error) => {
+                failed(index, format!("{error:#}"));
+                continue;
+            }
+        };
+        if let Err(error) = host.observe_gameplay(input.gameplay_facts) {
             failed(index, format!("{error:#}"));
             continue;
         }
+        host.observe_shared(observations);
         host.set_native_editing(editing_for(
             index,
             input.native_editing,
@@ -822,6 +828,7 @@ pub struct Merged {
     pub weather_override: Option<[f32; 2]>,
     /// Every mod's fog requests combined; any mod skipping a medium's fog skips it.
     pub fog_suppression: mod_render::FogSuppression,
+    pub hidden_visuals: mod_api::presentation::HiddenVisuals,
     pub attack_reach: Option<f32>,
     pub attack_pulse: bool,
     /// Any active mod requesting an ordinary crosshair mining hold.
@@ -888,6 +895,7 @@ impl Merged {
         };
         self.time_override = self.time_override.or(host.time_override());
         self.weather_override = self.weather_override.or(host.weather_override());
+        self.hidden_visuals = self.hidden_visuals.union(host.hidden_visuals());
         self.fog_suppression = self.fog_suppression.union(host.fog_suppression());
         self.commands.extend(host.take_commands());
         self.cues.extend(host.take_cues());

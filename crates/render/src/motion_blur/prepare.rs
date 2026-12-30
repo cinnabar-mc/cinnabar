@@ -4,14 +4,12 @@ use super::{
     pipeline::BlurPipeline,
 };
 use crate::gpu_allocation::FailedRequests;
-use crate::queue_writes::ProfiledQueue as _;
 use bevy::ecs::system::SystemParam;
 use bevy::{
     camera::MainPassResolutionOverride,
     prelude::*,
     render::{
         render_resource::*,
-        renderer::{RenderDevice, RenderQueue},
         view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
     },
 };
@@ -35,6 +33,8 @@ pub(crate) struct BlurView {
     pub pipeline: CachedRenderPipelineId,
     pub footprint_pipeline: CachedRenderPipelineId,
     pub row_pipeline: CachedRenderPipelineId,
+    pub dilate_pipeline: CachedRenderPipelineId,
+    /// For direct input the final reduction is the only remaining readiness dependency.
     pub resolve_pipeline: CachedRenderPipelineId,
     pub(super) resolved: Option<super::resolve::ResolvedInputs>,
     pub(super) footprint: Option<super::footprint::Footprint>,
@@ -89,8 +89,7 @@ type RemovedViews<'w, 's> = Query<
 )]
 pub(super) fn prepare_views(
     mut commands: Commands,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     mut pipeline: ResMut<BlurPipeline>,
     actors: ActorResources,
@@ -98,6 +97,7 @@ pub(super) fn prepare_views(
     removed: RemovedViews,
     mut failed: Local<FailedRequests<Extent3d>>,
 ) {
+    let device = &uploads.device;
     for entity in &removed {
         commands.entity(entity).remove::<BlurView>();
     }
@@ -114,9 +114,11 @@ pub(super) fn prepare_views(
         }
         let history = CameraHistory::new(clip, pose, viewport, settings.reset_epoch);
         let id = pipeline.specialize(&cache, target.main_texture_format(), msaa.samples());
-        let [row_pipeline, footprint_pipeline] = pipeline.footprint(&cache);
-        let resolve_pipeline = pipeline.resolve(&cache, msaa.samples());
-        let neutral_motion = pipeline.neutral_motion(&device, msaa.samples());
+        let [row_pipeline, footprint_pipeline, dilate_pipeline] = pipeline.footprint(&cache);
+        let resolve_pipeline = pipeline
+            .resolve(&cache, msaa.samples())
+            .unwrap_or(dilate_pipeline);
+        let neutral_motion = pipeline.neutral_motion(device, msaa.samples());
         let mut new_view;
         let state = if let Some(state) = previous {
             state.into_inner()
@@ -135,6 +137,7 @@ pub(super) fn prepare_views(
                 pipeline: id,
                 footprint_pipeline,
                 row_pipeline,
+                dilate_pipeline,
                 resolve_pipeline,
                 resolved: None,
                 footprint: None,
@@ -147,8 +150,7 @@ pub(super) fn prepare_views(
                 target,
                 depth,
                 msaa.samples(),
-                &device,
-                &queue,
+                &uploads,
                 &pipeline,
                 &cache,
                 &actors,
@@ -160,6 +162,7 @@ pub(super) fn prepare_views(
         state.pipeline = id;
         state.footprint_pipeline = footprint_pipeline;
         state.row_pipeline = row_pipeline;
+        state.dilate_pipeline = dilate_pipeline;
         state.resolve_pipeline = resolve_pipeline;
         update(
             (state, entity, &mut failed),
@@ -168,8 +171,7 @@ pub(super) fn prepare_views(
             target,
             depth,
             msaa.samples(),
-            &device,
-            &queue,
+            &uploads,
             &pipeline,
             &cache,
             &actors,
@@ -189,13 +191,13 @@ fn update(
     target: &ViewTarget,
     depth: &ViewDepthStencilTexture,
     samples: u32,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    uploads: &crate::upload_staging::FrameUploads,
     pipeline: &BlurPipeline,
     cache: &PipelineCache,
     actors: &ActorResources,
     neutral_motion: &TextureView,
 ) {
+    let device = &*uploads.device;
     crate::actor_render::motion::prepare(
         &mut state.actors,
         actors.frame.as_deref(),
@@ -205,9 +207,9 @@ fn update(
         history,
         state.history.continuous(history, settings),
         depth,
-        target.main_texture_format() == render_scene::SCENE_HDR_FORMAT,
+        target.main_texture_format(),
         device,
-        queue,
+        |buffer, bytes| uploads.write(buffer, 0, bytes),
         cache,
     );
     let actor_moved = state.actors.as_ref().is_some_and(|actors| actors.moved);
@@ -223,9 +225,10 @@ fn update(
         uniform.strength.x = 0.0;
     }
     uniform.strength.z = if state.actors.is_some() { 1.0 } else { 0.0 };
-    state.active = uniform.strength.x > 0.0;
+    state.active =
+        uniform.strength.x > 0.0 && cache.get_render_pipeline(state.dilate_pipeline).is_some();
     if state.last_uniform != Some(uniform) {
-        queue.profiled_write_buffer(&state.uniform, 0, bytemuck::bytes_of(&uniform));
+        uploads.write(&state.uniform, 0, bytemuck::bytes_of(&uniform));
         state.last_uniform = Some(uniform);
     }
     let motion = state
@@ -233,32 +236,39 @@ fn update(
         .as_ref()
         .map_or(neutral_motion, |actors| &actors.view);
     let size = target.main_texture().size();
+    let raw_depth = crate::scene_sampling::view_depth(depth);
     let prepared = failed.attempt(entity, size, || {
-        if super::resolve::ResolvedInputs::prepare(
-            &mut state.resolved,
+        let row_source = if samples > 1 {
+            if super::resolve::ResolvedInputs::prepare(
+                &mut state.resolved,
+                device,
+                cache,
+                pipeline.resolve_layout(),
+                &state.uniform,
+                (raw_depth, motion),
+                size,
+            ) {
+                state.bindings.clear();
+            }
+            &state.resolved.as_ref()?.motion
+        } else {
+            if state.resolved.take().is_some() {
+                state.bindings.clear();
+            }
+            motion
+        };
+        if super::footprint::Footprint::prepare(
+            &mut state.footprint,
             device,
             cache,
-            pipeline.resolve_layout(samples),
+            pipeline.footprint_layouts(),
             &state.uniform,
-            (crate::scene_sampling::view_depth(depth), motion),
+            row_source,
             size,
         ) {
             state.bindings.clear();
         }
-        if let Some(resolved) = &state.resolved
-            && super::footprint::Footprint::prepare(
-                &mut state.footprint,
-                device,
-                cache,
-                pipeline.footprint_layouts(),
-                &state.uniform,
-                &resolved.motion,
-                size,
-            )
-        {
-            state.bindings.clear();
-        }
-        (state.resolved.is_some() && state.footprint.is_some()).then_some(())
+        state.footprint.as_ref().map(|_| ())
     });
     if prepared.is_none() {
         // Out of memory: the frame keeps its unblurred scene while the targets back off.
@@ -268,7 +278,12 @@ fn update(
         state.active = false;
         return;
     }
-    let resolved = state.resolved.as_ref().unwrap();
+    let (velocity, depths) = state
+        .resolved
+        .as_ref()
+        .map_or((motion, raw_depth), |resolved| {
+            (&resolved.motion, &resolved.depth)
+        });
     let footprint = &state.footprint.as_ref().unwrap().view;
     if state
         .bindings
@@ -278,21 +293,19 @@ fn update(
         state.bindings.clear();
     }
     for source in [target.main_texture_view(), target.main_texture_other_view()] {
-        if state
-            .binding(source.id(), crate::scene_sampling::view_depth(depth).id())
-            .is_none()
-        {
+        if state.binding(source.id(), raw_depth.id()).is_none() {
             // Bind both scene colours before SMAA can switch them; resizing retires both bindings.
             if state.bindings.len() == 2
-                || state.bindings.first().is_some_and(|(_, old, _, _)| {
-                    *old != crate::scene_sampling::view_depth(depth).id()
-                })
+                || state
+                    .bindings
+                    .first()
+                    .is_some_and(|(_, old, _, _)| *old != raw_depth.id())
             {
                 state.bindings.clear();
             }
             let binding = device.create_bind_group(
                 "camera exposure",
-                &cache.get_bind_group_layout(pipeline.layout()),
+                &cache.get_bind_group_layout(pipeline.layout(samples)),
                 &[
                     BindGroupEntry {
                         binding: 0,
@@ -312,20 +325,17 @@ fn update(
                     },
                     BindGroupEntry {
                         binding: 6,
-                        resource: BindingResource::TextureView(&resolved.motion),
+                        resource: BindingResource::TextureView(velocity),
                     },
                     BindGroupEntry {
                         binding: 7,
-                        resource: BindingResource::TextureView(&resolved.depth),
+                        resource: BindingResource::TextureView(depths),
                     },
                 ],
             );
-            state.bindings.push((
-                source.id(),
-                crate::scene_sampling::view_depth(depth).id(),
-                motion.id(),
-                binding,
-            ));
+            state
+                .bindings
+                .push((source.id(), raw_depth.id(), motion.id(), binding));
         }
     }
 }

@@ -105,7 +105,7 @@ fn quad_growth_does_not_reupload_resident_tiles() {
 fn slot_growth_does_not_reupload_resident_tiles() {
     let (device, queue) = device();
     let mut gpu = FarTerrainGpu::new(&device);
-    let tiles = tiles(128);
+    let tiles = tiles(64);
     populate(&mut gpu, &device, &queue, &tiles);
     let quads = gpu.quads.id();
     let records = gpu.records.id();
@@ -120,7 +120,7 @@ fn slot_growth_does_not_reupload_resident_tiles() {
 
 #[test]
 fn a_burst_reserves_once_and_continues_on_unchanged_frames() {
-    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    use bevy::prelude::{Schedule, World};
     let (device, queue) = device();
     let mut world = World::new();
     world.insert_resource(FarTerrainGpu::new(&device));
@@ -131,7 +131,10 @@ fn a_burst_reserves_once_and_continues_on_unchanged_frames() {
         tiles: tiles.clone(),
         ..Default::default()
     });
-    world.run_system_once(prepare_far_terrain).unwrap();
+    let mut schedule = Schedule::default();
+    schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    schedule.add_systems(prepare_far_terrain);
+    schedule.run(&mut world);
     let gpu = world.resource::<FarTerrainGpu>();
     assert_eq!(gpu.resident.len(), UPLOAD_TILES_PER_FRAME);
     assert!(gpu.slots as usize >= tiles.len());
@@ -139,7 +142,7 @@ fn a_burst_reserves_once_and_continues_on_unchanged_frames() {
     assert!(gpu.applied_tiles.is_none());
     let resources = (gpu.quads.id(), gpu.records.id(), gpu.colours.id());
     for _ in 0..3 {
-        world.run_system_once(prepare_far_terrain).unwrap();
+        schedule.run(&mut world);
     }
     let gpu = world.resource::<FarTerrainGpu>();
     assert_eq!(gpu.resident.len(), tiles.len());
@@ -148,8 +151,18 @@ fn a_burst_reserves_once_and_continues_on_unchanged_frames() {
         (gpu.quads.id(), gpu.records.id(), gpu.colours.id()),
         resources
     );
-    let (_, writes) = measure(|| world.run_system_once(prepare_far_terrain).unwrap());
+    world.clear_trackers();
+    let (_, writes) = measure(|| schedule.run(&mut world));
     assert_eq!(writes, (0, 0));
+    assert!(!world.is_resource_changed::<FarTerrainGpu>());
+    world
+        .resource_mut::<FarTerrainGpu>()
+        .invalidate_publication();
+    schedule.run(&mut world);
+    assert_eq!(
+        world.resource::<FarTerrainGpu>().resident.len(),
+        UPLOAD_TILES_PER_FRAME
+    );
 }
 
 /// An empty scene (far terrain off, or a shader pack drawing the world) gives back the grown
@@ -396,10 +409,34 @@ fn growth_preserves_gpu_bytes_and_orders_replacement_writes_after_copies() {
         min_y: 0,
         max_y: 88,
     });
-    desired.push(tiles(4).pop().unwrap());
+    desired.extend(tiles(6).into_iter().skip(3));
     // Slot and quad growth now precede a replacement upload in the same batch.
     assert!(gpu.apply_tiles(&device, &queue, &desired));
     assert_gpu_bytes(&gpu, &device, &queue);
+}
+
+/// The table after each immutable layer stays in bounds at every level and across row breaks.
+#[test]
+fn fading_preserves_rgb_and_writes_each_column_in_order() {
+    use far_terrain::{HANDOFF_DIRECTION_SHIFT, HANDOFF_NEAR, HANDOFF_STEPS};
+
+    let Some((device, queue)) = copy_device() else {
+        return;
+    };
+    let mut gpu = FarTerrainGpu::new(&device);
+    let keys = (0..LEVEL_COUNT).map(|level| TileKey { level, x: 2, z: -1 });
+    let tiles = super::coverage_tests::meshes(keys);
+    populate(&mut gpu, &device, &queue, &tiles);
+    for step in [0, 3, 11] {
+        let columns = tiles.iter().flat_map(|mesh| {
+            mesh.key.columns().enumerate().map(move |(index, column)| {
+                let code = (index as u32 + step) % HANDOFF_STEPS;
+                (column, (HANDOFF_NEAR << HANDOFF_DIRECTION_SHIFT) | code)
+            })
+        });
+        gpu.publish_handoffs(&device, &queue, columns, Duration::ZERO);
+        assert_gpu_bytes(&gpu, &device, &queue);
+    }
 }
 
 /// Reads every resident payload back through copies and compares it with the uploaded revision.
@@ -407,7 +444,7 @@ fn assert_gpu_bytes(gpu: &FarTerrainGpu, device: &RenderDevice, queue: &RenderQu
     let records_offset = gpu.quads.size();
     let colours_offset = (records_offset + gpu.records.size())
         .next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
-    let colour_bytes = (TILE_CELLS * TILE_CELLS * 4) as u64;
+    let colour_bytes = TILE_LAYER_BYTES;
     let readback = device.create_buffer(&BufferDescriptor {
         label: Some("far terrain copy readback"),
         size: colours_offset + u64::from(gpu.slots) * colour_bytes,
@@ -430,7 +467,7 @@ fn assert_gpu_bytes(gpu: &FarTerrainGpu, device: &RenderDevice, queue: &RenderQu
             layout: TexelCopyBufferLayout {
                 offset: colours_offset,
                 bytes_per_row: Some(TILE_CELLS as u32 * 4),
-                rows_per_image: Some(TILE_CELLS as u32),
+                rows_per_image: Some(TILE_LAYER_ROWS as u32),
             },
         },
         gpu.colours.size(),
@@ -462,8 +499,15 @@ fn assert_gpu_bytes(gpu: &FarTerrainGpu, device: &RenderDevice, queue: &RenderQu
         let offset = (colours_offset + u64::from(resident.slot) * colour_bytes) as usize;
         assert_eq!(
             &data[offset..offset + mesh.colours.len()],
-            &handoff::colours(mesh, &resident.presentation)
+            mesh.colours.as_ref()
         );
+        if !resident.settled {
+            let codes = offset + TILE_CELLS * TILE_CELLS * 4;
+            assert_eq!(
+                &data[codes..codes + resident.presentation.len()],
+                &resident.presentation
+            );
+        }
     }
     drop(data);
     readback.unmap();
@@ -483,6 +527,7 @@ fn releasing_a_drawn_view_drops_its_bind_group() {
         mask: gpu.mask.id(),
     };
     let mut view = FarTerrainView {
+        solid: FarBatch::new(CachedRenderPipelineId::INVALID),
         steady: FarBatch::new(CachedRenderPipelineId::INVALID),
         handoff: FarBatch::new(CachedRenderPipelineId::INVALID),
         translucent: FarBatch::new(CachedRenderPipelineId::INVALID),
@@ -611,6 +656,26 @@ fn failed_tile_uploads_return_slots_and_quads_during_backoff() {
             );
         }
     }
+}
+
+#[test]
+fn failed_replacement_keeps_the_stale_draw_out_of_the_solid_batch() {
+    let (device, queue) = device();
+    let mut gpu = FarTerrainGpu::new(&device);
+    populate(&mut gpu, &device, &queue, &tiles(2));
+    let mut replacement = tiles(2);
+    Arc::get_mut(&mut replacement[0]).unwrap().revision += 1;
+    let _failure = crate::gpu_allocation::inject(|label, _| label == "far terrain tile upload");
+    assert!(!gpu.apply_tiles(&device, &queue, &replacement));
+    assert!(!gpu.resident.contains_key(&replacement[0].key));
+
+    let mut steady = gpu.draws.clone();
+    let mut solid = Vec::new();
+    gpu.split_solid(&mut steady, &mut solid, Vec3::ZERO);
+    assert_eq!(steady.len(), 1);
+    assert_eq!(steady[0].key, replacement[0].key);
+    assert_eq!(solid.len(), 1);
+    assert_eq!(solid[0].key, replacement[1].key);
 }
 
 /// A mask the device has no memory for is not acknowledged, so publication retries it.
@@ -808,4 +873,46 @@ fn storage_never_passes_the_tier_ceiling() {
             "the finest tiles stay drawn"
         );
     }
+}
+
+#[test]
+fn tile_growth_reuses_the_tail_before_collecting_evictions() {
+    let (device, queue) = device();
+    let mut gpu = FarTerrainGpu::new(&device);
+    let old = tiles(4);
+    populate(&mut gpu, &device, &queue, &old);
+    assert!(gpu.grow_quads(&device, &queue, 16, Requirement::Optional));
+    let tile = tile_with_quads(3, 12);
+    let slot = gpu.resident[&tile.key].slot;
+    let before = gpu.resident[&old[2].key].quads.clone();
+    assert_eq!(gpu.scratch.candidates.capacity(), 0);
+    let (claim, allocations) =
+        test_alloc::count(|| gpu.allocate_tile(&device, &queue, &tile, &old, (0, 3)));
+    assert_eq!(claim, Some((slot, 3..15)));
+    assert_eq!(allocations, 0, "no eviction list for a fitting replacement");
+    assert_eq!(gpu.resident[&old[2].key].quads, before);
+    assert_eq!(gpu.ranges.end(), 15);
+}
+
+#[test]
+fn failed_tile_growth_keeps_the_old_range_until_an_eviction_fits() {
+    let (device, queue) = device();
+    let mut gpu = FarTerrainGpu::new(&device);
+    let old = tiles(4);
+    populate(&mut gpu, &device, &queue, &old);
+    let end = gpu.ranges.end();
+    let tile = tile_with_quads(0, gpu.quad_capacity as usize);
+    gpu.growth_blocked = true;
+    assert!(
+        gpu.allocate_tile(&device, &queue, &tile, &old, (0, 4))
+            .is_none()
+    );
+    assert_eq!(gpu.ranges.end(), end);
+    assert_eq!(gpu.resident[&tile.key].quads, 0..1);
+    assert_eq!(gpu.resident.len(), old.len());
+    let (_, range) = gpu
+        .allocate_tile(&device, &queue, &tile, &old, (0, 0))
+        .unwrap();
+    assert_eq!(range, 0..gpu.quad_capacity);
+    assert!(gpu.resident.is_empty());
 }

@@ -18,10 +18,7 @@ pub(super) fn evaluations_budget(
     if ORDINARY_BUDGET.get() {
         return MAX_MOLANG_OPS_PER_ACTOR_TICK;
     }
-    let work = evaluations.saturating_mul(assets.rig_pose_work(rig_binding));
-    let needed = evaluations
-        .saturating_mul(assets.rig_script_ops(rig_binding))
-        .saturating_add(work.saturating_sub(MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK));
+    let needed = rig_cost(assets, rig_binding, evaluations);
     if needed > MAX_MOLANG_OPS_PER_ACTOR_TICK {
         needed
             .saturating_add(MAX_MOLANG_OPS_PER_ACTOR_TICK)
@@ -29,6 +26,18 @@ pub(super) fn evaluations_budget(
     } else {
         MAX_MOLANG_OPS_PER_ACTOR_TICK
     }
+}
+
+/// Authored work before any spare operations for loops and equipment.
+pub(super) fn rig_cost(
+    assets: &RuntimeEntityAssets,
+    rig_binding: usize,
+    evaluations: usize,
+) -> usize {
+    let work = evaluations.saturating_mul(assets.rig_pose_work(rig_binding));
+    evaluations
+        .saturating_mul(assets.rig_script_ops(rig_binding))
+        .saturating_add(work.saturating_sub(MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK))
 }
 
 #[cfg(test)]
@@ -48,6 +57,7 @@ pub(super) fn with_ordinary_budget<T>(run: impl FnOnce() -> T) -> T {
 
 #[derive(Debug)]
 pub(super) struct ActorRigState {
+    pub(super) parent_setups: Option<Arc<evaluation::parent_setup::Setups>>,
     pub(super) placement_frame: assets::placement::EntityPlacementFrame,
     /// Resolved from the session pack catalog rather than the vanilla one.
     pub(super) pack: bool,
@@ -110,7 +120,7 @@ pub(super) struct ActorRigState {
     pub(super) replay: Option<replay::Replay>,
     pub(super) complete_spear_variables: bool,
     pub(super) samples_render_frames: bool,
-    pub(super) samples_camera_poses: bool,
+    pub(super) may_sample_camera: bool,
     pub(super) presentation_expressions: evaluation::PresentationReads,
     pub(super) samples_swing_poses: bool,
     /// Cached dependencies of render-time head/body rotations and swelling.
@@ -160,7 +170,7 @@ pub(super) struct ControllerState {
     pub(super) active: bool,
     /// Animation tick the current state was entered, where its clips start.
     pub(super) entered_tick: u64,
-    /// Outgoing state, its clip epoch and the frame fraction the worn blend began at.
+    /// Outgoing state, its clip epoch and the frame fraction the blend began at.
     pub(super) blend_from: Option<(u16, u64, f32)>,
 }
 
@@ -264,7 +274,7 @@ pub(super) struct EvalBudget<'a> {
     /// Operand stack lent to each expression run, so runs reuse one allocation.
     pub(super) stack: OperandStack,
     /// Tracks whether an attachable result reads only explicitly memoized inputs.
-    pub(super) static_draw: Option<bool>,
+    pub(super) static_draw: Option<attachable::static_draw::Proof<'a>>,
 }
 
 impl EvalBudget<'_> {

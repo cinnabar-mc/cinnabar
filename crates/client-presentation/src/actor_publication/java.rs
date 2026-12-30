@@ -8,7 +8,7 @@ use bevy::math::Vec3;
 use chunk_pipeline::WorldStream;
 use client_world::ActorSnapshot;
 use render_model::{
-    RenderBoneTransform, STANDARD_BIPED_BONES as PART_BONES,
+    BipedBones, RenderBoneTransform,
     java_animation::{
         self as java, JavaBiped, JavaBipedInput, JavaCapeInput, JavaHand, JavaUse, is_java_sword,
     },
@@ -29,6 +29,8 @@ const BOW: &str = assets::facts::VanillaItem::Bow.identifier();
 const BOW_USE_DURATION: u32 = assets::item_use::LONG_WEAPON_USE_TICKS;
 const FILLED_MAP: &str = assets::facts::FILLED_MAP_IDENTIFIER;
 const RIGHT_ARM: usize = 2;
+/// Java's `heldItemRight` value for a sword block.
+const JAVA_BLOCKING: u8 = 3;
 const REMOTE_SNEAK_DROP: f32 = 0.125;
 const LOCAL_SNEAK_DROP: f32 = 0.2 * 0.4;
 /// Java lifts the model this many pixels above the feet.
@@ -86,7 +88,8 @@ pub(super) fn java_bow_frame(use_ticks: u32) -> u32 {
 }
 
 /// Java's first-person hand, using the physics clock for local item use and the actor clock
-/// for equip progress. Sword blocking keeps the actor's use flag.
+/// for equip progress. Sword blocking samples the actor's current use flag, and a use in the
+/// off hand leaves the main item idle.
 pub(super) fn first_person_hand(
     rig: &ActorRigSnapshot<'_>,
     main: Option<&str>,
@@ -94,7 +97,9 @@ pub(super) fn first_person_hand(
     consume_ticks: Option<u32>,
     alpha: f32,
     item_animation: Option<&actor_animation::AttachableAnimationInput<'_>>,
+    using_item: bool,
 ) -> JavaHand {
+    let main = main.filter(|_| !uses_offhand(item_animation));
     let [previous, current] = rig.java.equip;
     let (use_ticks, use_alpha) = use_clock(rig.hand[1].use_ticks, alpha, item_animation);
     JavaHand {
@@ -102,13 +107,18 @@ pub(super) fn first_person_hand(
         equip: previous + (current - previous) * alpha,
         using: main.and_then(|item| {
             let ticks = if is_java_sword(item) {
-                rig.hand[1].use_ticks
+                u32::from(using_item)
             } else {
                 use_ticks
             };
             java_use(item, selected, ticks, consume_ticks, use_alpha)
         }),
     }
+}
+
+/// The actor flag and use clock do not name the hand; only the local input does.
+fn uses_offhand(input: Option<&actor_animation::AttachableAnimationInput<'_>>) -> bool {
+    input.is_some_and(|input| input.off_hand)
 }
 
 /// Pairs a local use's elapsed ticks with its physics fraction; other uses keep the actor clock.
@@ -131,20 +141,20 @@ fn use_clock(
 /// Model-space targets for `parts` of `pose` on a skeleton, by pose index. A `partial`
 /// skeleton (a skin layer) skips parts it lacks; otherwise a missing part yields `None`.
 fn targets(
-    names: &[Box<str>],
+    indices: &BipedBones,
     rest: &[BoneTransform],
     pose: &JavaBiped,
     parts: &[usize],
     partial: bool,
 ) -> Option<Vec<Option<BoneTransform>>> {
     let mut targets = Vec::new();
-    targets_into(names, rest, pose, parts, partial, &mut targets)?;
+    targets_into(indices, rest, pose, parts, partial, &mut targets)?;
     Some(targets)
 }
 
 /// [`targets`] written into `targets`, which is cleared first.
 fn targets_into(
-    names: &[Box<str>],
+    indices: &BipedBones,
     rest: &[BoneTransform],
     pose: &JavaBiped,
     parts: &[usize],
@@ -155,10 +165,7 @@ fn targets_into(
     targets.resize(rest.len(), None);
     let all = pose.parts();
     for &part in parts {
-        let found = names
-            .iter()
-            .position(|name| name.eq_ignore_ascii_case(PART_BONES[part]));
-        let index = match found {
+        let index = match indices.0[part] {
             Some(index) => index,
             None if partial => continue,
             None => return None,
@@ -175,6 +182,14 @@ fn targets_into(
     Some(())
 }
 
+/// Diagnostic rigs may lack the bindings prepared with ordinary geometry.
+fn biped_bones(rig: &ActorRigSnapshot<'_>) -> BipedBones {
+    rig.attachments.map_or_else(
+        || BipedBones::new(rig.bone_names),
+        |bindings| bindings.biped,
+    )
+}
+
 fn retargeted(
     stream: &WorldStream,
     rig: &ActorRigSnapshot<'_>,
@@ -182,7 +197,7 @@ fn retargeted(
     parts: &[usize],
     alpha: f32,
 ) -> Option<Arc<[RenderBoneTransform]>> {
-    let targets = targets(rig.bone_names, rig.rest, pose, parts, false)?;
+    let targets = targets(&biped_bones(rig), rig.rest, pose, parts, false)?;
     convert_bones(&stream.authority().actor_retargeted_pose(
         rig.actor.runtime_id,
         alpha,
@@ -196,6 +211,7 @@ pub(super) struct PoseScratch {
     retarget: actor_animation::JavaRetargetCache,
     targets: Vec<Option<BoneTransform>>,
     render: Vec<RenderBoneTransform>,
+    pub(super) previous: PosedPlayers,
 }
 
 impl PoseScratch {
@@ -214,7 +230,7 @@ impl PoseScratch {
         alpha: f32,
     ) -> Option<Arc<[RenderBoneTransform]>> {
         targets_into(
-            rig.bone_names,
+            &biped_bones(rig),
             rig.rest,
             pose,
             parts,
@@ -239,14 +255,80 @@ pub(super) struct ThirdPerson<'a> {
     pub(super) posed: Posed,
 }
 
-/// What later layers of a player Java posed this frame read.
+/// Only players whose Java body was published have an entry this frame.
+pub(super) type PosedPlayers = bevy::platform::collections::HashMap<u64, Posed>;
+
 pub(super) struct Posed {
-    runtime_id: u64,
     pub(super) skin_layers: Vec<SkinRenderLayer>,
     pub(super) cape: JavaCapeInput,
+    /// Whether the main hand's sword took the blocking grip.
+    pub(super) blocking: bool,
+    retained: Option<Retained>,
 }
 
-/// Poses `actor` holding the item named `main`; `local` marks the client's own player.
+struct Retained {
+    frame: u64,
+    revision: actor_animation::PresentationRevision,
+    bones: Arc<[RenderBoneTransform]>,
+    input: JavaBipedInput,
+    pending: bool,
+}
+
+/// Only one controller request runs between these snapshots. High stays at render rate.
+pub(super) fn hold_biped(
+    before: actor_animation::AnimationWork,
+    after: actor_animation::AnimationWork,
+) -> bool {
+    after.held > before.held && after.high == before.high
+}
+
+impl Posed {
+    /// Only a completed, paced remote can supply the following frame.
+    pub(super) fn reusable(&self) -> bool {
+        self.retained.as_ref().is_some_and(|pose| !pose.pending)
+    }
+
+    /// Finishes a deferred pose at its controller's normal place in the sampling order.
+    pub(super) fn finish(
+        &mut self,
+        held: bool,
+        body: &mut render_model::ActorRigRenderInput,
+        stream: &WorldStream,
+        alpha: f32,
+        scratch: &mut PoseScratch,
+    ) {
+        let Some(retained) = &mut self.retained else {
+            return;
+        };
+        if !std::mem::take(&mut retained.pending) || held {
+            return;
+        }
+        let Some((bones, layers)) = stream
+            .authority()
+            .actor_rig(body.identity.runtime_id)
+            .and_then(|rig| scratch.biped(stream, &rig, &retained.input, alpha))
+        else {
+            self.retained = None;
+            return;
+        };
+        body.previous_bones = Arc::clone(&bones);
+        body.current_bones = Arc::clone(&bones);
+        retained.bones = bones;
+        self.skin_layers = layers;
+    }
+}
+
+/// Whether this player uses the Java body instead of a pack or native posture.
+pub(super) fn eligible(rig: &ActorRigSnapshot<'_>) -> bool {
+    !rig.java.vanilla_posture
+        && !render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0))
+        && biped_bones(rig)
+            .0
+            .iter()
+            .all(|index| index.is_some_and(|i| i < rig.rest.len()))
+}
+
+#[cfg(test)]
 pub(super) fn third_person<'a>(
     stream: &WorldStream,
     rig: &ActorRigSnapshot<'a>,
@@ -256,9 +338,31 @@ pub(super) fn third_person<'a>(
     alpha: f32,
     scratch: &mut PoseScratch,
 ) -> Option<ThirdPerson<'a>> {
-    if rig.java.vanilla_posture
-        || render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0))
-    {
+    third_person_at(
+        stream,
+        rig,
+        actor,
+        (main, false),
+        local,
+        alpha,
+        scratch,
+        None,
+    )
+}
+
+/// Keeps placement and cape motion at frame rate even when the controller holds the biped.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn third_person_at<'a>(
+    stream: &WorldStream,
+    rig: &ActorRigSnapshot<'a>,
+    actor: &ActorSnapshot,
+    (main, uses_offhand): (Option<&str>, bool),
+    local: bool,
+    alpha: f32,
+    scratch: &mut PoseScratch,
+    frame: Option<u64>,
+) -> Option<ThirdPerson<'a>> {
+    if !eligible(rig) {
         return None;
     }
     let mut java_rig = ActorRigSnapshot {
@@ -276,19 +380,27 @@ pub(super) fn third_person<'a>(
         java_rig.previous_body_yaw = body_yaw;
         java_rig.body_yaw = body_yaw;
     }
-    let pose = java::java_biped(&third_person_input(&java_rig, actor, main, alpha, local));
-    let parts = [0, 1, 2, 3, 4, 5];
-    let bones = scratch.retargeted(stream, &java_rig, &pose, &parts, alpha)?;
-    let skin_layers = if rig.skin_layers.is_empty() {
-        Vec::new()
-    } else {
-        stream.authority().actor_retargeted_layers(
-            actor.runtime_id,
-            alpha,
-            |names, rest, targets| targets_into(names, rest, &pose, &parts, true, targets),
-            &mut scratch.retarget,
-        )?
-    };
+    let input = third_person_input(&java_rig, actor, main, uses_offhand, alpha, local);
+    let frame = frame.filter(|_| !local);
+    let prior = frame.and_then(|frame| {
+        let posed = scratch.previous.remove(&actor.runtime_id)?;
+        let retained = posed.retained?;
+        (retained.revision == rig.presentation_revision
+            && retained.frame.wrapping_add(1) == frame
+            && !retained.pending
+            && retained.input.held_right == input.held_right
+            && retained.input.aimed_bow == input.aimed_bow)
+            .then_some((retained.bones, posed.skin_layers))
+    });
+    let pending = prior.is_some();
+    let (bones, skin_layers) = prior.or_else(|| scratch.biped(stream, &java_rig, &input, alpha))?;
+    let retained = frame.map(|frame| Retained {
+        frame,
+        revision: rig.presentation_revision,
+        bones: Arc::clone(&bones),
+        input,
+        pending,
+    });
     let motion = rig.java;
     let lerp = |[from, to]: [f32; 2]| from + (to - from) * alpha;
     let [chase_from, chase_to] = motion.cape.map(Vec3::from_array);
@@ -303,16 +415,38 @@ pub(super) fn third_person<'a>(
         rig: java_rig,
         bones,
         posed: Posed {
-            runtime_id: actor.runtime_id,
             skin_layers,
             cape,
+            blocking: input.held_right == JAVA_BLOCKING,
+            retained,
         },
     })
 }
 
-/// The player Java posed this frame, if it was.
-pub(super) fn posed(posed: &[Posed], runtime_id: u64) -> Option<&Posed> {
-    posed.iter().find(|posed| posed.runtime_id == runtime_id)
+impl PoseScratch {
+    /// Samples the body and every persona layer from one biped pose.
+    fn biped(
+        &mut self,
+        stream: &WorldStream,
+        rig: &ActorRigSnapshot<'_>,
+        input: &JavaBipedInput,
+        alpha: f32,
+    ) -> Option<(Arc<[RenderBoneTransform]>, Vec<SkinRenderLayer>)> {
+        let pose = java::java_biped(input);
+        let parts = [0, 1, 2, 3, 4, 5];
+        let bones = self.retargeted(stream, rig, &pose, &parts, alpha)?;
+        let skin_layers = if rig.skin_layers.is_empty() {
+            Vec::new()
+        } else {
+            stream.authority().actor_retargeted_layers(
+                rig.actor.runtime_id,
+                alpha,
+                |indices, rest, targets| targets_into(indices, rest, &pose, &parts, true, targets),
+                &mut self.retarget,
+            )?
+        };
+        Some((bones, skin_layers))
+    }
 }
 
 /// Replaces the presentation's pose with Java's and lifts it as Java draws players.
@@ -372,6 +506,7 @@ fn third_person_input(
     rig: &ActorRigSnapshot<'_>,
     actor: &ActorSnapshot,
     main_hand: Option<&str>,
+    uses_offhand: bool,
     alpha: f32,
     local: bool,
 ) -> JavaBipedInput {
@@ -379,7 +514,7 @@ fn third_person_input(
     let (limb_swing, limb_amount) = motion.limb_motion(alpha);
     let body_yaw = lerp_degrees(rig.previous_body_yaw, rig.body_yaw, alpha);
     let (head_yaw, head_pitch) = head_look(actor, alpha, local);
-    let using = actor.is_using_item();
+    let using = actor.is_using_item() && !uses_offhand;
     JavaBipedInput {
         limb_swing,
         limb_amount,
@@ -391,7 +526,7 @@ fn third_person_input(
         riding: motion.riding,
         held_right: match main_hand {
             None => 0,
-            Some(item) if using && is_java_sword(item) => 3,
+            Some(item) if using && is_java_sword(item) => JAVA_BLOCKING,
             Some(_) => 1,
         },
         aimed_bow: using && main_hand == Some(BOW),
@@ -525,13 +660,14 @@ pub(super) fn hand_source(
     let stream = inputs.stream;
     let equipment_input = inputs.equipment_input;
     let owner_equipment = inputs.owner_equipment;
-    let consume_ticks = inputs.consume_ticks;
+    let consume_ticks = inputs.consumption_for(false);
     let item_animation = inputs.item_animation;
     let alpha = inputs.alpha;
     let artwork = inputs.artwork;
     let motion = inputs.motion;
     let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
-    let mut rig = stream.authority().actor_rig(runtime_id)?;
+    let authority = stream.authority();
+    let mut rig = authority.actor_rig(runtime_id)?;
     if rig.held_item_scale.is_some() {
         cache.native_pose.apply(&mut inputs);
         rig.held_item_scale = cache.native_pose.held_item_scale;
@@ -539,6 +675,7 @@ pub(super) fn hand_source(
     if render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0)) {
         return None;
     }
+    let actor = authority.actor(runtime_id)?;
     let main = cache.displayed_main(rig.java_equipped, equipment_input.main.as_ref());
     let selected = owner_equipment
         .main
@@ -553,6 +690,7 @@ pub(super) fn hand_source(
         consume_ticks,
         alpha,
         item_animation.as_ref(),
+        actor.is_using_item(),
     );
     let retained_equipment = ActorEquipmentInput {
         main: main.clone(),
@@ -568,15 +706,9 @@ pub(super) fn hand_source(
         },
         false,
     );
-    let main_selection = main.as_ref().and_then(|item| {
-        Some(equipment.select_held_item(
-            item,
-            stream.authority().actor(runtime_id)?,
-            &rig,
-            main_attachable_input,
-            true,
-        ))
-    });
+    let main_selection = main
+        .as_ref()
+        .map(|item| equipment.select_held_item(item, actor, &rig, main_attachable_input, true));
     if vanilla_draws(main.as_ref(), equipment_input.off.as_ref(), |item| {
         main_selection
             .as_ref()
@@ -617,29 +749,31 @@ pub(super) fn hand_source(
         let icon_fallback = main_selection
             .as_ref()
             .is_some_and(|selected| selected.uses_icon_fallback());
-        let attachable = (!icon_fallback
-            && retained == selected
-            && java_draws_attachable(&item.identifier))
-        .then(|| {
-            item_animation?;
-            let (use_ticks, _) = use_clock(rig.hand[1].use_ticks, alpha, item_animation.as_ref());
-            let main_attachable_input = actor_animation::AttachableAnimationInput {
-                animation_frame: java_bow_frame(use_ticks),
-                ..main_attachable_input
-            };
-            let actor = stream.authority().actor(runtime_id)?;
-            cache.native_pose.apply(&mut inputs);
-            let layer = equipment.first_person_selected_attachable(
-                &inputs.presentation.submission,
-                item,
-                main_selection.as_ref()?,
-                actor,
-                &rig,
-                main_attachable_input,
-                Some(hand),
-            );
-            layer.ok()
-        });
+        let attachable =
+            (!icon_fallback && retained == selected && java_draws_attachable(&item.identifier))
+                .then(|| {
+                    item_animation?;
+                    let use_ticks = if uses_offhand(item_animation.as_ref()) {
+                        0
+                    } else {
+                        use_clock(rig.hand[1].use_ticks, alpha, item_animation.as_ref()).0
+                    };
+                    let main_attachable_input = actor_animation::AttachableAnimationInput {
+                        animation_frame: java_bow_frame(use_ticks),
+                        ..main_attachable_input
+                    };
+                    cache.native_pose.apply(&mut inputs);
+                    let layer = equipment.first_person_selected_attachable(
+                        &inputs.presentation.submission,
+                        item,
+                        main_selection.as_ref()?,
+                        actor,
+                        &rig,
+                        main_attachable_input,
+                        Some(hand),
+                    );
+                    layer.ok()
+                });
         let mut layer = attachable.flatten().or_else(|| {
             let input = item_animation
                 .map(|input| {
@@ -677,13 +811,13 @@ pub(super) fn hand_source(
         let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
         Some((layer, atlas))
     });
+    let mut hidden_offhand = false;
     let off_layer = equipment_input.off.as_ref().and_then(|item| {
         let mut icon_fallback = false;
         let attachable = item_animation.and_then(|mut input| {
             input.frame_alpha = alpha;
             let input =
                 super::hand::attachable_hand_input(equipment_input, owner_equipment, input, true);
-            let actor = stream.authority().actor(runtime_id)?;
             let selected = equipment.select_held_item(item, actor, &rig, input, true);
             icon_fallback = selected.uses_icon_fallback();
             if icon_fallback {
@@ -699,14 +833,20 @@ pub(super) fn hand_source(
                 input,
                 None,
             );
+            hidden_offhand = matches!(layer, Err(crate::presentation::equipment::Undrawn::Hidden));
             layer.ok()
         });
+        if hidden_offhand {
+            return None;
+        }
         let mut layer = attachable.or_else(|| {
-            if icon_fallback {
-                equipment.first_person_offhand_icon(&inputs.presentation.submission, item)
-            } else {
-                equipment.first_person_offhand(&inputs.presentation.submission, item)
-            }
+            equipment.first_person_offhand_with_use(
+                &inputs.presentation.submission,
+                item,
+                icon_fallback,
+                item_animation.unwrap_or_default().for_hand(true),
+                inputs.offhand_consume(),
+            )
         })?;
         let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
         Some((layer, atlas))
@@ -749,7 +889,7 @@ pub(super) fn hand_source(
         body,
         skins: Vec::new(),
         hides_empty_hand: false,
-        hidden_offhand: false,
+        hidden_items: [false, hidden_offhand],
         items,
         maps: Default::default(),
         item_glint: inputs.artwork.item_glint.clone(),

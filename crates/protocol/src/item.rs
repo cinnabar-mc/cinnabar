@@ -37,7 +37,7 @@ pub use equipment::{held_items_match, offhand_equipment_packet, select_hotbar_sl
 mod icons;
 mod map;
 pub use facts::{ItemStackFacts, ItemStackFactsCache};
-pub use map::{item_map_id, map_id_from_decimal};
+pub use map::{item_map_displays_players, item_map_id, map_id_from_decimal};
 mod nbt_edit;
 mod nbt_equal;
 mod registry;
@@ -54,7 +54,7 @@ use contents::item_contents;
 pub use contents::{ContainedItem, ContainedItems};
 pub use digger::{DiggerBlock, DiggerSpeed, DiggerStates, ItemDigger};
 pub use display::{
-    ItemBook, ItemDisplay, MAX_BOOK_PAGES, item_book, item_bundle_id, item_display,
+    ItemBook, ItemDisplay, ItemLore, MAX_BOOK_PAGES, item_book, item_bundle_id, item_display,
     item_has_enchantment_list, item_id_aux,
 };
 pub use fireworks::{FireworkExplosion, ItemFireworks, item_firework_star, item_fireworks};
@@ -97,7 +97,6 @@ pub fn item_use_progress_packet(runtime_id: u64, item_id: i16, auxiliary: i16) -
 }
 
 pub const MAX_ITEM_REGISTRY_ENTRIES: usize = 16_384;
-pub const MAX_ITEM_EXTRA_BYTES: usize = 64 * 1024;
 pub const MAX_ANIMATE_ENTITY_IDS: usize = 256;
 pub const MAX_ACTION_IDENTIFIER_BYTES: usize = 256;
 pub const MAX_ANIMATION_IDENTIFIER_BYTES: usize = 256;
@@ -503,8 +502,6 @@ pub enum ItemPacketError {
     InvalidStackNetworkId(i32),
     #[error("item stack-ID presence marker is contradictory")]
     ContradictoryStackId,
-    #[error("item extra data has {bytes} bytes, exceeding {max}")]
-    ItemExtraTooLarge { bytes: usize, max: usize },
     #[error("item extra string has {bytes} UTF-8 bytes, exceeding {max}")]
     ItemExtraStringTooLarge { bytes: usize, max: usize },
     #[error("item registry NBT is malformed")]
@@ -545,13 +542,8 @@ pub enum ItemPacketError {
 pub(crate) fn normalize_item(
     item: ItemStackDescriptor,
 ) -> Result<NetworkItemStack, ItemPacketError> {
-    if item.user_data_buffer.len() > MAX_ITEM_EXTRA_BYTES {
-        return Err(ItemPacketError::ItemExtraTooLarge {
-            bytes: item.user_data_buffer.len(),
-            max: MAX_ITEM_EXTRA_BYTES,
-        });
-    }
-    if item.id.0 == 0 {
+    // Vanilla holds nothing where the count is zero, whatever item is named.
+    if item.id.0 == 0 || item.stack_size.0 == 0 {
         return Ok(NetworkItemStack::empty());
     }
     // An absent net ID is the "no stack tracking" case, which the app models as

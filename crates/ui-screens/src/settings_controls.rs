@@ -45,7 +45,7 @@ pub(super) fn bind_values(
                 if option.id == SettingId::Msaa {
                     data.set_global("#msaa_enabled", Scalar::Bool(steps > 1.0));
                 }
-                let shown = display_value(option, value, translate);
+                let shown = display_value(options, option, value, translate);
                 data.set_global(
                     format!("#{}_text_value", option.name),
                     Scalar::Text(shown.clone()),
@@ -82,15 +82,18 @@ pub(super) fn bind_values(
 
 /// Format controller units; volume labels contain only the percentage in vanilla.
 fn display_value(
+    options: &SettingsOptions,
     option: &SettingDefinition,
     value: i32,
     translate: &dyn Fn(&str) -> String,
 ) -> String {
     match option.id {
         SettingId::FieldOfView | SettingId::GuiScale | SettingId::Msaa => value.to_string(),
-        SettingId::MaxFramerate => {
-            launcher::menu::settings_options::frame_rate_label(value, translate)
-        }
+        SettingId::MaxFramerate => launcher::menu::settings_options::frame_rate_label(
+            value,
+            options.vsync().enabled(),
+            translate,
+        ),
         SettingId::RenderDistance => {
             translate("options.renderDistanceFormat").replace("%s", &value.to_string())
         }
@@ -173,10 +176,25 @@ mod tests {
         let position =
             |value: i32| f64::from(value - option.min) / f64::from(option.max - option.min);
         let mut options = SettingsOptions::default();
-        for (value, shown) in [
-            (MAX_FIXED_FRAME_RATE, MAX_FIXED_FRAME_RATE.to_string()),
-            (FRAME_RATE_UNLIMITED, "options.framerateLimit.max".into()),
+        use render_api::VsyncMode::{Off, On};
+        for (value, mode, shown) in [
+            (
+                MAX_FIXED_FRAME_RATE,
+                On,
+                format!("{MAX_FIXED_FRAME_RATE} FPS"),
+            ),
+            (
+                FRAME_RATE_UNLIMITED,
+                Off,
+                "options.framerateLimit.max".into(),
+            ),
+            (
+                FRAME_RATE_UNLIMITED,
+                On,
+                "options.framerateLimit.max (VSync)".into(),
+            ),
         ] {
+            options.set(SettingId::Vsync.index(), mode as i32);
             options.set(option.id.index(), value);
             let mut actual = DataSource::default();
             bind_values(&options, None, &mut actual, &str::to_owned);

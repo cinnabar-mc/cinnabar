@@ -1,8 +1,8 @@
 //! Actor skin layers and shield decoration share recoverable texture residency.
 
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
-use bevy::platform::collections::{HashMap, hash_map::Entry};
+use bevy::platform::collections::{HashMap, HashSet};
 
 use actor_animation::ActorRigSnapshot;
 use render_model::ActorRigGeometry;
@@ -32,20 +32,19 @@ const MAX_RESIDENT_SKIN_IMAGES: usize =
 pub struct ActorLayerCache {
     base: Option<ActorArtworkPages>,
     packed: bool,
+    frame: u64,
+    recency: render_model::FrameSlotRecency,
     rasters: Vec<EquipmentRaster>,
     desired: Vec<EquipmentRaster>,
-    desired_index: HashMap<ImageKey, (EquipmentRaster, usize)>,
-    image_index: HashMap<ImageKey, (EquipmentRaster, usize)>,
+    desired_index: HashSet<ImageKey>,
+    image_index: HashMap<ImageKey, usize>,
     locations: Vec<Option<ActorArtworkLocation>>,
     pages: Option<ActorArtworkPages>,
+    /// Vacated layers of packed pages whose other images are still resident.
+    vacant: HashMap<(u16, u16), Vec<ActorArtworkLocation>>,
     poses: LayerPoseCache,
     extras: Vec<ActorRigSubmission>,
-    decorations: Vec<(
-        usize,
-        render_model::ActorRenderIdentity,
-        EquipmentRaster,
-        render_model::EntityRigId,
-    )>,
+    decorations: Vec<(usize, EquipmentRaster, render_model::EntityRigId)>,
 }
 
 /// Keys are valid while their corresponding retained raster owns the immutable allocation.
@@ -65,13 +64,6 @@ impl ImageKey {
             height: raster.height,
         }
     }
-}
-
-/// Two raster entries point at the same retained image and image dimensions.
-fn same_image(left: &EquipmentRaster, right: &EquipmentRaster) -> bool {
-    left.width == right.width
-        && left.height == right.height
-        && Arc::ptr_eq(&left.rgba8, &right.rgba8)
 }
 
 /// Keeps source dimensions exact when an animation image fits the artwork page format.
@@ -98,8 +90,7 @@ impl ActorLayerCache {
         if self.desired.is_empty() {
             self.desired_index.clear();
         }
-        if let Entry::Vacant(entry) = self.desired_index.entry(ImageKey::new(&raster)) {
-            entry.insert((raster.clone(), self.desired.len()));
+        if self.desired_index.insert(ImageKey::new(&raster)) {
             self.desired.push(raster);
         }
     }
@@ -110,7 +101,7 @@ impl ActorLayerCache {
         tests::record_probe();
         self.image_index
             .get(&ImageKey::new(raster))
-            .and_then(|(_, index)| self.locations[*index])
+            .and_then(|index| self.locations[*index])
     }
 
     /// Retains bounded immutable page slots across camera turns and empty views.
@@ -125,25 +116,24 @@ impl ActorLayerCache {
             self.clear_pages();
             self.base = Some(base.clone());
         }
-        if self.desired.iter().all(|raster| {
-            self.image_index
-                .get(&ImageKey::new(raster))
-                .is_some_and(|(retained, _)| same_image(retained, raster))
-        }) {
+        self.frame = self.frame.wrapping_add(1);
+        let mut missing = false;
+        for raster in &self.desired {
+            if let Some(slot) = self.image_index.get(&ImageKey::new(raster)) {
+                self.recency.touch(*slot, self.frame);
+            } else {
+                missing = true;
+            }
+        }
+        if !missing {
             return (base_changed && had_pages).then(|| base.clone());
         }
         if self.packed {
-            self.clear_pages();
+            return Some(
+                self.update_packed()
+                    .unwrap_or_else(|| self.pack_visible(base)),
+            );
         }
-        let mut reusable: Vec<_> = self
-            .rasters
-            .iter()
-            .enumerate()
-            .filter_map(|(index, raster)| {
-                (!self.desired_index.contains_key(&ImageKey::new(raster))).then_some(index)
-            })
-            .rev()
-            .collect();
         let mut updates = Vec::new();
         for raster in &self.desired {
             if self.image_index.contains_key(&ImageKey::new(raster)) {
@@ -153,12 +143,13 @@ impl ActorLayerCache {
                 self.rasters.push(raster.clone());
                 self.locations.push(None);
                 self.rasters.len() - 1
-            } else if let Some(slot) = reusable.pop() {
+            } else if let Some(slot) = self.recency.oldest_unused(self.frame) {
                 self.rasters[slot] = raster.clone();
                 slot
             } else {
                 return Some(self.pack_visible(base));
             };
+            self.recency.touch(slot, self.frame);
             updates.push((base.pages().len() + slot, raster.clone()));
         }
         let bytes = base
@@ -191,11 +182,138 @@ impl ActorLayerCache {
         Some(pages)
     }
 
+    /// Only exact, fully admitted groups can retain extra layers without lowering visible quality.
+    fn update_packed(&mut self) -> Option<ActorArtworkPages> {
+        let previous = self.pages.as_ref()?;
+        let mut tails = HashMap::<_, _>::default();
+        for (raster, location) in self.rasters.iter().zip(&self.locations) {
+            let mut location = (*location)?;
+            let page = &previous.pages()[usize::from(location.page()) - 1];
+            let size = (raster.width, raster.height);
+            if page.dimensions() != size {
+                return None;
+            }
+            if (page.layers as usize) < page.equipment_layer_capacity() {
+                location.layer = page.layers;
+                tails.insert(size, (location, page.equipment_layer_capacity()));
+            }
+        }
+        let mut cold = HashMap::<_, VecDeque<usize>>::default();
+        for slot in self.recency.unused(self.frame) {
+            let image = &self.rasters[slot];
+            cold.entry((image.width, image.height))
+                .or_default()
+                .push_back(slot);
+        }
+        let mut bytes = previous
+            .pages()
+            .iter()
+            .fold(render_model::PLAYER_SKIN_BUDGET_BYTES, |sum, page| {
+                sum + page.rgba8.len()
+            });
+        let mut updates = Vec::new();
+        let mut arrivals = Vec::new();
+        for image in &self.desired {
+            if self.image_index.contains_key(&ImageKey::new(image)) {
+                continue;
+            }
+            let size = (image.width, image.height);
+            let location = if self.rasters.len() < MAX_RESIDENT_SKIN_IMAGES.max(self.desired.len())
+                && bytes + image.rgba8.len() <= render_model::MAX_ACTOR_GPU_PIXEL_BYTES
+                && let Some((tail, capacity)) = tails.get_mut(&size)
+                && (tail.layer as usize) < *capacity
+            {
+                let location = *tail;
+                tail.layer += 1;
+                bytes += image.rgba8.len();
+                self.rasters.push(image.clone());
+                self.locations.push(Some(location));
+                self.recency.touch(self.rasters.len() - 1, self.frame);
+                location
+            } else if let Some(slot) = cold.get_mut(&size).and_then(VecDeque::pop_front) {
+                self.rasters[slot] = image.clone();
+                self.recency.touch(slot, self.frame);
+                self.locations[slot]?
+            } else {
+                arrivals.push(image.clone());
+                continue;
+            };
+            updates.push((location, image.clone()));
+        }
+        // Reserve same-size replacements first. Only a new group can displace another size.
+        let mut new_pages = Vec::new();
+        let mut new_slots = Vec::new();
+        let mut replacements = Vec::new();
+        for image in arrivals {
+            let size = (image.width, image.height);
+            let slot = if self.rasters.len() < MAX_RESIDENT_SKIN_IMAGES.max(self.desired.len()) {
+                self.rasters.push(image.clone());
+                self.locations.push(None);
+                self.rasters.len() - 1
+            } else {
+                let slot = self.recency.oldest_unused(self.frame)?;
+                let old = std::mem::replace(&mut self.rasters[slot], image.clone());
+                let location = self.locations[slot].take()?;
+                let page = usize::from(location.page()) - 1;
+                if previous.pages()[page].layers == 1
+                    && !tails
+                        .get(&(old.width, old.height))
+                        .is_some_and(|(tail, _)| tail.page() == location.page() && tail.layer() > 1)
+                {
+                    replacements.push((page, image));
+                    self.locations[slot] = Some(location);
+                    self.recency.touch(slot, self.frame);
+                    continue;
+                }
+                self.vacant
+                    .entry((old.width, old.height))
+                    .or_default()
+                    .push(location);
+                slot
+            };
+            self.recency.touch(slot, self.frame);
+            if let Some(location) = self.vacant.get_mut(&size).and_then(Vec::pop) {
+                self.locations[slot] = Some(location);
+                updates.push((location, image));
+            } else {
+                new_slots.push(slot);
+                new_pages.push(image);
+            }
+        }
+        let mut pages = previous.clone().with_equipment_layer_updates(&updates)?;
+        if !replacements.is_empty() {
+            let (changed, locations) = pages.with_equipment_raster_page_updates(&replacements);
+            if locations.iter().any(Option::is_none) {
+                return None;
+            }
+            pages = changed;
+        }
+        if !new_pages.is_empty() {
+            let (changed, locations) = pages.with_equipment_rasters(&new_pages);
+            for (slot, location) in new_slots.into_iter().zip(locations) {
+                let location = location?;
+                let image = &self.rasters[slot];
+                if changed.pages()[usize::from(location.page()) - 1].dimensions()
+                    != (image.width, image.height)
+                {
+                    return None;
+                }
+                self.locations[slot] = Some(location);
+            }
+            pages = changed;
+        }
+        self.index_images();
+        self.pages = Some(pages.clone());
+        Some(pages)
+    }
+
     /// Drops the old base's page slots without discarding this frame's selected images.
     fn clear_pages(&mut self) {
         self.rasters.clear();
         self.image_index.clear();
         self.locations.clear();
+        self.vacant.clear();
+        self.recency = Default::default();
         self.pages = None;
         self.packed = false;
     }
@@ -207,13 +325,18 @@ impl ActorLayerCache {
             self.rasters
                 .iter()
                 .enumerate()
-                .map(|(index, image)| (ImageKey::new(image), (image.clone(), index))),
+                .map(|(index, image)| (ImageKey::new(image), index)),
         );
     }
 
     /// Uses the existing grouped budget policy when exact single-layer residency cannot fit.
     fn pack_visible(&mut self, base: &ActorArtworkPages) -> ActorArtworkPages {
         self.rasters.clone_from(&self.desired);
+        self.vacant.clear();
+        self.recency = Default::default();
+        for slot in 0..self.rasters.len() {
+            self.recency.touch(slot, self.frame);
+        }
         let (pages, locations) = base.clone().with_equipment_rasters(&self.rasters);
         self.locations = locations;
         self.index_images();
@@ -239,12 +362,10 @@ impl ActorLayerCache {
         self.decorations.clear();
         self.poses.begin_frame();
         for (index, draw) in batch.submissions.iter_mut().enumerate() {
-            if let Some((raster, rig)) =
-                decoration_of(draw, batch.artwork.get(&draw.input.identity).copied())
-            {
+            let location = batch.artwork.at(index, draw.input.identity);
+            if let Some((raster, rig)) = decoration_of(draw, location) {
                 self.retain_image(raster.clone());
-                self.decorations
-                    .push((index, draw.input.identity, raster, rig));
+                self.decorations.push((index, raster, rig));
             }
         }
         for body in &batch.submissions {
@@ -263,13 +384,15 @@ impl ActorLayerCache {
             }
         }
         let changed = self.update_pages(base);
-        for (index, identity, raster, rig) in &self.decorations {
-            if let Some(location) = self.image_location(raster) {
-                if let Some(draw) = batch.submissions.get_mut(*index) {
-                    draw.texture_layer = location.layer();
-                    draw.input.rig = *rig;
-                }
-                batch.artwork.insert(*identity, location);
+        for (index, raster, rig) in &self.decorations {
+            if let Some(location) = self.image_location(raster)
+                && let Some(draw) = batch.submissions.get_mut(*index)
+            {
+                draw.texture_layer = location.layer();
+                draw.input.rig = *rig;
+                batch
+                    .artwork
+                    .set(*index, draw.input.identity, Some(location));
             }
         }
         for body in &batch.submissions {
@@ -314,7 +437,9 @@ impl ActorLayerCache {
                 submission.route = ActorRigRoute::Compiled;
                 submission.texture_layer = location.layer();
                 submission.uv_anim = layer.uv_anim;
-                batch.artwork.insert(submission.input.identity, location);
+                batch
+                    .artwork
+                    .push(submission.input.identity, Some(location));
                 self.extras.push(submission);
             }
         }

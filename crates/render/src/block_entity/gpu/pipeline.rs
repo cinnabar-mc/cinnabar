@@ -24,7 +24,7 @@ pub(super) enum PipelineMode {
 pub(super) struct BlockEntityPipelineKey {
     pub(super) mode: PipelineMode,
     pub(super) msaa: Msaa,
-    pub(super) hdr: bool,
+    pub(super) format: wgpu::TextureFormat,
 }
 
 impl FromWorld for BlockEntityPipeline {
@@ -151,11 +151,7 @@ impl Specializer<RenderPipeline> for BlockEntitySpecializer {
             .into(),
         );
         let target = fragment.targets[0].as_mut().unwrap();
-        target.format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        target.format = key.format;
         target.blend = match key.mode {
             PipelineMode::Solid | PipelineMode::Outline => None,
             PipelineMode::Portal => Some(BlendState {
@@ -212,7 +208,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for BlockEntityPipeline {
                 BlockEntityPipelineKey {
                     mode,
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                 },
             )?);
         }

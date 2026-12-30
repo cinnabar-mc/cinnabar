@@ -1,5 +1,8 @@
 use super::{args::ClientArgs, logging, render_setup};
-use crate::runtime::shutdown::{TerminalCause, exit_on_gpu_failure};
+use crate::{
+    present_mode::{presentation_intent, startup_preference, unprobed_present_mode},
+    runtime::shutdown::{TerminalCause, exit_on_gpu_failure},
+};
 use anyhow::{Context, Result, bail};
 use assets::carriers::startup::{
     load_menu_assets, load_world_assets_observed, require_hud_assets,
@@ -7,15 +10,17 @@ use assets::carriers::startup::{
 };
 use bevy::{
     prelude::{App, DefaultPlugins, First, PluginGroup, Update, default},
-    window::WindowPlugin,
+    window::{PresentMode, WindowPlugin},
 };
 use client_ui::ui_runtime::presentation::standalone::StandalonePainter;
 use launcher::install_layout::InstallLayout;
+use render_api::VsyncMode;
+use render_model::PresentationIntent;
 use render_scene::{
     AtmosphereTextureAssets, ChunkTextureAssets,
     shaderpack::{ShaderPackCompilerExecutable, ShaderPackRequest},
 };
-use std::{path::Path, sync::Arc};
+use std::{num::NonZeroU32, path::Path, sync::Arc};
 
 pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     #[cfg(feature = "developer-control")]
@@ -38,18 +43,13 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
             .server_file()
             .with_file_name(launcher::menu::settings_options::SETTINGS_FILE),
     );
-    let vsync =
-        !args.no_vsync && (args.force_vsync || settings.user_settings().video.vsync.enabled());
-    let mode = if vsync {
-        bevy::window::PresentMode::AutoVsync
-    } else {
-        bevy::window::PresentMode::AutoNoVsync
-    };
-    let window = render_setup::primary_window(
-        format!("{} Replay", launcher::PRODUCT_NAME),
-        mode,
-        render::frame_latency_for_vsync(vsync),
-    );
+    #[cfg(feature = "developer-control")]
+    let hidden_surface = crate::developer_control::hidden_window_requested();
+    #[cfg(not(feature = "developer-control"))]
+    let hidden_surface = false;
+    let (mode, latency) = presentation(args, settings.user_settings().video.vsync, hidden_surface);
+    let window =
+        render_setup::primary_window(format!("{} Replay", launcher::PRODUCT_NAME), mode, latency);
     #[cfg(feature = "developer-control")]
     let window = crate::developer_control::primary_window(window);
     let renderer = render_setup::RendererSetup {
@@ -65,7 +65,7 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         args.gui_scale,
         launcher_host::video_settings::load(&layout.user_config_root)
             .unwrap_or_default()
-            .gui_scale_offset,
+            .gui_scale,
     )
     .context("prepare the replay interface")?;
     let mut app = App::new();
@@ -100,6 +100,8 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
     .insert_resource(crate::runtime::world::startup_biome_tints(&assets.runtime))
     .insert_resource(ChunkTextureAssets::new(assets.runtime))
     .insert_resource(AtmosphereTextureAssets::new(atmosphere, identity))
+    // Replays load the whole world first, so renderer recovery waits only for its pipelines.
+    .insert_resource(super::startup::world::WorldReady)
     .add_systems(First, crate::lifecycle::acknowledge_startup)
     .add_systems(Update, exit_on_gpu_failure);
     crate::replay::viewer::prepare_export_rendering(&mut app);
@@ -122,4 +124,61 @@ pub(super) fn run(args: &ClientArgs, path: &Path) -> Result<()> {
         bail!("{}", cause.exit_message());
     }
     Ok(())
+}
+
+/// The replay window's present mode and queue depth for the launch flags and saved VSync choice.
+fn presentation(
+    args: &ClientArgs,
+    saved: VsyncMode,
+    hidden_surface: bool,
+) -> (PresentMode, NonZeroU32) {
+    let preference = startup_preference(args.force_vsync, args.no_vsync, saved);
+    let intent = presentation_intent(preference, hidden_surface);
+    (
+        unprobed_present_mode(intent),
+        render::frame_latency_for_vsync(intent == PresentationIntent::Synchronized),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use VsyncMode::{Off, On};
+
+    /// Bevy falls back from Mailbox to Immediate, and from AutoNoVsync to Mailbox.
+    #[test]
+    fn replays_follow_the_saved_vsync_choice_unless_a_launch_flag_overrides_it() {
+        let uncapped = if cfg!(target_os = "macos") {
+            PresentMode::Mailbox
+        } else {
+            PresentMode::AutoNoVsync
+        };
+        for (saved, force_vsync, no_vsync, mode, vsync) in [
+            (On, false, false, PresentMode::Fifo, true),
+            (Off, false, false, uncapped, false),
+            (Off, true, false, PresentMode::Fifo, true),
+            (On, false, true, uncapped, false),
+            (On, true, true, uncapped, false),
+        ] {
+            let args = ClientArgs {
+                force_vsync,
+                no_vsync,
+                ..ClientArgs::default()
+            };
+            assert_eq!(
+                presentation(&args, saved, false),
+                (mode, render::frame_latency_for_vsync(vsync)),
+                "{saved:?} --vsync={force_vsync} --no-vsync={no_vsync}"
+            );
+            // A hidden window never waits for a display, so macOS must not pick Mailbox for it.
+            assert_eq!(
+                presentation(&args, saved, true),
+                (
+                    PresentMode::AutoNoVsync,
+                    render::frame_latency_for_vsync(false)
+                ),
+                "hidden, {saved:?} --vsync={force_vsync} --no-vsync={no_vsync}"
+            );
+        }
+    }
 }

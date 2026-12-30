@@ -49,8 +49,8 @@
 //! (at most 36 bytes). Faces live in vertex pages
 //! no larger than one storage binding, within [`ShaderpackGeometrySettings::budget_bytes`];
 //! sections that do not fit wait, undrawn, until space frees (a warning is logged once).
-//! Expansion is bounded to [`FRAME_EXPANSION_FACES`] per frame, except after an origin move,
-//! which re-expands terrain within the device’s job-buffer limits.
+//! Expansion defers whole sections at the planning deadline or [`FRAME_EXPANSION_FACES`].
+//! On an origin move, wide layouts re-expand and packed layouts only update draw origins.
 
 mod allocator;
 mod block_ids;
@@ -70,8 +70,8 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 
 pub use block_ids::{BlockEntityIdFn, ShaderpackBlockIds, UNASSIGNED_BLOCK_ID};
 pub(crate) use gpu::prepare_shaderpack_geometry;
-pub use gpu::{FRAME_EXPANSION_FACES, ShaderpackGeometry, ShaderpackGeometrySettings};
-pub use jobs::GeometryCategory;
+pub use gpu::{ShaderpackGeometry, ShaderpackGeometrySettings};
+pub use jobs::{FRAME_EXPANSION_FACES, GeometryCategory};
 pub(super) use pipelines::load_shaders;
 pub use residency::{DEFAULT_GEOMETRY_BUDGET_BYTES, device_geometry_budget};
 pub(crate) use shadow_cull::{ShadowCulling, ShadowFrustum};

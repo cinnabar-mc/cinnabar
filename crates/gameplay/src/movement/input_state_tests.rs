@@ -148,6 +148,51 @@ fn sneak_toggle_down_is_sent_while_the_toggle_control_is_held() {
     }
 }
 
+/// Sub-tick movement and camera samples cannot replace the tick's final input or world.
+#[test]
+fn tickless_frames_use_the_latest_camera_and_collision_registry() {
+    let run = |subframes: u32| {
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position([0.0, 2.620_01, 0.0], 40, true);
+        let step = simulation_clock::TICK_DURATION / subframes;
+        for index in 1..subframes {
+            let frame = physics.advance_with_context(
+                step,
+                MovementInput {
+                    forward: -1.0,
+                    yaw_degrees: f64::from(index),
+                    ..Default::default()
+                },
+                PhysicsSampleContext {
+                    head_yaw: index as f32,
+                    ..Default::default()
+                },
+                &integration_tests::VersionedFloor(1),
+            );
+            assert_eq!(frame.due_ticks, 0);
+            assert!(frame.samples.is_empty());
+        }
+        let frame = physics.advance_with_context(
+            step,
+            MovementInput {
+                forward: 1.0,
+                yaw_degrees: 90.0,
+                ..Default::default()
+            },
+            PhysicsSampleContext {
+                head_yaw: 90.0,
+                camera_orientation: [-1.0, 0.0, 0.0],
+                raw_move_vector: [0.0, 1.0],
+                ..Default::default()
+            },
+            &integration_tests::VersionedFloor(2),
+        );
+        assert_eq!(frame.completed_ticks, 1);
+        frame.samples
+    };
+    assert_eq!(run(100), run(1));
+}
+
 /// Events from several render frames reach the next tick once, even if it ends released.
 #[test]
 fn a_tickless_tap_preserves_both_edges_and_does_not_repeat_them() {
@@ -325,7 +370,6 @@ fn double_tap_sprint_uses_fixed_ticks_and_retains_its_latch_during_replay() {
                 velocity: Some(first.velocity),
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             &floor,
         )
         .unwrap();
@@ -399,7 +443,6 @@ fn item_and_crouch_slowdown_end_a_sprint() {
                     velocity: Some(first.velocity),
                 },
                 PhysicsCorrectionMode::ReplayIfRetained,
-                None,
                 &floor,
             )
             .unwrap();
@@ -471,4 +514,18 @@ fn pose_actions_use_the_state_left_by_metadata_before_the_tick() {
             }
         }
     }
+}
+
+/// The stride scale follows held jump on the ground and in the air, but never ability flight.
+#[test]
+fn held_jump_is_the_jumping_state_except_in_flight() {
+    let mut sample = settle_tests::settled_sample(1, [0.0; 3]);
+    assert!(!sample.jumping_state());
+    sample.jumping = true;
+    for grounded in [true, false] {
+        sample.grounded_after_tick = grounded;
+        assert!(sample.jumping_state(), "grounded {grounded}");
+    }
+    sample.processed.mode = sim::MovementMode::Flying;
+    assert!(!sample.jumping_state());
 }

@@ -118,6 +118,27 @@ fn epoch_ticks_never_add_clock_reads_under_a_caller_owned_clock() {
 }
 
 #[test]
+fn moving_the_guest_out_and_back_reuses_its_store_without_allocating() {
+    let (mut instance, _ticker, _) = scheduled(&resumable_source(), 0);
+    let slot = &mut instance.store;
+    let original = std::ptr::from_ref(slot.data());
+    let mut transaction = slot.data().frame_transaction();
+    let (_, allocations) = test_alloc::count(|| {
+        for _ in 0..8 {
+            let guest = slot.suspend(transaction);
+            assert!(slot.guest.is_none());
+            assert_eq!(std::ptr::from_ref(guest.data()), original);
+            slot.data_mut().pressed = true;
+            transaction = slot.restore(guest);
+            assert!(slot.data().pressed);
+            assert_eq!(std::ptr::from_ref(slot.data()), original);
+        }
+        transaction
+    });
+    assert_eq!(allocations, 0);
+}
+
+#[test]
 fn guest_state_input_and_fuel_survive_different_yield_schedules() {
     let source = resumable_source();
     let mut fuel = Vec::new();
@@ -352,10 +373,7 @@ fn scheduled_host(
 #[test]
 fn events_coalesce_with_a_bound_independent_of_suspension_duration() {
     let (_directory, mut host, _) = suspended_host();
-    host.instance
-        .store
-        .data_mut()
-        .declared
+    Arc::make_mut(&mut host.instance.store.data_mut().declared)
         .actions
         .insert("edit".into());
     for index in 0..1024 {
@@ -510,11 +528,20 @@ fn clock_and_import_counters_are_invocation_scoped() {
         Declared::default(),
     );
     state.begin_callback();
+    assert!(state.clock.is_none());
+    state.imports_clock = true;
+    state.grants.clock = false;
+    state.begin_callback();
+    assert!(state.read_local_time().unwrap().is_err());
+    assert!(state.clock.is_none());
+    state.grants.clock = true;
+    state.begin_callback();
+    assert!(state.clock.is_some());
     let clock = state.read_local_time().unwrap().unwrap();
     let mut transaction = state.frame_transaction();
     state.clock.as_mut().unwrap().unix_ms += 1;
     assert_eq!(transaction.read_local_time().unwrap().unwrap(), clock);
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_IMPORT_WRITES {
         transaction.read_controls().unwrap().unwrap();
     }
     assert!(transaction.read_controls().is_err());
@@ -655,7 +682,8 @@ fn completing_an_old_frame_keeps_new_native_edits_for_the_next_invocation() {
     );
     let received = Arc::new(AtomicU64::new(0));
     let observed = received.clone();
-    host.instance.store.call_hook(move |store, hook| {
+    let guest = host.instance.store.guest_mut();
+    guest.call_hook(move |store, hook| {
         if matches!(hook, wasmtime::CallHook::CallingWasm) {
             let controls = &store.data().controls;
             if controls
@@ -705,10 +733,7 @@ fn screen_text_edits_fence_stale_publication_even_behind_a_lifecycle_event() {
             ..Default::default()
         },
     );
-    host.instance
-        .store
-        .data_mut()
-        .declared
+    Arc::make_mut(&mut host.instance.store.data_mut().declared)
         .actions
         .insert("demo.edit".into());
     host.frame(false).unwrap();
@@ -751,3 +776,119 @@ fn a_suspended_frame_holds_the_gui_scale_until_it_completes() {
 
 #[path = "suspension_tests/drawing.rs"]
 mod drawing;
+
+#[test]
+fn frame_shares_package_and_screen_data_without_restoring_native_changes() {
+    let mut native = State::new(Default::default(), String::new(), Declared::default());
+    Arc::make_mut(&mut native.asset_files).insert("texture".into(), vec![1; 1024]);
+    Arc::make_mut(&mut native.screens).view = Some("initial".into());
+    let guest = native.frame_transaction();
+    assert!(Arc::ptr_eq(&native.asset_files, &guest.asset_files));
+    assert!(Arc::ptr_eq(&native.declared, &guest.declared));
+    assert!(Arc::ptr_eq(&native.screens, &guest.screens));
+    Arc::make_mut(&mut native.screens).view = None;
+    assert_eq!(guest.screens.view.as_deref(), Some("initial"));
+    native.accept_frame(guest, false, false, 0);
+    assert!(native.screens.view.is_none());
+}
+
+/// Both imports read the invocation's immutable table even when the actor has since left.
+#[test]
+fn actor_details_survive_a_real_frame_suspension() {
+    use crate::module_observations::{ActorDetails, ActorLifeObservation, ModuleObservations};
+    let source = include_str!("../tests/actor_details.wat")
+        .replace("$PLAYER_STATE", &interface("player-state"));
+    let (mut instance, _ticker, budget) = scheduled(&source, 2_000_000);
+    assert!(instance.actor_imports.effects && instance.actor_imports.equipment);
+    instance.store.data_mut().grants.players = true;
+    let empty = crate::PlayerStateSlot {
+        known: true,
+        item: None,
+    };
+    let row = Arc::new(ActorDetails {
+        equipment: Some(crate::ActorEquipment {
+            main_hand: empty.clone(),
+            offhand: empty.clone(),
+            helmet: empty.clone(),
+            chestplate: empty.clone(),
+            leggings: empty.clone(),
+            boots: empty.clone(),
+            body: empty,
+        }),
+        effects: Some(vec![crate::ActorEffect {
+            effect_id: 19,
+            ambient: true,
+        }]),
+    });
+    instance
+        .observe_modules(ModuleObservations {
+            actor_lives: Arc::new(vec![ActorLifeObservation {
+                head_available: false,
+                runtime_id: 9,
+                player: true,
+                life: crate::ActorLife {
+                    life: 1,
+                    dead: false,
+                },
+            }]),
+            actor_details: Some(Arc::new([(9, row)].into())),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        instance.run_frame_slice().unwrap(),
+        CallbackOutcome::Suspended
+    );
+    next_frame(&mut instance, &budget);
+    instance
+        .observe_modules(ModuleObservations::default())
+        .unwrap();
+    finish(&mut instance, &budget).unwrap();
+    assert!(
+        instance
+            .store
+            .data()
+            .player_state
+            .observations
+            .actor_details
+            .is_none()
+    );
+}
+
+#[test]
+fn clipboard_write_after_yield_uses_only_the_original_gesture_and_requires_success() {
+    // The fixture's label call has the same ABI and runs after several fuel yields.
+    let source = resumable_source()
+        .replace(
+            "(instance $input",
+            r#"(instance $input (export "write-clipboard" (func (param "text" string) (result (result (error string)))))"#,
+        )
+        .replace(r#"$hud "set-label""#, r#"$input "write-clipboard""#);
+    for (gesture, trap) in [(true, false), (false, false), (true, true)] {
+        let source = if trap {
+            source.replace(
+                "i32.const 4 i32.const 512 call $label",
+                "i32.const 4 i32.const 512 call $label unreachable",
+            )
+        } else {
+            source.clone()
+        };
+        let (mut instance, _ticker, budget) = scheduled(&source, 2_000_000);
+        let state = instance.store.data_mut();
+        state.pressed = true;
+        state.controls.begin_text_frame();
+        state.controls.fresh_press = gesture;
+        assert_eq!(
+            instance.run_frame_slice().unwrap(),
+            CallbackOutcome::Suspended
+        );
+        assert!(instance.store.data().controls.clipboard.is_none());
+        next_frame(&mut instance, &budget);
+        instance.store.data_mut().controls.fresh_press = !gesture;
+        assert_eq!(finish(&mut instance, &budget).is_err(), trap);
+        assert_eq!(
+            instance.store.data().controls.clipboard.as_deref(),
+            (gesture && !trap).then_some("ello")
+        );
+    }
+}

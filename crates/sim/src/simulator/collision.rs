@@ -3,10 +3,11 @@ use crate::{
     WorldQueryError,
 };
 
-use super::{AxisCollisions, COLLISION_EPSILON, STEP_HEIGHT};
-
-/// Sneak support extends slightly below the ordinary step height, rounded before translation.
-const SNEAK_SUPPORT_DEPTH: f64 = (STEP_HEIGHT as f32 * 1.01_f32) as f64;
+use super::{
+    AxisCollisions, COLLISION_EPSILON,
+    met_shapes::{MoveShapes, SNEAK_SUPPORT_DEPTH},
+    raising_floor::RaisingFloor,
+};
 
 #[derive(Debug, Clone)]
 pub(super) struct ResolvedMotion {
@@ -18,30 +19,30 @@ pub(super) struct ResolvedMotion {
     pub stepped: bool,
     pub overlapped: bool,
     pub support: Option<[i32; 3]>,
+    /// Blocks around the feet that lift the body once replaced.
+    pub raising_floor: RaisingFloor,
 }
 
 /// Resolves terrain clipping, or translates directly when collision is bypassed.
 ///
-/// `can_step` lets the mover climb ledges without first landing on something this tick.
-pub(super) fn resolve_motion(
-    world: &impl CollisionWorld,
+/// `can_step` lets the mover climb ledges of up to `step_height` without first landing on
+/// something this tick.
+pub(super) fn resolve_motion<W: CollisionWorld>(
+    shapes: &MoveShapes<'_, W>,
     start: Aabb,
     velocity: Vec3,
     can_step: bool,
+    step_height: f64,
     no_clip: bool,
     ejection_limit: f32,
 ) -> Result<ResolvedMotion, WorldQueryError> {
+    let world = shapes.world();
     if no_clip {
         let aabb = start.translated(velocity);
         return Ok(ResolvedMotion {
             aabb,
             resolved: velocity,
-            position: Vec3::new(
-                (aabb.min.x + aabb.max.x) * 0.5,
-                aabb.min.y,
-                (aabb.min.z + aabb.max.z) * 0.5,
-            )
-            .rounded(),
+            position: floor_centre(aabb).rounded(),
             collisions: AxisCollisions::default(),
             identity: WorldCollisionIdentity {
                 registry: world.registry_identity(),
@@ -50,16 +51,17 @@ pub(super) fn resolve_motion(
             stepped: false,
             overlapped: false,
             support: None,
+            raising_floor: RaisingFloor::NONE,
         });
     }
     let ejection_limit = raised_ejection_limit(world, ActorMover::Player, start, ejection_limit);
-    let mut colliders = bounded_collision_boxes(world, start.swept(velocity))?;
-    let mut identity = colliders.identity.clone();
+    let mut colliders = shapes.within(sweep(start, velocity))?;
+    let mut identity = colliders.identity;
     let (mut normal_box, mut normal, overlapped) =
         resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     if overlapped {
-        colliders = bounded_collision_boxes(world, collision_volume(start, velocity))?;
-        identity = identity.merge(&colliders.identity)?;
+        colliders = shapes.within(collision_volume(start, velocity, step_height))?;
+        identity.merge_in_place(&colliders.identity)?;
         (normal_box, normal, _) =
             resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     }
@@ -69,10 +71,16 @@ pub(super) fn resolve_motion(
 
     let (resolved_box, resolved, stepped, support) = if can_step && normal_horizontal_collision {
         if !overlapped {
-            colliders = bounded_collision_boxes(world, collision_volume(start, velocity))?;
-            identity = identity.merge(&colliders.identity)?;
+            colliders = shapes.within(collision_volume(start, velocity, step_height))?;
+            identity.merge_in_place(&colliders.identity)?;
         }
-        let (step_box, step) = resolve_step(start, velocity, &colliders.value, ejection_limit);
+        let (step_box, step) = resolve_step(
+            start,
+            velocity,
+            step_height,
+            &colliders.value,
+            ejection_limit,
+        );
         let step_blocked = colliders
             .value
             .iter()
@@ -85,7 +93,7 @@ pub(super) fn resolve_motion(
                 supporting_block(
                     step_box,
                     &colliders.value,
-                    start.swept(Vec3::new(velocity.x, STEP_HEIGHT, velocity.z)),
+                    start.swept(Vec3::new(velocity.x, step_height, velocity.z)),
                 ),
             )
         } else {
@@ -105,28 +113,31 @@ pub(super) fn resolve_motion(
         )
     };
 
-    Ok(resolved_motion(
-        resolved_box,
-        resolved,
-        velocity,
-        identity,
-        stepped,
-        overlapped,
-        support,
-    ))
+    let raising_floor = RaisingFloor::under(world, resolved_box, &colliders.value);
+    Ok(ResolvedMotion {
+        raising_floor,
+        ..resolved_motion(
+            resolved_box,
+            resolved,
+            velocity,
+            identity,
+            stepped,
+            overlapped,
+            support,
+        )
+    })
 }
 
 /// Resolves clipping for a boat, which never auto-steps.
-pub(super) fn resolve_boat_motion(
-    world: &impl CollisionWorld,
+pub(super) fn resolve_boat_motion<W: CollisionWorld>(
+    shapes: &MoveShapes<'_, W>,
     start: Aabb,
     velocity: Vec3,
     ejection_limit: f32,
 ) -> Result<ResolvedMotion, WorldQueryError> {
-    let ejection_limit = raised_ejection_limit(world, ActorMover::Boat, start, ejection_limit);
-    let query = start.swept(velocity);
-    crate::world::validate_collision_query(query)?;
-    let colliders = world.collision_boxes_for_boat(query)?;
+    let ejection_limit =
+        raised_ejection_limit(shapes.world(), ActorMover::Boat, start, ejection_limit);
+    let colliders = shapes.within(sweep(start, velocity))?;
     let (aabb, resolved, overlapped) =
         resolve_axes_reverse(start, velocity, &colliders.value, ejection_limit);
     let support = supporting_block(aabb, &colliders.value, start.swept(velocity));
@@ -153,6 +164,16 @@ fn raised_ejection_limit(
         .map(|nearby| nearby.max(own))
 }
 
+/// Where a body stands: the centre of its box's lower face, in float precision.
+pub(super) fn floor_centre(body: Aabb) -> Vec3 {
+    let centre = |low: f64, high: f64| f64::from((low as f32 + high as f32) * 0.5);
+    Vec3::new(
+        centre(body.min.x, body.max.x),
+        body.min.y,
+        centre(body.min.z, body.max.z),
+    )
+}
+
 /// Builds the motion result: the box's floor-centre position and the per-axis collisions
 /// between the requested and resolved displacement.
 fn resolved_motion(
@@ -164,11 +185,7 @@ fn resolved_motion(
     overlapped: bool,
     support: Option<[i32; 3]>,
 ) -> ResolvedMotion {
-    let position = Vec3::new(
-        f64::from((aabb.min.x as f32 + aabb.max.x as f32) * 0.5),
-        aabb.min.y,
-        f64::from((aabb.min.z as f32 + aabb.max.z as f32) * 0.5),
-    );
+    let position = floor_centre(aabb);
     ResolvedMotion {
         aabb,
         resolved,
@@ -182,15 +199,26 @@ fn resolved_motion(
         stepped,
         overlapped,
         support,
+        raising_floor: RaisingFloor::NONE,
     }
+}
+
+/// The path of a move, including floors and ceilings it exactly touches.
+///
+/// Adding the velocity can round the moved box onto a surface the unrounded move passes.
+fn sweep(start: Aabb, velocity: Vec3) -> Aabb {
+    let mut path = start.swept(velocity);
+    path.min.y = f64::from((path.min.y as f32).next_down());
+    path.max.y = f64::from((path.max.y as f32).next_up());
+    path
 }
 
 /// Ejection and stepping can carry the box outside its swept path, so shapes gathered from the
 /// sweep alone would miss what it runs into.
-fn collision_volume(start: Aabb, velocity: Vec3) -> Aabb {
+fn collision_volume(start: Aabb, velocity: Vec3, step_height: f64) -> Aabb {
     let mut volume = start.swept(velocity);
     let below = (0.2_f32 + (velocity.y as f32).abs()).max(SNEAK_SUPPORT_DEPTH as f32);
-    let above = STEP_HEIGHT as f32 + (velocity.y as f32).max(0.0);
+    let above = step_height as f32 + (velocity.y as f32).max(0.0);
     volume.min.y = f64::from(start.min.y as f32 - below);
     volume.max.y = f64::from(start.max.y as f32 + above);
     volume
@@ -224,14 +252,14 @@ pub(super) fn has_collision(
 ///
 /// Only the move request shrinks. The retained velocity keeps each axis until its clip
 /// reaches zero.
-pub(super) fn guard_sneak_edge(
-    world: &impl CollisionWorld,
+pub(super) fn guard_sneak_edge<W: CollisionWorld>(
+    shapes: &MoveShapes<'_, W>,
     next: &mut super::PlayerState,
     retained_velocity: &mut Option<Vec3>,
     height: f64,
     identity: &mut WorldCollisionIdentity,
 ) -> Result<(), WorldQueryError> {
-    let (clipped, edge_identity) = clip_sneak_edge(world, next.position, next.velocity, height)?;
+    let (clipped, edge_identity) = clip_sneak_edge(shapes, next.position, next.velocity, height)?;
     let mut retained = retained_velocity.unwrap_or(next.velocity);
     for axis in [0, 2] {
         if (clipped[axis] as f32).abs() <= COLLISION_EPSILON as f32 {
@@ -241,14 +269,14 @@ pub(super) fn guard_sneak_edge(
     *retained_velocity = Some(retained);
     next.velocity = clipped;
     if let Some(edge_identity) = edge_identity {
-        *identity = identity.merge(&edge_identity)?;
+        identity.merge_in_place(&edge_identity)?;
     }
     Ok(())
 }
 
 /// Shortens the horizontal move request until the current pose's box keeps support within a step below.
-fn clip_sneak_edge(
-    world: &impl CollisionWorld,
+fn clip_sneak_edge<W: CollisionWorld>(
+    shapes: &MoveShapes<'_, W>,
     position: Vec3,
     velocity: Vec3,
     height: f64,
@@ -274,11 +302,8 @@ fn clip_sneak_edge(
         while clipped[axis] != 0.0 {
             let mut probe = Vec3::new(0.0, -SNEAK_SUPPORT_DEPTH, 0.0);
             probe[axis] = clipped[axis];
-            let query = bounded_collision_boxes(world, player.translated(probe))?;
-            identity = Some(match identity {
-                None => query.identity,
-                Some(previous) => previous.merge(&query.identity)?,
-            });
+            let query = shapes.within(player.translated(probe))?;
+            WorldCollisionIdentity::accumulate(&mut identity, query.identity)?;
             if !query.value.is_empty() {
                 break;
             }
@@ -286,14 +311,12 @@ fn clip_sneak_edge(
         }
     }
     while clipped.x != 0.0 || clipped.z != 0.0 {
-        let query = bounded_collision_boxes(
-            world,
-            player.translated(Vec3::new(clipped.x, -SNEAK_SUPPORT_DEPTH, clipped.z)),
-        )?;
-        identity = Some(match identity {
-            None => query.identity,
-            Some(previous) => previous.merge(&query.identity)?,
-        });
+        let query = shapes.within(player.translated(Vec3::new(
+            clipped.x,
+            -SNEAK_SUPPORT_DEPTH,
+            clipped.z,
+        )))?;
+        WorldCollisionIdentity::accumulate(&mut identity, query.identity)?;
         if !query.value.is_empty() {
             break;
         }
@@ -342,6 +365,7 @@ fn resolve_axes_reverse(
 fn resolve_step(
     start: Aabb,
     velocity: Vec3,
+    step_height: f64,
     colliders: &[ProvenancedCollider],
     ejection_limit: [f32; 3],
 ) -> (Aabb, Vec3) {
@@ -362,7 +386,7 @@ fn resolve_step(
     for axis in [1, 0, 2] {
         let mut requested = Vec3::ZERO;
         requested[axis] = if axis == 1 {
-            STEP_HEIGHT
+            step_height
         } else {
             velocity[axis]
         };

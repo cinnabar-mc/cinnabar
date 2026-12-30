@@ -223,6 +223,34 @@ fn a_predicted_vehicle_takes_revision_only_when_teleported() {
     );
 }
 
+/// A forced move keeps what it leaves out from the latest streamed pose, refused moves included.
+#[test]
+fn a_forced_move_completes_itself_from_refused_moves() {
+    let (mut store, mut sequence) = harbour(Vec::new());
+    board(&mut store, &mut sequence, &[(PLAYER, ActorLinkType::Rider)]);
+    let feed = LocalVehicleFeed {
+        runtime_id: BOAT as u64,
+        revision: crate::VehicleRevision { pose: 0, motion: 0 },
+        position: [12.0, 5.0, 10.0],
+        yaw: 30.0,
+        velocity: [0.0; 3],
+        render_position: [12.0, 5.0, 10.0],
+        render_yaw: 30.0,
+    };
+    store.sync_local_vehicle(Some(feed));
+    store.apply(1, sequence + 1, boat_move(11.0, false));
+    store.sync_local_vehicle(Some(feed));
+    let ActorEvent::Move(mut forced) = boat_move(0.0, false) else {
+        unreachable!()
+    };
+    (forced.position, forced.yaw) = ([None, None, Some(40.0)], None);
+    forced.force_local_move = true;
+    store.apply(1, sequence + 2, ActorEvent::Move(forced));
+    let received = store.snapshot_by_unique(BOAT).unwrap().last_received_pose();
+    assert_eq!(received.position, [11.0, 5.0, 40.0]);
+    assert_eq!(received.yaw, 45.0);
+}
+
 /// Server moves accepted while the player does not steer restart its prediction when it
 /// steers again, even with no prediction tick in between.
 #[test]
@@ -802,11 +830,7 @@ enum Ride {
     Tick,
 }
 
-/// Seat order across every ordering the riding reviews raised: links that arrive before
-/// their actors, a ride restored on join, a mob linked earlier that appears later, a player
-/// boarding behind a mob, and the driver leaving. Vanilla's 26.30 `ActorLinkSystem::_tick`
-/// applies a tick's links in arrival order, so a rider spawning in its link's tick keeps its
-/// place.
+/// A rider spawning in the same tick as its link keeps its place in the boarding order.
 #[test]
 fn seat_order_follows_vanilla_through_every_boarding_order() {
     use ActorLinkType::{Passenger, Rider};
@@ -1032,4 +1056,78 @@ fn a_locked_local_rider_is_drawn_at_its_frame_facing() {
     store.apply_link(1, sequence, link(PLAYER, ActorLinkType::Remove));
     store.sync_local_player(PLAYER as u64, PLAYER, &feed);
     assert_eq!(facing(&store), None);
+}
+
+/// The client predicts a tamed, saddled horse its rider steers, so the server's ordinary moves of
+/// it wait like a boat's. Any other mount keeps moving with the server.
+#[test]
+fn a_steered_horse_is_predicted_like_a_boat() {
+    use protocol_ids::ActorFlag;
+    let flags = |flags: &[ActorFlag]| {
+        vec![ActorMetadata {
+            key: ActorDataKey::Flags.wire_value(),
+            value: ActorMetadataValue::Flags(
+                flags
+                    .iter()
+                    .fold(0, |word, flag| word | 1 << flag.wire_value()),
+            ),
+        }]
+    };
+    for (identifier, worn, steered) in [
+        (
+            "minecraft:horse",
+            &[ActorFlag::Saddled, ActorFlag::Tamed][..],
+            true,
+        ),
+        (
+            "minecraft:donkey",
+            &[ActorFlag::Saddled, ActorFlag::Tamed],
+            true,
+        ),
+        ("minecraft:horse", &[ActorFlag::Tamed], false),
+        (
+            "minecraft:camel",
+            &[ActorFlag::Saddled, ActorFlag::Tamed],
+            false,
+        ),
+    ] {
+        let mut store = ActorStore::new(1, 0);
+        store.apply(1, 1, spawn(BOAT, entity(identifier), flags(worn)));
+        store.apply(1, 2, spawn(PLAYER, player("Rider"), Vec::new()));
+        store.exclude_remote_state_for(PLAYER as u64);
+        store.apply_link(1, 3, link(PLAYER, ActorLinkType::Rider));
+        assert_eq!(
+            store.local_steered_vehicle().is_some(),
+            steered,
+            "{identifier}"
+        );
+    }
+}
+
+/// A mob the client predicts moves with the effects the server last reported for it.
+#[test]
+fn a_mount_keeps_the_effects_that_change_its_movement() {
+    let (mut store, _) = harbour(Vec::new());
+    let runtime_id = store.snapshot_by_unique(BOAT).unwrap().runtime_id;
+    let mut effect = |id: i32, action, amplifier| {
+        store.apply_effect(&protocol::ActorEffectEvent {
+            dimension: 0,
+            actor_runtime_id: runtime_id,
+            action,
+            effect_id: id,
+            amplifier,
+            particles: false,
+            ambient: false,
+            duration_ticks: 100,
+            tick: 0,
+        });
+        store.get(runtime_id).unwrap().status.movement_effects
+    };
+    use protocol::ActorEffectAction::{Add, Remove, Update};
+    assert_eq!(effect(8, Add, 1).jump_boost, Some(1));
+    assert_eq!(effect(8, Update, 3).jump_boost, Some(3));
+    assert_eq!(effect(24, Add, 0).levitation, Some(0));
+    assert!(effect(27, Add, 0).slow_falling);
+    let left = effect(8, Remove, 0);
+    assert_eq!((left.jump_boost, left.levitation), (None, Some(0)));
 }

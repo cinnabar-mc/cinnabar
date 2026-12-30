@@ -44,6 +44,7 @@ fn pixels(device: &RenderDevice, queue: &RenderQueue, mode: MaskDepth, paired: b
             dimension: TextureDimension::D2,
             format,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     };
@@ -108,7 +109,7 @@ fn pixels(device: &RenderDevice, queue: &RenderQueue, mode: MaskDepth, paired: b
             Key {
                 actor: ActorPipelineKey {
                     msaa: Msaa::Off,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     material: assets::EntityRenderMaterial::Default as u32,
                     raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                 },

@@ -110,7 +110,10 @@ fn runtime_publishes_session_identity_and_routes_fifo_equipment_once() {
     let drained = publish_equipment_identity(&mut player_runtime, &mut runtime, 7, 42).unwrap();
     assert_eq!(
         drained,
-        vec![EquipmentIngress::CommitOnly { fifo_sequence: 10 }]
+        vec![EquipmentIngress::CommitOnly {
+            fifo_sequence: 10,
+            changed: true,
+        }]
     );
     assert_eq!(
         runtime
@@ -160,7 +163,10 @@ fn session_replacement_clears_published_identity_and_local_selection() {
             },
         )
         .unwrap(),
-        EquipmentIngress::CommitOnly { fifo_sequence: 1 }
+        EquipmentIngress::CommitOnly {
+            fifo_sequence: 1,
+            changed: true,
+        }
     );
 
     client_runtime::session::begin_session(&mut runtime, &mut player_runtime, 2);
@@ -196,7 +202,7 @@ fn consumed_local_equipment_commits_its_global_fifo_slot() {
         },
     )
     .unwrap();
-    let EquipmentIngress::CommitOnly { fifo_sequence } = ingress else {
+    let EquipmentIngress::CommitOnly { fifo_sequence, .. } = ingress else {
         panic!("local equipment must produce a FIFO commit marker")
     };
 
@@ -293,6 +299,7 @@ fn inventory_ingress_is_retained_while_global_fifo_advances() {
             sequence: FifoSequence::new(1),
             event: WorldEvent::Inventory(InventoryEvent::Authority(InventoryAuthority::Server)),
         },
+        None,
     )
     .unwrap();
     let mut stream = chunk_pipeline::WorldStream::new(WorldBootstrap {

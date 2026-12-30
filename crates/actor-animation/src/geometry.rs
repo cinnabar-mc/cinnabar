@@ -86,6 +86,7 @@ pub(super) fn resolve_binding(
         anim_tick: 0,
         anim_time: None,
         swell_amount: None,
+        frame: None,
         presentation_alpha: None,
         query_history: None,
         life_tick: 0,
@@ -126,16 +127,17 @@ pub(super) fn resolve_binding(
     let controllers = plan.controllers.to_vec();
     let mut motion = MotionState::spawn(actor.body_yaw(), actor.head_yaw());
     motion.horse = super::horse::AnimationState::new(random_seed);
-    let samples_camera_poses = plan.camera;
+    let may_sample_camera = plan.camera;
     let samples_swing_poses = plan.swing;
     // Live camera, swing and authored motion inputs need retained tick endpoints.
-    let motion_sampling = (samples_camera_poses
+    let motion_sampling = (may_sample_camera
         || samples_swing_poses
         || render_frame::sampling::needs_motion_sampling(assets, rig_binding)
         || actor.is_creeper()
         || matches!(actor.kind(), ActorKind::Player { .. }))
     .then(|| layout.motion_plan(assets, rig_binding, geometry_binding, &controllers, &[]));
     Some(ActorRigState {
+        parent_setups: None,
         placement_frame,
         pack: false,
         // The renderer needs the resolved geometry candidate, not only the
@@ -154,6 +156,8 @@ pub(super) fn resolve_binding(
         scale: None,
         held_item_scale: None,
         layer_models: rest_pivots::LayerModels {
+            catalog: layout.plans.identity(),
+            bounds: plan.bounds,
             skeletons: plan.skeletons.iter().cloned().collect(),
             rest_pivots: Arc::clone(&plan.rest_pivots),
         },
@@ -196,7 +200,7 @@ pub(super) fn resolve_binding(
             actor.entity_fact().native_class,
         ),
         samples_render_frames: plan.frames,
-        samples_camera_poses,
+        may_sample_camera,
         presentation_expressions: plan.presentation,
         samples_swing_poses,
         motion_sampling,
@@ -320,6 +324,11 @@ pub(super) fn merged_bones(
     Some(merged)
 }
 
+#[cfg(test)]
+thread_local! {
+    static MERGED_BONE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Position of bone `name` in the skeleton [`resolve_bones`] builds for `geometry`: ancestors'
 /// bones first, each name once, ignoring ASCII case. Reads the catalog in place, so per-frame
 /// lookups allocate nothing.
@@ -328,6 +337,8 @@ pub(crate) fn merged_bone_index(
     geometry: usize,
     name: &str,
 ) -> Option<usize> {
+    #[cfg(test)]
+    MERGED_BONE_LOOKUPS.set(MERGED_BONE_LOOKUPS.get() + 1);
     let parents = assets.geometry_parents();
     let ancestor = |steps: usize| {
         (0..steps).try_fold(geometry, |index, _| parents.get(index).copied().flatten())
@@ -559,6 +570,7 @@ fn reselect_geometry_with_checkpoint(
         anim_tick: 0,
         anim_time: None,
         swell_amount: None,
+        frame: None,
         presentation_alpha: None,
         query_history: None,
         life_tick: 0,
@@ -605,10 +617,10 @@ fn reselect_geometry_with_checkpoint(
     let checkpoint =
         matches!(mode, GeometrySelectionMode::Preview).then(|| GeometryCheckpoint::capture(state));
     state.rig = EntityRigId(rig_id);
-    state.samples_camera_poses = plan.camera;
+    state.may_sample_camera = plan.camera;
     state.presentation_expressions = plan.presentation;
     state.samples_swing_poses = plan.swing;
-    state.motion_sampling = (state.samples_camera_poses
+    state.motion_sampling = (state.may_sample_camera
         || state.samples_swing_poses
         || render_frame::sampling::needs_motion_sampling(assets, state.rig_binding)
         || actor.is_creeper()

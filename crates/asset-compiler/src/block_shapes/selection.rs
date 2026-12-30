@@ -53,8 +53,7 @@ pub(super) fn shape(record: &RegistryRecord, shapes: ShapeTraits) -> Option<Shap
         max[1] = 1.0;
         return Some(ShapeBox::new(min, max));
     }
-    // EndGatewayBlock inherits the native unit visual AABB and mayPick=true,
-    // independently of its empty End-dimension movement collision shapes.
+    // An end gateway is selectable as a full cube even where it has no movement collision.
     if shapes.intersects(ShapeTraits::VISUAL_UNIT | ShapeTraits::END_GATEWAY) {
         return Some(bounds([0.0; 3], [1.0; 3]));
     }

@@ -131,7 +131,6 @@ fn correct(
                 velocity: None,
             },
             PhysicsCorrectionMode::ReplayIfRetained,
-            None,
             world,
         )
         .unwrap();
@@ -229,7 +228,7 @@ fn missing_terrain_keeps_sending_held_controls() {
 }
 
 /// On the wire the analogue vector is held, while the raw stick and the interaction rotation
-/// follow the device, with or without an aim policy.
+/// follow the device.
 #[test]
 fn missing_terrain_holds_the_analogue_vector_and_not_the_aim() {
     let (input, mut context) = walking(0.0);
@@ -259,9 +258,6 @@ fn missing_terrain_holds_the_analogue_vector_and_not_the_aim() {
         assert_eq!(snapshot.raw_move_vector, [-right, forward]);
         let [pitch, yaw] = snapshot.interact_rotation;
         assert!((pitch - 30.0).abs() < 0.05 && (yaw - 35.0).abs() < 0.05);
-        assert!(ticker.publish_interaction_aim(snapshot.tick, None));
-        let untargeted = *ticker.pending_snapshots().last().unwrap();
-        assert_eq!(untargeted.interact_rotation, [30.0, 35.0]);
     }
 }
 
@@ -491,51 +487,53 @@ fn corrections_keep_a_sprint_the_server_stopped_while_waiting() {
     assert_correction_keeps_posture(&mut physics, 105, &world);
 }
 
-/// A sprint stop stamped before the terrain went missing also ends the sprint held since, so
-/// neither a replayed waiting tick nor a later one reports a new start.
+/// A sprint stop stamped before the terrain went missing also ends the sprint held since. A held
+/// sprint key starts a new one on the stopped tick itself, as the replayed decision reads it.
 #[test]
 fn a_sprint_stop_stamped_before_the_wait_ends_the_held_sprint() {
-    let world = Ground::default();
-    let mut physics = LocalPhysicsController::default();
-    physics.reanchor_network_position([0.5, PLAYER_NETWORK_OFFSET, 0.5], 100, true);
-    let (mut input, mut context) = walking(0.0);
-    input.sprinting = true;
-    context.input.sprint_down = true;
-    for _ in 0..5 {
-        tick(&mut physics, (input, context), &world).unwrap();
-    }
-    world.missing.set(true);
-    for _ in 0..3 {
-        let waited = tick(&mut physics, (input, context), &world).unwrap();
-        assert!(waited.processed.sprinting);
-    }
-    let stopped = client_world::MovementFlagUpdate {
-        sprinting: Some(false),
-        ..Default::default()
-    };
-    assert_eq!(physics.apply_server_movement_flags(103, stopped), Some(103));
-    world.missing.set(false);
-    physics.replay_retained_from(103, &world).unwrap();
-    world.missing.set(true);
-    tick(&mut physics, (input, context), &world).unwrap();
-    world.missing.set(false);
-    tick(&mut physics, (input, context), &world).unwrap();
     let start = PlayerInputFlags::START_SPRINTING.bits();
     let edges = start | PlayerInputFlags::STOP_SPRINTING.bits();
-    for (completed, sprinting, edge) in [
-        (104, false, 0),
-        (105, false, 0),
-        (106, false, 0),
-        (107, false, 0),
-        (108, false, 0),
-        (109, false, 0),
-        (110, true, start),
-    ] {
-        let previous = physics.sample_at(completed - 1).unwrap().into();
-        let sample = physics.sample_at(completed).unwrap();
-        assert_eq!(sample.processed.sprinting, sprinting, "tick {completed}");
-        let flags = encoding::input_flags(sample, previous);
-        assert_eq!(flags.bits() & edges, edge, "tick {completed}");
+    for key_held in [false, true] {
+        let world = Ground::default();
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position([0.5, PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+        let (mut input, mut context) = walking(0.0);
+        input.sprinting = true;
+        context.input.sprint_down = true;
+        for _ in 0..5 {
+            tick(&mut physics, (input, context), &world).unwrap();
+            input.sprinting = key_held;
+            context.input.sprint_down = key_held;
+        }
+        world.missing.set(true);
+        for _ in 0..3 {
+            let waited = tick(&mut physics, (input, context), &world).unwrap();
+            assert!(waited.processed.sprinting);
+        }
+        let stopped = client_world::MovementFlagUpdate {
+            sprinting: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(physics.apply_server_movement_flags(103, stopped), Some(103));
+        world.missing.set(false);
+        physics.replay_retained_from(103, &world).unwrap();
+        world.missing.set(true);
+        tick(&mut physics, (input, context), &world).unwrap();
+        world.missing.set(false);
+        tick(&mut physics, (input, context), &world).unwrap();
+        for completed in 104..=110 {
+            let previous = physics.sample_at(completed - 1).unwrap().into();
+            let sample = physics.sample_at(completed).unwrap();
+            let case = format!("key {key_held}, tick {completed}");
+            assert_eq!(sample.processed.sprinting, key_held, "{case}");
+            let expected = if key_held && completed == 104 {
+                start
+            } else {
+                0
+            };
+            let flags = encoding::input_flags(sample, previous);
+            assert_eq!(flags.bits() & edges, expected, "{case}");
+        }
     }
 }
 
@@ -561,7 +559,7 @@ fn corrections_keep_the_sprint_a_respawn_let_go() {
         velocity: None,
     };
     physics
-        .apply_correction(respawn, PhysicsCorrectionMode::Snap, None, &world)
+        .apply_correction(respawn, PhysicsCorrectionMode::Snap, &world)
         .unwrap();
     // The first frame after a snap runs no tick.
     assert!(tick(&mut physics, (input, context), &world).is_none());
@@ -658,6 +656,66 @@ fn a_wait_in_water_keeps_the_controls_unslowed() {
         world.0.missing.set(false);
         let resumed = tick(&mut physics, (input, context), &world).unwrap();
         assert_eq!(resumed.move_vector, [0.0, 1.0], "corrected {corrected}");
+    }
+}
+
+/// Sprints forward on the ground for five ticks, then loads a dimension for `loading` while its
+/// terrain is still missing. Also returns the last sample before the loading.
+fn sprinted_into_loading(
+    loading: Duration,
+) -> (LocalPhysicsController, Ground, PhysicsMovementSample) {
+    let world = Ground::default();
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+    let (mut input, mut context) = walking(0.0);
+    input.sprinting = true;
+    context.input.sprint_down = true;
+    let mut walked = tick(&mut physics, (input, context), &world).unwrap();
+    for _ in 1..5 {
+        walked = tick(&mut physics, (input, context), &world).unwrap();
+    }
+    assert!(walked.processed.sprinting);
+    physics.advance_dimension_wait(
+        loading,
+        0.0,
+        PhysicsSampleContext::default(),
+        sim::CollisionRegistry::new().identity(),
+        &mut NoMovementEffects,
+    );
+    world.missing.set(true);
+    (physics, world, walked)
+}
+
+/// Loading can end before the terrain arrives. The sprint it kept still lasts until the first
+/// tick that reads controls again, which reports the stop.
+#[test]
+fn a_sprint_kept_while_loading_outlasts_the_wait_for_terrain_behind_it() {
+    let stop = PlayerInputFlags::STOP_SPRINTING.bits();
+    let edges = stop | PlayerInputFlags::START_SPRINTING.bits();
+    let (mut physics, world, _) = sprinted_into_loading(Duration::from_millis(50));
+    for (missing, expected) in [(true, 0), (true, 0), (false, stop), (false, 0)] {
+        world.missing.set(missing);
+        let sample = tick(&mut physics, idle(), &world).unwrap();
+        assert_eq!(sample.processed.sprinting, missing, "tick {}", sample.tick);
+        assert_eq!(physics.modes.sprinting(), missing, "tick {}", sample.tick);
+        let flags = encoding::input_flags(&sample, encoding::HeldInput::default());
+        assert_eq!(flags.bits() & edges, expected, "tick {}", sample.tick);
+    }
+}
+
+/// Only a completed tick of loading lets go of the controls it held.
+#[test]
+fn a_loading_frame_without_a_tick_keeps_the_held_controls() {
+    for (loading, released) in [(Duration::ZERO, false), (Duration::from_millis(50), true)] {
+        let (mut physics, world, walked) = sprinted_into_loading(loading);
+        assert_ne!(walked.move_vector, [0.0; 2]);
+        let waited = tick(&mut physics, idle(), &world).unwrap();
+        let expected = if released {
+            [0.0; 2]
+        } else {
+            walked.move_vector
+        };
+        assert_eq!(waited.move_vector, expected, "loading {loading:?}");
     }
 }
 

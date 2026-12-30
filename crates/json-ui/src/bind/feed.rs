@@ -9,8 +9,9 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::bag::Bag;
+use super::data::SharedCollection;
 use super::spec::{Binding, Kind};
-use super::{Binder, CollectionItem, Node, Scope, Src, with_index};
+use super::{Binder, Node, Scope, Src, with_index};
 use crate::predicate::Scalar;
 use crate::tree::{ControlRef, Factory, ResolvedControl};
 
@@ -116,9 +117,12 @@ type Creations<'c> = BTreeMap<&'c ControlRef, Option<Creation>>;
 
 impl<'a> Binder<'a> {
     /// The items a screen fed to this control's named factory.
-    pub(super) fn feed(&self, control: &ResolvedControl) -> Option<&'a [FactoryItem]> {
+    pub(super) fn feed(
+        &self,
+        control: &ResolvedControl,
+    ) -> Option<&'a SharedCollection<FactoryItem>> {
         let name = control.factory.as_ref()?.name.as_deref()?;
-        self.data.factories.get(name).map(AsRef::as_ref)
+        self.data.factories.get(name)
     }
 
     /// One control per fed item, oldest first: a `control_name` template as
@@ -128,12 +132,12 @@ impl<'a> Binder<'a> {
     pub(super) fn expand_feed(
         &mut self,
         control: &ResolvedControl,
-        items: &[FactoryItem],
+        items: &SharedCollection<FactoryItem>,
         scope: &Scope,
     ) -> Vec<Node> {
         let mut nodes = Vec::new();
         let mut siblings = crate::layout::SiblingKeys::default();
-        for item in items {
+        for item in (0..items.len()).filter_map(|index| items.get(index)) {
             if !self.can_create() {
                 break;
             }
@@ -204,6 +208,7 @@ impl<'a> Binder<'a> {
         // The item's property bag is readable throughout the created subtree.
         let mut item_scope = inner;
         item_scope.display_text.clone_from(&item.display_text);
+        item_scope.capture_factory_text(item, factory);
         item_scope.incarnation = Some(super::state::key_hash(
             item_scope.incarnation.unwrap_or(super::state::KEY_ROOT),
             &item
@@ -245,14 +250,11 @@ impl<'a> Binder<'a> {
         let collection = collection_name(control);
         let key = collection.map(|collection| self.collection_key(collection, scope));
         let data = self.data;
-        let supplied: Option<&[CollectionItem]> = key
-            .as_ref()
-            .and_then(|key| data.collections.get(key))
-            .map(|items| &**items);
+        let supplied = key.as_ref().and_then(|key| data.collections.get(key));
         let roles = match (&node.native.collection_length, supplied) {
             // A bound count takes each instance's role from its supplied item.
-            (Some(length), _) => Roles::bound(length, supplied.unwrap_or_default()),
-            (None, Some(items)) => Roles::supplied(items),
+            (Some(length), _) => Roles::bound(length, supplied),
+            (None, Some(items)) => Roles::supplied(Some(items)),
             (None, None) => Roles::unsupplied(factory, &node.own),
         };
         let mut made = Creations::new();
@@ -367,11 +369,7 @@ impl<'a> Binder<'a> {
         }
         let vars = || {
             let mut vars = factory_scope(scope);
-            vars.extend(
-                extra
-                    .iter()
-                    .map(|(name, value)| (name.clone(), value.clone())),
-            );
+            vars.extend(extra, scope.factory.as_ref());
             vars
         };
         let resolved = self.lib.resolve_shared(reference, &cache_key.1, &vars);
@@ -381,14 +379,21 @@ impl<'a> Binder<'a> {
 }
 
 /// The `$vars` a factory or grid's created controls resolve with.
-pub(crate) fn factory_scope(control: &ResolvedControl) -> BTreeMap<String, Value> {
-    match control.properties.get(crate::resolve::FACTORY_SCOPE) {
+pub(crate) fn factory_scope(control: &ResolvedControl) -> crate::FactoryVars {
+    let values = match control.properties.get(crate::resolve::FACTORY_SCOPE) {
         Some(Value::Object(vars)) => vars
             .iter()
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect(),
         _ => BTreeMap::new(),
-    }
+    };
+    let channels = control
+        .properties
+        .get(crate::resolve::FACTORY_CHANNELS)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    crate::FactoryVars { values, channels }
 }
 
 /// A collection factory's instance count and the role each takes. Counts come from packs
@@ -397,22 +402,22 @@ struct Roles<'a> {
     /// Control ids an array `#collection_length` lists.
     ids: &'a [Value],
     /// Supplied items, whose roles fill in where `ids` has none.
-    items: &'a [CollectionItem],
+    items: Option<&'a SharedCollection>,
     count: usize,
 }
 
 impl<'a> Roles<'a> {
     /// One instance per supplied item.
-    fn supplied(items: &'a [CollectionItem]) -> Self {
+    fn supplied(items: Option<&'a SharedCollection>) -> Self {
         Self {
             ids: &[],
             items,
-            count: items.len(),
+            count: items.map_or(0, SharedCollection::len),
         }
     }
 
     /// One instance per listed control id.
-    fn ids(ids: &'a [Value], items: &'a [CollectionItem]) -> Self {
+    fn ids(ids: &'a [Value], items: Option<&'a SharedCollection>) -> Self {
         Self {
             ids,
             items,
@@ -421,7 +426,7 @@ impl<'a> Roles<'a> {
     }
 
     /// Roles for a bound `#collection_length`: one per control id, or that many instances.
-    fn bound(length: &'a Value, items: &'a [CollectionItem]) -> Self {
+    fn bound(length: &'a Value, items: Option<&'a SharedCollection>) -> Self {
         match length {
             Value::Array(ids) => Self::ids(ids, items),
             other => Self {
@@ -437,23 +442,26 @@ impl<'a> Roles<'a> {
     /// number makes that many only for a `control_name` template.
     fn unsupplied(factory: &Factory, own: &'a Bag) -> Self {
         match own.get("#collection_length") {
-            Some(Scalar::Json(Value::Array(ids))) => Self::ids(ids, &[]),
+            Some(Scalar::Json(Value::Array(ids))) => Self::ids(ids, None),
             Some(length) if factory.control_name.is_some() => Self {
                 ids: &[],
-                items: &[],
+                items: None,
                 count: length.as_number().unwrap_or(0.0).max(0.0) as usize,
             },
-            _ => Self::supplied(&[]),
+            _ => Self::supplied(None),
         }
     }
 
     /// Instances whose role can differ; every later one has none.
     fn listed(&self) -> usize {
-        self.ids.len().max(self.items.len()).min(self.count)
+        self.ids
+            .len()
+            .max(self.items.map_or(0, SharedCollection::len))
+            .min(self.count)
     }
 
     fn get(&self, index: usize) -> Option<&'a str> {
-        let item = self.items.get(index);
+        let item = self.items.and_then(|items| items.get(index));
         self.ids
             .get(index)
             .and_then(Value::as_str)

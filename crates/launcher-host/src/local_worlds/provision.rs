@@ -281,9 +281,14 @@ impl Provisioner {
     }
 
     pub(crate) fn runtime_info(&self) -> RuntimeInfo {
-        if let Some(runtime) = lock(&self.state).runtime.clone() {
-            return runtime;
-        }
+        lock(&self.state)
+            .runtime
+            .clone()
+            .unwrap_or_else(|| self.default_runtime())
+    }
+
+    /// Returns the host's runtime before detection supplies a result.
+    fn default_runtime(&self) -> RuntimeInfo {
         if self.platform.runs_bds() {
             RuntimeInfo::native()
         } else {
@@ -382,11 +387,15 @@ impl Provisioner {
 
     /// The installation state and why the server cannot run, when only Docker is missing.
     pub(crate) fn status(&self) -> (Setup, Option<UnavailableReason>) {
-        let runtime = self.runtime_info();
         let accepted = self.eula_accepted();
-        let (op, done, total, layers, version, last_error, probing) = {
+        // A poll must not report an old verdict after the probe has settled.
+        let (runtime, op, done, total, layers, version, last_error, probing) = {
             let state = lock(&self.state);
             (
+                state
+                    .runtime
+                    .clone()
+                    .unwrap_or_else(|| self.default_runtime()),
                 state.op,
                 state.done,
                 state.total,
@@ -430,6 +439,23 @@ impl Provisioner {
             setup.error = Some(error);
         }
         (setup, runtime.unavailable)
+    }
+
+    /// Report only the active transfer, independent of the host's BDS runtime and Docker probe.
+    pub(super) fn active_download(&self) -> Option<Setup> {
+        let state = lock(&self.state);
+        Some(Setup {
+            state: state.op?,
+            version: state.version.clone(),
+            bytes_done: state.done,
+            bytes_total: state.total,
+            layers_done: 0,
+            layers_total: 0,
+            eula_accepted: true,
+            runtime: "unastar".into(),
+            error: None,
+            reason: None,
+        })
     }
 
     /// Reports the step in progress; `None` ends it.

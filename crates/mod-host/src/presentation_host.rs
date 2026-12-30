@@ -2,10 +2,11 @@
 //! published only after a successful callback. The client resolves every mod's output in load order.
 
 use super::{
-    MAX_IMPORT_WRITES, State,
+    State,
     cinnabar::extension::{presentation as wit, render::Rgba},
 };
 use anyhow::{Result, bail};
+use mod_api::presentation::{MAX_DISPLAY_NAME_BYTES, MAX_DISPLAY_NAMES, MAX_PRESENTATION_WRITES};
 use std::{collections::BTreeMap, sync::Arc};
 use ui::mod_presentation::{
     ActorSelector, Annotation, ChatAction, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS, MAX_ITEM_SCALES,
@@ -16,7 +17,8 @@ use ui::mod_presentation::{
 
 // The guest-facing limits in `mod-api` are the ones the shared presentation types enforce.
 const _: () = assert!(
-    mod_api::presentation::MAX_ANNOTATIONS == MAX_ANNOTATIONS
+    MAX_PRESENTATION_WRITES == mod_api::MAX_IMPORT_WRITES
+        && mod_api::presentation::MAX_ANNOTATIONS == MAX_ANNOTATIONS
         && mod_api::presentation::MAX_ANNOTATION_SPANS
             == ui::mod_presentation::MAX_ANNOTATION_SPANS
         && mod_api::presentation::MAX_ANNOTATION_SPAN_BYTES
@@ -42,8 +44,8 @@ const _: () = assert!(
 /// One mod's committed presentation, its callback's staged copy and its write allowance.
 #[derive(Default)]
 pub(super) struct PresentationState {
-    committed: ModPresentation,
-    pending: Option<ModPresentation>,
+    committed: Arc<ModPresentation>,
+    pending: Option<Arc<ModPresentation>>,
     revision: u64,
     writes: u32,
     /// Kept from one completed frame callback to the next. It is local UI, not world presentation.
@@ -74,7 +76,7 @@ impl PresentationState {
     /// Reset through normal publication so consumers observe a fresh revision immediately.
     /// The GUI scale also covers the menus outside a world, so it stays.
     pub fn clear_world(&mut self) {
-        self.pending = Some(ModPresentation::default());
+        self.pending = Some(Arc::default());
         self.commit();
     }
 
@@ -114,25 +116,29 @@ impl PresentationState {
         (&self.committed, self.revision)
     }
 
-    /// The callback's working copy, starting from the committed parameters.
+    /// Clones retained parameters only on the first changed field.
     fn stage(&mut self) -> &mut ModPresentation {
-        self.pending.get_or_insert_with(|| self.committed.clone())
+        Arc::make_mut(
+            self.pending
+                .get_or_insert_with(|| Arc::clone(&self.committed)),
+        )
     }
+}
 
-    /// Compares only the imported field at admission, leaving publication a revision change.
-    fn replace<T: PartialEq>(&mut self, field: fn(&mut ModPresentation) -> &mut T, value: T) {
-        let current = self.pending.as_mut().unwrap_or(&mut self.committed);
-        if *field(current) != value {
-            *field(self.stage()) = value;
+/// Compare before detaching so repeated identical writes keep the revision.
+macro_rules! replace {
+    ($state:expr, $field:ident, $value:ident) => {
+        if $state.pending.as_ref().unwrap_or(&$state.committed).$field != $value {
+            $state.stage().$field = $value;
         }
-    }
+    };
 }
 
 /// Charges one presentation write, then checks hud authority and, when `actor_rows` is set,
 /// players or entities authority.
 fn admit(state: &mut State, actor_rows: bool) -> Result<Result<(), String>> {
     state.presentation.writes += 1;
-    if state.presentation.writes > MAX_IMPORT_WRITES {
+    if state.presentation.writes > mod_api::MAX_IMPORT_WRITES {
         bail!("presentation import budget exhausted");
     }
     Ok(if !state.grants.hud {
@@ -315,12 +321,34 @@ impl wit::Host for State {
         }
         match style.map(nametag_style).transpose() {
             Ok(style) => {
-                self.presentation
-                    .replace(|output| &mut output.nametag_style, style);
+                replace!(self.presentation, nametag_style, style);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
         }
+    }
+
+    fn set_display_names(&mut self, names: Vec<wit::DisplayName>) -> Result<Result<(), String>> {
+        if let Err(error) = admit(self, !names.is_empty())? {
+            return Ok(Err(error));
+        }
+        if names.len() > MAX_DISPLAY_NAMES {
+            return Ok(Err("too many display names".into()));
+        }
+        let mut rows = BTreeMap::new();
+        for name in names {
+            if !ui::mod_presentation::plain_text(&name.text, MAX_DISPLAY_NAME_BYTES)
+                || name.text.trim().is_empty()
+            {
+                return Ok(Err("invalid display name".into()));
+            }
+            if name.runtime_id == 0 || rows.insert(name.runtime_id, Arc::from(name.text)).is_some()
+            {
+                return Ok(Err("display names need distinct nonzero runtime IDs".into()));
+            }
+        }
+        replace!(self.presentation, display_names, rows);
+        Ok(Ok(()))
     }
 
     fn set_annotations(&mut self, rows: Vec<wit::Annotation>) -> Result<Result<(), String>> {
@@ -329,8 +357,7 @@ impl wit::Host for State {
         }
         match annotations(rows) {
             Ok(rows) => {
-                self.presentation
-                    .replace(|output| &mut output.annotations, rows);
+                replace!(self.presentation, annotations, rows);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -344,8 +371,7 @@ impl wit::Host for State {
         }
         match nametag_rules(rules) {
             Ok(rules) => {
-                self.presentation
-                    .replace(|output| &mut output.nametag_rules, rules);
+                replace!(self.presentation, nametag_rules, rules);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -359,8 +385,7 @@ impl wit::Host for State {
         }
         match tint_rules(rows) {
             Ok(rules) => {
-                self.presentation
-                    .replace(|output| &mut output.tint_rules, rules);
+                replace!(self.presentation, tint_rules, rules);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -386,8 +411,7 @@ impl wit::Host for State {
         if let Err(error) = lines.iter().try_for_each(TooltipLine::validate) {
             return Ok(Err(error));
         }
-        self.presentation
-            .replace(|output| &mut output.tooltip_lines, lines);
+        replace!(self.presentation, tooltip_lines, lines);
         Ok(Ok(()))
     }
 
@@ -397,8 +421,7 @@ impl wit::Host for State {
         }
         match item_scales(rows) {
             Ok(scales) => {
-                self.presentation
-                    .replace(|output| &mut output.item_scales, scales);
+                replace!(self.presentation, item_scales, scales);
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(error)),
@@ -434,8 +457,7 @@ impl wit::Host for State {
         if let Err(error) = actions.iter().try_for_each(ChatAction::validate) {
             return Ok(Err(error));
         }
-        self.presentation
-            .replace(|output| &mut output.chat_actions, actions);
+        replace!(self.presentation, chat_actions, actions);
         Ok(Ok(()))
     }
 }

@@ -75,7 +75,7 @@ where
         } else {
             settle("ping", pongs, &mut failed)
         };
-        let pong = pongs
+        let mut pong = pongs
             .into_iter()
             .flatten()
             .find(|pong| pong.address == address)
@@ -83,10 +83,17 @@ where
                 address,
                 ..ServerPing::default()
             });
+        pong.avatar_url = pong
+            .avatar_url
+            .filter(|url| crate::catalog_art::accepts_avatar_url(url));
         publish(shared, |snapshot| {
             let unread = snapshot.pings.get_or_insert_default();
-            unread.retain(|old| old.address != pong.address);
-            unread.push(pong);
+            if let Some(old) = unread.iter_mut().find(|old| old.address == pong.address) {
+                pong.avatar_url = old.avatar_url.take().or(pong.avatar_url);
+                *old = pong;
+            } else {
+                unread.push(pong);
+            }
         });
     }
 }
@@ -159,6 +166,34 @@ mod tests {
             read,
             [("a:1", true, 5), ("b:2", false, 0), ("c:3", false, 0)]
         );
+    }
+
+    #[tokio::test]
+    async fn unread_pings_keep_the_first_accepted_avatar_and_latest_status() {
+        let shared = Mutex::new(Snapshot::default());
+        let targets = targets(&["saved.test"]);
+        let first = "https://example.test/first.png";
+        for url in [
+            Some("http://example.test/invalid"),
+            Some("https:example.test/invalid"),
+            Some(first),
+            Some("https://example.test/new.png"),
+            None,
+        ] {
+            round(&targets, &shared, |address| async move {
+                Ok(vec![ServerPing {
+                    address,
+                    online: url.is_some(),
+                    avatar_url: url.map(str::to_owned),
+                    ..Default::default()
+                }])
+            })
+            .await;
+        }
+        let answers = take(&shared);
+        assert_eq!(answers.len(), 1);
+        assert!(!answers[0].online);
+        assert_eq!(answers[0].avatar_url.as_deref(), Some(first));
     }
 
     #[tokio::test]

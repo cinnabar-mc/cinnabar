@@ -2,14 +2,14 @@
 //! control (keyed by its layout key), ticking its active instances as
 //! vanilla does and keeping the values they write.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::def::{AnimKind, AnimNode};
 use super::fade::{self, Fade};
 use super::paint::{ControlAnims, Motion, NodeAnim};
 use crate::sidecar::TextureSource;
-use transition::Chain;
+use transition::{Chain, artwork_loaded};
 
 /// Floor under a duration when normalizing elapsed time.
 const MIN_DURATION: f32 = 0.01;
@@ -98,6 +98,7 @@ struct Instance {
     reversed: bool,
 }
 
+#[derive(Clone)]
 struct Component {
     anims: Arc<ControlAnims>,
     instances: Vec<Instance>,
@@ -107,19 +108,20 @@ struct Component {
     /// What the last layout took from `layout`.
     placed: LayoutSamples,
     rendered: bool,
-    /// Animations finished so far, wrapping; a paint recorded before one finished is stale.
+    /// Chain completions and changes to held motion or flip-book frames, wrapping.
     turns: u32,
     /// Clock value the component was created at, when set by the caller.
     born: Option<f64>,
     last: f64,
-    /// Whether its fades step as [`fade::stepped`] does: the screen last drawing it holds them.
-    steps_fades: bool,
+    /// Motion cadence for a component held by its last paint, including replay.
+    hud_step_millis: Option<u64>,
     touched: bool,
     destroyed: bool,
     cued: Option<f64>, // The latest transition clock it played.
 }
 
 /// A removed root belongs to one creation clock; a replacement using that root is live again.
+#[derive(Clone)]
 struct DestroyedRoot {
     met: bool,
     clock: Option<String>,
@@ -131,6 +133,8 @@ struct DestroyedRoot {
 /// Retained animation state for the controls a caller paints.
 #[derive(Default)]
 pub struct Animator {
+    /// Zero until a display supplies a cadence.
+    hud_step_millis: u64,
     components: HashMap<String, Component>,
     events: Vec<AnimEvent>,
     /// Button events fired this frame, replayed to components created after them.
@@ -144,6 +148,8 @@ pub struct Animator {
     destroyed_before: usize, // Removed roots when that recording started.
     /// What the last screen's layout sampled, for the paint that follows it.
     laid_out: AnimationRecord,
+    /// Artwork waits that the initial hit positions already used.
+    hit_render_waits: HashSet<String>,
     /// Button events fired so far; any of them may restart a settled animation.
     events_fired: u64,
     /// Samples for a draw that paints nothing, which may keep running without changing it.
@@ -160,7 +166,7 @@ pub struct Animator {
 /// kept removed, and whether a sampled animation was still changing afterwards.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnimationRecord {
-    /// Components whose values the paint drew, and their finished animations when it did.
+    /// Components whose values the paint drew, and their turns when it did.
     sampled: Vec<(Arc<ControlAnims>, u32)>,
     /// Components the paint only ticked, for draws their settled alphas hid.
     ticked: Vec<String>,
@@ -168,11 +174,27 @@ pub struct AnimationRecord {
     playing: bool,
     /// Whether running fades are kept in `fades` instead of making the paint `playing`.
     holds_fades: bool,
+    /// Next HUD sample at which a paint must check pending texture loads again.
+    render_retry: Option<f64>,
     /// Draws whose running fades the paint drew at the alpha each names.
     fades: Vec<Fade>,
+    /// The sheet position actually painted for each time-based sprite.
+    sheets: Vec<SheetSample>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct SheetSample {
+    control: Arc<ControlAnims>,
+    sheet: Arc<crate::sidecar::AsepriteSheet>,
+    origin: [f32; 2],
 }
 
 impl AnimationRecord {
+    /// A fresh paint can observe a texture becoming ready before its scheduled retry.
+    pub fn waits_for_render(&self) -> bool {
+        self.render_retry.is_some()
+    }
+
     /// Whether the next frame may draw differently: a drawn animation changes every frame, which a
     /// `wait` or a fade held by [`Animator::hold_fades`] does not, or its end removed a control the
     /// paint had already drawn.
@@ -226,11 +248,13 @@ impl Animator {
         clocks: Option<&BTreeMap<String, f64>>,
         textures: &dyn TextureSource,
     ) -> LayoutSamples {
+        let waiting = self.hit_render_waits.contains(&anims.key);
         let ready = || {
-            anims
-                .render_texture
-                .as_deref()
-                .is_none_or(|path| textures.texture(path).is_some() && !textures.loading(path))
+            !waiting
+                && anims
+                    .render_texture
+                    .as_deref()
+                    .is_none_or(|path| textures.texture(path).is_some() && !textures.loading(path))
         };
         if anims.graph.flips() && !self.components.contains_key(&anims.key) && !ready() {
             return LayoutSamples::default();
@@ -260,6 +284,15 @@ impl Animator {
     /// Runs `sample` for one screen's layout and keeps what it touches for the paint that
     /// follows: no paint samples a control that draws nothing, yet the screen moves with it.
     pub(crate) fn record_layout(&mut self, sample: impl FnOnce(&mut Self)) {
+        if self
+            .recording
+            .as_ref()
+            .is_some_and(|record| record.holds_fades)
+        {
+            // A caller recording the whole screen already owns both phases.
+            sample(self);
+            return;
+        }
         let mut record = std::mem::take(&mut self.laid_out);
         record.clear();
         record.holds_fades = std::mem::take(&mut self.holds_next);
@@ -320,12 +353,9 @@ impl Animator {
         clocks: Option<&BTreeMap<String, f64>>,
         textures: Option<&dyn TextureSource>,
     ) -> Written {
+        let waiting = self.hit_render_waits.contains(&anims.key);
         self.sample_when(anims, now, clocks, || {
-            anims
-                .render_texture
-                .as_deref()
-                .zip(textures)
-                .is_none_or(|(path, source)| !source.loading(path))
+            !waiting && artwork_loaded(anims, textures)
         })
     }
 
@@ -335,7 +365,7 @@ impl Animator {
         anims: &Arc<ControlAnims>,
         now: f64,
         clocks: Option<&BTreeMap<String, f64>>,
-        loaded: impl Fn() -> bool,
+        loaded: impl FnOnce() -> bool,
     ) -> Written {
         if !anims.graph.valid() {
             return Written::default();
@@ -347,10 +377,11 @@ impl Animator {
             .or(anims.born)
             .or(self.origin);
         self.uses = self.uses.wrapping_add(1);
-        let steps_fades = self
+        let hud_step_millis = self
             .recording
             .as_ref()
-            .is_some_and(|record| record.holds_fades);
+            .is_some_and(|record| record.holds_fades)
+            .then(|| self.motion_step());
         // A re-laid control keeps its instances while its program is the same.
         if let Some(component) = self.components.get_mut(anims.key.as_str())
             && component.born == born
@@ -359,8 +390,13 @@ impl Animator {
             if !Arc::ptr_eq(&component.anims, anims) {
                 component.anims = Arc::clone(anims);
             }
-            component.steps_fades = steps_fades;
-            component.sample(now, &mut self.events, &mut self.destroyed);
+            component.hud_step_millis = hud_step_millis;
+            component.sample(
+                now,
+                !self.fired.is_empty(),
+                &mut self.events,
+                &mut self.destroyed,
+            );
             component.cue(clocks, &mut self.events, &mut self.destroyed);
             if !component.rendered && loaded() {
                 component.render();
@@ -370,7 +406,7 @@ impl Animator {
             return component.written;
         }
         let mut component = Component::new(Arc::clone(anims), born, now);
-        component.steps_fades = steps_fades;
+        component.hud_step_millis = hud_step_millis;
         for event in &self.fired {
             component.fire(event);
         }
@@ -386,7 +422,7 @@ impl Animator {
             component.render();
         }
         component.tick(0.0, &mut self.events, &mut self.destroyed);
-        let written = component.sample(now, &mut self.events, &mut self.destroyed);
+        let written = component.sample(now, false, &mut self.events, &mut self.destroyed);
         note_sample(&mut self.recording, &component, self.quiet);
         self.components.insert(anims.key.clone(), component);
         written
@@ -461,6 +497,7 @@ impl Animator {
             .retain(|_, removed| std::mem::replace(&mut removed.met, false));
         self.fired.clear();
         self.laid_out.clear();
+        self.finish_hit_sample();
         self.holds_next = false;
         self.fade_moved = false;
     }
@@ -474,12 +511,17 @@ impl Animator {
         self.destroyed_before = self.destroyed.len();
     }
 
-    /// Steps the next screen's fades about 60 times a second and lets its paint repeat while they
-    /// paint the same 8-bit alpha; each still starts and ends on time. Call before laying the screen
-    /// out. Only for a caller that paints each draw's opacity unscaled; custom renderers read the
-    /// opacity itself, so their fades still change every frame.
+    /// Enables held HUD paints before layout. Fades compare painted alpha (raw opacity for
+    /// custom renderers), motion shares a presentation cadence and chains still tick every frame.
     pub fn hold_fades(&mut self) {
         self.holds_next = true;
+    }
+
+    /// Starts one recording around a non-retained HUD screen's layout and paint.
+    pub fn record_hud_screen(&mut self) {
+        self.laid_out.clear();
+        self.hold_fades();
+        self.record();
     }
 
     /// Notes that a draw of `anim` painted its colour's `alpha` at `opacity`, or that it draws
@@ -500,9 +542,27 @@ impl Animator {
         if !fades {
             return;
         }
-        match alpha {
-            Some(alpha) => record.fades.push(Fade::new(anim, alpha, opacity)),
-            None => record.stop(),
+        record.fades.push(Fade::new(anim, alpha, opacity));
+    }
+
+    /// Records the UV a replay must still select after accumulating each individual time delta.
+    pub(super) fn note_sheet(
+        &mut self,
+        control: &Arc<ControlAnims>,
+        sheet: &Arc<crate::sidecar::AsepriteSheet>,
+        origin: [f32; 2],
+    ) {
+        if !self.quiet
+            && let Some(record) = self
+                .recording
+                .as_mut()
+                .filter(|r| r.holds_fades && !r.playing)
+        {
+            record.sheets.push(SheetSample {
+                control: Arc::clone(control),
+                sheet: Arc::clone(sheet),
+                origin,
+            });
         }
     }
 
@@ -533,14 +593,16 @@ impl Animator {
     /// The clock value from which a paint recorded as `record` may draw differently: the end of
     /// the earliest `wait` it drew, infinite once settled. None when it already may: a component
     /// it drew is gone, changing or has finished an animation since, one it only ticked is gone
-    /// or waits for its texture, or a root it found destroyed is back. A held fade bounds nothing
-    /// here: only [`Self::replay`] finds the frame its painted alpha changes on.
+    /// or waits for its texture outside the HUD, or a root it found destroyed is back. HUD
+    /// texture waits retry on the motion grid. Held fades and flip-books
+    /// rely on [`Self::replay`] to catch the exact tick their painted alpha or frame changes.
     pub fn holds_until(&self, record: &AnimationRecord) -> Option<f64> {
         let kept = !record.playing
-            && record
-                .ticked
-                .iter()
-                .all(|key| self.components.get(key).is_some_and(|c| !c.held()))
+            && record.ticked.iter().all(|key| {
+                self.components
+                    .get(key)
+                    .is_some_and(|c| record.waits_for_render() || !c.held())
+            })
             && record
                 .met
                 .iter()
@@ -548,13 +610,14 @@ impl Animator {
         if !kept {
             return None;
         }
-        let mut until = f64::INFINITY;
+        let mut until = record.render_retry.unwrap_or(f64::INFINITY);
         for (anims, turns) in &record.sampled {
             let component = self.components.get(&anims.key)?;
-            if component.turns != *turns || component.changing(record.holds_fades) {
+            let end = component.holds_until(record.holds_fades);
+            if component.turns != *turns || end <= component.last {
                 return None;
             }
-            until = until.min(component.holds_until(record.holds_fades));
+            until = until.min(end);
         }
         Some(until)
     }
@@ -566,17 +629,21 @@ impl Animator {
     /// so the paint must run again; sampling the same components again at the same `now` changes
     /// nothing further.
     pub fn replay(&mut self, record: &AnimationRecord, now: f64) -> bool {
+        if record.render_retry.is_some_and(|at| now >= at) {
+            self.fade_moved = false;
+            return false;
+        }
         let destroyed = self.destroyed.len();
         let mut holds = true;
         for (anims, turns) in &record.sampled {
             if let Some(component) = self.components.get_mut(&anims.key) {
-                component.sample(now, &mut self.events, &mut self.destroyed);
+                component.sample(now, false, &mut self.events, &mut self.destroyed);
                 holds &= component.turns == *turns;
             }
         }
         for key in &record.ticked {
             if let Some(component) = self.components.get_mut(key) {
-                component.sample(now, &mut self.events, &mut self.destroyed);
+                component.sample(now, false, &mut self.events, &mut self.destroyed);
             }
         }
         for root in &record.met {
@@ -585,6 +652,14 @@ impl Animator {
             }
         }
         holds &= self.destroyed.len() == destroyed;
+        holds &= record.sheets.iter().all(|sample| {
+            self.components
+                .get(&sample.control.key)
+                .and_then(|component| component.written.aseprite_ms)
+                .is_some_and(|ms| {
+                    super::paint::aseprite_origin(&sample.sheet.frames, ms) == sample.origin
+                })
+        });
         self.fade_moved = holds
             && !record
                 .fades
@@ -638,6 +713,13 @@ fn note_sample(recording: &mut Option<AnimationRecord>, component: &Component, q
     let Some(record) = recording.as_mut().filter(|record| !record.playing) else {
         return;
     };
+    if record.holds_fades && !component.rendered && component.held() {
+        let step = component
+            .hud_step_millis
+            .unwrap_or(Animator::HUD_STEP_MILLIS);
+        let retry = (Animator::hud_step(component.last, step) + 1.0) * step as f64 / 1_000.0;
+        record.render_retry = Some(record.render_retry.map_or(retry, |old| old.min(retry)));
+    }
     if quiet {
         record.ticked.push(component.anims.key.clone());
     } else if component.changing(record.holds_fades) {
@@ -682,7 +764,7 @@ impl Component {
             turns: 0,
             born,
             last: now,
-            steps_fades: false,
+            hud_step_millis: None,
             touched: true,
             destroyed: false,
             cued: None,
@@ -693,14 +775,20 @@ impl Component {
     fn sample(
         &mut self,
         now: f64,
+        event_fired: bool,
         events: &mut Vec<AnimEvent>,
         destroyed: &mut BTreeMap<String, DestroyedRoot>,
     ) -> Written {
         self.touched = true;
         let dt = now - self.last;
         if dt > 0.0 {
-            self.last = now;
-            self.tick(dt, events, destroyed);
+            let previous = std::mem::replace(&mut self.last, now);
+            if event_fired {
+                // A new play or reset can change the first write inside a motion sample.
+                self.tick(dt, events, destroyed);
+            } else {
+                self.advance(previous, dt, events, destroyed);
+            }
         } else if dt < 0.0 {
             self.last = now;
         }
@@ -728,7 +816,7 @@ impl Component {
 
     /// The clock value from which the component may write something else: `last` itself while an
     /// animation plays or awaits its texture, else the end of its earliest `wait`, else never.
-    /// With `fades_hold`, a playing alpha animation counts as writing nothing.
+    /// With `fades_hold`, replay checks the actual writes after ticking.
     fn holds_until(&self, fades_hold: bool) -> f64 {
         if self.destroyed {
             return f64::INFINITY;
@@ -739,12 +827,12 @@ impl Component {
             let instance = &self.instances[index];
             match instance.state {
                 State::Waiting => f64::INFINITY,
-                State::Playing if fades_hold && node.kind == AnimKind::Alpha => f64::INFINITY,
                 State::Playing if node.kind == AnimKind::Wait => {
                     // Each head that reached a shared wait advances it.
                     let heads = self.active.iter().filter(|head| head.node == index).count();
                     self.last + remaining(node, instance.elapsed) / heads as f64
                 }
+                State::Playing | State::WaitRender if fades_hold => f64::INFINITY,
                 State::Playing | State::WaitRender => self.last,
             }
         };
@@ -797,185 +885,10 @@ impl Component {
             _ => {}
         }
     }
-
-    fn tick(
-        &mut self,
-        dt: f64,
-        events: &mut Vec<AnimEvent>,
-        destroyed: &mut BTreeMap<String, DestroyedRoot>,
-    ) {
-        self.tick_each(|_| dt, events, destroyed);
-    }
-
-    /// Advances each active chain by the seconds `dt` gives it.
-    fn tick_each(
-        &mut self,
-        dt: impl Fn(Chain) -> f64,
-        events: &mut Vec<AnimEvent>,
-        destroyed: &mut BTreeMap<String, DestroyedRoot>,
-    ) {
-        if self.destroyed {
-            return;
-        }
-        let mut slot = 0;
-        while slot < self.active.len() {
-            let chain = self.active[slot];
-            let mut index = chain.node;
-            let mut step = dt(chain);
-            let mut links = 0;
-            loop {
-                if self.instances[index].state != State::Playing {
-                    slot += 1;
-                    break;
-                }
-                let Some(leftover) = self.step(index, step) else {
-                    slot += 1;
-                    break;
-                };
-                self.turns = self.turns.wrapping_add(1);
-                let node = &self.anims.graph.nodes[index];
-                if let Some(name) = node.destroy_at_end.clone()
-                    && let Some(key) = self.anims.ancestor_key(&name)
-                {
-                    if let Some(end) = chain.reported_end(node) {
-                        events.push(AnimEvent::End(end));
-                    }
-                    events.push(AnimEvent::Destroy(key.clone()));
-                    destroyed.insert(
-                        key,
-                        DestroyedRoot {
-                            met: true,
-                            clock: self.anims.clock.clone(),
-                            fallback_born: self.anims.born,
-                            born: self.born,
-                        },
-                    );
-                    self.destroyed = true;
-                    return;
-                }
-                match node.next {
-                    Some(next) => {
-                        self.instances[next].elapsed = 0.0;
-                        self.active[slot].node = next;
-                        links += 1;
-                        if links >= MAX_LINKS_PER_TICK {
-                            slot += 1;
-                            break;
-                        }
-                        index = next;
-                        step = leftover;
-                    }
-                    None => {
-                        if let Some(end) = chain.reported_end(node) {
-                            events.push(AnimEvent::End(end));
-                        }
-                        self.active.remove(slot);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    /// Advance one instance by `dt`; `Some(leftover)` once it has finished.
-    fn step(&mut self, index: usize, dt: f64) -> Option<f64> {
-        let node = &self.anims.graph.nodes[index];
-        let has_sprite = self.anims.has_sprite;
-        let rest_alpha = self.anims.rest_alpha;
-        let instance = &mut self.instances[index];
-        let written = &mut self.written;
-        match node.kind {
-            AnimKind::FlipBook => return flip_step(node, instance, written, dt),
-            AnimKind::Aseprite => {
-                instance.accum += dt as f32;
-                written.aseprite_ms = Some((instance.accum * 1000.0) as i32 as i64);
-                return None;
-            }
-            // Sprite animations on a control without a sprite end at once.
-            AnimKind::Clip | AnimKind::Color | AnimKind::Uv if !has_sprite => return Some(dt),
-            _ => {}
-        }
-        instance.elapsed += dt;
-        let finished = remaining(node, instance.elapsed) <= 0.0;
-        let elapsed = if self.steps_fades && node.kind == AnimKind::Alpha {
-            fade::stepped(instance.elapsed, self.last)
-        } else {
-            instance.elapsed
-        };
-        let t = if finished {
-            1.0
-        } else {
-            (elapsed / f64::from(node.duration.max(MIN_DURATION))) as f32
-        };
-        let ease = |channel: usize| node.easing.apply(node.from[channel], node.to[channel], t);
-        match node.kind {
-            AnimKind::Alpha => {
-                let start = if node.scale_from_starting_alpha {
-                    rest_alpha
-                } else {
-                    1.0
-                };
-                written.alpha = Some(ease(0) * start);
-            }
-            AnimKind::Clip => written.clip = Some(ease(0)),
-            AnimKind::Color => written.color = Some([ease(0), ease(1), ease(2), ease(3)]),
-            AnimKind::Uv => written.uv = Some([ease(0), ease(1)]),
-            AnimKind::Offset => written.offset = Some([ease(0), ease(1)]),
-            AnimKind::Size => written.size = Some([ease(0), ease(1)]),
-            _ => {}
-        }
-        self.layout.write(
-            node.kind,
-            LayoutSample::At {
-                node: index,
-                progress: t,
-            },
-        );
-        finished.then(|| (instance.elapsed - f64::from(node.duration.max(0.0))).max(0.0))
-    }
 }
 
-/// Flipbook stepping: at most one frame per tick, the remainder kept.
-fn flip_step(
-    node: &AnimNode,
-    instance: &mut Instance,
-    written: &mut Written,
-    dt: f64,
-) -> Option<f64> {
-    let count = node.frame_count as f32;
-    let next = instance.frame + 1.0;
-    if count <= next && !node.looping {
-        if !node.resettable {
-            return Some(0.0);
-        }
-        instance.state = State::Waiting;
-        return None;
-    }
-    let spf = 1.0 / node.fps.max(MIN_FPS);
-    instance.accum += dt as f32;
-    if spf <= instance.accum {
-        instance.accum -= spf;
-        instance.frame = next;
-        if count <= next {
-            instance.frame = 0.0;
-            if node.reversible {
-                instance.reversed = !instance.reversed;
-            }
-        }
-    }
-    let frame = if instance.reversed {
-        (count - instance.frame) + -1.0
-    } else {
-        instance.frame
-    };
-    written.flip = Some(FlipWrite {
-        frame,
-        count: node.frame_count,
-        vertical: node.vertical,
-    });
-    None
-}
-
+mod preview;
 #[cfg(test)]
 mod tests;
+mod tick;
 mod transition;

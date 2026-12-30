@@ -3,7 +3,9 @@
 use sim::{CollisionWorld, MovementInput, PlayerState, Vec3, WorldQueryError};
 
 use crate::movement::ModeIntent;
-use crate::movement::vehicle::{CorrectedSeat, VehicleCorrection, VehiclePrediction};
+use crate::movement::vehicle::{
+    CorrectedSeat, RiderControls, VehicleCorrection, VehiclePrediction,
+};
 
 /// Where seating moved the rider this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,8 +16,8 @@ pub(super) struct Seated {
     pub delta: [f32; 3],
 }
 
-/// Seats the rider on the boat it steers, predicting the boat's tick, or else on the
-/// mount's streamed seat. Returns where seating moved the rider. A steered boat whose
+/// Seats the rider on the vehicle it steers, predicting the vehicle's tick, or else on the
+/// mount's streamed seat. Returns where seating moved the rider. A steered vehicle whose
 /// terrain is unavailable fails the tick through `tick_error` rather than seating the rider
 /// elsewhere.
 pub(super) fn seat_rider(
@@ -31,9 +33,13 @@ pub(super) fn seat_rider(
         .processed_controls()
         .move_vector
         .map(|axis| axis as f32);
-    // The forward key rows at full power even where a diagonal shortens the move vector.
-    let forward = if forward_down { 1.0 } else { forward };
-    let seat = match vehicle.step(intent.vehicle, [strafe, forward], world) {
+    let controls = RiderControls {
+        move_vector: [strafe, forward],
+        forward_down,
+        yaw: input.yaw_degrees as f32,
+        jump_down: input.jumping,
+    };
+    let seat = match vehicle.step(state.tick, intent.vehicle, controls, world) {
         // The tick retains the predicted seat, so a player replay seats the rider there.
         Ok(Some(seat)) => Some(*intent.ride_seat.insert(seat)),
         Ok(None) => intent.ride_seat,
@@ -100,8 +106,13 @@ impl super::LocalPhysicsController {
         self.vehicle.finish_interpolation();
     }
 
-    /// Forgets the steered boat's prediction; the next steered tick starts a new one. A new
-    /// session's boat, even one with the old ids, starts its own prediction.
+    /// Ends the ride on the steered boat, which goes on from it if the player boards it again.
+    pub(in crate::movement) fn leave_vehicle(&mut self) {
+        self.vehicle.leave();
+    }
+
+    /// Forgets the steered boat's prediction and the boats left before it. A new session's or
+    /// dimension's boat, even one with the old ids, starts its own prediction.
     pub fn end_vehicle_prediction(&mut self) {
         self.vehicle.reset();
     }
@@ -200,12 +211,14 @@ mod tests {
                     width: 1.4,
                     height: 0.455,
                     height_offset: 0.375,
-                },
+                }
+                .into(),
                 position: [0.5, 0.375, 0.5],
                 yaw: 0.0,
                 velocity: [0.0; 3],
                 seat: [0.0; 3],
                 revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                placed_at: 0,
             },
             100,
         );
@@ -235,12 +248,14 @@ mod tests {
                         width: 1.4,
                         height: 0.455,
                         height_offset: 0.375,
-                    },
+                    }
+                    .into(),
                     position: [99.95, 0.375, 0.5],
                     yaw: 0.0,
                     velocity: [0.6, 0.0, 0.0],
                     seat: [0.0, 0.0, 0.0],
                     revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                    placed_at: 0,
                 }),
                 ..ModeIntent::default()
             },
@@ -254,6 +269,164 @@ mod tests {
         );
         assert!(frame.blocked.is_some());
         assert_eq!(physics.network_position().unwrap()[0], 99.95);
+    }
+
+    /// A world whose collisions cannot be read, so every replay in it fails.
+    struct UnreadableGround;
+
+    impl CollisionWorld for UnreadableGround {
+        fn collision_boxes(
+            &self,
+            _query: Aabb,
+        ) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+            Err(WorldQueryError::InvalidBounds)
+        }
+    }
+
+    /// A player standing on [`Ground`] beside a boat, after tick 100.
+    fn beside_a_boat() -> super::super::LocalPhysicsController {
+        let mut physics = super::super::LocalPhysicsController::default();
+        physics.reanchor_network_position([0.5, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+        physics
+    }
+
+    /// Runs `ticks` ticks on foot, or steering the boat when `riding`.
+    fn run(physics: &mut super::super::LocalPhysicsController, riding: bool, ticks: usize) {
+        let on_boat = crate::movement::PhysicsSampleContext {
+            mode_intent: ModeIntent {
+                ride: Some(crate::movement::RideKind::Boat),
+                vehicle: Some(SteeredVehicle {
+                    runtime_id: 7,
+                    unique_id: -7,
+                    body: sim::BoatBody {
+                        width: 1.4,
+                        height: 0.455,
+                        height_offset: 0.375,
+                    }
+                    .into(),
+                    position: [0.5, 0.375, 0.5],
+                    yaw: 0.0,
+                    velocity: [0.0; 3],
+                    seat: [0.0; 3],
+                    revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                    placed_at: 0,
+                }),
+                ..ModeIntent::default()
+            },
+            ..Default::default()
+        };
+        for _ in 0..ticks {
+            let context = if riding { on_boat } else { Default::default() };
+            let frame = physics.advance_with_context(
+                std::time::Duration::from_millis(50),
+                MovementInput::default(),
+                context,
+                &Ground,
+            );
+            assert_eq!(frame.completed_ticks, 1, "{:?}", frame.blocked);
+        }
+    }
+
+    /// Getting on empties the player's history, so a write stamped during the ride changes the
+    /// live player alone. Getting off starts a new one, whose first frame takes older stamps.
+    #[test]
+    fn a_predicted_ride_takes_the_history_of_the_ticks_before_it() {
+        let mut physics = beside_a_boat();
+        run(&mut physics, false, 3);
+        assert!(physics.names_a_frame(102));
+        run(&mut physics, true, 2);
+        assert_eq!(physics.state().unwrap().tick, 105);
+        for tick in 101..=105 {
+            assert!(!physics.names_a_frame(tick), "riding, tick {tick}");
+            assert_eq!(physics.state_after(tick), None, "riding, tick {tick}");
+        }
+        assert_eq!(physics.queue_server_motion([0.0, 0.25, 0.0], 102), None);
+        assert_eq!(physics.state().unwrap().velocity.y, 0.25);
+        assert_eq!(physics.due_rewind(), None);
+        run(&mut physics, false, 3);
+        assert_eq!(physics.oldest_frame(), Some(106));
+        assert_eq!(
+            physics.queue_server_motion([0.0, 0.25, 0.0], 107),
+            Some(107)
+        );
+        assert_eq!(physics.due_rewind(), Some(107));
+        assert_eq!(
+            physics.queue_server_motion([0.0, 0.25, 0.0], 102),
+            Some(106)
+        );
+        assert_eq!(physics.due_rewind(), Some(106));
+    }
+
+    /// A correction no rewind carried before the player got on must not place the player when a
+    /// rewind fails after the ride.
+    #[test]
+    fn a_failed_rewind_after_a_ride_ignores_corrections_from_before_it() {
+        let mut physics = beside_a_boat();
+        run(&mut physics, false, 3);
+        assert!(physics.record_correction(crate::movement::PhysicsAnchor {
+            network_position: [9.5, protocol::PLAYER_NETWORK_OFFSET, 0.5],
+            tick: 102,
+            on_ground: true,
+            velocity: Some([0.0; 3]),
+        }));
+        assert!(physics.latest_position_write().is_some());
+        run(&mut physics, true, 2);
+        run(&mut physics, false, 3);
+        assert_eq!(physics.latest_position_write(), None);
+
+        let mut ticker = crate::movement::MovementTicker::default();
+        ticker.reset(7, 108, physics.network_position().unwrap());
+        ticker.set_source(crate::movement::MovementSource::Physics);
+        assert_eq!(
+            physics.queue_server_motion([0.0, 0.25, 0.0], 107),
+            Some(107)
+        );
+        let live = physics.network_position();
+        let outcome =
+            crate::movement::settle_server_writes(&mut ticker, &mut physics, &UnreadableGround);
+        assert_eq!(outcome, None);
+        assert_eq!(physics.network_position(), live);
+        assert_eq!(physics.state().unwrap().velocity.y, 0.25);
+    }
+
+    /// A correction or rewind stamped before the player got off cannot replay across the ride.
+    #[test]
+    fn no_replay_starts_before_the_end_of_a_predicted_ride() {
+        use super::super::{PhysicsCorrectionError, PhysicsCorrectionMode};
+
+        let mut physics = beside_a_boat();
+        run(&mut physics, false, 3);
+        run(&mut physics, true, 2);
+        run(&mut physics, false, 3);
+        let correct = |physics: &mut super::super::LocalPhysicsController, tick| {
+            physics.apply_correction(
+                crate::movement::PhysicsAnchor {
+                    network_position: [9.5, protocol::PLAYER_NETWORK_OFFSET, 0.5],
+                    tick,
+                    on_ground: true,
+                    velocity: None,
+                },
+                PhysicsCorrectionMode::ReplayIfRetained,
+                &Ground,
+            )
+        };
+        let live = physics.state().cloned();
+        for tick in 101..=105 {
+            let refused = PhysicsCorrectionError::NotRetained { tick };
+            assert_eq!(physics.state_after(tick), None, "tick {tick}");
+            assert_eq!(correct(&mut physics, tick).unwrap_err(), refused);
+            assert_eq!(
+                physics.replay_retained_from(tick, &Ground).unwrap_err(),
+                refused
+            );
+        }
+        assert_eq!(physics.state().cloned(), live);
+        assert_eq!(physics.due_rewind(), None);
+        assert_eq!(
+            correct(&mut physics, 106).unwrap().replayed_samples.len(),
+            2
+        );
+        assert!((physics.network_position().unwrap()[0] - 9.5).abs() < 1.0e-4);
     }
 
     /// [`Ground`] whose terrain past x = 10,000,000.5 is unloaded.
@@ -291,12 +464,14 @@ mod tests {
                         width: 1.4,
                         height: 0.455,
                         height_offset: 0.375,
-                    },
+                    }
+                    .into(),
                     position: [10_000_000.0, 0.375, 0.5],
                     yaw: 0.0,
                     velocity: [0.6, 0.0, 0.0],
                     seat: [0.0, 0.0, 0.0],
                     revision: client_world::VehicleRevision { pose: 1, motion: 0 },
+                    placed_at: 0,
                 }),
                 ..ModeIntent::default()
             },
@@ -325,12 +500,14 @@ mod tests {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [99.0, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.3, 0.0, 0.0],
             seat: [0.0, 0.0, 0.0],
             revision: Default::default(),
+            placed_at: 0,
         };
         let mut committed = false;
         for _ in 0..20 {
@@ -361,27 +538,29 @@ mod tests {
         panic!("the boat never reached the unloaded terrain");
     }
 
-    /// A boat teleported by the server restarts its prediction at the new pose, and its rider
-    /// renders there at once rather than easing across the jump.
+    /// A rider who changes boats renders on the new one at once rather than easing across, while
+    /// a server move of the same boat carries its rider a third of the way.
     #[test]
-    fn a_teleported_boat_s_rider_renders_at_the_new_seat() {
+    fn another_boat_s_rider_renders_at_the_new_seat() {
         let mut physics = super::super::LocalPhysicsController::default();
         physics.reanchor_network_position([0.5, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
-        let boat = |x: f32, pose: u64| SteeredVehicle {
+        let boat = |x: f32, unique_id: i64, pose: u64| SteeredVehicle {
             runtime_id: 7,
-            unique_id: -7,
+            unique_id,
             body: sim::BoatBody {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [x, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
             seat: [0.0, 0.0, 0.0],
             revision: client_world::VehicleRevision { pose, motion: 0 },
+            placed_at: 0,
         };
-        for vehicle in [boat(0.5, 0), boat(0.5, 0), boat(20.5, 1)] {
+        let mut advance = |vehicle| {
             let ride = crate::movement::PhysicsSampleContext {
                 mode_intent: ModeIntent {
                     ride: Some(crate::movement::RideKind::Boat),
@@ -397,10 +576,16 @@ mod tests {
                 &Ground,
             );
             assert_eq!(frame.completed_ticks, 1);
-        }
-        assert_eq!(physics.tick_alpha(), 0.0);
-        let feet = physics.render_feet_position().unwrap();
-        assert!((feet[0] - 20.5).abs() < 0.1, "{feet:?}");
+            assert_eq!(physics.tick_alpha(), 0.0);
+            let seat = physics.state().unwrap().position.x;
+            (seat, physics.render_feet_position().unwrap()[0])
+        };
+        advance(boat(0.5, -7, 0));
+        advance(boat(0.5, -7, 0));
+        let (seat, _) = advance(boat(6.5, -7, 1));
+        assert!((seat - 2.5).abs() < 0.1, "{seat}");
+        let (_, drawn) = advance(boat(20.5, -8, 1));
+        assert!((drawn - 20.5).abs() < 0.1, "{drawn}");
     }
 
     /// [`Ground`] whose terrain beyond x = 100 loads once `loaded` is set.
@@ -425,28 +610,30 @@ mod tests {
         }
     }
 
-    /// A boat teleported into terrain that is still loading restarts at the new pose once its
-    /// tick runs, and its rider renders there rather than easing from the old pose.
+    /// Boarding another boat in terrain that is still loading starts there once its tick runs, and
+    /// the rider renders there rather than easing from the old boat.
     #[test]
-    fn a_teleport_into_loading_terrain_still_restarts_the_rider_at_the_new_seat() {
+    fn a_boat_in_loading_terrain_still_starts_its_rider_at_the_new_seat() {
         let world = LoadingGround {
             loaded: std::cell::Cell::new(false),
         };
         let mut physics = super::super::LocalPhysicsController::default();
         physics.reanchor_network_position([0.5, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
-        let boat = |x: f32, pose: u64| SteeredVehicle {
+        let boat = |x: f32, unique_id: i64, pose: u64| SteeredVehicle {
             runtime_id: 7,
-            unique_id: -7,
+            unique_id,
             body: sim::BoatBody {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [x, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
             seat: [0.0, 0.0, 0.0],
             revision: client_world::VehicleRevision { pose, motion: 0 },
+            placed_at: 0,
         };
         let advance = |physics: &mut super::super::LocalPhysicsController, vehicle| {
             let ride = crate::movement::PhysicsSampleContext {
@@ -465,11 +652,11 @@ mod tests {
             )
         };
         for _ in 0..2 {
-            assert_eq!(advance(&mut physics, boat(0.5, 0)).completed_ticks, 1);
+            assert_eq!(advance(&mut physics, boat(0.5, -7, 0)).completed_ticks, 1);
         }
-        assert!(advance(&mut physics, boat(150.5, 1)).blocked.is_some());
+        assert!(advance(&mut physics, boat(150.5, -8, 0)).blocked.is_some());
         world.loaded.set(true);
-        assert_eq!(advance(&mut physics, boat(150.5, 1)).completed_ticks, 1);
+        assert_eq!(advance(&mut physics, boat(150.5, -8, 0)).completed_ticks, 1);
         assert_eq!(physics.tick_alpha(), 0.0);
         let feet = physics.render_feet_position().unwrap();
         assert!((feet[0] - 150.5).abs() < 0.1, "{feet:?}");
@@ -484,12 +671,14 @@ mod tests {
                 width: 1.4,
                 height: 0.455,
                 height_offset: 0.375,
-            },
+            }
+            .into(),
             position: [0.5, 0.375, 0.5],
             yaw: 0.0,
             velocity: [0.0; 3],
             seat: [0.0, -0.2, 0.0],
             revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+            placed_at: 0,
         };
         let diagonal = MovementInput {
             forward: std::f64::consts::FRAC_1_SQRT_2,
@@ -498,7 +687,12 @@ mod tests {
         };
         let strafe = diagonal.processed_controls().move_vector[0] as f32;
         let expected = VehiclePrediction::default()
-            .step(Some(steered), [strafe, 1.0], &Ground)
+            .step(
+                0,
+                Some(steered),
+                RiderControls::steering([strafe, 1.0]),
+                &Ground,
+            )
             .unwrap();
         let mut intent = ModeIntent {
             vehicle: Some(steered),
@@ -527,12 +721,14 @@ mod tests {
                     width: 1.4,
                     height: 0.455,
                     height_offset: 0.375,
-                },
+                }
+                .into(),
                 position: [0.5, 0.375, 0.5],
                 yaw: 0.0,
                 velocity: [0.0; 3],
                 seat: [0.0, -0.2, 0.0],
                 revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                placed_at: 0,
             }),
             // The streamed seat sampled before the tick, which replay must not reuse.
             ride_seat: Some([9.0, 9.0, 9.0]),

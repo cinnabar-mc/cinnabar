@@ -28,4 +28,4 @@ replace github.com/df-mc/dragonfly => github.com/cinnabar-mc/dragonfly v0.0.0-20
 
 replace github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261222212546-c8bf836f11a7
 
-replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261223052042-bd6f2619f326
+replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261228085802-c1abf8038c34

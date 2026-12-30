@@ -111,6 +111,7 @@ fn atlas(gpu: &Gpu, assets: &assets::RuntimeAssets) -> wgpu::TextureView {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
     });
     gpu.queue.write_texture(
@@ -282,7 +283,10 @@ pub(crate) fn render_at(
             material_shader::BIOME_QUERY_TABLES_BINDING,
             query.as_entire_binding(),
         ),
-        (LIGHTMAP_BINDING, lightmap.as_entire_binding()),
+        (
+            LIGHTMAP_BINDING,
+            wgpu::BindingResource::TextureView(&lightmap),
+        ),
     ]
     .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
     .to_vec();

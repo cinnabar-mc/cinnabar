@@ -386,3 +386,45 @@ fn recovery_output_and_failure_fit_one_reply() {
         Reply::Recovered { .. }
     ));
 }
+
+/// A helper of the client's protocol must send the snapshot fields the client reads, so changing
+/// them needs a new [`HELPER_PROTOCOL`], which refuses a stale helper at its start.
+#[test]
+fn a_helper_protocol_fixes_the_drawing_snapshots_fields() {
+    let fields = |value: serde_json::Value| -> BTreeSet<String> {
+        value.as_object().unwrap().keys().cloned().collect()
+    };
+    let output = crate::presentation::Output::default();
+    assert_eq!(
+        (
+            HELPER_PROTOCOL,
+            fields(serde_json::to_value(output.hidden_visuals).unwrap()),
+            fields(serde_json::to_value(output).unwrap()),
+        ),
+        (
+            10,
+            [
+                "blindness",
+                "darkness",
+                "movement_speed_fov",
+                "nausea",
+                "night_vision",
+            ]
+            .map(String::from)
+            .into(),
+            [
+                "drawing",
+                "fog",
+                "hidden_visuals",
+                "masks",
+                "passes",
+                "primitives",
+                "scene",
+                "time",
+                "weather",
+            ]
+            .map(String::from)
+            .into(),
+        )
+    );
+}

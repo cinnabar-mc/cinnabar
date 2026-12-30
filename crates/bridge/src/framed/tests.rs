@@ -1,7 +1,7 @@
 use bytes::{BufMut, Bytes, BytesMut};
 use tokio_util::codec::{Decoder, Encoder};
 
-use super::{BridgeCodec, validate_frame_length};
+use super::{BridgeCodec, FrameLimits, validate_frame_length};
 use crate::{BridgeError, MAX_FRAME_LEN};
 
 /// Accepted streams use the same kernel-limited buffers as connecting streams.
@@ -38,8 +38,10 @@ async fn queued_connection_writes_in_acceptance_order_while_reading() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let (local, mut peer) = tokio::net::UnixStream::pair().unwrap();
-    let (mut reader, queue) =
-        super::queued(crate::endpoint::PlatformStream::Unix(local), MAX_FRAME_LEN);
+    let (mut reader, queue) = super::queued(
+        crate::endpoint::PlatformStream::Unix(local),
+        FrameLimits::CLIENT,
+    );
     peer.write_all(&wire_frame(&[2])).await.unwrap();
     let session = queue.clone();
     let first = queue.accept(Bytes::from_static(&[3])).await.unwrap();
@@ -66,8 +68,10 @@ async fn send_resolves_only_after_its_frame_is_flushed() {
     use tokio::io::AsyncReadExt;
 
     let (local, mut peer) = tokio::net::UnixStream::pair().unwrap();
-    let (_reader, queue) =
-        super::queued(crate::endpoint::PlatformStream::Unix(local), MAX_FRAME_LEN);
+    let (_reader, queue) = super::queued(
+        crate::endpoint::PlatformStream::Unix(local),
+        FrameLimits::CLIENT,
+    );
     let payload = Bytes::from(vec![7; 4 * 1024 * 1024]);
     let mut send = Box::pin(queue.send(payload.clone()));
     for _ in 0..64 {
@@ -101,8 +105,10 @@ async fn stalled_reader_bounds_accepted_frames() {
     use futures::FutureExt;
 
     let (local, _peer) = tokio::net::UnixStream::pair().unwrap();
-    let (_reader, queue) =
-        super::queued(crate::endpoint::PlatformStream::Unix(local), MAX_FRAME_LEN);
+    let (_reader, queue) = super::queued(
+        crate::endpoint::PlatformStream::Unix(local),
+        FrameLimits::CLIENT,
+    );
     let frame = Bytes::from(vec![7; 64 * 1024]);
     let mut accepted = Vec::new();
     let mut backed_up = false;
@@ -232,6 +238,60 @@ fn encode_rejects_oversized_payload() {
         } if length == MAX_FRAME_LEN + 1 && maximum == MAX_FRAME_LEN
     ));
     assert!(wire.is_empty());
+}
+
+/// Each end reads and writes only what its own direction allows, whatever the other may.
+#[test]
+fn each_direction_keeps_its_own_limit() {
+    let limits = FrameLimits {
+        receive: 4,
+        send: 8,
+    };
+    let mut wire = BytesMut::new();
+    let encode = |length: usize, wire: &mut BytesMut| {
+        BridgeCodec::with_limits(limits).encode(Bytes::from(vec![7; length]), wire)
+    };
+    assert!(matches!(
+        encode(9, &mut wire),
+        Err(BridgeError::FrameTooLarge { maximum: 8, .. })
+    ));
+    encode(5, &mut wire).unwrap();
+    assert!(matches!(
+        BridgeCodec::with_limits(limits).decode(&mut wire),
+        Err(BridgeError::FrameTooLarge { maximum: 4, .. })
+    ));
+}
+
+/// A connection refuses a frame past the limit its caller chose.
+#[tokio::test]
+async fn a_connection_reads_no_more_than_its_caller_allows() {
+    use futures::StreamExt;
+    let wire = [wire_frame(&[7; 4]), wire_frame(&[7; 5])].concat();
+    let limits = FrameLimits {
+        receive: 4,
+        send: 8,
+    };
+    let (mut reader, ..) = super::prepare(&wire[..], tokio::io::sink(), limits);
+    assert_eq!(reader.next().await.unwrap().unwrap().len(), 4);
+    assert!(matches!(
+        reader.next().await,
+        Some(Err(BridgeError::FrameTooLarge {
+            length: 5,
+            maximum: 4
+        }))
+    ));
+}
+
+/// Offline replay stands in for the core, so it may send what the client may only read.
+#[test]
+fn the_core_end_writes_whole_batches_and_reads_client_frames() {
+    let frame = Bytes::from(vec![7; MAX_FRAME_LEN + 1]);
+    let mut wire = BytesMut::new();
+    let codec = || BridgeCodec::with_limits(FrameLimits::CORE);
+    codec().encode(frame.clone(), &mut wire).unwrap();
+    assert!(codec().decode(&mut wire.clone()).is_err());
+    let read = BridgeCodec::with_limits(FrameLimits::CLIENT).decode(&mut wire);
+    assert_eq!(read.unwrap().unwrap().len(), frame.len());
 }
 
 #[test]
@@ -499,4 +559,22 @@ async fn coalesced_frames_keep_their_own_write_times() {
         times[0] < times[1],
         "the second frame was fed after the first: {times:?}"
     );
+}
+
+#[test]
+fn partial_payload_reserves_once_after_validation() {
+    let mut codec = BridgeCodec::new();
+    let mut wire = BytesMut::new();
+    wire.put_u32(128 * 1024);
+    wire.put_u8(1);
+    assert!(codec.decode(&mut wire).unwrap().is_none());
+    assert!(wire.capacity() >= 128 * 1024);
+    let ptr = wire.as_ptr();
+    wire.resize(128 * 1024, 2);
+    assert_eq!(codec.decode(&mut wire).unwrap().unwrap().as_ptr(), ptr);
+    let mut oversized = BytesMut::from(&u32::MAX.to_be_bytes()[..]);
+    oversized.put_u8(1);
+    let capacity = oversized.capacity();
+    assert!(codec.decode(&mut oversized).is_err());
+    assert_eq!(oversized.capacity(), capacity);
 }

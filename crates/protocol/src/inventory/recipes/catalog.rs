@@ -103,6 +103,15 @@ impl RecipeCatalog {
         self.unique_multi_recipe_id(super::screen::MultiRecipe::is_shield)
     }
 
+    /// The advertised network id of one cartography-table multi recipe, absent when ambiguous.
+    #[must_use]
+    pub fn cartography_multi_recipe_id(
+        &self,
+        recipe: super::screen::CartographyMultiRecipe,
+    ) -> Option<u32> {
+        self.unique_multi_recipe_id(|multi| multi.cartography_recipe() == Some(recipe))
+    }
+
     /// Resolves exactly one advertised special recipe without retaining a second ID index.
     fn unique_multi_recipe_id(
         &self,
@@ -127,14 +136,24 @@ impl RecipeCatalog {
             .map(RecipeIdentityHandle::identity)
     }
 
-    /// Resolves one exact eligible name. Cross-tag ambiguity remains unsupported.
-    pub fn resolve_unlock_identifier(&self, name: &str) -> Option<RecipeIdentityHandle> {
-        let identities = &self.storage.as_ref()?.identities;
+    /// All records for this exact name, including tags excluded from recipe discovery.
+    pub(super) fn identities_named(&self, name: &str) -> &[RecipeIdentityHandle] {
+        let Some(storage) = &self.storage else {
+            return &[];
+        };
         let name = name.as_bytes();
-        let start = identities.partition_point(|entry| entry.identity().id_bytes() < name);
-        let mut matches = identities[start..]
+        let start = storage
+            .identities
+            .partition_point(|entry| entry.identity().id_bytes() < name);
+        let tail = &storage.identities[start..];
+        &tail[..tail.partition_point(|entry| entry.identity().id_bytes() == name)]
+    }
+
+    /// A unique eligible record for consumers that need a specific recipe, beyond name membership.
+    pub fn resolve_unlock_identifier(&self, name: &str) -> Option<RecipeIdentityHandle> {
+        let mut matches = self
+            .identities_named(name)
             .iter()
-            .take_while(|entry| entry.identity().id_bytes() == name)
             .filter(|entry| entry.identity().accepts_unlocks());
         let first = matches.next()?;
         matches.next().is_none().then(|| first.clone())

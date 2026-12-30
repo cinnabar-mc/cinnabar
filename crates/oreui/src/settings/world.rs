@@ -10,6 +10,7 @@ use launcher::local_worlds::in_world::{
 };
 use launcher::local_worlds::options::{Control, WorldOption};
 use launcher::local_worlds::world::{Difficulty, Generator};
+use launcher::menu::settings_options::notes::simulation_distance;
 use launcher::menu::{MenuAction, MenuField};
 use ui_engine::engine::screen::PaintError;
 
@@ -98,12 +99,18 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                 value(content, &title, &kind)?;
             }
             Row::Seed => value(content, &title, &world.world.seed.to_string())?,
+            Row::Option(id, ..) if !id.supported_by(world.world.backend) => {}
             // Vanilla offers default permissions only while the default game mode is not adventure.
             Row::Option(WorldOption::PlayerPermissions, ..)
                 if world.world.game_mode == GameMode::Adventure => {}
             Row::Option(id, _, description) => {
                 let description = content.word(description).trim().to_owned();
                 option(content, &world, id, &title, &description)?;
+                if id == WorldOption::SimulationDistance
+                    && let Some(note) = simulation_distance(world.world.options.get(id))
+                {
+                    content.note(&note)?;
+                }
             }
         }
     }

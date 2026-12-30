@@ -4,10 +4,13 @@ use render_scene::{ChunkRenderInstance, ChunkUploadPriority};
 pub(in crate::chunk) mod buffers;
 mod free_ranges;
 mod priority;
+mod reserved_room;
 mod residents;
+mod turns;
 
 pub(in crate::chunk) use free_ranges::FreeRanges;
 pub(in crate::chunk) use priority::UploadView;
+pub(in crate::chunk) use reserved_room::ReservedRoom;
 pub(in crate::chunk) use residents::ResidentAllocations;
 
 /// Storage retained before the first chunk and after an idle arena is released.
@@ -49,6 +52,16 @@ pub(in crate::chunk) struct ArenaLimits {
     pub(in crate::chunk) max_geometry_stream_words: usize,
     pub(in crate::chunk) max_origin_items: usize,
     pub(in crate::chunk) max_biome_words: usize,
+}
+
+impl ArenaLimits {
+    /// Whether even an empty arena on this adapter could hold a section's streams.
+    pub(in crate::chunk) fn can_hold(self, required: GeometryStreamCounts) -> bool {
+        required.cube as usize <= self.max_quad_items
+            && required
+                .layout()
+                .is_some_and(|layout| layout.word_count as usize <= self.max_geometry_stream_words)
+    }
 }
 
 pub(in crate::chunk) fn arena_limits_from_device_limits(
@@ -144,7 +157,7 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) limits: ArenaLimits,
     pub(in crate::chunk) free_quads: FreeRanges,
     pub(in crate::chunk) free_geometry_stream_words: FreeRanges,
-    pub(in crate::chunk) free_origins: Vec<u32>,
+    pub(in crate::chunk) free_origins: FreeOrigins,
     pub(in crate::chunk) free_biomes: FreeRanges,
     pub(in crate::chunk) shared_biome_ranges: SharedBiomeRanges,
     pub(in crate::chunk) allocations: ResidentAllocations,
@@ -157,8 +170,7 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) pending_removals: BTreeSet<Entity>,
     pub(in crate::chunk) retirement_budget: TransparentRetirementBudget,
     pub(in crate::chunk) migration: Option<ArenaMigration>,
-    /// A failed speculative allocation waits until arena storage has been released.
-    pub(in crate::chunk) growth_blocked: bool,
+    pub(in crate::chunk) growth: super::layout::GrowthBackoff,
     /// Advances only when owned ranges become reusable.
     pub(in crate::chunk) release_revision: u64,
     /// The per-quad tint cache, its fallback binding and the allocations awaiting a bake.
@@ -253,6 +265,9 @@ pub(in crate::chunk) struct GpuUpdateFairness {
     pub(in crate::chunk) recover_untracked: bool,
     pub(in crate::chunk) last_tint_identity: Option<ChunkBiomeTintIdentity>,
     pub(in crate::chunk) model_validation: super::upload::model_validation::ModelValidationCache,
+    /// Room the latest section to give up its ranges still has to upload into.
+    pub(in crate::chunk) reserved_room: Option<ReservedRoom>,
+    pub(in crate::chunk) turns: turns::UploadTurns,
     examination_cursor: usize,
     priority_frame: u64,
     priorities: Mutex<priority::GpuUpdatePriorities>,
@@ -273,6 +288,8 @@ impl GpuUpdateFairness {
             recover_untracked: false,
             limit,
             model_validation: Default::default(),
+            reserved_room: None,
+            turns: Default::default(),
             examination_cursor: 0,
             priority_frame: 0,
             priorities: Mutex::default(),
@@ -287,10 +304,12 @@ impl GpuUpdateFairness {
         self.urgent_waiters.contains(&entity)
     }
 
-    /// Examines a priority prefix and a rotating tail, each bounded by the service item ceiling.
+    /// Examines `reserved` and the payload whose turn it is, then a priority prefix and a rotating
+    /// tail, each bounded by the service item ceiling.
     pub(in crate::chunk) fn examination_order<'a>(
         &mut self,
         selected: &'a [Entity],
+        reserved: Option<Entity>,
     ) -> impl Iterator<Item = Entity> + use<'a> {
         let limit = PublicationServiceConfig::DEFAULT.maximum_frame_items;
         let (priority, tail) = selected.split_at(selected.len().min(limit));
@@ -298,10 +317,22 @@ impl GpuUpdateFairness {
         let count = tail.len().min(limit);
         self.examination_cursor = (start + count) % tail.len().max(1);
         let (before, after) = tail.split_at(start);
-        priority
+        let first = [reserved, self.turns.next(selected, reserved)];
+        let others = priority
             .iter()
             .chain(after.iter().chain(before).take(count))
             .copied()
+            .filter(move |&entity| !first.contains(&Some(entity)));
+        first.into_iter().flatten().chain(others)
+    }
+
+    /// Queues for a turn the starved payloads among those a frame stopped before examining.
+    pub(in crate::chunk) fn hold_back(&mut self, unexamined: impl Iterator<Item = Entity>) {
+        for entity in unexamined {
+            if self.wait_age(entity) >= GPU_UPDATE_STARVED_FRAMES {
+                self.turns.wait(entity, None);
+            }
+        }
     }
 
     pub(in crate::chunk) fn finish_frame(
@@ -336,6 +367,7 @@ impl GpuUpdateFairness {
                 self.urgent_waiters.insert(entity);
             }
         }
+        self.turns.finish_frame(&successful, &self.wait_ages);
         self.model_validation.retain_waiters(&self.wait_ages);
     }
 
@@ -346,6 +378,8 @@ impl GpuUpdateFairness {
         self.last_tint_identity = None;
         self.recover_untracked = false;
         self.model_validation = Default::default();
+        self.reserved_room = None;
+        self.turns = Default::default();
         self.examination_cursor = 0;
         self.priority_frame = 0;
         self.priorities = Mutex::default();
@@ -777,30 +811,69 @@ pub(in crate::chunk) fn release_quad_range(
     free.trim_tail(len);
 }
 
+/// Free slots in reuse order, with a reverse index for trimming consecutive free tails.
+#[derive(Default)]
+pub(in crate::chunk) struct FreeOrigins {
+    slots: Vec<u32>,
+    positions: Vec<u32>,
+}
+
+impl FreeOrigins {
+    const LIVE: u32 = u32::MAX;
+
+    /// Counts holes below the high-water mark.
+    pub(in crate::chunk) fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Resets both indices when the arena discards its allocations.
+    pub(in crate::chunk) fn clear(&mut self) {
+        self.slots.clear();
+        self.positions.clear();
+    }
+
+    /// Each trimmed slot costs one swap, regardless of the number of holes.
+    fn release(&mut self, index: u32) {
+        let Some(position) = self.positions.get_mut(index as usize) else {
+            return;
+        };
+        debug_assert_eq!(*position, Self::LIVE);
+        *position = self.slots.len() as u32;
+        self.slots.push(index);
+        while let Some(&position) = self.positions.last()
+            && position != Self::LIVE
+        {
+            self.positions.pop();
+            self.slots.swap_remove(position as usize);
+            if let Some(&moved) = self.slots.get(position as usize) {
+                self.positions[moved as usize] = position;
+            }
+        }
+    }
+}
+
+/// Reuses the most recently released hole before extending the origin buffer.
 pub(in crate::chunk) fn allocate_origin(arena: &mut ChunkGpuArena) -> Option<u32> {
-    if let Some(index) = arena.free_origins.pop() {
+    let free = &mut arena.free_origins;
+    if let Some(index) = free.slots.pop() {
+        free.positions[index as usize] = FreeOrigins::LIVE;
         return Some(index);
     }
     if arena.origin_len >= arena.limits.max_origin_items || arena.origin_len > u32::MAX as usize {
         return None;
     }
     let index = arena.origin_len as u32;
+    free.positions.push(FreeOrigins::LIVE);
     arena.origin_len += 1;
     Some(index)
 }
 
+/// Returns a retired slot and makes blocked growth eligible for retry.
 pub(in crate::chunk) fn release_origin(arena: &mut ChunkGpuArena, index: u32) {
     arena.release_revision = arena.release_revision.wrapping_add(1);
-    arena.growth_blocked = false;
-    arena.free_origins.push(index);
-    while arena.origin_len > 0 {
-        let tail = (arena.origin_len - 1) as u32;
-        let Some(position) = arena.free_origins.iter().position(|free| *free == tail) else {
-            break;
-        };
-        arena.free_origins.swap_remove(position);
-        arena.origin_len -= 1;
-    }
+    arena.growth.speculative_blocked = false;
+    arena.free_origins.release(index);
+    arena.origin_len = arena.free_origins.positions.len();
 }
 
 /// Biome ranges that more than one generation holds, keyed by range start. A generation whose
@@ -847,7 +920,7 @@ pub(in crate::chunk) fn release_completed_transparent_retirements(
         }
         let bytes = retirement.owned_bytes();
         arena.release_revision = arena.release_revision.wrapping_add(1);
-        arena.growth_blocked = false;
+        arena.growth.speculative_blocked = false;
         if let Some((range, capacity)) = retirement.quad {
             release_quad_range(
                 &mut arena.quad_len,

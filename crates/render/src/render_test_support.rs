@@ -98,6 +98,7 @@ pub(crate) fn camera(hdr: bool) -> ExtractedCamera {
         sorted_camera_index_for_target: 0,
         exposure: 1.0,
         hdr,
+        tonemap_in_shader: false,
     }
 }
 
@@ -166,7 +167,7 @@ pub(crate) fn read_buffer(
     readback.slice(..).get_mapped_range().unwrap().to_vec()
 }
 
-/// Reads one RGBA8 texture layer, removing the GPU copy's required row padding.
+/// Returns tightly packed RGBA bytes for either eight-bit texture layout.
 pub(crate) fn read_rgba8_layer(
     device: &RenderDevice,
     queue: &bevy::render::renderer::RenderQueue,
@@ -210,8 +211,14 @@ pub(crate) fn read_rgba8_layer(
         },
     );
     queue.submit([encoder.finish()]);
-    read_buffer(device, queue, &scratch, 0, bytes)
+    let mut pixels: Vec<u8> = read_buffer(device, queue, &scratch, 0, bytes)
         .chunks(row as usize)
         .flat_map(|row| row[..width as usize].iter().copied())
-        .collect()
+        .collect();
+    if texture.format().remove_srgb_suffix() == wgpu::TextureFormat::Bgra8Unorm {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+    }
+    pixels
 }

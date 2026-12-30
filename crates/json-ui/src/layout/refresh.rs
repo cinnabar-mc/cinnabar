@@ -101,6 +101,19 @@ fn update_children(
     changed
 }
 
+/// Marks every sprite in `tree` with its ancestors: only sprites measure or draw by their
+/// texture's metadata. Returns whether `tree` holds one.
+pub(super) fn mark_sprites(tree: &ResolvedControl, dirty: &mut Dirty) -> bool {
+    let mut marked = crate::emit::sprite_texture(tree).is_some();
+    for child in &tree.children {
+        marked |= mark_sprites(child, dirty);
+    }
+    if marked {
+        dirty.changed(std::ptr::from_ref(tree).addr());
+    }
+    marked
+}
+
 /// Remove every address before replacing a child allocation.
 fn mark_subtree(tree: &ResolvedControl, dirty: &mut Dirty) {
     dirty.removed(std::ptr::from_ref(tree).addr());
@@ -117,6 +130,19 @@ mod tests {
     use std::cell::Cell;
 
     struct Metrics(Cell<usize>);
+
+    /// One texture whose size arrives late, counting its reads.
+    struct Sheet {
+        width: Cell<f64>,
+        reads: Cell<usize>,
+    }
+    impl TextureSource for Sheet {
+        fn texture(&self, _: &str) -> Option<TextureMeta> {
+            self.reads.set(self.reads.get() + 1);
+            Some(TextureMeta::plain([self.width.get(), 10.0]))
+        }
+    }
+
     impl TextMeasure for Metrics {
         fn extent(&self, _: &str) -> [f64; 2] {
             self.0.set(self.0.get() + 1);
@@ -150,6 +176,59 @@ mod tests {
             unresolved_base: None,
             factory: None,
         }
+    }
+
+    /// Arriving image sizes must move what depends on them, and measure no text again.
+    #[test]
+    fn forgetting_textures_measures_sprites_but_no_text() {
+        let label = || node("label", "label", json!({"text":"kept"}), vec![]);
+        let sheet = node(
+            "sheet",
+            "image",
+            json!({"texture":"t","size":["default",10],"default_size_scales_to_ratio":true}),
+            vec![],
+        );
+        let row = node(
+            "row",
+            "stack_panel",
+            json!({"orientation":"horizontal","size":["100%c",10]}),
+            vec![sheet, label()],
+        );
+        let texts = node("texts", "panel", json!({"size":[50,50]}), vec![label()]);
+        let root = Box::new(node(
+            "root",
+            "panel",
+            json!({"size":[100,100]}),
+            vec![row, texts],
+        ));
+        let metrics = Metrics(Cell::new(0));
+        let textures = Sheet {
+            width: Cell::new(20.0),
+            reads: Cell::new(0),
+        };
+        let env = LayoutEnv {
+            text: &metrics,
+            textures: &textures,
+        };
+        let (mut cache, state) = (MeasureCache::default(), ViewState::default());
+        let layout = |cache: &mut MeasureCache| {
+            super::super::layout_reusing(&root, [100.0; 2], &env, &state, cache, false).0
+        };
+        let first = layout(&mut cache).nodes;
+        textures.width.set(60.0);
+        assert_eq!(
+            layout(&mut cache).nodes,
+            first,
+            "nothing said the size changed"
+        );
+        let cold = layout(&mut MeasureCache::default()).nodes;
+        assert_ne!(cold, first, "the wider image moves its row");
+        metrics.0.set(0);
+        textures.reads.set(0);
+        cache.forget_textures(&root);
+        assert_eq!(layout(&mut cache).nodes, cold);
+        assert!(textures.reads.get() > 0);
+        assert_eq!(metrics.0.get(), 0, "text sizes do not depend on textures");
     }
 
     #[test]

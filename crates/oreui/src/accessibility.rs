@@ -11,15 +11,14 @@ impl OreUiScreen {
         self.extra_large_ui = settings.extra_large_ui();
     }
 
-    /// Adds one physical GUI pixel per design pixel before the canvas derives rem and text size.
-    pub fn accessibility_metrics(&self, mut metrics: TextMetrics) -> TextMetrics {
-        if self.extra_large_ui {
-            metrics.gui_scale += 1.0;
-            metrics.scale = ui::UiScale::new_display(
-                metrics.gui_scale / (ui::FONT_DESIGN_PIXEL_TEXELS as f32 * metrics.dpi_scale.get()),
-            )
-            .expect("supported GUI scale and DPI produce a valid accessibility scale");
-        }
-        metrics
+    /// Applies the menu floor before Extra Large UI so text and hit regions scale together.
+    pub fn accessibility_metrics(&self, metrics: TextMetrics) -> TextMetrics {
+        let native = metrics.native_gui_scale;
+        let floor = ui::oreui_theme::minimum_gui_scale(native, metrics.dpi_scale.get());
+        let extra = f32::from(u8::from(self.extra_large_ui));
+        let mut menu =
+            TextMetrics::for_gui_scale(metrics.dpi_scale, metrics.gui_scale.max(floor) + extra);
+        menu.native_gui_scale = native + extra;
+        menu
     }
 }

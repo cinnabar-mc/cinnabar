@@ -146,7 +146,7 @@ impl PaintingRoutes {
                 };
                 output
                     .artwork
-                    .insert(submission.input.identity, part.artwork);
+                    .push(submission.input.identity, Some(part.artwork));
                 output.submissions.push(submission);
             }
         }

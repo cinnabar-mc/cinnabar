@@ -21,6 +21,7 @@ use upload::{PendingPage, Progress, UPLOAD_BYTES_PER_FRAME};
 pub(super) const PAGES_PER_FRAME: usize = 4;
 
 pub(super) struct GpuArtworkPage {
+    playback: std::collections::BTreeMap<u32, crate::held_flipbook::Playback>,
     source: TextureKey,
     _texture: Texture,
     pub view: TextureView,
@@ -30,6 +31,14 @@ pub(super) struct GpuArtworkPage {
 }
 
 impl GpuArtworkPage {
+    /// A pending replacement can still draw old pixels, and a reduced upload has different charts.
+    pub(super) fn matches_original(&self, page: &render_model::ActorTexturePage) -> bool {
+        !self.multitexture
+            && self.source.shares_pixels_with(page)
+            && self._texture.width() == u32::from(page.width)
+            && self._texture.height() == u32::from(page.height)
+    }
+
     /// The page's array texture, for single-layer raw views; `None` until it is recreated to
     /// allow them.
     pub fn raw_texture(&self) -> Option<&Texture> {
@@ -114,8 +123,12 @@ impl GpuGlint {
 #[derive(Default)]
 pub(super) struct GpuArtwork {
     identity: Option<([u8; 32], [u8; 32])>,
+    /// Every slot in this immutable table has completed uploading in the current view format.
+    resident: Option<std::sync::Weak<[render_model::ActorTexturePage]>>,
     pub pages: Vec<Option<GpuArtworkPage>>,
-    /// Replacements still writing rows; the slot's previous page draws until one completes.
+    /// New page views or changed material classes need binding before the next draw.
+    pub(super) pages_dirty: bool,
+    /// Replacements still writing rows. Only compatible previous pages can keep drawing.
     pending: Vec<Option<PendingPage>>,
     prewarm_cursor: usize,
     pub glint: GpuGlint,
@@ -124,7 +137,7 @@ pub(super) struct GpuArtwork {
     /// The player-skin counterpart of a page's bindings, which share both glints.
     pub player_bind_group: Option<BindGroup>,
     source_hasher: RandomState,
-    /// Device limits reject the publication until its identity changes.
+    /// Blocks all generic draws until an allocation retry or a new publication.
     rejected: bool,
     /// A demanded page that could not allocate retries after a bounded backoff.
     allocation: gpu_allocation::UploadRetry,
@@ -192,6 +205,15 @@ impl GpuArtwork {
         let raw_views = self.raw_views;
         let identity = (pages.identity, pages.entity_identity);
         let changed = self.identity != Some(identity);
+        if !changed
+            && self
+                .resident
+                .as_ref()
+                .is_some_and(|old| std::ptr::addr_eq(old.as_ptr(), Arc::as_ptr(&pages.pages)))
+        {
+            return true;
+        }
+        self.resident = None;
         if changed {
             self.identity = Some(identity);
             self.rejected = false;
@@ -245,10 +267,16 @@ impl GpuArtwork {
             self.pending.resize_with(pages.pages.len(), || None);
             self.prewarm_cursor = 0;
             for (index, page) in pages.pages.iter().enumerate() {
-                if self.pages[index]
-                    .as_ref()
-                    .is_some_and(|gpu| !gpu.source.contains_layers(page.layers))
-                {
+                if self.pages[index].as_mut().is_some_and(|gpu| {
+                    gpu.playback.iter().any(|(&layer, playback)| {
+                        !playback.matches(
+                            pages.sheet_animation((index + 1) as ActorArtworkPageId, layer),
+                        )
+                    }) || !gpu.source.contains_layers(page.layers)
+                        || (!gpu.source.shares_pixels_with(page)
+                            && pages.requires_current_pixels(index)
+                            && !gpu.source.adopt_pixels(page))
+                }) {
                     self.pages[index] = None;
                     self.released = true;
                 }
@@ -256,6 +284,7 @@ impl GpuArtwork {
                     && gpu.multitexture != page.multitexture
                 {
                     gpu.bind_group = None;
+                    self.pages_dirty = true;
                     gpu.multitexture = page.multitexture;
                 }
                 if let Some(pending) = &mut self.pending[index] {
@@ -271,16 +300,16 @@ impl GpuArtwork {
                 }
             }
         }
-        if self.rejected {
-            return false;
-        }
         if self.allocation.failed() {
             if !self.allocation.take_ready() {
-                return false;
+                return !self.rejected;
             }
+            self.rejected = false;
             self.pages.resize_with(pages.pages.len(), || None);
             self.pending.resize_with(pages.pages.len(), || None);
             self.prewarm_cursor = 0;
+        } else if self.rejected {
+            return false;
         }
         let demanded: Vec<_> = demanded
             .filter_map(|id| usize::from(id).checked_sub(1))
@@ -332,7 +361,10 @@ impl GpuArtwork {
                     (self.released && !self.allocation.failed()).then_some(queue),
                 );
                 self.released = false;
-                return false;
+                // Reassigned slots already lost their stale bindings. Other pages can still draw.
+                self.rejected =
+                    !pages.requires_current_pixels(index) || self.pages.iter().all(Option::is_none);
+                return !self.rejected;
             }
         }
         if demanded
@@ -343,6 +375,16 @@ impl GpuArtwork {
                 self.allocation.record(true, None);
             }
             self.released = false;
+            if self.prewarm_cursor == pages.pages.len()
+                && self.pending.iter().all(Option::is_none)
+                && pages
+                    .pages
+                    .iter()
+                    .enumerate()
+                    .all(|(i, page)| self.page_is_current(i, page))
+            {
+                self.resident = Some(Arc::downgrade(&pages.pages));
+            }
         }
         true
     }
@@ -385,6 +427,7 @@ impl GpuArtwork {
         };
         match upload::continue_page(device, queue, pending, budget) {
             Progress::Done(page) => {
+                self.pages_dirty = true;
                 self.released |= self.pages[index].is_some();
                 self.pages[index] = Some(page);
             }
@@ -392,6 +435,44 @@ impl GpuArtwork {
             Progress::Failed => return self.pages[index].is_some(),
         }
         true
+    }
+
+    /// Advances only visible carried layers after their complete page is resident.
+    pub(super) fn animate_blocks(
+        &mut self,
+        frame: &ActorRenderFrame,
+        clock: render_scene::ChunkAnimationClock,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+    ) {
+        if !frame.artwork.has_sheet_animations() {
+            return;
+        }
+        for (&page, instance) in frame.instance_pages.iter().zip(frame.rig.instances.iter()) {
+            let layer = instance.texture_layer;
+            let Some(animation) = frame.artwork.sheet_animation(page, layer) else {
+                continue;
+            };
+            let index = usize::from(page) - 1;
+            let Some(gpu) = self.pages.get_mut(index).and_then(Option::as_mut) else {
+                continue;
+            };
+            let source = &frame.artwork.pages[index];
+            if !gpu.multitexture && gpu.source.shares_pixels_with(source) {
+                gpu.playback
+                    .entry(layer)
+                    .and_modify(|playback| playback.rebind(animation))
+                    .or_insert_with(|| crate::held_flipbook::Playback::new(animation))
+                    .update(
+                        &gpu._texture,
+                        layer,
+                        (&source.rgba8, [source.width, source.height]),
+                        clock,
+                        device,
+                        queue,
+                    );
+            }
+        }
     }
 
     /// Returns a page once every row is written; demand still uploading draws nothing yet.
@@ -412,6 +493,7 @@ impl GpuArtwork {
 
     /// Glint replacements invalidate bindings without discarding page textures.
     pub fn invalidate_bindings(&mut self) {
+        self.pages_dirty = true;
         self.player_bind_group = None;
         for page in self.pages.iter_mut().flatten() {
             page.bind_group = None;
@@ -475,6 +557,7 @@ fn upload_page(
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8UnormSrgb,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
             view_formats: raw_views.view_formats(),
         })
     })?;
@@ -516,6 +599,7 @@ fn upload_page(
 
 /// Reuses span storage for adjacent opaque instances with equal vertex counts, pages,
 /// materials and layers. Sorted-pass instances retain individual sort positions.
+/// Reports equal-depth dependencies before hand and coverage-only spans split off.
 pub(super) fn draw_spans(
     spans: &mut Vec<ActorDrawSpan>,
     pages: &[ActorArtworkPageId],
@@ -523,8 +607,9 @@ pub(super) fn draw_spans(
     geometry: &[render_model::ActorRigGeometrySpan],
     rasters: &[render_api::render_state::RenderState],
     layers: impl IntoIterator<Item = u8>,
-) {
+) -> bool {
     spans.clear();
+    let mut equal_depth = false;
     let mut last_layer = None;
     for (index, ((page, instance), layer)) in
         pages.iter().copied().zip(instances).zip(layers).enumerate()
@@ -533,6 +618,8 @@ pub(super) fn draw_spans(
             .get(instance.geometry_id as usize)
             .map_or(0, |span| span.vertex_count);
         let raster = crate::actor::material::instance_raster(rasters, instance);
+        equal_depth |=
+            raster.depth.compare == Some(render_api::render_state::CompareFunction::Equal);
         if let Some(span) = spans.last_mut().filter(|span| {
             span.page == page
                 && !super::phase::sorted(instance.material, &raster)
@@ -554,43 +641,7 @@ pub(super) fn draw_spans(
             last_layer = Some(layer);
         }
     }
-}
-
-/// Splits main-pass spans at coverage-only actors; mask preparation retains the complete spans.
-pub(super) fn visible_spans(
-    spans: &[ActorDrawSpan],
-    manifest: &[render_model::ActorDrawManifestEntry],
-    hidden: &[u64],
-    main_count: Option<u32>,
-) -> Vec<ActorDrawSpan> {
-    let mut visible = Vec::with_capacity(spans.len());
-    for span in spans {
-        let mut run = None;
-        for first in span.first..span.first + span.count {
-            if main_count.map_or_else(
-                || hidden.contains(&manifest[first as usize].identity.runtime_id),
-                |count| first >= count,
-            ) {
-                if let Some(first_run) = run.take() {
-                    visible.push(ActorDrawSpan {
-                        first: first_run,
-                        count: first - first_run,
-                        ..*span
-                    });
-                }
-            } else {
-                run.get_or_insert(first);
-            }
-        }
-        if let Some(first) = run {
-            visible.push(ActorDrawSpan {
-                first,
-                count: span.first + span.count - first,
-                ..*span
-            });
-        }
-    }
-    visible
+    equal_depth
 }
 
 #[cfg(test)]

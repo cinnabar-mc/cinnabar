@@ -4,6 +4,28 @@
 
 These are Cinnabar sandbox and API limits. Counts apply per mod unless stated otherwise. Bytes count UTF-8 or encoded data, not characters. Fuel measures guest execution; host imports have separate allowances. Handle errors and spread work across callbacks.
 
+## Container screens
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::MAX_SCREEN_CELLS` | 1024 | Visible slots per snapshot. |
+| `mod_api::MAX_SCREEN_COLLECTION_BYTES` | 256 | Bytes per slot collection name. |
+| `mod_api::MAX_PLAYER_MOD_CALLS` | 1024 | Shared player-mod host calls per callback, including screen reads. |
+
+## Environment
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::MAX_IMPORT_WRITES` | 8 | Shared setter calls per callback. |
+| `mod_api::presentation::MAX_HIDDEN_VISUALS` | 16 | Names per hidden visual list, including duplicates. |
+| `mod_api::presentation::MAX_VISUAL_NAME_BYTES` | 32 | UTF-8 bytes per visual name. |
+
+## Gameplay requests
+
+| Constant | Value | Scope |
+| --- | ---: | --- |
+| `mod_api::MAX_USE_ITEM_CALLS` | 1 | Attempts to call act.use-item per callback, including refusals. |
+
 ## Event handlers
 
 | Constant | Value | Scope |
@@ -25,6 +47,9 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 
 | Constant | Value | Scope |
 | --- | ---: | --- |
+| `mod_api::MAX_HUD_ELEMENT_NAMES` | 32 | Names per named HUD read or replacement. |
+| `mod_api::MAX_HUD_ELEMENT_NAME_BYTES` | 32 | UTF-8 bytes per HUD element name. |
+| `mod_api::MAX_IMPORT_WRITES` | 8 | Shared callback allowance for import writes and named HUD reads. |
 | `mod_host::FRAME_FUEL` | 1000000 | Fuel for one personal-mod frame. |
 | `mod_api::TOTAL_MOD_FRAME_FUEL` | 2000000 | Frame fuel shared by all local mods, including actual world-entry use. |
 | `mod_host::WORLD_ENTRY_FRAME_FUEL` | 4000000 | One frame callback per observed world session, subject to shared admission. |
@@ -37,6 +62,13 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_host::package::MAX_PACKAGE_BYTES` | 16777216 | Indexed directory package bytes. |
 | `mod_host::MAX_LABEL_BYTES` | 256 | Plain label bytes. |
 | `mod_api::MAX_MOD_ID_BYTES` | 128 | Declared stable mod ID bytes. |
+| `mod_api::storage::MAX_DOCUMENT_NAME_BYTES` | 128 | Bytes per document name. |
+| `mod_api::storage::MAX_DOCUMENT_BYTES` | 524288 | Bytes per document. |
+| `mod_api::storage::MAX_DOCUMENTS` | 128 | Documents per mod. |
+| `mod_api::storage::MAX_STORAGE_BYTES` | 8388608 | Total document bytes per mod. |
+| `mod_api::storage::MAX_STORAGE_FILE_BYTES` | 8405640 | Encoded document file bytes including headers. |
+| `mod_api::storage::MAX_STORAGE_REQUESTS` | 8 | Outstanding storage requests per instance. |
+| `mod_api::storage::MAX_STORAGE_CALLS` | 32 | Storage calls including polls per callback. |
 | `mod_api::MAX_SETTINGS_BYTES` | 16384 | Settings JSON bytes. |
 | `mod_api::MAX_PACKET_LINK_BYTES` | 65536 | Bytes of one `packet-link` publication. |
 | `mod_api::files::MAX_PATH_BYTES` | 128 | Bytes per output folder or file path. |
@@ -55,11 +87,15 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 
 | Constant | Value | Scope |
 | --- | ---: | --- |
+| `mod_api::MAX_IMPORT_WRITES` | 8 | Standard import write allowance per callback. |
+| `mod_api::MAX_GAMEPLAY_READS` | 8 | Combined frame, movement, camera pose, projection, perspective and damage shake reads per callback. |
 | `mod_api::MAX_SELECTED_SLOT_READS` | 8 | Selected-slot reads per callback, apart from the player-state read allowance. |
 | `mod_api::MAX_INPUT_BINDINGS_PER_READ` | 16 | Physical binding entries copied per read. |
 | `mod_api::MAX_INPUT_BINDING_WRITES` | 8 | Actions whose player binding changes may await application at once. |
 | `mod_api::MAX_INPUT_BINDINGS` | 128 | Physical binding entries per settings snapshot. |
 | `mod_api::MAX_INPUT_ACTION_BYTES` | 32 | Bytes per stable binding action name. |
+| `mod_api::MAX_CLIPBOARD_BYTES` | 16384 | UTF-8 bytes per clipboard write. |
+| `mod_api::MAX_CLIPBOARD_WRITES` | 1 | Clipboard write attempts per callback, including refusals. |
 | `mod_api::MAX_CONTROL_KEYS` | 64 | Physical keys per held/admitted/pressed list, selection or reservation. Held and admitted lists truncate independently in physical-name order; above the cap, chord resolution can differ from the host gate. |
 | `mod_api::MAX_CONTROL_KEY_BYTES` | 32 | Bytes per physical key name. |
 | `ui::mod_panel::MAX_PANEL_BYTES` | 327680 | Whole personal panel JSON bytes. |
@@ -70,6 +106,9 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `ui::mod_panel::MAX_SURFACE_BINDINGS` | 384 | Scalar surface bindings. |
 | `ui::mod_panel::MAX_SURFACE_PATCH_BYTES` | 65536 | Surface patch bytes. |
 | `mod_api::presentation::MAX_ANNOTATIONS` | 128 | Actor annotations. |
+| `mod_api::presentation::MAX_DISPLAY_NAMES` | 128 | Actor display names. |
+| `mod_api::presentation::MAX_DISPLAY_NAME_BYTES` | 64 | Bytes per display name. |
+| `mod_api::presentation::MAX_PRESENTATION_WRITES` | 8 | Presentation calls per callback. |
 | `mod_api::presentation::MAX_ANNOTATION_SPANS` | 4 | Spans per annotation surface. |
 | `mod_api::presentation::MAX_ANNOTATION_SPAN_BYTES` | 32 | Bytes per annotation span. |
 | `mod_api::presentation::MAX_NAMETAG_RULES` | 128 | Nametag visibility rules. |
@@ -129,16 +168,36 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_OBSERVED_ACTORS` | 64 | Actors of each kind observed per callback, and the largest `read-actors-limited` limit. |
 | `mod_api::OBSERVED_ACTOR_RANGE_BLOCKS` | 128 | Radius of actor observations around the local feet, in blocks. |
 | `mod_api::MAX_OBSERVED_ACTOR_BOXES` | 8 | Boxes per observed actor. |
-| `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life lookup. |
+| `mod_api::MAX_ACTOR_BONE_IDS` | 64 | Runtime IDs per body pose read. |
+| `mod_api::MAX_ACTOR_BONE_NAMES` | 128 | Exact name filters per body pose read. |
+| `mod_api::MAX_ACTOR_BONE_ROWS` | 2048 | Total bones per body pose read. |
+| `mod_api::MAX_ACTOR_BONE_BYTES` | 262144 | Canonical list data bytes per body pose read, input and output together. |
+| `mod_api::MAX_PLAYER_HEADS` | 128 | Runtime IDs per player-head read. |
+| `mod_api::MAX_ACTOR_EFFECTS` | 8 | Visible effects per actor. |
+| `mod_api::MAX_ACTOR_LIFE_READS` | 64 | Actor IDs per life, equipment or effects lookup. |
 | `mod_api::MAX_COMBAT_READ_EVENTS` | 4 | Combat events per incremental read. |
 | `mod_api::MAX_COMBAT_LIFE_READS` | 64 | Event sequences per combat-life lookup. |
 | `mod_api::MAX_FACT_READS` | 128 | Fact reads per callback. |
+| `mod_api::MAX_PLAYER_STATE_READS` | 8 | Shared player-state reads, including denied calls. |
+| `mod_api::MAX_PLAYER_ATTRIBUTES` | 128 | Replicated local attribute rows. |
+| `mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES` | 256 | Bytes per attribute name. |
+| `mod_api::MAX_PLAYER_STATE_NAMES` | 32 | Names per ability or movement list. |
+| `mod_api::MAX_PLAYER_STATE_NAME_BYTES` | 32 | Bytes per ability, movement state or game mode name. |
+| `mod_api::MAX_DISPLAY_READS` | 8 | Display revision, text, boss bar and form reads combined per callback. |
+| `mod_api::MAX_DISPLAY_TEXTS` | 6 | Active HUD text rows. |
+| `mod_api::MAX_DISPLAY_TEXT_BYTES` | 65536 | Bytes per resolved HUD text. |
+| `mod_api::MAX_DISPLAY_BARS` | 8 | Boss bars the HUD draws. |
+| `mod_api::MAX_DISPLAY_BAR_TITLE_BYTES` | 16384 | Bytes per boss bar title. |
+| `mod_api::MAX_OPEN_FORM_BYTES` | 65536 | Bytes of original server form content. |
 | `mod_api::MAX_PLAYER_STATE_EFFECTS` | 32 | Effects per player snapshot. |
 | `mod_api::MAX_ITEM_IDENTIFIER_BYTES` | 128 | Item identifier bytes. |
+| `mod_api::MAX_TERRAIN_CALLS` | 8 | Terrain call attempts per callback. |
+| `mod_api::MAX_TERRAIN_CHANGE_EXTENT` | 128 | Block-change box extent per axis in blocks. |
+| `mod_api::MAX_TERRAIN_CHANGES` | 256 | Block positions per change subscription between successful reads. |
 | `mod_api::MAX_TERRAIN_EXTENT` | 16 | Region extent per axis in blocks. |
 | `mod_api::MAX_TERRAIN_CELLS` | 4096 | Cells per region query. |
-| `mod_api::MAX_TERRAIN_QUERIES` | 4 | Distinct region, block-search, column-list and column subscriptions per frame. |
-| `mod_api::MAX_TERRAIN_DISTANCE` | 128 | Region and block-search distance per axis from the player, in blocks. Column reads have none. |
+| `mod_api::MAX_TERRAIN_QUERIES` | 4 | Distinct region, block-change, block-search, column-list and column subscriptions per frame. |
+| `mod_api::MAX_TERRAIN_DISTANCE` | 128 | Region, block-change and block-search distance per axis from the player, in blocks. Column reads have none. |
 | `mod_api::MAX_TERRAIN_FRAME_CELLS` | 8192 | Changed cells re-sampled per frame across all mods. |
 | `mod_api::MAX_TERRAIN_BOXES` | 4096 | Distinct boxes per region. |
 | `mod_api::MAX_TERRAIN_METADATA_BYTES` | 262144 | Region metadata bytes. |
@@ -171,6 +230,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | --- | ---: | --- |
 | `mod_api::MAX_CAMERA_DELTA_RADIANS` | 0.25 | Accumulated rotation per axis per callback, in radians. |
 | `mod_api::MAX_ENTITY_REACH_BLOCKS` | 6 | Local actor attack reach in blocks. |
+| `mod_api::HOTBAR_SLOT_COUNT` | 9 | Selectable hotbar slots, numbered from zero. |
 | `mod_api::MAX_INVENTORY_REQUESTS` | 4 | Inventory requests per callback. |
 | `mod_api::MAX_RIG_SIDE_BLOCKS` | 2 | Absolute rig side offset in blocks. |
 | `mod_api::MAX_RIG_VERTICAL_BLOCKS` | 2 | Absolute rig vertical offset in blocks. |
@@ -218,7 +278,9 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_MATERIAL_EMISSION` | 16 | Linear emission component. |
 | `mod_api::drawing::MAX_MASKS` | 8 | Retained union masks per owner. |
 | `mod_api::drawing::MAX_MASK_ENTITIES` | 32 | Actors per mask. |
-| `mod_api::drawing::MAX_MASK_VERTICES` | 262144 | Actor vertices per mask, including equipment. |
+| `mod_api::drawing::MAX_MASK_SUBJECTS` | 2 | Named subjects per mask. |
+| `mod_api::drawing::MAX_MASK_SUBJECT_BYTES` | 32 | Bytes per mask subject name. |
+| `mod_api::drawing::MAX_MASK_VERTICES` | 262144 | Vertices per mask, including equipment and first-person draws. |
 | `mod_api::drawing::MAX_MASK_ATTACHMENT_BYTES` | 268435456 | Mask attachment bytes across masks and views. |
 | `mod_api::drawing::MAX_MASK_CALLS` | 64 | Mask calls per callback. |
 | `mod_api::drawing::MAX_MASK_OUTLINE_RADIUS` | 4 | Outline radius in physical pixels. |

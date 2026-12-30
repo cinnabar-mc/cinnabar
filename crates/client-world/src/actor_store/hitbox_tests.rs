@@ -1,4 +1,4 @@
-use protocol_ids::ActorDataKey;
+use protocol_ids::{ActorDataKey, ActorFlag};
 use std::sync::Arc;
 
 use protocol::{ActorEvent, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadataValue};
@@ -8,6 +8,51 @@ use super::{ActorApplyResult, ActorStore, tests::spawn};
 use crate::timing::Presented;
 
 mod budget;
+
+/// Live motion may skip settled interpolation, while pick prediction always executes every step.
+#[test]
+fn settled_ticks_and_restarted_motion_match_predicted_boxes_and_revisions() {
+    let mut store = store_with(0.0, vec![hitbox_compound(&[RAISED])]);
+    store.apply(1, 2, spawn(9, 90));
+    store.set_breathing_liquids(&[(8, false)]);
+    let revision = store.actors.revision(8).unwrap();
+    store.set_breathing_liquids(&[(8, false)]);
+    assert_eq!(store.actors.revision(8), Some(revision));
+    store.set_breathing_liquids(&[(8, true)]);
+    assert_ne!(store.actors.revision(8), Some(revision));
+    for (sequence, height) in [(3, 66.125), (4, 62.875)] {
+        let other = store.actors.revision(9);
+        store.apply(1, sequence, super::tests::network_move(8, height, false));
+        assert_eq!(store.actors.revision(9), other);
+        for ticks in [1, 2, 1, 4] {
+            let before = [8, 9].map(|id| store.actors.revision(id));
+            store.predict_remote_motion(ticks);
+            let predicted = store.pick_pose(8).unwrap();
+            let corners =
+                |(min, max): ([f32; 3], [f32; 3])| [min, max].map(|p| p.map(f32::to_bits));
+            let expected: Vec<_> = store
+                .get(8)
+                .unwrap()
+                .hit_boxes_at_pose(predicted)
+                .map(corners)
+                .collect();
+            store.advance_interpolation_frame(ticks);
+            let live = store.get(8).unwrap();
+            assert_eq!(
+                live.position.map(f32::to_bits),
+                predicted.position.map(f32::to_bits)
+            );
+            assert_eq!(live.hit_boxes().map(corners).collect::<Vec<_>>(), expected);
+            for (id, old) in [8, 9].into_iter().zip(before) {
+                assert_ne!(store.actors.revision(id), old);
+            }
+        }
+        assert_eq!(
+            store.get(8).unwrap().current_native_position()[1].to_bits(),
+            height.to_bits()
+        );
+    }
+}
 
 #[test]
 fn current_and_predicted_custom_boxes_keep_the_exact_network_origin() {
@@ -179,8 +224,15 @@ fn reversed_endpoints_are_normalized_on_each_axis() {
 fn hitbox_updates_append_and_empty_updates_do_not_remove_boxes() {
     let mut store = store_with(0.0, vec![hitbox_compound(&[RAISED])]);
     let snapshot = store.get(8).unwrap().clone();
-    update(&mut store, 2, hitbox_compound(&[RAISED]));
-    assert_eq!(boxes(&store).len(), 2);
+    let lowered = (RAISED.0, RAISED.1, [0.0, -500.0, 1.0]);
+    update(&mut store, 2, hitbox_compound(&[lowered]));
+    assert_boxes_near(
+        &boxes(&store),
+        &[
+            ([9.5, 67.0, 20.5], [10.5, 69.0, 21.5]),
+            ([9.5, -437.0, 20.5], [10.5, -435.0, 21.5]),
+        ],
+    );
     assert_eq!(
         snapshot.hit_boxes().count(),
         1,
@@ -340,6 +392,50 @@ fn pick_boxes_hold_the_completed_pose_while_presented_boxes_trail_it() {
     let feet = actor.interpolated_position(0.5).unwrap();
     let presented: Vec<_> = actor.hit_boxes_at(feet).into_inner().collect();
     assert_boxes_near(&presented, &[([10.5, 67.0, 20.5], [11.5, 69.0, 21.5])]);
+}
+
+#[test]
+fn miniature_boat_keeps_its_selection_box_without_supporting_players() {
+    let float = |key: ActorDataKey, value| ActorMetadata {
+        key: key.wire_value(),
+        value: ActorMetadataValue::Float(value),
+    };
+    let selection = ([-0.3, -0.9, -0.3], [0.3, 0.9, 0.3], [0.0, 0.9 - 0.375, 0.0]);
+    let ActorEvent::Spawn(mut event) = super::tests::entity_spawn(
+        8,
+        80,
+        "minecraft:boat",
+        Arc::from([
+            ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: ActorMetadataValue::Flags(1 << ActorFlag::Invisible.wire_value()),
+            },
+            float(ActorDataKey::Width, 0.6),
+            float(ActorDataKey::Height, 1.8),
+            float(ActorDataKey::Scale, 0.000_001),
+            hitbox_compound(&[selection]),
+        ]),
+    ) else {
+        unreachable!();
+    };
+    event.position = [0.0, 64.375, 0.0];
+    let mut store = ActorStore::new(1, 0);
+    store.apply(1, 1, ActorEvent::Spawn(event));
+    let selected = [([-0.3, 64.0, -0.3], [0.3, 65.8, 0.3])];
+
+    assert_boxes_near(&boxes(&store), &selected);
+    let colliders = store.movement_collider_snapshot(0, 0);
+    assert!(colliders.is_empty(), "{colliders:?}");
+
+    update(&mut store, 2, float(ActorDataKey::Scale, 0.5));
+    let restored = store.movement_collider_snapshot(0, 0);
+    assert_eq!(restored.len(), 1);
+    assert!(restored[0].collidable);
+    assert_boxes_near(
+        &[restored[0].bounds],
+        &[([-0.15, 64.0, -0.15], [0.15, 64.9, 0.15])],
+    );
+    assert_boxes_near(&boxes(&store), &selected);
 }
 
 #[test]

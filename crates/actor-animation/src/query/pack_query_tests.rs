@@ -392,3 +392,124 @@ fn owner_identifiers_match_until_an_argument_is_no_string() {
     };
     assert_eq!(any(&actor, &[pig, player]), 1.0);
 }
+
+#[test]
+fn headgear_reads_any_nonempty_head_stack_and_prefers_local_slots() {
+    let mut context = ActorTickContext::default();
+    let query = |context: &ActorTickContext| read(context, "query.has_head_gear", &[]);
+    for name in [
+        "minecraft:iron_helmet",
+        "minecraft:carved_pumpkin",
+        "minecraft:zombie_head",
+        "pack:crown",
+        "minecraft:stone",
+    ] {
+        context.armor[0] = Some(WornArmor {
+            item: name.into(),
+            fact: Default::default(),
+            dye_rgb: None,
+        });
+        assert_eq!(query(&context), 1.0, "{name}");
+    }
+    context.slot_items = Some(Arc::default());
+    assert_eq!(query(&context), 0.0);
+    context.armor.swap(0, 1);
+    let mut local = SlotItems::default();
+    local.armor[0] = Some("pack:visor".into());
+    context.slot_items = Some(Arc::new(local));
+    assert_eq!(query(&context), 1.0);
+    context.slot_items = None;
+    assert_eq!(query(&context), 0.0);
+    context.armor[0] = Some(WornArmor {
+        item: assets::facts::block::AIR_IDENTIFIER.into(),
+        fact: Default::default(),
+        dye_rgb: None,
+    });
+    assert_eq!(query(&context), 0.0);
+}
+
+#[test]
+fn relative_block_tag_query_uses_the_actor_evaluator() {
+    #[derive(Debug)]
+    struct Blocks;
+    impl crate::ActorBlockTags for Blocks {
+        fn has_tag(&self, position: [i32; 3], tag: &str) -> bool {
+            position == [-1, 1, 3] && tag == "example:hot"
+        }
+    }
+    let blocks: std::sync::Arc<dyn crate::ActorBlockTags> = std::sync::Arc::new(Blocks);
+    let context = ActorTickContext {
+        block_tags: Some(std::sync::Arc::downgrade(&blocks)),
+        ..Default::default()
+    };
+    let query = |tags: &[MolangValue]| {
+        let mut args = [-2.5, -1.0, -0.25].map(MolangValue::Number).to_vec();
+        args.extend_from_slice(tags);
+        read(&context, "query.relative_block_has_any_tag", &args)
+    };
+    assert_eq!(query(&[]), 0.0);
+    let hot = MolangValue::String("example:hot".into());
+    assert_eq!(
+        query(&[MolangValue::String("cold".into()), hot.clone()]),
+        1.0
+    );
+    assert_eq!(query(&[MolangValue::Number(0.0), hot.clone()]), 0.0);
+    drop(blocks);
+    assert_eq!(query(&[hot]), 0.0);
+    assert_eq!(
+        Q::RelativeBlockHasAnyTag.descriptor().handler,
+        MolangQueryHandler::Evaluator
+    );
+}
+
+#[test]
+fn player_queries_read_both_flag_words_and_independent_variant_fields() {
+    let mut actor = crate::tests::actor_with_metadata(HashMap::new());
+    actor.kind = ActorKind::Player {
+        uuid: [0; 16],
+        username: "Fixture".into(),
+    };
+    let context = ActorTickContext::default();
+    for descriptor in assets::MOLANG_QUERY_DESCRIPTORS {
+        let MolangQueryHandler::Flag(bit) = descriptor.handler else {
+            continue;
+        };
+        let (key, value) = if bit < 64 {
+            (ActorDataKey::Flags, ActorMetadataValue::Flags(1 << bit))
+        } else {
+            (
+                ActorDataKey::FlagsTwo,
+                ActorMetadataValue::FlagsExtended(1 << (bit - 64)),
+            )
+        };
+        actor.metadata.insert(key.wire_value(), value);
+        assert_eq!(
+            read_actor(&actor, &context, descriptor.name, &[]),
+            1.0,
+            "{}",
+            descriptor.name
+        );
+        actor.metadata.remove(&key.wire_value());
+        assert_eq!(
+            read_actor(&actor, &context, descriptor.name, &[]),
+            0.0,
+            "{}",
+            descriptor.name
+        );
+    }
+    for (key, value) in [
+        (ActorDataKey::Variant, 21),
+        (ActorDataKey::MarkVariant, 43),
+        (ActorDataKey::SkinID, 65),
+    ] {
+        actor
+            .metadata
+            .insert(key.wire_value(), ActorMetadataValue::Int(value));
+    }
+    assert_eq!(read_actor(&actor, &context, "query.variant", &[]), 21.0);
+    assert_eq!(
+        read_actor(&actor, &context, "query.mark_variant", &[]),
+        43.0
+    );
+    assert_eq!(read_actor(&actor, &context, "query.skin_id", &[]), 65.0);
+}

@@ -32,13 +32,14 @@ impl UiPresentationRuntime {
         }
         state.saved = setup.layout;
         let translate = |key: &str| runtime.translation(key);
+        let footer_metrics = self.screens.oreui.accessibility_metrics(metrics);
         let footer = Footer::begin(
             view,
             preview,
             &mut PaintFrame {
                 layouts: &mut self.text.layouts,
                 font: &self.text.font,
-                metrics,
+                metrics: footer_metrics,
                 solid_page: self.images.solid_texture_page,
                 safe_area: self.safe_area,
                 content,
@@ -63,7 +64,7 @@ impl UiPresentationRuntime {
         )
         .map_err(UiPresentationError::Geometry)?;
         let mut stage_metrics = metrics;
-        stage_metrics.scale = ui::UiScale::new_display(metrics.scale.get() * scale)
+        stage_metrics.scale = ui::UiScale::display_clamped(metrics.scale.get() * scale)
             .map_err(UiPresentationError::Geometry)?;
         stage_metrics.gui_scale *= scale;
         let stage_root = clip(nodes, next, rect(margin, 0., margin + stage[0], height)?);
@@ -91,7 +92,7 @@ impl UiPresentationRuntime {
             &mut PaintFrame {
                 layouts: &mut self.text.layouts,
                 font: &self.text.font,
-                metrics,
+                metrics: footer_metrics,
                 solid_page: self.images.solid_texture_page,
                 safe_area: self.safe_area,
                 content,

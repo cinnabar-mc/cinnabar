@@ -13,29 +13,34 @@ use assets::block_shapes::{
 impl CollisionRegistry {
     /// Projects compiled interaction data into a runtime ID without state interpretation.
     pub fn set_compiled_selection(&mut self, id: u32, shapes: &CompiledBlockShapes) -> bool {
-        let Some(block) = std::sync::Arc::make_mut(&mut self.blocks).get_mut(id) else {
+        let table = std::sync::Arc::make_mut(&mut self.blocks);
+        if !table.contains(id) {
             return false;
-        };
-        block.pick_shapes = shapes
-            .door
-            .is_none()
-            .then(|| shapes.selection.iter().copied().map(box_to_aabb).collect());
+        }
+        let pick = shapes.door.is_none().then(|| {
+            table.intern_shapes(shapes.selection.iter().copied().map(box_to_aabb).collect())
+        });
+        let contextual = table.intern_shapes(
+            shapes
+                .contextual_selection
+                .iter()
+                .copied()
+                .map(box_to_aabb)
+                .collect(),
+        );
+        let block = table.get_mut(id).expect("registered block");
+        block.pick_shapes = pick;
         block.pick_rule = shapes.pick_rule;
         block.actor_facing = shapes.actor_facing;
         block.actor_visual = shapes.actor_visual.map(box_to_aabb);
         block.shape_flags = shapes.flags;
         block.selection_context = shapes.selection_context;
-        block.contextual_selection = shapes
-            .contextual_selection
-            .iter()
-            .copied()
-            .map(box_to_aabb)
-            .collect();
+        block.contextual_selection = contextual;
         block.outline = shapes.outline.map(box_to_aabb);
         block.connected_outline = shapes.connected_outline.map(box_to_aabb);
         block.outline_context = shapes.outline_context;
         self.selection_halo.include(shapes);
-        std::sync::Arc::make_mut(&mut self.shape_state_ids).insert(shapes.state_identity, id);
+        std::sync::Arc::make_mut(&mut self.shape_state_ids).insert(shapes.state_identity, [id; 2]);
         true
     }
 

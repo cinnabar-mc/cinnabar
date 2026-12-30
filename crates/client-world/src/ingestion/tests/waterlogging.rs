@@ -143,6 +143,18 @@ fn source_water_retention_respects_replacements_and_explicit_layer_order() {
             ),
             (
                 water,
+                vec![update(0, fence), update(0, ids.air)],
+                ids.air,
+                ids.air,
+            ),
+            (
+                fence,
+                vec![update(1, water), update(0, ids.air)],
+                ids.air,
+                ids.air,
+            ),
+            (
+                water,
                 vec![update(0, fence), update(0, water), update(0, ids.air)],
                 ids.air,
                 ids.air,

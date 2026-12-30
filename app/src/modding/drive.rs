@@ -1,27 +1,26 @@
 //! Applies extension observations through the shared gameplay and presentation owners.
 
-use super::*;
+use super::{actor_details::FrameActors, *};
 
 /// Native presentation facts and retained observers available to one mod frame.
 #[derive(SystemParam)]
 pub(super) struct ModObservation<'w, 's> {
     pointer: ResMut<'w, super::pointer::Pending>,
+    fresh_press: Option<ResMut<'w, input::FreshPress>>,
     environment: Option<ResMut<'w, crate::environment::ModEnvironment>>,
     action_filter: Local<'s, semantic_input::action_filter::ActionFilterState>,
+    last_use_tick: Local<'s, Option<u64>>,
     action_scope: Local<'s, Option<(u64, i32)>>,
     packets: Option<Res<'w, packets::PacketMods>>,
     watcher: Option<Res<'w, registration::Watcher>>,
     render_scene: Option<ResMut<'w, render_scene::ModRenderScene>>,
     drawing: Option<ResMut<'w, packet_render::Drawing>>,
-    /// The presented camera that `read-camera` reports.
-    cameras: Query<
-        'w,
-        's,
-        (&'static GlobalTransform, &'static Projection),
-        With<client_presentation::camera::FlyCamera>,
-    >,
+    presented_camera: Option<Res<'w, gameplay::PresentedCamera>>,
     frame_rate: Local<'s, presentation_facts::FrameRate>,
+    snapshots: Local<'s, presentation_facts::Snapshots>,
+    bones: Option<ResMut<'w, actor_bones::Publication>>,
     module_observer: Local<'s, module_observations::ModuleObserver>,
+    actor_observer: Local<'s, actor_details::ActorObserver>,
     terrain: Local<'s, terrain::TerrainSampling>,
     actor_style: Option<ResMut<'w, client_presentation::actor_publication::ActorPresentationStyle>>,
     /// The damage shake that `read-damage-shake` reports.
@@ -40,7 +39,7 @@ pub(super) struct ModObservation<'w, 's> {
 )]
 pub(super) fn drive_mod(
     player_runtime: bevy::prelude::Res<client_state::PlayerRuntime>,
-    extension: Option<ResMut<ModRuntime>>,
+    mut extension: Option<ResMut<ModRuntime>>,
     keys: Res<ButtonInput<KeyCode>>,
     focus: Option<Res<client_state::CursorFocus>>,
     driven: Option<Res<client_state::DrivenInput>>,
@@ -58,16 +57,21 @@ pub(super) fn drive_mod(
 ) {
     let ModObservation {
         mut pointer,
+        fresh_press,
         mut environment,
         mut action_filter,
         mut action_scope,
+        mut last_use_tick,
         packets,
         watcher,
         mut render_scene,
         mut drawing,
-        cameras,
+        presented_camera,
         mut frame_rate,
+        mut snapshots,
+        mut bones,
         mut module_observer,
+        mut actor_observer,
         mut terrain,
         mut actor_style,
         damage_shake,
@@ -96,17 +100,26 @@ pub(super) fn drive_mod(
         .and_then(|input| input.snapshot())
         .is_some_and(|input| input.phases[semantic_input::Action::Freelook as usize].held);
     let focused = windows.single().is_ok_and(|(window, _)| window.focused);
-    let absorbed = client_shell::screen_policy::absorbs_input(
-        &player_runtime,
-        Some(&ui),
-        menu.as_deref(),
-        Some(&presentation),
-    );
-    let captured = windows.single().is_ok_and(|(window, cursor)| {
-        cursor.is_some_and(|cursor| {
-            crate::camera::mouse_input_active(window, cursor, focus.as_deref(), driven.is_some())
-        })
-    });
+    // The inactive path still releases controls and supports native camera packets.
+    let needs_pointer = extension.is_some() || packets.is_some();
+    let absorbed = needs_pointer
+        && client_shell::screen_policy::absorbs_input(
+            &player_runtime,
+            Some(&ui),
+            menu.as_deref(),
+            Some(&presentation),
+        );
+    let captured = needs_pointer
+        && windows.single().is_ok_and(|(window, cursor)| {
+            cursor.is_some_and(|cursor| {
+                crate::camera::mouse_input_active(
+                    window,
+                    cursor,
+                    focus.as_deref(),
+                    driven.is_some(),
+                )
+            })
+        });
     if (!focused || !captured || absorbed || extension.is_none())
         && let Some(interaction) = interaction.as_deref_mut()
     {
@@ -122,6 +135,23 @@ pub(super) fn drive_mod(
     gameplay.synchronize_jump_scope(movement_allowed && captured && !absorbed, &ui);
     let menu_open = menu.as_deref().is_some_and(MenuRuntime::is_visible);
     screen_input.modifiers(focused && !menu_open);
+    // Both inactive paths below skip callback publication. Discard subscriptions
+    // as well as listeners so resuming cannot silently bridge an unobserved interval.
+    if extension.as_ref().is_none_or(|runtime| runtime.suspended)
+        || time_override.is_none()
+        || interaction.is_none()
+    {
+        if std::mem::take(&mut terrain.watching_blocks)
+            && let Some(runtime) = extension.as_deref_mut()
+        {
+            for host in runtime.hosts.iter_mut() {
+                host.observe_block_changes(None, |_, _, _| {});
+            }
+        }
+        if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
+            stream.clear_block_observers();
+        }
+    }
     let (Some(mut extension), Some(mut time_override), Some(mut interaction)) =
         (extension, time_override, interaction)
     else {
@@ -183,6 +213,7 @@ pub(super) fn drive_mod(
         gameplay.apply_movement_intents(None, false);
         gameplay.apply_control_modes(None);
         gameplay.apply_movement_input(None, false, &ui);
+        *actor_observer = Default::default();
         return;
     };
     if extension.suspended {
@@ -223,6 +254,7 @@ pub(super) fn drive_mod(
             );
         }
         clear_touch_buttons(&mut presentation);
+        *actor_observer = Default::default();
         return;
     }
     // Screen authority and cursor capture may change after wheel input was staged.
@@ -263,11 +295,35 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
-    let invisible_effects: Vec<_> = ui.invisible_effects(&presentation).collect();
-    extension.hosts.set_invisible_effects(&invisible_effects);
+    let readers = presentation_facts::Readers::active(&extension.hosts);
+    if readers.player {
+        extension
+            .hosts
+            .set_invisible_effects(snapshots.invisible(&ui, &presentation));
+    }
+    let world_observation = gameplay.world_observation(&ui);
+    let scope = gameplay.action_scope(&ui);
+    let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let display = snapshots.display(
+        now_millis,
+        scope.filter(|_| readers.player),
+        &player_runtime,
+        &ui,
+        presentation.bypass_change_detection(),
+    );
+    // Screen events run callbacks before the frame's observations arrive.
+    for host in extension.hosts.iter_mut() {
+        host.observe_display(scope, display.clone());
+    }
+    let mut actors = FrameActors::new(
+        &mut actor_observer,
+        gameplay.live_actors(&ui),
+        bones.as_deref_mut(),
+    );
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
             &mut extension,
+            &mut actors,
             &player_runtime,
             &ui,
             presentation,
@@ -277,6 +333,9 @@ pub(super) fn drive_mod(
             &mut screen_input,
         )
     });
+    // An event callback may have stopped a reader.
+    let readers = presentation_facts::Readers::active(&extension.hosts);
+    let actors = actors.finish(&extension.hosts);
     let pressed = keybind_allowed(focused, absorbed) && keys.just_pressed(DEMO_KEY);
     let mut controls = std::mem::replace(&mut extension.controls, mod_host::empty_controls());
     let native_editing = std::mem::take(&mut extension.native_editing);
@@ -285,51 +344,24 @@ pub(super) fn drive_mod(
         captured && !absorbed,
     );
     let chat_events = std::mem::take(&mut extension.chat_events);
-    let previous_cues = cues.as_ref().map_or_else(Vec::new, |feed| feed.0.clone());
-    let registrations: Vec<_> = extension
-        .metadata
-        .iter()
-        .map(|metadata| metadata.registration.clone())
-        .collect();
-    let player_state = gameplay.player_state(
-        (0..extension.hosts.host_count()).any(|index| {
-            let host = extension.hosts.host(index);
-            host.is_active() && host.grants().player_state
-        }),
-        &player_runtime,
-        &ui,
-    );
+    let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
-    let world_observation = gameplay.world_observation(&ui);
-    let actor_reads = (0..extension.hosts.host_count()).any(|index| {
-        let host = extension.hosts.host(index);
-        host.is_active() && (host.grants().players || host.grants().entities)
-    });
-    let modules = module_observer.capture(
+    let (mut modules, block_pick) = module_observer.capture(
         &gameplay,
         &ui,
         world_observation.as_ref(),
         &player_runtime,
         Some(&interaction),
-        actor_reads,
+        &readers,
+        actors,
     );
-    let chat = if world_observation.is_some() {
-        presentation_facts::chat_snapshot(&ui)
-    } else {
-        Vec::new()
-    };
+    modules.display = display;
+    let (chat, sidebar) = snapshots.hud(
+        &ui,
+        &mut presentation,
+        readers.player && world_observation.is_some(),
+    );
     let fps = frame_rate.sample(std::time::Instant::now());
-    // Taking the snapshot writes only the sidebar projection's cache, which a build refreshes too.
-    let sidebar = world_observation
-        .as_ref()
-        .and_then(|_| presentation.bypass_change_detection().sidebar_snapshot(&ui))
-        .map(|(title, rows)| mod_host::SidebarSnapshot {
-            title,
-            rows: rows
-                .into_iter()
-                .map(|(label, score)| mod_host::SidebarRow { label, score })
-                .collect(),
-        });
     terrain.refresh(&mut extension.hosts, &gameplay, world_observation.as_ref());
     let (hud_viewport, hud_elements) = presentation.hud_elements();
     let label_metrics = presentation.label_metrics();
@@ -338,6 +370,7 @@ pub(super) fn drive_mod(
         .observe_hud(hud_viewport, hud_elements, label_metrics);
     let panel_layout = presentation.mod_ui().mod_panel_layout();
     let panel_press = presentation.mod_ui().mod_panel_press();
+    let fresh_press = fresh_press.and_then(|mut press| press.0.take());
     for index in 0..extension.hosts.host_count() {
         let owner = extension.panel_ui_owner(index);
         let host = extension.hosts.host_mut(index);
@@ -351,6 +384,7 @@ pub(super) fn drive_mod(
                 .as_ref()
                 .filter(|(pressed, _)| *pressed == owner)
                 .map(|(_, press)| press.clone()),
+            fresh_press == Some(owner),
         );
     }
     let panel_owner = extension.hosts.panel_owner();
@@ -388,17 +422,18 @@ pub(super) fn drive_mod(
             pressed,
             controls: &controls,
             native_editing,
-            previous_cues: &previous_cues,
+            previous_cues: cues.as_ref().map_or(&[], |feed| feed.0.as_slice()),
             player_state: player_state.as_ref(),
             world_observation: world_observation.as_ref(),
             fps,
             modules: Some(&modules),
-            sidebar: sidebar.as_ref(),
-            chat: &chat,
+            sidebar,
+            chat,
             chat_events: &chat_events,
             gameplay_facts: gameplay.facts(
                 captured && !absorbed,
-                cameras.single().ok().map(|(camera, _)| camera),
+                readers.terrain.then_some(block_pick),
+                presented_camera.as_deref(),
                 world_observation
                     .as_ref()
                     .and(damage_shake.as_deref())
@@ -428,28 +463,40 @@ pub(super) fn drive_mod(
     let mut callback_failed = !callback_failures.is_empty();
     for (index, error) in callback_failures {
         if !extension.hosts.host(index).is_active()
-            && let Some(registered) = &registrations[index]
+            && let Some(registered) = &extension.metadata[index].registration
             && let Some(watcher) = watcher.as_ref()
         {
             watcher.quarantine(&registered.entry, error.clone());
         }
         warn!("Cinnabar extension callback failed: {error}");
     }
+    terrain.watching_blocks = false;
     for index in 0..extension.hosts.host_count() {
-        for message in extension.hosts.host_mut(index).take_local_messages() {
-            ui.push_local_chat_line(
-                message.into(),
-                u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX),
-            );
+        let host = extension.hosts.host_mut(index);
+        terrain.watching_blocks |= host.has_block_watches();
+        for message in host.take_local_messages() {
+            ui.push_local_chat_line(message.into(), now_millis);
         }
     }
 
+    // Attach newly committed subscriptions before releasing the stream to the next edit.
+    let block_scope = world_observation
+        .as_ref()
+        .map(|world| (world.session, world.dimension));
+    if let Some(stream) = gameplay.world.as_ref().and_then(|world| world.stream()) {
+        if terrain.watching_blocks {
+            stream.set_block_observers(|register| {
+                for host in extension.hosts.iter_mut() {
+                    host.observe_block_changes(block_scope, &mut *register);
+                }
+            });
+        } else {
+            stream.clear_block_observers();
+        }
+    }
     if let Some(watcher) = watcher.as_ref() {
         watcher.remember_settings(Some(&extension));
     }
-    let scope = world_observation
-        .as_ref()
-        .map(|world| (world.session, world.dimension));
     // Controller and touch gestures reach gameplay without cursor capture, so they are
     // filtered under the same source gates.
     let source_admitted = gameplay
@@ -463,10 +510,14 @@ pub(super) fn drive_mod(
                 captured,
             )
         });
+    if *action_scope != scope {
+        *last_use_tick = None;
+    }
     if *action_scope != scope || !source_admitted || absorbed {
         action_filter.reset();
     }
-    let enabled = source_admitted && !absorbed && scope.is_some();
+    let gameplay_input = source_admitted && !absorbed;
+    let enabled = gameplay_input && world_observation.is_some();
     let attack_requested = extension
         .hosts
         .iter_mut()
@@ -475,6 +526,16 @@ pub(super) fn drive_mod(
         .hosts
         .iter_mut()
         .any(|host| host.use_pulse_requested());
+    let use_tap = gameplay_input
+        && scope.is_some()
+        && gameplay::alive(&ui)
+        && gameplay.admit_use_tap(
+            &mut last_use_tick,
+            extension
+                .hosts
+                .iter_mut()
+                .any(|host| host.use_tap_requested()),
+        );
     let ([attack_pulse, use_pulse], filter_error) = action_filter::apply(
         &mut action_filter,
         gameplay.input.as_deref_mut(),
@@ -482,6 +543,7 @@ pub(super) fn drive_mod(
         enabled,
         time.elapsed().as_micros(),
         [attack_requested, use_requested],
+        use_tap,
     );
     interaction.attack_pulse = attack_pulse;
     if let Some(policy) = item_use.as_deref_mut() {
@@ -489,7 +551,7 @@ pub(super) fn drive_mod(
     }
     if let Some((index, error)) = filter_error {
         callback_failed = true;
-        if let Some(registered) = &registrations[index]
+        if let Some(registered) = &extension.metadata[index].registration
             && let Some(watcher) = watcher.as_ref()
         {
             watcher.quarantine(&registered.entry, error.clone());
@@ -669,10 +731,9 @@ pub(super) fn drive_mod(
     if let Some(environment) = environment.as_deref_mut() {
         environment.weather = merged.weather_override;
         environment.fog = merged.fog_suppression;
+        environment.hidden_visuals = merged.hidden_visuals;
     }
-    *action_scope = world_observation
-        .as_ref()
-        .map(|world| (world.session, world.dimension));
+    *action_scope = scope;
     // Every write below reports whether it changed anything, so a mod that changes nothing leaves
     // the presentation unchanged and publication may repeat the last frame.
     client_shell::ui_resources::update(&mut presentation, |presentation| {
@@ -841,141 +902,10 @@ pub(super) fn present_frame_panel(
 }
 
 #[cfg(test)]
+mod act_tests;
+
+#[cfg(test)]
 mod idle_presentation_tests;
 
 #[cfg(test)]
-mod pointer_observation_tests {
-    use super::{container_pointer_available, observed_container_screen, pointer_focus_available};
-    /// A default personal layout is not evidence that its inventory is open.
-    #[test]
-    fn container_observation_follows_inventory_lifetime() {
-        let mut player = player_state::PlayerState::new(1);
-        let mut ui = client_ui::test_support::inventory_session(&mut player);
-        assert_eq!(observed_container_screen(&player, &ui), None);
-        ui.toggle_inventory(&mut player, None);
-        assert_eq!(
-            observed_container_screen(&player, &ui),
-            Some("crafting.inventory_screen")
-        );
-        ui.toggle_inventory(&mut player, None);
-        assert_eq!(observed_container_screen(&player, &ui), None);
-    }
-    /// Suspended focus and modal owners cannot receive a container-scoped pointer move.
-    #[test]
-    fn container_pointer_respects_focus_and_modals() {
-        let mut player = player_state::PlayerState::new(1);
-        let mut ui = client_ui::test_support::inventory_session(&mut player);
-        ui.toggle_inventory(&mut player, None);
-        let mut presentation = client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
-            ui_engine::test_support::fixture_font(),
-        )
-        .unwrap();
-        assert!(container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            true
-        ));
-        let mut focus = client_state::CursorFocus(Default::default());
-        focus.occlusion_changed(true);
-        assert!(!pointer_focus_available(true, Some(&focus), false));
-        assert!(pointer_focus_available(false, Some(&focus), true));
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            focus.available()
-        ));
-        focus.occlusion_changed(false);
-        focus.begin_frame(true);
-        focus.focus_changed(false);
-        focus.focus_changed(true);
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            focus.available()
-        ));
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            true,
-            true
-        ));
-        let mut modal = server_experience::screen::Modal::default();
-        modal.open(Some("ui/fixture.json".into()));
-        let files = std::sync::Arc::new(server_experience::screen::Files::default());
-        presentation.set_experience_modal(Some(mod_ui::experience_modal::ExperienceModal {
-            bundle: "fixture",
-            files: &files,
-            modal: &modal,
-        }));
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            true
-        ));
-    }
-    /// A server form admitted over a non-menu container owns the pointer instead.
-    #[test]
-    fn container_pointer_excludes_overlaid_server_forms() {
-        use client_ui::ui_runtime::scene_stack::ScreenSettingsTable;
-        let mut player = player_state::PlayerState::new(1);
-        let mut ui = client_ui::test_support::inventory_session(&mut player);
-        let mut catalog = json_ui::Catalog::default();
-        catalog.overlay_text("ui/container.json", r#"{"namespace":"crafting","inventory_screen":{"type":"screen","is_showing_menu":false}}"#);
-        ui.observe_presentation(
-            None,
-            std::sync::Arc::new(ScreenSettingsTable::resolve(
-                &catalog,
-                &json_ui::Context::default(),
-                ["crafting.inventory_screen"],
-            )),
-        );
-        ui.toggle_inventory(&mut player, None);
-        let presentation = client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
-            ui_engine::test_support::fixture_font(),
-        )
-        .unwrap();
-        assert!(container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            true
-        ));
-        ui.apply(
-            &mut player,
-            client_ui::ui_runtime::SequencedUiEvent {
-                session_id: 1,
-                fifo_sequence: 1,
-                local_millis: 1,
-                server_tick: None,
-                event: protocol::UiEvent::Form(protocol::FormRequestEvent {
-                    form_id: 3,
-                    kind: protocol::FormKind::Menu,
-                    title: None,
-                    json: "{}".into(),
-                    model: protocol::ServerFormModel::Unsupported(
-                        protocol::UnsupportedForm::Family,
-                    ),
-                }),
-            },
-        )
-        .unwrap();
-        assert!(ui.server_forms().active().is_some());
-        assert!(!container_pointer_available(
-            &player,
-            &ui,
-            &presentation,
-            false,
-            true
-        ));
-    }
-}
+mod pointer_observation_tests;

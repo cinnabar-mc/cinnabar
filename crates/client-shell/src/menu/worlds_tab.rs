@@ -20,7 +20,6 @@ use {
     },
 };
 
-use launcher::menu::worlds_tab::world_card;
 use launcher::menu::{auth::AuthState, view::MenuProfile, worlds_tab::LocalWorldAction};
 use launcher_host::local_worlds::Host;
 
@@ -36,7 +35,7 @@ pub(super) struct LocalWorldsUi {
         std::collections::BTreeMap<launcher::local_worlds::options::WorldOption, ui::ChatEditor>,
     /// The world being joined, for the loading screen's connect stage.
     joining: Option<String>,
-    world_id: Option<String>,
+    pub(super) world_id: Option<String>,
     /// The joined world runs on the dedicated server, which the core hosts for Xbox friends.
     hosted: bool,
     /// The open world's player limit, as its server reported it.
@@ -120,7 +119,7 @@ impl Default for LocalWorldsUi {
 }
 
 impl MenuRuntime {
-    /// The local world the player is in, by id; `None` outside one.
+    /// The active local save whose thumbnail can be refreshed.
     #[must_use]
     pub fn playing_local_world(&self) -> Option<&str> {
         self.play
@@ -183,16 +182,7 @@ impl MenuRuntime {
         if view.screen != before {
             self.load_local_text(&view);
         }
-        let cards = worlds
-            .menu()
-            .worlds()
-            .iter()
-            .map(|world| launcher::menu::LocalWorldCard {
-                thumbnail: worlds.thumbnail(&world.id),
-                ..world_card(world)
-            })
-            .collect();
-        self.set_local_worlds(cards);
+        worlds.sync_cards(&mut self.worlds.local_worlds);
         if let Some(index) = self.take_local_world_request() {
             worlds.input(Input::Select(index));
             worlds.input(Input::Play);
@@ -453,6 +443,11 @@ impl MenuRuntime {
                 match view.tab {
                     Tab::General => {
                         actions.push(A::NameField);
+                        if !editing {
+                            actions.extend(
+                                launcher::local_worlds::form::CREATE_BACKENDS.map(A::Backend),
+                            );
+                        }
                         actions.extend(
                             [GameMode::Survival, GameMode::Creative]
                                 .into_iter()
@@ -472,7 +467,10 @@ impl MenuRuntime {
                             .map(A::Difficulty),
                         );
                         if editing {
-                            actions.extend([A::Delete, A::Export]);
+                            actions.push(A::Delete);
+                            if view.export_available() {
+                                actions.push(A::Export);
+                            }
                         }
                     }
                     Tab::Advanced if !editing => {
@@ -486,7 +484,7 @@ impl MenuRuntime {
                 }
                 for &id in launcher::local_worlds::options::WorldOption::ALL {
                     let definition = id.definition();
-                    if !view.options_available()
+                    if !view.option_supported(id)
                         || definition.tab != view.tab
                         || !options.editable(id, editing)
                     {
@@ -523,22 +521,25 @@ impl MenuRuntime {
         self.play.intents.join = Some(client_state::JoinIntent {
             address: name,
             auth_cache: None,
+            requires_server_trust: false,
             local_world: true,
         });
         self.show_connecting();
     }
 
     /// The account that hosts local worlds, from the menu's account state.
-    fn local_world_host(&self) -> Host {
+    pub(super) fn local_world_host(&self) -> Host {
         let state = self
             .account
             .auth_process
             .as_ref()
             .map(|process| process.state());
-        local_world_host(
-            &self.catalog.feeds.profile,
-            matches!(state, Some(AuthState::Checking | AuthState::Authenticated)),
-        )
+        let signed_in = matches!(state, Some(AuthState::Checking | AuthState::Authenticated));
+        let profile = &self.catalog.feeds.profile;
+        // A profile can fail before the core has reported the account, whose status may name it.
+        let settled = self.account.control_auth.is_some() && profile.loaded;
+        let named = self.account.control_xuid.as_deref();
+        local_world_host(named, profile, signed_in && !settled)
     }
 
     /// The open world is hosted for Xbox friends under the signed-in account.
@@ -567,12 +568,14 @@ impl MenuRuntime {
     }
 }
 
-/// The loaded profile's XUID; a signed-in account whose profile has not loaded yet is loading, and
-/// an unavailable profile grants nobody.
-fn local_world_host(profile: &MenuProfile, signed_in: bool) -> Host {
-    if profile.loaded && !profile.xuid.is_empty() {
-        Host::Xuid(profile.xuid.clone())
-    } else if signed_in && !profile.loaded {
+/// The XUID the core named, else the loaded profile's. Without either, an account that is no longer
+/// loading grants nobody.
+fn local_world_host(named: Option<&str>, profile: &MenuProfile, loading: bool) -> Host {
+    let loaded = profile.loaded.then_some(profile.xuid.as_str());
+    let known = |xuid: &&str| !xuid.is_empty();
+    if let Some(xuid) = named.filter(known).or(loaded.filter(known)) {
+        Host::Xuid(xuid.to_owned())
+    } else if loading {
         Host::Loading
     } else {
         Host::SignedOut
@@ -645,16 +648,16 @@ mod tests {
     #[test]
     fn the_local_world_host_follows_the_account() {
         let mut profile = MenuProfile::default();
-        assert_eq!(local_world_host(&profile, false), Host::SignedOut);
-        assert_eq!(local_world_host(&profile, true), Host::Loading);
-        assert_eq!(
-            local_world_host(&MenuProfile::unavailable(), true),
-            Host::SignedOut
-        );
+        assert_eq!(local_world_host(None, &profile, false), Host::SignedOut);
+        assert_eq!(local_world_host(None, &profile, true), Host::Loading);
+        for named in [None, Some("")] {
+            let host = local_world_host(named, &MenuProfile::unavailable(), false);
+            assert_eq!(host, Host::SignedOut);
+        }
         profile.loaded = true;
         profile.xuid = "2535400000000002".to_owned();
         assert_eq!(
-            local_world_host(&profile, true),
+            local_world_host(None, &profile, true),
             Host::Xuid("2535400000000002".to_owned())
         );
     }
@@ -731,11 +734,15 @@ mod tests {
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::NameField));
         assert_eq!(menu.text.field, Some(MenuField::WorldName));
         menu.worlds.local_ui.name.set_text("Castle");
+        let server = MenuAction::LocalWorld(LocalWorldAction::Backend(Backend::Unastar));
+        assert!(menu.local_focus_actions().unwrap().contains(&server));
+        menu.activate(server);
         menu.activate(MenuAction::LocalWorld(LocalWorldAction::GameMode(
             GameMode::Creative,
         )));
         menu.sync_local_worlds(&mut worlds, false);
         let form = worlds.menu().create_form();
+        assert_eq!(form.backend, Backend::Unastar);
         assert_eq!(
             (form.name.as_str(), form.game_mode),
             ("Castle", GameMode::Creative)

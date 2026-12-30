@@ -80,6 +80,7 @@ impl ArenaWrites {
     pub(in crate::chunk) fn collect_chunk(
         &mut self,
         instance: &ChunkRenderInstance,
+        opaque_draws: &[PackedModelDrawRef],
         plan: &FreshChunkRanges,
         metadata_index: u32,
         biome_words: &[u32],
@@ -108,15 +109,11 @@ impl ArenaWrites {
             Payload::Lighting(Arc::clone(&instance.model_lighting)),
         );
         for (part, start, records) in [
-            (
-                Part::ModelDraw,
-                plan.model_draw_start,
-                &instance.model_draw_refs,
-            ),
+            (Part::ModelDraw, plan.model_draw_start, opaque_draws),
             (
                 Part::TransparentModelDraw,
                 plan.transparent_model_draw_start,
-                &instance.transparent_model_draw_refs,
+                instance.transparent_model_draw_refs.as_ref(),
             ),
         ] {
             self.encode(
@@ -621,7 +618,6 @@ mod tests {
                 new_capacity: 1024,
                 gpu_copy_bytes: copy_bytes,
             },
-            crate::gpu_allocation::Requirement::Required,
         ));
         assert_eq!(
             advance_arena_migration(&mut arena, uploads, u64::MAX),
@@ -654,7 +650,6 @@ mod tests {
                 new_capacity: 1024,
                 gpu_copy_bytes: 512 * PACKED_QUAD_BYTES,
             },
-            crate::gpu_allocation::Requirement::Required,
         ));
         assert_eq!(advance_arena_migration(&mut arena, uploads, 128), 128);
         quad_writes(9).issue(&arena, uploads).unwrap();

@@ -197,6 +197,48 @@ fn render_queue_enforces_item_and_byte_limits_without_losing_replacements() {
     assert!(queue.try_remove(third).is_err());
 }
 
+/// A permit does not lift the byte limit from payloads that fit it; one larger than the whole
+/// limit waits until it can be queued alone.
+#[test]
+fn permitted_uploads_keep_the_queue_byte_limit() {
+    let config = render_api::PublicationServiceConfig::DEFAULT;
+    let allowance = render_api::PublicationAllowance::new(config);
+    allowance.begin_frame(1, 8, config.maximum_frame_bytes, 0, 8);
+    let biome = PackedBiomeRecord::fallback();
+    let bytes = ChunkRenderQueue::upload_byte_len(&solid_mesh(1), &biome);
+    let queue_with = |max_bytes| {
+        ChunkRenderQueue::with_limits(ChunkRenderQueueLimits {
+            max_items: 8,
+            max_bytes,
+        })
+    };
+    let update = |queue: &mut ChunkRenderQueue, x: i32| {
+        queue
+            .try_update_tracked_with_biome_identity_permitted(
+                SubChunkKey::new(0, x, 0, 0),
+                solid_mesh(1),
+                biome.clone(),
+                meshing::ChunkBiomeTintIdentity::default(),
+                ChunkUploadPriority::new(0.0),
+                render_scene::ChunkUploadToken {
+                    generation: 1,
+                    dirty_since: std::time::Instant::now(),
+                },
+                allowance.try_admit_payload(bytes).unwrap(),
+            )
+            .is_ok()
+    };
+    let mut queue = queue_with(2 * bytes - 1);
+    assert!(update(&mut queue, 0));
+    assert!(!update(&mut queue, 1), "two payloads pass the limit");
+    assert_eq!(queue.pending_bytes(), bytes);
+
+    let mut queue = queue_with(bytes - 1);
+    assert!(update(&mut queue, 0), "a larger payload is queued alone");
+    assert!(!update(&mut queue, 1));
+    assert_eq!(queue.pending_bytes(), bytes);
+}
+
 #[test]
 fn rejected_mesh_is_eventually_delivered_after_the_capped_queue_drains() {
     let first = SubChunkKey::new(0, 0, 0, 0);
@@ -389,7 +431,7 @@ fn packed_chunk_shader_parses_and_validates() {
     assert_eq!(shader.matches("textureSample(").count(), 0);
     assert_eq!(
         shader.matches("textureSampleGrad(").count(),
-        material_shader::CHUNK_SAMPLED_TEXTURE_BINDINGS as usize
+        material_shader::ATLAS_VIEW_COUNT as usize
     );
     assert!(shader.contains("fn sample_texture_ref("));
     assert!(shader.contains("texture_page(texture_ref)"));
@@ -425,7 +467,7 @@ fn packed_chunk_shader_parses_and_validates() {
     assert!(shader.contains("mix(vec3(1.0), tint_gamma, texture.a)"));
     assert!(shader.contains("in.biome_record,"));
     assert!(shader.contains("greedy_uv"));
-    assert!(shader.contains("var<storage, read> biome_records: array<u32>"));
+    assert_biome_record_layout(&module);
     assert!(shader.contains("var<storage, read> biome_tints: array<BiomeTintGpu>"));
     assert!(shader.contains("in.local_position - quad_shape_normal(in.quad_shape) * 0.001"));
     assert!(shader.contains("(coordinate.x << 8u) | (coordinate.z << 4u) | coordinate.y"));
@@ -475,19 +517,14 @@ fn packed_chunk_shader_parses_and_validates() {
 
 #[test]
 fn world_shaders_sample_shared_lightmap_at_their_native_stage() {
-    let lighting = include_str!("../../../src/lighting.wesl");
-    assert_eq!(lighting.matches("fn lit_colour(").count(), 1);
-    assert!(lighting.contains("world_lightmap.raw[sample & 255u].rgb"));
-    // Vanilla cube fragments read only the native table, so their vertices bake no colour.
-    for (shader, liquid, baked_colour) in [
-        (include_str!("../../../src/chunk.wesl"), false, false),
-        (include_str!("../../../src/model.wesl"), false, true),
-        (include_str!("../../../src/liquid.wesl"), true, true),
+    for (shader, liquid) in [
+        (include_str!("../../../src/chunk.wesl"), false),
+        (include_str!("../../../src/model.wesl"), false),
+        (include_str!("../../../src/liquid.wesl"), true),
     ] {
         assert!(shader.contains("import render::lighting::{"));
         assert!(!shader.contains("const LIGHT_CURVE: array<f32, 16>"));
         assert!(!shader.contains("fn lit_colour("));
-        assert_eq!(shader.contains("lighting: vec3<f32>"), baked_colour);
         let vertex = shader.split("@fragment").next().unwrap();
         assert!(!vertex.contains("atmosphere.sun_direction_daylight.w"));
         let fragment = shader.split("@fragment").nth(1).unwrap();
@@ -495,7 +532,7 @@ fn world_shaders_sample_shared_lightmap_at_their_native_stage() {
 
         let standalone = standalone_world_shader(shader);
         let module = naga::front::wgsl::parse_str(&standalone).expect("parse world shader");
-        naga::valid::Validator::new(
+        let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         )
@@ -516,15 +553,23 @@ fn world_shaders_sample_shared_lightmap_at_their_native_stage() {
             naga::ShaderStage::Fragment,
             15
         ));
-        assert_eq!(
-            entry_points_call_function(&module, naga::ShaderStage::Vertex, "light_colour"),
-            baked_colour
-        );
-        assert!(entry_points_call_function(
-            &module,
-            naga::ShaderStage::Fragment,
-            "native_light_texel"
-        ));
+        for binding in [0, 3] {
+            let (handle, _) = module
+                .global_variables
+                .iter()
+                .find(|(_, global)| {
+                    global.binding == Some(naga::ResourceBinding { group: 1, binding })
+                })
+                .expect("shared texture and sampler");
+            for (index, entry) in module.entry_points.iter().enumerate() {
+                assert_eq!(
+                    !info.get_entry_point(index)[handle].is_empty(),
+                    entry.stage == naga::ShaderStage::Fragment,
+                    "{}",
+                    entry.name
+                );
+            }
+        }
         assert!(entry_points_call_function(
             &module,
             naga::ShaderStage::Fragment,
@@ -565,6 +610,36 @@ fn chunk_shader_reads_cube_light_from_expanded_origin_without_changing_stream_bi
     ));
     assert_eq!(std::mem::size_of::<PackedQuad>(), 8);
     assert_eq!(std::mem::size_of::<meshing::PackedQuadLighting>(), 8);
+}
+
+/// The GPU must read the original packed words without a prefix or padding.
+fn assert_biome_record_layout(module: &naga::Module) {
+    let records = shader_binding(module, 7);
+    assert_eq!(
+        records.space,
+        naga::AddressSpace::Storage {
+            access: naga::StorageAccess::LOAD,
+        }
+    );
+    let naga::TypeInner::Struct { members, .. } = &module.types[records.ty].inner else {
+        panic!("biome records need a storage block");
+    };
+    let [words] = members.as_slice() else {
+        panic!("biome records must contain only the word stream");
+    };
+    assert_eq!(words.offset, 0);
+    let naga::TypeInner::Array {
+        base,
+        stride: 4,
+        size: naga::ArraySize::Dynamic,
+    } = module.types[words.ty].inner
+    else {
+        panic!("biome records must retain the packed word stride");
+    };
+    assert_eq!(
+        module.types[base].inner,
+        naga::TypeInner::Scalar(naga::Scalar::U32)
+    );
 }
 
 /// Finds a compiled world binding without depending on source variable names.

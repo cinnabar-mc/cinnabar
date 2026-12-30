@@ -2,14 +2,23 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Largest session frame payload in bytes.
+/// Largest session frame payload the core accepts, in bytes.
 pub const MAX_FRAME_LEN: usize = 67108864;
+
+/// Largest session frame payload the core sends: a kind byte and one whole upstream batch.
+pub const MAX_CORE_FRAME_LEN: usize = 268435457;
 
 /// Largest control request or response payload in bytes.
 pub(crate) const CONTROL_MAX_FRAME_LEN: usize = 65536;
 
 /// Most server addresses admitted in one ping request.
 pub(crate) const MAX_PING_TARGETS: usize = 64;
+
+/// Largest resolved server avatar URL in bytes.
+pub const MAX_SERVER_AVATAR_URL_BYTES: usize = 2048;
+
+/// Response budget for a full ping batch with JSON-escaped avatar URLs.
+pub const PING_RESPONSE_MAX_FRAME_LEN: usize = 1048576;
 
 /// Client session setup carrying JSON login data.
 pub const KIND_CONNECT: u8 = 1;
@@ -266,6 +275,9 @@ pub const METHOD_CINNABAR_API: &str = "cinnabar_api.v1";
 /// Control method for nearby Cinnabar emotes and cosmetics.
 pub const METHOD_CINNABAR_PLAYERS: &str = "cinnabar_players.v1";
 
+/// Redeem a website code through the current verified game connection.
+pub const METHOD_CINNABAR_LINK: &str = "cinnabar_link.v1";
+
 /// Control method for the authenticated marketplace library.
 pub const METHOD_CINNABAR_MODS: &str = "cinnabar_mods.v1";
 
@@ -440,10 +452,13 @@ pub enum GameMode {
 /// Local-world host identity, including the marker retained for older saved worlds.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Backend {
-    /// Bedrock Dedicated Server, the only supported local-world host.
+    /// Bedrock Dedicated Server.
     #[default]
     #[serde(rename = "bds")]
     Bds,
+    /// Experimental local Rust server.
+    #[serde(rename = "unastar")]
+    Unastar,
     /// Saved-world marker only; conversion is required before opening on BDS.
     #[serde(rename = "dragonfly")]
     LegacyDragonfly,
@@ -601,6 +616,40 @@ pub enum ConnectStage {
     #[serde(rename = "connecting")]
     #[serde(other)]
     Connecting,
+}
+
+/// One experiment as declared by the server's pack stack.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PackExperiment {
+    /// Experiment name, including unknown names.
+    pub name: String,
+    /// Current state of the toggle.
+    pub enabled: bool,
+}
+
+/// Pack negotiation for one session, independent of archive selection and StartGame settings.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PackMetadata {
+    /// Whether the offer required acquisition.
+    pub offer_required: bool,
+    /// The offer declares add-ons.
+    pub has_add_on_packs: bool,
+    /// The offer declares scripts. This grants no permission to run them.
+    pub has_scripts: bool,
+    /// The server requests that Vibrant Visuals be disabled.
+    pub force_disable_vibrant_visuals: bool,
+    /// Template identifier from the offer.
+    pub world_template_uuid: String,
+    /// Template version from the offer.
+    pub world_template_version: String,
+    /// Base game version for pack loading.
+    pub base_game_version: String,
+    /// Stack toggles in packet order, including duplicates and disabled entries.
+    pub experiments: Vec<PackExperiment>,
+    /// Experiment history supplied with the stack.
+    pub experiments_previously_toggled: bool,
+    /// Requested built-in editor packs.
+    pub editor_pack_types: u8,
 }
 
 /// One namespaced cosmetic item in a supported slot.

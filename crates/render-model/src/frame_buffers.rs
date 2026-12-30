@@ -6,7 +6,7 @@ mod scratch;
 pub use scratch::{CapacityRetention, FrameScratch};
 
 /// Retained allocations are a cache; readers beyond it always receive fresh storage.
-const CACHED_BUFFERS: usize = 4;
+pub(crate) const CACHED_BUFFERS: usize = 4;
 
 /// Producer-owned scratch for immutable frame arrays, including vertex publications.
 #[derive(Debug)]

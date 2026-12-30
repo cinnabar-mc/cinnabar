@@ -12,7 +12,7 @@ also send `Session-Id` and, for messaging, `Accept-Language`.
 | Surface | Service call | Auth | Cinnabar |
 | --- | --- | --- | --- |
 | Discovery | `GET client.discovery.minecraft-services.net/api/v1.0/discovery/MinecraftPE/builds/<ver>` | none | `catalog` |
-| Servers tab | `POST {layout}/api/v1.0/layout/ServerTab` body `{}`: fabs of experiences, each joined at connect by `POST {gatherings}/api/v2.0/join/experience` | MCToken | `featured_servers.v1` (every experience once) |
+| Servers tab | `POST {layout}/api/v1.0/layout/<id>` body `{}`, `<id>` being the MCToken configuration parameter `mc-servers-tab-layout-id`, else `ServerTab`: fabs of experiences, each joined at connect by `POST {gatherings}/api/v2.0/join/experience` | MCToken | `featured_servers.v1`: each public experience once, hero and single-experience fabs as `featured`, the rest as `creator`. `POST {gatherings}/api/v2.0/discovery/blob/client` adds descriptions, news, games, art and public servers the layout omits, and is the whole list when the layout fails |
 | Live events | none: the current client never requests gatherings `/api/v1.0/config/public` (the service answers 404), so the start-screen gathering panel stays hidden | — | not served |
 | Messaging (tiles, inbox, modals, toasts) | `POST {messaging}/api/v1.0/session/refresh` `{sessionId, continuationToken}`; reports `POST .../messages/event` | MCToken | `home.v1` `messages`/`inbox`, `message_event.v1` |
 | Treatments | MCToken session result `treatments[]` | PlayFab | `home.v1` `treatments` |
@@ -52,5 +52,12 @@ piece JSON not decoded), gathering venue/eligibility and player-safety polling.
   settings, inbox, friends drawer, disconnected, death and inventory. There is no OreUI home
   carousel in 26.30; the start screen is JSON-UI. Cinnabar draws the profile route natively.
 
-Artwork is fetched by the core over HTTPS into a bounded per-run cache and drawn from local
-files at up to 512 px on the full-resolution art pages.
+The launcher downloads remote artwork over HTTPS into a bounded disk cache. The menu
+loads and decodes the cached files off the frame loop.
+
+For saved servers, Cinnabar reads an optional [`Avatar` response header](server-avatars.md)
+from the NetherNet status request. Each saved address keeps its first accepted URL for
+the run. Failed downloads retry after the artwork cache's cooldown. Later pings update
+status independently, even when a server goes offline.
+Saved avatars use the featured thumbnail layout and fill only the artwork slots left after
+portraits, featured thumbnails and server details.

@@ -41,7 +41,7 @@ pub fn render_prepared_ui(
     presentation
         .nametags
         .nametag_atlas
-        .set_animation_seed(prepared.now_millis);
+        .set_animation_seed(prepared.now_millis / presentation.time.clock.glyph_step());
     presentation.publication.last_publication = None;
     let inputs = CapturedInputs::of(&prepared);
     let reuse = if !changed.is_empty() {
@@ -51,6 +51,7 @@ pub fn render_prepared_ui(
     } else {
         presentation.reuse_for(&inputs, prepared.now_millis)
     };
+    let glyph_seed = presentation.pending_glyph_seed(prepared.now_millis);
     let reposed = if reuse == Reuse::Repose {
         sync_preview(presentation, &prepared.preview, prepared.now_millis);
         presentation.repose_last_frame()
@@ -60,10 +61,25 @@ pub fn render_prepared_ui(
     let reuses = (reuse == Reuse::Repeat || reposed.is_some())
         && presentation.animations_hold_for_repeat(prepared.now_millis);
     #[cfg(debug_assertions)]
-    let check = reuses && presentation.checks_repeat();
+    let check = reuses && glyph_seed.is_none() && presentation.checks_repeat();
     #[cfg(not(debug_assertions))]
     let check = false;
-    if reuses && !check {
+    if reuses && let Some(seed) = glyph_seed {
+        if presentation.publication.frame_reuse == FrameReuse::Skip
+            && let Some(input) =
+                presentation.reroll_glyphs(seed, prepared.dpi_scale, reposed.as_ref())
+        {
+            presentation.repeat_built_frame(prepared.now_millis);
+            if reposed.is_some() {
+                presentation.remember_reposed(inputs);
+            }
+            presentation.remember_glyph_seed(seed);
+            tracing::trace!(target: "ui_clock", seed, "patched HUD glyphs without frame assembly");
+            presentation.publication.last_publication =
+                Some(UiPublication::Built(UiRebuildCause::AnimClock.into()));
+            return Ok(Some(input));
+        }
+    } else if reuses && !check {
         presentation.repeat_built_frame(prepared.now_millis);
         let published = reposed.and_then(|reposed| {
             presentation.remember_reposed(inputs);
@@ -77,6 +93,7 @@ pub fn render_prepared_ui(
     }
     let causes = match reuse {
         Reuse::Build(causes) => causes,
+        _ if glyph_seed.is_some() && reuses => UiRebuildCause::AnimClock.into(),
         _ if check => UiRebuildCause::ReuseCheck.into(),
         Reuse::Repose if reposed.is_none() => UiRebuildCause::PlayerPreview.into(),
         // A HUD paint's animation would draw differently after all.
@@ -91,7 +108,14 @@ pub fn render_prepared_ui(
             presentation.publication.last_input.clone()
         })
         .flatten();
-    match build_prepared_ui(player_runtime, runtime, presentation, prepared) {
+    let inputs_changed = !changed.is_empty() || presentation.publication.built_frame.is_none();
+    match build_prepared_ui(
+        player_runtime,
+        runtime,
+        presentation,
+        prepared,
+        inputs_changed,
+    ) {
         Ok(input) => {
             #[cfg(debug_assertions)]
             if check {
@@ -116,6 +140,11 @@ fn sync_preview(
     now_millis: u64,
 ) {
     if preview.ready {
+        let now_millis = if presentation.gui_models.enabled {
+            now_millis
+        } else {
+            presentation.time.clock.hud_sample(now_millis)
+        };
         presentation.sync_player_preview(
             preview.skin.as_deref(),
             preview.pose,
@@ -132,6 +161,7 @@ fn build_prepared_ui(
     runtime: &mut UiRuntime,
     presentation: &mut UiPresentationRuntime,
     prepared: PendingUiPublication,
+    inputs_changed: bool,
 ) -> Result<UiRenderInput, UiPresentationError> {
     let preview = prepared.preview;
     sync_preview(presentation, &preview, prepared.now_millis);
@@ -153,18 +183,19 @@ fn build_prepared_ui(
             player_runtime,
             prepared.inventory,
             |runtime, player_runtime| {
-                presentation.build(
+                presentation.build_frame(
                     player_runtime,
                     runtime,
                     prepared.now_millis,
                     prepared.physical_size,
                     prepared.dpi_scale,
+                    inputs_changed,
                 )
             },
         )
         .inspect(|_| {
             if raster_sways {
-                presentation.time.clock.changes_every_frame();
+                presentation.time.clock.hud_millis();
             }
         })
 }
@@ -214,6 +245,16 @@ pub fn refresh_hud_frame(
 }
 
 impl UiPresentationRuntime {
+    /// Publishes a built frame with the vertex checks from this presentation.
+    pub fn publish_frame(
+        &self,
+        scene: &mut render_model::UiRenderScene,
+        input: UiRenderInput,
+        stats: &render_model::UiRenderStats,
+    ) -> Result<(), render_model::UiRenderReject> {
+        scene.publish_with(input, stats, Some(&self.publication.vertex_buffers))
+    }
+
     /// Returns the previous frame when only the revision would differ, so the
     /// renderer keeps its accepted publication and skips re-uploading.
     pub(in crate::ui_runtime::presentation) fn stabilize_revision(
@@ -222,7 +263,9 @@ impl UiPresentationRuntime {
     ) -> UiRenderInput {
         if let Some(previous) = &self.publication.last_input {
             input.revision = previous.revision;
-            if *previous == input {
+            if (input.shares_draw_buffers(previous) && Arc::ptr_eq(&input.models, &previous.models))
+                || *previous == input
+            {
                 return previous.clone();
             }
         }

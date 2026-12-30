@@ -13,6 +13,11 @@ use super::model::{
     OCCLUSION_RASTER, PHASE_COUNT, PYRAMID_WORKGROUP, cull_workgroup, group_count,
 };
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static PIPELINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const PYRAMID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
 /// The cull kernel source with its Rust-owned constants substituted.
@@ -115,6 +120,7 @@ impl HizPyramid {
             usage: wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         let mips = (0..sizes.len() as u32)
@@ -252,6 +258,8 @@ impl CullKernels {
             if let Some(timing) = render_scene::startup_timing::current() {
                 timing.count(render_scene::startup_timing::WORLD_COMPUTE_PIPELINES, 1);
             }
+            #[cfg(test)]
+            PIPELINES.with(|count| count.set(count.get() + 1));
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout,
@@ -279,6 +287,7 @@ impl CullKernels {
             dimension: wgpu::TextureDimension::D2,
             format: PYRAMID_FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         Self {
@@ -353,10 +362,25 @@ impl CullKernels {
             label: Some("terrain cull"),
             timestamp_writes,
         });
+        self.dispatch_cull(&mut pass, bind_group, slots);
+    }
+
+    /// Runs the three dependent dispatches after any pyramid writes in this pass.
+    pub(super) fn dispatch_cull(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        bind_group: &wgpu::BindGroup,
+        slots: u32,
+    ) {
         pass.set_bind_group(0, bind_group, &[]);
         let groups = group_count(slots, self.workgroup);
-        for (pipeline, workgroups) in [(&self.count, groups), (&self.scan, 1), (&self.emit, groups)]
-        {
+        // One group publishes its own counts. Zero groups still need to clear them.
+        let scan = u32::from(groups != 1);
+        for (pipeline, workgroups) in [
+            (&self.count, groups),
+            (&self.scan, scan),
+            (&self.emit, groups),
+        ] {
             if workgroups != 0 {
                 pass.set_pipeline(pipeline);
                 pass.dispatch_workgroups(workgroups, 1, 1);
@@ -385,10 +409,11 @@ impl CullKernels {
         })
     }
 
-    /// Writes the occluded bit of every slot below `slots`.
-    pub fn encode_occlusion(
+    /// Uses dispatch boundaries for the write-to-sample transitions between mip levels and the test.
+    pub(super) fn encode_occlusion(
         &self,
         encoder: &mut wgpu::CommandEncoder,
+        seed: Option<(&HizPyramid, &PyramidBindings)>,
         bind_group: &wgpu::BindGroup,
         slots: u32,
     ) {
@@ -397,9 +422,12 @@ impl CullKernels {
             return;
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("terrain occlusion"),
+            label: Some("terrain hi-z and occlusion"),
             timestamp_writes: None,
         });
+        if let Some((pyramid, bindings)) = seed {
+            self.dispatch_pyramid(&mut pass, pyramid, bindings);
+        }
         pass.set_pipeline(&self.occlusion);
         pass.set_bind_group(0, bind_group, &[]);
         pass.dispatch_workgroups(groups, 1, 1);
@@ -484,15 +512,28 @@ impl CullKernels {
             label: Some("terrain hi-z"),
             timestamp_writes,
         });
+        self.dispatch_pyramid(&mut pass, pyramid, bindings);
+    }
+
+    /// Binds the reduction pipeline once for all levels after the seed.
+    pub(super) fn dispatch_pyramid(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        pyramid: &HizPyramid,
+        bindings: &PyramidBindings,
+    ) {
         let seed = if bindings.multisampled {
             &self.seed_multisampled
         } else {
             &self.seed
         };
-        let levels = std::iter::once((seed, &bindings.seed))
-            .chain(bindings.reduce.iter().map(|group| (&self.reduce, group)));
-        for ((pipeline, group), extent) in levels.zip(&pyramid.extents) {
-            pass.set_pipeline(pipeline);
+        let levels = std::iter::once(&bindings.seed).chain(&bindings.reduce);
+        for (level, (group, extent)) in levels.zip(&pyramid.extents).enumerate() {
+            match level {
+                0 => pass.set_pipeline(seed),
+                1 => pass.set_pipeline(&self.reduce),
+                _ => {}
+            }
             pass.set_bind_group(0, group, &[]);
             pass.dispatch_workgroups(
                 extent[0].div_ceil(PYRAMID_WORKGROUP),

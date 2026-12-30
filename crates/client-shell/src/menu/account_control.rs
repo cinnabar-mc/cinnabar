@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use super::MenuRuntime;
-use launcher::menu::MenuList;
+use super::{MenuCatalog, MenuRuntime};
 #[cfg(test)]
 use launcher::menu::view::{JoinStage, ServerDetails, ServerTrustPrompt};
 use launcher::menu::view::{MenuHome, MenuProfile, MenuServerCard, SavedServer};
+use launcher::menu::{MenuList, server_directory::ServerDirectory, server_list::ServerGroup};
 
 use launcher_host::account_control::{AccountControl, AccountEvent};
 
@@ -17,27 +17,43 @@ use launcher_host::account_control::{AccountControl, AccountEvent};
 pub(super) struct PingTargets {
     featured: MenuList<MenuServerCard>,
     saved: MenuList<SavedServer>,
+    directory: Arc<ServerDirectory>,
     addresses: Arc<[String]>,
 }
 
-impl PingTargets {
-    /// The addresses for these lists, collected again only when a list has new storage.
-    fn refresh(
-        &mut self,
-        featured: &MenuList<MenuServerCard>,
-        saved: &MenuList<SavedServer>,
-    ) -> Arc<[String]> {
-        if !self.featured.shares_storage(featured) || !self.saved.shares_storage(saved) {
-            self.addresses = ping_targets(
-                featured
-                    .iter()
-                    .map(|server| server.address.as_str())
-                    .chain(saved.iter().map(|server| server.address.as_str())),
-            );
-            self.featured = featured.clone();
-            self.saved = saved.clone();
+impl MenuCatalog {
+    /// Every address a server row joins, featured and directory rows first.
+    pub(super) fn listed_addresses(&self) -> impl Iterator<Item = &str> {
+        let rows = self.server_rows();
+        let directory = [ServerGroup::Partner, ServerGroup::Popular]
+            .into_iter()
+            .flat_map(move |group| rows.group(group))
+            .filter_map(move |row| rows.catalog_server(row));
+        self.featured
+            .iter()
+            .chain(directory)
+            .map(|server| server.address.as_str())
+            .chain(self.servers.iter().map(|server| server.address.as_str()))
+    }
+
+    /// Updates ping addresses when a server list changes, dropping the pongs of removed servers.
+    pub(super) fn refresh_ping_targets(&mut self) -> Arc<[String]> {
+        let saved_changed = !self.ping_targets.saved.shares_storage(&self.servers);
+        let directory = &self.feeds.directory;
+        if saved_changed
+            || !Arc::ptr_eq(&self.ping_targets.directory, directory)
+            || !self.ping_targets.featured.shares_storage(&self.featured)
+        {
+            let addresses = ping_targets(self.listed_addresses());
+            self.feeds
+                .pings
+                .retain(|address, _| addresses.contains(address));
+            self.ping_targets.addresses = addresses;
+            self.ping_targets.featured = self.featured.clone();
+            self.ping_targets.saved = self.servers.clone();
+            self.ping_targets.directory = Arc::clone(&self.feeds.directory);
         }
-        Arc::clone(&self.addresses)
+        Arc::clone(&self.ping_targets.addresses)
     }
 }
 
@@ -133,35 +149,33 @@ impl MenuRuntime {
             self.catalog.friends.replace(friends);
         }
         self.sync_lan_worlds(control);
-        if let Some(featured) = control.featured() {
-            let selected = self
+        let (featured, directory) = (control.featured(), control.server_directory());
+        if featured.is_some() || directory.is_some() {
+            let picked = self
                 .catalog
                 .feeds
-                .selected_featured
-                .and_then(|index| self.catalog.featured.get(index))
-                .map(|card| card.address.clone());
-            self.catalog.feeds.details.extend(
-                featured
-                    .iter()
-                    .map(|(card, details)| (card.address.clone(), details.clone())),
-            );
-            self.catalog
-                .featured
-                .replace(featured.into_iter().map(|(card, _)| card).collect());
-            if let Some(address) = selected {
-                self.catalog.feeds.selected_featured = self
-                    .catalog
+                .selected_server
+                .filter(|row| row.group != ServerGroup::Saved)
+                .map(|row| {
+                    let server = self.catalog.server_rows().catalog_server(row);
+                    (row.group, server.map(|card| card.address.clone()))
+                });
+            if let Some(featured) = featured {
+                self.catalog.feeds.details.extend(
+                    featured
+                        .iter()
+                        .map(|(card, details)| (card.address.clone(), details.clone())),
+                );
+                self.catalog
                     .featured
-                    .iter()
-                    .position(|card| card.address == address);
+                    .replace(featured.into_iter().map(|(card, _)| card).collect());
             }
-            if self
-                .catalog
-                .feeds
-                .selected_featured
-                .is_some_and(|index| index >= self.catalog.featured.len())
-            {
-                self.catalog.feeds.selected_featured = None;
+            if let Some(directory) = directory {
+                self.catalog.feeds.directory = directory;
+            }
+            if let Some((group, address)) = picked {
+                self.catalog.feeds.selected_server = address
+                    .and_then(|address| self.catalog.server_rows().find_catalog(group, &address));
             }
         }
         if std::mem::take(&mut self.catalog.feeds.profile_refresh_requested) {
@@ -181,9 +195,7 @@ impl MenuRuntime {
             control.report_message(event);
         }
         let targets = if self.nav.visible && !self.is_connecting() {
-            self.catalog
-                .ping_targets
-                .refresh(&self.catalog.featured, &self.catalog.servers)
+            self.catalog.refresh_ping_targets()
         } else {
             Arc::default()
         };
@@ -192,7 +204,9 @@ impl MenuRuntime {
         control.set_player_counts_visible(self.experience_counts_visible());
         // A round updates the rows it covered; others keep their last pong.
         if let Some(pings) = control.pings() {
-            self.catalog.feeds.pings.extend(pings);
+            for ping in pings {
+                self.catalog.apply_ping(ping);
+            }
         }
         control.set_joining(self.is_connecting());
         if self.is_connecting() {
@@ -222,10 +236,12 @@ impl MenuRuntime {
                 }
             }
         }
+        self.account.control_xuid = control.account_xuid();
         if std::mem::take(&mut self.account.sign_out_requested) {
             control.sign_out();
             self.finish_sign_out();
         }
+        self.sync_website_link(control);
         self.sync_invites(control);
         self.sync_realm_membership(control);
         self.sync_realm_leave(control);
@@ -249,6 +265,8 @@ impl MenuRuntime {
         self.account.auth_process = None;
         self.account.auth_attempted = true;
         self.account.control_auth = None;
+        self.clear_website_link();
+        self.account.control_xuid = None;
         self.stop_catalog();
         self.catalog.catalog_started = false;
         self.catalog.realms.replace(Vec::new());
@@ -267,11 +285,10 @@ impl MenuRuntime {
         self.nav.visible
             && !self.is_connecting()
             && self.nav.screen == launcher::menu::MenuScreen::Servers
-            && self.catalog.feeds.selected_saved.is_none()
             && self
                 .catalog
-                .featured
-                .get(self.catalog.feeds.selected_featured.unwrap_or(0))
+                .server_rows()
+                .shown_catalog_server()
                 .is_some_and(|server| !launcher::menu::pingable(&server.address))
     }
 }
@@ -291,7 +308,7 @@ fn ping_targets<'a>(addresses: impl IntoIterator<Item = &'a str>) -> Arc<[String
 
 #[cfg(test)]
 mod tests {
-    use launcher::menu::MenuAction;
+    use launcher::menu::{MenuAction, server_list::ServerRow};
     use {
         super::*,
         launcher::menu::auth::AuthState,
@@ -331,7 +348,9 @@ mod tests {
         };
         let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
         menu.catalog.featured = vec![card("first.test:19132"), card("picked.test:19132")].into();
-        menu.catalog.feeds.selected_featured = Some(1);
+        menu.catalog
+            .feeds
+            .select(ServerRow::new(ServerGroup::Featured, 1));
         let previous = menu.view();
         let mut control = Catalog(Some(vec![
             (
@@ -344,19 +363,26 @@ mod tests {
             (card("first.test:19132"), ServerDetails::default()),
         ]));
         menu.sync_account_control(&mut control);
-        assert_eq!(menu.catalog.feeds.selected_featured, Some(0));
+        assert_eq!(
+            menu.catalog.feeds.selected_server,
+            Some(ServerRow::new(ServerGroup::Creator, 0)),
+            "the pick follows its server into the section that lists it now"
+        );
         assert_eq!(previous.featured[1].address, "picked.test:19132");
-        assert_eq!(previous.feeds.selected_featured, Some(1));
+        assert_eq!(
+            previous.feeds.selected_server,
+            Some(ServerRow::new(ServerGroup::Featured, 1))
+        );
         assert!(!previous.featured.shares_storage(&menu.view().featured));
         assert!(previous.realms.shares_storage(&menu.view().realms));
         assert!(previous.friends.shares_storage(&menu.view().friends));
         assert_eq!(
-            menu.catalog.featured[menu.catalog.feeds.selected_featured.unwrap()].address,
+            menu.catalog.featured[menu.catalog.feeds.selected_server.unwrap().index].address,
             "picked.test:19132"
         );
         control.0 = Some(vec![(card("first.test:19132"), ServerDetails::default())]);
         menu.sync_account_control(&mut control);
-        assert_eq!(menu.catalog.feeds.selected_featured, None);
+        assert_eq!(menu.catalog.feeds.selected_server, None);
         assert_eq!(previous.featured.len(), 2);
     }
 
@@ -492,9 +518,24 @@ mod tests {
         assert!(!menu.experience_counts_visible());
         menu.enter(launcher::menu::MenuScreen::Servers);
         assert!(menu.experience_counts_visible());
-        menu.catalog.feeds.selected_saved = Some(0);
-        assert!(!menu.experience_counts_visible());
-        menu.catalog.feeds.selected_saved = None;
+        let mut menu_with_saved = |saved: Vec<SavedServer>, picked| {
+            menu.catalog.servers = saved.into();
+            menu.catalog.feeds.selected_server = picked;
+            menu.experience_counts_visible()
+        };
+        let home = SavedServer {
+            name: "Home".into(),
+            address: "home.test".into(),
+            favorite: false,
+            last_joined_unix: 0,
+        };
+        assert!(
+            !menu_with_saved(vec![home.clone()], None),
+            "the first saved server shows by default"
+        );
+        let experience = ServerRow::new(ServerGroup::Featured, 0);
+        assert!(menu_with_saved(vec![home], Some(experience)));
+        assert!(menu_with_saved(Vec::new(), None));
         menu.nav.visible = false;
         assert!(!menu.experience_counts_visible());
         menu.nav.visible = true;

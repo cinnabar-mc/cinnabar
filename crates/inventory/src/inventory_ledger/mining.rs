@@ -94,6 +94,7 @@ impl PlayerInventoryLedger {
                 request_id,
                 actions: Vec::new(),
                 filter_strings: Vec::new(),
+                filter_origin: protocol::FilterTextOrigin::AnvilText,
                 groups: Vec::new(),
                 state: InventoryPendingState::AwaitingResponse,
                 unsent: Default::default(),
@@ -101,14 +102,12 @@ impl PlayerInventoryLedger {
                 deadline_millis: None,
                 timed_out: false,
                 awaiting_refresh: Vec::new(),
-                refresh_gates: Vec::new(),
                 session_generation: self.session_generation,
                 storage_generation: None,
                 personal_generation: None,
                 storage_identity: None,
                 bundle: None,
                 trade_purchase: None,
-                requires_distinct_stack_ids: false,
                 registry_bound_merge: false,
                 quick_move_route: None,
                 predicted: Vec::new(),
@@ -190,7 +189,6 @@ impl PlayerInventoryLedger {
                 unverified,
                 RollbackAuthority::Unknown,
             );
-            self.require_rollback_recovery(cell);
         }
         self.refold();
     }

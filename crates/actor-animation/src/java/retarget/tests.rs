@@ -168,6 +168,20 @@ fn same(left: &Option<Vec<BoneTransform>>, right: Option<&[BoneTransform]>) -> b
     }
 }
 
+/// A fresh tick stamp invalidates retained locals even when a runtime id is reused.
+fn revision(runtime_id: u64, tick: u64) -> PresentationRevision {
+    PresentationRevision::new(
+        crate::ActorLifetimeId {
+            session_id: 1,
+            dimension: 0,
+            runtime_id,
+            spawn_revision: 1,
+        },
+        1,
+        tick,
+    )
+}
+
 /// Retained tick transforms give the frame-by-frame result bit for bit across ticks whose poses
 /// keep, move or replace bones, with any targets, at every frame fraction including -0 and NaN.
 #[test]
@@ -185,7 +199,7 @@ fn retained_ticks_match_per_frame_retargeting_bit_for_bit() {
             })
             .collect();
         let mut current: Vec<BoneTransform> = (0..count).map(|_| random.bone()).collect();
-        for _tick in 0..4 {
+        for tick in 0..4 {
             let previous = current.clone();
             match random.below(4) {
                 // An unchanged tick, the common case for a still rig.
@@ -207,8 +221,14 @@ fn retained_ticks_match_per_frame_retargeting_bit_for_bit() {
                     .map(|_| (random.below(4) == 0).then(|| random.bone()))
                     .collect();
                 let expected = reference(&bones, &previous, &current, alpha, &targets);
-                let retained =
-                    cache.retarget((rig, 0), &bones, [&previous, &current], alpha, &targets);
+                let retained = cache.retarget(
+                    (rig, 0),
+                    revision(rig, tick),
+                    &bones,
+                    [&previous, &current],
+                    alpha,
+                    &targets,
+                );
                 assert!(same(&expected, retained), "rig {rig} at {alpha}");
                 let single = retarget(&bones, &previous, &current, alpha, &targets);
                 assert!(same(&expected, single.as_deref()), "rig {rig} at {alpha}");
@@ -227,7 +247,7 @@ fn mismatched_poses_are_refused() {
     let mut cache = JavaRetargetCache::default();
     assert!(
         cache
-            .retarget((1, 0), &bones, [&pose, &pose], 0.5, &[])
+            .retarget((1, 0), revision(1, 1), &bones, [&pose, &pose], 0.5, &[])
             .is_none()
     );
     assert!(retarget(&bones, &pose, &pose, 0.5, &[]).is_none());
@@ -253,14 +273,35 @@ fn frames_of_a_tick_reuse_its_relative_transforms() {
     let rebuilds = |cache: &JavaRetargetCache| cache.rigs[&(7, 0)].0.rebuilds;
     for alpha in [0.1, 0.4, 0.9] {
         cache.begin_frame();
-        cache.retarget((7, 0), &bones, [&previous, &current], alpha, &[None, None]);
+        cache.retarget(
+            (7, 0),
+            revision(7, 1),
+            &bones,
+            [&previous, &current],
+            alpha,
+            &[None, None],
+        );
     }
     assert_eq!(rebuilds(&cache), 1);
     let next = vec![current[1], current[0]];
-    cache.retarget((7, 0), &bones, [&current, &next], 0.5, &[None, None]);
+    cache.retarget(
+        (7, 0),
+        revision(7, 2),
+        &bones,
+        [&current, &next],
+        0.5,
+        &[None, None],
+    );
     assert_eq!(rebuilds(&cache), 2);
     let reparented = vec![bones[1].clone(), bones[0].clone()];
-    cache.retarget((7, 0), &reparented, [&current, &next], 0.5, &[None, None]);
+    cache.retarget(
+        (7, 0),
+        revision(7, 3),
+        &reparented,
+        [&current, &next],
+        0.5,
+        &[None, None],
+    );
     assert_eq!(rebuilds(&cache), 3);
 }
 
@@ -271,7 +312,7 @@ fn unused_rigs_are_released() {
     let pose = vec![root([0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0])];
     let mut cache = JavaRetargetCache::default();
     cache.begin_frame();
-    cache.retarget((1, 0), &bones, [&pose, &pose], 0.5, &[None]);
+    cache.retarget((1, 0), revision(1, 1), &bones, [&pose, &pose], 0.5, &[None]);
     for _ in 0..RETENTION_FRAMES {
         cache.begin_frame();
         assert!(cache.rigs.contains_key(&(1, 0)));

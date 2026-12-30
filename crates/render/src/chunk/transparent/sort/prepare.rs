@@ -47,26 +47,33 @@ pub(in crate::chunk) fn transparent_snapshot_addresses_are_resident<'a, 'b>(
             |allocation: &GpuChunkAllocation,
              matches: fn(&TransparentAllocationIdentity, &GpuChunkAllocation) -> bool| {
                 if allocation.tint_identity != active_tint_identity {
-                    return;
+                    return false;
                 }
                 let Ok(index) =
                     visible.binary_search_by(|identity| identity.key.cmp(&allocation.key))
                 else {
-                    return;
+                    return false;
                 };
                 if !satisfied[index] && matches(&visible[index], allocation) {
                     satisfied[index] = true;
                     remaining -= 1;
                 }
+                remaining == 0
             };
-        for allocation in resident_allocations {
-            mark(allocation, transparent_resident_allocation_contains);
-        }
-        for allocation in retired_allocations {
-            mark(allocation, transparent_allocation_is_exact);
-        }
-        remaining == 0
+        resident_allocations
+            .into_iter()
+            .any(|allocation| mark(allocation, transparent_resident_allocation_contains))
+            || retired_allocations
+                .into_iter()
+                .any(|allocation| mark(allocation, transparent_allocation_is_exact))
     })
+}
+
+/// Adjacent patches share one checked GPU write without spending budget on gaps.
+fn consecutive_uploads(spans: &[Range<usize>]) -> impl Iterator<Item = Range<usize>> {
+    spans
+        .chunk_by(|left, right| left.end == right.start)
+        .map(|run| run[0].start..run[run.len() - 1].end)
 }
 
 /// Writes the committed slot's `spans` from its CPU refs and returns the bytes written.
@@ -82,7 +89,7 @@ fn write_committed_spans(
         return Ok(0);
     };
     let mut bytes = 0;
-    for span in spans {
+    for span in consecutive_uploads(&spans) {
         // Urgent spans are written whatever the budget; the worker bounds them by it.
         if !upload_budget.consume(span.len()) {
             upload_budget.consume(upload_budget.remaining());
@@ -283,18 +290,18 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
 
     // A view whose terrain a shader pack draws never queues the Vanilla water draw, so its
     // order is not kept either.
-    let mut visible_views = views
+    let mut count = 0;
+    let selected = views
         .iter()
         .filter(|(entity, ..)| !pack.replaces(*entity, |drawn| drawn.terrain))
-        .collect::<Vec<_>>();
-    visible_views.sort_by_key(|(entity, ..)| *entity);
-    if visible_views.len() > MAX_TRANSPARENT_VIEWS {
+        .inspect(|_| count += 1)
+        .min_by_key(|(entity, ..)| *entity);
+    if count > MAX_TRANSPARENT_VIEWS {
         bevy::log::warn!(
             "transparent chunk renderer supports one retained 3D view; extra views are rejected"
         );
-        visible_views.truncate(MAX_TRANSPARENT_VIEWS);
     }
-    let Some((view_entity, view)) = visible_views.into_iter().next() else {
+    let Some((view_entity, view)) = selected else {
         if runtime.view_entity.is_some() {
             runtime.reset_for_view(None);
             clear_active_transparent_metrics(&metrics);
@@ -347,10 +354,14 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
         && runtime.state.staged_ref_count() == 0;
     if !committed_matches {
         let had_committed = runtime.state.committed().is_some();
-        let readable = |sorted: &ViewSortKey| {
-            sorted.address_identity_eq(&key)
-                || sorted_addresses_are_resident(sorted, &arena, texture_identity, tint_identity)
-        };
+        // An identical outstanding request keeps its generation without consulting residency.
+        let repeated = runtime
+            .state
+            .requested
+            .as_ref()
+            .is_some_and(|(_, requested)| requested == &key);
+        let readable =
+            |sorted: &ViewSortKey| !repeated && sorted_addresses_are_resident(sorted, &key, &arena);
         let committed_addresses_are_resident = runtime
             .state
             .committed()
@@ -489,4 +500,24 @@ pub(in crate::chunk) fn prepare_transparent_sorts(
             snapshot.active_slot_age_frames = snapshot.active_slot_age_frames.saturating_add(1);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Contiguous arrivals cost one upload and leave disjoint older ranges untouched.
+    #[test]
+    fn adjacent_patches_share_a_write_without_changing_their_refs() {
+        let mut patches = (0..4_096).map(|i| i * 8..i * 8 + 8).collect::<Vec<_>>();
+        patches.extend([40_000..40_004, 20..50, 50..75]);
+        let uploads = consecutive_uploads(&patches).collect::<Vec<_>>();
+        assert_eq!(uploads, [0..32_768, 40_000..40_004, 20..75]);
+        assert!(
+            uploads
+                .into_iter()
+                .flatten()
+                .eq(patches.into_iter().flatten())
+        );
+    }
 }

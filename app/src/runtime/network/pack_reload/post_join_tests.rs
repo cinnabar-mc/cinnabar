@@ -80,7 +80,7 @@ fn global_packs_only_recompile_subscribers_with_changed_reads() {
     .into_iter()
     .filter_map(|(subscriber, changed)| changed.then_some(subscriber))
     .collect();
-    assert_eq!(recompiled, [Subscriber::Sounds, Subscriber::Language]);
+    assert_eq!(recompiled, [Subscriber::Language]);
     let composed = Arc::new(composed);
     let reused = resource_packs::prepare_diffed_application(
         reload.kept,
@@ -101,6 +101,35 @@ fn global_packs_only_recompile_subscribers_with_changed_reads() {
     }
     assert_eq!(reused.terrain_identity, fresh.terrain_identity);
     assert_eq!(reused.dependencies, fresh.dependencies);
+}
+
+#[test]
+fn waveform_dependencies_ignore_png_changes_and_track_mixed_case_audio() {
+    use super::super::pack_reload_tests::stack;
+    use pack_runtime::reload_diff::{Dependencies, compile};
+
+    let original = stack(&[("tone.WaV", b"audio"), ("textures/a.png", b"image")]);
+    let mut inputs = Dependencies::new();
+    let sounds = compile(
+        Subscriber::Sounds,
+        &original,
+        &mut inputs,
+        client_audio::audio::ServerSoundPack::from_view,
+    );
+    assert!(sounds.is_some());
+    let previous = PackAdmission::Validated(original);
+    let changed = |files: &[(&str, &[u8])]| {
+        Changes::between(&stack(files), Some((&previous, &inputs))).sounds
+    };
+    assert!(!changed(&[
+        ("tone.WaV", b"audio"),
+        ("tone.WaV.png", b"other")
+    ]));
+    assert!(changed(&[("tone.WaV", b"replacement")]));
+    assert!(changed(&[]));
+    for path in ["new.fSb", "new.oGg", "new.WaV"] {
+        assert!(changed(&[("tone.WaV", b"audio"), (path, b"new")]), "{path}");
+    }
 }
 
 #[test]
@@ -252,7 +281,7 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
             b"global=value",
         )]));
         let composed =
-            ValidatedPackStack::compose(&reload.globals, &reload.scope.server()).unwrap();
+            ValidatedPackStack::compose(&reload.globals.stack, &reload.scope.server()).unwrap();
         let changes = Changes::between(
             &composed,
             Some((
@@ -505,7 +534,7 @@ fn run_join(
         session_generation: Default::default(),
         actor_artwork: None,
         ui_catalog: None,
-        globals,
+        globals: globals.map(JoinLayers::new),
         entity_context: CompileContext::default(),
         physical_memory_bytes: u64::MAX,
     }

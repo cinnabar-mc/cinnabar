@@ -47,6 +47,13 @@ pub struct ScreenState {
     pub anvil_focused: bool,
     /// The target and resolved name the anvil name box was last filled from.
     pub anvil_target: Option<super::anvil::AnvilNameState>,
+    /// The cartography table's map-name text box.
+    pub cartography_name: String,
+    pub cartography_focused: bool,
+    /// The map and resolved name the cartography name box was last filled from.
+    pub cartography_target: Option<super::cartography::CartographyNameState>,
+    /// The operation the cartography name was entered for.
+    pub cartography_mode: inventory::CartographyMode,
     /// The beacon's pyramid level, from its block entity.
     pub beacon_level: Option<u8>,
     pub crafter: CrafterView,
@@ -83,7 +90,7 @@ pub struct ScreenState {
 }
 
 /// What the open crafter's screen shows of its block.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CrafterView {
     /// Disabled slots as the block entity reports them, one bit per slot.
     pub disabled: u16,
@@ -161,6 +168,10 @@ impl ScreenState {
             self.anvil_name.clear();
             self.anvil_focused = false;
             self.anvil_target = None;
+            self.cartography_name.clear();
+            self.cartography_focused = false;
+            self.cartography_target = None;
+            self.cartography_mode = inventory::CartographyMode::None;
             self.beacon_level = None;
             self.crafter = CrafterView::default();
             self.mount_identifier = None;
@@ -237,6 +248,7 @@ impl ScreenState {
     pub fn unfocus_text_field(&mut self) {
         self.search_focused = false;
         self.anvil_focused = false;
+        self.cartography_focused = false;
     }
 
     /// Starts a press at window-logical `at`, on or outside an editor. The keyboard keeps its
@@ -361,7 +373,7 @@ mod tests {
 
     use protocol::{CreativeContentEvent, CreativeGroup, CreativeItem, NetworkItemStack};
 
-    use super::field_editor::{MAX_ANVIL_NAME_CHARS, MAX_SEARCH_CHARS};
+    use super::field_editor::{MAX_ANVIL_NAME_CHARS, MAX_CARTOGRAPHY_NAME_CHARS, MAX_SEARCH_CHARS};
     use super::*;
 
     #[test]
@@ -472,6 +484,27 @@ mod tests {
         assert_eq!(state.creative_row, 100_usize.div_ceil(9) - 5);
         state.scroll_creative(-50, 100);
         assert_eq!(state.creative_row, 0);
+    }
+
+    #[test]
+    fn cartography_name_accepts_thirty_characters_and_resets_with_the_window() {
+        let mut state = ScreenState {
+            cartography_focused: true,
+            ..ScreenState::default()
+        };
+        state.type_text(&"a".repeat(MAX_CARTOGRAPHY_NAME_CHARS + 1));
+        assert_eq!(
+            state.cartography_name.chars().count(),
+            MAX_CARTOGRAPHY_NAME_CHARS
+        );
+        assert_eq!(
+            state.field_caret().map(|caret| caret.byte),
+            Some(MAX_CARTOGRAPHY_NAME_CHARS)
+        );
+        state.observe_window(Some(2));
+        assert!(state.cartography_name.is_empty());
+        assert!(!state.cartography_focused);
+        assert!(state.cartography_target.is_none());
     }
 
     // Typing goes to the caret, replaces a selection and stops at the field's length; a field

@@ -8,6 +8,19 @@ const MAX_UPLOAD_RANGES: usize = 16;
 /// Whole vertices compared together before refining each dirty page's endpoints.
 const COMPARE_VERTICES: usize = COMPARE_BLOCK_BYTES / VERTEX_BYTES as usize;
 
+/// The blended queue reads retained lists before the current upload.
+pub(super) fn has_blended_lists(gpu: Res<BlockEntityGpu>) -> bool {
+    gpu.overlay.count != 0
+        || gpu.outline.count != 0
+        || gpu.crack.count != 0
+        || gpu.additive.count != 0
+}
+
+/// Bindings are needed only for nonempty lists after upload.
+pub(super) fn has_draws(gpu: Res<BlockEntityGpu>) -> bool {
+    gpu.solid.count != 0 || gpu.decal.count != 0 || gpu.portal.count != 0 || has_blended_lists(gpu)
+}
+
 /// One storage buffer of vertices with its live count and bind group.
 pub(super) struct VertexList {
     pub(super) buffer: Option<Buffer>,
@@ -40,6 +53,19 @@ impl VertexList {
         upload: &FrameUploads<'_>,
         label: &'static str,
     ) -> bool {
+        self.upload_spans(previous, vertices, None, upload, label)
+    }
+
+    /// A matching layout version limits byte comparisons to its animated spans.
+    #[must_use]
+    pub(super) fn upload_spans(
+        &mut self,
+        previous: &[BlockEntityVertex],
+        vertices: &[BlockEntityVertex],
+        spans: Option<&[Range<usize>]>,
+        upload: &FrameUploads<'_>,
+        label: &'static str,
+    ) -> bool {
         if vertices.is_empty() {
             self.count = 0;
             render_model::block_entity::draw_ranges::rebuild_runs(&mut self.runs, vertices);
@@ -66,9 +92,15 @@ impl VertexList {
             self.bind_group = None;
             self.dirty.clear();
             self.dirty.push(0..vertices.len());
-        } else if !changed_ranges(previous, vertices, &mut self.dirty) {
-            self.count = u32::try_from(vertices.len()).unwrap_or(0);
-            return true;
+        } else {
+            let changed = if let Some(spans) = spans.filter(|_| previous.len() == vertices.len()) {
+                animated_changes(previous, vertices, spans, &mut self.dirty)
+            } else {
+                changed_ranges(previous, vertices, &mut self.dirty)
+            };
+            if !changed {
+                return true;
+            }
         }
         self.count = u32::try_from(vertices.len()).unwrap_or(0);
         render_model::block_entity::draw_ranges::rebuild_runs(&mut self.runs, vertices);
@@ -150,6 +182,38 @@ fn matching_suffix(left: &[BlockEntityVertex], right: &[BlockEntityVertex]) -> u
     left.len() / VERTEX_BYTES as usize
 }
 
+/// Merges touching writes and keeps the last slot for all remaining changes.
+fn record(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
+    let full = ranges.len() == MAX_UPLOAD_RANGES;
+    if let Some(last) = ranges.last_mut()
+        && (last.end == range.start || full)
+    {
+        last.end = range.end;
+    } else {
+        ranges.push(range);
+    }
+}
+
+/// Compares against the actual uploaded frame, even if extraction skipped intermediate poses.
+fn animated_changes(
+    previous: &[BlockEntityVertex],
+    vertices: &[BlockEntityVertex],
+    spans: &[Range<usize>],
+    ranges: &mut Vec<Range<usize>>,
+) -> bool {
+    ranges.clear();
+    for span in spans {
+        let left = &previous[span.clone()];
+        let right = &vertices[span.clone()];
+        let skip = matching_prefix(left, right);
+        if skip < right.len() {
+            let end = span.end - matching_suffix(&left[skip..], &right[skip..]);
+            record(ranges, span.start + skip..end);
+        }
+    }
+    !ranges.is_empty()
+}
+
 /// Finds disjoint dirty pages without allocating after warmup; byte equality preserves NaNs
 /// and signed zeros. Length changes write the shifted tail. Excess ranges join the last one.
 fn changed_ranges(
@@ -174,14 +238,7 @@ fn changed_ranges(
         if skip < right.len() {
             let start = first + skip;
             let end = end - matching_suffix(&left[skip..], &right[skip..]);
-            let full = ranges.len() == MAX_UPLOAD_RANGES;
-            if let Some(last) = ranges.last_mut()
-                && (last.end == start || full)
-            {
-                last.end = end;
-            } else {
-                ranges.push(start..end);
-            }
+            record(ranges, start..end);
         }
         first = end;
     }
@@ -196,6 +253,25 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versioned_animation_skips_settled_pages_between_moving_spans() {
+        let previous = vec![BlockEntityVertex::default(); COMPARE_VERTICES * 30];
+        let mut current = previous.clone();
+        let last = current.len() - 1;
+        current[2].position[1] = 1.0;
+        current[last].uv[0] = -0.0;
+        let mut dirty = Vec::new();
+        PREFIX_PAGES.set(0);
+        assert!(animated_changes(
+            &previous,
+            &current,
+            &[0..6, last - 5..last + 1],
+            &mut dirty
+        ));
+        assert_eq!(dirty, [2..3, last..last + 1]);
+        assert_eq!(PREFIX_PAGES.get(), 2);
+    }
 
     #[test]
     fn sparse_pages_are_compared_once() {

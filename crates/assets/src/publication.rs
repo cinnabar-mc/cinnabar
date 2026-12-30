@@ -22,6 +22,30 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     )
 }
 
+/// Atomically replaces the file at `to`, waiting out the locks [`rename_no_replace`] does.
+pub fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
+    rename_replace_with(
+        from,
+        to,
+        |from, to| std::fs::rename(from, to),
+        std::thread::sleep,
+    )
+}
+
+/// [`rename_replace`] with its rename and the wait between attempts supplied by the caller.
+pub(crate) fn rename_replace_with(
+    from: &Path,
+    to: &Path,
+    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
+    sleep: impl FnMut(Duration),
+) -> io::Result<()> {
+    retry_transient(
+        || rename(from, to),
+        |error| is_transient_replace_lock(to, error),
+        sleep,
+    )
+}
+
 /// Runs `attempt` until it succeeds, fails with an error `transient` rejects, or the next wait
 /// would take the total past [`TRANSIENT_RETRY_BUDGET`], then returns that last result. Waits
 /// start at [`FIRST_RETRY_DELAY`], double up to [`MAX_RETRY_DELAY`] and go through `sleep`.
@@ -44,19 +68,20 @@ fn retry_transient<T>(
     }
 }
 
-/// Whether Windows refused the rename because another process holds a handle in the tree.
-#[cfg(windows)]
+/// Whether Windows refused the rename because another process holds a handle in the tree: access
+/// denied, a sharing violation or a lock violation. Other platforms rename regardless of open
+/// handles, so there no error is transient outside tests.
 fn is_transient_lock(error: &io::Error) -> bool {
-    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
-    error.raw_os_error().is_some_and(|code| {
-        code == ERROR_ACCESS_DENIED as i32 || code == ERROR_SHARING_VIOLATION as i32
-    })
+    cfg!(any(windows, test)) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 
-/// Other platforms rename regardless of open handles, so no error is transient.
-#[cfg(not(windows))]
-fn is_transient_lock(_: &io::Error) -> bool {
-    false
+/// Whether Windows refused to replace `to` because another process holds a handle, rather than
+/// because `to` is an existing directory that a file rename can never replace.
+///
+/// Windows reports `ERROR_ACCESS_DENIED` (5) for both cases; retrying a directory destination
+/// would stall for [`TRANSIENT_RETRY_BUDGET`].
+fn is_transient_replace_lock(to: &Path, error: &io::Error) -> bool {
+    is_transient_lock(error) && !std::fs::metadata(to).is_ok_and(|meta| meta.is_dir())
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
@@ -188,5 +213,53 @@ mod tests {
             "keeps retrying until the budget is spent: {waited:?}"
         );
         assert!(waits.iter().all(|delay| *delay <= MAX_RETRY_DELAY));
+    }
+
+    #[test]
+    fn rename_replace_stops_immediately_when_destination_is_a_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("staged");
+        let directory = root.path().join("existing-dir");
+        std::fs::create_dir(&directory).unwrap();
+        let (mut attempts, mut waits) = (0, 0);
+        let error = rename_replace_with(
+            &source,
+            &directory,
+            |_, _| {
+                attempts += 1;
+                Err(io::Error::from_raw_os_error(5))
+            },
+            |_| waits += 1,
+        )
+        .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(5));
+        assert_eq!((attempts, waits), (1, 0));
+    }
+
+    #[test]
+    fn rename_replace_retries_locks_for_file_and_missing_destinations() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("staged");
+        let file = root.path().join("existing-file");
+        std::fs::write(&file, b"old").unwrap();
+        let missing = root.path().join("fresh-file");
+        for destination in [&file, &missing] {
+            let (mut attempts, mut waits) = (0, 0);
+            rename_replace_with(
+                &source,
+                destination,
+                |_, _| {
+                    attempts += 1;
+                    if attempts == 1 {
+                        Err(io::Error::from_raw_os_error(5))
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_| waits += 1,
+            )
+            .unwrap();
+            assert_eq!((attempts, waits), (2, 1));
+        }
     }
 }

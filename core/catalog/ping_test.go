@@ -105,14 +105,14 @@ func TestRoundTripIsTheFastestSuccessfulConnect(t *testing.T) {
 
 // A failed ping reads offline, and counts below zero read as none.
 func TestStatusesFillRowsAndFailuresReadOffline(t *testing.T) {
-	ping := func(_ context.Context, address string) (endpoint.Status, time.Duration, error) {
+	ping := func(_ context.Context, address string) (endpoint.Status, time.Duration, string, error) {
 		switch address {
 		case "a.test:19132":
-			return endpoint.Status{ServerName: " A; Server ", PlayerCount: 12, MaxPlayerCount: 100}, 40 * time.Millisecond, nil
+			return endpoint.Status{ServerName: " A; Server ", PlayerCount: 12, MaxPlayerCount: 100}, 40 * time.Millisecond, "", nil
 		case "b.test:19133":
-			return endpoint.Status{ServerName: "B", PlayerCount: -1, MaxPlayerCount: -1}, 0, nil
+			return endpoint.Status{ServerName: "B", PlayerCount: -1, MaxPlayerCount: -1}, 0, "", nil
 		}
-		return endpoint.Status{ServerName: "unreachable"}, time.Second, errors.New("timeout")
+		return endpoint.Status{ServerName: "unreachable"}, time.Second, "", errors.New("timeout")
 	}
 	got := pingWith(context.Background(), []string{"a.test", "b.test:19133", "c.test:1"}, ping)
 	want := []PingResult{

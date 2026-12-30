@@ -41,6 +41,8 @@ pub trait CustomRenderer {
 
 /// A laid-out `custom` node.
 pub struct CustomDraw<'a> {
+    /// The engine measures this draw but discards its nodes. Publish no visible node ids.
+    pub suppressed: bool,
     pub key: &'a str,
     pub renderer: &'a str,
     pub data: &'a BTreeMap<String, Value>,
@@ -243,7 +245,7 @@ impl ControlLibrary for HookedLibrary<'_> {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> BTreeMap<String, Value>,
+        vars: &dyn Fn() -> json_ui::FactoryVars,
     ) -> Option<ResolvedControl> {
         self.registry
             .hooked(self.library.resolve_with(reference, key, vars))

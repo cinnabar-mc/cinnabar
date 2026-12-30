@@ -1,0 +1,14 @@
+name: Review record
+
+# Fails until the PR body's `Clean head:` line covers the current head. The review tools write it.
+# Advisory: it doesn't block merging. The daily AGENTS block sync merges its own PR without a review.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  review-record:
+    uses: HashimTheArab/agent-workflows/.github/workflows/review-record.yml@37c67d76254d0cbed4f569c66193408b671a7c96

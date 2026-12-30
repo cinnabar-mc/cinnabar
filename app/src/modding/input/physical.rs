@@ -1,9 +1,11 @@
 //! Physical key and pointer observations retained while personal panels consume input.
 
-use super::{POINTER_BUTTONS, PhysicalControls};
+use super::{POINTER_BUTTONS, PhysicalControls, pointer_button};
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput, mouse::MouseButtonInput},
-    prelude::{ButtonInput, Entity, KeyCode, Messages, MouseButton},
+    math::Vec2,
+    prelude::{ButtonInput, Entity, KeyCode, Messages, MouseButton, Window},
+    window::WindowEvent,
 };
 
 impl PhysicalControls {
@@ -66,17 +68,15 @@ impl PhysicalControls {
         focused: bool,
     ) -> Vec<String> {
         let mut pressed = Vec::new();
-        let mut down =
+        let previous =
             POINTER_BUTTONS.map(|(_, name)| self.held_keys.iter().any(|key| key == name));
+        let mut down = previous;
         if let Some(events) = events {
             for event in self.mouse.read(events) {
                 if event.window != window {
                     continue;
                 }
-                let Some(index) = POINTER_BUTTONS
-                    .iter()
-                    .position(|(button, _)| *button == event.button)
-                else {
+                let Some(index) = pointer_button(event.button) else {
                     continue;
                 };
                 let next = event.state == ButtonState::Pressed;
@@ -86,18 +86,84 @@ impl PhysicalControls {
                 down[index] = next;
             }
         } else {
-            for (index, (button, name)) in POINTER_BUTTONS.iter().enumerate() {
-                down[index] = buttons.is_some_and(|buttons| buttons.pressed(*button));
-                if focused && buttons.is_some_and(|buttons| buttons.just_pressed(*button)) {
-                    pressed.push((*name).to_owned());
+            down = Default::default();
+            if let Some(buttons) = buttons {
+                for index in buttons
+                    .get_pressed()
+                    .filter_map(|button| pointer_button(*button))
+                {
+                    down[index] = true;
+                }
+                for (index, (_, name)) in POINTER_BUTTONS.iter().enumerate() {
+                    if focused
+                        && buttons
+                            .get_just_pressed()
+                            .any(|button| pointer_button(*button) == Some(index))
+                    {
+                        pressed.push((*name).to_owned());
+                    }
                 }
             }
         }
         self.left_held = down[0];
         for (index, (_, name)) in POINTER_BUTTONS.iter().enumerate() {
-            self.track_held((*name).into(), down[index]);
+            if down[index] != previous[index] {
+                self.track_held((*name).into(), down[index]);
+            }
         }
         pressed
+    }
+
+    /// Positions of the last primary press and its release, including a release from
+    /// a drag started last frame. Ignore moves that do not drive this window's cursor.
+    pub(super) fn primary_positions(
+        &mut self,
+        ordered: Option<&Messages<WindowEvent>>,
+        window: Entity,
+        state: &Window,
+        follows: impl Fn(usize) -> bool,
+    ) -> (Option<Vec2>, Option<Vec2>) {
+        let end = state.cursor_position();
+        let mut at = std::mem::replace(&mut self.cursor, end);
+        // A press needs the live position. Only a drag can use the last point before exit.
+        self.last_inside = at.or(self.last_inside);
+        let mut moved = false;
+        let mut press = None;
+        let mut release = None;
+        let Some(events) = ordered else {
+            return (end, None);
+        };
+        for (event, id) in self.pointer.read_with_id(events) {
+            match event {
+                WindowEvent::CursorMoved(event) if event.window == window && follows(id.id) => {
+                    let scale = f64::from(state.scale_factor());
+                    at = Some((event.physical_position / scale).as_vec2());
+                    self.last_inside = at;
+                    moved = true;
+                }
+                WindowEvent::CursorLeft(event) if event.window == window && follows(id.id) => {
+                    at = None;
+                    moved = true;
+                }
+                WindowEvent::MouseButtonInput(event)
+                    if event.window == window && event.button == MouseButton::Left =>
+                {
+                    if event.state == ButtonState::Pressed {
+                        press = Some(at);
+                        release = None;
+                    } else if press.is_some() || self.left_held {
+                        release = release.or(self.last_inside);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // A touch or an unordered sample already placed the cursor.
+        if moved {
+            (press.unwrap_or(end), release)
+        } else {
+            (end, None)
+        }
     }
 
     /// Remembers input ownership independently of guest reload or quarantine.

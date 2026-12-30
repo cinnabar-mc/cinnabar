@@ -26,7 +26,9 @@ pub(super) struct SkinLayerSkeleton {
     pub(super) mesh: Option<render_model::ActorRigGeometry>,
     pub(super) bones: Vec<RuntimeBone>,
     pub(super) names: Vec<Box<str>>,
+    pub(super) biped: render_model::BipedBones,
     body_indices: Vec<Option<u32>>,
+    composition: Arc<pose::Composition>,
     uses_body: bool,
     pub(super) rest: Arc<[BoneTransform]>,
 }
@@ -38,6 +40,9 @@ impl SkinLayerSkeleton {
             .as_ref()
             .map_or(0, |mesh| size_of_val(mesh.vertices.as_ref()))
             + self.geometry.poly_mesh_bytes()
+            + self.composition.heap_bytes()
+            + size_of::<pose::Composition>()
+            + 2 * size_of::<usize>()
     }
 
     /// Whether `layer` was posed on this skeleton.
@@ -48,21 +53,19 @@ impl SkinLayerSkeleton {
     /// Composes one body's named animation endpoint on this persona skeleton.
     fn compose(
         &self,
-        body_names: &[Box<str>],
+        drivers: &[Option<usize>],
         local: &[LocalDelta],
     ) -> Option<Arc<[BoneTransform]>> {
-        let local = self
-            .names
-            .iter()
-            .map(|name| {
-                body_names
-                    .iter()
-                    .position(|driver| driver == name)
-                    .and_then(|index| local.get(index).copied())
+        self.composition
+            .compose(&self.bones, |index| {
+                drivers
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .and_then(|driver| local.get(driver).copied())
                     .unwrap_or_default()
             })
-            .collect::<Vec<_>>();
-        compose_pose(&self.bones, &local).map(Arc::from)
+            .map(Arc::from)
     }
 }
 
@@ -92,9 +95,14 @@ pub(super) fn parse(
                 )
             };
             let (bones, names) = skeleton(&geometry.bones)?;
-            let rest = compose_pose(&bones, &[])?.into();
+            let composition = Arc::new(pose::Composition::new(&bones)?);
+            let rest = composition
+                .compose(&bones, |_| LocalDelta::default())?
+                .into();
             Some(SkinLayerSkeleton {
+                composition,
                 uses_body,
+                biped: render_model::BipedBones::new(&names),
                 body_indices: names
                     .iter()
                     .map(|name| {
@@ -116,10 +124,7 @@ pub(super) fn parse(
 }
 
 /// Looks up the compiled pack blink controller that vanilla adds for animated faces.
-pub(super) fn blink_controller(
-    assets: &RuntimeEntityAssets,
-    state: &ActorRigState,
-) -> Option<usize> {
+pub(super) fn blink_controller(layout: &VariableLayout, state: &ActorRigState) -> Option<usize> {
     state
         .skin_skeleton()?
         .prepared
@@ -127,14 +132,7 @@ pub(super) fn blink_controller(
         .iter()
         .any(|layer| layer.image.kind == SkinAnimationKind::Face)
         .then_some(())?;
-    assets.controllers().iter().position(|controller| {
-        assets
-            .symbols()
-            .get(controller.symbol as usize)
-            .is_some_and(|symbol| {
-                symbol.identifier.as_ref() == "controller.animation.persona.blink"
-            })
-    })
+    layout.blink_controller
 }
 
 /// Supplies the frame counts and expression mode read by vanilla's persona controllers.
@@ -188,10 +186,11 @@ pub(super) fn evaluate(
     skin.prepared
         .layers
         .iter()
-        .filter_map(|layer| {
-            let current = layer.compose(state.animated_skeleton().1, local)?;
+        .zip(&skin.layer_drivers)
+        .filter_map(|(layer, drivers)| {
+            let current = layer.compose(drivers, local)?;
             let previous = match previous {
-                Some(local) => layer.compose(state.animated_skeleton().1, local)?,
+                Some(local) => layer.compose(drivers, local)?,
                 None => Arc::clone(&current),
             };
             let (hidden_bones, uv_anim) = metadata(layer, evaluator, render, blinking);

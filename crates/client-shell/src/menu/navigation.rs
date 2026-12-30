@@ -10,6 +10,7 @@ use {
     launcher::menu::{
         MenuAction, MenuDialog, MenuScreen, MenuServerTab,
         flow::{MenuInputOwner, PendingLayers},
+        settings_options::restart::{RestartAction, RestartPrompt},
         worlds_tab::LocalWorldAction,
     },
 };
@@ -73,8 +74,9 @@ impl MenuRuntime {
         }
     }
 
-    /// Invokes the enabled Apply action before leaving Global Resources.
-    pub(super) fn apply_global_resources_on_leave(&mut self) {
+    /// Retires the link form and applies pending global resources before leaving Settings or its current section.
+    pub(super) fn leave_settings_page(&mut self) {
+        self.clear_website_link();
         if self.scene() == Some(MenuScreen::Settings)
             && self.settings_section()
                 == Some(launcher::menu::settings_sections::SettingSection::GlobalTexturePack)
@@ -117,7 +119,7 @@ impl MenuRuntime {
     /// The session is live: the menu gives way to the world.
     pub fn show_world(&mut self) {
         self.clear_shader_preview();
-        self.apply_global_resources_on_leave();
+        self.leave_settings_page();
         self.reset_death();
         self.nav.visible = false;
         self.nav.navigation_focus = NavigationFocus::default();
@@ -128,7 +130,7 @@ impl MenuRuntime {
     }
 
     pub fn show_connecting(&mut self) {
-        self.apply_global_resources_on_leave();
+        self.leave_settings_page();
         self.reset_death();
         self.nav.visible = true;
         self.nav.navigation_focus = NavigationFocus::default();
@@ -139,7 +141,7 @@ impl MenuRuntime {
     }
 
     pub fn show_home(&mut self) {
-        self.apply_global_resources_on_leave();
+        self.leave_settings_page();
         self.reset_death();
         self.nav.visible = true;
         self.nav.navigation_focus = NavigationFocus::default();
@@ -264,10 +266,11 @@ impl MenuRuntime {
         let screen = self.nav.history.top().unwrap_or(MenuScreen::Home);
         if screen != MenuScreen::Settings {
             self.clear_shader_preview();
-            self.apply_global_resources_on_leave();
+            self.leave_settings_page();
         }
         if screen != MenuScreen::Settings || self.scene() != Some(MenuScreen::Settings) {
             self.preferences.transfer.abandon();
+            self.preferences.undo = None;
         }
         self.close_realm_membership();
         if screen == MenuScreen::Death
@@ -311,6 +314,9 @@ impl MenuRuntime {
             MenuInputOwner::Dialog(MenuDialog::Accounts) if self.sign_in_focus().is_some() => {
                 self.activate(MenuAction::CancelSignIn);
             }
+            MenuInputOwner::Dialog(MenuDialog::SettingsRestart(RestartPrompt::LeavingSettings)) => {
+                self.activate_restart(RestartAction::Later);
+            }
             MenuInputOwner::Dialog(_) => self.dismiss_accounts(),
             MenuInputOwner::SignIn => self.activate(MenuAction::CancelSignIn),
             // Declines, as vanilla's modal escape.
@@ -329,14 +335,6 @@ impl MenuRuntime {
         if self.skins.dressing_room.editor.is_some() {
             self.activate(launcher::menu::MenuAction::DressingRoom(
                 launcher::dressing_room::Action::Cancel,
-            ));
-            return;
-        }
-        if self.nav.screen == MenuScreen::DressingRoom
-            && self.skins.dressing_room.cosmetic_filter_open
-        {
-            self.activate(MenuAction::DressingRoom(
-                launcher::dressing_room::Action::ToggleCosmeticFilter,
             ));
             return;
         }
@@ -366,6 +364,9 @@ impl MenuRuntime {
             return;
         }
         if self.shader_catalog_back() || self.shader_options_back() {
+            return;
+        }
+        if self.nav.screen == MenuScreen::Settings && self.ask_restart_before_leaving() {
             return;
         }
         match self.nav.screen {

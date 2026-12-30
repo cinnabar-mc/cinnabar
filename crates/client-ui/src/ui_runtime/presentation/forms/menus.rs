@@ -264,6 +264,7 @@ impl UiPresentationRuntime {
         let preview_view = std::cell::Cell::new(None);
         let preview_control = std::cell::Cell::new(None);
         let mut preview = PreviewRenderer {
+            pair: self.preview.menu_preview_model.companion_bounds(),
             preview: self.hud.hud_frame.player_preview,
             view: Some(&preview_view),
             control: Some(&preview_control),
@@ -445,6 +446,8 @@ impl UiPresentationRuntime {
             return Some((Vec::new(), Vec::new()));
         };
         let (confirm, dismiss) = (popup.confirm, popup.dismiss);
+        // A question with one answer has no second label to show.
+        let only = popup.button2.is_empty().then(|| popup.button1.clone());
         let model = json_ui::FormModel::Modal(json_ui::ModalForm {
             title: popup.title,
             body: popup.body,
@@ -453,6 +456,10 @@ impl UiPresentationRuntime {
         });
         let context = json_ui::form_context(&model, &menu_screens::retail_context());
         let mut data = json_ui::form_data_source(&model, &context);
+        let context = match only {
+            Some(label) => json_ui::single_button_modal(context, &mut data, &label),
+            None => context,
+        };
         let reference = if dialog
             == Some(launcher::menu::MenuDialog::SettingsSupport(
                 launcher::menu::settings_support::SupportDialog::Help,
@@ -508,7 +515,11 @@ impl UiPresentationRuntime {
         let mut sounds = Vec::new();
         for region in popup.hits.iter().filter(|region| region.enabled) {
             let action = match region.pressed.as_deref() {
-                Some("popup_dialog.left_button" | "button.rating_yes_button") => confirm,
+                Some(
+                    "popup_dialog.left_button"
+                    | "popup_dialog.middle_button"
+                    | "button.rating_yes_button",
+                ) => confirm,
                 Some(
                     "popup_dialog.rightcancel_button"
                     | "popup_dialog.escape"

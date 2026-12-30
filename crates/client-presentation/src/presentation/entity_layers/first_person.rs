@@ -6,8 +6,31 @@ use super::*;
 pub(crate) struct FirstPersonLayers {
     /// The player's skin as each controller drawing it does, without those showing no bone.
     pub(crate) skins: Vec<ActorRigSubmission>,
-    /// Every other model or texture, in controller order.
+    /// Every other model or texture, in hand draw order.
     pub(crate) models: Vec<(ActorRigSubmission, ActorArtworkLocation)>,
+}
+
+/// Consecutive light and filter layers of one model composite in this order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Composite {
+    Light,
+    Filter,
+}
+
+/// Only reorder color draws that leave depth intact. Other blends retain controller order.
+fn composite(model: &ActorRigSubmission) -> Option<Composite> {
+    use render_api::render_state::{BlendFactor, BlendOperation};
+
+    let raster = model.material.render_state?;
+    let color = raster.blend?.color;
+    if raster.depth.write || !raster.write_color || color.operation != BlendOperation::Add {
+        return None;
+    }
+    match (color.source, color.destination) {
+        (BlendFactor::SourceAlpha, BlendFactor::One) => Some(Composite::Light),
+        (BlendFactor::DestinationColor, BlendFactor::SourceColor) => Some(Composite::Filter),
+        _ => None,
+    }
 }
 
 impl FirstPersonLayers {
@@ -54,7 +77,8 @@ pub(crate) fn first_person_layers(
             models: Vec::new(),
         };
         for (index, layer) in resolved.iter().enumerate() {
-            let submission = layered(body, layer, index, cache);
+            let mut submission = body.clone();
+            apply_layer(&mut submission, layer, index, cache);
             if !shows_a_bone(&submission) {
                 continue;
             }
@@ -62,6 +86,13 @@ pub(crate) fn first_person_layers(
                 Some(location) => drawn.models.push((submission, location)),
                 None => drawn.skins.push(submission),
             }
+        }
+        // The hand numbers models in this order before appending held items. A filter
+        // multiplies the accumulated color, including light added by the same model.
+        for group in drawn.models.chunk_by_mut(|(a, _), (b, _)| {
+            a.input.rig == b.input.rig && composite(a).is_some() && composite(b).is_some()
+        }) {
+            group.sort_by_key(|(model, _)| composite(model));
         }
         drawn
     });

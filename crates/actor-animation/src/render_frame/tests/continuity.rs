@@ -21,6 +21,61 @@ fn player(runtime_id: u64) -> TestActor {
     }
 }
 
+/// Dormant spear clips must not invalidate a stationary player's sample on a camera turn.
+#[test]
+fn an_empty_handed_remote_player_reuses_the_tick_camera_sample() {
+    let Some(assets) = crate::test_support::installed_entity_assets("remote camera reuse") else {
+        return;
+    };
+    assert_tick_camera_reuse(assets);
+}
+
+#[test]
+fn a_dormant_camera_clip_reuses_the_tick_sample_on_the_first_turn() {
+    let mut compiled = walk_compiled(false);
+    // A fresh sample must spend Molang ops even while the player stands still.
+    compiled.molang_symbols[1].identifier = "query.frame_alpha".into();
+    // The controller names the body geometry, but only the zero-weight spear clip uses the camera.
+    compiled.render.layers[0].geometry_count = 1;
+    compiled.render.geometries = vec![assets::EntityRenderGeometry {
+        condition: None,
+        geometry: 0,
+    }]
+    .into();
+    let assets = RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+    assert_tick_camera_reuse(Arc::new(assets));
+}
+
+/// Turning within the remote player's sampling interval must reuse the entire tick sample.
+fn assert_tick_camera_reuse(assets: Arc<RuntimeEntityAssets>) {
+    let mut store = ActorAnimationStore::with_assets(assets);
+    let mut remote = player(2);
+    remote.position = [40.0, 0.0, 0.0];
+    remote.previous_position = remote.position;
+    store.insert(1, 0, &remote);
+    let actors = HashMap::from([(2, remote)]);
+    for _ in 0..4 {
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+    }
+    let rig = store.rigs.values().next().unwrap();
+    assert!(rig.may_sample_camera);
+    assert!(!rig.render_frame.as_ref().unwrap().samples_camera_poses());
+    let snapshots = Snapshots(&actors, 1);
+    let sample = |yaw, alpha| {
+        let mut frame = ActorRenderFrame::new(&store, &snapshots, [0.0, yaw], [0.0; 3], alpha);
+        frame.sample_remote_players(&[2]);
+        (frame.layers_with_skin(2).unwrap(), frame.remaining_ops())
+    };
+    let (first, remaining) = sample(0.0, 0.0);
+    assert!(remaining < MAX_MOLANG_OPS_PER_RENDER_FRAME);
+    let (turned, remaining) = sample(15.0, 0.1);
+    assert_eq!(remaining, MAX_MOLANG_OPS_PER_RENDER_FRAME);
+    assert!(std::ptr::eq(&*first, &*turned));
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
 /// Body bones as `[rotation, translation]` after the shader's endpoint mix at `alpha`.
 fn drawn_pose(previous: &[BoneTransform], current: &[BoneTransform], alpha: f32) -> Vec<[f32; 7]> {
     previous
@@ -182,9 +237,14 @@ fn assert_smooth_walk(assets: Arc<RuntimeEntityAssets>) {
     }
 }
 
-/// A walk clip driven by `variable.tcos0`, which another entity's script writes beside a camera
-/// read; `camera_walk` also makes the walk clip itself read a camera input.
+/// A player with a walk clip and a dormant spear clip.
 fn walk_catalog(camera_walk: bool) -> Arc<RuntimeEntityAssets> {
+    let compiled = walk_compiled(camera_walk);
+    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+}
+
+/// Only `camera_walk` adds a camera read to the walk clip itself.
+fn walk_compiled(camera_walk: bool) -> assets::CompiledEntityAssets {
     let mut compiled = crate::test_support::counting_random_compiled("minecraft:player");
     compiled.rig_bindings[0].initialize = None;
     compiled.render.layers[0].color = None;
@@ -272,7 +332,7 @@ fn walk_catalog(camera_walk: bool) -> Arc<RuntimeEntityAssets> {
     bindings.push(spear);
     compiled.rig_animations = bindings.into();
     compiled.rig_geometries[0].animation_count += 1;
-    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+    compiled
 }
 
 /// A frame that runs out of expression budget counts its fallback to the tick pair.

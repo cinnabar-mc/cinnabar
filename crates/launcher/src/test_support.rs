@@ -14,7 +14,7 @@ pub fn scratch(label: &str) -> InstallLayout {
         "cinnabar-layout-{label}-{}-{nonce}-{call}",
         std::process::id()
     ));
-    scratch_at(host_platform(), &base)
+    scratch_in(&base)
 }
 
 /// The checkout's development layout. Resolved from the crate source, not the test binary, so a
@@ -48,6 +48,17 @@ fn host_platform() -> Platform {
     } else {
         Platform::Linux
     }
+}
+
+/// Resolves a test installation under `base` using the current host's path rules.
+pub fn scratch_in(base: &std::path::Path) -> InstallLayout {
+    let layout = scratch_at(host_platform(), base);
+    assert!(
+        layout.user_data_root.starts_with(base) && layout.user_config_root.starts_with(base),
+        "scratch layout escapes {}",
+        base.display()
+    );
+    layout
 }
 
 /// Resolves a test installation under an explicit root for platform coverage.
@@ -97,4 +108,11 @@ pub fn saved_accounts_view() -> crate::menu::MenuView {
 /// Writes a sign-in cache at `path` with the private permissions the account store requires.
 pub fn write_auth_cache(path: &std::path::Path, contents: &str) {
     crate::accounts::write_private(path, contents.as_bytes()).expect("private auth cache");
+}
+
+#[test]
+#[should_panic(expected = "scratch layout escapes")]
+fn scratch_in_rejects_a_base_under_target_debug() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/scratch");
+    scratch_in(&base);
 }

@@ -20,9 +20,8 @@ impl WorldStream {
             .begin_poll()
             .min(MAX_PENDING_SCHEDULER_SCANS_PER_POLL);
         let now = Instant::now();
-        let mut examined = false;
-        for _ in 0..budget {
-            if examined && self.poll_budget_exhausted() {
+        for index in 0..budget {
+            if index != 0 && self.poll_budget_exhausted() {
                 break;
             }
             let Some(retry) = self.mesh.mesh_jobs.retries.pop() else {
@@ -78,10 +77,11 @@ impl WorldStream {
                 self.mesh.mesh_jobs.retries.requeue(retry);
                 continue;
             }
-            examined = true;
-            // Output credit is part of readiness; dispatch reserves it again in rank order.
-            let ready = self.mesh_retry_is_ready(retry.key, retry.revision, now);
-            if ready {
+            // FIFO order must not consume credit ahead of higher-ranked meshes.
+            if self
+                .mesh_retry_source(retry.key, retry.revision, now)
+                .is_some()
+            {
                 candidates.push((candidate, pending, MeshCandidateOrigin::Retry));
                 self.mesh.mesh_jobs.retries.requeue(retry);
             } else {
@@ -91,33 +91,51 @@ impl WorldStream {
         candidates
     }
 
-    /// Offers deferred geometry only when its inputs and output reservation are available.
-    pub(in crate::stream) fn mesh_retry_is_ready(
+    /// Returns the source when all deferred inputs are ready.
+    pub(in crate::stream) fn mesh_retry_source(
         &mut self,
         key: SubChunkKey,
         revision: u64,
         now: Instant,
-    ) -> bool {
+    ) -> Option<Arc<SubChunk>> {
         #[cfg(test)]
         MESH_READINESS_CHECKS.with(|checks| checks.set(checks.get() + 1));
-        self.mesh.revisions.is_current(key, revision)
-            && !self.mesh.mesh_jobs.in_flight.contains_key(&key)
-            && !self.mesh_neighbour_is_due(key, now)
-            && self.mesh_light_halo_is_ready(key)
-            && self
-                .authority
-                .terrain()
-                .sub_chunk(key)
-                .is_some_and(|source| {
-                    self.mesh
-                        .mesh_memory
-                        .try_admit(
-                            &source,
-                            self.authority.runtime_assets(),
-                            self.authority.network_id_mode(),
-                            self.overlay_hosts(key).count(),
-                        )
-                        .is_some()
-                })
+        if !self.mesh.revisions.is_current(key, revision)
+            || self.mesh.mesh_jobs.in_flight.contains_key(&key)
+        {
+            return None;
+        }
+        let terrain_ready = !self.mesh_neighbour_is_due(key, now);
+        let source = if terrain_ready && self.mesh_light_halo_is_ready(key) {
+            self.authority.terrain().sub_chunk(key)
+        } else {
+            None
+        };
+        if let Some(profile) = &mut self.mesh.wait_profile {
+            profile.observe(key, now, terrain_ready, source.is_some());
+        }
+        source
     }
+
+    /// Captures overlays together with the credit that pays for them.
+    pub(super) fn admit_mesh(&self, key: SubChunkKey, source: &SubChunk) -> Option<MeshAdmission> {
+        let overlays = self.overlay_hosts(key);
+        let permit = self.mesh.mesh_memory.try_admit(
+            source,
+            self.authority.runtime_assets(),
+            self.authority.network_id_mode(),
+            overlays.count(),
+        )?;
+        Some(MeshAdmission {
+            key,
+            overlays,
+            permit,
+        })
+    }
+}
+
+pub(in crate::stream) struct MeshAdmission {
+    pub(super) key: SubChunkKey,
+    pub(super) overlays: super::overlays::OverlayHosts,
+    pub(super) permit: super::memory::MeshMemoryPermit,
 }

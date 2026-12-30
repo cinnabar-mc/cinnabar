@@ -93,8 +93,6 @@ pub struct MenuPaint {
     /// The home or pause character, drawn by the adapter under the route's entrance.
     pub character_preview: Option<CharacterPreview>,
     pub dressing_preview: Option<DressingPreview>,
-    /// The cosmetic filter button that anchors the category menu.
-    pub dressing_filter_anchor: Option<[f32; 4]>,
     /// The settings route took input this frame.
     pub settings_input: bool,
     entrance: Option<EntranceScope>,
@@ -180,7 +178,7 @@ impl OreUiScreen {
         editor.capture_focus = true;
         editor.surface = paint.surface;
         editor.transitions = Some(&mut self.transitions);
-        dressing_room::draw_overlay(&mut editor, view, size, paint.dressing_filter_anchor)?;
+        dressing_room::draw_overlay(&mut editor, view, size)?;
         let focus = focus_actions(&editor);
         Ok(DressingOverlayPaint {
             hits: editor.hits,
@@ -311,10 +309,17 @@ impl Screen for OreUiScreen {
                 }
                 MenuScreen::DressingRoom => {
                     canvas.capture_focus = true;
+                    // The toolbar and empty collection share an import action. Only navigation
+                    // should reveal its first target when the pointer is over the second.
+                    let focused = view
+                        .focused_action
+                        .filter(|_| view.navigation_focus_visible);
                     let rollback = (canvas.nodes.len(), *canvas.next);
                     for attempt in 0..2 {
                         dressing_preview = Some(dressing_room::draw(&mut canvas, view, size)?);
-                        if !scroll_focus::reveal(&mut canvas, scrolls, view) || attempt == 1 {
+                        if !scroll_focus::reveal_action(&mut canvas, scrolls, view, focused)
+                            || attempt == 1
+                        {
                             break;
                         }
                         canvas.nodes.truncate(rollback.0);
@@ -427,9 +432,6 @@ impl Screen for OreUiScreen {
             scrolls: canvas.scrolls,
             spots: canvas.spots,
             character_preview,
-            dressing_filter_anchor: dressing_preview
-                .as_ref()
-                .and_then(|area| area.filter_anchor),
             dressing_preview: dressing_preview.map(|area| DressingPreview {
                 preview: CharacterPreview {
                     control: area.control,

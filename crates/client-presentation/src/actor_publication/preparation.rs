@@ -165,6 +165,7 @@ pub fn advance_actor_frame(
         layer_poses,
         java_hand,
         java_poses,
+        body_scratch,
         hand_source,
         hand_key,
         ready_keyed,
@@ -208,6 +209,8 @@ pub fn advance_actor_frame(
             actor_clock.reset();
         }
         *skin_layers = Default::default();
+        *java_poses = Default::default();
+        *body_scratch = Default::default();
         *cape_state = Default::default();
         *hat_state = Default::default();
         *published_session = session_id;
@@ -394,6 +397,7 @@ pub fn advance_actor_frame(
             sample_world(stream);
         }
         stream.advance_actor_interpolation_frame(step.ticks);
+        stream.note_drawn_actor_frame(step.partial_tick);
         // The tick reads the swing drawn last frame, so this frame's lands after it. Final
         // preparation then repeats these samples and reuses the pose readiness took.
         if let Some(swing) = input.swing_progress.take() {

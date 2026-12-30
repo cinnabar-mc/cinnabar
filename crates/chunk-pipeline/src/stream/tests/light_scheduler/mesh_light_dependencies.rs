@@ -1,5 +1,137 @@
 use super::*;
 
+/// One outstanding neighbour and no capacity for a dispatch-time readiness check.
+fn saturated_mesh_stream() -> (WorldStream, SubChunkKey, SubChunkKey) {
+    let mut stream = lit_stream(1);
+    let center = SubChunkKey::new(1, 0, 5, 0);
+    let missing = SubChunkKey::new(1, 1, 5, 0);
+    stream
+        .authority
+        .commit_sub_chunk(center, super::uniform_sub_chunk(2))
+        .unwrap();
+    install_current_light(&mut stream, center, 0, 0, false);
+    stream.enqueue_request(missing.chunk(), missing.y, 1, None);
+    stream
+        .mesh
+        .admitted_mesh_jobs
+        .store(meshing::admission::mesh_worker_cap(), Ordering::Release);
+    (stream, center, missing)
+}
+
+/// Neighbours can finish arriving while every mesh worker is occupied.
+#[test]
+fn merged_arrival_starts_ready_queue_wait_before_worker_admission() {
+    let (mut stream, center, missing) = saturated_mesh_stream();
+    let (tx, rx) = std::sync::mpsc::channel();
+    stream.observe_mesh_waits(move |dependency, ready, worker| {
+        tx.send([dependency, ready, worker]).unwrap();
+    });
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    let revision = stream.mark_dirty_exact(center, start);
+    assert!(!stream.mesh.wait_profile.as_ref().unwrap().ready(center));
+    assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 0);
+
+    install_current_light(&mut stream, missing, 0, 0, false);
+    stream.complete_requested_sub_chunk(missing, true);
+    meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
+    stream.mark_inline_changed_sources(
+        BTreeSet::from([missing]),
+        [],
+        &BTreeSet::new(),
+        start + ms(7),
+    );
+    assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 0);
+    assert_eq!(meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get), 0);
+    assert_eq!(stream.mesh.mesh_jobs.pending[&center].revision, revision);
+    let profile = stream.mesh.wait_profile.as_mut().unwrap();
+    assert!(profile.ready(center));
+    profile.dispatch(center, revision, start + ms(20));
+    profile.complete(center, revision, ms(23), ms(3));
+    assert_eq!(rx.try_recv().unwrap(), [ms(7), ms(13), ms(3)]);
+}
+
+/// A settled column may leave only a light completion to wake the waiting mesh.
+#[test]
+fn last_light_rechecks_missing_terrain_while_mesh_workers_are_full() {
+    let (mut stream, center, missing) = saturated_mesh_stream();
+    let completion = synthetic_light_completion(
+        &mut stream,
+        center,
+        DirectSkyMask::Uniform(false),
+        false,
+        false,
+        [false; 6],
+    );
+    stream.observe_mesh_waits(|_, _, _| {});
+    stream.mark_dirty_exact(center, Instant::now());
+    install_current_light(&mut stream, missing, 0, 0, false);
+    stream.complete_requested_sub_chunk(missing, true);
+    assert!(!stream.mesh.wait_profile.as_ref().unwrap().ready(center));
+    meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
+    stream.accept_light_completion(completion);
+    assert_eq!(stream.dispatch_mesh_jobs([8.0; 3], 1), 0);
+    assert_eq!(meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get), 0);
+    assert!(stream.mesh.wait_profile.as_ref().unwrap().ready(center));
+}
+
+/// A completed halo starts ready-queue time even when no worker can take the job.
+#[test]
+fn mesh_waits_split_before_worker_admission_only_when_enabled() {
+    for enabled in [false, true] {
+        let mut stream = lit_stream(1);
+        let key = SubChunkKey::new(1, 0, 0, 0);
+        stream
+            .authority
+            .commit_sub_chunk(key, super::uniform_sub_chunk(2))
+            .unwrap();
+        install_current_light(&mut stream, key, 0, 0, false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        if enabled {
+            stream.observe_mesh_waits(move |dependency, ready, worker| {
+                tx.send([dependency, ready, worker]).unwrap();
+            });
+        }
+        stream.mark_light_dirty_exact(key).unwrap();
+        meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
+        stream.mark_dirty_exact(key, Instant::now());
+        if let Some(profile) = &stream.mesh.wait_profile {
+            assert!(!profile.ready(key));
+        }
+        stream
+            .mesh
+            .admitted_mesh_jobs
+            .store(meshing::admission::mesh_worker_cap(), Ordering::Release);
+        install_current_light(&mut stream, key, 0, 0, false);
+        let direct = stream.lighting.sections.sky(key).clone();
+        stream.finish_accepted_light_completion(key, 0, &direct, [false; 6], false);
+        let probes = meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get);
+        assert_eq!(probes, usize::from(enabled));
+        if let Some(profile) = &stream.mesh.wait_profile {
+            assert!(profile.ready(key));
+        }
+        assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);
+        stream.mesh.admitted_mesh_jobs.store(0, Ordering::Release);
+        assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
+        let completion = stream
+            .mesh
+            .mesh_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        let total = completion.queue_wait;
+        let dispatch = completion.dispatch_wait;
+        stream.accept_mesh_completion(completion);
+        if enabled {
+            let [dependency, ready, worker] = rx.try_recv().unwrap();
+            assert_eq!(worker, dispatch);
+            assert_eq!(dependency + ready + worker, total);
+        } else {
+            assert!(stream.mesh.wait_profile.is_none());
+            assert!(rx.try_recv().is_err());
+        }
+    }
+}
+
 #[test]
 fn mesh_light_halo_samples_center_face_edge_corner_and_absent_fallback() {
     let mut stream = stream();
@@ -288,7 +420,6 @@ fn changed_light_levels_dirty_a_renderable_mesh_generation() {
         .unwrap();
     stream.residency.resident.insert(target);
     stream.mark_changed(target, Instant::now());
-    complete_one_light(&mut stream, [-8.0, 8.0, 8.0]);
     assert_eq!(stream.dispatch_light_jobs([8.0, 8.0, 8.0], 1), 1);
     stream.mesh.mesh_jobs.pending.clear();
     stream.mesh.revisions.entries.clear();
@@ -394,4 +525,107 @@ fn light_snapshots_and_invalidation_exclude_diagonals() {
     stream.mark_light_changed_sources([center]);
     assert!(stream.lighting.jobs.pending.contains_key(&center));
     assert!(!stream.lighting.jobs.pending.contains_key(&diagonal));
+}
+
+/// Repeated light invalidations must not reclassify each pending mesh's halo.
+#[test]
+fn profiling_light_fanout_does_not_rescan_pending_halos() {
+    let mut stream = lit_stream(1);
+    let center = SubChunkKey::new(1, 0, 0, 0);
+    stream.observe_mesh_waits(|_, _, _| {});
+    for key in center.mesh_neighbourhood_dependents() {
+        stream
+            .authority
+            .commit_sub_chunk(key, super::uniform_sub_chunk(2))
+            .unwrap();
+        install_current_light(&mut stream, key, 0, 0, false);
+    }
+    for key in center.mesh_neighbourhood_dependents() {
+        stream.mark_dirty_exact(key, Instant::now());
+    }
+    let other = SubChunkKey::new(1, 1, 1, 1);
+    stream.mark_light_dirty_exact(other).unwrap();
+    meshing::MESH_READINESS_CHECKS.with(|checks| checks.set(0));
+    for level in 1..=8 {
+        let mut completion = synthetic_light_completion(
+            &mut stream,
+            center,
+            DirectSkyMask::Uniform(false),
+            true,
+            false,
+            [true; 6],
+        );
+        completion.result.as_mut().unwrap().replacement =
+            SubChunkLight::uniform(level, 0, completion.identity.revision).unwrap();
+        stream.accept_light_completion(completion);
+    }
+    assert_eq!(stream.stats().value_changed_light_jobs, 8);
+    assert_eq!(meshing::MESH_READINESS_CHECKS.with(std::cell::Cell::get), 0);
+    assert!(!stream.mesh.wait_profile.as_ref().unwrap().ready(center));
+    let completion = synthetic_light_completion(
+        &mut stream,
+        other,
+        DirectSkyMask::Uniform(false),
+        false,
+        false,
+        [false; 6],
+    );
+    stream.accept_light_completion(completion);
+    assert!(stream.mesh.wait_profile.as_ref().unwrap().ready(center));
+}
+
+#[test]
+fn light_batch_unions_overlapping_heights_and_preserves_urgency() {
+    let mut stream = lit_stream(0);
+    let mut batch = dirty::LightFanout::default();
+    let upper = SubChunkKey::new(0, 4, 1, 6);
+    let lower = SubChunkKey { y: 0, ..upper };
+    for key in [upper, lower] {
+        stream
+            .authority
+            .commit_sub_chunk(key, super::uniform_sub_chunk(1))
+            .unwrap();
+        stream.residency.resident.insert(key);
+    }
+    batch.add(
+        &mut stream,
+        upper,
+        dirty::synthetic_face_mask([true; 6]),
+        false,
+    );
+    batch.add(&mut stream, lower, 1 << 13, true);
+    assert!(stream.mesh.mesh_jobs.pending.is_empty());
+    batch.flush(&mut stream, Instant::now(), true);
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), 2);
+    assert!(stream.mesh.mesh_jobs.pending[&lower].urgent);
+    assert!(!stream.mesh.mesh_jobs.pending[&upper].urgent);
+}
+
+/// A settled but unchanged light batch offers each deferred mesh in first-arrival order.
+#[test]
+fn overlapping_light_notifications_preserve_source_order() {
+    let mut stream = lit_stream(1);
+    let view = stream.scheduler_view([8.0; 3]);
+    stream
+        .mesh
+        .mesh_jobs
+        .refresh
+        .refresh(view, &mut stream.mesh.mesh_jobs.lanes, None, |_, _| true);
+    let mut batch = dirty::LightFanout::default();
+    let mut expected = Vec::new();
+    let mut seen = BTreeSet::new();
+    let now = Instant::now();
+    for y in [1, 0, -2] {
+        let source = SubChunkKey::new(1, 0, y, 0);
+        batch.add(&mut stream, source, 0, false);
+        for target in source.mesh_neighbourhood_dependents() {
+            if seen.insert(target) {
+                stream.mark_dirty_exact(target, now);
+                expected.push(target);
+            }
+        }
+    }
+    let _ = stream.mesh.mesh_jobs.refresh.take_woken();
+    batch.flush(&mut stream, now, true);
+    assert_eq!(stream.mesh.mesh_jobs.refresh.take_woken(), expected);
 }

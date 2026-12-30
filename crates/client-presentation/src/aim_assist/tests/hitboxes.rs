@@ -132,3 +132,28 @@ fn admitted_actor_keeps_all_its_boxes_past_the_candidate_threshold() {
     }
     assert_eq!(test_alloc::thread_allocations() - before, 0);
 }
+
+#[test]
+fn tied_boxes_and_worse_boxes_cost_one_visibility_query() {
+    let (mut world, store, registry) = world_fixture();
+    let mut pivots = vec![[1.0, 0.5, 0.0]; 64];
+    pivots.extend([[0.0, 0.5, 0.0], [0.5, 0.5, 0.0]]);
+    add_hitboxes(&mut world, &pivots);
+    let mut frame = AimAssistFrame::default();
+    search(&mut frame, &world, &store, &registry, 1);
+    let mode = CameraAimAssistTargetMode::Angle;
+    let settings = settings(mode);
+    let frustum = AimAssistFrustum::new(
+        Vec3::new(0.25, 0.5, 0.0),
+        Vec3::Z,
+        settings.view_angle,
+        settings.distance,
+    )
+    .unwrap();
+    let reference = frustum.select(mode, frame.entities.iter().copied());
+    assert_eq!(frame.target, reference);
+    assert_eq!(frame.target.unwrap().point, Vec3::new(0.0, 0.5, 3.0));
+    let (_, _, width, height) = frustum.far_plane(settings.distance);
+    let samples = width.ceil() as u64 * height.ceil() as u64 * 4;
+    assert_eq!(frame.visibility_queries, samples + 1);
+}

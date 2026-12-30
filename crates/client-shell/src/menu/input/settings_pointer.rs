@@ -7,12 +7,40 @@ use launcher::{
 /// The action a press on the thumb of slider `row` (by
 /// [`MenuAction::settings_slider_row`]) starts, at the slider's current value.
 pub(super) fn slider_thumb_action(menu: &MenuRuntime, row: u16) -> MenuAction {
-    let gui_scale = MenuAction::SettingsScale(menu.display.gui_scale_display_offset);
+    let gui_scale = MenuAction::SettingsScale(menu.displayed_gui_scale_percent());
     if gui_scale.settings_slider_row() == Some(row) {
         gui_scale
     } else {
         MenuAction::SettingsOption(row, menu.preferences.settings_options.get(usize::from(row)))
     }
+}
+
+/// Starts dragging slider `index` from `point` and returns the stop it rests on. The value stays,
+/// even between two stops, until the pointer reaches another one.
+pub(super) fn grab_slider(
+    menu: &mut MenuRuntime,
+    presentation: &UiPresentationRuntime,
+    index: u16,
+    point: Option<UiPoint>,
+) -> Option<MenuAction> {
+    menu.capture_settings_slider(index);
+    point.and_then(|point| presentation.settings_slider_drag_action(index, point))
+}
+
+/// Applies `stop`, which a held slider's pointer is on, unless the slider still rests there.
+/// Returns where it rests now. The mouse and a finger can each hold a slider, so each keeps its own.
+pub(super) fn drag_slider(
+    menu: &mut MenuRuntime,
+    rest: Option<MenuAction>,
+    stop: MenuAction,
+) -> Option<MenuAction> {
+    if rest == Some(stop) {
+        return rest;
+    }
+    if let MenuAction::SettingsOption(index, value) = stop {
+        menu.set_option(index, value);
+    }
+    None
 }
 
 /// Updates native slider capture and applies movement until the pointer releases. `touch_held`
@@ -41,6 +69,10 @@ pub(super) fn update_slider(
         menu.preferences.settings.slider_pointer = None;
     }
     if pointer_just_pressed {
+        if menu.nav.hovered.is_none() {
+            // A press on empty space leaves an open readout.
+            menu.commit_setting_value();
+        }
         menu.preferences.settings_input.slider_drag = match menu.nav.hovered {
             Some(launcher::menu::MenuAction::SettingsOption(index, _))
                 if matches!(
@@ -56,18 +88,21 @@ pub(super) fn update_slider(
             _ => None,
         };
         if let Some(index) = menu.preferences.settings_input.slider_drag {
-            menu.capture_settings_slider(index);
+            let rest = grab_slider(menu, presentation, index, pointer);
+            menu.preferences.settings_input.slider_rest = rest;
         }
     }
     if pointer_pressed
         && let Some(index) = menu.preferences.settings_input.slider_drag
-        && let Some(action @ launcher::menu::MenuAction::SettingsOption(_, value)) =
+        && let Some(action) =
             pointer.and_then(|point| presentation.settings_slider_drag_action(index, point))
     {
         menu.nav.hovered = Some(action);
         menu.nav.pressed = Some(action);
         if !pointer_just_pressed {
-            menu.set_option(index, value);
+            let rest = menu.preferences.settings_input.slider_rest;
+            let rest = drag_slider(menu, rest, action);
+            menu.preferences.settings_input.slider_rest = rest;
         }
         menu.preferences.settings.slider_pointer = pointer.and_then(|point| {
             presentation
@@ -76,9 +111,43 @@ pub(super) fn update_slider(
                     option: index,
                     fraction,
                     mouse_input: menu.nav.input_mode.mouse(),
+                    captured_track: None,
                 })
         });
     }
+}
+
+/// Applies a GUI-scale drag on the original track and publishes its unrounded thumb position.
+pub(super) fn gui_scale_drag(
+    menu: &mut MenuRuntime,
+    presentation: &UiPresentationRuntime,
+    point: UiPoint,
+    track: Option<ui::UiRect>,
+    mouse_input: bool,
+) -> Option<MenuAction> {
+    use launcher::menu::{settings_options::SettingId, view::SettingsSliderPointer};
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    let track = track.or_else(|| presentation.gui_scale_slider_track())?;
+    if track.height() <= 0.0 {
+        return None;
+    }
+    let fraction = presentation.gui_scale_drag_fraction(point, Some(track))?;
+    let percent = GuiScalePercent::from_fraction(fraction);
+    let action = MenuAction::SettingsScale(percent);
+    if menu.gui_scale_modifier() != GuiScaleModifier::Percent(percent)
+        || menu.gui_scale_preference().is_some()
+    {
+        menu.activate_from_input(action);
+    }
+    menu.preferences.settings.slider_pointer = Some(SettingsSliderPointer {
+        option: SettingId::GuiScale.index() as u16,
+        fraction,
+        mouse_input,
+        captured_track: Some(track),
+    });
+    menu.nav.pressed = Some(action);
+    Some(action)
 }
 
 /// Captures shader slider steps and keeps their pack-defined choice range during a drag.
@@ -172,6 +241,7 @@ pub(super) fn native_release_action(
         return Some(hovered);
     }
     match (pressed, hovered) {
+        (MenuAction::SettingsScale(_), MenuAction::SettingsScale(_)) => Some(hovered),
         (
             MenuAction::ShaderOptions(Action::Element {
                 screen,

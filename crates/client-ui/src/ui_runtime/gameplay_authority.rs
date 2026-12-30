@@ -103,13 +103,9 @@ impl UiRuntime {
         Some(tick.saturating_add(steps))
     }
 
-    /// Retains specified wire ticks and advances the presentation clock when they lead it.
-    /// Zero timestamps leave the last nonzero ordering fence intact.
+    /// Advances the presentation clock when a wire tick leads it. Servers and proxies may stamp
+    /// packets out of order, so a lagging tick changes nothing.
     pub(super) fn observe_presentation_tick(&mut self, tick: u64, now_millis: u64) -> u64 {
-        if tick != 0 {
-            self.session.last_server_tick =
-                Some(self.session.last_server_tick.unwrap_or(0).max(tick));
-        }
         let estimated = self.estimated_server_tick(now_millis);
         if estimated.is_none_or(|estimated| tick > estimated) {
             self.session.presentation_tick_anchor = Some((tick, now_millis));
@@ -273,36 +269,48 @@ impl UiRuntime {
     ) -> bool {
         let mut changed = self.drain_inventory_prefix(player_runtime, None);
         changed |= player_runtime.inventory.finish_drain();
-        changed | self.sync_anvil_name(player_runtime)
+        changed | self.sync_anvil_name(player_runtime) | self.sync_cartography_name(player_runtime)
     }
 
     /// Updates inventory presentation only through the transport prefix before an item event;
-    /// whether any event applied.
-    pub(super) fn drain_inventory_prefix(
+    /// whether anything drawn changed. Restated cells change nothing.
+    pub fn drain_inventory_prefix(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         before: Option<u64>,
     ) -> bool {
-        let mut applied = false;
-        while let Some(sequenced) = match before {
+        let skipped_before = player_runtime
+            .inventory
+            .ledger()
+            .skipped_unknown_containers();
+        let mut changed = false;
+        while let Some(applied) = match before {
             Some(sequence) => player_runtime.inventory.apply_next_before(sequence),
             None => player_runtime.inventory.apply_next(),
         } {
-            applied = true;
-            let inventory::InventoryAuthorityEvent::Inventory(event) = sequenced.event else {
+            changed |= !applied.restated;
+            let inventory::InventoryAuthorityEvent::Inventory(_) = applied.sequenced.event else {
                 continue;
             };
             let ledger = player_runtime.inventory.ledger();
-            self.session.inventory_open = self.session.screen.book.is_some()
+            let open = self.session.screen.book.is_some()
                 || ledger.personal_inventory_desired_open()
                 || ledger.storage_inventory_desired_open();
-            if self.session.inventory_open {
-                self.session.chat_focused = false;
+            changed |= std::mem::replace(&mut self.session.inventory_open, open) != open;
+            if open {
+                changed |= std::mem::take(&mut self.session.chat_focused);
             }
-            self.observe_inventory_window(player_runtime);
-            self.session.gameplay_hud.apply_inventory(&event);
+            changed |= self.observe_inventory_window(player_runtime);
         }
-        applied
+        if changed {
+            let ledger = player_runtime.inventory.ledger();
+            self.session.gameplay_hud.note_unrouted_containers(
+                ledger
+                    .skipped_unknown_containers()
+                    .saturating_sub(skipped_before),
+            );
+        }
+        changed
     }
 
     /// What applying local attributes and metadata can change that a UI frame may draw. Servers
@@ -345,7 +353,6 @@ impl UiRuntime {
             envelope.session_id,
             envelope.fifo_sequence,
             envelope.local_millis,
-            Some(envelope.server_tick),
         )?;
         let mut health = self.session.hud.health();
         let mut hunger = self.session.hud.hunger();
@@ -757,10 +764,16 @@ impl UiRuntime {
                 }
             }
             let path = identifier.strip_prefix("minecraft:").unwrap_or(identifier);
-            for key in [format!("item.{path}.name"), format!("tile.{path}.name")] {
-                if let Some(value) = self.translation(&key) {
-                    return value.as_ref().to_owned();
-                }
+            if let Some(value) = self.translation(&format!("item.{path}.name")) {
+                return value.to_string();
+            }
+            if path.contains(':')
+                && let Some(value) = self.translation(&format!("item.{path}"))
+            {
+                return value.to_string();
+            }
+            if let Some(value) = self.translation(&format!("tile.{path}.name")) {
+                return value.to_string();
             }
         }
         super::item_facts::mechanical_display_name(identifier)

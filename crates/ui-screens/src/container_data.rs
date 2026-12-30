@@ -13,6 +13,8 @@ use assets::entity::mount::{MountBody, MountSlots};
 use inventory::inventory_ledger::{ANVIL_TARGET_SLOT, InventoryTarget};
 use ui::IconRef;
 
+mod cartography;
+
 /// Beacon power buttons by collection: `(name, effect id, secondary)`.
 const BEACON_POWERS: [(&str, i32, bool); 6] = [
     ("speed", 1, false),
@@ -28,8 +30,6 @@ const CRAFTER_ARROW_POWERED: &str = "textures/ui/redstone_arrow_powered";
 const CRAFTER_ARROW_UNPOWERED: &str = "textures/ui/redstone_arrow_unpowered";
 /// `$pressed_button_name` prefix of the crafter's disabled-slot buttons.
 const CRAFTER_DISABLED_BUTTON: &str = "disabled_slot_";
-const TOGGLABLE_SLOT_KEY: &str = "gui.togglable_slot";
-const CELL: &str = "textures/ui/cell_image";
 const CELL_NORMAL: &str = "textures/ui/cell_image_normal";
 const CELL_SELECTED: &str = "textures/ui/cell_image_invert";
 
@@ -147,7 +147,7 @@ pub(crate) fn station_controls(
         WindowKind::Stonecutter => data.set_collection("stones", stones(source, frame)),
         WindowKind::Beacon => beacon_buttons(data, source),
         WindowKind::Loom => loom_controls(source, data),
-        WindowKind::Cartography => data.set_global("#is_none_mode", Scalar::Bool(true)),
+        WindowKind::Cartography => cartography::controls(source, frame.recipe_output, data),
         WindowKind::Crafter => crafter_controls(data, source, frame),
         WindowKind::Trade { .. } => crate::trading::data(source, data),
         _ => {}
@@ -289,6 +289,9 @@ pub(crate) fn widget_hit(screen: &str, region: &HitRegion) -> Option<Widget> {
             Widget::EnchantOption(u8::try_from(index).ok()?)
         }
         ("anvil.anvil_screen", _) if region.kind == HitKind::EditBox => Widget::AnvilName,
+        ("cartography.cartography_screen", _) if region.kind == HitKind::EditBox => {
+            Widget::CartographyName
+        }
         ("loom.loom_screen", Some("patterns")) => Widget::LoomPatternAt(u8::try_from(index).ok()?),
         ("stonecutter.stonecutter_screen", Some("stones")) if index < STONECUTTER_CELLS => {
             Widget::StonecutterRecipe(u8::try_from(index).ok()?)
@@ -615,43 +618,6 @@ pub(crate) fn collection_len(
     }
 }
 
-/// Empty-slot silhouettes and cell art the brewing stand and loom bind per cell.
-pub(crate) fn decorate(
-    source: &dyn ContainerSource,
-    collection: &str,
-    empty: bool,
-    item: CollectionItem,
-) -> CollectionItem {
-    if let Some(valid) = crate::trading::slot_valid(source.player().inventory.ledger(), collection)
-    {
-        return item.with(
-            json_ui::vanilla::Binding::ItemValid.as_str(),
-            Scalar::Bool(valid),
-        );
-    }
-    let crafter = source.player().inventory.ledger().window_kind() == Some(WindowKind::Crafter);
-    match collection {
-        // An empty crafter slot offers to disable itself.
-        "container_items" if crafter && empty => item.with(
-            "#hover_text",
-            Scalar::Text(
-                source
-                    .translation(TOGGLABLE_SLOT_KEY)
-                    .map_or_else(|| TOGGLABLE_SLOT_KEY.to_owned(), |text| text.to_string()),
-            ),
-        ),
-        "brewing_result_items" => item.with("#empty_bottle_image_visible", Scalar::Bool(empty)),
-        "brewing_fuel_item" => item.with("#empty_fuel_image_visible", Scalar::Bool(empty)),
-        "loom_input_items" | "loom_dye_items" | "loom_material_items" => {
-            item.with("#empty_image_visible", Scalar::Bool(empty)).with(
-                "#container_cell_background_texture",
-                Scalar::Text(CELL.to_owned()),
-            )
-        }
-        _ => item,
-    }
-}
-
 #[cfg(test)]
 mod anvil_tests;
 #[cfg(test)]
@@ -764,6 +730,8 @@ pub(crate) mod banner_tests {
                 mount_equipment: Default::default(),
                 anvil_name: "",
                 anvil_caret: None,
+                cartography_name: "",
+                cartography_caret: None,
                 anvil_cost: None,
                 recipe_choice: None,
                 beacon: (0, 0),

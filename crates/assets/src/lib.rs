@@ -37,6 +37,7 @@ mod hud;
 pub mod hud_extras;
 pub mod icon;
 pub mod item;
+pub mod java_font;
 mod lang;
 mod light_registry;
 pub mod material_keys;
@@ -209,6 +210,7 @@ pub use lang::{
     is_language_code,
 };
 pub use light_registry::{LightProperties, read_light_registry_for_protocol};
+pub use model::MODEL_QUAD_FLAG_CUBE_LIGHTING;
 pub use model::{
     ANIMATION_FLAG_BLEND, Animation, BLOCK_VISUAL_VARIANT_COVERED_GRASS,
     BLOCK_VISUAL_VARIANT_MATERIAL_MASK, BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF,
@@ -257,6 +259,7 @@ pub use provenance::{
     BlobProvenance, VANILLA_SOURCE_MANIFEST, VanillaSource, canonical_source_manifest_sha256,
     vanilla_source, vanilla_source_manifest_sha256,
 };
+pub use publication::{rename_no_replace, rename_replace};
 pub use registry::{
     BeaconTint, BlockFlags, CollisionBox, CollisionConfidence, CollisionSeed, ContributorRole,
     ModelFamily, ModelState, ModelStateField, RegistryProvenance, RegistryRecord,
@@ -264,8 +267,8 @@ pub use registry::{
     read_registry_for_protocol, registry_header_protocol,
 };
 pub use runtime::{
-    BlockOverlay, MaterialOverride, NetworkIdMode, ResolvedBlock, ResolvedFace, RuntimeAssets,
-    SequentialIdRemap, ServerDefinedBlock, VanillaFallback, server_defined_blocks,
+    BlockOverlay, MaterialOverride, NetworkHashIndex, NetworkIdMode, ResolvedBlock, ResolvedFace,
+    RuntimeAssets, SequentialIdRemap, ServerDefinedBlock, VanillaFallback, server_defined_blocks,
     server_defined_blocks_for_registry,
 };
 pub use skin_geometry::{
@@ -291,4 +294,4 @@ pub use vanilla_refs::{MAX_VANILLA_REFS_BYTES, VanillaEntityRefs, VanillaGeometr
 pub use {beacon_tints::BeaconTintCatalog, effects::EffectDescriptor, glyph_sheet::texel_size_64};
 pub use {effects::EFFECT_DESCRIPTORS, error::AssetError, session_entities::SessionEntityPack};
 pub use {fog_layers::resolve_fog_layers, fog_transition::FogTransition, ogg::decode_ogg};
-pub use {ogg::decode_sound, publication::rename_no_replace, server_lang::ServerLangOverlay};
+pub use {ogg::decode_sound, server_lang::ServerLangOverlay};

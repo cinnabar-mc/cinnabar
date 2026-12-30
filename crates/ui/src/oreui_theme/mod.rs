@@ -8,7 +8,7 @@ mod metrics;
 pub use appearance::Appearance;
 pub use metrics::{
     BUTTON_DEPTH, BUTTON_HEIGHT, CANCEL_WIDTH, GUI_PIXELS_PER_REM, LOADING_FOOTER_AREA,
-    LOADING_PAD, LOADING_PROGRESS_AREA, LOADING_WIDTH, PROGRESS_HEIGHT,
+    LOADING_PAD, LOADING_PROGRESS_AREA, LOADING_WIDTH, PROGRESS_HEIGHT, minimum_gui_scale,
 };
 
 pub type Rgba = [u8; 4];
@@ -185,6 +185,8 @@ pub const FIELD_CARET: Rgba = rgb(0x6cc349);
 pub const INFORMATIVE_TINT: Rgba = rgb(0x8cb3ff);
 pub const SUCCESS_TINT: Rgba = rgb(0xa0e081);
 pub const DESTRUCTIVE_TINT: Rgba = rgb(0xff8080);
+/// Our amber for cautions and changes that wait for a restart; vanilla has no such tint.
+pub const CAUTION_TINT: Rgba = rgb(0xffc94a);
 
 /// Solid surfaces.
 pub const NEUTRAL90: Rgba = rgb(0x242425);

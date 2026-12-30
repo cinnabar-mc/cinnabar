@@ -33,6 +33,11 @@ impl super::UiPresentationRuntime {
         self.menu.menu_scrolls.press(point)
     }
 
+    /// Whether the next pointer sample belongs to a captured scrollbar.
+    pub fn menu_scroll_dragging(&self) -> bool {
+        self.menu.menu_scrolls.dragging()
+    }
+
     /// Follows a held scrollbar drag; `true` while one is live.
     pub fn drag_menu_scroll(&mut self, point: Option<UiPoint>, held: bool) -> bool {
         self.menu.menu_scrolls.drag(point, held);

@@ -2,7 +2,7 @@
 use assets::RuntimeActorCatalog;
 use sha2::Digest;
 
-use crate::EntityRigId;
+use crate::{EntityRigId, equipment::blocks::SheetAnimation};
 use sha2::Sha256;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -164,6 +164,10 @@ pub struct ActorArtworkPages {
     entity_locations: Arc<BTreeSet<(ActorArtworkPageId, u32)>>,
     /// `(page, layer)` of every equipment raster; equipment rigs are not entity routes.
     equipment: Arc<BTreeSet<(ActorArtworkPageId, u32)>>,
+    /// Animated carried sheets are individual equipment layers, sampled by both hand passes.
+    sheet_animations: Arc<BTreeMap<(ActorArtworkPageId, u32), Arc<SheetAnimation>>>,
+    /// Pages whose slots have changed owners, including edits the renderer may have skipped.
+    reassigned_pages: Arc<BTreeSet<usize>>,
     /// Immutable source identities retain their admitted equipment layer without scanning pixels.
     equipment_artwork: Arc<BTreeMap<[u8; 32], RetainedEquipmentArtwork>>,
     /// Session pack textures by pack-catalog source index, a separate index space.
@@ -306,12 +310,68 @@ impl ActorArtworkPages {
             pages: pages.into(),
             routes: Arc::new(routes),
             equipment: Arc::new(BTreeSet::new()),
+            sheet_animations: Arc::default(),
+            reassigned_pages: Arc::default(),
             equipment_artwork: Arc::default(),
             pack_source_locations: Arc::default(),
             pack_locations: Arc::default(),
             pack_mask_copies: Arc::default(),
             rejected_bindings,
         }
+    }
+
+    /// Attaches timelines to admitted block layers. Later frames contribute to artwork identity
+    /// even when a replacement pack starts on the same pixels.
+    pub fn register_sheet_animations(
+        &mut self,
+        locations: &[Option<ActorArtworkLocation>],
+        animations: &BTreeMap<usize, Arc<SheetAnimation>>,
+    ) {
+        if animations.is_empty() {
+            return;
+        }
+        let mut hash = Sha256::new();
+        hash.update(self.identity);
+        for (&index, animation) in animations {
+            let Some(&Some(location)) = locations.get(index) else {
+                continue;
+            };
+            let key = (location.page, location.layer);
+            if !self.equipment.contains(&key) {
+                continue;
+            }
+            hash.update(location.page.to_le_bytes());
+            hash.update(location.layer.to_le_bytes());
+            hash.update((animation.tracks.len() as u32).to_le_bytes());
+            for track in &animation.tracks {
+                hash.update([track.faces]);
+                hash.update(track.animation.ticks_per_frame.to_le_bytes());
+                hash.update(track.animation.flags.to_le_bytes());
+                hash.update(track.animation.frame_count.to_le_bytes());
+                for frame in &track.frames {
+                    hash.update(frame.raw().to_le_bytes());
+                }
+                for pixels in track.tiles.values() {
+                    hash.update(pixels);
+                }
+            }
+            Arc::make_mut(&mut self.sheet_animations).insert(key, animation.clone());
+        }
+        self.identity = hash.finalize().into();
+    }
+
+    /// Looks up a carried material schedule by its admitted page and layer.
+    pub fn sheet_animation(
+        &self,
+        page: ActorArtworkPageId,
+        layer: u32,
+    ) -> Option<&Arc<SheetAnimation>> {
+        self.sheet_animations.get(&(page, layer))
+    }
+
+    /// Static artwork needs no per-instance animation lookups.
+    pub fn has_sheet_animations(&self) -> bool {
+        !self.sheet_animations.is_empty()
     }
 
     /// Retains an admitted equipment layer under its immutable source identity.
@@ -664,6 +724,8 @@ impl ActorArtworkPages {
             && Arc::ptr_eq(&self.source_locations, &other.source_locations)
             && Arc::ptr_eq(&self.entity_locations, &other.entity_locations)
             && Arc::ptr_eq(&self.equipment, &other.equipment)
+            && Arc::ptr_eq(&self.sheet_animations, &other.sheet_animations)
+            && Arc::ptr_eq(&self.reassigned_pages, &other.reassigned_pages)
             && Arc::ptr_eq(&self.equipment_artwork, &other.equipment_artwork)
             && Arc::ptr_eq(&self.pack_source_locations, &other.pack_source_locations)
             && Arc::ptr_eq(&self.pack_locations, &other.pack_locations)

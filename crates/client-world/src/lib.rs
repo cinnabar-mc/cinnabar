@@ -9,6 +9,7 @@ pub mod game_mode_capabilities;
 pub mod ingestion;
 mod item;
 mod local_player_facts;
+mod particle_queue;
 pub mod server_position;
 pub mod sub_chunk_requests;
 mod timing;
@@ -18,25 +19,26 @@ pub use block_cracks::{ActiveBlockCrack, BlockCrackSnapshot, BlockCrackStatus};
 pub use dimension_handshake::DimensionTransfer;
 
 pub use local_player_facts::{LocalPlayerFacts, LocalPlayerStat};
+pub use particle_queue::ParticleQueue;
 
 pub use actor_store::{
     ACTOR_INTERPOLATION_TICKS, ActorCollider, ActorCollisionBounds, ActorDamageState,
-    ActorFluidProbe, ActorHitBoxes, ActorPickup, ActorPose, ActorPresentationRevision,
-    ActorShadowCaster, ActorSnapshot, ActorStatus, ActorStatusNotice, BlockEntityCandidate,
-    BlockEntityKind, BlockEntityView, CrystalBeamView, DEATH_DURATION_TICKS, DEFAULT_PLAYER_HEALTH,
-    DimensionWrite, DragonDeathView, DroppedItemView, ExplicitDimensions, FishingHookPose,
-    HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, LightningBoltView, LocalItemUse, LocalPlayerFeed,
-    LocalSlotIds, LocalVehicleFeed, LoyaltyRopeView, MAX_DROPPED_ITEM_COPIES, MAX_STATUS_NOTICES,
-    MIN_COLLISION_DIMENSION, MovementFlagUpdate, PICKUP_DURATION_TICKS, PlayerProfile, PoseYOrigin,
-    PropertyDefault, ROCKET_LAUNCH_EVENT, RideSeat, RopeKind, RopeView,
-    SLEEPING_PLAYER_NETWORK_OFFSET, SeatViewLock, VehicleRevision, dropped_item_copy_count,
-    seat_world_offset, tnt_presentation,
+    ActorFluidProbe, ActorHitBoxes, ActorMovementEffects, ActorPickup, ActorPose,
+    ActorPresentationRevision, ActorShadowCaster, ActorSnapshot, ActorStatus, ActorStatusNotice,
+    BlockEntityCandidate, BlockEntityKind, BlockEntityView, CrystalBeamView, DEATH_DURATION_TICKS,
+    DEFAULT_PLAYER_HEALTH, DimensionWrite, DragonDeathView, DroppedItemView, ExplicitDimensions,
+    FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, LightningBoltView, LocalItemUse,
+    LocalPlayerFeed, LocalSlotIds, LocalVehicleFeed, LoyaltyRopeView, MAX_DROPPED_ITEM_COPIES,
+    MAX_STATUS_NOTICES, MIN_COLLISION_DIMENSION, MovementFlagUpdate, PICKUP_DURATION_TICKS,
+    PlayerProfile, PoseYOrigin, PropertyDefault, ROCKET_LAUNCH_EVENT, RideSeat, RiderSeats,
+    RopeKind, RopeView, SLEEPING_PLAYER_NETWORK_OFFSET, SeatViewLock, VehicleRevision,
+    VisibleEffects, dropped_item_copy_count, seat_world_offset, tnt_presentation,
 };
 pub use item::{
     ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, ActorEventIdentity,
     ActorSourceTick, CanonicalItemRegistryRecord, CanonicalItemStack, ConsumeStep,
     EffectiveItemUse, EquipmentNotice, EquipmentOutcome, MAX_EQUIPMENT_NOTICES,
-    MAX_ITEM_REGISTRY_RECORDS, MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown,
+    MAX_ITEM_REGISTRY_RECORDS, MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown, ShooterUse,
     UseCooldownCategory, resolve_item_durability, resolve_item_use,
 };
 pub use server_position::{ResolvedServerPosition, SAFE_SERVER_HEIGHT};
@@ -48,11 +50,11 @@ pub use authority::{
     BiomeCommitReport, BlockPaletteIdentity, MAX_ACTOR_LIVES, PreparedBlockIdentities,
 };
 pub use authority::{
-    BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY, COMMITTED_CONTROL_CAPACITY,
-    COMMITTED_PARTICLE_CAPACITY, COMMITTED_UI_CAPACITY, CommittedAudioEvent, CommittedCameraEvent,
-    CommittedControlEvent, CommittedParticleEvent, CommittedUiEvent, MapImage, MovementModifiers,
-    MovementSpeedAttribute, PublisherViewGeometry, SignEditRequest, SpeedEffect, ViewCohort,
-    WorldAuthority, approach,
+    ActorParticleOrigin, BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY,
+    COMMITTED_CONTROL_CAPACITY, COMMITTED_PARTICLE_CAPACITY, COMMITTED_UI_CAPACITY, CommitSlots,
+    CommittedAudioEvent, CommittedCameraEvent, CommittedControlEvent, CommittedParticleEvent,
+    CommittedUiEvent, MapImage, MovementModifiers, MovementSpeedAttribute, PublisherViewGeometry,
+    SignEditRequest, SpeedEffect, ViewCohort, WorldAuthority, approach,
 };
 pub use protocol::ItemAttackTiming;
 

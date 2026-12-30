@@ -1,5 +1,5 @@
 //! Atlas-backed model, portal and overlay passes with separate vertex lists.
-//! Models and portal planes draw in the opaque phase; overlays draw afterward.
+//! Decals blend over models in the opaque phase. Overlays follow translucent terrain.
 
 use crate::queue_writes::ProfiledQueue as _;
 use crate::shaderpack::effects::textures::SharedAtlasRelease;
@@ -30,7 +30,6 @@ use bevy::{
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
-        extract_resource::ExtractResourcePlugin,
         render_phase::{
             BinnedRenderPhaseType, DrawFunctionId, DrawFunctions, InputUniformIndex, PhaseItem,
             PhaseItemExtraIndex, RenderCommand, RenderCommandResult, SetItemPipeline,
@@ -100,12 +99,13 @@ fn install(app: &mut App) {
     {
         return;
     }
-    app.add_plugins(ExtractResourcePlugin::<
-        render_scene::BlockEntityFrameResource,
-    >::default());
-    app.add_plugins(ExtractResourcePlugin::<
-        render_scene::BlockSelectionFrameResource,
-    >::default());
+    app.sub_app_mut(RenderApp).add_systems(
+        bevy::render::ExtractSchedule,
+        crate::extraction::resources!(
+            frame: render_scene::BlockEntityFrameResource,
+            selection: render_scene::BlockSelectionFrameResource,
+        ),
+    );
     crate::lighting::install(app);
     crate::upload_staging::install(app);
     load_internal_asset!(app, SHADER_HANDLE, "block_entity.wesl", |source, path| {
@@ -124,6 +124,7 @@ fn install(app: &mut App) {
         .insert_resource(BlockEntityRenderInstalled)
         .init_resource::<BlockEntityPipeline>()
         .add_render_command::<Opaque3d, DrawSolidCommands>()
+        .add_render_command::<Opaque3d, DrawDecalCommands>()
         .add_render_command::<Opaque3d, DrawPortalCommands>()
         .add_render_command::<Transparent3d, DrawOverlayCommands>()
         .add_render_command::<Transparent3d, DrawOutlineCommands>()
@@ -135,13 +136,13 @@ fn install(app: &mut App) {
             Render,
             (
                 prepare_resources.in_set(RenderSystems::PrepareResources),
-                prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                prepare_bind_groups
+                    .in_set(RenderSystems::PrepareBindGroups)
+                    .run_if(vertices::has_draws),
                 (
                     queue_solid,
-                    queue_overlay,
-                    queue_outline,
-                    queue_crack,
-                    queue_additive,
+                    (queue_overlay, queue_outline, queue_crack, queue_additive)
+                        .run_if(vertices::has_blended_lists),
                 )
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
@@ -162,7 +163,9 @@ use canvases::UploadedCanvases;
 /// The vertex lists last passed to each [`VertexList::upload`], shared rather than copied.
 #[derive(Default)]
 struct UploadedLists {
+    animated: Option<Arc<render_model::block_entity::AnimatedRanges>>,
     solid: Arc<[BlockEntityVertex]>,
+    decal: Arc<[BlockEntityVertex]>,
     overlay: Arc<[BlockEntityVertex]>,
     portal: Arc<[BlockEntityVertex]>,
     additive: Arc<[BlockEntityVertex]>,
@@ -174,6 +177,7 @@ struct UploadedLists {
 #[derive(Resource)]
 pub(crate) struct BlockEntityGpu {
     solid: VertexList,
+    decal: VertexList,
     overlay: VertexList,
     outline: VertexList,
     crack: VertexList,
@@ -203,9 +207,23 @@ pub(crate) struct BlockEntityGpu {
     selection_revision: u64,
 }
 
+impl BlockEntityGpu {
+    /// Every list shares the view uniform and atlas bindings.
+    fn clear_bind_groups(&mut self) {
+        self.solid.bind_group = None;
+        self.decal.bind_group = None;
+        self.overlay.bind_group = None;
+        self.outline.bind_group = None;
+        self.crack.bind_group = None;
+        self.portal.bind_group = None;
+        self.additive.bind_group = None;
+    }
+}
+
 fn init_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
     commands.insert_resource(BlockEntityGpu {
         solid: VertexList::new(),
+        decal: VertexList::new(),
         overlay: VertexList::new(),
         outline: VertexList::new(),
         crack: VertexList::new(),
@@ -257,24 +275,26 @@ pub(crate) fn prepare_resources(
     mut shared_atlases: SharedAtlasRelease,
 ) {
     let raw_views = crate::actor::gpu::ArtworkRawViews::current(raw_views);
-    let atmosphere = atmosphere.as_deref().copied().unwrap_or_default();
-    let [red, green, blue] = atmosphere.fog_color();
-    let portal_parameters = [
-        frame.portal_star_rect,
-        [frame.portal_time_seconds, 0.0, 0.0, 0.0],
-        [red, green, blue, atmosphere.fog_start()],
-        [atmosphere.fog_end(), 0.0, 0.0, 0.0],
-    ];
-    if !frame.portal.is_empty() && gpu.portal_parameters != Some(portal_parameters) {
-        uploads.write(
-            &gpu.portal_uniform,
-            0,
-            bytemuck::cast_slice(&portal_parameters),
-        );
-        gpu.portal_parameters = Some(portal_parameters);
-        #[cfg(test)]
-        {
-            gpu.portal_uploads += 1;
+    if !frame.portal.is_empty() {
+        let atmosphere = atmosphere.as_deref().copied().unwrap_or_default();
+        let [red, green, blue] = atmosphere.fog_color();
+        let portal_parameters = [
+            frame.portal_star_rect,
+            [frame.portal_time_seconds, 0.0, 0.0, 0.0],
+            [red, green, blue, atmosphere.fog_start()],
+            [atmosphere.fog_end(), 0.0, 0.0, 0.0],
+        ];
+        if gpu.portal_parameters != Some(portal_parameters) {
+            uploads.write(
+                &gpu.portal_uniform,
+                0,
+                bytemuck::cast_slice(&portal_parameters),
+            );
+            gpu.portal_parameters = Some(portal_parameters);
+            #[cfg(test)]
+            {
+                gpu.portal_uploads += 1;
+            }
         }
     }
     let atlas = frame
@@ -286,22 +306,30 @@ pub(crate) fn prepare_resources(
         || gpu.texture_raw_views != raw_views;
     let failed = gpu.atlas_upload.failed();
     if replaced || (failed && gpu.atlas_upload.take_ready()) || (!failed && gpu.texture.is_none()) {
-        // Released first: a resized or replaced atlas never draws through the old texture.
+        // Keep the old image only for append-only growth. Shader packs still see one atlas.
+        let growing = gpu.atlas_identity == atlas.identity
+            && gpu.atlas_size[0] == atlas.size[0]
+            && gpu.atlas_size[1] < atlas.size[1]
+            && gpu.texture_raw_views == raw_views;
         shared_atlases.release(gpu.texture.as_ref());
-        let released = gpu.texture.take().is_some();
+        let released = gpu.texture.is_some();
+        let previous = gpu.texture.take().filter(|_| growing);
         gpu.view = None;
-        gpu.solid.bind_group = None;
-        gpu.overlay.bind_group = None;
-        gpu.outline.bind_group = None;
-        gpu.crack.bind_group = None;
-        gpu.portal.bind_group = None;
-        gpu.additive.bind_group = None;
+        gpu.clear_bind_groups();
         gpu.atlas_identity = atlas.identity;
         gpu.atlas_size = atlas.size;
         gpu.texture_raw_views = raw_views;
-        gpu.dynamic_revision = u64::MAX;
-        gpu.canvases = UploadedCanvases::default();
-        let uploaded = upload_atlas(&uploads.device, &uploads.queue, atlas, raw_views);
+        gpu.dynamic_revision = frame.dynamic_revision.wrapping_sub(1);
+        if previous.is_none() {
+            gpu.canvases = UploadedCanvases::default();
+        }
+        let uploaded = upload_atlas(
+            &uploads.device,
+            &uploads.queue,
+            atlas,
+            raw_views,
+            previous.as_ref(),
+        );
         gpu.atlas_upload
             .record(uploaded.is_some(), released.then_some(&*uploads.queue));
         if let Some((texture, view)) = uploaded {
@@ -321,8 +349,12 @@ pub(crate) fn prepare_resources(
         }
         gpu.dynamic_revision = frame.dynamic_revision;
     }
+    if gpu.frame_revision == frame.revision && gpu.selection_revision == selection.revision {
+        return;
+    }
     let BlockEntityGpu {
         solid,
+        decal,
         overlay,
         outline,
         crack,
@@ -339,33 +371,53 @@ pub(crate) fn prepare_resources(
     // retries against what the GPU still holds.
     let mut frame_published = true;
     if *frame_revision != frame.revision {
-        for (list, previous, vertices, label) in [
+        let same_layout = frame.animated.as_ref().filter(|layout| {
+            uploaded
+                .animated
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(old, layout))
+        });
+        for (list, previous, vertices, spans, label) in [
             (
                 &mut *solid,
                 &mut uploaded.solid,
                 &frame.solid,
+                same_layout.map(|layout| layout.solid.as_slice()),
                 "block-entity solid vertices",
+            ),
+            (
+                &mut *decal,
+                &mut uploaded.decal,
+                &frame.decal,
+                same_layout.map(|layout| layout.decal.as_slice()),
+                "block-entity decal vertices",
             ),
             (
                 &mut *portal,
                 &mut uploaded.portal,
                 &frame.portal,
+                same_layout.map(|layout| layout.portal.as_slice()),
                 "portal encoded plane vertices",
             ),
             (
                 &mut *additive,
                 &mut uploaded.additive,
                 &frame.additive,
+                same_layout.map(|layout| layout.additive.as_slice()),
                 "dragon death additive vertices",
             ),
             (
                 &mut *overlay,
                 &mut uploaded.overlay,
                 &frame.overlay,
+                same_layout.map(|layout| layout.overlay.as_slice()),
                 "block-entity overlay vertices",
             ),
         ] {
-            if list.upload(previous, vertices, &uploads, label) {
+            if Arc::ptr_eq(previous, vertices) {
+                continue;
+            }
+            if list.upload_spans(previous, vertices, spans, &uploads, label) {
                 *previous = Arc::clone(vertices);
             } else {
                 frame_published = false;
@@ -384,34 +436,35 @@ pub(crate) fn prepare_resources(
             uploaded.outline = Arc::clone(&selection.outline);
         }
     }
-    if *frame_revision != frame.revision || *selection_revision != selection.revision {
-        crack_scratch.clear();
-        crack_scratch.extend_from_slice(&frame.crack);
-        crack_scratch.extend_from_slice(&selection.highlight);
-        if crack.upload(
-            &uploaded.crack,
-            crack_scratch,
-            &uploads,
-            "block-entity crack vertices",
-        ) {
-            *frame_crack_count = frame.crack.len() as u32;
-            std::mem::swap(crack_scratch, &mut uploaded.crack);
-            if frame_published {
-                *frame_revision = frame.revision;
-            }
-            if selection_published {
-                *selection_revision = selection.revision;
-            }
+    uploaded.animated = None;
+    crack_scratch.clear();
+    crack_scratch.extend_from_slice(&frame.crack);
+    crack_scratch.extend_from_slice(&selection.highlight);
+    if crack.upload(
+        &uploaded.crack,
+        crack_scratch,
+        &uploads,
+        "block-entity crack vertices",
+    ) {
+        *frame_crack_count = frame.crack.len() as u32;
+        std::mem::swap(crack_scratch, &mut uploaded.crack);
+        if frame_published {
+            uploaded.animated.clone_from(&frame.animated);
+            *frame_revision = frame.revision;
+        }
+        if selection_published {
+            *selection_revision = selection.revision;
         }
     }
 }
 
-/// Creates the atlas, then writes its static rows only once creation succeeded.
+/// Grows the shader-visible image by device copy or installs new static artwork.
 fn upload_atlas(
     device: &RenderDevice,
     queue: &RenderQueue,
     atlas: &render_model::block_entity::BlockEntityAtlasImage,
     raw_views: crate::actor::gpu::ArtworkRawViews,
+    previous: Option<&Texture>,
 ) -> Option<(Texture, TextureView)> {
     let [width, height] = atlas.size;
     let texture = crate::gpu_allocation::texture(
@@ -427,20 +480,27 @@ fn upload_atlas(
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8UnormSrgb,
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            usage: TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC,
+            texture_binding_view_dimension: None,
             view_formats: raw_views.view_formats(),
         },
     )?;
-    let bytes = atlas.static_rgba8.len() as u64;
-    crate::gpu_allocation::checked(device, "block-entity atlas upload", bytes, || {
-        write_pixels(
-            queue,
-            &texture,
-            [0, 0],
-            [width, atlas.static_height],
-            &atlas.static_rgba8,
-        );
-    })?;
+    if let Some(previous) = previous {
+        canvases::copy_pages(device, queue, previous, &texture)?;
+    } else {
+        let bytes = atlas.static_rgba8.len() as u64;
+        crate::gpu_allocation::checked(device, "block-entity atlas upload", bytes, || {
+            write_pixels(
+                queue,
+                &texture,
+                [0, 0],
+                [width, atlas.static_height],
+                &atlas.static_rgba8,
+            );
+        })?;
+    }
     let view = crate::gpu_allocation::checked(device, "block-entity atlas view", 0, || {
         texture.create_view(&TextureViewDescriptor::default())
     })?;
@@ -487,12 +547,7 @@ fn prepare_bind_groups(
     mut gpu: ResMut<BlockEntityGpu>,
 ) {
     let Some(view_binding) = view_uniforms.uniforms.binding() else {
-        gpu.solid.bind_group = None;
-        gpu.overlay.bind_group = None;
-        gpu.outline.bind_group = None;
-        gpu.crack.bind_group = None;
-        gpu.portal.bind_group = None;
-        gpu.additive.bind_group = None;
+        gpu.clear_bind_groups();
         return;
     };
     let view_buffer = view_uniforms
@@ -500,16 +555,12 @@ fn prepare_bind_groups(
         .buffer()
         .expect("a dynamic view binding always owns a GPU buffer");
     if gpu.view_buffer_id != Some(view_buffer.id()) {
-        gpu.solid.bind_group = None;
-        gpu.overlay.bind_group = None;
-        gpu.outline.bind_group = None;
-        gpu.crack.bind_group = None;
-        gpu.portal.bind_group = None;
-        gpu.additive.bind_group = None;
+        gpu.clear_bind_groups();
         gpu.view_buffer_id = Some(view_buffer.id());
     }
     let BlockEntityGpu {
         solid,
+        decal,
         overlay,
         outline,
         crack,
@@ -521,17 +572,13 @@ fn prepare_bind_groups(
         ..
     } = &mut *gpu;
     let Some(view) = view.as_ref() else {
-        solid.bind_group = None;
-        overlay.bind_group = None;
-        outline.bind_group = None;
-        crack.bind_group = None;
-        portal.bind_group = None;
-        additive.bind_group = None;
+        gpu.clear_bind_groups();
         return;
     };
     let layout = pipeline_cache.get_bind_group_layout(&pipeline.bind_group_layout);
     for (list, label) in [
         (solid, "block-entity solid bind group"),
+        (decal, "block-entity decal bind group"),
         (overlay, "block-entity overlay bind group"),
         (outline, "block selection line bind group"),
         (crack, "block-entity crack bind group"),
@@ -583,31 +630,38 @@ type BlockEntityView = (
 fn queue_solid(
     pipeline_cache: Res<PipelineCache>,
     mut pipeline: ResMut<BlockEntityPipeline>,
-    gpu: Res<BlockEntityGpu>,
+    frame: Res<render_scene::BlockEntityFrameResource>,
     mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     draw_functions: Res<DrawFunctions<Opaque3d>>,
     views: Query<BlockEntityView>,
 ) {
-    if gpu.solid.count == 0 && gpu.portal.count == 0 {
+    if frame.solid.is_empty() && frame.portal.is_empty() {
         return;
     }
     let functions = draw_functions.read();
+    // Queue precedes upload. Non-mesh bins preserve insertion order, including the first
+    // frame a decal appears over an already visible model.
     for (list, mode, draw_function) in [
         (
-            &gpu.solid,
+            &frame.solid,
             PipelineMode::Solid,
             functions.id::<DrawSolidCommands>(),
         ),
         (
-            &gpu.portal,
+            &frame.decal,
+            PipelineMode::Overlay,
+            functions.id::<DrawDecalCommands>(),
+        ),
+        (
+            &frame.portal,
             PipelineMode::Portal,
             functions.id::<DrawPortalCommands>(),
         ),
     ] {
-        if list.count == 0 || list.bind_group.is_none() {
+        if list.is_empty() {
             continue;
         }
-        for (view_entity, main_entity, view, extracted_camera, msaa, _pack_view) in &views {
+        for (view_entity, main_entity, view, _, msaa, _pack_view) in &views {
             let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
                 continue;
             };
@@ -616,7 +670,7 @@ fn queue_solid(
                 BlockEntityPipelineKey {
                     mode,
                     msaa: *msaa,
-                    hdr: extracted_camera.hdr,
+                    format: view.target_format,
                 },
             ) else {
                 continue;
@@ -702,8 +756,8 @@ fn queue_crack(
     pack: render_scene::shaderpack::ShaderPackDrawnEffects,
 ) {
     // Check partition ranges when drawing, after this frame's vertex upload.
+    let functions = draw_functions.read();
     for highlight in [false, true] {
-        let functions = draw_functions.read();
         let draw_function = if highlight {
             functions.id::<DrawHighlightCommands>()
         } else {
@@ -770,7 +824,7 @@ fn queue_blended(
     if list.count == 0 || list.bind_group.is_none() {
         return;
     }
-    for (view_entity, main_entity, view, extracted_camera, msaa, pack_view) in views {
+    for (view_entity, main_entity, view, _, msaa, pack_view) in views {
         if skip(view_entity, pack_view) {
             continue;
         }
@@ -782,7 +836,7 @@ fn queue_blended(
             BlockEntityPipelineKey {
                 mode,
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
             },
         ) else {
             continue;
@@ -804,41 +858,19 @@ fn queue_blended(
     }
 }
 
-type DrawSolidCommands = (
+type DrawCommands<const LIST: u8> = (
     SetItemPipeline,
     crate::lighting::SetWorldLightmap,
-    DrawList<SOLID>,
+    DrawList<LIST>,
 );
-type DrawOverlayCommands = (
-    SetItemPipeline,
-    crate::lighting::SetWorldLightmap,
-    DrawList<OVERLAY>,
-);
-type DrawCrackCommands = (
-    SetItemPipeline,
-    crate::lighting::SetWorldLightmap,
-    DrawList<CRACK>,
-);
-type DrawHighlightCommands = (
-    SetItemPipeline,
-    crate::lighting::SetWorldLightmap,
-    DrawList<HIGHLIGHT>,
-);
-type DrawOutlineCommands = (
-    SetItemPipeline,
-    crate::lighting::SetWorldLightmap,
-    DrawList<OUTLINE>,
-);
-type DrawPortalCommands = (
-    SetItemPipeline,
-    crate::lighting::SetWorldLightmap,
-    DrawList<PORTAL>,
-);
-type DrawAdditiveCommands = (
-    SetItemPipeline,
-    crate::lighting::SetWorldLightmap,
-    DrawList<ADDITIVE>,
-);
+type DrawSolidCommands = DrawCommands<SOLID>;
+type DrawDecalCommands = DrawCommands<DECAL>;
+type DrawOverlayCommands = DrawCommands<OVERLAY>;
+type DrawCrackCommands = DrawCommands<CRACK>;
+type DrawHighlightCommands = DrawCommands<HIGHLIGHT>;
+type DrawOutlineCommands = DrawCommands<OUTLINE>;
+type DrawPortalCommands = DrawCommands<PORTAL>;
+type DrawAdditiveCommands = DrawCommands<ADDITIVE>;
 
 const SOLID: u8 = 0;
 const OVERLAY: u8 = 1;
@@ -847,6 +879,7 @@ const PORTAL: u8 = 3;
 const ADDITIVE: u8 = 4;
 const OUTLINE: u8 = 5;
 const HIGHLIGHT: u8 = 6;
+const DECAL: u8 = 7;
 
 /// Selects damage faces or selection faces from their shared upload.
 fn crack_vertices(count: u32, damage: u32, highlight: bool) -> Range<u32> {
@@ -875,11 +908,12 @@ impl<P: PhaseItem, const LIST: u8> RenderCommand<P> for DrawList<LIST> {
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
         let (gpu, coverage) = gpu;
-        if matches!(LIST, SOLID | OVERLAY) && coverage.blocks(view.2) {
+        if matches!(LIST, SOLID | DECAL | OVERLAY) && coverage.blocks(view.2) {
             return RenderCommandResult::Skip;
         }
         let gpu = gpu.into_inner();
         let list = match LIST {
+            DECAL => &gpu.decal,
             OVERLAY => &gpu.overlay,
             OUTLINE => &gpu.outline,
             CRACK | HIGHLIGHT => &gpu.crack,

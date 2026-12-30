@@ -11,7 +11,9 @@ use ui_engine::{
     engine::screen::{CustomRenderer, PaintFrame},
     text_metrics::TextMetrics,
 };
-use ui_screens::{hud::HudInput, hud_renderers::vignette::VignetteLight};
+use ui_screens::{
+    hud::HudInput, hud_placement::HudPlacement, hud_renderers::vignette::VignetteLight,
+};
 
 use super::super::{UiPresentationError, UiPresentationRuntime, hud_layout};
 use super::preview_renderer::PreviewRenderer;
@@ -19,6 +21,7 @@ use crate::ui_runtime::{UiRuntime, presentation::frame_clock::FrameClock};
 
 mod elements;
 mod semantic;
+mod shown;
 use elements::Drawn;
 pub(in crate::ui_runtime::presentation) use elements::HudElements;
 pub(in crate::ui_runtime::presentation) use semantic::SemanticHud;
@@ -46,8 +49,6 @@ const CHAT_BACKGROUND_OPACITY: f64 = 0.5;
 const MAX_CHAT_LINES: usize = 50;
 /// The selected-item label shows for two seconds after the selection changes.
 const ITEM_NAME_MILLIS: u64 = 2_000;
-/// Display cap for stacked boss bars; the retained store holds more.
-const MAX_BOSS_BARS: usize = 8;
 
 /// Whether server popups may show: spectators never see them, and a mode not yet known allows them.
 fn popups_allowed(mode: Option<protocol::PlayerGameMode>) -> bool {
@@ -57,7 +58,10 @@ fn popups_allowed(mode: Option<protocol::PlayerGameMode>) -> bool {
 /// Resolves the HUD screens of `catalog` under every HUD placement on the calling thread, and
 /// returns the textures their controls name.
 pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BTreeSet<String> {
-    let base = hud_context(&ui_screens::menu_screens::retail_context());
+    let base = ui_screens::settings_chat::with_message_width(
+        hud_context(&ui_screens::menu_screens::retail_context()),
+        1.0,
+    );
     ui_screens::hud::prepared::prepare(
         catalog,
         ui_screens::hud_placement::HudPlacement::ALL
@@ -66,6 +70,12 @@ pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BT
 }
 
 impl UiPresentationRuntime {
+    /// Selects the same placement for HUD visibility and paint.
+    pub(super) fn hud_placement(&self) -> HudPlacement {
+        HudPlacement::from_settings(self.gameplay_settings())
+            .with_touch_hotbar(self.screens.touch.enabled())
+    }
+
     /// Hides this frame's crosshair, painted as `nodes`, where the HUD just painted a pack
     /// cursor over it. `screen` is the window's size in logical pixels.
     pub(in super::super) fn hide_cancelled_crosshair(
@@ -82,6 +92,57 @@ impl UiPresentationRuntime {
         }
     }
 
+    /// The base HUD and its observations share visibility. Panels always hide the crosshair.
+    fn hud_suppressed(&self, crosshair: bool) -> bool {
+        self.hud_hidden_by_setting()
+            || self.hud.hud_frame.death_screen
+            || self.screens.mod_ui.mod_panel_open()
+                && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
+    }
+
+    /// A retained layout may be covered by another scene. Use the frame's scene policy
+    /// before checking the HUD renderer's additional chat restriction.
+    fn shows_gameplay_hud(
+        &mut self,
+        player: &player_state::PlayerState,
+        runtime: &UiRuntime,
+    ) -> bool {
+        use crate::ui_runtime::scene_stack::Scene;
+        if self.hud_suppressed(false)
+            || !runtime
+                .scenes_in(player, self.scene_host(), &self.screen_settings())
+                .visible_iter(false)
+                .any(|scene| scene == Scene::Hud)
+        {
+            return false;
+        }
+        if !runtime.chat_focused() {
+            return true;
+        }
+        let Some(renderer) = self.engine.as_deref() else {
+            return true;
+        };
+        let placement = self.hud_placement();
+        let options = self.screens.chat.settings.options();
+        let context = self.screens.hud.context(
+            renderer.context(),
+            placement,
+            options.chat_message_max_width(),
+        );
+        renderer
+            .scene_settings(Reference::HudHudScreen.as_str(), &context)
+            .renders(false)
+    }
+
+    fn hud_hidden_by_setting(&self) -> bool {
+        self.screens
+            .chat
+            .settings
+            .options()
+            .value(SettingId::HideHud)
+            != 0
+    }
+
     /// Draw the gameplay HUD screen, or its crosshair overlay screen, through
     /// the engine; `Ok(false)` when the engine is not loaded.
     #[allow(clippy::too_many_arguments)]
@@ -95,30 +156,22 @@ impl UiPresentationRuntime {
         content: [f32; 2],
         crosshair: bool,
     ) -> Result<bool, UiPresentationError> {
+        let pair = self.live_pair_bounds();
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(false);
         };
-        if self
-            .screens
-            .chat
-            .settings
-            .options()
-            .value(SettingId::HideHud)
-            != 0
-            || self.hud.hud_frame.death_screen
-            || self.screens.mod_ui.mod_panel_open()
-                && (crosshair || !self.screens.mod_ui.mod_panel_shows_gameplay_hud())
-        {
+        if self.hud_suppressed(crosshair) {
             self.hud.hud_elements.hide_all();
             return Ok(true);
         }
         let hidden = self.screens.mod_ui.hidden_hud_elements();
+        self.screens.hud.hidden = hidden;
+        let placement = self.hud_placement();
+        let options = self.screens.chat.settings.options();
         let context = self.screens.hud.context(
             renderer.context(),
-            ui_screens::hud_placement::HudPlacement::from_settings(
-                self.screens.chat.settings.options(),
-            )
-            .with_touch_hotbar(self.screens.touch.enabled()),
+            placement,
+            options.chat_message_max_width(),
         );
         let reference = if crosshair {
             Reference::HudCrosshairHudCrosshairScreen.as_str()
@@ -134,7 +187,6 @@ impl UiPresentationRuntime {
         let frame = &self.hud.hud_frame;
         let clock = &self.time.clock;
         let catalog = renderer.catalog();
-        let options = self.screens.chat.settings.options();
         let mut sidebar_shown = false;
         let mut position_shown = false;
         let model = if crosshair {
@@ -193,7 +245,7 @@ impl UiPresentationRuntime {
         if crosshair && paint.crosshair.is_none() {
             self.hud
                 .hud_elements
-                .observe_crosshair(&[], false, [0., 0.]);
+                .observe_crosshair(&[], None, false, [0., 0.]);
             return Ok(true);
         }
         let drawn_elements = Drawn::of(&paint, sidebar_shown, position_shown);
@@ -216,11 +268,14 @@ impl UiPresentationRuntime {
         let hide_crosshair = crosshair && hidden.contains(VanillaElement::Crosshair);
         let rollback = (nodes.len(), *next);
         let drew = &self.hud.hud_renderers[usize::from(crosshair)];
-        let renderers_unchanged = drew.preview == player_preview;
+        let renderers_unchanged = drew.preview == player_preview
+            && (drew.view == Some(super::super::player_preview::PreviewView::Hud)
+                || drew.pair == pair);
         let translate = |key: &str| runtime.translation(key);
         let preview_view = std::cell::Cell::new(None);
         let time = self.time.clock.engine();
         let mut preview = PreviewRenderer {
+            pair,
             preview: player_preview,
             view: Some(&preview_view),
             ..PreviewRenderer::default()
@@ -257,9 +312,18 @@ impl UiPresentationRuntime {
             },
             &mut paint_frame,
         )?;
-        let holds_until = self.screens.hud.holds_until(renderer, crosshair);
-        time.holds_until(holds_until);
-        self.hud.hud_painted[usize::from(crosshair)] = true;
+        let screen = if crosshair {
+            &self.screens.hud.crosshair
+        } else {
+            &self.screens.hud.hud
+        };
+        if drawn.is_none() && screen.missing_root() {
+            // Only a catalog or context change can supply the missing screen.
+            time.holds_until(Some(f64::INFINITY));
+        } else {
+            time.holds_until(self.screens.hud.holds_until(renderer, crosshair));
+            self.hud.hud_painted[usize::from(crosshair)] = true;
+        }
         if hide_crosshair {
             nodes.truncate(rollback.0);
             *next = rollback.1;
@@ -269,16 +333,23 @@ impl UiPresentationRuntime {
             let hud_origin = [self.safe_area.left(), self.safe_area.top()].map(|inset| inset / px);
             self.hud.hud_elements.observe_crosshair(
                 self.screens.hud.crosshair.nodes(),
+                self.screens.hud.elements[VanillaElement::Crosshair.index()].bounds,
                 true,
                 hud_origin,
             );
         } else {
+            let main = VanillaElement::Health.index()..=VanillaElement::Actionbar.index();
+            self.hud.hud_elements.states[main.clone()]
+                .copy_from_slice(&self.screens.hud.elements[main]);
             let effects = self.screens.hud.effect_bounds();
             self.hud.hud_elements.observe_hud(
                 self.screens.hud.hud.nodes(),
                 &drawn_elements,
                 effects.map(|bounds| bounds.map(|edge| edge / px)),
             );
+            if drawn.is_some() {
+                self.hud.hud_cache.layout = semantic::LayoutState::Painted;
+            }
             // Touch selects hotbar slots through the HUD's own laid-out cells.
             self.screens.touch.hud = drawn;
         }
@@ -289,6 +360,7 @@ impl UiPresentationRuntime {
             drew.view = preview_view.get();
         }
         drew.preview = player_preview;
+        drew.pair = pair;
         if let Some(view) = drew.view {
             self.preview.hud_preview_view = view;
             self.preview.player_preview_view = view;
@@ -349,6 +421,20 @@ impl UiPresentationRuntime {
                 return false;
             }
         }
+        for (record, fired) in [&self.hud.modal_animation, &self.hud.toast_animation]
+            .into_iter()
+            .flatten()
+        {
+            let mut animator = engine.animator();
+            let events = animator.pending_events();
+            if animator.events_fired() != *fired
+                || !animator.can_replay(record)
+                || !animator.replay(record, seconds)
+                || animator.pending_events() != events
+            {
+                return false;
+            }
+        }
         true
     }
 
@@ -375,6 +461,8 @@ impl UiPresentationRuntime {
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct HudRendererInputs {
     preview: Option<ui::IconRef>,
+    pub(in crate::ui_runtime::presentation) pair:
+        Option<super::super::player_preview::fitting::OrbitBounds>,
     view: Option<super::super::player_preview::PreviewView>,
 }
 

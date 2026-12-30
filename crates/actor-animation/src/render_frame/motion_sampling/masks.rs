@@ -102,7 +102,23 @@ impl MotionSampling {
         clips: impl IntoIterator<Item = tick::WeightedClip>,
         geometry: Option<u32>,
     ) -> Vec<[u8; 3]> {
-        let mut mask = vec![[0; 3]; names.len()];
+        let mut mask = Vec::new();
+        self.mask_into(assets, names, channels, clips, geometry, &mut mask);
+        mask
+    }
+
+    /// Frame endpoints consume the union before the next geometry replaces it.
+    pub(in crate::render_frame) fn mask_into<'a, 'm>(
+        &self,
+        assets: &'a RuntimeEntityAssets,
+        names: &'a [Box<str>],
+        channels: Option<&'a pose::ChannelBindings>,
+        clips: impl IntoIterator<Item = tick::WeightedClip>,
+        geometry: Option<u32>,
+        mask: &'m mut Vec<[u8; 3]>,
+    ) -> &'m [[u8; 3]] {
+        mask.clear();
+        mask.resize(names.len(), [0; 3]);
         let prepared = self.masks.iter().find(|masks| masks.geometry == geometry);
         for clip in clips {
             let Some(mapped) = (match geometry {
@@ -131,22 +147,17 @@ impl MotionSampling {
                         Some(channels) => pose::ChannelBones::bound(names, channels),
                         None => pose::ChannelBones::new(names),
                     };
-                    let own = self.mask_with(assets, names.len(), channel_bones, [mapped], None);
-                    for (target, bits) in mask.iter_mut().zip(own).skip(bone_count) {
-                        for axis in 0..3 {
-                            target[axis] |= bits[axis];
-                        }
-                    }
+                    self.add_channels(assets, channel_bones, [mapped], None, bone_count, mask);
                 }
             } else {
-                for (target, bits) in
-                    mask.iter_mut()
-                        .zip(self.mask_unbound(assets, names, [mapped], None))
-                {
-                    for axis in 0..3 {
-                        target[axis] |= bits[axis];
-                    }
-                }
+                self.add_channels(
+                    assets,
+                    pose::ChannelBones::new(names),
+                    [mapped],
+                    None,
+                    0,
+                    mask,
+                );
             }
         }
         mask

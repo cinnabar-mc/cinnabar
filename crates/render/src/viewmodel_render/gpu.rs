@@ -1,6 +1,7 @@
 //! Retained GPU resources, uploads and pipeline variants for the camera-local hand.
 
 use crate::queue_writes::ProfiledQueue as _;
+use crate::scene_target::HAND_VARIANTS;
 use render_scene::{
     ViewmodelCompletionGate, ViewmodelScene, ViewmodelToken, viewmodel_depth_bytes,
 };
@@ -23,7 +24,7 @@ pub(super) struct DepthGpu {
     pub(super) samples: u32,
 }
 #[derive(Resource)]
-pub(super) struct HandGpu {
+pub(crate) struct HandGpu {
     pub(super) device: wgpu::Device,
     pub(super) device_observation: DeviceObservation,
     pub(super) projection: Buffer,
@@ -36,8 +37,8 @@ pub(super) struct HandGpu {
     failed_depth: crate::gpu_allocation::FailedRequests<([u32; 2], u32)>,
     pub(super) bind_group: Option<BindGroup>,
     pub(super) token: Option<ViewmodelToken>,
-    pub(super) pipeline: Option<CachedRenderPipelineId>,
-    pub(super) pipeline_variants: [Option<CachedRenderPipelineId>; 8],
+    pub(crate) pipeline: Option<CachedRenderPipelineId>,
+    pub(super) pipeline_variants: [Option<CachedRenderPipelineId>; HAND_VARIANTS],
     pub(super) vertex_count: u32,
 }
 
@@ -82,7 +83,7 @@ pub(super) fn init_gpu(
         bind_group: None,
         token: None,
         pipeline: None,
-        pipeline_variants: [None; 8],
+        pipeline_variants: [None; HAND_VARIANTS],
         vertex_count: 0,
     });
 }
@@ -184,8 +185,9 @@ pub(super) fn prepare(params: PrepareViewmodel) {
                 scaled.map(|scaled| scaled.0.to_array()),
                 [main.width, main.height],
             )
+            .map(|size| (size, target.main_texture_format()))
         });
-    let Some(render_size) = render_size else {
+    let Some((render_size, format)) = render_size else {
         gate.reject(token);
         gpu.token = None;
         gpu.depth = None;
@@ -206,11 +208,20 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         return;
     }
     if gpu.token == Some(token)
+        && crate::scene_target::hand_slot(token.samples, format)
+            .is_some_and(|slot| gpu.pipeline_variants[slot] == gpu.pipeline)
         && gpu
             .depth
             .as_ref()
             .is_some_and(|depth| depth.size == render_size && depth.samples == token.samples)
     {
+        return;
+    }
+    if !ensure_skin(&mut gpu, &device, &queue, token, &frame.skin)
+        || !ensure_depth(&mut gpu, &device, token.owner, render_size, token.samples)
+    {
+        gate.reject(token);
+        gpu.token = None;
         return;
     }
     if gpu.geometry != Some(token.geometry) {
@@ -222,46 +233,6 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         }));
         gpu.geometry = Some(token.geometry);
         gpu.vertex_count = frame.geometry.vertices.len() as u32;
-    }
-    if gpu
-        .skin
-        .as_ref()
-        .is_none_or(|skin| skin.identity != token.skin || skin.geometry != token.geometry)
-    {
-        gpu.bind_group = None;
-        gpu.skin = None;
-        let texture = device.create_texture_with_data(
-            &queue,
-            &TextureDescriptor {
-                label: Some("validated neutral hand skin"),
-                size: Extent3d {
-                    width: render_model::viewmodel::VIEWMODEL_TEXTURE_SIDE,
-                    height: render_model::viewmodel::VIEWMODEL_TEXTURE_SIDE,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8UnormSrgb,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                view_formats: &[],
-            },
-            TextureDataOrder::LayerMajor,
-            &frame.skin.rgba8,
-        );
-        let view = texture.create_view(&TextureViewDescriptor::default());
-        gpu.skin = Some(PixelGpu {
-            _texture: texture,
-            view,
-            identity: token.skin,
-            geometry: token.geometry,
-            pixels: std::sync::Arc::clone(&frame.skin.rgba8),
-        });
-    }
-    if !ensure_depth(&mut gpu, &device, token.owner, render_size, token.samples) {
-        gate.reject(token);
-        gpu.token = None;
-        return;
     }
     queue.profiled_write_buffer(
         &gpu.projection,
@@ -291,11 +262,11 @@ pub(super) fn prepare(params: PrepareViewmodel) {
     let gpu = &mut *gpu;
     let layout = &gpu.layout;
     gpu.pipeline =
-        memoized_hand_pipeline(&mut gpu.pipeline_variants, token.samples, token.hdr, || {
+        memoized_hand_pipeline(&mut gpu.pipeline_variants, token.samples, format, || {
             cache.queue_render_pipeline(specialized_hand_pipeline(
                 layout.clone(),
                 token.samples,
-                token.hdr,
+                format,
             ))
         });
     if gpu.pipeline.is_none() {
@@ -304,6 +275,56 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         return;
     }
     gpu.token = Some(token);
+}
+
+/// Keeps the last usable skin and binding until the requested replacement is ready.
+pub(super) fn ensure_skin(
+    gpu: &mut HandGpu,
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    token: ViewmodelToken,
+    skin: &render_model::ViewmodelSkin,
+) -> bool {
+    if gpu
+        .skin
+        .as_ref()
+        .is_some_and(|skin| skin.identity == token.skin && skin.geometry == token.geometry)
+    {
+        return true;
+    }
+    let Some((texture, view)) = crate::gpu_allocation::texture_with_data(
+        device,
+        queue,
+        &TextureDescriptor {
+            label: Some("validated neutral hand skin"),
+            size: Extent3d {
+                width: render_model::viewmodel::VIEWMODEL_TEXTURE_SIDE,
+                height: render_model::viewmodel::VIEWMODEL_TEXTURE_SIDE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
+            view_formats: &[],
+        },
+        TextureDataOrder::LayerMajor,
+        &skin.rgba8,
+        &TextureViewDescriptor::default(),
+    ) else {
+        return false;
+    };
+    gpu.skin = Some(PixelGpu {
+        _texture: texture,
+        view,
+        identity: token.skin,
+        geometry: token.geometry,
+        pixels: std::sync::Arc::clone(&skin.rgba8),
+    });
+    gpu.bind_group = None;
+    true
 }
 
 /// Keeps the published output identity while admitting a bounded internal hand attachment.
@@ -357,6 +378,7 @@ pub(super) fn ensure_depth(
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Depth32Float,
                 usage: TextureUsages::RENDER_ATTACHMENT,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
         })
@@ -380,7 +402,7 @@ pub(super) fn invalidate_hand_resources(gpu: &mut HandGpu) {
     gpu.skin = None;
     gpu.geometry = None;
     gpu.pipeline = None;
-    gpu.pipeline_variants = [None; 8];
+    gpu.pipeline_variants = [None; HAND_VARIANTS];
     gpu.vertex_count = 0;
 }
 
@@ -393,19 +415,12 @@ pub(super) fn deactivate_hand(gpu: &mut HandGpu) {
 
 /// Keeps one pipeline per supported sample count and colour format.
 pub(super) fn memoized_hand_pipeline<T: Copy>(
-    entries: &mut [Option<T>; 8],
+    entries: &mut [Option<T>; HAND_VARIANTS],
     samples: u32,
-    hdr: bool,
+    format: TextureFormat,
     create: impl FnOnce() -> T,
 ) -> Option<T> {
-    let sample = match samples {
-        1 => 0,
-        2 => 1,
-        4 => 2,
-        8 => 3,
-        _ => return None,
-    };
-    let entry = &mut entries[sample + usize::from(hdr) * 4];
+    let entry = &mut entries[crate::scene_target::hand_slot(samples, format)?];
     Some(*entry.get_or_insert_with(create))
 }
 
@@ -413,18 +428,14 @@ pub(super) fn memoized_hand_pipeline<T: Copy>(
 pub(super) fn specialized_hand_pipeline(
     layout: BindGroupLayoutDescriptor,
     samples: u32,
-    hdr: bool,
+    format: TextureFormat,
 ) -> RenderPipelineDescriptor {
     let mut descriptor = hand_pipeline_descriptor(layout);
     descriptor.multisample.count = samples;
     descriptor.fragment.as_mut().unwrap().targets[0]
         .as_mut()
         .unwrap()
-        .format = if hdr {
-        render_scene::SCENE_HDR_FORMAT
-    } else {
-        render_scene::SCENE_COLOR_FORMAT
-    };
+        .format = format;
     descriptor
 }
 

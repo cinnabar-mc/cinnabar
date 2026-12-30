@@ -3,9 +3,18 @@ use render_model::{PresentModeKind, SurfacePresentModes};
 
 use super::*;
 
+/// Metal presenting from the render thread, as before macOS 14.
 const METAL: SurfacePresentModes = SurfacePresentModes::FIFO_ONLY.with(PresentModeKind::Immediate);
+/// Metal presenting asynchronously, the default from macOS 14. DX12 with tearing offers the same.
+const ASYNC_METAL: SurfacePresentModes = METAL.with(PresentModeKind::Mailbox);
 const MAILBOX_ONLY: SurfacePresentModes =
     SurfacePresentModes::FIFO_ONLY.with(PresentModeKind::Mailbox);
+/// What VSync Off requests from a surface that offers every mode.
+const BEST_UNCAPPED: PresentMode = if cfg!(target_os = "macos") {
+    PresentMode::Mailbox
+} else {
+    PresentMode::Immediate
+};
 
 #[test]
 fn attributable_runs_and_explicit_flags_lock_the_requested_policy() {
@@ -15,7 +24,10 @@ fn attributable_runs_and_explicit_flags_lock_the_requested_policy() {
         automatic.policy.preference().intent() == PresentationIntent::Synchronized,
         render_api::VsyncMode::DEFAULT.enabled()
     );
-    assert_eq!(automatic.window_present_mode(), PresentMode::Fifo);
+    assert_eq!(
+        automatic.window_present_mode(),
+        window_present_mode(initial_present_mode(automatic.intent()))
+    );
 
     for (runtime, expected_preference, startup_mode) in [
         (
@@ -26,7 +38,7 @@ fn attributable_runs_and_explicit_flags_lock_the_requested_policy() {
         (
             PresentModeRuntime::from_startup(false, true, false, false),
             PresentModePreference::NoVsync,
-            PresentMode::Fifo,
+            window_present_mode(initial_present_mode(PresentationIntent::LowLatency)),
         ),
         (
             PresentModeRuntime::from_startup(false, false, true, false),
@@ -40,16 +52,13 @@ fn attributable_runs_and_explicit_flags_lock_the_requested_policy() {
     }
 }
 
-/// The diagnostic flag prefers Immediate even when Mailbox is available.
+/// The diagnostic flag measures the presentation that VSync Off gives players.
 #[test]
-fn the_explicit_diagnostic_flag_prefers_immediate() {
+fn the_no_vsync_flag_selects_the_best_uncapped_mode() {
     for (supported, expected) in [
         (METAL, PresentMode::Immediate),
         (MAILBOX_ONLY, PresentMode::Mailbox),
-        (
-            MAILBOX_ONLY.with(PresentModeKind::Immediate),
-            PresentMode::Immediate,
-        ),
+        (ASYNC_METAL, BEST_UNCAPPED),
         (SurfacePresentModes::FIFO_ONLY, PresentMode::Fifo),
     ] {
         let flag = PresentModeRuntime::from_startup(false, true, false, false);
@@ -122,14 +131,17 @@ fn toggling_the_user_setting_switches_the_present_mode_live() {
 
     publish_vsync(&mut app, false);
     assert_eq!(preference(&app), PresentModePreference::NoVsync);
-    assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
+    assert_eq!(
+        primary_present_mode(&mut app),
+        window_present_mode(initial_present_mode(PresentationIntent::LowLatency))
+    );
 
     publish_vsync(&mut app, true);
     assert_eq!(preference(&app), PresentModePreference::Auto);
     assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
 }
 
-/// The safe pre-probe FIFO request is replaced by the best advertised VSync-off mode.
+/// The queue depth follows the presentation intent, including before the surface probe.
 #[test]
 fn the_vsync_setting_applies_the_surface_latency_policy() {
     let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
@@ -183,7 +195,10 @@ fn presentation_updates_keep_the_fixed_frame_latency() {
 fn a_completed_probe_moves_no_vsync_to_mailbox() {
     let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
     publish_vsync(&mut app, false);
-    assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
+    assert_eq!(
+        primary_present_mode(&mut app),
+        window_present_mode(initial_present_mode(PresentationIntent::LowLatency))
+    );
 
     publish_capabilities(&app, MAILBOX_ONLY);
     app.update();
@@ -284,7 +299,10 @@ fn a_setting_update_retries_until_the_primary_window_exists() {
     let runtime = app.world().resource::<PresentModeRuntime>();
     assert_eq!(runtime.observed_settings_generation(), 1);
     assert_eq!(runtime.policy.preference(), PresentModePreference::NoVsync);
-    assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
+    assert_eq!(
+        primary_present_mode(&mut app),
+        window_present_mode(initial_present_mode(PresentationIntent::LowLatency))
+    );
 }
 
 /// Changes delivered to a window consumer after presentation policy runs.
@@ -389,54 +407,33 @@ fn the_capability_selected_mode_is_published_with_the_window_request() {
     let policy = app.world().resource::<PresentModeRuntime>().policy();
     assert_eq!(policy.selection(), None);
 
-    publish_capabilities(&app, MAILBOX_ONLY.with(PresentModeKind::Immediate));
+    publish_capabilities(&app, ASYNC_METAL);
     app.update();
-    assert_eq!(policy.selection(), Some(PresentModeKind::Immediate));
-    assert_eq!(primary_present_mode(&mut app), PresentMode::Immediate);
+    assert_eq!(
+        policy.selection().map(window_present_mode),
+        Some(BEST_UNCAPPED)
+    );
+    assert_eq!(primary_present_mode(&mut app), BEST_UNCAPPED);
 }
 
-/// Saved VSync Off stays uncapped: Mailbox throughput can be bounded at refresh × frame latency.
+/// VSync Off falls back across nonblocking modes and keeps FIFO as the last resort.
 #[test]
-fn saved_vsync_off_prefers_immediate_over_mailbox() {
-    let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
-    publish_capabilities(&app, MAILBOX_ONLY.with(PresentModeKind::Immediate));
-    publish_video(&mut app, |video| video.vsync = render_api::VsyncMode::Off);
-    assert_eq!(primary_present_mode(&mut app), PresentMode::Immediate);
-}
-
-/// Both VSync-off choices fall back across nonblocking modes and keep FIFO as the last resort.
-#[test]
-fn vsync_off_choices_use_their_best_supported_nonblocking_mode() {
-    use render_api::VsyncMode::{Off, OffNoTearing};
-    for (mode, supported, expected) in [
-        (Off, MAILBOX_ONLY, PresentMode::Mailbox),
-        (Off, METAL, PresentMode::Immediate),
-        (Off, SurfacePresentModes::FIFO_ONLY, PresentMode::Fifo),
-        (
-            OffNoTearing,
-            MAILBOX_ONLY.with(PresentModeKind::Immediate),
-            PresentMode::Mailbox,
-        ),
-        (OffNoTearing, METAL, PresentMode::Immediate),
-        (
-            OffNoTearing,
-            SurfacePresentModes::FIFO_ONLY,
-            PresentMode::Fifo,
-        ),
+fn vsync_off_uses_the_platforms_best_supported_nonblocking_mode() {
+    for (supported, expected) in [
+        (ASYNC_METAL, BEST_UNCAPPED),
+        (MAILBOX_ONLY, PresentMode::Mailbox),
+        (METAL, PresentMode::Immediate),
+        (SurfacePresentModes::FIFO_ONLY, PresentMode::Fifo),
     ] {
         let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
         publish_capabilities(&app, supported);
-        publish_video(&mut app, |video| video.vsync = mode);
-        assert_eq!(
-            primary_present_mode(&mut app),
-            expected,
-            "{mode:?} {supported:?}"
-        );
-        publish_vsync(&mut app, true);
-        assert_eq!(
-            primary_present_mode(&mut app),
-            PresentMode::Fifo,
-            "{mode:?} {supported:?}"
-        );
+        for (vsync, expected) in [(false, expected), (true, PresentMode::Fifo)] {
+            publish_vsync(&mut app, vsync);
+            assert_eq!(
+                primary_present_mode(&mut app),
+                expected,
+                "VSync {vsync} on {supported:?}"
+            );
+        }
     }
 }

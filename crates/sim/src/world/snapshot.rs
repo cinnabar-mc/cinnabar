@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
 };
 
 use super::*;
@@ -13,7 +13,6 @@ use super::*;
 pub struct CollisionSnapshot {
     data: Arc<SnapshotData>,
     tick: AtomicU64,
-    pistons_settled: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -23,7 +22,7 @@ struct SnapshotData {
     dimension: i32,
     unloaded_collision_barriers: bool,
     actor_colliders: Option<Arc<[ActorCollider]>>,
-    dimension_bottom: Option<i32>,
+    dimension_rows: Option<std::ops::Range<i32>>,
 }
 
 impl Clone for CollisionSnapshot {
@@ -31,7 +30,6 @@ impl Clone for CollisionSnapshot {
         Self {
             data: Arc::clone(&self.data),
             tick: AtomicU64::new(self.tick.load(Ordering::Relaxed)),
-            pistons_settled: AtomicBool::new(self.pistons_settled.load(Ordering::Relaxed)),
         }
     }
 }
@@ -54,10 +52,9 @@ impl CollisionSnapshot {
                 dimension: world.dimension,
                 unloaded_collision_barriers: world.unloaded_collision_barriers,
                 actor_colliders: world.actor_colliders.clone(),
-                dimension_bottom: world.dimension_bottom,
+                dimension_rows: world.dimension_rows.clone(),
             }),
             tick: AtomicU64::new(world.tick()),
-            pistons_settled: AtomicBool::new(false),
         }
     }
 
@@ -72,19 +69,16 @@ impl CollisionSnapshot {
         );
         world.unloaded_collision_barriers = data.unloaded_collision_barriers;
         world.actor_colliders = data.actor_colliders.clone();
-        world.dimension_bottom = data.dimension_bottom;
+        world.dimension_rows = data.dimension_rows.clone();
         world.begin_tick(self.tick.load(Ordering::Relaxed));
-        if self.pistons_settled.load(Ordering::Relaxed) {
-            world.settle_pistons();
-        }
         world
     }
 }
 
 impl CollisionWorld for CollisionSnapshot {
     /// Checks the origin against the terrain retained by the prediction frame.
-    fn ensure_movement_origin(&self, feet: Vec3) -> Result<(), WorldQueryError> {
-        self.world().ensure_movement_origin(feet)
+    fn ensure_movement_origin(&self, position: Vec3) -> Result<(), WorldQueryError> {
+        self.world().ensure_movement_origin(position)
     }
 
     fn registry_identity(&self) -> CollisionRegistryIdentity {
@@ -93,19 +87,13 @@ impl CollisionWorld for CollisionSnapshot {
 
     fn begin_tick(&self, tick: u64) {
         self.tick.store(tick, Ordering::Relaxed);
-        self.pistons_settled.store(false, Ordering::Relaxed);
     }
 
-    fn settle_pistons(&self) {
-        self.pistons_settled.store(true, Ordering::Relaxed);
-    }
-
-    fn piston_pushes(
+    fn moved_slime(
         &self,
         query: Aabb,
-        tick: u64,
-    ) -> Result<Option<CollisionQuery<Vec<PistonPush>>>, WorldQueryError> {
-        self.world().piston_pushes(query, tick)
+    ) -> Result<Option<CollisionQuery<Vec<Aabb>>>, WorldQueryError> {
+        self.world().moved_slime(query)
     }
 
     fn liquid_current(
@@ -119,8 +107,16 @@ impl CollisionWorld for CollisionSnapshot {
         self.world().actor_ejection_limit(mover, body)
     }
 
+    fn actor_boxes(&self, mover: ActorMover, query: Aabb) -> Vec<Aabb> {
+        self.world().actor_boxes(mover, query)
+    }
+
     fn is_one_way(&self, runtime_id: u64) -> bool {
         self.data.registry.is_one_way(runtime_id)
+    }
+
+    fn raises_occupant(&self, runtime_id: u64) -> bool {
+        self.data.registry.raises_occupant(runtime_id)
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
@@ -146,6 +142,18 @@ impl CollisionWorld for CollisionSnapshot {
         query: Aabb,
     ) -> Result<CollisionQuery<MoverColliders>, WorldQueryError> {
         self.world().collision_boxes_for_mover(query)
+    }
+
+    fn sample_layers(
+        &self,
+        block: [i32; 3],
+        identity: &mut Option<WorldCollisionIdentity>,
+    ) -> Result<PhysicsLayers, WorldQueryError> {
+        self.world().sample_layers(block, identity)
+    }
+
+    fn may_have_surface(&self, bottom: [i32; 3], top: i32, surface: SurfaceResponse) -> bool {
+        self.world().may_have_surface(bottom, top, surface)
     }
 
     fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {

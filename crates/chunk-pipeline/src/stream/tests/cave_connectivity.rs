@@ -205,3 +205,109 @@ fn connectivity_generation_changes_only_when_the_graph_changes() {
     stream.evict_column(key.chunk());
     assert_ne!(stream.connectivity_generation(), inserted);
 }
+
+/// A stream retaining `radius` whose row of columns `0..=last` holds one air section each.
+fn air_row(radius: i32, full_detail: Option<i32>, last: i32) -> WorldStream {
+    let mut stream = light_scheduler::lit_stream(0);
+    stream
+        .submit(1, WorldEvent::ChunkRadiusUpdated(radius))
+        .unwrap();
+    stream.set_full_detail_radius(full_detail);
+    for x in 0..=last {
+        stream.record_known_air(SubChunkKey::new(0, x, 0, 0));
+    }
+    stream
+}
+
+/// Loaded X coordinates of [`air_row`] the cave graph covers.
+fn connected_row(stream: &WorldStream) -> Vec<i32> {
+    (0..=64)
+        .filter(|x| stream.has_sub_chunk_connectivity(SubChunkKey::new(0, *x, 0, 0)))
+        .collect()
+}
+
+/// Air drawn only by far terrain must neither grow the cave graph nor restart its searches.
+#[test]
+fn far_air_neither_joins_nor_changes_the_cave_graph() {
+    for radius in [32, 128] {
+        let mut stream = air_row(radius, Some(4), 5);
+        let (generation, cells) = (
+            stream.connectivity_generation(),
+            stream.residency.connectivity.cell_count(),
+        );
+        for x in 6..=30 {
+            stream.record_known_air(SubChunkKey::new(0, x, 0, 0));
+            stream.mark_dirty_exact(SubChunkKey::new(0, x, 0, 0), Instant::now());
+        }
+        stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, 64);
+        let removed: BTreeSet<_> = stream
+            .take_mesh_changes()
+            .iter()
+            .map(|change| change.key().x)
+            .collect();
+        assert_eq!(removed, BTreeSet::from_iter(6..=30), "far air publishes");
+        stream.evict_column(ChunkKey::new(0, 30, 0));
+        assert_eq!(stream.connectivity_generation(), generation);
+        assert_eq!(stream.residency.connectivity.len(), 6);
+        assert_eq!(connected_row(&stream), [0, 1, 2, 3, 4, 5]);
+        let unlimited = air_row(128, None, 30);
+        assert!(cells < unlimited.residency.connectivity.cell_count());
+        assert_eq!(connected_row(&unlimited), Vec::from_iter(0..=30));
+    }
+}
+
+/// Settled air joins the graph with its column, before anything meshes, and leaves with it.
+#[test]
+fn air_connectivity_follows_full_detail() {
+    let mut stream = air_row(64, Some(4), 40);
+    stream.retention.local_player_chunk = Some(ChunkKey::new(0, 20, 0));
+    stream.reevaluate_full_detail();
+    assert_eq!(connected_row(&stream), Vec::from_iter(15..=25));
+
+    // Hysteresis keeps two trailing columns; the leading ones join at once.
+    stream.retention.local_player_chunk = Some(ChunkKey::new(0, 22, 0));
+    stream.reevaluate_full_detail();
+    assert_eq!(connected_row(&stream), Vec::from_iter(15..=27));
+    stream.retention.local_player_chunk = Some(ChunkKey::new(0, 23, 0));
+    stream.reevaluate_full_detail();
+    assert_eq!(connected_row(&stream), Vec::from_iter(16..=28));
+
+    stream.set_full_detail_radius(None);
+    assert_eq!(connected_row(&stream), Vec::from_iter(0..=40));
+    // A new limit keeps drawn columns out to the hysteresis band.
+    stream.set_full_detail_radius(Some(4));
+    assert_eq!(connected_row(&stream), Vec::from_iter(16..=30));
+}
+
+/// A third-person camera beside the player's chunk looks down a canyon walled off inside its own
+/// columns. The cliff past the wall's end is near terrain seen only through the air column just
+/// outside the disc.
+#[test]
+fn a_cliff_at_the_edge_stays_visible_from_beside_the_player() {
+    let mut stream = light_scheduler::lit_stream(0);
+    stream
+        .submit(1, WorldEvent::ChunkRadiusUpdated(64))
+        .unwrap();
+    stream.set_full_detail_radius(Some(4));
+    let cliff = SubChunkKey::new(0, 4, 0, 0);
+    let beside = SubChunkKey::new(0, 4, 0, 1);
+    assert!(stream.wants_mesh(cliff.chunk()) && !stream.wants_mesh(beside.chunk()));
+    // Open along X only: the canyon's wall keeps it off its Z faces.
+    let (west, east) = (::meshing::Face::NegativeX, ::meshing::Face::PositiveX);
+    let canyon = [(west, west), (west, east), (east, west), (east, east)]
+        .into_iter()
+        .fold(0, |bits, (from, to)| {
+            bits | 1 << (from as u64 * 6 + to as u64)
+        });
+    for x in 0..4 {
+        stream.set_connectivity(
+            SubChunkKey::new(0, x, 0, 1),
+            Some(::meshing::FaceConnectivity::from_bits(canyon)),
+        );
+    }
+    stream.record_known_air(beside);
+    stream.set_connectivity(cliff, Some(::meshing::FaceConnectivity::none()));
+
+    let visible = stream.cave_visible_sub_chunks(SubChunkKey::new(0, 0, 0, 1));
+    assert!(visible.contains(&cliff));
+}

@@ -29,7 +29,7 @@ fn unrepresentable_target_state_draws_with_the_unauthored_pipeline_and_counts_on
     world.init_resource::<ActorPipeline>();
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
-        let view = (Msaa::Off, false);
+        let view = (Msaa::Off, render_scene::SCENE_COLOR_FORMAT);
         pipeline.prewarm(cache, view.0, view.1).unwrap();
         // From here no target format blends on this adapter.
         pipeline
@@ -66,7 +66,7 @@ fn a_material_pipeline_that_fails_to_compile_falls_back_without_stalling_readine
     world.init_resource::<ActorPipeline>();
     world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
         let cache = world.resource::<PipelineCache>();
-        let view = (Msaa::Off, false);
+        let view = (Msaa::Off, render_scene::SCENE_COLOR_FORMAT);
         pipeline.prewarm(cache, view.0, view.1).unwrap();
         pipeline
             .prewarm_rasters(cache, view, [(AUTHORED, blended())])
@@ -79,7 +79,7 @@ fn a_material_pipeline_that_fails_to_compile_falls_back_without_stalling_readine
                 cache,
                 ActorPipelineKey {
                     msaa: view.0,
-                    hdr: view.1,
+                    format: view.1,
                     material: assets::EntityRenderMaterial::Default as u32,
                     raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                 },
@@ -122,7 +122,7 @@ fn an_unrepresentable_unauthored_contract_still_requests_its_own_pipelines() {
             }));
         let unauthored = ActorPipelineKey {
             msaa: Msaa::Sample4,
-            hdr: false,
+            format: render_scene::SCENE_COLOR_FORMAT,
             material: assets::EntityRenderMaterial::Default as u32,
             raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
         };

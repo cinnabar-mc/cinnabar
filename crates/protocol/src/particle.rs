@@ -36,7 +36,7 @@ pub struct LevelParticleEvent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpawnParticleEffectEvent {
-    pub dimension: u8,
+    pub dimension: i32,
     /// Entity the position is relative to; `None` for world-space.
     pub actor_unique_id: Option<i64>,
     pub position: [f32; 3],
@@ -87,7 +87,7 @@ pub(crate) fn normalize_spawn(packet: SpawnParticleEffect) -> Option<ParticleEve
     };
     let actor = packet.actor_id.0;
     Some(ParticleEvent::Spawn(SpawnParticleEffectEvent {
-        dimension: packet.dimension_id.0,
+        dimension: i32::from(packet.dimension_id.0),
         actor_unique_id: (actor != -1).then_some(actor),
         position,
         effect: Arc::from(effect_name),

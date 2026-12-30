@@ -1,6 +1,6 @@
 //! Bounded, transactional mod controls. No import exposes arbitrary files or synthetic button presses.
 
-use super::{MAX_IMPORT_WRITES, State, cinnabar};
+use super::{State, cinnabar};
 use crate::{ControlFrame, InteractionOutput, ModHost, empty_controls};
 use anyhow::{Context, Result, bail, ensure};
 use std::sync::Arc;
@@ -93,9 +93,15 @@ pub(super) struct ControlState {
     pub(crate) binding_writes: super::input_bindings::BindingWrites,
     pub text_events: Vec<ui::mod_panel::TextEvent>,
     pub field_events: Vec<ui::mod_panel::FieldEvent>,
-    in_frame_callback: bool,
-    pub panel: Option<Panel>,
+    pub(super) in_frame_callback: bool,
+    pub(super) fresh_press: bool,
+    pub(super) clipboard_attempts: usize,
+    pub(super) pending_clipboard: Option<String>,
+    pub(super) clipboard: Option<String>,
+    pub panel: Option<Arc<Panel>>,
     pub bundle: Option<Arc<ValidPanelBundle>>,
+    /// The bundle's world references named a world that has since ended.
+    pub(super) bundle_world_ended: bool,
     pub open: bool,
     pub open_requested: bool,
     pub open_order: u64,
@@ -111,8 +117,8 @@ pub(super) struct ControlState {
     pub keys: Vec<String>,
     pub interaction: InteractionOutput,
     pub dirty_settings: Option<String>,
-    settings: String,
-    pending_panel: Option<Option<Panel>>,
+    settings: Arc<String>,
+    pending_panel: Option<Option<Arc<Panel>>>,
     pending_open: Option<bool>,
     pending_keys: Option<Vec<String>>,
     pending_scroll_keys: Option<Vec<String>>,
@@ -135,8 +141,13 @@ impl ControlState {
             text_events: self.text_events.clone(),
             field_events: self.field_events.clone(),
             in_frame_callback: self.in_frame_callback,
+            fresh_press: self.fresh_press,
+            clipboard_attempts: 0,
+            pending_clipboard: None,
+            clipboard: None,
             panel: self.panel.clone(),
             bundle: self.bundle.clone(),
+            bundle_world_ended: self.bundle_world_ended,
             open: self.open,
             open_requested: false,
             open_order: 0,
@@ -164,6 +175,7 @@ impl ControlState {
         if same_ui {
             self.pending_panel = transaction.pending_panel;
         }
+        self.pending_clipboard = transaction.pending_clipboard;
         self.pending_settings = transaction.pending_settings;
         self.binding_writes.accept(transaction.binding_writes);
         self.pending_keys = transaction.pending_keys;
@@ -175,15 +187,35 @@ impl ControlState {
         }
     }
 
+    /// Installs a catalog admitted in the current world and shows its panel.
+    pub(super) fn admit_bundle(&mut self, bundle: Arc<ValidPanelBundle>) {
+        self.bundle = Some(bundle);
+        self.bundle_world_ended = false;
+        self.restore_bundle_panel();
+    }
+
+    /// Starts a fresh guest from the admitted panel, whose world references work only in the
+    /// world it was admitted to.
+    pub(super) fn restore_bundle_panel(&mut self) {
+        self.panel = self.bundle.as_ref().map(|bundle| {
+            let mut panel = bundle.panel.clone();
+            if self.bundle_world_ended {
+                super::world_lifecycle::clear_surface_world(&mut panel.surface);
+            }
+            Arc::new(panel)
+        });
+    }
+
     /// Retains panel preferences while removing references into the departed world.
     pub(super) fn clear_world_projections(&mut self) {
+        self.bundle_world_ended = true;
         self.pointer = Default::default();
         for panel in self
             .panel
             .iter_mut()
             .chain(self.pending_panel.iter_mut().flatten())
         {
-            super::world_lifecycle::clear_surface_world(&mut panel.surface);
+            super::world_lifecycle::clear_surface_world(&mut Arc::make_mut(panel).surface);
         }
     }
 
@@ -199,8 +231,13 @@ impl ControlState {
             text_events: _,
             field_events: _,
             in_frame_callback: _,
+            fresh_press: _,
+            clipboard_attempts: _,
+            pending_clipboard,
+            clipboard: _,
             panel: _,
             bundle: _,
+            bundle_world_ended: _,
             open: _,
             open_requested: _,
             open_order: _,
@@ -221,6 +258,7 @@ impl ControlState {
             reads: _,
             writes: _,
         } = self;
+        *pending_clipboard = None;
         pointer.rollback();
         binding_writes.rollback();
         *pending_panel = None;
@@ -245,8 +283,13 @@ impl ControlState {
             text_events: Vec::new(),
             field_events: Vec::new(),
             in_frame_callback: false,
+            fresh_press: false,
+            clipboard_attempts: 0,
+            pending_clipboard: None,
+            clipboard: None,
             panel: None,
             bundle: None,
+            bundle_world_ended: false,
             open: false,
             open_requested: false,
             open_order: 0,
@@ -257,7 +300,7 @@ impl ControlState {
             keys: Vec::new(),
             interaction: InteractionOutput::default(),
             dirty_settings: None,
-            settings,
+            settings: Arc::new(settings),
             pending_panel: None,
             pending_open: None,
             pending_keys: None,
@@ -271,6 +314,7 @@ impl ControlState {
 
     /// Starts a callback's import budget without changing retained controls or pending output.
     pub(super) fn reset_budget(&mut self) {
+        self.clipboard_attempts = 0;
         self.reads = 0;
         self.writes = 0;
     }
@@ -284,6 +328,9 @@ impl ControlState {
     }
 
     pub fn commit(&mut self) {
+        if let Some(text) = self.pending_clipboard.take() {
+            self.clipboard = Some(text);
+        }
         self.pointer.commit();
         self.binding_writes.commit();
         if let Some(panel) = self.pending_panel.take() {
@@ -306,7 +353,7 @@ impl ControlState {
             self.scroll_keys = keys;
         }
         if let Some(settings) = self.pending_settings.take() {
-            self.settings.clone_from(&settings);
+            Arc::make_mut(&mut self.settings).clone_from(&settings);
             self.dirty_settings = Some(settings);
         }
         self.interaction = std::mem::take(&mut self.pending_interaction);
@@ -314,6 +361,9 @@ impl ControlState {
 
     pub fn revoke(&mut self) {
         self.pointer = Default::default();
+        self.fresh_press = false;
+        self.pending_clipboard = None;
+        self.clipboard = None;
         self.binding_writes = Default::default();
         self.text_events.clear();
         self.field_events.clear();
@@ -340,7 +390,7 @@ impl ControlState {
             &mut self.writes
         };
         *count += 1;
-        if *count > MAX_IMPORT_WRITES {
+        if *count > mod_api::MAX_IMPORT_WRITES {
             bail!("controls import budget exhausted");
         }
         Ok(())
@@ -354,6 +404,7 @@ impl ControlState {
     /// Keeps input for a deferred frame while preventing unrelated callbacks from reading it.
     pub(super) fn finish_text_frame(&mut self, deferred: bool) {
         self.in_frame_callback = false;
+        self.fresh_press = false;
         if !deferred {
             self.text_events.clear();
             self.field_events.clear();
@@ -401,8 +452,10 @@ pub(super) fn queue_text_events(
             .map_err(anyhow::Error::msg)?;
     }
     for event in &events {
-        if let Some(ui::mod_panel::Control::Text { value, .. }) =
-            panel.controls.iter_mut().find(|c| c.id() == event.id)
+        if let Some(ui::mod_panel::Control::Text { value, .. }) = Arc::make_mut(panel)
+            .controls
+            .iter_mut()
+            .find(|c| c.id() == event.id)
         {
             value.clone_from(&event.value);
         }
@@ -640,7 +693,7 @@ impl cinnabar::extension::panel::Host for State {
         if let Err(error) = super::hud::surface::actor_authority(self, &panel.surface) {
             return Ok(Err(error));
         }
-        self.controls.pending_panel = Some(Some(panel));
+        self.controls.pending_panel = Some(Some(Arc::new(panel)));
         Ok(Ok(()))
     }
 
@@ -673,7 +726,7 @@ impl cinnabar::extension::panel::Host for State {
                 super::hud::surface::actor_authority(self, &panel.surface).map(|()| panel)
             }) {
             Ok(panel) => {
-                self.controls.pending_panel = Some(Some(panel));
+                self.controls.pending_panel = Some(Some(Arc::new(panel)));
                 Ok(Ok(()))
             }
             Err(error) => Ok(Err(format!("invalid panel update: {error}"))),
@@ -854,7 +907,10 @@ pub(super) fn queue_field_events(
                 min_chars,
                 max_chars,
                 ..
-            }) = panel.controls.iter_mut().find(|c| c.id() == e.id)
+            }) = Arc::make_mut(panel)
+                .controls
+                .iter_mut()
+                .find(|c| c.id() == e.id)
             && ui::mod_panel::validate_text_value(&e.value, *min_chars, *max_chars).is_ok()
         {
             value.clone_from(&e.value);

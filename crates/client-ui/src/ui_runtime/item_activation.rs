@@ -96,7 +96,7 @@ impl UiRuntime {
         sequence: u64,
         now_millis: u64,
     ) -> Result<(), UiRuntimeError> {
-        self.validate_identity(session, sequence, now_millis, None)?;
+        self.validate_identity(session, sequence, now_millis)?;
         let retained = self
             .session
             .pending_totem_snapshots

@@ -43,6 +43,38 @@ fn scoreboard_projection_uses_authoritative_order_and_fake_player_names() {
     assert_eq!(sidebar.rows[1].label.as_ref(), "Beta");
 }
 
+/// Owner identities come from the objective, but their display names come from the live world.
+#[test]
+fn unchanged_sidebar_owners_reuse_storage_and_follow_departures() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    install_mixed_scoreboard_slot(
+        &mut player,
+        &mut runtime,
+        "sidebar",
+        &[
+            (3, ProtocolScoreIdentity::Player(17), 3),
+            (4, ProtocolScoreIdentity::Entity(23), 2),
+        ],
+    );
+    let stream = super::super::nametags::tests::actor_stream(60, None, 0);
+    let names = Some(stream.authority().nametag_ui());
+    let mut presentation = crate::test_support::mini_engine_presentation();
+    assert!(presentation.refresh_scoreboard_owner_names(runtime.scoreboards(), names));
+    let (changed, allocations) = test_alloc::count(|| {
+        presentation.refresh_scoreboard_owner_names(runtime.scoreboards(), names)
+    });
+    assert!(!changed);
+    assert_eq!(allocations, 0);
+    assert_eq!(presentation.sidebar_snapshot(&runtime).unwrap().1[0].0, "p");
+    assert!(presentation.refresh_scoreboard_owner_names(runtime.scoreboards(), None));
+    assert_eq!(
+        presentation.sidebar_snapshot(&runtime).unwrap().1[0].0,
+        "17"
+    );
+    assert!(presentation.refresh_scoreboard_owner_names(runtime.scoreboards(), names));
+}
+
 #[test]
 fn scoreboard_slots_remain_scoped_to_their_native_surfaces_and_resolve_protocol_owners() {
     let mut player_runtime = player_state::PlayerState::new(1);

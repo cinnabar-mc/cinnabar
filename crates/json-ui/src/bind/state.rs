@@ -137,6 +137,8 @@ pub(super) struct Retained {
     pub(super) seen: BTreeMap<usize, bool>,
     /// Whether the control or an ancestor was hidden when the last refresh ended.
     pub(super) hidden: bool,
+    /// Sources of the current property values, including text formatted by views.
+    pub(super) hud_inputs: BTreeMap<String, super::hud_inputs::Inputs>,
     /// Last source value each registered view observed.
     pub(super) views: BTreeMap<usize, Option<Scalar>>,
     /// The source control each view last ran against, by key; `None` when it did not resolve.
@@ -179,6 +181,7 @@ impl Retained {
                 self.creation_writes.insert(name.clone());
             }
             if !written || changed {
+                self.hud_inputs.remove(name);
                 own.insert(name.clone(), value.clone());
             }
         }
@@ -462,6 +465,11 @@ impl BindState {
         self.built.len()
     }
 
+    /// Counts binding refreshes, including those that leave the layout unchanged.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Counts all rebuilt controls, so callers can measure work across binds and cache hits.
     pub fn rebuilt_total(&self) -> usize {
         self.rebuilt_total
@@ -490,5 +498,60 @@ impl BindState {
     pub(super) fn bake(&mut self, components: &crate::component::Components) -> ResolvedControl {
         let tree = self.tree.as_deref_mut().expect("a bind keeps its root");
         super::reuse::bake_full(tree, components)
+    }
+}
+
+/// Ancestors a hidden control's memory is traced through.
+const MAX_KEEP_DEPTH: usize = 256;
+
+impl super::Binder<'_> {
+    /// Keep the tree for the next refresh, and the memory of dropped controls
+    /// inside subtrees still hidden.
+    pub(super) fn retain(&mut self, node: super::Node) {
+        self.state.rebuilt_total = self
+            .state
+            .rebuilt_total
+            .saturating_add(self.state.built.len());
+        self.state.generation += 1;
+        let generation = self.state.generation;
+        let mut leftover = std::mem::take(&mut self.state.controls);
+        for (_, dropped) in self.pool.drain() {
+            super::reuse::dormant(dropped, generation, &mut leftover);
+        }
+        if !leftover.is_empty() {
+            let mut built: KeyMap<_> = leftover
+                .values()
+                .map(|memory| (memory.parent, None))
+                .collect();
+            super::reuse::live(&node, &mut built);
+            // A control not built this refresh stays only under a still-hidden one.
+            let kept: Vec<u64> = leftover
+                .iter()
+                .filter(|(_, memory)| {
+                    let mut parent = memory.parent;
+                    let mut expected = memory.parent_incarnation;
+                    for _ in 0..MAX_KEEP_DEPTH {
+                        if let Some(&Some((deferred, incarnation))) = built.get(&parent) {
+                            return deferred && incarnation == expected;
+                        }
+                        match leftover.get(&parent) {
+                            Some(above) if above.incarnation == expected => {
+                                parent = above.parent;
+                                expected = above.parent_incarnation;
+                            }
+                            _ => return false,
+                        }
+                    }
+                    false
+                })
+                .map(|(key, _)| *key)
+                .collect();
+            for key in kept {
+                if let Some(memory) = leftover.remove(&key) {
+                    self.state.controls.insert(key, memory);
+                }
+            }
+        }
+        self.state.tree = Some(Box::new(node));
     }
 }

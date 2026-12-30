@@ -104,21 +104,42 @@ impl MeshSnapshot {
         biome: &PackedBiomeRecord,
         scratch: &mut ::meshing::MeshScratch,
     ) -> ChunkMesh {
+        self.mesh_with_tint(
+            classifier,
+            runtime_assets,
+            network_id_mode,
+            || biome.uniform_tint_index().is_none(),
+            scratch,
+        )
+    }
+
+    /// Resolves the split policy on the first exposed plane.
+    pub(super) fn mesh_with_tint(
+        &self,
+        classifier: BlockClassifier,
+        runtime_assets: &RuntimeAssets,
+        network_id_mode: NetworkIdMode,
+        split: impl FnOnce() -> bool,
+        scratch: &mut ::meshing::MeshScratch,
+    ) -> ChunkMesh {
         let overlays = self.overlays.resolve(&self.center);
-        ::meshing::mesh_sub_chunk_in_neighbourhood_with_scratch(
+        ::meshing::mesh_with_lazy_tint(
             &classifier,
             runtime_assets,
             network_id_mode,
             &self.neighbourhood(),
             &self.light_halo,
-            ::meshing::MeshOptions {
-                rendering: self.rendering,
-                split_tinted_faces: biome.uniform_tint_index().is_none(),
-                cutout_leaves: self.java_meshing.is_some(),
-                water_filled: self.java_meshing.as_deref().unwrap_or_default(),
-                overlays: &overlays,
-                surface_rules: &self.surface_rules,
-            },
+            (
+                ::meshing::MeshOptions {
+                    rendering: self.rendering,
+                    split_tinted_faces: false,
+                    cutout_leaves: self.java_meshing.is_some(),
+                    water_filled: self.java_meshing.as_deref().unwrap_or_default(),
+                    overlays: &overlays,
+                    surface_rules: &self.surface_rules,
+                },
+                split,
+            ),
             scratch,
         )
     }

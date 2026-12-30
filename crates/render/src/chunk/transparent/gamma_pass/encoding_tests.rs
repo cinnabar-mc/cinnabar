@@ -73,6 +73,7 @@ fn fixture(modes: &[Option<bool>]) -> (World, Entity, Vec<Entity>) {
         dimension: TextureDimension::D2,
         format: render_scene::SCENE_COLOR_FORMAT,
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let target = RenderTarget::Window(bevy::window::WindowRef::Entity(Entity::PLACEHOLDER))
@@ -94,6 +95,7 @@ fn fixture(modes: &[Option<bool>]) -> (World, Entity, Vec<Entity>) {
             dimension: TextureDimension::D2,
             format: bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT,
             usage: TextureUsages::RENDER_ATTACHMENT,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
     );

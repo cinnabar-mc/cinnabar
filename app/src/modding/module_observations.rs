@@ -1,30 +1,30 @@
 //! Session-fenced read-only native facts. Combat records retain evidence, never inferred damage.
-use super::gameplay::GameplayContext;
+use super::gameplay::{BlockPick, GameplayContext, current_target};
 use client_ui::ui_runtime::UiRuntime;
 use mod_host::{
     ActorObservation, ActorObservationBounds, CombatKind, CombatObservation, MotionObservation,
     ObservedActor, VitalsObservation, WorldObservation,
     module_observations::{ModuleObservations, RecordedCombatObservation},
 };
-use simulation_clock::identity::SessionGeneration;
 use std::{
     collections::{BinaryHeap, VecDeque},
-    path::PathBuf,
-    sync::{Mutex, mpsc},
+    path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
+
+mod local_player_facts;
 
 /// Captures one bounded history and one outstanding asynchronous core status request.
 #[derive(Default)]
 pub(super) struct ModuleObserver {
+    local: local_player_facts::Cache,
     scope: Option<(u64, i32)>,
     server_revision: u64,
     attack_revision: u64,
     sequence: u64,
     history: VecDeque<RecordedCombatObservation>,
     ping: PingPoll,
-    /// Every admitted actor's life, reused between frames once mods release it.
-    lives: std::sync::Arc<Vec<mod_host::module_observations::ActorLifeObservation>>,
 }
 
 /// Converts a HUD stat's retained counters back to attribute points, as mods read them.
@@ -46,95 +46,6 @@ fn bounded_text(text: &str) -> String {
         .chars()
         .filter(|character| !character.is_control())
         .collect()
-}
-
-/// Current native ray target, including admitted range and loaded-world line of sight.
-/// Unknown input/ray/block authority stays unknown instead of becoming a target guess.
-pub(super) fn current_target(
-    context: &GameplayContext<'_>,
-    ui: &UiRuntime,
-    interaction: Option<&super::interaction::ModInteraction>,
-) -> Option<Option<u64>> {
-    let origin = context.origin.as_deref()?;
-    let ray = origin.outbound_ray()?;
-    let world = context.world.as_deref()?;
-    let stream = world.stream()?;
-    let movement = context.movement.as_deref()?;
-    let input = context.input.as_deref()?.snapshot()?;
-    let player = context.player.as_deref()?;
-    if !movement.accepts_block_interactions()
-        || !session_world::interaction_authority::ray_is_current(
-            ray,
-            SessionGeneration::new(ui.session_id()),
-            stream,
-        )
-    {
-        return None;
-    }
-    let mode = gameplay::mining::protocol_input_mode(input.input_mode);
-    let caps = player.facts.game_mode_capabilities();
-    let reach = if caps.is_some_and(|caps| caps.creative_reach) {
-        gameplay::mining::creative_reach(mode)
-    } else {
-        gameplay::mining::survival_reach(mode)
-    };
-    let actor_reach = super::interaction::effective_reach(reach, interaction);
-    let attack_reach = super::interaction::effective_reach(
-        caps.map_or(
-            client_world::game_mode_capabilities::SURVIVAL_ATTACK_REACH,
-            |caps| caps.attack_reach,
-        ),
-        interaction,
-    );
-    let selection = gameplay::mining::hand_interaction_selection(player)?;
-    let observed = session_world::interaction_authority::observe_block_ray(
-        origin,
-        ui,
-        world,
-        context.collisions.as_deref()?,
-        selection,
-        player.facts.player_game_mode(),
-        (
-            mode,
-            super::interaction::block_pick_reach(reach, actor_reach),
-            (input.authority_generation, input.frame_sequence),
-            movement.position_authority_identity().1,
-        ),
-    )
-    .ok()?;
-    let ray_origin = ray.origin().to_array();
-    let block_distance = observed.map(|block| block.hit_distance());
-    let aim = context.aim.as_deref()?;
-    let authority = stream.authority();
-    let hit = gameplay::melee::pick_actor_by(
-        authority
-            .pick_candidates()
-            .filter(|actor| match aim.target.map(|target| target.kind) {
-                Some(client_presentation::aim_assist::TargetKind::Actor(lifetime)) => {
-                    actor.runtime_id == lifetime.runtime_id
-                }
-                Some(client_presentation::aim_assist::TargetKind::Block { .. }) => false,
-                None => true,
-            }),
-        |actor| authority.pick_hit_boxes(actor),
-        ray_origin,
-        ray.direction().to_array(),
-        actor_reach,
-    );
-    Some(
-        match gameplay::melee::classify(
-            hit,
-            block_distance,
-            gameplay::melee::TargetRange::new(
-                actor_reach,
-                attack_reach,
-                caps.is_some_and(|caps| caps.creative_reach),
-            ),
-        ) {
-            gameplay::melee::Crosshair::Actor(hit) => Some(hit.runtime_id),
-            _ => None,
-        },
-    )
 }
 
 /// Player origin comes from retained wire pose; other actors use their authored head pivot.
@@ -170,78 +81,122 @@ fn look_origin(
     }))
 }
 
-/// A status response retains the session that requested its optional connection.
-type PingResponse = (u64, Option<bridge::NetworkConnection>);
+/// The observer owns one worker. Dropping the request sender retires it after the current read.
+struct PingWorker {
+    requests: crossbeam_channel::Sender<PathBuf>,
+    responses: crossbeam_channel::Receiver<Option<bridge::NetworkConnection>>,
+    pending_session: Option<u64>,
+}
 
-/// One request in flight prevents an unavailable core from spawning unbounded workers.
+impl PingWorker {
+    /// Creates the runtime off the frame thread, once for all status reads.
+    fn start(
+        read: impl Fn(&tokio::runtime::Runtime, &Path) -> Option<bridge::NetworkConnection>
+        + Send
+        + 'static,
+    ) -> Option<Self> {
+        let (requests, paths) = crossbeam_channel::bounded::<PathBuf>(1);
+        let (results, responses) = crossbeam_channel::bounded(1);
+        std::thread::Builder::new()
+            .name("ping-poll".into())
+            .spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                for path in paths {
+                    if results.send(read(&runtime, &path)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            requests,
+            responses,
+            pending_session: None,
+        })
+    }
+}
+
+/// An unavailable core or transport has no latency sample.
+fn read_ping(
+    runtime: &tokio::runtime::Runtime,
+    directory: &Path,
+) -> Option<bridge::NetworkConnection> {
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), bridge::read_status(directory))
+            .await
+            .ok()?
+            .ok()?
+            .network
+    })
+}
+
 #[derive(Default)]
 struct PingPoll {
-    pending: Option<Mutex<mpsc::Receiver<PingResponse>>>,
+    worker: Option<PingWorker>,
     next_poll: Option<Instant>,
     session: u64,
     attempt: u64,
     value: Option<u32>,
 }
+
 impl PingPoll {
-    /// Clears stale samples and accepts only this session's retained local runtime identity.
-    fn sample(&mut self, session: u64, runtime_id: u64, directory: Option<PathBuf>) -> Option<u32> {
+    /// Accepts only the current session's result and keeps at most one read outstanding.
+    fn sample(
+        &mut self,
+        session: u64,
+        runtime_id: u64,
+        directory: Option<&Path>,
+        now: Instant,
+    ) -> Option<u32> {
         if session != self.session {
             self.session = session;
             self.attempt = 0;
             self.value = None;
             self.next_poll = None;
         }
-        let response = self.pending.as_ref().and_then(|pending| {
-            pending
-                .lock()
-                .ok()
-                .and_then(|receiver| match receiver.try_recv() {
-                    Ok(result) => Some(Some(result)),
-                    Err(mpsc::TryRecvError::Disconnected) => Some(None),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                })
-        });
-        if let Some(response) = response {
-            self.pending = None;
-            if let Some((response_session, connection)) = response {
-                if response_session == session {
-                    self.value = self.accept(runtime_id, connection);
+        if let Some(worker) = &mut self.worker
+            && let Some(request_session) = worker.pending_session
+        {
+            match worker.responses.try_recv() {
+                Ok(connection) => {
+                    worker.pending_session = None;
+                    if request_session == session {
+                        self.value = self.accept(runtime_id, connection);
+                    }
                 }
-            } else {
-                self.value = None;
+                Err(crossbeam_channel::TryRecvError::Empty) => return self.value,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.worker = None;
+                    self.value = None;
+                }
             }
         }
-        let now = Instant::now();
-        if self.pending.is_none() && self.next_poll.is_none_or(|deadline| now >= deadline) {
+        if self.next_poll.is_none_or(|deadline| now >= deadline) {
             self.next_poll = Some(now + Duration::from_secs(1));
-            if let Some(directory) = directory {
-                let (sender, receiver) = mpsc::sync_channel(1);
-                self.pending = Some(Mutex::new(receiver));
-                std::thread::spawn(move || {
-                    let result = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .ok()
-                        .and_then(|runtime| {
-                            runtime.block_on(async {
-                                tokio::time::timeout(
-                                    Duration::from_secs(2),
-                                    bridge::read_status(&directory),
-                                )
-                                .await
-                                .ok()
-                                .and_then(Result::ok)
-                                .and_then(|status| status.network)
-                            })
-                        });
-                    let _ = sender.send((session, result));
-                });
+            let Some(directory) = directory else {
+                self.value = None;
+                return None;
+            };
+            if self.worker.is_none() {
+                self.worker = PingWorker::start(read_ping);
+            }
+            if let Some(worker) = &mut self.worker
+                && worker.requests.try_send(directory.to_owned()).is_ok()
+            {
+                worker.pending_session = Some(session);
             } else {
+                self.worker = None;
                 self.value = None;
             }
         }
         self.value
     }
+
     /// Rejects stale attempts and mismatched local actors; absence means unknown, never zero.
     fn accept(
         &mut self,
@@ -319,6 +274,20 @@ fn nearest_observed_actors<'a>(
         .into_sorted_vec()
         .into_iter()
         .map(|candidate| candidate.actor)
+}
+
+/// The ray pick and row selection are both unnecessary without an actor reader.
+fn capture_actors(
+    actor_reads: bool,
+    authority: &client_world::WorldAuthority,
+    world: &WorldObservation,
+    partial: f32,
+    target: impl FnOnce() -> Option<Option<u64>>,
+) -> Arc<[ObservedActor]> {
+    if !actor_reads {
+        return Arc::default();
+    }
+    observed_actors(authority, world, partial, target()).into()
 }
 
 /// The nearest `MAX_OBSERVED_ACTORS` players and the nearest `MAX_OBSERVED_ACTORS` other
@@ -491,8 +460,8 @@ impl ModuleObserver {
         }
     }
 
-    /// Observes native owners without depending on gameplay input capture. Actor lives are
-    /// published only when a mod may read them.
+    /// Observes native owners without depending on gameplay input capture. Local player facts
+    /// need only a live session, so they also reach mods in worlds without a stable identity.
     pub(super) fn capture(
         &mut self,
         gameplay: &GameplayContext<'_>,
@@ -500,13 +469,51 @@ impl ModuleObserver {
         world: Option<&WorldObservation>,
         player: &player_state::PlayerState,
         interaction: Option<&super::interaction::ModInteraction>,
+        readers: &super::presentation_facts::Readers,
+        actors: ModuleObservations,
+    ) -> (ModuleObservations, BlockPick) {
+        let (mut modules, block_pick) = self.capture_world(
+            gameplay,
+            ui,
+            world,
+            player,
+            interaction,
+            readers.actors,
+            actors,
+        );
+        match gameplay.live_authority(ui) {
+            Some((session, authority))
+                if readers.player && player.facts.session_id() == session =>
+            {
+                self.local.capture(
+                    &mut modules,
+                    (session, authority.current_dimension()),
+                    authority,
+                    &player.facts,
+                    gameplay.physics.as_deref(),
+                );
+            }
+            _ => self.local = Default::default(),
+        }
+        (modules, block_pick)
+    }
+
+    /// Observes one identified world. Actor lives are published only when a mod may read them.
+    fn capture_world(
+        &mut self,
+        gameplay: &GameplayContext<'_>,
+        ui: &UiRuntime,
+        world: Option<&WorldObservation>,
+        player: &player_state::PlayerState,
+        interaction: Option<&super::interaction::ModInteraction>,
         actor_reads: bool,
-    ) -> ModuleObservations {
+        actors: ModuleObservations,
+    ) -> (ModuleObservations, BlockPick) {
         let Some(world) = world else {
             self.scope = None;
             self.history.clear();
-            self.ping.sample(0, 0, None);
-            return ModuleObservations::default();
+            self.ping.sample(0, 0, None, Instant::now());
+            return (actors, BlockPick::Fresh);
         };
         let Some(authority) = gameplay
             .world
@@ -514,7 +521,7 @@ impl ModuleObserver {
             .and_then(|world| world.stream())
             .map(|stream| stream.authority())
         else {
-            return ModuleObservations::default();
+            return (actors, BlockPick::Fresh);
         };
         let scope = (world.session, world.dimension);
         self.bind_scope(
@@ -566,9 +573,11 @@ impl ModuleObserver {
                     saturation_modifier: food.saturation_modifier(),
                 }),
         });
-        let target = current_target(gameplay, ui, interaction);
         let partial = gameplay.actor_partial.as_ref().map_or(0., |tick| tick.0);
-        let actors = observed_actors(authority, world, partial, target);
+        let mut block_pick = BlockPick::Fresh;
+        let nearby = capture_actors(actor_reads, authority, world, partial, || {
+            current_target(gameplay, ui, interaction, &mut block_pick)
+        });
         if let Some(attack) = gameplay
             .melee
             .as_ref()
@@ -601,21 +610,20 @@ impl ModuleObserver {
         let ping_ms = self.ping.sample(
             world.session,
             authority.local_player_runtime_id(),
-            gameplay.core_socket_directory().map(PathBuf::from),
+            gameplay.core_socket_directory(),
+            Instant::now(),
         );
-        ModuleObservations {
+        let modules = ModuleObservations {
+            display: None,
             world_time: gameplay.world_time(world),
             motion,
             vitals,
             ping_ms,
-            actors,
+            actors: nearby,
             combat: self.history.iter().cloned().collect(),
-            actor_lives: if actor_reads {
-                super::actor_lives::publish(&mut self.lives, Some(authority))
-            } else {
-                Default::default()
-            },
-        }
+            ..actors
+        };
+        (modules, block_pick)
     }
 }
 #[cfg(test)]
@@ -859,6 +867,57 @@ mod tests {
     }
 
     #[test]
+    fn ping_reuses_one_worker_across_deadlines_and_rejects_a_late_session() {
+        let (seen, reads) = crossbeam_channel::unbounded();
+        let (release, wait) = crossbeam_channel::bounded(1);
+        let mut poll = PingPoll {
+            worker: PingWorker::start(move |runtime, directory| {
+                seen.send((
+                    std::thread::current().id(),
+                    runtime.handle().id(),
+                    directory.to_owned(),
+                ))
+                .unwrap();
+                Some(bridge::NetworkConnection {
+                    local_runtime_id: 7,
+                    attempt_id: 1,
+                    round_trip_ms: Some(wait.recv().ok()?),
+                })
+            }),
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let due = start + Duration::from_secs(1);
+        let path = Path::new("first");
+        assert_eq!(poll.sample(1, 7, Some(path), start), None);
+        let read = || reads.recv_timeout(test_time::DEFAULT_TIMEOUT).unwrap();
+        let (thread, runtime, first) = read();
+        assert_eq!(first, path);
+        release.send(31).unwrap();
+        test_time::eventually("first ping", || {
+            poll.sample(1, 7, Some(path), due - Duration::from_nanos(1)) == Some(31)
+        });
+        assert!(poll.worker.as_ref().unwrap().pending_session.is_none());
+        assert_eq!(poll.sample(1, 7, Some(path), due), Some(31));
+        assert_eq!(read(), (thread, runtime, first));
+        let next = Path::new("next");
+        let overdue = due + Duration::from_secs(1);
+        assert_eq!(poll.sample(1, 7, Some(path), overdue), Some(31));
+        assert!(poll.worker.as_ref().unwrap().requests.is_empty());
+        assert_eq!(poll.sample(2, 7, Some(next), overdue), None);
+        release.send(99).unwrap();
+        test_time::eventually("replacement ping", || {
+            assert_eq!(poll.sample(2, 7, Some(next), overdue), None);
+            !reads.is_empty()
+        });
+        assert_eq!(read(), (thread, runtime, next.to_owned()));
+        release.send(18).unwrap();
+        test_time::eventually("new session ping", || {
+            poll.sample(2, 7, Some(next), overdue) == Some(18)
+        });
+    }
+
+    #[test]
     fn ping_keeps_unknown_distinct_and_rejects_old_connections() {
         let mut poll = PingPoll::default();
         let connection = |attempt_id, local_runtime_id, round_trip_ms| bridge::NetworkConnection {
@@ -870,7 +929,7 @@ mod tests {
         assert_eq!(poll.accept(7, Some(connection(1, 7, Some(99)))), None);
         assert_eq!(poll.accept(7, Some(connection(3, 8, Some(99)))), None);
         assert_eq!(poll.accept(7, Some(connection(3, 7, None))), None);
-        assert_eq!(poll.sample(5, 7, None), None);
+        assert_eq!(poll.sample(5, 7, None, Instant::now()), None);
     }
 }
 
@@ -880,3 +939,18 @@ mod actor_tests;
 #[cfg(test)]
 #[path = "module_observations/combat_tests.rs"]
 mod combat_tests;
+#[cfg(test)]
+pub(super) use combat_tests::fixture as local_actor_fixture;
+
+/// Admits a player for presentation tests sharing the observation fixture.
+#[cfg(test)]
+pub(super) fn spawn_player_fixture(authority: &mut client_world::WorldAuthority, id: u64) {
+    actor_tests::spawn(
+        authority,
+        id,
+        (id, id as i64),
+        actor_tests::player(id),
+        [1., 0., 0.],
+        vec![],
+    );
+}

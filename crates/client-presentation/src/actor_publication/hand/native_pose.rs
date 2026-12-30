@@ -5,11 +5,6 @@ use std::borrow::Cow;
 
 type RenderPose = Arc<[render_model::RenderBoneTransform]>;
 
-struct NativeBodyPose {
-    bones: [RenderPose; 2],
-    skin: Option<Arc<[actor_animation::SkinRenderLayer]>>,
-}
-
 #[derive(Clone, Copy)]
 struct NativePoseInput {
     consume: Option<u32>,
@@ -272,16 +267,18 @@ impl NativePoseCache {
         frame: &mut actor_animation::ActorRenderFrame<'_>,
         presentation: &mut ActorRigPresentation,
         poses: &mut crate::presentation::actors::PoseConversions,
-    ) -> Option<Arc<[actor_animation::SkinRenderLayer]>> {
+    ) -> Option<actor_animation::SharedRenderLayers<'static>> {
         let runtime_id = presentation.submission.input.identity.runtime_id;
-        let layers = frame.layers_with_skin(runtime_id)?;
-        let NativeBodyPose {
-            bones: [previous, current],
-            skin,
-        } = body_pose(presentation, &layers, poses)?;
+        let sampled = frame.layers_with_skin(runtime_id)?;
+        let Cow::Owned(layers) = &sampled.render else {
+            return None;
+        };
+        let layer = body_layer(presentation, layers)?;
+        let [previous, current] =
+            poses.convert_sampled(runtime_id, [&layer.previous_pose, &layer.pose])?;
         presentation.submission.input.previous_bones = previous;
         presentation.submission.input.current_bones = current;
-        skin
+        sampled.owned_skin_sample()
     }
 
     /// Samples native parent bones without requesting unused first-person persona layers.
@@ -338,28 +335,6 @@ impl NativePoseCache {
         self.pose = pose.clone();
         pose
     }
-}
-
-/// Converts sampled native endpoints only when they match the runtime body's skeleton.
-fn body_pose(
-    presentation: &ActorRigPresentation,
-    sampled: &actor_animation::ActorRenderLayers<'_>,
-    poses: &mut crate::presentation::actors::PoseConversions,
-) -> Option<NativeBodyPose> {
-    let Cow::Owned(layers) = &sampled.render else {
-        return None;
-    };
-    let layer = body_layer(presentation, layers)?;
-    let bones = poses.convert_sampled(
-        presentation.submission.input.identity.runtime_id,
-        [&layer.previous_pose, &layer.pose],
-    )?;
-    let skin = match &sampled.skin {
-        // Skin layers outlive the frame's sample, so their one consumer owns them.
-        Cow::Owned(skin) => Some(skin.as_slice().into()),
-        Cow::Borrowed(_) => None,
-    };
-    Some(NativeBodyPose { bones, skin })
 }
 
 /// The sampled layer posing the presented body's own skeleton.

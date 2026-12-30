@@ -7,9 +7,12 @@ work: [the platform ledger](evidence/gates/platform.toml).
 
 ## Local server
 
-Every new or imported world uses Minecraft's official Bedrock Dedicated Server (BDS).
-Infinite and Flat terrain use the same host. Creation waits for runtime detection and refuses
-unsupported hosts. Accepting the Minecraft EULA is required before downloading or opening BDS.
+Choose **Server** under **Create New World → General**. Each new form defaults to **BDS**.
+The launcher saves the choice in `world.json` and uses it every time the world opens.
+Imported worlds and existing BDS saves use Minecraft's official Bedrock Dedicated Server (BDS).
+
+Creating a BDS world waits for runtime detection and refuses unsupported hosts.
+Accepting the Minecraft EULA is required before downloading or opening BDS.
 
 | Runtime | Where |
 | --- | --- |
@@ -21,6 +24,74 @@ The exact server version and container image come from `assets/bedrock-target.js
 `docker_missing` and `docker_not_running` are reported in world status. Android acquires the
 Linux server and pinned guest runtime on first use and does not offer Docker installation.
 See [Android](android.md) for the remaining device and lifecycle acceptance work.
+
+### Rust BDS (Experimental)
+
+Choose **Rust BDS (Experimental)** for a Docker-free world. Creating a world saves it and
+opens it. Opening either server requires Minecraft EULA consent. Rust BDS downloads run
+only on open, never during first-run setup. Cancel from the Worlds progress screen and
+reopen the save to retry.
+
+The launcher looks for `CINNABAR_UNASTAR_BIN`, then `unastar` (`unastar.exe` on Windows)
+in `<user_data_root>/unastar/`, then beside the core executable. An explicit path must exist.
+These local builds skip release checks. Otherwise, the launcher uses its managed release.
+The first open downloads the newest Unastar release on GitHub that matches the protocol,
+game version and host, or the bundled pin if a three-second check finds none.
+
+A managed release that already reached readiness, and is no older than the bundled pin,
+starts without waiting for the network. The launcher then checks for a newer one in the
+background, at most every 15 minutes per session, and stages it in
+`staged-protocol-<protocol>.json` for the next open, even after a restart. The next open
+tries a staged release once. If it fails, later opens use the previous release until
+another check stages it again.
+
+For updates and bundled pins, the launcher verifies the archive size and SHA-256, then
+checks the executable's protocol, game version, NetherNet, generators and runtime data
+support with `--capabilities`. It installs passing builds under
+`<user_data_root>/unastar/releases/<tag>-<sha256>/`. Only after the server signals
+readiness does the launcher record the newest build in `latest-protocol-<protocol>.json`.
+Failed updates leave the previous build available offline. No other backend opens the save.
+After a newer build replaces a working one, chat tells the host the new version once they load in.
+
+The launcher checks each binary's capabilities and the JAR's SHA-256 once per session, and
+again whenever the file changes. It tries to replace a damaged managed binary.
+Local builds reporting `runtime_data: true` require the packs and JAR for every generator.
+Other local builds can use cached files offline without downloading either.
+The cache lives under `<user_data_root>/unastar/worldgen-data/`.
+The launcher verifies SHA-256 before installing each download. It passes these paths to Unastar.
+
+- `UNASTAR_BDS_DIR` and `UNASTAR_DATA_DIR` point to `bds/<version>-<sha256>/`. Only `behavior_packs/`
+  and `definitions/` are extracted from the Linux archive pinned in `assets/bedrock-target.json`.
+  If either tree is damaged, close the launcher, remove the entire `bds/<version>-<sha256>/`
+  directory and reopen the save.
+- `UNASTAR_JAVA_SERVER_JAR` points to `java/<version>-<sha256>/server.jar` from
+  `assets/java-worldgen-source.json`. The launcher never executes the JAR.
+  To replace a damaged JAR, close the launcher, remove that file and reopen the save.
+- `UNASTAR_CACHE_DIR` points to `<user_data_root>/unastar/cache/` for the server's startup cache.
+
+Loopback sessions negotiate Snappy framing with compression level and threshold both zero.
+Both peers send uncompressed batches. Local builds must accept compression level zero.
+
+To pin a release, copy the official `unastar-release-manifest.json` fields into
+`assets/unastar-source.json`, keeping `manifest_url` and `artifact_policy`. Each target
+pins its archive URL, size, SHA-256 and executable name. With empty targets, the first
+managed install needs a compatible release online.
+
+New and saved Rust BDS worlds offer game rules, cheats, simulation distance and **Generation
+threads** (0 lets the server choose). While playing, **Settings → Game** changes cheats and rules
+at once. With cheats on, the launcher makes the host an operator by name on each join, because an
+offline server trusts no XUID.
+
+Rust BDS stores terrain and player data under `unastar/` in the world's save folder.
+Older launchers skip Rust BDS saves. Keep the folder and reopen it with a version that supports Rust BDS.
+The old global setting is ignored. Any experimental data in an existing BDS folder stays
+there and is not migrated. World packs, multiplayer and `.mcworld` export require a Bedrock level.
+
+New Infinite worlds prefer Java Edition generation (`java`) when `unastar --capabilities`
+lists it. Otherwise they use `bedrock`, or `super_flat` on local builds with neither.
+Set `CINNABAR_UNASTAR_GENERATOR` before launch to override the Infinite default.
+Flat always uses `super_flat`. Unastar keeps each saved dimension's generator and seed.
+Reopening a Java world requires a build that supports `java`.
 
 ### Saved Dragonfly worlds
 
@@ -36,7 +107,7 @@ Existing BDS worlds continue to open normally.
 
 ## World options
 
-General settings select the name, game mode and difficulty. Advanced, Multiplayer and Cheats
+General settings select the name, game mode and difficulty. Advanced, Multiplayer, Cheats and Experiments
 use the shared option catalog in `launcher::local_worlds::options`. The catalog owns the labels,
 defaults, bounds, cheat gating and BDS destinations. Changing a cheat setting enables cheats;
 turning cheats off restores the gated rules' defaults.
@@ -74,24 +145,42 @@ Default game mode and default player permission apply on the next start. If a co
 the Game section explains that the saved change applies on the next start. Rules applied live stay
 pending until the server exits successfully. A crash or forced shutdown keeps them pending.
 
-Experiments remain unavailable. Xbox Live, Realms and
-friends-broadcast settings are not exposed on the local BDS multiplayer page. Hardcore remains
-unavailable, as do custom flat presets and Education Edition. Runtime acceptance of every option across supported BDS platforms remains open.
+For BDS worlds, the Experiments tab in Create World and Edit world offers seven switches for
+Upcoming Creator Features, Beta APIs, Experimental Creator Camera Features,
+Villager Trade Rebalancing, Experimental Voxel Shape Features, Off-hand Parity and
+Nether Spawning Rebalancing.
+You can undo a new selection before saving. Once saved, an enabled experiment stays on.
+The host preserves unknown switches and prior usage in the `experiments` compound in `level.dat`.
+Experiments cannot be changed during play.
+
+The local BDS multiplayer page omits Xbox Live, Realms and friends-broadcast settings.
+Hardcore, custom flat presets and Education Edition remain unavailable. Runtime acceptance of
+every option across supported BDS platforms remains open.
 
 ## World packs
 
-Edit world offers Resource packs and Behaviour packs for BDS worlds. A world keeps its packs in its
-own server folder: pack folders under `resource_packs/` and `behavior_packs/`, named by pack id, and
-the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest priority first. BDS
-1.26.60.6 loads a behaviour pack and accepts a configured resource pack from this layout at startup.
+Edit world offers Resource packs and Behaviour packs for BDS worlds. The launcher targets BDS
+1.26.70.3 (`server_version` in `assets/bedrock-target.json`). Each world stores packs by id in
+its own server folder and lists active packs in priority order, highest first.
+
+| Pack folders | Active list | History |
+| --- | --- | --- |
+| `resource_packs/` | `world_resource_packs.json` | `world_resource_pack_history.json` |
+| `behavior_packs/` | `world_behavior_packs.json` | `world_behavior_pack_history.json` |
 
 - Add accepts a `.mcpack`, `.mcaddon` or `.zip` file. Its packs may sit up to four folders deep or in
-  `.mcpack` files of their own. An add-on bundle contributes the packs that belong to the tab, plus
-  the packs of the other kind they depend on; the refusal names the other tab when none belong. A
-  pack goes to the front, replacing any copy with the same id. A pack that only came along with one
-  chosen keeps its place if the world lists it, and never replaces a newer copy. Within one file,
-  each pack goes above those it depends on, and packs others depend on go below the rest.
-- A change that fails puts the old copies and lists back.
+  `.mcpack` files of their own. A mixed bundle installs both kinds from either tab, including packs
+  with no dependency links. If the archive contains only the other kind, Add names the tab to use.
+  Packs on the chosen tab go to the front, replacing copies with the same id. Packs on the other
+  tab keep their existing positions and never replace newer copies. Within a list, new packs go
+  above their dependencies.
+- Installation updates history by pack UUID, recording the version and any declared subpack count.
+  Removing a pack leaves its history intact.
+  If installation fails, the launcher rolls back the pack folders, active lists and histories together.
+- For packs with variants, press Subpack to cycle through the manifest choices and back to Automatic.
+  The active list records the chosen folder in `subpack`. Automatic omits that field. Switching
+  variants leaves priority and history unchanged. During creation, a bundled
+  archive shows the choices for the pack named on its row. Edit the world to change other packs.
 - Up, Down and Remove reorder or delete a pack and its copy. Entries a world lists without holding a
   copy, such as packs a server supplies itself, are shown as not stored in the world and can be removed.
 - A world exported from the Bedrock game lists its packs without holding them. Find in Minecraft on
@@ -105,7 +194,7 @@ the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest
 - Create World offers the same tabs for BDS worlds. Each chosen file is checked when picked and kept
   as a path until Create installs it with the new world; a file that has since gone makes Create fail
   and keeps no world. Android lists no create-time picks because its picked copy is removed first.
-- A dependency the file does not hold is not reported. Legacy Dragonfly worlds are not managed.
+- A pack row lists missing dependencies and script requirements. Legacy Dragonfly worlds are not managed.
 
 ## World export
 
@@ -125,7 +214,8 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
 - The build is `server_version` in `assets/bedrock-target.json`, fetched from its versioned official URL.
   Without it nothing is downloaded.
 - Only https `minecraft.net` / `minecraft-services.net` hosts (including redirects) are accepted; zips are
-  size-capped and unpacked with path-escape checks. Mojang publishes no hash, so the SHA-256 is provenance, not a pin.
+  size-capped and unpacked with path-escape checks. The runnable install records SHA-256 for provenance.
+  Rust BDS checks a separate digest pin for the Linux data archive.
 - The EULA gate: opening a BDS world fails with `EulaRequired` until the user accepts the EULA; nothing is
   downloaded before then. Status carries `setup` (state, bytes, runtime, reason, `eula_accepted`).
 - Container runtime: the launcher downloads the Linux build on the host (with byte progress) and mounts it as

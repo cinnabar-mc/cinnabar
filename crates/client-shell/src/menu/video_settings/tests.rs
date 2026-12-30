@@ -46,13 +46,13 @@ fn missing_preferences_default_and_saved_values_reload() {
     assert_eq!(load(&root.0).unwrap(), SavedVideoSettings::default());
     let expected = SavedVideoSettings {
         fullscreen: true,
-        gui_scale_offset: -4,
+        gui_scale: ui::GuiScaleModifier::LegacyOffset(-4),
     };
     save(&root.0, expected).unwrap();
     assert_eq!(load(&root.0).unwrap(), expected);
     let menu = root.menu();
     assert!(menu.view().fullscreen);
-    assert_eq!(menu.gui_scale_offset(), expected.gui_scale_offset);
+    assert_eq!(menu.gui_scale_modifier(), expected.gui_scale);
     assert!(menu.display.fullscreen_change.unwrap());
     assert!(
         !root
@@ -67,17 +67,12 @@ fn changed_values_persist_without_saving_viewport_clamps_or_cli_overrides() {
     let root = ConfigRoot::new();
     let expected = SavedVideoSettings {
         fullscreen: false,
-        gui_scale_offset: -4,
+        gui_scale: ui::GuiScaleModifier::LegacyOffset(-4),
     };
     save(&root.0, expected).unwrap();
     let mut menu = root.menu();
     menu.set_gui_scale_preference(Some(4));
-    menu.sync_gui_scale(
-        -1,
-        ui::DesktopGuiScale::for_window([1280, 720])
-            .choices()
-            .collect(),
-    );
+    menu.sync_gui_scale(ui::DesktopGuiScale::for_window([1280, 720]));
     let mut app = App::new();
     app.insert_resource(menu)
         .add_systems(Update, persist_video_settings);
@@ -93,13 +88,18 @@ fn changed_values_persist_without_saving_viewport_clamps_or_cli_overrides() {
     wait_for_save(&mut app);
     let loaded = load(&root.0).unwrap();
     assert!(loaded.fullscreen);
-    assert_eq!(loaded.gui_scale_offset, expected.gui_scale_offset);
+    assert_eq!(loaded.gui_scale, expected.gui_scale);
     app.world_mut()
         .resource_mut::<MenuRuntime>()
-        .activate(MenuAction::SettingsScale(-1));
+        .activate(MenuAction::SettingsScale(
+            ui::GuiScalePercent::new(75).unwrap(),
+        ));
     app.update();
     wait_for_save(&mut app);
-    assert_eq!(load(&root.0).unwrap().gui_scale_offset, -1);
+    assert_eq!(
+        load(&root.0).unwrap().gui_scale,
+        ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(75).unwrap())
+    );
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn extra_large_ui_actions_persist_without_changing_ordinary_gui_preferences() {
     let root = ConfigRoot::new();
     let ordinary = SavedVideoSettings {
         fullscreen: false,
-        gui_scale_offset: -1,
+        gui_scale: ui::GuiScaleModifier::LegacyOffset(-1),
     };
     save(&root.0, ordinary).unwrap();
     let index = SETTINGS_OPTIONS
@@ -129,25 +129,25 @@ fn extra_large_ui_actions_persist_without_changing_ordinary_gui_preferences() {
         );
         assert_eq!(menu.view().settings_options.extra_large_ui(), enabled);
         assert_eq!(menu.gui_scale_preference(), fixed);
-        assert_eq!(menu.gui_scale_offset(), ordinary.gui_scale_offset);
+        assert_eq!(menu.gui_scale_modifier(), ordinary.gui_scale);
         assert_eq!(load(&root.0).unwrap(), ordinary);
 
         // A new runtime must read the persisted toggle and both native preferences.
         let restarted = root.menu();
         assert_eq!(restarted.view().settings_options.extra_large_ui(), enabled);
         assert_eq!(restarted.gui_scale_preference(), fixed);
-        assert_eq!(restarted.gui_scale_offset(), ordinary.gui_scale_offset);
+        assert_eq!(restarted.gui_scale_modifier(), ordinary.gui_scale);
         assert_eq!(restarted.view().fullscreen, ordinary.fullscreen);
     }
     menu.activate(MenuAction::SettingsOption(index, 1));
-    menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::Audio));
-    menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::Audio));
+    menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::AUDIO));
+    menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::AUDIO));
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
     assert!(root.menu().view().settings_options.extra_large_ui());
     assert_eq!(load(&root.0).unwrap(), ordinary);
     assert_eq!(menu.gui_scale_preference(), fixed);
-    assert_eq!(menu.gui_scale_offset(), ordinary.gui_scale_offset);
+    assert_eq!(menu.gui_scale_modifier(), ordinary.gui_scale);
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn a_loaded_fullscreen_preference_applies_to_the_new_window() {
         &root.0,
         SavedVideoSettings {
             fullscreen: true,
-            gui_scale_offset: -2,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(-2),
         },
     )
     .unwrap();
@@ -186,7 +186,10 @@ fn a_loaded_fullscreen_preference_applies_to_the_new_window() {
             .video
             .fullscreen
     );
-    assert_eq!(app.world().resource::<MenuRuntime>().gui_scale_offset(), -2);
+    assert_eq!(
+        app.world().resource::<MenuRuntime>().gui_scale_modifier(),
+        ui::GuiScaleModifier::LegacyOffset(-2)
+    );
 }
 
 #[test]
@@ -203,7 +206,7 @@ fn f11_can_disable_a_loaded_fullscreen_preference_and_saves_it() {
         &root.0,
         SavedVideoSettings {
             fullscreen: true,
-            gui_scale_offset: -2,
+            gui_scale: ui::GuiScaleModifier::LegacyOffset(-2),
         },
     )
     .unwrap();
@@ -238,7 +241,10 @@ fn f11_can_disable_a_loaded_fullscreen_preference_and_saves_it() {
     assert!(!load(&root.0).unwrap().fullscreen);
     let restarted = root.menu();
     assert!(!restarted.view().fullscreen);
-    assert_eq!(restarted.gui_scale_offset(), -2);
+    assert_eq!(
+        restarted.gui_scale_modifier(),
+        ui::GuiScaleModifier::LegacyOffset(-2)
+    );
     assert_eq!(
         app.world()
             .get::<bevy::window::Window>(window)
@@ -269,7 +275,7 @@ fn wait_for_save(app: &mut App) {
         let menu = app.world().resource::<MenuRuntime>();
         let current = SavedVideoSettings {
             fullscreen: menu.display.fullscreen,
-            gui_scale_offset: menu.display.gui_scale_offset,
+            gui_scale: menu.display.gui_scale,
         };
         if menu.display.last_saved_video_settings == current {
             return;
@@ -286,7 +292,7 @@ fn wait_for_save(app: &mut App) {
 fn a_failed_video_tuple_retries_without_another_edit() {
     let root = ConfigRoot::new();
     let mut menu = root.menu();
-    menu.display.gui_scale_offset = 1;
+    menu.display.gui_scale = ui::GuiScaleModifier::LegacyOffset(1);
     let settings = menu.video_preferences();
     let mut first = true;
     menu.display.video_settings_writer = Some(
@@ -345,7 +351,7 @@ fn a_pending_video_write_can_return_to_the_last_saved_value() {
         })
         .unwrap(),
     );
-    menu.display.gui_scale_offset = original.gui_scale_offset + 1;
+    menu.display.gui_scale = ui::GuiScaleModifier::Percent(ui::GuiScalePercent::new(101).unwrap());
     let mut app = App::new();
     app.insert_resource(menu)
         .add_systems(Update, persist_video_settings);
@@ -354,7 +360,7 @@ fn a_pending_video_write_can_return_to_the_last_saved_value() {
     app.world_mut()
         .resource_mut::<MenuRuntime>()
         .display
-        .gui_scale_offset = original.gui_scale_offset;
+        .gui_scale = original.gui_scale;
     app.update();
     release_tx.send(()).unwrap();
     assert_ne!(first, original);
@@ -362,4 +368,93 @@ fn a_pending_video_write_can_return_to_the_last_saved_value() {
         saved_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
         original
     );
+}
+
+#[test]
+fn gui_scale_drag_saves_when_the_pointer_releases() {
+    use launcher::menu::{settings_options::SettingId, view::SettingsSliderPointer};
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    let root = ConfigRoot::new();
+    let mut app = App::new();
+    let mut menu = root.menu();
+    menu.preferences.settings.slider_pointer = Some(SettingsSliderPointer {
+        option: SettingId::GuiScale.index() as u16,
+        fraction: 0.0,
+        mouse_input: true,
+        captured_track: None,
+    });
+    menu.set_gui_scale_percent(GuiScalePercent::new(1).unwrap());
+    app.insert_resource(menu)
+        .add_systems(Update, persist_video_settings);
+    app.update();
+    assert!(!root.0.join(FILE_NAME).exists());
+    let percent = GuiScalePercent::new(135).unwrap();
+    let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+    menu.set_gui_scale_percent(percent);
+    menu.preferences.settings.slider_pointer = None;
+    wait_for_save(&mut app);
+    assert_eq!(
+        load(&root.0).unwrap().gui_scale,
+        GuiScaleModifier::Percent(percent)
+    );
+}
+
+#[test]
+fn shutdown_reports_the_final_video_save_failure() {
+    let root = ConfigRoot::new();
+    let mut menu = root.menu();
+    menu.display.video_settings_writer =
+        Some(writer::Writer::new(|_| Err("disk full".into())).unwrap());
+    menu.set_gui_scale_percent(ui::GuiScalePercent::new(1).unwrap());
+    let error = menu.flush_user_settings().unwrap_err();
+    assert!(error.to_string().contains("disk full"));
+}
+
+#[test]
+fn gui_scale_drag_flushes_video_preferences_on_shutdown() {
+    use launcher::menu::{settings_options::SettingId, view::SettingsSliderPointer};
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    let root = ConfigRoot::new();
+    let percent = GuiScalePercent::new(142).unwrap();
+    {
+        let mut menu = root.menu();
+        menu.preferences.settings.slider_pointer = Some(SettingsSliderPointer {
+            option: SettingId::GuiScale.index() as u16,
+            fraction: percent.fraction(),
+            mouse_input: true,
+            captured_track: None,
+        });
+        menu.set_gui_scale_percent(percent);
+        let mut app = App::new();
+        app.insert_resource(menu)
+            .add_systems(Update, persist_video_settings);
+        app.update();
+        assert!(!root.0.join(FILE_NAME).exists());
+    }
+    assert_eq!(
+        load(&root.0).unwrap().gui_scale,
+        GuiScaleModifier::Percent(percent)
+    );
+}
+
+#[test]
+fn video_and_accessibility_group_resets_restore_default_gui_scale() {
+    use launcher::menu::{MenuScreen, settings_options::SettingsGroup};
+    use ui::{GuiScaleModifier, GuiScalePercent};
+
+    for group in [SettingsGroup::VIDEO, SettingsGroup::ACCESSIBILITY] {
+        let root = ConfigRoot::new();
+        let mut menu = root.menu();
+        menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+        menu.set_gui_scale_percent(GuiScalePercent::new(180).unwrap());
+        menu.set_gui_scale_preference(Some(3));
+        menu.activate(MenuAction::SettingsResetGroup(group));
+        menu.activate(MenuAction::SettingsConfirmResetGroup(group));
+        assert_eq!(menu.gui_scale_preference(), None);
+        assert_eq!(menu.gui_scale_modifier(), GuiScaleModifier::default());
+        assert_eq!(menu.view().gui_scale_percent, GuiScalePercent::DEFAULT);
+        assert!(!menu.view().gui_scale_modified);
+    }
 }

@@ -29,6 +29,7 @@ impl FarTerrainGpu {
     pub(super) fn retire(&mut self, key: TileKey) {
         self.tile_handoffs.remove(&key);
         if let Some(old) = self.resident.remove(&key) {
+            self.scratch.admissions.resume = 0;
             self.draws.retain(|draw| draw.slot != old.slot);
             self.ranges.release(old.quads);
             self.free_slots.push(old.slot);
@@ -65,13 +66,6 @@ impl FarTerrainGpu {
         let mut fallbacks = std::mem::take(&mut self.scratch.fallbacks);
         let mut ready = std::mem::take(&mut self.scratch.keys);
         let mut blocked = std::mem::take(&mut self.scratch.blocked);
-        fallbacks.clear();
-        fallbacks.extend(
-            self.resident
-                .keys()
-                .copied()
-                .filter(|key| !self.tile_goal.contains(key)),
-        );
         ready.clear();
         ready.extend(
             fallbacks
@@ -79,14 +73,22 @@ impl FarTerrainGpu {
                 .copied()
                 .filter(|key| self.replaced(*key, tiles, None)),
         );
+        ready.sort_unstable();
         blocked.clear();
         blocked.extend(self.tile_goal.iter().copied().filter(|key| {
-            fallbacks
-                .iter()
-                .any(|old| old.overlaps(*key) && !ready.contains(old))
+            self.scratch
+                .overlaps
+                .of(*key)
+                .any(|old| self.resident.contains_key(&old) && ready.binary_search(&old).is_err())
         }));
+        blocked.sort_unstable();
         for &key in &ready {
-            if blocked.iter().any(|selected| selected.overlaps(key)) {
+            if self
+                .scratch
+                .overlaps
+                .of(key)
+                .any(|selected| blocked.binary_search(&selected).is_ok())
+            {
                 continue;
             }
             match now {
@@ -99,12 +101,22 @@ impl FarTerrainGpu {
             }
         }
         fallbacks.retain(|key| self.resident.contains_key(key));
+        blocked.clear();
+        blocked.extend(
+            fallbacks
+                .iter()
+                .copied()
+                .filter(|key| !self.tile_handoffs.contains_key(key)),
+        );
+        blocked.sort_unstable();
         self.draws.clear();
         for (key, resident) in &mut self.resident {
             resident.visible = !self.tile_goal.contains(key)
-                || !fallbacks
-                    .iter()
-                    .any(|old| old.overlaps(*key) && !self.tile_handoffs.contains_key(old));
+                || !self
+                    .scratch
+                    .overlaps
+                    .of(*key)
+                    .any(|old| blocked.binary_search(&old).is_ok());
         }
         // Keep scene order stable for view queues and append only retained predecessors.
         for key in tiles
@@ -121,6 +133,7 @@ impl FarTerrainGpu {
                 self.draws.push(FarDraw {
                     key,
                     slot: resident.slot,
+                    fading: false,
                     quads: start..solid,
                     translucent: solid..end,
                     bounds: tile_bounds(&resident.mesh),
@@ -159,6 +172,9 @@ impl FarTerrainGpu {
             self.retire(key);
         }
         if !expired.is_empty() {
+            if self.scratch.admissions.stalled {
+                self.applied_tiles = None;
+            }
             self.publication_revision = self.publication_revision.wrapping_add(1);
         }
         self.refresh_presentation(device, queue, now);
@@ -180,37 +196,41 @@ impl FarTerrainGpu {
         }
     }
 
-    /// Updates colour alpha only when a tile's per-column presentation actually changes.
+    /// Only selected tiles count as replacements, including hidden tiles awaiting admission.
+    fn replacement_covers(&self, column: ColumnPos) -> bool {
+        let [x, z] = [column.x, column.z].map(|pos| pos * far_terrain::COLUMN_SIDE as i32);
+        (0..LEVEL_COUNT).any(|level| {
+            let key = TileKey::containing(level, x, z);
+            self.tile_goal.contains(&key)
+                && self
+                    .resident
+                    .get(&key)
+                    .is_some_and(|tile| tile.mesh.covers(column))
+        })
+    }
+
+    /// Rechecks only proven air under a fading predecessor.
     pub(super) fn refresh_presentation(
         &mut self,
         device: &RenderDevice,
         queue: &RenderQueue,
         now: Duration,
     ) {
-        let fades: HashMap<_, _> = self
-            .tile_handoffs
-            .iter()
-            .flat_map(|(&key, fade)| {
-                let step = fade.step(now);
-                key.columns().map(move |column| (column, (key, step)))
-            })
-            .collect();
-        let ready: HashSet<_> = if self.empty_far.is_empty() || fades.is_empty() {
-            HashSet::new()
-        } else {
-            self.resident
-                .iter()
-                .filter(|(key, _)| self.tile_goal.contains(key))
-                .flat_map(|(_, resident)| resident.mesh.covered_columns())
-                .collect()
-        };
+        let mut fades = HashMap::new();
+        for (&key, fade) in &self.tile_handoffs {
+            let step = fade.step(now);
+            for column in key.columns() {
+                let empty = self.empty_far.contains(&column) && !self.replacement_covers(column);
+                fades.insert(column, (key, step, empty));
+            }
+        }
         for (&key, resident) in self
             .resident
             .iter_mut()
             .filter(|(_, resident)| resident.visible)
         {
-            // Untouched settled tiles keep their uploaded codes; only transitions pay per step.
-            if resident.presentation.iter().all(|&code| code == SETTLED)
+            // Settled tiles never sample the presentation table.
+            if resident.settled
                 && !self.tile_handoffs.keys().any(|old| old.overlaps(key))
                 && !self
                     .column_handoffs
@@ -226,9 +246,9 @@ impl FarTerrainGpu {
                     let mut rank = 0;
                     let mut yields = 0;
                     let near = self.column_handoffs.get(&column);
-                    if let Some(&(old, step)) = fades.get(&column) {
+                    if let Some(&(old, step, empty)) = fades.get(&column) {
                         if old == key {
-                            if self.empty_far.contains(&column) && !ready.contains(&column) {
+                            if empty {
                                 opacity = HANDOFF_STEPS - step;
                             } else if near.is_none() && resident.mesh.translucent > 0 {
                                 opacity = step;
@@ -254,18 +274,21 @@ impl FarTerrainGpu {
             if resident.presentation == codes {
                 continue;
             }
+            let settled = codes.iter().all(|&code| code == SETTLED);
             // A failed write discards this whole terrain generation, so nothing is recorded.
-            if crate::gpu_allocation::terrain_write(
-                device,
-                "far terrain tile upload",
-                TILE_LAYER_BYTES,
-                || write_colours(queue, &self.colours, &resident.mesh, resident.slot, &codes),
-            )
-            .is_err()
+            if !settled
+                && crate::gpu_allocation::terrain_write(
+                    device,
+                    "far terrain tile upload",
+                    codes.len() as u64,
+                    || write_rows(queue, &self.colours, resident.slot, TILE_CELLS, &codes),
+                )
+                .is_err()
             {
                 return;
             }
             resident.ranked = codes.iter().any(|&code| depth_rank(code) != 0);
+            resident.settled = settled;
             resident.presentation = codes;
         }
     }
@@ -295,13 +318,12 @@ impl FarTerrainGpu {
         mut handoff: Option<&mut Vec<FarDraw>>,
     ) {
         for draw in self.draws.iter().filter(|draw| in_view(draw)) {
-            let ranked = self
-                .resident
-                .get(&draw.key)
-                .is_some_and(|resident| resident.ranked);
+            let resident = &self.resident[&draw.key];
+            let mut draw = draw.clone();
+            draw.fading = !resident.settled;
             match handoff.as_deref_mut() {
-                Some(handoff) if ranked => handoff.push(draw.clone()),
-                _ => steady.push(draw.clone()),
+                Some(handoff) if resident.ranked => handoff.push(draw),
+                _ => steady.push(draw),
             }
         }
     }
@@ -312,51 +334,50 @@ fn depth_rank(code: u8) -> u32 {
     (u32::from(code) & (HANDOFF_YIELDS - 1)) >> HANDOFF_DEPTH_SHIFT
 }
 
+/// Number of bytes in the tile's dense, row-major presentation table.
+fn column_count(key: TileKey) -> usize {
+    (key.width_blocks() as usize / far_terrain::COLUMN_SIDE).pow(2)
+}
+
 /// Presentation of every column of a tile outside any transition.
 pub(super) fn settled(key: TileKey) -> Vec<u8> {
-    vec![SETTLED; key.columns().count()]
+    vec![SETTLED; column_count(key)]
 }
 
-/// Keeps surface RGB intact and expands per-column presentation over each owned cell.
-pub(super) fn colours(mesh: &TileMesh, codes: &[u8]) -> Vec<u8> {
-    let side = mesh.key.width_blocks() as usize / far_terrain::COLUMN_SIDE;
-    let mut colours = mesh.colours.to_vec();
-    for (index, cell) in colours.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let x = ((index % TILE_CELLS) << mesh.key.level) / far_terrain::COLUMN_SIDE;
-        let z = ((index / TILE_CELLS) << mesh.key.level) / far_terrain::COLUMN_SIDE;
-        cell[3] = codes[z * side + x];
-    }
-    colours
-}
-
-/// Writes a tile's colour layer with its presentation in alpha.
-pub(super) fn write_colours(
+/// Writes whole RGBA8 rows or a single short row for a fine tile's presentation.
+pub(super) fn write_rows(
     queue: &RenderQueue,
     texture: &Texture,
-    mesh: &TileMesh,
     slot: u32,
-    codes: &[u8],
+    row: usize,
+    bytes: &[u8],
 ) {
+    if bytes.is_empty() {
+        return;
+    }
+    let stride = bytes.len().min(TILE_CELLS * 4);
+    debug_assert!(bytes.len().is_multiple_of(stride) && stride.is_multiple_of(4));
+    let height = (bytes.len() / stride) as u32;
     queue.profiled_write_texture(
         TexelCopyTextureInfo {
             texture,
             mip_level: 0,
             origin: Origin3d {
                 x: 0,
-                y: 0,
+                y: row as u32,
                 z: slot,
             },
             aspect: TextureAspect::All,
         },
-        &colours(mesh, codes),
+        bytes,
         TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(TILE_CELLS as u32 * 4),
-            rows_per_image: Some(TILE_CELLS as u32),
+            bytes_per_row: Some(stride as u32),
+            rows_per_image: Some(height),
         },
         Extent3d {
-            width: TILE_CELLS as u32,
-            height: TILE_CELLS as u32,
+            width: (stride / 4) as u32,
+            height,
             depth_or_array_layers: 1,
         },
     );

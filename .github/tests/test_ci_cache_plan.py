@@ -185,7 +185,7 @@ class PlanTests(unittest.TestCase):
         old = [artifact("other-", "2025-12-31") for _ in range(20)]
         self.artifacts += old
         self.assertTrue(self.warmed(steps()))
-        self.assertEqual(self.pages_read, 2)
+        self.assertEqual(self.pages_read, (len(plan.WARM_CACHES) + 1) // 2)
         self.artifacts, self.pages_read = old, 0
         self.assertFalse(self.warmed(steps()))
         self.assertEqual(self.pages_read, 1)
@@ -220,7 +220,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(names.index(save), names.index(build) + 1)
 
     def test_warming_links_and_runs_no_tests(self):
-        """The cache drops linked test binaries, and ci.yml already tests every push to main."""
+        """The cache drops linked test binaries, and ci.yml already tests pushes to main."""
         text = (GITHUB / "workflows/ci-cache.yml").read_text()
         self.assertNotIn("nextest", text)
         for command in re.findall(r"cargo test .*(?:\n {10}.*)*", text):

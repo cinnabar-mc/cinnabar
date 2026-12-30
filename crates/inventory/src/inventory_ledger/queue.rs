@@ -26,8 +26,10 @@ mod retirement;
 pub(super) struct PendingRequest {
     pub(super) request_id: i32,
     pub(super) actions: Vec<StackRequestAction>,
-    /// Anvil text a craft-optional action's filter index points into.
+    /// Text a craft-optional action's filter index points into.
     pub(super) filter_strings: Vec<String>,
+    /// Which screen's text processing the filter strings belong to.
+    pub(super) filter_origin: protocol::FilterTextOrigin,
     pub(super) groups: Vec<DeltaGroup>,
     pub(super) state: InventoryPendingState,
     /// The rest of a started craft's transactions. They leave before anything else, or are
@@ -40,8 +42,6 @@ pub(super) struct PendingRequest {
     pub(super) timed_out: bool,
     /// Surfaces a timed-out request still needs a complete refresh of.
     pub(super) awaiting_refresh: Vec<CellSurface>,
-    /// The awaited surfaces that still refuse gestures; each one's recovery window lifts it.
-    pub(super) refresh_gates: Vec<CellSurface>,
     pub(super) session_generation: u64,
     pub(super) storage_generation: Option<u64>,
     pub(super) personal_generation: Option<u64>,
@@ -50,8 +50,6 @@ pub(super) struct PendingRequest {
     pub(super) bundle: Option<super::bundles::BundlePrediction>,
     /// The offer whose remaining use this purchase reserves until settlement.
     pub(super) trade_purchase: Option<u32>,
-    /// A split must end with distinct settled stack ids on surviving halves.
-    pub(super) requires_distinct_stack_ids: bool,
     /// A merge whose capacity came from the session item registry.
     pub(super) registry_bound_merge: bool,
     /// The input routing a quick move chose; retired when its facts route elsewhere.
@@ -100,9 +98,9 @@ pub(super) enum RollbackAuthority {
     /// The value depends on an unresolved sparse prediction owner.
     Pending(i32),
     /// An accepted predecessor's wire name remains valid for already queued transport.
-    /// Its snapshot still needs recovery if restored into backing without a settled ID.
+    /// Restored into backing without a settled ID, its snapshot loses its identity.
     AcceptedAlias(i32),
-    /// Historical data remains, but restoring it requires authoritative recovery.
+    /// Historical data remains, but restoring it cannot name a settled stack.
     Unknown,
 }
 
@@ -145,19 +143,6 @@ impl PendingRequest {
     pub(super) fn touches(&self, cell: Cell) -> bool {
         self.touched().any(|touched| touched == cell)
     }
-}
-
-/// Bounds abandoned requests remembered for a late rejection.
-const MAX_ABANDONED_REQUESTS: usize = 16;
-
-/// An admitted request dropped unanswered.
-#[derive(Debug, Clone)]
-pub(super) struct AbandonedRequest {
-    request_id: i32,
-    /// Touched surfaces not yet authoritatively refreshed.
-    touched: Vec<CellSurface>,
-    /// The touched surfaces whose recovery this request answers for.
-    recovering: Vec<CellSurface>,
 }
 
 impl PlayerInventoryLedger {
@@ -398,11 +383,9 @@ impl PlayerInventoryLedger {
             if matches!(
                 rollback,
                 RollbackAuthority::Unknown | RollbackAuthority::AcceptedAlias(_)
-            ) {
-                if let Some(held) = &mut backing {
-                    held.stack.stack_network_id = 0;
-                }
-                self.require_rollback_recovery(cell);
+            ) && let Some(held) = &mut backing
+            {
+                held.stack.stack_network_id = 0;
             }
             self.confirmed.set(cell, backing);
             if rejected
@@ -512,15 +495,10 @@ impl PlayerInventoryLedger {
                 }
             }
         }
-        if request.requires_distinct_stack_ids && !self.split_is_distinct(request) {
-            self.recover_request(request);
-        }
     }
 
-    /// The cell a response's one-byte `slot` means. Cells past the one-byte range share that byte
-    /// with lower ones, so the `nth` entry naming it answers the `nth` storage cell its request
-    /// predicted with that byte, as `ItemStackNetManagerClient::_processResponseSlot` consumes one
-    /// prediction per entry. A slot with no such cell means its own number.
+    /// Each storage response takes the next predicted cell with the same low byte in request
+    /// order. Unmatched slots and non-storage cells keep the container's usual mapping.
     fn response_cell(
         &self,
         request: &PendingRequest,
@@ -620,11 +598,20 @@ impl PlayerInventoryLedger {
                     .and_then(|mining| mining.current_source(&self.confirmed))
             })
             .cloned();
+        // A registry that lowered the item's limit after sending cannot void counts the request
+        // itself moved.
+        let moved = prediction
+            .into_iter()
+            .flat_map(|prediction| [&prediction.held, &prediction.before])
+            .flatten()
+            .map(|held| held.stack.count)
+            .max();
         if held.as_ref().is_some_and(|held| {
             self.negotiated_item_entry(held.stack.network_id)
                 .and_then(super::registry::entry_capacity)
                 .is_some_and(|capacity| correction.count > capacity)
-        }) {
+        }) && moved.is_none_or(|moved| u16::from(correction.count) > moved)
+        {
             self.note_unrouted_container();
             return;
         }
@@ -640,12 +627,9 @@ impl PlayerInventoryLedger {
                 consumed.stack_network_id
             });
             held.acknowledged_request_id = Some(request.request_id);
-            if apply_response_item_data(held, correction).is_none() {
-                self.note_unrouted_container();
-                return;
-            }
+            apply_response_item_data(held, correction);
         } else if !matches!(cell, Cell::Craft(_) | Cell::CreatedOutput) {
-            self.mark_cell_recovery(cell);
+            self.forget_cell_history(cell);
         }
         self.note_authoritative_write(cell);
         // An accepted pickup or drop can remove the backing item before a later HUD break.
@@ -665,96 +649,6 @@ impl PlayerInventoryLedger {
             });
         }
         self.publish_request_cell(request, cell, from.as_ref(), held, false);
-    }
-
-    fn split_is_distinct(&self, request: &PendingRequest) -> bool {
-        let mut cells: Vec<Cell> = Vec::new();
-        let mut ids: Vec<i32> = Vec::new();
-        for cell in request.touched() {
-            if cells.contains(&cell) {
-                continue;
-            }
-            cells.push(cell);
-            if let Some(held) = self.confirmed.get(cell) {
-                let id = held.stack.stack_network_id;
-                if (id <= 0 && !protocol::is_legacy_request_id(id)) || ids.contains(&id) {
-                    return false;
-                }
-                ids.push(id);
-            }
-        }
-        true
-    }
-
-    pub(super) fn recover_request(&mut self, request: &PendingRequest) {
-        let touched: Vec<Cell> = request.touched().collect();
-        for cell in touched {
-            self.mark_cell_recovery(cell);
-        }
-    }
-
-    /// Recovers an admitted request dropped unanswered, remembering which
-    /// surfaces that put into recovery for [`Self::settle_abandoned_rejection`].
-    pub(super) fn recover_abandoned(&mut self, request: &PendingRequest) {
-        let mut touched: Vec<CellSurface> = Vec::new();
-        for surface in request.touched().map(|cell| cell.surface()) {
-            if !touched.contains(&surface) {
-                touched.push(surface);
-            }
-        }
-        let mut recovering: Vec<CellSurface> = touched
-            .iter()
-            .copied()
-            .filter(|surface| !self.surface_recovering(*surface))
-            .collect();
-        for cell in request.touched() {
-            self.require_cell_recovery(cell);
-        }
-        recovering.retain(|surface| self.surface_recovering(*surface));
-        if self.abandoned.len() >= MAX_ABANDONED_REQUESTS {
-            self.abandoned.pop_front();
-        }
-        self.abandoned.push_back(AbandonedRequest {
-            request_id: request.request_id,
-            touched,
-            recovering,
-        });
-    }
-
-    /// Releases only the ambiguity owned by the rejected request, preserving
-    /// independent recovery and unanswered requests on the same surface.
-    pub(super) fn settle_abandoned_rejection(&mut self, request_id: i32) {
-        let Some(index) = self
-            .abandoned
-            .iter()
-            .position(|abandoned| abandoned.request_id == request_id)
-        else {
-            return;
-        };
-        let settled = self.abandoned.remove(index).expect("index observed");
-        for surface in settled.recovering {
-            if let Some(other) = self
-                .abandoned
-                .iter_mut()
-                .find(|abandoned| abandoned.touched.contains(&surface))
-            {
-                if !other.recovering.contains(&surface) {
-                    other.recovering.push(surface);
-                }
-                continue;
-            }
-            // The storage window the request addressed is gone or replaced.
-            if surface != CellSurface::Storage {
-                self.set_surface_recovering(surface, false);
-            }
-        }
-    }
-
-    /// Independent invalidation cannot be settled by an abandoned request's rejection.
-    pub(super) fn disown_abandoned_recovery(&mut self, surface: CellSurface) {
-        for abandoned in &mut self.abandoned {
-            abandoned.recovering.retain(|owned| *owned != surface);
-        }
     }
 
     /// Detects timeout work while preserving shared presentation owners on quiet polls.
@@ -803,7 +697,6 @@ impl PlayerInventoryLedger {
                 request.timed_out = true;
                 request.awaiting_refresh = request.touched().map(Cell::surface).collect();
                 request.awaiting_refresh.dedup();
-                request.refresh_gates = request.awaiting_refresh.clone();
                 changed = true;
             }
         }
@@ -815,7 +708,6 @@ impl PlayerInventoryLedger {
     /// Records a complete refresh of `surface`, retiring timed-out requests once every surface
     /// they touched is refreshed. Bundle changes wait for their response: no surface restates them.
     pub(super) fn surface_refreshed(&mut self, surface: CellSurface) {
-        self.release_surface_gates(surface);
         for request in &mut self.queue {
             request
                 .awaiting_refresh
@@ -827,25 +719,6 @@ impl PlayerInventoryLedger {
         if retired {
             self.refold();
         }
-    }
-
-    /// Stops abandoned and timed-out requests refusing gestures on `surface`.
-    pub(super) fn release_surface_gates(&mut self, surface: CellSurface) {
-        self.abandoned.retain_mut(|abandoned| {
-            abandoned.touched.retain(|touched| *touched != surface);
-            abandoned.recovering.retain(|owned| *owned != surface);
-            !abandoned.touched.is_empty()
-        });
-        for request in &mut self.queue {
-            request.refresh_gates.retain(|gated| *gated != surface);
-        }
-    }
-
-    /// Whether a timed-out request still leaves `surface` unverified.
-    pub(super) fn surface_awaiting_refresh(&self, surface: CellSurface) -> bool {
-        self.queue
-            .iter()
-            .any(|request| request.refresh_gates.contains(&surface))
     }
 }
 
@@ -898,8 +771,7 @@ impl PlayerInventoryLedger {
                 count: held.stack.count as u8,
                 item_stack_id: held.stack.stack_network_id,
             },
-        )
-        .expect("valid fixture data");
+        );
         held.overlay = Some(overlay);
         self.refold();
     }

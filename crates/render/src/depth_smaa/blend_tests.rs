@@ -57,6 +57,7 @@ fn texture(
             } else {
                 TextureUsages::empty()
             },
+        texture_binding_view_dimension: None,
         view_formats: &[],
     })
 }

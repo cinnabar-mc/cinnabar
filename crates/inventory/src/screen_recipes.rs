@@ -7,9 +7,20 @@ mod tests;
 
 use std::sync::Arc;
 
-use protocol::{RecipeCatalog, RecipeHandle, ScreenRecipe, ScreenRecipeKind, WindowKind};
+use assets::facts::{
+    COMPASS_IDENTIFIER, EMPTY_MAP_IDENTIFIER, FILLED_MAP_IDENTIFIER, GLASS_PANE_IDENTIFIER,
+    PAPER_IDENTIFIER,
+};
+use protocol::{
+    CartographyMultiRecipe, NetworkItemStack, RecipeCatalog, RecipeHandle, ScreenRecipe,
+    ScreenRecipeKind, WindowKind,
+};
+use sha2::{Digest, Sha256};
 
 pub(crate) use book_cache::Cache as BookCache;
+
+/// Identity returned by [`protocol::RecipeOutput::book_key`], independent of stack count.
+pub(crate) type BookOutputKey = (i32, u16, u32, Option<[u8; 32]>);
 
 use super::inventory_ledger::{InventoryTarget, PlayerInventoryLedger};
 use crate::InventorySession;
@@ -58,6 +69,112 @@ struct Item {
     identifier: Arc<str>,
     metadata: u32,
     tags: Arc<[Arc<str>]>,
+}
+
+/// The cartography table's input combination, as the native client classifies it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CartographyMode {
+    #[default]
+    None,
+    Rename,
+    BasicMap,
+    LocatorMap,
+    Extend,
+    Clone,
+    Lock,
+}
+
+/// The selected cartography operation and its predicted result before name text.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CartographyPlan {
+    pub mode: CartographyMode,
+    pub recipe_network_id: u32,
+    pub output: NetworkItemStack,
+}
+
+/// Metadata of a map made to show players.
+const LOCATOR_MAP_METADATA: u32 = 2;
+/// Lowest metadata of an explorer map; plain maps stay below it.
+const FIRST_EXPLORER_MAP_METADATA: u32 = 3;
+/// Metadata of a locked filled map.
+const LOCKED_MAP_METADATA: u32 = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CartographyItem {
+    FilledMap,
+    EmptyMap,
+    Paper,
+    Compass,
+    GlassPane,
+    Other,
+}
+
+fn bare_identifier(identifier: &str) -> &str {
+    identifier.strip_prefix("minecraft:").unwrap_or(identifier)
+}
+
+fn matches_identifier(identifier: &str, canonical: &str) -> bool {
+    identifier == canonical || canonical.strip_prefix("minecraft:") == Some(identifier)
+}
+
+fn cartography_item(identifier: &str) -> CartographyItem {
+    if matches_identifier(identifier, FILLED_MAP_IDENTIFIER) || bare_identifier(identifier) == "map"
+    {
+        CartographyItem::FilledMap
+    } else if matches_identifier(identifier, EMPTY_MAP_IDENTIFIER) {
+        CartographyItem::EmptyMap
+    } else if matches_identifier(identifier, PAPER_IDENTIFIER) {
+        CartographyItem::Paper
+    } else if matches_identifier(identifier, COMPASS_IDENTIFIER) {
+        CartographyItem::Compass
+    } else if matches_identifier(identifier, GLASS_PANE_IDENTIFIER) {
+        CartographyItem::GlassPane
+    } else {
+        CartographyItem::Other
+    }
+}
+
+fn cartography_multi(a: CartographyItem, b: CartographyItem) -> Option<CartographyMultiRecipe> {
+    use CartographyItem::{Compass, EmptyMap, FilledMap, GlassPane, Paper};
+    let pair = |left, right| (a == left && b == right) || (a == right && b == left);
+    if pair(FilledMap, EmptyMap) {
+        Some(CartographyMultiRecipe::Clone)
+    } else if pair(FilledMap, Paper) {
+        Some(CartographyMultiRecipe::Extend)
+    } else if pair(FilledMap, GlassPane) {
+        Some(CartographyMultiRecipe::Lock)
+    } else if pair(FilledMap, Compass) || pair(EmptyMap, Compass) {
+        Some(CartographyMultiRecipe::Upgrade)
+    } else {
+        None
+    }
+}
+
+/// Whether the native table offers `recipe` for this map, as far as the item itself tells.
+fn cartography_offers(
+    recipe: CartographyMultiRecipe,
+    filled: bool,
+    map: &NetworkItemStack,
+) -> bool {
+    let locked = filled && map.metadata == LOCKED_MAP_METADATA;
+    match recipe {
+        CartographyMultiRecipe::Clone => true,
+        CartographyMultiRecipe::Extend => map.metadata < FIRST_EXPLORER_MAP_METADATA,
+        CartographyMultiRecipe::Lock => !locked,
+        CartographyMultiRecipe::Upgrade => !locked && !is_locator_map(map),
+    }
+}
+
+/// Whether the map already shows players, by its metadata or its item data.
+fn is_locator_map(map: &NetworkItemStack) -> bool {
+    map.metadata == LOCATOR_MAP_METADATA || protocol::item_map_displays_players(&map.extra_data)
+}
+
+/// Edits a predicted stack's item data; `None` when that data is malformed.
+fn edit_stack(stack: &mut NetworkItemStack, edit: &protocol::ItemNbtEdit) -> Option<()> {
+    stack.extra_data = protocol::edit_item_extra(&stack.extra_data, edit)?;
+    stack.nbt_digest = Sha256::digest(&stack.extra_data).into();
+    Some(())
 }
 
 /// Resolve one screen cell through the current session registry.
@@ -123,6 +240,198 @@ impl InventorySession {
             .collect()
     }
 
+    /// The cartography inputs holding a filled or empty map, first input first.
+    pub fn cartography_map_slots(&self) -> impl Iterator<Item = u8> {
+        [12u8, 13u8].into_iter().filter(move |&slot| {
+            item_in(self.ledger(), slot).is_some_and(|item| {
+                matches!(
+                    cartography_item(&item.identifier),
+                    CartographyItem::FilledMap | CartographyItem::EmptyMap
+                )
+            })
+        })
+    }
+
+    /// The slot holding the map a cartography operation changes, preferring a filled map.
+    fn cartography_map_slot(&self) -> Option<u8> {
+        let ledger = self.ledger();
+        let mut empty = None;
+        for slot in [12u8, 13u8] {
+            let Some(item) = item_in(ledger, slot) else {
+                continue;
+            };
+            match cartography_item(&item.identifier) {
+                CartographyItem::FilledMap => return Some(slot),
+                CartographyItem::EmptyMap if empty.is_none() => empty = Some(slot),
+                _ => {}
+            }
+        }
+        empty
+    }
+
+    fn cartography_shapeless_recipe(&self) -> Option<&ScreenRecipe> {
+        let ledger = self.ledger();
+        let catalog = self.screen_catalog()?;
+        // Count occupied slots before resolving names so an unknown stack cannot masquerade
+        // as an empty cell.
+        let mut occupied = [12u8, 13u8]
+            .into_iter()
+            .filter(|&slot| ledger.target_stack(InventoryTarget::Craft(slot)).is_some());
+        let first = item_in(ledger, occupied.next()?)?;
+        let second = match occupied.next() {
+            Some(slot) => Some(item_in(ledger, slot)?),
+            None => None,
+        };
+        catalog
+            .screen_recipes(ScreenRecipeKind::Cartography)
+            .find(|recipe| match &second {
+                None => recipe.ingredients.len() == 1 && accepts(recipe, 0, &first),
+                Some(second) => {
+                    recipe.ingredients.len() == 2
+                        && ((accepts(recipe, 0, &first) && accepts(recipe, 1, second))
+                            || (accepts(recipe, 0, second) && accepts(recipe, 1, &first)))
+                }
+            })
+    }
+
+    /// The cartography table operation the current inputs select.
+    pub fn cartography_plan(&self) -> Option<CartographyPlan> {
+        let ledger = self.ledger();
+        if ledger.window_kind() != Some(WindowKind::Cartography) {
+            return None;
+        }
+        let slots: Vec<Item> = [12u8, 13u8]
+            .into_iter()
+            .filter(|&slot| ledger.target_stack(InventoryTarget::Craft(slot)).is_some())
+            .map(|slot| item_in(ledger, slot))
+            .collect::<Option<Vec<_>>>()?;
+        let map_slot = self.cartography_map_slot();
+        let map_stack = map_slot.and_then(|slot| {
+            ledger
+                .target_stack(InventoryTarget::Craft(slot))
+                .filter(|stack| stack.count > 0)
+        });
+        if slots.len() == 1
+            && map_stack.is_some()
+            && matches!(
+                cartography_item(&slots[0].identifier),
+                CartographyItem::FilledMap | CartographyItem::EmptyMap
+            )
+        {
+            let mut output = map_stack?.clone();
+            output.stack_network_id = 0;
+            output.count = 1;
+            return Some(CartographyPlan {
+                mode: CartographyMode::Rename,
+                recipe_network_id: 0,
+                output,
+            });
+        }
+        if let [left, right] = slots.as_slice() {
+            let (left_kind, right_kind) = (
+                cartography_item(&left.identifier),
+                cartography_item(&right.identifier),
+            );
+            let filled = [left_kind, right_kind].contains(&CartographyItem::FilledMap);
+            // A refused or unadvertised operation leaves the inputs to the shapeless recipes.
+            if let Some(multi) = cartography_multi(left_kind, right_kind)
+                && let Some(map) = map_stack.filter(|map| cartography_offers(multi, filled, map))
+                && let Some(recipe_network_id) = self
+                    .screen_catalog()
+                    .and_then(|catalog| catalog.cartography_multi_recipe_id(multi))
+            {
+                let mut output = map.clone();
+                output.stack_network_id = 0;
+                output.count = 1;
+                let mode = match multi {
+                    CartographyMultiRecipe::Clone => {
+                        output.count = 2;
+                        CartographyMode::Clone
+                    }
+                    CartographyMultiRecipe::Extend => CartographyMode::Extend,
+                    CartographyMultiRecipe::Lock => {
+                        output.metadata = LOCKED_MAP_METADATA;
+                        CartographyMode::Lock
+                    }
+                    CartographyMultiRecipe::Upgrade => {
+                        if filled {
+                            let edit = protocol::ItemNbtEdit {
+                                map_displays_players: true,
+                                ..Default::default()
+                            };
+                            edit_stack(&mut output, &edit)?;
+                        } else {
+                            output.metadata = LOCATOR_MAP_METADATA;
+                        }
+                        CartographyMode::LocatorMap
+                    }
+                };
+                return Some(CartographyPlan {
+                    mode,
+                    recipe_network_id,
+                    output,
+                });
+            }
+        }
+        let recipe = self.cartography_shapeless_recipe()?;
+        let declared = recipe.output.as_ref()?;
+        let output = declared.stack();
+        let mode = if is_locator_map(&output) {
+            CartographyMode::LocatorMap
+        } else if ledger
+            .negotiated_item_entry(declared.network_id)
+            .is_some_and(|entry| cartography_item(&entry.identifier) == CartographyItem::EmptyMap)
+        {
+            CartographyMode::BasicMap
+        } else {
+            CartographyMode::None
+        };
+        Some(CartographyPlan {
+            mode,
+            recipe_network_id: recipe.id,
+            output,
+        })
+    }
+
+    /// The cartography table mode the current inputs select.
+    pub fn cartography_mode(&self) -> CartographyMode {
+        self.cartography_plan()
+            .map_or(CartographyMode::None, |plan| plan.mode)
+    }
+
+    /// The cartography result the table shows and a take moves.
+    pub fn predicted_cartography_output(&self, name: &str) -> Option<NetworkItemStack> {
+        self.named_cartography_plan(name).map(|plan| plan.output)
+    }
+
+    /// The current operation with the text box name applied to its result: the stack the server
+    /// states, which needs no local operation, else the prediction.
+    pub fn named_cartography_plan(&self, name: &str) -> Option<CartographyPlan> {
+        let ledger = self.ledger();
+        let local = self.cartography_plan();
+        // Without a local operation the box is empty, which must not clear the stated name.
+        let keeps_name = local.is_none() && name.is_empty();
+        let mut plan = match ledger.created_output_stack() {
+            Some(stated) if ledger.window_kind() == Some(WindowKind::Cartography) => {
+                CartographyPlan {
+                    output: stated.clone(),
+                    ..local.unwrap_or_default()
+                }
+            }
+            _ => local?,
+        };
+        let desired = (!name.is_empty()).then_some(name);
+        if !keeps_name && protocol::item_custom_name(&plan.output.extra_data).as_deref() != desired
+        {
+            let edit = protocol::ItemNbtEdit {
+                custom_name: Some(desired.map(str::to_owned)),
+                ..Default::default()
+            };
+            edit_stack(&mut plan.output, &edit)?;
+        }
+        Some(plan)
+    }
+
     /// The recipe the open stonecutter, smithing or cartography screen applies now.
     pub fn active_screen_recipe(&self, choice: Option<u32>) -> Option<&ScreenRecipe> {
         let ledger = self.ledger();
@@ -151,25 +460,17 @@ impl InventorySession {
                                 || self.smithing_trim_output().is_some())
                     })
             }
-            WindowKind::Cartography => {
-                let (map, extra) = (item_in(ledger, 12)?, item_in(ledger, 13)?);
-                catalog
-                    .screen_recipes(ScreenRecipeKind::Cartography)
-                    .find(|recipe| {
-                        (accepts(recipe, 0, &map) && accepts(recipe, 1, &extra))
-                            || (accepts(recipe, 0, &extra) && accepts(recipe, 1, &map))
-                    })
-            }
+            WindowKind::Cartography => self.cartography_shapeless_recipe(),
             _ => None,
         }
     }
 
-    /// The result the open screen previews before it is taken: the chosen
-    /// recipe's on the stonecutter, smithing and cartography tables, the
-    /// grid's recipe on a crafter.
+    /// The result the open screen previews before it is taken: the chosen recipe's on the
+    /// stonecutter and smithing table, the grid's recipe on a crafter. The cartography table
+    /// previews [`Self::predicted_cartography_output`].
     pub fn predicted_screen_output(&self, choice: Option<u32>) -> Option<protocol::RecipeOutput> {
         match self.ledger().window_kind()? {
-            WindowKind::Stonecutter | WindowKind::Smithing | WindowKind::Cartography => {
+            WindowKind::Stonecutter | WindowKind::Smithing => {
                 self.active_screen_recipe(choice)?.output.clone()
             }
             WindowKind::Crafter => {
@@ -248,7 +549,9 @@ impl InventorySession {
                 };
                 listing.groups[index]
             })
-            .filter(|group| (!filtering || group.held) && (!group.locked || show_locked))
+            .filter(|group| {
+                (!filtering || group.show_when_filtered) && (!group.locked || show_locked)
+            })
             .filter_map(|group| {
                 Some(BookRecipe {
                     recipe: catalog.recipe(group.recipe)?,

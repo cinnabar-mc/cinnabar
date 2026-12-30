@@ -19,7 +19,7 @@ mod tests;
 use bevy::prelude::{Entity, GlobalTransform, Mat4, Msaa, Mut, UVec4, Vec3, World, default};
 use bevy::{
     prelude::{App, Plugin, Resource},
-    render::{RenderApp, extract_resource::ExtractResourcePlugin},
+    render::RenderApp,
 };
 pub use passes::ModPassLabel;
 
@@ -42,6 +42,7 @@ struct Installed;
 fn install(app: &mut App) {
     app.init_resource::<ModRenderScene>();
     app.init_resource::<render_scene::mod_scene::retained::DrawingFrame>();
+    crate::pipeline_warmup::register::<passes::PassGpu>(app);
     crate::pipeline_warmup::register_pending::<passes::PassGpu>(app);
     crate::pipeline_warmup::register::<composition::CompositionGpu>(app);
     let Some(render_app) = app.get_sub_app(RenderApp) else {
@@ -56,7 +57,6 @@ fn install(app: &mut App) {
         composition::install_graph(app.sub_app_mut(RenderApp).world_mut());
         return;
     }
-    app.add_plugins(ExtractResourcePlugin::<ModRenderScene>::default());
     primitives::install(app);
     retained::install(app);
     app.sub_app_mut(RenderApp).insert_resource(Installed);

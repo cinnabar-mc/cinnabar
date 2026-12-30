@@ -3,11 +3,22 @@
 Vanilla draws some screens with OreUI (a web UI bundle, `data/gui/dist/hbui`) instead of JSON-UI.
 Cinnabar organizes Settings into sidebar groups. Video opens on Overview, with tabs for
 Display, Performance, Graphics, Camera and HUD. Appearance groups menu and cosmetic settings.
+VSync is Off or On. iOS hides it and Variable Refresh Rate, because its surfaces are always
+synchronized.
 Press Ctrl+F to search. Select a result’s path to jump to its category, or adjust it in place.
 Hover over a setting or focus it to reveal its star. On touchscreens the star is always visible.
 Select the star to add the setting to Favorites. Saved stars stay gold until you select them again.
-Modified only shows changed options with
-an arrow to restore each default. Favorites live in the `.cinnabar-favorites` directory
+Modified (N) counts the changed settings and bindings and lists them with arrows that restore
+their defaults. A macro with a command but no key has no arrow; clear its command instead.
+Each page of settings has its own reset, except Updates; Language and Account have none either.
+Video’s Overview resets every Video tab, and each other tab resets only itself. Only Privacy
+resets its own choices where another page shows them too. General and the Modified list can also
+reset everything except Privacy, Discord and update choices, your language, favorites, macro
+commands and touch layouts. After a page, mapping or full reset that changed something, a bar
+offers to undo it until you dismiss it or leave Settings. A single row’s arrow makes no such offer.
+Press the value beside a slider, or type digits while the slider has focus, to enter an exact
+number. Enter or leaving the box applies it, and Escape cancels.
+Favorites live in the `.cinnabar-favorites` directory
 beside `settings.json` so that saving preferences with an older release keeps your favorites.
 Back up the file and both Favorites directories when moving profiles. If
 `.cinnabar-favorites-recovery` contains a list for the profile, the client uses
@@ -25,8 +36,8 @@ bundled or committed.
 OreUI body text uses Cinnangles Seven and headings use Cinnangles Ten, both derived from the
 shipped Cinnangles Sans. `make font-seven-assets` and `make font-ten-assets` build optional,
 hash-checked carriers ahead of startup. Missing or invalid carriers use the default font.
-Each face maps its Latin, Greek, Cyrillic and symbol ranges; the shipped Sans carrier, which
-covers the Basic Multilingual Plane, draws every other scalar. Missing regular, bold, italic and monospace mathematical Latin
+Each face maps its Latin, Greek, Cyrillic and symbol ranges; the shipped Sans carrier draws the remaining
+supported characters in the Basic Multilingual Plane. Missing regular, bold, italic and monospace mathematical Latin
 letters and digits are derived from the source Latin glyphs when building shipped carriers.
 Bold adds one source texel and italic uses a stepped lean. These original fallback glyphs
 make styled server MOTDs readable; they do not establish native fallback-font parity.
@@ -36,21 +47,16 @@ Their outlines use a 1000-unit em; the runtime loader applies generated pair spa
 raster em. The carrier table owns line metrics; source glyphs supply word
 spacing and bearings. Sans pixel-grid text snaps its final unrotated
 glyph edges to device pixels; face rasters draw filtered at their semantic size.
-No game fonts are read by the client.
+With consent, preparation overlays the [pinned Java bitmap font](../assets/java-font-source.json)
+on Sans only. Unmapped characters keep their outlines. A failed download leaves a complete
+open-font carrier, and a later preparation can upgrade it. Direct `font-assets --font`
+exports for the JSON-UI editor and Figma plugin always use the open font.
 
 Five and Five Bold are registered as optional OreUI roles for future screens. Build them with
 `make font-five-assets` and `make font-five-bold-assets`. JSON-UI `font_type: "smooth"` labels
 use the optional Noto Sans face (`make font-smooth-assets`), then pack sheet glyphs and Sans; without it
-they keep the default font. Regenerate the reviewed faces using
-Python 3.14, numpy, scipy and fontTools:
-
-```sh
-python3 tools/fonts/build_faces.py --sans assets/fonts/CinnanglesSans.ttf \
-    --out assets/fonts --manifests assets --reviewed assets/fonts ten seven five five-bold
-```
-
-`--reviewed` preserves existing name metadata and timestamps and verifies every generated table.
-It does not establish a license; see [the notices](../THIRD_PARTY_NOTICES.md#cinnangles-fonts).
+they keep the default font. See the [font build instructions](../tools/fonts/README.md)
+and [license notices](../THIRD_PARTY_NOTICES.md#cinnangles-fonts).
 Source coverage is complete, but characters absent from the source, script shaping, owner visual acceptance, and live per-scale text parity remain open gates.
 
 ## Screen routes
@@ -93,7 +99,16 @@ Dressing Room uses a custom OreUI wardrobe with Steve, Alex and imported skins. 
 selection are independent and persist across launches; both reach the local character and network
 skin. Official Java cape textures download into the private runtime cache. Custom PNG skins and
 capes support rename and removal. The fitted preview has idle arm motion, drag rotation and mouse
-head tracking. Home and Pause fit the interactive character inside their own cards. Profile remains
+head tracking.
+
+The Cosmetics section groups items by collection, the first catalog tag, and lists each slot's worn
+item under the character with its own remove button. Slot tabs only filter; they never unequip.
+"Owned only" hides locked items. A bar that stays in view at every window size names the chosen
+item and equips it.
+An item tagged `exclusive` is listed only for accounts that own it, and `free` is never a
+collection name.
+
+Home and Pause fit the interactive character inside their own cards. Profile remains
 a separate screen.
 
 Pause, server drafts and loading use an owner-requested OreUI design rather than vanilla's legacy
@@ -141,9 +156,10 @@ their native artwork. Live animation review remains open.
 
 ## Runtime artwork
 
-- Shipped original artwork supplies every OreUI icon, control face, animation and illustration at
-  its native key and dimensions. `tools/oreui_icons` generates the PNG sources and
-  `assets/oreui-icons-source.json`; `make oreui-icons-assets` compiles the hash-checked carrier.
+- Cinnabar ships original artwork for OreUI icons, control faces, animations and illustrations.
+  Artwork keys use stable names under `assets/`. Sleep animations and stills share the `sleep_` prefix.
+  `tools/oreui_icons` generates the PNG sources and `assets/oreui-icons-source.json`.
+  `make oreui-icons-assets` compiles the hash-checked carrier.
   Button faces keep the native state-specific nine-slice insets. Switches, sliders, segmented
   controls and radio diamonds use their native role fills and bevel geometry.
 - Nothing is read from an installed game. The profile banner and Create New World preview show

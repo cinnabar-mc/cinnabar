@@ -1,7 +1,7 @@
 use client_world::{MovementSpeedAttribute, SpeedEffect};
 
 /// Largest effective speed that stays inside the collision query extent.
-const MAX_SIMULABLE_MOVEMENT_SPEED: f64 = sim::MAX_COLLISION_QUERY_EXTENT / 4.0;
+pub(super) const MAX_SIMULABLE_MOVEMENT_SPEED: f64 = sim::MAX_COLLISION_QUERY_EXTENT / 4.0;
 
 /// Attribute current and the native sprint modifier currently installed on it.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -16,6 +16,12 @@ pub(crate) enum MovementSpeedUpdate {
     /// Ends the preceding actor's attribute and sprint state.
     Reset,
     Attribute(MovementSpeedAttribute),
+    /// An attribute whose stamp names no retained tick. No tick keeps it, so a rewind from
+    /// before it arrived loses it.
+    UnstampedAttribute(MovementSpeedAttribute),
+    /// An attribute that a rewind replaced before the tick after its stamp ran. That tick keeps
+    /// it for later rewinds but first runs without it.
+    OvertakenAttribute(MovementSpeedAttribute),
     Sprinting(bool),
     Effect {
         effect: SpeedEffect,
@@ -25,13 +31,23 @@ pub(crate) enum MovementSpeedUpdate {
 }
 
 impl MovementSpeedUpdate {
-    /// Applies this edit to the modifier state reached at its position in the timeline.
+    /// Applies the edit where a rewind passes it.
+    pub(crate) fn replay(self, speed: &mut EffectiveMovementSpeed) {
+        match self {
+            Self::UnstampedAttribute(_) => {}
+            Self::OvertakenAttribute(attribute) => Self::Attribute(attribute).apply(speed),
+            update => update.apply(speed),
+        }
+    }
+
+    /// Applies the edit to the speed the tick after it first runs with.
     pub(crate) fn apply(self, speed: &mut EffectiveMovementSpeed) {
         match self {
             Self::Reset => *speed = EffectiveMovementSpeed::default(),
-            Self::Attribute(attribute) => {
+            Self::Attribute(attribute) | Self::UnstampedAttribute(attribute) => {
                 *speed = EffectiveMovementSpeed::authoritative(attribute, speed.sprinting());
             }
+            Self::OvertakenAttribute(_) => {}
             Self::Sprinting(sprinting) => speed.adopt_server_sprinting(Some(sprinting)),
             Self::Effect {
                 effect,
@@ -152,6 +168,8 @@ pub struct LocalMovementSpeedAuthority {
     speed: EffectiveMovementSpeed,
     /// Accepted edits after the latest completed tick, in arrival order.
     pending_updates: Vec<MovementSpeedUpdate>,
+    /// How many of the oldest pending updates retained ticks already hold too.
+    recorded_updates: usize,
     /// Accepted attribute state retained independently of collision-query admission.
     reported_speed: EffectiveMovementSpeed,
     /// Unsupported attribute models leave reporting with the current actor attribute.
@@ -187,10 +205,13 @@ impl LocalMovementSpeedAuthority {
         self.pending_updates.push(MovementSpeedUpdate::Reset);
     }
 
-    /// Clears speed authority when the active session changes dimension.
+    /// Keeps the speed and its modifiers for the next dimension. Bedrock's player is the same
+    /// actor there, and the server need not send them again.
     pub fn replace_dimension(&mut self, session_id: u64, dimension: i32) {
         if session_id == self.session_id {
-            self.begin_session(session_id, dimension);
+            self.dimension = dimension;
+            self.last_sequence = None;
+            self.last_liquid_sequence = None;
         }
     }
 
@@ -287,10 +308,21 @@ impl LocalMovementSpeedAuthority {
             }
         }
         self.speed = EffectiveMovementSpeed::authoritative(attribute, self.speed.sprinting);
-        self.pending_updates.clear();
+        self.clear_pending();
         self.pending_updates
             .push(MovementSpeedUpdate::Attribute(attribute));
         true
+    }
+
+    /// Orders an attribute that repeats what its stamped tick already had, which vanilla ignores
+    /// even after the local sprint has changed the speed since.
+    pub(crate) fn note_repeated(&mut self, session_id: u64, sequence: u64, dimension: i32) {
+        if session_id == self.session_id
+            && dimension == self.dimension
+            && self.last_sequence.is_none_or(|last| sequence > last)
+        {
+            self.last_sequence = Some(sequence);
+        }
     }
 
     /// Returns the effective attribute current after completed local sprint transitions.
@@ -320,21 +352,20 @@ impl LocalMovementSpeedAuthority {
     }
 
     /// Applies arrival-ordered Speed and Slowness packets to effective movement current.
+    /// Returns the edit made, for the retained ticks after its stamp.
     pub(crate) fn apply_effect(
         &mut self,
         session_id: u64,
         sequence: u64,
         event: protocol::ActorEffectEvent,
-    ) {
+    ) -> Option<MovementSpeedUpdate> {
         if session_id != self.session_id
             || event.dimension != self.dimension
             || self.last_sequence.is_some_and(|last| sequence <= last)
         {
-            return;
+            return None;
         }
-        let Some(effect) = SpeedEffect::from_effect_id(event.effect_id) else {
-            return;
-        };
+        let effect = SpeedEffect::from_effect_id(event.effect_id)?;
         self.last_sequence = Some(sequence);
         if let Some((action, active)) =
             speed_effect_update(self.reported_active_effects[effect as usize], event)
@@ -346,32 +377,30 @@ impl LocalMovementSpeedAuthority {
                 self.reported_active_effects[effect as usize] = active;
             }
         }
-        let Some((action, active)) =
-            speed_effect_update(self.active_effects[effect as usize], event)
-        else {
-            return;
-        };
+        let (action, active) = speed_effect_update(self.active_effects[effect as usize], event)?;
         let mut attribute = self.speed.attribute_or_default();
         attribute.apply_speed_effect(effect, action, active.unwrap_or_default());
         if !(0.0..=MAX_SIMULABLE_MOVEMENT_SPEED).contains(&attribute.current) {
             super::diagnostics::note_skipped_authority("movement_speed", attribute.current);
-            return;
+            return None;
         }
         for factor in [None, Some(sim::SPRINT_SPEED_MULTIPLIER as f32)] {
             let mut recalculated = attribute;
             recalculated.set_sprint_modifier(factor);
             if !(0.0..=MAX_SIMULABLE_MOVEMENT_SPEED).contains(&recalculated.current) {
                 super::diagnostics::note_skipped_authority("movement_speed", recalculated.current);
-                return;
+                return None;
             }
         }
         self.speed.attribute = Some(attribute);
-        self.pending_updates.push(MovementSpeedUpdate::Effect {
+        let update = MovementSpeedUpdate::Effect {
             effect,
             action,
             amplifier: active.unwrap_or_default(),
-        });
+        };
+        self.pending_updates.push(update);
         self.active_effects[effect as usize] = active;
+        Some(update)
     }
 
     /// Returns the attribute fixed-tick prediction must update with sprint edges.
@@ -416,18 +445,46 @@ impl LocalMovementSpeedAuthority {
             .push(MovementSpeedUpdate::Sprinting(sprinting));
     }
 
-    /// Applies unrecorded server edits to the modifier state reached by replay.
+    /// Takes the speed a rewind reached. Attributes that arrived since the last tick lose to it,
+    /// while effects and flags still follow.
     pub(crate) fn adopt_replayed_speed(&mut self, mut speed: EffectiveMovementSpeed) {
-        for update in &self.pending_updates {
+        // Updates the replayed ticks already read end with them.
+        self.pending_updates.drain(..self.recorded_updates);
+        self.recorded_updates = 0;
+        self.pending_updates
+            .retain(|update| !matches!(update, MovementSpeedUpdate::UnstampedAttribute(_)));
+        for update in &mut self.pending_updates {
+            if let MovementSpeedUpdate::Attribute(attribute) = *update {
+                *update = MovementSpeedUpdate::OvertakenAttribute(attribute);
+            }
             update.apply(&mut speed);
         }
         self.adopt_physics_speed(speed);
     }
 
+    /// Marks every pending update as held by the retained ticks after its stamp.
+    pub(crate) fn note_recorded(&mut self) {
+        self.recorded_updates = self.pending_updates.len();
+    }
+
+    /// Marks the attribute just accepted as one that no tick keeps.
+    pub(crate) fn note_unstamped(&mut self) {
+        if let Some(update) = self.pending_updates.last_mut()
+            && let MovementSpeedUpdate::Attribute(attribute) = *update
+        {
+            *update = MovementSpeedUpdate::UnstampedAttribute(attribute);
+        }
+    }
+
+    fn clear_pending(&mut self) {
+        self.pending_updates.clear();
+        self.recorded_updates = 0;
+    }
+
     /// Adopts speed after a completed live tick or a retained attribute rewrite.
     pub(crate) fn adopt_recorded_speed(&mut self, speed: EffectiveMovementSpeed) {
         self.adopt_physics_speed(speed);
-        self.pending_updates.clear();
+        self.clear_pending();
     }
 
     /// Advances supported reporting with physics while preserving attributes outside its budget.
@@ -440,10 +497,10 @@ impl LocalMovementSpeedAuthority {
         self.speed = speed;
     }
 
-    /// Stops sprint and folds accepted edits into loading's new prediction baseline.
-    pub(crate) fn stop_for_loading(&mut self) {
-        self.set_sprinting(false);
-        self.pending_updates.clear();
+    /// Folds accepted edits into loading's new prediction baseline. A sprint lasts until the
+    /// first tick that reads controls again.
+    pub(crate) fn rebase_for_loading(&mut self) {
+        self.clear_pending();
     }
 }
 

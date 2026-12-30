@@ -3,11 +3,12 @@ use super::super::{
     icons::{self, Icon},
     motion::{Kind, Surface, mix, opacity},
     paint::{Bounds, Canvas},
+    settings::controls::toggle_control,
     theme::{self, BODY, CAPTION, EDGE, HEADER5, TEXT, TEXT_DIMMER},
     widgets::{self, Variant},
 };
 use super::{PreviewArea, command, enabled};
-use launcher::dressing_room::{Action, DressingRoomSection};
+use launcher::dressing_room::{Action, CosmeticCategory, DressingRoomSection};
 use launcher::dressing_room::{cape_thumbnail_key, thumbnail_key};
 use launcher::menu::MenuView;
 use ui::IconRef;
@@ -21,7 +22,13 @@ pub(super) fn draw(
     preview: &mut PreviewArea,
 ) -> Result<f32, PaintError> {
     let top = toolbar(canvas, view, b)?;
-    collection(canvas, view, [b[0], top, b[2], b[3]], viewport, preview)
+    let end = collection(canvas, view, [b[0], top, b[2], b[3]], viewport, preview)?;
+    if view.dressing_room.section != DressingRoomSection::Cosmetics {
+        return Ok(end);
+    }
+    // A slot with few items must not end the page above its own tabs, which would move the
+    // pressed tab from under the pointer.
+    Ok(end.max(top + viewport[3] - viewport[1]))
 }
 
 pub(super) fn toolbar(
@@ -47,7 +54,9 @@ pub(super) fn toolbar(
         TEXT_DIMMER,
         false,
     )?;
-    if view.dressing_room.section != DressingRoomSection::Cosmetics {
+    if view.dressing_room.section == DressingRoomSection::Cosmetics {
+        owned_switch(canvas, view, [right - canvas.r(16.0), y, right])?;
+    } else {
         let import_bounds = [right - canvas.r(14.8), y, right, y + canvas.r(4.4)];
         let import_action = command(if cape_tab {
             Action::ImportCape
@@ -88,7 +97,101 @@ pub(super) fn toolbar(
             .unwrap_or_default(),
     )?;
     y += canvas.r(6.2);
+    if view.dressing_room.section == DressingRoomSection::Cosmetics {
+        y = category_tabs(canvas, view, [left, y, right])?;
+    }
     Ok(y)
+}
+
+/// Switches the cosmetics gallery between every item and the owned ones.
+fn owned_switch(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    [left, y, right]: [f32; 3],
+) -> Result<(), PaintError> {
+    let action = command(Action::ToggleOwnedCosmetics);
+    let switch_width = canvas.r(6.4);
+    let width = right - switch_width - canvas.r(0.8) - left;
+    let style = widgets::fitted(canvas, "Owned only", width, BODY)?;
+    canvas.text_line("Owned only", [left, y + canvas.r(0.6)], width, style, TEXT)?;
+    if enabled(view) {
+        canvas.hit(action, [left, y, right, y + canvas.r(3.2)])?;
+    }
+    toggle_control(
+        canvas,
+        view,
+        [right - switch_width, y],
+        view.dressing_room.owned_cosmetics_only,
+        action,
+        enabled(view),
+    )
+}
+
+/// Paints the equipment slot tabs, in two rows when one would crowd their labels.
+fn category_tabs(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    [left, mut y, right]: [f32; 3],
+) -> Result<f32, PaintError> {
+    let per_row = if right - left < canvas.r(44.0) {
+        CosmeticCategory::ALL.len().div_ceil(2)
+    } else {
+        CosmeticCategory::ALL.len()
+    };
+    for row in CosmeticCategory::ALL.chunks(per_row) {
+        let labels: Vec<_> = row
+            .iter()
+            .map(|category| {
+                (
+                    category.label(),
+                    enabled(view).then_some(command(Action::SetCosmeticCategory(*category))),
+                )
+            })
+            .collect();
+        let selected = row
+            .iter()
+            .position(|category| *category == view.dressing_room.cosmetic_category)
+            .unwrap_or(row.len());
+        widgets::tab_bar(
+            canvas,
+            view,
+            [left, y, right, y + canvas.r(4.0)],
+            &labels,
+            selected,
+            true,
+        )?;
+        y += canvas.r(4.8);
+    }
+    Ok(y + canvas.r(0.8))
+}
+
+/// Keeps feedback above the scrolling content, including after a failed import at the bottom.
+pub(super) fn message(
+    canvas: &mut Canvas<'_>,
+    view: &MenuView,
+    [left, top, right, bottom]: Bounds,
+) -> Result<f32, PaintError> {
+    let room = &view.dressing_room;
+    let Some(message) = room.message.as_deref().filter(|_| room.editor.is_none()) else {
+        return Ok(top);
+    };
+    let pad = canvas.r(1.2);
+    let width = (right - left - pad * 2.0).max(1.0);
+    let height = canvas.measure_height(message, width, CAPTION)?;
+    let gap = space(canvas, 4);
+    // A long provider error must leave room to scroll and retry.
+    let fits = top + height + pad * 2.0 + gap + canvas.r(4.0) <= bottom;
+    let height = if fits { height } else { canvas.r(CAPTION.line) };
+    let note = [left, top, right, top + height + pad * 2.0];
+    canvas.fill(note, theme::NEUTRAL80.fill)?;
+    canvas.frame(note, EDGE, theme::BORDER)?;
+    let at = [left + pad, top + pad];
+    if fits {
+        canvas.text(message, at, width, CAPTION, TEXT_DIMMER, false)?;
+    } else {
+        canvas.text_line(message, at, width, CAPTION, TEXT_DIMMER)?;
+    }
+    Ok(note[3] + gap)
 }
 
 pub(super) fn collection(
@@ -102,22 +205,6 @@ pub(super) fn collection(
     let [left, mut y, right, _] = b;
     let width = right - left;
     let cape_tab = view.dressing_room.section == DressingRoomSection::Capes;
-    if let Some(message) = &view.dressing_room.message {
-        let pad = canvas.r(1.2);
-        let height = canvas.measure_height(message, (width - pad * 2.0).max(1.0), CAPTION)?;
-        let note = [left, y, right, y + height + pad * 2.0];
-        canvas.fill(note, theme::NEUTRAL80.fill)?;
-        canvas.frame(note, EDGE, theme::BORDER)?;
-        canvas.text(
-            message,
-            [left + pad, y + pad],
-            width - pad * 2.0,
-            CAPTION,
-            TEXT_DIMMER,
-            false,
-        )?;
-        y = note[3] + space(canvas, 4);
-    }
     if view.dressing_room.section == DressingRoomSection::Cosmetics {
         let end = super::hats::collection(canvas, view, [left, y, right, b[3]], viewport, preview)?;
         canvas.end_entrance(entrance, [viewport[2], viewport[3]])?;
@@ -291,7 +378,7 @@ pub(super) fn collection(
     Ok(y)
 }
 
-fn cell(
+pub(super) fn cell(
     left: f32,
     top: f32,
     width: f32,
@@ -306,7 +393,7 @@ fn cell(
 }
 
 /// Whether a card is outside the viewport; it then only keeps its focus target, so keys reveal it.
-fn scrolled_off(
+pub(super) fn scrolled_off(
     canvas: &mut Canvas<'_>,
     view: &MenuView,
     b: Bounds,

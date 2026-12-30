@@ -1,8 +1,8 @@
 # Selected-item HUD label
 
 The selected-item name uses Bedrock's JSON-UI factory and label template. Its
-placement is the repository's approved Java-look HUD exception, not a claimed
-native Bedrock pixel placement. Server HUD overrides retain their own templates.
+built-in Java layout omits the frame. A server HUD can add the frame or
+replace the template.
 
 Stack-name precedence, custom formatting and slot-change refresh behavior are
 documented in [Stack display names](item-display-names.md).
@@ -13,8 +13,8 @@ documented in [Stack display names](item-display-names.md).
   `item_name_text_root` is a bottom-middle, child-measured panel. Its
   `item_text_aligner` stacks the bound `item_text_label` above the optional
   `survival_buffer`. The label owns its selected-item binding, center alignment,
-  shadow and item-name animation. The classic item-name factory is under a
-  positioned `item_text` panel rather than relying on the factory's geometry.
+  shadow and item-name animation. The classic item-name factory sits inside
+  `exp_progress_bar_and_hotbar`. Its creations share that panel as their parent.
 - The HUD controller feeds the `item_text` role into `item_text_factory`, with
   the item name’s lifetime/background/interact/survival creation variables.
 Retain that factory/template path and the pack’s geometry for the JSON-UI label.
@@ -43,9 +43,16 @@ verification remains a separate acceptance step.
 The inspected survival/creative framebuffer witnesses and integrated checks are
 recorded in [the correction acceptance record](../reviews/inventory-hud-crafting-fixes.md).
 
-Partial server HUD definitions retain this built-in placement unless they author
-a replacement. The native controller's `#item_name_text_offset` binding remains
-incomplete; server templates that explicitly use it still need parity work.
+## Server HUDs
+
+With Bedrock Hotbar Position on, selected-item and ordinary popup frames end 27 GUI pixels
+above the screen bottom in creative. The survival spacer adds 17 GUI pixels.
+The spawned root accounts for the lift already applied to the hotbar. Turning
+the setting off keeps Java spacing. A chat-only style leaves the built-in
+label unframed. Server overrides of the template still take precedence.
+
+The native controller's `#item_name_text_offset` binding remains incomplete.
+Server templates that explicitly use it still need parity work.
 
 Ordinary `TextPacket` popups feed this item-text role as a `popup_item_text` control
 instead of replacing the `SetTitle` action bar. A popup supersedes an older
@@ -58,8 +65,6 @@ lifetimes and selection precedence still need a matched gameplay comparison, and
 `ItemText` HUD element gate is not implemented; the popup change does not inherit the
 earlier selected-item framebuffer acceptance.
 
-Vanilla shows `hud_tip_text_background` behind the selected-item name, popups and
-jukebox popups: its controller sets `$show_text_background` for all three and takes the
-background's alpha from a client option. The Java look omits it on purpose. Cinnabar leaves
-the variable false, or unset for jukebox popups, so a server HUD that relies on it draws no
-background either; that gap is open.
+The selected-item frame and both popup roles use the text background opacity
+setting. The HUD registry enables the selected-item frame before applying the
+server layer. Popup requests enable their own backgrounds.

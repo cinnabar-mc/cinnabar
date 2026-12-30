@@ -53,8 +53,7 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
         )
         .chain(rest)
         .collect();
-    let page_bytes = side as usize * side as usize * 4;
-    let mut buffers: Vec<Vec<u8>> = Vec::new();
+    let mut buffers: Vec<PageLayout> = Vec::new();
     let mut refs = HashMap::with_capacity(decoded.len());
     let mut cursor = (None, GUTTER, GUTTER, 0u32);
     let mut omitted = Vec::new();
@@ -73,8 +72,8 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
                 omitted.push(index);
                 continue;
             }
-            buffers.push(vec![0; page_bytes]);
-            copy_image(&mut buffers[dedicated], side, [0, 0], art, *clamp_edges);
+            buffers.push(PageLayout::default());
+            buffers[dedicated].place(side, [0, 0], art, *clamp_edges);
             refs.insert(path.clone(), icon(dedicated, [0, 0], art));
             continue;
         }
@@ -97,11 +96,11 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
                     omitted.push(index);
                     continue;
                 }
-                buffers.push(vec![0; page_bytes]);
+                buffers.push(PageLayout::default());
                 next
             }
         };
-        copy_image(&mut buffers[target_page], side, [x, y], art, *clamp_edges);
+        buffers[target_page].place(side, [x, y], art, *clamp_edges);
         refs.insert(path.clone(), icon(target_page, [x, y], art));
         cursor = (
             Some(target_page),
@@ -129,10 +128,7 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
     }
     let pages = buffers
         .into_iter()
-        .map(|pixels| {
-            render_model::UiTexturePage::owned([side, side], Arc::from(pixels))
-                .expect("art pages have exact checked dimensions")
-        })
+        .map(|layout| layout.finish(side))
         .collect();
     Packed {
         id,
@@ -140,6 +136,36 @@ pub(super) fn pack(set: &ArtworkSet, cache: &DecodeCache, id: u64, complete: boo
         complete,
         pages,
         refs,
+    }
+}
+
+/// Records placements so partial packs allocate each shared pixel buffer just once.
+#[derive(Default)]
+struct PageLayout<'a> {
+    rows: u32,
+    images: Vec<([u32; 2], &'a Artwork, bool)>,
+}
+
+impl<'a> PageLayout<'a> {
+    /// Retains the power-of-two height of the tallest placement, including its gutter.
+    fn place(&mut self, side: u32, origin: [u32; 2], art: &'a Artwork, clamp_edges: bool) {
+        let rows = (origin[1] + art.height + GUTTER)
+            .next_power_of_two()
+            .min(side);
+        self.rows = self.rows.max(rows);
+        self.images.push((origin, art, clamp_edges));
+    }
+
+    /// Writes in placement order so shared gutters keep their original contents.
+    fn finish(self, side: u32) -> render_model::UiTexturePage {
+        let mut pixels: Arc<[u8]> =
+            std::iter::repeat_n(0, (self.rows * side * 4) as usize).collect();
+        let page = Arc::get_mut(&mut pixels).unwrap();
+        for (origin, art, clamp_edges) in self.images {
+            copy_image(page, side, origin, art, clamp_edges);
+        }
+        render_model::UiTexturePage::owned([side, self.rows], pixels)
+            .expect("art pages have exact checked dimensions")
     }
 }
 

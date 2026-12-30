@@ -7,8 +7,8 @@ use std::{borrow::Cow, cell::RefCell, sync::Arc};
 use assets::{FontLineMetrics, RuntimeFontCatalog};
 use json_ui::{CARET_GLYPH, LabelShape, TextAlign, TextMeasure, TextOptions};
 use ui::{
-    FONT_DESIGN_PIXEL_TEXELS, TextLayout, TextLayoutCache, TextLayoutRequest, TextLineAlign,
-    TextShadow, TextWrap, UiNode, UiScale, UiVisual, WordChop, face_draws_text,
+    FONT_DESIGN_PIXEL_TEXELS, FONT_INK_TEXELS, TextLayout, TextLayoutCache, TextLayoutRequest,
+    TextLineAlign, TextShadow, TextWrap, UiNode, UiScale, UiVisual, WordChop, face_draws_text,
 };
 
 use super::{
@@ -125,6 +125,14 @@ fn draws_text(font: &RuntimeFontCatalog, name: &str, text: &str) -> bool {
     face_draws_text(font.font_named(name), line_feed, fallback, text)
 }
 
+/// The shipped `smooth` face uses an eight-GUI-pixel em with the bitmap font's ten-pixel pitch.
+fn smooth_face(font: &RuntimeFontCatalog, selected: &RuntimeFontCatalog) -> bool {
+    let Some(profile) = assets::carriers::FONT_SMOOTH.font_face else {
+        return false;
+    };
+    std::ptr::eq(selected, font.font_named(profile.name))
+}
+
 /// Resolved face geometry shared by label measurement, painting and edit metadata.
 #[derive(Clone, Copy)]
 pub(super) struct LabelMetrics<'a> {
@@ -133,18 +141,29 @@ pub(super) struct LabelMetrics<'a> {
     frame_scale: UiScale,
     authored_factor: f32,
     shadow_factor: f32,
+    last_line_slack: f32,
 }
 
 /// Line metrics for a fallback face of default-font texel glyphs, such as private-use sheet
-/// glyphs, behind a label face with `face` metrics. [`label_metrics`] then draws each fallback
-/// texel at the same size as in a default-font label, or `None` when the face has no height.
-pub fn default_texel_fallback_metrics(face: FontLineMetrics) -> Option<FontLineMetrics> {
-    let height = u64::from(face.ascent_64) + u64::from(face.descent_64);
-    if height == 0 {
+/// glyphs, behind a label face with `face` metrics and the face's `smooth` sizing rule.
+/// [`label_metrics`] then draws each fallback texel at the same size as in a default-font label,
+/// or `None` when the face has no height.
+pub fn default_texel_fallback_metrics(
+    face: FontLineMetrics,
+    smooth: bool,
+) -> Option<FontLineMetrics> {
+    let (numerator, denominator) = if smooth {
+        (u64::from(FONT_INK_TEXELS) * 64, u64::from(face.em_64))
+    } else {
+        (
+            u64::from(FONT_DESIGN_PIXEL_TEXELS) * OUTLINE_LABEL_HEIGHT_GUI as u64 * 64,
+            u64::from(face.ascent_64) + u64::from(face.descent_64),
+        )
+    };
+    if denominator == 0 {
         return None;
     }
-    let label_64 = u64::from(FONT_DESIGN_PIXEL_TEXELS) * OUTLINE_LABEL_HEIGHT_GUI as u64 * 64;
-    let scale = |value: u32| u32::try_from(u64::from(value) * label_64 / height).ok();
+    let scale = |value: u32| u32::try_from(u64::from(value) * numerator / denominator).ok();
     Some(FontLineMetrics {
         em_64: scale(face.em_64)?,
         ascent_64: scale(face.ascent_64)?,
@@ -160,30 +179,58 @@ pub(super) fn label_metrics<'a>(
     factor: f32,
 ) -> LabelMetrics<'a> {
     let frame_scale = metrics.scale;
+    let mut smooth = None;
     if std::ptr::eq(default, selected) {
         metrics.line_height_64 = TEXT_PITCH * FONT_DESIGN_PIXEL_TEXELS * 64;
     } else if let Some(source) = selected.line_metrics() {
-        let height = source.ascent_64 + source.descent_64;
-        let size = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32 * OUTLINE_LABEL_HEIGHT_GUI;
-        if let Ok(scale) = UiScale::new_display(size * 64.0 / height as f32) {
-            metrics.scale = scale;
-            metrics.line_height_64 = height;
-            metrics.baseline_64 = source.ascent_64;
+        if smooth_face(default, selected) {
+            let size = metrics.scale.get() * FONT_INK_TEXELS as f32;
+            if let Ok(scale) = UiScale::new_display(size * 64.0 / source.em_64 as f32) {
+                metrics.scale = scale;
+                smooth = Some(source);
+            }
+        } else {
+            let height = source.ascent_64 + source.descent_64;
+            let size =
+                metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32 * OUTLINE_LABEL_HEIGHT_GUI;
+            if let Ok(scale) = UiScale::new_display(size * 64.0 / height as f32) {
+                metrics.scale = scale;
+                metrics.line_height_64 = height;
+                metrics.baseline_64 = source.ascent_64;
+            }
         }
     }
     let shadow_factor = frame_scale.get() / metrics.scale.get();
+    let mut line_scale = frame_scale.get();
     if factor != 1.0
         && let Ok(scale) = UiScale::new_display(metrics.scale.get() * factor)
     {
         metrics.scale = scale;
+        line_scale *= factor;
     }
-    metrics.scale = metrics.scale.quantized();
+    let scale = metrics.scale.quantized();
+    let mut last_line_slack = 0.0;
+    if let Some(source) = smooth {
+        let px = line_scale * FONT_DESIGN_PIXEL_TEXELS as f32;
+        let pitch_64 = px * (TEXT_PITCH * 64) as f32;
+        // Layout truncates after scaling. Use the largest texel height that stays
+        // below the next 1/64 pixel, even when a magnified texel spans several pixels.
+        metrics.line_height_64 = ((pitch_64.floor() + 1.0) / scale.get()).ceil() as u32 - 1;
+        // Keep the baseline in the em as the pitch changes.
+        let height = source.ascent_64 + source.descent_64;
+        metrics.baseline_64 =
+            (source.em_64 as f32 * source.ascent_64 as f32 / height as f32).round() as u32;
+        // The last line needs only 9⅓ of its ten GUI pixels.
+        last_line_slack = px * (2.0 / 3.0);
+    }
+    metrics.scale = scale;
     LabelMetrics {
         metrics,
         font: selected,
         frame_scale,
         authored_factor: factor,
         shadow_factor,
+        last_line_slack,
     }
 }
 
@@ -262,6 +309,7 @@ impl<'a> LabelMetrics<'a> {
         request.wrap = TextWrap {
             effect_scale_1024: self.effect_scale_1024(),
             allow_vertical_overflow: true,
+            label_inset_64: (px * 64.0).round() as u32,
             line_padding_65536: (shape.line_padding * f64::from(px) * 65_536.0).round() as i32,
             chop: if shape.hide_hyphen {
                 WordChop::Bare
@@ -316,7 +364,8 @@ impl<'a> LabelMetrics<'a> {
         let mut request = self.request(text, f64::from(dest[2] - dest[0]), shape, px);
         // Rounded up past the device scale's 1/65536 precision, so a label at its own measured
         // height keeps every line.
-        let height = f64::from((dest[3] - dest[1]).max(0.0)) * (1.0 + 1.0 / 65_536.0);
+        let height =
+            f64::from((dest[3] - dest[1]).max(0.0) + self.last_line_slack) * (1.0 + 1.0 / 65_536.0);
         let height_64 = (height * 64.0).ceil() as u32;
         request.wrap.max_lines = Some(request.max_lines_in_height(height_64).unwrap_or(1).max(1));
         request.wrap.align = match align {
@@ -382,6 +431,10 @@ impl Measure<'_, '_> {
 }
 
 impl TextMeasure for Measure<'_, '_> {
+    fn font_identity(&self) -> [u8; 32] {
+        self.font.identity().carrier_sha256
+    }
+
     /// Converts the renderer's physical coverage pixel into the layout's virtual units.
     fn physical_pixel_size(&self) -> f64 {
         1.0 / f64::from(self.px * self.metrics.dpi_scale.get())
@@ -454,6 +507,35 @@ pub fn painted_label_request<'a>(
 }
 
 impl Canvas<'_> {
+    /// Measures the same glyphs and shadow on a fresh paint and on a retained label.
+    pub(super) fn observe_text_bounds(
+        &mut self,
+        layout: &TextLayout,
+        shadow: TextShadow,
+        [left, top]: [f32; 2],
+        clip: [f32; 4],
+    ) {
+        if self.paint_bounds.is_some()
+            && let Some(ink) = glyph_ink(layout.glyphs())
+        {
+            let padding = match shadow {
+                TextShadow::None => 0.,
+                TextShadow::Offset64(offset) => {
+                    layout.key().scale_1024 as f32 / 1024. * offset as f32 / 64.
+                }
+            };
+            self.observe_paint_bounds(
+                [
+                    left + ink[0],
+                    top + ink[1],
+                    left + ink[2] + padding,
+                    top + ink[3] + padding,
+                ],
+                clip,
+            );
+        }
+    }
+
     /// A label's text as one layout: lines past its height drop and the last
     /// kept one ends in `...`; each line aligns within the label's width.
     pub fn text(
@@ -491,25 +573,7 @@ impl Canvas<'_> {
         let [left, top] = label_origin(dest, self.font, style.options, self.px);
         let parent = self.group(clip)?;
         let shadow = metrics.shadow(style.shadow);
-        if self.paint_bounds.is_some()
-            && let Some(ink) = glyph_ink(layout.glyphs())
-        {
-            let padding = match shadow {
-                TextShadow::None => 0.,
-                TextShadow::Offset64(offset) => {
-                    layout.key().scale_1024 as f32 / 1024. * offset as f32 / 64.
-                }
-            };
-            self.observe_paint_bounds(
-                [
-                    left + ink[0],
-                    top + ink[1],
-                    left + ink[2] + padding,
-                    top + ink[3] + padding,
-                ],
-                clip,
-            );
-        }
+        self.observe_text_bounds(&layout, shadow, [left, top], clip);
         // The selection highlights the advances of its glyphs where the full layout placed them,
         // so alignment and wrapping carry over. A single line spans the whole label height so
         // tall ink stays covered; wrapped lines each span their own line box.

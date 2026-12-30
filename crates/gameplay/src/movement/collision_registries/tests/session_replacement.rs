@@ -25,15 +25,21 @@ fn contents(
         ),
     };
     let registry = registries.registry(mode);
-    let shapes: Vec<_> = blocks
-        .keys()
+    let mut ids: Vec<_> = match &blocks.hashes {
+        Some(hashes) => hashes.entries().map(|(hash, _)| hash).collect(),
+        None => (0..blocks.carrier.len() as u32).collect(),
+    };
+    ids.extend(blocks.custom.keys().copied());
+    ids.sort_unstable();
+    let shapes: Vec<_> = ids
+        .iter()
         .rev()
         .step_by(64)
         .chain(session_ids)
         .map(|&id| (id, registry.collision_shapes(id)))
         .collect();
     let added: Vec<_> = session_ids.iter().map(|id| blocks.get(id)).collect();
-    format!("{} {shapes:?} {added:?} {defaults:?}", blocks.len())
+    format!("{} {shapes:?} {added:?} {defaults:?}", ids.len())
 }
 
 /// Tables built for one id mode join like full ones and hold nothing for the other mode.
@@ -44,6 +50,26 @@ fn single_mode_tables_match_the_carrier_and_leave_the_other_mode_empty() {
     let preg = include_bytes!("../../../../../assets/data/block-physics-v2259.bin");
     let records = assets::read_registry_for_protocol(BREG_V2259, version).unwrap();
     let carrier = bind(BREG_V2259, preg, version).unwrap();
+    assert!(Arc::ptr_eq(
+        &carrier.interaction_blocks.carrier,
+        &carrier.hashed_interaction_blocks.carrier
+    ));
+    assert!(Arc::ptr_eq(
+        &carrier.canonical_states.carrier,
+        &carrier.hashed_canonical_states.carrier
+    ));
+    for record in &records {
+        let seq = record.sequential_id;
+        let hash = record.network_hash;
+        assert!(std::ptr::eq(
+            carrier.interaction_blocks.get(&seq).unwrap(),
+            carrier.hashed_interaction_blocks.get(&hash).unwrap()
+        ));
+        assert_eq!(
+            carrier.registry(Sequential).movement_facts(seq),
+            carrier.registry(Hashed).movement_facts(hash)
+        );
+    }
     let custom = protocol::CustomBlocks {
         blocks: Arc::from([custom_block("test:cube", 3)]),
         ..Default::default()
@@ -71,7 +97,7 @@ fn single_mode_tables_match_the_carrier_and_leave_the_other_mode_empty() {
                 &alone.hashed_canonical_states,
             ),
         };
-        assert!(blocks.is_empty() && states.is_empty());
+        assert!(blocks.carrier.is_empty() && states.carrier.is_empty() && blocks.custom.is_empty());
         assert!(records.iter().all(|record| {
             let id = match other {
                 Sequential => record.sequential_id,
@@ -158,15 +184,7 @@ fn a_join_replaces_any_previous_session_like_a_join_over_the_carrier() {
         let (base, _) = join(&carrier, previous);
         for (next, (next_contents, next_registration)) in sessions.iter().zip(&fresh) {
             let (joined, registration) = join(&base, next);
-            let [sequential, hashed] = snapshot(&joined);
-            // A sequential join leaves the hashed table as the previous session built it.
-            let expected_hashed = if next.hashed {
-                next_contents
-            } else {
-                previous_contents
-            };
-            assert!(sequential == next_contents[0]);
-            assert!(hashed == expected_hashed[1]);
+            assert!(snapshot(&joined) == *next_contents);
             assert_eq!(&registration, next_registration);
         }
         assert!(snapshot(&base) == *previous_contents);

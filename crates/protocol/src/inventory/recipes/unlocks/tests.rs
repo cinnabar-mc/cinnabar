@@ -414,3 +414,29 @@ fn one_retained_unlock_does_not_block_admission_after_a_large_catalog_clear() {
         assert_eq!(credits.used(), 0);
     }
 }
+
+#[test]
+fn explicit_unlocks_accept_shared_eligible_names_but_ignore_deprecated_only_names() {
+    let credits = Credits::isolated(1024 * 1024);
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    let mut furnace = recipe("test:shared", 2);
+    furnace.tag = "furnace".into();
+    let mut obsolete = recipe("test:old", 3);
+    obsolete.tag = "deprecated".into();
+    install(
+        &mut catalog,
+        1,
+        vec![recipe("test:shared", 1), furnace, obsolete],
+        true,
+        &credits,
+    );
+    let mut state = RecipeUnlockState::default();
+    let names = update(2, &["test:shared", "test:old", "test:missing"], &credits);
+    state.apply_with_credits(&catalog, &names, &credits);
+    assert_eq!(catalog.identities_named("test:old").len(), 1);
+    assert!(catalog.identities_named("test:missing").is_empty());
+    assert!(state.is_newly_unlocked("test:shared"));
+    assert!(!state.contains("test:old"));
+    assert!(!state.contains("test:missing"));
+}

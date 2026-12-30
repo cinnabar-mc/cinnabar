@@ -232,11 +232,42 @@ impl ParticleWorld for Shore {
 }
 
 #[test]
+fn only_compiled_water_queries_sample_the_world() {
+    #[derive(Default)]
+    struct Counted(std::cell::Cell<usize>);
+    impl ParticleWorld for Counted {
+        fn solid_boxes(&self, _: [f32; 3], _: [f32; 3], _: &mut Vec<[f32; 6]>) {}
+        fn light(&self, _: [i32; 3]) -> (u8, u8) {
+            (0, 15)
+        }
+        fn fluid(&self, _: [i32; 3]) -> Fluid {
+            self.0.set(self.0.get() + 1);
+            Fluid::Water
+        }
+    }
+    for (query, expected) in [
+        ("v.is_in_water", 0),
+        ("query.is_in_water_or_rain", 0),
+        ("Q.IS_IN_WATER", 1),
+        ("query.is_in_water", 1),
+    ] {
+        let mut effect = emitter(serde_json::json!({
+            "minecraft:particle_lifetime_expression": {"max_lifetime": 10, "expiration_expression": query}
+        }));
+        let world = Counted::default();
+        update(&mut effect, 0.01, &world);
+        assert_eq!(world.0.get(), expected, "{query}");
+        assert_eq!(effect.particles.is_empty(), expected == 1, "{query}");
+    }
+}
+
+#[test]
 fn an_effect_is_in_the_block_it_is_drawn_in() {
     // 32-bit positions are 1/64 block apart here, so all of these round to the shore.
     for (remainder, wet) in [(-0.004, true), (0.0, false), (0.004, false)] {
         let mut effect = emitter(serde_json::json!({
-            "minecraft:particle_expire_if_in_blocks": ["minecraft:water"]
+            "minecraft:particle_expire_if_in_blocks": ["minecraft:water"],
+            "minecraft:particle_initialization": {"per_update_expression": "v.wet = query.is_in_water;"}
         }));
         effect.place([150_000.0, 64.5, 0.5], [remainder, 0.0, 0.0], effect.basis);
         (effect.particles[0].pos, effect.particles[0].remainder) = (effect.pos, effect.remainder);
@@ -410,5 +441,33 @@ fn a_particle_pressed_against_a_far_wall_stays_in_front_of_it() {
         ) {
             assert!(at[0].abs() < 0.41, "pushed by {push}: {at:?}");
         }
+    }
+}
+
+#[test]
+fn parametric_rotation_does_not_discard_dynamic_translation() {
+    let mut effect = emitter(serde_json::json!({
+        "minecraft:particle_initial_speed": 2,
+        "minecraft:particle_motion_dynamic": {},
+        "minecraft:particle_motion_parametric": {"rotation": "90 * v.particle_age"}
+    }));
+    update(&mut effect, 0.25, &EmptyWorld);
+    assert_eq!(effect.particles[0].pos, [0.5, 0.0, 0.0]);
+    assert_eq!(effect.particles[0].rotation, 22.5);
+}
+
+#[test]
+fn local_translation_and_rotation_follow_independent_axes() {
+    for (rotate, expected) in [(false, [4.5, 0.0, 0.0]), (true, [3.0, 1.5, 0.0])] {
+        let mut effect = emitter(serde_json::json!({
+            "minecraft:emitter_local_space": {"position": true, "rotation": rotate},
+            "minecraft:emitter_shape_point": {"offset": [1,0,0], "direction": [1,0,0]},
+            "minecraft:particle_initial_speed": 2,
+            "minecraft:particle_motion_dynamic": {}
+        }));
+        let turned = [[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]];
+        effect.place([3., 0., 0.], [0.; 3], turned);
+        update(&mut effect, 0.25, &EmptyWorld);
+        assert_eq!(effect.world_position(0).0, expected);
     }
 }

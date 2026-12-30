@@ -140,7 +140,9 @@ impl LoginSequence {
             settings.view_distance_chunks,
             |start_game, item_registry| {
                 prepared_job = Some(preparation.submit(move || {
-                    prepare(packs, GameData::from_wire(&start_game, &item_registry))
+                    let mut data = GameData::from_wire(&start_game, &item_registry);
+                    data.pack_metadata = handoff.pack_metadata.map(Arc::from);
+                    prepare(packs, data)
                 }));
             },
         )
@@ -210,6 +212,10 @@ pub(super) async fn send_connect(
             login.skin.as_ref(),
             login.settings,
         ),
+        signed_in_client_random_id: login
+            .settings
+            .signed_in_client_random_id
+            .map(ClientRandomId::get),
     };
     frames
         .send(crate::session_wire::encode_connect(&request).map_err(bridge_error)?)
@@ -269,16 +275,10 @@ pub(super) fn join_ended(message: CoreMessage) -> ProtocolError {
             &disconnect.filtered_message,
         )
         .into(),
-        CoreMessage::Transfer(transfer) => {
-            match ServerTransferEvent::from_target(
-                &transfer.address,
-                transfer.port,
-                transfer.reload_world,
-            ) {
-                Ok(target) => SessionFailure::ServerTransfer(target).into(),
-                Err(_) => unexpected("unusable transfer before the handoff"),
-            }
-        }
+        CoreMessage::Transfer(transfer) => match ServerTransferEvent::from_session(&transfer) {
+            Ok(target) => SessionFailure::ServerTransfer(target).into(),
+            Err(_) => unexpected("unusable transfer before the handoff"),
+        },
         CoreMessage::Handoff(_) => unexpected("repeated handoff"),
         CoreMessage::PackData { .. } => unexpected("pack data before the handoff"),
         CoreMessage::Batch(_) => unexpected("batch before the handoff completed"),
@@ -316,7 +316,9 @@ fn resource_pack_handoff(
             ))
         })
         .collect::<Result<Vec<_>, ProtocolError>>()?;
-    Ok(ResourcePackHandoff::from_archives(archives).with_required(handoff.packs_required))
+    Ok(ResourcePackHandoff::from_archives(archives)
+        .with_required(handoff.packs_required)
+        .with_stack_required(handoff.stack_required.unwrap_or(handoff.packs_required)))
 }
 
 #[cfg(all(test, unix))]

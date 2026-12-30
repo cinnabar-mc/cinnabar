@@ -33,8 +33,7 @@ pub(super) struct PickupVisual {
 pub struct DroppedItemView {
     pub runtime_id: u64,
     pub spawn_revision: u64,
-    /// Native interpolated ItemActor origin (not collision feet), including pickup
-    /// flight, before renderer bob/lift.
+    /// Interpolated item origin, including pickup flight, before renderer bob and lift.
     pub position: [f32; 3],
     /// What 32-bit rounding took from `position`, for drawing only.
     pub position_remainder: [f32; 3],
@@ -141,8 +140,7 @@ impl ActorStore {
             .then_some(position)
     }
 
-    /// Replaces `views` with every dropped-item actor whose stack resolved, ordered by runtime
-    /// ID; picked-up items fly to their collector and vanish once they arrive.
+    /// Orders stacks by their interpolated distance to the camera, including pickup flight.
     pub(crate) fn dropped_items_into(&self, partial_tick: f32, views: &mut Vec<DroppedItemView>) {
         let alpha = partial_tick.clamp(0.0, 1.0);
         views.clear();
@@ -169,7 +167,16 @@ impl ActorStore {
             view.render_scale = 1.0 - progress;
             Some(view)
         }));
-        views.sort_unstable_by_key(|view| view.runtime_id);
+        let camera = self.view.camera_position;
+        let distance_squared = |view: &DroppedItemView| {
+            let [x, y, z] = std::array::from_fn(|axis| view.position[axis] - camera[axis]);
+            x * x + y * y + z * z
+        };
+        views.sort_unstable_by(|a, b| {
+            distance_squared(a)
+                .total_cmp(&distance_squared(b))
+                .then_with(|| a.runtime_id.cmp(&b.runtime_id))
+        });
     }
 
     /// [`Self::dropped_items_into`] as a new list.
@@ -181,7 +188,7 @@ impl ActorStore {
     }
 
     fn dropped_item_view(&self, actor: &ActorSnapshot, alpha: f32) -> Option<DroppedItemView> {
-        if actor.entity_fact.native_class != NativeEntityClass::Item {
+        if actor.entity_fact.native_class != NativeEntityClass::Item || actor.is_invisible() {
             return None;
         }
         let item = self

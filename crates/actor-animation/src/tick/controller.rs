@@ -13,6 +13,7 @@ pub(super) use scratch::Controllers;
 pub(crate) struct ControllerJournal {
     events: Arc<Vec<ControllerEvent>>,
     retain_states: bool,
+    pub(crate) weights: evaluation::PresentationReads,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +35,7 @@ impl Default for ControllerJournal {
         Self {
             events: Arc::clone(&EMPTY),
             retain_states: false,
+            weights: Default::default(),
         }
     }
 }
@@ -165,6 +167,12 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
         started_tick: u64,
         blend: Option<ControllerBlend>,
     ) -> Result<(), EvalError> {
+        // A shared controller can visit several states, including both sides of a blend.
+        if self.record {
+            let reads = self.evaluator.layout.state_inputs(state);
+            self.journal.weights.camera |= reads.camera;
+            self.journal.weights.swing |= reads.swing;
+        }
         let evaluator = self.evaluator.for_controller_state(started_tick);
         let first = self.evaluator.assets.controller_states()[state].first_animation as usize;
         for (index, animation) in state_animations(self.evaluator.assets, state)?
@@ -377,24 +385,26 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 .context
                 .attachable
                 .is_some_and(|input| input.worn);
-            let single_clip = |index| {
+            // Shortest-path sampling groups the clips of each state into one pose. A nested
+            // controller owns its own blend group and cannot share the parent's two poses.
+            let clips_only = |index| {
                 state_animations(assets, index).is_ok_and(|animations| {
-                    matches!(
-                        animations,
-                        [assets::EntityControllerAnimation {
-                            target: EntityControllerAnimationTarget::Clip(_),
-                            ..
-                        }]
-                    )
+                    animations.iter().all(|animation| {
+                        matches!(
+                            self.skin.target(animation),
+                            EntityControllerAnimationTarget::Clip(_)
+                        )
+                    })
                 })
             };
-            self.controllers[slot].blend_from = (worn
-                && state.blend_transition.get() > 0.0
-                && single_clip(state_index)
-                && single_clip(controller.first_state as usize + target as usize))
-            .then_some((current, entered_tick, self.frame_alpha()));
+            let blending = state.blend_transition.get() > 0.0
+                && (!state.blend_via_shortest_path
+                    || (clips_only(state_index)
+                        && clips_only(controller.first_state as usize + target as usize)));
+            self.controllers[slot].blend_from =
+                blending.then_some((current, entered_tick, self.frame_alpha()));
             chain.follow(current, target);
-            chain.ended |= worn;
+            chain.ended |= worn || blending;
             current = target;
             entered_tick = self.evaluator.anim_tick;
             let entered = assets

@@ -87,3 +87,46 @@ fn retained_particle_output_trims_only_after_sustained_lower_counts() {
         );
     }
 }
+
+#[test]
+fn only_translucent_instances_enter_the_depth_sort() {
+    let mut system = system(16);
+    let lists = system.build_draw(&tests::view(), &EmptyWorld);
+    assert_eq!(
+        [lists.opaque.len(), lists.blend.len(), lists.add.len()],
+        [16; 3]
+    );
+    assert_eq!(
+        system.draw_scratch.order.len(),
+        lists.blend.len() + lists.add.len()
+    );
+    assert_eq!(std::mem::size_of_val(&system.draw_scratch.order[0]), 8);
+}
+
+#[test]
+fn burst_storage_ages_through_idle_and_rearms_after_new_draws() {
+    let mut system = system(64);
+    for _ in 0..2 {
+        system.build_draw_reusing_with_visibility(&tests::view(), &EmptyWorld, |_, _| false);
+        let capacities = |system: &ParticleSystem| {
+            let scratch = &system.draw_scratch;
+            [
+                scratch.instances.capacity(),
+                scratch.order.capacity(),
+                scratch.lists.opaque.capacity(),
+                scratch.lists.blend.capacity(),
+                scratch.lists.add.capacity(),
+            ]
+        };
+        let burst = capacities(&system);
+        assert!(burst.iter().all(|&capacity| capacity > 0));
+        // The last full pass already saw zero visible instances.
+        system.build_draw_reusing_with_visibility(&tests::view(), &EmptyWorld, |_, _| true);
+        for _ in 2..render_model::CapacityRetention::SHRINK_AFTER {
+            assert!(system.trim_idle_draw());
+        }
+        assert_eq!(capacities(&system), burst);
+        assert!(system.trim_idle_draw());
+        assert_eq!(capacities(&system), [0; 5]);
+    }
+}

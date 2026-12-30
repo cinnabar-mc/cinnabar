@@ -32,15 +32,24 @@ impl ChunkInstanceChanges {
     /// `out` is cleared first and its allocation is reused for later marks.
     pub fn take_into(&self, out: &mut Vec<Entity>) {
         out.clear();
-        std::mem::swap(
-            &mut *self
+        {
+            let mut marked = self
                 .marked
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            out,
-        );
-        out.sort_unstable();
-        out.dedup();
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if marked.is_empty() {
+                // Leave the larger allocation with the producer until the next burst.
+                if marked.capacity() < out.capacity() {
+                    std::mem::swap(&mut *marked, out);
+                }
+                return;
+            }
+            std::mem::swap(&mut *marked, out);
+        }
+        if out.len() > 1 {
+            out.sort_unstable();
+            out.dedup();
+        }
     }
 }
 
@@ -104,6 +113,23 @@ mod tests {
         world
             .resource::<ChunkInstanceChanges>()
             .take_into(&mut taken);
+        assert!(taken.is_empty());
+    }
+
+    #[test]
+    fn quiet_frames_keep_the_larger_allocation_ready_for_the_next_burst() {
+        let changes = ChunkInstanceChanges::default();
+        let mut taken = Vec::with_capacity(32);
+        taken.push(Entity::PLACEHOLDER);
+        let capacity = taken.capacity();
+        changes.take_into(&mut taken);
+        assert!(taken.is_empty());
+        changes.take_into(&mut taken);
+        changes.mark(Entity::PLACEHOLDER);
+        changes.take_into(&mut taken);
+        assert_eq!(taken, [Entity::PLACEHOLDER]);
+        assert_eq!(taken.capacity(), capacity);
+        changes.take_into(&mut taken);
         assert!(taken.is_empty());
     }
 

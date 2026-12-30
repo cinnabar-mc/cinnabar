@@ -39,6 +39,7 @@ pub fn far_tiles() -> FarTiles {
     FarTiles::new(workers::pool_size().background - 1, |build| {
         spawn_tile_build(&workers::WORKERS, build);
     })
+    .with_near_work(|| workers::WORKERS.near_work_pending())
 }
 
 /// Queues a far tile's mesh on `pool`.
@@ -48,9 +49,6 @@ pub(super) fn spawn_tile_build(pool: &workers::WorldPool, build: TileBuild) {
         workers::send_result(&results, tile);
     });
 }
-
-/// Sources captured and copied jobs admitted per owner poll or inbox drain.
-const JOBS_PER_POLL: usize = 2;
 
 /// The encoded surface summary of one column, keyed with its dimension; workers encode it
 /// so the owner thread only compares hashes.
@@ -77,6 +75,12 @@ struct Finished {
 struct Issued {
     latest: u64,
     in_flight: u32,
+}
+
+enum Capture {
+    Live,
+    Eviction,
+    Disconnect,
 }
 
 /// Receives finished summaries and drops any older than the newest issued for its column,
@@ -113,21 +117,48 @@ impl FarSummaryInbox {
         }
     }
 
-    /// Captures issue order before admission, so a deferred newer source invalidates old output.
+    /// Injects a live snapshot into the fixture inbox.
+    #[cfg(any(test, feature = "publication-test-support"))]
     fn enqueue(&mut self, column: ChunkKey, snapshot: ColumnSnapshot, context: PendingContext) {
-        let generation = self.issue(column);
-        if self
-            .producer
-            .push(column, generation, snapshot, context, &self.tx)
-            .is_some()
-        {
-            self.acknowledge(column);
-        }
+        self.capture(column, snapshot, context, Capture::Live);
     }
 
-    /// Makes a bounded admission attempt without waiting for workers or capacity.
+    /// Final edits supersede pending live snapshots in the same generation sequence.
+    fn capture(
+        &mut self,
+        column: ChunkKey,
+        snapshot: ColumnSnapshot,
+        context: PendingContext,
+        capture: Capture,
+    ) {
+        let generation = self.issue(column);
+        if self.producer.supersede(column) {
+            self.acknowledge(column);
+        }
+        let retention = match capture {
+            Capture::Live => None,
+            Capture::Disconnect => Some(admission::Retention::Disconnect),
+            Capture::Eviction => {
+                let Some(charge) = self
+                    .producer
+                    .admission
+                    .retain(snapshot.retained_payload_bytes())
+                else {
+                    // Invalidate earlier work even if the off-screen refresh cannot be retained.
+                    self.acknowledge(column);
+                    return;
+                };
+                Some(charge)
+            }
+        };
+        self.producer
+            .push(column, generation, snapshot, context, retention, &self.tx);
+    }
+
+    /// Allows one denied retirement before filling the remaining window with live work.
     fn pump(&mut self) {
-        self.producer.pump(&self.tx, JOBS_PER_POLL);
+        self.producer
+            .pump(&self.tx, self.producer.admission.policy().jobs + 1);
     }
 
     /// Disconnects cancelled delivery without releasing work still owned by a worker.
@@ -310,42 +341,23 @@ impl FarSummaryInbox {
     }
 }
 
+#[derive(Default)]
 pub(super) struct FarTerrainFeed {
     enabled: bool,
     prepared: Option<Arc<PreparedAssets>>,
     /// Tints far terrain draws with, kept until their identity changes or resources reload.
     tints: Option<(ChunkBiomeTintIdentity, Arc<ResolvedBiomeTints>)>,
-    pub(super) pending: VecDeque<ChunkKey>,
-    queued: HashSet<ChunkKey>,
-    /// Columns that left residency, with the blocks they held, awaiting a summary job.
-    pub(super) retiring: VecDeque<(ChunkKey, ColumnSnapshot)>,
+    pub(super) pending: ColumnQueue<ChunkKey>,
     /// Columns that left residency since the last drain, whatever became of their summaries.
     unloaded: Vec<ChunkKey>,
     inbox: FarSummaryInbox,
-}
-
-impl Default for FarTerrainFeed {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            prepared: None,
-            tints: None,
-            pending: VecDeque::new(),
-            queued: HashSet::new(),
-            retiring: VecDeque::new(),
-            unloaded: Vec::new(),
-            inbox: FarSummaryInbox::default(),
-        }
-    }
 }
 
 impl WorldStream {
     /// Ends delivery from the previous dimension, including eviction snapshots and late workers.
     pub(super) fn reset_far_terrain_dimension(&mut self) {
         let feed = &mut self.far_terrain;
-        feed.pending.clear();
-        feed.queued.clear();
-        feed.retiring.clear();
+        feed.pending = ColumnQueue::default();
         feed.unloaded.clear();
         feed.inbox.cancel_pending();
     }
@@ -356,13 +368,11 @@ impl WorldStream {
         feed.prepared = None;
         feed.tints = None;
         feed.inbox.cancel_pending();
-        feed.queued.clear();
-        feed.pending.clear();
+        feed.pending = ColumnQueue::default();
         if feed.enabled {
-            feed.queued
-                .extend(self.residency.loaded_columns.iter().copied());
-            feed.pending
-                .extend(self.residency.loaded_columns.iter().copied());
+            for &column in &self.residency.loaded_columns {
+                feed.pending.push_back(column);
+            }
         }
     }
 
@@ -406,9 +416,7 @@ impl WorldStream {
         let feed = &mut self.far_terrain;
         feed.enabled = enabled;
         if !enabled {
-            feed.pending.clear();
-            feed.queued.clear();
-            feed.retiring.clear();
+            feed.pending = ColumnQueue::default();
             feed.unloaded.clear();
             feed.inbox.cancel_pending();
             feed.prepared = None;
@@ -434,7 +442,7 @@ impl WorldStream {
         self.retention.chunk_radius
     }
 
-    /// The radius the client's chunk grid retains, once the server has confirmed one.
+    /// The retained grid radius, including the player's request while a grant is pending.
     #[must_use]
     pub fn retained_view_radius(&self) -> Option<i32> {
         self.retained_radius()
@@ -473,7 +481,7 @@ impl WorldStream {
     #[must_use]
     pub fn far_summaries_idle(&self) -> bool {
         let feed = &self.far_terrain;
-        feed.pending.is_empty() && feed.retiring.is_empty() && feed.inbox.is_idle()
+        feed.pending.is_empty() && feed.inbox.is_idle()
     }
 
     /// True when columns left residency since the last drain.
@@ -519,20 +527,17 @@ impl WorldStream {
         self.note_far_summaries_delivered(&out[start..]);
     }
 
-    /// Summarises every complete column before the stream is dropped, and hands over the
-    /// inbox their summaries arrive in, so edits made this session are not lost.
+    /// Near edits may only reach the cache here, so keep every complete resident column.
     pub fn retire_far_terrain(&mut self) -> FarSummaryInbox {
         if self.far_terrain.enabled {
-            let columns = self.residency.loaded_columns.clone();
-            let mut snapshots: Vec<_> = self.far_terrain.retiring.drain(..).collect();
-            snapshots.extend(self.far_retiring_snapshots(&columns));
-            self.spawn_far_summaries(snapshots);
+            let columns: Vec<_> = self.residency.loaded_columns.iter().copied().collect();
+            for column in columns {
+                self.capture_far_column(column, Capture::Disconnect);
+            }
             self.far_terrain.inbox.pump();
         }
         self.far_terrain.enabled = false;
-        self.far_terrain.pending.clear();
-        self.far_terrain.queued.clear();
-        self.far_terrain.retiring.clear();
+        self.far_terrain.pending = ColumnQueue::default();
         std::mem::take(&mut self.far_terrain.inbox)
     }
 
@@ -540,48 +545,52 @@ impl WorldStream {
     pub(super) fn note_far_column_complete(&mut self, column: ChunkKey) {
         self.note_near_drawn(column);
         let feed = &mut self.far_terrain;
-        if feed.enabled && feed.queued.insert(column) {
+        if feed.enabled && feed.pending.column(column).next().is_none() {
             feed.pending.push_back(column);
         }
     }
 
-    /// Captures a bounded share of sources and attempts admission below the near-work lanes.
+    /// Only one window of live sources pins terrain. Later entries remain column keys.
     pub(super) fn dispatch_far_summaries(&mut self) {
-        if !self.far_terrain.inbox.producer.sources.is_empty() {
-            self.far_terrain.inbox.pump();
-            return;
-        }
-        for _ in 0..JOBS_PER_POLL {
-            let next = self.far_terrain.retiring.pop_front().or_else(|| {
-                while let Some(column) = self.far_terrain.pending.pop_front() {
-                    self.far_terrain.queued.remove(&column);
-                    if self.residency.loaded_columns.contains(&column) {
-                        return Some((column, self.far_snapshot(column)));
-                    }
-                }
-                None
-            });
-            let Some((column, snapshot)) = next else {
+        let producer = &self.far_terrain.inbox.producer;
+        let available = producer
+            .admission
+            .policy()
+            .jobs
+            .saturating_sub(producer.live);
+        for _ in 0..available {
+            let Some(column) = self.far_terrain.pending.pop_front() else {
                 break;
             };
-            self.spawn_far_summaries(vec![(column, snapshot)]);
+            if self.residency.loaded_columns.contains(&column) {
+                self.capture_far_column(column, Capture::Live);
+            }
         }
         self.far_terrain.inbox.pump();
     }
 
-    /// Snapshots complete columns about to retire so their final state is summarised.
-    pub(super) fn far_retiring_snapshots(
-        &self,
-        columns: &BTreeSet<ChunkKey>,
-    ) -> Vec<(ChunkKey, ColumnSnapshot)> {
+    /// Capture before detaching blocks. Under pressure only off-screen cache refreshes may
+    /// wait for another visit. Never hold up retention, which also gates near terrain.
+    pub(super) fn retire_far_columns(&mut self, columns: &BTreeSet<ChunkKey>) {
         if !self.far_terrain.enabled {
-            return Vec::new();
+            return;
         }
-        columns
-            .iter()
-            .filter(|column| self.residency.loaded_columns.contains(column))
-            .map(|&column| (column, self.far_snapshot(column)))
-            .collect()
+        for &column in columns {
+            self.far_terrain.pending.retain_column(column, |_| false);
+            if self.residency.loaded_columns.contains(&column) {
+                self.capture_far_column(column, Capture::Eviction);
+            }
+        }
+    }
+
+    /// Pairs a complete column with the assets that interpret its block IDs.
+    fn capture_far_column(&mut self, column: ChunkKey, capture: Capture) {
+        if let Some(context) = self.far_context(column) {
+            let snapshot = self.far_snapshot(column);
+            self.far_terrain
+                .inbox
+                .capture(column, snapshot, context, capture);
+        }
     }
 
     /// The column's sections with their solved light, or none for a complete column the
@@ -616,23 +625,27 @@ impl WorldStream {
         self.lighting.store.light(key)
     }
 
-    /// Retains final immutable sources; global admission decides when their copies run. Columns
-    /// of dimensions without far terrain are dropped.
+    /// Resolves the registry and terrain form before a snapshot leaves the stream.
+    fn far_context(&mut self, column: ChunkKey) -> Option<PendingContext> {
+        let form = far_terrain_form(column.dimension)?;
+        let ids = self.decode_ids(column.dimension);
+        Some(PendingContext {
+            prepared: self.prepared_far_assets(&ids.assets),
+            air: ids.air,
+            assets: ids.assets,
+            mode: ids.mode,
+            default_biome: ids.default_biome,
+            form,
+        })
+    }
+
+    /// Injects prebuilt snapshots through ordinary admission.
+    #[cfg(test)]
     pub(super) fn spawn_far_summaries(&mut self, columns: Vec<(ChunkKey, ColumnSnapshot)>) {
         for (column, snapshot) in columns {
-            let Some(form) = far_terrain_form(column.dimension) else {
-                continue;
-            };
-            let ids = self.decode_ids(column.dimension);
-            let context = PendingContext {
-                prepared: self.prepared_far_assets(&ids.assets),
-                air: ids.air,
-                assets: ids.assets,
-                mode: ids.mode,
-                default_biome: ids.default_biome,
-                form,
-            };
-            self.far_terrain.inbox.enqueue(column, snapshot, context);
+            if let Some(context) = self.far_context(column) {
+                self.far_terrain.inbox.enqueue(column, snapshot, context);
+            }
         }
     }
 }

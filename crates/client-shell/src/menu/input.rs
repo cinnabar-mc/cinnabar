@@ -15,6 +15,7 @@ mod preview;
 mod remapping;
 mod scroll;
 mod server_list;
+mod setting_values;
 mod settings_pointer;
 mod touch;
 mod touch_editor;
@@ -38,10 +39,11 @@ use bevy::{
 };
 use ui::{ChatEditor, UiPoint};
 
-use crate::ui_resources::{UiPresentationResource, UiRuntimeResource};
+use super::{MenuRuntime, settings_options::control_bindings::menu_cancel_mouse};
+use crate::ui_resources::{UiPresentationResource, UiRuntimeResource, update};
 use client_ui::ui_runtime::{presentation::UiPresentationRuntime, scene_stack::Scene};
+use launcher::menu::MenuField;
 use launcher::menu::view::MenuCaret;
-use {super::MenuRuntime, launcher::menu::MenuField};
 
 /// Vanilla's fixed desktop option hotkeys.
 pub const HOTKEY_OPTIONS: [(KeyCode, SettingId); 2] = [
@@ -61,7 +63,8 @@ pub struct GuiScaleDrag {
     gui_scale_track: Option<ui::UiRect>,
     previous_pointer: Option<bevy::prelude::Vec2>,
     pointer_anchor: Option<bevy::prelude::Vec2>,
-    touch_slider: Option<(u64, u16)>,
+    /// A finger, the slider it holds, and the stop it grabbed that on until it reaches another.
+    touch_slider: Option<(u64, u16, Option<launcher::menu::MenuAction>)>,
     pending_press: Option<launcher::menu::MenuAction>,
     touch_press: Option<(u64, launcher::menu::MenuAction, UiPoint)>,
     touch_press_sound: touch::TouchPressSound,
@@ -69,15 +72,30 @@ pub struct GuiScaleDrag {
     server_list_touch: Option<u64>,
     scroll_touch: Option<u64>,
     menu_touch: Option<u64>,
-    #[cfg(target_os = "ios")]
     outside_field_tap: Option<(u64, u64)>,
     editor_touch: Option<touch_editor::Capture>,
     editor_mode: bool,
 }
 
 impl MenuRuntime {
+    /// Back has no destination on Home until a dialog or another flow takes input.
+    fn at_home_root(&self) -> bool {
+        self.screen() == launcher::menu::MenuScreen::Home
+            && self.nav.history.screens().len() == 1
+            && !self.is_connecting()
+            && !self.worlds.local_ui.progress_open()
+            && self.input_owner() == launcher::menu::flow::MenuInputOwner::Screen
+    }
+
     /// Focus `field` with its caret after the text, as a newly selected box.
     pub(super) fn focus_field(&mut self, field: MenuField) {
+        if self.text.field != Some(field) && self.open_setting_value(field) {
+            return;
+        }
+        if field == MenuField::WebsiteCode && !self.website_code_editable() {
+            self.text.field = None;
+            return;
+        }
         if let MenuField::WorldOption(id) = field {
             self.worlds
                 .local_ui
@@ -131,6 +149,9 @@ impl MenuRuntime {
         if field == MenuField::SkinName {
             self.sync_skin_name_draft();
         }
+        if field == MenuField::SettingsQuery && self.settings_search_active() {
+            self.clear_website_link();
+        }
     }
 
     /// A press inside the focused field puts its caret at `byte`.
@@ -162,7 +183,7 @@ impl MenuRuntime {
             return;
         };
         // The port box takes number characters only, as vanilla's `NumberChars` text type.
-        let accepts = |character: &char| field != MenuField::Port || character.is_ascii_digit();
+        let accepts = |character: &char| !field.digits_only() || character.is_ascii_digit();
         self.edit_field(|editor| {
             let capacity = editor.remaining_insert_capacity();
             let mut insertion = String::new();
@@ -393,6 +414,9 @@ pub fn drive_menu_input(
             gui_scale_drag.editor_mode = true;
         }
         modifiers.capture_pressed(&keys);
+        if menu_cancel_mouse(Some(&menu), &mouse_buttons).is_some() {
+            presentation.touch_editor_key("Escape", modifiers.field());
+        }
         for input in keyboard_messages.read() {
             modifiers.observe(input);
             if input.state == ButtonState::Pressed {
@@ -417,7 +441,7 @@ pub fn drive_menu_input(
     }
     if !menu.touch_editor_shown() {
         menu.nav.touch_editor_open = false;
-        crate::ui_resources::update(&mut presentation, |presentation| {
+        update(&mut presentation, |presentation| {
             presentation.close_touch_editor()
         });
     } else if gui_scale_drag.editor_mode {
@@ -450,7 +474,9 @@ pub fn drive_menu_input(
         *modifiers = MenuModifiers::default();
         menu.nav.hovered = None;
         menu.nav.pointer_down = false;
-        let world_owns_input = owner.is_none_or(|owner| owner.0 == Scene::Gameplay)
+        // Only controller Start consults scene ownership. Escape still drains its ordered keys.
+        let world_owns_input = !gamepads.is_empty()
+            && owner.is_none_or(|owner| owner.0 == Scene::Gameplay)
             && !(runtime.as_ref()).is_some_and(|runtime| {
                 presentation.absorbs_gameplay_input(&player_runtime, runtime, &*menu)
             });
@@ -485,12 +511,7 @@ pub fn drive_menu_input(
         return;
     }
 
-    if crate::menu::settings_options::control_bindings::menu_cancel_mouse(
-        Some(&*menu),
-        &mouse_buttons,
-    )
-    .is_some()
-    {
+    if menu_cancel_mouse(Some(&menu), &mouse_buttons).is_some() && !menu.at_home_root() {
         menu.go_back_from_input();
         gui_scale_drag.cancel_pointer(&mut menu, &mut presentation);
         modifiers.capture_pressed(&keys);
@@ -514,7 +535,7 @@ pub fn drive_menu_input(
     crate::physical_input::release_cursor(&mut cursor);
     // The join request popup takes the keyboard from any box focused beneath it.
     if menu.join_request_prompted() {
-        menu.text.field = None;
+        menu.leave_field();
     }
     let native_settings = presentation.uses_oreui_settings();
     let cursor_position = window.cursor_position();
@@ -554,34 +575,43 @@ pub fn drive_menu_input(
         gui_scale_drag.menu_touch = touches.iter_just_pressed().next().map(|touch| touch.id());
     }
     let touch_owner = gui_scale_drag.menu_touch;
-    let server_list_owns_pointer = server_list::drive(
-        &mut presentation,
-        &mut menu,
-        pointer,
-        pointer_pressed,
-        pointer_just_pressed,
-        &touches,
-        touch_owner,
-        &mut gui_scale_drag.server_list_touch,
-    );
-    let preview_owns_pointer = if menu.nav.dialog.is_some()
-        || (menu.is_connecting() && menu.catalog.feeds.server_trust.is_some())
-    {
-        gui_scale_drag.preview_touch = None;
-        presentation.menu_player_preview_pointer(Some(menu.screen()), pointer, false, false);
-        false
-    } else {
-        preview::drive(
-            &mut presentation,
-            menu.screen(),
+    let server_list_owns_pointer = update(&mut presentation, |presentation| {
+        server_list::drive(
+            presentation,
+            &mut menu,
             pointer,
             pointer_pressed,
             pointer_just_pressed,
             &touches,
             touch_owner,
-            &mut gui_scale_drag.preview_touch,
+            &mut gui_scale_drag.server_list_touch,
         )
-    };
+    });
+    let mut preview_owns_pointer = false;
+    update(&mut presentation, |presentation| {
+        let before = presentation.menu_player_preview_input();
+        // A new mouse press on a Home button takes over from a finger rotating the character.
+        let home_click = pointer_just_pressed && menu.nav.hovered.is_some() && menu.at_home_root();
+        if menu.nav.dialog.is_some()
+            || (menu.is_connecting() && menu.catalog.feeds.server_trust.is_some())
+            || home_click
+        {
+            gui_scale_drag.preview_touch = None;
+            presentation.menu_player_preview_pointer(Some(menu.screen()), pointer, false, false);
+        } else {
+            preview_owns_pointer = preview::drive(
+                presentation,
+                menu.screen(),
+                pointer,
+                pointer_pressed,
+                pointer_just_pressed,
+                &touches,
+                touch_owner,
+                &mut gui_scale_drag.preview_touch,
+            );
+        }
+        before != presentation.menu_player_preview_input()
+    });
     if preview_owns_pointer {
         menu.nav.hovered = None;
     }
@@ -607,8 +637,24 @@ pub fn drive_menu_input(
         menu.nav.hovered = Some(settings_pointer::slider_thumb_action(&menu, row));
     }
     menu.nav.pointer_down = pointer_pressed;
-    if !pointer_pressed || menu.screen() != launcher::menu::MenuScreen::Settings {
-        gui_scale_drag.captured = false;
+    if menu.screen() == launcher::menu::MenuScreen::Settings
+        && !pointer_pressed
+        && gui_scale_drag.captured
+        && let Some(point) = pointer
+    {
+        // Movement can arrive in the same frame as the release.
+        settings_pointer::gui_scale_drag(
+            &mut menu,
+            &presentation,
+            point,
+            gui_scale_drag.gui_scale_track,
+            true,
+        );
+    }
+    if menu.screen() != launcher::menu::MenuScreen::Settings
+        || !pointer_pressed && gui_scale_drag.captured
+    {
+        gui_scale_drag.finish_gui_scale_drag(&mut menu);
     }
     if let Some(point) = pointer {
         for (notches, pixels) in wheel {
@@ -618,7 +664,8 @@ pub fn drive_menu_input(
     // A scrollbar press or drag scrolls instead of pressing what lies beneath.
     let on_scrollbar = server_list_owns_pointer
         || preview_owns_pointer
-        || presentation.drag_menu_scroll(pointer, pointer_pressed)
+        || (presentation.menu_scroll_dragging()
+            && presentation.drag_menu_scroll(pointer, pointer_pressed))
         || (pointer_just_pressed
             && pointer.is_some_and(|point| presentation.press_menu_scrollbar(point)));
     if on_scrollbar {
@@ -651,44 +698,45 @@ pub fn drive_menu_input(
         &presentation,
         pointer,
         pointer_pressed,
-        pointer_just_pressed,
-        gui_scale_drag.touch_slider.is_some(),
+        pointer_just_pressed && !on_scrollbar,
+        gui_scale_drag.touch_slider.is_some() || gui_scale_drag.touch_holds_gui_scale(),
         native_settings,
     );
     if pointer_just_pressed
         && !on_scrollbar
+        && !gui_scale_drag.touch_holds_gui_scale()
         && matches!(
             menu.nav.hovered,
             Some(launcher::menu::MenuAction::SettingsScale(_))
         )
-        && pointer.is_some_and(|point| presentation.gui_scale_drag_action(point, None).is_some())
+        && pointer.is_some_and(|point| presentation.gui_scale_drag_fraction(point, None).is_some())
     {
         gui_scale_drag.captured = pointer_pressed;
         gui_scale_drag.gui_scale_track = presentation.gui_scale_slider_track();
         if native_settings && let Some(action) = menu.nav.hovered {
-            menu.text.field = None;
+            menu.leave_field();
             menu.focus_pointer(action);
         }
     }
     if gui_scale_drag.captured
         && pointer_pressed
-        && let Some(action @ launcher::menu::MenuAction::SettingsScale(offset)) =
-            pointer.and_then(|point| {
-                presentation.gui_scale_drag_action(point, gui_scale_drag.gui_scale_track)
-            })
+        && let Some(point) = pointer
+        && let Some(action) = settings_pointer::gui_scale_drag(
+            &mut menu,
+            &presentation,
+            point,
+            gui_scale_drag.gui_scale_track,
+            true,
+        )
     {
         menu.nav.hovered = Some(action);
-        if pointer_just_pressed || offset != menu.gui_scale_offset() {
-            menu.activate(action);
-        } else {
-            menu.nav.pressed = Some(action);
-        }
     }
     // A press inside a text box also puts its caret at the nearest character.
     let mut caret_press = None;
     if pointer_just_pressed
         && !on_scrollbar
         && !gui_scale_drag.captured
+        && !gui_scale_drag.touch_holds_gui_scale()
         && let Some(action) = menu.nav.hovered
     {
         if native_settings {
@@ -774,7 +822,7 @@ pub fn drive_menu_input(
                 GamepadButton::East,
             ),
         ) {
-            menu.go_back_from_input();
+            gui_scale_drag.back_from_input(&mut menu, &mut presentation);
         }
     }
     for input in keyboard_messages.read() {
@@ -832,18 +880,21 @@ pub fn drive_menu_input(
             KeyCode::Escape | KeyCode::Backspace | KeyCode::Enter | KeyCode::NumpadEnter
                 if input.repeat => {}
             KeyCode::Space if input.repeat && !menu.has_focused_field() => {}
-            KeyCode::Escape => menu.go_back_from_input(),
-            // A Menu Cancel key goes back like Escape unless a field takes typed keys.
+            KeyCode::Escape => gui_scale_drag.back_from_input(&mut menu, &mut presentation),
+            // A Menu Cancel key goes back like Escape unless a field or slider takes typed keys.
             key if !input.repeat
                 && !menu.has_focused_field()
+                && menu.typed_slider(input.text.as_deref()).is_none()
                 && crate::menu::settings_options::control_bindings::menu_cancel_key(
                     Some(&*menu),
                     key,
                 ) =>
             {
-                menu.go_back_from_input()
+                gui_scale_drag.back_from_input(&mut menu, &mut presentation)
             }
-            KeyCode::Backspace if native_settings => menu.go_back_from_input(),
+            KeyCode::Backspace if native_settings => {
+                gui_scale_drag.back_from_input(&mut menu, &mut presentation)
+            }
             KeyCode::ArrowUp => {
                 menu.move_directional_focus(launcher::menu::view::SettingsFocusAxis::Vertical, -1)
             }
@@ -858,6 +909,11 @@ pub fn drive_menu_input(
             }
             KeyCode::BracketRight if !input.repeat && !menu.has_focused_field() => {
                 menu.step_play_tab(1)
+            }
+            KeyCode::Enter | KeyCode::NumpadEnter
+                if menu.text.field == Some(MenuField::WebsiteCode) =>
+            {
+                menu.submit_website_link();
             }
             KeyCode::Enter | KeyCode::NumpadEnter
                 if menu.text.field == Some(MenuField::TouchLayoutCode) =>
@@ -877,8 +933,10 @@ pub fn drive_menu_input(
             KeyCode::Space if native_settings && !menu.has_focused_field() => {
                 select_focused(&mut menu, &presentation)
             }
-            _ if menu.has_focused_field() && !modifiers.shortcut() => {
-                if let Some(text) = input.text.as_deref() {
+            _ if !modifiers.shortcut() => {
+                if let Some(text) = input.text.as_deref()
+                    && (menu.has_focused_field() || menu.type_slider_value(text))
+                {
                     menu.edit_text(text);
                 }
             }
@@ -897,13 +955,20 @@ pub fn drive_menu_input(
     {
         focus.authorize_screen_return();
     }
+    if menu.screen() != launcher::menu::MenuScreen::Settings
+        || !gui_scale_drag.captured && !gui_scale_drag.touch_holds_gui_scale()
+    {
+        gui_scale_drag.finish_gui_scale_drag(&mut menu);
+    }
+    let mouse_input = menu.nav.input_mode.mouse();
+    if let Some(pointer) = menu.preferences.settings.slider_pointer.as_mut()
+        && usize::from(pointer.option) != SettingId::GuiScale.index()
+    {
+        pointer.mouse_input = mouse_input;
+    }
     // The menu owns the pointer and keyboard for this frame. This also keeps
     // the camera's recapture-on-click path from turning a menu click into a
     // gameplay attack or mouse grab.
-    let mouse_input = menu.nav.input_mode.mouse();
-    if let Some(pointer) = menu.preferences.settings.slider_pointer.as_mut() {
-        pointer.mouse_input = mouse_input;
-    }
     keys.reset_all();
     mouse_buttons.reset_all();
 }
@@ -928,3 +993,6 @@ mod play_tab_tests;
 
 #[cfg(test)]
 mod press_sound_tests;
+
+#[cfg(test)]
+mod server_list_tests;

@@ -17,17 +17,16 @@ impl ActorStore {
         self.advance_cloud_particles();
         self.advance_dragon_fireball_particles();
         let dimension = u8::try_from(self.dimension).ok();
-        for actor in self.actors.values_mut() {
-            if actor.entity_fact.native_class
-                != assets::facts::entity::NativeEntityClass::EnderDragon
-                || !actor.status.dead
-                || actor.status.dragon_death_time >= DRAGON_DEATH_TICKS
-            {
+        for runtime in &self.effect_members.dragons {
+            let Some(actor) = self.actors.get_mut(runtime) else {
+                continue;
+            };
+            if !actor.status.dead || actor.status.boss_death_time >= DRAGON_DEATH_TICKS {
                 continue;
             }
-            actor.status.dragon_death_time += 1;
+            actor.status.boss_death_time += 1;
             let mut seed = actor.runtime_id ^ u64::from(actor.status.age_ticks).rotate_left(32);
-            if actor.status.dragon_death_time >= FINAL_EXPLOSION_START
+            if actor.status.boss_death_time >= FINAL_EXPLOSION_START
                 && let Some(dimension) = dimension
             {
                 let offset = death_offset(&mut seed);
@@ -37,7 +36,7 @@ impl ActorStore {
                     self.latest_sequence,
                     self.dimension,
                     SpawnParticleEffectEvent {
-                        dimension,
+                        dimension: dimension.into(),
                         actor_unique_id: None,
                         position,
                         effect: DEATH_EXPLOSION.into(),
@@ -58,7 +57,7 @@ impl ActorStore {
                 self.latest_sequence,
                 self.dimension,
                 SpawnParticleEffectEvent {
-                    dimension,
+                    dimension: dimension.into(),
                     actor_unique_id: None,
                     position,
                     effect: DYING_EXPLOSION.into(),
@@ -68,24 +67,27 @@ impl ActorStore {
         }
     }
 
+    pub(crate) fn take_particle_queue(&mut self) -> crate::ParticleQueue {
+        std::mem::take(&mut self.notices.particle_effects)
+    }
+
+    #[cfg(test)]
     pub(crate) fn take_particle_effects(&mut self) -> Vec<crate::CommittedParticleEvent> {
-        self.notices.particle_effects.drain(..).collect()
+        self.notices.particle_effects.drain().collect()
     }
 }
 
 pub(super) fn push_effect(
-    queue: &mut std::collections::VecDeque<crate::CommittedParticleEvent>,
+    queue: &mut crate::ParticleQueue,
     sequence: u64,
     dimension: i32,
     effect: SpawnParticleEffectEvent,
 ) {
-    if queue.len() == crate::COMMITTED_PARTICLE_CAPACITY {
-        queue.pop_front();
-    }
-    queue.push_back(crate::CommittedParticleEvent {
+    queue.push(crate::CommittedParticleEvent {
         sequence,
         dimension,
         event: ParticleEvent::Spawn(effect),
+        actor_origin: None,
     });
 }
 

@@ -5,7 +5,7 @@ use super::State;
 /// Makes world and actor anchors unavailable while preserving projected control semantics.
 pub(super) fn clear_surface_world(surface: &mut ui::mod_panel::Surface) {
     for value in surface.bindings.values_mut() {
-        value.invalidate_projection();
+        value.invalidate_world();
     }
 }
 
@@ -30,6 +30,7 @@ impl State {
             presentation,
             facts: _,
             files: _,
+            storage: _,
             pending: _,
             writes: _,
             grants: _,
@@ -59,13 +60,16 @@ impl State {
             calls: _,
             output: _,
             inventory,
-            events: _,
+            events,
+            imports_clock: _,
             clock: _,
             touch: _,
             packet_link: _,
         } = self;
+        events.cells = None;
         environment.revoke();
         terrain.local = None;
+        terrain.changes = Default::default();
         motion.revoke();
         *world = Default::default();
         *pending_camera = None;

@@ -79,11 +79,18 @@ impl Motion {
                 flags, replacement, ..
             } => {
                 if replacement {
-                    facts.clear_actor_movement_authority(session);
+                    facts.clear_actor_movement_flags(session);
                 }
                 facts.apply_local_movement_flags(session, flags);
             }
-            CommittedControlEvent::LocalMovementSpeed { modifiers, .. } => {
+            CommittedControlEvent::LocalMovementSpeed {
+                modifiers,
+                replacement,
+                ..
+            } => {
+                if replacement {
+                    facts.clear_movement_modifiers(session);
+                }
                 facts.apply_movement_modifiers(session, modifiers);
             }
             CommittedControlEvent::ClientInputLocks { locks, .. } => {
@@ -134,6 +141,8 @@ impl Motion {
             yaw,
             pitch,
             camera_orientation: [v.x as f32, v.y as f32, v.z as f32],
+            interaction_aim: None, // Nothing is drawn.
+            assisted_aim: None,
             input_mode: Default::default(),
             jump: actions.phases[Action::Jump as usize],
             sprint: actions.phases[Action::Sprint as usize],
@@ -143,6 +152,7 @@ impl Motion {
             toggle_sprint: false,
             always_sprint: false,
             toggle_sneak: false,
+            touch_auto_jump: false,
             facts: local_facts::read(Some(player), authority, item_use.is_using()),
             item_use_modifier: item_use.movement_modifier(),
             hold,
@@ -202,7 +212,7 @@ impl Motion {
             outbox_drops: self.ticker.dropped_tick_count(),
             free_camera_packet_count: self.ticker.sent_free_camera_packet_count(),
         };
-        let using = gameplay::mining::verified_selection(player);
+        let using = interactions.item_use.progress_selection(player);
         let animation = using
             .as_ref()
             .and_then(|using| progress_animation(player, authority, using));

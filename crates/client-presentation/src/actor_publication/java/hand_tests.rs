@@ -234,7 +234,15 @@ fn source_with_equipment(
         timing,
         equipment,
         None,
+        UseDuringFixture::Active,
     )
+}
+
+#[derive(Clone, Copy)]
+enum UseDuringFixture {
+    Idle,
+    Active,
+    StopsBetweenTicks,
 }
 
 /// Supplies optional map identity and received pixels while retaining missing-image controls.
@@ -247,6 +255,7 @@ fn source_with_equipment_and_map(
     timing: Option<actor_animation::AttachableAnimationInput<'static>>,
     (mut equipment, mut artwork): (EquipmentRuntime, render_model::ActorArtworkPages),
     map_data: Option<(i64, Option<&[u32]>)>,
+    use_state: UseDuringFixture,
 ) -> (HandSource, Vec<render_model::ActorRigGeometry>) {
     let mut stream = super::tests::head_stream();
     if identifier == Some(FILLED_MAP) {
@@ -292,10 +301,25 @@ fn source_with_equipment_and_map(
     stream.prepare_actor_appearance_fixture();
     stream.advance_actor_interpolation_frame(6);
     if use_ticks > 0 {
-        feed.item_use = client_world::LocalItemUse::Using;
+        feed.item_use = match use_state {
+            UseDuringFixture::Idle => client_world::LocalItemUse::Idle,
+            UseDuringFixture::Active | UseDuringFixture::StopsBetweenTicks => {
+                client_world::LocalItemUse::Using
+            }
+        };
         stream.sync_local_player_pose(&feed);
         stream.prepare_actor_appearance_fixture();
         stream.advance_actor_interpolation_frame(use_ticks);
+    }
+    if matches!(use_state, UseDuringFixture::StopsBetweenTicks) {
+        feed.item_use = client_world::LocalItemUse::Idle;
+        stream.sync_local_player_pose(&feed);
+        stream.advance_actor_interpolation_frame(0);
+        assert!(!stream.authority().actor(1).unwrap().is_using_item());
+        assert_ne!(
+            stream.authority().actor_rig(1).unwrap().hand[1].use_ticks,
+            0
+        );
     }
     if let Some(swing) = swing {
         stream.sync_local_swing(swing);
@@ -361,6 +385,29 @@ fn source_with_equipment_and_map(
     )
     .unwrap();
     (source, equipment.take_pending_geometries())
+}
+
+#[test]
+fn java_sword_leaves_the_block_pose_when_use_clears_between_ticks() {
+    let sword = Some("minecraft:diamond_sword");
+    let camera = |use_state| {
+        let (source, _) = source_with_equipment_and_map(
+            sword,
+            true,
+            3,
+            None,
+            None,
+            equipment_fixture(),
+            None,
+            use_state,
+        );
+        source.items[0].as_ref().unwrap().0.java_camera.unwrap()
+    };
+    let idle = camera(UseDuringFixture::Idle);
+    let blocked = camera(UseDuringFixture::Active);
+    assert_ne!(blocked, idle, "the active sword must show the block pose");
+    let stopped = camera(UseDuringFixture::StopsBetweenTicks);
+    assert_eq!(stopped, idle);
 }
 
 #[test]
@@ -662,6 +709,7 @@ fn empty_hand_and_maps_keep_their_intentional_textured_arms() {
             None,
             equipment_fixture(),
             data,
+            UseDuringFixture::Active,
         )
         .0;
         assert!(

@@ -45,13 +45,24 @@ impl WorldStream {
         }
         let occupied = self.mesh.admitted_mesh_jobs.load(Ordering::Acquire);
         let mesh_worker_cap = super::admission::mesh_worker_cap();
-        let regular_budget = budget.min(mesh_worker_cap.saturating_sub(occupied));
+        // Every job dispatched here can still be staged when no publication permit is free, and
+        // stalled publication leaves the rest of the output budget to urgent sections.
+        let staging = if self.staged_mesh_bytes() >= MAX_STAGED_MESH_BYTES {
+            0
+        } else {
+            MAX_STAGED_MESH_COMPLETIONS
+                .saturating_sub(self.mesh.staged_mesh_completions.len() + occupied)
+        };
+        let regular_budget = budget
+            .min(mesh_worker_cap.saturating_sub(occupied))
+            .min(staging);
         let worker_budget = budget.min((mesh_worker_cap + urgent_reserve).saturating_sub(occupied));
         // Keep wakeups and retries queued until preparation can produce a worker job.
         if worker_budget == 0 || self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES {
             return 0;
         }
         let mut woken = Vec::new();
+        let mut fresh = None;
         let probe_near = {
             let (resident, known_air) = (&self.residency.resident, &self.residency.known_air);
             let terrain = self.authority.terrain();
@@ -67,12 +78,22 @@ impl WorldStream {
                     } else {
                         MESH_REMOVAL_LANE
                     };
-                    if lane == RESIDENT_MESH_LANE && scheduler::mesh_is_near(view, key) {
-                        woken.push(key);
+                    if lane == RESIDENT_MESH_LANE {
+                        if scheduler::mesh_is_near(view, key) {
+                            woken.push(key);
+                        } else if !pending.urgent {
+                            fresh.get_or_insert(key);
+                        }
                     }
                     (lane, pending.urgent)
                 })
         };
+        // A spent poll cannot rotate through the FIFO to reach its fresh distant candidate.
+        if let Some(key) = fresh
+            && self.poll_budget_exhausted()
+        {
+            self.mesh.mesh_jobs.notify_deferred(RESIDENT_MESH_LANE, key);
+        }
         woken.append(&mut self.mesh.mesh_jobs.refresh.take_woken());
         let probe = |key| {
             let pending = self.mesh.mesh_jobs.pending.get(&key).copied()?;
@@ -94,19 +115,17 @@ impl WorldStream {
         };
         // Fresh and woken nearby keys compete beside the lanes without leaving them, so lane
         // rotation is unchanged and a blocked neighbour keeps its deferral.
+        let mut already_probed: HashSet<_> = resident_candidates
+            .iter()
+            .map(|(candidate, _, _)| candidate.key)
+            .collect();
         for key in woken {
-            if !resident_candidates
-                .iter()
-                .any(|(candidate, _, _)| candidate.key == key)
+            if already_probed.insert(key)
                 && let Some(candidate) = probe(key)
             {
                 resident_candidates.push(candidate);
             }
         }
-        let mut already_probed: HashSet<_> = resident_candidates
-            .iter()
-            .map(|(candidate, _, _)| candidate.key)
-            .collect();
         if view.startup_center.is_none() {
             resident_candidates.extend(self.mesh_retry_candidates(view, &already_probed));
         }
@@ -119,6 +138,7 @@ impl WorldStream {
         for (candidate, _, origin) in truncated {
             self.requeue_mesh_candidate(candidate, origin);
         }
+        already_probed.clear();
         let mut dispatch = workers::WORKERS.batch(workers::Lane::Mesh);
         let mut dispatched = 0;
         let mut examined = false;
@@ -135,21 +155,24 @@ impl WorldStream {
         let mut notification_budget = MAX_PENDING_SCHEDULER_SCANS_PER_POLL;
         let mut seen = HashSet::new();
         loop {
-            if dispatched < worker_budget && (!examined || !self.poll_budget_exhausted()) {
-                let other_best = self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
-                    .ready
-                    .peek()
-                    .copied()
-                    .into_iter()
-                    .chain(probed.peek().map(|(candidate, _, _)| *candidate))
-                    .max();
-                self.promote_mesh_dependency_wakeups(
-                    view,
-                    &already_probed,
-                    other_best,
-                    &mut notification_budget,
-                );
-            }
+            let promoted =
+                if dispatched < worker_budget && (!examined || !self.poll_budget_exhausted()) {
+                    let other_best = self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+                        .ready
+                        .peek()
+                        .copied()
+                        .into_iter()
+                        .chain(probed.peek().map(|(candidate, _, _)| *candidate))
+                        .max();
+                    self.promote_mesh_dependency_wakeups(
+                        view,
+                        &already_probed,
+                        other_best,
+                        &mut notification_budget,
+                    )
+                } else {
+                    None
+                };
             // The ready lane yields in rank order beside the probed candidates, one pop at a
             // time, so work this call cannot dispatch stays queued rather than cycling through.
             let ready_first = ready_pops < MAX_PENDING_SCHEDULER_SCANS_PER_POLL
@@ -191,7 +214,7 @@ impl WorldStream {
                 }
                 // Air needs no worker, so its removal never waits for an older build in flight.
                 if !self.mesh_requires_geometry(key) {
-                    self.mesh.air_removals.insert(key, pending.revision);
+                    self.queue_air_removal(key, pending.revision);
                     continue;
                 }
                 if self.mesh.mesh_jobs.in_flight.contains_key(&key) || seen.contains(&key) {
@@ -239,18 +262,32 @@ impl WorldStream {
                 }
                 continue;
             }
-            examined = true;
-            self.mesh.mesh_jobs.retries.enqueue(key, pending.revision);
-            if self.mesh_neighbour_is_due(key, now) {
-                self.mesh.mesh_jobs.retries.block(key, pending.revision);
-                if origin == MeshCandidateOrigin::Queued {
-                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
-                        .deferred
-                        .push(candidate);
-                }
+            // An expired poll gets one FIFO attempt without sacrificing a ready dispatch
+            // when that retry cannot fit. The remaining FIFO entries are already requeued.
+            if origin == MeshCandidateOrigin::Retry
+                && seen.len() > 1
+                && self.poll_budget_exhausted()
+            {
                 continue;
             }
-            let Some(center) = self.authority.terrain().sub_chunk(key) else {
+            examined |= origin != MeshCandidateOrigin::Retry;
+            self.mesh
+                .mesh_jobs
+                .consume_dependency_notification(RESIDENT_MESH_LANE, key);
+            self.mesh.mesh_jobs.retries.enqueue(key, pending.revision);
+            let terrain_ready = !self.mesh_neighbour_is_due(key, now);
+            let inputs = if terrain_ready
+                && let Some(center) = self.authority.terrain().sub_chunk(key)
+                && let Some(halo) = self.mesh_light_halo(key)
+            {
+                Some((center, halo))
+            } else {
+                None
+            };
+            if let Some(profile) = &mut self.mesh.wait_profile {
+                profile.observe(key, now, terrain_ready, inputs.is_some());
+            }
+            let Some((center, light_halo)) = inputs else {
                 self.mesh.mesh_jobs.retries.block(key, pending.revision);
                 if origin == MeshCandidateOrigin::Queued {
                     self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
@@ -259,7 +296,10 @@ impl WorldStream {
                 }
                 continue;
             };
-            let Some(light_halo) = self.mesh_light_halo(key) else {
+            let Some(admission) = promoted
+                .filter(|admission| admission.key == key)
+                .or_else(|| self.admit_mesh(key, &center))
+            else {
                 self.mesh.mesh_jobs.retries.block(key, pending.revision);
                 if origin == MeshCandidateOrigin::Queued {
                     self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
@@ -268,22 +308,10 @@ impl WorldStream {
                 }
                 continue;
             };
-            let overlays = self.overlay_hosts(key);
-            let Some(mut output_permit) = self.mesh.mesh_memory.try_admit(
-                &center,
-                self.authority.runtime_assets(),
-                self.authority.network_id_mode(),
-                overlays.count(),
-            ) else {
-                self.mesh.mesh_jobs.retries.block(key, pending.revision);
-                if origin == MeshCandidateOrigin::Queued {
-                    self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
-                        .deferred
-                        .push(candidate);
-                }
-                continue;
-            };
-            let snapshot = self.mesh_snapshot_with_overlays(key, center, light_halo, overlays);
+            examined = true;
+            let mut output_permit = admission.permit;
+            let snapshot =
+                self.mesh_snapshot_with_overlays(key, center, light_halo, admission.overlays);
             self.mesh.mesh_jobs.remove_pending(&key);
             let job = MeshJob::new(pending.revision, pending.urgent);
             let cancelled = job.cancellation();
@@ -307,11 +335,22 @@ impl WorldStream {
                 let source = Arc::clone(&snapshot.center);
                 let biome_sources = snapshot.biomes.clone();
                 let light_halo = snapshot.light_halo.clone();
-                let biome = biome_records.record(&biome_sources);
+                let biome = std::cell::LazyCell::new(|| biome_records.record(&biome_sources));
                 let mesh = if cancelled.load(Ordering::Acquire) {
                     ChunkMesh::default()
                 } else {
-                    snapshot.mesh(classifier, &runtime_assets, network_id_mode, &biome, &mut scratch.mesh)
+                    snapshot.mesh_with_tint(
+                        classifier,
+                        &runtime_assets,
+                        network_id_mode,
+                        || biome.uniform_tint_index().is_none(),
+                        &mut scratch.mesh,
+                    )
+                };
+                let biome = if mesh.is_empty() && mesh.terrain_markers().is_empty() {
+                    PackedBiomeRecord::fallback()
+                } else {
+                    (*biome).clone()
                 };
                 let dependency_mask = if cancelled.load(Ordering::Acquire) {
                     MeshDependencyMask::default()
@@ -344,6 +383,9 @@ impl WorldStream {
                 let _zone = tracing::info_span!("mesh.completion_send", key = ?completion.key, revision = completion.revision).entered();
                 workers::send_result(&tx, completion);
             });
+            if let Some(profile) = &mut self.mesh.wait_profile {
+                profile.dispatch(key, pending.revision, dispatched_at);
+            }
             self.stats.last_mesh_dispatch_at = Some(Instant::now());
             self.stats.publication_stages.mesh_jobs_dispatched = self
                 .stats
@@ -383,11 +425,7 @@ impl WorldStream {
     }
     /// Faces, AO and smooth light sample all 26 neighbours; meshing before one the server still
     /// owes arrives bakes a hole or dark corner, so the mesh waits for it.
-    pub(in crate::stream) fn mesh_neighbour_is_due(
-        &mut self,
-        key: SubChunkKey,
-        now: Instant,
-    ) -> bool {
+    pub(in crate::stream) fn mesh_neighbour_is_due(&self, key: SubChunkKey, now: Instant) -> bool {
         // The 26 neighbours share nine columns, so each column's facts are read once; a loaded
         // column with no outstanding requests owes nothing, whatever the height.
         let mut columns = [None::<ColumnDue>; 9];
@@ -573,6 +611,14 @@ impl WorldStream {
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("mesh.completion", key = ?completion.key, revision = completion.revision).entered();
         completion._job_permit.take();
+        if let Some(profile) = &mut self.mesh.wait_profile {
+            profile.complete(
+                completion.key,
+                completion.revision,
+                completion.queue_wait,
+                completion.dispatch_wait,
+            );
+        }
         self.stats.publication_stages.mesh_jobs_completed = self
             .stats
             .publication_stages
@@ -589,61 +635,92 @@ impl WorldStream {
         {
             self.mesh.mesh_jobs.in_flight.remove(&completion.key);
         }
+        // Staged payloads go first, or smaller results would keep spending the bytes, items or live
+        // window they wait for. Only one pass of urgent results may go ahead before the next turn.
+        if !self.has_staged_payload() {
+            self.mesh.urgent_overtakes = 0;
+        } else if completion.urgent && self.mesh.urgent_overtakes < URGENT_RESULTS_PER_PASS {
+            self.mesh.urgent_overtakes += 1;
+        } else if completion.urgent || !completion.mesh.is_empty() {
+            self.stage_mesh_completion(completion, false);
+            return;
+        }
         if let Some(denied) = self.publish_mesh_completion(completion) {
-            self.stage_denied_mesh_completion(denied);
+            let urgent = denied.urgent;
+            self.stage_mesh_completion(denied, urgent);
         }
     }
-    /// Retries at most `limit` permit-denied completions in arrival order.
+    /// Whether a mesh with geometry waits for a publication permit; empty ones use their own.
+    fn has_staged_payload(&self) -> bool {
+        self.mesh
+            .staged_mesh_completions
+            .iter()
+            .any(|staged| !staged.mesh.is_empty())
+    }
+    fn staged_mesh_bytes(&self) -> u64 {
+        self.mesh
+            .staged_mesh_completions
+            .iter()
+            .map(|staged| chunk_publication_byte_len(&staged.mesh, &staged.biome))
+            .sum()
+    }
+    /// Publishes at most `limit` permit-denied completions in arrival order.
     pub(in crate::stream) fn retry_staged_mesh_completions(&mut self, limit: usize) {
-        let count = self.mesh.staged_mesh_completions.len().min(limit);
-        for index in 0..count {
-            if self.service_yield_requested()
-                || self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
-                || (index != 0 && self.poll_budget_exhausted())
-                || !self.retry_staged_front()
-            {
-                break;
-            }
-        }
+        self.retry_staged(limit, false);
     }
 
-    /// Retries at most `limit` urgent staged completions, which staging keeps at the front.
+    /// Publishes at most `limit` urgent staged completions, which staging keeps at the front.
     pub(in crate::stream) fn retry_urgent_staged_mesh_completions(&mut self, limit: usize) {
-        for _ in 0..limit {
-            if self.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES
-                || !self
-                    .mesh
-                    .staged_mesh_completions
-                    .front()
-                    .is_some_and(|completion| completion.urgent)
-                || !self.retry_staged_front()
-            {
+        self.retry_staged(limit, true);
+    }
+
+    /// Publishes staged completions until a payload is denied again. A denied empty mesh keeps its
+    /// place but holds back only other empty ones, which alone wait for the same capacity.
+    fn retry_staged(&mut self, limit: usize, urgent_pass: bool) {
+        let mut published = 0;
+        let mut index = 0;
+        let mut denied_empty = None; // whether the last denied empty mesh was urgent
+        while published < limit
+            && self.mesh.mesh_changes.len() < MAX_PENDING_MESH_CHANGES
+            && let Some(staged) = self.mesh.staged_mesh_completions.get(index)
+        {
+            let urgent = staged.urgent;
+            let empty = staged.mesh.is_empty();
+            let stop = if urgent_pass {
+                !urgent
+            } else {
+                self.service_yield_requested() || (published != 0 && self.poll_budget_exhausted())
+            };
+            if stop {
                 break;
+            }
+            if empty && denied_empty.is_some_and(|denied_urgent| denied_urgent || !urgent) {
+                index += 1;
+                continue;
+            }
+            let Some(completion) = self.mesh.staged_mesh_completions.remove(index) else {
+                break;
+            };
+            if let Some(denied) = self.publish_mesh_completion(completion) {
+                self.mesh.staged_mesh_completions.insert(index, denied);
+                if !empty {
+                    break;
+                }
+                denied_empty = Some(urgent);
+                index += 1;
+                continue;
+            }
+            published += 1;
+            if !urgent {
+                self.mesh.urgent_overtakes = 0;
             }
         }
     }
-
-    /// Publishes the front staged completion; false when it is denied again or none is staged.
-    fn retry_staged_front(&mut self) -> bool {
-        let Some(completion) = self.mesh.staged_mesh_completions.pop_front() else {
-            return false;
-        };
-        let bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        self.mesh.staged_mesh_bytes -= bytes;
-        if let Some(denied) = self.publish_mesh_completion(completion) {
-            self.mesh.staged_mesh_bytes += bytes;
-            self.mesh.staged_mesh_completions.push_front(denied);
-            return false;
-        }
-        true
-    }
-    /// Keeps a current mesh for a later permit instead of meshing it again;
-    /// past the staging bound it falls back to rescheduling.
-    fn stage_denied_mesh_completion(&mut self, completion: MeshCompletion) {
-        let bytes = chunk_publication_byte_len(&completion.mesh, &completion.biome);
-        if self.mesh.staged_mesh_completions.len() >= MAX_STAGED_MESH_COMPLETIONS
-            || self.mesh.staged_mesh_bytes.saturating_add(bytes) > MAX_STAGED_MESH_BYTES
-        {
+    /// Keeps a current mesh of any size for a later permit instead of meshing it again, `ahead` of
+    /// the meshes already staged or behind them. Output permits bound the staged bytes; past the
+    /// staged count it falls back to rescheduling.
+    fn stage_mesh_completion(&mut self, completion: MeshCompletion, ahead: bool) {
+        if self.mesh.staged_mesh_completions.len() >= MAX_STAGED_MESH_COMPLETIONS {
             self.requeue_current_mesh_completion(
                 completion.key,
                 completion.revision,
@@ -651,8 +728,7 @@ impl WorldStream {
             );
             return;
         }
-        self.mesh.staged_mesh_bytes += bytes;
-        if completion.urgent {
+        if ahead {
             self.mesh.staged_mesh_completions.push_front(completion);
         } else {
             self.mesh.staged_mesh_completions.push_back(completion);

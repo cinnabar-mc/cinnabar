@@ -23,6 +23,8 @@ impl ChunkStore {
             content: ContentRevisions::default(),
             simulation_tick: self.simulation_tick,
             moving_pistons: self.moving_pistons.clone(),
+            open_lids: self.open_lids.clone(),
+            skipped_block_entities: self.skipped_block_entities,
         });
         *cached = Arc::downgrade(&snapshot);
         snapshot

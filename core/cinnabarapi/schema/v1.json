@@ -46,6 +46,18 @@
     },
     {
       "$ref": "#/$defs/ModUpdateQuery"
+    },
+    {
+      "$ref": "#/$defs/MeResponse"
+    },
+    {
+      "$ref": "#/$defs/XboxLinkCodeResponse"
+    },
+    {
+      "$ref": "#/$defs/NewsResponse"
+    },
+    {
+      "$ref": "#/$defs/ServersResponse"
     }
   ],
   "$defs": {
@@ -115,6 +127,26 @@
         }
       }
     },
+    "ModHostRevisionsRequest": {
+      "description": "POST /v1/mod/host-revisions body: the mod API revisions the build now published on a channel supports.",
+      "type": "object",
+      "required": [
+        "channel",
+        "mod_api_revisions"
+      ],
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/Channel"
+        },
+        "mod_api_revisions": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/GitRevision"
+          }
+        }
+      }
+    },
     "ReleaseRecord": {
       "description": "Latest accepted release identity for a channel.",
       "type": "object",
@@ -160,6 +192,12 @@
         },
         {
           "$ref": "#/$defs/ModLibraryRemove"
+        },
+        {
+          "$ref": "#/$defs/AccountLink"
+        },
+        {
+          "$ref": "#/$defs/ServerPlay"
         }
       ]
     },
@@ -294,6 +332,12 @@
         },
         {
           "$ref": "#/$defs/ModLibrary"
+        },
+        {
+          "$ref": "#/$defs/AccountLinkResult"
+        },
+        {
+          "$ref": "#/$defs/ServersChanged"
         }
       ]
     },
@@ -1327,6 +1371,31 @@
         }
       }
     },
+    "MarketplaceUpdateQuery": {
+      "description": "GET /v1/mods/{slug}/update: full host identity, up to 32 supported stable API revisions, installed stable version and component digest. No compatibility fallback.",
+      "type": "object",
+      "required": [
+        "host_revision",
+        "current_version",
+        "current_sha256",
+        "api_revisions"
+      ],
+      "properties": {
+        "host_revision": {
+          "$ref": "#/$defs/GitRevision"
+        },
+        "current_version": {
+          "$ref": "#/$defs/StableModVersion"
+        },
+        "current_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "api_revisions": {
+          "$ref": "#/$defs/ModUpdateQuery/properties/api_revisions"
+        }
+      }
+    },
     "DownloadCountResponse": {
       "description": "GET /v1/downloads/count: installer and update-package downloads on published versioned releases and the current nightly. Counts repeat downloads; excludes metadata and support files. Deleted assets cannot be reconstructed.",
       "type": "object",
@@ -1430,6 +1499,503 @@
         },
         "mods": {
           "$ref": "#/$defs/ModLibraryEntries"
+        }
+      }
+    },
+    "AccountLink": {
+      "description": "Authenticated game request: redeem a website link code using only the connection’s verified XUID and gamertag. At most ten attempts per connection; case, spaces and hyphens are ignored.",
+      "type": "object",
+      "required": [
+        "type",
+        "code"
+      ],
+      "properties": {
+        "type": {
+          "const": "account_link"
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "AccountLinkResult": {
+      "description": "Link result, followed on success by mod_library. Codes are single-use, valid ten minutes. Unlink on the website before relinking.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "ok",
+            "account"
+          ],
+          "properties": {
+            "type": {
+              "const": "account_link_result"
+            },
+            "ok": {
+              "const": true
+            },
+            "account": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "username"
+              ],
+              "properties": {
+                "username": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "ok",
+            "error"
+          ],
+          "properties": {
+            "type": {
+              "const": "account_link_result"
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "enum": [
+                "invalid",
+                "expired",
+                "already_linked",
+                "rate_limited"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "CinnabarAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "username",
+        "email",
+        "role",
+        "suspended",
+        "xbox"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "username": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "player",
+            "moderator",
+            "admin",
+            "owner"
+          ]
+        },
+        "suspended": {
+          "type": "boolean"
+        },
+        "xbox": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "xuid",
+                "gamertag"
+              ],
+              "properties": {
+                "xuid": {
+                  "$ref": "#/$defs/Xuid"
+                },
+                "gamertag": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "MeResponse": {
+      "description": "GET /v1/me and successful POST /v1/me/username. Account, selections and CSRF belong to the Cinnabar account; game_online requires a linked Xbox with a live authenticated socket.",
+      "type": "object",
+      "required": [
+        "account",
+        "library",
+        "csrf",
+        "game_online"
+      ],
+      "properties": {
+        "account": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/CinnabarAccount"
+            }
+          ]
+        },
+        "library": {
+          "$ref": "#/$defs/ModLibraryEntries"
+        },
+        "csrf": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "game_online": {
+          "type": "boolean"
+        }
+      }
+    },
+    "XboxLinkCodeResponse": {
+      "description": "POST /v1/me/xbox/link-code, session + CSRF. Five issues per account per ten minutes; replaces the previous code. POST /v1/me/xbox/unlink uses session + CSRF and returns empty 204.",
+      "type": "object",
+      "required": [
+        "code",
+        "expires_in"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+        },
+        "expires_in": {
+          "const": 600
+        }
+      }
+    },
+    "EditorialId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "HttpsUrl": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^https://[^\\s]+$"
+    },
+    "NewsItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "summary",
+        "url",
+        "publishedAt"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EditorialId"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "\\S"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "url": {
+          "$ref": "#/$defs/HttpsUrl"
+        },
+        "imageUrl": {
+          "$ref": "#/$defs/HttpsUrl"
+        },
+        "publishedAt": {
+          "description": "Earliest public release time, in RFC 3339 UTC with second precision.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "NewsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/NewsItem"
+          }
+        }
+      }
+    },
+    "ServerHost": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+    },
+    "ServerArt": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "ServerEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "summary",
+        "join_host",
+        "join_port",
+        "match_hosts",
+        "match_suffixes",
+        "experience_ids"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EditorialId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "\\S"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "join_host": {
+          "$ref": "#/$defs/ServerHost"
+        },
+        "join_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "match_hosts": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ServerHost"
+          }
+        },
+        "match_suffixes": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ServerHost"
+          }
+        },
+        "experience_ids": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]{1,64}$"
+          }
+        },
+        "website_url": {
+          "$ref": "#/$defs/HttpsUrl"
+        },
+        "icon": {
+          "$ref": "#/$defs/ServerArt"
+        },
+        "banner": {
+          "$ref": "#/$defs/ServerArt"
+        }
+      }
+    },
+    "ServerRelationship": {
+      "enum": [
+        "paid",
+        "partner",
+        "pick"
+      ]
+    },
+    "ServerPlacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "server_id",
+        "relationship"
+      ],
+      "properties": {
+        "server_id": {
+          "$ref": "#/$defs/EditorialId"
+        },
+        "relationship": {
+          "$ref": "#/$defs/ServerRelationship"
+        }
+      }
+    },
+    "PlacementEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "server_id",
+        "relationship",
+        "position",
+        "starts_at",
+        "ends_at",
+        "enabled"
+      ],
+      "properties": {
+        "server_id": {
+          "$ref": "#/$defs/EditorialId"
+        },
+        "relationship": {
+          "$ref": "#/$defs/ServerRelationship"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "starts_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ends_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PopularSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "popular_public_enabled"
+      ],
+      "properties": {
+        "popular_public_enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ServersResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "servers",
+        "placements",
+        "popular"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ServerEntry"
+          }
+        },
+        "placements": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ServerPlacement"
+          }
+        },
+        "popular": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/EditorialId"
+          }
+        }
+      }
+    },
+    "ServerPlay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "server",
+        "placed"
+      ],
+      "properties": {
+        "type": {
+          "const": "server_play"
+        },
+        "server": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EditorialId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ServersChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "revision"
+      ],
+      "properties": {
+        "type": {
+          "const": "servers_changed"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       }
     }

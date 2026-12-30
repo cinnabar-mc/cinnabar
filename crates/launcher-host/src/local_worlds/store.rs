@@ -6,7 +6,10 @@ use std::{
 };
 
 use bridge::{Backend, GameMode};
-use launcher::local_worlds::world::{Difficulty, Generator, NewWorld, Prefs, World, WorldUpdate};
+use launcher::local_worlds::{
+    options::WorldOption,
+    world::{Difficulty, Generator, NewWorld, Prefs, World, WorldUpdate},
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -21,6 +24,8 @@ pub(crate) const META_FILE: &str = "world.json";
 const PREFS_FILE: &str = "prefs.json";
 /// The Bedrock world folder (`level.dat`, `db/`) inside a world's directory.
 pub(crate) const LEVEL_DIR: &str = "db";
+/// The folder a Rust BDS world uses instead, holding its own `level.dat`.
+pub(crate) const UNASTAR_LEVEL_DIR: &str = "unastar";
 /// A world's menu thumbnail, beside its metadata, named as vanilla names its world icon.
 pub(crate) const THUMBNAIL_FILE: &str = "world_icon.jpeg";
 /// Scratch folders of imports in progress; ids never start with it, so listings skip them.
@@ -90,6 +95,10 @@ struct Record<'a> {
     seed: i64,
     options: &'a launcher::local_worlds::options::WorldOptions,
     pending_options: &'a launcher::local_worlds::options::OptionChanges,
+    /// Kept out of the option maps, where a key they do not know makes earlier launchers reject
+    /// the world.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generation_threads: Option<i32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     options_unapplied: bool,
     created_unix: i64,
@@ -116,6 +125,8 @@ struct Saved {
     options: Option<launcher::local_worlds::options::WorldOptions>,
     #[serde(default)]
     pending_options: launcher::local_worlds::options::OptionChanges,
+    #[serde(default)]
+    generation_threads: Option<i32>,
     /// A created world whose options no successful start has written to its level data yet.
     #[serde(default)]
     options_unapplied: bool,
@@ -204,14 +215,14 @@ impl Store {
         Ok(saved)
     }
 
-    /// Combines metadata edits with the latest settings saved by BDS.
+    /// Combines metadata edits with the latest settings saved by the world's server.
     fn read(&self, id: &str) -> Result<World, WorldError> {
         let saved = self.saved(id)?;
         let corrupt = || failed(format!("corrupt world metadata for {id}"));
-        let backend = match saved.backend.as_str() {
-            "" | "dragonfly" => Backend::LegacyDragonfly,
-            "bds" => Backend::Bds,
-            _ => return Err(corrupt()),
+        let backend = if saved.backend.is_empty() {
+            Backend::LegacyDragonfly
+        } else {
+            serde_json::from_value(saved.backend.into()).map_err(|_| corrupt())?
         };
         let generator = match saved.generator.as_str() {
             // The original local server created flat worlds; BDS always generated natural ones.
@@ -220,7 +231,12 @@ impl Store {
             "normal" => Generator::Normal,
             _ => return Err(corrupt()),
         };
-        let level = super::level_dat::read(&self.root.join(id).join(LEVEL_DIR).join("level.dat"));
+        let folder = if backend == Backend::Unastar {
+            UNASTAR_LEVEL_DIR
+        } else {
+            LEVEL_DIR
+        };
+        let level = super::level_dat::read(&self.root.join(id).join(folder).join("level.dat"));
         let options_unavailable = matches!(level, Ok(LevelData::Oversized));
         let current = match &level {
             Ok(LevelData::Read(bytes)) => super::level_dat::options_from(bytes),
@@ -230,12 +246,15 @@ impl Store {
         let current = current.filter(|_| !saved.options_unapplied);
         let mut options = match (saved.options, current) {
             (Some(mut options), Some(current)) => {
-                options.merge_server_rules(&current);
+                options.merge_server_rules(&current, backend);
                 options
             }
             (Some(options), None) => options,
             (None, current) => current.unwrap_or_default(),
         };
+        if let Some(threads) = saved.generation_threads {
+            options.set(WorldOption::GenerationThreads, threads);
+        }
         options.apply_changes(&saved.pending_options);
         Ok(World {
             id: saved.id,
@@ -273,7 +292,7 @@ impl Store {
         let id = format!("{:016x}", u64::from_be_bytes(random_bytes()?));
         let state = self.lock();
         let world = new_record(&state, id, world)?;
-        self.write(&world, &Default::default(), true)?;
+        self.write(&world, &Default::default(), world.backend == Backend::Bds)?;
         Ok(world)
     }
 
@@ -511,6 +530,10 @@ fn write_record(
     pending_options: &launcher::local_worlds::options::OptionChanges,
     options_unapplied: bool,
 ) -> Result<(), WorldError> {
+    let separate = WorldOption::GenerationThreads;
+    let threads = world.options.get(separate);
+    let mut options = world.options.clone();
+    options.retain(|id| id != separate);
     let raw = serde_json::to_vec_pretty(&Record {
         id: &world.id,
         name: &world.name,
@@ -519,8 +542,9 @@ fn write_record(
         difficulty: world.difficulty,
         backend: world.backend,
         seed: world.seed,
-        options: &world.options,
-        pending_options,
+        options: &options,
+        pending_options: &pending_options.filtered(|id| id != separate),
+        generation_threads: (threads != separate.definition().default).then_some(threads),
         options_unapplied,
         created_unix: world.created_unix,
         last_played_unix: world.last_played_unix,
@@ -543,7 +567,7 @@ fn new_record(state: &StoreState, id: String, world: &NewWorld) -> Result<World,
         game_mode: world.game_mode,
         generator: world.generator,
         difficulty: world.difficulty,
-        backend: Backend::Bds,
+        backend: world.backend.unwrap_or_default(),
         seed,
         options: world.options.clone(),
         created_unix: now,
@@ -606,7 +630,7 @@ fn dir_size(dir: &Path) -> u64 {
 }
 
 /// Replaces `dir/name` through a temporary sibling, so readers never see a partial file.
-fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let mut file = tempfile::Builder::new()
         .prefix(&format!("{name}."))
         .suffix(".tmp")

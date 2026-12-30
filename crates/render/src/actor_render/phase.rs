@@ -1,4 +1,51 @@
 use super::*;
+use crate::actor::gpu::ActorDrawSpan;
+
+/// Splits main-pass spans at coverage-only actors; mask preparation retains the complete spans.
+pub(super) fn visible_spans(
+    visible: &mut Vec<ActorDrawSpan>,
+    spans: &[ActorDrawSpan],
+    manifest: &[render_model::ActorDrawManifestEntry],
+    hidden: &[u64],
+    main_count: Option<u32>,
+) {
+    visible.clear();
+    if let Some(count) = main_count {
+        visible.extend(
+            spans
+                .iter()
+                .take_while(|span| span.first < count)
+                .map(|span| ActorDrawSpan {
+                    count: span.count.min(count - span.first),
+                    ..*span
+                }),
+        );
+        return;
+    }
+    for span in spans {
+        let mut run = None;
+        for first in span.first..span.first + span.count {
+            if hidden.contains(&manifest[first as usize].identity.runtime_id) {
+                if let Some(first_run) = run.take() {
+                    visible.push(ActorDrawSpan {
+                        first: first_run,
+                        count: first - first_run,
+                        ..*span
+                    });
+                }
+            } else {
+                run.get_or_insert(first);
+            }
+        }
+        if let Some(first) = run {
+            visible.push(ActorDrawSpan {
+                first,
+                count: span.first + span.count - first,
+                ..*span
+            });
+        }
+    }
+}
 
 /// Camera identity and settings used to select actor render phases.
 type ActorQueueView = (
@@ -38,33 +85,32 @@ fn distance(span: &crate::actor::gpu::ActorDrawSpan, distance: f32) -> f32 {
 }
 
 pub(super) fn queue_actors(mut params: QueueActorParams<'_, '_>) {
-    if params.gpu.instance_count == 0 {
+    if params.gpu.instance_count == 0 || params.gpu.spans.is_empty() {
         return;
     }
-    let draw_function = params.draw_functions.read().id::<DrawActorCommands>();
-    let transparent_draw = params
-        .transparent_functions
-        .read()
-        .id::<DrawTransparentActorCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa, _pack_view) in &params.views {
+    // Every sorted span occurs once in indices, even when several form one draw range.
+    let opaque = (params.gpu.sorted.indices.len() < params.gpu.spans.len())
+        .then(|| params.draw_functions.read().id::<DrawActorCommands>());
+    let transparent_draw = (!params.gpu.sorted.ranges.is_empty()).then(|| {
+        params
+            .transparent_functions
+            .read()
+            .id::<DrawTransparentActorCommands>()
+    });
+    for (view_entity, main_entity, view, _, msaa, _pack_view) in &params.views {
         let Some(phase) = params.phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
         let Some(pipeline_id) = params.pipeline.draw_variant(
             *msaa,
-            extracted_camera.hdr,
+            view.target_format,
             assets::EntityRenderMaterial::Default as u32,
             assets::entity::material::UNAUTHORED_RENDER_STATE,
         ) else {
             continue;
         };
 
-        if params
-            .gpu
-            .spans
-            .iter()
-            .any(|span| !sorted(span.material, &span.raster))
-        {
+        if let Some(draw_function) = opaque {
             phase.add(
                 Opaque3dBatchSetKey {
                     draw_function,
@@ -81,22 +127,26 @@ pub(super) fn queue_actors(mut params: QueueActorParams<'_, '_>) {
                 BinnedRenderPhaseType::NonMesh,
             );
         }
-        if let Some(transparent) = params
-            .transparent_phases
-            .get_mut(&view.retained_view_entity)
+        if let Some(transparent_draw) = transparent_draw
+            && let Some(transparent) = params
+                .transparent_phases
+                .get_mut(&view.retained_view_entity)
         {
             let rangefinder = view.rangefinder3d();
+            let mut last = None;
             for (index, range) in params.gpu.sorted.ranges.iter().enumerate() {
                 let span = &params.gpu.spans[params.gpu.sorted.indices[range.start]];
                 let Some(instance) = params.gpu.instances.get(span.first as usize) else {
                     continue;
                 };
-                let Some(pipeline) = params.pipeline.draw_variant(
-                    *msaa,
-                    extracted_camera.hdr,
-                    span.material,
-                    span.raster,
-                ) else {
+                let Some(pipeline) = variant(&mut last, span, || {
+                    params.pipeline.draw_variant(
+                        *msaa,
+                        view.target_format,
+                        span.material,
+                        span.raster,
+                    )
+                }) else {
                     continue;
                 };
                 let position = Vec3::new(
@@ -198,15 +248,13 @@ pub(crate) fn opaque_draws_replace_samples(
     if gpu.instance_count == 0 {
         return true;
     }
-    let (Some(msaa), Some(camera)) = (
-        world.get::<Msaa>(view),
-        world.get::<bevy::render::camera::ExtractedCamera>(view),
-    ) else {
+    let (Some(msaa), Some(camera)) = (world.get::<Msaa>(view), world.get::<ExtractedView>(view))
+    else {
         return false;
     };
     opaque_spans_replace_samples(
         &gpu.spans,
-        |span| pipeline.draw_variant(*msaa, camera.hdr, span.material, span.raster),
+        |span| pipeline.draw_variant(*msaa, camera.target_format, span.material, span.raster),
         replaces,
     )
 }
@@ -236,6 +284,52 @@ impl ActorGpu {
     }
 }
 
+/// Reuses a lookup, including a pending pipeline, within one view and one immutable cache read.
+fn variant<'a, T: Copy>(
+    last: &mut Option<(&'a ActorDrawSpan, Option<T>)>,
+    span: &'a ActorDrawSpan,
+    resolve: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if let Some((old, result)) = *last
+        && old.material == span.material
+        && old.raster == span.raster
+    {
+        return result;
+    }
+    let result = resolve();
+    *last = Some((span, result));
+    result
+}
+
+/// Only remember successful binds. A missing page leaves the previous binding intact.
+fn bind_if_changed<T: Copy + Eq>(
+    bound: &mut Option<T>,
+    next: T,
+    bind: impl FnOnce(bool) -> bool,
+) -> bool {
+    if *bound != Some(next) {
+        if !bind(bound.is_none()) {
+            return false;
+        }
+        *bound = Some(next);
+    }
+    true
+}
+
+pub(super) type Resolved<'w> = (CachedRenderPipelineId, &'w RenderPipeline);
+
+/// Tracks the pipeline of the last actual draw, including a skin with only solid faces.
+pub(super) fn bind_pipeline<'w>(
+    pass: &mut TrackedRenderPass<'w>,
+    bound: &mut Option<CachedRenderPipelineId>,
+    (id, pipeline): Resolved<'w>,
+) {
+    bind_if_changed(bound, id, |_| {
+        pass.set_render_pipeline(pipeline);
+        true
+    });
+}
+
 pub(crate) struct DrawActors<const SORTED: bool>;
 
 impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
@@ -250,7 +344,6 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         Read<ViewUniformOffset>,
         Read<Msaa>,
         Read<ExtractedView>,
-        Read<bevy::render::camera::ExtractedCamera>,
     );
     type ItemQuery = ();
 
@@ -270,6 +363,14 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         let cache = cache.into_inner();
         let pack_actors = coverage.actors(view.0);
         let mut bound_page = None;
+        let mut page_matches = None;
+        let mut bound_pipeline = None;
+        let mut regular = None;
+        let mut solids = None;
+        let resolve = |material, raster| {
+            let id = pipeline.draw_variant(*view.2, view.3.target_format, material, raster)?;
+            Some((id, cache.get_render_pipeline(id)?))
+        };
         let span_indices = if SORTED {
             let PhaseItemExtraIndex::IndirectParametersIndex { range, .. } = item.extra_index()
             else {
@@ -295,41 +396,46 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         for ordinal in 0..span_count {
             let index = span_indices.map_or(ordinal, |indices| indices[ordinal]);
             let span = &gpu.spans[index];
-            if (pack_actors && gpu.pack_supports_span(span))
-                || sorted(span.material, &span.raster) != SORTED
+            if (!SORTED && sorted(span.material, &span.raster))
+                || (pack_actors && gpu.pack_supports_span(span))
             {
                 continue;
             }
             if span.page != 0 && !gpu.artwork_current {
                 continue;
             }
-            let Some(id) = pipeline.draw_variant(*view.2, view.4.hdr, span.material, span.raster)
+            let Some(model) = variant(&mut regular, span, || resolve(span.material, span.raster))
             else {
                 continue;
             };
-            let Some(variant) = cache.get_render_pipeline(id) else {
-                continue;
-            };
-            if bound_page != Some(span.page) {
+            if !bind_if_changed(&mut bound_page, span.page, |first| {
                 let Some((frame, artwork)) = gpu.bind_groups(span.page) else {
-                    continue;
+                    return false;
                 };
-                pass.set_bind_group(0, frame, &[view.1.offset]);
+                if first {
+                    pass.set_bind_group(0, frame, &[view.1.offset]);
+                }
                 pass.set_bind_group(2, artwork, &[]);
-                bound_page = Some(span.page);
+                page_matches = None;
+                true
+            }) {
+                continue;
             }
-            let solid = (!SORTED && gpu.skin_faces.splits(span))
-                .then(|| crate::actor::material::solid_faces(span.material, &span.raster))
-                .flatten()
-                .and_then(|word| pipeline.draw_variant(*view.2, view.4.hdr, word, span.raster))
-                .and_then(|id| cache.get_render_pipeline(id));
             // A solid pipeline still compiling leaves the whole model to the alpha-tested one.
-            if let Some(solid) = solid {
-                gpu.skin_faces.draw(pass, span, solid, variant);
+            if !SORTED
+                && gpu.skin_faces.splits(span, &gpu.artwork, &mut page_matches)
+                && let Some(solid) = variant(&mut solids, span, || {
+                    let word = crate::actor::material::solid_faces(span.material, &span.raster)?;
+                    resolve(word, span.raster)
+                })
+            {
+                gpu.skin_faces
+                    .draw(pass, span, solid, model, &mut bound_pipeline);
             } else {
-                pass.set_render_pipeline(variant);
-                pass.draw(0..span.vertex_count, span.first..span.first + span.count);
+                bind_pipeline(pass, &mut bound_pipeline, model);
+                gpu.draw_model(pass, span);
             }
+            gpu.submitted[index].store(true, std::sync::atomic::Ordering::Relaxed);
             #[cfg(any(test, feature = "publication-test-support"))]
             gpu.executed_instances
                 .fetch_add(span.count, std::sync::atomic::Ordering::Relaxed);
@@ -337,6 +443,96 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             gpu.drawn_spans.lock().unwrap().push(*span);
         }
         RenderCommandResult::Success
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use render_api::render_state::{BlendState, RenderState};
+
+    #[test]
+    fn page_changes_reuse_variants_but_material_raster_and_pass_changes_resolve_again() {
+        let opaque = ActorDrawSpan {
+            material: 0,
+            raster: RenderState::default(),
+            page: 0,
+            first: 0,
+            count: 1,
+            vertex_count: 36,
+        };
+        let mut blended = opaque;
+        blended.raster.blend = Some(BlendState::ALPHA);
+        let closing = ActorDrawSpan {
+            material: crate::actor::material::CLOSING_MASK,
+            ..blended
+        };
+        let spans = [
+            opaque,
+            ActorDrawSpan { page: 1, ..opaque },
+            blended,
+            ActorDrawSpan { page: 2, ..blended },
+            closing,
+            closing,
+        ];
+        let mut lookups = Vec::new();
+        let mut resolved = Vec::new();
+        for sorted_pass in [false, true] {
+            let mut last = None;
+            for (index, span) in spans.iter().enumerate() {
+                if sorted(span.material, &span.raster) == sorted_pass {
+                    resolved.push(variant(&mut last, span, || {
+                        lookups.push(index);
+                        (span.material == 0).then_some(index)
+                    }));
+                }
+            }
+        }
+        assert_eq!(lookups, [0, 2, 4]);
+        assert_eq!(resolved, [Some(0), Some(0), Some(2), Some(2), None, None]);
+        let mut last = None;
+        assert_eq!(variant(&mut last, &closing, || Some(7)), Some(7));
+        assert_eq!(variant(&mut last, &blended, || Some(8)), Some(8));
+        assert_eq!(variant(&mut last, &opaque, || Some(9)), Some(9));
+    }
+
+    #[test]
+    fn missing_pages_and_solid_only_runs_keep_the_actual_last_bindings() {
+        let mut page = None;
+        let mut pages = Vec::new();
+        let mut pipeline = None;
+        let mut pipelines = Vec::new();
+        let model = 1;
+        let solid = 2;
+        let runs: &[(u16, &[u32])] = &[
+            (9, &[model]),
+            (0, &[solid, model]),
+            (0, &[model]),
+            (1, &[solid]),
+            (9, &[model]),
+            (1, &[solid]),
+            (1, &[model]),
+            (0, &[model]),
+        ];
+        for &(next, draws) in runs {
+            if !bind_if_changed(&mut page, next, |first| {
+                if next == 9 {
+                    return false;
+                }
+                pages.push((next, first));
+                true
+            }) {
+                continue;
+            }
+            for &draw in draws {
+                bind_if_changed(&mut pipeline, draw, |_| {
+                    pipelines.push(draw);
+                    true
+                });
+            }
+        }
+        assert_eq!(pages, [(0, true), (1, false), (0, false)]);
+        assert_eq!(pipelines, [solid, model, solid, model]);
     }
 }
 
@@ -376,7 +572,11 @@ mod replaces_samples_tests {
             let cache = world.resource::<PipelineCache>();
             for span in &spans {
                 pipeline
-                    .prewarm_rasters(cache, (msaa, false), [(span.material, span.raster)])
+                    .prewarm_rasters(
+                        cache,
+                        (msaa, render_scene::SCENE_COLOR_FORMAT),
+                        [(span.material, span.raster)],
+                    )
                     .unwrap();
             }
         });
@@ -387,7 +587,14 @@ mod replaces_samples_tests {
         let replaces = |spans: &[ActorDrawSpan]| {
             opaque_spans_replace_samples(
                 spans,
-                |span| pipeline.draw_variant(msaa, false, span.material, span.raster),
+                |span| {
+                    pipeline.draw_variant(
+                        msaa,
+                        render_scene::SCENE_COLOR_FORMAT,
+                        span.material,
+                        span.raster,
+                    )
+                },
                 |id| crate::scene_target::clear::replaces_samples(cache, id),
             )
         };

@@ -177,14 +177,14 @@ pub(super) fn translate(
     };
     let Some(fragment) = out
         .stages
-        .iter()
+        .iter_mut()
         .find(|s| s.stage == StageKind::Fragment)
-        .and_then(|s| s.result.as_ref().ok())
+        .and_then(|s| s.result.as_mut().ok())
     else {
         fail(out, "geometry program needs a fragment stage".into());
         return;
     };
-    if let Err(message) = crate::reflect_link::supply_vertex_outputs(&mut vertex, fragment)
+    if let Err(message) = crate::reflect_link::link_varyings(&mut vertex, fragment)
         .and_then(|()| crate::reflect_link::validate(&[&vertex, fragment]))
     {
         fail(out, message);

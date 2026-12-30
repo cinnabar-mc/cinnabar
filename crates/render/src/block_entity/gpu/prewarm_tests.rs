@@ -7,11 +7,11 @@ fn first_block_selection_reuses_a_prewarmed_pipeline() {
     let cache = app.world().resource::<PipelineCache>();
     let mut pipeline = BlockEntityPipeline::from_world(&mut World::new());
     for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             let mut ids = Vec::new();
             let view = WarmView {
                 msaa,
-                hdr,
+                format,
                 shader_pack: false,
                 output: None,
             };
@@ -19,7 +19,7 @@ fn first_block_selection_reuses_a_prewarmed_pipeline() {
             let key = BlockEntityPipelineKey {
                 mode: PipelineMode::Outline,
                 msaa,
-                hdr,
+                format,
             };
             let outline = pipeline.variants.specialize(cache, key).unwrap();
             assert!(
@@ -42,7 +42,7 @@ fn block_entity_coverage_is_prewarmed_only_for_solid_cutouts() {
                 &cache,
                 WarmView {
                     msaa,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     shader_pack: false,
                     output: None,
                 },
@@ -64,7 +64,7 @@ fn block_entity_coverage_is_prewarmed_only_for_solid_cutouts() {
                     BlockEntityPipelineKey {
                         mode,
                         msaa,
-                        hdr: false,
+                        format: render_scene::SCENE_COLOR_FORMAT,
                     },
                 )
                 .unwrap();

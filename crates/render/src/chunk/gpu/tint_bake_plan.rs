@@ -8,12 +8,12 @@ pub(crate) const WORKGROUP_SIZE: u32 = 64;
 /// Bytes of one cache entry: gamma RGB bits and the valid flag.
 pub(crate) const ENTRY_BYTES: u64 = 16;
 /// Storage bindings of group 0, at the chunk layout's numbers: quads, origins, materials, biome
-/// records and biome tints. The biome query tables uniform follows.
-pub(crate) const SOURCE_STORAGE_BINDINGS: [u32; 5] = [1, 2, 3, 7, 8];
+/// records, biome tints, model templates and geometry. The biome query tables uniform follows.
+pub(crate) const SOURCE_STORAGE_BINDINGS: [u32; 7] = [1, 2, 3, 7, 8, 12, 13];
 /// Storage buffers in group 1: the jobs and the cache.
 const OUTPUT_STORAGE_BINDINGS: u32 = 2;
 
-/// One bake job: first packed quad, quad count, origin slot and padding.
+/// One bake job: first geometry slot, count, origin slot and model flag.
 pub(crate) type Job = [u32; 4];
 /// Jobs the first job buffer of a cache holds; it doubles when a bake needs more.
 pub(crate) const INITIAL_JOB_CAPACITY: u32 = 256;
@@ -133,13 +133,17 @@ pub(crate) fn job(quads: Range<u32>, metadata: u32, entries: u64) -> Option<Job>
     (start < end).then_some([start, end - start, metadata, 0])
 }
 
-/// Pieces of `job` that each span at most `limit` workgroups along `x`.
-pub(crate) fn split(job: Job, limit: u32) -> impl Iterator<Item = Job> {
-    let [start, count, metadata, _] = job;
-    let span = limit.max(1).saturating_mul(WORKGROUP_SIZE);
-    (0..count.div_ceil(span)).map(move |piece| {
-        let offset = piece * span;
-        [start + offset, (count - offset).min(span), metadata, 0]
+/// Each job occupies one workgroup. The dispatch limit bounds the number of jobs instead.
+pub(crate) fn split(job: Job) -> impl Iterator<Item = Job> {
+    let [start, count, metadata, model] = job;
+    (0..count.div_ceil(WORKGROUP_SIZE)).map(move |piece| {
+        let offset = piece * WORKGROUP_SIZE;
+        [
+            start + offset,
+            (count - offset).min(WORKGROUP_SIZE),
+            metadata,
+            model,
+        ]
     })
 }
 
@@ -148,17 +152,11 @@ pub(crate) fn reach(limit: u32) -> usize {
     (limit.max(1) as usize).saturating_mul(limit.max(1) as usize)
 }
 
-/// Workgroups covering planned `jobs`: `x` runs over a job's quads and `y + z * rows` selects
-/// the job; every axis stays within `limit`.
+/// The kernel indexes jobs along Y, spilling the linear list into Z only at the device limit.
 pub(crate) fn dispatch_size(jobs: &[Job], limit: u32) -> [u32; 3] {
-    let widest = jobs.iter().map(|job| job[1]).max().unwrap_or(0);
     let count = jobs.len() as u32;
-    let rows = count.min(limit.max(1));
-    [
-        widest.div_ceil(WORKGROUP_SIZE),
-        rows,
-        count.div_ceil(rows.max(1)),
-    ]
+    let layers = count.div_ceil(limit.max(1));
+    [1, count.div_ceil(layers.max(1)), layers]
 }
 
 /// Bakes planned `jobs` on `pass`, whose pipeline and groups are already set.
@@ -208,7 +206,11 @@ mod tests {
     #[test]
     fn kernel_admission_requires_compute_and_every_limit() {
         let compute = wgpu::DownlevelFlags::COMPUTE_SHADERS;
-        let limits = wgpu::Limits::default();
+        let limits = wgpu::Limits {
+            max_storage_buffers_per_shader_stage: SOURCE_STORAGE_BINDINGS.len() as u32
+                + OUTPUT_STORAGE_BINDINGS,
+            ..Default::default()
+        };
         assert!(kernel_supported(compute, &limits));
         assert!(!kernel_supported(wgpu::DownlevelFlags::empty(), &limits));
         for narrowed in [
@@ -221,7 +223,8 @@ mod tests {
                 ..limits.clone()
             },
             wgpu::Limits {
-                max_storage_buffers_per_shader_stage: 6,
+                max_storage_buffers_per_shader_stage: limits.max_storage_buffers_per_shader_stage
+                    - 1,
                 ..limits.clone()
             },
             wgpu::Limits {
@@ -243,24 +246,22 @@ mod tests {
 
     #[test]
     fn pieces_and_dispatches_stay_within_each_axis_limit() {
+        let jobs = split([0, 130, 7, 1])
+            .chain(split([200, 1, 3, 0]))
+            .collect::<Vec<_>>();
         assert_eq!(
-            split([0, 130, 7, 0], 65_535).collect::<Vec<_>>(),
-            [[0, 130, 7, 0]]
-        );
-        // Two workgroups per axis: 128-quad pieces, four jobs per dispatch.
-        assert_eq!(
-            split([0, 130, 7, 0], 2).collect::<Vec<_>>(),
-            [[0, 128, 7, 0], [128, 2, 7, 0]]
+            jobs,
+            [
+                [0, 64, 7, 1],
+                [64, 64, 7, 1],
+                [128, 2, 7, 1],
+                [200, 1, 3, 0]
+            ]
         );
         assert_eq!(reach(2), 4);
-        let jobs = [
-            [0, 128, 0, 0],
-            [128, 2, 0, 0],
-            [200, 1, 1, 0],
-            [300, 64, 2, 0],
-        ];
-        assert!(dispatch_size(&jobs, 2).iter().all(|&axis| axis <= 2));
-        assert_eq!(dispatch_size(&jobs[..3], 65_535), [2, 3, 1]);
+        assert_eq!(dispatch_size(&jobs, 2), [1, 2, 2]);
+        assert_eq!(dispatch_size(&jobs, 65_535), [1, 4, 1]);
+        assert_eq!(dispatch_size(&[], 2), [1, 0, 0]);
     }
 
     #[test]

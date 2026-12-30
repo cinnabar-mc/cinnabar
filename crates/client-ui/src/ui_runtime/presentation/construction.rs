@@ -81,6 +81,7 @@ impl UiPresentationRuntime {
                 debug_overlay: debug_overlay::OverlayCache::default(),
             },
             gui_scale_preference: None,
+            gui_scale_modifier: ui::GuiScaleModifier::default(),
             safe_area: SafeArea::ZERO,
             hud: HudPresentation {
                 hud_textures,
@@ -93,6 +94,8 @@ impl UiPresentationRuntime {
                 inventory_preparation_revision: Default::default(),
                 hud_cache: Default::default(),
                 hud_painted: [false; 2],
+                toast_animation: None,
+                modal_animation: None,
                 hud_renderers: Default::default(),
                 hud_vignette: Default::default(),
                 label_metrics: None,
@@ -102,8 +105,10 @@ impl UiPresentationRuntime {
             nametags: NametagPresentation {
                 nametag_anchors: Vec::new(),
                 nametag_local_actor: None,
+                published_style: None,
                 nametag_atlas: nametag_atlas::NametagAtlas::default(),
                 nametag_bounds: Default::default(),
+                quads: Default::default(),
                 primitive_text: primitive_shapes::PrimitiveTextRasterizer::default(),
             },
             preview: PlayerPreviewState {
@@ -123,6 +128,7 @@ impl UiPresentationRuntime {
                 equipment_catalog: None,
                 preview_equipment_selection: Default::default(),
                 player_preview_pixels: None,
+                preview_canvas: None,
                 preview_dirty: false,
                 player_preview_icon: None,
             },

@@ -11,6 +11,14 @@ prep_kit_list="$repo_root/packaging/common/prep-kit-files.txt"
 prep_kit_hint='regenerate it with cargo run -p asset-compiler --bin assetc -- kit-files'
 
 runtime_binary_list="$repo_root/packaging/common/runtime-binaries.txt"
+protocol_notices=(LICENSE-MIT NOTICE)
+
+# Select the vendored codec from the source being packaged.
+protocol_crate() {
+    local codec
+    codec="$(sed -n 's/^[[:space:]]*"codec_crate"[[:space:]]*:[[:space:]]*"\([a-zA-Z0-9_-]*\)".*/\1/p' "$repo_root/assets/bedrock-target.json")"
+    printf '%s\n' "${codec:?invalid or missing codec_crate in assets/bedrock-target.json}"
+}
 
 # runtime_binaries: executable basenames shared by builders, signing and payload checks.
 runtime_binaries() {
@@ -50,40 +58,53 @@ prep_kit_files() {
     tr -d '\r' < "$prep_kit_list"
 }
 
-# stage_prep_kit <kit_dir> <assetc_binary>: the compiler plus each listed file at its checkout path.
+# stage_prep_kit <kit_dir> [assetc_binary]: each listed file at its checkout path, plus the compiler
+# unless the app links it, as on iOS.
 stage_prep_kit() {
-    local kit="$1" assetc="$2" file
+    local kit="$1" assetc="${2:-}" file target
     require_file "$prep_kit_list" "$prep_kit_hint"
     rm -rf "$kit"
-    mkdir -p "$kit/bin"
-    install -m 0755 "$assetc" "$kit/bin/$(basename "$assetc")"
+    if [[ -n "$assetc" ]]; then
+        mkdir -p "$kit/bin"
+        install -m 0755 "$assetc" "$kit/bin/$(basename "$assetc")"
+    fi
     while IFS= read -r file; do
-        mkdir -p "$kit/$(dirname -- "$file")"
-        install -m 0644 "$repo_root/$file" "$kit/$file"
+        target="$kit/$file"
+        [[ -d "${target%/*}" ]] || mkdir -p "${target%/*}"
+        install -m 0644 "$repo_root/$file" "$target"
     done < <(prep_kit_files)
 }
 
 # stage_shared_resources <resource_root>: physics registry, notices, licenses and UI font, the
-# resources every platform ships, including those that cannot run the prep kit.
+# resources every platform ships.
 stage_shared_resources() {
-    local resources="$1"
+    local resources="$1" codec file
     mkdir -p "$resources/assets"
     install -m 0644 "$repo_root/crates/assets/data/block-physics-v2259.bin" "$resources/assets/block-physics-v2259.bin"
     install -m 0644 "$repo_root/THIRD_PARTY_NOTICES.md" "$resources/assets/THIRD_PARTY_NOTICES.md"
     mkdir -p "$resources/licenses"
     install -m 0644 "$repo_root/LICENSE" "$resources/licenses/Cinnabar-LICENSE.md"
     cp "$repo_root"/assets/licenses/* "$resources/licenses/"
-    local font
+    codec="$(protocol_crate)"
+    mkdir -p "$resources/licenses/$codec"
+    for file in "${protocol_notices[@]}"; do
+        install -m 0644 "$repo_root/crates/protocol/vendor/$codec/$file" "$resources/licenses/$codec/$file"
+    done
+    local font license
     font="$(ui_font_path)"
     require_file "$font" 'restore the bundled Cinnangles Sans source'
+    license="$(sed -n 's/^[[:space:]]*"license_file"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$repo_root/assets/cinnangles-sans-source.json")"
+    if [[ -n "$license" ]]; then
+        require_file "$resources/licenses/$license" 'restore the bundled font license'
+    fi
     install -d "$resources/fonts"
     install -m 0644 "$font" "$resources/fonts/${font##*/}"
 }
 
-# stage_resources <resource_root> <assetc_binary>: the shared resources plus the prep kit.
+# stage_resources <resource_root> [assetc_binary]: the shared resources plus the prep kit.
 stage_resources() {
     stage_shared_resources "$1"
-    stage_prep_kit "$1/prep-kit" "$2"
+    stage_prep_kit "$1/prep-kit" "${2:-}"
 }
 
 # ui_font_path: the bundled Cinnangles Sans source; first-run draws with it.
@@ -96,11 +117,13 @@ ui_font_path() {
 # resource_manifest <macos|linux|windows>: every file stage_resources (or build-installer.ps1)
 # writes under the resource root, one relative path per line. Optional endpoint files excluded.
 resource_manifest() {
-    local platform="$1" exe='' file
+    local platform="$1" exe='' file codec
     [[ "$platform" != windows ]] || exe=.exe
     file="$(ui_font_path)"
     printf '%s\n' licenses/Cinnabar-LICENSE.md assets/block-physics-v2259.bin assets/THIRD_PARTY_NOTICES.md "fonts/${file##*/}" "prep-kit/bin/assetc$exe"
     for file in "$repo_root"/assets/licenses/*; do printf 'licenses/%s\n' "${file##*/}"; done
+    codec="$(protocol_crate)"
+    for file in "${protocol_notices[@]}"; do printf 'licenses/%s/%s\n' "$codec" "$file"; done
     prep_kit_files | sed 's|^|prep-kit/|'
 }
 

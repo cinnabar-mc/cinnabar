@@ -1,5 +1,5 @@
 //! Draws camera effects after first-person geometry and before the JSON-UI HUD.
-use crate::queue_writes::ProfiledQueue as _;
+use crate::upload_staging::FrameUploads;
 use bevy::prelude::IntoScheduleConfigs;
 use bevy::render::render_phase::AddRenderCommand;
 use bevy::{
@@ -151,6 +151,7 @@ fn texture_array(
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8UnormSrgb,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
         TextureDataOrder::LayerMajor,
@@ -218,20 +219,20 @@ fn prepare_overlay(
     scene: Res<ScreenOverlayScene>,
     assets: Option<Res<ChunkTextureAssets>>,
     clock: Option<Res<ChunkAnimationClock>>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: FrameUploads,
     mut gpu: ResMut<OverlayGpu>,
 ) {
+    let (device, queue) = (&*uploads.device, &*uploads.queue);
     if gpu.textures_revision != Some(scene.textures_revision) {
         let (texture, view) = match &scene.textures {
             Some(textures) => texture_array(
-                &device,
-                &queue,
+                device,
+                queue,
                 SCREEN_OVERLAY_TEXTURE_SIDE,
                 2,
                 &textures.layer_major(),
             ),
-            None => texture_array(&device, &queue, 1, 2, &[255; 8]),
+            None => texture_array(device, queue, 1, 2, &[255; 8]),
         };
         gpu._texture = texture;
         gpu.texture_view = view;
@@ -245,15 +246,15 @@ fn prepare_overlay(
             .is_some_and(|fire| fire.frames <= device.limits().max_texture_array_layers);
         let (texture, view) = match &scene.fire {
             Some(fire) if gpu.fire_present => {
-                texture_array(&device, &queue, fire.side, fire.frames, &fire.pixels)
+                texture_array(device, queue, fire.side, fire.frames, &fire.pixels)
             }
             Some(_) => {
                 warn!(
                     "camera fire animation exceeds this adapter's texture layer limit; skipping effect"
                 );
-                texture_array(&device, &queue, 1, 1, &[0; 4])
+                texture_array(device, queue, 1, 1, &[0; 4])
             }
-            None => texture_array(&device, &queue, 1, 1, &[0; 4]),
+            None => texture_array(device, queue, 1, 1, &[0; 4]),
         };
         gpu._fire_texture = texture;
         gpu.fire_view = view;
@@ -267,11 +268,11 @@ fn prepare_overlay(
             .and_then(|assets| PortalTexture::from_assets(assets.assets()))
             .filter(|portal| portal.layer_count() <= device.limits().max_texture_array_layers);
         let (texture, view) = portal.as_ref().map_or_else(
-            || texture_array(&device, &queue, 1, 1, &[0; 4]),
+            || texture_array(device, queue, 1, 1, &[0; 4]),
             |portal| {
                 texture_array(
-                    &device,
-                    &queue,
+                    device,
+                    queue,
                     portal.side,
                     portal.layer_count(),
                     &portal.pixels,
@@ -285,7 +286,9 @@ fn prepare_overlay(
         gpu.bind_group = None;
     }
     let count = scene.layers.len().min(MAX_SCREEN_OVERLAY_LAYERS);
-    gpu.layer_count = count as u32;
+    if gpu.layer_count != count as u32 {
+        gpu.layer_count = count as u32;
+    }
     if count == 0 {
         return;
     }
@@ -344,7 +347,7 @@ fn prepare_overlay(
             0.0,
         ];
     }
-    queue.profiled_write_buffer(&gpu.uniform, 0, bytemuck::bytes_of(&uniform));
+    uploads.write(&gpu.uniform, 0, bytemuck::bytes_of(&uniform));
 }
 
 struct OverlayPipelineSpecializer;
@@ -458,7 +461,7 @@ impl FromWorld for OverlayPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct OverlayPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     after_hand: bool,
 }
 
@@ -481,11 +484,7 @@ impl Specializer<RenderPipeline> for OverlayPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -496,7 +495,7 @@ fn prepare_bind_group(
     pipeline: Res<OverlayPipeline>,
     mut gpu: ResMut<OverlayGpu>,
 ) {
-    if gpu.bind_group.is_some() {
+    if gpu.layer_count == 0 || gpu.bind_group.is_some() {
         return;
     }
     gpu.bind_group = Some(device.create_bind_group(
@@ -554,12 +553,14 @@ fn queue_overlay(
     draw_functions: Res<DrawFunctions<Transparent3d>>,
     views: Query<OverlayQueueView>,
 ) {
-    gpu.view_pipelines.clear();
+    if !gpu.view_pipelines.is_empty() {
+        gpu.view_pipelines.clear();
+    }
     if scene.layers.is_empty() {
         return;
     }
     let draw_function = draw_functions.read().id::<DrawOverlayCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa, pack_view) in &views {
+    for (view_entity, main_entity, view, _, msaa, pack_view) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -567,7 +568,7 @@ fn queue_overlay(
             &pipeline_cache,
             OverlayPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
                 after_hand: ui.is_some() || (pack_view),
             },
         ) else {
@@ -609,10 +610,7 @@ pub(crate) fn draw_before_hud(
     {
         return;
     }
-    let (Some(gpu), Some(cache)) = (
-        world.get_resource::<OverlayGpu>(),
-        world.get_resource::<PipelineCache>(),
-    ) else {
+    let Some(gpu) = world.get_resource::<OverlayGpu>() else {
         return;
     };
     if gpu.layer_count == 0 {
@@ -620,9 +618,11 @@ pub(crate) fn draw_before_hud(
     }
     let (Some(binding), Some(pipeline)) = (
         &gpu.bind_group,
-        gpu.view_pipelines
-            .get(&view)
-            .and_then(|id| cache.get_render_pipeline(*id)),
+        gpu.view_pipelines.get(&view).and_then(|id| {
+            world
+                .get_resource::<PipelineCache>()?
+                .get_render_pipeline(*id)
+        }),
     ) else {
         return;
     };
@@ -732,7 +732,7 @@ mod tests {
                 cache,
                 OverlayPipelineKey {
                     msaa: Msaa::Sample4,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     after_hand: true,
                 },
             )
@@ -756,6 +756,49 @@ mod review_tests {
     use super::*;
     use crate::queue_review_support as fixture;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// A hidden overlay keeps valid bindings but never creates one or stages a uniform.
+    #[test]
+    fn overlay_uploads_and_bindings_follow_visibility_and_texture_changes() {
+        use crate::upload_staging::BufferUploadStaging;
+        let (mut app, _) = fixture::app();
+        app.init_resource::<ScreenOverlayScene>()
+            .init_resource::<OverlayPipeline>();
+        let world = app.world_mut();
+        let staging = BufferUploadStaging::new(world.resource::<RenderDevice>());
+        world.insert_resource(staging);
+        world.run_system_once(init_gpu).unwrap();
+        let frame = |world: &mut World, visible: bool| {
+            let layer = render_scene::ScreenOverlayLayer {
+                kind: render_scene::ScreenOverlayKind::Flat,
+                rgb: [1.0; 3],
+                alpha: 1.0,
+            };
+            world
+                .resource_mut::<ScreenOverlayScene>()
+                .set_layers(visible.then_some(layer), 0.0);
+            let before = world.resource::<BufferUploadStaging>().stats();
+            world.run_system_once(prepare_overlay).unwrap();
+            world.run_system_once(prepare_bind_group).unwrap();
+            let after = world.resource::<BufferUploadStaging>().stats();
+            assert_eq!(
+                after.staged_bytes - before.staged_bytes,
+                u64::from(visible) * UNIFORM_BYTES as u64
+            );
+            assert_eq!(after.fallback_writes, 0);
+            let gpu = world.resource::<OverlayGpu>();
+            assert_eq!(gpu.layer_count, u32::from(visible));
+            gpu.bind_group.as_ref().map(|group| group.id())
+        };
+        assert_eq!(frame(world, false), None);
+        let first = frame(world, true).unwrap();
+        assert_eq!(frame(world, false), Some(first));
+        assert_eq!(frame(world, true), Some(first));
+        world.resource_mut::<ScreenOverlayScene>().textures_revision += 1;
+        assert_eq!(frame(world, false), None);
+        assert_ne!(frame(world, true).unwrap(), first);
+    }
+
     #[test]
     fn review_render_overlay_queue_uses_current_layers() {
         let (mut app, view) = fixture::app();
@@ -797,7 +840,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for OverlayPipeline {
                 cache,
                 OverlayPipelineKey {
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                     after_hand,
                 },
             )?);

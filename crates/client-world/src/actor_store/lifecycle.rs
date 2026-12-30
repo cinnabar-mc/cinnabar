@@ -103,6 +103,7 @@ impl ActorStore {
                 retained_player_skin_bytes: 0,
                 players: HashMap::new(),
                 unlisted_players: HashMap::new(),
+                portraits: Default::default(),
                 ready_appearances: Default::default(),
             },
             skips: IngestSkips {
@@ -128,6 +129,7 @@ impl ActorStore {
                 tick_links: Default::default(),
                 max_actor_links: max_actors.min(MAX_TRACKED_ACTOR_LINKS),
                 local_vehicle: Default::default(),
+                drawn_mount: Default::default(),
                 seat_bindings: HashMap::new(),
                 seat_bases: HashMap::new(),
                 scratch: Default::default(),
@@ -262,8 +264,8 @@ impl ActorStore {
         self.animation.start_swing(runtime_id, ticks, ticks);
     }
 
-    /// Retains a remote actor's swing-length effects until the server removes them; the local
-    /// player's come from its own feed.
+    /// Retains a remote actor's swing and movement effects until the server removes them; the
+    /// local player's come from its own feed.
     pub(crate) fn apply_effect(&mut self, event: &protocol::ActorEffectEvent) {
         if event.dimension != self.dimension
             || self.remote_state_excluded_runtime_id == Some(event.actor_runtime_id)
@@ -281,6 +283,18 @@ impl ActorStore {
             protocol::ActorEffectAction::Unknown(_) => return,
         };
         actor.status.swing_effects.apply(event.effect_id, amplifier);
+        actor
+            .status
+            .movement_effects
+            .apply(event.effect_id, amplifier);
+        if let Some((speed, effect)) = actor
+            .status
+            .movement_speed
+            .as_mut()
+            .zip(crate::SpeedEffect::from_effect_id(event.effect_id))
+        {
+            speed.apply_speed_effect(effect, event.action, event.amplifier);
+        }
     }
 
     pub(crate) fn reset_java_equip(&mut self, runtime_id: u64) {
@@ -308,8 +322,11 @@ impl ActorStore {
         self.local_feed.local_view_dirty |=
             self.hands.local_equipment_count != feed.equipment_count;
         self.hands.local_equipment_count = feed.equipment_count;
-        self.local_feed.local_view_dirty |= self.hands.local_slot_ids != feed.slot_network_ids;
-        self.hands.local_slot_ids = feed.slot_network_ids;
+        if self.hands.local_slot_ids != feed.slot_network_ids {
+            self.local_feed.local_view_dirty = true;
+            self.hands.local_slot_ids = feed.slot_network_ids;
+            self.hands.local_slot_items = None;
+        }
         self.hands.local_held_network_ids = feed.held_network_ids;
         self.hands.local_main_metadata = feed.main_hand_metadata;
         self.hands.local_held_variants = feed.held_variants;
@@ -352,6 +369,8 @@ impl ActorStore {
             } = &mut actor.kind
                 && *current_uuid != uuid
             {
+                self.roster.ready_appearances.changed(*current_uuid);
+                self.roster.ready_appearances.changed(uuid);
                 *current_uuid = uuid;
                 *current_username = std::sync::Arc::clone(&username);
                 changed = true;
@@ -423,6 +442,7 @@ impl ActorStore {
         self.unique_to_runtime.insert(unique_id, runtime_id);
         self.effect_members.update(&mut actor);
         self.bind_actor_seat(&actor);
+        self.roster.ready_appearances.changed(uuid);
         self.actors.insert(runtime_id, actor);
         self.apply_pending_local_health(runtime_id);
         self.apply_pending_local_death(runtime_id);
@@ -513,6 +533,7 @@ impl ActorStore {
         self.dimension = dimension;
         self.latest_sequence = 0;
         self.facts.custom_actor_facts.clear();
+        self.facts.property_registry = Default::default();
         self.skips.actor_identifier_skips = 0;
         self.skips.player_game_mode_skips = 0;
         self.facts.world_default_game_mode = None;
@@ -526,13 +547,14 @@ impl ActorStore {
         self.clear_links();
         self.roster.players.clear();
         self.roster.unlisted_players.clear();
+        self.roster.portraits = Default::default();
         self.synthetic.synthetic_local_uuid = None;
         self.synthetic.synthetic_local_skin = None;
         self.synthetic.local_skin_fingerprints.clear();
         self.synthetic.synthetic_local_skin_pending = false;
         self.roster.retained_player_skin_bytes = 0;
         self.animation.clear();
-        self.roster.ready_appearances = Default::default();
+        self.roster.ready_appearances.clear();
         self.items.clear();
         self.actions_this_tick = 0;
         self.local_feed.local_server_swings.clear();
@@ -569,8 +591,8 @@ impl ActorStore {
                 hurt_time: actor.status.hurt_time,
             })
             .or_else(|| self.vitals.pending_local_damage.take());
+        self.carry_local_authority();
         self.actors.clear();
-        self.replace_local_actor_lifetime(sequence);
         self.riding.seat_bindings.clear();
         self.effect_members = Default::default();
         self.unique_to_runtime.clear();
@@ -585,7 +607,7 @@ impl ActorStore {
         self.synthetic.synthetic_local_skin_pending = false;
         self.prune_unlisted_players();
         self.animation.clear();
-        self.roster.ready_appearances = Default::default();
+        self.roster.ready_appearances.clear();
         self.items.clear_actor_state();
         self.actions_this_tick = 0;
         self.notices.status_notices.clear();
@@ -647,10 +669,13 @@ impl ActorStore {
                 let Some(actor) = self.actors.get_mut(&update.runtime_id) else {
                     if self.remote_state_excluded_runtime_id == Some(update.runtime_id) {
                         self.merge_pending_local_death(&update.metadata);
-                        self.update_unspawned_local_actor(update.runtime_id, |actor, budget| {
-                            actor.apply_metadata(&update.metadata, sequence, budget);
-                            actor.apply_properties(&update.properties);
-                        });
+                        self.update_unspawned_local_actor(
+                            update.runtime_id,
+                            |actor, budget, registry| {
+                                actor.apply_metadata(&update.metadata, sequence, budget);
+                                actor.apply_properties(registry, &update.properties);
+                            },
+                        );
                     }
                     return ActorApplyResult::MissingActor;
                 };
@@ -662,7 +687,7 @@ impl ActorStore {
                 actor.metadata_revision = sequence;
                 let rejected =
                     actor.apply_metadata(&update.metadata, sequence, &mut self.hitbox_budget)
-                        | actor.apply_properties(&update.properties);
+                        | actor.apply_properties(&self.facts.property_registry, &update.properties);
                 self.effect_members.update(actor);
                 if incompatible {
                     self.animation.mark_reset(update.runtime_id);
@@ -676,12 +701,24 @@ impl ActorStore {
             ActorEvent::Attributes(update) => {
                 self.retain_unspawned_local_health(update.runtime_id, &update.attributes);
                 let Some(actor) = self.actors.get_mut(&update.runtime_id) else {
-                    self.update_unspawned_local_actor(update.runtime_id, |actor, _| {
+                    self.update_unspawned_local_actor(update.runtime_id, |actor, _, _| {
                         actor.apply_attributes(&update.attributes);
                         actor.sync_status_from_health();
                     });
                     return ActorApplyResult::MissingActor;
                 };
+                if self.local_unique_id != Some(actor.unique_id)
+                    && let Some(health) = update
+                        .attributes
+                        .iter()
+                        .find(|a| a.name.as_ref() == Attribute::Health.wire_name())
+                    && let Some(old) = actor.attributes.get(Attribute::Health.wire_name())
+                    && old.current.is_finite()
+                    && health.current.is_finite()
+                    && health.current < old.current
+                {
+                    actor.status.damage.previous_health = old.current.ceil();
+                }
                 let rejected = actor.apply_attributes(&update.attributes);
                 actor.sync_status_from_health();
                 if rejected {
@@ -825,6 +862,9 @@ impl ActorStore {
         self.animation.set_pack(assets);
         // Cinnabar live reload also rebinds actors already present in the world.
         for actor in self.actors.values() {
+            if let ActorKind::Player { uuid, .. } = &actor.kind {
+                self.roster.ready_appearances.changed(*uuid);
+            }
             self.animation
                 .insert(self.session_id, self.dimension, actor);
         }

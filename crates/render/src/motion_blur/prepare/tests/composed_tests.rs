@@ -7,7 +7,10 @@ use crate::render_test_support::scene_raster::{
 };
 use bevy::{
     anti_alias::smaa::Smaa,
-    render::{Render, RenderApp, RenderSystems},
+    render::{
+        Render, RenderApp, RenderSystems,
+        renderer::{RenderDevice, RenderQueue},
+    },
 };
 
 #[derive(Resource)]
@@ -18,33 +21,20 @@ struct StationaryCoverage {
 
 /// Supplies zero actor velocity over the exact opaque silhouette to the real exposure node.
 fn stationary_motion_bindings(
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     pipeline: Res<BlurPipeline>,
     coverage: Res<StationaryCoverage>,
     mut views: Query<(&mut BlurView, &ViewTarget, &ViewDepthStencilTexture)>,
 ) {
+    let device = &*uploads.device;
     for (mut state, target, depth) in &mut views {
         let Some(mut uniform) = state.last_uniform else {
             continue;
         };
         uniform.strength.z = if coverage.enabled { 1.0 } else { 0.0 };
-        queue.write_buffer(&state.uniform, 0, bytemuck::bytes_of(&uniform));
+        uploads.write(&state.uniform, 0, bytemuck::bytes_of(&uniform));
         state.last_uniform = Some(uniform);
-        let uniform_buffer = state.uniform.clone();
-        super::super::super::resolve::ResolvedInputs::prepare(
-            &mut state.resolved,
-            &device,
-            &cache,
-            pipeline.resolve_layout(1),
-            &uniform_buffer,
-            (crate::scene_sampling::view_depth(depth), &coverage.view),
-            target.main_texture().size(),
-        );
-        let Some(resolved) = &state.resolved else {
-            continue;
-        };
         let Some(footprint) = &state.footprint else {
             continue;
         };
@@ -54,7 +44,7 @@ fn stationary_motion_bindings(
             [target.main_texture_view(), target.main_texture_other_view()].map(|source| {
                 let binding = device.create_bind_group(
                     "stationary actor composed fixture",
-                    &cache.get_bind_group_layout(pipeline.layout()),
+                    &cache.get_bind_group_layout(pipeline.layout(1)),
                     &[
                         BindGroupEntry {
                             binding: 0,
@@ -74,11 +64,11 @@ fn stationary_motion_bindings(
                         },
                         BindGroupEntry {
                             binding: 6,
-                            resource: BindingResource::TextureView(&resolved.motion),
+                            resource: BindingResource::TextureView(motion),
                         },
                         BindGroupEntry {
                             binding: 7,
-                            resource: BindingResource::TextureView(&resolved.depth),
+                            resource: BindingResource::TextureView(depth),
                         },
                     ],
                 );
@@ -133,6 +123,7 @@ fn camera_followed_diagonal_actor_keeps_smaa_edges_sharp_with_exposure() {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba32Float,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let mut texels = Vec::new();

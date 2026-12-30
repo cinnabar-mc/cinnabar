@@ -197,6 +197,8 @@ impl BlobCacheResolver {
             .collect::<HashSet<_>>();
         let mut pinned = HashSet::new();
         let mut retained = Vec::new();
+        // All parts of one reply share its first sequence, encoded above the zero sentinel.
+        let cache_reply_id = self.next_ready_sequence.saturating_add(1);
         for (packet, columns) in split_by_column(packet, columns) {
             let (hashes, unique_hashes) = whole_hashes.take().unwrap_or_else(|| {
                 let hashes = packet.referenced_blob_hashes();
@@ -228,7 +230,7 @@ impl BlobCacheResolver {
                 .max(raw_packet_bytes.unwrap_or(0))
                 .checked_add(hash_bytes)
                 .ok_or(BlobCacheError::ByteCountOverflow)?;
-            let admission = cached_sub_chunk_admission(&packet);
+            let admission = cached_sub_chunk_admission(&packet, cache_reply_id);
             let sequence = self.take_ready_sequence()?;
             if matches!(packet, PendingPacket::SubChunk(_)) {
                 self.retryable_pending.insert(sequence);
@@ -252,10 +254,12 @@ impl BlobCacheResolver {
             self.pending_accounted_bytes += accounted_bytes;
             self.retained_column_slots += columns.len();
             self.pending_order.insert(sequence);
+            self.index_columns(sequence, &columns);
             self.pending.insert(
                 sequence,
                 PendingTransaction {
                     packet,
+                    cache_reply_id: admission.as_ref().map_or(0, |part| part.cache_reply_id),
                     hashes,
                     unique_hashes,
                     owned_hashes,

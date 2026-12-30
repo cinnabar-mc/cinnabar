@@ -37,13 +37,15 @@ pub use crafting::{
 pub use crafting_authority::CraftingPreview;
 pub use furnace_recipes::{FurnaceRecipeIter, FurnaceRecipes};
 pub use grindstone::{GrindstoneItem, GrindstoneOutcome, evaluate_grindstone};
-pub use ingress::{InventoryAuthorityEvent, InventoryIngressError, SequencedInventoryEvent};
+pub use ingress::{
+    AppliedInventoryEvent, InventoryAuthorityEvent, InventoryIngressError, SequencedInventoryEvent,
+};
 pub use inventory_ledger::{PlayerInventoryLedger, PlayerInventorySlot};
 pub use inventory_router::{
     EquipmentRoute, EquipmentRouteResult, InventoryEquipmentRouter, InventoryRouterError,
 };
 pub use matching::{ManualCraftCell, ManualCraftMatch, ManualCraftPreview, match_manual_grid};
-pub use screen_recipes::BookRecipe;
+pub use screen_recipes::{BookRecipe, CartographyMode, CartographyPlan};
 pub use selection::{SelectedStackSnapshot, SequencedLocalEquipment};
 pub use session::{InventorySession, MAX_PENDING_INVENTORY_EVENTS};
 

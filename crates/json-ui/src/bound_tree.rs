@@ -29,6 +29,24 @@ impl BoundTree {
         }
     }
 
+    /// Applies a binder update while keeping the measurement cache paired with this tree.
+    pub(crate) fn rebind(
+        &mut self,
+        root: &Arc<ResolvedControl>,
+        data: &Arc<crate::DataSource>,
+        library: &dyn crate::ControlLibrary,
+        state: &mut crate::BindState,
+    ) {
+        crate::rebind(
+            root,
+            data,
+            library,
+            state,
+            &mut self.tree,
+            &mut self.measures,
+        );
+    }
+
     pub fn control(&self) -> &ResolvedControl {
         &self.tree
     }

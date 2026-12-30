@@ -96,15 +96,39 @@ pub(crate) fn sample_candidate_scale<'a>(
     actor_is_render_candidate(actor, partial_tick, view).then(|| sample(rig))
 }
 
-/// The base model's box joined with every persona layer's; `None` when a layer authors no box.
+/// Checks the body and its controller models before sampling a pose.
+pub fn rig_may_be_visible(
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
+    partial_tick: f32,
+    view: Option<render_model::ActorCullView>,
+    frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
+    occluded: impl FnMut([f32; 3], [f32; 3]) -> bool,
+) -> bool {
+    super::rig_with_equipment_may_be_visible(rig, actor, partial_tick, view, frame, false, occluded)
+}
+
+/// A default frustum box cannot prove terrain coverage. A known union can, even for an empty base.
 pub(super) fn layered_culling_bounds(
     rig: &actor_animation::ActorRigSnapshot<'_>,
-) -> Option<assets::SkinGeometryBounds> {
-    rig.skin_layers
-        .iter()
-        .try_fold(rig.culling_bounds(), |bounds, layer| {
-            Some(bounds.union(layer.geometry.visible_bounds?))
-        })
+    actor: &client_world::ActorSnapshot,
+    frame: Option<&actor_animation::ActorRenderFrame<'_>>,
+) -> Option<(assets::SkinGeometryBounds, bool)> {
+    let (bounds, measured) = if rig_may_replace_geometry(rig, frame) {
+        let mut union = frame?.body_geometry_bounds(rig.actor.runtime_id)?;
+        // A runtime skin can draw beside every controller model, including the base.
+        if matches!(actor.kind, protocol::ActorKind::Player { .. }) || rig.skin_geometry.is_some() {
+            union = union.union(rig.visible_bounds()?);
+        }
+        (union, true)
+    } else {
+        let authored = rig.visible_bounds();
+        (authored.unwrap_or_default(), authored.is_some())
+    };
+    let bounds = rig.skin_layers.iter().try_fold(bounds, |bounds, layer| {
+        Some(bounds.union(layer.geometry.visible_bounds?))
+    })?;
+    Some((bounds, measured))
 }
 
 /// Reads cached geometry choices without evaluating controllers or spending their frame budget.

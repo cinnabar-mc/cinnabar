@@ -2,6 +2,7 @@
 
 mod buffers;
 pub(in crate::chunk) mod commands;
+pub(in crate::chunk) mod contacts;
 mod descriptors;
 mod prepare;
 pub(in crate::chunk) mod sources;
@@ -19,6 +20,13 @@ use buffers::UnitPage;
 use sources::UnitSources;
 
 use commands::DrawTerrainUnits;
+
+// Keep the original four stream IDs shared with the legacy and GPU-culling paths.
+pub(in crate::chunk) const MODEL_CUTOUT: usize = 2;
+pub(in crate::chunk) const LIQUID: usize = 3;
+pub(in crate::chunk) const MODEL_SOLID: usize = 4;
+pub(in crate::chunk) const OPAQUE_ORDER: [usize; 4] = [0, 1, MODEL_SOLID, MODEL_CUTOUT];
+pub(in crate::chunk) const STREAM_COUNT: usize = OPAQUE_ORDER.len() + 1;
 
 /// Ordinary indexed unit draws require one storage slot instead of the vertex-offset buffer.
 pub(in crate::chunk) fn supported(mode: ChunkDrawMode, limits: &wgpu::Limits) -> bool {
@@ -65,8 +73,8 @@ struct UnitStream {
     fallback: Vec<VisibleTerrainUnit>,
     pages: Vec<UnitPage>,
     padded_quads: u64,
-    /// Solid and cutout sections nearest first, and the eye block they were ordered for. A frame
-    /// that does not use the order clears `near_eye`, so source changes it missed rebuild it.
+    /// Solid, cutout and model sections nearest first. Clearing `near_eye` when unused
+    /// forces a rebuild after any missed source changes.
     near: Vec<Entity>,
     near_eye: Option<[i64; 3]>,
 }
@@ -84,11 +92,12 @@ impl UnitStream {
 
 struct UnitView {
     sources: Arc<UnitSources>,
-    stale: bool,
+    stale: [bool; STREAM_COUNT],
     queued: bool,
     camera: Option<[f64; 3]>,
     facing: Option<[(f64, bool); 3]>,
-    streams: [UnitStream; 4],
+    octant_cell: Option<[i64; 3]>,
+    streams: [UnitStream; STREAM_COUNT],
     occluders: UnitStream,
 }
 
@@ -106,7 +115,7 @@ impl TerrainUnitBatches {
     /// Rewrites retained pages from CPU descriptors after a failed terrain publication.
     pub(in crate::chunk) fn invalidate_publication(&mut self) {
         for view in self.views.values_mut() {
-            view.stale = true;
+            view.stale.fill(true);
             for page in view
                 .streams
                 .iter_mut()
@@ -128,11 +137,12 @@ impl TerrainUnitBatches {
         bits: Option<&wgpu::Buffer>,
     ) {
         if let Some(view) = self.views.get(&entity) {
-            for page in view.streams.iter().flat_map(|s| &s.pages) {
-                if let Some(bindings) = &page.masks {
-                    kernel.encode(device, encoder, bindings, bits.is_some(), page.count);
-                }
-            }
+            let pages = view
+                .streams
+                .iter()
+                .flat_map(|s| &s.pages)
+                .filter_map(|page| Some((page.masks.as_ref()?, page.count)));
+            kernel.encode_pages(device, encoder, bits.is_some(), pages);
         }
     }
 
@@ -154,14 +164,30 @@ impl TerrainUnitBatches {
     ) {
         let view = self.views.entry(entity).or_insert_with(|| UnitView {
             sources: sources.clone(),
-            stale: true,
+            stale: [true; STREAM_COUNT],
             queued: false,
             camera,
             facing: None,
+            octant_cell: None,
             streams: default(),
             occluders: default(),
         });
-        view.stale |= !Arc::ptr_eq(&view.sources, &sources);
+        if !Arc::ptr_eq(&view.sources, &sources) {
+            for (stream, stale) in view.stale.iter_mut().enumerate() {
+                let old = &view.sources.streams[stream];
+                let next = &sources.streams[stream];
+                // An allocation rewrite alone does not change front-to-back order.
+                let reordered = old.len() != next.len()
+                    || old.iter().zip(next).any(|(a, b)| {
+                        *stale |= !Arc::ptr_eq(a, b);
+                        a.entity != b.entity || a.key != b.key
+                    });
+                if reordered {
+                    *stale = true;
+                    view.streams[stream].near_eye = None;
+                }
+            }
+        }
         view.sources = sources;
         view.camera = camera;
         view.queued = true;
@@ -185,7 +211,8 @@ pub(in crate::chunk) fn install(render_app: &mut SubApp) {
         .add_render_command::<Opaque3d, DrawTerrainUnits<0>>()
         .add_render_command::<Opaque3d, commands::DrawTerrainOccluders>()
         .add_render_command::<Opaque3d, DrawTerrainUnits<1>>()
-        .add_render_command::<Opaque3d, DrawTerrainUnits<2>>()
+        .add_render_command::<Opaque3d, DrawTerrainUnits<MODEL_SOLID>>()
+        .add_render_command::<Opaque3d, DrawTerrainUnits<MODEL_CUTOUT>>()
         .add_render_command::<Opaque3d, DrawTerrainUnits<3>>()
         .add_systems(
             Render,

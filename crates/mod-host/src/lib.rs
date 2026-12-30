@@ -41,6 +41,7 @@ mod exclusive;
 mod execution;
 mod file_output;
 pub use file_output::FileLane;
+pub mod display;
 mod load;
 pub mod local_files;
 pub mod module_observations;
@@ -54,6 +55,7 @@ pub mod server;
 mod server_policy;
 mod settings;
 mod terrain;
+mod terrain_changes;
 mod terrain_columns;
 pub use settings::{SettingsSnapshot, settings_companion};
 
@@ -68,21 +70,25 @@ pub use runtime::input_bindings::InputBindingWrite;
 pub use runtime::legacy_input::{
     MovementSnapshot as GameplayMovementSnapshot, Snapshot as GameplaySnapshot,
 };
+pub use runtime::observations::FrameObservations;
+pub use runtime::player_mod::ScreenCells;
 pub use screens::{DataSource, KeyModifiers, LoadedPackage, ModEvent, ModScreens};
 
 pub use runtime::cinnabar::extension::gameplay::{
     BlockPosition as GameplayBlockPosition, CameraPose as GameplayCameraPose,
     CameraRig as GameplayCameraRig, ControlModes as GameplayControlModes,
     MovementInput as GameplayMovementInput, MovementIntents as GameplayMovementIntents,
-    MovementOverride as GameplayMovementOverride, Vector3 as GameplayVector3,
+    MovementOverride as GameplayMovementOverride, Projection as GameplayProjection,
+    Vector3 as GameplayVector3,
 };
 pub use runtime::cinnabar::extension::player_state::{
-    Actor as ActorObservation, ActorLife, Bounds as ActorObservationBounds,
-    ChatMessage as ObservedChatMessage, CombatEvent as CombatObservation, CombatKind,
-    Effect as PlayerStateEffect, Food as FoodObservation, Item as PlayerStateItem,
-    Motion as MotionObservation, ObservedActor, Sidebar as SidebarSnapshot, SidebarRow,
-    Slot as PlayerStateSlot, Snapshot as PlayerStateSnapshot, Vitals as VitalsObservation,
-    WorldObservation, WorldTime as WorldTimeObservation,
+    Abilities, Actor as ActorObservation, ActorEffect, ActorEquipment, ActorLife, Attribute,
+    Attributes, BossBar, Bounds as ActorObservationBounds, ChatMessage as ObservedChatMessage,
+    CombatEvent as CombatObservation, CombatKind, DisplayText, Effect as PlayerStateEffect,
+    Food as FoodObservation, Item as PlayerStateItem, Motion as MotionObservation, MovementStates,
+    ObservedActor, OpenForm, Sidebar as SidebarSnapshot, SidebarRow, Slot as PlayerStateSlot,
+    Snapshot as PlayerStateSnapshot, Vitals as VitalsObservation, WorldObservation,
+    WorldTime as WorldTimeObservation,
 };
 pub use runtime::cinnabar::extension::{
     camera::DamageShake, events::Cue as ModCue, input::Controls as ControlFrame,
@@ -121,8 +127,8 @@ pub use terrain_columns::{
 pub struct GameplayFacts {
     /// Admitted controls before any mod outputs, only while gameplay owns input.
     pub movement_input: Option<GameplayMovementInput>,
-    /// The presented camera pose, including third-person and rig offsets.
-    pub camera: Option<GameplayCameraPose>,
+    /// Pose and projection from one presented camera, including third-person and rig offsets.
+    pub camera: Option<(GameplayCameraPose, GameplayProjection)>,
     /// The full-strength native damage shake of the last presented view, in a connected world.
     pub damage_shake: Option<DamageShake>,
     /// The player's own cycled perspective, before mod and presentation overrides, while a
@@ -157,10 +163,15 @@ pub struct ModSound {
     pub pitch: f32,
 }
 
-/// A vanilla inventory request a player mod committed, consumed once; the client makes it as
-/// the vanilla screen it stands for would, and the server checks it.
+/// A committed inventory request, consumed once through the player's ordinary input path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InventoryRequest {
+    /// Selects a physical slot in the observed world.
+    SelectHotbar {
+        session: u64,
+        dimension: i32,
+        slot: u8,
+    },
     /// Exchanges a player cell with the offhand within the observed session.
     SwapOffhand { session: u64, slot: u8 },
     /// A creative catalog take of `count` of the item `identifier` with `aux`.

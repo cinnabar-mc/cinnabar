@@ -73,6 +73,24 @@ schemas document every argument. Agents drive the client only through this endpo
   waits for a lagging encoder: frames it has no room for are dropped and repeat the previous
   frame, and `record_stop` reports them as `dropped_frames`. A fixed-clock recording instead
   holds the game until the encoder catches up. Screenshots answer during either.
+- For vertical video pass `size: [1080, 1920]` to `record_start`: a headless client renders at that
+  size until the recording stops. `encoder: "auto"` uses the platform's hardware encoder
+  (VideoToolbox, NVENC or AMF) and falls back to software if it is missing or fails to start;
+  prefer it for real-time capture. Every recording is tagged BT.709 limited range.
+- `record_start` replaces an earlier recording at its `path`, which must be an `.mp4` without `..`.
+  It is refused while the last recording is still being written. A failed encode leaves no video.
+- `quit` stops a recording and exits once its files are written. Closing the window instead gives
+  the client only the two seconds any shutdown gets.
+- `record_stop` or `quit` writes two files beside `clip.mp4`.
+  `clip.capture.json` holds the build, OS, GPU, `server_type` (`local`, `remote` or `none`, never an
+  address), settings and packs as recording began, frame counts and `verified_realtime`: true only
+  for a complete `fixed_clock: false` recording with frames and none dropped or filled. After a
+  failure `complete` is false and there may be no video. `build.commit` is `unknown` unless the
+  client was built with `CINNABAR_BUILD_COMMIT` set.
+  `clip.events.json` lists `events` by `tick`, `frame_index` and `timestamp_ms` in the video:
+  `camera_keyframe`, `pack_changed`, `shader_toggled`, `combat_hit`, `kill`, `chunk_milestone` and,
+  in real time, a `frame_time_sample` each second. Servers never name an attacker, so hits and kills
+  are statuses of an actor the player attacked within the last second or five.
 - A `screenshot` reply also names the frame its pixels show: `frame_count` is the counter `state`
   reports during that frame, so screenshots served on one frame share it, and `client_tick` is the
   last movement tick simulated before the frame was drawn; outside a world it is 0 or the last
@@ -96,6 +114,45 @@ schemas document every argument. Agents drive the client only through this endpo
 
 Keep default features enabled for client MCP builds so acceptance evidence remains available.
 `make package-binaries` excludes acceptance runs and developer control.
+
+## Local BDS worlds
+
+Launch the graphical client with `headless: true` and an isolated `CINNABAR_USER_ROOT`.
+Use `local_worlds` with `{}` or `{"action":"list"}` once the launcher has attached its world
+service. It returns saved `worlds`, `available_experiments`, the routed server's `state` and
+`world_id`, the world menu's `screen`, `error` and server `setup`. Use save IDs even when
+names are unique. These operations change real saves in the selected install.
+
+Send each line as a separate `local_worlds` call, replacing `SAVE` with the `id` from create.
+
+```jsonl
+{"action":{"create":{"name":"Pack test","gamemode":"creative","seed":37,"flat":true,"cheats":true,"experiments":["gametest"]}}}
+{"action":{"import":{"id":"SAVE","kind":"behaviour","path":"fixtures/logic.mcpack"}}}
+{"action":{"import":{"id":"SAVE","kind":"resource","path":"fixtures/art.zip"}}}
+{"action":{"inspect":{"id":"SAVE"}}}
+{"action":{"open":{"id":"SAVE"}}}
+```
+
+- Create saves a closed, single-player BDS world. Only `name` is required. Defaults are
+  survival, random seed and natural terrain. Creative enables cheats unless explicitly disabled.
+  Seeds accept signed 64-bit numbers or launcher seed text. Experiment names are level keys
+  from `available_experiments` or launcher option names such as `beta_apis` for `gametest`.
+- Import accepts checkout-relative or absolute `.mcpack`, `.mcaddon` and `.zip` paths. A linked
+  add-on can install both kinds in one call. Both import and inspect return `behaviour` and
+  `resource` in priority order with manifest IDs, versions, names, external flags and descriptions
+  including dependency diagnostics. Check `needs_beta_apis` before opening.
+- Open starts BDS and joins when the core has routed the world. Poll list for setup failures or
+  prompts. If `screen` is `Eula`, only with permission to accept the Minecraft EULA send
+  `{"action":"accept_eula"}` to continue. Use `wait_for` with `{"condition":"in_world"}` for the join.
+- In a world, `state.packs.resource_packs` lists the session's admitted layers by ID, version
+  and subpack. A matching installed copy can supply a server layer. `state.packs` also reports
+  `rejected_resource_packs`, `custom_blocks`, non-Minecraft registry entries in `custom_items`,
+  and enabled StartGame `experiments`. The `synced_actor_property_schemas` count includes each
+  actor type once as its schema arrives and excludes pack-only defaults. Outside a session
+  `state.packs` is null.
+- Send `{"action":"close"}` to cancel an open or disconnect and save. Wait for list to report
+  `state` of `idle` before editing or deleting. `{"action":{"delete":{"id":"SAVE"}}}`
+  permanently removes that save.
 
 ## Join timing logs
 

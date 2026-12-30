@@ -71,10 +71,12 @@ impl PlayerState {
         let last = high.map(|axis| (axis.ceil() as i32).saturating_sub(1));
         (first[0]..=last[0]).any(|x| {
             (first[2]..=last[2]).any(|z| {
-                (first[1].saturating_sub(SEARCH_DEPTH)..=last[1]).any(|y| {
-                    vent_depth(world, [x, y, z])
-                        .is_some_and(|depth| (y + plume_height(depth)) as f32 > low[1])
-                })
+                let bottom = first[1].saturating_sub(SEARCH_DEPTH);
+                world.may_have_surface([x, bottom, z], last[1], SurfaceResponse::Geyser)
+                    && (bottom..=last[1]).any(|y| {
+                        vent_depth(world, [x, y, z])
+                            .is_some_and(|depth| (y + plume_height(depth)) as f32 > low[1])
+                    })
             })
         })
     }
@@ -107,6 +109,9 @@ fn plume_depth(world: &impl CollisionWorld, player: Aabb) -> Option<usize> {
     let z = centre(player.min.z, player.max.z);
     let mut y = feet.floor() as i32;
     let lowest = y - SEARCH_DEPTH;
+    if !world.may_have_surface([x, lowest, z], y, SurfaceResponse::Geyser) {
+        return None;
+    }
     while y > lowest && Cell::read(world, [x, y, z])?.passable() {
         y -= 1;
     }

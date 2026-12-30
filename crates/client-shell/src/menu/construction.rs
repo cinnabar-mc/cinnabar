@@ -4,9 +4,7 @@ use super::input::command_macros::macro_editors;
 use super::input::fields::field_editor;
 #[cfg(feature = "developer-control")]
 use launcher::menu::MenuDialog;
-#[cfg(test)]
-use launcher::menu::settings_options::SettingId;
-use launcher::menu::settings_options::{SETTINGS_FILE, SettingsOptions};
+use launcher::menu::settings_options::{SETTINGS_FILE, SettingId, SettingsOptions};
 use {
     super::*, launcher::install_layout::InstallLayout, launcher::menu::MenuField,
     launcher::menu::view::MenuView,
@@ -135,6 +133,7 @@ impl MenuRuntime {
                 friend_query: field_editor(MenuField::FriendQuery),
                 settings_query: field_editor(MenuField::SettingsQuery),
                 storage_query: field_editor(MenuField::StorageQuery),
+                setting_value: field_editor(MenuField::SettingValue(SettingId::MaxFramerate)),
                 macro_commands: macro_editors(&settings_options),
                 editing: initial.editing,
             },
@@ -143,9 +142,8 @@ impl MenuRuntime {
                 gui_scale_preference: gui_scale
                     .filter(|scale| *scale > 0)
                     .map(|scale| scale.clamp(1, 4)),
-                gui_scale_offset: saved_video_settings.gui_scale_offset,
-                gui_scale_display_offset: saved_video_settings.gui_scale_offset,
-                gui_scale_choices: initial.gui_scale_choices,
+                gui_scale: saved_video_settings.gui_scale,
+                desktop_scale: None,
                 fullscreen: saved_video_settings.fullscreen,
                 fullscreen_change: saved_video_settings.fullscreen.then_some(true),
                 video_settings_writer: None,
@@ -173,6 +171,7 @@ impl MenuRuntime {
                 saves: ServerWriter::new(config_path.clone(), loaded.allow_writes),
                 featured: initial.featured,
                 ping_targets: Default::default(),
+                avatars: Default::default(),
                 realms: initial.realms,
                 friends: initial.friends,
                 lan_worlds: Default::default(),
@@ -193,6 +192,8 @@ impl MenuRuntime {
                 auth_restart_requested: false,
                 account_core: None,
                 control_auth: None,
+                website_link: Default::default(),
+                control_xuid: None,
                 sign_in_browser: Default::default(),
                 sign_in_requested: false,
                 sign_in_cancelled: false,
@@ -221,6 +222,7 @@ impl MenuRuntime {
                 player_skin,
                 dressing_room: initial.dressing_room,
                 dressing_room_worker: None,
+                focused_cosmetic: None,
                 skin_update_pending: false,
                 skin_outbound: None,
                 skin_packet_pending: None,
@@ -261,6 +263,7 @@ impl MenuRuntime {
                 settings_retry_at: None,
                 settings_apply: true,
                 session_overrides: Vec::new(),
+                undo: None,
                 transient_toggles: false,
                 touch_layout: Default::default(),
                 language_choices,

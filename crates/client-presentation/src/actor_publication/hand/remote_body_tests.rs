@@ -152,11 +152,12 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     predicted_eye: None,
                     predicted_feet: None,
                     local_equipment: (local_equipment.clone()).into(),
+                    uses_offhand: false,
                     swing_progress: None,
                     renders_game: true,
                     hide_hand: false,
                     remote_emotes: Vec::new(),
-                    remote_hats: Vec::new(),
+                    remote_hats: Default::default(),
                     custom_emote: None,
                 };
                 let mut poses = crate::presentation::actors::PoseConversions::default();
@@ -219,7 +220,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                     super::super::layers::LayerPoses {
                         local_runtime_id: 1,
                         local_equipment: &local_equipment,
-                        java_posed: &bodies.java_posed,
+                        java_posed: &mut bodies.java_posed,
                         combat_visuals: Default::default(),
                         local_emote_pose: None,
                         remote_emote_poses: &bodies.remote_emote_poses,
@@ -229,6 +230,7 @@ fn remote_body_and_persona_publish_sampled_clamps_and_preserve_java_overrides() 
                         remote_skin_layers: &bodies.remote_skin_layers,
                     },
                     super::super::layers::LayerCaches {
+                        java_poses: &mut java_poses,
                         layer_poses: &mut layer_poses,
                         equipment: None,
                         remote_equipment: &mut bodies.remote_equipment,
@@ -581,12 +583,13 @@ fn sample_shared_bodies<'a>(
         predicted_eye: None,
         predicted_feet: None,
         local_equipment: (local_equipment.clone()).into(),
+        uses_offhand: false,
         swing_progress: None,
         renders_game: true,
         hide_hand: false,
         custom_emote: None,
         remote_emotes,
-        remote_hats: Vec::new(),
+        remote_hats: Default::default(),
     };
     super::super::bodies::sample(
         Some(stream),
@@ -656,7 +659,7 @@ fn shared_hats_follow_remote_heads_share_textures_and_reject_stale_spawns() {
         hats.attach(
             &mut batch,
             Some(&stream),
-            &selected,
+            &selected.iter().copied().collect(),
             &mut scene,
             0.5,
             Default::default(),
@@ -719,7 +722,7 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
         render_model::hats::fixture::dragon_wings(),
         render_model::hats::fixture::shoulder_parrot(),
     ];
-    let selections: Vec<_> = items
+    let selections = items
         .into_iter()
         .map(|hat| super::super::RemoteHat {
             runtime_id: 2,
@@ -727,9 +730,14 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
             hat,
         })
         .collect();
-    let bodies = sample_shared_bodies(&stream, &artwork, &local_equipment, false, Vec::new());
-    let mut batch =
-        crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes);
+    let mut batch = {
+        let bodies = sample_shared_bodies(&stream, &artwork, &local_equipment, false, Vec::new());
+        crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes)
+    };
+    let tint = render_model::pack_overlay_rgba8([0.2, 0.4, 0.6, 0.8]);
+    for draw in &mut batch.submissions {
+        draw.overlay_rgba8 = tint;
+    }
     let before = batch.submissions.len();
     let mut state = super::super::hats::HatState::default();
     state.advance(&[], 0.0, 0.0);
@@ -749,16 +757,31 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
         .collect();
     assert_eq!(layers.len(), items.len());
     for item in items {
-        assert!(
-            batch.submissions[before..]
-                .iter()
-                .any(|draw| draw.input.rig == render_model::hats::rig(item).geometry.id)
-        );
+        let draw = batch.submissions[before..]
+            .iter()
+            .find(|draw| draw.input.rig == render_model::hats::rig(item).geometry.id)
+            .unwrap();
+        if item == render_model::hats::fixture::shoulder_parrot() {
+            assert_eq!(draw.overlay_rgba8, 0);
+            assert!(!draw.material.allows_overlay());
+        } else {
+            assert_eq!(draw.overlay_rgba8, tint);
+        }
     }
     let initial: std::collections::HashMap<_, _> = batch.submissions[before..]
         .iter()
         .map(|draw| (draw.input.rig, draw.input.current_bones.clone()))
         .collect();
+    stream
+        .submit(
+            stream.committed_sequence() + 1,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Status(protocol::ActorStatusEvent {
+                runtime_id: 2,
+                kind: protocol::ActorStatusKind::Hurt,
+                data: 0,
+            })),
+        )
+        .unwrap();
     let bodies = sample_shared_bodies(&stream, &artwork, &local_equipment, false, Vec::new());
     let mut next =
         crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes);
@@ -772,12 +795,24 @@ fn shared_hats_render_multiple_catalog_slots_on_one_actor() {
         0.5,
         Default::default(),
     );
+    let hit = next.submissions[..bodies]
+        .iter()
+        .find(|draw| draw.input.identity.runtime_id == 2)
+        .unwrap()
+        .overlay_rgba8;
+    assert_ne!(hit, 0);
     for item in items {
         let model = render_model::hats::rig(item);
         let draw = next.submissions[bodies..]
             .iter()
             .find(|draw| draw.input.rig == model.geometry.id)
             .unwrap();
+        let expected = if item == render_model::hats::fixture::shoulder_parrot() {
+            0
+        } else {
+            hit
+        };
+        assert_eq!(draw.overlay_rgba8, expected, "{}", item.id());
         if ["back", "pet"].contains(&item.descriptor().slot.as_str()) {
             assert_ne!(
                 initial[&model.geometry.id], draw.input.current_bones,
@@ -800,13 +835,14 @@ fn emissive_cosmetics_draw_their_world_raster_fullbright_and_place_emitters() {
     let glowing = render_model::hats::fixture::glowing_crown();
     let plain = render_model::hats::fixture::crown();
     let spawn_revision = stream.authority().actor(2).unwrap().spawn_revision;
-    let selections: Vec<_> = [glowing, plain]
+    let selections = [glowing, plain]
         .map(|hat| super::super::RemoteHat {
             runtime_id: 2,
             spawn_revision,
             hat,
         })
-        .into();
+        .into_iter()
+        .collect();
     let bodies = sample_shared_bodies(&stream, &artwork, &local_equipment, false, Vec::new());
     let mut batch =
         crate::presentation::actors::select_actor_presentations(1, false, None, bodies.remotes);

@@ -790,6 +790,24 @@ fn failed_apply_leaves_persisted_selection_and_composition_gives_higher_layer_pr
 }
 
 #[test]
+fn imported_pack_names_use_language_comments_and_escapes() {
+    let fixture = Fixture::new();
+    let mut library = fixture.library();
+    let manifest = manifest(1, "resources", "").replace("Fixture", "pack.name");
+    let lang = "PACK.NAME=§bSky #1\\nIslands\ttranslator note\npack.name=## ignored";
+    let report = library
+        .import(&fixture.write(
+            "language.mcpack",
+            &zip(&[
+                ("manifest.json", manifest.as_bytes()),
+                ("texts/en_US.lang", lang.as_bytes()),
+            ]),
+        ))
+        .unwrap();
+    assert_eq!(report.imported[0].name, "§bSky #1\nIslands");
+}
+
+#[test]
 fn localizes_known_manifest_keys_and_retains_literal_descriptions() {
     let fixture = Fixture::new();
     let mut library = fixture.library();
@@ -1031,4 +1049,133 @@ fn review_corrupt_nested_archive_keeps_valid_siblings() {
         .unwrap();
     assert_eq!(report.imported.len(), 1);
     assert_eq!(report.rejected.len(), 1);
+}
+
+#[test]
+fn preview_admits_each_selection_in_low_to_high_order() {
+    let fixture = Fixture::new();
+    let mut library = fixture.library();
+    for id in 1..=8 {
+        install_active(&mut library, &fixture, id);
+    }
+    library.move_pack(Uuid::from_u128(2), 0).unwrap();
+    let stack = library.preview().unwrap();
+    let ids: Vec<_> = stack
+        .packs()
+        .iter()
+        .map(|pack| pack.pack_id().as_u128())
+        .collect();
+    assert_eq!(ids, [1, 3, 4, 5, 6, 7, 8, 2]);
+    assert_eq!(
+        LayeredPackView::new(stack)
+            .read("marker.txt")
+            .unwrap()
+            .as_ref(),
+        b"2"
+    );
+}
+
+#[test]
+fn addon_import_separates_header_identities_and_world_scope() {
+    let resource = |id, scope: &str| {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&manifest(id, "resources", "")).unwrap();
+        value["header"]["pack_scope"] = scope.into();
+        value["modules"][0]["uuid"] = Uuid::from_u128(99).to_string().into();
+        format!("// resource module shared by sibling packs\n{value}")
+    };
+    for extension in ["zip", "mcpack", "mcaddon"] {
+        let fixture = Fixture::new();
+        let mut library = fixture.library();
+        let bytes = zip(&[
+            (
+                "outer/inner/BP/manifest.json",
+                manifest(1, "data", "").as_bytes(),
+            ),
+            (
+                "outer/inner/RP/manifest.json",
+                resource(2, "any").as_bytes(),
+            ),
+            (
+                "outer/inner/GUI/manifest.json",
+                resource(3, "global").as_bytes(),
+            ),
+            ("outer/inner/GUI/gui.txt", b"gui"),
+            ("outer/inner/RP/rp.txt", b"rp"),
+        ]);
+        let report = library
+            .import(&fixture.write(&format!("bundle.{extension}"), &bytes))
+            .unwrap();
+        assert!(report.rejected.is_empty(), "{report:?}");
+        assert_eq!(report.skipped_behavior, 1);
+        assert_eq!(report.imported.len(), 2);
+        for id in [2, 3] {
+            library.activate(Uuid::from_u128(id)).unwrap();
+        }
+        let view = LayeredPackView::new(library.apply().unwrap());
+        assert_eq!(view.read("rp.txt").unwrap().as_ref(), b"rp");
+        assert_eq!(view.read("gui.txt").unwrap().as_ref(), b"gui");
+
+        let update = zip(&[
+            (
+                "outer/inner/RP/manifest.json",
+                resource(2, "world").as_bytes(),
+            ),
+            (
+                "outer/inner/GUI/manifest.json",
+                resource(3, "global").as_bytes(),
+            ),
+        ]);
+        let (_, session) =
+            crate::import::read_import(update.clone(), Path::new("session.mcaddon")).unwrap();
+        assert_eq!(session.len(), 2);
+        let report = library
+            .import(&fixture.write("update.mcaddon", &update))
+            .unwrap();
+        assert_eq!(report.imported.len(), 1, "{report:?}");
+        assert_eq!(report.imported[0].id, Uuid::from_u128(3));
+        assert_eq!(report.world_packs, ["Fixture"]);
+        assert!(
+            report
+                .world_pack_guidance()
+                .contains("Edit World → Resource packs")
+        );
+        let view = LayeredPackView::new(library.apply().unwrap());
+        assert_eq!(view.read("rp.txt").unwrap().as_ref(), b"rp");
+    }
+}
+
+#[test]
+fn addon_import_finds_pack_archives_inside_a_wrapped_addon() {
+    let fixture = Fixture::new();
+    let inner = zip(&[("manifest.json", manifest(1, "resources", "").as_bytes())]);
+    let addon = zip(&[("packs/rp.mcpack", &inner)]);
+    let bytes = zip(&[("download/release.mcaddon", &addon)]);
+    let report = fixture
+        .library()
+        .import(&fixture.write("download.zip", &bytes))
+        .unwrap();
+    assert_eq!(report.imported.len(), 1, "{report:?}");
+    assert!(report.rejected.is_empty(), "{report:?}");
+}
+
+#[test]
+fn addon_import_excludes_system_packs_and_allows_unknown_scope() {
+    let fixture = Fixture::new();
+    let system = manifest(1, "resources", "")
+        .replace("\"header\":{", "\"header\":{\"pack_scope\":\"system\",");
+    let unknown = manifest(2, "resources", "")
+        .replace("\"header\":{", "\"header\":{\"pack_scope\":\"future\",");
+    let archive = zip(&[
+        ("one/manifest.json", system.as_bytes()),
+        ("two/manifest.json", unknown.as_bytes()),
+    ]);
+    let report = fixture
+        .library()
+        .import(&fixture.write("scopes.mcaddon", &archive))
+        .unwrap();
+    assert_eq!(report.imported.len(), 1);
+    assert_eq!(report.imported[0].id, Uuid::from_u128(2));
+    assert_eq!(report.rejected.len(), 1);
+    assert!(report.rejected[0].contains("system"));
 }

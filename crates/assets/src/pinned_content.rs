@@ -37,12 +37,13 @@ fn target() -> &'static BedrockTarget {
     TARGET.get_or_init(|| {
         let target: BedrockTarget =
             serde_json::from_str(BEDROCK_TARGET_JSON).expect("valid Bedrock target manifest");
-        for (name, bytes) in [
-            ("block_registry", BLOCK_REGISTRY_BYTES),
-            ("light_registry", LIGHT_REGISTRY_BYTES),
-            ("biome_registry", BIOME_REGISTRY_BYTES),
+        let provenance = pinned_world_provenance();
+        for (name, digest) in [
+            ("block_registry", provenance.block_registry_sha256),
+            ("light_registry", provenance.light_registry_sha256),
+            ("biome_registry", provenance.biome_registry_sha256),
         ] {
-            let actual = format!("{:x}", Sha256::digest(bytes));
+            let actual = format!("{:x}", sha2::digest::Output::<Sha256>::from(digest));
             assert_eq!(
                 target.hashes.get(name).map(AsRef::as_ref),
                 Some(actual.as_str())
@@ -74,15 +75,15 @@ pub const fn pinned_block_registry_bytes() -> &'static [u8] {
 
 /// Resolves pinned identities when the optional world carrier is unavailable.
 pub fn pinned_block_sequential_id(network_hash: u32) -> Option<u32> {
-    static IDS: OnceLock<std::collections::HashMap<u32, u32>> = OnceLock::new();
-    IDS.get_or_init(|| {
-        crate::registry::pinned_block_identities()
-            .iter()
-            .map(|record| (record.network_hash, record.sequential_id))
-            .collect()
-    })
-    .get(&network_hash)
-    .copied()
+    static IDS: std::sync::LazyLock<crate::NetworkHashIndex> = std::sync::LazyLock::new(|| {
+        crate::NetworkHashIndex::build(
+            crate::registry::pinned_block_identities()
+                .iter()
+                .map(|record| (record.network_hash, record.sequential_id)),
+        )
+        .expect("unique pinned network hashes")
+    });
+    IDS.get(network_hash)
 }
 
 /// The exact world-carrier identity this checkout pins: the canonical

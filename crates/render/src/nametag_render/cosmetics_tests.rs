@@ -43,6 +43,7 @@ fn overlapping_cosmetic_preserves_ordinary_ink_and_occludes_sneaking_ink() {
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8Unorm,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         },
         wgpu::util::TextureDataOrder::LayerMajor,
@@ -153,7 +154,7 @@ fn overlapping_cosmetic_preserves_ordinary_ink_and_occludes_sneaking_ink() {
                     .specialize(
                         NametagPipelineKey {
                             msaa: Msaa::Off,
-                            hdr: false,
+                            format: render_scene::SCENE_COLOR_FORMAT,
                             gamma_blend: false,
                             depth: NametagDepth::of(record),
                         },

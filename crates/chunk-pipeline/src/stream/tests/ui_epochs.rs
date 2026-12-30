@@ -1,4 +1,5 @@
 use super::*;
+use client_world::ingestion::MAX_ADMITTED_WORLD_EVENTS;
 use protocol::{FormKind, FormRequestEvent, ServerFormModel, TextMenuForm};
 
 fn form(form_id: u32) -> WorldEvent {
@@ -40,6 +41,8 @@ fn transition(dimension: i32) -> WorldEvent {
 #[test]
 fn form_epoch_uses_committed_transition_sequence_even_when_dimension_returns() {
     let mut stream = form_stream();
+    // Exercise both heavy transitions across bounded commit slices, independent of host speed.
+    stream.budget.poll_budget = Duration::ZERO;
     stream.submit(4, form(2)).unwrap();
     stream.submit(3, transition(0)).unwrap();
     stream.submit(2, transition(1)).unwrap();
@@ -49,6 +52,10 @@ fn form_epoch_uses_committed_transition_sequence_even_when_dimension_returns() {
         "uncommitted transitions have no authority"
     );
     stream.submit(1, form(1)).unwrap();
+    test_time::eventually("transitions and forms are committed", || {
+        stream.poll([0.0; 3], 0);
+        stream.committed_sequence() == 4
+    });
     assert_eq!(stream.current_dimension(), 0);
     assert_eq!(stream.form_dimension_epoch(), 3);
     let entries = stream.take_committed_ui();
@@ -76,14 +83,14 @@ fn form_epoch_uses_committed_transition_sequence_even_when_dimension_returns() {
 }
 
 #[test]
-fn sixty_four_forms_replace_ui_deltas_without_capacity_fanout() {
+fn full_ordering_window_of_forms_commits_one_ui_delta_per_packet() {
     let mut stream = form_stream();
-    for sequence in 2..=64 {
+    for sequence in 2..=MAX_ADMITTED_WORLD_EVENTS as u64 {
         stream.submit(sequence, form(sequence as u32)).unwrap();
     }
     stream.submit(1, form(1)).unwrap();
     let entries = stream.take_committed_ui();
-    assert_eq!(entries.len(), COMMITTED_UI_CAPACITY);
+    assert_eq!(entries.len(), MAX_ADMITTED_WORLD_EVENTS);
     for (index, entry) in entries.into_iter().enumerate() {
         assert!(
             matches!(entry, CommittedUiEvent::Form { sequence, dimension_epoch: 0, .. }
@@ -93,7 +100,7 @@ fn sixty_four_forms_replace_ui_deltas_without_capacity_fanout() {
 }
 
 #[test]
-fn sixty_four_link_and_transition_deltas_preserve_local_mount_capacity() {
+fn full_window_of_links_and_transitions_preserves_local_mount_capacity() {
     let mut stream = form_stream();
     // Exercise capacity across bounded commit slices, independent of host speed.
     stream.budget.poll_budget = Duration::ZERO;
@@ -112,16 +119,16 @@ fn sixty_four_link_and_transition_deltas_preserve_local_mount_capacity() {
             })
         }
     };
-    for sequence in 2..=64 {
+    for sequence in 2..=MAX_ADMITTED_WORLD_EVENTS as u64 {
         stream.submit(sequence, event(sequence)).unwrap();
     }
     stream.submit(1, event(1)).unwrap();
     test_time::eventually("all mount transitions are committed", || {
         stream.poll([0.0; 3], 0);
-        stream.committed_sequence() == 64
+        stream.committed_sequence() == MAX_ADMITTED_WORLD_EVENTS as u64
     });
     let entries = stream.take_committed_ui();
-    assert_eq!(entries.len(), COMMITTED_UI_CAPACITY);
+    assert_eq!(entries.len(), MAX_ADMITTED_WORLD_EVENTS);
     for (index, entry) in entries.into_iter().enumerate() {
         assert_eq!(
             entry,
@@ -140,22 +147,19 @@ fn sixty_four_link_and_transition_deltas_preserve_local_mount_capacity() {
                 super::CommittedControlEvent::ChangeDimension { .. }
             ))
             .count(),
-        32
+        MAX_ADMITTED_WORLD_EVENTS / 2
+    );
+    assert!(
+        !controls.iter().any(|control| matches!(
+            control,
+            super::CommittedControlEvent::LocalMovementFlags { .. }
+        )),
+        "the player stays the same actor"
     );
     assert_eq!(
-        controls
-            .iter()
-            .filter(|control| matches!(
-                control,
-                super::CommittedControlEvent::LocalMovementFlags {
-                    replacement: true,
-                    ..
-                }
-            ))
-            .count(),
-        32
+        stream.form_dimension_epoch(),
+        MAX_ADMITTED_WORLD_EVENTS as u64
     );
-    assert_eq!(stream.form_dimension_epoch(), 64);
 }
 
 #[test]

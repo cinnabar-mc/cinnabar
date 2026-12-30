@@ -50,15 +50,36 @@ closes_when = "One owner captures and each device passes."
 id = "platform-android-gestures"
 kind = "defect"
 paths = ["crates/client-shell/src/touch_travel.rs", "app/src/ui_runtime/gameplay_touch.rs", "docs/android.md"]
-summary = "Android lacks touch scrolling in some menus, item drop, pick block and perspective by touch, clipboard, links and background sign-in; the touch emote and player-list controls lack device acceptance, and finger-drag scrolling is uncalibrated."
+summary = "Android lacks touch scrolling in some menus, item drop, pick block and perspective by touch, text field clipboard access, links and background sign-in; the touch emote and player-list controls lack device acceptance, and finger-drag scrolling is uncalibrated."
 closes_when = "Each works on a phone."
 
 [[gap]]
 id = "platform-ios-support"
 kind = "defect"
 paths = ["docs/ios.md"]
-summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
+summary = "iOS lacks crash capture, text field clipboard access, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
 closes_when = "Each works on a device."
+
+[[gap]]
+id = "platform-ios-first-run"
+kind = "unverified"
+paths = ["packaging/ios/client/src/setup.rs", "crates/first-run/src/runner/linked.rs", "docs/ios.md"]
+summary = "On-device iOS setup, its peak memory and its handoff to the game are unverified on iOS hardware and in LiveContainer."
+closes_when = "Both installs go from consent to the menu, resume after losing the network and after being closed mid-setup, and skip setup on relaunch."
+
+[[gap]]
+id = "platform-ios-asset-recovery"
+kind = "unverified"
+paths = ["crates/launcher/src/install_layout/ios.rs", "docs/ios.md"]
+summary = "Selecting current carriers added to the IPA or copied to Documents instead of running setup is unverified on iOS hardware and in LiveContainer."
+closes_when = "Both installs reach the menu without setup from either set and prefer a complete bundle on relaunch."
+
+[[gap]]
+id = "platform-ios-world-startup"
+kind = "unverified"
+paths = ["app/src/app/startup/world.rs", "app/src/runtime/shutdown.rs", "app/src/session.rs"]
+summary = "iOS menu recovery after deferred world startup fails lacks device verification."
+closes_when = "An iPhone keeps the menu open, reports the failure and rejects joins with invalid world data, then joins with matching data."
 
 [[gap]]
 id = "platform-mobile-safe-area"
@@ -66,6 +87,13 @@ kind = "unverified"
 paths = ["crates/client-shell/src/ios_scene.rs", "packaging/android/WindowGeometry.java", "crates/client-ui/src/ui_runtime/presentation/frame.rs"]
 summary = "Insets from the hidden iOS UIWindow and menu rendering around Android 12+ rounded corners remain unverified on physical devices."
 closes_when = "Phone captures show inset controls and edge-to-edge backdrops at launch, after rotation and after iOS scene reconnection."
+
+[[gap]]
+id = "platform-mobile-diagnostics"
+kind = "unverified"
+paths = ["app/src/hud_tools/debug_overlay/details.rs", "app/src/hud_tools/performance_report.rs", "crates/client-shell/src/menu/input/clipboard.rs"]
+summary = "The F3 driver line on OpenGL and GLES and copying performance reports from Settings on Android and iOS lack device verification."
+closes_when = "F3 shows the GL version when the driver name is missing and one tap on each phone copies a report that pastes into another app."
 
 [[gap]]
 id = "platform-touch-layout-sharing"
@@ -118,17 +146,38 @@ summary = "Creation, offline play, reload, import, persistence and teardown lack
 closes_when = "Each platform passes."
 
 [[gap]]
+id = "platform-unastar-acceptance"
+kind = "unverified"
+paths = ["crates/launcher-host/src/local_worlds/unastar.rs"]
+summary = "Rust BDS needs desktop acceptance for Docker-free creation, Infinite generator selection across Java, Bedrock and Flat builds, uncompressed loopback batches in both directions, offline joins, host permissions, cheats and rules changed before and during play, generation threads, save and reload, shutdown and reopening a separate BDS world."
+closes_when = "Windows, macOS and Linux pass with a matching NetherNet server."
+
+[[gap]]
+id = "platform-unastar-provisioning"
+kind = "unverified"
+paths = ["assets/unastar-source.json", "crates/launcher-host/src/local_worlds/unastar_provision.rs"]
+summary = "Rust BDS needs desktop acceptance of consent, cancellation, data loading, protocol-matched updates and their chat notice, startup cache use and offline fallback with published releases."
+closes_when = "A pinned release opens a new world, upgrades and reopens it offline on Windows, macOS and Linux."
+
+[[gap]]
 id = "platform-local-world-options"
 kind = "defect"
 paths = ["crates/launcher/src/local_worlds"]
-summary = "A console success does not confirm the player mode; experiments, hardcore, flat presets, Education Edition, signed-out operators, the in-game Game Mode and Multiplayer section and native settings are missing."
+summary = "A console success does not confirm the player mode, and the launcher still lacks hardcore, flat presets, Education Edition, signed-out operators, the in-game Game Mode and Multiplayer section and native settings."
 closes_when = "Each option applies and is confirmed."
+
+[[gap]]
+id = "platform-world-pack-settings"
+kind = "unverified"
+paths = ["crates/launcher-host/src/local_worlds/packs.rs", "crates/launcher-host/src/local_worlds/level_dat.rs", "crates/launcher-host/src/local_worlds/unpack.rs"]
+summary = "World subpack selection, pack history, Windows archive paths and unknown experiment flags lack a retail import and reload comparison."
+closes_when = "The same archives load with matching settings and pack lists after reopening."
 
 [[gap]]
 id = "platform-local-world-packs"
 kind = "defect"
 paths = ["crates/launcher-host/src/local_worlds/packs.rs"]
-summary = "World packs lack a missing-dependency notice and picks while creating on Android; size limits are ours, and delivery to the local client, nested archives, dependencies and list order are unverified against retail."
+summary = "Android lacks pack picks while creating a world, archive limits are ours, and delivery to the local client, nested archives, dependencies and list order are unverified against retail."
 closes_when = "Each matches retail."
 
 [[gap]]
@@ -246,10 +295,17 @@ summary = "The AtlasOS marker that lets Windows drop its store source is a regis
 closes_when = "The marker cannot be forged locally."
 
 [[gap]]
+id = "platform-android-ownership-account"
+kind = "defect"
+paths = ["crates/launcher/src/ownership.rs", "crates/first-run/src/lib.rs", "packaging/android/client/src/android/bootstrap.rs"]
+summary = "Android disables account proof because a restored game can skip setup and cannot prompt for sign-in, leaving no gate when Google Play is unavailable."
+closes_when = "Both fresh and restored launches can verify account ownership or prompt for sign-in without Google Play."
+
+[[gap]]
 id = "platform-android-ownership"
 kind = "defect"
 paths = ["crates/launcher/src/ownership/android.rs"]
-summary = "Without usable Google Play there is no account source; Amazon copies fail, old adb installs pass and some carried-over Play installs fail."
+summary = "Amazon copies fail, old adb installs can pass and some carried-over Play installs fail."
 closes_when = "Each install type gets the right answer."
 
 [[gap]]

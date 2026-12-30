@@ -30,19 +30,20 @@ impl PreparationWork {
     }
 }
 
-/// Attachments of one remote player that its authored box does not hold.
+/// Attachments of one remote actor that its authored box does not hold.
 pub(super) struct Attachments<'a> {
     pub input: &'a ActorFrameInput,
+    pub emoting: bool,
     pub equipment: Option<&'a mut EquipmentRuntime>,
-    /// The player's resolved equipment, measured in this mode's grip.
+    /// The actor's resolved equipment, measured in this mode's grip.
     pub worn: &'a mut ActorEquipmentInput,
     pub cape_reach: f32,
     pub java_mode: bool,
 }
 
 impl Attachments<'_> {
-    /// How far anything the player wears or holds can draw from the bone carrying it, in unscaled
-    /// blocks. Infinite when that is unknown or something leaves the player, such as a cast line.
+    /// How far anything the actor wears or holds can draw from the bone carrying it, in unscaled
+    /// blocks. Infinite when that is unknown or something leaves the actor, such as a cast line.
     pub(super) fn reach(
         self,
         stream: &WorldStream,
@@ -51,29 +52,16 @@ impl Attachments<'_> {
     ) -> f32 {
         let runtime_id = actor.runtime_id;
         let worn = self.worn;
-        let equipped = [&worn.main, &worn.off, &worn.body]
-            .into_iter()
-            .chain(&worn.armor)
-            .any(Option::is_some);
-        let is_player = matches!(actor.kind, protocol::ActorKind::Player { .. });
-        let emoting = self.input.remote_emotes.iter().any(|emote| {
-            emote.runtime_id == runtime_id && emote.spawn_revision == actor.spawn_revision
-        });
-        if (equipped && !is_player)
-            || emoting
-            || actor.is_on_fire()
-            || stream.authority().has_fishing_hook(actor.unique_id)
-        {
+        let equipped = !worn.is_empty();
+        if self.emoting || stream.authority().has_fishing_hook(actor.unique_id) {
             return f32::INFINITY;
         }
         let hats = self
             .input
             .remote_hats
+            .for_actor(runtime_id, actor.spawn_revision)
             .iter()
-            .filter(|hat| {
-                hat.runtime_id == runtime_id && hat.spawn_revision == actor.spawn_revision
-            })
-            .map(|hat| render_model::hats::rig(hat.hat).reach())
+            .map(|&hat| render_model::hats::rig(hat).reach())
             .fold(0.0, f32::max);
         let has_cape = stream
             .authority()
@@ -82,7 +70,8 @@ impl Attachments<'_> {
                 |p| matches!(&p.skin, protocol::PlayerSkin::Standard(skin) if skin.cape.is_some()),
             );
         let cape = if has_cape { self.cape_reach } else { 0.0 };
-        worn.java = self.java_mode.then(Default::default);
+        worn.java = (self.java_mode && matches!(actor.kind, protocol::ActorKind::Player { .. }))
+            .then(Default::default);
         let equipment = self
             .equipment
             .filter(|_| equipped)
@@ -91,43 +80,69 @@ impl Attachments<'_> {
     }
 }
 
+/// Avoids resolving bare mobs' equipment outside the frustum.
+pub(super) fn mob_has_equipment(stream: &WorldStream, runtime_id: u64) -> bool {
+    use protocol::ActorHandedness::{Left, Right};
+    let world = stream.authority();
+    world.actor_armor(runtime_id).is_some()
+        || [Right, Left]
+            .into_iter()
+            .any(|hand| world.actor_equipment_in_hand(runtime_id, hand).is_some())
+}
+
+/// Only measured equipment can extend a mob's frustum bounds beyond its body.
+pub(super) fn mob_equipment_in_view(
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
+    partial_tick: f32,
+    view: render_model::ActorCullView,
+    reach: f32,
+    envelopes: &mut BoneEnvelopes,
+) -> bool {
+    if !reach.is_finite() || reach <= 0.0 {
+        return false;
+    }
+    let Some(feet) = actor.interpolated_position(partial_tick.clamp(0.0, 1.0)) else {
+        return true;
+    };
+    let (farthest, bone_scale) = envelopes.of(rig);
+    let radius = farthest + reach * bone_scale;
+    let bounds = assets::SkinGeometryBounds {
+        center: [0.0; 3],
+        half_extents: [radius; 3],
+    };
+    let axis = rig.axis_scale.iter().fold(1.0_f32, |a, s| a.max(s.abs()));
+    render_model::actor_bounds_are_visible(
+        feet.into_inner(),
+        rig.scale * actor.render_scale() * axis,
+        bounds,
+        Some(view),
+    )
+}
+
 /// Encloses the rotated body, everything within `reach` of its bones, and its shadow. Unknown
 /// extents fail open through non-finite bounds; name tags keep their independent publication path.
 pub(super) fn body_and_shadow_bounds(
     stream: &WorldStream,
     rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
     partial_tick: f32,
     low: [f32; 3],
     high: [f32; 3],
     reach: f32,
     envelopes: &mut BoneEnvelopes,
 ) -> ([f32; 3], [f32; 3]) {
-    let runtime_id = rig.actor.runtime_id;
-    let authored = match rig.skin_geometry {
-        Some(geometry) => geometry.visible_bounds,
-        None => rig
-            .geometry_source()
-            .and_then(|(assets, geometry)| assets.geometry_visible_bounds(geometry)),
-    };
-    // Extra controller geometry has no combined bound here.
-    if authored.is_none()
-        || !reach.is_finite()
-        || !rig.scale.is_finite()
+    if !rig.scale.is_finite()
         || rig.scale <= 0.0
         || low.iter().chain(&high).any(|v| !v.is_finite())
         || rig.axis_scale.iter().any(|s| !s.is_finite())
-        || rig.render.len() > 1
     {
         return ([f32::NAN; 3], [f32::NAN; 3]);
     }
-    let Some((actor, feet)) = stream.authority().actor(runtime_id).and_then(|actor| {
-        let feet = actor
-            .interpolated_position(partial_tick.clamp(0.0, 1.0))?
-            .into_inner();
-        Some((actor, feet))
-    }) else {
+    let Some(feet) = actor.interpolated_position(partial_tick.clamp(0.0, 1.0)) else {
         return ([f32::NAN; 3], [f32::NAN; 3]);
     };
+    let feet = feet.into_inner();
     // A sphere about the feet contains the authored box under yaw and death tilt.
     let extent: [f32; 3] =
         std::array::from_fn(|a| (low[a] - feet[a]).abs().max((high[a] - feet[a]).abs()));
@@ -138,14 +153,14 @@ pub(super) fn body_and_shadow_bounds(
         let scale = assets::SkinGeometryBounds::culling_scale(
             rig.scale * actor.render_scale() * largest_axis,
         );
-        // Every attachment starts at a bone, so this holds however the player is posed.
+        // Every attachment starts at a bone, so this holds however the actor is posed.
         radius = radius.max(farthest_bone * scale) + reach * bone_scale * scale;
     }
     let low = feet.map(|v| v - radius);
     let high = feet.map(|v| v + radius);
     stream
         .authority()
-        .actor_shadow_caster(runtime_id, partial_tick)
+        .actor_shadow_caster(actor, partial_tick)
         .map_or((low, high), |caster| {
             let shadow = render_model::EntityShadow {
                 feet: caster.feet,
@@ -159,11 +174,95 @@ pub(super) fn body_and_shadow_bounds(
         })
 }
 
-/// Frames a rig's envelope outlives its last use, so departed actors release theirs.
-const ENVELOPE_RETENTION_FRAMES: u64 = 4;
+/// Frames a remembered measurement outlives its last use, so departed actors release theirs.
+const RETENTION_FRAMES: u64 = 4;
+
+/// Remote actors that the last terrain proof left visible, so frames between ticks skip it.
+///
+/// Reuse can only draw an actor that terrain has covered since, never hide one, so an entry needs
+/// no terrain revision, and a proof that ran out of probes counts as visible too. Hidden actors
+/// are proven again every frame: mining a block or moving within one can uncover them, and
+/// neither has to change the chunk connectivity.
+#[derive(Default)]
+pub(super) struct ClearSights {
+    entries: bevy::platform::collections::HashMap<u64, ClearSight>,
+    /// The block holding the eye every entry was proven from.
+    eye: Option<[i32; 3]>,
+    frame: u64,
+}
+
+/// The block holding `position`.
+fn block(position: [f32; 3]) -> [i32; 3] {
+    position.map(|axis| axis.floor() as i32)
+}
+
+/// When an actor was proven visible: its rig's tick, and the block holding its feet.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct SightKey {
+    poses: actor_animation::PresentationRevision,
+    feet: [i32; 3],
+}
+
+struct ClearSight {
+    key: SightKey,
+    frame: u64,
+}
+
+impl SightKey {
+    /// `None` for a rig no store tracks, whose ticks cannot be told apart, or without a position.
+    pub(super) fn new(
+        rig: &actor_animation::ActorRigSnapshot<'_>,
+        actor: &client_world::ActorSnapshot,
+        partial_tick: f32,
+    ) -> Option<Self> {
+        let feet = actor.interpolated_position(partial_tick.clamp(0.0, 1.0))?;
+        (rig.presentation_revision != Default::default()).then(|| Self {
+            poses: rig.presentation_revision,
+            feet: block(feet.into_inner()),
+        })
+    }
+}
+
+impl ClearSights {
+    /// Starts a frame, releasing actors no recent frame tested, or all of them once the eye
+    /// enters another block, so returning to a block proves each actor again.
+    pub(super) fn begin_frame(&mut self, view: Option<render_model::ActorCullView>) {
+        self.frame += 1;
+        let eye = view.map(|view| block(view.camera_position.to_array()));
+        if std::mem::replace(&mut self.eye, eye) != eye {
+            self.entries.clear();
+        }
+        let oldest = self.frame.saturating_sub(RETENTION_FRAMES);
+        self.entries.retain(|_, entry| entry.frame >= oldest);
+    }
+
+    /// Whether `prove` hides the actor, asked only when `key` has no visible verdict yet.
+    pub(super) fn hides(
+        &mut self,
+        runtime_id: u64,
+        key: Option<SightKey>,
+        prove: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(key) = key else {
+            return prove();
+        };
+        let frame = self.frame;
+        if let Some(entry) = self.entries.get_mut(&runtime_id)
+            && entry.key == key
+        {
+            entry.frame = frame;
+            return false;
+        }
+        let hidden = prove();
+        if !hidden {
+            self.entries.insert(runtime_id, ClearSight { key, frame });
+        }
+        hidden
+    }
+}
 
 /// Each measured rig's [`bone_envelope`] by runtime id, kept while its tick poses are unchanged.
-/// It holds only the pose's own extent; whether terrain hides the body is still proven per frame.
+/// It holds only the pose's own extent, never whether terrain hides the body.
 #[derive(Default)]
 pub(super) struct BoneEnvelopes {
     entries: bevy::platform::collections::HashMap<u64, Envelope>,
@@ -184,7 +283,7 @@ impl BoneEnvelopes {
     /// Starts a frame, releasing rigs no recent frame measured.
     pub(super) fn begin_frame(&mut self) {
         self.frame += 1;
-        let oldest = self.frame.saturating_sub(ENVELOPE_RETENTION_FRAMES);
+        let oldest = self.frame.saturating_sub(RETENTION_FRAMES);
         self.entries.retain(|_, entry| entry.frame >= oldest);
     }
 
@@ -230,6 +329,12 @@ fn bone_envelope(rig: &actor_animation::ActorRigSnapshot<'_>) -> (f32, f32) {
     rig.previous
         .iter()
         .chain(rig.current)
+        .chain(
+            rig.render
+                .iter()
+                .filter(|layer| layer.geometry.is_some())
+                .flat_map(|layer| layer.previous_pose.iter().chain(layer.pose.iter())),
+        )
         .fold((0.0, 1.0), |(farthest, largest), bone| {
             let [x, y, z, uniform] = bone.translation_scale;
             let axis = bone.axis_scale.iter().fold(0.0_f32, |a, s| a.max(s.abs()));

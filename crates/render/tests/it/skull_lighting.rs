@@ -155,6 +155,7 @@ fn raster_pass_from(
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let mut pixels = atlas.static_rgba8.to_vec();
@@ -195,7 +196,7 @@ fn raster_pass_from(
         },
         wgpu::BindGroupEntry {
             binding: 4,
-            resource: lightmap.as_entire_binding(),
+            resource: wgpu::BindingResource::TextureView(&lightmap),
         },
         wgpu::BindGroupEntry {
             binding: 5,

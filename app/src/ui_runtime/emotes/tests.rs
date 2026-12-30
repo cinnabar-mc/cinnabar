@@ -3,7 +3,10 @@
 use super::*;
 use bevy::input::keyboard::{Key, NativeKey};
 use bevy::window::CursorGrabMode;
+use client_interaction::{melee::SwingTracker, movement::LocalMovementEffectTimeline};
+use client_state::SemanticInputSnapshot;
 use semantic_input::Action;
+use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
 mod controller_inventory;
 mod network;
@@ -106,7 +109,7 @@ fn catalog_shortcut_honors_the_configured_xy_button_swap() {
                 .press(button);
             h.app.update();
             assert_eq!(
-                h.runtime().emotes().is_choosing(),
+                h.runtime().emotes().is_picking(),
                 chooses,
                 "swap={swapped}, button={button:?}"
             );
@@ -160,6 +163,7 @@ impl Harness {
             .init_resource::<SemanticRouteState>()
             .init_resource::<SemanticInputRuntime>()
             .init_resource::<SemanticInputSnapshot>()
+            .init_resource::<SwingTracker>()
             .init_resource::<ScreenInputConsumed>()
             .init_resource::<client_shell::ui_resources::FrameInputOwner>()
             .insert_resource(UiRuntimeResource(runtime))
@@ -173,7 +177,7 @@ impl Harness {
                     drive_emote_input.in_set(crate::ui_runtime::idle_screens::IdleScreenReaders),
                     crate::ui_runtime::interaction::drive_chat_keyboard_input,
                     finalize_semantic_input_after_ui_authority,
-                    cancel_emote_from_gameplay,
+                    cancel_emote_from_swing,
                 )
                     .chain(),
             );
@@ -346,10 +350,17 @@ fn same_frame_open_and_play_consumes_already_sampled_gameplay_controls() {
         assert!(!input.phase(action).held);
     }
     assert!(h.runtime().emotes().playback().is_some());
-    // Once the owned physical controls are released, new gameplay still cancels.
+    // Movement resumes on a fresh press after the wheel lets go of the keyboard.
     h.app.update();
     h.press(KeyCode::KeyW);
-    assert!(h.runtime().emotes().playback().is_none());
+    assert_ne!(
+        h.app
+            .world()
+            .resource::<SemanticInputSnapshot>()
+            .raw_movement(),
+        [0.0; 2]
+    );
+    assert!(h.runtime().emotes().playback().is_some());
 }
 
 #[test]
@@ -362,8 +373,8 @@ fn stationary_pointer_preserves_keyboard_selection_until_accept() {
         let displaced = emotes.slots()[1];
         emotes.open();
         emotes.change_emotes();
-        emotes.activate_slot(0, 0);
         emotes.activate_slot(1, 0);
+        emotes.choose(0);
         emotes.close();
         assert_eq!(emotes.slots()[0], displaced);
         assert!(emotes.slots()[1].is_some());
@@ -386,6 +397,24 @@ fn stationary_pointer_preserves_keyboard_selection_until_accept() {
         !h.runtime().chat_focused(),
         "wheel Enter cannot open the secondary chat binding"
     );
+}
+
+#[test]
+fn keyboard_fills_a_corner_slot_in_the_picker_and_plays_it_from_the_wheel() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    h.press(KeyCode::KeyB);
+    h.press(KeyCode::KeyC);
+    assert!(h.runtime().emotes().is_picking());
+    h.press(KeyCode::Digit8);
+    h.press(KeyCode::ArrowRight);
+    h.press(KeyCode::Enter);
+    assert!(h.runtime().emotes().slots()[7].is_some());
+    h.press(KeyCode::Escape);
+    assert!(h.runtime().emotes().is_open() && !h.runtime().emotes().is_picking());
+    h.press(KeyCode::Digit8);
+    assert!(h.runtime().emotes().playback().is_some());
+    assert!(!h.runtime().emotes().is_open());
 }
 
 #[test]
@@ -463,20 +492,20 @@ fn controller_can_equip_and_play_the_left_slot_using_the_opening_button() {
     press(&mut h, GamepadButton::DPadLeft);
     assert!(h.runtime().emotes().is_open());
     assert_eq!(h.runtime().emotes().selected_slot(), None);
-    h.app
-        .world_mut()
-        .resource_mut::<UiRuntimeResource>()
-        .emotes_mut()
-        .change_emotes();
-    press(&mut h, GamepadButton::DPadUp);
-    press(&mut h, GamepadButton::South);
-    assert!(h.runtime().emotes().is_equipping());
-    press(&mut h, GamepadButton::DPadLeft);
+    press(&mut h, GamepadButton::North);
+    assert!(h.runtime().emotes().is_picking());
+    assert_eq!(h.runtime().emotes().selected_slot(), Some(1));
+    for _ in 0..5 {
+        press(&mut h, GamepadButton::RightTrigger);
+    }
+    press(&mut h, GamepadButton::LeftTrigger);
     assert_eq!(h.runtime().emotes().selected_slot(), Some(3));
+    press(&mut h, GamepadButton::DPadUp);
     press(&mut h, GamepadButton::South);
     assert!(h.runtime().emotes().slots()[3].is_some());
     assert!(h.runtime().emotes().slots()[0].is_none());
-    assert!(!h.runtime().emotes().is_equipping());
+    press(&mut h, GamepadButton::East);
+    assert!(!h.runtime().emotes().is_picking());
     press(&mut h, GamepadButton::DPadLeft);
     assert!(h.runtime().emotes().is_open());
     assert_eq!(h.runtime().emotes().selected_slot(), Some(3));
@@ -488,30 +517,30 @@ fn controller_can_equip_and_play_the_left_slot_using_the_opening_button() {
 }
 
 #[test]
-fn movement_and_jump_cancel_against_the_current_finalized_gameplay_frame() {
+fn movement_jump_sneak_and_use_without_a_swing_preserve_playback() {
     let _catalog = cosmetics::test_support::playback_catalog();
-    for key in [KeyCode::KeyW, KeyCode::Space] {
-        let mut h = Harness::new();
-        h.play();
-        let before = h.app.world().resource::<SemanticInputSnapshot>();
-        assert_eq!(before.raw_movement(), [0.0; 2]);
-        assert!(!before.phase(Action::Jump).held);
-        h.press(key);
+    let mut h = Harness::new();
+    h.play();
+    h.queue(KeyCode::KeyW);
+    h.queue(KeyCode::Space);
+    h.queue(KeyCode::ShiftLeft);
+    h.app
+        .world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Right);
+    for _ in 0..2 {
+        h.app.update();
         let current = h.app.world().resource::<SemanticInputSnapshot>();
-        if key == KeyCode::KeyW {
-            assert_ne!(current.raw_movement(), [0.0; 2]);
-        } else {
-            assert!(current.phase(Action::Jump).held);
+        assert_ne!(current.raw_movement(), [0.0; 2]);
+        for action in [Action::Jump, Action::Sneak, Action::Use] {
+            assert!(current.phase(action).held, "{action:?} reached gameplay");
         }
-        assert!(
-            h.runtime().emotes().playback().is_none(),
-            "new {key:?} edge must cancel before physics"
-        );
+        assert!(h.runtime().emotes().playback().is_some());
     }
 }
 
 #[test]
-fn focus_loss_preserves_emotes_while_visible_menu_retires_them() {
+fn focus_loss_preserves_the_wheel_and_a_visible_menu_closes_it() {
     let _catalog = cosmetics::test_support::playback_catalog();
     for lose_focus in [true, false] {
         let mut h = Harness::new();
@@ -531,8 +560,176 @@ fn focus_loss_preserves_emotes_while_visible_menu_retires_them() {
         }
         h.app.update();
         assert_eq!(h.runtime().emotes().is_open(), lose_focus);
-        assert_eq!(h.runtime().emotes().playback().is_some(), lose_focus);
+        assert!(h.runtime().emotes().playback().is_some());
     }
+}
+
+#[test]
+fn chat_inventory_and_consent_close_the_wheel_and_preserve_playback() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    #[derive(Debug)]
+    enum Overlay {
+        Chat,
+        Inventory,
+        Consent,
+    }
+
+    for overlay in [Overlay::Chat, Overlay::Inventory, Overlay::Consent] {
+        let mut h = Harness::new();
+        h.play();
+        h.press(KeyCode::KeyB);
+        assert!(h.runtime().emotes().is_open());
+        let world = h.app.world_mut();
+        match overlay {
+            Overlay::Consent => world.insert_resource(client_state::ConsentInput(true)),
+            Overlay::Chat | Overlay::Inventory => {
+                world.resource_scope(|world, mut runtime: Mut<UiRuntimeResource>| {
+                    let mut player = world.resource_mut::<PlayerRuntime>();
+                    if matches!(overlay, Overlay::Chat) {
+                        runtime.open_chat(&mut player);
+                        assert!(runtime.chat_focused());
+                    } else {
+                        runtime.publish_inventory_authority(
+                            &mut player,
+                            protocol::InventoryAuthority::Server,
+                        );
+                        runtime.toggle_inventory(&mut player, None);
+                        assert!(runtime.inventory_open());
+                    }
+                })
+            }
+        }
+        h.app.update();
+        assert!(
+            !h.runtime().emotes().is_open(),
+            "{overlay:?} closes the wheel"
+        );
+        assert!(h.runtime().emotes().playback().is_some());
+    }
+}
+
+#[test]
+fn only_a_newly_admitted_swing_stops_playback() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    let sync = |h: &mut Harness, generation| {
+        h.app.world_mut().resource_mut::<SwingTracker>().sync_ticks(
+            (
+                SessionGeneration::new(1),
+                PositionAuthorityGeneration::new(generation),
+            ),
+            1,
+            &LocalMovementEffectTimeline::default(),
+        );
+    };
+    sync(&mut h, 1);
+    assert!(
+        h.app
+            .world_mut()
+            .resource_mut::<SwingTracker>()
+            .try_swing(1, 6)
+    );
+    h.app.update();
+    h.play();
+
+    sync(&mut h, 2);
+    {
+        let mut swings = h.app.world_mut().resource_mut::<SwingTracker>();
+        let mut candidate = (**swings).clone();
+        assert!(candidate.try_swing(1, 6));
+        swings.defer_unadmitted_attempt(&candidate);
+    }
+    h.app.update();
+    assert!(h.runtime().emotes().playback().is_some());
+
+    assert!(
+        h.app
+            .world_mut()
+            .resource_mut::<SwingTracker>()
+            .try_swing(1, 6)
+    );
+    h.app.update();
+    assert!(h.runtime().emotes().playback().is_none());
+}
+
+#[test]
+fn local_actor_death_retires_the_wheel_and_playback() {
+    use protocol::{
+        ActorEvent, ActorKind, ActorSpawnEvent, ActorStatusEvent, ActorStatusKind, WorldEvent,
+    };
+
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 42,
+        local_player_unique_id: 1,
+        player_position: [0.0, 70.0, 0.0],
+        world_spawn_position: [0, 70, 0],
+        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+        block_network_ids_are_hashes: false,
+    });
+    stream
+        .submit(
+            1,
+            WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
+                dimension: 0,
+                unique_id: 1,
+                runtime_id: 42,
+                kind: ActorKind::Player {
+                    uuid: [1; 16],
+                    username: "Dancer".into(),
+                },
+                position: [0.0, 70.0, 0.0],
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                body_yaw: 0.0,
+                held_item: Default::default(),
+                metadata: Default::default(),
+                attributes: Default::default(),
+                properties: Default::default(),
+                links: Default::default(),
+            })),
+        )
+        .unwrap();
+    h.app.insert_resource(ClientWorld::with_stream(stream));
+    h.app.update();
+    h.play();
+    h.press(KeyCode::KeyB);
+    assert!(h.runtime().emotes().is_open());
+
+    h.app
+        .world_mut()
+        .resource_mut::<ClientWorld>()
+        .stream_mut()
+        .unwrap()
+        .submit(
+            2,
+            WorldEvent::Actor(ActorEvent::Status(ActorStatusEvent {
+                runtime_id: 42,
+                kind: ActorStatusKind::Death,
+                data: 0,
+            })),
+        )
+        .unwrap();
+    h.app.update();
+    assert!(!h.runtime().emotes().is_open());
+    assert!(h.runtime().emotes().playback().is_none());
+}
+
+#[test]
+fn losing_the_world_stream_retires_the_wheel_and_playback() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    h.play();
+    h.press(KeyCode::KeyB);
+    assert!(h.runtime().emotes().is_open());
+    h.app.init_resource::<ClientWorld>();
+    h.app.update();
+    assert!(!h.runtime().emotes().is_open());
+    assert!(h.runtime().emotes().playback().is_none());
 }
 
 #[test]
@@ -592,4 +789,75 @@ fn a_wheel_opened_after_an_idle_identity_change_stays_open() {
         h.runtime().emotes().is_open(),
         "the wheel is not retired for an identity change settled frames earlier"
     );
+}
+
+/// Switches the fixture's camera and settles the actor frame, returning the local rig's
+/// `(reset_generation, rest_reset_generation)`.
+fn settle_perspective(
+    world: &mut World,
+    mode: semantic_input::PerspectiveMode,
+    revision: u64,
+) -> (u64, u64) {
+    let mut settings = ui::UserSettings::default();
+    settings.gameplay.default_perspective = mode;
+    world
+        .resource_mut::<client_presentation::camera::CameraSettingsAuthority>()
+        .replace(revision, &settings)
+        .unwrap();
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::from_millis(100));
+    world
+        .run_system_cached(crate::runtime::network::advance_actor_frame)
+        .unwrap();
+    let stream = world.resource::<ClientWorld>().stream().unwrap();
+    let rig = stream.authority().actor_rig(1).unwrap();
+    (rig.reset_generation, rig.rest_reset_generation)
+}
+
+#[test]
+fn changing_perspective_preserves_playback() {
+    use semantic_input::PerspectiveMode;
+
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    h.app
+        .world_mut()
+        .resource_scope(|world, mut runtime: Mut<UiRuntimeResource>| {
+            let mut player = world.resource_mut::<PlayerRuntime>();
+            player.begin_session(2);
+            runtime.begin_session(2);
+            runtime.publish_local_runtime_id(&mut player, 2, 1).unwrap();
+        });
+    let mut actors = crate::runtime::network::actor_publication_test_world();
+    let (mut pose, rest) = settle_perspective(&mut actors, PerspectiveMode::ThirdPersonBack, 1);
+    // The emote driver reads the world the actor frame just advanced.
+    let update = |h: &mut Harness, actors: &mut World| {
+        h.app
+            .insert_resource(actors.remove_resource::<ClientWorld>().unwrap());
+        h.app.update();
+        actors.insert_resource(h.app.world_mut().remove_resource::<ClientWorld>().unwrap());
+    };
+    update(&mut h, &mut actors);
+    {
+        let mut runtime = h.app.world_mut().resource_mut::<UiRuntimeResource>();
+        runtime.emotes_mut().open();
+        assert!(runtime.emotes_mut().activate_slot(0, 0).is_some());
+    }
+    let playback = h.runtime().emotes().playback();
+    for (revision, mode) in [
+        (2, PerspectiveMode::FirstPerson),
+        (3, PerspectiveMode::ThirdPersonBack),
+        (4, PerspectiveMode::ThirdPersonFront),
+        (5, PerspectiveMode::FirstPerson),
+    ] {
+        let (next, next_rest) = settle_perspective(&mut actors, mode, revision);
+        if mode != PerspectiveMode::ThirdPersonFront {
+            assert_ne!(next, pose, "{mode:?} restarts the rig's pose history");
+        }
+        assert_eq!(next_rest, rest);
+        pose = next;
+        update(&mut h, &mut actors);
+        assert_eq!(h.runtime().emotes().playback(), playback, "{mode:?}");
+    }
 }

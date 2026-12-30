@@ -4,8 +4,8 @@ use assets::block_shapes::{
     CompiledBlockShapes, OutlineContext, PickRule, SelectionContext, ShapeBox, ShapeFlags,
 };
 use sim::{
-    Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, MovementInput, PaletteWorld,
-    PlayerState, Simulator, SurfaceResponse, Vec3,
+    Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, MAX_COLLISION_IDENTITY_CHUNKS,
+    MovementInput, PaletteWorld, PlayerState, Simulator, SurfaceResponse, Vec3,
 };
 use world::{
     BlockEntityKey, BlockEntityNbt, BlockUpdate, ChunkKey, ChunkStore, NbtCompound, NbtValue,
@@ -120,8 +120,13 @@ fn store(facing: u8) -> ChunkStore {
     store
 }
 
-/// Reports `state` for the piston, moving `attached` blocks named `name` by `offset`.
-fn report(store: &mut ChunkStore, state: i8, attached: &[[i32; 3]], offset: [i32; 3], name: &str) {
+/// Reports `state` for the piston with its `attached` blocks still in place.
+fn attach(store: &mut ChunkStore, state: i8, attached: &[[i32; 3]]) {
+    attach_at(store, [4, 4, 4], state, attached);
+}
+
+/// [`attach`] for the piston at `cell`.
+fn attach_at(store: &mut ChunkStore, cell: [i32; 3], state: i8, attached: &[[i32; 3]]) {
     let mut root = NbtCompound::default();
     root.insert("id", NbtValue::String("PistonArm".into()));
     root.insert("State", NbtValue::Byte(state));
@@ -136,7 +141,12 @@ fn report(store: &mut ChunkStore, state: i8, attached: &[[i32; 3]], offset: [i32
                 .collect(),
         ),
     );
-    set_actor(store, [4, 4, 4], &root);
+    set_actor(store, cell, &root);
+}
+
+/// Reports `state` for the piston, moving `attached` blocks named `name` by `offset`.
+fn report(store: &mut ChunkStore, state: i8, attached: &[[i32; 3]], offset: [i32; 3], name: &str) {
+    attach(store, state, attached);
     for block in attached {
         let mut carried = NbtCompound::default();
         carried.insert("name", NbtValue::String(name.into()));
@@ -154,8 +164,8 @@ fn report(store: &mut ChunkStore, state: i8, attached: &[[i32; 3]], offset: [i32
     }
 }
 
-/// The span along X of the moving blocks' collision after `tick`.
-fn span(store: &ChunkStore, registry: &CollisionRegistry, tick: u64) -> [f64; 2] {
+/// The span along X of the collision of the blocks named `id` after `tick`.
+fn span(store: &ChunkStore, registry: &CollisionRegistry, tick: u64, id: u32) -> [f64; 2] {
     let world = PaletteWorld::for_movement(store, registry, 0);
     world.begin_tick(tick);
     let query = Aabb::new(Vec3::new(1.0, 4.2, 4.2), Vec3::new(9.0, 4.8, 4.8));
@@ -164,7 +174,7 @@ fn span(store: &ChunkStore, registry: &CollisionRegistry, tick: u64) -> [f64; 2]
         .unwrap()
         .value
         .into_iter()
-        .filter(|collider| collider.runtime_id == Some(u64::from(MOVING)))
+        .filter(|collider| collider.runtime_id == Some(u64::from(id)))
         .fold([f64::MAX, f64::MIN], |[min, max], collider| {
             [min.min(collider.aabb.min.x), max.max(collider.aabb.max.x)]
         })
@@ -181,11 +191,15 @@ fn ride(
     player.on_ground = true;
     player.velocity.y = f64::from(-0.0784_f32);
     player.tick = store.simulation_tick();
+    let input = MovementInput {
+        push_towards_closest_space: true,
+        ..MovementInput::default()
+    };
     let world = PaletteWorld::for_movement(store, registry, 0);
     (0..ticks)
         .map(|_| {
             Simulator::default()
-                .tick(&mut player, MovementInput::default(), &world)
+                .tick(&mut player, input, &world)
                 .unwrap();
             player.clone()
         })
@@ -207,13 +221,14 @@ fn a_moved_block_collides_in_the_whole_cells_its_last_step_crossed() {
             [offset, 0, 0],
             "minecraft:stone",
         );
-        let spans = [1, 2, 3].map(|tick| span(&store, &registry, tick));
+        let spans = [1, 2, 3].map(|tick| span(&store, &registry, tick, MOVING));
         assert_eq!(spans, expected, "facing {facing}");
     }
 }
 
+/// The server carries a player who stands on a moved block. The client itself does not.
 #[test]
-fn a_moved_block_pushes_the_player_out_of_the_cell_it_enters() {
+fn a_block_moved_sideways_leaves_its_rider_to_the_server() {
     let registry = registry();
     let mut store = store(EAST);
     report(
@@ -223,69 +238,175 @@ fn a_moved_block_pushes_the_player_out_of_the_cell_it_enters() {
         [1, 0, 0],
         "minecraft:stone",
     );
-    let faces: Vec<f64> = ride(&mut store, &registry, Vec3::new(6.4, 4.0, 4.5), 3)
-        .iter()
-        .map(|player| Aabb::player_at(player.position).min.x)
-        .collect();
-    for (face, expected) in faces.iter().zip([6.1, 7.0, 7.0]) {
-        assert!((face - expected).abs() < 1e-5, "{faces:?}");
-    }
-}
-
-#[test]
-fn the_farthest_moved_block_pushes_a_player_beyond_the_arm() {
-    let registry = registry();
-    let mut store = store(EAST);
-    let row: Vec<[i32; 3]> = (5..12).map(|x| [x, 4, 4]).collect();
-    report(&mut store, EXPANDING, &row, [1, 0, 0], "minecraft:stone");
-    let players = ride(&mut store, &registry, Vec3::new(12.4, 4.0, 4.5), 2);
-    let face = Aabb::player_at(players[1].position).min.x;
-    assert!((face - 13.0).abs() < 1e-5, "{face}");
-}
-
-#[test]
-fn a_player_rides_a_block_moved_sideways() {
-    let registry = registry();
-    let mut pushed = store(EAST);
-    report(
-        &mut pushed,
-        EXPANDING,
-        &[[5, 4, 4]],
-        [1, 0, 0],
-        "minecraft:stone",
+    let players = ride(&mut store, &registry, Vec3::new(5.8, 5.0, 4.5), 3);
+    assert!(
+        players
+            .iter()
+            .all(|player| player.position == Vec3::new(5.8_f32.into(), 5.0, 4.5)),
+        "{players:?}"
     );
-    let mut pulled = store(EAST);
-    report(&mut pulled, EXPANDED, &[], [0; 3], "minecraft:stone");
-    pulled.set_simulation_tick(2).unwrap();
-    report(
-        &mut pulled,
-        RETRACTING,
-        &[[6, 4, 4]],
-        [-1, 0, 0],
-        "minecraft:stone",
-    );
-    for (store, from, expected) in [
-        (&mut pushed, 5.5, [6.0, 6.5, 6.5]),
-        (&mut pulled, 6.5, [6.0, 5.5, 5.5]),
-    ] {
-        let players = ride(store, &registry, Vec3::new(from, 5.0, 4.5), 3);
-        for (player, expected) in players.iter().zip(expected) {
-            assert!((player.position.x - expected).abs() < 1e-5, "{players:?}");
-            assert!((player.position.y - 5.0).abs() < 1e-5, "{players:?}");
-        }
-    }
 }
 
+/// One moved block throws the player back once, even while the server has already sent the moving
+/// block but not yet cleared the cell it left.
 #[test]
 fn only_a_moved_slime_block_reverses_the_player_s_fall() {
     let registry = registry();
-    let height = |name| {
+    let heights = |name, left_behind| {
+        let mut store = store(UP);
+        set_block(&mut store, [4, 5, 4], left_behind);
+        report(&mut store, EXPANDING, &[[4, 5, 4]], [0, 1, 0], name);
+        ride(&mut store, &registry, Vec3::new(4.5, 6.0, 4.5), 2)
+            .iter()
+            .map(|player| player.position.y as f32)
+            .collect::<Vec<_>>()
+    };
+    for (name, block, expected) in [
+        ("minecraft:slime", SLIME, [6.0, 6.0784]),
+        ("minecraft:stone", STONE, [6.0, 5.9216]),
+    ] {
+        assert_eq!(heights(name, AIR), expected);
+        assert_eq!(heights(name, block), expected, "{name} left behind");
+    }
+}
+
+/// The client carries a piston's blocks off by itself when the server's updates lag behind.
+#[test]
+fn attached_blocks_move_before_the_server_replaces_them() {
+    let registry = registry();
+    for (state, attached, expected) in [
+        (
+            EXPANDING,
+            5,
+            [[5.0, 6.0], [5.0, 7.0], [6.0, 7.0], [6.0, 7.0]],
+        ),
+        (
+            RETRACTING,
+            6,
+            [[5.0, 7.0], [5.0, 6.0], [5.0, 6.0], [5.0, 6.0]],
+        ),
+    ] {
+        let mut store = store(EAST);
+        if state == RETRACTING {
+            attach(&mut store, EXPANDED, &[]);
+            store.set_simulation_tick(2).unwrap();
+        }
+        set_block(&mut store, [attached, 4, 4], STONE);
+        attach(&mut store, state, &[[attached, 4, 4]]);
+        let reported = store.simulation_tick();
+        let spans = [1, 2, 3, 9].map(|tick| {
+            store.set_simulation_tick(reported + tick).unwrap();
+            span(&store, &registry, reported + tick, STONE)
+        });
+        assert_eq!(spans, expected, "state {state}");
+        // The server's moving block takes over from the client's.
+        set_block(&mut store, [attached, 4, 4], AIR);
+        assert_eq!(
+            span(&store, &registry, reported + 9, STONE),
+            [f64::MAX, f64::MIN]
+        );
+    }
+}
+
+/// A fall that ends on a moved slime block bounces as on slime itself.
+#[test]
+fn landing_on_a_moved_slime_block_bounces() {
+    let registry = registry();
+    let rebound = |name| {
         let mut store = store(UP);
         report(&mut store, EXPANDING, &[[4, 5, 4]], [0, 1, 0], name);
-        let players = ride(&mut store, &registry, Vec3::new(4.5, 6.0, 4.5), 2);
-        assert!((players[0].position.y - 6.0).abs() < 1e-5);
-        players[1].position.y
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        let mut player = PlayerState::new(Vec3::new(4.5, 7.024_459_838_867_188, 4.5));
+        player.velocity.y = f64::from(-0.227_688_48_f32);
+        player.tick = 2;
+        Simulator::default()
+            .tick(&mut player, MovementInput::default(), &world)
+            .unwrap();
+        player.velocity.y as f32
     };
-    assert!((height("minecraft:stone") - 7.0).abs() < 1e-5);
-    assert!((height("minecraft:slime") - 7.0784).abs() < 1e-5);
+    assert_eq!(rebound("minecraft:slime"), 0.153_003_75);
+    assert_eq!(rebound("minecraft:stone"), -0.0784);
+}
+
+/// A landing asks the cell at the lower corner of the moving block's collision, which the slime
+/// has already left while it is pushed along a positive axis.
+#[test]
+fn slime_pushed_along_a_positive_axis_bounces_only_once_it_has_arrived() {
+    let registry = registry();
+    for (facing, attached, offset, feet, tick, bounces) in [
+        (EAST, 5, 1, 5.5, 1, false),
+        (EAST, 5, 1, 6.5, 2, false),
+        (EAST, 5, 1, 6.5, 3, true),
+        (WEST, 3, -1, 2.5, 1, true),
+        (WEST, 3, -1, 2.5, 3, true),
+    ] {
+        let mut store = store(facing);
+        report(
+            &mut store,
+            EXPANDING,
+            &[[attached, 4, 4]],
+            [offset, 0, 0],
+            "minecraft:slime",
+        );
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        let mut player = PlayerState::new(Vec3::new(feet, 5.024_459_838_867_188, 4.5));
+        player.velocity.y = f64::from(-0.227_688_48_f32);
+        player.tick = tick - 1;
+        Simulator::default()
+            .tick(&mut player, MovementInput::default(), &world)
+            .unwrap();
+        let expected = if bounces { 0.153_003_75 } else { -0.0784 };
+        assert_eq!(player.velocity.y as f32, expected, "{facing} at {tick}");
+    }
+}
+
+/// Only slime at rest slows the body on it.
+#[test]
+fn a_moved_slime_block_slows_no_one_standing_on_it() {
+    let registry = registry();
+    let speed = |name| {
+        let mut store = store(EAST);
+        report(&mut store, EXPANDING, &[[5, 4, 4]], [1, 0, 0], name);
+        let world = PaletteWorld::for_movement(&store, &registry, 0);
+        let mut player = PlayerState::new(Vec3::new(6.4, 5.0, 4.5));
+        player.velocity = Vec3::new(0.2, f64::from(-0.0784_f32), 0.0);
+        player.on_ground = true;
+        player.tick = 2;
+        Simulator::default()
+            .tick(&mut player, MovementInput::default(), &world)
+            .unwrap();
+        assert!(player.on_ground, "{name}");
+        player.velocity.x
+    };
+    assert_eq!(speed("minecraft:slime"), speed("minecraft:stone"));
+}
+
+/// Moving pistons elsewhere in the dimension neither fail a query nor join what it read.
+#[test]
+fn distant_pistons_leave_local_collision_unchanged() {
+    let registry = registry();
+    let mut terrain = store(EAST);
+    set_block(&mut terrain, [5, 4, 4], STONE);
+    attach(&mut terrain, EXPANDING, &[[5, 4, 4]]);
+    terrain.set_simulation_tick(2).unwrap();
+    let read = |store: &ChunkStore| {
+        let world = PaletteWorld::for_movement(store, &registry, 0);
+        world.begin_tick(2);
+        world
+            .collision_boxes(Aabb::player_at(Vec3::new(6.5, 4.0, 4.5)))
+            .unwrap()
+    };
+    let near = read(&terrain);
+    assert!(!near.value.is_empty());
+    for column in 8..=8 + i32::try_from(MAX_COLLISION_IDENTITY_CHUNKS).unwrap() {
+        terrain
+            .mark_chunk_loaded(ChunkKey::new(0, column, 0))
+            .unwrap();
+        let x = column * 16 + 4;
+        set_block(&mut terrain, [x, 4, 4], body_id(EAST));
+        set_block(&mut terrain, [x + 1, 4, 4], STONE);
+        attach_at(&mut terrain, [x, 4, 4], EXPANDING, &[[x + 1, 4, 4]]);
+    }
+    assert!(terrain.moving_piston_actors(0).count() > MAX_COLLISION_IDENTITY_CHUNKS);
+    assert_eq!(read(&terrain), near);
 }

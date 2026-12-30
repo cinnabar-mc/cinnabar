@@ -15,9 +15,11 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
             ..Default::default()
         },
         touch_steering: false,
-        yaw: 180.0,
+        yaw: -180.0,
         pitch: 0.0,
         camera_orientation: [0.0, 0.0, -1.0],
+        interaction_aim: None,
+        assisted_aim: None,
         input_mode: PlayerInputMode::Mouse,
         jump: Default::default(),
         sprint,
@@ -26,6 +28,7 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
         always_sprint: false,
         fly_up_slow: Default::default(),
         fly_down_slow: Default::default(),
+        touch_auto_jump: false,
         toggle_sneak: false,
         facts: Default::default(),
         item_use_modifier: None,
@@ -83,6 +86,38 @@ fn loading_and_spawn_search_share_stationary_ticks_but_differ_in_wire_admission(
     ));
     assert_eq!(ticker.completed_tick(), 103);
     assert_ne!(physics.network_position(), Some(position));
+}
+
+/// A queued loading input and the terrain wait after it both retain the view for late delivery.
+#[test]
+fn loading_keeps_the_view_until_terrain_arrives() {
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = super::LocomotionState::default();
+    let mut speed = super::LocalMovementSpeedAuthority::default();
+    let mut effects = super::LocalMovementEffectTimeline::default();
+    let world = DeferredCollisionWorld::default();
+    for loading in [true, false] {
+        let mut frame = speed_frame(Default::default());
+        [frame.pitch, frame.yaw] = [15.0, 64.0];
+        frame.hold = loading.then(|| super::PhysicsFrameHold {
+            registry: sim::CollisionRegistry::new().identity(),
+            withhold_input: false,
+        });
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &world,
+        ));
+    }
+    let views: Vec<_> = ticker
+        .pending_snapshots()
+        .iter()
+        .map(|input| [input.pitch, input.yaw, input.head_yaw])
+        .collect();
+    assert_eq!(views, [[15.0, 64.0, 64.0]; 2]);
 }
 
 /// A player that dies with its controls held respawns over missing terrain with them let go,
@@ -612,7 +647,7 @@ fn a_held_gamepad_sneak_is_the_toggle_sneak_control() {
     }
 }
 
-/// Yaw wraps to vanilla's [-180, 180) and head yaw keeps the unwrapped camera angle.
+/// Body and head yaw both wrap to vanilla's [-180, 180), unlike the camera's own angle.
 #[test]
 fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
     for (degrees, yaw) in [
@@ -624,8 +659,8 @@ fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
     ] {
         assert_eq!(sim::wrap_degrees(degrees), yaw, "{degrees}");
     }
-    for (yaw, head) in [(135.0, -225.0), (90.0, 90.0), (-170.0, -170.0)] {
-        assert_eq!(super::wire_head_yaw(yaw), head, "{yaw}");
+    for (yaw, camera) in [(135.0, -225.0), (90.0, 90.0), (-170.0, -170.0)] {
+        assert_eq!(super::camera_yaw(yaw), camera, "{yaw}");
     }
     let (mut physics, mut ticker) = walked_physics(0);
     let mut locals = super::LocomotionState::default();
@@ -642,7 +677,7 @@ fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
         &VersionedFloor(1),
     ));
     let snapshot = *ticker.pending_snapshots().last().unwrap();
-    assert_eq!((snapshot.yaw, snapshot.head_yaw), (135.0, -225.0));
+    assert_eq!((snapshot.yaw, snapshot.head_yaw), (135.0, 135.0));
 }
 
 /// A one-second render stall runs two ticks and loses the rest instead of catching up.
@@ -692,25 +727,106 @@ fn shared_tick_remainder_stays_below_one_tick() {
     assert!(remainder < simulation_clock::TICK_DURATION, "{remainder:?}");
 }
 
-/// The default item-use slowdown sends the forward axis scaled by 0.35 squared.
+/// Cancelling a bite with Forward still held must not count as a second forward tap.
 #[test]
-fn item_use_slowdown_scales_the_wire_move_vector_by_its_square() {
-    let (mut physics, mut ticker) = walked_physics(0);
-    let mut locals = super::LocomotionState::default();
-    let mut speed = super::LocalMovementSpeedAuthority::default();
-    let mut effects = super::LocalMovementEffectTimeline::default();
-    let mut frame = speed_frame(Default::default());
-    frame.item_use_modifier = Some(0.35);
-    assert!(locals.advance(
-        frame,
-        &mut physics,
-        &mut ticker,
-        &mut effects,
-        &mut speed,
-        &VersionedFloor(1),
-    ));
-    let snapshot = *ticker.pending_snapshots().last().unwrap();
-    assert_eq!(snapshot.move_vector, [0.0, 0.35_f32 * 0.35_f32]);
+fn releasing_food_resumes_walking_unless_sprint_is_held() {
+    let held = PlayerInputFlags::SPRINT_DOWN | PlayerInputFlags::SPRINTING;
+    let start = PlayerInputFlags::START_SPRINTING;
+    let stop = PlayerInputFlags::STOP_SPRINTING;
+    let using = PlayerInputFlags::START_USING_ITEM;
+    let mask = (held | start | stop | using).bits();
+    for (sprint, toggle) in [(false, false), (true, false), (true, true)] {
+        let (mut physics, mut ticker) = walked_physics(0);
+        let mut locals = super::LocomotionState::default();
+        let mut speed = super::LocalMovementSpeedAuthority::default();
+        let mut effects = super::LocalMovementEffectTimeline::default();
+        let floor = VersionedFloor(1);
+        for tick in 101..=103 {
+            let mut frame = speed_frame(semantic_input::ActionPhase {
+                held: sprint && (!toggle || tick == 101),
+                pressed: sprint && tick == 101,
+                released: toggle && tick == 102,
+            });
+            frame.toggle_sprint = toggle;
+            if tick == 102 {
+                assert!(ticker.mark_started_using_item(tick));
+                frame.item_use_modifier = Some(assets::item_use::DEFAULT_USE_MOVEMENT_MODIFIER);
+                frame.facts.sprint_start_blocked = true;
+            }
+            assert!(locals.advance(
+                frame,
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                &floor
+            ));
+        }
+        let packets = ticker.pending_snapshots();
+        let [before, eating, released] = packets.as_slice() else {
+            panic!("expected three movement ticks");
+        };
+        let request = if sprint {
+            held | start
+        } else {
+            PlayerInputFlags::NONE
+        };
+        assert_eq!(before.flags.bits() & mask, request.bits());
+        let eating_flags = if sprint { held | stop | using } else { using };
+        assert_eq!(eating.flags.bits() & mask, eating_flags.bits());
+        assert_eq!(eating.move_vector, [0.0, 0.35_f32 * 0.35_f32]);
+        assert_eq!(eating.raw_move_vector, [0.0, 1.0]);
+        assert_eq!(released.flags.bits() & mask, request.bits());
+        assert_eq!(released.move_vector, [0.0, 1.0]);
+        assert_eq!(physics.sample_at(103).unwrap().processed.sprinting, sprint);
+
+        reconcile_timeline_rewind(&mut ticker, &mut physics, before.tick, &floor).unwrap();
+        assert_eq!(ticker.pending_snapshots(), packets[1..]);
+    }
+}
+
+/// Even a speed boost blocks double-tap sprint unless the modifier rounds to neutral.
+#[test]
+fn only_neutral_item_use_allows_a_forward_double_tap() {
+    for (modifier, allows_sprint) in [
+        (1.0 - f32::EPSILON, true),
+        (1.0 + f32::EPSILON, true),
+        (1.2, false),
+    ] {
+        let (mut physics, mut ticker) = walked_physics(0);
+        let mut locals = super::LocomotionState::default();
+        let mut speed = super::LocalMovementSpeedAuthority::default();
+        let mut effects = super::LocalMovementEffectTimeline::default();
+        for forward in [true, false, true] {
+            let mut frame = speed_frame(Default::default());
+            frame.facts.sprint_start_blocked = true;
+            frame.item_use_modifier = Some(f64::from(modifier));
+            if !forward {
+                frame.movement = [0.0; 2];
+                frame.raw_movement = frame.movement;
+                frame.analogue_movement = frame.movement;
+                frame.movement_buttons.forward = false;
+            }
+            assert!(locals.advance(
+                frame,
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                &VersionedFloor(1)
+            ));
+        }
+        let packets = ticker.pending_snapshots();
+        assert_eq!(
+            packets[2].flags.bits() & PlayerInputFlags::START_SPRINTING.bits() != 0,
+            allows_sprint,
+            "modifier {modifier}"
+        );
+        assert_eq!(
+            physics.sample_at(103).unwrap().processed.sprinting,
+            allows_sprint
+        );
+    }
 }
 
 /// Holding sprint into a wall ends the sprint on the blocked tick. Render frames between

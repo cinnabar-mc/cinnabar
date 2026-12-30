@@ -35,7 +35,7 @@ pub(super) fn sample(
             clocks,
             geometry: state.geometry_binding,
             skin: &state.skin.clips,
-            blink: super::super::skin_layers::blink_controller(evaluator.assets, state),
+            blink: super::super::skin_layers::blink_controller(evaluator.layout, state),
             journal: &mut journal,
             replay: true,
             record: false,

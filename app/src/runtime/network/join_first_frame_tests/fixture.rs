@@ -14,6 +14,9 @@ use std::io::Cursor;
 
 pub(super) const EYE: [f32; 3] = [8.5, 2.620_01, 12.5];
 pub(super) const ACTOR: u64 = 73;
+/// The pitch and yaw the server sends, past straight down.
+pub(super) const SENT_ROTATION: [f32; 2] = [150.0, -90.0];
+/// The upright pitch and yaw with the look direction of [`SENT_ROTATION`].
 pub(super) const INITIAL_ROTATION: [f32; 2] = [30.0, 90.0];
 pub(super) const KEY: world::SubChunkKey = world::SubChunkKey::new(0, 0, 0, 0);
 pub(super) const TERRAIN_COLOR: [u8; 4] = [31, 173, 89, 255];
@@ -58,7 +61,7 @@ pub(super) fn bootstrap(
     custom_blocks: protocol::CustomBlocks,
 ) -> session::NetworkControlEvent {
     session::NetworkControlEvent::Bootstrap {
-        player_rotation: INITIAL_ROTATION,
+        player_rotation: SENT_ROTATION,
         identity: Default::default(),
         session_generation: simulation_clock::identity::SessionGeneration::new(1),
         world: protocol::WorldBootstrap {
@@ -94,6 +97,7 @@ pub(super) fn bootstrap(
         hud_rules: Default::default(),
         death_rules: Default::default(),
         crafting_rules: Default::default(),
+        offhand_parity: false,
         packs,
         terrain_before_spawn: true,
         level_identity: None,

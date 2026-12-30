@@ -146,7 +146,7 @@ impl Arena {
     /// Writes consecutive slots split at chunk boundaries; slots past the capacity are counted.
     fn write<T: bytemuck::Pod>(
         &self,
-        queue: &RenderQueue,
+        uploads: &crate::upload_staging::FrameUploads,
         start: u32,
         mut values: &[T],
         work: &mut ShapeWork,
@@ -168,7 +168,7 @@ impl Arena {
                 .min(self.chunk_slots - local)
                 .min(capacity - slot);
             let bytes = bytemuck::cast_slice(&values[..count]);
-            queue.profiled_write_buffer(buffer, local as u64 * self.bytes, bytes);
+            uploads.write(buffer, local as u64 * self.bytes, bytes);
             work.uploads += 1;
             work.bytes += bytes.len() as u64;
             slot += count;
@@ -238,6 +238,7 @@ impl ShapeGpu {
             dimension: TextureDimension::D2,
             format: TextureFormat::Rgba8UnormSrgb,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         });
         let atlas_view = atlas.create_view(&TextureViewDescriptor::default());
@@ -274,10 +275,10 @@ impl ShapeGpu {
 /// Drains only dirty slots; an unchanged scene performs no buffer writes or mesh rebuilds.
 pub(super) fn prepare(
     scene: Res<PrimitiveShapesScene>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<ShapeGpu>,
 ) {
+    let (device, queue) = (&*uploads.device, &*uploads.queue);
     if gpu
         .source
         .as_ref()
@@ -300,7 +301,7 @@ pub(super) fn prepare(
         0,
     ];
     if gpu.frame_value != frame {
-        queue.profiled_write_buffer(&gpu.frame, 0, bytemuck::cast_slice(&frame));
+        uploads.write(&gpu.frame, 0, bytemuck::cast_slice(&frame));
         gpu.frame_value = frame;
         work.uploads += 1;
         work.bytes += 16;
@@ -320,7 +321,7 @@ pub(super) fn prepare(
         });
         // Text records address text shapes across draws, so that pool stays in one binding.
         let max_chunks = if is_text(batch.key) { 1 } else { usize::MAX };
-        let slots = Arena::new(&device, INSTANCE_BYTES, gpu.chunk_bytes, max_chunks);
+        let slots = Arena::new(device, INSTANCE_BYTES, gpu.chunk_bytes, max_chunks);
         gpu.batches.push(Batch {
             key: batch.key,
             slots,
@@ -332,42 +333,43 @@ pub(super) fn prepare(
     }
     for (batch, source) in gpu.batches.iter_mut().zip(&store.batches) {
         let values = &source.instances.values;
-        let growth = batch.slots.grow(values.len(), &device, &queue);
+        let growth = batch.slots.grow(values.len(), device, queue);
         if growth.changed {
             batch.bind_groups.clear();
         }
         if growth.resync {
-            batch.slots.write(&queue, 0, values, &mut work);
+            batch.slots.write(&uploads, 0, values, &mut work);
         }
         batch.instances = values.len().min(batch.slots.capacity()) as u32;
     }
     store.drain_uploads(|index, _key, start, instances| {
         gpu.batches[index]
             .slots
-            .write(&queue, start, instances, &mut work);
+            .write(&uploads, start, instances, &mut work);
     });
-    let actors = gpu.actors.grow(store.actors.values.len(), &device, &queue);
+    let actors = gpu.actors.grow(store.actors.values.len(), device, queue);
     let text = gpu
         .text
-        .grow(store.text_records.values.len(), &device, &queue);
+        .grow(store.text_records.values.len(), device, queue);
     if actors.changed || text.changed {
         for batch in &mut gpu.batches {
             batch.bind_groups.clear();
         }
     }
     if actors.resync {
-        gpu.actors.write(&queue, 0, &store.actors.values, &mut work);
+        gpu.actors
+            .write(&uploads, 0, &store.actors.values, &mut work);
     }
     if text.resync {
         gpu.text
-            .write(&queue, 0, &store.text_records.values, &mut work);
+            .write(&uploads, 0, &store.text_records.values, &mut work);
     }
     store
         .actors
-        .drain(|start, actors| gpu.actors.write(&queue, start, actors, &mut work));
+        .drain(|start, actors| gpu.actors.write(&uploads, start, actors, &mut work));
     store
         .text_records
-        .drain(|start, records| gpu.text.write(&queue, start, records, &mut work));
+        .drain(|start, records| gpu.text.write(&uploads, start, records, &mut work));
     gpu.text_count = gpu
         .text
         .chunk_len(0, store.text_records.values.len().min(gpu.text.capacity()));

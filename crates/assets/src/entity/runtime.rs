@@ -48,6 +48,7 @@ pub struct RuntimeEntityAssets {
     pub(super) controller_transitions: Arc<[EntityControllerTransition]>,
     pub(super) rig_bindings: Arc<[EntityRigBinding]>,
     pub(super) attachable_rigs: attachable::AttachableRigs,
+    pub(super) parent_setups: Vec<attachable::ParentSetup>,
     pub(super) rig_costs: Arc<[script_ops::RigCost]>,
     pub(super) rig_geometries: Arc<[EntityRigGeometryBinding]>,
     pub(super) rig_animations: Arc<[EntityRigAnimationBinding]>,
@@ -206,6 +207,7 @@ impl RuntimeEntityAssets {
             controller_transitions: Arc::from(compiled.controller_transitions),
             rig_bindings: Arc::from(compiled.rig_bindings),
             attachable_rigs,
+            parent_setups: Vec::new(),
             rig_costs,
             rig_geometries: Arc::from(compiled.rig_geometries),
             rig_animations: Arc::from(compiled.rig_animations),
@@ -269,6 +271,13 @@ impl RuntimeEntityAssets {
     #[must_use]
     pub fn geometries(&self) -> &[EntityGeometry] {
         &self.geometries
+    }
+
+    /// Identifies the immutable geometry table, including the inheritance it was validated with.
+    /// Weak references let consumers recognize replacements without retaining an old catalog.
+    #[must_use]
+    pub fn geometry_identity(&self) -> std::sync::Weak<[EntityGeometry]> {
+        Arc::downgrade(&self.geometries)
     }
 
     /// Selected inheritance parents validated when this immutable catalog was admitted.

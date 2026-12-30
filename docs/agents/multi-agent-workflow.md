@@ -88,6 +88,24 @@ For PR work, run `cargo check --tests -p <touched-crate>`, push, and open the PR
 CI and code review are the merge gate and run in parallel. Do not repeat clippy,
 nextest, or `verify-affected` locally on top of PR CI.
 
+To run the gate's lint, or to lint the whole workspace in an already built checkout, use the alias
+from `.cargo/config.toml`:
+
+```sh
+cargo gate-clippy   # clippy --locked --workspace --all-targets -- -D warnings
+```
+
+Use it for every whole-workspace lint in a worktree, so each run reuses the artifacts of the last:
+
+- Clippy and `cargo check` share compiled dependencies but keep separate artifacts for workspace
+  crates. Clippy also reports compile errors, so a whole-workspace `cargo check` beside it only
+  checks those crates twice.
+- Dropping `-- -D warnings` rechecks every workspace crate, and so does the next gate run.
+- Arguments added to the alias go to Clippy, not Cargo. Limit jobs with `CARGO_BUILD_JOBS`, not `-j`.
+
+`cargo check` is still right for quick feedback while editing and for the focused
+`-p <touched-crate>` check above. The alias doesn't add a step before a PR.
+
 Before an authorized direct push to `main`, run:
 
 ```sh
@@ -100,8 +118,8 @@ cause, and report any validation that remains incomplete.
 
 ## CI
 
-`ci-ok` is the required check. Pull requests run formatting, the architecture gate, and
-Go tests on Linux. Rust jobs lint the whole workspace, so only changed crates and their
+`ci-ok` is the required check. Pull requests run on Linux only: formatting, the architecture gate, and
+Go tests. Rust jobs lint the whole workspace, so only changed crates and their
 reverse dependencies recompile, and `devtool ci-plan` limits Rust tests to those crates. Root Cargo files, `.cargo/`, toolchain files, workflows, `tools/architecture`, and
 paths it cannot classify run every test. A crate that reads files outside its own directory lists
 them under `[package.metadata.cinnabar]` as `reads = ["crates/<crate>/data/*"]`, so changing
@@ -110,11 +128,9 @@ sources still run every test.
 
 Crates with macOS or Windows code declare it in `Cargo.toml` as
 `[package.metadata.cinnabar] platform-specific = ["macos", "windows"]`; the architecture
-gate rejects missing and stale declarations. A Windows or macOS job runs when a changed
-crate declares that platform, a shader or workflow changes, or every test runs. It tests
-the affected crates that declare the platform, with only the client's library tests. Full
-runs catch platform-only breakage reached through another crate's API. Packaging and
-physics-bootstrap jobs run when their inputs change. The report-only
+gate rejects missing and stale declarations. Pull requests don't test those platforms: full runs on
+`main` find that breakage, and it is fixed there. To check a platform change before it merges, request
+a full run on its branch. Packaging tests run when their inputs change. The report-only
 [performance budgets](../benchmarks.md#performance-budgets) job runs when a budgeted crate is affected.
 
 The architecture gate takes `--base <rev>` to compare structural debt with the merge base:
@@ -123,7 +139,8 @@ growing ECS resources without a [stated lifetime](../architecture/gameplay-sessi
 run it with their base; elsewhere, pass `--base origin/main`. Only crates in `engine_crates`
 in `tools/architecture/policy.toml` may reach Bevy or wgpu.
 
-Every push to `main` runs the full checks on Linux, so a failure names its merge. The full
+Pushes to `main` run the full checks on Linux, one run at a time. Merges that land during a run share
+the next one, on the newest commit, so a failure can come from any merge since the last tested commit. The full
 three-platform matrix runs on `main` every six hours, unless the commit already passed it or failed
 it twice, and can be requested with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
 parallel shards from a nextest archive. `ci-cache.yml` checks
@@ -152,16 +169,15 @@ save caches; PR and tag runs restore them. Go workflows use `stable`, with the
 resolved compiler version included in cache keys. Go uses the same restore/save
 ownership, without timestamp restoration.
 
-Preflight and the Go tests build a few Rust programs, so they restore the small `preflight-ci`
-and `go-fixtures-ci` lanes that `ci-cache.yml` saves, not the whole workspace's cache.
+`ci-cache.yml` warms small Rust caches for preflight (`preflight-ci`), Go fixtures
+(`go-fixtures-ci`) and the browser check (`browser-ci`). The browser cache keeps the
+native dependencies of `devtool` and the WebAssembly outputs of `check-web`. Keep the
+warmer in sync with the libraries it checks. Every browser job runs the JavaScript suites.
 
-CI buckets live in the shared GitHub cache, which evicts least recently used entries
-past 10 GB. Each bucket has a budget in `.github/actions/build-cache/budgets.json`,
-the budgets must fit the limit together, and a save deletes its bucket's old entry
-first, then deletes the new one and fails, with a job summary line, if it is over
-budget. The JSON-UI editor site has its own bucket. Release buckets, used once a day,
-would be the first evicted there, so `package.yml` stores them as workflow artifacts
-instead, kept for three days with their own budgets; CI artifact buckets are kept for seven.
+`.github/actions/build-cache/budgets.json` sets each bucket's size limit and storage.
+The shared GitHub cache must fit all its buckets and their replacements within 10 GB.
+Workflow artifacts keep CI caches for seven days and release caches for three. An
+over-budget artifact fails the save before upload, leaving the previous cache available.
 A save warns from 90% of its budget. A failed Rust or Go save in `ci.yml` or `ci-cache.yml` fails
 its job on every platform: fix it, never mask it. Only the `perf-ci`, `package.yml` and
 `jsonui-editor-pages.yml` saves are best-effort, so they can fail without failing their job.

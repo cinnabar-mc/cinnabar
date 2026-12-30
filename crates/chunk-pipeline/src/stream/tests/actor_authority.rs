@@ -620,6 +620,7 @@ fn local_movement_authority_commits_in_fifo_order_and_accepts_zero_updates() {
                 dimension: 0,
                 movement: Some(value),
                 movement_received: true,
+                replacement: false,
                 underwater: None,
                 lava: None,
                 modifiers: client_world::MovementModifiers { air_drag: None, .. },
@@ -630,7 +631,7 @@ fn local_movement_authority_commits_in_fifo_order_and_accepts_zero_updates() {
 }
 
 #[test]
-fn movement_authority_skips_wrong_actor_dimension_and_invalid_values_then_clears_on_transfer() {
+fn movement_authority_skips_wrong_actor_dimension_and_invalid_values_and_survives_a_transfer() {
     let mut stream = WorldStream::new(WorldBootstrap {
         local_player_unique_id: 1,
         dimension: 0,
@@ -694,7 +695,7 @@ fn movement_authority_skips_wrong_actor_dimension_and_invalid_values_then_clears
             }),
         )
         .unwrap();
-    assert_eq!(stream.local_movement_speed(), None);
+    assert_eq!(stream.local_movement_speed(), Some(0.25));
 }
 
 #[test]
@@ -899,4 +900,50 @@ fn remote_projectile_motion_replaces_the_retained_velocity() {
         [0.5, 0.2, -0.75]
     );
     assert!(stream.take_committed_controls().is_empty());
+}
+
+/// The local player, who exists before any actor is published, and an actor spawned earlier in the
+/// stream make the client owe a reply. A missing actor does not.
+#[test]
+fn actor_transactions_commit_only_for_existing_actors() {
+    const LOCAL: u64 = 1;
+    const ACTOR: u64 = (-77_i64) as u64;
+    let mut stream = WorldStream::new(WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: LOCAL,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+        block_network_ids_are_hashes: false,
+    });
+    let request = |actor_runtime_id| protocol::TransactionRequestEvent::Actor {
+        actor_runtime_id,
+        action: protocol::ActorUseAction::Interact,
+        hit_position: [0.0; 3],
+    };
+    assert!(stream.authority().local_actor().is_none());
+    for (sequence, event) in [
+        WorldEvent::TransactionRequest(request(LOCAL)),
+        WorldEvent::TransactionRequest(request(ACTOR)),
+        super::lane_footprints::mob_spawn(ACTOR),
+        WorldEvent::TransactionRequest(request(ACTOR)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        stream.submit(sequence as u64 + 1, event).unwrap();
+    }
+
+    let committed: Vec<_> = stream
+        .take_committed_controls()
+        .into_iter()
+        .map(|control| match control {
+            super::CommittedControlEvent::TransactionRequest { sequence, request } => {
+                (sequence, request)
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(committed, [(1, request(LOCAL)), (4, request(ACTOR))]);
 }

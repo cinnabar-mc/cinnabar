@@ -6,6 +6,22 @@ use crate::auth::test_support::{event_child, event_child_holding};
 /// The core's ownership events, one per line (core/authflow/testdata).
 const FIXTURE: &str = include_str!("../../../../core/authflow/testdata/ownership_events.jsonl");
 
+#[test]
+fn only_a_successful_empty_package_query_proves_absence() {
+    use policy::LocalInstall::{Found, NotFound, Unreadable};
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_NOT_FOUND, ERROR_SUCCESS,
+    };
+
+    assert_eq!(package_install(ERROR_SUCCESS, 1), Found);
+    assert_eq!(package_install(ERROR_SUCCESS, 0), NotFound);
+    assert_eq!(package_install(ERROR_INSUFFICIENT_BUFFER, 2), Found);
+    assert_eq!(package_install(ERROR_ACCESS_DENIED, 0), Unreadable);
+    assert_eq!(package_install(ERROR_ACCESS_DENIED, 1), Unreadable);
+    assert_eq!(package_install(ERROR_INSUFFICIENT_BUFFER, 0), Unreadable);
+    assert_eq!(package_install(ERROR_NOT_FOUND, 0), Unreadable);
+}
+
 fn run(lines: &[&str]) -> (Finding, Vec<(String, String)>) {
     let (child, directory) = event_child(lines);
     let mut codes = Vec::new();

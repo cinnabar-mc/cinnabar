@@ -67,6 +67,8 @@ pub struct Footprint {
     /// Spends heavy admission and the terrain commit budget.
     pub heavy: bool,
     pub consumers: Consumers,
+    /// Queue space needed at commit, separate from read and ordering dependencies.
+    pub commits: crate::CommitSlots,
     /// Sorted, deduplicated terrain columns read or written.
     pub columns: FootprintColumns,
 }
@@ -173,6 +175,7 @@ pub struct LaneContext {
 #[must_use]
 pub fn classify(event: &WorldEvent, context: LaneContext) -> Footprint {
     let mut footprint = classify_event(event, context);
+    footprint.commits = crate::CommitSlots::for_event(event, footprint.consumers);
     footprint.local_authority |= footprint
         .consumers
         .intersects(Consumers::CONTROLS.with(Consumers::INVENTORY));
@@ -320,6 +323,10 @@ fn classify_event(event: &WorldEvent, context: LaneContext) -> Footprint {
             // The reply acknowledges earlier actor positions and collision metadata too.
             ..Footprint::session(C::CONTROLS.with(C::ACTORS))
         },
+        // The reply names an actor and the held item.
+        WorldEvent::TransactionRequest(_) => {
+            Footprint::session(C::CONTROLS.with(C::ACTORS).with(C::INVENTORY))
+        }
         WorldEvent::ActorMotion(motion) if local(motion.actor_runtime_id) => Footprint {
             local_authority: true,
             ..Footprint::session(C::ACTORS.with(C::CONTROLS))

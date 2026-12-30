@@ -11,7 +11,26 @@ use crate::{
 struct PredictedFrame {
     input: MovementInput,
     state: PlayerState,
-    world: Option<crate::CollisionSnapshot>,
+}
+
+/// Finds a retained tick by offset, falling back to ordered lookup across gaps.
+pub fn retained_tick_index<T>(
+    frames: &VecDeque<T>,
+    tick: u64,
+    tick_of: impl Fn(&T) -> u64,
+) -> Option<usize> {
+    let offset = tick.checked_sub(tick_of(frames.front()?))?;
+    if let Ok(index) = usize::try_from(offset)
+        && frames
+            .get(index)
+            .is_some_and(|frame| tick_of(frame) == tick)
+    {
+        return Some(index);
+    }
+    if tick > tick_of(frames.back()?) {
+        return None;
+    }
+    frames.binary_search_by_key(&tick, tick_of).ok()
 }
 
 /// One server-authoritative velocity replacement applied immediately before
@@ -92,21 +111,32 @@ impl PredictionHistory {
         self.frames.back().map(|frame| frame.state.tick)
     }
 
-    #[must_use]
-    pub fn state_at(&self, tick: u64) -> Option<&PlayerState> {
-        self.frames
-            .iter()
-            .find(|frame| frame.state.tick == tick)
-            .map(|frame| &frame.state)
+    /// Returns the logical deque index even after the buffer wraps.
+    fn index(&self, tick: u64) -> Option<usize> {
+        retained_tick_index(&self.frames, tick, |frame| {
+            #[cfg(test)]
+            tests::TICK_READS.set(tests::TICK_READS.get() + 1);
+            frame.state.tick
+        })
     }
 
-    /// Returns the immutable world retained for a tick, when its adapter supports snapshots.
-    pub fn world_at(&self, tick: u64) -> Option<&crate::CollisionSnapshot> {
-        self.frames
-            .iter()
-            .find(|frame| frame.state.tick == tick)?
-            .world
-            .as_ref()
+    /// Saves the suffix a replay may overwrite, including each snapshot's simulation clock.
+    /// Apply the rollback only to this history, before recording any further ticks.
+    pub fn replay_rollback(&self, tick: u64) -> impl FnOnce(&mut Self) + use<> {
+        let start = self
+            .index(tick)
+            .unwrap_or_else(|| self.frames.partition_point(|frame| frame.state.tick < tick));
+        let suffix: Vec<_> = self.frames.range(start..).cloned().collect();
+        move |history| {
+            assert_eq!(history.frames.len(), start + suffix.len());
+            history.frames.truncate(start);
+            history.frames.extend(suffix);
+        }
+    }
+
+    #[must_use]
+    pub fn state_at(&self, tick: u64) -> Option<&PlayerState> {
+        Some(&self.frames[self.index(tick)?].state)
     }
 
     /// Returns the exact input recorded for one retained tick's prediction.
@@ -116,10 +146,7 @@ impl PredictionHistory {
     /// simulation acted on without retaining a second copy.
     #[must_use]
     pub fn input_at(&self, tick: u64) -> Option<&MovementInput> {
-        self.frames
-            .iter()
-            .find(|frame| frame.state.tick == tick)
-            .map(|frame| &frame.input)
+        Some(&self.frames[self.index(tick)?].input)
     }
 
     /// Mutable inputs of every retained tick after `tick`, for authoritative
@@ -128,10 +155,14 @@ impl PredictionHistory {
         &mut self,
         tick: u64,
     ) -> impl Iterator<Item = &mut MovementInput> {
-        self.frames
-            .iter_mut()
-            .filter(move |frame| frame.state.tick > tick)
-            .map(|frame| &mut frame.input)
+        let start = self.index(tick).map_or_else(
+            || {
+                self.frames
+                    .partition_point(|frame| frame.state.tick <= tick)
+            },
+            |index| index + 1,
+        );
+        self.frames.range_mut(start..).map(|frame| &mut frame.input)
     }
 
     /// Predicts and records one tick. Simulation failure leaves both state and
@@ -170,7 +201,6 @@ impl PredictionHistory {
         self.frames.push_back(PredictedFrame {
             input,
             state: state.clone(),
-            world: world.snapshot(),
         });
         Ok(result)
     }
@@ -178,9 +208,10 @@ impl PredictionHistory {
     /// Replaces the retained post-tick state at the correction tick and
     /// deterministically replays every later retained input.
     ///
-    /// Palette worlds replay their retained snapshots. Other adapters must supply
-    /// the original world or an equivalent snapshot. Packet-specific
-    /// eye/feet and delta interpretation belongs at the protocol boundary.
+    /// As in vanilla, a replayed tick moves among the block shapes it first met and also repeats
+    /// the damping of the block stood on and the lift of a replaced floor. It reads everything
+    /// else, and shapes outside the first move's reach, from `world` as it is now. Packet-specific eye/feet and delta
+    /// interpretation belongs at the protocol boundary.
     pub fn rewind_and_replay(
         &mut self,
         current: &mut PlayerState,
@@ -254,7 +285,7 @@ impl PredictionHistory {
         )
     }
 
-    /// Rebuilds controller decisions before each tick against its retained world.
+    /// Rebuilds controller decisions before each tick.
     pub fn rewind_and_replay_prepared(
         &mut self,
         current: &mut PlayerState,
@@ -270,11 +301,7 @@ impl PredictionHistory {
         ) -> Result<(), SimulationError>,
     ) -> Result<(ReplayResult, Vec<ControlledTickResult>), PredictionError> {
         validate_player_state(&corrected)?;
-        let Some(index) = self
-            .frames
-            .iter()
-            .position(|frame| frame.state.tick == corrected.tick)
-        else {
+        let Some(index) = self.index(corrected.tick) else {
             return Err(PredictionError::CorrectionNotRetained {
                 tick: corrected.tick,
                 oldest: self.oldest_tick(),
@@ -289,42 +316,37 @@ impl PredictionHistory {
         let mut replayed_state = corrected.clone();
         let mut replayed = Vec::with_capacity(replayed_ticks);
         let mut ticks = Vec::with_capacity(replayed_ticks);
-        for frame in self.frames.iter().skip(index + 1) {
-            let simulated_tick = frame.state.tick;
-            for overlay in overlays
-                .iter()
-                .filter(|overlay| overlay.tick == simulated_tick)
-            {
-                replayed_state.velocity = overlay.velocity;
+        // Replayed ticks meet pistons where they stand now, like every other block.
+        if let Some(newest) = self.newest_tick() {
+            world.begin_tick(newest);
+        }
+        // Later writes at the same tick replace earlier velocities.
+        let mut velocities = Vec::new();
+        if !overlays.is_empty() {
+            velocities.resize(replayed_ticks, None);
+            for overlay in overlays {
+                if let Some(offset) = self
+                    .index(overlay.tick)
+                    .and_then(|i| i.checked_sub(index + 1))
+                {
+                    velocities[offset] = Some(&overlay.velocity);
+                }
+            }
+        }
+        for (offset, frame) in self.frames.range(index + 1..).enumerate() {
+            if let Some(&Some(velocity)) = velocities.get(offset) {
+                replayed_state.velocity = *velocity;
             }
             let mut input = frame.input;
-            let retained_world: &dyn CollisionWorld = frame
-                .world
-                .as_ref()
-                .map_or(world as &dyn CollisionWorld, |snapshot| snapshot);
-            // Controller decisions read the world as the preceding tick left it, as live
-            // prediction does.
-            if let Some(snapshot) = &frame.world
-                && let Some(preceding) = simulated_tick.checked_sub(1)
-            {
-                snapshot.begin_tick(preceding);
-            }
-            prepare(
-                &mut replayed_state,
-                &mut input,
-                retained_world,
-                ticks.last(),
-            )?;
-            let tick = if let Some(snapshot) = &frame.world {
-                simulator.tick_with_controls(&mut replayed_state, input, snapshot)?
-            } else {
-                simulator.tick_with_controls(&mut replayed_state, input, world)?
-            };
+            prepare(&mut replayed_state, &mut input, world, ticks.last())?;
+            replayed_state.repeat_terrain(&frame.state);
+            let tick = simulator.tick_as_shown(&mut replayed_state, input, world)?;
+            replayed_state.replayed_terrain = None;
             replayed.push((input, replayed_state.clone()));
             ticks.push(tick);
         }
         self.frames[index].state = corrected;
-        for (frame, (input, state)) in self.frames.iter_mut().skip(index + 1).zip(replayed) {
+        for (frame, (input, state)) in self.frames.range_mut(index + 1..).zip(replayed) {
             frame.input = input;
             frame.state = state;
         }
@@ -336,5 +358,60 @@ impl PredictionHistory {
             },
             ticks,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static TICK_READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// A distinct input on every tick exposes stale and shifted offsets.
+    fn frame(tick: u64) -> PredictedFrame {
+        let mut state = PlayerState::new(Vec3::ZERO);
+        state.tick = tick;
+        PredictedFrame {
+            input: MovementInput {
+                yaw_degrees: tick as f64,
+                ..Default::default()
+            },
+            state,
+        }
+    }
+
+    #[test]
+    fn wrapped_history_uses_constant_work_per_lookup() {
+        let mut history = PredictionHistory::new(1000).unwrap();
+        history.frames.extend((1..=1000).map(frame));
+        history.frames.pop_front();
+        history.frames.push_back(frame(1001));
+        TICK_READS.set(0);
+        for tick in 2..=1001 {
+            assert_eq!(history.input_at(tick).unwrap().yaw_degrees, tick as f64);
+        }
+        assert_eq!(TICK_READS.get(), 2 * history.len());
+        assert!(history.input_at(1).is_none());
+        assert!(history.state_at(u64::MAX).is_none());
+    }
+
+    #[test]
+    fn gaps_do_not_alias_later_ticks_or_break_rollback() {
+        let mut history = PredictionHistory::new(4).unwrap();
+        history.frames.extend([5, 7, 8, u64::MAX].map(frame));
+        assert!(history.input_at(6).is_none());
+        assert_eq!(history.state_at(7).unwrap().tick, 7);
+        assert_eq!(history.state_at(u64::MAX).unwrap().tick, u64::MAX);
+        let rollback = history.replay_rollback(7);
+        for input in history.retained_inputs_after_mut(5) {
+            input.yaw_degrees = 0.0;
+        }
+        assert_eq!(history.input_at(7).unwrap().yaw_degrees, 0.0);
+        rollback(&mut history);
+        assert_eq!(history.input_at(7).unwrap().yaw_degrees, 7.0);
+        assert_eq!(history.input_at(8).unwrap().yaw_degrees, 8.0);
     }
 }

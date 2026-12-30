@@ -226,6 +226,58 @@ impl Fixture {
     }
 }
 
+/// A HUD binding change moves the unchanged draw out of the previous layout without cloning it.
+#[test]
+fn retained_relayout_moves_the_unchanged_draw() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture",
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"fixed":{"type":"custom","renderer":json_ui::rounded::RENDERER,"size":[40,20],
+                    "color":[0.8,0.6,0.4,1],"radius":6}},
+                {"status":{"type":"label","size":[40,20],"text":"#text",
+                    "bindings":[{"binding_name":"#status","binding_name_override":"#text"}]}}
+            ]}
+        }),
+    );
+    let key = |fixture: &Fixture| {
+        fixture
+            .screen
+            .nodes()
+            .iter()
+            .find(|node| node.name == "fixed")
+            .unwrap()
+            .key
+            .as_ptr()
+    };
+    let mut previous = None;
+    for (index, text) in ["one", "two", "three"].into_iter().enumerate() {
+        Arc::make_mut(&mut fixture.data).set_global("#status", json_ui::Scalar::Text(text.into()));
+        let output = fixture.frame(index as f64, true, true);
+        assert!(fixture.screen.nodes().iter().any(|node| matches!(
+            &node.draw, json_ui::Draw::Text { text: value, .. } if value == text
+        )));
+        assert_eq!(fixture.screen.passes, index + 1);
+        assert_eq!(fixture.retained.paints, index + 1);
+        // Only the current layout and its splice records own the draws.
+        assert_eq!(
+            fixture
+                .retained
+                .last
+                .as_ref()
+                .unwrap()
+                .layout
+                .strong_count(),
+            2
+        );
+        if let Some(old) = previous.replace(key(&fixture)) {
+            assert_eq!(key(&fixture), old);
+        }
+        assert_eq!(fixture.frame(index as f64, false, false), output);
+    }
+}
+
 /// Settled, unchanged frames reuse the paint and match a full one; each kind of change paints
 /// exactly once before reuse resumes.
 #[test]
@@ -470,11 +522,18 @@ fn replayed_frames_require_resolved_keys_and_resolve_again_after_changes() {
     let mut fixture = Fixture::new();
     fixture.engine.textures.set_atlas(atlas(), 8);
     fixture.reporter.textures = vec!["textures/ui/a"];
-    // A paint forgets the previous keys, so the first replay resolves them again.
+    // Placing the requested image changes the atlas once before the keys settle.
     for now in [0.0, 0.5, 1.5, 1.75] {
         fixture.frame(now, true, true);
     }
     assert!(resident(&fixture, "textures/ui/a"));
+    let resolutions = fixture.retained.required.resolutions;
+    let painted = fixture.frame(1.8, false, true);
+    assert_eq!(fixture.frame(1.9, false, true), painted);
+    assert_eq!(
+        fixture.retained.required.resolutions, resolutions,
+        "forced paints of the same layout retain their atlas keys"
+    );
     let (paints, resolutions) = (
         fixture.retained.paints,
         fixture.retained.required.resolutions,
@@ -647,7 +706,7 @@ impl LargeImage {
         image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]))
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        png.resize(resource_pack::MAX_PACK_TEXTURE_BYTES as usize + 1, 0);
+        png.resize(resource_pack::MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
         Self(png)
     }
 }
@@ -759,5 +818,56 @@ fn an_image_read_during_a_paint_is_laid_out_by_the_next_frame() {
             laid_out(2.0) > without,
             "the image is missing, package screen: {package}"
         );
+    }
+}
+
+#[test]
+fn changing_a_hud_timer_only_rebuilds_its_own_leaf() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture",
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"title":{"type":"label","size":[50,20],"text":"heading"}},
+                {"timer":{"type":"label","size":[50,20],"text":"#text",
+                    "bindings":[{"binding_name":"#timer","binding_name_override":"#text"}]}},
+                {"score":{"type":"label","size":[50,20],"text":"score"}}
+            ]}
+        }),
+    );
+    fixture.layouts = TextLayoutCache::new(32, 1 << 20);
+    for (step, timer) in ["10", "09", "08"].into_iter().enumerate() {
+        Arc::make_mut(&mut fixture.data).set_global("#timer", json_ui::Scalar::Text(timer.into()));
+        let actual = fixture.frame(0.0, false, true);
+        assert_eq!(
+            fixture.retained.rebuilt_controls(),
+            if step == 0 { 3 } else { 1 }
+        );
+        assert_eq!(actual, fixture.frame(0.0, false, false));
+    }
+}
+
+#[test]
+fn hiding_a_sibling_keeps_following_labels_cached() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture",
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"optional":{"type":"label","size":[50,20],"text":"extra",
+                  "bindings":[{"binding_name":"#show","binding_name_override":"#visible"}]}},
+                {"score":{"type":"label","size":[50,20],"text":"score"}},
+                {"time":{"type":"label","size":[50,20],"text":"time"}}
+            ]}
+        }),
+    );
+    for show in [true, false] {
+        Arc::make_mut(&mut fixture.data).set_global("#show", json_ui::Scalar::Bool(show));
+        let retained = fixture.frame(0.0, false, true);
+        assert_eq!(
+            fixture.retained.rebuilt_controls(),
+            if show { 3 } else { 0 }
+        );
+        assert_eq!(retained, fixture.frame(0.0, false, false));
     }
 }

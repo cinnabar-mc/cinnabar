@@ -35,35 +35,41 @@ macro_rules! named_facts {
 named_facts!(
     /// The placement transformation admitted for a block's state shape.
     PlacementRule {
-    Identity,
-    Axis,
-    Loom,
-    Glazed,
-    Stair,
-    Slab,
-    DoubleSlab,
-    Trapdoor,
-    Hopper,
-    Connections,
-    Torch,
-    Lever,
-    Lantern,
-    Snow,
-    SeaPickle,
-    Candle,
-    Vine,
-    Multiface,
-    Door,
-    StandingSign,
-    WallSign,
-    Dispenser,
-    Piston,
-    Button,
-    WaterSurface,
-    WeepingVines,
-    TwistingVines,
-    Ladder
-});
+        Identity,
+        Axis,
+        Loom,
+        Glazed,
+        Stair,
+        Slab,
+        DoubleSlab,
+        Trapdoor,
+        Hopper,
+        Connections,
+        Torch,
+        Lever,
+        Lantern,
+        Snow,
+        SeaPickle,
+        Candle,
+        Vine,
+        Multiface,
+        Door,
+        StandingSign,
+        WallSign,
+        Dispenser,
+        Piston,
+        Button,
+        WaterSurface,
+        WeepingVines,
+        TwistingVines,
+        Ladder,
+        FacesPlayer,
+        FacesSide,
+        ClickedFace,
+        EndRod,
+        Leaves
+    }
+);
 
 named_facts!(
     /// Support classifications retained by provisional placement prediction.
@@ -109,12 +115,23 @@ pub struct PlacementEntry {
 }
 
 /// Selects transformations from state shape and previously compiled identity facts.
-fn rule(record: &RegistryRecord, rules: &[Rule]) -> Result<PlacementRule, AssetError> {
-    let state = serde_json::from_str(&record.canonical_state)
-        .map_err(|error| invalid(error.to_string()))?;
+pub(crate) fn rule(
+    record: &RegistryRecord,
+    rules: &[Rule],
+    state: &serde_json::Map<String, serde_json::Value>,
+) -> Result<PlacementRule, AssetError> {
+    if state.values().any(|field| {
+        field.as_object().is_none_or(|field| {
+            field.len() != 2
+                || !field.contains_key("value")
+                || !field.get("type").is_some_and(serde_json::Value::is_string)
+        })
+    }) {
+        return Err(invalid("invalid block state scalar"));
+    }
     for rule in rules {
         if rule.fact.starts_with("placement:")
-            && rule.matches(&record.name, &state, record.model_family)
+            && rule.matches_fields(&record.name, state, record.model_family)
         {
             return PlacementRule::from_name(rule.fact.strip_prefix("placement:").unwrap())
                 .ok_or_else(|| invalid("unknown placement rule"));
@@ -189,13 +206,25 @@ pub fn placement_catalog<'a>(
     records: &'a [RegistryRecord],
     rules: &[Rule],
 ) -> Result<BTreeMap<&'a str, PlacementEntry>, AssetError> {
+    catalog_with(records, |record| {
+        let state = serde_json::from_str(&record.canonical_state)
+            .map_err(|error| invalid(error.to_string()))?;
+        rule(record, rules, &state)
+    })
+}
+
+/// Reduces per-state rules to the common rule of each named block.
+pub(super) fn catalog_with(
+    records: &[RegistryRecord],
+    mut project: impl FnMut(&RegistryRecord) -> Result<PlacementRule, AssetError>,
+) -> Result<BTreeMap<&str, PlacementEntry>, AssetError> {
     let names = records.iter().map(|record| record.name.as_ref()).collect();
     let mut rows = BTreeMap::new();
     for record in records
         .iter()
         .filter(|record| record.name.as_ref() != super::block::RESERVED_BLOCK_NAME)
     {
-        let compiled = rule(record, rules)?;
+        let compiled = project(record)?;
         let entry = rows.entry(record.name.as_ref()).or_insert(PlacementEntry {
             rule: compiled,
             support: SupportKind::for_identifier(&record.name),

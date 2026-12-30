@@ -1,3 +1,4 @@
+use crate::render_frame::cache::Inputs;
 use assets::entity::EngineVariable as V;
 use assets::{MAX_MOLANG_LOOP_DEPTH, MAX_MOLANG_LOOP_ITERATIONS, MolangSymbolKind, molang_call};
 
@@ -12,6 +13,7 @@ pub(super) mod selection_work;
 mod vm;
 pub(super) use observed::ObservedInputs;
 mod owner_variables;
+pub(super) mod parent_setup;
 mod presentation;
 pub(super) mod variables;
 
@@ -85,12 +87,14 @@ pub(super) struct VariableLayout {
     strings: Box<[Arc<str>]>,
     clip_reads: Vec<Box<[u32]>>,
     clip_inputs: Vec<PresentationReads>,
-    controller_inputs: Vec<PresentationReads>,
+    state_inputs: Vec<PresentationReads>,
     presentation_symbols: Vec<PresentationReads>,
     expression_inputs: Vec<PresentationReads>,
-    /// Pure numeric plans bound to this catalog's immutable bytecode and variable slots.
+    /// Numeric plans bound to this catalog's immutable bytecode and variable slots.
     numeric: Vec<Option<numeric::Program>>,
     pub(super) engine: EngineSlots,
+    pub(super) blink_controller: Option<usize>,
+    owner_slots: std::sync::OnceLock<owner_variables::OwnerSlots>,
     /// Immutable analysis cached only for this finalized layout and its exact catalog.
     pub(super) plans: rig_plans::RigPlans,
 }
@@ -118,7 +122,7 @@ pub(super) struct EngineSlots {
     pub(super) is_holding_right: Option<usize>,
     pub(super) is_holding_left: Option<usize>,
     pub(super) is_sneaking: Option<usize>,
-    pub(super) chest_layer_visible: Option<usize>,
+    pub(super) armor_layers: [Option<usize>; 4],
     pub(super) is_blocking: Option<usize>,
     /// The native brandish pose and the charge it raises the held spear by.
     pub(super) is_brandishing_spear: Option<usize>,
@@ -209,12 +213,18 @@ impl VariableLayout {
         layout
     }
 
+    /// Returns the base and count of a dense symbol kind in the sorted catalog.
+    pub(crate) fn symbol_range(
+        symbols: &[assets::MolangSymbol],
+        kind: MolangSymbolKind,
+    ) -> (usize, usize) {
+        let start = symbols.partition_point(|symbol| symbol.kind < kind);
+        let end = symbols.partition_point(|symbol| symbol.kind <= kind);
+        (start, end - start)
+    }
+
     pub(super) fn from_symbols(symbols: &[assets::MolangSymbol]) -> Self {
-        let range = |kind: MolangSymbolKind| {
-            let start = symbols.partition_point(|symbol| symbol.kind < kind);
-            let end = symbols.partition_point(|symbol| symbol.kind <= kind);
-            (start, end - start)
-        };
+        let range = |kind| Self::symbol_range(symbols, kind);
         let (variable_base, variable_count) = range(MolangSymbolKind::Variable);
         let (temp_base, temp_count) = range(MolangSymbolKind::Temporary);
         let (string_base, string_count) = range(MolangSymbolKind::String);
@@ -236,10 +246,12 @@ impl VariableLayout {
                 .collect(),
             clip_reads: Vec::new(),
             clip_inputs: Vec::new(),
-            controller_inputs: Vec::new(),
+            state_inputs: Vec::new(),
             presentation_symbols: Vec::new(),
             expression_inputs: Vec::new(),
             numeric: Vec::new(),
+            blink_controller: None,
+            owner_slots: Default::default(),
             engine: EngineSlots {
                 seeded: SEEDED_VARIABLES
                     .iter()
@@ -251,7 +263,13 @@ impl VariableLayout {
                 is_holding_right: slot(V::IsHoldingRight.name()),
                 is_holding_left: slot(V::IsHoldingLeft.name()),
                 is_sneaking: slot(V::IsSneaking.name()),
-                chest_layer_visible: slot(V::ChestLayerVisible.name()),
+                armor_layers: [
+                    V::HelmetLayerVisible,
+                    V::ChestLayerVisible,
+                    V::LegLayerVisible,
+                    V::BootLayerVisible,
+                ]
+                .map(|variable| slot(variable.name())),
                 is_blocking: slot(V::IsBlocking.name()),
                 is_brandishing_spear: slot(V::IsBrandishingSpear.name()),
                 charge_amount: slot(V::ChargeAmount.name()),
@@ -383,18 +401,6 @@ impl MolangEffects {
 }
 
 impl VariableLayout {
-    /// Reads an inherited persistent input; expression temporaries start unassigned.
-    pub(crate) fn input_variable(
-        &self,
-        variables: &MolangVariables,
-        symbol: u32,
-    ) -> Option<MolangValue> {
-        match self.place(symbol) {
-            Some(Place::Variable(slot)) => variables.variable(slot),
-            _ => None,
-        }
-    }
-
     /// The persistent variable slot `symbol` names, if it is a variable of this layout.
     pub(crate) fn variable_slot(&self, symbol: u32) -> Option<usize> {
         match self.place(symbol) {
@@ -426,6 +432,7 @@ pub(super) struct Evaluator<'a> {
     pub(super) actor: &'a dyn AnimatedActor,
     pub(super) input: &'a ActorTickInput,
     pub(super) context: &'a ActorTickContext,
+    pub(super) frame: Option<query::FrameInputs>,
     pub(super) anim_tick: u64,
     /// The clip clock while its time expression or bone channels are evaluated.
     pub(super) anim_time: Option<f32>,
@@ -448,6 +455,11 @@ pub(super) struct Evaluator<'a> {
 }
 
 impl Evaluator<'_> {
+    /// Overrides only presentation inputs, leaving equipment and world facts borrowed.
+    pub(super) fn frame_inputs(&self) -> query::FrameInputs {
+        self.frame.unwrap_or_else(|| self.context.into())
+    }
+
     /// Sets the elapsed time seen by expressions in one controller state.
     pub(super) fn for_controller_state(self, entered_tick: u64) -> Self {
         Self {
@@ -526,17 +538,38 @@ impl Evaluator<'_> {
         budget: &mut EvalBudget<'_>,
         reads: Option<&mut ObservedInputs>,
     ) -> Result<MolangValue, EvalError> {
+        self.run_with_inputs(expression_index, variables, this, budget, reads, None)
+    }
+
+    /// A pure cache miss may borrow query values validated for this invocation only.
+    fn run_with_inputs(
+        &self,
+        expression_index: usize,
+        variables: &mut MolangVariables,
+        this: f32,
+        budget: &mut EvalBudget<'_>,
+        reads: Option<&mut ObservedInputs>,
+        validated: Option<&Inputs>,
+    ) -> Result<MolangValue, EvalError> {
         #[cfg(test)]
         record_expression_work(expression_index);
         let mut stack = std::mem::take(&mut budget.stack.0);
         stack.clear();
-        let result = self.run_on(&mut stack, expression_index, variables, this, budget, reads);
+        let result = self.run_on(
+            &mut stack,
+            expression_index,
+            variables,
+            this,
+            budget,
+            reads,
+            validated,
+        );
         budget.stack.0 = stack;
         result
     }
 
     /// The literal's value, sharing the layout's interned copy instead of allocating one.
-    fn string(&self, symbol: u32) -> Result<Arc<str>, EvalError> {
+    pub(super) fn string(&self, symbol: u32) -> Result<Arc<str>, EvalError> {
         let identifier = self
             .symbols()
             .get(symbol as usize)
@@ -557,8 +590,20 @@ impl Evaluator<'_> {
         self.bound_query(symbol, binding, arguments)
     }
 
+    /// Retained bare reads override live queries only in the carrier program.
+    pub(crate) fn retained_query(&self, symbol: u32) -> Option<&MolangValue> {
+        if self.program.is_some() {
+            return None;
+        }
+        let history = self.query_history?;
+        let slot = history
+            .binary_search_by_key(&symbol, |(symbol, _)| *symbol)
+            .ok()?;
+        Some(&history[slot].1)
+    }
+
     /// Reads an already bound query with the same history and presentation overrides.
-    fn bound_query(
+    pub(crate) fn bound_query(
         &self,
         symbol: u32,
         binding: Option<assets::MolangQuery>,
@@ -571,12 +616,10 @@ impl Evaluator<'_> {
         {
             return MolangValue::Number(alpha);
         }
-        if self.program.is_none()
-            && arguments.is_empty()
-            && let Some(history) = self.query_history
-            && let Ok(slot) = history.binary_search_by_key(&symbol, |(symbol, _)| *symbol)
+        if arguments.is_empty()
+            && let Some(value) = self.retained_query(symbol)
         {
-            return history[slot].1.clone();
+            return value.clone();
         }
         let Some(binding) = binding else {
             return MolangValue::Number(0.0);
@@ -600,7 +643,7 @@ impl Evaluator<'_> {
             bones: self.bones,
             bone_names: self.bone_names,
         };
-        query::query(&inputs, binding, arguments)
+        query::query_at(&inputs, binding, arguments, self.frame_inputs())
     }
 
     /// Selects a collection item; indices wrap past the end and clamp below zero.

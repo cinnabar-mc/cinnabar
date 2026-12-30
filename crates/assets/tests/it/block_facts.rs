@@ -300,6 +300,28 @@ fn compiled_support_has_one_input_owner() {
     assert!(!invisible.traits.contains(BlockTraits::VINE_SUPPORT));
 }
 
+/// A vanilla server throws players back from shelf mushrooms as it does from beds.
+#[test]
+fn shelf_mushrooms_bounce_like_beds() {
+    let records = palette();
+    let physics = assets::read_physics_registry_for_protocol(
+        include_bytes!("../../data/block-physics-v2259.bin"),
+        assets::pinned_block_registry_bytes(),
+        &records,
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    for name in ["minecraft:bed", "minecraft:shelf_mushroom"] {
+        let mut states = 0;
+        for record in records.iter().filter(|record| record.name.as_ref() == name) {
+            let physics = physics.by_sequential_id(record.sequential_id).unwrap();
+            assert_eq!(physics.surface_response, assets::SurfaceResponse::Bed);
+            states += 1;
+        }
+        assert!(states >= 8, "{name}: {states}");
+    }
+}
+
 #[test]
 fn dense_facts_reject_an_out_of_order_palette() {
     let mut records = palette();

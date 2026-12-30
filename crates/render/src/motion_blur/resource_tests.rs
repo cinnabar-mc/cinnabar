@@ -38,6 +38,7 @@ pub(super) fn fixture() -> (App, Entity) {
             dimension: TextureDimension::D2,
             format,
             usage,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
     };
@@ -79,6 +80,7 @@ pub(super) fn fixture() -> (App, Entity) {
             sorted_camera_index_for_target: 0,
             exposure: 1.0,
             hdr: false,
+            tonemap_in_shader: false,
         },
         ViewDepthStencilTexture::new(
             CachedTexture {
@@ -127,6 +129,7 @@ fn motion_blur_off_allocates_no_view_resources_and_releases_enabled_resources() 
         .binding(target, depth)
         .unwrap()
         .id();
+    assert!(world.get::<BlurView>(entity).unwrap().resolved.is_none());
     let tiles = world
         .get::<BlurView>(entity)
         .unwrap()
@@ -237,14 +240,14 @@ fn motion_blur_warmup_queues_the_same_formats_and_samples_used_for_drawing() {
     world.resource_scope(|world, mut cache: Mut<PipelineCache>| {
         let mut pipeline = world.resource_mut::<BlurPipeline>();
         let mut warmed = Vec::with_capacity(4);
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
                 warmed.clear();
                 pipeline
                     .prewarm(
                         &cache,
                         WarmView {
-                            hdr,
+                            format,
                             msaa,
                             shader_pack: false,
                             output: None,
@@ -252,9 +255,18 @@ fn motion_blur_warmup_queues_the_same_formats_and_samples_used_for_drawing() {
                         &mut warmed,
                     )
                     .unwrap();
-                assert_eq!(warmed.len(), 4);
-                assert_eq!(warmed[1..3], pipeline.footprint(&cache));
-                assert_eq!(warmed[3], pipeline.resolve(&cache, msaa.samples()));
+                assert_eq!(warmed.len(), 4 + usize::from(msaa.samples() > 1));
+                assert_eq!(warmed[1..4], pipeline.footprint(&cache));
+                assert_eq!(
+                    warmed.get(4).copied(),
+                    pipeline.resolve(&cache, msaa.samples())
+                );
+                let dilation =
+                    crate::queue_review_support::queued_descriptor(&mut cache, warmed[3]);
+                assert_eq!(
+                    dilation.fragment.as_ref().unwrap().entry_point.as_deref(),
+                    Some("dilate_fragment")
+                );
                 let tile = crate::queue_review_support::queued_descriptor(&mut cache, warmed[2]);
                 assert_eq!(tile.multisample.count, 1);
                 assert_eq!(
@@ -268,11 +280,7 @@ fn motion_blur_warmup_queues_the_same_formats_and_samples_used_for_drawing() {
                         .format,
                     super::footprint::FORMAT
                 );
-                let format = if hdr {
-                    render_scene::SCENE_HDR_FORMAT
-                } else {
-                    render_scene::SCENE_COLOR_FORMAT
-                };
+
                 assert_eq!(
                     warmed[0],
                     pipeline.specialize(&cache, format, msaa.samples())
@@ -329,6 +337,7 @@ fn actor_tile_reduction_bounds_serial_source_work() {
             dimension: TextureDimension::D2,
             format: crate::actor_render::motion::MOTION_FORMAT,
             usage: TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
             view_formats: &[],
         })
         .create_view(&Default::default());
@@ -360,6 +369,11 @@ fn actor_tile_reduction_bounds_serial_source_work() {
         );
     }
     assert_eq!(footprint.rows.format(), super::footprint::ROW_FORMAT);
+    assert_eq!(
+        footprint.tile_view.texture().size(),
+        footprint.texture.size()
+    );
+    assert_ne!(footprint.tile_view.id(), footprint.view.id());
 }
 
 #[test]
@@ -378,15 +392,35 @@ fn exposure_taps_do_not_repeat_raw_surface_resolves() {
             .iter()
             .position(|entry| entry.name == "fragment")
             .unwrap();
+        let exposure = info.get_entry_point(index);
+        assert!(!exposure.may_kill);
+        let dilation = info.get_entry_point(
+            module
+                .entry_points
+                .iter()
+                .position(|entry| entry.name == "dilate_fragment")
+                .unwrap(),
+        );
         for (handle, global) in module.global_variables.iter() {
-            if global
-                .binding
-                .as_ref()
-                .is_some_and(|slot| slot.group == 0 && [2, 4].contains(&slot.binding))
-            {
+            let Some(slot) = global.binding.as_ref() else {
+                continue;
+            };
+            assert_eq!(!dilation[handle].is_empty(), slot.binding == 5);
+            if slot.binding == 7 {
+                let direct = matches!(
+                    module.types[global.ty].inner,
+                    naga::TypeInner::Image {
+                        class: naga::ImageClass::Depth { .. },
+                        ..
+                    }
+                );
+                assert_eq!(direct, !multisampled);
+                assert!(!exposure[handle].is_empty());
+            }
+            if [2, 4].contains(&slot.binding) {
                 assert!(
-                    info.get_entry_point(index)[handle].is_empty(),
-                    "exposure taps must use resolved surfaces, not {:?}",
+                    exposure[handle].is_empty(),
+                    "exposure taps read a resolve input directly at {:?}",
                     global.name
                 );
             }
@@ -400,12 +434,40 @@ fn exposure_taps_do_not_repeat_raw_surface_resolves() {
 fn exposure_targets_out_of_memory_back_off_then_recover() {
     let (mut app, entity) = fixture();
     let world = app.world_mut();
-    world.entity_mut(entity).insert(CameraMotionBlur {
-        exposure_seconds: 0.01,
-        delta_seconds: 0.01,
-        samples: 7,
-        reset_epoch: 0,
-    });
+    let depth = world
+        .resource::<RenderDevice>()
+        .create_texture(&TextureDescriptor {
+            label: Some("multisampled exposure fixture"),
+            size: Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 4,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+            texture_binding_view_dimension: None,
+            view_formats: &[],
+        });
+    world.entity_mut(entity).insert((
+        Msaa::Sample4,
+        ViewDepthStencilTexture::new(
+            CachedTexture {
+                default_view: depth.create_view(&Default::default()),
+                texture: depth,
+            },
+            Some(0.0),
+            None,
+        ),
+        CameraMotionBlur {
+            exposure_seconds: 0.01,
+            delta_seconds: 0.01,
+            samples: 7,
+            reset_epoch: 0,
+        },
+    ));
     let mut prepare = IntoSystem::into_system(super::prepare::prepare_views);
     prepare.initialize(world);
     {

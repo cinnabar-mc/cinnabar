@@ -27,8 +27,17 @@ pub const POWDER_SNOW_IDENTIFIER: &str = "minecraft:powder_snow";
 pub const BUBBLE_COLUMN_IDENTIFIER: &str = "minecraft:bubble_column";
 /// The block a water bottle leaves on wetted dirt.
 pub const MUD_IDENTIFIER: &str = "minecraft:mud";
+/// The block that collides over the whole height of its column.
+pub const BORDER_IDENTIFIER: &str = "minecraft:border_block";
+/// The solid block that fills a section the client still waits for.
+pub const UNLOADED_SECTION_IDENTIFIER: &str = "minecraft:client_request_placeholder_block";
 /// The piston whose head wears the sticky art when its actor data does not say.
 pub const STICKY_PISTON_IDENTIFIER: &str = "minecraft:sticky_piston";
+
+/// Native block tags queried by actor animations even on palettes without explicit tags.
+pub const AIR_TAG: &str = "air";
+pub const LAVA_TAG: &str = "lava";
+pub const WATER_TAG: &str = "water";
 
 /// Placeholder identity for a block state the client has not admitted.
 pub const RESERVED_BLOCK_NAME: &str = "cinnabar:reserved";
@@ -38,6 +47,20 @@ pub fn becomes_mud(identifier: &str) -> bool {
     matches!(
         identifier,
         "minecraft:dirt" | "minecraft:coarse_dirt" | "minecraft:dirt_with_roots"
+    )
+}
+
+/// Native placement replacements missing from the compiled block traits.
+pub fn replaceable_on_placement(identifier: &str) -> bool {
+    matches!(
+        identifier,
+        "minecraft:bush"
+            | "minecraft:leaf_litter"
+            | "minecraft:short_dry_grass"
+            | "minecraft:tall_dry_grass"
+            | "minecraft:sculk_vein"
+            | "minecraft:resin_clump"
+            | BUBBLE_COLUMN_IDENTIFIER
     )
 }
 
@@ -136,6 +159,40 @@ pub struct BlockFacts {
 impl BlockFacts {
     /// Copies facts after requiring a dense, ordered runtime-id palette.
     pub fn new(records: &[RegistryRecord]) -> Result<Self, AssetError> {
+        Self::project(records, |_, _| {})
+    }
+
+    /// Shares each placement decode with other state consumers.
+    pub fn project(
+        records: &[RegistryRecord],
+        mut visit: impl FnMut(&RegistryRecord, &serde_json::Map<String, serde_json::Value>),
+    ) -> Result<Self, AssetError> {
+        let mut rules = Vec::with_capacity(records.len());
+        for record in records {
+            let state = serde_json::from_str(&record.canonical_state)
+                .map_err(|_| AssetError::InvalidRegistryFlags(0xff))?;
+            rules.push(Self::placement(record, &state)?);
+            visit(record, &state);
+        }
+        Self::from_placements(records, &rules)
+    }
+
+    /// Reserved states have no placement selector.
+    pub(crate) fn placement(
+        record: &RegistryRecord,
+        fields: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<super::PlacementRule, AssetError> {
+        if record.name.as_ref() == RESERVED_BLOCK_NAME {
+            return Ok(super::PlacementRule::Unresolved);
+        }
+        super::placement::rule(record, &super::rules::policy().placement_rules, fields)
+    }
+
+    /// Binds the rules produced in the same pass as the records.
+    pub(crate) fn from_placements(
+        records: &[RegistryRecord],
+        rules: &[super::PlacementRule],
+    ) -> Result<Self, AssetError> {
         if records
             .iter()
             .enumerate()
@@ -143,8 +200,9 @@ impl BlockFacts {
         {
             return Err(AssetError::InvalidRegistryFlags(0xff));
         }
-        let catalog =
-            super::placement::placement_catalog(records, &super::rules::policy().placement_rules)?;
+        let catalog = super::placement::catalog_with(records, |record| {
+            Ok(rules[record.sequential_id as usize])
+        })?;
         let mut names = std::collections::BTreeMap::new();
         for record in records
             .iter()

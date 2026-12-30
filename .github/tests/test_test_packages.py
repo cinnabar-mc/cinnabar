@@ -2,8 +2,12 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -20,8 +24,8 @@ class SelectTests(unittest.TestCase):
     specs = {name: f"{name}@1.0.0" for name in (*packages.ANCHORS, "inventory", "json-ui")}
 
     def test_filterset_selects_its_packages_and_every_anchor(self):
-        """The client's library-only matcher names a package too, and an anchor is not repeated."""
-        chosen = packages.select("package(=json-ui) | (package(=cinnabar) & kind(lib))", self.specs)
+        """An affected package that is also an anchor is not repeated."""
+        chosen = packages.select("package(=json-ui) | package(=cinnabar)", self.specs)
         self.assertEqual(chosen[::2], ["-p"] * (len(packages.ANCHORS) + 1))
         self.assertCountEqual(chosen[1::2], [self.specs[name] for name in (*packages.ANCHORS, "json-ui")])
 
@@ -70,14 +74,48 @@ class CheckTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    """Follow the selected packages through ci.yml's `rust-tests` job."""
+
+    jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)",
+                           (GITHUB / "workflows/ci.yml").read_text().split("\njobs:\n")[1], re.M | re.S))
+
     def test_pull_request_builds_use_the_selected_packages(self):
         """One whole-workspace command would build every unaffected test binary again."""
-        jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)",
-                               (GITHUB / "workflows/ci.yml").read_text().split("\njobs:\n")[1], re.M | re.S))
-        for job in ("rust-tests", "platform"):
-            runs = re.findall(r"cargo nextest run (\S+)", jobs[job])
-            self.assertTrue(runs, job)
-            self.assertLessEqual(set(runs), {"$TEST_PACKAGES", "$packages"}, job)
+        self.assertEqual(set(re.findall(r"cargo nextest run (\S+)", self.jobs["rust-tests"])), {"$TEST_PACKAGES"})
+
+    def run_step(self, name, env):
+        """Run the script of the job's step called `name`; return what it prints."""
+        [body] = re.findall(rf"^      - name: {name}\n(?:        .*\n)*?        run: (.*\n(?: {{10}}.*\n)*)",
+                            self.jobs["rust-tests"], re.M)
+        script = textwrap.dedent(body.removeprefix("|\n"))
+        return subprocess.run(["bash", "-e", "-c", script], cwd=GITHUB.parent, env=env, check=True,
+                              capture_output=True, text=True).stdout
+
+    def doctest_command(self, filterset):
+        """Select packages and run the doctest step with a stand-in Cargo; return the arguments it gets."""
+        names = (*packages.ANCHORS, "json-ui", "ui-snapshot")
+        metadata = json.dumps({"packages": [{"name": name, "version": "1.0.0"} for name in names]})
+        with tempfile.TemporaryDirectory() as directory:
+            cargo, exported = Path(directory, "cargo"), Path(directory, "env")
+            cargo.write_text(f"#!/bin/sh\nif [ \"$1\" = metadata ]; then echo '{metadata}'; else printf '%s\\n' \"$@\"; fi\n")
+            cargo.chmod(0o755)
+            env = os.environ | {"PATH": f"{directory}:{os.environ['PATH']}", "GITHUB_ENV": str(exported),
+                                "TESTS": filterset}
+            self.run_step("Choose the test packages", env)
+            env |= dict(line.split("=", 1) for line in exported.read_text().splitlines())
+            return self.run_step("Test Rust doc examples", env).splitlines()
+
+    def test_pull_request_doctests_use_the_test_builds_packages(self):
+        """`ui-snapshot` has no library, which Cargo rejects unless an anchor with one is selected too."""
+        for name in ("json-ui", "ui-snapshot"):
+            command = self.doctest_command(f"package(={name})")
+            self.assertEqual(command[:2] + command[-1:], ["test", "--doc", "--locked"])
+            self.assertEqual(command[2:-1:2], ["-p"] * (len(packages.ANCHORS) + 1))
+            self.assertCountEqual(command[3:-1:2], [f"{chosen}@1.0.0" for chosen in (*packages.ANCHORS, name)])
+
+    def test_workspace_plans_run_every_doctest(self):
+        """Full runs and workspace-wide pull requests leave nothing out."""
+        self.assertEqual(self.doctest_command("all()"), ["test", "--doc", "--workspace", "--locked"])
 
 
 if __name__ == "__main__":

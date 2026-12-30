@@ -1,7 +1,10 @@
 //! Anonymous session-boundary and launcher popup fixtures.
 
 use super::{Arc, Fixture, GUI_SCALE, SIZE, SettingSection, State, settings};
-use launcher::menu::{MenuAction, MenuDialog, MenuScreen, MenuView};
+use launcher::menu::{
+    MenuAction, MenuDialog, MenuScreen, MenuView,
+    server_list::{ServerGroup, ServerListAction, ServerRow},
+};
 
 /// Creates a menu fixture with no account or network services.
 fn menu() -> MenuView {
@@ -215,12 +218,140 @@ pub(super) fn reset_bindings() -> Fixture {
 /// Shows the settings reset confirmation.
 pub(super) fn reset_settings() -> Fixture {
     dialog(MenuDialog::SettingsResetGroup(
-        launcher::menu::settings_options::SettingsGroup::Video,
+        launcher::menu::settings_options::SettingsGroup::VIDEO,
     ))
 }
 
-/// Play keyboard focus, joined Realm selection and leave confirmation.
+/// Two saved servers before and after the first avatar finishes downloading.
+fn server_avatars(loaded: bool) -> Fixture {
+    let mut view = menu();
+    view.screen = MenuScreen::Servers;
+    view.servers = ["Meadow", "Harbour"]
+        .into_iter()
+        .map(|name| launcher::menu::SavedServer {
+            name: name.into(),
+            address: format!("{}.invalid", name.to_lowercase()),
+            favorite: false,
+            last_joined_unix: 0,
+        })
+        .collect();
+    view.feeds.select(ServerRow::new(ServerGroup::Saved, 0));
+    if loaded {
+        Arc::make_mut(&mut view.feeds.server_avatars)
+            .insert(view.servers[0].address.clone(), Some("meadow.png".into()));
+    }
+    Fixture::Menu(Box::new(view))
+}
+
+/// Every section with no server picked and the keyboard on a section's header.
+fn servers_section_focus() -> Fixture {
+    let Fixture::Menu(mut view) = server_avatars(false) else {
+        unreachable!("the server fixture is a menu")
+    };
+    view.feeds.selected_server = None;
+    view.featured = ["Lagoon", "Workshop"]
+        .into_iter()
+        .map(|name| launcher::menu::MenuServerCard {
+            name: name.into(),
+            address: format!("{}.invalid", name.to_lowercase()),
+            caption: String::new(),
+            image_path: String::new(),
+            icon: None,
+        })
+        .collect();
+    view.feeds.details.insert(
+        view.featured[1].address.clone(),
+        launcher::menu::ServerDetails {
+            group: "creator".into(),
+            ..Default::default()
+        },
+    );
+    view.focused_action = Some(MenuAction::ServerList(ServerListAction::Toggle(
+        ServerGroup::Featured,
+    )));
+    view.navigation_focus_visible = true;
+    Fixture::Menu(view)
+}
+
+/// Every section with the partner and popular rows of an anonymous directory; a sponsored row is
+/// picked, so its details say why it is listed.
+fn servers_discovery() -> Fixture {
+    let Fixture::Menu(mut view) = servers_section_focus() else {
+        unreachable!("the server fixture is a menu")
+    };
+    let names = [
+        "Cloudreach",
+        "Emberfall",
+        "Tidewater",
+        "Skyhold",
+        "Fernwood",
+    ];
+    let id = |name: &str| name.to_lowercase();
+    let servers: Vec<_> = names
+        .iter()
+        .map(|name| {
+            serde_json::json!({
+                "id": id(name), "name": name, "summary": "Minigames, survival and seasonal events",
+                "join_host": format!("{}.invalid", id(name)), "join_port": 19132,
+                "match_hosts": [], "match_suffixes": [], "experience_ids": []
+            })
+        })
+        .collect();
+    let body = serde_json::json!({
+        "revision": 1,
+        "servers": servers,
+        "placements": [
+            {"server_id": "cloudreach", "relationship": "paid"},
+            {"server_id": "emberfall", "relationship": "partner"},
+            {"server_id": "tidewater", "relationship": "pick"}
+        ],
+        "popular": names.map(id)
+    });
+    view.feeds.directory = Arc::new(
+        launcher::menu::server_directory::ServerDirectory::parse(body.to_string().as_bytes())
+            .expect("the fixture directory is valid"),
+    );
+    view.feeds.select(ServerRow::new(ServerGroup::Partner, 0));
+    view.focused_action = None;
+    view.navigation_focus_visible = false;
+    Fixture::Menu(view)
+}
+
+/// Saved servers, Play keyboard focus, joined Realm selection and leave confirmation.
 pub(super) const STATES: &[State] = &[
+    State {
+        name: "server-avatars-before",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || server_avatars(false),
+    },
+    State {
+        name: "server-avatars",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || server_avatars(true),
+    },
+    State {
+        name: "servers-section-focus",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: servers_section_focus,
+    },
+    State {
+        name: "servers-discovery",
+        size: [1280, 1200],
+        gui_scale: GUI_SCALE,
+        fixture: servers_discovery,
+    },
+    State {
+        name: "settings-privacy",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let section = SettingSection::Privacy.definition().name;
+            Fixture::Menu(Box::new(settings(section)))
+        },
+    },
     State {
         name: "play-worlds-keyboard-focus",
         size: SIZE,
@@ -338,15 +469,9 @@ pub(super) fn play_worlds_importing() -> Fixture {
 
 /// Drives Create World through the real menu while the Docker probe reports `reason`.
 pub(super) fn docker_prompt(reason: launcher::local_worlds::world::UnavailableReason) -> Fixture {
-    use launcher::local_worlds::world::{Prefs, Setup, SetupState, WorldStatus};
+    use launcher::local_worlds::world::{BdsStatus, Prefs, Setup, SetupState};
     use launcher::local_worlds::{Event, Input, WorldsMenu};
-    let status = WorldStatus {
-        state: bridge::WorldState::Idle,
-        world_id: None,
-        backend: None,
-        paused: false,
-        pause_supported: true,
-        error: None,
+    let status = BdsStatus {
         setup: Some(Setup {
             state: SetupState::Unsupported,
             version: None,
@@ -359,8 +484,7 @@ pub(super) fn docker_prompt(reason: launcher::local_worlds::world::UnavailableRe
             runtime: "none".into(),
             reason: None,
         }),
-        backend_unavailable_reason: Some(reason),
-        max_players: None,
+        unavailable: Some(reason),
     };
     let mut worlds = WorldsMenu::default();
     let _ = worlds.apply(Event::Prefs(Prefs::default(), status.clone()));
@@ -450,6 +574,36 @@ pub(super) fn world_create(tab: usize) -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
+/// Shows a Create World tab with Rust BDS chosen as the server.
+fn world_create_unastar(tab: usize) -> Fixture {
+    let Fixture::Menu(mut view) = world_create(tab) else {
+        unreachable!("world_create is a menu fixture")
+    };
+    view.local.create.backend = bridge::Backend::Unastar;
+    Fixture::Menu(view)
+}
+
+/// Opens a saved Rust BDS world's Cheats tab with cheats on.
+fn world_edit_unastar_cheats() -> Fixture {
+    use launcher::local_worlds::{Event, Input, Tab, WorldsMenu, options::WorldOption};
+    let Fixture::Menu(mut view) = world_edit_advanced() else {
+        unreachable!()
+    };
+    let mut world = view.local.edited.take().expect("an edited world");
+    world.backend = bridge::Backend::Unastar;
+    let mut worlds = WorldsMenu::default();
+    let _ = worlds.apply(Event::Listed(vec![world]));
+    for input in [
+        Input::BeginEdit(0),
+        Input::SelectTab(Tab::Cheats),
+        Input::SetOption(WorldOption::ActivateCheats, 1),
+    ] {
+        let _ = worlds.update(input);
+    }
+    view.local = worlds.view();
+    Fixture::Menu(view)
+}
+
 /// Shows the preserved-save error without starting a server.
 pub(super) fn world_legacy_conversion() -> Fixture {
     let mut view = menu();
@@ -503,10 +657,13 @@ pub(super) fn world_edit_packs(tab: usize, error: Option<&str>) -> Fixture {
         } else {
             "Original artwork for the arena".into()
         },
+        subpack: None,
+        subpacks: vec![],
         external,
     };
     view.local.tab = launcher::local_worlds::Tab::ALL[tab];
     view.local.packs = Some(WorldPacks {
+        needs_beta_apis: false,
         resource: vec![
             pack(
                 "Arena textures",
@@ -538,6 +695,24 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: || world_create(0),
+    },
+    State {
+        name: "world-create-unastar",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || world_create_unastar(0),
+    },
+    State {
+        name: "world-create-unastar-advanced",
+        size: [1280, 2048],
+        gui_scale: GUI_SCALE,
+        fixture: || world_create_unastar(1),
+    },
+    State {
+        name: "world-edit-unastar-cheats",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: world_edit_unastar_cheats,
     },
     State {
         name: "world-create-advanced",
@@ -600,3 +775,13 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         fixture: || world_edit_packs(5, Some("the file holds no behaviour pack")),
     },
 ];
+
+#[test]
+fn ordinary_world_pack_tabs_do_not_require_beta_apis() {
+    for tab in [4, 5] {
+        let Fixture::Menu(view) = world_edit_packs(tab, None) else {
+            panic!("expected a world editor");
+        };
+        assert!(!view.local.packs.as_ref().unwrap().needs_beta_apis);
+    }
+}

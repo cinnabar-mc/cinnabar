@@ -18,7 +18,7 @@ use render_scene::{
     TransparentSortMetrics, chunk::build_presented_frame_ack,
 };
 
-fn target_expectation(
+pub(in crate::chunk) fn target_expectation(
     now: Instant,
     manifest: impl IntoIterator<Item = (SubChunkKey, u64)>,
 ) -> TargetRenderExpectation {
@@ -151,6 +151,7 @@ pub(in crate::chunk) fn retirement_test_allocation() -> ArenaAllocation {
         biome_capacity: 4,
         biome_record: None,
         gpu: GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key: SubChunkKey::new(0, 0, 0, 0),
             generation: 7,
@@ -167,6 +168,7 @@ pub(in crate::chunk) fn retirement_test_allocation() -> ArenaAllocation {
             has_transparent_liquid: true,
             depth_liquid_range: None,
             order_independent_liquid: false,
+            water_sheet: None,
             metadata_index: 3,
         },
     }

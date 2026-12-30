@@ -29,15 +29,28 @@ For an ordinary desktop viewport without safe-zone adjustments, the optimal and
 maximum physical scale are `K = clamp(min(width / 376, height / 250), 1, 8)`
 using integer division. Settings offer physical scales from `ceil(K / 2)` through
 `K`, represented as signed modifiers from `ceil(K / 2) - K` through zero. The
-selected modifier is retained across resizing; its applied value is clamped to
-the current range. A fixed command-line scale remains a capture override until
-the player selects a modifier in settings.
+selected modifier is retained across resizing and applied within the current range.
 
 The pinned pack's `ui/settings_sections/general_section.json` defines
 `gui_scale_slider@settings_common.option_slider` with control name `gui_scale`.
 Its bindings are `#gui_scale`, `#gui_scale_steps`, `#gui_scale_slider_label`,
 `#gui_scale_visible`, and `#gui_scale_enabled`. The selected slider position is
 the index within the current modifier choices.
+
+### Client modifier
+
+The client offers a continuous 1–200% slider in one-percentage-point increments.
+The default is 100% of the viewport's optimal scale. A fixed command-line scale
+overrides the saved choice until the player changes or resets the modifier.
+The HUD uses the full range. OreUI keeps controls at least half native size and
+body text at least 16 physical pixels where the normal scale allows. Setup and
+crash windows use the same floor before fitting their panels to the window.
+
+The `gui_scale_percent` setting stores the percentage across window sizes.
+Legacy files keep their `gui_scale_offset` value until the player selects a new
+percentage. To fit login claims into vanilla's integer range, the client
+rounds the percentage-adjusted scale to the nearest integer, subtracts the
+optimal scale, and clamps the offset to `ceil(K / 2) - K` through zero.
 
 ## Fullscreen
 
@@ -73,8 +86,8 @@ between Graphics Mode and Brightness at two virtual viewport sizes.
 
 ## Validation scope
 
-Focused tests cover scale geometry and pointer conversion, viewport-dependent
-choices, fullscreen settings/hotkey synchronization, repeat and focus handling,
+Focused tests cover scale geometry and pointer conversion, the percentage slider, legacy
+viewport offsets, fullscreen settings/hotkey synchronization, repeat and focus handling,
 preservation of unrelated settings, durable preference restoration, and dragging
 through native scrolling and scale-induced relayout. Derived display scales use
 the text cache's existing fixed-point precision instead of user preference bounds:

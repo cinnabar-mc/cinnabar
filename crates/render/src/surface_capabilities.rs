@@ -8,7 +8,7 @@ use bevy::{
         Render, RenderSystems,
         renderer::{RenderAdapter, RenderInstance},
         sync_world::MainEntity,
-        view::window::create_surfaces,
+        view::window::{SurfaceData, create_surfaces},
     },
 };
 use render_model::{PresentModeKind, SurfacePresentModes};
@@ -68,7 +68,11 @@ fn probe_pending(
 fn probe_surface_present_modes(
     #[cfg(any(target_os = "macos", target_os = "ios"))] _marker: bevy::ecs::system::NonSendMarker,
     windows: Query<
-        (MainEntity, &bevy::window::RawHandleWrapper),
+        (
+            MainEntity,
+            &bevy::window::RawHandleWrapper,
+            Option<&SurfaceData>,
+        ),
         With<bevy::window::PrimaryWindow>,
     >,
     render_instance: Res<RenderInstance>,
@@ -76,7 +80,7 @@ fn probe_surface_present_modes(
     policy: Option<Res<PresentModePolicy>>,
     mut probed: ResMut<ProbedSurface>,
 ) {
-    let Ok((window_id, handle)) = windows.single() else {
+    let Ok((window_id, handle, configured)) = windows.single() else {
         return;
     };
     if probed.window != Some(window_id) {
@@ -88,9 +92,12 @@ fn probe_surface_present_modes(
         }
     }
     let modes = if render_adapter.get_info().backend == wgpu::Backend::Metal {
-        // wgpu's Metal surfaces always offer FIFO and Immediate; a probe surface would leave an
-        // extra CAMetalLayer attached to the window.
-        SurfacePresentModes::FIFO_ONLY.with(PresentModeKind::Immediate)
+        // A probe surface would leave an extra CAMetalLayer attached to the window, so ask the
+        // window's own surface, which exists from the frame after Bevy first configures it.
+        let Some(surface) = configured.and_then(SurfaceData::surface) else {
+            return;
+        };
+        advertised_modes(surface.get_capabilities(&render_adapter).present_modes)
     } else {
         if !probed.retry.should_attempt() {
             return;
@@ -107,17 +114,17 @@ fn probe_surface_present_modes(
             probed.retry.record_failure();
             return;
         };
-        surface
-            .get_capabilities(&render_adapter)
-            .present_modes
-            .into_iter()
-            .filter_map(present_mode_kind)
-            .collect()
+        advertised_modes(surface.get_capabilities(&render_adapter).present_modes)
     };
     probed.modes = Some(modes);
     if let Some(policy) = &policy {
         policy.publish_capabilities(Some(modes));
     }
+}
+
+/// The policy's view of a surface's modes; an empty query still leaves FIFO.
+fn advertised_modes(modes: Vec<wgpu::PresentMode>) -> SurfacePresentModes {
+    modes.into_iter().filter_map(present_mode_kind).collect()
 }
 
 /// Maps a backend mode; automatic modes are requests, never advertised capabilities.
@@ -164,6 +171,34 @@ impl SurfaceProbeRetry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use render_model::{PresentationIntent, select_present_mode};
+    use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
+
+    /// VSync Off reaches Metal's Mailbox presenter only if that mode survives the probe.
+    #[test]
+    fn advertised_metal_modes_decide_what_each_vsync_choice_selects() {
+        use PresentationIntent::{LowLatency, Synchronized};
+        let uncapped = if cfg!(target_os = "macos") {
+            PresentModeKind::Mailbox
+        } else {
+            PresentModeKind::Immediate
+        };
+        let asynchronous = vec![Fifo, Immediate, Mailbox];
+        let direct = vec![Fifo, Immediate];
+        for (modes, intent, expected) in [
+            (&asynchronous, Synchronized, PresentModeKind::Fifo),
+            (&asynchronous, LowLatency, uncapped),
+            (&direct, LowLatency, PresentModeKind::Immediate),
+            (&vec![Fifo], LowLatency, PresentModeKind::Fifo),
+        ] {
+            let supported = advertised_modes(modes.clone());
+            assert_eq!(
+                select_present_mode(intent, supported),
+                expected,
+                "{modes:?} {intent:?}"
+            );
+        }
+    }
 
     #[test]
     fn failed_surface_probe_uses_capped_backoff_and_eventually_retries() {

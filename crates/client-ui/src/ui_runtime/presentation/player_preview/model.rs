@@ -121,6 +121,42 @@ impl MenuPreviewModel {
         rig
     }
 
+    /// Includes the prepared animation envelopes of attached cosmetics.
+    pub(super) fn fitted_bounds(&self) -> super::fitting::OrbitBounds {
+        let mut bounds = self.bounds.unwrap_or_else(super::fitting::standard);
+        for &item in &self.cosmetics {
+            let rig = render_model::hats::rig(item);
+            if !rig.is_ground_effect()
+                && rig.companion().is_none()
+                && let Some(frame) = render_model::hats::thumbnail::prepared_frame(item)
+            {
+                bounds = bounds.with_box(frame.model_bounds());
+            }
+        }
+        bounds
+    }
+
+    /// Shares the pair's layout with controls that normally use a fixed player scale.
+    pub(in crate::ui_runtime::presentation) fn companion_bounds(
+        &self,
+    ) -> Option<super::fitting::OrbitBounds> {
+        self.bounds?.has_companion().then(|| self.fitted_bounds())
+    }
+
+    /// Rebuilds the same envelope on both wardrobe and skin changes.
+    fn refresh_bounds(&mut self) {
+        let mut bounds = self.body_bounds.unwrap_or_else(super::fitting::standard);
+        if self.cape.is_some() {
+            bounds = bounds.with_static_geometry(super::cape::rest_vertices());
+        }
+        for &item in &self.cosmetics {
+            if !render_model::hats::rig(item).is_ground_effect() {
+                bounds = bounds.with_cosmetic(item);
+            }
+        }
+        self.bounds = Some(bounds);
+    }
+
     /// Keeps the current model while only texture or cape inputs change.
     fn body_matches(&self, skin: &render_api::StandardSkin) -> bool {
         same_source(self.source.as_ref(), skin.geometry.as_ref())
@@ -135,21 +171,7 @@ impl super::UiPresentationRuntime {
             return false;
         }
         self.preview.menu_preview_model.cosmetics = items.to_vec();
-        let mut bounds = self
-            .preview
-            .menu_preview_model
-            .body_bounds
-            .unwrap_or_else(super::fitting::standard);
-        if self.preview.menu_preview_model.cape.is_some() {
-            bounds = bounds.with_static_geometry(super::cape::rest_vertices());
-        }
-        for &hat in items {
-            if render_model::hats::rig(hat).is_ground_effect() {
-                continue;
-            }
-            bounds = bounds.with_static_geometry(&render_model::hats::rig(hat).rest_vertices);
-        }
-        self.preview.menu_preview_model.bounds = Some(bounds);
+        self.preview.menu_preview_model.refresh_bounds();
         self.publication.last_frame = None;
         self.preview.player_preview_source_hash = None;
         self.sync_equipped_cosmetic_artwork();
@@ -187,7 +209,7 @@ impl super::UiPresentationRuntime {
         if body_matches && cape_matches {
             return true;
         }
-        let (vertices, mut bounds, layers, arm_pose) = if body_matches {
+        let (vertices, body_bounds, layers, arm_pose) = if body_matches {
             (
                 self.preview.menu_preview_model.vertices.clone(),
                 self.preview.menu_preview_model.body_bounds,
@@ -205,24 +227,6 @@ impl super::UiPresentationRuntime {
                 prepared.arm_pose,
             )
         };
-        let body_bounds = bounds;
-        if cape.is_some() {
-            bounds = Some(
-                bounds
-                    .unwrap_or_else(super::fitting::standard)
-                    .with_static_geometry(super::cape::rest_vertices()),
-            );
-        }
-        for &hat in &self.preview.menu_preview_model.cosmetics {
-            if render_model::hats::rig(hat).is_ground_effect() {
-                continue;
-            }
-            bounds = Some(
-                bounds
-                    .unwrap_or_else(super::fitting::standard)
-                    .with_static_geometry(&render_model::hats::rig(hat).rest_vertices),
-            );
-        }
         let update_layers = !body_matches
             && (!layers.is_empty() || !self.preview.menu_preview_model.layers.is_empty());
         self.preview.menu_preview_model = MenuPreviewModel {
@@ -236,13 +240,14 @@ impl super::UiPresentationRuntime {
                 cape.map(super::super::menu_artwork::cape_texture_key)
             },
             cape: cape.cloned(),
-            bounds,
+            bounds: None,
             body_bounds,
             vertices,
             pending: self.preview.menu_preview_model.pending.take(),
             completed: None,
             rejected: None,
         };
+        self.preview.menu_preview_model.refresh_bounds();
         if update_layers {
             self.sync_artwork_set(self.menu.menu_artwork_set.clone());
         }
@@ -489,12 +494,13 @@ mod tests {
             }
         }
         for (index, layer) in layers.iter().enumerate() {
+            use crate::ui_runtime::presentation::frame_clock::FrameClock;
             let icon = runtime.menu_artwork_icon(&layer.key).unwrap();
-            let first = layer.frame(icon, 0.0);
-            let later = layer.frame(icon, 0.15);
+            let first = layer.frame(icon, &FrameClock::new(0));
+            let later = layer.frame(icon, &FrameClock::new(150));
             let second = if index == 0 {
                 assert_eq!(first, later);
-                layer.frame(icon, 3.9)
+                layer.frame(icon, &FrameClock::new(3_900))
             } else {
                 later
             };
@@ -505,6 +511,21 @@ mod tests {
                 page.pixels()[(y * page.dimensions()[0] as usize + x) * 4]
             };
             assert_eq!((sample(first), sample(second)), (20, 70));
+            let mut clock = FrameClock::new(0);
+            let mut shown = layer.frame(icon, &clock);
+            for ms in 1..=8_000 {
+                let expected = layer.frame(icon, &FrameClock::new(ms));
+                assert_eq!(
+                    clock.holds_at(ms),
+                    shown == expected,
+                    "layer {index}, {ms} ms"
+                );
+                if expected != shown {
+                    clock.restart(ms);
+                    shown = layer.frame(icon, &clock);
+                    assert!(clock.holds_at(ms));
+                }
+            }
         }
         select(&mut runtime, &plain);
         assert!(runtime.preview.menu_preview_model.layers.is_empty());

@@ -1,4 +1,4 @@
-//! Player-card geometry from OreUI `bZ` and `hZ` (1.26.60.04).
+//! Wide and narrow player cards for the 1.26.60.04 profile layout.
 use super::super::icons::{self, Icon};
 use super::super::theme::{BORDER, CAPTION, HEADER5, NEUTRAL100, TEXT_DIMMER, TEXT_DIMMEST};
 use {
@@ -7,7 +7,7 @@ use {
     ui::IconRef,
 };
 
-/// Fixed height of OreUI's narrow player card (CSS `.cfdfb462a95f1a51c994`).
+/// The narrow card keeps a fixed height regardless of banner width.
 const NARROW_CARD_HEIGHT_REM: f32 = 12.8;
 
 /// Draws a natural-height player card; the narrow form places its banner on the right.
@@ -43,7 +43,7 @@ pub(super) fn draw(
     };
     let name_left = b[0] + pad + pic + space(canvas, 2);
     let name_width = (content_right - name_left).max(canvas.r(1.0));
-    // OreUI vZ wraps each label in yu: nowrap with an overflow ellipsis.
+    // Name and status each occupy one line, with an ellipsis on overflow.
     let text_height = canvas.r(HEADER5.line + CAPTION.line) + space(canvas, 2);
     let name_height = text_height.max(pic);
     let name_top = if narrow {

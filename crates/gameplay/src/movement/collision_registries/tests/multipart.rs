@@ -42,8 +42,7 @@ fn offset(records: &[RegistryRecord], name: &str, wanted: &[(&str, Value)]) -> O
     second_part_offset(facts().get(record.sequential_id), &states(record))
 }
 
-/// The blocks whose native `getSecondPart` reports another block. A new block in the registry
-/// that stores a half or bed state fails here until it is classified.
+/// Every registered block with a half or bed state needs an explicit pairing decision.
 #[test]
 fn only_blocks_with_a_native_second_part_point_at_one() {
     let records = records();

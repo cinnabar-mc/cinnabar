@@ -47,6 +47,7 @@ impl PartialEq for CompileContext {
 }
 
 mod cache;
+pub(crate) use cache::store_in_background;
 #[cfg(any(test, feature = "test-support"))]
 pub use cache::stores_idle;
 use cache::{Compiled, ENTITY_CACHE, EntityInputs};
@@ -112,18 +113,14 @@ fn compile_encoded(
         fancy_graphics,
         cancelled,
     )?;
-    let artwork_sources = equipment_artwork::collect(view, base_equipment, &mut files);
-    let equipment_priorities = artwork_sources
-        .iter()
-        .filter_map(|(path, _)| path.rsplit_once('.').map(|(identifier, _)| identifier))
-        .collect::<Vec<_>>();
+    let artwork_sources = equipment_artwork::collect(view, base_equipment, &mut files, cancelled)?;
     if cancelled() {
         return None;
     }
     let mut compiled =
         match pack_entity_compiler::compile_actor_pack_unless_with_equipment_priorities(
             files,
-            &equipment_priorities,
+            &artwork_sources,
             cancelled,
         )? {
             Ok(Some(compiled)) => compiled,
@@ -222,7 +219,7 @@ fn compile_encoded(
             return Some((None, None));
         }
     };
-    let pack = Arc::new(SessionEntityPack {
+    let mut pack = SessionEntityPack {
         assets,
         textures: compiled.textures.into(),
         bindings: compiled.bindings.into(),
@@ -233,8 +230,53 @@ fn compile_encoded(
                 materials: std::mem::take(&mut compiled.material_provenance),
             },
         )),
-    });
-    Some((Some(pack), blob))
+    };
+    bind_parent_setups(&mut pack, view);
+    Some((Some(Arc::new(pack)), blob))
+}
+
+/// Resolves scripts from admitted pack definitions on both a fresh compile and a disk hit.
+fn bind_parent_setups(pack: &mut SessionEntityPack, view: &LayeredPackView) {
+    let Some(equipment) = &pack.equipment else {
+        return;
+    };
+    let bindings = equipment.bindings().iter().rev();
+    for binding in bindings
+        .clone()
+        .filter(|b| b.attachable.is_some())
+        .chain(bindings.filter(|b| b.attachable.is_none()))
+    {
+        let assets = &pack.assets;
+        let Some(rig) = assets.attachable_rig_binding(binding.attachable_identifier()) else {
+            continue;
+        };
+        let symbol = &assets.symbols()[assets.rig_bindings()[rig].entity_symbol as usize];
+        let source = &assets.sources()[symbol.source_index as usize];
+        let Some(document) = view
+            .read(&source.path)
+            .and_then(|bytes| parse_pack_json(&bytes))
+        else {
+            continue;
+        };
+        let script = &document["minecraft:attachable"]["description"]["scripts"]["parent_setup"];
+        let source = match script {
+            serde_json::Value::String(text) => Some(text.clone()),
+            serde_json::Value::Array(lines) => lines
+                .iter()
+                .map(serde_json::Value::as_str)
+                .collect::<Option<Vec<_>>>()
+                .map(|lines| lines.join("\n")),
+            _ => None,
+        };
+        let program = source.and_then(|text| match pack_entity_compiler::compile_molang_expression(&text) {
+            Ok(program) => Some(program),
+            Err(error) => {
+                tracing::warn!(%error, item = %binding.identifier, "skipped attachable parent setup");
+                None
+            }
+        });
+        Arc::make_mut(&mut pack.assets).bind_parent_setup(&binding.identifier, rig, program);
+    }
 }
 
 /// Logs each attachable raster the compile left out, then their totals.

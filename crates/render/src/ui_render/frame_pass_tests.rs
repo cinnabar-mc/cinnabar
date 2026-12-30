@@ -79,6 +79,7 @@ fn retained_layer_is_reused_only_for_identical_content() {
         dimension: bevy::render::render_resource::TextureDimension::D2,
         format: super::super::composite::UI_LAYER_FORMAT,
         usage: bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());

@@ -2,11 +2,14 @@ package app.cinnabar.windowtests;
 
 import android.app.AlertDialog;
 import android.app.Instrumentation;
+import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.net.Uri;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import android.os.Bundle;
 import android.view.DisplayCutout;
 import android.view.RoundedCorner;
@@ -30,6 +33,7 @@ public final class WindowTests extends Instrumentation {
     @Override public void onStart() {
         Bundle results = new Bundle();
         try {
+            pickerRejectsOversizedSelectionsBeforeCopying();
             cutoutInsetsPreserveKeyboardOverlap();
             if (android.os.Build.VERSION.SDK_INT >= 31) roundedCornersProtectMenuEdges();
             Intent launch = new Intent(getTargetContext(), WindowActivity.class)
@@ -81,6 +85,28 @@ public final class WindowTests extends Instrumentation {
             if (activity != null) runOnMainSync(() -> activity.finish());
             finish(0, results);
         }
+    }
+
+    /** A provider may return more documents than the importer can use. */
+    private void pickerRejectsOversizedSelectionsBeforeCopying() throws IOException {
+        Uri image = Uri.parse("content://fixture/robot.png");
+        Uri model = Uri.parse("content://fixture/robot.geo.json");
+        ClipData clip = ClipData.newRawUri("files", image);
+        clip.addItem(new ClipData.Item(model));
+        Intent data = new Intent();
+        data.setClipData(clip);
+        if (!FilePicker.documents(data, 2).equals(Arrays.asList(image, model))) {
+            throw new AssertionError("the pair must stay intact");
+        }
+        clip.addItem(new ClipData.Item(image));
+        data.setClipData(clip);
+        if (FilePicker.documents(data, -1).size() != 3) {
+            throw new AssertionError("unbounded pack picks must keep every document");
+        }
+        try {
+            FilePicker.documents(data, 2);
+            throw new AssertionError("an oversized batch must fail before staging");
+        } catch (IOException expected) { }
     }
 
     /** Exercises the production geometry path without requiring a physically notched screen. */

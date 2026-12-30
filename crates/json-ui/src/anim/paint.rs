@@ -82,6 +82,11 @@ impl ControlAnims {
         self.motions().contains(&Motion::Paint)
     }
 
+    /// Whether a draw still applies this control's animated dimensions or offset.
+    pub(super) fn moves_at_paint(&self) -> bool {
+        self.motions().into_iter().any(Motion::painted)
+    }
+
     /// Whether `other` runs the same animations, whatever their pixel ends.
     pub(crate) fn same_program(&self, other: &ControlAnims) -> bool {
         let graph = (&self.graph, &other.graph);
@@ -97,14 +102,14 @@ impl ControlAnims {
     }
 
     /// The key of this control or the nearest ancestor named `name`.
-    pub(crate) fn ancestor_key(&self, name: &str) -> Option<String> {
+    pub(crate) fn ancestor_key(&self, name: &str) -> Option<&str> {
         let mut end = self.key.len();
         while end > 0 {
             let start = self.key[..end].rfind('/')?;
             let segment = &self.key[start + 1..end];
             let bare = segment.split('[').next().unwrap_or(segment);
             if bare == name {
-                return Some(self.key[..end].to_owned());
+                return Some(&self.key[..end]);
             }
             end = start;
         }
@@ -121,7 +126,7 @@ impl ControlAnims {
         let motions = self.motions();
         self.graph.moves()
             && (!motions.contains(&Motion::Layout)
-                || motions.into_iter().any(Motion::painted)
+                || self.moves_at_paint()
                 || self.render_texture.is_some())
     }
 }
@@ -228,6 +233,13 @@ impl DrawNode {
             return out;
         };
         out.transform = anim.transform;
+        // A static zero in the inherited product masks even a live fade. Keep its clock and
+        // events ticking, but leave motion affecting layout or hit regions to the usual path.
+        let masked = anim.alpha_static == 0.0
+            && anim.movers.is_empty()
+            && anim.clip_movers.is_empty()
+            && anim.alpha.iter().all(|control| !control.graph.moves());
+        let quiet = animator.set_quiet(masked);
         out.opacity = anim
             .alpha
             .iter()
@@ -237,12 +249,13 @@ impl DrawNode {
             });
         // A draw its settled alphas leave at zero paints nothing whatever its other animations
         // write; they still tick, but a recorded paint is not changing with them.
-        let unseen = out.opacity <= 0.0
-            && anim
-                .alpha
-                .iter()
-                .all(|control| !animator.playing(&control.key));
-        let quiet = animator.set_quiet(unseen);
+        let unseen = masked
+            || out.opacity <= 0.0
+                && anim
+                    .alpha
+                    .iter()
+                    .all(|control| !animator.playing(&control.key));
+        animator.set_quiet(unseen);
         if let Some(own) = &anim.own {
             let written = animator.sample_loaded(own, now, clocks, textures);
             if let Draw::Sprite { texture, uv, .. } = &self.draw {
@@ -258,7 +271,11 @@ impl DrawNode {
                     .flatten();
                 if let Some(ms) = written.aseprite_ms {
                     written.uv = Some(match &sheet {
-                        Some(sheet) => aseprite_origin(&sheet.frames, ms),
+                        Some(sheet) => {
+                            let origin = aseprite_origin(&sheet.frames, ms);
+                            animator.note_sheet(own, sheet, origin);
+                            origin
+                        }
                         None => [0.0, 0.0],
                     });
                 }
@@ -300,14 +317,64 @@ impl DrawNode {
             out.clip = moved(mover, &written, out.clip);
         }
         animator.set_quiet(quiet);
-        let alpha = match &self.draw {
-            Draw::Text { color, .. } | Draw::Solid { color } => Some(color[3]),
-            Draw::Sprite { color, .. } => Some(out.color.unwrap_or(*color)[3]),
-            Draw::Custom { .. } => None,
-        };
-        animator.note_fade(anim, alpha, out.opacity);
+        if masked {
+            return out;
+        }
+        animator.note_fade(anim, self.tint_alpha(out.color), out.opacity);
         out
     }
+
+    /// A sprite's sampled color replaces its authored tint. Custom renderers
+    /// own their colors and receive only the control opacity here.
+    fn tint_alpha(&self, sampled: Option<[u8; 4]>) -> Option<u8> {
+        match &self.draw {
+            Draw::Text { color, .. } | Draw::Solid { color } => Some(color[3]),
+            Draw::Sprite { color, .. } => Some(sampled.unwrap_or(*color)[3]),
+            Draw::Custom { .. } => None,
+        }
+    }
+
+    /// Whether a static draw paints any alpha at its authored opacity.
+    pub fn paints_static(&self) -> bool {
+        in_clip(self.dest, self.clip, None) && self.paints(self.alpha, None)
+    }
+
+    fn paints(&self, opacity: f32, sampled: Option<[u8; 4]>) -> bool {
+        self.tint_alpha(sampled).map_or(opacity > 0.0, |alpha| {
+            super::fade::painted(alpha, opacity).is_some_and(|alpha| alpha != 0)
+        })
+    }
+
+    /// Whether this draw shows at `now` or has yet to fade in, once every draw that may remove it
+    /// was sampled: not after an animation destroyed it or left it transparent.
+    pub fn lasts(
+        &self,
+        animator: &mut Animator,
+        now: f64,
+        clocks: Option<&BTreeMap<String, f64>>,
+    ) -> bool {
+        let drawn = self.animate(animator, now, clocks, None);
+        !drawn.hidden
+            && in_clip(drawn.dest, drawn.clip, drawn.transform)
+            && !animator.is_destroyed(&self.key)
+            && (self.paints(drawn.opacity, drawn.color)
+                || self
+                    .anim
+                    .as_ref()
+                    .is_some_and(|anim| self.paints(animator.fade_opacity(anim), drawn.color)))
+    }
+}
+
+/// Animated geometry can survive emission outside its clip. Intersect in
+/// screen space after applying both the current motion and the paint transform.
+fn in_clip(dest: RectOut, clip: RectOut, transform: Option<crate::transform::Affine>) -> bool {
+    if dest.w <= 0.0 || dest.h <= 0.0 || clip.w <= 0.0 || clip.h <= 0.0 {
+        return false;
+    }
+    let bounds = Rect::new(dest.x, dest.y, dest.w, dest.h);
+    let painted = transform.map_or(bounds, |t| t.bounds(bounds));
+    let visible = painted.intersect(Rect::new(clip.x, clip.y, clip.w, clip.h));
+    visible.w > 0.0 && visible.h > 0.0
 }
 
 /// The sprite's uv rect once uv or flip-book animations have written it. As in
@@ -359,7 +426,7 @@ fn sprite_uv(
 }
 
 /// Aseprite flipbook timing: the frame whose span holds `ms` into the loop.
-fn aseprite_origin(frames: &[crate::sidecar::AsepriteFrame], ms: i64) -> [f32; 2] {
+pub(super) fn aseprite_origin(frames: &[crate::sidecar::AsepriteFrame], ms: i64) -> [f32; 2] {
     let total: i64 = frames.iter().map(|frame| frame.duration_ms).sum();
     if total == 0 {
         return [0.0, 0.0];

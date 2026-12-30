@@ -629,6 +629,26 @@ fn animated_donor() -> (RuntimeAssets, MaterialKeys) {
 }
 
 #[test]
+fn animated_terrain_tints_do_not_replace_a_held_cube_with_a_flat_icon() {
+    let base = base();
+    let view = timeline_pack(
+        json!({"texture_data":{"state":{"textures":{"path":"textures/wool","tint_color":"#80ffff"}}}}),
+        json!([{"atlas_tile":"state","flipbook_texture":"textures/wool","frames":[1,0]}]),
+        &[(
+            "textures/wool",
+            16,
+            32,
+            [200, 10, 20, 255],
+            [20, 30, 200, 255],
+        )],
+    );
+    let compiled = compile(&view, &base, &keys());
+    let world = base.with_block_overlay(2, &compiled.overlay).unwrap();
+    assert_ne!(world.material(1).animation, assets::NO_ANIMATION);
+    assert!(compiled.vanilla_carried.is_empty());
+}
+
+#[test]
 fn raster_only_world_and_carried_routes_reuse_layers_at_the_device_limit() {
     let base = base();
     let keys = keys();

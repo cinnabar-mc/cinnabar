@@ -64,6 +64,13 @@ struct QueuedEase {
     rotation: Option<[f32; 2]>,
 }
 
+/// An eased aim and the `[yaw, pitch]` the view reads while it shows that aim.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ShownAim {
+    aim: [f32; 2],
+    view: [f32; 2],
+}
+
 /// One in-flight ease toward a server move.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct MovementLerp {
@@ -75,10 +82,16 @@ pub(super) struct MovementLerp {
 }
 
 impl MovementLerp {
-    /// Whether a frame retains this ease for replay. Bedrock retains one only while a full
-    /// default duration remains; replayed frames without one continue the live ease.
+    /// Whether every replay of a tick that started with this ease takes it up. Bedrock does so
+    /// only while a full default duration remains; a shorter one counts only for a replay that
+    /// starts at that tick.
     pub(super) fn is_retained(&self) -> bool {
         self.position.remaining >= client_world::ACTOR_INTERPOLATION_TICKS
+    }
+
+    /// Whether the next step moves the position rather than only the aim.
+    pub(super) fn moves(&self) -> bool {
+        self.position.remaining > 0
     }
 
     /// Advances the physical aim one step.
@@ -161,11 +174,50 @@ impl PositionEase {
     }
 }
 
+impl MoveEasing {
+    /// The aim a frame's ticks start from when the view reads `view`. An aim still waiting for the
+    /// view comes first. The view is upright and rounded, so until it turns they then take the
+    /// exact aim it shows; a turn while that aim is past vertical stays on the same side, or the
+    /// ease would swing around to it.
+    pub(super) fn tick_aim(&mut self, view: [f32; 2]) -> [f32; 2] {
+        self.settle_aims();
+        match (self.eased_rotation, self.shown_aim) {
+            (Some(aim), _) => aim,
+            (_, Some(shown)) if shown.view == view => shown.aim,
+            (_, Some(shown)) if shown.aim[1].abs() > 90.0 => sim::mirrored_aim(view),
+            _ => view,
+        }
+    }
+
+    /// How an aim carries to the next tick: as it is while an ease turns it, then upright.
+    pub(super) fn carried_aim(&self, aim: [f32; 2]) -> [f32; 2] {
+        if self
+            .movement_lerp
+            .is_some_and(|lerp| lerp.rotation.is_some())
+        {
+            aim
+        } else {
+            sim::upright_aim(aim)
+        }
+    }
+
+    /// Turns the retained aims upright once no ease turns them. One left past vertical would
+    /// mirror the view a later ease starts from.
+    pub(super) fn settle_aims(&mut self) {
+        self.eased_rotation = self.eased_rotation.map(|aim| self.carried_aim(aim));
+        self.shown_aim = self.shown_aim.map(|shown| ShownAim {
+            aim: self.carried_aim(shown.aim),
+            ..shown
+        });
+    }
+}
+
 impl LocalPhysicsController {
     /// Discards an ease and its retained steps when a teleport supersedes them.
     pub(in crate::movement) fn discard_server_movement_lerp(&mut self) {
         self.easing.movement_lerp = None;
         self.easing.eased_rotation = None;
+        self.easing.shown_aim = None;
         for frame in &mut self.retained.controller_history {
             frame.movement_lerp = None;
         }
@@ -186,9 +238,13 @@ impl LocalPhysicsController {
         }
     }
 
-    /// Takes the last successfully eased physical aim for publication to the view.
-    pub fn take_eased_rotation(&mut self) -> Option<[f32; 2]> {
-        self.easing.eased_rotation.take()
+    /// Passes a newly eased physical aim to `show`, which turns the view to it and returns the
+    /// `[yaw, pitch]` later frames read back while the view stays there.
+    pub fn publish_eased_rotation(&mut self, show: impl FnOnce([f32; 2]) -> [f32; 2]) {
+        if let Some(aim) = self.easing.eased_rotation.take() {
+            let view = show(aim);
+            self.easing.shown_aim = Some(ShownAim { aim, view });
+        }
     }
 
     /// Starts easing toward a server move instead of rewinding or snapping, adopting the
@@ -212,15 +268,13 @@ impl LocalPhysicsController {
         if self.state.is_none() {
             return false;
         }
-        let target = Vec3::new(
-            f64::from(network_position[0]),
-            f64::from(network_position[1] - PLAYER_NETWORK_OFFSET),
-            f64::from(network_position[2]),
-        );
-        if world.ensure_movement_origin(target).is_err() {
+        let [x, y, z] = network_position.map(f64::from);
+        if world.ensure_movement_origin(Vec3::new(x, y, z)).is_err() {
             return false;
         }
         self.apply_server_ground(on_ground);
+        // Before the replacement, which takes over the aim of an ease still turning it.
+        self.easing.settle_aims();
         let position = PositionEase {
             target: network_position,
             remaining: u32::try_from(interpolation.ticks)

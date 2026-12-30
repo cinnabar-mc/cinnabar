@@ -1,5 +1,5 @@
 //! Item registry entries and the pinned retail registry.
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use super::ItemComponents;
 
@@ -38,6 +38,12 @@ pub struct ItemRegistryEntry {
 /// omitted entries remain unsupported gaps and are never renumbered.
 #[must_use]
 pub fn vanilla_item_registry() -> Arc<[ItemRegistryEntry]> {
+    static RETAIL: LazyLock<Arc<[ItemRegistryEntry]>> = LazyLock::new(parse_retail_items);
+    Arc::clone(&RETAIL)
+}
+
+/// Parses the immutable table once, independently of server-supplied registry generations.
+fn parse_retail_items() -> Arc<[ItemRegistryEntry]> {
     const RETAIL_ITEMS: &str = include_str!("../../data/retail_items_1_26_70.tsv");
 
     let mut entries = Vec::with_capacity(RETAIL_ITEMS.lines().count());
@@ -66,4 +72,16 @@ pub fn vanilla_item_registry() -> Arc<[ItemRegistryEntry]> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemRegistryEvent {
     pub entries: Arc<[ItemRegistryEntry]>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retail_registry_shares_immutable_entries_across_sessions() {
+        let first = vanilla_item_registry();
+        assert!(!first.is_empty());
+        assert!(Arc::ptr_eq(&first, &vanilla_item_registry()));
+    }
 }

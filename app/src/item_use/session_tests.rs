@@ -27,6 +27,8 @@ fn held_stack() -> NetworkItemStack {
 fn use_frame(tick: u64) -> UseFrame {
     let stack = held_stack();
     UseFrame {
+        main_miss: None,
+        hand: protocol::ItemUseHand::Mainhand,
         riptide_facing: Default::default(),
         riptide: None,
         tick,
@@ -509,7 +511,7 @@ fn assisted_release_uses_the_same_charge_clock_as_holding() {
             let mut swings = SwingTracker::default();
             let start = UseFrame {
                 air_use,
-                charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow),
+                charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
                 ..use_frame(101)
             };
             runtime.observe_press(true);

@@ -26,14 +26,17 @@ client.
 
 ## What you need
 
-**Your own copy of Minecraft.** Cinnabar is for players who own the game. It ships no Minecraft
-files: on first launch it downloads Mojang's public resource pack after you accept the Minecraft
-EULA.
+**Your own copy of Minecraft.** Cinnabar ships no Minecraft files. After you accept the Minecraft
+EULA, setup downloads Mojang's sample resource pack and the Java Edition client for its bitmap
+font. It discards the client archive and uses the bundled open font if the download fails.
 
 ## Download
 
 - **Stable:** [latest release](https://github.com/cinnabar-mc/cinnabar/releases/latest)
 - **Nightly:** daily builds of `main` for macOS, Windows and Linux ([nightly](https://github.com/cinnabar-mc/cinnabar/releases/tag/nightly))
+
+Android is supported today, experimentally: each release has an `arm64-v8a` APK for Android 8 or
+newer with Vulkan or OpenGL ES 3.2.
 
 Linux downloads include x86_64 and Raspberry Pi Linux (64-bit ARM). Raspberry Pi Linux targets
 64-bit Raspberry Pi OS Bookworm or newer, with Vulkan graphics drivers.
@@ -41,7 +44,7 @@ Linux downloads include x86_64 and Raspberry Pi Linux (64-bit ARM). Raspberry Pi
 The release notes explain how to open unsigned builds.
 No sound? See [docs/audio-troubleshooting.md](docs/audio-troubleshooting.md).
 
-On Windows, choose **Settings → Video → Display → Advanced → Graphics API → OpenGL** and restart to try
+On Windows, choose **Settings → Video → Display → Graphics API → OpenGL** and restart to try
 desktop OpenGL 4.3 or newer. Auto keeps the existing platform defaults. If the driver lacks
 required features, the saved choice falls back to Auto on startup. Set `WGPU_BACKEND=gl`
 to require OpenGL for a launch and report any startup failure instead.
@@ -88,6 +91,7 @@ Export uses an FFmpeg with the `libx264` encoder on `PATH` and saves a silent 30
 in the `replays` directory, at 1280×720 or 720×1280. Export in free camera mode holds the
 current shot. `cinnabar --replay <file.cnbrreplay>` opens a clip directly, and
 `--replay-export landscape` or `--replay-export portrait` exports its recorded view and exits.
+Give a size and rate for more, up to 1080p at 60 fps: `--replay-export 1080x1920@60`.
 
 ## What's different
 
@@ -99,6 +103,7 @@ Vanilla behaviour is the default. Everything below is extra:
 | **1.12 PvP feel** | Ships with Bedrock 1.12-style combat visuals: the classic attack swing, hurt flash, enchantment glint and view bob, plus Java-style first-person hand sway and nametags. Java 1.7 and latest Bedrock animations are a Video setting away. |
 | **Live resource packs** | Add, remove or reorder packs without leaving the world. |
 | **Multi-account manager** | Sign in with several Microsoft accounts and switch between them from the launcher, no signing out. |
+| **Server avatars** | Show a logo beside a saved server with one [HTTP response header](docs/server-avatars.md). |
 | **Custom skins** | Import custom-geometry (4D/5D) skins and skin packs. See [docs/custom-skins.md](docs/custom-skins.md). |
 | **Discord** | Rich presence, plus joining and inviting friends through Discord. See [docs/discord.md](docs/discord.md). |
 | **Cinnabar players** | A badge on other Cinnabar players in the tab list, and update notices as soon as a release ships. See [docs/cinnabar-api.md](docs/cinnabar-api.md). |
@@ -141,7 +146,41 @@ your change affects:
 cargo run -p devtool --locked -- verify-affected --base origin/main
 ```
 
+The `Review record` check stays red until a maintainer reviews your latest commit. That is expected,
+and you don't need to do anything about it.
+
 Contributor rules are in [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/).
+
+## Sponsors
+
+Cinnabar's development is sponsored by:
+
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="middle" width="50%">
+        <a href="https://clutchd.gg">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/clutchd-dark.svg">
+            <img alt="Clutchd" src=".github/sponsors/clutchd-light.svg" height="32">
+          </picture>
+        </a>
+        <br>
+        <sub>Free game clip recorder for Windows</sub>
+      </td>
+      <td align="center" valign="middle" width="50%">
+        <a href="https://warmrack.dev">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset=".github/sponsors/warmrack-dark.svg">
+            <img alt="warmrack" src=".github/sponsors/warmrack-light.svg" height="32">
+          </picture>
+        </a>
+        <br>
+        <sub>Hosted compute for developers and their agents</sub>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
 ## Star history
 

@@ -7,6 +7,8 @@ use world::{PalettedStorage, SubChunk};
 
 use crate::{BlockClassifier, Face, SIDE};
 
+mod decode;
+
 #[path = "contributors/mesh_inputs.rs"]
 pub(crate) mod mesh_inputs;
 
@@ -93,6 +95,58 @@ impl ResolvedContributors {
         self.primary
     }
 
+    /// Gives the two surface contributors that can supply model geometry.
+    pub(crate) const fn model_entries(self) -> [Option<ResolvedPaletteEntry>; 2] {
+        [self.primary, self.extra_model]
+    }
+
+    /// A standalone quad has no contributor ID. A coincident model face keeps its authored AO.
+    pub(crate) fn unique_cube_face(
+        self,
+        assets: &RuntimeAssets,
+        world_block: [i32; 3],
+        face: Face,
+        positions: [[i16; 3]; 4],
+    ) -> bool {
+        let corners = crate::lighting::cube_face_positions(face);
+        let full_face =
+            |points: [[i16; 3]; 4]| corners.iter().all(|corner| points.contains(corner));
+        if self.geometry_entry().kind != VisualKind::Cube || !full_face(positions) {
+            return false;
+        }
+        let Some(entry) = self.extra_model else {
+            return true;
+        };
+        let Some(parts) =
+            assets::model_template_parts(assets.model_templates(), entry.model_template)
+        else {
+            return false;
+        };
+        let placed_corners = corners.map(|corner| corner.map(f32::from));
+        let rotation = if entry.kind == VisualKind::Cross {
+            0
+        } else {
+            entry.variant & 3
+        };
+        parts.iter().enumerate().all(|(part, template)| {
+            let displacement = assets
+                .model_random_offset(entry.model_template + part as u32)
+                .map_or([0.0; 3], |component| component.offset(world_block))
+                .map(|axis| axis * f32::from(assets::MODEL_POSITION_SCALE));
+            let start = template.quad_start as usize;
+            let end = start.saturating_add(template.quad_count as usize);
+            assets.model_quads().get(start..end).is_some_and(|quads| {
+                !quads.iter().any(|quad| {
+                    let points = quad.positions.map(|point| {
+                        let point = crate::overlays::turn_model_position(point, rotation);
+                        std::array::from_fn(|axis| f32::from(point[axis]) + displacement[axis])
+                    });
+                    placed_corners.iter().all(|corner| points.contains(corner))
+                })
+            })
+        })
+    }
+
     pub(crate) const fn liquid_entry(self) -> Option<ResolvedPaletteEntry> {
         self.liquid
     }
@@ -162,9 +216,7 @@ impl ResolvedContributors {
                 match self.primary {
                     None => self.primary = Some(entry),
                     Some(primary) if self.extra_model.is_none() => {
-                        // TopSnow tessellates the underlying crossed plant on
-                        // that plant's own render layer, independently of its
-                        // opaque snow surface.
+                        // A plant covered by snow keeps its own render layer.
                         if primary.variant & BLOCK_VISUAL_VARIANT_TOP_SNOW != 0
                             && entry.kind == VisualKind::Cross
                         {
@@ -246,9 +298,8 @@ struct DecodedVoxels {
     model_entries: Vec<[Option<ResolvedPaletteEntry>; 2]>,
 }
 
-/// Largest table of layer-index combinations a section decodes into; larger palettes keep the
-/// packed lookups.
-const MAX_DECODED_COMBINATIONS: usize = 1 << 12;
+/// A section cannot contain more distinct states than voxels.
+const MAX_DECODED_COMBINATIONS: usize = world::BLOCKS_PER_SUB_CHUNK;
 
 /// Owned palette answers and decode storage; no section or asset references survive a job.
 #[derive(Default)]
@@ -383,62 +434,6 @@ impl<'a> PaletteFacts<'a> {
         &self.scratch.entries[self.scratch.offsets[layer]..self.scratch.offsets[layer + 1]]
     }
 
-    /// Decodes a mixed section's per-voxel answers once, for the section a mesher asks about
-    /// every voxel and its neighbours; each distinct combination of layer palette indices is
-    /// answered by the same lookups [`Self::at`] makes. Truncated storage stays undecoded.
-    pub(crate) fn decode_voxels(&mut self) {
-        let PaletteSource::Mixed(storages) = &self.source else {
-            return;
-        };
-        // A combination of layer indices is a mixed-radix number, each layer's digit below
-        // `1 << bits`, so it addresses a dense table with no hashing.
-        let mut combinations = 1_usize;
-        for storage in storages.iter() {
-            combinations = combinations.saturating_mul(1 << storage.bits_per_index());
-        }
-        if combinations > MAX_DECODED_COMBINATIONS {
-            return;
-        }
-        self.decoded = false;
-        let mut decoded = std::mem::take(&mut self.scratch.decoded);
-        decoded.voxels.clear();
-        decoded.voxels.resize(SIDE * SIDE * SIDE, 0);
-        decoded.entries.clear();
-        decoded.shelters.clear();
-        decoded.model_candidates.clear();
-        decoded.model_entries.clear();
-        let mut radix = 1_u16;
-        for storage in storages.iter() {
-            if !unpack_indices(storage, &mut self.scratch.indices) {
-                self.scratch.decoded = decoded;
-                return;
-            }
-            for (key, index) in decoded.voxels.iter_mut().zip(&self.scratch.indices) {
-                *key += index * radix;
-            }
-            radix <<= storage.bits_per_index();
-        }
-        self.scratch.answer_of.clear();
-        self.scratch.answer_of.resize(combinations, u16::MAX);
-        for (linear, voxel) in decoded.voxels.iter_mut().enumerate() {
-            let key = usize::from(*voxel);
-            if self.scratch.answer_of[key] == u16::MAX {
-                let (x, y, z) = (linear >> 8, linear & 15, (linear >> 4) & 15);
-                self.scratch.answer_of[key] = decoded.entries.len() as u16;
-                decoded.entries.push(self.at(x, y, z));
-                decoded.shelters.push(self.seasonal_shelters_at(x, y, z));
-                let model_entries = self.model_entries_at(x, y, z);
-                decoded
-                    .model_candidates
-                    .push(model_entries.into_iter().flatten().any(is_model_entry));
-                decoded.model_entries.push(model_entries);
-            }
-            *voxel = self.scratch.answer_of[key];
-        }
-        self.scratch.decoded = decoded;
-        self.decoded = true;
-    }
-
     /// False only when the voxel provably has no [`is_model_entry`] contributor in
     /// [`Self::model_entries_at`]; undecoded sections answer true.
     pub(crate) fn may_have_model_at(&self, x: usize, y: usize, z: usize) -> bool {
@@ -564,8 +559,7 @@ impl<'a> PaletteFacts<'a> {
         if let Some((decoded, slot)) = self.decoded_slot(x, y, z) {
             return decoded.model_entries[slot];
         }
-        let contributors = self.contributors_at(x, y, z);
-        [contributors.primary, contributors.extra_model]
+        self.contributors_at(x, y, z).model_entries()
     }
 
     /// Visits every voxel with `classify` applied to its [`Self::at`] answer. A decoded section
@@ -893,35 +887,6 @@ pub(crate) const fn pack_model_transform(local: [u8; 3], transform: u32) -> u32 
         | ((local[1] as u32) << 4)
         | ((local[2] as u32) << 8)
         | ((transform << 12) & !crate::MODEL_REF_FLAG_RANDOM_OFFSET)
-}
-
-/// Writes every palette index in packed linear order; false when words do not cover the section.
-fn unpack_indices(storage: &PalettedStorage, indices: &mut Vec<u16>) -> bool {
-    indices.clear();
-    let voxels = SIDE * SIDE * SIDE;
-    let bits = usize::from(storage.bits_per_index());
-    if bits == 0 {
-        indices.resize(voxels, 0);
-        return true;
-    }
-    if bits > 16 {
-        return false;
-    }
-    let values_per_word = 32 / bits;
-    let words = storage.packed_words();
-    if words.len() * values_per_word < voxels {
-        return false;
-    }
-    let mask = (1_u32 << bits) - 1;
-    for &word in words {
-        for slot in 0..values_per_word {
-            if indices.len() == voxels {
-                return true;
-            }
-            indices.push(((word >> (slot * bits)) & mask) as u16);
-        }
-    }
-    true
 }
 
 /// Palette index of one voxel in `storage`, `None` outside the section or past its words;

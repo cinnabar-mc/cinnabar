@@ -17,6 +17,9 @@ pub enum SupportDialog {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportAction {
+    EditWebsiteCode,
+    FocusWebsiteCode,
+    LinkWebsite,
     Open(SupportLink),
     Dialog(SupportDialog),
     /// Copies the redacted performance report the app assembles.
@@ -39,4 +42,20 @@ impl SupportLink {
 /// Attribution shown for the font bundled with the client.
 pub fn font_licenses() -> String {
     "Cinnangles Sans\n\nBundled with Cinnabar.".to_owned()
+}
+
+/// Transient account form. Do not include the one-time code in debug output.
+#[derive(Clone, Default, PartialEq)]
+pub struct WebsiteLinkView {
+    pub code: Option<String>,
+    pub pending: bool,
+    pub status: Option<&'static str>,
+}
+
+impl std::fmt::Debug for WebsiteLinkView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebsiteLinkView")
+            .field("pending", &self.pending)
+            .finish_non_exhaustive()
+    }
 }

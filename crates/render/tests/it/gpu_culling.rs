@@ -567,6 +567,7 @@ impl Target {
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage: usage | wgpu::TextureUsages::RENDER_ATTACHMENT | copy,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             })
         };
@@ -875,6 +876,7 @@ impl Raster {
         let point_light = gpu.disabled_point_light(&source);
         let source = source
             .replace("@group(1) @binding(0)", "@group(0) @binding(27)")
+            .replace("@group(1) @binding(3)", "@group(0) @binding(31)")
             .replace("@group(1) @binding(2)", "@group(0) @binding(28)");
         let depth_bindings = vertex_bindings(&source, vertex);
         let module = gpu
@@ -987,6 +989,7 @@ impl Raster {
         atmosphere[20] = 60.0;
         let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);
         let table = render_model::LightmapInputs::default().build();
+        let lightmap_sampler = gpu.lightmap_sampler();
         let lightmap = gpu.lightmap(bytemuck::cast_slice(&table));
         let atlas = if terrain.alpha_cutout {
             solid_terrain_raster::alpha_pattern_texture(gpu)
@@ -1016,7 +1019,8 @@ impl Raster {
                     crate::material_shader::BIOME_QUERY_TABLES_BINDING,
                     query_tables.as_entire_binding(),
                 ),
-                (27, lightmap.as_entire_binding()),
+                (27, wgpu::BindingResource::TextureView(&lightmap)),
+                (31, wgpu::BindingResource::Sampler(&lightmap_sampler)),
                 (28, point_light.as_entire_binding()),
                 (
                     material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[0],

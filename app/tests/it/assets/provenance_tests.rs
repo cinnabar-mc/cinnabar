@@ -30,7 +30,11 @@ fn synthetic_blob_with_world_provenance(mutify: impl FnOnce(&mut BlobProvenance)
         model_quads: Box::new([]),
         animations: Box::new([]),
         animation_frames: Box::new([]),
-        texture_pages: vec![TexturePage::new(TextureArray { layers: 1, mips: mips.into() })].into_boxed_slice(),
+        texture_pages: vec![TexturePage::new(TextureArray {
+            layers: 1,
+            mips: mips.into(),
+        })]
+        .into_boxed_slice(),
         biomes: CompiledBiomeAssets::diagnostic(),
         provenance: compiled_provenance,
     })
@@ -119,7 +123,16 @@ fn matching_pinned_world_identity_reaches_gameplay_startup() {
     .unwrap();
     fs::write(entity_asset_path(&path), synthetic_entity_blob(0x73)).unwrap();
 
-    let loaded = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap();
+    let selection = select_asset_path(Some(&path), None);
+    let error = load_runtime_assets(selection.clone()).unwrap_err();
+    assert!(matches!(
+        error,
+        assets::carriers::startup::AssetStartupError::WorldBlockTexture {
+            block: assets::facts::block::RESERVED_BLOCK_NAME,
+            ..
+        }
+    ));
+    let loaded = load_fixture_runtime_assets(selection).unwrap();
     assert_eq!(loaded.kind, LoadedAssetKind::CompiledBlob);
     assert_eq!(loaded.runtime.provenance(), pinned_world_provenance());
 
@@ -138,7 +151,7 @@ fn mismatched_atmosphere_carrier_provenance_fails_closed_with_rebuild_command() 
     )
     .unwrap();
 
-    let error = load_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
+    let error = load_fixture_runtime_assets(select_asset_path(Some(&path), None)).unwrap_err();
     let message = error.to_string();
     assert!(
         message.contains(&atmosphere_path.display().to_string()),

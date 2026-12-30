@@ -14,6 +14,137 @@ use client_runtime::network::NetworkHandle;
 use client_state::SemanticInputSnapshot;
 use session_world::ClientWorld;
 
+type CameraPair = (mod_host::GameplayCameraPose, mod_host::GameplayProjection);
+
+/// The view submitted after transform propagation and camera updates.
+#[derive(Resource, Default)]
+pub(super) struct PresentedCamera(Option<((u64, i32), CameraPair)>);
+
+impl session_scope::SessionScoped for PresentedCamera {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
+/// Matches the session and dimension of the gameplay snapshot, including socket-only worlds.
+fn camera_scope(world: &ClientWorld) -> Option<(u64, i32)> {
+    if world.dimension_transfer_active() {
+        return None;
+    }
+    let authority = world.stream()?.authority();
+    Some((authority.actor_session_id(), authority.current_dimension()))
+}
+
+impl PresentedCamera {
+    /// A view from before a world transition cannot describe the new world.
+    fn in_world(&self, world: &ClientWorld) -> Option<CameraPair> {
+        let (scope, pair) = self.0?;
+        (scope == camera_scope(world)?).then_some(pair)
+    }
+}
+
+type CameraViews<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static GlobalTransform,
+        &'static Camera,
+        &'static Projection,
+        &'static render_scene::CameraPositionRemainder,
+        Has<render_scene::shaderpack::ShaderPackRendering>,
+    ),
+    With<client_presentation::camera::FlyCamera>,
+>;
+
+/// Freeze the final view before the next update can change either half.
+pub(super) fn capture_camera(
+    mut presented: ResMut<PresentedCamera>,
+    presentation: Res<client_shell::ui_resources::UiPresentationResource>,
+    world: Option<Res<ClientWorld>>,
+    cameras: CameraViews,
+) {
+    presented.0 = world.as_deref().and_then(camera_scope).and_then(|scope| {
+        let (transform, camera, projection, remainder, shader_pack) = cameras.single().ok()?;
+        if !camera.is_active || camera.physical_viewport_size()?.min_element() == 0 {
+            return None;
+        }
+        let perspective = client_presentation::camera::perspective_ref(projection)?;
+        Some((
+            scope,
+            camera_pair(
+                transform,
+                remainder.at(transform.translation()),
+                shader_pack,
+                camera,
+                perspective,
+                &presentation,
+            )?,
+        ))
+    });
+}
+
+/// Keep only the sub-block eye remainder before inversion. Guests subtract the rounded pose.
+fn camera_pair(
+    transform: &GlobalTransform,
+    offset: Vec3,
+    shader_pack: bool,
+    camera: &Camera,
+    perspective: &PerspectiveProjection,
+    presentation: &client_ui::ui_runtime::presentation::UiPresentationRuntime,
+) -> Option<CameraPair> {
+    use bevy::camera::CameraProjection;
+    let clip = camera.clip_from_view();
+    // Pack geometry uses only the two focal lengths. Native passes can still use the
+    // distorted matrix, so there is no single matching view to publish for this frame.
+    if shader_pack && clip != perspective.get_clip_from_view() {
+        return None;
+    }
+    let viewport = camera.logical_viewport_rect()?;
+    let size = camera.physical_target_size()?.to_array();
+    let dpi = camera.target_scaling_factor()?;
+    let origin = presentation.unfitted_hud_gui_point(viewport.min.to_array(), size, dpi)?;
+    let end = presentation.unfitted_hud_gui_point(viewport.max.to_array(), size, dpi)?;
+    let extent = Vec2::from(end) - Vec2::from(origin);
+    let mut relative = transform.to_matrix();
+    let position = relative.w_axis.truncate();
+    // Shader packs draw from the rounded eye, as in render::world_projection.
+    let eye = if shader_pack { Vec3::ZERO } else { offset };
+    relative.w_axis = eye.extend(1.);
+    let matrix = clip * relative.inverse();
+    if !extent.is_finite()
+        || extent.min_element() <= 0.
+        || !matrix.is_finite()
+        || !position.is_finite()
+        || !perspective.fov.is_finite()
+        || perspective.fov <= 0.0
+        || !perspective.aspect_ratio.is_finite()
+        || perspective.aspect_ratio <= 0.0
+    {
+        return None;
+    }
+    let (_, rotation, _) = transform.to_scale_rotation_translation();
+    let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
+    (yaw.is_finite() && pitch.is_finite()).then(|| {
+        (
+            mod_host::GameplayCameraPose {
+                position: vector(position),
+                yaw,
+                pitch,
+            },
+            mod_host::GameplayProjection {
+                x: matrix.x_axis.to_array().into(),
+                y: matrix.y_axis.to_array().into(),
+                z: matrix.z_axis.to_array().into(),
+                w: matrix.w_axis.to_array().into(),
+                vertical_fov: perspective.fov,
+                aspect_ratio: perspective.aspect_ratio,
+                hud_origin: origin.into(),
+                hud_size: extent.to_array().into(),
+            },
+        )
+    })
+}
+
 #[derive(SystemParam)]
 pub(super) struct GameplayContext<'w> {
     pub(super) native_input: Option<ResMut<'w, super::native_input::NativeInput>>,
@@ -45,6 +176,41 @@ pub(super) struct GameplayContext<'w> {
 const _: () = assert!(mod_api::BEDROCK_TICKS_PER_SECOND == simulation_clock::TICKS_PER_SECOND);
 
 impl GameplayContext<'_> {
+    /// Shares one use opportunity across render frames before the next gameplay tick.
+    /// A physical press consumes the opportunity without ever being filtered here.
+    pub(super) fn admit_use_tap(&self, last_tick: &mut Option<u64>, requested: bool) -> bool {
+        let Some(movement) = self.movement.as_ref() else {
+            return false;
+        };
+        let tick = movement.completed_tick();
+        if *last_tick == Some(tick) {
+            return false;
+        }
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.phase(semantic_input::Action::Use).pressed)
+        {
+            *last_tick = Some(tick);
+            return false;
+        }
+        if !requested
+            || self
+                .world
+                .as_ref()
+                .is_none_or(|world| world.respawn_holds_input())
+            || !self
+                .player
+                .as_ref()
+                .and_then(|player| player.facts.game_mode_capabilities())
+                .is_some_and(|caps| caps.can_use_items)
+        {
+            return false;
+        }
+        *last_tick = Some(tick);
+        true
+    }
+
     /// Borrows the connected core endpoint independently of who owns its directory.
     pub(super) fn core_socket_directory(&self) -> Option<&std::path::Path> {
         self.network.as_ref()?.core_socket_dir()
@@ -160,17 +326,42 @@ impl GameplayContext<'_> {
             && !world.dimension_transfer_active()
     }
 
+    /// The admitted actors of a live world, with or without a destination identity.
+    pub(super) fn live_actors(
+        &self,
+        ui: &client_ui::ui_runtime::UiRuntime,
+    ) -> Option<&client_world::WorldAuthority> {
+        let world = self.world.as_ref().filter(|_| self.live_world(ui))?;
+        Some(world.stream()?.authority())
+    }
+
+    /// The live session and its world's authority, which need no destination identity.
+    pub(super) fn live_authority(
+        &self,
+        ui: &client_ui::ui_runtime::UiRuntime,
+    ) -> Option<(u64, &client_world::WorldAuthority)> {
+        if !self.live_world(ui) {
+            return None;
+        }
+        let authority = self.world.as_ref()?.stream()?.authority();
+        Some((self.clock.as_ref()?.session_generation(), authority))
+    }
+
+    /// Session and dimension that own mod actions, with or without a destination identity.
+    pub(super) fn action_scope(&self, ui: &client_ui::ui_runtime::UiRuntime) -> Option<(u64, i32)> {
+        if !self.live_world(ui) {
+            return None;
+        }
+        let dimension = self.world.as_ref()?.stream()?.current_dimension();
+        Some((self.clock.as_ref()?.session_generation(), dimension))
+    }
+
     /// Read-only current world identity and feet pose, independent of input capture.
     pub(super) fn world_observation(
         &self,
         ui: &client_ui::ui_runtime::UiRuntime,
     ) -> Option<mod_host::WorldObservation> {
-        if !self.live_world(ui) {
-            return None;
-        }
-        let world = self.world.as_ref()?;
-        let authority = world.stream()?.authority();
-        let session = self.clock.as_ref()?.session_generation();
+        let (session, authority) = self.live_authority(ui)?;
         let position = self.view.as_ref()?.feet_translation();
         if !position.is_finite() {
             return None;
@@ -186,7 +377,7 @@ impl GameplayContext<'_> {
             world: identity.to_owned(),
             dimension: authority.current_dimension(),
             position: (position.x, position.y, position.z),
-            alive: ui.hud().health().is_none_or(|health| health.current() > 0),
+            alive: alive(ui),
             runtime_id: authority.local_player_runtime_id(),
         })
     }
@@ -357,7 +548,8 @@ impl GameplayContext<'_> {
     pub(super) fn facts(
         &self,
         input_owned: bool,
-        camera: Option<&GlobalTransform>,
+        block_pick: Option<BlockPick>,
+        camera: Option<&PresentedCamera>,
         damage_shake: Option<client_presentation::camera::actor_effects::DamageShake>,
         perspective: Option<semantic_input::PerspectiveMode>,
     ) -> mod_host::GameplayFacts {
@@ -368,35 +560,30 @@ impl GameplayContext<'_> {
         {
             return Default::default();
         }
-        let camera = camera.filter(|_| input_owned).and_then(|camera| {
-            let (_, rotation, position) = camera.to_scale_rotation_translation();
-            let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
-            (position.is_finite() && yaw.is_finite() && pitch.is_finite()).then(|| {
-                mod_host::GameplayCameraPose {
-                    position: vector(position),
-                    yaw,
-                    pitch,
-                }
-            })
+        // A screen that closed this frame still owns the frame's input.
+        let gameplay_input = self.input.as_ref().filter(|input| {
+            input_owned
+                && input
+                    .snapshot()
+                    .is_some_and(|snapshot| !snapshot.authority_released)
         });
+        let camera = camera
+            .filter(|_| gameplay_input.is_some())
+            .and_then(|camera| camera.in_world(self.world.as_deref()?));
         mod_host::GameplayFacts {
-            movement_input: self
-                .input
-                .as_ref()
+            movement_input: gameplay_input.map(|input| mod_host::GameplayMovementInput {
+                right: input.movement()[0],
+                forward: input.movement()[1],
+                jump: input.phase(semantic_input::Action::Jump).held,
+                sneak: input.phase(semantic_input::Action::Sneak).held,
+                sprint: input.phase(semantic_input::Action::Sprint).held,
+            }),
+            block_target: block_pick
                 .filter(|_| input_owned)
-                .and_then(|input| {
-                    input
-                        .snapshot()
-                        .filter(|snapshot| !snapshot.authority_released)
-                        .map(|_| mod_host::GameplayMovementInput {
-                            right: input.movement()[0],
-                            forward: input.movement()[1],
-                            jump: input.phase(semantic_input::Action::Jump).held,
-                            sneak: input.phase(semantic_input::Action::Sneak).held,
-                            sprint: input.phase(semantic_input::Action::Sprint).held,
-                        })
+                .and_then(|pick| match pick {
+                    BlockPick::Fresh => self.block_target(),
+                    BlockPick::Shared(block) => block.map(block_center),
                 }),
-            block_target: input_owned.then(|| self.block_target()).flatten(),
             attack_held: input_owned
                 && self
                     .input
@@ -465,9 +652,8 @@ impl GameplayContext<'_> {
             .block_interaction_ray_current(widen(origin.origin()), widen(origin.direction()), reach)
             .ok()??;
         let authority = stream.authority();
-        let actor = gameplay::melee::pick_actor_by(
-            authority.pick_candidates(),
-            |actor| authority.pick_hit_boxes(actor),
+        let actor = gameplay::melee::pick_world_actor(
+            authority,
             origin.origin().to_array(),
             origin.direction().to_array(),
             reach,
@@ -486,11 +672,7 @@ impl GameplayContext<'_> {
         ) {
             return None;
         }
-        Some(GameplayVector3 {
-            x: hit.block_pos[0] as f32 + 0.5,
-            y: hit.block_pos[1] as f32 + 0.5,
-            z: hit.block_pos[2] as f32 + 0.5,
-        })
+        Some(block_center(hit.block_pos))
     }
 
     /// Called only for a successfully committed, once-consumed current-frame delta.
@@ -507,6 +689,135 @@ impl GameplayContext<'_> {
             apply_delta(view, delta);
         }
     }
+}
+
+/// Whether the player is alive, which holds until the server first reports health.
+pub(super) fn alive(ui: &client_ui::ui_runtime::UiRuntime) -> bool {
+    ui.hud().health().is_none_or(|health| health.current() > 0)
+}
+
+/// A compatible actor observation resolves both hits and misses for terrain readers.
+pub(super) enum BlockPick {
+    Fresh,
+    Shared(Option<[i32; 3]>),
+}
+
+/// Terrain imports report the cell center, independently of the ray intercept.
+fn block_center([x, y, z]: [i32; 3]) -> GameplayVector3 {
+    GameplayVector3 {
+        x: x as f32 + 0.5,
+        y: y as f32 + 0.5,
+        z: z as f32 + 0.5,
+    }
+}
+
+/// Current native ray target, including admitted range and loaded-world line of sight.
+/// Unknown input/ray/block authority stays unknown instead of becoming a target guess.
+pub(super) fn current_target(
+    context: &GameplayContext<'_>,
+    ui: &client_ui::ui_runtime::UiRuntime,
+    interaction: Option<&super::interaction::ModInteraction>,
+    block_pick: &mut BlockPick,
+) -> Option<Option<u64>> {
+    let origin = context.origin.as_deref()?;
+    let ray = origin.outbound_ray()?;
+    let world = context.world.as_deref()?;
+    let stream = world.stream()?;
+    let movement = context.movement.as_deref()?;
+    let input = context.input.as_deref()?.snapshot()?;
+    let player = context.player.as_deref()?;
+    if !movement.accepts_block_interactions()
+        || !session_world::interaction_authority::ray_is_current(
+            ray,
+            simulation_clock::identity::SessionGeneration::new(ui.session_id()),
+            stream,
+        )
+    {
+        return None;
+    }
+    let mode = gameplay::mining::protocol_input_mode(input.input_mode);
+    let caps = player.facts.game_mode_capabilities();
+    let reach = if caps.is_some_and(|caps| caps.creative_reach) {
+        gameplay::mining::creative_reach(mode)
+    } else {
+        gameplay::mining::survival_reach(mode)
+    };
+    let actor_reach = super::interaction::effective_reach(reach, interaction);
+    let attack_reach = super::interaction::effective_reach(
+        caps.map_or(
+            client_world::game_mode_capabilities::SURVIVAL_ATTACK_REACH,
+            |caps| caps.attack_reach,
+        ),
+        interaction,
+    );
+    let selection = gameplay::mining::hand_interaction_selection(player)?;
+    let observed = session_world::interaction_authority::observe_nearest_block_ray(
+        origin,
+        ui,
+        world,
+        context.collisions.as_ref()?,
+        selection,
+        player.facts.player_game_mode(),
+        (
+            mode,
+            super::interaction::block_pick_reach(reach, actor_reach),
+            (input.authority_generation, input.frame_sequence),
+            movement.position_authority_identity().1,
+        ),
+    )
+    .ok()?
+    .value;
+    let ray_origin = ray.origin().to_array();
+    let block_distance = observed.as_ref().map(|block| block.hit_distance());
+    let aim = context.aim.as_deref()?;
+    let authority = stream.authority();
+    let hit = gameplay::melee::pick_observed_actors(
+        authority
+            .remote_actors()
+            .filter(|actor| match aim.target.map(|target| target.kind) {
+                Some(client_presentation::aim_assist::TargetKind::Actor(lifetime)) => {
+                    actor.runtime_id == lifetime.runtime_id
+                }
+                Some(client_presentation::aim_assist::TargetKind::Block { .. }) => false,
+                None => true,
+            })
+            .map(|actor| (actor, authority.pick_hit_boxes(actor))),
+        |actor| authority.ride_allows_pick(actor),
+        ray_origin,
+        ray.direction().to_array(),
+        actor_reach,
+    );
+    // This ray is already fenced to the UI session. Gameplay uses the clock and an
+    // unassisted player range, even when a mod has changed its actor targeting range.
+    if aim.target.is_none()
+        && actor_reach == reach
+        && caps.is_some()
+        && context
+            .clock
+            .as_ref()
+            .is_some_and(|clock| clock.session_generation() == ui.session_id())
+    {
+        let ordinary = gameplay::melee::TargetRange::for_player(caps, mode);
+        let block = observed.filter(|_| {
+            gameplay::melee::classify(hit, block_distance, ordinary)
+                == gameplay::melee::Crosshair::Block
+        });
+        *block_pick = BlockPick::Shared(block.map(|block| block.target.position));
+    }
+    Some(
+        match gameplay::melee::classify(
+            hit,
+            block_distance,
+            gameplay::melee::TargetRange::new(
+                actor_reach,
+                attack_reach,
+                caps.is_some_and(|caps| caps.creative_reach),
+            ),
+        ) {
+            gameplay::melee::Crosshair::Actor(hit) => Some(hit.runtime_id),
+            _ => None,
+        },
+    )
 }
 
 /// Selects at most K borrowed actors before constructing any guest-owned payloads.

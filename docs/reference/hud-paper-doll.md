@@ -20,7 +20,7 @@ Pack paths are relative to the install-fetched resource pack pinned by
 | Home player and Profile | `ui/start_screen.json` uses `#is_paper_doll_visible` and `#profile_button_a_visible`. |
 
 The supplied `inbox-vanilla.png` establishes the five categories and list layout.
-The installed PlayCover OreUI `index-168bae443ec79c00823c.js` corroborates the
+The installed PlayCover OreUI JavaScript bundle corroborates the
 `/inbox`, `/inbox-settings` and `/message/…` routes, category keys and the seven-day
 Recent boundary. That bundle identifies internally as 1.26.51, so it is a
 near-patch reference, not proof of exact target-version acceptance.

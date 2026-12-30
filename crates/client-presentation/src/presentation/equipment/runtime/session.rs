@@ -32,6 +32,7 @@ impl StagedSessionIcons {
         let mut sprites = Vec::new();
         let mut by_identifier: BTreeMap<Box<str>, BTreeMap<u32, usize>> = BTreeMap::new();
         let mut block_sheets = BTreeMap::new();
+        let mut animations = BTreeMap::new();
         let mut block_alpha = BTreeMap::new();
         let mut models = BTreeMap::new();
         for icon in icons.icons.iter().take(MAX_SESSION_MESHES) {
@@ -67,6 +68,9 @@ impl StagedSessionIcons {
             {
                 continue;
             }
+            if let Some(animation) = icons.block_animations.get(&sheet.identifier) {
+                animations.insert(sprites.len(), Arc::clone(animation));
+            }
             if let Some(model) = icons.block_models.get(&sheet.identifier) {
                 models.insert(sprites.len(), Arc::clone(model));
             }
@@ -87,13 +91,23 @@ impl StagedSessionIcons {
             });
         }
         (!sprites.is_empty()).then(|| Self {
-            atlas: SpriteAtlas::pack(&sprites),
+            atlas: SpriteAtlas::pack_blocks(&sprites, animations),
             sprites,
             by_identifier,
             block_sheets,
             block_alpha,
             models,
         })
+    }
+
+    /// Publishes the carrier pixels and their schedules under the same admitted locations.
+    pub(crate) fn place(
+        &self,
+        pages: ActorArtworkPages,
+    ) -> (ActorArtworkPages, Vec<Option<ActorArtworkLocation>>) {
+        let (mut pages, locations) = pages.with_equipment_rasters(self.rasters());
+        pages.register_sheet_animations(&locations, &self.atlas.animations);
+        (pages, locations)
     }
 
     pub fn rasters(&self) -> &[EquipmentRaster] {
@@ -177,6 +191,10 @@ impl EquipmentRuntime {
         self.item_facts.item_use = Arc::new(item_use);
         self.item_facts.item_attack = Arc::new(item_attack);
         self.session = layer;
+        // Wearable declarations can change which attachables draw in the hand.
+        if let Some(pack) = &mut self.pack {
+            pack.held_reaches.clear();
+        }
         self.worn.frame_reaches.clear();
     }
 

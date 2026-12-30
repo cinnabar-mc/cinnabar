@@ -1,11 +1,34 @@
 use super::*;
 
 impl ModUi {
-    /// Releases pointer capture while preserving the panel and its editor draft.
-    pub fn cancel_mod_panel_pointer_input(&mut self) {
-        if let Some(panel) = self.mod_panel.as_mut() {
-            panel.cancel_pointer_input();
+    /// Returns whether the panel lost hover or capture.
+    pub fn cancel_mod_panel_pointer_input(&mut self) -> bool {
+        self.mod_panel
+            .as_mut()
+            .is_some_and(ModPanel::cancel_pointer_input)
+    }
+
+    /// Returns None for an idle pointer. Hover and release can redraw without emitting events.
+    pub fn update_mod_panel_pointer(
+        &mut self,
+        position: [f32; 2],
+        pressed: bool,
+        held: bool,
+    ) -> Option<Vec<Event>> {
+        let panel = self.mod_panel.as_mut()?;
+        if !panel.open || !position.iter().all(|value| value.is_finite()) {
+            return panel.cancel_pointer_input().then(Vec::new);
         }
+        if !pressed
+            && panel.pointer == Some(position)
+            && panel.held == held
+            && (held || panel.view.pressed.is_none())
+            && !(panel.panel.motion && panel.motion.active())
+            && !matches!(&panel.edit, Some(edit::Editor::Field { state, .. }) if state.dragging)
+        {
+            return None;
+        }
+        Some(panel.pointer_events(position, pressed, held, !self.reduced_motion))
     }
 }
 
@@ -21,36 +44,33 @@ pub(super) struct Press {
 
 impl ModPanel {
     /// Releases captured movement and visual pointer states without closing the panel.
-    pub(super) fn cancel_pointer_input(&mut self) {
+    pub(super) fn cancel_pointer_input(&mut self) -> bool {
+        let mut changed = self.drag.take().is_some()
+            | self.vector_drag.take().is_some()
+            | self.scroll_drag.take().is_some()
+            | self.pointer.take().is_some()
+            | std::mem::take(&mut self.held)
+            | self.view.hovered.take().is_some()
+            | self.view.pressed.take().is_some()
+            | self.view.pointer.take().is_some();
         if let Some(press) = &mut self.press {
-            press.held = false;
+            changed |= std::mem::take(&mut press.held);
         }
-        self.drag = None;
-        self.vector_drag = None;
-        self.scroll_drag = None;
-        self.pointer = None;
-        self.held = false;
-        self.view.hovered = None;
-        self.view.pressed = None;
-        self.view.pointer = None;
         if let Some(edit::Editor::Field { state, .. }) = &mut self.edit {
-            state.dragging = false;
+            changed |= std::mem::take(&mut state.dragging);
         }
+        changed
     }
 
     /// Routes one pointer sample through the last frame's hits; `exit` lets a close action
     /// play the surface's exit transitions.
-    pub(super) fn pointer_events(
+    fn pointer_events(
         &mut self,
         position: [f32; 2],
         pressed: bool,
         held: bool,
         exit: bool,
     ) -> Vec<Event> {
-        if !self.open || !position.iter().all(|value| value.is_finite()) {
-            self.cancel_pointer_input();
-            return Vec::new();
-        }
         // A press stays held wherever the pointer goes, inside or outside the panel, until the
         // button is released.
         if pressed {
@@ -72,14 +92,6 @@ impl ModPanel {
         let Some(frame) = self.frame.as_ref() else {
             return Vec::new();
         };
-        if !pressed
-            && self.pointer == Some(position)
-            && self.held == held
-            && (held || self.view.pressed.is_none())
-            && !(self.panel.motion && self.motion.active())
-        {
-            return Vec::new();
-        }
         self.pointer = Some(position);
         self.held = held;
         let point = [

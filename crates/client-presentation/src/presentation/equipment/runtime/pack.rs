@@ -11,24 +11,27 @@ pub(super) struct BindingSource {
     pub startup: Option<usize>,
 }
 
-/// How players select one item's definition.
+/// Whether a definition depends on more than its owner's type.
 #[derive(Clone)]
-enum PlayerSelection {
-    /// Every player selects this, whatever its state.
+enum OwnerSelection {
+    /// Every owner of this type selects this.
     Shared(Option<BindingSource>),
-    /// An owner condition reads the player's own state.
+    /// An owner condition reads individual state.
     PerOwner,
 }
 
-/// Definitions players selected from the installed catalogs, by item, held then worn.
+/// Player UUIDs and names are not part of the owner-identifier query.
+type SelectionKey = (Option<Arc<str>>, Arc<str>);
+
+/// Owner type and item, with separate held and worn results.
 #[derive(Default)]
-pub(super) struct PlayerSelections {
-    items: bevy::platform::collections::HashMap<Arc<str>, [Option<PlayerSelection>; 2]>,
+pub(super) struct OwnerSelections {
+    items: bevy::platform::collections::HashMap<SelectionKey, [Option<OwnerSelection>; 2]>,
     #[cfg(test)]
     searches: usize,
 }
 
-impl PlayerSelections {
+impl OwnerSelections {
     /// Forgets every selection, as the catalogs it was made from are replaced.
     fn clear(&mut self) {
         self.items.clear();
@@ -74,6 +77,7 @@ pub type PackEquipmentLayer = (
 pub struct PackEquipment {
     pub(super) assets: Arc<RuntimeEntityAssets>,
     pub(super) catalog: Option<Arc<RuntimeEquipmentCatalog>>,
+    pub(super) held_reaches: BTreeMap<Box<str>, f32>,
     pub(super) native_items: BTreeMap<Box<str>, super::native::NativeItem>,
     pub(super) texture_locations: BTreeMap<Box<str>, TextureArtwork>,
     pub(super) armor_geometry: BTreeMap<Box<str>, Option<Arc<ArmorGeometry>>>,
@@ -163,7 +167,7 @@ impl EquipmentRuntime {
     }
 
     /// Admits one drawable definition using the caller's complete inputs and a shared budget.
-    /// Players whose definitions do not depend on their own state share one search.
+    /// Owner-type-only definitions share one search per kind.
     pub(super) fn selected_binding_source(
         &mut self,
         item: &WornItem,
@@ -171,17 +175,19 @@ impl EquipmentRuntime {
         input: actor_animation::AttachableAnimationInput<'_>,
     ) -> Option<BindingSource> {
         let mut operations_left = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK;
-        if !matches!(animation.owner.kind, protocol::ActorKind::Player { .. }) {
-            return self.search_binding_source(item, animation, input, &mut operations_left);
-        }
+        let owner = match &animation.owner.kind {
+            protocol::ActorKind::Player { .. } => None,
+            protocol::ActorKind::Entity { identifier } => Some(Arc::clone(identifier)),
+        };
+        let key = (owner, Arc::clone(&item.identifier));
         let slot = usize::from(input.worn);
         let known = self
             .rigs
             .selections
             .items
-            .get(&item.identifier)
+            .get(&key)
             .and_then(|known| known[slot].clone());
-        if let Some(PlayerSelection::Shared(source)) = known {
+        if let Some(OwnerSelection::Shared(source)) = known {
             #[cfg(any(test, debug_assertions))]
             {
                 let fresh =
@@ -190,7 +196,7 @@ impl EquipmentRuntime {
                 assert_eq!(
                     source.as_ref().map(key),
                     fresh.as_ref().map(key),
-                    "a shared selection must match the player's own"
+                    "a shared selection must match the owner's own"
                 );
             }
             return source;
@@ -203,23 +209,19 @@ impl EquipmentRuntime {
         if known.is_none() {
             // An exhausted search may have rejected a definition a later one can afford.
             let shared =
-                operations_left > 0 && self.players_select_alike(&item.identifier, input.worn);
+                operations_left > 0 && self.owners_select_alike(&item.identifier, input.worn);
             let selection = if shared {
-                PlayerSelection::Shared(source.clone())
+                OwnerSelection::Shared(source.clone())
             } else {
-                PlayerSelection::PerOwner
+                OwnerSelection::PerOwner
             };
-            self.rigs
-                .selections
-                .items
-                .entry(Arc::clone(&item.identifier))
-                .or_default()[slot] = Some(selection);
+            self.rigs.selections.items.entry(key).or_default()[slot] = Some(selection);
         }
         source
     }
 
-    /// Whether no definition a search for `identifier` may test depends on the player's state.
-    fn players_select_alike(&self, identifier: &str, worn: bool) -> bool {
+    /// The animation predicate accepts only constants and owner-identifier reads.
+    fn owners_select_alike(&self, identifier: &str, worn: bool) -> bool {
         let alike = |attachables: &actor_animation::AttachablesRuntime,
                      bindings: &[assets::EquipmentBinding]| {
             bindings
@@ -248,9 +250,9 @@ impl EquipmentRuntime {
             })
     }
 
-    /// Player selections searched rather than shared since the runtime was built.
+    /// Unshared selections since the runtime was built.
     #[cfg(test)]
-    pub(in crate::presentation::equipment) fn player_selection_searches(&self) -> usize {
+    pub(in crate::presentation::equipment) fn selection_searches(&self) -> usize {
         self.rigs.selections.searches
     }
 
@@ -438,6 +440,7 @@ impl EquipmentRuntime {
         self.trims.clear();
         self.rigs.selections.clear();
         self.worn.reaches.clear();
+        self.worn.clocks.clear();
         self.worn.frame_reaches.clear();
         // Startup texture meshes also depend on the replaced artwork layer.
         self.rigs.java_rasters.clear();
@@ -458,11 +461,15 @@ impl EquipmentRuntime {
         self.rigs
             .selected
             .retain(|rig| !render_model::is_pack_equipment_rig_id(*rig));
+        self.worn
+            .folded_armor
+            .retain(|armor, _| !render_model::is_pack_equipment_rig_id(*armor));
         self.worn.armor_maps.retain(|(body, armor), _| {
             !render_model::is_pack_equipment_rig_id(*armor) && !is_pack_body_key(*body)
         });
         self.bones.body.retain(|body, _| !is_pack_body_key(*body));
         self.pack = layer.map(|(assets, catalog, locations)| PackEquipment {
+            held_reaches: BTreeMap::new(),
             native_items: super::native::recognize(
                 &assets,
                 catalog.as_deref(),
@@ -586,29 +593,14 @@ impl EquipmentRuntime {
         let from_pack = find_geometry_index(&pack.assets, identifier)
             .or_else(|| find_geometry_index(&pack.assets, canonical))
             .and_then(|index| {
-                Some(Arc::new(ArmorGeometry {
-                    rig: render_model::pack_equipment_rig_id(index),
-                    names: geometry_bone_names(&pack.assets, index as usize)?,
-                    pivots: geometry_bone_pivots(&pack.assets, index as usize)?,
-                    binding_expressions: geometry_bone_binding_expressions(
-                        &pack.assets,
-                        index as usize,
-                    )?,
-                }))
+                let rig = render_model::pack_equipment_rig_id(index);
+                ArmorGeometry::from_catalog(&pack.assets, index, rig)
             });
         let entry = from_pack.or_else(|| {
             find_geometry_index(vanilla, identifier)
                 .or_else(|| find_geometry_index(vanilla, canonical))
                 .and_then(|index| {
-                    Some(Arc::new(ArmorGeometry {
-                        rig: equipment_rig_id(index),
-                        names: geometry_bone_names(vanilla, index as usize)?,
-                        pivots: geometry_bone_pivots(vanilla, index as usize)?,
-                        binding_expressions: geometry_bone_binding_expressions(
-                            vanilla,
-                            index as usize,
-                        )?,
-                    }))
+                    ArmorGeometry::from_catalog(vanilla, index, equipment_rig_id(index))
                 })
         });
         pack.armor_geometry.insert(identifier.into(), entry.clone());

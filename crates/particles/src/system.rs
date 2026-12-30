@@ -36,20 +36,6 @@ const MAX_FRAME_SECONDS: f32 = 0.25;
 /// existing emitter/particle totals, with strict `>` comparisons before spawn.
 const TERRAIN_EMITTER_LIMIT: usize = 20;
 const TERRAIN_PARTICLE_LIMIT: usize = 500;
-// Expand every alias from one coordinate/size pair, preserving append order.
-macro_rules! tile_variable_names {
-    ($($coordinate:literal, $size:literal);* $(;)?) => {
-        [$([concat!($coordinate, ".u"), concat!($coordinate, ".v"),
-            concat!($size, ".u"), concat!($size, ".v")]),*]
-    };
-}
-const TILE_VARIABLE_NAMES: [[&str; 4]; 5] = tile_variable_names! {
-    "emitter_texture_coordinate", "emitter_texture_size";
-    "emittertexturecoord", "emittertexturesize";
-    "dig_particle_texture_coordinate", "dig_particle_texture_size";
-    "ground_particle_texture_coordinate", "ground_particle_texture_size";
-    "surface_particle_texture_coordinate", "surface_particle_texture_size";
-};
 /// Process-unique identity of one particle world; emitter ids are only meaningful within it.
 #[derive(Debug)]
 struct Instance(u64);
@@ -109,12 +95,14 @@ impl ParticleSystem {
     /// Drops every registered effect; those registered later read their materials from `materials`.
     #[must_use]
     pub fn with_materials(mut self, materials: ParticleMaterials) -> Self {
+        self.actor_bindings.invalidate();
         self.library = EffectLibrary::with_materials(materials);
         self
     }
 
     /// Registers or overrides an effect from raw json (joined server packs).
     pub fn register_effect(&mut self, bytes: &[u8]) -> bool {
+        self.actor_bindings.invalidate();
         self.library.insert(bytes)
     }
 
@@ -159,6 +147,21 @@ impl ParticleSystem {
         self.emitters.len()
     }
 
+    /// Number of single-particle actor effects that can start on this step.
+    pub fn actor_tick_slots(&self, dt: f32) -> usize {
+        if !dt.is_finite() || dt <= 1e-6 {
+            return 0;
+        }
+        MAX_LIVE_PARTICLES
+            .saturating_sub(self.live_particles().max(self.bookkeeping.tick_emitters()))
+    }
+
+    /// Whether the emitter slots shared by ordinary spawns are occupied.
+    #[must_use]
+    pub fn ordinary_emitters_full(&self) -> bool {
+        self.emitters.len() - self.bookkeeping.tick_emitters() >= MAX_EMITTERS
+    }
+
     /// Removes every emitter and particle (dimension change, disconnect).
     pub fn clear(&mut self) {
         self.emitters.clear();
@@ -191,6 +194,43 @@ impl ParticleSystem {
     /// Starts an emitter; returns its id, or `None` when the effect is unknown, too far away,
     /// or the emitter table is full.
     pub fn spawn(&mut self, request: &SpawnRequest) -> Option<u64> {
+        self.spawn_with_source(request, None)
+    }
+
+    /// Starts an independent world-space spawn from an actor tick. Its pool shares the live
+    /// particle budget but does not compete for slots with packet and controller effects.
+    pub fn spawn_actor_tick(
+        &mut self,
+        request: &SpawnRequest,
+        runtime_id: u64,
+        spawn_revision: u64,
+    ) -> Option<u64> {
+        self.spawn_with_source(request, Some((runtime_id, spawn_revision)))
+    }
+
+    /// Stops world-space emitters from expired tick sources, allowing their particles to finish.
+    pub fn stop_retired_actor_ticks(&mut self, mut is_live: impl FnMut(u64, u64) -> bool) {
+        if self.bookkeeping.tick_emitters() == 0 {
+            return;
+        }
+        for emitter in &mut self.emitters {
+            if let Some((runtime_id, revision)) = emitter.tick_source
+                && !emitter.done
+                && !is_live(runtime_id, revision)
+            {
+                self.bookkeeping.edit(emitter, &mut self.atlas, |emitter| {
+                    emitter.done = true;
+                });
+            }
+        }
+    }
+
+    /// Resolves a spawn and admits it into the emitter pool for its source.
+    fn spawn_with_source(
+        &mut self,
+        request: &SpawnRequest,
+        tick_source: Option<(u64, u64)>,
+    ) -> Option<u64> {
         let def = match request.native_effect {
             Some(effect) => self.library.get_native(effect),
             None => self.resolve(&request.effect),
@@ -206,15 +246,21 @@ impl ParticleSystem {
             self.dropped_spawns += 1;
             return None;
         }
-        if self.emitters.len() >= MAX_EMITTERS {
-            // A full table drops its oldest emitter without shifting the rest.
-            if let Some(oldest) = self.emitters.pop_front() {
-                self.bookkeeping.remove(&oldest, &mut self.atlas);
-            }
+        let full = if tick_source.is_some() {
+            self.bookkeeping.tick_emitters() >= MAX_LIVE_PARTICLES
+        } else {
+            self.ordinary_emitters_full()
+        };
+        if full
+            && let Some(index) = self
+                .emitters
+                .iter()
+                .position(|emitter| emitter.tick_source.is_some() == tick_source.is_some())
+            && let Some(oldest) = self.emitters.remove(index)
+        {
+            self.bookkeeping.remove(&oldest, &mut self.atlas);
         }
-        // Only tile textures add variables; other requests are used as given.
-        let mut request = std::borrow::Cow::Borrowed(request);
-        let texture = self.resolve_texture(&def.texture, &mut request);
+        let texture = self.resolve_texture(&def.texture, request);
         self.next_id += 1;
         let id = self.next_id;
         let seed = request.seed
@@ -222,7 +268,8 @@ impl ParticleSystem {
             ^ id.wrapping_mul(0xD6E8_FEB8_6659_FD93)
             ^ u64::from(request.position[0].to_bits())
             ^ (u64::from(request.position[2].to_bits()) << 32);
-        let emitter = Emitter::new(id, def, texture, &request, seed);
+        let mut emitter = Emitter::new(id, def, texture, request, seed);
+        emitter.tick_source = tick_source;
         self.bookkeeping.insert(&emitter, &mut self.atlas);
         self.emitters.push_back(emitter);
         Some(id)
@@ -242,13 +289,8 @@ impl ParticleSystem {
         self.spawn(request)
     }
 
-    /// Resolves pixels and appends tile aliases after caller variables. Cosmetic sprites use
-    /// the request's tile like terrain and items but map UVs within it, so they add no aliases.
-    fn resolve_texture(
-        &mut self,
-        source: &TextureSource,
-        request: &mut std::borrow::Cow<'_, SpawnRequest>,
-    ) -> Placement {
+    /// Looks up or uploads the sprite before emitter initialization binds its UVs.
+    fn resolve_texture(&mut self, source: &TextureSource, request: &SpawnRequest) -> Placement {
         let fallback = self.atlas.fallback();
         match source {
             TextureSource::Path(path) => self.atlas.placement(path).unwrap_or(fallback),
@@ -261,32 +303,20 @@ impl ParticleSystem {
                 let Some(tile) = request.tile.as_ref() else {
                     return fallback;
                 };
-                let placement = self
-                    .atlas
+                self.atlas
                     .tile(tile.key, tile.size, &tile.pixels)
-                    .unwrap_or(fallback);
-                let [u, v, du, dv] = placement.normalized();
-                let variables = &mut request.to_mut().variables;
-                // Vanilla effects name the same tile rectangle several ways.
-                for names in TILE_VARIABLE_NAMES {
-                    for (name, value) in names.into_iter().zip([u, v, du, dv]) {
-                        variables.push((name.to_owned(), value));
-                    }
-                }
-                placement
+                    .unwrap_or(fallback)
             }
         }
     }
 
     /// `(emitter id, actor runtime id, offset)` for every actor-bound emitter; the host sets each
     /// emitter's transform from the actor pose, or stops it when the actor is gone.
-    #[must_use]
-    pub fn bound_emitters(&self) -> Vec<(u64, u64, [f32; 3])> {
+    pub fn bound_emitters(&self) -> impl Iterator<Item = (u64, u64, [f32; 3])> + '_ {
         self.emitters
             .iter()
             .filter(|e| !e.done)
             .filter_map(|e| e.bound.map(|(actor, offset)| (e.id, actor, offset)))
-            .collect()
     }
 
     /// Moves each actor-bound emitter once, to its exact offset from the position that `transform`
@@ -296,6 +326,9 @@ impl ParticleSystem {
         &mut self,
         mut transform: impl FnMut(u64) -> Option<([f32; 3], [[f32; 3]; 3])>,
     ) {
+        if !self.bookkeeping.has_bound() {
+            return;
+        }
         for emitter in &mut self.emitters {
             if !emitter.follows_actor() {
                 continue;
@@ -319,6 +352,9 @@ impl ParticleSystem {
         &mut self,
         mut transform: impl FnMut(&super::actor::ActorAttachment) -> super::actor::ActorAttachmentUpdate,
     ) {
+        if !self.bookkeeping.has_attachments() {
+            return;
+        }
         for emitter in &mut self.emitters {
             if !emitter.follows_actor() {
                 continue;
@@ -372,8 +408,12 @@ impl ParticleSystem {
     /// Finds an emitter by id. Spawning appends increasing ids and removal keeps order, so the
     /// table stays sorted by id.
     fn emitter(&self, id: u64) -> Option<&Emitter> {
-        let index = self.emitters.binary_search_by_key(&id, |e| e.id).ok()?;
-        self.emitters.get(index)
+        self.emitters.get(self.emitter_index(id)?)
+    }
+
+    /// The deque stays in ID order even when its oldest emitter is evicted.
+    fn emitter_index(&self, id: u64) -> Option<usize> {
+        self.emitters.binary_search_by_key(&id, |e| e.id).ok()
     }
 
     /// Moves an attached emitter; ignored once the emitter is gone. `remainder` is what 32-bit
@@ -385,17 +425,18 @@ impl ParticleSystem {
         remainder: [f32; 3],
         basis: [[f32; 3]; 3],
     ) {
-        if let Some(emitter) = self.emitters.iter_mut().find(|e| e.id == id) {
-            emitter.place(position, remainder, basis);
+        if let Some(index) = self.emitter_index(id) {
+            self.emitters[index].place(position, remainder, basis);
         }
     }
 
     /// Stops an emitter from emitting; its live particles finish out.
     pub fn stop(&mut self, id: u64) {
-        if let Some(emitter) = self.emitters.iter_mut().find(|e| e.id == id) {
-            self.bookkeeping.edit(emitter, &mut self.atlas, |emitter| {
-                emitter.done = true;
-            });
+        if let Some(index) = self.emitter_index(id) {
+            self.bookkeeping
+                .edit(&mut self.emitters[index], &mut self.atlas, |emitter| {
+                    emitter.done = true;
+                });
         }
     }
 
@@ -424,9 +465,7 @@ impl ParticleSystem {
         }) {
             return;
         }
-        if let Ok(index) = self
-            .emitters
-            .binary_search_by_key(&id, |emitter| emitter.id)
+        if let Some(index) = self.emitter_index(id)
             && let Some(emitter) = self.emitters.remove(index)
         {
             self.bookkeeping.remove(&emitter, &mut self.atlas);
@@ -456,9 +495,16 @@ impl ParticleSystem {
         while remaining > 1e-6 {
             let step = remaining.min(MAX_STEP);
             remaining -= step;
-            self.step(step, world);
+            if self.emitters.is_empty() {
+                // Empty steps still advance the seed used by the next spawn.
+                self.seed = self.seed.wrapping_add(1);
+            } else {
+                self.step(step, world);
+            }
         }
-        self.enforce_budget();
+        if !self.emitters.is_empty() {
+            self.enforce_budget();
+        }
     }
 
     /// Advances lifetimes and accounts for removals before admitting nested effects.
@@ -512,15 +558,13 @@ impl ParticleSystem {
     /// Drops the oldest particles until the live count fits the budget.
     fn enforce_budget(&mut self) {
         let mut excess = self.live_particles().saturating_sub(MAX_LIVE_PARTICLES);
-        while excess > 0 {
-            let Some(victim) = self
-                .emitters
-                .iter_mut()
-                .filter(|e| !e.particles.is_empty())
-                .min_by_key(|e| e.id)
-            else {
-                return;
-            };
+        for victim in &mut self.emitters {
+            if excess == 0 {
+                break;
+            }
+            if victim.particles.is_empty() {
+                continue;
+            }
             let take = excess.min(victim.particles.len());
             self.bookkeeping.edit(victim, &mut self.atlas, |victim| {
                 victim.particles.drain(..take);
@@ -547,6 +591,16 @@ mod tests {
         let mut system = ParticleSystem::default();
         assert!(system.register_effect(EFFECT.as_bytes()));
         system
+    }
+
+    #[test]
+    fn empty_substeps_preserve_the_next_spawn_seed() {
+        let mut fast = ParticleSystem::default();
+        let mut reference = ParticleSystem::default();
+        fast.tick(MAX_STEP * 2.0, &EmptyWorld);
+        reference.step(MAX_STEP, &EmptyWorld);
+        reference.step(MAX_STEP, &EmptyWorld);
+        assert_eq!(fast.seed, reference.seed);
     }
 
     fn request(name: &str, x: f32) -> SpawnRequest {
@@ -811,7 +865,7 @@ mod tests {
         system: &mut ParticleSystem,
         mut transform: impl FnMut(u64) -> Option<([f32; 3], [[f32; 3]; 3])>,
     ) {
-        for (id, actor, offset) in system.bound_emitters() {
+        for (id, actor, offset) in system.bound_emitters().collect::<Vec<_>>() {
             match transform(actor) {
                 Some((position, basis)) => {
                     let (position, remainder) = offset_exact(position, [0.0; 3], offset);
@@ -907,7 +961,7 @@ mod tests {
             new.update_bound_emitters(std::hint::black_box(transform));
         }
         let new_time = started.elapsed() / frames;
-        assert_eq!(new.bound_emitters().len(), MAX_EMITTERS);
+        assert_eq!(new.bound_emitters().count(), MAX_EMITTERS);
         eprintln!(
             "FRAME_COST bound_particle_emitters_768: old={:.3}ms new={:.3}ms",
             old_time.as_secs_f64() * 1e3,

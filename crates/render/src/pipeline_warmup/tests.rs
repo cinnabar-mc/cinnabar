@@ -87,7 +87,7 @@ impl PrewarmPipelines for TwoModes {
 
 const VIEW: WarmView = WarmView {
     msaa: Msaa::Off,
-    hdr: false,
+    format: render_scene::SCENE_COLOR_FORMAT,
     shader_pack: false,
     output: None,
 };

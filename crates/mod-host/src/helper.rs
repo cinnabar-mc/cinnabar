@@ -35,8 +35,8 @@ const HELPER_DEADLINE: Duration = Duration::from_secs(10);
 /// the helper exiting; 3 the session items a dispatch carries; 4 restart initialization output;
 /// 5 terminal queue overflow; 6 registry confirmation; 7 terminal registry mismatches;
 /// 8 verified drawing assets, native context, held actor references and shared scene snapshots.
-// 9 adds generation-fenced drawing admission feedback.
-const HELPER_PROTOCOL: u32 = 9;
+/// 9 generation-fenced drawing admission feedback; 10 hidden visuals in drawing snapshots.
+const HELPER_PROTOCOL: u32 = 10;
 /// UTF-8 bytes of a failure's reason, its error chain and guest backtrace; the rest is cut off
 /// at a char boundary.
 pub const MAX_FAILURE_REASON_BYTES: usize = 2048;
@@ -69,17 +69,14 @@ pub fn developer_runtime_available(client: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(developer_executable(client)) else {
         return false;
     };
-    if !metadata.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        metadata.is_file()
     }
 }
 

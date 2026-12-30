@@ -3,18 +3,28 @@
 use serde::{Deserialize, Serialize};
 
 pub mod blocklist;
+pub mod preference;
 #[cfg(test)]
 mod tests;
 
+/// AMD's PCI vendor identifier, used by its API preferences and Windows Vulkan driver versions.
+pub const AMD_PCI_VENDOR: u32 = 0x1002;
 /// Intel's PCI vendor identifier, used to decode its Windows Vulkan driver versions.
 pub const INTEL_PCI_VENDOR: u32 = 0x8086;
 /// NVIDIA's PCI vendor identifier, used to decode its Windows Vulkan driver versions.
 pub const NVIDIA_PCI_VENDOR: u32 = 0x10de;
 
-/// Decodes the vendor-specific driver version a Windows Vulkan driver reports. Vendors without a
-/// known layout keep the raw number, which no version rule matches.
+/// Decodes the vendor-specific driver version a Windows Vulkan driver reports. This is the Vulkan
+/// driver's own version, never comparable with the DXGI version of the same package. Vendors without
+/// a known layout keep the raw number, which no version rule matches.
 pub fn windows_vulkan_driver_version(vendor: u32, packed: u32) -> String {
     match vendor {
+        AMD_PCI_VENDOR => format!(
+            "{}.{}.{}",
+            packed >> 22,
+            (packed >> 12) & 0x3ff,
+            packed & 0xfff
+        ),
         INTEL_PCI_VENDOR => format!("{}.{}", packed >> 14, packed & 0x3fff),
         NVIDIA_PCI_VENDOR => format!("{}.{:02}", packed >> 22, (packed >> 14) & 0xff),
         _ => packed.to_string(),
@@ -58,7 +68,7 @@ macro_rules! backends {
         }
     };
 }
-backends!(Vulkan => ("vulkan", "Vulkan"), Dx12 => ("dx12", "DX12"), Metal => ("metal", "Metal"), Gl => ("gl", "OpenGL"));
+backends!(Vulkan => ("vulkan", "Vulkan"), Dx12 => ("dx12", "DirectX 12"), Metal => ("metal", "Metal"), Gl => ("gl", "OpenGL"));
 
 impl Backend {
     /// Parses a single backend, rejecting lists and unsupported spellings.

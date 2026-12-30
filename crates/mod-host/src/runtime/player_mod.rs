@@ -13,6 +13,7 @@ use super::{
 };
 use crate::ModEvent;
 use anyhow::{Result, ensure};
+use mod_api::MAX_PLAYER_MOD_CALLS as MAX_HOST_CALLS;
 use server_experience::{
     policy::MAX_HOST_OUTPUT,
     screen::{self as host_screen, Rect, ScreenLayout as HostLayout},
@@ -36,6 +37,8 @@ pub(super) struct EventContext {
     /// When the instance was created, which `screen.elapsed-seconds` counts from.
     pub(super) started: std::time::Instant,
     pub(super) elapsed: Option<f64>,
+    pub(super) imports_cells: bool,
+    pub(super) cells: Option<ScreenCells>,
 }
 
 impl Default for EventContext {
@@ -44,12 +47,58 @@ impl Default for EventContext {
             modifiers: crate::KeyModifiers::default(),
             started: std::time::Instant::now(),
             elapsed: None,
+            imports_cells: false,
+            cells: None,
         }
     }
 }
 
-/// Host calls one callback may make, reads included.
-const MAX_HOST_CALLS: usize = 1024;
+/// An immutable, bounded snapshot shared across callbacks until the drawn regions change.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScreenCells(std::sync::Arc<[screen::Cell]>);
+
+impl ScreenCells {
+    /// Rejects a whole snapshot when a slot cannot be represented without truncation.
+    /// Each row is its collection and index, its left, top, right and bottom edges, and its
+    /// press point.
+    pub fn collect<'a>(
+        rows: impl Iterator<Item = (&'a str, usize, [f64; 4], [f64; 2])>,
+    ) -> Option<Self> {
+        let mut cells = Vec::new();
+        for (collection, index, [left, top, right, bottom], press) in rows {
+            if cells.len() == mod_api::MAX_SCREEN_CELLS
+                || collection.len() > mod_api::MAX_SCREEN_COLLECTION_BYTES
+            {
+                return None;
+            }
+            cells.push(screen::Cell {
+                collection: collection.to_owned(),
+                index: u32::try_from(index).ok()?,
+                bounds: screen::Rect {
+                    x: left,
+                    y: top,
+                    width: right - left,
+                    height: bottom - top,
+                },
+                press: press.into(),
+            });
+        }
+        Some(Self(cells.into()))
+    }
+}
+
+impl super::Instance {
+    /// Whether the admitted component can consume slot snapshots.
+    pub(crate) fn reads_cells(&self) -> bool {
+        let state = self.store.data();
+        state.grants.screen && state.events.imports_cells && state.world_output_available()
+    }
+
+    /// Replaces the live snapshot without changing an in-flight frame.
+    pub(crate) fn set_cells(&mut self, cells: Option<ScreenCells>) {
+        self.store.data_mut().events.cells = cells;
+    }
+}
 
 impl State {
     /// Stops host-call floods even when the guest ignores denied results.
@@ -144,9 +193,17 @@ impl State {
 }
 
 impl screen::Host for State {
+    fn cells(&mut self) -> Result<Option<Vec<screen::Cell>>> {
+        self.charge()?;
+        if !self.grants.screen || !self.world_output_available() {
+            return Ok(None);
+        }
+        Ok(self.events.cells.as_ref().map(|cells| cells.0.to_vec()))
+    }
+
     fn layout(&mut self) -> Result<Option<Layout>> {
         self.charge()?;
-        Ok(self.layout.as_ref().map(layout))
+        Ok(self.layout.as_deref().map(layout))
     }
 
     fn set_overlay(&mut self, template: Option<String>) -> Result<Result<(), String>> {

@@ -4,8 +4,8 @@ use std::{
     sync::Arc,
 };
 
-use particles::{EmptyWorld, ParticleSystem, ParticleView, SpawnRequest, TileRequest};
-use render_model::{ActorEmitterTransform, ActorVertex, UiTexturePage, hats};
+use particles::{AtlasPatch, EmptyWorld, ParticleSystem, ParticleView, SpawnRequest, TileRequest};
+use render_model::{ActorEmitterTransform, ActorVertex, UiPageCanvas, UiTexturePage, hats};
 use ui::{UiBlendMode, UiMesh, UiMeshBatch, UiMeshVertex};
 
 use super::super::{
@@ -30,7 +30,8 @@ pub(in crate::ui_runtime::presentation) struct PreviewParticles {
     owner: Option<Owner>,
     placements: Vec<(Key, ActorEmitterTransform)>,
     last: Option<f64>,
-    patch_seq: Option<u64>,
+    /// The atlas as last published, and the tile patches drawn on it, oldest first.
+    canvas: Option<(UiPageCanvas, Vec<AtlasPatch>)>,
     pub(in crate::ui_runtime::presentation) page: Option<UiTexturePage>,
     pub(super) mesh: Option<Arc<UiMesh>>,
 }
@@ -77,6 +78,21 @@ impl UiPresentationRuntime {
                     .each_ref()
                     .map(Option::is_some),
             );
+            let pair = if live_actor {
+                live.pair
+            } else {
+                self.preview.menu_preview_model.companion_bounds()
+            };
+            let project = |item, mut transform: ActorEmitterTransform, mut part| {
+                if let Some(bounds) = pair
+                    && hats::rig(item).companion().is_some()
+                    && let Some(offset) = bounds.companion_offset(self.preview.player_preview_view)
+                {
+                    transform.position = (glam::Vec3::from(transform.position) + offset).into();
+                    part = render_model::STANDARD_BIPED_BONES.len() as u32;
+                }
+                project_emitter(&rig, transform, part)
+            };
             if live_actor {
                 let turn = (self.preview.player_preview_view != player_preview::PreviewView::Hud)
                     .then(|| {
@@ -92,8 +108,8 @@ impl UiPresentationRuntime {
                     };
                     previews.placements.push((
                         (item, index),
-                        project_emitter(
-                            &rig,
+                        project(
+                            item,
                             transform,
                             render_model::STANDARD_BIPED_BONES.len() as u32,
                         ),
@@ -110,7 +126,7 @@ impl UiPresentationRuntime {
                         if let Some(transform) = model.preview_emitter_transform(index, motion) {
                             previews
                                 .placements
-                                .push(((item, index), project_emitter(&rig, transform, part)));
+                                .push(((item, index), project(item, transform, part)));
                         }
                     }
                 }
@@ -121,6 +137,8 @@ impl UiPresentationRuntime {
         // Without placements the previews only reset, reading no time.
         let now = if previews.placements.is_empty() {
             0.0
+        } else if live_actor || self.menu.menu_view.is_none() {
+            self.time.clock.hud_millis() as f64 / 1000.0
         } else {
             self.time.clock.seconds()
         };
@@ -206,13 +224,39 @@ impl PreviewParticles {
         };
         let draw = system.build_draw(&view, &EmptyWorld);
         self.mesh = particle_mesh(&draw, page, system.atlas().side());
-        let seq = system.atlas().patch_seq();
-        if self.patch_seq == Some(seq) {
-            return false;
+        let atlas = system.atlas();
+        if let Some((canvas, drawn)) = &mut self.canvas {
+            let newest = drawn.last().map_or(0, |patch| patch.seq);
+            if newest == atlas.patch_seq() {
+                return false;
+            }
+            let patches = atlas.patches();
+            // A replaced tile may be larger than the one now in its slot.
+            for old in drawn.iter() {
+                if patches
+                    .binary_search_by_key(&old.seq, |patch| patch.seq)
+                    .is_err()
+                {
+                    canvas.erase([old.x, old.y], [old.width, old.height]);
+                }
+            }
+            for patch in patches.iter().filter(|patch| patch.seq > newest) {
+                canvas.blit(
+                    [patch.x, patch.y],
+                    [patch.width, patch.height],
+                    &patch.rgba8,
+                );
+            }
+            *drawn = patches;
+        } else {
+            let side = atlas.side();
+            let Ok(mut canvas) = UiPageCanvas::new([side; 2]) else {
+                return false;
+            };
+            canvas.blit([0; 2], [side; 2], &atlas.pixels());
+            self.canvas = Some((canvas, atlas.patches()));
         }
-        let side = system.atlas().side();
-        self.page = UiTexturePage::owned([side; 2], system.atlas().pixels()).ok();
-        self.patch_seq = Some(seq);
+        self.page = self.canvas.as_mut().map(|(canvas, _)| canvas.publish());
         true
     }
 }

@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 pub use use_profile::{
-    EffectiveItemUse, ResolvedUseCooldown, UseCooldownCategory, resolve_item_use,
+    EffectiveItemUse, ResolvedUseCooldown, ShooterUse, UseCooldownCategory, resolve_item_use,
 };
 
 use assets::{ItemStackIdentity, ItemVisualRoute, RuntimeEntityAssets};
@@ -125,6 +125,20 @@ pub struct ActorEquipmentSnapshot {
     pub hand_defaulted: bool,
 }
 
+impl ActorEquipmentSnapshot {
+    /// Spawn snapshots have no equipment window.
+    const SPAWN_WINDOW: u8 = u8::MAX;
+
+    /// Players report even an empty hand. Dropped items supply a real stack, while other
+    /// non-player spawns carry an empty placeholder.
+    pub fn reported_item(&self, kind: &protocol::ActorKind) -> Option<&CanonicalItemStack> {
+        (self.window_id != Self::SPAWN_WINDOW
+            || !self.item.identity.is_empty()
+            || matches!(kind, protocol::ActorKind::Player { .. }))
+        .then_some(&self.item)
+    }
+}
+
 /// One worn armor stack with the dye colour its NBT carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActorArmorPiece {
@@ -206,6 +220,7 @@ pub(crate) struct ItemStateStore {
     presentation_generation: Arc<()>,
     assets: Option<Arc<RuntimeEntityAssets>>,
     registry: BTreeMap<i32, CanonicalItemRegistryRecord>,
+    retail_only: bool,
     facts: inventory::SessionItemFacts,
     skipped_registries: u64,
     equipment: BTreeMap<EquipmentKey, ActorEquipmentSnapshot>,
@@ -256,6 +271,7 @@ impl ItemStateStore {
         Self {
             presentation_generation: Arc::new(()),
             assets,
+            retail_only: !registry.is_empty(),
             registry,
             facts: inventory::SessionItemFacts::default(),
             skipped_registries: 0,
@@ -334,6 +350,7 @@ impl ItemStateStore {
     pub(crate) fn clear(&mut self) {
         self.presentation_generation = Arc::new(());
         self.registry.clear();
+        self.retail_only = false;
         self.armor.clear();
         self.clear_actor_state();
     }
@@ -356,13 +373,13 @@ impl ItemStateStore {
         }
     }
 
+    /// Seeds the main hand after the actor store has retired any conflicting lifetimes.
     pub(crate) fn insert_spawn(
         &mut self,
         lifetime: ActorLifetimeId,
         sequence: u64,
         stack: NetworkItemStack,
     ) {
-        self.remove_runtime(lifetime.runtime_id);
         let Some(item) = self.canonicalize(&stack) else {
             return;
         };
@@ -380,7 +397,7 @@ impl ItemStateStore {
                 item,
                 inventory_slot: -1,
                 selected_slot: 0,
-                window_id: u8::MAX,
+                window_id: ActorEquipmentSnapshot::SPAWN_WINDOW,
                 hand: ActorHandedness::Right,
                 hand_defaulted: true,
             },
@@ -528,7 +545,13 @@ impl ItemStateStore {
             }
             return false;
         };
-        let mut next = built_in_registry(self.assets.as_deref());
+        // The first server registry overlays the retail records constructed at startup.
+        let mut next = if self.retail_only {
+            std::mem::take(&mut self.registry)
+        } else {
+            built_in_registry(self.assets.as_deref())
+        };
+        self.retail_only = false;
         for entry in registry.entries.iter() {
             next.insert(
                 entry.network_id,
@@ -743,19 +766,10 @@ impl ItemStateStore {
         }
     }
 
+    /// Queues a fresh key. Updates remove the old key first and registry refreshes rebuild the queue.
     fn retain_pending(&mut self, key: EquipmentKey) {
-        if self.pending.len() < MAX_PENDING_ITEM_RESOLUTIONS && !self.pending.contains(&key) {
+        if self.pending.len() < MAX_PENDING_ITEM_RESOLUTIONS {
             self.pending.push_back(key);
-        }
-    }
-
-    fn remove_runtime(&mut self, runtime_id: u64) {
-        self.equipment
-            .retain(|(lifetime, _), _| lifetime.runtime_id != runtime_id);
-        self.pending
-            .retain(|(lifetime, _)| lifetime.runtime_id != runtime_id);
-        if self.persistent_armor_runtime != Some(runtime_id) {
-            self.armor.remove(&runtime_id);
         }
     }
 }
@@ -829,6 +843,32 @@ mod equip_identity_tests {
             .find(|item| item.identifier.as_ref() == identifier)
             .unwrap()
             .network_id
+    }
+
+    #[test]
+    fn a_second_sparse_registry_restores_overridden_retail_items() {
+        let mut store = ItemStateStore::diagnostic();
+        let id = vanilla_network_id("minecraft:iron_sword");
+        let mut entry = protocol::vanilla_item_registry()
+            .iter()
+            .find(|item| item.network_id == id)
+            .unwrap()
+            .clone();
+        entry.identifier = Arc::from("test:replacement");
+        assert!(store.apply_registry(ItemRegistryEvent {
+            entries: Arc::from([entry])
+        }));
+        assert_eq!(
+            store.identifier_for_network_id(id).as_deref(),
+            Some("test:replacement")
+        );
+        assert!(store.apply_registry(ItemRegistryEvent {
+            entries: Arc::from([])
+        }));
+        assert_eq!(
+            store.identifier_for_network_id(id).as_deref(),
+            Some("minecraft:iron_sword")
+        );
     }
 
     /// Per-frame readers ask only for the identifier, so it must match the full resolve.

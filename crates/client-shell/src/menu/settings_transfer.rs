@@ -69,7 +69,11 @@ impl MenuRuntime {
                     video: self.video_preferences(),
                 };
                 let directory = self.layout.settings_exports_dir();
-                self.preferences.transfer.worker.export(directory, profile)
+                let desktop = self.displayed_desktop_scale();
+                self.preferences
+                    .transfer
+                    .worker
+                    .export(directory, profile, desktop)
             }
             SettingsTransferAction::Import => transfer.worker.import(),
             SettingsTransferAction::ConfirmImport => {
@@ -233,7 +237,7 @@ impl MenuRuntime {
     pub(super) fn video_preferences(&self) -> SavedVideoSettings {
         SavedVideoSettings {
             fullscreen: self.display.fullscreen,
-            gui_scale_offset: self.display.gui_scale_offset,
+            gui_scale: self.display.gui_scale,
         }
     }
 
@@ -244,6 +248,7 @@ impl MenuRuntime {
         mut settings: SettingsOptions,
         video: SavedVideoSettings,
     ) {
+        self.preferences.undo = None;
         settings.adopt_runtime_state(&self.persistent_settings());
         for preference in &mut self.preferences.session_overrides {
             let index = preference.index();
@@ -262,7 +267,7 @@ impl MenuRuntime {
         self.preferences.settings_options = Arc::new(settings);
         self.display.fullscreen = video.fullscreen;
         self.display.fullscreen_change = Some(video.fullscreen);
-        self.display.gui_scale_offset = video.gui_scale_offset;
+        self.display.gui_scale = video.gui_scale;
         self.preferences.settings_dirty = true;
         self.preferences.settings_apply = true;
         self.preferences.settings_retry_at = None;

@@ -22,12 +22,14 @@ pub struct ScreenKey<'a> {
     pub catalog: &'a Arc<Catalog>,
     pub context: &'a Context,
     pub data: &'a DataSource,
-    /// Only its scroll offsets key the layout.
+    /// Only scroll, drag and tracked pointer positions affect gated layout.
     pub view: &'a ViewState,
     pub root: [f64; 2],
     pub px: f32,
     /// Physical pixels per logical pixel, affecting coverage, snapping and text wrapping.
     pub dpi_scale: f32,
+    /// The content identity of the font text measures with.
+    pub font: [u8; 32],
     /// The language tables text measures with.
     pub text: [usize; 3],
     pub texture_metadata: u64,
@@ -49,10 +51,10 @@ impl Entry {
     fn matches(&self, key: &ScreenKey<'_>) -> bool {
         self.reference == key.reference
             && Arc::ptr_eq(&self.catalog, key.catalog)
-            && self.layout == LayoutCacheKey::from_dpi(key.root, key.px, key.dpi_scale)
+            && self.layout == LayoutCacheKey::from_dpi(key.root, key.px, key.dpi_scale, key.font)
             && self.text == key.text
             && self.texture_metadata == key.texture_metadata
-            && self.view.same_layout(key.view)
+            && self.render.same_layout(&self.view, key.view)
             && self.context == *key.context
             && self.data == *key.data
     }
@@ -132,7 +134,7 @@ impl ScreenCache {
             context: key.context.clone(),
             data: key.data.clone(),
             view: key.view.layout_part(),
-            layout: LayoutCacheKey::from_dpi(key.root, key.px, key.dpi_scale),
+            layout: LayoutCacheKey::from_dpi(key.root, key.px, key.dpi_scale, key.font),
             text: key.text,
             texture_metadata: key.texture_metadata,
             render: Arc::clone(&rendered),
@@ -323,6 +325,7 @@ mod tests {
             root,
             px: 2.0,
             dpi_scale: 1.0,
+            font: [0; 32],
             text: [0; 3],
             texture_metadata: 0,
         };
@@ -345,13 +348,14 @@ mod tests {
         assert!(Arc::ptr_eq(&once, &again));
     }
 
-    /// Changing only DPI rebuilds the logical layout; identical DPI still reuses its render.
+    /// Changing only DPI or the font rebuilds the logical layout; an identical display still
+    /// reuses its render.
     #[test]
-    fn unchanged_logical_layout_rerenders_at_a_different_dpi() {
+    fn unchanged_logical_layout_rerenders_at_a_different_dpi_or_font() {
         let cache = ScreenCache::default();
         let catalog = Arc::new(Catalog::default());
         let (context, data, view) = (Context::desktop(), DataSource::new(), ViewState::default());
-        let key = |dpi_scale| ScreenKey {
+        let key = |(dpi_scale, font)| ScreenKey {
             reference: "start.start_screen",
             catalog: &catalog,
             context: &context,
@@ -360,14 +364,16 @@ mod tests {
             root: [400.0, 300.0],
             px: 2.0,
             dpi_scale,
+            font: [font; 32],
             text: [0; 3],
             texture_metadata: 0,
         };
         let renders = std::cell::Cell::new(0);
         let mut previous = None;
-        for (index, dpi) in [1.0, 1.5, 2.0, 3.0].into_iter().enumerate() {
+        let displays = [(1.0, 0), (1.5, 0), (2.0, 0), (3.0, 0), (3.0, 1)];
+        for (index, display) in displays.into_iter().enumerate() {
             let current = cache
-                .get_or_render(key(dpi), || {
+                .get_or_render(key(display), || {
                     renders.set(renders.get() + 1);
                     render()
                 })
@@ -377,7 +383,9 @@ mod tests {
                 assert!(!Arc::ptr_eq(&previous, &current));
             }
             let again = cache
-                .get_or_render(key(dpi), || panic!("rendered identical DPI twice"))
+                .get_or_render(key(display), || {
+                    panic!("rendered an identical display twice")
+                })
                 .unwrap();
             assert!(Arc::ptr_eq(&current, &again));
             previous = Some(current);

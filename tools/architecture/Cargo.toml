@@ -24,6 +24,7 @@ reads = [
 ]
 
 [dependencies]
+parity = { path = "../../crates/parity", default-features = false }
 cfg-expr = "=0.20.10"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

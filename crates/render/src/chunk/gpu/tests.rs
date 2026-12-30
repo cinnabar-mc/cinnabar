@@ -282,6 +282,7 @@ fn aligned_shared_geometry_is_transparent_validator_eligible() {
         origin: [0; 3],
     };
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key,
         generation: 9,
@@ -298,6 +299,7 @@ fn aligned_shared_geometry_is_transparent_validator_eligible() {
         has_transparent_liquid: true,
         depth_liquid_range: None,
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: 0,
     };
 
@@ -378,6 +380,7 @@ fn realizable_packed_model_upload_addresses_are_identical_for_direct_and_mdi() {
     let model_draw_range =
         checked_geometry_range(plan.model_draw_start, required.model_draw * 2).unwrap();
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key: SubChunkKey::new(0, 0, 0, 0),
         generation: 1,
@@ -394,6 +397,7 @@ fn realizable_packed_model_upload_addresses_are_identical_for_direct_and_mdi() {
         has_transparent_liquid: false,
         depth_liquid_range: None,
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: 3,
     };
 
@@ -575,6 +579,7 @@ fn transparent_model_draw_uses_only_its_exact_partitioned_range() {
     let transparent_range = plan.transparent_model_draw_start
         ..plan.transparent_model_draw_start + required.transparent_model_draw * 2;
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key: SubChunkKey::new(0, 0, 0, 0),
         generation: 1,
@@ -591,6 +596,7 @@ fn transparent_model_draw_uses_only_its_exact_partitioned_range() {
         has_transparent_liquid: false,
         depth_liquid_range: None,
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: 3,
     };
 
@@ -891,6 +897,7 @@ fn cube_lighting_layout_rejects_overflow_and_origin_abi_carries_every_stream_bas
 #[test]
 fn direct_and_mdi_cube_lighting_addresses_resolve_identical_sentinels() {
     let allocation = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key: SubChunkKey::new(0, 0, 0, 0),
         generation: 1,
@@ -907,6 +914,7 @@ fn direct_and_mdi_cube_lighting_addresses_resolve_identical_sentinels() {
         has_transparent_liquid: false,
         depth_liquid_range: None,
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: 4,
     };
     let direct = direct_stream_addresses(&allocation);
@@ -953,6 +961,7 @@ fn direct_and_mdi_cube_lighting_addresses_resolve_identical_sentinels() {
 #[test]
 fn cube_draws_reject_missing_odd_mismatched_and_overlapping_lighting_ranges() {
     let valid = GpuChunkAllocation {
+        model_layout: None,
         cube_layout: CubeQuadLayout::default(),
         key: SubChunkKey::new(0, 0, 0, 0),
         generation: 1,
@@ -969,6 +978,7 @@ fn cube_draws_reject_missing_odd_mismatched_and_overlapping_lighting_ranges() {
         has_transparent_liquid: false,
         depth_liquid_range: None,
         order_independent_liquid: false,
+        water_sheet: None,
         metadata_index: 4,
     };
     assert!(cutout_indirect_command(&valid).is_some());

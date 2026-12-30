@@ -185,11 +185,12 @@ fn production_update_schedule_initializes_without_dependency_cycles() {
 /// these with the registrations, and prefer one set condition over a condition per system.
 /// `sync_graphics_mode`, which hands the Fancy Graphics setting to pack compiles before network
 /// ingress can start one, and `sync_render_resolution`, which updates the live world-resolution
-/// default on window resizes, are among the `Update` systems. Two of the `Update` conditions are
-/// the set conditions on `RawInputReaders` and `IdleScreenReaders`, which skip their readers on
-/// frames without input or screen activity.
+/// default on window resizes, are among the `Update` systems. So is `apply_aim_policy`, which must
+/// settle the server's aim assistance before the frame's ticks read the last drawn ray.
+/// One world-ingress check replaces four registry checks. Unordered input, hidden menus,
+/// two audio paths and the two late session handlers each have a wake condition.
 const FRAME_DISPATCH_BUDGET: [(&str, usize, usize); 2] =
-    [("Update", 151, 11), ("PostUpdate", 1, 0)];
+    [("Update", 152, 14), ("PostUpdate", 1, 0)];
 
 #[test]
 fn client_frame_dispatch_stays_within_its_budget() {

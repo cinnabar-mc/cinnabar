@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::depenetration::Depenetration;
+use super::{depenetration::Depenetration, met_shapes::KeptShapes, raising_floor::RaisingFloor};
 use crate::{Aabb, SurfaceResponse, Vec3, WorldCollisionIdentity, WorldQueryError};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -21,6 +21,15 @@ pub struct PlayerState {
     #[serde(default)]
     pub requested_movement: Vec3,
     pub on_ground: bool,
+    /// The body of a mob driven by its rider; absence is a player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mount: Option<super::MountBody>,
+    /// A swimming mount climbs ledges without standing on the ground.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) climbs_from_liquid: bool,
+    /// Whether the latest tick rode a mount. The tick that boards one keeps its velocity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) seated: bool,
     pub jump_delay: u8,
     /// Vanilla swim-amount blend retained across ticks and replay. Both
     /// the swimming and crawling flags advance it before the jump system.
@@ -51,9 +60,8 @@ pub struct PlayerState {
     /// measures again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) climber: Option<super::scaffolding::ClimberContact>,
-    /// Whether the block at the feet cell was climbable after the previous
-    /// tick's move (`Actor::onClimbableBlock`), whatever the climbing
-    /// direction. Unreadable terrain keeps the last measurement.
+    /// Climbability at the feet after the previous move, regardless of travel direction.
+    /// Unreadable terrain keeps the last measurement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) on_climbable: bool,
     #[serde(default, skip_serializing_if = "Depenetration::is_default")]
@@ -62,6 +70,42 @@ pub struct PlayerState {
     /// Absence measures them at the start of the tick.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) stuck: Option<super::environment::StuckContact>,
+    /// Farmland and mud the preceding move ended on, which lift the body when replaced.
+    #[serde(default, skip_serializing_if = "RaisingFloor::is_empty")]
+    pub(super) raising_floor: RaisingFloor,
+    /// Terrain effects the latest tick met when it first ran.
+    #[serde(default, skip_serializing_if = "TickTerrain::is_default")]
+    pub(crate) terrain: TickTerrain,
+    /// Block shapes the latest tick's move met when it first ran.
+    #[serde(skip)]
+    pub(crate) kept_shapes: KeptShapes,
+    /// Terrain effects the coming tick repeats, set only while it is replayed.
+    #[serde(skip)]
+    pub(crate) replayed_terrain: Option<TickTerrain>,
+}
+
+/// Effects of terrain on one tick that its replays repeat even once the blocks have changed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TickTerrain {
+    /// The block that damped the body standing on it.
+    pub stood_on: SurfaceResponse,
+    /// Height a replaced raising floor lifted the body by before its move.
+    pub lift: f64,
+    /// Move multiplier of the berry bushes the body ended the tick inside.
+    pub bush: Option<[f32; 3]>,
+}
+
+impl TickTerrain {
+    pub(super) const NONE: Self = Self {
+        stood_on: SurfaceResponse::None,
+        lift: 0.0,
+        bush: None,
+    };
+
+    fn is_default(&self) -> bool {
+        *self == Self::NONE
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -73,9 +117,22 @@ pub(super) struct CollisionShape {
 }
 
 impl PlayerState {
-    /// Uses the compact collision pose throughout a spin attack.
+    /// Makes the coming tick a replay of the one that left `first`.
+    pub(crate) fn repeat_terrain(&mut self, first: &Self) {
+        self.replayed_terrain = Some(first.terrain);
+        self.kept_shapes = first.kept_shapes.clone();
+    }
+
+    /// The height the tick keeps, or else the one its pose asks for.
     pub(super) fn hitbox_height(&self, input: super::MovementInput) -> f64 {
-        if self.spin_attack_ticks.is_some() || input.horizontal_pose {
+        if let Some(mount) = self.mount {
+            f64::from(mount.height)
+        } else if let Some(kept) = input.kept_body.filter(|kept| {
+            let spinning = self.spin_attack_ticks.is_some();
+            kept.spinning == spinning || (spinning && kept.server_sized)
+        }) {
+            kept.height
+        } else if self.spin_attack_ticks.is_some() || input.horizontal_pose {
             crate::PLAYER_WIDTH
         } else {
             input
@@ -94,6 +151,9 @@ impl PlayerState {
             movement: Vec3::ZERO,
             requested_movement: Vec3::ZERO,
             on_ground: false,
+            mount: None,
+            climbs_from_liquid: false,
+            seated: false,
             jump_delay: 0,
             swim_amount: 0.0,
             swim_pose_active: false,
@@ -109,6 +169,10 @@ impl PlayerState {
             on_climbable: false,
             depenetration: Depenetration::NONE,
             stuck: None,
+            raising_floor: RaisingFloor::NONE,
+            terrain: TickTerrain::NONE,
+            kept_shapes: KeptShapes::NONE,
+            replayed_terrain: None,
         }
     }
 
@@ -118,9 +182,7 @@ impl PlayerState {
         self.fall_distance
     }
 
-    /// Whether the latest tick ended with a climbable block at the feet cell
-    /// (`Actor::onClimbableBlock`), such as a ladder or vine, whether the
-    /// player climbs, holds or descends it.
+    /// Whether the tick ended on a climbable cell, even while holding still or descending.
     #[must_use]
     pub fn on_climbable_block(&self) -> bool {
         self.on_climbable
@@ -167,6 +229,11 @@ impl PlayerState {
         self.stuck = previous.stuck;
     }
 
+    /// Keeps `previous`'s collision contacts, which only the next move replaces.
+    pub fn keep_collisions(&mut self, previous: &PlayerState) {
+        self.collisions = previous.collisions;
+    }
+
     pub fn keep_depenetration(&mut self, previous: &PlayerState) {
         self.depenetration = previous.depenetration;
     }
@@ -187,27 +254,57 @@ impl PlayerState {
         }
     }
 
-    /// Height of the box that moves this tick.
+    /// Height of the box the preceding tick left behind.
     ///
-    /// A pose change reshapes the box only after the move, so the move still uses the retained
-    /// height. A body that never moved takes `pose_height` at once.
+    /// Liquid sensing and pistons run before a pose change reshapes the box. A body that never
+    /// moved takes `pose_height` at once.
     pub(super) fn moving_height(&self, pose_height: f64) -> f64 {
         self.collision_shape
             .map_or(pose_height, |shape| shape.height)
     }
 
-    /// Rebuilds a moved box around the position when the pose changed its height.
+    /// Rebuilds the box around the position when the pose changed its height.
+    ///
+    /// Recentering is observable: it discards the rounding the moved faces had accumulated.
     pub(super) fn reshape_collision_box(&mut self, height: f64) {
         if self
             .collision_shape
-            .is_some_and(|shape| shape.height != height)
+            .is_some_and(|shape| shape.height as f32 != height as f32)
         {
             self.reset_collision_box(height);
         }
     }
 
+    /// Resizes the body on foot to a height the server set.
+    pub fn resize_body(&mut self, height: f64) {
+        if self.mount.is_none() {
+            self.reshape_collision_box(height);
+        }
+    }
+
     fn reset_collision_box(&mut self, height: f64) {
-        self.retain_collision_box(Aabb::player_with_height_at(self.position, height), height);
+        self.retain_collision_box(self.standing_box(height), height);
+    }
+
+    /// Height of the ledges the body climbs without jumping. A mount on a block that weakens
+    /// jumps climbs no higher than a player.
+    pub(super) fn step_height(&self, weak_jump: bool) -> f64 {
+        if self.mount.is_some() && !weak_jump {
+            super::mount::MOUNT_STEP_HEIGHT
+        } else {
+            super::STEP_HEIGHT
+        }
+    }
+
+    /// Width of the body.
+    pub(super) fn body_width(&self) -> f64 {
+        self.mount
+            .map_or(crate::PLAYER_WIDTH, |mount| f64::from(mount.width))
+    }
+
+    /// The body's box rebuilt around its position.
+    pub(super) fn standing_box(&self, height: f64) -> Aabb {
+        Aabb::standing_at(self.position, self.body_width(), height)
     }
 
     /// Returns retained contact faces, rebuilding after a position correction.
@@ -216,10 +313,10 @@ impl PlayerState {
             .collision_shape
             .filter(|shape| shape.position == self.position.rounded())
         else {
-            return Aabb::player_with_height_at(self.position, height);
+            return self.standing_box(height);
         };
         let mut bounds = shape.bounds;
-        if shape.height != height {
+        if shape.height as f32 != height as f32 {
             bounds.max.y = f64::from(bounds.min.y as f32 + height as f32);
         }
         bounds
@@ -320,7 +417,7 @@ pub enum SimulationError {
     InvalidSwimAmount,
     #[error("liquid contact height must be finite and positive")]
     InvalidLiquidContactHeight,
-    #[error("item-use movement modifier must be finite and within [0, 1]")]
+    #[error("item-use movement modifier must be finite and nonnegative")]
     InvalidItemUseMovementModifier,
     #[error(transparent)]
     World(#[from] WorldQueryError),

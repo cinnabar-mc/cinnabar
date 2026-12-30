@@ -96,14 +96,16 @@ impl ChunkBiomeTints {
         Self::with_identity(Arc::from(entries), identity)
     }
 
-    /// Replaces tint colours while retaining the dense index contract used by
-    /// queued [`PackedBiomeRecord`] palettes. Callers that change index
-    /// assignments must enqueue replacement records with the same revision.
+    /// Replaces tint colours under a new revision, retaining the dense index
+    /// contract used by queued [`PackedBiomeRecord`] palettes. Callers that change
+    /// index assignments must enqueue replacement records with the same revision.
     #[must_use]
     pub fn with_revision(entries: Arc<[BiomeTint]>, revision: u64) -> Self {
         Self::with_identity(entries, ChunkBiomeTintIdentity::new(0, revision))
     }
 
+    /// Tables sharing an `identity` may differ only in seasonal foliage: sections keep what they
+    /// derived from every other colour until the identity changes.
     #[must_use]
     pub fn with_identity(entries: Arc<[BiomeTint]>, identity: ChunkBiomeTintIdentity) -> Self {
         let entries = if entries.is_empty() {

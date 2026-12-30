@@ -63,13 +63,13 @@ mod quick_move;
 mod quick_move_role_tests;
 mod recipe_allocation;
 pub(crate) use recipe_allocation::HeldIngredients;
-mod recovery;
 #[cfg(test)]
 mod recovery_tests;
 pub(crate) mod registry;
 #[cfg(test)]
 mod request_tests;
 mod response;
+mod restatement;
 mod revisions;
 mod screen_actions;
 mod trading;
@@ -93,8 +93,8 @@ use personal::PersonalWindow;
 pub use presentation::InventoryPresentationSnapshot;
 pub use queue::MAX_PENDING_REQUESTS;
 use queue::PendingRequest;
-pub use recovery::INVENTORY_RECOVERY_WINDOW_MILLIS;
 pub use response::StackResponseOverlay;
+pub use revisions::AmmunitionSource;
 pub use screen_actions::{ANVIL_MATERIAL_SLOT, ANVIL_TARGET_SLOT, ScreenCraft};
 
 #[cfg(test)]
@@ -111,6 +111,8 @@ pub(crate) use cells::{PERSONAL_INPUT_COUNT, PERSONAL_UPDATE_COUNT};
 /// `None` means unmodified; `Some(None)` is an admitted empty cell.
 pub(crate) type PersonalUpdates<'a> = [Option<Option<&'a NetworkItemStack>>; PERSONAL_UPDATE_COUNT];
 
+/// How long an answer may take before a full refresh settles a request in its place. Vanilla has
+/// no deadline and neither refuses gestures nor rolls anything back when it passes.
 pub const INVENTORY_REQUEST_TIMEOUT_MILLIS: u64 = 1_500;
 /// The decoded generic-storage container name
 /// (`protocol::CONTAINER_NAME_LEVEL_ENTITY`).
@@ -159,12 +161,12 @@ struct StorageWindow {
     /// Server-pushed window properties (furnace progress, brew time, ...).
     data: BTreeMap<i32, i32>,
     generation: u64,
+    open_sequence: Option<u64>,
     identity: Option<ContainerIdentity>,
     /// The container name of a chest-like block that requests must use instead of the level entity.
     block_container: Option<u8>,
     /// The address in-flight requests were sent under before the block entity renamed it.
     superseded_identity: Option<ContainerIdentity>,
-    resync_required: bool,
     /// Set by a local close while admitted predictions still await their
     /// responses, retaining the generation they reconcile against.
     closing: bool,
@@ -207,6 +209,24 @@ pub struct InventoryPermissions {
     pub instabuild: Option<bool>,
 }
 
+/// The level's off-hand rule and the write epoch of its single equipment cell.
+#[derive(Debug, Clone, Default)]
+struct OffhandState {
+    parity: bool,
+    revision: Option<u64>,
+}
+
+impl OffhandState {
+    fn is_known(&self) -> bool {
+        self.revision.is_some()
+    }
+
+    /// Even an identical server write retires predictions for the previous stack.
+    fn note_write(&mut self) {
+        self.revision = Some(self.revision.unwrap_or_default().wrapping_add(1));
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PlayerInventoryLedger {
     authority: Option<InventoryAuthority>,
@@ -219,7 +239,7 @@ pub struct PlayerInventoryLedger {
     /// Personal cells written by the latest event, consumed by the FIFO observer.
     personal_writes: u8,
     armor_known: [bool; cells::ARMOR_CELLS],
-    offhand_known: bool,
+    offhand: OffhandState,
     slot_revisions: [u64; PLAYER_INVENTORY_SLOT_COUNT],
     item_registry: Option<std::sync::Arc<BTreeMap<i32, ItemRegistryEntry>>>,
     item_facts: std::sync::Arc<crate::SessionItemFacts>,
@@ -248,20 +268,9 @@ pub struct PlayerInventoryLedger {
     /// Acknowledged closes whose requests still await answers; they stay current.
     storage: Option<StorageWindow>,
     pub(crate) furnace_selection: Option<crate::furnace_recipes::Selection>,
-    /// The last recipe-book placement into the crafting grid.
-    recipe_placement: Option<crafting::RecipePlacement>,
+    recipe_book: crafting::RecipeBookState,
     /// Each window kind retains one desired state and at most one outstanding request.
     controls: control::WindowControls,
-    /// Admitted requests abandoned unanswered and the surfaces each put into
-    /// recovery, oldest first: a late rejection lifts that recovery.
-    abandoned: VecDeque<queue::AbandonedRequest>,
-    /// When each surface, indexed by discriminant, first refused gestures.
-    recovery_since_millis: [Option<u64>; CellSurface::ALL.len()],
-    player_resync_required: bool,
-    cursor_resync_required: bool,
-    armor_resync_required: bool,
-    offhand_resync_required: bool,
-    crafting_resync_required: bool,
     storage_content_traces_remaining: u8,
     /// Well-formed authoritative inventory traffic whose container identity
     /// did not resolve onto a retained canonical ledger cell. Typed counted
@@ -279,7 +288,7 @@ impl Default for PlayerInventoryLedger {
             known: [false; PLAYER_INVENTORY_SLOT_COUNT],
             personal_writes: 0,
             armor_known: [false; cells::ARMOR_CELLS],
-            offhand_known: false,
+            offhand: OffhandState::default(),
             slot_revisions: [0; PLAYER_INVENTORY_SLOT_COUNT],
             item_registry: None,
             item_facts: Default::default(),
@@ -301,15 +310,8 @@ impl Default for PlayerInventoryLedger {
             personal: None,
             storage: None,
             furnace_selection: None,
-            recipe_placement: None,
+            recipe_book: Default::default(),
             controls: control::WindowControls::default(),
-            abandoned: VecDeque::new(),
-            recovery_since_millis: [None; CellSurface::ALL.len()],
-            player_resync_required: false,
-            cursor_resync_required: false,
-            armor_resync_required: false,
-            offhand_resync_required: false,
-            crafting_resync_required: false,
             storage_content_traces_remaining: MAX_STORAGE_CONTENT_TRACES,
             skipped_unknown_containers: 0,
         }
@@ -336,6 +338,30 @@ impl PlayerInventoryLedger {
                     .map(|held| &held.stack)
             })
         })
+    }
+
+    /// Installs the level toggle at bootstrap. A new session starts with ordinary slot rules.
+    pub fn set_offhand_parity(&mut self, enabled: bool) {
+        self.offhand.parity = enabled;
+    }
+
+    /// Whether this level permits use of items in the secondary hand.
+    pub fn offhand_parity(&self) -> bool {
+        self.offhand.parity
+    }
+
+    /// A pending screen move hides the off-hand stack until the server answers.
+    pub fn offhand_pending(&self) -> bool {
+        self.cell_pending(Cell::Offhand)
+    }
+
+    /// The stack and write epoch eligible for an experimental off-hand action.
+    pub fn offhand_for_use(&self) -> Option<(&NetworkItemStack, u64)> {
+        if !self.offhand_parity() || self.offhand_pending() {
+            return None;
+        }
+        let held = self.confirmed.get(Cell::Offhand)?;
+        Some((&held.stack, self.offhand.revision?))
     }
 
     pub fn begin_session(&mut self, session_generation: u64) {
@@ -422,7 +448,7 @@ impl PlayerInventoryLedger {
     ) -> Option<PlayerInventorySlot<'a>> {
         let known = match target {
             InventoryTarget::Armor(slot) => *self.armor_known.get(usize::from(slot))?,
-            InventoryTarget::Offhand => self.offhand_known,
+            InventoryTarget::Offhand => self.offhand.is_known(),
             _ => return None,
         };
         Some(match cells.get(target.cell()) {
@@ -450,6 +476,12 @@ impl PlayerInventoryLedger {
     #[must_use]
     pub fn window_kind(&self) -> Option<protocol::WindowKind> {
         Some(self.storage.as_ref()?.kind)
+    }
+
+    /// Whether the player closed the window and it only waits for its last requests to settle.
+    #[must_use]
+    pub fn window_closing(&self) -> bool {
+        self.storage.as_ref().is_some_and(|storage| storage.closing)
     }
 
     /// Where the open window's container sits in the world.
@@ -600,30 +632,17 @@ impl PlayerInventoryLedger {
         self.pending_requests().any(|pending| pending.touches(cell))
     }
 
+    /// Whether retained state still waits on the server: an unanswered request whose cells it has
+    /// not restated, or a stack with no settled identity. Gestures never wait for it.
     #[must_use]
     pub fn resync_required(&self) -> bool {
-        CellSurface::ALL
-            .into_iter()
-            .any(|surface| self.surface_flagged(surface))
-    }
-
-    /// Whether gestures touching `surface` must wait for authority.
-    fn surface_flagged(&self, surface: CellSurface) -> bool {
-        self.surface_awaiting_refresh(surface) || self.surface_recovering(surface)
-    }
-
-    fn surface_recovering(&self, surface: CellSurface) -> bool {
-        match surface {
-            CellSurface::Player => self.player_resync_required,
-            CellSurface::Cursor => self.cursor_resync_required,
-            CellSurface::Storage => self
-                .storage
-                .as_ref()
-                .is_some_and(|storage| storage.resync_required),
-            CellSurface::Armor => self.armor_resync_required,
-            CellSurface::Offhand => self.offhand_resync_required,
-            CellSurface::Crafting => self.crafting_resync_required,
-        }
+        self.queue
+            .iter()
+            .any(|request| !request.awaiting_refresh.is_empty())
+            || self
+                .confirmed
+                .occupied()
+                .any(|(_, held)| self.awaiting_identity(held))
     }
 
     /// How many well-formed authoritative events resolved onto no retained
@@ -686,6 +705,7 @@ impl PlayerInventoryLedger {
                     pending.request_id,
                     pending.actions.as_slice(),
                     pending.filter_strings.as_slice(),
+                    pending.filter_origin,
                 )
             })
             .collect();
@@ -769,20 +789,17 @@ impl PlayerInventoryLedger {
     }
 
     /// Admitted requests are never retransmitted or rolled back on a missing
-    /// response: they keep their prediction and require a full refresh.
+    /// response: they keep their prediction until it arrives or a full refresh replaces it.
     /// Returns `true` only when the personal Open/Close lifecycle expired.
     pub fn poll_timeout(&mut self, now_millis: u64) -> bool {
         let personal_expired = self.poll_control_timeout(now_millis);
         self.expire_overdue_requests(now_millis);
-        self.poll_recovery(now_millis);
         personal_expired
     }
 
     /// Whether polling can change a deadline, request, or deferred close.
     pub(crate) fn timeout_work_due(&self, now_millis: u64) -> bool {
-        self.controls.timeout_due(now_millis)
-            || self.request_timeout_work_due(now_millis)
-            || self.recovery_work_due(now_millis)
+        self.controls.timeout_due(now_millis) || self.request_timeout_work_due(now_millis)
     }
 
     pub fn transport_closed(&mut self) {
@@ -796,16 +813,6 @@ impl PlayerInventoryLedger {
         self.finish_closing();
     }
 
-    /// Clears a held cursor that no window vouches for any more.
-    fn drop_confirmed_cursor(&mut self) {
-        if self.confirmed.take(Cell::Cursor).is_some() {
-            self.disown_abandoned_recovery(CellSurface::Player);
-            self.disown_abandoned_recovery(CellSurface::Cursor);
-            self.player_resync_required = true;
-            self.cursor_resync_required = true;
-        }
-    }
-
     fn storage_request_bound(&self, generation: u64) -> bool {
         self.pending_requests()
             .any(|pending| pending.storage_generation == Some(generation))
@@ -815,6 +822,13 @@ impl PlayerInventoryLedger {
         let Some(storage) = self.storage.as_ref() else {
             return;
         };
+        // A lectern opens a reader without a container manager to acknowledge a close.
+        if storage.kind == protocol::WindowKind::Lectern {
+            self.controls.storage.desired_open = false;
+            self.controls.storage.confirmed = None;
+            self.close_storage();
+            return;
+        }
         if storage.closing {
             // A prior local close is already waiting out its admitted
             // predictions; further close gestures stay blocked.
@@ -866,11 +880,12 @@ impl PlayerInventoryLedger {
     }
 
     fn discard_storage(&mut self) {
-        let Some(kind) = self.window_kind() else {
+        if self.storage.is_none() {
             return;
-        };
+        }
         self.discard_storage_window();
-        self.clear_storage_inputs(kind);
+        self.clear_crafting();
+        self.refold();
     }
 
     /// A normal acknowledgement destroys this screen's request ownership, preserving backing.
@@ -896,17 +911,6 @@ impl PlayerInventoryLedger {
         self.confirmed.clear_storage();
     }
 
-    fn clear_storage_inputs(&mut self, kind: protocol::WindowKind) {
-        self.clear_crafting(Some(kind));
-        if self.confirmed.get(Cell::Cursor).is_some() {
-            self.disown_abandoned_recovery(CellSurface::Player);
-            self.disown_abandoned_recovery(CellSurface::Cursor);
-            self.player_resync_required = true;
-            self.cursor_resync_required = true;
-        }
-        self.refold();
-    }
-
     fn finish_personal_close(&mut self, acknowledged: bool) {
         let generation = match self.personal {
             Some(
@@ -928,63 +932,35 @@ impl PlayerInventoryLedger {
     }
 
     fn clear_window_inputs(&mut self, retain_confirmed_cursor: bool) {
-        self.clear_crafting(None);
+        self.clear_crafting();
         if !retain_confirmed_cursor {
-            self.drop_confirmed_cursor();
+            // No window vouches for a held cursor any more.
+            self.confirmed.take(Cell::Cursor);
         }
         self.refold();
     }
 
     /// Inputs are actual inventory, not a disposable preview. Never erase an
     /// unreturned ingredient just because the screen stopped owning its UI.
-    fn clear_crafting(&mut self, kind: Option<protocol::WindowKind>) {
+    fn clear_crafting(&mut self) {
         self.confirmed.clear_result();
-        if crafting_close::screen_input_cells(kind).any(|cell| self.confirmed.get(cell).is_some()) {
-            self.disown_abandoned_recovery(CellSurface::Crafting);
-            self.crafting_resync_required = true;
-            return;
-        }
         if self
             .confirmed
             .occupied()
             .any(|(cell, _)| matches!(cell, Cell::Craft(_)))
         {
-            // Another screen's inputs are retained independently of this close.
             return;
         }
         self.confirmed.clear_ui();
-        self.crafting_resync_required = false;
         self.surface_refreshed(CellSurface::Crafting);
     }
 
-    /// Requires a refresh independently of any abandoned request's eventual answer.
-    fn mark_cell_recovery(&mut self, cell: Cell) {
-        self.disown_abandoned_recovery(cell.surface());
+    /// Drops what earlier responses and local transactions established about a cell whose item
+    /// the server has since changed or never stated.
+    fn forget_cell_history(&mut self, cell: Cell) {
         self.discard_requests(|request| request.locally_committed() && request.touches(cell));
         if let Some(held) = self.confirmed.get_mut(cell) {
             held.overlay = None;
-        }
-        self.require_cell_recovery(cell);
-    }
-
-    /// Marks a cell unverified while retaining its confirmed metadata.
-    fn require_cell_recovery(&mut self, cell: Cell) {
-        self.set_surface_recovering(cell.surface(), true);
-    }
-
-    /// Sets a surface's own flag, leaving timed-out requests' gates alone.
-    fn set_surface_recovering(&mut self, surface: CellSurface, recovering: bool) {
-        match surface {
-            CellSurface::Player => self.player_resync_required = recovering,
-            CellSurface::Cursor => self.cursor_resync_required = recovering,
-            CellSurface::Storage => {
-                if let Some(storage) = self.storage.as_mut() {
-                    storage.resync_required = recovering;
-                }
-            }
-            CellSurface::Armor => self.armor_resync_required = recovering,
-            CellSurface::Offhand => self.offhand_resync_required = recovering,
-            CellSurface::Crafting => self.crafting_resync_required = recovering,
         }
     }
 }

@@ -53,7 +53,9 @@ pub(crate) fn install(app: &mut App, profiler: RuntimeStageProfiler) {
                 flush_trace_on_exit,
             )
                 .chain()
-                .after(client_runtime::shutdown::arm_shutdown_watchdog),
+                .after(client_runtime::shutdown::arm_shutdown_watchdog)
+                // It tells the profiler whether the frame it closes was gameplay.
+                .after(crate::frame_pacing::update_frame_pacing),
         );
     render::install_main_phase_spans(app);
     install_update_sections(app);
@@ -125,26 +127,33 @@ pub(crate) const fn update_section(set: ClientFrameSet) -> RuntimeStage {
     }
 }
 
-/// Opens the first update section before any `Update` system and closes the last after them all.
-#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
-enum UpdateBoundary {
-    Before,
-    After,
-}
-
-/// Switches sections between neighbouring frame sets that belong to different ones.
+/// Shares the renderer's phase boundaries so even systems outside frame sets and the final
+/// deferred flush stay inside the measured update, without two extra schedule dispatches.
 fn install_update_sections(app: &mut App) {
     app.init_resource::<UpdateSections>();
-    let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
-    order.insert_before(Update, UpdateBoundary::Before);
-    order.insert_after(Update, UpdateBoundary::After);
+    let order = app.world().resource::<MainScheduleOrder>();
+    // install_main_phase_spans just inserted these two boundaries.
+    let after = |label| {
+        let index = order
+            .labels
+            .iter()
+            .position(|&entry| entry == label)
+            .unwrap();
+        order.labels[index + 1]
+    };
+    let start = after(bevy::app::RunFixedMainLoop.intern());
+    let end = after(Update.intern());
+    const MAIN_UPDATE: usize = RuntimeStage::MainUpdate as usize;
     let [first, .., last] = CLIENT_FRAME_SETS;
-    app.add_systems(UpdateBoundary::Before, enter(Some(update_section(first))))
-        .add_systems(UpdateBoundary::After, enter(None))
-        .add_systems(
-            Update,
-            enter(Some(RuntimeStage::UpdateMaintenance)).after(last),
-        );
+    app.add_systems(
+        start,
+        enter(Some(update_section(first))).after(begin_stage_span::<MAIN_UPDATE>),
+    )
+    .add_systems(end, enter(None).before(end_stage_span::<MAIN_UPDATE>))
+    .add_systems(
+        Update,
+        enter(Some(RuntimeStage::UpdateMaintenance)).after(last),
+    );
     for sets in CLIENT_FRAME_SETS.windows(2) {
         let next = update_section(sets[1]);
         if next != update_section(sets[0]) {

@@ -35,6 +35,7 @@ fn closed_command_deferral_preserves_transfer_controls() {
             target: SessionTransferTarget {
                 host: "transfer.example.net".to_owned(),
                 port: 19132,
+                loopback: false,
             },
             decode_error_count: 0,
         })

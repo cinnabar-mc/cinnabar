@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "version": "1.21.11",
+  "archive": "minecraft-java-client-1.21.11.jar",
+  "url": "https://piston-data.mojang.com/v1/objects/ba2df812c2d12e0219c489c4cd9a5e1f0760f5bd/client.jar",
+  "sha256": "1473c9489ac50fda3c435049a76a70d61a10b8610db27f5ba9d8756b686cd3bd",
+  "artifact_policy": "local-only",
+  "cache_dir": ".local/assets/java-font/1.21.11",
+  "members": {
+    "assets/minecraft/textures/font/ascii.png": "e8646f1ed1f4bfd597d262cca3d8fac88ceaaa62807bbd5e607b2e3fe41c928a",
+    "assets/minecraft/textures/font/accented.png": "b9088c6e0496eba5df8733848a9d034381e5a656da08a6f70b9a77d178a0d0ba",
+    "assets/minecraft/textures/font/nonlatin_european.png": "21e91bd394e0790da5db58c99d6f89712977930d6f746fb298824f73c47e7027",
+    "assets/minecraft/font/include/default.json": "e17f8a4289db15bf662df3ab623ad4dd9bda9d2b2e3e9e9e743234ff186bd0c4"
+  }
+}

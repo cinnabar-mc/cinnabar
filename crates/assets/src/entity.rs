@@ -85,7 +85,8 @@ pub const ENTITY_BLOB_VERSION: u32 = 30;
 /// - `0x8000_0000..0xC000_0000`: equipment geometry, `0x8000_0000 + index`, where an index
 ///   below `PACK_EQUIPMENT_INDEX_BASE` is a vanilla entity-catalog geometry (skulls sit at
 ///   `0x00ff_0000`) and one at or above it is `PACK_EQUIPMENT_INDEX_BASE + ` a geometry index
-///   of the session's server-pack catalog.
+///   of the session's server-pack catalog. In both, `0x0800_0000` more names the same geometry
+///   cut to bend with a dancing body.
 /// - `0xC000_0000..0xE000_0000`: generated item meshes.
 /// - `0xE000_0000..`: player skins' own models; `u32::MAX` is the diagnostic rig.
 pub const PACK_RIG_ID_BASE: u32 = 0x4000_0000;
@@ -255,6 +256,55 @@ pub enum EntityGeometryUv {
 pub struct EntityGeometryFaceUv {
     pub uv: [EntityGeometryScalar; 2],
     pub uv_size: Option<[EntityGeometryScalar; 2]>,
+    /// Clockwise rotation of the image inside the authored face rectangle.
+    #[serde(default, skip_serializing_if = "FaceRotation::is_zero")]
+    pub uv_rotation: FaceRotation,
+}
+
+/// The four orientations of a per-face UV rectangle, serialized in degrees.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct FaceRotation(u8);
+
+impl FaceRotation {
+    /// Reads an optional authored angle. Invalid angles leave the face unrotated.
+    #[must_use]
+    pub fn from_json(value: Option<&serde_json::Value>) -> Self {
+        value
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|angle| u16::try_from(angle).ok())
+            .and_then(|angle| Self::try_from(angle).ok())
+            .unwrap_or_default()
+    }
+
+    /// Keeps the default representation compatible with unrotated carriers.
+    fn is_zero(&self) -> bool {
+        self.0 == 0
+    }
+
+    /// Assigns top-left, top-right, bottom-right and bottom-left UVs to their rotated corners.
+    #[must_use]
+    pub fn apply<T>(self, mut corners: [T; 4]) -> [T; 4] {
+        corners.rotate_right(usize::from(self.0));
+        corners
+    }
+}
+
+impl TryFrom<u16> for FaceRotation {
+    type Error = &'static str;
+
+    fn try_from(degrees: u16) -> Result<Self, Self::Error> {
+        match degrees {
+            0 | 90 | 180 | 270 => Ok(Self((degrees / 90) as u8)),
+            _ => Err("invalid entity face UV rotation"),
+        }
+    }
+}
+
+impl From<FaceRotation> for u16 {
+    fn from(rotation: FaceRotation) -> Self {
+        u16::from(rotation.0) * 90
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

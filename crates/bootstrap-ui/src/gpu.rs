@@ -85,7 +85,7 @@ impl Gpu {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .context("surface is incompatible with the adapter")?;
         let formats = surface.get_capabilities(&adapter).formats;
-        if let Some(srgb) = formats.iter().find(|format| format.is_srgb()) {
+        if let Some(srgb) = formats.iter().find(|format| format.has_srgb_suffix()) {
             config.format = *srgb;
         }
         config.present_mode = wgpu::PresentMode::AutoVsync;
@@ -183,6 +183,7 @@ impl Gpu {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                texture_binding_view_dimension: None,
                 view_formats: &[],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -308,6 +309,7 @@ fn upload_faces(
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let face_bytes = side as usize * side as usize * 4;

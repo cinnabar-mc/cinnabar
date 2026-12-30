@@ -4,6 +4,7 @@
 //!
 //! Entries keep Bevy's visible order, main entity order, on which model preparation's stable
 //! identity ties and the queue's choice among duplicate keys depend.
+use super::MAX_LISTED_CHANGES;
 use crate::chunk::*;
 use bevy::ecs::{
     change_detection::{DetectChanges, Ref},
@@ -13,9 +14,6 @@ use bevy::ecs::{
 };
 use bevy::render::view::RenderVisibleEntitiesClass;
 use render_scene::ChunkRenderInstance;
-
-/// Past this many unconsumed changes the next update rebuilds instead of applying each.
-const MAX_LISTED_CHANGES: usize = 4096;
 
 /// One visible sub-chunk with transparent water.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,11 +49,13 @@ struct TransparentChunk {
 impl TransparentChunk {
     /// `allocation`'s transparent content, or `None` when it has neither models nor water.
     fn new(entity: Entity, allocation: &GpuChunkAllocation) -> Option<Self> {
+        let sorted_models = has_transparent_model_streams(allocation);
         let chunk = Self {
             entity,
             key: allocation.key,
-            sorted_models: has_transparent_model_streams(allocation),
-            drawn_models: transparent_model_direct_draw_command(allocation).is_some(),
+            sorted_models,
+            drawn_models: sorted_models
+                && transparent_model_direct_draw_command(allocation).is_some(),
             water_tint: transparent_liquid_direct_draw_command(allocation)
                 .map(|_| allocation.tint_identity),
             order_independent: allocation.order_independent_liquid,
@@ -124,9 +124,15 @@ impl VisibleTransparentChunks {
         &self.water
     }
 
-    /// Notes that `entity`'s allocation or mesh was inserted or removed.
-    fn record_change(&mut self, entity: Entity) {
-        if self.rebuild {
+    /// Dry uploads must not overflow the change list and force a full visibility scan.
+    fn record_change(&mut self, entity: Entity, next: Option<&GpuChunkAllocation>) {
+        if self.rebuild
+            || self.changed.last() == Some(&entity)
+            || (!self.mains.contains_key(&entity)
+                && !next.is_some_and(|gpu| {
+                    gpu.has_transparent_liquid || has_transparent_model_streams(gpu)
+                }))
+        {
             return;
         }
         if self.changed.len() >= MAX_LISTED_CHANGES {
@@ -373,14 +379,15 @@ pub(in crate::chunk) fn install_visible_transparent_tracking(world: &mut World) 
     world.init_resource::<VisibleTransparentChunks>();
     world.add_observer(
         |insert: On<Insert<(GpuChunkAllocation, ChunkRenderInstance)>>,
+         allocations: Query<&GpuChunkAllocation>,
          mut chunks: ResMut<VisibleTransparentChunks>| {
-            chunks.record_change(insert.entity);
+            chunks.record_change(insert.entity, allocations.get(insert.entity).ok());
         },
     );
     world.add_observer(
         |remove: On<Remove<(GpuChunkAllocation, ChunkRenderInstance)>>,
          mut chunks: ResMut<VisibleTransparentChunks>| {
-            chunks.record_change(remove.entity);
+            chunks.record_change(remove.entity, None);
         },
     );
 }
@@ -407,6 +414,48 @@ pub(in crate::chunk) fn track_visible_transparent_chunks(
         |entity| mains.get(entity).ok().copied(),
         biome_tints.table_identity(),
     );
+}
+
+/// Matches strictly increasing water keys against a unique, key-sorted list.
+#[derive(Default)]
+pub(in crate::chunk) struct WaterKeyCursor(usize);
+
+impl WaterKeyCursor {
+    /// Consecutive hits take one comparison. Double the search window across gaps
+    /// so a sparse view need not walk the entire resident water snapshot.
+    pub(in crate::chunk) fn find<T>(
+        &mut self,
+        items: &[T],
+        target: SubChunkKey,
+        mut key: impl FnMut(&T) -> SubChunkKey,
+    ) -> Option<usize> {
+        let rest = &items[self.0..];
+        let mut probe = 0_usize;
+        while let Some(item) = rest.get(probe) {
+            match key(item).cmp(&target) {
+                std::cmp::Ordering::Less => probe = 2 * probe + 1,
+                std::cmp::Ordering::Equal => {
+                    self.0 += probe + 1;
+                    return Some(self.0 - 1);
+                }
+                std::cmp::Ordering::Greater => break,
+            }
+        }
+        // The previous probe was strictly below the target. Exclude both probes.
+        let start = probe.div_ceil(2);
+        let window = &rest[start..probe.min(rest.len())];
+        self.0 += start;
+        match window.binary_search_by_key(&target, key) {
+            Ok(index) => {
+                self.0 += index + 1;
+                Some(self.0 - 1)
+            }
+            Err(index) => {
+                self.0 += index;
+                None
+            }
+        }
+    }
 }
 
 /// Visits `ordered` water once per key, choosing among duplicates the entity that

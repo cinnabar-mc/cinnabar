@@ -8,10 +8,10 @@
 //! from internal counters are pinned here as milliseconds and called out as
 //! bounded approximations pending the native comparison gallery.
 
-use ui::{SafeArea, UiNode, UiNodeId, UiVisual};
+use ui::{UiNode, UiNodeId, UiVisual};
 
 use {
-    super::{HudTexturePages, UiPresentationError, UiRuntime, rect},
+    super::{GuiGeometry, HudTexturePages, UiPresentationError, UiRuntime, rect},
     ui::IconRef,
 };
 
@@ -24,7 +24,6 @@ pub(super) use status_rows::{capture as capture_hud_paint, vignette_target};
 mod windows;
 
 pub use pinned::{BOSS_TINTS, effect_icon_role};
-use pinned::{BOTTOM_STACK_HEIGHT, HOTBAR_WIDTH};
 pub use sleep::SleepTimeline;
 use ui_screens::inventory_capture::{CraftingFrame, Durability, InventoryIcons, StorageIcons};
 pub(super) use windows::{TooltipLine, WindowIcons, WindowText};
@@ -38,6 +37,8 @@ pub struct HudFrame {
     pub first_person: bool,
     /// Authoritative `(current, maximum)` health of the ridden actor.
     pub mount_health: Option<(f32, f32)>,
+    /// Previous mount health while the ridden actor's damage flash is active.
+    pub mount_flash: Option<f32>,
     pub hotbar_durability: [Option<f32>; 9],
     pub hotbar_cooldowns: [f32; 9],
     pub offhand_durability: Option<f32>,
@@ -129,52 +130,7 @@ impl HudFrame {
     }
 }
 
-/// Per-frame layout geometry derived from the effective GUI scale. All
-/// emitted coordinates are relative to the safe content rect: the retained
-/// tree translates root nodes by the safe-area origin during layout.
-#[derive(Clone, Copy)]
-pub(super) struct HudGeometry {
-    /// Logical pixels per GUI pixel.
-    pub scale: f32,
-    /// Viewport in GUI px, inset by the safe area.
-    pub gui_width: f32,
-    pub gui_height: f32,
-}
-
-impl HudGeometry {
-    /// Geometry for a positive, possibly fractional, physical GUI scale.
-    pub(super) fn new(
-        physical_size: [u32; 2],
-        dpi_scale: f32,
-        safe_area: SafeArea,
-        gui_scale: f32,
-    ) -> Option<Self> {
-        if physical_size.contains(&0) || !dpi_scale.is_finite() || dpi_scale <= 0.0 {
-            return None;
-        }
-        let scale = gui_scale / dpi_scale;
-        let logical_width = physical_size[0] as f32 / dpi_scale;
-        let logical_height = physical_size[1] as f32 / dpi_scale;
-        let inner_width = logical_width - safe_area.left() - safe_area.right();
-        let inner_height = logical_height - safe_area.top() - safe_area.bottom();
-        let gui_width = inner_width / scale;
-        let gui_height = inner_height / scale;
-        // Fail closed when the safe viewport cannot contain the fixed-width
-        // hotbar or the fixed-height bottom stack: an inset or short viewport
-        // renders no gameplay HUD rather than a clipped one.
-        if !(gui_width.is_finite() && gui_height.is_finite())
-            || gui_width < HOTBAR_WIDTH
-            || gui_height < BOTTOM_STACK_HEIGHT
-        {
-            return None;
-        }
-        Some(Self {
-            scale,
-            gui_width,
-            gui_height,
-        })
-    }
-
+impl GuiGeometry {
     fn logical(&self, gui: [f32; 2]) -> [f32; 2] {
         [gui[0] * self.scale, gui[1] * self.scale]
     }
@@ -184,7 +140,7 @@ pub(super) struct HudLayout<'a> {
     pub nodes: &'a mut Vec<UiNode>,
     pub next_id: &'a mut u32,
     pub solid_page: u16,
-    pub geometry: HudGeometry,
+    pub geometry: GuiGeometry,
 }
 
 impl HudLayout<'_> {

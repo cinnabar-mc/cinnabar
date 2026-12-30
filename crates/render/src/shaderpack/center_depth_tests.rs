@@ -133,6 +133,7 @@ fn gpu_entity_depth_at_the_centre_drives_the_smoothed_value() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let view = depth.create_view(&Default::default());

@@ -114,6 +114,8 @@ fn charge_frame(
     tick: u64,
 ) -> UseFrame {
     UseFrame {
+        main_miss: None,
+        hand: protocol::ItemUseHand::Mainhand,
         riptide_facing: Default::default(),
         riptide: None,
         tick,
@@ -127,7 +129,7 @@ fn charge_frame(
         inventory_revision: ui
             .inventory_ledger(player_runtime)
             .authoritative_slot_revision(2),
-        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow),
+        charge_projectile: Some(assets::item_use::ItemProjectileRole::Arrow.into()),
         press_consumed: false,
         target_takes_use: false,
     }
@@ -275,4 +277,44 @@ fn hotbar_inventory_and_held_icons_share_charge_fire_and_authoritative_correctio
     let rocket = capture(&player_runtime, &mut ui, &item_use, 41);
     assert_eq!(rocket.0, rocket.1);
     assert_ne!(rocket.0, loaded.0);
+}
+
+#[test]
+fn idle_icons_survive_skips_but_use_inventory_and_registry_changes_refresh_them() {
+    let mut icons = IconFrames::default();
+    let registry = Arc::new(());
+    let replacement = Arc::new(());
+    for (catalog, tick, inventory, item_use, value, refresh) in [
+        (&registry, 1, 1, 1, 1, true),
+        (&registry, 1, 1, 1, 1, false),
+        (&registry, 1, 1, 2, 2, true),
+        (&registry, 1, 2, 2, 3, true),
+        (&registry, 2, 2, 2, 4, true),
+        (&replacement, 2, 2, 2, 5, true),
+    ] {
+        let resolve = |slot: usize| (slot == 2).then_some(value);
+        let mut calls = 0;
+        let frames = icons.read(
+            Some(catalog),
+            tick,
+            [Tick::new(inventory), Tick::new(item_use)],
+            Tick::new(10),
+            |slot| {
+                calls += 1;
+                resolve(usize::from(slot))
+            },
+        );
+        assert_eq!(frames, ItemIconFrames(std::array::from_fn(resolve)));
+        assert_eq!(calls, if refresh { frames.0.len() } else { 0 });
+    }
+    assert_eq!(
+        icons.read(
+            None,
+            2,
+            [Tick::new(2); 2],
+            Tick::new(10),
+            |_| unreachable!()
+        ),
+        ItemIconFrames::default()
+    );
 }

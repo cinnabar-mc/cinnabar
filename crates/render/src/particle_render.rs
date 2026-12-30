@@ -403,7 +403,7 @@ impl FromWorld for ParticlePipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct ParticlePipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     material: ParticleMode,
     /// A pack-chosen blend mode, drawn from the additive list.
     custom: Option<ParticleBlend>,
@@ -426,11 +426,7 @@ impl Specializer<RenderPipeline> for ParticleSpecializer {
         let target = descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap();
-        target.format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+        target.format = key.format;
         target.blend = match key.material {
             ParticleMode::Opaque => None,
             ParticleMode::Add => Some(BlendState {
@@ -558,7 +554,7 @@ fn queue_particles(
         functions.id::<DrawParticles<{ ParticleMode::Add as u8 }>>(),
     ];
     drop(functions);
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -592,7 +588,7 @@ fn queue_particles(
                 &pipeline_cache,
                 ParticlePipelineKey {
                     msaa: *msaa,
-                    hdr: extracted_camera.hdr,
+                    format: view.target_format,
                     material,
                     custom,
                 },
@@ -951,7 +947,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ParticlePipeline {
                 cache,
                 ParticlePipelineKey {
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                     material,
                     custom: None,
                 },

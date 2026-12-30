@@ -1,7 +1,7 @@
 use semantic_input::identity::InputAuthorityGeneration;
 use std::{collections::HashMap, num::NonZeroU64};
 
-use bevy::prelude::{Res, ResMut, Resource};
+use bevy::prelude::{MouseButton, Res, ResMut, Resource};
 use semantic_input::{
     ActionSnapshot, BindingError, ControlSettings, DeviceFrame, InputContext, KeyboardMouseFrame,
     ReleaseReason, RouterError, SemanticInputRouter, TouchContact,
@@ -17,11 +17,43 @@ use client_shell::ui_resources::UiRuntimeResource;
 use client_state::RuntimeSettings;
 use session_world::ClientWorld;
 
+/// Physical names shared by mod observations, binding edits and ordered event reservations.
+/// Left comes first for panel input. Numbered names follow the one-based Controls codes.
+pub(crate) const POINTER_BUTTONS: [(MouseButton, &str); semantic_input::MAX_MOUSE_BUTTONS] = [
+    (MouseButton::Left, "MouseLeft"),
+    (MouseButton::Right, "MouseRight"),
+    (MouseButton::Middle, "MouseMiddle"),
+    (MouseButton::Back, "MouseBack"),
+    (MouseButton::Forward, "MouseForward"),
+    (MouseButton::Other(5), "Mouse6"),
+    (MouseButton::Other(6), "Mouse7"),
+    (MouseButton::Other(7), "Mouse8"),
+];
+
+/// Finds a button's place in [`POINTER_BUTTONS`] by its Controls code, since window backends
+/// number the extra buttons differently.
+pub(crate) fn pointer_button(button: MouseButton) -> Option<usize> {
+    use client_shell::physical_input::mouse_button_code;
+    let code = mouse_button_code(button)?;
+    POINTER_BUTTONS
+        .iter()
+        .position(|(candidate, _)| mouse_button_code(*candidate) == Some(code))
+}
+
 /// Physical controls already consumed before gameplay reads this frame's ordered events.
 #[derive(Resource, Default)]
 pub(crate) struct ReservedControls {
     pub keys: Vec<String>,
     pub scroll: bool,
+}
+
+impl ReservedControls {
+    /// Whether a mod withholds this mouse button from the game.
+    pub(crate) fn withholds(&self, button: MouseButton) -> bool {
+        !self.keys.is_empty()
+            && pointer_button(button)
+                .is_some_and(|index| self.keys.iter().any(|key| key == POINTER_BUTTONS[index].1))
+    }
 }
 
 #[derive(Resource, Default)]
@@ -76,8 +108,30 @@ impl SemanticInputRuntime {
             .disconnected_controllers
             .truncate(semantic_input::MAX_DISCONNECTED_CONTROLLERS);
         self.stamp_activity(&mut frame);
-        self.router.route(frame.clone())?;
-        frame.desktop_events = None;
+        // The next desktop comparison needs only holds, motion, modifiers and activity.
+        // Route all edges and commit history only after the router accepts the sample.
+        if frame.controllers.is_empty()
+            && frame.touches.is_empty()
+            && let (Some(previous), Some(current)) =
+                (&mut self.previous.keyboard_mouse, &frame.keyboard_mouse)
+            && previous.keys == current.keys
+            && previous.mouse_buttons == current.mouse_buttons
+        {
+            let activity = current.activity_sequence;
+            let motion = current.mouse_motion;
+            let modifiers = current.modifiers;
+            self.router.route(frame)?;
+            previous.activity_sequence = activity;
+            previous.mouse_motion = motion;
+            previous.modifiers = modifiers;
+            self.previous.controllers.clear();
+            self.previous.touches.clear();
+            return Ok(());
+        }
+        let events = frame.desktop_events.take();
+        let mut routed = frame.clone();
+        routed.desktop_events = events;
+        self.router.route(routed)?;
         // The router keeps these events; activity comparisons need only the held state.
         for controller in &mut frame.controllers {
             controller.button_edges = Default::default();
@@ -129,6 +183,11 @@ impl SemanticInputRuntime {
     /// Consumes one UI-owned desktop control in the already sampled gameplay frame.
     pub(crate) fn consume_control(&mut self, control: semantic_input::PhysicalControl) {
         self.router.consume_control(control);
+    }
+
+    /// Consumes one press of a desktop control that had `later` more presses in this frame.
+    pub(crate) fn consume_press(&mut self, control: semantic_input::PhysicalControl, later: usize) {
+        self.router.consume_press(control, later);
     }
 
     pub fn release_all(&mut self, reason: ReleaseReason) {
@@ -200,6 +259,9 @@ impl SemanticInputRuntime {
             } else {
                 self.next_activity()
             };
+        }
+        if frame.controllers.is_empty() && frame.touches.is_empty() {
+            return;
         }
         frame
             .controllers
@@ -299,6 +361,14 @@ impl session_scope::SessionScoped for SemanticTouchTargets {
 }
 
 impl SemanticTouchTargets {
+    /// Whether no contact, delayed edge or held food remains for gameplay to retire.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.held.is_empty()
+            && self.pulses.is_empty()
+            && self.presses.is_empty()
+            && self.food_hold.is_none()
+    }
+
     pub fn set(&mut self, contact_id: u64, hit_id: u16) {
         self.held
             .insert(contact_id, SemanticTouchTarget::Control(hit_id, None));
@@ -436,6 +506,33 @@ mod settings_tests;
 mod tests {
     use super::SemanticInputRuntime;
     use semantic_input::{Action, ControllerFrame, DeviceFrame, InputMode, ReleaseReason};
+
+    #[test]
+    fn held_desktop_routes_motion_and_taps_without_cloning_history() {
+        let mut runtime = SemanticInputRuntime::default();
+        let held = || DeviceFrame {
+            keyboard_mouse: Some(semantic_input::KeyboardMouseFrame {
+                keys: vec![0x1a],
+                mouse_motion: [1.0, 0.0],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        runtime.route_and_finalize(held()).unwrap();
+        let mut next = held();
+        next.keyboard_mouse.as_mut().unwrap().key_edges = semantic_input::ButtonEdges {
+            pressed: vec![0x2c],
+            released: vec![0x2c],
+        };
+        let (routed, allocations) = test_alloc::measure(|| runtime.route_device_frame(next));
+        routed.unwrap();
+        assert_eq!(allocations, test_alloc::Allocations::default());
+        let second = runtime.finalize_routed_input().unwrap();
+        assert_eq!(second.movement, [0.0, 1.0]);
+        assert_eq!(second.look_delta, [1.0, 0.0]);
+        let jump = second.phases[Action::Jump as usize];
+        assert!(jump.pressed && jump.released && !jump.held);
+    }
 
     #[test]
     fn review_equal_nonzero_mouse_deltas_are_new_activity_each_frame() {

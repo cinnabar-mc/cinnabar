@@ -31,7 +31,7 @@ public final class FilePicker {
     private static final class Pending {
         boolean done;
         boolean unavailable;
-        final List<Uri> uris = new ArrayList<>();
+        Intent result;
     }
 
     /** Publishes the activity that hosts pickers; called from its onCreate. */
@@ -39,17 +39,9 @@ public final class FilePicker {
         synchronized (LOCK) { activity = host; }
     }
 
-    /**
-     * Blocks a native worker thread until the user chooses documents, then copies them into
-     * private import storage so native code can read them by path. Returns null when no picker
-     * could open and an empty array on cancellation. Each selection gets its own directory, since
-     * another worker may still be importing an earlier one; the first selection of a process
-     * clears earlier sessions' copies, and Android may reclaim the cache directory at any time.
-     * A document larger than a non-negative {@code maxBytes} fails the selection without
-     * filling storage; a failed selection removes its copies. The picker shows every document,
-     * since providers label the same ZIP differently; native code checks extensions.
-     */
-    public static String[] pick(boolean multiple, long maxBytes)
+    /** Returns private copies, an empty array on cancellation or null without a picker.
+     * Negative limits allow any count or per-file size. Each worker owns its copies. */
+    public static String[] pick(int maxFiles, long maxBytes)
             throws IOException, InterruptedException {
         final Activity host;
         final Pending request = new Pending();
@@ -67,7 +59,7 @@ public final class FilePicker {
         final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*")
-                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, maxFiles != 1);
         host.runOnUiThread(() -> {
             try {
                 host.startActivityForResult(intent, REQUEST_CODE);
@@ -86,12 +78,13 @@ public final class FilePicker {
             }
         }
         if (request.unavailable) return null;
+        List<Uri> uris = documents(request.result, maxFiles);
         File directory = new File(imports, Integer.toString(selection));
         List<String> paths = new ArrayList<>();
         ContentResolver resolver = host.getContentResolver();
         try {
-            for (int index = 0; index < request.uris.size(); index++) {
-                Uri uri = request.uris.get(index);
+            for (int index = 0; index < uris.size(); index++) {
+                Uri uri = uris.get(index);
                 String name = name(resolver, uri);
                 File target = new File(new File(directory, Integer.toString(index)), name);
                 if (!target.getParentFile().mkdirs()) {
@@ -113,20 +106,27 @@ public final class FilePicker {
         synchronized (LOCK) {
             Pending request = pending;
             if (request == null) return true;
-            if (resultCode == Activity.RESULT_OK && data != null) {
-                ClipData clip = data.getClipData();
-                if (clip != null) {
-                    for (int index = 0; index < clip.getItemCount(); index++) {
-                        Uri uri = clip.getItemAt(index).getUri();
-                        if (uri != null) request.uris.add(uri);
-                    }
-                } else if (data.getData() != null) {
-                    request.uris.add(data.getData());
-                }
-            }
+            if (resultCode == Activity.RESULT_OK) request.result = data;
             finish(request);
         }
         return true;
+    }
+
+    /** Rejects the entire result before opening a provider or creating any copies. */
+    static List<Uri> documents(Intent data, int maxFiles) throws IOException {
+        List<Uri> uris = new ArrayList<>();
+        if (data == null) return uris;
+        ClipData clip = data.getClipData();
+        int count = clip != null ? clip.getItemCount() : (data.getData() == null ? 0 : 1);
+        if (maxFiles >= 0 && count > maxFiles) {
+            throw new IOException("Choose at most " + maxFiles + " files");
+        }
+        for (int index = 0; index < count; index++) {
+            Uri uri = clip == null ? data.getData() : clip.getItemAt(index).getUri();
+            if (uri == null) throw new IOException("The picker returned an unreadable document");
+            uris.add(uri);
+        }
+        return uris;
     }
 
     /** Wakes the waiting worker; callers hold LOCK. */

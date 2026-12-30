@@ -13,6 +13,12 @@ fn native_sample(table: &[[f32; 4]], levels: [f32; 2]) -> [f32; 3] {
     let side = table.len().isqrt();
     let coordinate = levels
         .map(|level| (level * side as f32 / (side - 1) as f32 - 0.5).clamp(0.0, (side - 1) as f32));
+    filtered_sample(table, coordinate)
+}
+
+/// Bilinear reference in texel space, where integer coordinates are texel centers.
+fn filtered_sample(table: &[[f32; 4]], coordinate: [f32; 2]) -> [f32; 3] {
+    let side = table.len().isqrt();
     let lower = coordinate.map(|value| value.floor() as usize);
     let upper = lower.map(|value| (value + 1).min(side - 1));
     let fraction = std::array::from_fn::<_, 2, _>(|axis| coordinate[axis] - lower[axis] as f32);
@@ -37,6 +43,162 @@ fn native_sample(table: &[[f32; 4]], levels: [f32; 2]) -> [f32; 3] {
     })
 }
 
+/// Quarter-texel weights on multiples of 16 yield exact bytes even for a four-way blend.
+#[test]
+fn fractional_terrain_light_matches_exactly_representable_bilinear_products() {
+    let Some(gpu) = Gpu::for_fixture("exact fractional lightmap") else {
+        return;
+    };
+    let table: [[f32; 4]; 256] = std::array::from_fn(|index| {
+        let (x, y) = (index & 15, index >> 4);
+        [16 * x, 16 * y, 16 * (x & 1) * (y & 1), 255].map(|byte| byte as f32 / 255.0)
+    });
+    let view = gpu.lightmap(bytemuck::cast_slice(&table));
+    let mut source = shader_source::standalone(include_str!("../../src/lighting.wesl"), &[])
+        .replace("@group(1) @binding(0)", "@group(0) @binding(0)");
+    source.push_str(
+        r#"
+@vertex fn probe_vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    return vec4(vec2(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - vec2(1.0), 0.5, 1.0);
+}
+@fragment fn probe_fragment(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    let texel = terrain_light_levels(u32(p.x)) + vec2(0.25, 0.75);
+    return vec4(terrain_light_colour((texel + vec2(0.5)) * (15.0 / 16.0)), 1.0);
+}
+"#,
+    );
+    let pixels = gpu.render(
+        &source,
+        "probe_vertex",
+        &[Draw {
+            fragment: "probe_fragment",
+            vertices: 0..3,
+            bindings: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+            blend: None,
+            write_depth: false,
+        }],
+    );
+    for index in 0..table.len() {
+        let texel = [(index & 15) as f32 + 0.25, (index >> 4) as f32 + 0.75];
+        let expected = filtered_sample(&table, texel.map(|v| v.min(15.0)));
+        assert_eq!(
+            pixels[4 * index..4 * index + 3],
+            expected.map(|c| (c * 255.0).round() as u8),
+            "{texel:?}"
+        );
+    }
+}
+
+/// Every column is a packed light pair. Rows probe exact centers, actor half steps,
+/// terrain endpoints and fractional interpolants, including the clamped borders.
+#[test]
+fn filtered_lightmap_matches_the_reference_in_each_dimension_and_effect() {
+    use render_model::{LightmapInputs, lightmap_sky_darken};
+    use render_scene::{AtmosphereFrame, SkyKind};
+
+    let Some(gpu) = Gpu::for_fixture("filtered world lightmap") else {
+        return;
+    };
+    let mut source = shader_source::standalone(include_str!("../../src/lighting.wesl"), &[])
+        .replace("@group(1) @binding(0)", "@group(0) @binding(0)");
+    source.push_str(
+        r#"
+@vertex fn probe_vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    return vec4(vec2(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - vec2(1.0), 0.5, 1.0);
+}
+@fragment fn probe_fragment(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    let sample = u32(p.x);
+    let row = u32(p.y);
+    if (row == 0u) { return vec4(native_light_texel(sample), 1.0); }
+    if (row == 1u) { return vec4(actor_light_colour(sample), 1.0); }
+    let offset = vec2(f32((row - 2u) & 3u), f32(((row - 2u) >> 2u) & 3u)) * 0.25;
+    return vec4(terrain_light_colour(terrain_light_levels(sample) + offset), 1.0);
+}
+"#,
+    );
+    for (sky, ticks, flash) in [
+        (SkyKind::Overworld, 6_000.0, 0.0),
+        (SkyKind::Overworld, 18_000.0, 0.0),
+        (SkyKind::Overworld, 18_000.0, 1.0),
+        (SkyKind::Nether, 12_000.0, 0.0),
+        (SkyKind::End, 18_000.0, 0.0),
+    ] {
+        let frame = AtmosphereFrame::from_bedrock_time(ticks, 0.0, 0.0)
+            .with_sky_kind(sky)
+            .with_lightning_flash(flash);
+        let base = LightmapInputs {
+            sky_darken: lightmap_sky_darken(
+                frame.celestial_angle(),
+                frame.rain_level(),
+                frame.lightning_flash(),
+            ),
+            sunrise: frame.sunrise_band(),
+            lightning: frame.lightning_flash() > 0.0,
+            ambient_adjustment: true,
+            ..Default::default()
+        };
+        for inputs in [
+            base,
+            LightmapInputs {
+                night_vision: 1.0,
+                brightness: 0.5,
+                ..base
+            },
+            LightmapInputs {
+                brightness: 0.85,
+                darkness: 0.35,
+                darkness_pulse: 0.2,
+                ..base
+            },
+        ] {
+            let table = inputs.build();
+            let view = gpu.lightmap(bytemuck::cast_slice(&table));
+            let pixels = gpu.render(
+                &source,
+                "probe_vertex",
+                &[Draw {
+                    fragment: "probe_fragment",
+                    vertices: 0..3,
+                    bindings: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    }],
+                    blend: None,
+                    write_depth: false,
+                }],
+            );
+            for (index, entry) in table.iter().enumerate() {
+                let levels = [(index & 15) as f32, (index >> 4) as f32];
+                assert_eq!(
+                    pixels[4 * index..4 * index + 4],
+                    entry.map(|value| (value * 255.0).floor() as u8),
+                    "{sky:?}, {levels:?} center"
+                );
+                for row in 1..18 {
+                    let expected = if row == 1 {
+                        filtered_sample(&table, levels.map(|level| (level - 0.5).max(0.0)))
+                    } else {
+                        let offset = [((row - 2) % 4) as f32 * 0.25, ((row - 2) / 4) as f32 * 0.25];
+                        native_sample(&table, [levels[0] + offset[0], levels[1] + offset[1]])
+                    };
+                    let start = (row * gpu_snapshot::SNAPSHOT_SIDE as usize + index) * 4;
+                    // Hardware may round between the two filter axes before attachment conversion.
+                    for (actual, channel) in pixels[start..start + 3].iter().zip(expected) {
+                        assert!(
+                            actual.abs_diff((channel * 255.0).round() as u8) <= 1,
+                            "{sky:?}, {levels:?}, row {row}: {actual} vs {}",
+                            channel * 255.0
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn terrain_fragments_sample_interpolated_levels_not_interpolated_light_rgb() {
     let Some(gpu) = Gpu::for_fixture("terrain light coordinate witness") else {
@@ -54,6 +216,7 @@ fn terrain_fragments_sample_interpolated_levels_not_interpolated_light_rgb() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     gpu.queue.write_texture(
@@ -173,7 +336,7 @@ fn terrain_fragments_sample_interpolated_levels_not_interpolated_light_rgb() {
                 },
                 wgpu::BindGroupEntry {
                     binding: 27,
-                    resource: lightmap.as_entire_binding(),
+                    resource: wgpu::BindingResource::TextureView(&lightmap),
                 },
             ];
             if kind == "model" {

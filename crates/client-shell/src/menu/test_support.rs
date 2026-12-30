@@ -30,12 +30,19 @@ pub fn hold_settings_slider(menu: &mut MenuRuntime, held: bool) {
             option: launcher::menu::settings_options::SettingId::MaxFramerate.index() as u16,
             fraction: 0.5,
             mouse_input: false,
+            captured_track: None,
         });
 }
 
 /// Reports the menu's local-world lifecycle flags to session fixtures.
 pub fn local_world_state(menu: &MenuRuntime) -> (bool, bool) {
     (menu.play.local_world_active, menu.play.local_world_joined)
+}
+
+/// Plays the local world `id`, or none, without opening one.
+pub fn set_playing_local_world(menu: &mut MenuRuntime, id: Option<&str>) {
+    menu.play.local_world_active = id.is_some();
+    menu.worlds.local_ui.world_id = id.map(str::to_owned);
 }
 
 /// Rebinds a physical control in an isolated input fixture.

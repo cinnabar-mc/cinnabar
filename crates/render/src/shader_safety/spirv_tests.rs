@@ -30,15 +30,16 @@ fn terrain_spirv_validates_with_mobile_runtime_checks() {
             )
             .validate(&module)
             .unwrap();
-            for (version, environment) in [
-                ((1, 0), "vulkan1.0"),
-                ((1, 3), "vulkan1.1"),
-                ((1, 5), "vulkan1.2"),
-                ((1, 6), "vulkan1.3"),
+            for (version, environment, adreno) in [
+                ((1, 0), "vulkan1.0", false),
+                ((1, 3), "vulkan1.1", false),
+                ((1, 3), "vulkan1.1", true),
+                ((1, 5), "vulkan1.2", false),
+                ((1, 6), "vulkan1.3", false),
             ] {
                 for debug in [false, true] {
-                    let mut flags = naga::back::spv::WriterFlags::LABEL_VARYINGS
-                        | naga::back::spv::WriterFlags::FORCE_POINT_SIZE;
+                    let mut flags = naga::back::spv::WriterFlags::FORCE_POINT_SIZE;
+                    flags.set(naga::back::spv::WriterFlags::LABEL_VARYINGS, !adreno);
                     flags.set(naga::back::spv::WriterFlags::DEBUG, debug);
                     let options = naga::back::spv::Options {
                         lang_version: version,
@@ -60,11 +61,14 @@ fn terrain_spirv_validates_with_mobile_runtime_checks() {
                             naga::back::spv::write_vec(&module, &info, &options, Some(&pipeline))
                                 .unwrap();
                         assert_logical_allocations(&words);
+                        if adreno && entry.stage == naga::ShaderStage::Vertex {
+                            assert_direct_biome_access(&words);
+                        }
                         if !available {
                             continue;
                         }
                         let label = format!(
-                            "{name}-{}-{}-{debug}-{}",
+                            "{name}-{}-{}-{adreno}-{debug}-{}",
                             definitions.join("_"),
                             environment,
                             entry.name
@@ -177,6 +181,48 @@ fn holds_bool(module: &naga::Module, ty: naga::Handle<naga::Type>) -> bool {
     }
 }
 
+/// Skips the five-word SPIR-V header and rejects truncated instructions.
+fn instructions(words: &[u32]) -> impl Iterator<Item = &[u32]> {
+    let mut rest = &words[5..];
+    std::iter::from_fn(move || {
+        let count = (*rest.first()? >> 16) as usize;
+        assert!(count > 0 && count <= rest.len(), "invalid SPIR-V framing");
+        let (instruction, next) = rest.split_at(count);
+        rest = next;
+        Some(instruction)
+    })
+}
+
+/// Adreno should see a single access chain from the biome block to each word.
+fn assert_direct_biome_access(words: &[u32]) {
+    use spirv::{Decoration, Op};
+    let mut group_zero = BTreeSet::new();
+    let mut binding_seven = BTreeSet::new();
+    let mut reads = 0;
+    for instruction in instructions(words) {
+        match Op::from_u32(instruction[0] & 0xffff) {
+            Some(Op::Decorate) => {
+                if instruction[2] == Decoration::DescriptorSet as u32 && instruction[3] == 0 {
+                    group_zero.insert(instruction[1]);
+                }
+                if instruction[2] == Decoration::Binding as u32 && instruction[3] == 7 {
+                    binding_seven.insert(instruction[1]);
+                }
+            }
+            Some(Op::AccessChain | Op::InBoundsAccessChain)
+                if group_zero.contains(&instruction[3])
+                    && binding_seven.contains(&instruction[3]) =>
+            {
+                // Both the block member and the word index belong in this instruction.
+                assert_eq!(instruction.len(), 6, "intermediate biome array pointer");
+                reads += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(reads > 0, "vertex program must exercise biome reads");
+}
+
 /// Enforces Vulkan's allocation-layout rule independently of the installed validator version.
 fn assert_logical_allocations(words: &[u32]) {
     use spirv::{Decoration, Op, StorageClass};
@@ -187,14 +233,7 @@ fn assert_logical_allocations(words: &[u32]) {
     let mut pointers = BTreeMap::new();
     let mut decorated = BTreeSet::new();
     let mut variables = Vec::new();
-    let mut offset = 5;
-    while offset < words.len() {
-        let count = (words[offset] >> 16) as usize;
-        assert!(
-            count > 0 && count <= words.len() - offset,
-            "invalid SPIR-V framing"
-        );
-        let instruction = &words[offset..offset + count];
+    for instruction in instructions(words) {
         match instruction[0] & 0xffff {
             op if op == Op::TypeArray as u32 => {
                 children.insert(instruction[1], vec![instruction[2]]);
@@ -229,7 +268,6 @@ fn assert_logical_allocations(words: &[u32]) {
             }
             _ => {}
         }
-        offset += count;
     }
     for pointer in variables {
         let mut pending = vec![pointers[&pointer]];

@@ -38,7 +38,7 @@ fn render_frames(load: Load, feedback: bool) -> Vec<Frame> {
         pacer.handoff(&mut world, &mut World::new(), &mut |_, _| {
             clock.advance_to(rendered);
             let start = clock.now();
-            pacer.render_started();
+            pacer.render_started(None);
             assert_eq!(pacer.rendering_frame(), index as u64 + 1);
             let settled = frames
                 .iter()
@@ -100,26 +100,63 @@ fn gpu_bound_frames_sample_input_after_the_queue_drains() {
     }
 }
 
-/// A CPU-bound client gains nothing from waiting, even right after the display held a frame.
+/// A CPU-bound client gains nothing from waiting, even right after the display held a frame or
+/// with a GPU that barely keeps up.
 #[test]
 fn cpu_bound_frames_never_wait_for_the_gpu_model() {
     let stalled = 64;
-    let load = Load {
-        main: ms(2.84),
-        render: ms(0.87),
-        gpu: ms(0.73),
-        stall: Some((stalled, ms(14.57))),
-    };
-    let frames = render_frames(load, true);
-    let mut slower = Vec::new();
-    for (index, pair) in frames.windows(2).enumerate() {
-        if pair[1].sampled - pair[0].sampled != load.main {
-            slower.push(index);
+    let stall = Some((stalled, ms(14.57)));
+    for load in [
+        Load {
+            main: ms(2.84),
+            render: ms(0.87),
+            gpu: ms(0.73),
+            stall,
+        },
+        Load {
+            main: ms(3.0),
+            render: ms(0.5),
+            gpu: ms(2.9),
+            stall,
+        },
+    ] {
+        let frames = render_frames(load, true);
+        let mut slower = Vec::new();
+        for (index, pair) in frames.windows(2).enumerate() {
+            if pair[1].sampled - pair[0].sampled != load.main {
+                slower.push(index);
+            }
         }
+        assert_eq!(
+            slower,
+            [stalled + 1],
+            "only the update blocked by the held frame is longer, GPU {:?}",
+            load.gpu
+        );
     }
-    assert_eq!(
-        slower,
-        [stalled + 1],
-        "only the update blocked by the held frame is longer"
+}
+
+/// A capped client has time to spare, so its waits still follow the GPU queue.
+#[test]
+fn only_an_uncapped_client_ignores_a_gpu_that_keeps_up() {
+    let clock = FakeClock::new();
+    let pacer = InputPacer::new(clock.clone(), true);
+    let mut state = pacer.state();
+    for frame in 1..=HISTORY as u64 {
+        state.model.main.record(ms(3.0));
+        state.model.render_work.record(ms(0.5));
+        let id = state.gpu.submit(frame, clock.base);
+        state.gpu.complete(id, clock.base, ms(2.9));
+    }
+    let queued = HISTORY as u64 + 1;
+    state.gpu.submit(queued, clock.base);
+    assert_eq!(state.gpu_ready(queued + 1, clock.base), None);
+    state.cadence = Some(Cadence::new(FrameRate::from_hz(240).unwrap(), 0));
+    assert!(state.gpu_ready(queued + 1, clock.base).is_some());
+    state.cadence = None;
+    state.gpu.submit(queued + 1, clock.base);
+    assert!(
+        state.gpu_ready(queued + 2, clock.base).is_some(),
+        "a queue two frames deep is backpressure, not a spare GPU"
     );
 }

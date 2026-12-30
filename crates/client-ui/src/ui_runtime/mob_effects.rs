@@ -29,9 +29,7 @@ impl UiRuntime {
         self.session.mob_effect_screen.close();
     }
 
-    /// The binding's press: closes an open screen, else opens it as
-    /// `ClientInputCallbacks::handleMobEffectsButtonPress` does, only while the local player
-    /// has an active effect. Returns whether the screen is open afterwards.
+    /// Returns whether the screen is open after the press. Opening it requires an active effect.
     pub fn toggle_mob_effect_screen(&mut self, now_millis: u64) -> bool {
         self.session.mob_effect_screen.open =
             !self.session.mob_effect_screen.open && !self.mob_effect_entries(now_millis).is_empty();

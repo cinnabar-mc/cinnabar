@@ -148,24 +148,65 @@ fn append(
         return;
     }
     let page = images.pages.len() as u16;
-    let mut pixels = vec![0; bytes];
+    let mut pixels: Arc<[u8]> = std::iter::repeat_n(0, bytes).collect();
+    let stride = width as usize * 4;
+    let band = stride * (VIEW_SIZE[1] + GUTTER) as usize;
+    let rows = VIEWS.len().div_ceil(COLUMNS);
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(rows);
+    let chunk_rows = rows.div_ceil(workers);
+    let sources = VIEWS.map(|view| match view.set {
+        PanoramaSet::Primary => bright,
+        PanoramaSet::Alternate => dungeon,
+    });
+    let draw = |first: usize, chunk: &mut [u8]| {
+        for (row, dest) in chunk.chunks_mut(band).enumerate() {
+            let start = (first + row) * COLUMNS;
+            for (column, (view, faces)) in VIEWS[start..]
+                .iter()
+                .zip(&sources[start..])
+                .take(COLUMNS)
+                .enumerate()
+            {
+                if let Some(faces) = faces {
+                    let offset = column * (VIEW_SIZE[0] + GUTTER) as usize * 4;
+                    let pixels = view.render(faces);
+                    let rows = pixels.as_chunks::<{ VIEW_SIZE[0] as usize * 4 }>().0;
+                    for (y, row) in rows.iter().enumerate() {
+                        let start = offset + y * stride;
+                        dest[start..start + row.len()].copy_from_slice(row);
+                    }
+                }
+            }
+        }
+    };
+    if !std::thread::scope(|scope| {
+        let mut chunks = Arc::get_mut(&mut pixels)
+            .unwrap()
+            .chunks_mut(chunk_rows * band);
+        let first = chunks.next().unwrap();
+        for (i, chunk) in chunks.enumerate() {
+            if std::thread::Builder::new()
+                .spawn_scoped(scope, move || draw((i + 1) * chunk_rows, chunk))
+                .is_err()
+            {
+                return false;
+            }
+        }
+        draw(0, first);
+        true
+    }) {
+        // All started workers have joined. Repaint serially if the OS denied a thread.
+        draw(0, Arc::get_mut(&mut pixels).unwrap());
+    }
     let sprites = Arc::make_mut(&mut images.sprites);
     for (index, view) in VIEWS.iter().enumerate() {
-        let Some(faces) = (match view.set {
-            PanoramaSet::Primary => bright,
-            PanoramaSet::Alternate => dungeon,
-        }) else {
+        if sources[index].is_none() {
             continue;
-        };
-        let rendered = view.render(faces);
+        }
         let x = (index % COLUMNS) as u32 * (VIEW_SIZE[0] + GUTTER);
         let y = (index / COLUMNS) as u32 * (VIEW_SIZE[1] + GUTTER);
-        for row in 0..VIEW_SIZE[1] as usize {
-            let src = row * VIEW_SIZE[0] as usize * 4;
-            let dest = ((y as usize + row) * width as usize + x as usize) * 4;
-            pixels[dest..dest + VIEW_SIZE[0] as usize * 4]
-                .copy_from_slice(&rendered[src..src + VIEW_SIZE[0] as usize * 4]);
-        }
         sprites.insert(
             view.key.into(),
             OreUiSprite {
@@ -181,7 +222,7 @@ fn append(
     }
     images.pages.push(OreUiPage {
         dimensions: [width, height],
-        pixels: pixels.into(),
+        pixels,
     });
 }
 

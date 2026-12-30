@@ -29,9 +29,13 @@ pub(crate) fn publish_ui_runtime(
         (presentation.is_changed(), UiRebuildCause::Presentation),
     ] {
         if changed {
-            inputs_changed.0.insert(cause);
+            inputs_changed.causes.insert(cause);
         }
     }
+    // A skipped or failed capture must not acknowledge another writer's replacement scene.
+    inputs_changed.tags_replaced |= nametag_scene
+        .as_ref()
+        .is_none_or(|scene| scene.is_changed());
     let Some(prepared) = prepared.0.take() else {
         return;
     };
@@ -48,7 +52,7 @@ pub(crate) fn publish_ui_runtime(
         runtime.bypass_change_detection(),
         presentation,
         prepared,
-        inputs_changed.0,
+        inputs_changed.causes,
     );
     drop(build_timer);
     let built = match built {
@@ -59,7 +63,7 @@ pub(crate) fn publish_ui_runtime(
             return;
         }
     };
-    inputs_changed.0 = UiRebuildCauses::default();
+    inputs_changed.causes = UiRebuildCauses::default();
     if let (Some(profiler), Some(publication)) =
         (profiler.as_deref(), presentation.last_publication())
     {
@@ -69,10 +73,13 @@ pub(crate) fn publish_ui_runtime(
         let _timer = time(render_scene::RuntimeStage::UiNametags);
         // Writing only a changed scene keeps the resource unchanged, so render extraction
         // and upload skip identical labels.
-        let next = presentation.nametag_scene();
-        if **scene != next {
+        let revision = (!inputs_changed.tags_replaced).then_some(scene.atlas_revision);
+        if let Some(next) = presentation.nametag_scene_if_changed(revision)
+            && **scene != next
+        {
             *scene = next.into();
         }
+        inputs_changed.tags_replaced = false;
     }
     let Some(input) = built else {
         // The published frame repeats; the hand still binds this frame's capture to it.
@@ -97,7 +104,7 @@ pub(crate) fn publish_ui_runtime(
     // Republishing the accepted frame leaves the resource unchanged, so render extraction skips
     // its clone; any accepted or rejected publication changes the revision or input.
     let published = (scene.revision, scene.input.as_ref().map(Arc::as_ptr));
-    let result = scene.bypass_change_detection().publish(input, &stats);
+    let result = presentation.publish_frame(scene.bypass_change_detection(), input, &stats);
     if published != (scene.revision, scene.input.as_ref().map(Arc::as_ptr)) {
         scene.set_changed();
     }
@@ -120,7 +127,10 @@ pub(crate) fn publish_ui_runtime(
 
 /// The revisioned inputs of the UI frame that changed since the last build saw them.
 #[derive(Default)]
-pub(crate) struct InputsChanged(UiRebuildCauses);
+pub(crate) struct InputsChanged {
+    causes: UiRebuildCauses,
+    tags_replaced: bool,
+}
 
 #[cfg(test)]
 mod tests {
@@ -150,6 +160,12 @@ mod tests {
 
     /// Publishes a captured frame through the same system that drives a connected session.
     fn publish(world: &mut World, size: [u32; 2]) {
+        capture(world, size, 0);
+        world.run_system_once(publish_ui_runtime).unwrap();
+    }
+
+    /// Supplies a frame without animated preview or hands.
+    fn capture(world: &mut World, size: [u32; 2], now_millis: u64) {
         let inventory = world
             .resource::<UiRuntimeResource>()
             .capture_presentation_inventory(world.resource::<client_state::PlayerRuntime>());
@@ -163,16 +179,55 @@ mod tests {
                 hands: false,
             },
             item_icons: (None, None),
-            now_millis: 0,
+            now_millis,
             physical_size: size,
             dpi_scale: DpiScale::new(1.0).unwrap(),
         });
-        world.run_system_once(publish_ui_runtime).unwrap();
     }
 
     /// The session's recorded fatal error, if publication ended it.
     fn fatal_error(world: &World) -> &Option<String> {
         &world.resource::<session_world::FatalError>().0
+    }
+
+    #[test]
+    fn settled_menu_artwork_allows_publication_to_repeat() {
+        use client_ui::ui_runtime::presentation::FrameReuse;
+        use render_model::UiPublication;
+
+        let mut world = world();
+        {
+            let mut presentation = world.resource_mut::<UiPresentationResource>();
+            presentation.startup_mut().release(1);
+            presentation.set_frame_reuse(FrameReuse::Skip);
+        }
+        let mut view = launcher::menu::MenuView::new(true, "Fixture".into());
+        let mut now = 0;
+        let mut frame = |world: &mut World, view: &launcher::menu::MenuView| {
+            world.increment_change_tick();
+            client_shell::ui_resources::update(
+                &mut world.resource_mut::<UiPresentationResource>(),
+                |presentation| menu_icons::sync_view(presentation, Some(view.clone())),
+            );
+            capture(world, [1280, 720], now);
+            now += 16;
+            world.run_system_cached(publish_ui_runtime).unwrap();
+            world
+                .resource::<UiPresentationResource>()
+                .last_publication()
+        };
+        assert!(matches!(
+            frame(&mut world, &view),
+            Some(UiPublication::Built(_))
+        ));
+        test_time::eventually("settled menu repeats", || {
+            frame(&mut world, &view) == Some(UiPublication::Repeated)
+        });
+        view.screen = launcher::menu::MenuScreen::Settings;
+        assert!(matches!(
+            frame(&mut world, &view),
+            Some(UiPublication::Built(_))
+        ));
     }
 
     /// A warm, unchanged frame republishes nothing, so render extraction does not clone the scene.
@@ -221,6 +276,25 @@ mod tests {
         publish(&mut world, [1280, 720]);
         let republished = published(&world);
         assert!(republished.0 != first.0 && republished.1 == first.1);
+    }
+
+    #[test]
+    fn replaced_labels_are_restored_after_a_frame_without_capture() {
+        use render_scene::NametagSceneResource;
+        let mut world = world();
+        world.init_resource::<NametagSceneResource>();
+        capture(&mut world, [1280, 720], 0);
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        world.increment_change_tick();
+        let mut stale = (**world.resource::<NametagSceneResource>()).clone();
+        assert!(stale.records.is_empty());
+        stale.records.push(Default::default());
+        world.insert_resource(NametagSceneResource::from(stale));
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        world.increment_change_tick();
+        capture(&mut world, [1280, 720], 1);
+        world.run_system_cached(publish_ui_runtime).unwrap();
+        assert!(world.resource::<NametagSceneResource>().records.is_empty());
     }
 
     #[test]

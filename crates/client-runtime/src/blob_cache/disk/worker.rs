@@ -1,7 +1,7 @@
 use super::*;
 use anyhow::Result;
 use database::Store;
-use std::time::Instant;
+use std::{sync::mpsc, time::Instant};
 
 /// Owns all filesystem work and converts a terminal storage failure into memory-only operation.
 pub(super) fn run(
@@ -17,6 +17,7 @@ pub(super) fn run(
         mailbox.failed = true;
         mailbox.keys.clear();
         mailbox.writes.clear();
+        mailbox.write_order.clear();
         mailbox.touches.clear();
         mailbox.reads.clear();
         mailbox.queued_bytes = 0;
@@ -33,15 +34,9 @@ fn service(
     shared: &Shared,
 ) -> Result<()> {
     let mut store = Store::open(path, cap)?;
-    let mut warm = store
-        .index
-        .iter()
-        .map(|(&hash, entry)| (entry.stamp, hash, entry.bytes))
-        .collect::<Vec<_>>();
-    warm.sort_unstable();
     {
         let mut mailbox = shared.mailbox.lock().unwrap_or_else(|e| e.into_inner());
-        let previous = warm.last().map_or(0, |entry| entry.0);
+        let previous = store.ages.last().map_or(0, |entry| entry.0);
         mailbox.clock = mailbox.clock.saturating_add(previous);
         for (_, stamp) in mailbox.writes.values_mut() {
             *stamp = stamp.saturating_add(previous)
@@ -54,34 +49,42 @@ fn service(
     }
     let mut warm_bytes = 0u64;
     let mut selected = Vec::new();
-    for entry in warm.into_iter().rev() {
+    for &(_, hash) in store.ages.iter().rev() {
         if selected.len() >= protocol::MAX_CLIENT_BLOB_CACHE_ENTRIES / 2 {
             break;
         }
-        if warm_bytes.saturating_add(entry.2) <= limits.trim_floor_bytes as u64 {
-            warm_bytes += entry.2;
-            selected.push(entry);
+        let bytes = store.index[&hash].bytes;
+        if warm_bytes.saturating_add(bytes) <= limits.trim_floor_bytes as u64 {
+            warm_bytes += bytes;
+            selected.push(hash);
         }
     }
+    let reader = ReadAhead::start();
     let mut last_flush = Instant::now();
+    let mut last_sync = last_flush;
+    let mut deferred = false;
     // Admit older selected bodies first, so the memory LRU retains the newest bodies longest.
     // Once a join starts demand reads, stop warming to avoid evicting its requested working set.
-    while let Some((_, hash, _)) = selected.pop() {
-        if service_reads(&mut store, cache, shared)? {
-            break;
-        }
-        load(&mut store, cache, shared, hash)?;
-        if shared
-            .mailbox
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .stopping
-        {
-            break;
+    if !selected.is_empty() {
+        let batch = store.read_batch()?;
+        while let Some(hash) = selected.pop() {
+            if service_reads(&mut store, cache, shared, reader.as_ref())? {
+                break;
+            }
+            let payload = store.read_in(&batch, hash)?;
+            admit(&mut store, cache, shared, hash, payload)?;
+            if shared
+                .mailbox
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .stopping
+            {
+                break;
+            }
         }
     }
     loop {
-        service_reads(&mut store, cache, shared)?;
+        service_reads(&mut store, cache, shared, reader.as_ref())?;
         let (writes, touches, stopping) = {
             let mut mailbox = shared.mailbox.lock().unwrap_or_else(|e| e.into_inner());
             let due = last_flush.elapsed() >= FLUSH_INTERVAL
@@ -100,21 +103,36 @@ fn service(
                     .unwrap_or_else(|e| e.into_inner());
                 continue;
             }
-            mailbox.queued_bytes = 0;
+            // Some bodies arrived before the startup index or the previous commit was visible.
+            let mut writes = mailbox.take_writes();
+            writes.retain(|hash, (_, stamp)| {
+                if !mailbox.keys.contains(hash) {
+                    return true;
+                }
+                let age = mailbox.touches.entry(*hash).or_default();
+                *age = (*age).max(*stamp);
+                false
+            });
             (
-                std::mem::take(&mut mailbox.writes),
+                writes,
                 std::mem::take(&mut mailbox.touches),
                 mailbox.stopping,
             )
         };
-        if !writes.is_empty() || !touches.is_empty() {
+        let checkpoint = stopping || last_sync.elapsed() >= FLUSH_INTERVAL;
+        if !writes.is_empty() || !touches.is_empty() || (deferred && checkpoint) {
             let written = writes.keys().copied().collect::<Vec<_>>();
-            let evicted = store.flush(writes, touches)?;
+            let evicted = if checkpoint {
+                last_sync = Instant::now();
+                deferred = false;
+                store.flush(writes, touches)?
+            } else {
+                deferred = true;
+                store.commit_batch(writes, touches, redb::Durability::None)?
+            };
             // Access-only batches neither scan the index nor compact blob pages.
             if !written.is_empty() {
-                if std::fs::metadata(path)?.len() > cap / 2 {
-                    store.compact()?
-                }
+                store.compact_if_needed(path)?;
                 let mut mailbox = shared.mailbox.lock().unwrap_or_else(|e| e.into_inner());
                 for hash in evicted {
                     mailbox.keys.remove(&hash);
@@ -133,40 +151,126 @@ fn service(
     }
 }
 
+/// One speculative body per database. The owner still verifies and admits in request order.
+struct ReadAhead {
+    requests: mpsc::SyncSender<Option<ReadJob>>,
+    answers: mpsc::Receiver<Result<Option<Arc<[u8]>>>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+struct ReadJob {
+    batch: Arc<database::ReadBatch>,
+    hash: u64,
+    bytes: u64,
+}
+
+impl Drop for ReadAhead {
+    fn drop(&mut self) {
+        let _ = self.requests.send(None);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl ReadAhead {
+    /// A missing helper leaves demand reads on the existing disk worker.
+    fn start() -> Option<Self> {
+        let (requests, inbox) = mpsc::sync_channel::<Option<ReadJob>>(1);
+        let (outbox, answers) = mpsc::sync_channel(1);
+        let worker = std::thread::Builder::new()
+            .name("blob-read-ahead".into())
+            .spawn(move || {
+                while let Ok(Some(job)) = inbox.recv() {
+                    let body = Store::read_indexed(&job.batch, job.hash, job.bytes);
+                    drop(job);
+                    if outbox.send(body).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            requests,
+            answers,
+            worker: Some(worker),
+        })
+    }
+}
+
 /// Drains a bounded read batch without holding the mailbox or protocol cache lock during I/O.
-fn service_reads(store: &mut Store, cache: &WeakClientBlobCache, shared: &Shared) -> Result<bool> {
+fn service_reads(
+    store: &mut Store,
+    cache: &WeakClientBlobCache,
+    shared: &Shared,
+    reader: Option<&ReadAhead>,
+) -> Result<bool> {
     let requests = {
         let mut mailbox = shared.mailbox.lock().unwrap_or_else(|e| e.into_inner());
         mailbox.read_hashes = 0;
         std::mem::take(&mut mailbox.reads)
     };
-    let serviced = !requests.is_empty();
-    for request in requests {
-        service_request(request, |hash| load(store, cache, shared, hash))?;
+    if requests.is_empty() {
+        return Ok(false);
     }
-    Ok(serviced)
+    let batch = Arc::new(store.read_batch()?);
+    for request in requests {
+        let mut prefetched = None;
+        service_request(request, |hash, next| {
+            let payload = if let Some(payload) = prefetched.take() {
+                payload
+            } else if let (Some(reader), Some(next)) = (reader, next)
+                && let Some(entry) = store.index.get(&next)
+                && entry.bytes + store.index.get(&hash).map_or(0, |entry| entry.bytes)
+                    <= MAX_QUEUED_BYTES as u64
+                && reader
+                    .requests
+                    .send(Some(ReadJob {
+                        batch: Arc::clone(&batch),
+                        hash: next,
+                        bytes: entry.bytes,
+                    }))
+                    .is_ok()
+            {
+                let body = store.read_in(&batch, hash)?;
+                let admitted = admit(store, cache, shared, hash, body)?;
+                // Drain even on expiry so a subsequent request cannot receive this answer.
+                prefetched = Some(reader.answers.recv()?);
+                return Ok(admitted);
+            } else {
+                store.read_in(&batch, hash)
+            };
+            admit(store, cache, shared, hash, payload?)
+        })?;
+    }
+    Ok(true)
 }
 
 /// Stops a request between loads when its caller no longer waits for the prefetched bodies.
-fn service_request(request: ReadRequest, mut load: impl FnMut(u64) -> Result<bool>) -> Result<()> {
-    for hash in request.hashes {
+fn service_request(
+    request: ReadRequest,
+    mut load: impl FnMut(u64, Option<u64>) -> Result<bool>,
+) -> Result<()> {
+    let mut hashes = request.hashes.into_iter().peekable();
+    while let Some(hash) = hashes.next() {
         if request.done.is_closed() {
             break;
         }
-        load(hash)?;
+        load(hash, hashes.peek().copied())?;
     }
     let _ = request.done.send(());
     Ok(())
 }
 
 /// Validates before admitting a disk body and removes corrupt records without session errors.
-fn load(
+fn admit(
     store: &mut Store,
     cache: &WeakClientBlobCache,
     shared: &Shared,
     hash: u64,
+    payload: Option<Arc<[u8]>>,
 ) -> Result<bool> {
-    let Some(payload) = store.read(hash)? else {
+    let Some(payload) = payload else {
         store.remove(hash)?;
         shared
             .mailbox
@@ -196,6 +300,40 @@ fn load(
 mod tests {
     use super::*;
 
+    #[test]
+    fn consecutive_requests_share_one_snapshot_and_validate_each_body() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store =
+            Store::open(&temp.path().join("blobs.redb"), CLIENT_BLOB_DISK_CAP_BYTES).unwrap();
+        let cache = ClientBlobCache::default();
+        let shared = Shared::default();
+        let hashes = [b"one", b"two", b"bad"].map(|bytes| protocol::client_blob_hash(bytes));
+        let writes = HashMap::from([
+            (hashes[0], (Arc::<[u8]>::from(*b"one"), 1)),
+            (hashes[1], (Arc::from(*b"two"), 2)),
+            (hashes[2], (Arc::from(*b"???"), 3)),
+        ]);
+        store.flush(writes, HashMap::new()).unwrap();
+        let mut waiting = Vec::new();
+        for hashes in [vec![hashes[0], hashes[2]], vec![hashes[1]]] {
+            let (done, receiver) = oneshot::channel();
+            shared
+                .mailbox
+                .lock()
+                .unwrap()
+                .reads
+                .push_back(ReadRequest { hashes, done });
+            waiting.push(receiver);
+        }
+        let reader = ReadAhead::start().unwrap();
+        assert!(service_reads(&mut store, &cache.downgrade(), &shared, Some(&reader)).unwrap());
+        assert!(!service_reads(&mut store, &cache.downgrade(), &shared, Some(&reader)).unwrap());
+        assert_eq!(store.read_batches.get(), 1);
+        assert!(waiting.iter_mut().all(|done| done.try_recv().is_ok()));
+        assert!(cache.contains(hashes[0]) && cache.contains(hashes[1]));
+        assert!(!cache.contains(hashes[2]) && !store.index.contains_key(&hashes[2]));
+    }
+
     /// Expiration during the first load prevents all remaining reads without relying on timing.
     #[test]
     fn blob_cache_prefetch_stops_when_request_expires_during_load() {
@@ -206,7 +344,8 @@ mod tests {
         };
         let mut receiver = Some(receiver);
         let mut loaded = Vec::new();
-        service_request(request, |hash| {
+        service_request(request, |hash, next| {
+            assert_eq!(next, Some(2));
             loaded.push(hash);
             drop(receiver.take());
             Ok(true)

@@ -1,18 +1,59 @@
-//! The original gem occupies a pinned atlas cell, independent of name churn.
+//! The original gem, the contributors' sparkle sheet and the unverified gem share a pinned atlas
+//! cell, independent of name churn.
 
 use std::sync::LazyLock;
 
 use super::*;
 
+use ui_screens::{
+    contributor_badge,
+    player_list::{Badge, CINNABAR_BADGE_PNG, UNVERIFIED_BADGE_PNG},
+};
+
+/// Squares in [`GEM`]: the two still gems around the contributors' sheet.
+const SQUARES: u32 = contributor_badge::FRAMES + 2;
+
+/// The plain gem, every frame of the contributors' badge, then the unverified gem, in one row of
+/// equal squares.
 static GEM: LazyLock<(u32, u32, Arc<[u8]>)> = LazyLock::new(|| {
-    let image = image::load_from_memory(ui_screens::player_list::CINNABAR_BADGE_PNG)
-        .expect("embedded Cinnabar gem is a valid PNG")
-        .into_rgba8();
-    (image.width(), image.height(), image.into_raw().into())
+    let images = [
+        CINNABAR_BADGE_PNG,
+        contributor_badge::CONTRIBUTOR_BADGE_PNG,
+        UNVERIFIED_BADGE_PNG,
+    ]
+    .map(|png| {
+        image::load_from_memory(png)
+            .expect("embedded Cinnabar badges are valid PNGs")
+            .into_rgba8()
+    });
+    let width = images.iter().map(image::RgbaImage::width).sum();
+    let mut row = image::RgbaImage::new(width, images[0].height());
+    let mut left = 0;
+    for image in &images {
+        image::imageops::replace(&mut row, image, left, 0);
+        left += i64::from(image.width());
+    }
+    (row.width(), row.height(), row.into_raw().into())
 });
 
+/// The atlas texels of `badge` in the pinned cell; a contributor's draws its `sparkle` frame.
+pub(in crate::ui_runtime::presentation) fn badge_cell(
+    line: AtlasLine,
+    badge: Badge,
+    sparkle: u32,
+) -> [u32; 4] {
+    let [x, y, width, height] = line.cell;
+    let side = width / SQUARES;
+    let index = match badge {
+        Badge::Gem => 0,
+        Badge::Contributor => 1 + contributor_badge::in_sheet(sparkle),
+        Badge::Unverified => SQUARES - 1,
+    };
+    [x + index * side, y, side, height]
+}
+
 impl NametagAtlas {
-    /// Reuses one pinned gem cell without decoding, allocating or publishing on cache hits.
+    /// Reuses the pinned badge cell without decoding, allocating or publishing on cache hits.
     pub(in crate::ui_runtime::presentation) fn badge(&mut self) -> Option<AtlasLine> {
         if let Some(cell) = self.cells.first().filter(|cell| cell.text.is_none()) {
             return Some(cell.line);

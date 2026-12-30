@@ -40,7 +40,7 @@ fn admitted_selection_and_samples_reject_invalid_names_and_overflow() {
     validate_frame(&frame).unwrap();
     state.controls.begin_frame();
     state.controls.frame = frame.clone();
-    for _ in 0..super::MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_IMPORT_WRITES {
         assert_eq!(
             state
                 .read_selected_controls(Selection {
@@ -69,4 +69,33 @@ fn admitted_selection_and_samples_reject_invalid_names_and_overflow() {
             .unwrap()
             .is_err()
     );
+}
+
+/// Mouse reservations share the keyboard grant, limits and callback lifetime.
+#[test]
+fn mouse_button_reservations_commit_together_and_clear_on_revoke() {
+    let mut state = State::new(Default::default(), "{}".into(), Default::default());
+    let keys = vec!["Mouse8".to_owned(), "MouseBack".to_owned()];
+    assert!(state.reserve_keys(keys.clone()).unwrap().is_err());
+    assert!(state.reserve_scroll(keys.clone()).unwrap().is_err());
+    state.grants.controls = true;
+    let overflow = vec![keys[0].clone(); mod_api::MAX_CONTROL_KEYS + 1];
+    assert!(state.reserve_keys(overflow.clone()).unwrap().is_err());
+    assert!(state.reserve_scroll(overflow).unwrap().is_err());
+    for success in [false, true] {
+        state.controls.begin_frame();
+        state.reserve_keys(keys.clone()).unwrap().unwrap();
+        state.reserve_scroll(keys.clone()).unwrap().unwrap();
+        assert!(state.controls.keys.is_empty() && state.controls.scroll_keys.is_empty());
+        if !success {
+            state.controls.rollback();
+        }
+        state.controls.commit();
+        assert_eq!(state.controls.keys.is_empty(), !success);
+        assert_eq!(state.controls.scroll_keys.is_empty(), !success);
+    }
+    assert_eq!(state.controls.keys, keys);
+    assert_eq!(state.controls.scroll_keys, keys);
+    state.controls.revoke();
+    assert!(state.controls.keys.is_empty() && state.controls.scroll_keys.is_empty());
 }

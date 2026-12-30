@@ -15,6 +15,7 @@ mod brush;
 mod classification;
 mod edible_planting;
 mod held_placement;
+mod offhand;
 mod repeat_clock;
 mod respawn_anchor;
 
@@ -201,6 +202,7 @@ fn frogspawn_rejects_unsupported_liquid_targets() {
             );
             let packets = use_packets(
                 (&observed, record.sequential_id),
+                None,
                 [0.5, 65.62, 0.5],
                 ItemUseTrigger::PlayerInput,
                 outcome,
@@ -265,17 +267,38 @@ fn local_use_decides_interaction_placement_or_nothing() {
     assert_eq!(place(&block, [2, 64, 0], 4, &grass), LocalUse::Place);
     assert_eq!(place(&block, [0, 64, 0], 4, &grass), LocalUse::Nothing);
     // Interactive blocks succeed unless sneaking with an item.
-    let chest = surroundings("minecraft:chest", "minecraft:air");
-    assert_eq!(place(&empty, [2, 63, 0], 1, &chest), LocalUse::Interact);
-    assert_eq!(place(&block, [2, 63, 0], 1, &chest), LocalUse::Interact);
-    let sneaking = UseSurroundings {
-        sneaking: true,
-        ..chest
-    };
-    assert_eq!(place(&block, [2, 63, 0], 1, &sneaking), LocalUse::Place);
-    assert_eq!(place(&empty, [2, 63, 0], 1, &sneaking), LocalUse::Interact);
+    for name in ["minecraft:chest", "minecraft:crafting_table"] {
+        let mut around = surroundings(name, "minecraft:air");
+        assert_eq!(place(&empty, [2, 63, 0], 1, &around), LocalUse::Interact);
+        assert_eq!(place(&block, [2, 63, 0], 1, &around), LocalUse::Interact);
+        around.sneaking = true;
+        assert_eq!(place(&block, [2, 63, 0], 1, &around), LocalUse::Place);
+        assert_eq!(place(&empty, [2, 63, 0], 1, &around), LocalUse::Interact);
+    }
     let iron = surroundings("minecraft:iron_door", "minecraft:air");
     assert_eq!(place(&empty, [2, 63, 0], 1, &iron), LocalUse::Nothing);
+}
+
+/// Four candles take no fifth from above, though the cell above them is free.
+#[test]
+fn a_full_set_of_candles_refuses_another_from_above() {
+    let candle = verified(network_item(2, 77));
+    let survival = GameModeCapabilities::for_mode(PlayerGameMode::Survival);
+    for (count, name, expected) in [
+        (3, "minecraft:candle", LocalUse::Nothing),
+        (2, "minecraft:candle", LocalUse::Place),
+        (3, "minecraft:red_candle", LocalUse::Place),
+    ] {
+        let around = UseSurroundings {
+            held: block_fact(name),
+            clicked_canonical_state: Some(format!(
+                r#"{{"candles":{{"type":"int","value":{count}}},"lit":{{"type":"byte","value":0}}}}"#
+            )),
+            ..surroundings("minecraft:candle", "minecraft:air")
+        };
+        let outcome = LocalUse::resolve(&candle, [2, 63, 0], 1, &around, &survival);
+        assert_eq!(outcome, expected, "{count} {name}");
+    }
 }
 
 /// A lectern is interactive and needs the open-containers ability, so a use press aimed at
@@ -361,6 +384,74 @@ fn interactive_blocks_take_the_use_press_even_when_their_use_fails() {
         block_fact("minecraft:stone"),
         false
     ));
+}
+
+#[test]
+fn held_pose_waits_for_the_press_and_respects_block_priority() {
+    let sword = verified(network_item(3, 0));
+    let caps = GameModeCapabilities::for_mode(PlayerGameMode::Survival);
+    let clock = clock(1_000, 0.0);
+    let mut runtime = BlockUseRuntime::default();
+    for (name, sneaking, suppressed) in [
+        ("minecraft:chest", false, true),
+        ("minecraft:chest", true, false),
+        ("minecraft:jukebox", false, true),
+        ("minecraft:stone", false, false),
+    ] {
+        runtime.forget_press_resolution();
+        assert!(runtime.observe_use(true, true, false, false));
+        assert!(runtime.suppresses_held_pose());
+        let mut around = surroundings(name, "minecraft:air");
+        around.sneaking = sneaking;
+        runtime.record(
+            ItemUseTrigger::PlayerInput,
+            clock.now,
+            1,
+            LocalUse::resolve(&sword, [2, 63, 0], 1, &around, &caps),
+            super::block_takes_use_press(around.clicked, sneaking),
+            clock,
+        );
+        runtime.clear_press();
+        runtime.admit_stop(true);
+        assert_eq!(
+            runtime.suppresses_held_pose(),
+            suppressed,
+            "{name}, sneaking={sneaking}"
+        );
+    }
+}
+
+#[test]
+fn a_repeat_interaction_suppresses_only_the_pose_until_the_next_press() {
+    use ItemUseTrigger::{PlayerInput, SimulationTick};
+    let mut runtime = BlockUseRuntime::default();
+    let authority = PositionAuthorityGeneration::new(1);
+    runtime.synchronize((SessionGeneration::new(1), authority));
+    let clock = clock(1_000, 0.0);
+    runtime.record(PlayerInput, clock.now, 1, LocalUse::Nothing, false, clock);
+    for (outcome, suppressed) in [
+        (LocalUse::Nothing, false),
+        (LocalUse::Interact, true),
+        (LocalUse::Nothing, true),
+    ] {
+        runtime.record(SimulationTick, clock.now, 2, outcome, false, clock);
+        assert_eq!(runtime.suppresses_held_pose(), suppressed);
+        assert!(!runtime.press_consumed());
+    }
+    runtime.clear();
+    assert!(runtime.suppresses_held_pose());
+    runtime.forget_press_resolution();
+    assert!(!runtime.suppresses_held_pose());
+    runtime.record(
+        SimulationTick,
+        clock.now,
+        3,
+        LocalUse::Interact,
+        true,
+        clock,
+    );
+    runtime.synchronize((SessionGeneration::new(2), authority));
+    assert!(!runtime.suppresses_held_pose());
 }
 
 #[test]
@@ -539,6 +630,7 @@ fn successful_uses_swing_before_their_always_sent_transaction() {
     let kinds = |local_use| {
         use_packets(
             (&observed, observed.target.runtime_id),
+            None,
             [0.5, 65.62, 0.5],
             ItemUseTrigger::PlayerInput,
             local_use,
@@ -563,6 +655,7 @@ fn successful_uses_swing_before_their_always_sent_transaction() {
     assert_eq!(kinds(LocalUse::Nothing), ["InventoryTransactionPacket"]);
     let guarded = use_packets(
         (&observed, observed.target.runtime_id),
+        None,
         [0.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::Place,
@@ -673,6 +766,7 @@ fn first_success_starts_before_swing_and_repeat_keeps_only_transaction() {
     let kinds = |start, trigger| {
         use_packets(
             (&observed, 9),
+            None,
             [2.5, 65.62, 0.5],
             trigger,
             LocalUse::Place,
@@ -700,6 +794,7 @@ fn first_success_starts_before_swing_and_repeat_keeps_only_transaction() {
     );
     let failed = use_packets(
         (&observed, 9),
+        None,
         [2.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::Nothing,
@@ -750,6 +845,7 @@ fn held_block_uses_repeat_for_any_hand() {
         crate::interaction_authority::FrozenBlockObservation::fixture([2, 63, 0], 3, empty);
     let packets = use_packets(
         (&observed, 9),
+        None,
         [2.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::Interact,
@@ -985,6 +1081,7 @@ fn an_actor_use_hands_the_press_on_only_when_the_held_item_may_be_used() {
             true
         ));
         assert_eq!(runtime.press_consumed(), consumed, "{outcome:?}");
+        assert_eq!(runtime.suppresses_held_pose(), consumed, "{outcome:?}");
         assert!(!runtime.press_pending());
         assert_eq!(
             runtime.interacted_at(1),

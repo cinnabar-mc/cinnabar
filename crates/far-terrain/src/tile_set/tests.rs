@@ -1,5 +1,5 @@
 use super::*;
-use crate::{MaterialId, Versioned};
+use crate::{MaterialId, SurfaceColumn, Versioned};
 
 /// Tiles built as they are dispatched, for the next update to collect.
 fn inline_tiles() -> FarTiles {
@@ -140,12 +140,11 @@ fn resumed_gathers_preserve_the_mesh() {
     let mut resolver = SurfaceResolver::new(&palette);
     let mut surface =
         |encoded: &EncodedSummary| resolver.column(&ColumnSummary::decode(&encoded.bytes).unwrap());
-    let decoded: Vec<_> = gather
+    let decoded = gather
         .columns
         .into_iter()
-        .map(|(pos, encoded)| (pos, surface(&encoded)))
-        .collect();
-    let resumed = mesh_tile(&TileGrid::build(key, &decoded));
+        .map(|(pos, encoded)| (pos, surface(&encoded)));
+    let resumed = mesh_tile(&TileGrid::reduce(key, decoded));
     let [x, z] = key.origin().map(|block| block / COLUMN_SIDE as i32);
     let side = key.width_blocks() / COLUMN_SIDE as i32;
     let expected: Vec<_> = (z - 1..=z + side)
@@ -378,12 +377,18 @@ fn partial_coarsening_keeps_all_children_drawn() {
                 ..Default::default()
             },
         );
-        tiles.accept_mesh(BuiltTile {
+        let revision = tiles.revision();
+        assert!(tiles.accept_mesh(BuiltTile {
             key: parent,
             token: 1,
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),
-        });
+        }));
         tiles.retire_covered();
+        assert_eq!(
+            tiles.revision(),
+            revision,
+            "a mesh behind its fallbacks draws nothing, empty={empty}"
+        );
 
         for column in parent.columns() {
             assert_eq!(
@@ -410,6 +415,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),
         });
         tiles.retire_covered();
+        assert!(tiles.revision() > revision);
         assert!(parent.columns().all(|column| tiles.ready(column)));
         if empty {
             assert!(tiles.drawn().is_empty());
@@ -782,4 +788,152 @@ fn empty_tiles_still_stop_at_the_gather_column_budget() {
         "expected budget-capped progress across empty tiles, settled {settled}/40"
     );
     assert!(tiles.gathering.is_some(), "paused mid-tile at the budget");
+}
+
+/// The tile decoder accepts the encoder's planes and rejects a stale content hash.
+#[test]
+fn tile_decode_checks_original_planes() {
+    let summary = flat();
+    let mut encoded = summary.encode();
+    assert_eq!(ColumnSummary::decode_verified(&encoded), Some(summary));
+    encoded.hash ^= 1;
+    assert_eq!(ColumnSummary::decode_verified(&encoded), None);
+}
+
+/// A new view with identical coverage preserves the published tile revision.
+#[test]
+fn unchanged_selection_keeps_revision() {
+    let mut tiles = inline_tiles();
+    let view = TileView {
+        centre: [8.0, 8.0],
+        near_blocks: 64.0,
+        settled_blocks: 64.0,
+        skip_blocks: 0.0,
+        far_blocks: 448.0,
+    };
+    tiles.set_view(view);
+    assert!(!tiles.selected.is_empty());
+    let before = tiles.revision();
+    tiles.set_view(TileView {
+        skip_blocks: 1.0,
+        ..view
+    });
+    assert_eq!(tiles.revision(), before);
+    tiles.set_view(TileView {
+        centre: [2048.0, 0.0],
+        ..view
+    });
+    assert!(tiles.revision() > before);
+}
+
+#[test]
+fn corner_changes_skip_the_diagonal_and_near_work_paces_builds() {
+    let (tx, rx) = unbounded();
+    let mut tiles =
+        FarTiles::new(MAX_TILE_BUILDS, move |job| tx.send(job).unwrap()).with_near_work(|| true);
+    let mut store = SummaryStore::new(usize::MAX);
+    for x in -1..=0 {
+        for z in -1..=0 {
+            let key = TileKey { level: 0, x, z };
+            tiles.selected.insert(key, Tile::default());
+            store.admit(key.columns().next().unwrap(), &flat());
+        }
+    }
+    tiles.mark_changed(&[ColumnPos::new(0, 0)]);
+    assert_eq!(tiles.selected.values().filter(|tile| tile.dirty).count(), 3);
+    assert!(
+        !tiles.selected[&TileKey {
+            level: 0,
+            x: -1,
+            z: -1
+        }]
+            .dirty
+    );
+    let now = Instant::now();
+    tiles.update(&mut store, now);
+    tiles.update(&mut store, now);
+    assert_eq!(rx.len(), 1);
+    tiles.near_work = || false;
+    tiles.update(&mut store, now);
+    assert_eq!(rx.len(), tiles.selected.len().min(MAX_TILE_BUILDS));
+}
+
+/// Edits leave the drawn tiles alone until they rebuild, and neither revision misses a change to
+/// the meshes or empty columns it stands for.
+#[test]
+fn revisions_change_with_the_sets_they_stand_for() {
+    let view = |x: f32| TileView {
+        centre: [x, 8.0],
+        near_blocks: 32.0,
+        settled_blocks: 32.0,
+        skip_blocks: 0.0,
+        far_blocks: 160.0,
+    };
+    let sets = |tiles: &FarTiles| {
+        (
+            tiles
+                .drawn()
+                .iter()
+                .map(|mesh| mesh.revision)
+                .collect::<Vec<_>>(),
+            tiles
+                .empty_columns()
+                .collect::<std::collections::BTreeSet<_>>(),
+        )
+    };
+    let mut seed = 0x9e37_79b9_u32;
+    let mut next = |bound: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 8) % bound
+    };
+    let mut tiles = inline_tiles();
+    let mut store = SummaryStore::new(usize::MAX);
+    let mut now = Instant::now();
+    tiles.set_view(view(8.0));
+    let (mut edits, mut redrawn, mut proven) = (0, 0, 0);
+    for step in 0..600 {
+        let before = (tiles.revision(), tiles.empty_revision(), sets(&tiles));
+        let action = next(8);
+        match action {
+            0..=2 => {
+                let column = ColumnPos::new(next(20) as i32 - 10, next(20) as i32 - 10);
+                let summary = if next(3) == 0 {
+                    flat()
+                } else {
+                    ColumnSummary::default()
+                };
+                store.admit(column, &summary);
+                tiles.mark_changed(&store.take_changed());
+                assert_eq!(tiles.revision(), before.0, "step {step}: an edit drew");
+                edits += 1;
+            }
+            3 if next(6) == 0 => tiles.set_view(view(8.0 + 16.0 * next(4) as f32)),
+            4 if next(12) == 0 => {
+                let ground = MaterialId::from_network_hash(next(4));
+                tiles.set_palette(&SurfacePalette::fixed([(ground, [90; 3])]));
+                assert_eq!(tiles.revision(), before.0, "step {step}: a palette drew");
+            }
+            _ => {
+                now += TILE_REBUILD_INTERVAL;
+                let finished = tiles.update(&mut store, now);
+                assert!(finished || tiles.revision() == before.0, "step {step}");
+            }
+        }
+        let after = sets(&tiles);
+        if after.0 != before.2.0 {
+            assert_ne!(tiles.revision(), before.0, "step {step}, action {action}");
+            redrawn += 1;
+        }
+        if after.1 != before.2.1 {
+            assert_ne!(
+                tiles.empty_revision(),
+                before.1,
+                "step {step}, action {action}"
+            );
+            proven += 1;
+        }
+    }
+    assert!(edits > 100 && redrawn > 20 && proven > 20);
 }

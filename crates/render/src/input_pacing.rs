@@ -4,10 +4,14 @@ use bevy::prelude::IntoScheduleConfigs;
 mod frame_time;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod gpu;
+mod reflex;
 mod wait;
+
+pub use reflex::ReflexPacing;
 
 use std::{
     sync::{Arc, Mutex, PoisonError},
+    task::{Context, Waker},
     time::{Duration, Instant},
 };
 
@@ -15,11 +19,11 @@ use std::{
 use bevy::{
     app::MainScheduleOrder,
     ecs::schedule::ScheduleLabel,
-    prelude::{First, Fixed, FixedUpdate, Last, PreUpdate, Real, ResMut, Time, Update},
+    prelude::{First, Fixed, FixedUpdate, Last, PreUpdate, Real, Time, Update},
 };
 use bevy::{
     ecs::schedule::MainThreadExecutor,
-    prelude::{App, Plugin, Res, Resource, World},
+    prelude::{App, Plugin, Res, ResMut, Resource, World},
     render::{
         Render, RenderApp, RenderSystems,
         pipelined_rendering::RenderExtractApp,
@@ -29,6 +33,11 @@ use bevy::{
 use render_model::{Cadence, FrameRate};
 
 use render_scene::{RuntimeStage, RuntimeStageProfiler};
+#[cfg(any(windows, test))]
+use {
+    crate::gpu_timing::queue_pacing::queue_clock_available,
+    bevy::render::renderer::RenderAdapterInfo,
+};
 
 /// `0` keeps measuring input age but never delays an update for render completion.
 const PACING_ENV: &str = "CINNABAR_INPUT_PACING";
@@ -42,10 +51,8 @@ const HISTORY: usize = 32;
 const MIN_SAMPLES: usize = 8;
 /// Typical durations; the margin absorbs ordinary jitter on both sides.
 const MEDIAN: usize = HISTORY / 2;
-/// Longest sleep between checks for render completion and main-thread tasks while waiting;
-/// background windows check less often.
-const SERVICE_SLICE: Duration = Duration::from_millis(1);
-const BACKGROUND_SERVICE_SLICE: Duration = Duration::from_millis(4);
+/// Slow samples in a row that mean a lasting slowdown; a compositor or driver hiccup is shorter.
+const SUSTAINED: usize = 6;
 /// Spin before a focused desktop deadline: starts here, then covers recent sleep overshoot.
 const INITIAL_SPIN: Duration = Duration::from_micros(200);
 const MIN_SPIN: Duration = Duration::from_micros(50);
@@ -59,6 +66,7 @@ const OVERSHOOT_WINDOW: usize = 256;
 const UNCOVERED_OVERSHOOTS: usize = 2;
 
 use crate::{FrameEnd, FrameStart};
+pub(crate) use wait::WakeSignal;
 
 /// The cadence the next frames are admitted at; the app's presentation policy writes it.
 #[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -69,17 +77,25 @@ pub struct FramePacing {
     pub precise: bool,
     /// Display-synchronized presentation owns GPU backpressure instead of queue prediction.
     pub display_sync: bool,
+    /// Driver admission is opt-in and applies only to live, focused windows.
+    pub reflex: render_api::ReflexMode,
 }
 
 /// Wall time and blocking for the pacer; tests substitute a deterministic clock.
 pub(crate) trait PacingClock: Send + Sync + 'static {
     fn now(&self) -> Instant;
-    /// Blocks until `deadline` or until `done` returns true; `done` also runs main-thread tasks.
-    /// `precise` permits a short spin on desktop so the wake lands on the deadline.
-    fn wait_until(&self, deadline: Instant, precise: bool, done: &mut dyn FnMut() -> bool);
+    /// Blocks until `deadline` or until `done` returns true, asking it again after each raise of
+    /// `signal`. `precise` permits a short spin on desktop so the wake lands on the deadline.
+    fn wait_until(
+        &self,
+        deadline: Instant,
+        precise: bool,
+        signal: &WakeSignal,
+        done: &mut dyn FnMut() -> bool,
+    );
 }
 
-/// Sleeps on the OS's absolute monotonic timer, then spins the stretch its wakes overshoot by.
+/// Sleeps on the wake signal's timeout, then spins the stretch that timeout overshoots by.
 struct SystemClock {
     spin: Mutex<SpinEstimate>,
 }
@@ -166,28 +182,36 @@ impl PacingClock for SystemClock {
         Instant::now()
     }
 
-    fn wait_until(&self, deadline: Instant, precise: bool, done: &mut dyn FnMut() -> bool) {
+    fn wait_until(
+        &self,
+        deadline: Instant,
+        precise: bool,
+        signal: &WakeSignal,
+        done: &mut dyn FnMut() -> bool,
+    ) {
         let mobile = cfg!(any(target_os = "android", target_os = "ios"));
-        let (spin, slice) = if precise {
-            (focused_spin(mobile, self.spin()), SERVICE_SLICE)
+        let spin = if precise {
+            focused_spin(mobile, self.spin())
         } else {
-            (Duration::ZERO, BACKGROUND_SERVICE_SLICE)
+            Duration::ZERO
         };
         let spin_from = deadline.checked_sub(spin).unwrap_or(deadline);
-        while !done() {
+        let mut raised = true;
+        while !(raised && done()) {
             let now = Instant::now();
             if now >= deadline {
                 return;
             }
-            if now < spin_from {
-                let target = spin_from.min(now + slice);
-                wait::sleep_until(target);
-                if precise && target == spin_from {
-                    self.record_overshoot(Instant::now().saturating_duration_since(target));
+            raised = if now < spin_from {
+                let raised = signal.wait_until(spin_from);
+                if precise && !raised {
+                    self.record_overshoot(Instant::now().saturating_duration_since(spin_from));
                 }
+                raised
             } else {
                 std::hint::spin_loop();
-            }
+                signal.take()
+            };
         }
     }
 }
@@ -196,25 +220,54 @@ impl PacingClock for SystemClock {
 #[derive(Debug, Default)]
 struct History {
     samples: [Duration; HISTORY],
+    /// Same live window in rank order, shared by reset detection and both deadline models.
+    sorted: [Duration; HISTORY],
     len: usize,
     next: usize,
+    /// Newest samples in a row over double the median.
+    slow: usize,
 }
 
 impl History {
-    /// Starts over from `sample` when it is under half or over double the median, so stale
-    /// history never outlives a step change.
+    /// Stalls must not restart warm-up, so only [`SUSTAINED`] slow samples in a row replace the
+    /// history. Drop slow estimates immediately on a speedup so they cannot hold input past the
+    /// new, shorter frames.
     fn record(&mut self, sample: Duration) {
-        if self
-            .quantile(MEDIAN)
-            .is_some_and(|median| sample * 2 < median || sample > median * 2)
-        {
-            self.len = 0;
-            self.next = 0;
+        let median = self.quantile(MEDIAN);
+        if median.is_some_and(|median| sample * 2 < median) {
+            *self = Self::default();
         }
         self.push(sample);
+        let slow = median.is_some_and(|median| sample > median * 2);
+        self.slow = if slow { self.slow + 1 } else { 0 };
+        if self.slow == SUSTAINED {
+            self.samples
+                .rotate_left((self.next + HISTORY - SUSTAINED) % HISTORY);
+            self.sorted[..SUSTAINED].copy_from_slice(&self.samples[..SUSTAINED]);
+            self.sorted[..SUSTAINED].sort_unstable();
+            self.len = SUSTAINED;
+            self.next = SUSTAINED;
+            self.slow = 0;
+        }
     }
 
+    /// Slides only the ranks between the expired sample and its replacement.
     fn push(&mut self, sample: Duration) {
+        let sorted = &mut self.sorted;
+        let vacant = if self.len == HISTORY {
+            let expired = self.samples[self.next];
+            sorted.partition_point(|&value| value < expired)
+        } else {
+            self.len
+        };
+        let rank = sorted[..self.len].partition_point(|&value| value < sample);
+        if rank > vacant {
+            sorted.copy_within(vacant + 1..rank, vacant);
+            sorted[rank - 1] = sample;
+        } else {
+            sorted.copy_within(rank..vacant, rank + 1);
+            sorted[rank] = sample;
+        }
         self.samples[self.next] = sample;
         self.next = (self.next + 1) % HISTORY;
         self.len = (self.len + 1).min(HISTORY);
@@ -225,9 +278,7 @@ impl History {
         if self.len < MIN_SAMPLES {
             return None;
         }
-        let mut samples = self.samples;
-        let (_, sample, _) = samples[..self.len].select_nth_unstable(rank * self.len / HISTORY);
-        Some(*sample)
+        Some(self.sorted[rank * self.len / HISTORY])
     }
 }
 
@@ -262,6 +313,9 @@ struct PacerState {
     update_started: Option<Instant>,
     /// When the render thread began its current frame.
     render_started: Option<Instant>,
+    /// Captured at frame start so a recovered adapter can resume queue timing.
+    #[cfg(any(windows, test))]
+    queue_clock: bool,
     #[cfg(any(target_os = "macos", target_os = "windows", test))]
     surface_started: Option<Instant>,
     #[cfg(any(target_os = "macos", target_os = "windows", test))]
@@ -270,7 +324,50 @@ struct PacerState {
     handed: u64,
     finished: u64,
     cadence: Option<Cadence>,
-    precise: bool,
+}
+
+impl PacerState {
+    /// When the GPU queue is predicted to need the update after `frame`, if that is later than
+    /// its `handed` time.
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
+    fn gpu_ready(&self, frame: u64, handed: Instant) -> Option<Instant> {
+        // Without a cap, a slower main thread drains the queue by itself; waiting only slows it.
+        if self.cadence.is_none() && self.gpu.keeps_up(&self.model) {
+            return None;
+        }
+        self.gpu.deadline(frame, handed, &self.model)
+    }
+
+    /// Other platforms report no GPU completion.
+    #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
+    fn gpu_ready(&self, _: u64, _: Instant) -> Option<Instant> {
+        None
+    }
+}
+
+/// What holds back the input sample after one handoff.
+struct Admission {
+    /// The frame handed to the render thread, and when.
+    frame: u64,
+    handed: Instant,
+    /// The cadence slot, which finished work never brings forward.
+    slot: Option<Instant>,
+    /// When `frame`'s render world was predicted to be nearly back, and the GPU queue drained.
+    render_ready: Option<Instant>,
+    gpu_ready: Option<Instant>,
+}
+
+impl Admission {
+    /// When input may be sampled, given what finished since the handoff; never later than first
+    /// predicted.
+    fn due(&self, state: &PacerState) -> Option<Instant> {
+        // The handoff already waited for the frame before, so only this one tells anything.
+        let render = self.render_ready.filter(|_| state.finished < self.frame);
+        let gpu = self
+            .gpu_ready
+            .and_then(|first| Some(state.gpu_ready(self.frame, self.handed)?.min(first)));
+        self.slot.max(render).max(gpu)
+    }
 }
 
 /// Shared between the main-thread handoff and the render thread's frame markers.
@@ -278,6 +375,8 @@ struct PacerState {
 pub(crate) struct InputPacer {
     state: Arc<Mutex<PacerState>>,
     clock: Arc<dyn PacingClock>,
+    /// Raised when finished work may let input be sampled early.
+    signal: Arc<WakeSignal>,
     /// Origin of the cadence's nanosecond timeline.
     epoch: Instant,
     enabled: bool,
@@ -289,6 +388,7 @@ impl InputPacer {
             state: Arc::default(),
             epoch: clock.now(),
             clock,
+            signal: Arc::default(),
             enabled,
         }
     }
@@ -311,13 +411,11 @@ impl InputPacer {
     }
 
     /// Applies this frame's policy before waiting, anchoring cadence to its input sample.
-    fn prepare_wait(&self, pacing: FramePacing) {
-        let mut state = self.state();
-        let at = self.nanos(state.update_started.unwrap_or_else(|| self.clock.now()));
-        state.precise = pacing.precise;
+    fn prepare_wait(&self, state: &mut PacerState, pacing: FramePacing) {
         #[cfg(any(target_os = "macos", target_os = "windows", test))]
         state.gpu.set_display_sync(pacing.display_sync);
         state.cadence = pacing.rate.map(|rate| {
+            let at = self.nanos(state.update_started.unwrap_or_else(|| self.clock.now()));
             let mut cadence = match state.cadence {
                 Some(cadence) if cadence.rate() == rate => cadence,
                 _ => Cadence::new(rate, at),
@@ -327,10 +425,19 @@ impl InputPacer {
         });
     }
 
-    fn render_started(&self) {
+    fn render_started(&self, #[cfg(any(windows, test))] info: Option<&RenderAdapterInfo>) {
         let mut state = self.state();
         state.rendering += 1;
         state.render_started = Some(self.clock.now());
+        #[cfg(any(windows, test))]
+        {
+            let available = queue_clock_available(info);
+            if state.queue_clock && !available {
+                // The previous adapter's completions cannot stand in for this frame's tail.
+                state.gpu.reset_feedback();
+            }
+            state.queue_clock = available;
+        }
         #[cfg(any(target_os = "macos", target_os = "windows", test))]
         {
             state.surface_elapsed = Duration::ZERO;
@@ -365,6 +472,7 @@ impl InputPacer {
     #[cfg(target_os = "macos")]
     pub(crate) fn gpu_completed(&self, submission: u64, end: Instant, elapsed: Duration) {
         self.state().gpu.complete(submission, end, elapsed);
+        self.signal.raise();
     }
 
     /// Whether render completion may delay input, and so needs GPU feedback.
@@ -383,32 +491,51 @@ impl InputPacer {
     #[cfg(any(target_os = "windows", test))]
     pub(crate) fn gpu_frame_completed(&self, frame: u64, end: Instant, elapsed: Duration) {
         self.state().gpu.complete_frame(frame, end, elapsed);
+        self.signal.raise();
     }
 
     /// Records the CPU work feeding the GPU, through the frame's submission and without drawable
     /// waits, for the GPU queue model.
     #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn render_work_finished(&self) {
-        let now = self.clock.now();
         let mut state = self.state();
+        #[cfg(any(windows, test))]
+        if !state.queue_clock {
+            return;
+        }
         if let Some(started) = state.render_started {
-            let work = now
+            let work = self
+                .clock
+                .now()
                 .saturating_duration_since(started)
                 .saturating_sub(state.surface_elapsed);
             state.model.render_work.record(work);
         }
     }
 
+    /// Whether measured GPU completions predict backpressure, so waits in the frame tail need not.
+    fn models_gpu(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "windows", test))]
+        return self.state().gpu.live();
+        #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
+        false
+    }
+
     fn render_finished(&self) {
         let now = self.clock.now();
-        let mut state = self.state();
-        if let Some(started) = state.render_started.take() {
+        {
+            let mut state = self.state();
+            // The frame tail still measures its feeding work from this start.
+            let Some(started) = state.render_started else {
+                return;
+            };
             state
                 .model
                 .render
                 .record(now.saturating_duration_since(started));
             state.finished += 1;
         }
+        self.signal.raise();
     }
 
     /// Runs Bevy's handoff, then waits until the next update should sample input.
@@ -418,6 +545,9 @@ impl InputPacer {
         render: &mut World,
         inner: &mut dyn FnMut(&mut World, &mut World),
     ) {
+        if let Some(mut reflex) = main.get_resource_mut::<ReflexPacing>() {
+            reflex.end();
+        }
         let ready = self.clock.now();
         {
             #[cfg(feature = "tracy")]
@@ -425,98 +555,123 @@ impl InputPacer {
             inner(main, render);
         }
         let handed = self.clock.now();
-        self.prepare_wait(*main.resource::<FramePacing>());
-        let (update_started, delay, handed_frame, cadence, precise, gpu_ready) = {
+        let pacing = *main.resource::<FramePacing>();
+        let extract = main
+            .get_resource_mut::<ExtractTiming>()
+            .and_then(|mut timing| timing.0.take());
+        let (update_started, admission, mut due) = {
             let mut state = self.state();
+            self.prepare_wait(&mut state, pacing);
             state.handed += 1;
             let update_started = state.update_started.take();
-            if let Some(started) = update_started {
+            if self.enabled
+                && let Some(started) = update_started
+            {
                 state
                     .model
                     .main
                     .record(ready.saturating_duration_since(started));
             }
-            let cadence = state
-                .cadence
-                .map(|cadence| self.instant(cadence.next_admission_nanos()));
-            #[cfg(any(target_os = "macos", target_os = "windows", test))]
-            let gpu_ready = self
-                .enabled
-                .then(|| state.gpu.deadline(state.handed, handed, &state.model))
-                .flatten();
-            #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
-            let gpu_ready: Option<Instant> = None;
-            (
-                update_started,
-                state.model.delay(),
-                state.handed,
-                cadence,
-                state.precise,
-                gpu_ready,
-            )
+            let frame = state.handed;
+            let delay = if self.enabled {
+                state.model.delay()
+            } else {
+                Duration::ZERO
+            };
+            let admission = Admission {
+                frame,
+                handed,
+                slot: state
+                    .cadence
+                    .map(|cadence| self.instant(cadence.next_admission_nanos())),
+                render_ready: (!delay.is_zero()).then(|| handed + delay),
+                gpu_ready: self
+                    .enabled
+                    .then(|| state.gpu_ready(frame, handed))
+                    .flatten(),
+            };
+            let due = admission.due(&state);
+            (update_started, admission, due)
         };
-        let profiler = main.get_resource::<RuntimeStageProfiler>().cloned();
-        if let Some(profiler) = &profiler {
+        // The render thread can retire the surface during sleep. Hold no pacer lock here.
+        let driver_paced = main
+            .get_resource_mut::<ReflexPacing>()
+            .is_some_and(|mut reflex| reflex.admit(pacing, admission.frame, self.clock.as_ref()));
+        let profiler = main.get_resource::<RuntimeStageProfiler>();
+        if let Some(profiler) = profiler {
+            if profiler.enabled()
+                && let Some((start, end)) = extract
+            {
+                profiler.record(
+                    RuntimeStage::RenderHandoffWait,
+                    ready,
+                    start.saturating_duration_since(ready),
+                );
+                profiler.record(
+                    RuntimeStage::RenderExtract,
+                    start,
+                    end.saturating_duration_since(start),
+                );
+            }
             profiler.record(
                 RuntimeStage::RenderHandoff,
                 ready,
                 handed.saturating_duration_since(ready),
             );
         }
-        if let (Some(profiler), Some(started)) = (&profiler, update_started) {
+        if let (Some(profiler), Some(started)) = (profiler, update_started) {
             profiler.record(
                 RuntimeStage::InputAge,
                 started,
                 handed.saturating_duration_since(started),
             );
         }
-        let render_ready = (self.enabled && !delay.is_zero()).then(|| handed + delay);
-        let Some(deadline) = cadence.max(render_ready).max(gpu_ready) else {
+        if driver_paced {
+            // Slightly early driver wakes must not bank future software slots.
+            self.state().cadence = None;
+            if let Some(profiler) = profiler {
+                profiler.record(
+                    RuntimeStage::InputPacingWait,
+                    handed,
+                    self.clock.now().saturating_duration_since(handed),
+                );
+            }
             return;
-        };
+        }
+        if due.is_none() {
+            return;
+        }
         let executor = main
             .get_resource::<MainThreadExecutor>()
             .map(|executor| executor.0.clone());
-        // The cadence may open before the predicted render deadline. Wake precisely there
-        // so an already completed render can release input without another service slice.
-        if let Some(admission) = cadence
-            .max(gpu_ready)
-            .filter(|admission| *admission < deadline)
-        {
+        while let Some(deadline) = due {
             self.wait(
-                admission,
-                precise,
-                profiler.as_ref(),
-                || false,
+                deadline,
+                pacing.precise,
+                profiler,
+                || {
+                    due = admission.due(&self.state());
+                    due < Some(deadline)
+                },
                 executor.as_deref(),
             );
+            // Finished work may have left a nearer time to wait for.
+            due = due.filter(|due| *due > self.clock.now());
         }
-        self.wait(
-            deadline,
-            precise,
-            profiler.as_ref(),
-            || {
-                // Rendering may only cut the wait short once the cadence slot has opened.
-                render_ready.is_some()
-                    && cadence.is_none_or(|slot| self.clock.now() >= slot)
-                    && gpu_ready.is_none_or(|slot| self.clock.now() >= slot)
-                    && self.state().finished >= handed_frame
-            },
-            executor.as_deref(),
-        );
     }
 
     /// Without pipelined rendering only the cadence applies, at the end of the update.
     fn pace_unpipelined(&self, main: &World) {
-        self.prepare_wait(*main.resource::<FramePacing>());
-        let (cadence, precise) = {
-            let state = self.state();
-            (state.cadence, state.precise)
+        let pacing = *main.resource::<FramePacing>();
+        let cadence = {
+            let mut state = self.state();
+            self.prepare_wait(&mut state, pacing);
+            state.cadence
         };
         if let Some(cadence) = cadence {
-            let profiler = main.get_resource::<RuntimeStageProfiler>().cloned();
+            let profiler = main.get_resource::<RuntimeStageProfiler>();
             let deadline = self.instant(cadence.next_admission_nanos());
-            self.wait(deadline, precise, profiler.as_ref(), || false, None);
+            self.wait(deadline, pacing.precise, profiler, || false, None);
         }
     }
 
@@ -530,14 +685,26 @@ impl InputPacer {
     ) {
         #[cfg(feature = "tracy")]
         let _span = bevy::log::info_span!("input_pacing.wait").entered();
-        let started = self.clock.now();
+        let started = profiler.map(|_| self.clock.now());
         let ticker = executor.and_then(|executor| executor.ticker());
+        // Runs the main-thread tasks that arrived, and has the next one raise the signal.
+        let mut tasks = std::pin::pin!(async {
+            if let Some(ticker) = &ticker {
+                loop {
+                    ticker.tick().await;
+                }
+            }
+        });
+        let waker = Waker::from(Arc::clone(&self.signal));
         let mut done = || {
-            while ticker.as_ref().is_some_and(|ticker| ticker.try_tick()) {}
+            if ticker.is_some() {
+                let _ = tasks.as_mut().poll(&mut Context::from_waker(&waker));
+            }
             finished()
         };
-        self.clock.wait_until(deadline, precise, &mut done);
-        if let Some(profiler) = profiler {
+        self.clock
+            .wait_until(deadline, precise, &self.signal, &mut done);
+        if let (Some(profiler), Some(started)) = (profiler, started) {
             let woke = self.clock.now();
             profiler.record(
                 RuntimeStage::InputPacingWait,
@@ -594,10 +761,17 @@ impl Plugin for InputPacingPlugin {
             app.add_systems(FrameEnd, pace_unpipelined);
             return;
         };
+        app.init_resource::<ReflexPacing>();
         let handoff = pacer.clone();
         app.sub_app_mut(RenderExtractApp)
             .set_extract(move |main, render| handoff.handoff(main, render, &mut inner));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            if !pacer.enabled {
+                #[cfg(any(target_os = "macos", target_os = "windows", test))]
+                crate::swap_chain::install(render_app);
+                return;
+            }
+            reflex::install(render_app);
             render_app.insert_resource(pacer).add_systems(
                 Render,
                 (
@@ -612,7 +786,45 @@ impl Plugin for InputPacingPlugin {
             track_feeding_work(render_app.world_mut());
         }
     }
+
+    // The stage profiler is installed after the pacing plugin is built.
+    fn finish(&self, app: &mut App) {
+        let Some(profiler) = app
+            .world()
+            .get_resource::<RuntimeStageProfiler>()
+            .filter(|profiler| profiler.enabled())
+            .cloned()
+        else {
+            return;
+        };
+        if app.get_sub_app(RenderExtractApp).is_none() {
+            return;
+        }
+        let clock = app.world().resource::<InputPacer>().clock.clone();
+        let Some(render) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        let Some(mut extract) = render.take_extract() else {
+            return;
+        };
+        render.set_extract(move |main, render| {
+            let start = clock.now();
+            // The ExtractCommands span starts before extracted resources are applied.
+            if let Some(mut current) = render.get_resource_mut::<RuntimeStageProfiler>() {
+                current.extract_frame_from(&profiler);
+            } else {
+                render.insert_resource(profiler.for_frame());
+            }
+            extract(main, render);
+            main.resource_mut::<ExtractTiming>().0 = Some((start, clock.now()));
+        });
+        app.init_resource::<ExtractTiming>();
+    }
 }
+
+/// Bevy invokes the inner extract only after the render world is back on the main thread.
+#[derive(Resource, Default)]
+struct ExtractTiming(Option<(Instant, Instant)>);
 
 /// Ends each frame's feeding work once the frame is submitted, before its poll waits on the GPU.
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
@@ -623,28 +835,38 @@ fn track_feeding_work(render_world: &mut World) {
         .subscribe(move || pacer.render_work_finished());
 }
 
-fn mark_update_start(pacer: Res<InputPacer>) {
+fn mark_update_start(pacer: Res<InputPacer>, reflex: Option<ResMut<ReflexPacing>>) {
     pacer.update_started();
+    if let Some(mut reflex) = reflex {
+        reflex.start();
+    }
 }
 
-fn pace_unpipelined(world: &mut World) {
-    if let Some(pacer) = world.get_resource::<InputPacer>().cloned() {
+fn pace_unpipelined(world: &World) {
+    if let Some(pacer) = world.get_resource::<InputPacer>() {
         pacer.pace_unpipelined(world);
     }
 }
 
-fn mark_render_start(pacer: Res<InputPacer>) {
-    pacer.render_started();
+fn mark_render_start(
+    pacer: Res<InputPacer>,
+    #[cfg(any(windows, test))] info: Option<Res<RenderAdapterInfo>>,
+) {
+    pacer.render_started(
+        #[cfg(any(windows, test))]
+        info.as_deref(),
+    );
 }
 
-/// Marks the frame rendered once its submission and backpressure are done, so pacing counts the
-/// render frame tail's work and waits.
+/// Marks the frame rendered. The render frame tail's `Present` and poll overlap the next
+/// extraction, so with a GPU model their stalls say nothing about when input is needed. Without
+/// one they are the only sign of GPU backpressure, so pacing counts them.
 fn mark_render_end(
     pacer: Res<InputPacer>,
     tail: Option<Res<RenderFrameTail>>,
     on_render_thread: Option<Res<FrameTailOnRenderThread>>,
 ) {
-    match tail.filter(|_| on_render_thread.is_some()) {
+    match tail.filter(|_| on_render_thread.is_some() && !pacer.models_gpu()) {
         Some(tail) => {
             let pacer = pacer.clone();
             tail.defer(move || pacer.render_finished());
@@ -654,12 +876,26 @@ fn mark_render_end(
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
-fn mark_surface_start(pacer: Res<InputPacer>) {
+fn mark_surface_start(
+    pacer: Res<InputPacer>,
+    #[cfg(any(windows, test))] info: Option<Res<RenderAdapterInfo>>,
+) {
+    #[cfg(any(windows, test))]
+    if !queue_clock_available(info.as_deref()) {
+        return;
+    }
     pacer.surface_started();
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
-fn mark_surface_end(pacer: Res<InputPacer>) {
+fn mark_surface_end(
+    pacer: Res<InputPacer>,
+    #[cfg(any(windows, test))] info: Option<Res<RenderAdapterInfo>>,
+) {
+    #[cfg(any(windows, test))]
+    if !queue_clock_available(info.as_deref()) {
+        return;
+    }
     pacer.surface_finished();
 }
 

@@ -4,6 +4,12 @@ use super::*;
 use protocol_ids::Attribute;
 
 impl WorldAuthority {
+    /// Reads the current local source even before its presentation body exists.
+    pub fn local_actor_source(&self) -> Option<&ActorSnapshot> {
+        self.actors
+            .actor_authority(self.local.local_player_runtime_id)
+    }
+
     /// Publishes complete authority once per source lifetime, including before its body exists.
     pub(super) fn publish_local_actor_replacement(&mut self, sequence: u64) {
         let revision = self.actors.local_actor_revision();
@@ -11,7 +17,9 @@ impl WorldAuthority {
             return;
         }
         self.local.published_local_actor_revision = revision;
-        let actor = self.actors.get(self.local.local_player_runtime_id);
+        let actor = self
+            .actors
+            .actor_authority(self.local.local_player_runtime_id);
         let flags = crate::MovementFlagUpdate::for_replacement(actor);
         let dimensions = actor.map_or_else(
             || crate::ExplicitDimensions::for_spawn(revision),
@@ -110,6 +118,7 @@ fn movement_attributes<'a>(
         dimension,
         movement,
         movement_received: replacement || received.is_some(),
+        replacement,
         underwater,
         lava,
         modifiers,

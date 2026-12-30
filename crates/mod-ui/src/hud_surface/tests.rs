@@ -11,7 +11,7 @@ use ui_engine::{
     text_metrics::TextMetrics,
 };
 
-const OWNER: PanelUiOwner = PanelUiOwner::Environment(0);
+pub(super) const OWNER: PanelUiOwner = PanelUiOwner::Environment(0);
 const OTHER: PanelUiOwner = PanelUiOwner::Environment(1);
 
 struct NoImages;
@@ -24,7 +24,7 @@ impl RemoteSource for NoImages {
 
 /// The real engine with an empty atlas and a small redistributable font fixture.
 pub(crate) struct Harness {
-    engine: FormEngine,
+    pub(super) engine: FormEngine,
     font: Arc<assets::RuntimeFontCatalog>,
     layouts: ui::TextLayoutCache,
     pub nodes: Vec<UiNode>,
@@ -53,8 +53,19 @@ impl Harness {
 
     /// Paints the gameplay layers, or the open panel, at a 1280 by 720 window and GUI scale 2.
     pub fn paint(&mut self, ui: &mut ModUi, panel: bool) {
-        self.nodes.clear();
         let icon = self.icon;
+        self.with_frame(|engine, frame| {
+            if panel {
+                ui.paint_mod_panel_with_icons(Some(engine), frame, &|_, _| icon);
+            } else {
+                ui.paint_hud_surfaces(Some(engine), frame, &|_, _| icon);
+            }
+        });
+    }
+
+    /// Runs one preparation against the harness's stable font and engine.
+    pub(super) fn with_frame(&mut self, draw: impl FnOnce(&FormEngine, &mut PaintFrame<'_>)) {
+        self.nodes.clear();
         let mut next = 1;
         let mut frame = PaintFrame {
             layouts: &mut self.layouts,
@@ -74,11 +85,7 @@ impl Harness {
             next: &mut next,
             renderers: &mut [],
         };
-        if panel {
-            ui.paint_mod_panel_with_icons(Some(&self.engine), &mut frame, &|_, _| icon);
-        } else {
-            ui.paint_hud_surfaces(Some(&self.engine), &mut frame, &|_, _| icon);
-        }
+        draw(&self.engine, &mut frame);
     }
 
     /// Painted rectangles as `[left, top, right, bottom]`, in logical pixels.
@@ -115,7 +122,7 @@ fn rect(offset: [f64; 2], bindings: Value) -> Value {
 
 /// A HUD surface with three cards: `#a` moves the first, `#b` the second, and the third is
 /// an item icon. A world label follows `#tag`.
-fn surface(bindings: Value) -> Arc<Surface> {
+pub(super) fn surface(bindings: Value) -> Arc<Surface> {
     Arc::new(
         serde_json::from_value(json!({
             "screen":"hud.root",
@@ -140,7 +147,7 @@ fn surface(bindings: Value) -> Arc<Surface> {
 }
 
 /// Publishes `surface` for `owner` at `revision` with full actor authority; whether any changed.
-fn publish(ui: &mut ModUi, layers: &[(PanelUiOwner, u64, &Arc<Surface>)]) -> bool {
+pub(super) fn publish(ui: &mut ModUi, layers: &[(PanelUiOwner, u64, &Arc<Surface>)]) -> bool {
     ui.set_hud_surfaces(
         layers
             .iter()
@@ -177,6 +184,9 @@ fn each_top_level_control_paints_once_and_steady_frames_replay() {
     harness.paint(&mut ui, false);
     assert_eq!(ui.hud_surface_paints(OWNER), [1, 1, 1, 1]);
     assert!(!harness.painted().is_empty());
+    let layer = ui.hud_surfaces.layer_mut(OWNER).unwrap();
+    assert_eq!(layer.projected_parts("#tag"), [3]);
+    assert!(layer.projected_parts("#unused").is_empty());
     let drawn = harness.nodes.len();
     for _ in 0..3 {
         ui.set_hud_projection(Some(camera()), &|_| None);
@@ -972,4 +982,65 @@ fn replacing_the_last_item_with_its_index_removes_cached_artwork() {
         !has_icon(&harness),
         "the obsolete item artwork must disappear"
     );
+}
+
+#[test]
+fn player_heads_share_images_replay_replace_and_disappear() {
+    let mut harness = Harness::new();
+    let mut ui = ModUi::default();
+    let mut hud = surface(json!({"#face":{"player_head":7}}));
+    Arc::make_mut(&mut hud).document = json!({"namespace":"hud","root":{
+        "type":"image","texture":"","size":[16,16],"alpha":0.5,
+        "bindings":[{"binding_name":"#face","binding_name_override":"#texture"}]
+    }})
+    .to_string();
+    hud.validate_hud().unwrap();
+    publish(&mut ui, &[(OWNER, 1, &hud), (OTHER, 1, &hud)]);
+    let image = |shade| {
+        render_model::UiTexturePage::owned([8; 2], [shade, 0, 0, 255].repeat(64).into()).unwrap()
+    };
+    let first = image(200);
+    let second = image(50);
+    let mut paint = |ui: &mut ModUi, face: Option<&render_model::UiTexturePage>| {
+        let changed = ui.set_player_heads(|id| {
+            assert_eq!(id, 7);
+            face
+        });
+        ui.prepare_player_heads(&harness.engine);
+        harness.paint(ui, false);
+        (
+            changed,
+            harness
+                .nodes
+                .iter()
+                .filter(|node| matches!(node.visual(), ui::UiVisual::Sprite { .. }))
+                .count(),
+        )
+    };
+    assert_eq!(paint(&mut ui, None), (false, 0));
+    assert_eq!(paint(&mut ui, Some(&first)), (true, 2));
+    let paints = ui.hud_surface_paints(OWNER);
+    assert_eq!(paint(&mut ui, Some(&first)), (false, 2));
+    assert_eq!(ui.hud_surface_paints(OWNER), paints);
+    assert_eq!(paint(&mut ui, Some(&second)), (true, 2));
+    assert_eq!(paint(&mut ui, None), (true, 0));
+    let mut panel = crate::test_support::sample_panel();
+    panel.controls.clear();
+    panel.surface = (*hud).clone();
+    ui.set_mod_panel(OWNER, Some(&panel)).unwrap();
+    ui.set_mod_panel_open(true);
+    ui.set_mod_panel_actor_authority(ActorAuthority {
+        players: true,
+        entities: false,
+    });
+    publish(&mut ui, &[]);
+    assert!(ui.set_player_heads(|_| Some(&first)));
+    ui.prepare_player_heads(&harness.engine);
+    harness.paint(&mut ui, true);
+    assert!(!harness.painted().is_empty());
+    ui.set_mod_panel_actor_authority(ActorAuthority::default());
+    assert!(ui.set_player_heads(|_| Some(&first)));
+    ui.prepare_player_heads(&harness.engine);
+    harness.paint(&mut ui, true);
+    assert!(harness.painted().is_empty());
 }

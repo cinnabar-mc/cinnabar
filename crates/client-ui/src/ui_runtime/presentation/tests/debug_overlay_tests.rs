@@ -189,6 +189,25 @@ fn render(lines: DebugLines, viewport: [f64; 2]) -> FormRender {
     cache.into_render().expect("rendered once")
 }
 
+#[test]
+fn one_changed_diagnostic_rebuilds_one_of_two_full_columns() {
+    let n = debug_overlay::MAX_LINES_PER_COLUMN;
+    let mut lines = DebugLines {
+        left: (0..n).map(|i| format!("row {i}")).collect(),
+        right: (0..n).map(|i| format!("other {i}")).collect(),
+    };
+    let mut cache = debug_overlay::OverlayCache::default();
+    let viewport = [900.0, 640.0];
+    debug_overlay::render(&mut cache, &lines, (viewport, 1.0), &ENV);
+    assert_eq!(cache.rebuilt_rows, n * 2);
+    lines.left[12] = "row 42".into();
+    let nodes = debug_overlay::render(&mut cache, &lines, (viewport, 1.0), &ENV)
+        .nodes
+        .clone();
+    assert_eq!(cache.rebuilt_rows, 1);
+    assert_eq!(nodes, render(lines, viewport).nodes);
+}
+
 /// Lines changing frame to frame rebind only the changed rows, yet draw exactly what a
 /// fresh bind would.
 #[test]
@@ -856,6 +875,16 @@ fn changing_one_line_retains_other_painted_glyph_runs() {
             _ => None,
         })
         .collect();
+    assert!(
+        (1..=2).contains(
+            &presentation
+                .debug
+                .debug_overlay
+                .painted
+                .controls
+                .rebuilt_controls()
+        )
+    );
     assert_eq!(before.len(), 3);
     assert_eq!(after.len(), 3);
     assert!(!std::sync::Arc::ptr_eq(&before[0], after[0]));

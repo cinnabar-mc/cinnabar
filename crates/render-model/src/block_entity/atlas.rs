@@ -220,9 +220,20 @@ impl BlockEntityAtlas {
         })
     }
 
+    /// Prepares the world atlas once per pack, leaving the shared source pixels untouched.
+    pub(super) fn prepare(assets: &RuntimeBlockEntityAssets, textures: &[StaticTexture]) -> Self {
+        let mut atlas = Self::from_assets(assets);
+        atlas.append_textures(textures);
+        super::banner::prepare_masks(assets, &mut atlas.static_rgba8);
+        if !Arc::ptr_eq(&atlas.static_rgba8, assets.atlas_rgba8()) {
+            atlas.refresh_identity();
+        }
+        atlas
+    }
+
     /// Shelf-packs `textures` into new static rows below the packed ones, moving the dynamic
     /// strips down; textures wider than the atlas or already present are skipped.
-    pub(super) fn append_textures(&mut self, textures: &[StaticTexture]) {
+    fn append_textures(&mut self, textures: &[StaticTexture]) {
         let Some((added_height, placements)) = appended_layout(self.size[0], textures, |name| {
             self.placements.contains_key(name)
         }) else {
@@ -250,11 +261,15 @@ impl BlockEntityAtlas {
         self.static_height = height;
         self.size[1] = height + self.layout.height;
         self.static_rgba8 = Arc::from(pixels);
+    }
+
+    /// Identifies the final pixels and placements independently of dynamic canvas growth.
+    fn refresh_identity(&mut self) {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
         hash.update(self.identity);
-        hash.update(width.to_le_bytes());
-        hash.update(height.to_le_bytes());
+        hash.update(self.size[0].to_le_bytes());
+        hash.update(self.static_height.to_le_bytes());
         hash.update(&self.static_rgba8);
         for (name, rect) in &self.placements {
             hash.update((name.len() as u64).to_le_bytes());
@@ -317,6 +332,7 @@ struct CellPool {
     /// The slot holding each `Some` entry of `keys`, so a hit needs no scan of every slot.
     slots_by_key: HashMap<u64, usize, FixedState>,
     last_used: Vec<u64>,
+    previous_start: u64,
     clock: u64,
     /// The first clock value of the current frame; slots used since then are never evicted.
     frame_start: u64,
@@ -337,8 +353,9 @@ impl CellPool {
             canvases: Vec::new(),
             slots_by_key: HashMap::with_hasher(FixedState::default()),
             last_used: Vec::new(),
+            previous_start: 0,
             clock: 0,
-            frame_start: 0,
+            frame_start: 1,
             made_this_frame: 0,
             revision: 0,
             capped: false,
@@ -374,14 +391,20 @@ impl CellPool {
         if self.made_this_frame >= MAX_NEW_CELLS_PER_FRAME {
             return None;
         }
+        // Grow before evicting a late hit. At the cap a repaint needs the old cell now.
+        let can_grow = self.pages() < self.max_pages;
         let free = self.keys.iter().position(Option::is_none).or_else(|| {
-            (0..self.keys.len())
-                .filter(|slot| self.last_used[*slot] < self.frame_start)
-                .min_by_key(|slot| self.last_used[*slot])
+            let oldest = (0..self.keys.len()).min_by_key(|&slot| self.last_used[slot])?;
+            let protected_since = if can_grow {
+                self.previous_start
+            } else {
+                self.frame_start
+            };
+            (self.last_used[oldest] < protected_since).then_some(oldest)
         });
         let slot = match free {
             Some(slot) => slot,
-            None if self.pages() < self.max_pages => {
+            None if can_grow => {
                 let slot = self.keys.len();
                 self.add_page();
                 slot
@@ -411,6 +434,27 @@ impl CellPool {
         self.last_used[slot] = self.clock;
         self.revision = self.revision.wrapping_add(1);
         Some(slot)
+    }
+
+    /// A retained submission can keep using a rect without requesting its key again.
+    fn protect(&mut self, rect: AtlasRect, static_height: u32, pages: &[u32]) {
+        let [width, height] = self.cell;
+        let Some(y) = (rect.y as u32).checked_sub(static_height) else {
+            return;
+        };
+        let Some(page) = pages.partition_point(|&start| start <= y).checked_sub(1) else {
+            return;
+        };
+        let column = rect.x as u32 / width;
+        let row = (y - pages[page]) / height;
+        if column >= self.columns || row >= self.rows_per_page {
+            return;
+        }
+        let slot = page * self.page_slots() + (row * self.columns + column) as usize;
+        if self.last_used[slot] < self.frame_start && self.keys[slot].is_some() {
+            self.clock += 1;
+            self.last_used[slot] = self.clock;
+        }
     }
 
     /// Occupied cells with their places in the dynamic rows, given each page's first row.
@@ -444,6 +488,33 @@ pub struct DynamicCells {
 }
 
 impl DynamicCells {
+    /// Protects visible cells for the current scan. At the page cap, cells last used in the
+    /// previous scan may be reclaimed in place.
+    pub(super) fn protect_visible(
+        &mut self,
+        static_height: u32,
+        submissions: &[super::scene::BlockEntitySubmission],
+    ) {
+        use super::scene::BlockEntityKind;
+        for submission in submissions {
+            match &submission.kind {
+                BlockEntityKind::Sign(sign) => {
+                    for face in [sign.front, sign.back].into_iter().flatten() {
+                        self.text
+                            .protect(face.rect, static_height, &self.layout.text);
+                    }
+                }
+                BlockEntityKind::ItemFrame(frame) => {
+                    if let Some(map) = frame.map {
+                        self.maps
+                            .protect(map.image, static_height, &self.layout.maps);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Whether the atlas stride fits every dynamic row within the texture-side limit.
     pub(super) const fn accepts_width(atlas_width: u32) -> bool {
         atlas_width >= MIN_DYNAMIC_ATLAS_WIDTH && atlas_width <= MAX_ATLAS_SIDE
@@ -471,10 +542,10 @@ impl DynamicCells {
         Some(())
     }
 
-    /// Ends the frame whose rects were just submitted; their slots become evictable again and
-    /// the next frame may rasterize its own budget of canvases.
+    /// Resets the raster budget and records the last scan's demand for pools that can grow.
     pub fn begin_frame(&mut self) {
         for pool in [&mut self.text, &mut self.maps] {
+            pool.previous_start = pool.frame_start;
             pool.frame_start = pool.clock + 1;
             pool.made_this_frame = 0;
         }
@@ -738,10 +809,47 @@ mod tests {
         text.begin_frame();
         settle(&mut text, &all, 3);
         assert!(text.text_slot(9_999, || canvas(4)).is_none());
-        // Next frame the least recently used cell (key 1000's) is reclaimed instead of growing.
+        // At the cap the first miss can immediately replace the oldest key, 1000.
         text.begin_frame();
         assert_eq!(text.text_slot(9_999, || canvas(4)), Some(TEXT_SLOT_COUNT));
+        for key in &all[1..] {
+            assert!(
+                text.text_slot(*key, || panic!("live text evicted"))
+                    .is_some()
+            );
+        }
+        assert!(
+            text.text_slot(1_000, || panic!("all slots in use"))
+                .is_none()
+        );
         assert_eq!(text.text_pages() as usize, MAX_TEXT_PAGES);
+    }
+
+    #[test]
+    fn an_animated_map_repaints_in_place_every_frame_at_the_page_cap() {
+        let mut cells = DynamicCells::new(MIN_DYNAMIC_ATLAS_WIDTH).unwrap();
+        cells.set_height_limit(cells.reserved_height()).unwrap();
+        let slots = cells.maps.page_slots();
+        let canvas = |value| vec![value; (MAP_CELL[0] * MAP_CELL[1] * 4) as usize];
+        for key in 0..slots {
+            assert_eq!(cells.map_slot(key as u64, || canvas(0)), Some(key));
+        }
+        for frame in 1..=4 {
+            cells.begin_frame();
+            for key in 1..slots {
+                assert_eq!(
+                    cells.map_slot(key as u64, || panic!("unchanged map evicted")),
+                    Some(key)
+                );
+            }
+            let key = slots as u64 + u64::from(frame);
+            assert_eq!(
+                cells.map_slot(key, || canvas(frame)),
+                Some(0),
+                "frame {frame}"
+            );
+            assert_eq!(cells.canvases()[0].rgba8[0], frame);
+        }
     }
 
     #[test]

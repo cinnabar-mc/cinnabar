@@ -9,7 +9,7 @@ impl WorldStream {
         already_probed: &HashSet<SubChunkKey>,
         other_best: Option<PendingSchedulerCandidate>,
         budget: &mut usize,
-    ) {
+    ) -> Option<super::retries::MeshAdmission> {
         let other_best = other_best.map(|mut candidate| {
             candidate.refresh_rank(view);
             candidate
@@ -28,9 +28,6 @@ impl WorldStream {
                 break;
             };
             *budget -= 1;
-            if already_probed.contains(&notification.key) {
-                continue;
-            }
             let Some(candidate) = self
                 .mesh
                 .mesh_jobs
@@ -51,19 +48,25 @@ impl WorldStream {
                     .requeue_dependency_notification(RESIDENT_MESH_LANE, notification);
                 continue;
             }
-            if other_best.is_some_and(|ready| ready >= notification) {
+            // A selected probe can still run out of worker slots before it checks readiness.
+            if already_probed.contains(&notification.key)
+                || other_best.is_some_and(|ready| ready >= notification)
+            {
                 self.mesh
                     .mesh_jobs
                     .requeue_dependency_notification(RESIDENT_MESH_LANE, notification);
                 break;
             }
             examined = true;
-            if self.mesh_retry_is_ready(candidate.key, candidate.revision, now) {
+            if let Some(source) = self.mesh_retry_source(candidate.key, candidate.revision, now)
+                && let Some(admission) = self.admit_mesh(candidate.key, &source)
+            {
                 self.mesh
                     .mesh_jobs
                     .wake_deferred(RESIDENT_MESH_LANE, candidate.key, view);
-                break;
+                return Some(admission);
             }
         }
+        None
     }
 }

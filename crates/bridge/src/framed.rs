@@ -22,10 +22,39 @@ use crate::endpoint::{PlatformReadHalf, PlatformStream};
 #[cfg(target_arch = "wasm32")]
 use tokio::io::Empty as PlatformReadHalf;
 
+/// Largest frame payloads one end of a connection reads and writes, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameLimits {
+    pub receive: usize,
+    pub send: usize,
+}
+
+impl FrameLimits {
+    /// The client's end of a session: the core may send a whole upstream batch.
+    pub const CLIENT: Self = Self {
+        receive: crate::contract::MAX_CORE_FRAME_LEN,
+        send: crate::MAX_FRAME_LEN,
+    };
+    /// The core's end of a session, which offline replay stands in for.
+    pub const CORE: Self = Self {
+        receive: Self::CLIENT.send,
+        send: Self::CLIENT.receive,
+    };
+
+    /// The same limit in both directions.
+    #[must_use]
+    pub const fn both(maximum: usize) -> Self {
+        Self {
+            receive: maximum,
+            send: maximum,
+        }
+    }
+}
+
 /// Shared u32 big-endian framing, with payload bounds checked before assembly grows.
 pub struct BridgeCodec {
     expected_payload: Option<usize>,
-    maximum: usize,
+    limits: FrameLimits,
 }
 
 impl BridgeCodec {
@@ -36,9 +65,14 @@ impl BridgeCodec {
 
     /// Creates a codec that admits only nonempty payloads up to `maximum` bytes.
     pub fn with_max(maximum: usize) -> Self {
+        Self::with_limits(FrameLimits::both(maximum))
+    }
+
+    /// Creates a codec with its own limit in each direction.
+    pub fn with_limits(limits: FrameLimits) -> Self {
         Self {
             expected_payload: None,
-            maximum,
+            limits,
         }
     }
 }
@@ -54,13 +88,18 @@ impl Decoder for BridgeCodec {
             }
             let length = u32::from_be_bytes(source[..4].try_into().expect("four-byte header"));
             let length = length as usize;
-            validate_frame_length(length, self.maximum)?;
+            validate_frame_length(length, self.limits.receive)?;
             self.expected_payload = Some(length);
             source.advance(4);
         }
 
         let length = self.expected_payload.expect("validated header");
         if source.len() < length {
+            // A header alone cannot force a large allocation. Grow larger frames with progress.
+            if !source.is_empty() && source.capacity() < length {
+                let target = length.min(source.len().saturating_mul(4).max(256 * 1024));
+                source.reserve(target - source.len());
+            }
             return Ok(None);
         }
         self.expected_payload = None;
@@ -91,7 +130,7 @@ impl Encoder<Bytes> for BridgeCodec {
     type Error = BridgeError;
 
     fn encode(&mut self, item: Bytes, destination: &mut BytesMut) -> Result<(), Self::Error> {
-        validate_frame_length(item.len(), self.maximum)?;
+        validate_frame_length(item.len(), self.limits.send)?;
         let length = u32::try_from(item.len()).map_err(|_| BridgeError::FrameTooLarge {
             length: item.len(),
             maximum: u32::MAX as usize,
@@ -121,8 +160,12 @@ pub struct FramedStream {
 #[cfg(not(target_arch = "wasm32"))]
 impl FramedStream {
     pub(crate) fn with_max(stream: PlatformStream, maximum: usize) -> Self {
+        Self::with_limits(stream, FrameLimits::both(maximum))
+    }
+
+    pub(crate) fn with_limits(stream: PlatformStream, limits: FrameLimits) -> Self {
         Self {
-            inner: Framed::new(stream, BridgeCodec::with_max(maximum)),
+            inner: Framed::new(stream, BridgeCodec::with_limits(limits)),
         }
     }
 }
@@ -131,10 +174,10 @@ impl FramedStream {
 ///
 /// Requires a Tokio runtime. The writer exits once every [`FrameQueue`] clone is dropped.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn queued(stream: PlatformStream, maximum: usize) -> (FramedReader, FrameQueue) {
+pub(crate) fn queued(stream: PlatformStream, limits: FrameLimits) -> (FramedReader, FrameQueue) {
     let (read, write) = stream.into_split();
     let trace_conn = crate::latency_trace::active().map(|_| Arc::new(AtomicU64::new(0)));
-    let (reader, frames, writer) = prepare_bounded(read, write, maximum, None, trace_conn);
+    let (reader, frames, writer) = prepare_bounded(read, write, limits, None, trace_conn);
     tokio::spawn(writer);
     (reader, frames)
 }
@@ -143,9 +186,9 @@ pub(crate) fn queued(stream: PlatformStream, maximum: usize) -> (FramedReader, F
 pub(crate) fn prepare<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     read: R,
     write: W,
-    maximum: usize,
+    limits: FrameLimits,
 ) -> (FramedReader<R>, FrameQueue, impl Future<Output = ()>) {
-    prepare_bounded(read, write, maximum, None, None)
+    prepare_bounded(read, write, limits, None, None)
 }
 
 /// Keeps byte permits until flush, admitting a frame larger than the budget alone. A `trace_conn`
@@ -153,7 +196,7 @@ pub(crate) fn prepare<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 pub(crate) fn prepare_bounded<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     read: R,
     write: W,
-    maximum: usize,
+    limits: FrameLimits,
     budget: Option<usize>,
     trace_conn: Option<Arc<AtomicU64>>,
 ) -> (FramedReader<R>, FrameQueue, impl Future<Output = ()>) {
@@ -161,20 +204,20 @@ pub(crate) fn prepare_bounded<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     let (frames, queued) = mpsc::channel(QUEUED_FRAMES);
     let failure = Arc::new(OnceLock::new());
     let writer = write_queued_frames(
-        FramedWrite::new(write, BridgeCodec::with_max(maximum)),
+        FramedWrite::new(write, BridgeCodec::with_limits(limits)),
         queued,
         Arc::clone(&failure),
         FrameTrace::new(trace_conn.clone()),
     );
     (
         FramedReader {
-            inner: FramedRead::new(read, BridgeCodec::with_max(maximum)),
+            inner: FramedRead::new(read, BridgeCodec::with_limits(limits)),
             trace: FrameTrace::new(trace_conn),
         },
         FrameQueue {
             frames,
             failure,
-            maximum,
+            maximum: limits.send,
             budget: budget.map(|bytes| (Arc::new(Semaphore::new(bytes)), bytes)),
         },
         writer,

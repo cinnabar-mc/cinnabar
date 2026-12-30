@@ -10,12 +10,11 @@ use bevy::{
         ButtonInput, ButtonState,
         gamepad::Gamepad,
         keyboard::{KeyCode, KeyboardFocusLost, KeyboardInput},
-        mouse::MouseButton,
-        touch::{TouchPhase, Touches},
+        mouse::{MouseButton, MouseButtonInput, MouseWheel},
+        touch::{TouchInput, TouchPhase, Touches},
     },
-    math::Vec2,
     prelude::{Local, Query, Res, With},
-    window::{PrimaryWindow, Window, WindowEvent},
+    window::{PrimaryWindow, RawCursorMoved, Window, WindowEvent},
 };
 use client_state::{ConnectedPhysicalDevices, EffectiveGameplayInputMode, ScreenFocus};
 use semantic_input::InputMode;
@@ -75,6 +74,38 @@ pub fn raw_input_activity(input: RawInput) -> bool {
     input.active()
 }
 
+/// Raw pointer messages that can outlive the button state an earlier screen already cleared.
+#[derive(SystemParam)]
+pub struct PointerMessages<'w> {
+    buttons: Option<Res<'w, Messages<MouseButtonInput>>>,
+    wheel: Option<Res<'w, Messages<MouseWheel>>>,
+}
+
+impl PointerMessages<'_> {
+    /// Wake even closed screens so they discard edges before a later screen can read them.
+    pub fn buffered(&self) -> bool {
+        self.buttons
+            .as_ref()
+            .is_some_and(|events| !events.is_empty())
+            || self.wheel.as_ref().is_some_and(|events| !events.is_empty())
+    }
+}
+
+/// Raw touch messages observed without consuming them.
+#[derive(SystemParam)]
+pub struct TouchMessages<'w> {
+    events: Option<Res<'w, Messages<TouchInput>>>,
+}
+
+impl TouchMessages<'_> {
+    /// Whether any raw touch input message is buffered this frame.
+    pub fn pending(&self) -> bool {
+        self.events
+            .as_ref()
+            .is_some_and(|events| !events.is_empty())
+    }
+}
+
 /// The device the player is using, whether gameplay or a screen owns input.
 #[derive(SystemParam)]
 pub struct UsedDevice<'w, 's> {
@@ -83,6 +114,7 @@ pub struct UsedDevice<'w, 's> {
     physical: Option<Res<'w, ConnectedPhysicalDevices>>,
     events: Option<Res<'w, Messages<WindowEvent>>>,
     read: Local<'s, MessageCursor<WindowEvent>>,
+    mouse: Local<'s, PhysicalMouse>,
     gamepads: Query<'w, 's, &'static Gamepad>,
     window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     /// A screen owned input last frame.
@@ -140,18 +172,21 @@ impl UsedDevice<'_, '_> {
         let window = self.events.as_deref().and_then(|events| {
             self.read
                 .read(events)
-                .filter_map(|event| window_device(event, keyboard, typed_backspace))
+                .filter_map(|event| {
+                    window_device(event, keyboard, typed_backspace, &mut self.mouse)
+                })
                 .last()
         });
-        let deflected = self
-            .gamepads
-            .iter()
-            .any(|pad| pad.left_stick().abs().max_element() > STICK_PRESS);
+        let mut deflected = false;
+        let mut pressed = false;
+        for pad in &self.gamepads {
+            deflected |= pad.left_stick().abs().max_element() > STICK_PRESS;
+            pressed |= pad.get_just_pressed().next().is_some();
+            if deflected && pressed {
+                break;
+            }
+        }
         let steered = !std::mem::replace(&mut *self.deflected, deflected) && deflected;
-        let pressed = self
-            .gamepads
-            .iter()
-            .any(|pad| pad.get_just_pressed().next().is_some());
         window.or((steered || pressed).then_some(InputMode::GamePad))
     }
 }
@@ -166,7 +201,12 @@ pub fn physical_key(key: KeyCode, typed_backspace: bool) -> bool {
 }
 
 /// The device behind a window event that shows the player using it.
-fn window_device(event: &WindowEvent, keyboard: bool, typed_backspace: bool) -> Option<InputMode> {
+fn window_device(
+    event: &WindowEvent,
+    keyboard: bool,
+    typed_backspace: bool,
+    mouse: &mut PhysicalMouse,
+) -> Option<InputMode> {
     match event {
         WindowEvent::TouchInput(touch) if touch.phase == TouchPhase::Started => {
             Some(InputMode::Touch)
@@ -179,20 +219,74 @@ fn window_device(event: &WindowEvent, keyboard: bool, typed_backspace: bool) -> 
         {
             Some(InputMode::KeyboardMouse)
         }
-        event if physical_mouse_used(event) => Some(InputMode::KeyboardMouse),
+        event if mouse.used(event) => Some(InputMode::KeyboardMouse),
         _ => None,
     }
 }
 
-/// Whether a window event is a physical mouse moving, pressing or scrolling. winit repeats the
-/// unchanged cursor position with each uncaptured button change, so only a real move counts.
-pub fn physical_mouse_used(event: &WindowEvent) -> bool {
-    match event {
-        WindowEvent::CursorMoved(moved) => moved.delta.is_none_or(|delta| delta != Vec2::ZERO),
-        WindowEvent::MouseWheel(_) => true,
-        WindowEvent::MouseButtonInput(input) => input.state == ButtonState::Pressed,
-        _ => false,
+/// Winit repeats the last cursor position with uncaptured button changes.
+#[derive(Default)]
+pub struct PhysicalMouse(Option<RawCursorMoved>);
+
+impl PhysicalMouse {
+    /// Tracks ordered events and counts only motion, presses and scrolling as mouse use.
+    pub fn used(&mut self, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::CursorMoved(moved) => {
+                self.0.replace(moved.clone()).as_ref() != Some(moved)
+            }
+            WindowEvent::CursorLeft(left)
+                if self
+                    .0
+                    .as_ref()
+                    .is_some_and(|last| last.window == left.window) =>
+            {
+                self.0 = None;
+                false
+            }
+            WindowEvent::MouseWheel(_) => true,
+            WindowEvent::MouseButtonInput(input) => input.state == ButtonState::Pressed,
+            _ => false,
+        }
     }
+}
+
+/// Hidden desktop menus relinquish their captures once, then wake for an edge, screen,
+/// death, focus change or IME commit. Mouse look alone stays in the gameplay input path.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub fn menu_input_due(
+    input: RawInput,
+    pointer: PointerMessages,
+    touch: TouchMessages,
+    menu: Res<crate::menu::MenuRuntime>,
+    ui: Option<Res<crate::ui_resources::UiRuntimeResource>>,
+    player: Res<client_state::PlayerRuntime>,
+    focus: Option<Res<client_state::CursorFocus>>,
+    consent: Option<Res<client_state::ConsentInput>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    ime: Option<Res<Messages<bevy::window::Ime>>>,
+    mut settled: Local<bool>,
+) -> bool {
+    use bevy::prelude::DetectChanges;
+    use client_ui::ui_runtime::scene_stack::{Scene, SceneHost};
+    let quiet = !launcher::TOUCH_PRIMARY
+        && !menu.is_visible()
+        && !input.active()
+        && !pointer.buffered()
+        && !touch.pending()
+        && ime.is_none_or(|messages| messages.is_empty())
+        && !consent.is_some_and(|consent| consent.0)
+        && focus.is_none_or(|focus| focus.available())
+        && windows
+            .single()
+            .is_ok_and(|window| window.focused && !window.ime_enabled)
+        && ui.is_some_and(|ui| {
+            !ui.is_changed()
+                && ui.local_player_alive() != Some(false)
+                && ui.input_scene(&player, SceneHost::of(Some(&*menu), &ui)) == Scene::Gameplay
+        });
+    !std::mem::replace(&mut *settled, quiet) || !quiet
 }
 
 #[cfg(test)]

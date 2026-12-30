@@ -2,10 +2,10 @@
 
 use std::time::Instant;
 
-use super::bds::BDS_READY_MARKER;
+use super::{bds::BDS_READY_MARKER, unastar::UNASTAR_READY_MARKER};
 
 /// Public server output milestones; only their fixed labels enter the timing log.
-const MARKERS: [&str; 7] = [
+const MARKERS: [&str; 9] = [
     "Starting Server",
     "LOADING VANILLA WORLD",
     "Opening level",
@@ -13,6 +13,8 @@ const MARKERS: [&str; 7] = [
     "Pack Stack",
     "Signed in to signaling",
     BDS_READY_MARKER,
+    "Listening on",
+    UNASTAR_READY_MARKER,
 ];
 
 /// Records each startup milestone once without promoting arbitrary server output to info.
@@ -56,13 +58,13 @@ impl StartupTiming {
     }
 }
 
-/// Recognizes server message prefixes after its optional timestamp and banner decoration.
+/// Recognizes server message prefixes after its optional log prefix and banner decoration.
 fn marker(line: &str) -> Option<usize> {
     let line = line.trim();
     let message = if line.starts_with('[') {
         line.split_once("] ")?.1
     } else {
-        line
+        unastar_message(line).unwrap_or(line)
     };
     let message = message.trim_matches('#').trim();
     MARKERS.iter().position(|marker| {
@@ -72,6 +74,13 @@ fn marker(line: &str) -> Option<usize> {
                 || suffix.starts_with([':', '-'])
         })
     })
+}
+
+/// Strips the `<UTC time>  INFO <module>: ` prefix of an Unastar log line.
+fn unastar_message(line: &str) -> Option<&str> {
+    let (time, rest) = line.split_once("  INFO ")?;
+    let (module, message) = rest.split_once(": ")?;
+    (time.ends_with('Z') && !time.contains(' ') && !module.contains(' ')).then_some(message)
 }
 
 /// Reads CPU usage only at startup milestones; inaccessible process counters are optional.
@@ -113,12 +122,16 @@ mod tests {
                 Some(index)
             );
             assert_eq!(marker(&format!("#   {milestone}   #")), Some(index));
+            let unastar = "2026-01-02T03:04:05.678901Z  INFO unastar::server::runtime:";
+            assert_eq!(marker(&format!("{unastar} {milestone}")), Some(index));
+            assert_eq!(marker(&format!("{unastar} name: {milestone}")), None);
             assert_eq!(marker(&format!("unrelated {milestone}")), None);
             assert_eq!(marker(&format!("{milestone}extra")), None);
         }
         assert!(marker("Opening level 'worlds/example/db'").is_some());
         assert!(marker("Pack Stack - None").is_some());
         assert!(marker("Accepting clients on loopback").is_some());
+        assert!(marker("Listening on 127.0.0.1:19132").is_some());
         assert_eq!(marker("[unfinished timestamp"), None);
     }
 

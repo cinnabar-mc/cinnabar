@@ -1,7 +1,10 @@
+use std::borrow::Cow;
+
 use crate::button_events::{button_edges, discard_button_edges};
 use crate::identity::{InputAuthorityGeneration, InputSequence};
 
 mod admission;
+mod desktop_holds;
 mod ordered;
 mod quarantine;
 
@@ -45,6 +48,7 @@ pub struct SemanticInputRouter {
     settings: ControlSettings,
     /// [`ControlSettings::more_specific_chords`] of `settings`, rebuilt when they are replaced.
     more_specific: Box<[Box<[usize]>]>,
+    desktop: desktop_holds::DesktopBindings,
     context: InputContext,
     authority_generation: InputAuthorityGeneration,
     pending_authority: Option<InputAuthorityGeneration>,
@@ -73,6 +77,7 @@ impl Default for SemanticInputRouter {
         let settings = ControlSettings::default();
         Self {
             more_specific: settings.more_specific_chords(),
+            desktop: desktop_holds::DesktopBindings::new(&settings),
             settings,
             context: InputContext::Gameplay,
             authority_generation: InputAuthorityGeneration::INITIAL,
@@ -106,6 +111,7 @@ impl SemanticInputRouter {
         settings.validate(&touch_layout)?;
         Ok(Self {
             more_specific: settings.more_specific_chords(),
+            desktop: desktop_holds::DesktopBindings::new(&settings),
             settings,
             touch_layout,
             ..Self::default()
@@ -203,6 +209,7 @@ impl SemanticInputRouter {
     pub fn replace_bindings(&mut self, settings: ControlSettings) -> Result<(), BindingError> {
         settings.validate(&self.touch_layout)?;
         self.more_specific = settings.more_specific_chords();
+        self.desktop = desktop_holds::DesktopBindings::new(&settings);
         self.settings = settings;
         self.queue_held_releases(ReleaseReason::BindingChanged);
         Ok(())
@@ -215,12 +222,43 @@ impl SemanticInputRouter {
     /// Keeps one desktop control out of gameplay until its physical release.
     /// Other held controls and pointer motion remain available in the routed frame.
     pub fn consume_control(&mut self, control: PhysicalControl) {
-        let control = match control {
-            PhysicalControl::KeyboardUsage(code) => QuarantinedControl::KeyboardUsage(code),
-            PhysicalControl::MouseButton(code) => QuarantinedControl::MouseButton(code),
-            _ => return,
-        };
-        push_quarantine(&mut self.quarantined_controls, control);
+        if let Some(quarantined) = QuarantinedControl::desktop(control) {
+            // A whole-control claim must survive rewinding the batch to its first event.
+            if let Some(events) = self
+                .pending
+                .as_mut()
+                .and_then(|frame| frame.desktop_events.as_mut())
+            {
+                for press in &mut events.consumed {
+                    if press.control == control {
+                        press.fresh = false;
+                    }
+                }
+            }
+            push_quarantine(&mut self.quarantined_controls, quarantined);
+        }
+    }
+
+    /// Keeps one press of a desktop control out of gameplay until its physical release. `later`
+    /// is how many presses of the control follow it in the routed frame, so its other presses
+    /// in an ordered batch still act. Without that press in a batch, consumes the control.
+    pub fn consume_press(&mut self, control: PhysicalControl, later: usize) {
+        if let Some(quarantined) = QuarantinedControl::desktop(control)
+            && let Some(events) = self
+                .pending
+                .as_mut()
+                .and_then(|frame| frame.desktop_events.as_mut())
+            && let Some(event) = events.press_index(control, later)
+        {
+            events.consumed.push(crate::ordered::ConsumedPress {
+                event,
+                control,
+                fresh: !self.quarantined_controls.contains(&quarantined),
+            });
+            push_quarantine(&mut self.quarantined_controls, quarantined);
+        } else {
+            self.consume_control(control);
+        }
     }
 
     pub fn finalize(&mut self) -> Result<ActionSnapshot, RouterError> {
@@ -273,17 +311,12 @@ impl SemanticInputRouter {
             &self.settings,
         );
         let (input_mode, activity_sequence) = self.selected_input_mode(&filtered);
-        let mut sample = if self.pending_release_barrier {
-            Sample::default()
-        } else {
-            self.sample(&filtered, input_mode)
-        };
+        let (sample, ordered, admitted_desktop) =
+            self.finalize_sample(&frame, &filtered, input_mode);
         self.steering_touch = (input_mode == InputMode::Touch
             && self.context == InputContext::Gameplay)
             .then(|| steering_touch(&filtered, self.steering_touch))
             .flatten();
-        let ordered = self.finalize_desktop_events(&frame, input_mode, &mut sample);
-        let admitted_desktop = self.finalize_desktop_admission(&frame, input_mode, &mut sample);
         let mut phases = [ActionPhase::default(); Action::COUNT];
         let mut release_reasons = [None; Action::COUNT];
 
@@ -334,7 +367,7 @@ impl SemanticInputRouter {
                 .any(|controller| controller.device_id == *device_id)
                 && !quarantined_state.is_neutral()
         });
-        if !frame.window_focus_lost {
+        if !frame.window_focus_lost && !self.quarantined_controls.is_empty() {
             let mut active_controls = Vec::new();
             quarantine_active_controls(&frame, &mut active_controls, &self.settings);
             self.quarantined_controls
@@ -580,17 +613,40 @@ impl SemanticInputRouter {
         input_mode: InputMode,
         previous: &DeviceFrame,
     ) -> Sample {
-        let controller_axes =
-            evaluate_controller_state(frame.controllers.iter(), &self.settings).axes;
-        let touch_movement = merged_touch_movement(frame);
-        let previous_controller_axes =
-            evaluate_controller_state(previous.controllers.iter(), &self.settings).axes;
+        self.sample_bindings(
+            frame,
+            input_mode,
+            Some(previous),
+            0..self.settings.bindings().len(),
+        )
+    }
+
+    /// Projects binding strengths and, only when requested, transitions from the preceding state.
+    fn sample_bindings(
+        &self,
+        frame: &DeviceFrame,
+        input_mode: InputMode,
+        previous: Option<&DeviceFrame>,
+        indices: impl Iterator<Item = usize>,
+    ) -> Sample {
+        #[cfg(test)]
+        BINDING_PASSES.set(BINDING_PASSES.get() + 1);
+        let axes = |frame: &DeviceFrame| {
+            if input_mode == InputMode::GamePad {
+                evaluate_controller_state(frame.controllers.iter(), &self.settings).axes
+            } else {
+                [0.0; CONTROLLER_AXES]
+            }
+        };
+        let controller_axes = axes(frame);
+        let previous_controller_axes = previous.map_or([0.0; CONTROLLER_AXES], axes);
         let mut strengths = [0.0_f32; Action::COUNT];
         let mut axis_strengths = [0.0_f32; Action::COUNT];
         let mut pressed = [false; Action::COUNT];
         let mut released = [false; Action::COUNT];
         let mut movement_buttons = MovementButtons::default();
-        for (index, binding) in self.settings.bindings().iter().enumerate() {
+        for index in indices {
+            let binding = &self.settings.bindings()[index];
             if binding.context != self.context
                 || !control_matches_mode(binding.chord.control, input_mode)
             {
@@ -611,6 +667,9 @@ impl SemanticInputRouter {
             {
                 movement_buttons.set(binding.action);
             }
+            let Some(previous) = previous else {
+                continue;
+            };
             let previous_strength = physical_strength(
                 binding.chord,
                 previous,
@@ -648,6 +707,7 @@ impl SemanticInputRouter {
             InputMode::Touch => movement,
         };
         if input_mode == InputMode::Touch && self.context == InputContext::Gameplay {
+            let touch_movement = merged_touch_movement(frame);
             movement = touch_movement;
             // The D-pad is a digital control, so its direction is not an analogue vector.
             if let Some(direction) = touch_dpad_direction(frame) {
@@ -741,6 +801,11 @@ impl SemanticInputRouter {
 struct ControllerActivityBaseline {
     device_id: u32,
     activity_sequence: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    static BINDING_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone, Copy)]

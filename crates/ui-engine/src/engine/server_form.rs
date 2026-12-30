@@ -3,17 +3,29 @@
 use std::sync::{Arc, Mutex};
 
 use json_ui::{
-    BoundTree, FormModel, FormRender, FormTemplates, GeometryLayout, InputMode, LaidTree,
-    LayoutEnv, ViewState, bind_form_over,
+    BoundTree, Catalog, FormModel, FormRender, FormTemplates, GeometryLayout, HitRegion, InputMode,
+    LaidTree, LayoutEnv, ViewState, form_template,
 };
 
 use super::{
-    Art, FormCache, FormEngine, ScreenArt,
-    render::draw_reusing,
+    Art, FormEngine, ScreenArt,
+    render::{draw_laid_reusing, layout_with, prepare_with},
     screen::{PaintError, PaintFrame},
 };
 use crate::frame::EngineFrame;
 use ui::FONT_DESIGN_PIXEL_TEXELS;
+
+/// Live bindings and the matching layout for one form template.
+pub struct FormCache {
+    pub(super) binding: Box<json_ui::BindState>,
+    model: FormModel,
+    components: json_ui::Components,
+    catalog: Arc<Catalog>,
+    /// A rejected bind retains its input key without publishing a partial tree.
+    pub(super) tree: Option<FormTree>,
+    /// What `tree` was laid out under; none when it needs a layout.
+    pub(super) laid: Option<LaidInputs>,
+}
 
 /// The inputs of a form's last layout.
 pub(super) struct LaidInputs {
@@ -43,6 +55,49 @@ pub(super) struct GeometryForm {
     /// The tree as bound; `layout` animates its own copy.
     bound: BoundTree,
     pub(super) layout: GeometryLayout,
+}
+
+type InitialView<'a> = &'a dyn Fn(&[HitRegion], &mut ViewState, [f64; 2]);
+
+impl FormCache {
+    /// Updates the retained layout for this view and samples its current geometry.
+    fn layout(
+        &mut self,
+        measured: MeasuredWith,
+        env: &LayoutEnv,
+        root: [f64; 2],
+        view: &ViewState,
+        passes: &mut usize,
+    ) -> Option<&mut FormTree> {
+        let rebound = matches!(self.tree, Some(FormTree::Bound(_)));
+        let last = self.laid.take_if(|laid| {
+            let same = match self.tree.as_ref() {
+                Some(FormTree::Static(tree)) => tree.render().same_layout(&laid.view, view),
+                _ => laid.view.same_layout(view),
+            };
+            rebound || laid.measured != measured || !same
+        });
+        if self.laid.is_none() {
+            let measures = last.is_some_and(|last| last.measured == measured);
+            let tree = match self.tree.take()? {
+                tree @ FormTree::Geometry(_) if measures => tree,
+                tree => {
+                    let mut bound = tree.into_bound();
+                    if !measures {
+                        bound = bound.remeasured();
+                    }
+                    FormTree::lay_out(bound, root, env, view)
+                }
+            };
+            *passes += 1;
+            self.tree = Some(tree);
+            self.laid = Some(LaidInputs {
+                view: view.clone(),
+                measured,
+            });
+        }
+        self.tree.as_mut()
+    }
 }
 
 impl FormTree {
@@ -177,6 +232,18 @@ impl FormEngine {
         view: &ViewState,
         frame: &mut PaintFrame<'_>,
     ) -> Result<Option<EngineFrame>, PaintError> {
+        self.render_retained_with_initial_view(reuse, model, view, frame, None)
+    }
+
+    /// Optionally projects initial focus and hover from the supplied view's current animated hits.
+    pub fn render_retained_with_initial_view(
+        &mut self,
+        reuse: bool,
+        model: &FormModel,
+        view: &ViewState,
+        frame: &mut PaintFrame<'_>,
+        initialize: Option<InitialView<'_>>,
+    ) -> Result<Option<EngineFrame>, PaintError> {
         let current = self.cache.as_ref().is_some_and(|cache| {
             cache.model == *model
                 && cache.components.same_bindings(&view.components)
@@ -185,19 +252,36 @@ impl FormEngine {
         if !current {
             self.passes[0] += 1;
             let components = &view.components;
-            self.cache = Some(FormCache {
-                components: components.clone(),
-                model: model.clone(),
-                catalog: Arc::clone(&self.catalog),
-                tree: bind_form_over(
+            let previous = self.cache.take().filter(|cache| {
+                Arc::ptr_eq(&cache.catalog, &self.catalog)
+                    && form_template(&cache.model) == form_template(model)
+            });
+            let (mut binding, bound, laid) = match previous {
+                Some(cache) => (
+                    cache.binding,
+                    cache.tree.map(FormTree::into_bound),
+                    cache.laid,
+                ),
+                None => (Box::default(), None, None),
+            };
+            let tree = self
+                .form_templates
+                .bind_incremental(
                     model,
                     &self.catalog,
                     &self.form_context,
                     components,
-                    &mut self.form_templates,
+                    &mut binding,
+                    bound,
                 )
-                .map(|bound| FormTree::Bound(Box::new(BoundTree::new(bound)))),
-                laid: None,
+                .map(|bound| FormTree::Bound(Box::new(bound)));
+            self.cache = Some(FormCache {
+                components: components.clone(),
+                model: model.clone(),
+                catalog: Arc::clone(&self.catalog),
+                binding,
+                tree,
+                laid,
             });
         }
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
@@ -212,43 +296,60 @@ impl FormEngine {
         };
         let (cache, passes) = (&mut self.cache, &mut self.passes[1]);
         let retained = &mut self.form_paint;
+        let measure = |env: &LayoutEnv, root| MeasuredWith {
+            layout: json_ui::LayoutCacheKey::new(root, px, env),
+            text,
+            font,
+            texture_metadata: env.textures.metadata_revision(),
+        };
+        let mut layout = |env: &LayoutEnv, root, view: &ViewState| {
+            cache
+                .as_mut()?
+                .layout(measure(env, root), env, root, view, passes)?
+                .frame(art.animator, now, env, view)
+        };
+        let prepare = ScreenArt::default();
+        if initialize.is_some() {
+            prepare_with(
+                art,
+                frame,
+                prepare,
+                |env, root| layout(env, root, view),
+                Some(&mut retained.required),
+            );
+        }
+        let mut initial_view = None;
+        let render = layout_with(art, frame, prepare, |env, root| {
+            let geometry = layout(env, root, view)?;
+            let Some(initialize) = initialize else {
+                return Some(geometry);
+            };
+            let hits = art
+                .animator
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .sample_hits(&geometry.hits, now, prepare.clocks, env.textures);
+            let viewport = geometry.report.viewport;
+            drop(geometry);
+            let mut initial = view.clone();
+            initialize(&hits, &mut initial, viewport);
+            let render = layout(env, root, &initial);
+            initial_view = Some(initial);
+            render
+        });
+        let view = initial_view.as_ref().unwrap_or(view);
         let screen_art = ScreenArt {
             view: Some(view),
             ..ScreenArt::default()
         };
-        let drawn = draw_reusing(art, retained, reuse, screen_art, frame, move |env, root| {
-            let cache = cache.as_mut()?;
-            let measured = MeasuredWith {
-                layout: json_ui::LayoutCacheKey::new(root, px, env),
-                text,
-                font,
-                texture_metadata: env.textures.metadata_revision(),
-            };
-            let last = cache
-                .laid
-                .take_if(|laid| laid.measured != measured || !laid.view.same_layout(view));
-            if cache.laid.is_none() {
-                let measures = last.is_some_and(|last| last.measured == measured);
-                let tree = match cache.tree.take()? {
-                    // Its next sample lays it out for the new view over what it measured.
-                    tree @ FormTree::Geometry(_) if measures => tree,
-                    tree => {
-                        let mut bound = tree.into_bound();
-                        if !measures {
-                            bound = bound.remeasured();
-                        }
-                        FormTree::lay_out(bound, root, env, view)
-                    }
-                };
-                *passes += 1;
-                cache.tree = Some(tree);
-                cache.laid = Some(LaidInputs {
-                    view: view.clone(),
-                    measured,
-                });
-            }
-            cache.tree.as_mut()?.frame(art.animator, now, env, view)
-        })?;
+        let drawn = draw_laid_reusing(art, retained, reuse, screen_art, frame, render.as_deref());
+        if initial_view.is_some() {
+            art.animator
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .finish_hit_sample();
+        }
+        let drawn = drawn?;
         Ok(drawn.map(|mut drawn| {
             drawn.cancel_target = drawn.cancel_target.or_else(|| {
                 let target = self.form_templates.screen_cancel(&self.catalog);

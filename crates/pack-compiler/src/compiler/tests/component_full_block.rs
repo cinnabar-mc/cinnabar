@@ -193,6 +193,57 @@ fn behavior_full_block_material_textures_a_sound_only_block() {
 }
 
 #[test]
+fn qualified_world_binding_keeps_distinct_face_pixels_and_carried_art() {
+    use pack_compile_input::pack::{
+        resolve_carried_down_key, resolve_carried_fallback_key, runtime_binding_identity,
+    };
+
+    let (root, records) = write_fixture("1.26.0", components());
+    let resource = root.path().join("resource_pack");
+    write(
+        resource.join("blocks.json"),
+        r#"{"minecraft:sea_lantern":{"textures":{"up":"sea_lantern_art","down":"dirt","side":"polished_calcite"},"carried_textures":"sea_lantern_art"}}"#,
+    );
+    let lantern = records
+        .iter()
+        .find(|r| r.name.as_ref() == "minecraft:sea_lantern")
+        .unwrap();
+    let pack = read(&root, &records).unwrap();
+    let binding_name = runtime_binding_identity(&pack.blocks, lantern).0;
+    let carried = resolve_carried_down_key(&pack.blocks, lantern).map(std::borrow::Cow::into_owned);
+    let carried_fallback = resolve_carried_fallback_key(&pack.blocks, lantern, BlockFace::Down);
+
+    let count = records
+        .iter()
+        .map(|record| record.sequential_id as usize + 1)
+        .max()
+        .unwrap();
+    let (compiled, _) = super::super::compile_pack_sources(
+        &resource,
+        pack,
+        &records,
+        &vec![assets::LightProperties::default(); count],
+        CompiledBiomeAssets::diagnostic(),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    let runtime = RuntimeAssets::decode(&assets::encode_blob(&compiled).unwrap()).unwrap();
+    for (face, pixel) in [
+        (BlockFace::Up, SEA_LANTERN_RESOURCE_PIXEL),
+        (BlockFace::Down, DIRT_PIXEL),
+        (BlockFace::East, POLISHED_PIXEL),
+    ] {
+        assert_eq!(
+            face_pixel(&runtime, lantern, NetworkIdMode::Sequential, face),
+            pixel
+        );
+    }
+    assert_eq!(binding_name.as_ref(), "minecraft:sea_lantern");
+    assert_eq!(carried.as_deref(), Some("sea_lantern_art"));
+    assert_eq!(carried_fallback.as_deref(), Some("dirt"));
+}
+
+#[test]
 fn unsupported_behavior_full_block_material_keeps_the_missing_tile() {
     let mut unsupported = components();
     unsupported["minecraft:material_instances"]["*"]["render_method"] =

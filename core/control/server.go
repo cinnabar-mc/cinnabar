@@ -51,6 +51,7 @@ type responseError struct {
 }
 
 type Server struct {
+	links            linkChannel
 	listener         net.Listener
 	store            *Store
 	worlds           Worlds   // nil disables the local world methods; guarded by mu
@@ -96,6 +97,7 @@ func startServer(socketDir string, store *Store, worlds Worlds, timeout time.Dur
 		return nil, err
 	}
 	server := &Server{
+		links:            takeLinkChannel(),
 		listener:         listener,
 		store:            store,
 		worlds:           worlds,
@@ -216,6 +218,9 @@ func (server *Server) serveOne(conn net.Conn) error {
 	if call.Method == bridgecontract.MethodCinnabarPlayers {
 		return server.serveCinnabarPlayers(conn, id, call.Params)
 	}
+	if call.Method == bridgecontract.MethodCinnabarLink {
+		return server.serveWebsiteLink(conn, id, call.Params)
+	}
 	if call.Method == bridgecontract.MethodCinnabarMods {
 		return server.serveCinnabarMods(conn, id, call.Params)
 	}
@@ -313,7 +318,13 @@ func writeResponse(writer io.Writer, value any) error {
 	if err != nil {
 		return err
 	}
-	if len(payload) == 0 || len(payload) > MaxFrameLen {
+	maximum := MaxFrameLen
+	if reply, ok := value.(response); ok {
+		if _, ping := reply.Result.(pingResultV1); ping {
+			maximum = bridgecontract.PingResponseMaxFrameLen
+		}
+	}
+	if len(payload) == 0 || len(payload) > maximum {
 		return errors.New("control: invalid response length")
 	}
 	var header [4]byte

@@ -3,7 +3,7 @@
 use assets::texture::policy::TexturePolicy;
 use image::{ImageFormat, ImageReader, Limits};
 use pack_json::parse_jsonc;
-use resource_pack::LayeredPackView;
+use resource_pack::{LayeredPackView, MAX_PACK_TEXTURE_BYTES};
 use serde_json::Value;
 use std::{collections::HashMap, io::Cursor};
 
@@ -13,7 +13,6 @@ use catalog::first_texture_path;
 pub use catalog::indexed_image_candidate;
 pub mod terrain;
 
-const MAX_TEXTURE_SOURCE_BYTES: usize = resource_pack::MAX_PACK_TEXTURE_BYTES as usize;
 const LEGACY_TEXTURE_SIDE: u32 = 1024;
 pub const MAX_CATALOG_ENTRIES: usize = 16_384;
 
@@ -164,7 +163,7 @@ fn decode_image_file(
     allow_strip: bool,
 ) -> Option<ResolvedPackTexture> {
     texture_image_paths(path).into_iter().find_map(|path| {
-        let (index, bytes) = view.read_capped_with_layer(&path, MAX_TEXTURE_SOURCE_BYTES as u64)?;
+        let (index, bytes) = view.read_shared_with_layer(&path, MAX_PACK_TEXTURE_BYTES)?;
         Some(ResolvedPackTexture {
             texture: decode_image_with_policy(
                 &bytes,
@@ -278,7 +277,7 @@ impl PackTextureSet<'_> {
             .find_map(|candidate| {
                 let bytes = self
                     .layer
-                    .read_file_with_limit(&candidate, MAX_TEXTURE_SOURCE_BYTES as u64)
+                    .read_file_with_limit(&candidate, MAX_PACK_TEXTURE_BYTES)
                     .ok()??;
                 Some((candidate, Vec::from(bytes)))
             })
@@ -315,7 +314,7 @@ fn decode_texture_set(
             .into_iter()
             .find_map(|candidate| {
                 let bytes = layer
-                    .read_file_with_limit(&candidate, MAX_TEXTURE_SOURCE_BYTES as u64)
+                    .read_file_with_limit(&candidate, MAX_PACK_TEXTURE_BYTES)
                     .ok()??;
                 Some(ResolvedPackTexture {
                     texture: decode_image_with_policy(
@@ -340,17 +339,6 @@ pub fn parse_pack_json(bytes: &[u8]) -> Option<Value> {
     parse_jsonc(bytes).ok()
 }
 
-/// Decodes bounded pack image bytes by content for a caller that already resolved the file,
-/// only when their dimensions and allocation fit the established limits.
-pub(crate) fn decode_image(bytes: &[u8]) -> Option<DecodedTexture> {
-    decode_image_with_policy(
-        bytes,
-        detect_image_format(bytes),
-        TexturePolicy::for_device(LEGACY_TEXTURE_SIDE),
-        false,
-    )
-}
-
 /// Rejects source area and decoder allocations before retaining the decoded RGBA8 pixels.
 fn decode_image_with_policy(
     bytes: &[u8],
@@ -358,7 +346,7 @@ fn decode_image_with_policy(
     policy: TexturePolicy,
     allow_strip: bool,
 ) -> Option<DecodedTexture> {
-    if bytes.is_empty() || bytes.len() > MAX_TEXTURE_SOURCE_BYTES {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_PACK_TEXTURE_BYTES {
         return None;
     }
     let mut limits = Limits::default();

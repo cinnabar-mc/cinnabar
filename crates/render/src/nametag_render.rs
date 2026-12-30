@@ -11,7 +11,7 @@ use bevy::render::render_resource::ShaderType;
 #[cfg(test)]
 use bevy::render::renderer::RenderQueue;
 use render_scene::NametagSceneResource;
-use std::{ops::Range, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
@@ -37,13 +37,13 @@ use bevy::{
         render_resource::{
             AddressMode, BindGroup, BindGroupEntry, BindGroupLayoutDescriptor,
             BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
-            BufferId, BufferInitDescriptor, BufferSize, BufferUsages, Canonical, ColorTargetState,
-            ColorWrites, CompareFunction, DepthStencilState, Extent3d, FilterMode, FragmentState,
-            PipelineCache, RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerBindingType,
-            SamplerDescriptor, ShaderStages, Specializer, SpecializerKey, TexelCopyBufferLayout,
-            TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType,
-            TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension, Variants,
-            VertexState,
+            BufferId, BufferInitDescriptor, BufferSize, BufferUsages, CachedRenderPipelineId,
+            Canonical, ColorTargetState, ColorWrites, CompareFunction, DepthStencilState, Extent3d,
+            FilterMode, FragmentState, PipelineCache, RenderPipeline, RenderPipelineDescriptor,
+            Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, Specializer,
+            SpecializerKey, TexelCopyBufferLayout, TextureAspect, TextureDescriptor,
+            TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
+            TextureViewDescriptor, TextureViewDimension, Variants, VertexState,
         },
         renderer::RenderDevice,
         sync_world::MainEntity,
@@ -191,6 +191,8 @@ struct NametagGpu {
     atlas_texture: bevy::render::render_resource::Texture,
     sampler: Sampler,
     atlas: Arc<[NametagAtlasRect]>,
+    /// Shares the last admitted publication for byte-exact comparisons without a record copy.
+    uploaded: Option<NametagSceneResource>,
     batches: Vec<NametagBatch>,
     total: u32,
     bind_group: Option<BindGroup>,
@@ -215,6 +217,7 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         dimension: TextureDimension::D2,
         format: TextureFormat::Rgba8UnormSrgb,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let atlas_view = atlas_texture.create_view(&TextureViewDescriptor {
@@ -235,6 +238,7 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         atlas_texture,
         sampler,
         atlas: Arc::from([]),
+        uploaded: None,
         batches: Vec::new(),
         total: 0,
         bind_group: None,
@@ -242,8 +246,8 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
     });
 }
 
-/// Uploads records and batches only when the extracted scene was reassigned, the GPU
-/// resources were (re)created, or the queue changed; the atlas uploads its changed cells.
+/// Label priorities and atlas edits can republish identical records. Compare only the GPU
+/// prefix and keep cell updates independent of the record upload.
 fn prepare_nametags(
     scene: Res<NametagSceneResource>,
     uploads: crate::upload_staging::FrameUploads,
@@ -251,17 +255,25 @@ fn prepare_nametags(
 ) {
     #[cfg(feature = "tracy")]
     let _zone = bevy::log::info_span!("nametag.upload").entered();
-    if scene.is_changed() || gpu.is_added() || uploads.queue.is_changed() {
+    let reset = gpu.is_added() || uploads.queue.is_changed();
+    if scene.is_changed() || reset {
         let total = scene.records.len().min(MAX_NAMETAG_RECORDS);
-        gpu.total = total as u32;
-        record_batches(&scene.records[..total], &mut gpu.batches);
-        if total > 0 {
-            uploads.write(
-                &gpu.record_buffer,
-                0,
-                bytemuck::cast_slice::<NametagRecord, u8>(&scene.records[..total]),
-            );
+        let records = &scene.records[..total];
+        let bytes = bytemuck::cast_slice::<NametagRecord, u8>(records);
+        if reset
+            || gpu
+                .uploaded
+                .as_ref()
+                .is_none_or(|old| bytemuck::cast_slice::<NametagRecord, u8>(&old.records) != bytes)
+        {
+            gpu.total = total as u32;
+            record_batches(records, &mut gpu.batches);
+            if total > 0 {
+                uploads.write(&gpu.record_buffer, 0, bytes);
+            }
         }
+        gpu.uploaded = (total != 0 && scene.records.len() == total)
+            .then(|| NametagSceneResource::clone(&scene));
     }
     if Arc::ptr_eq(&scene.atlas, &gpu.atlas) {
         return;
@@ -296,6 +308,7 @@ struct NametagPipelineSpecializer;
 #[derive(Resource)]
 struct NametagPipeline {
     variants: Variants<RenderPipeline, NametagPipelineSpecializer>,
+    composites: HashMap<(TextureFormat, bool), CachedRenderPipelineId>,
     bind_group_layout: BindGroupLayoutDescriptor,
 }
 
@@ -372,6 +385,7 @@ impl FromWorld for NametagPipeline {
         };
         Self {
             variants: Variants::new(NametagPipelineSpecializer, descriptor),
+            composites: default(),
             bind_group_layout,
         }
     }
@@ -380,7 +394,7 @@ impl FromWorld for NametagPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct NametagPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     gamma_blend: bool,
     depth: NametagDepth,
 }
@@ -397,11 +411,7 @@ impl Specializer<RenderPipeline> for NametagPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         if key.gamma_blend {
             let fragment = descriptor.fragment.as_mut().unwrap();
             let target = fragment.targets[0].as_mut().unwrap();
@@ -489,7 +499,7 @@ fn queue_nametags(
     if gpu.total == 0 {
         return;
     }
-    let functions = draw_functions.read();
+    let draw_function = draw_functions.read().id::<DrawNametags>();
     // Preserve complete back-to-front labels and their individual passes after world alpha.
     // At this magnitude one float ULP is 64; 128 avoids losing the batch ordering.
     for (view_entity, main_entity, view, extracted_camera, msaa, pack) in &views {
@@ -497,20 +507,29 @@ fn queue_nametags(
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
+        let format = if overlay {
+            render_scene::SCENE_COLOR_FORMAT
+        } else {
+            view.target_format
+        };
+        let gamma_blend =
+            overlay || crate::chunk::transparent::gamma_pass::admitted(extracted_camera.hdr, *msaa);
+        let mut ids = [None; NametagDepth::ALL.len()];
         for (index, batch) in gpu.batches.iter().enumerate() {
-            let Ok(pipeline_id) = pipeline.variants.specialize(
-                &pipeline_cache,
-                NametagPipelineKey {
-                    msaa: *msaa,
-                    hdr: !overlay && extracted_camera.hdr,
-                    gamma_blend: overlay
-                        || crate::chunk::transparent::gamma_pass::admitted(
-                            extracted_camera.hdr,
-                            *msaa,
-                        ),
-                    depth: batch.depth,
-                },
-            ) else {
+            let Some(pipeline_id) = *ids[batch.depth as usize].get_or_insert_with(|| {
+                pipeline
+                    .variants
+                    .specialize(
+                        &pipeline_cache,
+                        NametagPipelineKey {
+                            msaa: *msaa,
+                            format,
+                            gamma_blend,
+                            depth: batch.depth,
+                        },
+                    )
+                    .ok()
+            }) else {
                 continue;
             };
             crate::transparent_phase::add(
@@ -520,7 +539,7 @@ fn queue_nametags(
                         bevy::core_pipeline::core_3d::TransparentSortingInfo3d::AlwaysOnTop,
                     entity: (view_entity, *main_entity),
                     pipeline: pipeline_id,
-                    draw_function: functions.id::<DrawNametags>(),
+                    draw_function,
                     distance: 1.0e9 + index as f32 * 128.0,
                     // One phase entry per material batch; its records live in NametagGpu.
                     batch_range: phase_batch_range(index),
@@ -606,14 +625,20 @@ impl crate::pipeline_warmup::PrewarmPipelines for NametagPipeline {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), BevyError> {
+        if view.shader_pack {
+            ids.push(self.composite(cache, view.format, view.msaa));
+        }
         let ordinary = (
             view.msaa,
-            view.hdr,
-            crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa),
+            view.format,
+            crate::chunk::transparent::gamma_pass::admitted(
+                !view.format.has_srgb_suffix(),
+                view.msaa,
+            ),
         );
-        let overlay_mode = (view.msaa, false, true);
+        let overlay_mode = (view.msaa, render_scene::SCENE_COLOR_FORMAT, true);
         let warm_overlay = view.shader_pack && ordinary != overlay_mode;
-        for (msaa, hdr, gamma_blend) in
+        for (msaa, format, gamma_blend) in
             std::iter::once(ordinary).chain(warm_overlay.then_some(overlay_mode))
         {
             for depth in NametagDepth::ALL {
@@ -621,7 +646,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for NametagPipeline {
                     cache,
                     NametagPipelineKey {
                         msaa,
-                        hdr,
+                        format,
                         gamma_blend,
                         depth,
                     },
@@ -691,9 +716,12 @@ mod tests {
 
     #[test]
     fn encoded_blending_selects_the_matching_attachment_and_shader() {
-        for hdr in [false, true] {
+        for format in render_scene::SCENE_FORMATS {
             for msaa in [Msaa::Off, Msaa::Sample4] {
-                let gamma_blend = crate::chunk::transparent::gamma_pass::admitted(hdr, msaa);
+                let gamma_blend = crate::chunk::transparent::gamma_pass::admitted(
+                    !format.has_srgb_suffix(),
+                    msaa,
+                );
                 for depth in NametagDepth::ALL {
                     let mut descriptor = RenderPipelineDescriptor {
                         fragment: Some(FragmentState {
@@ -717,7 +745,7 @@ mod tests {
                         .specialize(
                             NametagPipelineKey {
                                 msaa,
-                                hdr,
+                                format,
                                 gamma_blend,
                                 depth,
                             },
@@ -726,11 +754,7 @@ mod tests {
                         .unwrap();
                     let fragment = descriptor.fragment.unwrap();
                     let target = fragment.targets[0].as_ref().unwrap();
-                    let base = if hdr {
-                        render_scene::SCENE_HDR_FORMAT
-                    } else {
-                        render_scene::SCENE_COLOR_FORMAT
-                    };
+                    let base = format;
                     assert_eq!(
                         target.format,
                         if gamma_blend {
@@ -776,7 +800,7 @@ mod tests {
                         .specialize(
                             NametagPipelineKey {
                                 msaa,
-                                hdr: false,
+                                format: render_scene::SCENE_COLOR_FORMAT,
                                 gamma_blend: false,
                                 depth: NametagDepth::of(&NametagRecord {
                                     depth_tested: u32::from(depth_tested),

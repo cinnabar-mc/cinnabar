@@ -57,7 +57,17 @@ impl CaveVisibilityCache {
         !self.initialized || self.visible.contains(&key)
     }
 
+    /// Publishes an update: `next_visible` when it was `rebuilt`, otherwise its own changes.
+    fn publish(&mut self, rebuilt: bool, set: impl FnMut(Entity, bool)) {
+        if rebuilt {
+            self.publish_next(set);
+        } else {
+            self.publish_changes(set);
+        }
+    }
+
     /// Adopts `next_visible`, calling `set` only for rendered entities whose visibility flips.
+    /// An equal set is adopted too: it alone knows which sections are only camera neighbours.
     fn publish_next(&mut self, mut set: impl FnMut(Entity, bool)) {
         std::mem::swap(&mut self.visible, &mut self.next_visible);
         if !std::mem::replace(&mut self.initialized, true) {
@@ -73,17 +83,10 @@ impl CaveVisibilityCache {
             return;
         }
         let (previous, current) = (&self.next_visible, &self.visible);
-        for (key, visible) in previous
-            .iter()
-            .filter(|key| !current.contains(key))
-            .map(|key| (key, false))
-            .chain(
-                current
-                    .iter()
-                    .filter(|key| !previous.contains(key))
-                    .map(|key| (key, true)),
-            )
-        {
+        if previous == current {
+            return;
+        }
+        for (key, visible) in current.changes_from(previous) {
             if let Some(&entity) = self.rendered.get(&key) {
                 set(entity, visible);
                 if visible {
@@ -95,8 +98,14 @@ impl CaveVisibilityCache {
         }
     }
 
-    /// Graph additions can only reveal entities, so publication visits just the added keys.
-    fn publish_additions(&mut self, mut set: impl FnMut(Entity, bool)) {
+    /// Publishes an incremental update by visiting only the keys it changed.
+    fn publish_changes(&mut self, mut set: impl FnMut(Entity, bool)) {
+        for key in self.scratch.removed_visible() {
+            if let Some(&entity) = self.rendered.get(key) {
+                set(entity, false);
+                self.visible_rendered = self.visible_rendered.saturating_sub(1);
+            }
+        }
         for key in self.scratch.added_visible() {
             if let Some(&entity) = self.rendered.get(key) {
                 set(entity, true);
@@ -248,10 +257,7 @@ fn refresh_visible(
     );
     cache.camera = Some(camera_key);
     cache.graph_generation = Some(generation);
-    if rebuilt && cache.initialized && cache.visible == cache.next_visible {
-        return cache.scratch.work();
-    }
-    let set = |entity, visible| {
+    cache.publish(rebuilt, |entity, visible| {
         let Ok(mut visibility) = chunks.get_mut(entity) else {
             return;
         };
@@ -263,12 +269,7 @@ fn refresh_visible(
         if *visibility != desired {
             *visibility = desired;
         }
-    };
-    if rebuilt {
-        cache.publish_next(set);
-    } else {
-        cache.publish_additions(set);
-    }
+    });
     cache.scratch.work()
 }
 

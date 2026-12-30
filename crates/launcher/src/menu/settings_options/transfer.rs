@@ -19,6 +19,7 @@ const LOCAL_OPTIONS: &[SettingId] = &[
     SettingId::VerboseLogging,
     SettingId::CinnabarVisible,
     SettingId::CinnabarBadges,
+    SettingId::CountServerPlay,
     SettingId::DiscordPresence,
     SettingId::DiscordServerDetails,
     SettingId::DiscordPartySize,
@@ -78,10 +79,12 @@ impl SettingsOptions {
             language: _,
             command_macros: _,
             emote_slots: _,
+            corner_emote_slots: _,
             server_list: _,
             touch_layout: _,
             touch_profiles: _,
             detected_hardware,
+            platform,
         } = current;
         self.retain_favorites_from(current);
         self.graphics_api_revision = graphics_api_revision.wrapping_add(u64::from(api_changed));
@@ -91,7 +94,12 @@ impl SettingsOptions {
         self.render_resolution_default
             .clone_from(render_resolution_default);
         self.key_labels.clone_from(key_labels);
+        // An opt-out outlives every backup and file, including one saved before it.
+        if current.value(SettingId::CountServerPlay) == 0 {
+            self.set(SettingId::CountServerPlay.index(), 0);
+        }
         self.detected_hardware.clone_from(detected_hardware);
+        self.platform = *platform;
     }
 
     /// Restores local choices, including untouched defaults, before checking the final size.
@@ -147,14 +155,11 @@ impl SettingsOptions {
         }
         strip_local_fields(&mut fields);
         let value = Value::Object(fields);
-        let raw = Self::deserialize(&value).map_err(|_| TransferError::Malformed)?;
-        if !raw.stored_bindings_valid() {
+        let settings = Self::deserialize(&value).map_err(|_| TransferError::Malformed)?;
+        if !settings.stored_bindings_valid() {
             return Err(TransferError::Bindings);
         }
-        let settings = serde_json::to_vec(&value)
-            .ok()
-            .and_then(|bytes| Self::decode(&bytes))
-            .ok_or(TransferError::Malformed)?;
+        let settings = Self::validate_profile(settings);
         profile_bytes(&settings).map_err(|_| TransferError::TooLarge)?;
         Ok(settings)
     }
@@ -319,6 +324,8 @@ mod tests {
         let mut value = customized().encode_transfer().unwrap();
         let cap = SettingId::MaxFramerate;
         value["values"][cap.name()] = json!(MAX_FIXED_FRAME_RATE);
+        // The retired Off (no tearing).
+        value["values"][SettingId::Vsync.name()] = json!(2);
         value["keys"][BindingId::MenuCancel.name()] =
             json!(encode_control(PhysicalControl::MouseButton(1)).unwrap());
         for (schema, expected) in [
@@ -328,6 +335,10 @@ mod tests {
             value["schema"] = json!(schema);
             let decoded = SettingsOptions::decode_transfer(&value).unwrap();
             assert_eq!(decoded.value(cap), expected);
+            assert_eq!(
+                decoded.value(SettingId::Vsync),
+                render_api::VsyncMode::Off as i32
+            );
             assert!(!decoded.keys.contains_key(BindingId::MenuCancel.name()));
             assert_eq!(decoded.keys[BindingId::Chat.name()], UNBOUND_CONTROL);
         }

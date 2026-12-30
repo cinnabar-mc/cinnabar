@@ -118,16 +118,88 @@ impl Descriptors {
             let Some(section) = self.sections.get(entity) else {
                 continue;
             };
-            let mask = facing(section.source.key, camera);
-            for (unit, &slot) in section.source.units.iter().zip(&section.slots) {
+            section.source.visit(camera, |index, unit| {
+                references.push(section.slots[index]);
+                padded += u64::from(render_model::terrain_units::QUADS_PER_UNIT - unit.quad_count);
+            });
+        }
+        padded
+    }
+}
+
+/// Crossing a section centre plane changes which octant is nearest.
+pub(super) fn octant_cell(camera: Option<[f64; 3]>) -> Option<[i64; 3]> {
+    let side = world::SUB_CHUNK_SIDE as i64;
+    camera.map(|p| p.map(|v| (v.floor() as i64).saturating_add(side / 2).div_euclid(side)))
+}
+
+impl SectionUnits {
+    /// Both stable slots and oversized pages walk the same ordered references.
+    pub(super) fn visit(
+        &self,
+        camera: Option<[f64; 3]>,
+        mut emit: impl FnMut(usize, &TerrainUnit),
+    ) {
+        if self.model
+            && self.units.len() > 1
+            && let Some(eye) = camera
+        {
+            let origin = chunk_origin(self.key);
+            let side = world::SUB_CHUNK_SIDE as i32;
+            let corner = std::array::from_fn(|i| {
+                if eye[i] >= f64::from(origin[i]) + f64::from(side) / 2.0 {
+                    side
+                } else {
+                    0
+                }
+            });
+            visit_models(&self.units, corner, emit);
+        } else {
+            let mask = facing(self.key, camera);
+            for (index, unit) in self.units.iter().enumerate() {
                 if faces(unit, mask) {
-                    references.push(slot);
-                    padded +=
-                        u64::from(render_model::terrain_units::QUADS_PER_UNIT - unit.quad_count);
+                    emit(index, unit);
                 }
             }
         }
-        padded
+    }
+}
+
+/// Stable insertion only crosses disjoint boxes. Bounded windows keep work linear even for
+/// dense custom geometry, with no per-section allocation when the camera moves.
+fn visit_models(
+    units: &[TerrainUnit],
+    corner: [i32; 3],
+    mut emit: impl FnMut(usize, &TerrainUnit),
+) {
+    const WINDOW: usize = 32;
+    let mut order = [(0usize, 0i64); WINDOW];
+    for (window, group) in units.chunks(WINDOW).enumerate() {
+        for (i, unit) in group.iter().enumerate() {
+            let [low, high] = unit.bounds;
+            let distance = (0..3)
+                .map(|axis| {
+                    let delta =
+                        i64::from(low[axis]) + i64::from(high[axis]) - 2 * i64::from(corner[axis]);
+                    delta * delta
+                })
+                .sum();
+            let mut position = i;
+            while position > 0 {
+                let (previous, key) = order[position - 1];
+                if key <= distance
+                    || gpu::model_layout::overlaps(group[previous].bounds, unit.bounds)
+                {
+                    break;
+                }
+                order[position] = order[position - 1];
+                position -= 1;
+            }
+            order[position] = (i, distance);
+        }
+        for &(i, _) in &order[..group.len()] {
+            emit(window * WINDOW + i, &group[i]);
+        }
     }
 }
 

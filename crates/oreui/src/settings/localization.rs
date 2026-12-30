@@ -1,6 +1,9 @@
 //! Built-in settings text shared by rows, sidebar categories and choice pickers.
 
-use launcher::menu::settings_options::custom_key_label;
+use super::presets;
+use launcher::menu::settings_options::{
+    custom_key_label, language::is_french, notes, reset, restart, sliders,
+};
 use ui_engine::engine::screen::Translate;
 
 /// Resolves settings text with the French additions, active catalog and English fallback.
@@ -16,17 +19,16 @@ pub(super) fn word(key: &str, language: Option<&str>, translate: Translate<'_>) 
 
 /// Returns built-in text only when the selected locale belongs to its language.
 pub(super) fn locale_text(key: &str, language: Option<&str>) -> Option<&'static str> {
-    language
-        .filter(|language| language.starts_with("fr"))
-        .and_then(|_| french_text(key))
+    if is_french(language) {
+        french_text(key)
+    } else {
+        None
+    }
 }
 
 /// Returns built-in French settings text for supported localization keys.
 pub(super) fn french_text(key: &str) -> Option<&'static str> {
     Some(match key {
-        "Restore Video and Appearance settings to their defaults." => {
-            "Rétablir les paramètres par défaut de Vidéo et Apparence."
-        }
         "Gameplay" => "Jeu",
         "Controls" => "Commandes",
         "Audio & Video" => "Audio et vidéo",
@@ -49,7 +51,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "Crosshair & names" => "Viseur et noms",
         "Motion" => "Mouvement",
         "Quality" => "Qualité",
-        "Window & refresh rate" => "Fenêtre et fréquence de rafraîchissement",
+        "Window mode" => "Mode d’affichage",
         "Frame rate & rendering" => "Fréquence d’images et rendu",
         "Perspective" => "Perspective",
         "Interface" => "Interface",
@@ -59,15 +61,78 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Sélectionnez l’étoile à côté d’un réglage pour le retrouver ici."
         }
         "No modified settings" => "Aucun réglage modifié",
-        "Show" => "Afficher",
-        "Hide" => "Masquer",
         "Search results" => "Résultats de recherche",
         "Controlled by the launch options. Remove the VSync override to change it here." => {
             "Désactivez le réglage VSync dans les options de lancement pour le modifier ici."
         }
-        super::labels::REFRESH_CAP_HINT => {
-            "La fréquence d’images semble limitée à celle de votre écran même sans V-Sync. Vérifiez les réglages de synchronisation verticale ou G-SYNC du pilote graphique."
+        notes::REFRESH_CAP => {
+            "Votre écran ou votre pilote graphique semble limiter les IPS à la fréquence de rafraîchissement même sans VSync."
         }
+        notes::REFRESH_CAP_ON_VULKAN => {
+            "Votre écran ou votre pilote graphique semble limiter les IPS à la fréquence de rafraîchissement même sans VSync. Essayez API graphique : Auto."
+        }
+        notes::RESTART => "Redémarrez pour passer à %1$s. %2$s est utilisé actuellement.",
+        notes::LOCKED_BY_ENVIRONMENT => {
+            "Défini par la variable d’environnement WGPU_BACKEND. %1$s est utilisé actuellement."
+        }
+        notes::OPENGL_ON_WINDOWS => {
+            "Attention : OpenGL sous Windows est expérimental et peut réduire les IPS ou causer des instabilités. Utilisez Auto sauf en cas de dépannage."
+        }
+        notes::GLES_ON_ANDROID => {
+            "Attention : OpenGL ES est plus lent et n’a pas le cache de shaders de Vulkan. Utilisez Auto sauf en cas de dépannage."
+        }
+        notes::VULKAN_ON_WINDOWS => {
+            "Attention : DirectX 12 (Auto) est recommandé sous Windows. Vulkan ne synchronise pas les images avec la carte graphique et peut réduire les IPS."
+        }
+        notes::DRIVER_RULE => {
+            "Attention : %1$s Mettez à jour votre pilote graphique ou utilisez Auto sauf en cas de dépannage."
+        }
+        notes::FAR_RENDER_DISTANCE => {
+            "Attention : garder autant de terrain en mémoire peut réduire les IPS ou causer des saccades."
+        }
+        notes::MSAA_8X => {
+            "Attention : le MSAA 8x utilise beaucoup plus de mémoire graphique pour un gain visuel minime par rapport à 4x."
+        }
+        notes::HIGH_RESOLUTION => {
+            "Attention : au-dessus des %1$s % recommandés pour votre matériel. Réduisez cette valeur pour plus d’IPS."
+        }
+        notes::CULLING_OFF => {
+            "Attention : désactiver cette option affiche le terrain et les grottes cachés, ce qui réduit les IPS."
+        }
+        notes::LOW_FRAME_RATE => {
+            "Attention : une limite inférieure à 30 IPS ralentit les menus et retarde les commandes."
+        }
+        notes::SHADER_PACK_DISABLES => "Désactivé tant qu’un pack de shaders est actif.",
+        notes::SHADER_PACK_BLOCKS_FAR_TERRAIN => "Désactivé par le pack de shaders actif.",
+        notes::NEEDS_FAR_TERRAIN => "Sans effet tant que le terrain lointain est désactivé.",
+        notes::FAR_TERRAIN_BLOCKED => {
+            "Sans effet : le pack de shaders actif désactive le terrain lointain."
+        }
+        notes::FAR_TERRAIN_NOT_REACHED => {
+            "Sans effet jusqu’à %1$s tronçons de distance d’affichage, où Auto n’active pas le terrain lointain."
+        }
+        notes::SHADER_PACK_STOPS_UPSCALING => {
+            "Sans effet à 100 % de résolution de rendu : le pack de shaders actif désactive la résolution dynamique."
+        }
+        notes::NEEDS_LOWER_RESOLUTION => {
+            "Sans effet à 100 % de résolution de rendu tant que la résolution dynamique est désactivée."
+        }
+        notes::VSYNC_REPLACES_VRR => "Sans effet tant que la VSync est activée.",
+        notes::VRR_CAP => {
+            "Limite les IPS juste sous la fréquence de rafraîchissement. À utiliser uniquement avec un écran G-SYNC ou FreeSync."
+        }
+        notes::NEEDS_CLOUDS => "Sans effet tant que les nuages sont désactivés.",
+        presets::ULTRA_ADVICE => "Ultra peut être lent sur cet appareil.",
+        notes::RECORDING_SESSION => {
+            "Les nouvelles sessions sont enregistrées. Les enregistrements grossissent pendant que vous jouez : désactivez cette option une fois terminé."
+        }
+        notes::HIGH_SIMULATION_DISTANCE => {
+            "Les valeurs élevées utilisent plus de processeur et de mémoire quand le monde tourne."
+        }
+        notes::SHADER_PACKS => {
+            "Les packs de shaders sont expérimentaux, réduisent les IPS et utilisent plus de mémoire graphique. Si un pack ne se charge pas, %1$s revient au rendu Vanilla."
+        }
+        "Renderer" => "Moteur de rendu",
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
         "options.cloudDistance.description" => {
@@ -92,6 +157,8 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         }
         "chat.settings.fontSize" => "Taille de la police",
         "chat.settings.fontSize.description" => "Ajuster l'échelle et la taille du texte du chat",
+        "options.chat.width" => "Largeur",
+        "options.chat.width.description" => "Ajuster la largeur maximale des messages du chat",
         "chat.settings.lineSpacing" => "Espacement des lignes",
         "chat.settings.lineSpacing.description" => "Définir l'espacement entre les lignes du chat",
         "chat.settings.chatColor" => "Couleur du chat",
@@ -126,6 +193,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "FSR1 + Sharpness" => "FSR1 + netteté",
         "Chat Position" => "Position du chat",
         "Chat Position.description" => "Positionner le chat en bas ou en haut de l'écran",
+        "Chat Input.description" => {
+            "Écrivez dans la ligne de saisie de Java par-dessus le jeu, ou dans l’écran de chat complet de Bedrock"
+        }
+        "options.nametagBackgroundOpacity" => "Opacité de l’arrière-plan des noms",
+        "options.nametagBackgroundOpacity.description" => {
+            "Ajuste l’opacité de l’arrière-plan des noms. À 0 %, il est masqué."
+        }
         "Bottom" => "Bas",
         "Top" => "Haut",
         "hbui.Settings.category.controls" | "options.controls" | "options.group.input" => {
@@ -151,7 +225,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         }
         "discord.settings.serverDetails" => "Afficher les détails du serveur et du monde",
         "discord.settings.serverDetails.description" => {
-            "Afficher l'adresse du serveur ou le nom du monde local"
+            "Afficher le nom d'un serveur public ou de votre monde local. Les adresses et les serveurs privés ne sont jamais affichés"
         }
         "discord.settings.partySize" => "Afficher la taille du groupe",
         "discord.settings.partySize.description" => {
@@ -159,7 +233,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         }
         "discord.settings.allowJoins" => "Autoriser à rejoindre via Discord",
         "discord.settings.allowJoins.description" => {
-            "Permettre à vos amis Discord de vous rejoindre via la carte d'activité"
+            "Permettre à vos amis Discord de rejoindre vos mondes et les serveurs publics. Les serveurs privés ne sont jamais partagés"
         }
         "discord.settings.timestamp" => "Afficher le temps écoulé",
         "discord.settings.timestamp.description" => {
@@ -189,6 +263,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.on" | "On" | "gui.yes" | "True" | "true" => "Oui",
         "options.off" | "Off" | "gui.no" | "False" | "false" => "Non",
         "Automatic" => "Automatique",
+        "On + Boost" => "Oui + Boost",
         "Latest Bedrock" => "Dernière version de Bedrock",
         "Low" => "Faible",
         "Medium" => "Moyen",
@@ -204,6 +279,10 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.cinnabar.advanced" => "Avancé",
         "options.renderClouds" => "Afficher les nuages",
         "options.renderClouds.description" => "Affiche les nuages dans le ciel.",
+        "options.renderFog" => "Brouillard",
+        "options.renderFog.description" => {
+            "Estompe les objets éloignés. La cécité et l’obscurité limitent toujours la visibilité."
+        }
         "options.showExactServerPing" => "Afficher le ping exact du serveur",
         "options.showExactServerPing.description" => {
             "Affiche la latence du serveur en millisecondes au lieu de Faible, Moyen ou Élevé."
@@ -212,8 +291,17 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.oreuiDarkMode.description" => {
             "Utiliser des surfaces sombres pour les menus, paramètres et boîtes de dialogue."
         }
+        "options.framerateLimit" => "IPS max.",
         "options.framerateLimit.description" => {
-            "Choisissez une limite d'IPS ou Illimité. La VSync ou le taux de rafraîchissement variable peuvent toujours limiter la fréquence."
+            "Même en mode Illimité, la VSync limite les IPS à la fréquence de l’écran. Cette limite s’applique aussi aux menus. Le VRR peut la réduire."
+        }
+        "options.vsync" => "VSync",
+        "options.vsync.description" => {
+            "Oui aligne les IPS sur votre écran et évite les déchirures. Non supprime cette limite pour une latence plus faible, mais peut causer des déchirures."
+        }
+        "Variable Refresh Rate" => "Fréquence de rafraîchissement variable",
+        "Variable Refresh Rate.description" => {
+            "Automatique détecte le VRR. Choisissez Oui si le VRR est activé sur votre écran et dans le système, ou Non pour désactiver la limite liée au VRR."
         }
         "options.framerateLimit.max" => "Illimité",
         "options.fullscreen" => "Plein écran",
@@ -228,9 +316,6 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.guiScale.optionName.name" => "Taille de l'interface",
         "options.guiScale.optionName.description" => {
             "Ajustez la taille du HUD et des éléments de l'interface pour faciliter leur utilisation."
-        }
-        "options.guiScale.disabled" => {
-            "La mise à l'échelle de l'interface n'est pas prise en charge sur cet écran."
         }
         "options.guiAccessibilityScaling.name" => "Nouvelle interface très grande",
         "options.guiAccessibilityScaling.description" => {
@@ -445,7 +530,11 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.partyPrivacy" => "Confidentialité par défaut",
         "options.partyInviteSendPrivileges" => "Qui peut inviter dans votre groupe",
 
-        _ => return None,
+        _ => {
+            return restart::french(key)
+                .or_else(|| reset::french(key))
+                .or_else(|| sliders::french(key));
+        }
     })
 }
 
@@ -473,8 +562,16 @@ pub(super) fn fallback(key: &str) -> &str {
             "Cycle hotbar slots with the mouse wheel. Turn off to ignore wheel input in gameplay."
         }
         "options.cinnabar.advanced" => "Advanced",
+        "options.framerateLimit" => "Max FPS",
         "options.framerateLimit.description" => {
-            "Menus stay within display refresh. VSync and Variable Refresh Rate may lower the rate."
+            "VSync caps FPS at your display’s refresh rate, even on Unlimited. Menus also use this cap. VRR can lower it further."
+        }
+        "options.vsync" => "VSync",
+        "options.vsync.description" => {
+            "On matches FPS to your display and prevents tearing. Off removes that limit for lower latency, but may cause tearing."
+        }
+        "Variable Refresh Rate.description" => {
+            "Automatic uses display detection. Choose On if variable refresh is enabled in your display and system settings, or Off to disable the VRR frame cap."
         }
         "options.showExactServerPing" => "Show exact server ping",
         "options.oreuiDarkMode" => "Dark Mode",
@@ -483,6 +580,10 @@ pub(super) fn fallback(key: &str) -> &str {
             "Show server latency in milliseconds instead of Low, Medium or High ping."
         }
         "options.renderClouds.description" => "Show clouds in the sky.",
+        "options.renderFog" => "Fog",
+        "options.renderFog.description" => {
+            "Fade distant objects into fog. Blindness and darkness still limit visibility."
+        }
         "hbui.Settings.title" => "Settings",
         "hbui.Settings.category.controls" | "options.controls" | "options.group.input" => {
             "Controls"
@@ -501,8 +602,10 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "chat.settings.tts" => "Text to Speech for Chat",
         "chat.settings.tts.description" => "Saved preference; chat narration is not available yet",
-        "chat.settings.fontSize" => "Font Size",
+        "chat.settings.fontSize" => "Scale",
         "chat.settings.fontSize.description" => "Adjust the scale of chat text",
+        "options.chat.width" => "Width",
+        "options.chat.width.description" => "Adjust the maximum width of chat messages",
         "chat.settings.lineSpacing" => "Line Spacing",
         "chat.settings.lineSpacing.description" => "Set the spacing between lines in chat",
         "chat.settings.chatColor" => "Chat Color",
@@ -517,7 +620,7 @@ pub(super) fn fallback(key: &str) -> &str {
         "options.nametagBackgroundOpacity.description" => {
             "Adjust the opacity of nametag backgrounds. 0% hides the background."
         }
-        "options.chatBackgroundOpacity" => "Chat Background Opacity",
+        "options.chatBackgroundOpacity" => "Background Opacity",
         "options.chatBackgroundOpacity.description" => {
             "Adjust the opacity of the chat background box"
         }
@@ -539,7 +642,7 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "discord.settings.serverDetails" => "Show server and world details",
         "discord.settings.serverDetails.description" => {
-            "Display the server address or local world name in the activity card"
+            "Display a public server's name or your local world's name. Addresses and private servers are never shown"
         }
         "discord.settings.partySize" => "Show party size",
         "discord.settings.partySize.description" => {
@@ -547,7 +650,7 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "discord.settings.allowJoins" => "Allow Discord joins",
         "discord.settings.allowJoins.description" => {
-            "Let Discord friends join through the activity card and send join requests"
+            "Let Discord friends join your worlds and public servers, or ask to. Private servers are never shared"
         }
         "discord.settings.timestamp" => "Show elapsed time",
         "discord.settings.timestamp.description" => {
@@ -750,10 +853,8 @@ pub(super) fn fallback(key: &str) -> &str {
         | "options.licensed_content.buttonLabel" => "Open",
         "options.font_license.buttonLabel" => "View",
         "options.guiScale.optionName.name" => "UI scale modifier",
-        "options.guiScale.disabled" => {
-            "UI scaling is unsupported on this monitor, most likely because of a low resolution."
-        }
         "options.renderDistanceFormat" => "%s chunks",
+        "options.percent.format" => "%s%%",
         "options.framerateLimit.max" => "Unlimited",
         "options.guiScale.optionName.description" => {
             "Select the size of the HUD and other UI elements to make them easier to use on different devices"

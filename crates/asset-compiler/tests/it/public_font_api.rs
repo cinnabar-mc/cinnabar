@@ -140,6 +140,12 @@ fn assetc_font_assets_compiles_the_pinned_cinnangles_font_with_its_own_advances(
         assets::canonical_source_manifest_sha256(&fs::read(&manifest).unwrap()),
     )
     .expect("the carrier is bound to the Cinnangles manifest");
+    assert!(
+        catalog
+            .pages()
+            .iter()
+            .all(|page| page.source_path.starts_with("font/provider-"))
+    );
     let advance = |codepoint: char| {
         catalog
             .glyphs()

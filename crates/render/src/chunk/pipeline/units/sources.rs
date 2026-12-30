@@ -5,12 +5,21 @@ use std::sync::OnceLock;
 use bevy::ecs::entity::EntityHashMap;
 use render_model::terrain_units::TerrainUnit;
 
+use super::contacts::{Demotions, ModelContacts};
+use super::{LIQUID, MODEL_CUTOUT, MODEL_SOLID, OPAQUE_ORDER, STREAM_COUNT};
 use crate::chunk::pipeline::batches::{DrawableTerrain, TerrainBatchChanges};
 use crate::chunk::*;
 
 /// Splits a stream's validated commands without crossing section, stream or directional-run
 /// boundaries.
-pub(super) fn allocation_units(allocation: &GpuChunkAllocation, stream: usize) -> Vec<TerrainUnit> {
+pub(super) fn allocation_units(
+    allocation: &GpuChunkAllocation,
+    stream: usize,
+    demoted: &Demotions,
+) -> Vec<TerrainUnit> {
+    if matches!(stream, MODEL_SOLID | MODEL_CUTOUT) {
+        return model_units(allocation, stream, demoted);
+    }
     let mut ranges: [Option<Range<u32>>; 6] = default();
     if stream == 0 {
         if let Some((cube, layout, _)) = cube_draw_base(allocation) {
@@ -22,18 +31,12 @@ pub(super) fn allocation_units(allocation: &GpuChunkAllocation, stream: usize) -
     } else {
         let command = match stream {
             1 => cutout_indirect_command(allocation),
-            2 => model_direct_draw_command(allocation),
-            3 => depth_liquid_direct_draw_command(allocation),
-            _ => unreachable!("opaque terrain has four streams"),
+            LIQUID => depth_liquid_direct_draw_command(allocation),
+            _ => unreachable!("unknown terrain stream"),
         };
         ranges[0] = command
             .map(|command| command.first_instance..command.first_instance + command.instance_count);
     }
-    let bounds = if stream == 2 {
-        bounds::MODEL_BOUNDS
-    } else {
-        bounds::FULL_BOUNDS
-    };
     ranges
         .into_iter()
         .enumerate()
@@ -42,7 +45,7 @@ pub(super) fn allocation_units(allocation: &GpuChunkAllocation, stream: usize) -
                 TerrainUnit::build(
                     range,
                     allocation.metadata_index,
-                    bounds,
+                    bounds::FULL_BOUNDS,
                     (stream == 0).then(|| CubeQuadLayout::SOLID_FACE_ORDER[index] as u8),
                     allocation.generation,
                 )
@@ -51,48 +54,94 @@ pub(super) fn allocation_units(allocation: &GpuChunkAllocation, stream: usize) -
         .collect()
 }
 
+/// Keeps tied solids in their original order ahead of the same section's cutouts.
+fn model_units(
+    allocation: &GpuChunkAllocation,
+    stream: usize,
+    demoted: &Demotions,
+) -> Vec<TerrainUnit> {
+    let Some(command) = model_direct_draw_command(allocation) else {
+        return Vec::new();
+    };
+    let start = command.first_instance;
+    let end = start + command.instance_count;
+    let build = |range| {
+        TerrainUnit::build(
+            range,
+            allocation.metadata_index,
+            bounds::MODEL_BOUNDS,
+            None,
+            allocation.generation,
+        )
+    };
+    let Some(layout) = &allocation.model_layout else {
+        return if stream == MODEL_CUTOUT {
+            build(start..end).collect()
+        } else {
+            Vec::new()
+        };
+    };
+    let middle = start + layout.solid;
+    let mut units = Vec::new();
+    for (index, range) in [start..middle, middle..end].into_iter().enumerate() {
+        if index != 0 && stream == MODEL_SOLID {
+            continue;
+        }
+        for (i, mut unit) in build(range).enumerate() {
+            if (index == 0 && !demoted.contains(i)) == (stream == MODEL_SOLID) {
+                unit.bounds = layout.bounds[index][i];
+                units.push(unit);
+            }
+        }
+    }
+    units
+}
+
 /// A section's immutable descriptors, shared while its allocation is unchanged.
 pub(super) struct SectionUnits {
     pub(super) entity: Entity,
     pub(super) main: MainEntity,
     pub(super) key: SubChunkKey,
     pub(super) units: Vec<TerrainUnit>,
+    demoted: Demotions,
+    pub(super) model: bool,
 }
 
-/// Each stream's sections, and the order the ordinary pass draws the streams in: solid, then
-/// cutout, model and depth-writing liquid, so the first draws need no discard to fill depth.
-/// Preparation orders the solid and cutout sections nearest first.
+/// The model passes follow both cube passes to retain face-on equal-depth wins.
 #[derive(Default)]
 pub(in crate::chunk) struct UnitSources {
-    pub(super) streams: [Vec<Arc<SectionUnits>>; 4],
-    lookup: [OnceLock<EntityHashMap<usize>>; 4],
+    pub(super) streams: [Vec<Arc<SectionUnits>>; STREAM_COUNT],
+    lookup: [OnceLock<EntityHashMap<usize>>; STREAM_COUNT],
     pub(in crate::chunk) order: Vec<usize>,
 }
 
 impl UnitSources {
-    /// Lists the drawable sections, reading only those that entered since `previous` or whose
-    /// allocation changed. `changes` must cover every change since `previous` was built.
+    /// Reuse descriptors while the allocation and its cross-section tie constraints match.
+    /// `changes` must cover every change since `previous` was built.
     pub(in crate::chunk) fn build(
         drawable: &[DrawableTerrain],
         allocations: &Query<&GpuChunkAllocation>,
         previous: Option<&Self>,
         changes: &TerrainBatchChanges,
+        contacts: &mut ModelContacts,
     ) -> Self {
         #[cfg(feature = "tracy")]
         let _span =
             bevy::log::info_span!("terrain.unit_descriptors", sections = drawable.len()).entered();
-        let mut retained: [&[Arc<SectionUnits>]; 4] =
+        let mut retained: [&[Arc<SectionUnits>]; STREAM_COUNT] =
             std::array::from_fn(|stream| previous.map_or(&[][..], |old| &old.streams[stream]));
         let mut result = Self {
             streams: retained.map(|sections| Vec::with_capacity(sections.len())),
             ..default()
         };
+        contacts.update(drawable, allocations, changes);
         for terrain in drawable {
             for (stream, enabled) in [
                 terrain.solid,
                 terrain.cutout,
                 terrain.model,
                 terrain.depth_liquid,
+                terrain.model,
             ]
             .into_iter()
             .enumerate()
@@ -100,22 +149,40 @@ impl UnitSources {
                 if !enabled {
                     continue;
                 }
+                let model = matches!(stream, MODEL_SOLID | MODEL_CUTOUT);
+                let demoted = if model {
+                    contacts.demotions(terrain.entity)
+                } else {
+                    Demotions::None
+                };
                 let section = advance(&mut retained[stream], terrain.main, |_| {})
-                    .filter(|old| old.entity == terrain.entity && changes.unchanged(old.entity))
+                    .filter(|old| {
+                        old.entity == terrain.entity
+                            && old.demoted == demoted
+                            && changes.unchanged(old.entity)
+                    })
                     .cloned()
                     .or_else(|| {
                         let allocation = allocations.get(terrain.entity).ok()?;
+                        let units = allocation_units(allocation, stream, &demoted);
+                        if model && units.is_empty() {
+                            return None;
+                        }
                         Some(Arc::new(SectionUnits {
                             entity: terrain.entity,
                             main: terrain.main,
                             key: allocation.key,
-                            units: allocation_units(allocation, stream),
+                            units,
+                            demoted,
+                            model,
                         }))
                     });
                 result.streams[stream].extend(section);
             }
         }
-        result.order = (0..result.streams.len())
+        result.order = OPAQUE_ORDER
+            .into_iter()
+            .chain([LIQUID])
             .filter(|&stream| !result.streams[stream].is_empty())
             .collect();
         result
@@ -180,7 +247,13 @@ impl UnitSources {
     /// Wraps one stream's sections for slot-allocation fixtures.
     pub(super) fn fixture(sections: &[Arc<SectionUnits>]) -> Arc<Self> {
         Arc::new(Self {
-            streams: [sections.to_vec(), Vec::new(), Vec::new(), Vec::new()],
+            streams: std::array::from_fn(|i| {
+                if i == 0 {
+                    sections.to_vec()
+                } else {
+                    Vec::new()
+                }
+            }),
             ..default()
         })
     }
@@ -204,6 +277,8 @@ impl SectionUnits {
             main: MainEntity::from(entity),
             key,
             units,
+            demoted: Demotions::None,
+            model: false,
         })
     }
 }

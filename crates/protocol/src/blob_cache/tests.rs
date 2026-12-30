@@ -17,7 +17,7 @@ fn private_level_chunk_ready_lane_aliases_bytes_while_public_pop_returns_indepen
     resolver
         .accept_level_chunk_bytes(event.clone(), payload, 1024 * 1024)
         .expect("admit private LevelChunk bytes");
-    let Some(ResolverReady::LevelChunkBytes(_, payload)) = resolver.pop_ready_ingress() else {
+    let Some((ResolverReady::LevelChunkBytes(_, payload), 0)) = resolver.pop_ready_ingress() else {
         panic!("private pop must retain the byte-bearing variant")
     };
     assert_eq!(payload.as_ptr(), pointer);
@@ -52,6 +52,148 @@ pub(super) fn cached_level_chunk(x: i32, hashes: Vec<u64>) -> LevelChunk {
         cache_metadata: hashes.into_iter().map(types::SubChunkMetadata).collect(),
         ..Default::default()
     }
+}
+
+#[test]
+fn one_batch_preserves_duplicates_and_lru_order() {
+    let cache = ClientBlobCache::default();
+    let a = cache.insert(b"first").unwrap();
+    let b = cache.insert(b"second").unwrap();
+    let batch = cache.get_batch(&[a, b, a]).unwrap();
+    assert!(Arc::ptr_eq(&batch[0], &batch[2]));
+    assert_eq!(&*batch[1], b"second");
+    let store = cache.lock();
+    assert!(store.entries[&a].last_used > store.entries[&b].last_used);
+    drop(store);
+    let missing = client_blob_hash(b"missing");
+    assert!(
+        matches!(cache.get_batch(&[b,missing,a]), Err(BlobCacheError::MissingResolvedBlob(hash)) if hash == missing)
+    );
+}
+
+#[test]
+fn unrelated_pending_columns_do_not_delay_ordinary_work() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    for x in 0..128 {
+        let chunk = cached_level_chunk(x, vec![client_blob_hash(b"waiting")]);
+        assert!(
+            resolver
+                .accept_cached_packet(Packet::new(chunk))
+                .unwrap()
+                .accepted()
+        );
+    }
+    let event = WorldEvent::LevelChunk(LevelChunkEvent {
+        dimension: 0,
+        x: -1,
+        z: 0,
+        mode: crate::LevelChunkMode::Inline { count: 0 },
+        payload: vec![1; 32],
+    });
+    resolver.accept_world_event(event.clone(), 32).unwrap();
+    assert_eq!(
+        resolver.stats().ordinary_ready_bytes,
+        size_of::<(u64, ImmediateReady)>() + 32
+    );
+    resolver::ORDERING_VISITS.set(0);
+    assert_eq!(
+        resolver.pop_ready(),
+        Some(BlobCacheReady::WorldEvent(event))
+    );
+    assert_eq!(resolver::ORDERING_VISITS.get(), 1);
+    assert_eq!(resolver.stats().ordinary_ready_bytes, 0);
+    resolver.reset_pending();
+    assert!(resolver.by_column.is_empty());
+}
+
+#[test]
+fn recovery_totals_charge_merged_heights_once_and_release_them_on_pop() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    for ys in [vec![1, 2], vec![2, 3]] {
+        resolver.enqueue_recovery(ChunkResyncEvent {
+            dimension: 0,
+            x: 42,
+            z: 0,
+            requested_sub_chunks: None,
+            requested_sub_chunk_ys: Some(ys),
+        });
+    }
+    assert_eq!(
+        resolver.stats().recovery_ready_bytes,
+        size_of::<RecoveryReady>() + 3 * size_of::<i32>()
+    );
+    assert_eq!(
+        resolver
+            .pop_recovery_ready()
+            .unwrap()
+            .requested_sub_chunk_ys,
+        Some(vec![1, 2, 3])
+    );
+    assert_eq!(resolver.stats().recovery_ready_bytes, 0);
+}
+
+/// Interleaved misses fill the window, resolve out of order and publish in exact wire order.
+#[test]
+fn full_window_resolves_and_delivers_with_linear_ordering_work() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    let bodies: [&[u8]; 2] = [b"even", b"odd!"];
+    let hashes = bodies.map(client_blob_hash);
+    let count = MAX_CLIENT_BLOB_PENDING_TRANSACTIONS;
+    let ordinary = |index: usize| {
+        WorldEvent::LevelChunk(LevelChunkEvent {
+            dimension: 0,
+            x: index as i32,
+            z: 0,
+            mode: crate::LevelChunkMode::Inline { count: 0 },
+            payload: Vec::new(),
+        })
+    };
+    resolver::ORDERING_VISITS.set(0);
+    for index in 0..count {
+        let chunk = cached_level_chunk(index as i32, vec![hashes[index % 2]]);
+        assert!(
+            resolver
+                .accept_cached_packet(Packet::new(chunk))
+                .unwrap()
+                .accepted()
+        );
+        if index < MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS {
+            resolver.accept_world_event(ordinary(index), 0).unwrap();
+        }
+    }
+    assert_eq!(resolver.stats().pending_transactions, count);
+    for index in [1, 0] {
+        assert!(
+            resolver
+                .accept_miss_response(ClientCacheMissResponse {
+                    missing_blobs: vec![MissingBlobData {
+                        blob_id: wire::U64LE(hashes[index]),
+                        blob_data: Bytes::from_static(bodies[index]),
+                    }],
+                })
+                .unwrap()
+        );
+        assert_eq!(resolver.stats().abandoned_cached_transactions, 0);
+        assert!(resolver::ORDERING_VISITS.get() <= count);
+    }
+    for index in 0..count {
+        let Some(BlobCacheReady::Packet(packet)) = resolver.pop_ready() else {
+            panic!("missing column {index}");
+        };
+        let packets::Packet::LevelChunk(chunk) = &*packet.data else {
+            panic!("expected a reconstructed column");
+        };
+        assert_eq!(chunk.chunk_position.x.0, index as i32);
+        assert_eq!(&chunk.serialized_chunk_data[..], bodies[index % 2]);
+        if index < MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS {
+            assert_eq!(
+                resolver.pop_ready(),
+                Some(BlobCacheReady::WorldEvent(ordinary(index)))
+            );
+        }
+    }
+    assert!(resolver.pop_ready().is_none());
+    assert!(resolver::ORDERING_VISITS.get() <= 2 * count + MAX_CLIENT_BLOB_ORDINARY_READY_EVENTS);
 }
 
 /// Builds one sub-chunk entry at the given offset.
@@ -170,7 +312,7 @@ fn pending_accounting_includes_owned_hash_capacity() {
 fn recovery_index_has_deterministically_bounded_ordering_work() {
     const RECOVERY_COUNT: usize = 4_096;
     let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
-    RECOVERY_ORDER_COMPARISONS.store(0, AtomicOrdering::Relaxed);
+    RECOVERY_ORDER_COMPARISONS.set(0);
 
     for x in 0..RECOVERY_COUNT {
         resolver.enqueue_recovery(ChunkResyncEvent {
@@ -182,7 +324,7 @@ fn recovery_index_has_deterministically_bounded_ordering_work() {
         });
     }
 
-    let comparisons = RECOVERY_ORDER_COMPARISONS.load(AtomicOrdering::Relaxed);
+    let comparisons = RECOVERY_ORDER_COMPARISONS.get();
     assert_eq!(resolver.recovery_ready.len(), RECOVERY_COUNT);
     assert!(
         comparisons < RECOVERY_COUNT * 64,
@@ -417,6 +559,7 @@ fn retained_cached_subchunk_emits_admission_before_reconstruction() {
         Some(crate::SubChunkReplyAdmissionEvent {
             dimension: 2,
             positions: vec![[4, -3, 8], [5, -2, 9]],
+            cache_reply_id: 1,
         })
     );
     let Some(BlobCacheReady::Packet(ready)) = resolver.pop_ready() else {
@@ -433,6 +576,63 @@ fn retained_cached_subchunk_emits_admission_before_reconstruction() {
     assert!(
         resolver.pop_ready().is_none(),
         "reconstructed SubChunks remain behind their own unresolved miss"
+    );
+}
+
+/// Ready terrain may pass a waiting SubChunk in its column, but not a missing full column.
+#[test]
+fn pressure_keeps_the_other_sub_chunk_slot_waiting() {
+    let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
+    let hash = client_blob_hash(b"waiting");
+    let reply = |entry| {
+        Packet::new(SubChunk {
+            cache_enabled: true,
+            sub_chunk_data: vec![entry],
+            ..Default::default()
+        })
+    };
+    resolver
+        .accept_cached_packet(reply(sub_chunk_entry(
+            0,
+            0,
+            0,
+            SubChunkRequestResult::Success,
+            None,
+            Some(hash),
+        )))
+        .unwrap();
+    for x in 0..MAX_CLIENT_BLOB_PENDING_TRANSACTIONS - 2 {
+        resolver
+            .accept_cached_packet(Packet::new(cached_level_chunk(x as i32, vec![hash])))
+            .unwrap();
+    }
+    resolver
+        .accept_cached_packet(reply(sub_chunk_entry(
+            0,
+            1,
+            0,
+            SubChunkRequestResult::SuccessAllAir,
+            None,
+            None,
+        )))
+        .unwrap();
+    assert_eq!(resolver.stats().abandoned_cached_transactions, 1);
+    let Some(BlobCacheReady::WorldEvent(WorldEvent::ChunkResync(recovery))) = resolver.pop_ready()
+    else {
+        panic!("missing full-column recovery");
+    };
+    assert_eq!(
+        (recovery.x, recovery.z, recovery.requested_sub_chunk_ys),
+        (0, 0, None)
+    );
+    assert!(matches!(
+        resolver.pop_ready(),
+        Some(BlobCacheReady::Packet(_))
+    ));
+    assert!(resolver.pop_ready().is_none());
+    assert_eq!(
+        resolver.stats().pending_transactions,
+        MAX_CLIENT_BLOB_PENDING_TRANSACTIONS - 2
     );
 }
 

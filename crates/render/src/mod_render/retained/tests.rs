@@ -174,7 +174,7 @@ fn every_depth_and_blend_variant_keeps_depth_writes_disabled() {
                     app.world().resource::<PipelineCache>(),
                     pipeline::Key {
                         msaa: Msaa::Off,
-                        hdr: false,
+                        format: render_scene::SCENE_COLOR_FORMAT,
                         always,
                         additive,
                         clipped: false,

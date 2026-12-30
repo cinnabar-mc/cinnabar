@@ -29,11 +29,40 @@ func TestFrameOneByte(t *testing.T) {
 }
 
 func TestFrameMaximumLengthDecisionDoesNotAllocate(t *testing.T) {
-	if err := validateFrameLength(maxFrameLen); err != nil {
-		t.Fatalf("validateFrameLength(maxFrameLen) error = %v", err)
+	for _, maximum := range []uint64{MaxFrameLen, MaxCoreFrameLen} {
+		if err := validateFrameLength(maximum, maximum); err != nil {
+			t.Fatalf("validateFrameLength(%d) error = %v", maximum, err)
+		}
+		if err := validateFrameLength(maximum+1, maximum); !errors.Is(err, ErrFrameTooLarge) {
+			t.Fatalf("validateFrameLength(%d) error = %v, want ErrFrameTooLarge", maximum+1, err)
+		}
 	}
-	if err := validateFrameLength(maxFrameLen + 1); !errors.Is(err, ErrFrameTooLarge) {
-		t.Fatalf("validateFrameLength(maxFrameLen+1) error = %v, want ErrFrameTooLarge", err)
+}
+
+// TestWriteCarriesAWholeUpstreamBatch covers batches larger than any frame a client may send.
+func TestWriteCarriesAWholeUpstreamBatch(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	const length = MaxFrameLen + 1
+	written := make(chan error, 1)
+	go func() {
+		defer server.Close() // a refused write must fail the read below, not leave it waiting
+		_, err := NewFramedConn(server).Write(make([]byte, length))
+		written <- err
+	}()
+	var header [4]byte
+	if _, err := io.ReadFull(client, header[:]); err != nil {
+		t.Fatalf("read frame header: %v (write: %v)", err, <-written)
+	}
+	if got := binary.BigEndian.Uint32(header[:]); got != length {
+		t.Fatalf("frame length = %d, want %d", got, length)
+	}
+	if _, err := io.CopyN(io.Discard, client, length); err != nil {
+		t.Fatalf("read frame payload: %v", err)
+	}
+	if err := <-written; err != nil {
+		t.Fatalf("Write() error = %v", err)
 	}
 }
 
@@ -260,7 +289,7 @@ func TestFinishFrameCompletesShortVectoredWrites(t *testing.T) {
 	payload := []byte{7, 8, 9}
 	for written := int64(0); written < int64(len(header)+len(payload)); written++ {
 		var out bytes.Buffer
-		total, err := finishFrame(&trickleWriter{w: &out}, header, payload, written)
+		total, err := finishFrame(&trickleWriter{w: &out}, header, payload[:1], payload[1:], written)
 		if err != nil {
 			t.Fatalf("written=%d: %v", written, err)
 		}

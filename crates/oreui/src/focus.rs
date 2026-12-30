@@ -18,7 +18,9 @@ pub(super) const PICKER_BODY: u16 = 7;
 pub(super) const SIDEBAR_SCROLL: u16 = 8;
 pub(super) const PICKER_SCROLL: u16 = 9;
 pub(super) const SEARCH: u16 = 10;
+pub(super) const RESTART_BAR: u16 = 11;
 pub(super) const SEARCH_RESULTS: u16 = 12;
+pub(super) const UNDO_BAR: u16 = 13;
 pub(super) const PLAY_TABS: u16 = 14;
 pub(super) const WORLD_ACTIONS: u16 = 15;
 const TAB_BASE: u16 = 16;
@@ -32,9 +34,20 @@ pub(super) fn tab(section: u8) -> u16 {
 pub(super) struct Landmarks {
     pub(super) regions: Vec<SettingsFocusLandmark>,
     pub(super) parent: Option<u16>,
+    /// Controls outside the scroll view whose columns they share.
+    pinned: Vec<MenuAction>,
 }
 
 impl Landmarks {
+    /// Keeps focus on `controls` from scrolling the view beside them.
+    pub(super) fn pin(&mut self, controls: impl IntoIterator<Item = MenuAction>) {
+        self.pinned.extend(controls);
+    }
+
+    pub(super) fn is_pinned(&self, control: MenuAction) -> bool {
+        self.pinned.contains(&control)
+    }
+
     /// The region being drawn.
     fn current(&mut self) -> Option<&mut SettingsFocusLandmark> {
         let parent = self.parent;
@@ -96,5 +109,6 @@ impl Canvas<'_> {
         self.focus_targets.clear();
         self.landmarks.regions.clear();
         self.landmarks.parent = None;
+        self.landmarks.pinned.clear();
     }
 }

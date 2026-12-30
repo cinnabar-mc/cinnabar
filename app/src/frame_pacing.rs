@@ -36,25 +36,34 @@ pub(crate) struct FramePacingEnvironment<'w> {
     world: Option<Res<'w, session_world::ClientWorld>>,
     ui: Option<Res<'w, client_shell::ui_resources::UiPresentationResource>>,
     failure: Option<Res<'w, session_world::FatalError>>,
+    profiler: Option<Res<'w, render_scene::RuntimeStageProfiler>>,
 }
 
 impl FramePacingEnvironment<'_> {
     /// Uses the menu ceiling outside a ready world, while diagnostic runs keep their cadence.
     pub(crate) fn context(&self, ignore_window_state: bool) -> FrameRateContext {
-        if ignore_window_state
-            || (self
-                .world
+        if ignore_window_state {
+            FrameRateContext::Gameplay
+        } else {
+            self.shown()
+        }
+    }
+
+    /// Whether a ready world is shown, rather than a menu, loading or failure screen.
+    fn shown(&self) -> FrameRateContext {
+        let playing = self
+            .world
+            .as_ref()
+            .is_some_and(|world| world.session.is_some())
+            && self
+                .ui
                 .as_ref()
-                .is_some_and(|world| world.session.is_some())
-                && self
-                    .ui
-                    .as_ref()
-                    .is_none_or(|ui| ui.loading_stage().is_none())
-                && self
-                    .failure
-                    .as_ref()
-                    .is_none_or(|failure| failure.0.is_none()))
-        {
+                .is_none_or(|ui| ui.loading_stage().is_none())
+            && self
+                .failure
+                .as_ref()
+                .is_none_or(|failure| failure.0.is_none());
+        if playing {
             FrameRateContext::Gameplay
         } else {
             FrameRateContext::Menus
@@ -122,6 +131,7 @@ impl FramePacingRuntime {
         FramePacing {
             rate,
             precise: activity == WindowActivity::Focused,
+            reflex: render_api::ReflexMode::Off,
             display_sync: matches!(
                 present_mode,
                 PresentMode::Fifo | PresentMode::FifoRelaxed | PresentMode::AutoVsync
@@ -170,18 +180,25 @@ pub(crate) fn update_frame_pacing(
         }
     }
     let focused = primary.is_none_or(|(_, window)| window.focused);
+    if let Some(profiler) = &environment.profiler {
+        profiler.set_frame_context(environment.shown());
+    }
     let context = environment.context(runtime.ignore_window_state);
-    let next = runtime.pacing(
+    let video = &settings.user_settings_update().1.video;
+    let mut next = runtime.pacing(
         presentation.intent(),
         presentation.window_present_mode(),
         presentation.limit(),
-        environment
-            .display
-            .0
-            .with_vrr_preference(settings.user_settings_update().1.video.vrr),
+        environment.display.0.with_vrr_preference(video.vrr),
         focused,
         context,
     );
+    if !runtime.measuring()
+        && !runtime.occluded()
+        && primary.is_some_and(|(_, window)| window.visible && window.focused)
+    {
+        next.reflex = video.reflex;
+    }
     if *pacing != next {
         *pacing = next;
     }

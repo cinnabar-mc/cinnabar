@@ -1,12 +1,12 @@
 name: CI
 
-# Pull requests run preflight, then Linux checks and a Windows/macOS subset when runtime inputs
-# change. preflight's `devtool ci-plan` limits tests to changed crates and their dependents, and the
-# Windows and macOS jobs to changes in crates declaring that platform. Lints cover the whole
-# workspace, and test builds the affected packages (`test_packages.py`), so the cache leaves only
-# those crates to compile. Scheduled and manual runs are full: every test, clippy and Go check on
-# all three OSes. Each push to main runs the full checks on Linux only, so a regression names the
-# merge that caused it. `ci-ok` passes when every job succeeded or was intentionally skipped.
+# Pull requests run on Linux only: preflight, then the other checks when runtime inputs change.
+# preflight's `devtool ci-plan` limits tests to changed crates and their dependents. Lints cover the
+# whole workspace, and test builds the affected packages (`test_packages.py`), so the cache leaves
+# only those crates to compile. Scheduled and manual runs are full: every test, clippy and Go check
+# on all three OSes, so they are what finds Windows and macOS breakage. Pushes to main run the full
+# checks on Linux only, one run at a time: merges that land during a run share the next one. `ci-ok`
+# passes when every job succeeded or was intentionally skipped.
 on:
   pull_request:
   push:
@@ -16,8 +16,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # Pushes get a group each: a shared one keeps only the newest pending run and skips merges.
-  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+  # Pushes share a group, where a newer push replaces the waiting run but never stops the running
+  # one. Theirs is apart from full runs, which would otherwise replace them and be replaced.
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && 'push') || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Verification needs assertions, but not large debug-symbol artifacts.
@@ -45,7 +46,6 @@ jobs:
       runtime: ${{ github.event_name != 'pull_request' || steps.classify.outputs.runtime != 'false' }}
       os: ${{ steps.plan.outputs.os }}
       packaging: ${{ steps.plan.outputs.full == 'true' || steps.filter.outputs.packaging == 'true' }}
-      physics: ${{ steps.plan.outputs.all_os == 'true' || steps.filter.outputs.physics == 'true' }}
     steps:
       - id: plan
         env:
@@ -74,7 +74,7 @@ jobs:
           else
             os='["ubuntu-latest"]'
           fi
-          { echo "full=$full"; echo "all_os=$all_os"; echo "run=$run"; echo "os=$os"; } >> "$GITHUB_OUTPUT"
+          { echo "full=$full"; echo "run=$run"; echo "os=$os"; } >> "$GITHUB_OUTPUT"
       - id: filter
         if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@v4
@@ -89,12 +89,6 @@ jobs:
               - .github/scripts/**
               - .github/tests/**
               - packaging/**
-            physics:
-              - .github/workflows/ci.yml
-              - Makefile
-              - assets/bedrock-target.json
-              - crates/assets/data/block-physics-*
-              - tools/registrygen/**
       - name: Classify standalone documentation changes
         id: classify
         if: github.event_name == 'pull_request'
@@ -111,7 +105,7 @@ jobs:
           import os
           from pathlib import Path, PurePosixPath
 
-          # Devtool selects owning Rust packages; this allowlist skips Go and Platform work too.
+          # Devtool selects owning Rust packages; this allowlist skips Go work too.
           # It is deliberately narrower than tools/devtool/src/selection.rs: reference docs,
           # crate docs, assets, workflows, packaging and unknown doc directories keep all checks.
           def standalone_doc(name):
@@ -144,19 +138,15 @@ jobs:
     # Pull requests only; full runs ignore these and check the whole workspace.
     outputs:
       scope: ${{ steps.affected.outputs.scope }}
-      macos: ${{ steps.affected.outputs.macos }}
-      windows: ${{ steps.affected.outputs.windows }}
       names: ${{ steps.affected.outputs.names }}
       perf: ${{ steps.affected.outputs.perf }}
       tests: ${{ steps.affected.outputs.tests }}
-      macos_tests: ${{ steps.affected.outputs.macos_tests }}
-      windows_tests: ${{ steps.affected.outputs.windows_tests }}
     steps:
       - uses: actions/checkout@v6
         with:
           # The merge commit's first parent is the base it is compared against.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: rustfmt
       - name: Check formatting
@@ -176,7 +166,7 @@ jobs:
         id: affected
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         shell: bash
-        run: cargo run -p devtool --locked -- ci-plan --base HEAD^1 | tee -a "$GITHUB_OUTPUT"
+        run: cargo run -p devtool --no-default-features --locked -- ci-plan --base HEAD^1 | tee -a "$GITHUB_OUTPUT"
       - name: Enforce architecture boundaries
         if: ${{ !cancelled() }}
         # Pull requests also may not add structural debt their base lacks.
@@ -185,13 +175,9 @@ jobs:
           ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '' }}
       - name: Check the wgpu fork pin is on its release branch
         if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/wgpu_fork_pin.py Cargo.toml
-      - name: Check the Bevy fork pin is on its release branch
+      - name: Check the Bevy fork pin is on its expected branch
         if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/bevy_fork_pin.py Cargo.toml
 
   # Full runs retain every diagnostic and cache writer even when preflight fails.
@@ -210,7 +196,7 @@ jobs:
       AFFECTED: ${{ needs.preflight.outputs.names }}
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy
       - name: Restore Rust build cache
@@ -232,7 +218,7 @@ jobs:
       # Whole-workspace builds match the cached features, so only affected crates are linted.
       - name: Lint Rust workspace
         if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo gate-clippy
       - name: Lint shipped and off-by-default features
         if: ${{ !cancelled() }}
         run: |
@@ -273,7 +259,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: wasm32-unknown-unknown
       - uses: actions/setup-node@v6
@@ -281,6 +267,9 @@ jobs:
           node-version: '24'
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
+        with:
+          lane: browser-ci
+          cargo-outputs: wasm32-unknown-unknown/debug
       - name: Check browser crates and JavaScript edges
         run: cargo run -p devtool --locked -- check-web
 
@@ -309,7 +298,7 @@ jobs:
           - os: windows-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy
       - name: Restore Rust build cache
@@ -393,9 +382,11 @@ jobs:
           name: build-timings-linux-tests
           path: target/cargo-timings/cargo-timing.html
           if-no-files-found: warn
+      # The same packages as the test build, so this compiles no more crates. Only the affected ones
+      # would build dependencies with other features, and Cargo rejects a selection without a library.
       - name: Test Rust doc examples
         if: ${{ !cancelled() }}
-        run: cargo test --doc --workspace --locked
+        run: cargo test --doc $TEST_PACKAGES --locked
       # The shared cache store drops linked test binaries, so macOS saves after the tests. One of them
       # builds an example in the checkout, and the save refuses new entries beside tracked sources.
       - name: Remove test output from the examples
@@ -415,7 +406,7 @@ jobs:
             && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
 
   # Only for runs on every OS. Windows test runs are the slowest, so this job builds the tests once
-  # and `windows-tests` splits them across runners. Pull requests test Windows in `platform`.
+  # and `windows-tests` splits them across runners.
   windows-build:
     permissions:
       contents: read
@@ -434,7 +425,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy
       - name: Restore Rust build cache
@@ -503,7 +494,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       # Some tests build Rust guests and Go programs.
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@v2
@@ -559,7 +550,7 @@ jobs:
         with:
           # The merge commit's first parent is the base it is compared against.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
       - name: Restore Rust build cache
         id: rust-cache
         uses: ./.github/actions/build-cache
@@ -574,9 +565,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes valgrind libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
       - name: Build the budget runner
-        run: cargo build -p devtool --locked
-      # Full runs on main count each merge, so nothing is measured twice. A base without counts
-      # yet leaves only the committed budgets to apply.
+        run: cargo build -p devtool --no-default-features --locked
+      # Full runs on main count the merges they test, so nothing is measured twice. A base without
+      # counts leaves only the committed budgets to apply.
       - name: Download the merge base's counts
         if: github.event_name == 'pull_request'
         continue-on-error: true
@@ -597,7 +588,7 @@ jobs:
               exit 0
             fi
           done
-          echo "::notice::No counts for merge base $base yet; checking the committed budgets only"
+          echo "::notice::No counts for merge base $base; checking the committed budgets only"
       # Reads the description now, so a rerun sees a `perf-accepted:` line added after the push.
       - name: Check performance budgets
         id: budgets
@@ -669,7 +660,7 @@ jobs:
         with:
           language: go
       # The registry and Experience tests build and run these Rust programs.
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         if: runner.os == 'Linux'
         with:
           targets: wasm32-unknown-unknown
@@ -763,7 +754,7 @@ jobs:
           done < <(git ls-files '*go.mod')
           exit "$status"
 
-      # ci-cache.yml saves main's Linux caches, so a run per push need not.
+      # ci-cache.yml saves main's Linux caches, so push runs need not.
       - name: Save Go build cache
         if: ${{ !cancelled() && github.event_name != 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         uses: ./.github/actions/build-cache
@@ -773,78 +764,6 @@ jobs:
           key: ${{ steps.go-cache.outputs.key }}
           bucket: ${{ steps.go-cache.outputs.bucket }}
           paths: ${{ steps.go-cache.outputs.paths }}
-
-  # Pull requests only; full runs cover Windows and macOS through rust-tests, windows-tests and go.
-  # Windows isn't split here: most of its time is the build, and few of these runs have enough
-  # tests to repay the archive and extra runners.
-  platform:
-    name: Platform (${{ matrix.os }})
-    needs: [changes, preflight]
-    if: >-
-      !cancelled() && needs.changes.result == 'success'
-      && needs.changes.outputs.run == 'true' && needs.changes.outputs.runtime == 'true'
-      && needs.changes.outputs.full != 'true'
-      && needs.preflight.result == 'success'
-      && (needs.preflight.outputs.macos == 'true' || needs.preflight.outputs.windows == 'true')
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 180 || 150 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-        # Each OS runs only for changes to crates that declare it, shaders, workflows, or the
-        # whole workspace.
-        exclude:
-          - os: ${{ needs.preflight.outputs.macos == 'true' && 'none' || 'macos-latest' }}
-          - os: ${{ needs.preflight.outputs.windows == 'true' && 'none' || 'windows-latest' }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      # Affected crates declaring this platform; `none()` when there are none.
-      PLATFORM: ${{ matrix.os == 'macos-latest' && needs.preflight.outputs.macos_tests || needs.preflight.outputs.windows_tests }}
-      # These GPU witnesses exhaust the PR budget on the software WARP adapter.
-      # macOS PRs and full Windows runs still cover every excluded case.
-      WINDOWS_SKIP: >-
-        test(=gpu_culling::direct::occlusion_cuts_submitted_terrain_only_while_the_view_holds_still)
-        | test(=terrain_seams::near_merged_floors_far_from_origin_leave_no_seam_pixels)
-        | test(=terrain_seams::sealing_grows_silhouettes_by_less_than_a_pixel)
-        | test(=terrain_seams::sealing_keeps_face_interiors_in_place)
-        | test(=world_seams::far_from_origin_floors_of_cubes_slabs_and_water_leave_no_seam_pixels)
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
-        with:
-          components: clippy
-      - name: Restore Rust build cache
-        id: rust-cache
-        uses: ./.github/actions/build-cache
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - uses: actions/setup-go@v6
-        with:
-          go-version: 'stable'
-          cache: false
-      - name: Restore Go build cache
-        id: go-cache
-        uses: ./.github/actions/build-cache
-        with:
-          language: go
-      # The same whole-workspace command as full runs, whose cache then leaves only affected crates.
-      - name: Lint Rust workspace
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Build release Go core
-        run: go build -trimpath -ldflags "$(bash packaging/common/core-ldflags.sh)" -o "$RUNNER_TEMP/bedrock-core$(go env GOEXE)" ./core/cmd/bedrock-core
-      - name: Test Go local transport and credential storage
-        run: go test ./core/internal/streamnet ./core/internal/lockfile ./core/authcache
-      - name: Test affected platform crates
-        if: env.PLATFORM != 'none()'
-        run: |
-          filter="$PLATFORM"
-          if [ "$RUNNER_OS" = Windows ]; then filter="($PLATFORM) & not ($WINDOWS_SKIP)"; fi
-          packages=$(python3 .github/scripts/test_packages.py select "$PLATFORM")
-          cargo nextest run $packages -E "$filter" --locked --no-fail-fast --no-tests=warn
 
   packaging:
     name: Packaging tests
@@ -866,9 +785,10 @@ jobs:
         shell: pwsh
         run: ./packaging/tests/extract-msi.Tests.ps1
 
+  # Only for runs on every OS.
   macos-physics-bootstrap:
     needs: changes
-    if: needs.changes.outputs.run == 'true' && needs.changes.outputs.physics == 'true'
+    if: needs.changes.outputs.run == 'true' && contains(fromJSON(needs.changes.outputs.os), 'macos-latest')
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -897,12 +817,27 @@ jobs:
       - windows-tests
       - browser
       - go
-      - platform
       - packaging
       - macos-physics-bootstrap
+    permissions:
+      actions: write
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every job to pass or be skipped
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+      # A rerun or a push delivered late can replace the newest commit's waiting run with an older
+      # one. That older run ends here, so main's newest commit still gets tested after it.
+      - name: Requeue main's newest commit if its run was replaced
+        if: always() && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+        run: |
+          tip=$(gh api "repos/$REPO/commits/$REF" --jq .sha)
+          run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&head_sha=$tip" \
+            --jq '.workflow_runs[] | select(.conclusion == "cancelled") | .id')
+          if [ -n "$run" ]; then gh api --method POST "repos/$REPO/actions/runs/$run/rerun"; fi

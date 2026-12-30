@@ -55,7 +55,7 @@ pub fn adapt_ui_draw_list_with_models(
     textures: Arc<UiRenderTextureArray>,
     viewport: UiRenderViewport,
     models: Arc<[render_model::UiModelPose]>,
-    buffers: &mut render_model::FrameBuffers<UiRenderVertex>,
+    buffers: &mut render_model::UiVertexBuffers,
 ) -> Result<UiRenderInput, UiRenderAdapterError> {
     if draw_list.vertices.len() > UiLimits::MAX_UI_VERTICES {
         return Err(UiRenderAdapterError::VertexLimitExceeded);
@@ -163,7 +163,7 @@ pub fn patch_ui_vertices(
     draw_list: &UiDrawList,
     ranges: &[std::ops::Range<usize>],
     dpi_scale: DpiScale,
-    buffers: &mut render_model::FrameBuffers<UiRenderVertex>,
+    buffers: &mut render_model::UiVertexBuffers,
 ) -> Result<Option<UiRenderInput>, UiRenderAdapterError> {
     let scale = dpi_scale.get();
     let mut changed = false;
@@ -182,21 +182,15 @@ pub fn patch_ui_vertices(
     if !changed {
         return Ok(None);
     }
-    let vertices = buffers.write(previous.vertices.len(), |output| {
-        output.copy_from_slice(&previous.vertices);
-        for range in ranges {
-            for index in range.clone() {
-                output[index] = adapt_vertex(&draw_list.vertices[index], scale)?;
-            }
-        }
-        Ok::<_, UiRenderAdapterError>(())
+    let vertices = buffers.patch(&previous.vertices, ranges, |index| {
+        adapt_vertex(&draw_list.vertices[index], scale)
     })?;
     let input = UiRenderInput {
         vertices,
         ..previous.clone()
     };
     input
-        .validate_update(previous)
+        .validate_update_with(previous, Some(buffers))
         .map_err(UiRenderAdapterError::RenderInputRejected)?;
     Ok(Some(input))
 }
@@ -293,7 +287,7 @@ mod tests {
             },
         )
         .unwrap();
-        let mut buffers = render_model::FrameBuffers::default();
+        let mut buffers = render_model::UiVertexBuffers::default();
         let changed = 0..1;
         let ranges = std::slice::from_ref(&changed);
         for _ in 0..10 {
@@ -320,6 +314,22 @@ mod tests {
         assert!(Arc::ptr_eq(&weak.upgrade().unwrap(), &held.vertices));
         assert!(Arc::ptr_eq(&next.indices, &held.indices));
         assert!(Arc::ptr_eq(&next.batches, &held.batches));
+
+        draw.vertices[0].alpha_cutoff = f32::NAN;
+        assert!(matches!(
+            patch_ui_vertices(&next, &draw, ranges, dpi, &mut buffers),
+            Err(UiRenderAdapterError::RenderInputRejected(
+                UiRenderRejectReason::NonFiniteVertex
+            ))
+        ));
+        draw.vertices[0].alpha_cutoff = 0.0;
+        draw.vertices[0].style_flags |= render_api::UI_STYLE_MODEL_VERTEX;
+        assert!(matches!(
+            patch_ui_vertices(&next, &draw, ranges, dpi, &mut buffers),
+            Err(UiRenderAdapterError::RenderInputRejected(
+                UiRenderRejectReason::InvalidModelPose
+            ))
+        ));
     }
 
     #[test]

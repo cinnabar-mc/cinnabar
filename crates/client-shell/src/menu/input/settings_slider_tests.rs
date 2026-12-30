@@ -1,4 +1,5 @@
 mod favorite_star_tests;
+mod typed_value_tests;
 
 use bevy::{
     input::{
@@ -20,6 +21,52 @@ use {
 };
 
 const PHYSICAL: [u32; 2] = [1920, 1080];
+
+/// The report button at the end of General accepts a tap without a keyboard.
+#[test]
+fn tapping_copy_performance_report_requests_one_report_on_release() {
+    use launcher::menu::{settings_sections::SettingSection, settings_support::SupportAction};
+
+    let (mut app, window, ..) = accessibility_fixture();
+    {
+        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+        menu.nav.input_mode = MenuInputMode::Touch;
+        menu.nav.touch_available = true;
+        menu.activate(MenuAction::SettingsSection(
+            SettingSection::General.definition().index,
+        ));
+    }
+    let action = MenuAction::SettingsSupport(SupportAction::CopyPerformanceReport);
+    let start = Vec2::new(PHYSICAL[0] as f32 * 0.6, PHYSICAL[1] as f32 * 0.85);
+    let end = Vec2::new(start.x, PHYSICAL[1] as f32 * 0.3);
+    let button = (0..16)
+        .find_map(|_| {
+            build(&mut app);
+            let presentation = app.world().resource::<UiPresentationResource>();
+            if let Some(bounds) = presentation.menu_action_bounds(action) {
+                return Some(bounds);
+            }
+            touch(&mut app, window, start, TouchPhase::Started);
+            touch(&mut app, window, end, TouchPhase::Moved);
+            touch(&mut app, window, end, TouchPhase::Ended);
+            None
+        })
+        .expect("swiping General reveals the report button");
+    let point = Vec2::new(
+        (button.min().x() + button.max().x()) * 0.5,
+        (button.min().y() + button.max().y()) * 0.5,
+    );
+    touch(&mut app, window, point, TouchPhase::Started);
+    assert!(
+        !app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .take_performance_report_request()
+    );
+    touch(&mut app, window, point, TouchPhase::Ended);
+    let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+    assert!(menu.take_performance_report_request());
+    assert!(!menu.take_performance_report_request());
+}
 
 /// Swiping a toggle row scrolls its content and never toggles the row on release.
 #[test]
@@ -191,8 +238,9 @@ fn accessibility_fixture() -> (App, Entity, SettingId, i32, ui::UiRect) {
 fn a_touched_slider_stays_held_while_its_row_is_scrolled_out_of_view() {
     let (mut app, window, ..) = accessibility_fixture();
     let index = SettingId::MaxFramerate.index() as u16;
-    let option = &SETTINGS_OPTIONS[usize::from(index)];
-    let value = (option.min + option.max) / 2 / option.step * option.step;
+    let stops = launcher::menu::settings_options::SettingsOptions::default()
+        .slider_stops(SettingId::MaxFramerate);
+    let value = stops[stops.len() / 2];
     let action = MenuAction::SettingsOption(index, value);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
@@ -964,10 +1012,7 @@ fn native_slider_backspace_cancels_adjustment_before_page_navigation() {
     assert_eq!(after.settings.slider_selected, None);
     assert_eq!(after.screen, MenuScreen::Settings);
     assert_eq!(after.settings.section, before.settings.section);
-    assert_eq!(
-        after.settings.advanced_graphics,
-        before.settings.advanced_graphics
-    );
+    assert_eq!(after.settings.video_tab, before.settings.video_tab);
     assert_eq!(
         persisted(&app),
         before.settings_options.get(usize::from(gamma()))

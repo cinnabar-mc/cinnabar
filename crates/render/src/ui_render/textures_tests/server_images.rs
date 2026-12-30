@@ -62,6 +62,47 @@ fn issued(work: &Work, label: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Shrinking menu art frees its old layers without replacing an open server image group.
+#[test]
+fn smaller_menu_art_preserves_server_textures() {
+    let (device, queue) = noop_device();
+    let last = UI_SERVER_IMAGE_GROUPS[0].slots().end - 1;
+    let base = opened(&unused(page(16, 255)), &[(last, 9)]);
+    let mut dynamic = base.pages()[base.dynamic_start()..].to_vec();
+    let art = MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET;
+    let full = page(UI_ART_PAGE_SIDE, 17);
+    dynamic[art.clone()].fill(full.clone());
+    let large = base.replace_dynamic(dynamic.clone()).unwrap();
+    dynamic[art.clone()].fill(UiTexturePage::empty_server_image());
+    let size = [UI_ART_PAGE_SIDE, 128];
+    let short =
+        UiTexturePage::owned(size, vec![9; (size[0] * size[1] * 4) as usize].into()).unwrap();
+    dynamic[art.start] = short.clone();
+    let compact = large.replace_dynamic(dynamic).unwrap();
+
+    let mut gpu = UiGpuTextures::default();
+    let server = |gpu: &UiGpuTextures| {
+        let index = base.dynamic_start() + UI_SERVER_IMAGE_PAGE_OFFSET + last;
+        gpu.buckets[gpu.locations[index].bucket]
+            .as_ref()
+            .unwrap()
+            .texture
+            .id()
+    };
+    gpu.prepare(&large, &device, &queue, None, Duration::ZERO)
+        .unwrap();
+    let before = gpu.bytes;
+    let kept = server(&gpu);
+    gpu.prepare(&compact, &device, &queue, None, Duration::ZERO)
+        .unwrap();
+    assert!(gpu.resident(&compact));
+    assert_eq!(server(&gpu), kept);
+    assert_eq!(
+        before - gpu.bytes,
+        art.len() * full.byte_len() - short.byte_len()
+    );
+}
+
 /// Opening a group allocates its bucket once and leaves every other texture in place; each later
 /// image uploads one page, a repeated frame nothing, and releasing the slots frees the bucket.
 #[test]

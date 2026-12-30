@@ -36,10 +36,11 @@ func NewAccount(ctx context.Context, path string, oauth oauth2.TokenSource, diag
 }
 
 type derivedDeps struct {
-	discover func(context.Context) (*service.AuthorizationEnvironment, error)
-	login    func(context.Context, *service.AuthorizationEnvironment, xsapi.TokenAndSignaturer) (*playfab.Client, error)
-	services func(env *service.AuthorizationEnvironment, tickets service.SessionTicketSource, token *service.Token, deviceID, sessionID string) service.TokenSource
-	mint     func(context.Context, *service.AuthorizationEnvironment, service.TokenSource, *ecdsa.PublicKey) (string, error)
+	discover    func(context.Context) (*service.AuthorizationEnvironment, error)
+	login       func(context.Context, *service.AuthorizationEnvironment, xsapi.TokenAndSignaturer) (*playfab.Client, error)
+	services    func(env *service.AuthorizationEnvironment, tickets service.SessionTicketSource, token *service.Token, deviceID, sessionID string) service.TokenSource
+	mint        func(context.Context, *service.AuthorizationEnvironment, service.TokenSource, *ecdsa.PublicKey) (string, error)
+	profileHash func(context.Context, service.TokenSource) (string, error)
 }
 
 func defaultDerivedDeps() derivedDeps {
@@ -68,6 +69,7 @@ func defaultDerivedDeps() derivedDeps {
 		mint: func(ctx context.Context, env *service.AuthorizationEnvironment, source service.TokenSource, key *ecdsa.PublicKey) (string, error) {
 			return minecraft.NewMultiplayerTokenSource(env, source).MultiplayerToken(ctx, key)
 		},
+		profileHash: discoverProfileHash,
 	}
 }
 
@@ -98,6 +100,7 @@ type Account struct {
 	sessionID       string              // Session-Id every service request names for this launch
 	playfab         *playfab.Client     // logged in on first need; closed only by Close
 	resolver        *nsal.Resolver      // PlayFab's endpoint resolver; keeps NSAL title data for the account's life
+	profileHash     *string             // persona hash claimed at login; nil until read
 	closed          atomic.Bool
 	refreshing      atomic.Bool            // one KeepFresh per account
 	exchanging      atomic.Bool            // one early service exchange per account
@@ -568,11 +571,22 @@ func (s *Account) Closed() bool { return s.ctx.Err() != nil }
 // WaitRejected waits until this runtime or ctx ends and reports whether the runtime ended because
 // Microsoft rejected its sign-in.
 func (s *Account) WaitRejected(ctx context.Context) bool {
+	return errors.Is(s.waitEnd(ctx), errSignInRejected)
+}
+
+// WaitSignInEnded waits until this runtime or ctx ends and reports whether the runtime ended because
+// its saved sign-in was rejected, replaced or removed.
+func (s *Account) WaitSignInEnded(ctx context.Context) bool {
+	return signInEnded(s.waitEnd(ctx))
+}
+
+// waitEnd returns why this runtime ended, or nil once ctx ends.
+func (s *Account) waitEnd(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
-		return false
+		return nil
 	case <-s.ctx.Done():
-		return errors.Is(context.Cause(s.ctx), errSignInRejected)
+		return context.Cause(s.ctx)
 	}
 }
 

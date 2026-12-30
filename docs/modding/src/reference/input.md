@@ -105,7 +105,7 @@ record controls {
 | `focused` | `bool` |  |
 | `gameplay` | `bool` |  |
 | `panel-open` | `bool` |  |
-| `keys-pressed` | `list<string>` | Physical non-repeat edges, including while this owner edits a native field;<br>pointer buttons use MouseLeft/MouseRight/MouseMiddle. |
+| `keys-pressed` | `list<string>` | Physical non-repeat edges, including while this owner edits a native field;<br>mouse buttons 1 through 8 use MouseLeft, MouseRight, MouseMiddle, MouseBack,<br>MouseForward, Mouse6, Mouse7 and Mouse8, in that order. |
 | `keys-held` | `list<string>` | Physical keys held this frame, including reserved ones, in physical-name order.<br>Truncated to MAX_CONTROL_KEYS when more are held. |
 | `keys-admitted` | `list<string>` | Held desktop keys/buttons admitted by the finalized gameplay router, including<br>modifiers. Uses keys-held names and bounds; excludes consumed, quarantined,<br>reserved and ineligible-device controls. Empty outside gameplay input ownership.<br>Match read-bindings chords against this list, respecting modifier precedence.<br>This is physical admission, never a resolved action or permission to act.<br>Same physical-name order as keys-held, independently truncated to MAX_CONTROL_KEYS.<br>Above that held-key cap, chord resolution can differ from the host's gate. |
 | `events` | `list<event>` |  |
@@ -208,8 +208,8 @@ Types: [`binding-context`](input.md#type-binding-context), [`binding-modifiers`]
 
 A page of the player's current chords, in settings order. Total is at most
 MAX_INPUT_BINDINGS; entries has at most MAX_INPUT_BINDINGS_PER_READ rows.
-Only keyboard keys and MouseLeft/MouseRight/MouseMiddle are observable here; mouse
-axes, additional buttons, gamepads and built-in touch controls are not in keys-held.
+Only keyboard keys and bindable mouse buttons are observable here.
+Mouse axes, gamepads and built-in touch controls are absent from keys-held.
 
 ```wit
 record bindings {
@@ -244,7 +244,7 @@ variant binding-change {
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `assign` | `string` | Assigns one physical key or MouseLeft/MouseRight/MouseMiddle, named exactly as in<br>controls.keys-held, replacing the action's keyboard and mouse assignment. |
+| `assign` | `string` | Assigns one physical key or mouse button, named exactly as in<br>controls.keys-held, replacing the action's keyboard and mouse assignment. |
 | `unbind` |  | Leaves the action without a keyboard or mouse assignment. |
 | `reset` |  | Restores the action's default keyboard and mouse assignment. |
 
@@ -271,6 +271,20 @@ record scroll {
 | `pixel-y` | `f32` |  |
 
 ## Functions
+
+<a id="write-clipboard"></a>
+
+### `write-clipboard`
+
+```wit
+write-clipboard: func(text: string) -> result<_, string>;
+```
+
+Requests plain text on the system clipboard with the controls grant. Only a frame
+receiving a fresh pointer press on this panel's declared control or a field submit
+may call once, including across suspension. Up to MAX_CLIPBOARD_BYTES of UTF-8.
+Tabs, CR and LF are preserved. Other control characters are refused.
+Success stages a write for callback completion. Platform failure is silent.
 
 <a id="read-container-screen"></a>
 

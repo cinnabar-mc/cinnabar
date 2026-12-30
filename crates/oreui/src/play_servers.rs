@@ -24,7 +24,8 @@ use super::grid::{Grid, space};
 use super::paint::{Bounds, Canvas};
 use super::theme::{BODY, CAPTION, NEUTRAL80, NEUTRAL100, TEXT, TEXT_DIMMER};
 use super::widgets::{Variant, button, divider, side_menu};
-use launcher::menu::play::play_featured;
+use launcher::menu::play::play_catalog;
+use launcher::menu::server_list::ServerGroup;
 use launcher::menu::{MenuAction, MenuServerCard, MenuView, PingInfo, pingable};
 use ui::IconRef;
 use ui_engine::engine::screen::PaintError;
@@ -66,12 +67,12 @@ pub(super) fn draw(
         [menu_left + pad, y, row_right - pad, y + add_height],
     )?;
     y += add_height;
-    let selected = selection(view, view.featured.len());
+    let selected = view.server_rows().shown();
     if let Some(transitions) = canvas.transitions.as_deref_mut() {
-        transitions.begin_servers(match selected {
-            Some(Selection::Featured(index)) => Some(index),
-            _ => None,
-        });
+        transitions.begin_servers(selected.filter(|row| {
+            row.group != ServerGroup::Saved
+                || saved_avatar(view, row.index).is_some_and(|path| images.contains_key(path))
+        }));
     }
     y = list::draw(
         canvas,
@@ -87,18 +88,13 @@ pub(super) fn draw(
     let [left, right] = grid.span(details_span.0, details_span.1);
     let panel = [left, body[1], right, body[3]];
     let region = canvas.begin_focus_region(super::focus::DETAIL, panel, None, true)?;
-    let entrance = selected
-        .map(|selection| match selection {
-            Selection::Featured(index) => super::motion::Surface::ServerDetails(index, false),
-            Selection::Saved(index) => super::motion::Surface::ServerDetails(index, true),
-        })
-        .map(|surface| canvas.begin_entrance(surface));
-    match selected {
-        Some(Selection::Featured(index)) => {
-            details(canvas, view, &view.featured[index], index, panel, images)?
+    let entrance =
+        selected.map(|row| canvas.begin_entrance(super::motion::Surface::ServerDetails(row)));
+    if let Some(row) = selected {
+        match view.server_rows().catalog_server(row) {
+            Some(server) => details(canvas, view, server, row, panel, images)?,
+            None => saved_details(canvas, view, row.index, panel)?,
         }
-        Some(Selection::Saved(index)) => saved_details(canvas, view, index, panel)?,
-        None => {}
     }
     if let Some(entrance) = entrance {
         canvas.end_entrance(entrance, [body[2], body[3]])?;
@@ -134,21 +130,6 @@ fn add_server(canvas: &mut Canvas<'_>, view: &MenuView, b: Bounds) -> Result<(),
         BODY,
         text,
     )
-}
-
-fn group_entries(view: &MenuView, group: &str) -> Vec<usize> {
-    view.featured
-        .iter()
-        .enumerate()
-        .filter_map(|(index, server)| {
-            let creator = view
-                .feeds
-                .details
-                .get(&server.address)
-                .is_some_and(|d| d.group == "creator");
-            (creator == (group == "creator")).then_some(index)
-        })
-        .collect()
 }
 
 fn server_caption(view: &MenuView, server: &MenuServerCard) -> String {
@@ -198,6 +179,7 @@ fn server_text(
     b: Bounds,
     title: &str,
     caption: &str,
+    badge: Option<&str>,
 ) -> Result<(), PaintError> {
     let height = canvas.r(BODY.line
         + if caption.is_empty() {
@@ -206,7 +188,17 @@ fn server_text(
             CAPTION.line
         });
     let y = (b[1] + b[3] - height) * 0.5;
-    canvas.text_line(title, [b[0], y], b[2] - b[0], BODY, TEXT)?;
+    let mut title_right = b[2];
+    if let Some(badge) = badge {
+        let pad = canvas.r(0.4);
+        let left = b[2] - canvas.measure(badge, CAPTION)? - pad * 2.0;
+        let top = y + canvas.r(BODY.line - CAPTION.line) * 0.5;
+        let chip = [left, top, b[2], top + canvas.r(CAPTION.line)];
+        canvas.frame(chip, super::theme::EDGE, super::theme::BORDER)?;
+        canvas.text_line(badge, [left + pad, top], b[2] - left, CAPTION, TEXT)?;
+        title_right = left - canvas.r(0.8);
+    }
+    canvas.text_line(title, [b[0], y], title_right - b[0], BODY, TEXT)?;
     if !caption.is_empty() {
         canvas.text_line(
             caption,
@@ -219,38 +211,29 @@ fn server_text(
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Selection {
-    Featured(usize),
-    Saved(usize),
+fn saved_avatar(view: &MenuView, index: usize) -> Option<&str> {
+    view.feeds
+        .server_avatars
+        .get(&view.servers[index].address)?
+        .as_deref()
 }
 
 /// The selected details keep painting while their pending or offline ping icon loops.
 pub fn animated_server_details(view: &MenuView) -> bool {
-    let address = match selection(view, view.featured.len()) {
-        Some(Selection::Saved(index)) => &view.servers[index].address,
-        Some(Selection::Featured(index)) if pingable(&view.featured[index].address) => {
-            &view.featured[index].address
-        }
-        _ => return false,
+    let rows = view.server_rows();
+    let Some(row) = rows.shown() else {
+        return false;
+    };
+    let address = match rows.catalog_server(row) {
+        Some(server) if !pingable(&server.address) => return false,
+        Some(server) => &server.address,
+        None => &view.servers[row.index].address,
     };
     !view
         .feeds
         .pings
         .get(address)
         .is_some_and(|ping| ping.online)
-}
-
-/// The picked server, else the first experience, else the first saved server.
-fn selection(view: &MenuView, featured: usize) -> Option<Selection> {
-    let saved = view.servers.len();
-    match (view.feeds.selected_saved, view.feeds.selected_featured) {
-        (Some(index), _) if index < saved => Some(Selection::Saved(index)),
-        (_, Some(index)) if index < featured => Some(Selection::Featured(index)),
-        _ if featured > 0 => Some(Selection::Featured(0)),
-        _ if saved > 0 => Some(Selection::Saved(0)),
-        _ => None,
-    }
 }
 
 /// Vanilla's ping tiers: under 80 ms good, under 160 medium, else high; no
@@ -272,24 +255,6 @@ fn ping_label(ping: Option<&PingInfo>, exact: bool) -> std::borrow::Cow<'static,
 #[cfg(test)]
 mod tests {
     use {super::*, launcher::menu::PingInfo};
-
-    #[test]
-    fn the_first_experience_shows_until_a_server_is_picked() {
-        let mut view = launcher::menu::MenuView::new(true, "Steve".to_owned());
-        view.servers = vec![launcher::menu::SavedServer {
-            name: "Home".to_owned(),
-            address: "127.0.0.1:19132".to_owned(),
-            favorite: false,
-            last_joined_unix: 0,
-        }]
-        .into();
-        assert_eq!(selection(&view, 0), Some(Selection::Saved(0)));
-        assert_eq!(selection(&view, 2), Some(Selection::Featured(0)));
-        view.feeds.select_saved(0);
-        assert_eq!(selection(&view, 2), Some(Selection::Saved(0)));
-        view.feeds.select(1);
-        assert_eq!(selection(&view, 2), Some(Selection::Featured(1)));
-    }
 
     #[test]
     fn ping_labels_follow_the_round_trip() {
@@ -353,7 +318,7 @@ mod review_tests {
             &mut canvas,
             &view,
             &server,
-            0,
+            launcher::menu::server_list::ServerRow::new(ServerGroup::Featured, 0),
             [0.0, 0.0, 500.0],
             &HashMap::new(),
         )

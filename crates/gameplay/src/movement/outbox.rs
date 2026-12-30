@@ -378,7 +378,7 @@ impl MovementTicker {
         }
         // A tick without terrain launches nothing, so an admitted launch outlives its receipt.
         if identity.session_generation.get() == self.session_generation
-            && pending.sample.waiting_facing.is_none()
+            && !pending.sample.waited_for_terrain
         {
             self.confirm_riptide_input_written(identity.tick.get());
         }
@@ -448,6 +448,14 @@ impl MovementTicker {
         self.tick_ends.get(self.completed_tick())
     }
 
+    /// Where the last completed tick or server placement left the player, including before local
+    /// movement is authorized. `None` without a session or after its authority failed.
+    pub fn completed_position(&self) -> Option<[f32; 3]> {
+        self.tick_ends
+            .get(self.completed_tick())
+            .map(|end| end.position)
+    }
+
     /// An anchor restarts the timeline with cleared motion at the last completed tick.
     pub(super) fn anchor_tick_end(&mut self, position: [f32; 3]) {
         self.tick_ends.clear();
@@ -462,6 +470,7 @@ impl MovementTicker {
 
     /// Moves the completed tick's end to a server placement that keeps queued inputs.
     pub(super) fn place_tick_end(&mut self, position: [f32; 3]) {
+        self.staged.next_tick_click_aim = None; // Its click was aimed from the pose left behind.
         self.previous_position = position;
         let tick = self.completed_tick();
         let sneaking = self.tick_ends.get(tick).is_some_and(|end| end.sneaking);
@@ -474,6 +483,14 @@ impl MovementTicker {
         });
     }
 
+    /// Moves the completed tick's end to where a server actor move put the player.
+    pub(crate) fn move_tick_end(&mut self, position: [f32; 3]) {
+        self.staged.next_tick_click_aim = None;
+        if let Some(end) = self.tick_ends.get(self.completed_tick()) {
+            self.tick_ends.record(UnsentSampleView { position, ..end });
+        }
+    }
+
     /// The tick a break made now rides, whose movement is the first to miss the block.
     pub(crate) fn next_break_tick(&self) -> Option<u64> {
         if self.release.held_release.is_some() || !self.accepts_block_interactions() {
@@ -483,7 +500,8 @@ impl MovementTicker {
     }
 
     /// A frame-time interaction once every completed tick has entered the outbound FIFO.
-    /// It reports the newest admitted tick's position and precedes the next tick's input.
+    /// It reports where the newest admitted tick, or a server placement since, left the player
+    /// and precedes the next tick's input.
     pub fn between_ticks_sample(&self) -> Option<InteractionSample> {
         if !self.queues.outbox.is_empty() || self.release.held_release.is_some() {
             return None;
@@ -507,7 +525,10 @@ impl MovementTicker {
             })?;
         (tick == self.completed_tick()).then_some(InteractionSample {
             tick: tick.checked_add(1)?,
-            position,
+            position: self
+                .tick_ends
+                .get(tick)
+                .map_or(position, |end| end.position),
         })
     }
 
@@ -846,6 +867,11 @@ impl MovementTicker {
     /// interactions; a replay keeps them unless it drops a tick that carried or awaits one.
     pub(super) fn correction_authority_changed(&mut self, revoke_interactions: bool) {
         let flags = self.take_next_tick_flags();
+        let click_aim = self
+            .staged
+            .next_tick_click_aim
+            .take()
+            .filter(|_| !revoke_interactions);
         let discarded_facing = self
             .release
             .held_release
@@ -858,6 +884,7 @@ impl MovementTicker {
             .filter(|_| !discarded_facing);
         self.reanchor_position_authority(revoke_interactions);
         self.staged.next_tick_flags = flags;
+        self.staged.next_tick_click_aim = click_aim;
         self.staged.next_tick_rotation = rotation;
     }
 
@@ -872,6 +899,7 @@ impl MovementTicker {
     fn reanchor_position_authority(&mut self, revoke_interactions: bool) {
         self.staged.next_tick_flags = protocol::PlayerInputFlags::NONE;
         self.staged.next_tick_rotation = None;
+        self.staged.next_tick_click_aim = None;
         self.epochs.reanchor_epoch = self.epochs.reanchor_epoch.next();
         self.epochs.epoch_publisher.send_if_modified(|published| {
             if *published == self.epochs.reanchor_epoch {

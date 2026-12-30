@@ -13,6 +13,7 @@ use thiserror::Error;
 use crate::item::{ArmorEquipmentEvent, NetworkItemStack};
 
 mod address;
+mod air_blocks;
 mod armor_damage;
 pub(crate) use armor_damage::normalize_armor_damage;
 pub use armor_damage::{ArmorDamage, ArmorDamageEvent};
@@ -97,7 +98,7 @@ mod registry_snapshot;
 pub use registry_snapshot::{RecipeRegistryError, RecipeRegistrySnapshot};
 pub use request::{
     ARMOR_SLOTS, AutoCraftIngredient, CRAFTING_INPUT_SLOTS, CREATED_OUTPUT_SLOT, CraftResult,
-    MAX_FILTER_STRINGS, MAX_STACK_REQUEST_ACTIONS, MAX_STACK_REQUEST_AMOUNT,
+    FilterTextOrigin, MAX_FILTER_STRINGS, MAX_STACK_REQUEST_ACTIONS, MAX_STACK_REQUEST_AMOUNT,
     PLAYER_INVENTORY_SLOTS, StackItemDescriptor, StackRequestAction, StackRequestContainer,
     StackRequestSlot, container_close_packet, item_stack_request_batch, item_stack_request_packet,
     item_stack_request_packet_filtered, open_inventory_packet,
@@ -108,8 +109,6 @@ pub const MAX_CONTAINER_SLOTS: usize = 4_096;
 pub const MAX_ITEM_NBT_BYTES: usize = 1_048_576;
 pub const MAX_STACK_RESPONSES: usize = 512;
 pub const MAX_RESPONSE_CONTAINERS: usize = 128;
-pub const MAX_ITEM_EXTRA_BYTES: usize = 64 * 1_024;
-pub const MAX_RESPONSE_NAME_BYTES: usize = 1_024;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum InventoryAuthority {
@@ -334,16 +333,12 @@ pub enum InventoryPacketError {
     TooManySlots { count: usize, max: usize },
     #[error("item NBT has {bytes} bytes, exceeding {max}")]
     ItemNbtTooLarge { bytes: usize, max: usize },
-    #[error("item extra data has {bytes} bytes, exceeding {max}")]
-    ItemExtraTooLarge { bytes: usize, max: usize },
     #[error("stack response packet has {count} responses, exceeding {max}")]
     TooManyResponses { count: usize, max: usize },
     #[error("stack response has {count} containers, exceeding {max}")]
     TooManyResponseContainers { count: usize, max: usize },
     #[error("stack response container has {count} slots, exceeding {max}")]
     TooManyResponseSlots { count: usize, max: usize },
-    #[error("stack response name has {bytes} bytes, exceeding {max}")]
-    ResponseNameTooLong { bytes: usize, max: usize },
     #[error("rejected stack response unexpectedly has content")]
     UnexpectedResponseContent,
     #[error("item network ID {0} is invalid")]
@@ -624,8 +619,6 @@ pub(crate) fn normalize_response(
                             .redacted
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        validate_response_name(&custom_name)?;
-                        validate_response_name(&filtered_custom_name)?;
                         // An absent stack net ID means the server did not track this
                         // slot, which the app models as -1 rather than as a rejection.
                         // A well-framed odd value is data, not framing failure.
@@ -797,7 +790,8 @@ pub(crate) fn normalize_armor_equipment(
 fn normalize_item_descriptor(
     item: ItemStackDescriptor,
 ) -> Result<NetworkItemStack, InventoryPacketError> {
-    if item.id.0 == 0 {
+    // Vanilla holds nothing where the count is zero, whatever item is named.
+    if item.id.0 == 0 || item.stack_size.0 == 0 {
         return Ok(NetworkItemStack::empty());
     }
     let stack_network_id = match item.net_id_variant {
@@ -834,12 +828,6 @@ fn make_stack(
             stack_network_id,
         ));
     }
-    if extra_data.len() > MAX_ITEM_EXTRA_BYTES {
-        return Err(InventoryPacketError::ItemExtraTooLarge {
-            bytes: extra_data.len(),
-            max: MAX_ITEM_EXTRA_BYTES,
-        });
-    }
     let extra_data = crate::item::readable_user_data(extra_data);
     Ok(NetworkItemStack {
         network_id,
@@ -853,12 +841,6 @@ fn make_stack(
 }
 
 fn validate_stack_shape(stack: &NetworkItemStack) -> Result<(), InventoryPacketError> {
-    if stack.extra_data.len() > MAX_ITEM_EXTRA_BYTES {
-        return Err(InventoryPacketError::ItemExtraTooLarge {
-            bytes: stack.extra_data.len(),
-            max: MAX_ITEM_EXTRA_BYTES,
-        });
-    }
     if stack.is_empty() {
         if stack != &NetworkItemStack::empty() {
             return Err(InventoryPacketError::ContradictoryEmptyItem);
@@ -936,15 +918,8 @@ fn raw_window_type(value: u8) -> Result<i8, InventoryPacketError> {
     Ok(i8::from_ne_bytes([value]))
 }
 
-fn validate_response_name(value: &str) -> Result<(), InventoryPacketError> {
-    if value.len() > MAX_RESPONSE_NAME_BYTES {
-        return Err(InventoryPacketError::ResponseNameTooLong {
-            bytes: value.len(),
-            max: MAX_RESPONSE_NAME_BYTES,
-        });
-    }
-    Ok(())
-}
+#[cfg(test)]
+mod empty_slot_tests;
 
 #[cfg(test)]
 mod tests {

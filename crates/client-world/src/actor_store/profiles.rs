@@ -2,15 +2,32 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+/// Bytes one skin keeps allocated.
+pub(super) fn retained_skin_bytes(skin: &PlayerSkin) -> usize {
+    match skin {
+        PlayerSkin::Standard(skin) => {
+            skin.rgba8.len()
+                + skin.cape.as_ref().map_or(0, |cape| cape.rgba8.len())
+                + skin
+                    .geometry
+                    .as_ref()
+                    .map_or(0, |geometry| geometry.byte_len())
+        }
+        PlayerSkin::Packed(skin) => skin.packed_bytes(),
+        PlayerSkin::Unavailable(_) => 0,
+    }
+}
+
 /// Non-owning feed identity; the base raster already carries its ingest content hash.
 pub(super) fn skin_fingerprint(skin: &PlayerSkin) -> [u8; 32] {
     let mut digest = Sha256::new();
-    let PlayerSkin::Standard(skin) = skin else {
-        let PlayerSkin::Unavailable(reason) = skin else {
-            unreachable!()
-        };
-        digest.update([0, *reason as u8]);
-        return digest.finalize().into();
+    let skin = match skin {
+        PlayerSkin::Standard(skin) => skin,
+        PlayerSkin::Packed(skin) => return skin_fingerprint(&PlayerSkin::Standard(skin.unpack())),
+        PlayerSkin::Unavailable(reason) => {
+            digest.update([0, *reason as u8]);
+            return digest.finalize().into();
+        }
     };
     digest.update([1]);
     digest.update(skin.width.to_le_bytes());
@@ -112,6 +129,16 @@ impl SkinFingerprintMemo {
     }
 }
 
+impl PlayerRoster {
+    /// Draws a listed player's Tab-list head, unless `skin` is the one already listed.
+    pub(super) fn draw_portrait(&mut self, uuid: [u8; 16], skin: &PlayerSkin) {
+        let listed = self.players.get(&uuid).map(|profile| &profile.skin);
+        if listed != Some(skin) || self.portraits.get(&uuid).is_none() {
+            self.portraits.draw(uuid, skin);
+        }
+    }
+}
+
 impl ActorStore {
     /// Chooses an unused local identity without replacing a retained server profile.
     pub(super) fn available_profile_uuid(&self, preferred: [u8; 16]) -> [u8; 16] {
@@ -177,6 +204,7 @@ impl ActorStore {
         self.roster.retained_player_skin_bytes = retained_player_skin_bytes;
 
         profile.skin = skin;
+        self.roster.draw_portrait(uuid, &profile.skin);
         let spawned_unique_id = match spawned {
             Some(ids) => ids.get(&uuid).copied(),
             None => self.spawned_player_unique_id(&uuid),
@@ -186,6 +214,7 @@ impl ActorStore {
         }
         self.roster.unlisted_players.remove(&uuid);
         self.roster.players.insert(uuid, profile);
+        self.roster.ready_appearances.changed(uuid);
         true
     }
 
@@ -197,6 +226,8 @@ impl ActorStore {
             .remove(uuid)
             .or_else(|| self.roster.unlisted_players.remove(uuid))
         {
+            self.roster.portraits.remove(uuid);
+            self.roster.ready_appearances.retired(*uuid);
             self.roster.retained_player_skin_bytes = self
                 .roster
                 .retained_player_skin_bytes

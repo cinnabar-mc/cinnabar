@@ -1,5 +1,6 @@
 //! CPU witnesses for the exact model-reference order already uploaded to the GPU.
 
+use super::super::MAX_LISTED_CHANGES;
 use super::*;
 use render_scene::ChunkRenderInstance;
 
@@ -11,9 +12,6 @@ pub(in crate::chunk) struct TransparentModelDrawOrder {
     /// Class the uploaded order was sorted for; `None` for the mesher's unsorted order.
     pub(in crate::chunk) class: Option<FaceOrderClass>,
 }
-
-/// Past this many listed changes the next refresh rechecks every resident instead.
-const MAX_LISTED_RESIDENT_CHANGES: usize = 4096;
 
 /// Whether `allocation` carries both streams a transparent model order needs.
 pub(in crate::chunk) const fn has_transparent_model_streams(
@@ -56,7 +54,7 @@ impl TransparentModelResidentChanges {
         {
             return;
         }
-        if self.entities.len() >= MAX_LISTED_RESIDENT_CHANGES {
+        if self.entities.len() >= MAX_LISTED_CHANGES {
             self.record_all();
         } else {
             self.entities.push(entity);
@@ -487,6 +485,7 @@ mod tests {
         let model_range = models.then_some(base..base + 4);
         let draw_range = models.then_some(base + 4..base + 4 + 2 * refs);
         let gpu = GpuChunkAllocation {
+            model_layout: None,
             cube_layout: CubeQuadLayout::default(),
             key: SubChunkKey::new(0, slot as i32, 0, 0),
             generation,
@@ -503,6 +502,7 @@ mod tests {
             has_transparent_liquid: false,
             depth_liquid_range: None,
             order_independent_liquid: false,
+            water_sheet: None,
             metadata_index: slot,
         };
         ArenaAllocation {

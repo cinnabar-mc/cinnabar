@@ -10,6 +10,8 @@ mod commit;
 mod companions;
 pub(crate) mod fishing_line;
 mod flames;
+#[cfg(test)]
+mod folded_armour_tests;
 pub(crate) mod geometry;
 mod ground_effects;
 mod hand_frame;
@@ -17,7 +19,9 @@ mod hand_publication;
 mod hand_reuse;
 mod hats;
 pub use ground_effects::{GroundEffectWearer, GroundEffectWearers};
-pub use hats::{CosmeticEmitterKey, CosmeticEmitterPlacement, CosmeticEmitterPlacements};
+pub use hats::{
+    CosmeticEmitterKey, CosmeticEmitterPlacement, CosmeticEmitterPlacements, RemoteHats,
+};
 mod layers;
 pub use layers::mod_actor_facts;
 mod occlusion;
@@ -71,11 +75,13 @@ pub struct ActorWorld<'a> {
 pub struct ActorFrameInput {
     pub cosmetics: Vec<cosmetics::Item>,
     /// Authenticated nearby hats bound to current actor lifetimes.
-    pub remote_hats: Vec<RemoteHat>,
+    pub remote_hats: RemoteHats,
     pub local_feed: Option<LocalPlayerFeed>,
     pub predicted_eye: Option<[f32; 3]>,
     pub predicted_feet: Option<[f32; 3]>,
     pub local_equipment: std::sync::Arc<crate::presentation::equipment::ActorEquipmentInput>,
+    /// The local use belongs to the off hand, so the main item stays idle.
+    pub uses_offhand: bool,
     /// Applied after the actor tick, so readiness poses the hand final preparation draws.
     /// Supplied only while that hand shows; see [`ActorFramePublication::shows_local_hand`].
     pub swing_progress: Option<LocalSwingFrame>,
@@ -102,7 +108,7 @@ impl ActorFrameInput {
     /// Applies the local visibility preference before attachments and ground effects are sampled.
     fn apply_cosmetic_visibility(&mut self, show_other_players: bool) {
         if !show_other_players {
-            self.remote_hats.clear();
+            self.remote_hats = RemoteHats::default();
         }
     }
 }
@@ -168,7 +174,6 @@ pub struct ActorFramePublication<'w, 's> {
     world_clock: Option<Res<'w, crate::environment::WorldClock>>,
     actor_style: Option<Res<'w, ActorPresentationStyle>>,
     state: ResMut<'w, ActorFrameState>,
-    /// Paces remote pose samples; counts rendered frames, not time.
     animation_lod: Local<'s, actor_animation::AnimationLod>,
     coverage: Option<Res<'w, render_scene::mod_scene::ActorCoverageRequests>>,
     scene: ResMut<'w, ActorRenderScene>,
@@ -189,6 +194,13 @@ pub struct ActorFramePublication<'w, 's> {
 }
 
 impl ActorFramePublication<'_, '_> {
+    /// Uses the primary display's refresh ceiling when pacing remote poses.
+    #[must_use]
+    pub fn with_display_refresh(mut self, refresh: Option<render_model::FrameRate>) -> Self {
+        self.animation_lod.refresh = refresh;
+        self
+    }
+
     /// Whether the camera shows the local player's own first-person hand. A spectating camera is
     /// only final after the actor tick, so its hand waits for final preparation.
     pub fn shows_local_hand(&self) -> bool {
@@ -294,6 +306,7 @@ pub fn prepare_actor_render_frame(
         })
         .map_or(&[][..], |requests| requests.runtime_ids.as_slice());
     params.animation_lod.frame = params.animation_lod.frame.wrapping_add(1);
+    params.animation_lod.now = params.time.elapsed();
     let sampling = time(RuntimeStage::ActorBodySampling);
     let mut bodies = bodies::sample(
         stream,
@@ -379,7 +392,7 @@ pub fn prepare_actor_render_frame(
         bodies.local_runtime_id,
         local_visible || coverage_local,
         local,
-        bodies.remotes,
+        bodies.remotes.drain(..),
     );
     if let Some(stream) = stream {
         state.paintings.append(
@@ -404,7 +417,7 @@ pub fn prepare_actor_render_frame(
         layers::LayerPoses {
             local_runtime_id: bodies.local_runtime_id,
             local_equipment: &input.local_equipment,
-            java_posed: &bodies.java_posed,
+            java_posed: &mut bodies.java_posed,
             combat_visuals: state.combat_visuals,
             local_emote_pose: bodies.local_emote_pose.as_ref(),
             remote_emote_poses: &bodies.remote_emote_poses,
@@ -414,6 +427,7 @@ pub fn prepare_actor_render_frame(
             native_pose: &state.java_hand.native_pose,
         },
         layers::LayerCaches {
+            java_poses: &mut state.java_poses,
             layer_poses: &mut state.layer_poses,
             equipment: params.equipment.as_deref_mut(),
             remote_equipment: &mut bodies.remote_equipment,
@@ -467,6 +481,7 @@ pub fn prepare_actor_render_frame(
         bodies.java_posed,
         bodies.remote_skin_layers,
         bodies.remote_equipment,
+        bodies.remotes,
     );
     // Flame playback only advances on burning actors, and resets with the stream.
     if (needs.burning || stream.is_none())
@@ -610,7 +625,11 @@ pub fn prepare_actor_render_frame(
                 .append_models(&mut pending.batch, hand_light, (step.partial_tick, glint))
                 .then_some(fov)
         });
-    if params.hand_scene.model_layers() != model_fov {
+    let player_models = hand_source.as_ref().map_or(0, |source| source.models.len());
+    if params.hand_scene.model_layers() != model_fov
+        || params.hand_scene.player_model_count != player_models
+    {
+        params.hand_scene.player_model_count = player_models;
         params.hand_scene.set_model_layers(model_fov);
     }
     let retained_source = hand_keyed.as_ref().is_some_and(|keyed| keyed.retained);

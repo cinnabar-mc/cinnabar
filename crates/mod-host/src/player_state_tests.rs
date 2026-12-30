@@ -19,6 +19,19 @@ fn split_observations_isolate_timers_and_fence_disconnects() {
         .set_snapshot(Some(input.clone()))
         .unwrap();
     let first = state.read_revisions().unwrap().unwrap().unwrap();
+    let frozen = state.player_state.transaction();
+    assert!(Arc::ptr_eq(
+        frozen.snapshot.as_ref().unwrap(),
+        state.player_state.snapshot.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        frozen.split.equipment.as_ref().unwrap(),
+        state.player_state.split.equipment.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        frozen.split.effects.as_ref().unwrap(),
+        state.player_state.split.effects.as_ref().unwrap()
+    ));
     assert_eq!(
         state.read_equipment().unwrap().unwrap().unwrap().inventory,
         input.inventory
@@ -134,7 +147,7 @@ fn read_budget_is_bounded_and_renews_with_the_callback() {
         String::new(),
         Default::default(),
     );
-    for index in 0..MAX_IMPORT_WRITES {
+    for index in 0..mod_api::MAX_PLAYER_STATE_READS {
         if index % 2 == 0 {
             assert!(state.read_snapshot().unwrap().is_ok());
         } else {
@@ -497,12 +510,12 @@ fn remote_combat_statuses_obey_actor_grants_while_local_intent_remains_player_ow
                 position: (0., 0., 0.),
             },
         };
-    state.player_state.observations.combat = vec![
+    state.player_state.observations.combat = Arc::from([
         event(1, true, false, crate::CombatKind::Hurt),
         event(2, false, false, crate::CombatKind::Hurt),
         event(3, true, true, crate::CombatKind::Hurt),
         event(4, true, false, crate::CombatKind::AttackAdmitted),
-    ];
+    ]);
     assert_eq!(
         state
             .read_combat(0, 4)
@@ -589,11 +602,11 @@ fn bounded_actor_reads_preserve_legacy_rows_and_filter_before_limiting() {
         String::new(),
         Default::default(),
     );
-    state.player_state.observations.actors = vec![
+    state.player_state.observations.actors = Arc::from([
         observed_actor(1, false),
         observed_actor(2, true),
         observed_actor(3, true),
-    ];
+    ]);
     let limited = state.read_actors_limited(1).unwrap().unwrap();
     assert_eq!(limited.len(), 1);
     assert_eq!(limited[0].actor.runtime_id, 2);
@@ -622,7 +635,7 @@ fn legacy_and_bounded_actor_reads_share_one_callback_allowance() {
         String::new(),
         Default::default(),
     );
-    for index in 0..MAX_IMPORT_WRITES {
+    for index in 0..mod_api::MAX_PLAYER_STATE_READS {
         if index % 2 == 0 {
             assert!(state.read_actors().unwrap().is_ok());
         } else {
@@ -642,6 +655,7 @@ fn published_lives(
         (1..=count)
             .map(
                 |runtime_id| crate::module_observations::ActorLifeObservation {
+                    head_available: false,
                     runtime_id,
                     player: runtime_id % 2 == 1,
                     life: crate::ActorLife {
@@ -711,7 +725,7 @@ fn actor_lives_are_bounded_unlimited_by_actor_reads_and_callback_scoped() {
     let published = 4 * mod_api::MAX_ACTOR_LIFE_READS as u64;
     assert!(published as usize > mod_api::MAX_OBSERVED_ACTORS);
     state.player_state.observations.actor_lives = published_lives(published);
-    state.player_state.observations.actors = vec![observed_actor(1, true)];
+    state.player_state.observations.actors = Arc::from([observed_actor(1, true)]);
     assert!(
         state
             .read_actor_lives(vec![1; mod_api::MAX_ACTOR_LIFE_READS + 1])
@@ -727,7 +741,7 @@ fn actor_lives_are_bounded_unlimited_by_actor_reads_and_callback_scoped() {
             .map(|runtime_id| published_life(*runtime_id))
             .collect::<Vec<_>>()
     );
-    for _ in 2..MAX_IMPORT_WRITES {
+    for _ in 2..mod_api::MAX_PLAYER_STATE_READS {
         assert!(state.read_actors().unwrap().is_ok());
     }
     assert!(state.read_actor_lives(vec![1]).is_err(), "budget is shared");
@@ -811,17 +825,18 @@ fn combat_lives_follow_event_grants_bounds_order_and_callback_lifetime() {
     );
     assert_eq!(state.read_combat_lives(vec![]).unwrap().unwrap(), []);
     state.player_state.begin_frame();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_combat(0, 4).unwrap().unwrap();
     }
     assert!(state.read_combat_lives(vec![1]).is_err());
     state.player_state.begin_frame();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_combat_lives(vec![1]).unwrap().unwrap();
     }
     assert!(state.read_combat(0, 4).is_err());
     state.player_state.begin_frame();
-    state.player_state.observations.combat.remove(0);
+    state.player_state.observations.combat =
+        Arc::from(&state.player_state.observations.combat[1..]);
     assert_eq!(
         state.read_combat_lives(vec![1, 2]).unwrap().unwrap(),
         [None, Some(102)]
@@ -1032,7 +1047,7 @@ fn selected_slot_reads_use_their_own_bounded_allowance() {
     assert_eq!(state.read_selected_slot().unwrap().unwrap(), None);
     state.player_state.begin_frame();
     state.player_state.set_snapshot(Some(snapshot())).unwrap();
-    for _ in 0..MAX_IMPORT_WRITES {
+    for _ in 0..mod_api::MAX_PLAYER_STATE_READS {
         state.read_revision().unwrap().unwrap();
     }
     let expected = SelectedSlot {
@@ -1107,3 +1122,9 @@ fn invocation_revision_allocation_does_not_fork_native_comparison_tokens() {
     assert!(current.equipment > frozen.equipment);
     assert!(current.effects > frozen.effects);
 }
+
+#[path = "player_state/actor_details_tests.rs"]
+mod actor_details_tests;
+
+#[path = "player_state/local_facts_tests.rs"]
+mod local_facts_tests;

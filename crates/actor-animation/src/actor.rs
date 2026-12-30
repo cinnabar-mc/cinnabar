@@ -14,6 +14,10 @@ pub trait AnimatedActor: Send + Sync + std::fmt::Debug {
     fn runtime_id(&self) -> u64;
     /// Distinguishes a respawned actor from the one that held its runtime id before.
     fn spawn_revision(&self) -> u64;
+    /// Completed ticks since spawn, independent of rig replacement, when tracked by authority.
+    fn age_ticks(&self) -> Option<u32> {
+        None
+    }
     fn kind(&self) -> &ActorKind;
     /// Native facts resolved by actor authority at admission.
     fn entity_fact(&self) -> assets::facts::entity::EntityFact;
@@ -107,4 +111,10 @@ impl<A: AnimatedActor> AnimatedActors for HashMap<u64, A> {
         self.get(&runtime_id)
             .map(|actor| actor as &dyn AnimatedActor)
     }
+}
+
+/// Immutable block data from the active dimension for queries with computed offsets.
+pub trait ActorBlockTags: std::fmt::Debug + Send + Sync {
+    /// Tests the primary block at a world block position. Missing data has no tags.
+    fn has_tag(&self, position: [i32; 3], tag: &str) -> bool;
 }

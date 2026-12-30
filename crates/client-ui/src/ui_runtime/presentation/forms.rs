@@ -96,7 +96,7 @@ mod url_images_tests;
 pub use containers::{beacon_pyramid_level, observe_station_block};
 
 use super::{UiPresentationError, UiPresentationRuntime};
-use crate::ui_runtime::forms::engine_input;
+use crate::ui_runtime::forms::{engine_focus, engine_input};
 use crate::ui_runtime::scene_stack::ScreenSettingsTable;
 use crate::ui_runtime::{LocalFormAction, ServerFormIdentity, UiRuntime};
 use assets::RuntimeUiAssets;
@@ -107,7 +107,6 @@ use ui_engine::{
     engine::{FormEngine, PreparedCatalog, screen::PaintFrame},
     frame::EngineFrame,
     pages,
-    sources::RemoteImage,
     text_metrics::TextMetrics,
 };
 
@@ -133,6 +132,8 @@ pub(super) struct ScreenStates {
     paint_failures: PaintFailures,
     /// Whether the last form paint drew an item icon, which may since resolve differently.
     form_drew_item: bool,
+    form_model: model::ModelCache,
+    form_pointer: Option<(UiPoint, bool)>,
     /// The engine HUD's cached screens.
     hud: ui_screens::hud::HudScreens,
     /// Whether the HUD of this catalog can show a player model of its own.
@@ -175,6 +176,11 @@ type ContainerCells = std::sync::OnceLock<(
 /// What the last build exposes to input and the next build; reset as each build starts.
 #[derive(Default)]
 pub(super) struct FrameProjections {
+    chat_painted: bool,
+    /// Only frames that service the closed inventory need another build to continue it.
+    pub(super) preparing_inventory: bool,
+    /// A hidden player list needs no build for heads that finish.
+    player_list_painted: bool,
     /// The server form drawn this build.
     pub(super) form: FormProjection,
     /// The container screen the engine drew this build, with its cell layout.
@@ -367,6 +373,7 @@ impl UiPresentationRuntime {
         // dimensions, UV metadata, or nine-slice borders used during layout.
         self.screens.hud.invalidate_textures();
         self.screens.containers.pack_changed();
+        self.screens.emote.pack_changed(engine);
         if let Some(settings) = pack
             .screen_settings
             .as_ref()
@@ -492,6 +499,9 @@ impl UiPresentationRuntime {
     /// Retire animation state no paint touched this frame, so a control that
     /// comes back starts its animations afresh.
     pub(super) fn end_animation_frame(&mut self) {
+        if self.projections.form.frame.is_none() {
+            self.screens.form_model = model::ModelCache::default();
+        }
         if let Some(engine) = self.engine.as_ref() {
             engine.animator().end_frame();
         }
@@ -501,11 +511,21 @@ impl UiPresentationRuntime {
     /// Ticks the drawn server form's animations at `now_millis` without drawing; `false` when a
     /// paint would now draw differently. Ticking again at the same time changes nothing.
     pub(super) fn form_animations_hold(&self, now_millis: u64) -> bool {
-        self.projections.form.frame.is_none()
-            || self
-                .engine
-                .as_deref()
-                .is_some_and(|engine| engine.repeat_form(now_millis as f64 / 1_000.0))
+        let now = now_millis as f64 / 1_000.0;
+        let engine = self.engine.as_deref();
+        let repeat = |paint: Option<&ui_engine::engine::RetainedPaint>| {
+            engine
+                .zip(paint)
+                .is_some_and(|(engine, paint)| engine.repeat_retained(paint, now))
+        };
+        (self.projections.form.frame.is_none()
+            || engine.is_some_and(|engine| engine.repeat_form(now)))
+            && (!self.projections.chat_painted || repeat(self.screens.chat.retained_paint()))
+            && (self.projections.container.is_none()
+                || repeat(self.screens.containers.retained_paint()))
+            // Closed panel exits report their own deadline or require the next paint.
+            && (!self.screens.mod_ui.mod_panel_open()
+                || repeat(self.screens.mod_ui.retained_panel()))
     }
 
     /// Keeps `TextureSet`'s hotbar pack-override toggle matched to persisted settings.
@@ -575,11 +595,7 @@ impl UiPresentationRuntime {
         if self.engine.is_none() {
             return;
         }
-        let same = match (&self.engine_pack, pack) {
-            (Some(current), Some(next)) => Arc::ptr_eq(current, next),
-            (None, None) => true,
-            _ => false,
-        };
+        let same = self.server_ui_pack_is_current(pack);
         self.engine_pack = pack.cloned();
         if same {
             return;
@@ -588,6 +604,15 @@ impl UiPresentationRuntime {
         match pack {
             Some(pack) => self.set_server_ui_pack(&Arc::clone(pack)),
             None => self.set_server_ui_pack(&ServerUiPack::default()),
+        }
+    }
+
+    /// Whether the engine has already observed this runtime pack.
+    fn server_ui_pack_is_current(&self, pack: Option<&Arc<ServerUiPack>>) -> bool {
+        match (&self.engine_pack, pack) {
+            (Some(current), Some(next)) => Arc::ptr_eq(current, next),
+            (None, None) => true,
+            _ => false,
         }
     }
 
@@ -694,6 +719,12 @@ impl UiPresentationRuntime {
         self.gui_models.npc_portrait.placed = None;
         self.screens.mod_ui.begin_mod_screens_frame();
         self.screens.touch.begin_frame();
+        self.hud.hud_elements.begin_frame();
+    }
+
+    /// Samples the window pointer for the first paint of a server action menu.
+    pub fn set_form_pointer(&mut self, point: Option<UiPoint>, touch: bool) {
+        self.screens.form_pointer = point.map(|point| (point, touch));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -745,24 +776,13 @@ impl UiPresentationRuntime {
             Some(renderer) => {
                 let translate = |key: &str| runtime.translation(key);
                 let state = runtime.server_forms().engine();
-                let remote = renderer.textures.remote.clone();
-                let loading = std::cell::Cell::new(false);
-                let images = |url: &str| {
-                    let state = remote.state(url);
-                    loading.set(loading.get() || matches!(state, RemoteImage::Loading));
-                    state
-                };
-                renderer.set_form_input_mode(engine_input::engine_mode(runtime.input_mode));
-                match model::engine_model(
-                    &entry.model,
-                    state,
-                    runtime.session_id() != 0,
-                    &translate,
-                    &images,
-                    &|text, budget| runtime.resolve_form_text(text, budget),
-                ) {
+                let mode = engine_input::engine_mode(runtime.input_mode);
+                renderer.set_form_input_mode(mode);
+                match self.screens.form_model.get(runtime, entry, state, &|url| {
+                    renderer.textures.remote.state(url)
+                }) {
                     None => "form kind has no engine template".to_owned(),
-                    Some(form) => {
+                    Some((form, loading)) => {
                         let rollback = (nodes.len(), *next);
                         let time = self.time.clock.engine();
                         let mut frame = PaintFrame {
@@ -781,14 +801,48 @@ impl UiPresentationRuntime {
                         };
                         let catalog = renderer.catalog_label();
                         let reuse = !self.screens.form_drew_item;
-                        let drawn = renderer.render_retained(reuse, &form, &state.view, &mut frame);
+                        let scale = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+                        let point = self
+                            .screens
+                            .form_pointer
+                            .and_then(|(point, touch)| {
+                                engine_input::menu_pointer(Some(point), touch, Some(mode))
+                            })
+                            .map(|point| {
+                                [
+                                    f64::from((point.x() - self.safe_area.left()) / scale),
+                                    f64::from((point.y() - self.safe_area.top()) / scale),
+                                ]
+                            });
+                        let initialize = |hits: &[json_ui::HitRegion],
+                                          view: &mut json_ui::ViewState,
+                                          viewport| {
+                            engine_input::initial_menu_view(
+                                view,
+                                hits,
+                                viewport,
+                                point,
+                                time.seconds(),
+                            );
+                        };
+                        let needs_focus = mode != json_ui::InputMode::Touch
+                            && state.view.focused.is_none()
+                            && state.view.hovered.is_none()
+                            && engine_focus::uses_default_focus(&entry.model);
+                        let drawn = renderer.render_retained_with_initial_view(
+                            reuse,
+                            form,
+                            &state.view,
+                            &mut frame,
+                            needs_focus.then_some(&initialize),
+                        );
                         self.screens.form_drew_item = drew_item.get();
                         match drawn {
                             Ok(Some(frame)) => {
                                 // Only a build sees a download finish, and an edited box's caret
                                 // blinks.
-                                let live = loading.get()
-                                    || state.view.components.edit_activation().is_some();
+                                let live =
+                                    loading || state.view.components.edit_activation().is_some();
                                 time.holds_until(renderer.form_holds_until().filter(|_| !live));
                                 self.projections.form.frame = Some((entry.identity, frame));
                                 log_path(
@@ -832,7 +886,7 @@ pub fn host_screen_references() -> impl Iterator<Item = &'static str> {
     [
         ui_screens::sign_editor::SIGN_SCREEN,
         ui_screens::emote_screen::EMOTE_SCREEN,
-        ui_screens::emote_screen::EMOTE_EQUIP_POPUP,
+        ui_screens::emote_screen::EMOTE_PICKER_SCREEN,
         ui_screens::mob_effect_screen::MOB_EFFECT_SCREEN,
         ui_screens::npc::NPC_SCREEN,
         ui_screens::toast_screen::TOAST_SCREEN,

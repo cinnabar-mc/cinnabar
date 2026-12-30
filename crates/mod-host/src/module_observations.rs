@@ -15,7 +15,24 @@ pub struct ActorLifeObservation {
     pub runtime_id: u64,
     /// Player rows require the players grant; other actors require entities.
     pub player: bool,
+    pub head_available: bool,
     pub life: ActorLife,
+}
+
+/// One posed model point and the columns of its linear transform.
+#[derive(Clone, Debug)]
+pub struct BonePose {
+    pub name: Arc<str>,
+    pub parent: Option<Arc<str>>,
+    pub pivot: [f64; 3],
+    pub axes: [[f32; 3]; 3],
+}
+
+/// One visible body in the renderer publication, indexed by runtime ID.
+#[derive(Clone, Debug)]
+pub struct BodyPose {
+    pub player: bool,
+    pub bones: Vec<BonePose>,
 }
 
 /// A retained combat event and its actor life captured by the owning authority.
@@ -25,21 +42,45 @@ pub struct RecordedCombatObservation {
     pub life: Option<u64>,
 }
 
+/// Actor reads a component imports, independent of its current grants.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct ActorImports {
+    pub equipment: bool,
+    pub effects: bool,
+}
+
+/// One remote actor's immutable observations at callback entry.
+pub struct ActorDetails {
+    pub equipment: Option<crate::ActorEquipment>,
+    pub effects: Option<Vec<crate::ActorEffect>>,
+}
+
+/// A frame shares one table, including unchanged rows from previous frames.
+pub type ActorRows = std::collections::HashMap<u64, Arc<ActorDetails>>;
+
 /// Callback-scoped read-only facts captured by native owning adapters.
 #[derive(Clone, Default)]
 pub struct ModuleObservations {
+    pub display: Option<Arc<crate::display::Display>>,
     /// The server world clock, fenced to the session that set it.
     pub world_time: Option<WorldTimeObservation>,
     pub motion: Option<MotionObservation>,
     pub vitals: Option<VitalsObservation>,
+    pub attributes: Option<Arc<crate::Attributes>>,
+    pub abilities: Option<Arc<crate::Abilities>>,
+    pub movement_states: Option<Arc<crate::MovementStates>>,
     pub ping_ms: Option<u32>,
     /// Nearest first: the nearest `MAX_OBSERVED_ACTORS` players and the nearest
     /// `MAX_OBSERVED_ACTORS` other actors, so a grant's prefix is its kinds' nearest actors.
-    pub actors: Vec<ObservedActor>,
-    pub combat: Vec<RecordedCombatObservation>,
+    pub actors: Arc<[ObservedActor]>,
+    pub combat: Arc<[RecordedCombatObservation]>,
+    /// Main-pass bodies still in the same life at callback dispatch.
+    pub actor_bones: Option<Arc<std::collections::HashMap<u64, BodyPose>>>,
     /// Every admitted actor in the current dimension, sorted by runtime ID; shared by every mod
     /// in one frame.
     pub actor_lives: Arc<Vec<ActorLifeObservation>>,
+    /// Absent when no active component imports either read with a matching grant.
+    pub actor_details: Option<Arc<ActorRows>>,
 }
 
 /// Checks one finite world vector without inventing missing native evidence.
@@ -49,6 +90,36 @@ fn finite(point: (f32, f32, f32)) -> bool {
 
 /// Rejects malformed or oversized native facts before any sandbox import can read them.
 pub(super) fn validate(facts: &ModuleObservations) -> Result<()> {
+    let valid_name =
+        |name: &str| !name.is_empty() && name.len() <= mod_api::MAX_PLAYER_STATE_NAME_BYTES;
+    let valid_names = |names: &[String]| {
+        names.len() <= mod_api::MAX_PLAYER_STATE_NAMES && names.iter().all(|name| valid_name(name))
+    };
+    ensure!(
+        facts.attributes.as_deref().is_none_or(|a| a.session != 0
+            && a.rows.len() <= mod_api::MAX_PLAYER_ATTRIBUTES
+            && a.rows.iter().all(|r| !r.name.is_empty()
+                && r.name.len() <= mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES
+                && r.current.is_finite()
+                && r.minimum.is_finite()
+                && r.maximum.is_finite()
+                && r.minimum <= r.maximum
+                && r.default_value.is_none_or(f32::is_finite))),
+        "invalid local attributes"
+    );
+    ensure!(
+        facts.abilities.as_deref().is_none_or(|a| a.session != 0
+            && a.game_mode.as_deref().is_none_or(valid_name)
+            && valid_names(&a.names)),
+        "invalid local abilities"
+    );
+    ensure!(
+        facts
+            .movement_states
+            .as_deref()
+            .is_none_or(|s| s.session != 0 && valid_names(&s.names)),
+        "invalid movement states"
+    );
     ensure!(
         facts.world_time.is_none_or(|time| time.session != 0),
         "invalid world time observation"
@@ -142,13 +213,13 @@ pub(super) fn validate(facts: &ModuleObservations) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{ActorObservation, ActorObservationBounds, CombatKind};
     /// Creates native facts whose actor and event share an explicit session fence.
-    fn facts() -> ModuleObservations {
+    pub(crate) fn facts() -> ModuleObservations {
         ModuleObservations {
-            actors: vec![ObservedActor {
+            actors: Arc::from([ObservedActor {
                 actor: ActorObservation {
                     session: 1,
                     dimension: 0,
@@ -174,8 +245,8 @@ mod tests {
                 },
                 max_health: Some(20.),
                 unique_id: -5,
-            }],
-            combat: vec![RecordedCombatObservation {
+            }]),
+            combat: Arc::from([RecordedCombatObservation {
                 life: Some(1),
                 event: CombatObservation {
                     sequence: 1,
@@ -188,7 +259,7 @@ mod tests {
                     distance: None,
                     position: (0., 0., 0.),
                 },
-            }],
+            }]),
             ..Default::default()
         }
     }
@@ -196,16 +267,16 @@ mod tests {
     fn malformed_boxes_and_repeated_evidence_are_rejected() {
         let mut facts = facts();
         assert!(validate(&facts).is_ok());
-        facts.actors[0].max_health = Some(f32::NAN);
+        Arc::make_mut(&mut facts.actors)[0].max_health = Some(f32::NAN);
         assert!(validate(&facts).is_err());
-        facts.actors[0].max_health = Some(0.);
+        Arc::make_mut(&mut facts.actors)[0].max_health = Some(0.);
         assert!(validate(&facts).is_err());
-        facts.actors[0].max_health = None;
+        Arc::make_mut(&mut facts.actors)[0].max_health = None;
         assert!(validate(&facts).is_ok());
-        facts.actors[0].actor.boxes[0].min.0 = f32::NAN;
+        Arc::make_mut(&mut facts.actors)[0].actor.boxes[0].min.0 = f32::NAN;
         assert!(validate(&facts).is_err());
-        facts.actors.clear();
-        facts.combat.push(facts.combat[0]);
+        facts.actors = Arc::default();
+        facts.combat = Arc::from([facts.combat[0]; 2]);
         assert!(validate(&facts).is_err());
     }
 
@@ -221,7 +292,12 @@ mod tests {
             .flat_map(|row| std::iter::repeat_n(row, mod_api::MAX_OBSERVED_ACTORS))
             .collect();
         assert!(validate(&facts).is_ok());
-        facts.actors.push(facts.actors[0].clone());
+        facts.actors = facts
+            .actors
+            .iter()
+            .chain(&facts.actors[..1])
+            .cloned()
+            .collect();
         assert!(validate(&facts).is_err());
     }
 
@@ -229,6 +305,7 @@ mod tests {
     #[test]
     fn unsorted_repeated_or_oversized_lives_are_rejected() {
         let life = |runtime_id| ActorLifeObservation {
+            head_available: false,
             runtime_id,
             player: false,
             life: ActorLife {
@@ -249,5 +326,34 @@ mod tests {
         assert!(validate(&facts).is_err());
         Arc::make_mut(&mut facts.actor_lives).pop();
         assert!(validate(&facts).is_ok());
+    }
+
+    #[test]
+    fn local_player_facts_bound_names_and_rows() {
+        let mut facts = ModuleObservations::default();
+        let row = crate::Attribute {
+            name: "a".repeat(mod_api::MAX_PLAYER_ATTRIBUTE_NAME_BYTES),
+            current: 0.,
+            minimum: -1.,
+            maximum: 1.,
+            default_value: Some(0.),
+        };
+        facts.attributes = Some(Arc::new(crate::Attributes {
+            session: 1,
+            dimension: 0,
+            rows: vec![row.clone(); mod_api::MAX_PLAYER_ATTRIBUTES],
+        }));
+        validate(&facts).unwrap();
+        Arc::make_mut(facts.attributes.as_mut().unwrap())
+            .rows
+            .push(row);
+        assert!(validate(&facts).is_err());
+        facts.attributes = None;
+        facts.movement_states = Some(Arc::new(crate::MovementStates {
+            session: 1,
+            dimension: 0,
+            names: vec!["x".into(); mod_api::MAX_PLAYER_STATE_NAMES + 1],
+        }));
+        assert!(validate(&facts).is_err());
     }
 }

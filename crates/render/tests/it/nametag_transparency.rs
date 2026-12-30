@@ -50,6 +50,7 @@ fn transparent_nametag_plate_preserves_world_color_and_alpha() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let mut glyphs = vec![0; 16 * 8 * 4];

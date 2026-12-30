@@ -41,8 +41,9 @@ pub(crate) use grid::{
 pub use measure::MeasureCache;
 pub(crate) use reuse::Output;
 
-pub(crate) use place::draggable_axes;
-use place::{control_anims, place_by_anchor};
+pub use place::{SiblingKeys, child_key};
+use place::{collection_index, control_anims, place_by_anchor};
+pub(crate) use place::{draggable_axes, instance_key};
 use scroll::{Adjusted, ScrollFrame};
 
 /// A virtual-pixel rectangle, top-left origin.
@@ -95,6 +96,11 @@ impl Rect {
 /// caller without one can return zero, which lays a label out as an empty extent.
 pub trait TextMeasure {
     fn extent(&self, text: &str) -> [f64; 2];
+
+    /// The content identity of the font measured with; a replaced font needs new measurements.
+    fn font_identity(&self) -> [u8; 32] {
+        [0; 32]
+    }
 
     /// The width of one physical pixel in layout coordinates, for antialiased paint bounds.
     fn physical_pixel_size(&self) -> f64 {
@@ -217,28 +223,25 @@ pub(crate) fn layout_reusing(
     cache: &mut MeasureCache,
     gated: bool,
 ) -> (Output, LayoutReport) {
-    let records = cache.splices_next();
+    cache.show_scroll_bars();
     cache.enter(root);
     cache.placements.begin(
         state,
         gated,
         crate::LayoutCacheKey::new(root_size, 1.0, env),
-        records,
     );
-    if records {
-        cache.placements.pin(root);
-    }
+    cache.placements.pin(root);
     let (laid, report) = lay_out(
         root,
         root_size,
         env,
         state,
         gated,
-        records.then_some(&mut cache.placements),
+        Some(&mut cache.placements),
     );
     cache.leave();
     let mut output = reuse::output(&laid, env, &mut cache.placements, gated);
-    output.place_popups(root, root_size, env, state, cache);
+    output.place_popups(&laid, root_size, env, state, cache);
     (output, report)
 }
 
@@ -258,7 +261,10 @@ fn lay_out<'a>(
         env,
         state,
         cull,
-        report: LayoutReport::default(),
+        report: LayoutReport {
+            viewport: root_size,
+            ..Default::default()
+        },
         scrolls: Vec::new(),
         sliders: Vec::new(),
         ancestors: Vec::new(),
@@ -287,6 +293,8 @@ fn lay_out<'a>(
         &Inherited::default(),
         &mut ctx,
     );
+    let Rect { x, y, w, h } = laid.rect;
+    ctx.report.root_rect = [x, y, w, h];
     (laid, ctx.report)
 }
 
@@ -299,8 +307,8 @@ struct PlaceCtx<'tree, 'e, 'x> {
     scrolls: Vec<ScrollFrame>,
     /// Enclosing sliders: fraction, box and progress names, rect, and axis.
     sliders: Vec<widgets::SliderFrame>,
-    /// Enclosing controls' names, rects, and child clips, for `dropdown_area`.
-    ancestors: Vec<(&'tree str, Rect, Rect)>,
+    /// Controls above a dropdown or scrollbar, with their rects and child clips.
+    ancestors: Vec<(&'tree ResolvedControl, Rect, Rect)>,
     /// State controls enclosing stateful controls show or hide: target, shown, state mask.
     overrides: Vec<(usize, bool, u8)>,
     /// Enclosing disabled controls; their descendants are locked.
@@ -335,65 +343,8 @@ struct Reuse<'e> {
     taint: usize,
     /// Enclosing edit boxes, whose input metadata reads their laid-out descendants.
     inspected: usize,
-    /// A scroll view this layout opened names other role controls than the last did.
+    /// An enclosing scroll view changed which controls play its roles.
     roles_moved: bool,
-}
-
-/// `parent/name`, with `[index]` on factory instances and `~n` on the nth sibling sharing
-/// both, so anonymous array entries keep their own hover and press state.
-pub fn child_key(parent: &str, control: &ResolvedControl, repeat: usize) -> String {
-    instance_key(parent, &control.name, collection_index(control), repeat)
-}
-
-/// The shared identity of an instance, including patched names and collection indices.
-pub(crate) fn instance_key(parent: &str, name: &str, index: Option<u64>, repeat: usize) -> String {
-    let mut key = String::with_capacity(parent.len() + name.len() + 6);
-    key.push_str(parent);
-    key.push('/');
-    key.push_str(name);
-    if let Some(index) = index {
-        key.push('[');
-        key.push_str(&index.to_string());
-        key.push(']');
-    }
-    if repeat > 0 {
-        key.push('~');
-        key.push_str(&(repeat + 1).to_string());
-    }
-    key
-}
-
-fn collection_index(control: &ResolvedControl) -> Option<u64> {
-    control
-        .properties
-        .get("collection_index")
-        .and_then(Value::as_u64)
-}
-
-/// Counts siblings by name and collection index for [`child_key`]'s repeat, keyed by a hash of
-/// both so counting a long list allocates nothing.
-#[derive(Default)]
-pub struct SiblingKeys(crate::bind::KeyMap<usize>);
-
-impl SiblingKeys {
-    /// Earlier siblings sharing `name` and `index`.
-    pub(crate) fn repeat(&mut self, name: &str, index: Option<u64>) -> usize {
-        let named = crate::bind::key_hash(crate::bind::KEY_ROOT, name.as_bytes());
-        let key = match index {
-            Some(index) => {
-                crate::bind::key_hash(crate::bind::key_hash(named, &[1]), &index.to_le_bytes())
-            }
-            None => crate::bind::key_hash(named, &[0]),
-        };
-        let count = self.0.entry(key).or_default();
-        *count += 1;
-        *count - 1
-    }
-
-    /// Counts earlier siblings with this control's name and collection index.
-    pub fn of(&mut self, control: &ResolvedControl) -> usize {
-        self.repeat(&control.name, collection_index(control))
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -560,7 +511,9 @@ fn place_subtree<'a>(
     // A bar panel hidden or shown again frees or takes back its space: solve again.
     if let Some(frame) = &scroll
         && let Some(panel) = frame.panel_address()
-        && measure::suppress(panel, frame.panel_hidden)
+        && measure::suppress(panel, frame.panel_hidden, || {
+            scroll::panel_dependencies(control, &ctx.ancestors)
+        })
     {
         scroll = ScrollFrame::open(control, &key, rect, ctx.state, ctx.env);
     }
@@ -568,8 +521,8 @@ fn place_subtree<'a>(
     if ctx.reuse.is_some() {
         scroll = scroll.map(ScrollFrame::seal);
     }
-    // A scroll view whose roles moved to other controls splices nothing for the rest of the
-    // layout: an unchanged record may enclose a control that only now follows its state.
+    // A moved role can invalidate an old record only inside its own scroll view.
+    let roles_moved = ctx.reuse.as_ref().is_some_and(|reuse| reuse.roles_moved);
     if let (Some(frame), Some(reuse), Some((address, ..))) = (&scroll, ctx.reuse.as_mut(), &entry)
         && reuse.placements.roles_moved(*address, frame.roles())
     {
@@ -601,7 +554,7 @@ fn place_subtree<'a>(
     if let Some(name) = placeholder {
         ctx.hidden_names.push(name.to_owned());
     }
-    ctx.ancestors.push((&control.name, rect, child_clip));
+    ctx.ancestors.push((control, rect, child_clip));
     // A culling layout leaves a hidden control's subtree unplaced: nothing in it draws.
     let virtual_grid = grid::is_grid(control)
         .then(|| {
@@ -623,10 +576,11 @@ fn place_subtree<'a>(
         Vec::new()
     } else {
         let indexed_clip = (ctx.cull
-            && grid::is_grid(control)
+            && (grid::is_grid(control) || stack::main_axis(control) == Some(Axis::Y))
             && (allows || virtual_grid.is_some())
             && (virtual_grid.is_some()
                 || (!style.unclipped_descendant
+                    && !style.moves
                     && control.children.iter().all(|child| {
                         let style = measure::style(child);
                         child.children.is_empty() || style.clips
@@ -720,7 +674,7 @@ fn place_subtree<'a>(
                 .ancestors
                 .iter()
                 .rev()
-                .find(|(name, _, _)| *name == area.as_str())
+                .find(|(ancestor, _, _)| ancestor.name == area.as_str())
             && let Some((_, drop_rect)) =
                 placed_rects.iter().find(|(name, _)| *name == drop.as_str())
         {
@@ -803,7 +757,8 @@ fn place_subtree<'a>(
                 seen.start.min(index)..seen.end.max(index + 1)
             }));
         }
-        // Scroll content wholly outside its viewport neither draws nor takes input.
+        // Scroll content wholly outside its viewport neither draws nor takes input. An animation
+        // may bring it in, so one runs clipped as it does in an ungated layout.
         if ctx.cull
             && ctx
                 .scrolls
@@ -812,6 +767,7 @@ fn place_subtree<'a>(
             && allows
             && measure::style(child).allows != Some(false)
             && !measure::style(child).unclipped_descendant
+            && !measure::style(child).moves
             && (child.children.is_empty() || measure::style(child).clips)
             && disjoint(
                 bounds::subtree(child, child_rect, ctx.env, inherit.space.transform),
@@ -883,6 +839,7 @@ fn place_subtree<'a>(
         ctx.taint();
     }
     if let (Some(reuse), Some((address, _, inputs, taint))) = (ctx.reuse.as_mut(), entry) {
+        reuse.roles_moved = roles_moved;
         let cacheable = free && reuse.taint == taint;
         reuse.placements.placed(address, inputs, cacheable);
     }

@@ -1,5 +1,8 @@
 use super::*;
-use crate::{gpu_timing::tests::noop_device, input_pacing::PacingClock};
+use crate::{
+    gpu_timing::tests::noop_device,
+    input_pacing::{PacingClock, WakeSignal},
+};
 use bevy::{ecs::system::RunSystemOnce, prelude::World};
 use std::sync::Arc;
 
@@ -11,7 +14,7 @@ impl PacingClock for StoppedClock {
         self.0
     }
 
-    fn wait_until(&self, _: Instant, _: bool, _: &mut dyn FnMut() -> bool) {}
+    fn wait_until(&self, _: Instant, _: bool, _: &WakeSignal, _: &mut dyn FnMut() -> bool) {}
 }
 
 /// GPU ticks last one nanosecond on the noop device.
@@ -113,6 +116,34 @@ fn a_reading_that_no_longer_fits_is_taken_again_at_once() {
             now += Duration::from_millis(5);
         }
         assert_eq!(counter.reads, 1, "restart {restarts}");
+    }
+}
+
+/// The clocks drift between readings, so a frame that just ended can seem to end after `now`.
+/// Dropping it, or entering the driver for a new reading each frame, would starve the pacer.
+#[test]
+fn small_forward_drift_keeps_the_reading_and_the_completion() {
+    const HELD: u64 = 1_000_000_000;
+    let at = Instant::now();
+    let now = at + Duration::from_secs(1);
+    let end = HELD + 1_000_000_000;
+    for (ahead_micros, reads, placed) in [
+        (0, 0, now),
+        (300, 0, now),
+        (500, 0, now),
+        (501, 1, now - Duration::from_micros(20)),
+    ] {
+        let mut calibration = ClockCalibration(Some(ClockSample { ticks: HELD, at }));
+        let ticks = end + ahead_micros * 1_000;
+        let mut taken = 0;
+        let result = calibration.place(ticks, 1.0, now, || {
+            taken += 1;
+            Some(ClockSample {
+                ticks: ticks + 20_000,
+                at: now,
+            })
+        });
+        assert_eq!((result, taken), (Some(placed), reads), "{ahead_micros} µs");
     }
 }
 
@@ -251,4 +282,38 @@ fn a_frame_is_queued_once_when_it_is_submitted() {
     world.insert_resource(pacer.clone());
     world.run_system_once(mark_submission).unwrap();
     assert_eq!(pacer.gpu_submitted(), 2, "one submission came before");
+}
+
+/// A disabled pacer has no prediction to advance at submission.
+#[test]
+fn disabled_pacing_leaves_the_submission_counter_untouched() {
+    let (_, queue) = noop_device(wgpu::Features::empty());
+    let pacer = InputPacer::new(Arc::new(StoppedClock(Instant::now())), false);
+    let mut world = World::new();
+    world.insert_resource(queue);
+    world.insert_resource(pacer.clone());
+    world.run_system_once(mark_submission).unwrap();
+    assert_eq!(pacer.gpu_submitted(), 1);
+}
+
+/// A recovered adapter may expose a different clock. Only its DX12 frames enter the model.
+#[test]
+fn queue_feedback_follows_the_active_backend() {
+    let (_, queue) = noop_device(wgpu::Features::empty());
+    let pacer = InputPacer::new(Arc::new(StoppedClock(Instant::now())), true);
+    let mut world = World::new();
+    world.insert_resource(queue);
+    world.insert_resource(pacer.clone());
+    for backend in [
+        wgpu::Backend::Vulkan,
+        wgpu::Backend::Dx12,
+        wgpu::Backend::Vulkan,
+    ] {
+        world.insert_resource(RenderAdapterInfo::new(wgpu::AdapterInfo::new(
+            wgpu::DeviceType::DiscreteGpu,
+            backend,
+        )));
+        world.run_system_once(mark_submission).unwrap();
+    }
+    assert_eq!(pacer.gpu_submitted(), 2, "only the DX12 frame was queued");
 }

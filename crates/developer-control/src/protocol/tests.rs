@@ -74,6 +74,17 @@ fn commands_parse_from_their_wire_form() {
     };
     assert_eq!(record.fps, DEFAULT_FPS);
     assert!(record.fixed_clock && record.audio);
+    assert_eq!(record.encoder, video_encode::EncoderChoice::Libx264);
+    assert_eq!(record.size, None);
+    let Command::RecordStart(portrait) = parse(json!({
+        "cmd": "record_start", "path": "clip.mp4", "size": [1080, 1920], "encoder": "auto"
+    }))
+    .unwrap() else {
+        panic!("not record_start");
+    };
+    assert_eq!(portrait.size, Some([1080, 1920]));
+    assert_eq!(portrait.encoder, video_encode::EncoderChoice::Auto);
+    portrait.validate().unwrap();
     assert_eq!(
         parse(json!({ "cmd": "wait_for", "condition": { "chunks_loaded": { "radius": 4 } } }))
             .unwrap(),
@@ -344,4 +355,143 @@ fn form_answers_round_trip_and_name_their_form() {
     }
     assert!(parse(json!({ "cmd": "form_respond", "answer": "close" })).is_err());
     assert!(parse(json!({ "cmd": "form_respond", "form_id": 7 })).is_err());
+}
+
+#[test]
+fn local_world_actions_round_trip_and_reject_ambiguous_mutations() {
+    let command = |action| parse(json!({"cmd": "local_worlds", "action": action}));
+    assert_eq!(
+        parse(json!({"cmd": "local_worlds"})).unwrap(),
+        Command::LocalWorlds(LocalWorlds::default())
+    );
+    for action in [
+        json!("list"),
+        json!({"create":{"name":"Trial","gamemode":"creative","seed":i64::MIN,"flat":true,"cheats":false,"experiments":["gametest"]}}),
+        json!({"create":{"name":"Trial","seed":"a seed"}}),
+        json!({"import":{"id":"save","kind":"behavior","path":"example.mcaddon"}}),
+        json!({"inspect":{"id":"save"}}),
+        json!({"open":{"id":"save"}}),
+        json!("accept_eula"),
+        json!("close"),
+        json!({"delete":{"id":"save"}}),
+    ] {
+        let parsed = command(action).unwrap();
+        assert_eq!(
+            parse(serde_json::to_value(&parsed).unwrap()).unwrap(),
+            parsed
+        );
+    }
+    for action in [
+        json!({"create":{"name":"Trial","gamemode":"invalid"}}),
+        json!({"create":{"name":"Trial","experiments":[true]}}),
+        json!({"create":{"name":"Trial","cheat":true}}),
+        json!({"import":{"id":"save","kind":"other","path":"example.zip"}}),
+        json!({"delete":{}}),
+        json!({"delete":{"id":"save","name":"Trial"}}),
+        json!({"open":{"id":"save"},"delete":{"id":"save"}}),
+    ] {
+        assert!(command(action).is_err());
+    }
+}
+
+fn record(fields: Value) -> RecordSettings {
+    let mut settings = json!({ "path": "clip.mp4" });
+    for (key, value) in fields.as_object().unwrap() {
+        settings[key] = value.clone();
+    }
+    serde_json::from_value(settings).unwrap()
+}
+
+/// Clients reject fields they do not know, so a default request must not send the newer ones.
+#[test]
+fn a_default_recording_sends_only_fields_older_clients_know() {
+    let line = request_line(7, "token", &Command::RecordStart(record(json!({}))));
+    let sent: Value = serde_json::from_str(&line).unwrap();
+    let mut fields: Vec<_> = sent.as_object().unwrap().keys().collect();
+    fields.sort();
+    assert_eq!(
+        fields,
+        [
+            "audio",
+            "cmd",
+            "codec",
+            "fixed_clock",
+            "fps",
+            "id",
+            "path",
+            "token"
+        ]
+    );
+    let hardware = record(json!({ "encoder": "auto", "size": [1080, 1920] }));
+    let line = request_line(7, "token", &Command::RecordStart(hardware.clone()));
+    let sent = Request::parse(&line).unwrap().command().unwrap();
+    assert_eq!(sent, Command::RecordStart(hardware));
+}
+
+#[test]
+fn recordings_accept_only_encodable_rates_and_sizes() {
+    for fields in [
+        json!({}),
+        json!({ "fps": 1 }),
+        json!({ "fps": MAX_FPS, "size": [1080, 1920] }),
+        json!({ "size": MAX_SIZE }),
+        json!({ "size": [MAX_SIZE[1], MAX_SIZE[0]] }),
+    ] {
+        assert_eq!(record(fields.clone()).validate(), Ok(()), "{fields}");
+    }
+    for fields in [
+        json!({ "fps": 0 }),
+        json!({ "fps": MAX_FPS + 1 }),
+        json!({ "fps": u32::MAX }),
+        json!({ "size": [1081, 1920] }),
+        json!({ "size": [0, 1920] }),
+        json!({ "size": [16_384, 16_384] }),
+        json!({ "size": [MAX_SIZE[0], MAX_SIZE[1] + 2] }),
+    ] {
+        assert!(record(fields.clone()).validate().is_err(), "{fields}");
+    }
+}
+
+#[test]
+fn recordings_accept_only_paths_to_an_mp4_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("folder.mp4");
+    std::fs::create_dir(&folder).unwrap();
+    for path in [
+        directory.path().join("clip.mp4"),
+        directory.path().join("CLIP.MP4"),
+        "clips/my..clip.mp4".into(),
+    ] {
+        record(json!({ "path": path })).validate().unwrap();
+    }
+    for path in [
+        folder,
+        directory.path().to_owned(),
+        directory.path().join("clip"),
+        directory.path().join("clip.sh"),
+        directory.path().join("clip.capture.json"),
+        directory.path().join("nested/../clip.mp4"),
+        "../clip.mp4".into(),
+    ] {
+        let settings = record(json!({ "path": path }));
+        assert!(settings.validate().is_err(), "{}", settings.path.display());
+    }
+}
+
+/// Every file a recording writes is checked, since clearing one and failing on the next would
+/// destroy an earlier recording.
+#[test]
+fn recordings_are_refused_when_any_output_is_a_directory() {
+    for output in ["capture.json", "events.json", "wav"] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("clip.mp4");
+        std::fs::create_dir(path.with_extension(output)).unwrap();
+        let error = record(json!({ "path": path })).validate().unwrap_err();
+        assert!(error.contains(output), "{error}");
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("clip.mp4");
+    std::fs::create_dir(path.with_extension("wav")).unwrap();
+    let silent = record(json!({ "path": path, "audio": false }));
+    assert_eq!(silent.validate(), Ok(()), "a silent recording has no WAV");
 }

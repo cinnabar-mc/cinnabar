@@ -75,10 +75,11 @@ impl PlayerInventoryLedger {
         let affected_requests: Vec<i32> = self
             .queue
             .iter()
+            // The server settles sent requests, whatever their items mean now.
+            .filter(|pending| pending.state == super::InventoryPendingState::AwaitingTransport)
             .filter(|pending| {
                 // Item facts feed derived results, so any unsent one is recomputed by a new take.
-                (pending.state == super::InventoryPendingState::AwaitingTransport
-                    && pending.predicts_derived_result())
+                pending.predicts_derived_result()
                     || self.placement_admission_changes(pending, &facts)
                     || pending
                         .predicted
@@ -101,7 +102,9 @@ impl PlayerInventoryLedger {
             .collect();
         self.abandon_requests(|pending| affected_requests.contains(&pending.request_id));
         for cell in affected_cells {
-            self.mark_cell_recovery(cell);
+            if let Some(held) = self.confirmed.get_mut(cell) {
+                held.overlay = None;
+            }
         }
         self.item_registry = Some(std::sync::Arc::new(next));
         self.item_facts = facts;
@@ -504,8 +507,7 @@ mod tests {
         assert_eq!(entry_capacity(&legacy), Some(1));
     }
 
-    // A server block's own item is the BlockItem its block registers: not component based, no
-    // item version, and it keeps Item's default stack size whatever data rides along.
+    // Unversioned server block items keep the default stack size regardless of extra data.
     #[test]
     fn server_block_items_stack_to_the_item_default() {
         let block_item = |declared| ItemRegistryEntry {

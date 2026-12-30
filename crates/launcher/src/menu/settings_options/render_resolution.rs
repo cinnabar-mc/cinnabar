@@ -136,7 +136,7 @@ mod tests {
         let mut loaded = SettingsOptions::decode(br#"{"schema":2,"values":{}}"#).unwrap();
         loaded.set_render_resolution_default(Some(50));
         assert!(loaded.modified(SettingId::RenderResolution));
-        assert!(loaded.reset_group(SettingsGroup::Video));
+        assert!(loaded.reset_group(SettingsGroup::VIDEO));
         assert_eq!(effective(&loaded, 50), 50);
         assert_eq!(effective(&reload(&loaded), 65), 65);
     }
@@ -231,7 +231,7 @@ mod tests {
             saved.apply_video_preset(preset);
             assert_eq!(saved.user_settings().video.render_scale_percent, 37);
         }
-        assert!(saved.reset_group(SettingsGroup::Video));
+        assert!(saved.reset_group(SettingsGroup::VIDEO));
         assert_eq!(
             saved.user_settings().video.render_scale_percent,
             EXPECTED_SCALE
@@ -286,7 +286,7 @@ mod tests {
             let mut loaded = reload(&saved);
             assert_eq!(loaded.user_settings().video.render_scale_percent, 37);
             assert_eq!(loaded.user_settings().video.upscaling, mode);
-            loaded.reset_group(SettingsGroup::Video);
+            loaded.reset_group(SettingsGroup::VIDEO);
             assert_eq!(
                 loaded.user_settings().video.render_scale_percent,
                 EXPECTED_SCALE

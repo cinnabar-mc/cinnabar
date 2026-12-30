@@ -73,8 +73,12 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
     }
 
     let raw_jump = merge_phases(sample.input.jump, sample.input.fly_up_slow);
+    // Auto-jump can trigger takeoff without a held jump control.
     flags = flags
-        .with_mask(PlayerInputFlags::JUMP_DOWN, sample.input.jump_down())
+        .with_mask(
+            PlayerInputFlags::JUMP_DOWN | PlayerInputFlags::WANT_UP,
+            sample.input.jump_down(),
+        )
         .with_mask(
             PlayerInputFlags::WANT_UP_SLOW,
             sample.input.ascend_slow_down(),
@@ -82,10 +86,7 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         .with_mask(PlayerInputFlags::JUMP_CURRENT_RAW, raw_jump.held)
         .with_mask(PlayerInputFlags::JUMP_PRESSED_RAW, raw_jump.pressed)
         .with_mask(PlayerInputFlags::JUMP_RELEASED_RAW, raw_jump.released)
-        .with_mask(PlayerInputFlags::JUMPING, sample.jumping)
-        .with_mask(PlayerInputFlags::WANT_UP, sample.jumping);
-    // Vanilla maps held jump to Jumping.
-    // It maps actual takeoff to StartJumping.
+        .with_mask(PlayerInputFlags::JUMPING, sample.jumping);
     if sample.processed.jump_initiated {
         flags |= PlayerInputFlags::START_JUMPING;
     }
@@ -117,7 +118,10 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         .with_mask(PlayerInputFlags::SNEAK_PRESSED_RAW, raw_sneak.pressed)
         .with_mask(PlayerInputFlags::SNEAK_RELEASED_RAW, raw_sneak.released)
         .with_mask(PlayerInputFlags::SPRINT_DOWN, sample.input.sprint_down)
-        .with_mask(PlayerInputFlags::SPRINTING, sample.input.sprint_down);
+        .with_mask(
+            PlayerInputFlags::SPRINTING,
+            sample.input.sprint_down || sample.input.kept_sprint,
+        );
     let previous_sneaking = sample.input.server_sneaking.unwrap_or(previous.sneaking);
     if sample.processed.sneaking != previous_sneaking {
         flags |= if sample.processed.sneaking {
@@ -126,7 +130,11 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
             PlayerInputFlags::STOP_SNEAKING
         };
     }
-    let previous_sprinting = sample.input.server_sprinting.unwrap_or(previous.sprinting);
+    let previous_sprinting = sample
+        .processed
+        .sprinting_before
+        .or(sample.input.server_sprinting)
+        .unwrap_or(previous.sprinting);
     if sample.processed.sprinting != previous_sprinting {
         flags |= if sample.processed.sprinting {
             PlayerInputFlags::START_SPRINTING
@@ -136,6 +144,9 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
     }
     if sample.processed.refused_sprint {
         flags |= PlayerInputFlags::START_SPRINTING | PlayerInputFlags::STOP_SPRINTING;
+    }
+    if sample.processed.refused_glide {
+        flags |= PlayerInputFlags::START_GLIDING | PlayerInputFlags::STOP_GLIDING;
     }
     if sample.input_mode.persists_sneak() {
         flags |= PlayerInputFlags::PERSIST_SNEAK;

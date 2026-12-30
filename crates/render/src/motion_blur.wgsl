@@ -115,12 +115,10 @@ fn tile_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f3
     return vec4<f32>(best, 0.0, 0.0);
 }
 
-// Half the maximum exposure fits in one tile, so only the surrounding nine tiles can reach us.
-fn neighbouring_velocity(pixel: vec2<i32>) -> vec2<f32> {
-    if exposure.strength.z <= 0.0 {
-        return vec2<f32>(0.0);
-    }
-    let tile = pixel / TILE_SIZE;
+// All pixels in a tile share the same row-major search over rounded tile winners.
+@fragment
+fn dilate_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let tile = vec2<i32>(position.xy);
     let size = vec2<i32>(textureDimensions(motion_tiles));
     var best = vec2<f32>(0.0);
     for (var y = -1; y <= 1; y++) {
@@ -135,7 +133,14 @@ fn neighbouring_velocity(pixel: vec2<i32>) -> vec2<f32> {
             }
         }
     }
-    return best;
+    return vec4<f32>(best, 0.0, 0.0);
+}
+
+fn neighbouring_velocity(pixel: vec2<i32>) -> vec2<f32> {
+    if exposure.strength.z <= 0.0 {
+        return vec2<f32>(0.0);
+    }
+    return textureLoad(motion_tiles, pixel / TILE_SIZE, 0).xy;
 }
 
 // A tile supplies a search direction; each real actor texel still proves its reach and visibility.

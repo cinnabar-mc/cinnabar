@@ -57,11 +57,15 @@ pub(crate) fn scene_opaque<const AFTER_PACK: bool>(
     if phases.is_none() && !draws_sky {
         return;
     }
-    let color = scene.map_or_else(
-        || target.get_color_attachment(),
-        |scene| scene.color_attachment(target, false),
+    let (color, depth) = scene.map_or_else(
+        || {
+            (
+                target.get_color_attachment(),
+                depth.get_attachment(StoreOp::Store),
+            )
+        },
+        |scene| scene.world_attachments(target, depth, false, super::WorldPass::Opaque),
     );
-    let depth = depth.get_attachment(StoreOp::Store);
     let viewport = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution).map(
         |viewport| {
             crate::render_bounds::viewport(&viewport, crate::render_bounds::extent(color.view))
@@ -181,6 +185,13 @@ pub(crate) fn scene_opaque<const AFTER_PACK: bool>(
 
 type SceneFinishQuery = (&'static ViewTarget, &'static SceneTarget);
 
+/// A previous draw can fold the resolve into its colour attachment. In that case even the
+/// marker pair around the final resolve would time an empty pass.
+pub(super) fn needs_finish(view: bevy::render::renderer::ViewQuery<Option<&SceneTarget>>) -> bool {
+    view.into_inner()
+        .is_some_and(|scene| !scene.resolved.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// Resolves the final scene samples before single-sample post-processing.
 pub(crate) fn scene_finish(
     world: &World,
@@ -190,7 +201,10 @@ pub(crate) fn scene_finish(
     let view = query.entity();
     let (target, scene) = query.into_inner();
     let context = &mut context;
-    scene.finish_lazily(context, world, target, resolves_lazily(world, view));
+    let lazy = scene.texture.sample_count() == 2
+        && scene.direct_output().is_none()
+        && resolves_lazily(world, view);
+    scene.finish_lazily(context, world, target, lazy);
     Ok(())
 }
 
@@ -201,8 +215,22 @@ pub(crate) fn scene_finish(
 /// resolve: tonemapping and bloom only run for HDR cameras, and FXAA when enabled. Shader packs
 /// and render scale keep it too.
 pub(super) fn resolves_lazily(world: &World, view: Entity) -> bool {
-    world.contains_resource::<super::resolve_lut::ResolveLut>()
-        && world.contains_resource::<crate::ui_render::composite::output::UiPresentInstalled>()
+    let format = world
+        .get::<SceneTarget>(view)
+        .map_or(render_scene::SCENE_COLOR_FORMAT, SceneTarget::format);
+    world
+        .get_resource::<super::resolve_lut::ResolveLut>()
+        .and_then(|lut| lut.get(format))
+        .is_some()
+        && world
+            .get::<crate::render_scale::RenderScaleOutput>(view)
+            .is_none()
+        && sdr_output(world, view)
+}
+
+/// The scene and the upscaler can share the SDR output when no colour transform follows.
+pub(super) fn sdr_output(world: &World, view: Entity) -> bool {
+    world.contains_resource::<crate::ui_render::composite::output::UiPresentInstalled>()
         && world
             .get::<ExtractedCamera>(view)
             .is_some_and(|camera| !camera.hdr)
@@ -211,8 +239,5 @@ pub(super) fn resolves_lazily(world: &World, view: Entity) -> bool {
             .is_some_and(|fxaa| fxaa.enabled)
         && world
             .get::<render_scene::shaderpack::ShaderPackRendering>(view)
-            .is_none()
-        && world
-            .get::<crate::render_scale::RenderScaleOutput>(view)
             .is_none()
 }

@@ -33,6 +33,31 @@ pub struct DimensionRange {
     pub sub_chunk_count: usize,
 }
 
+impl DimensionRange {
+    /// The block heights the dimension has.
+    #[must_use]
+    pub fn block_rows(self) -> std::ops::Range<i32> {
+        let bottom = self.base_sub_chunk_y.saturating_mul(16);
+        let height = i32::try_from(self.sub_chunk_count)
+            .unwrap_or(i32::MAX)
+            .saturating_mul(16);
+        bottom..bottom.saturating_add(height)
+    }
+
+    /// Whether the dimension has a block at height `y`.
+    #[must_use]
+    pub fn contains_block_y(self, y: i32) -> bool {
+        self.contains_sub_chunk_y(y.div_euclid(16))
+    }
+
+    /// Whether the dimension stores the section at absolute sub-chunk height `y`.
+    #[must_use]
+    pub fn contains_sub_chunk_y(self, y: i32) -> bool {
+        usize::try_from(i64::from(y) - i64::from(self.base_sub_chunk_y))
+            .is_ok_and(|offset| offset < self.sub_chunk_count)
+    }
+}
+
 /// Phase-zero dimension ranges matching the vanilla Bedrock dimensions.
 #[must_use]
 pub const fn vanilla_dimension_range(dimension: i32) -> Option<DimensionRange> {
@@ -140,6 +165,18 @@ pub enum SubChunkResult {
     Unavailable(SubChunkUnavailable),
 }
 
+impl SubChunkResult {
+    /// Borrows the serialized terrain, distinguishing an all-air section
+    /// (no payload) from a request the server could not satisfy.
+    pub fn terrain_payload(&self) -> Result<Option<&[u8]>, SubChunkUnavailable> {
+        match self {
+            Self::Success { payload } => Ok(Some(payload)),
+            Self::AllAir => Ok(None),
+            Self::Unavailable(reason) => Err(*reason),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubChunkEntryEvent {
     /// Absolute sub-chunk coordinates in X/Y/Z order.
@@ -164,6 +201,8 @@ pub struct SubChunkReplyAdmissionEvent {
     pub dimension: i32,
     /// Absolute sub-chunk coordinates in X/Y/Z order.
     pub positions: Vec<[i32; 3]>,
+    /// Resolver identity shared with every reconstructed part of this reply. Zero for synthetic admission.
+    pub cache_reply_id: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,6 +449,26 @@ pub struct ActorMotionEvent {
     pub tick: u64,
 }
 
+/// A server's `InventoryTransaction` whose action makes the client send its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TransactionRequestEvent {
+    Actor {
+        actor_runtime_id: u64,
+        action: crate::ActorUseAction,
+        hit_position: [f32; 3],
+    },
+    /// Uses the item in hotbar slot `slot` on the air.
+    UseItem {
+        slot: u8,
+    },
+    UseItemAsAttack {
+        slot: u8,
+        direction: [f32; 3],
+    },
+    /// Releases the item in use, if any.
+    ReleaseItem,
+}
+
 /// Server-predicted movement effect kind (`MovementEffect` packet type).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MovementEffectKind {
@@ -518,8 +577,11 @@ pub const MAX_ACTOR_PROPERTY_SYNC_BYTES: usize = 1 << 20;
 
 /// One entity type's property definitions as the raw network NBT the server sent.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ActorPropertySyncEvent {
-    pub data: Arc<[u8]>,
+pub enum ActorPropertySyncEvent {
+    /// StartGame may leave the player type implicit.
+    StartGamePlayer(Arc<[u8]>),
+    /// A standalone SyncActorProperty must identify its target.
+    SyncActorProperty(Arc<[u8]>),
 }
 
 /// Small, vendor-independent world events consumed by the Bevy app.
@@ -558,6 +620,7 @@ pub enum WorldEvent {
     MovementEffect(MovementEffectEvent),
     /// A server probe echoed only after preceding world controls are applied.
     NetworkStackLatency(u64),
+    TransactionRequest(TransactionRequestEvent),
     SetTime(SetTimeEvent),
     WorldSpawn(WorldSpawnEvent),
     /// The server's fog stack, lowest first. It replaces the previous stack.

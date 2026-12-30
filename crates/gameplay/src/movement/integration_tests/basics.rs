@@ -518,7 +518,7 @@ impl CollisionWorld for UnavailableWorld {
 pub(super) fn forward_physics_input() -> MovementInput {
     MovementInput {
         forward: 1.0,
-        yaw_degrees: 180.0,
+        yaw_degrees: -180.0,
         ..MovementInput::default()
     }
 }

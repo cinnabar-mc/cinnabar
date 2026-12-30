@@ -104,6 +104,7 @@ fn the_saved_cap_paces_a_focused_window_and_a_launch_cap_outranks_it() {
             rate: hz(144),
             precise: true,
             display_sync: true,
+            reflex: render_api::ReflexMode::Off,
         }
     );
     let (app, _) = pacing_app((Some(60), false), fixed(144));
@@ -133,6 +134,7 @@ fn background_windows_slow_down_without_spinning_and_recover() {
             rate: Some(UNFOCUSED_FRAME_RATE),
             precise: false,
             display_sync: true,
+            reflex: render_api::ReflexMode::Off,
         }
     );
     occlude(&mut app, window, true);
@@ -145,6 +147,7 @@ fn background_windows_slow_down_without_spinning_and_recover() {
             rate: None,
             precise: true,
             display_sync: true,
+            reflex: render_api::ReflexMode::Off,
         }
     );
 }
@@ -160,6 +163,7 @@ fn hidden_and_acceptance_runs_keep_their_cadence_in_the_background() {
             rate: hz(240),
             precise: true,
             display_sync: true,
+            reflex: render_api::ReflexMode::Off,
         }
     );
 }
@@ -215,6 +219,39 @@ fn leaving_a_world_caps_menus_and_hidden_runs_keep_the_requested_limit() {
         app.update();
         assert_eq!(pacing(&app).rate, expected);
     }
+}
+
+/// The menu ceiling once dragged a report's gameplay rates down and hid its slowest frames.
+#[test]
+fn menu_and_loading_frames_stay_out_of_the_gameplay_report() {
+    let (mut app, _) = pacing_app((None, false), FrameRateLimit::Unlimited);
+    let profiler = render_scene::RuntimeStageProfiler::for_gameplay(false, None);
+    app.insert_resource(profiler.clone());
+    let frames = |app: &mut App, count: usize, main: u64| {
+        for _ in 0..count {
+            profiler.begin_frame(true, false);
+            app.update();
+            profiler.record(
+                render_scene::RuntimeStage::MainFrame,
+                Instant::now(),
+                Duration::from_millis(main),
+            );
+        }
+    };
+    app.insert_resource(session_world::ClientWorld::default());
+    frames(&mut app, 7, 6);
+    app.insert_resource(playing_world());
+    // Gameplay starts during the first of these, which also finished loading.
+    frames(&mut app, 4, 2);
+    app.insert_resource(session_world::ClientWorld::default());
+    frames(&mut app, 5, 6);
+    profiler.begin_frame(true, false);
+
+    let recent = profiler.recent_performance().unwrap();
+    let main = recent.main_non_tick.unwrap();
+    assert_eq!(main.frames, 3, "only whole gameplay frames count");
+    assert_eq!(main.times.p99, Duration::from_millis(2));
+    assert_eq!(recent.between_updates.unwrap().frames, 3);
 }
 
 #[test]
@@ -335,6 +372,33 @@ fn vrr_preference_controls_low_latency_pacing_for_each_reported_state() {
             );
         }
     }
+}
+
+#[test]
+fn reflex_uses_the_vrr_ceiling_only_while_focused_and_live() {
+    use render_api::{ReflexMode, VrrPreference, VsyncMode};
+    let configure = |video: &mut ui::VideoSettings| {
+        video.reflex = ReflexMode::OnBoost;
+        video.vsync = VsyncMode::Off;
+        video.vrr = VrrPreference::On;
+    };
+    let (mut app, window) = pacing_app_with((None, false), fixed(144), configure);
+    assert_eq!(pacing(&app).reflex, ReflexMode::OnBoost);
+    assert_eq!(pacing(&app).rate, hz(116));
+    set_focus(&mut app, window, false);
+    assert_eq!(pacing(&app).reflex, ReflexMode::Off);
+    set_focus(&mut app, window, true);
+    assert_eq!(pacing(&app).reflex, ReflexMode::OnBoost);
+    occlude(&mut app, window, true);
+    assert_eq!(pacing(&app).reflex, ReflexMode::Off);
+    occlude(&mut app, window, false);
+    app.world_mut()
+        .resource_mut::<FramePacingRuntime>()
+        .set_suspended(true);
+    app.update();
+    assert_eq!(pacing(&app).reflex, ReflexMode::Off);
+    let (hidden, _) = pacing_app_with((None, true), fixed(60), configure);
+    assert_eq!(pacing(&hidden).reflex, ReflexMode::Off);
 }
 
 #[test]

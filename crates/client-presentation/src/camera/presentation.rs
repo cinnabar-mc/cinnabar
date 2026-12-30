@@ -301,6 +301,7 @@ pub fn update_screen_overlays(
     client_world: Option<crate::observations::WorldObservation<'_>>,
     collisions: Option<&dyn crate::observations::CollisionLookup>,
     (head_cache, registry_changed): (&mut HeadMediumCache, bool),
+    hidden: HiddenEffects,
     mut portal: ResMut<PortalProgress>,
     mut medium: ResMut<HeadMedium>,
     mut vision: ResMut<VisionEffects>,
@@ -323,52 +324,29 @@ pub fn update_screen_overlays(
         _ => HeadMedium::Air,
     };
 
-    let mut active = [false; 4];
-    let mut sky_hidden = false;
+    let (effects, now_tick) = ui.map_or((&[][..], None), |ui| {
+        (
+            ui.gameplay_hud().effects(),
+            ui.estimated_server_tick(u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)),
+        )
+    });
+    update_vision(
+        effects,
+        now_tick,
+        hidden,
+        facts.in_portal,
+        dt,
+        &mut portal,
+        &mut vision,
+    );
     let mut pumpkin = false;
-    let mut confusion_duration = None;
     if let Some(ui) = ui {
-        let hud = ui.gameplay_hud();
-        let now_tick =
-            ui.estimated_server_tick(u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX));
-        for effect in hud.effects() {
-            if effect_hides_sky(effect, now_tick) {
-                sky_hidden = true;
-            }
-            match effect.effect_id {
-                EFFECT_ID_NAUSEA if effect.visible_at_tick(now_tick) => {
-                    active[0] = true;
-                    confusion_duration = Some(
-                        effect
-                            .remaining_ticks(now_tick)
-                            .map_or(-1, |ticks| i32::try_from(ticks).unwrap_or(i32::MAX)),
-                    );
-                }
-                EFFECT_ID_BLINDNESS => active[1] = true,
-                EFFECT_ID_NIGHT_VISION => active[2] = true,
-                EFFECT_ID_DARKNESS => active[3] = true,
-                _ => {}
-            }
-        }
         let helmet = ui.local_armor(player_runtime).helmet;
         pumpkin = stream
             .filter(|_| !helmet.is_empty())
             .and_then(|stream| stream.authority().stack_identifier(&helmet))
             .is_some_and(|identifier| &*identifier == CARVED_PUMPKIN_IDENTIFIER);
     }
-    let step = if dt.is_finite() && dt > 0.0 {
-        dt / VISION_FADE_SECONDS
-    } else {
-        0.0
-    };
-    let goal = |on: bool| if on { 1.0_f32 } else { 0.0 };
-    portal.advance_with_confusion(facts.in_portal, confusion_duration, dt);
-    vision.nausea = portal.value();
-    vision.sky_hidden = sky_hidden;
-    vision.blindness = approach(vision.blindness, goal(active[1]), step);
-    vision.night_vision = approach(vision.night_vision, goal(active[2]), step);
-    vision.darkness = approach(vision.darkness, goal(active[3]), step);
-
     overlays.layers = compute_overlays(&ScreenEffectInputs {
         first_person: server
             .renders_first_person(settings.perspective() == PerspectiveMode::FirstPerson),
@@ -381,10 +359,76 @@ pub fn update_screen_overlays(
         on_fire: facts.on_fire,
         spyglass_scoping: fov_inputs.spyglass_scoping,
         portal_progress: portal.value(),
-        confusion_active: active[0],
+        confusion_active: portal.confusion_shown(),
         server_fade: server.fade_overlay(),
         distortion_scale: settings.feel().distortion_scale,
     });
+}
+
+/// Local presentation filters, independent of HUD effect lifetime.
+#[derive(Default, Clone, Copy)]
+pub struct HiddenEffects {
+    pub nausea: bool,
+    pub blindness: bool,
+    pub darkness: bool,
+    pub night_vision: bool,
+}
+
+/// Filters what shows and publishes fog and light strengths.
+fn update_vision(
+    effects: &[client_ui::ui_runtime::gameplay_hud::HudEffect],
+    now_tick: Option<u64>,
+    hidden: HiddenEffects,
+    in_portal: bool,
+    dt: f32,
+    portal: &mut PortalProgress,
+    vision: &mut VisionEffects,
+) {
+    let mut blindness = false;
+    let mut night_vision = false;
+    let mut darkness = false;
+    let mut sky_hidden = false;
+    let mut confusion_duration = None;
+    for effect in effects {
+        if effect_hides_sky(effect, now_tick)
+            && !((effect.effect_id == EFFECT_ID_BLINDNESS && hidden.blindness)
+                || (effect.effect_id == EFFECT_ID_DARKNESS && hidden.darkness))
+        {
+            sky_hidden = true;
+        }
+        match effect.effect_id {
+            EFFECT_ID_NAUSEA if effect.visible_at_tick(now_tick) => {
+                confusion_duration = Some(
+                    effect
+                        .remaining_ticks(now_tick)
+                        .map_or(-1, |ticks| i32::try_from(ticks).unwrap_or(i32::MAX)),
+                );
+            }
+            EFFECT_ID_BLINDNESS => blindness = true,
+            EFFECT_ID_NIGHT_VISION => night_vision = true,
+            EFFECT_ID_DARKNESS => darkness = true,
+            _ => {}
+        }
+    }
+    let step = if dt.is_finite() && dt > 0.0 {
+        dt / VISION_FADE_SECONDS
+    } else {
+        0.0
+    };
+    let strength = |current, active: bool, hidden| {
+        if hidden {
+            0.0
+        } else {
+            approach(current, if active { 1.0 } else { 0.0 }, step)
+        }
+    };
+    portal.hide_nausea(hidden.nausea);
+    portal.advance_with_confusion(in_portal, confusion_duration, dt);
+    vision.nausea = portal.value();
+    vision.sky_hidden = sky_hidden;
+    vision.blindness = strength(vision.blindness, blindness, hidden.blindness);
+    vision.night_vision = strength(vision.night_vision, night_vision, hidden.night_vision);
+    vision.darkness = strength(vision.darkness, darkness, hidden.darkness);
 }
 
 /// Gates the cube pass by active effects rather than their fading presentation strength.
@@ -457,10 +501,6 @@ pub fn apply_camera_presentation(
 
     let override_pose = server.pose_override(&context);
     let mut pose = override_pose.unwrap_or(base);
-    let base_remainder = match override_pose {
-        Some(_) => Vec3::ZERO,
-        None => camera.remainder.at(base.translation),
-    };
     if let (Some(stream), Some(collisions)) = (stream, collisions) {
         let world = sim::PaletteWorld::new(
             stream.collision_store(),
@@ -495,7 +535,7 @@ pub fn apply_camera_presentation(
                 portal_distortion(
                     portal.value(),
                     portal.elapsed_ticks(),
-                    portal.confusion_active,
+                    portal.confusion_shown(),
                     settings.feel().distortion_scale,
                 )
             });
@@ -504,7 +544,15 @@ pub fn apply_camera_presentation(
         }
     }
 
-    let mut exact = pose.translation.as_dvec3() + base_remainder.as_dvec3();
+    // A forced first-person view follows the same unrounded eye as the local camera.
+    let mut exact = if override_pose.is_none() {
+        camera.remainder.exact(base.translation)
+    } else if server.renders_first_person(false) && pose.translation == context.subject.translation
+    {
+        view.exact_eye_translation()
+    } else {
+        pose.translation.as_dvec3()
+    };
     let shake = server.shake_offset();
     if settings.feel().camera_shake
         && (shake.translation != Vec3::ZERO || shake.rotation_radians.is_some())
@@ -519,6 +567,9 @@ pub fn apply_camera_presentation(
         camera.place(pose, exact, drawn.rotation);
     }
 }
+
+#[cfg(test)]
+mod hidden_visuals_tests;
 
 #[cfg(test)]
 mod tests {

@@ -11,6 +11,8 @@ mod reveal;
 mod scrolling;
 pub(crate) mod surface;
 mod template;
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
 pub(crate) mod transitions;
 mod vector;
 mod widgets;
@@ -20,7 +22,7 @@ pub(crate) use template::same_shape;
 
 #[cfg(test)]
 use json_ui::Context;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use json_ui::{Catalog, DataSource, ViewState};
 use ui::{
@@ -46,11 +48,17 @@ const SCREEN: &str = "cinnabar_personal.panel";
 pub(super) struct ModPanel {
     pub(super) owner: PanelUiOwner,
     embeds: crate::hud_surface::embed::Embeds,
+    heads: crate::hud_surface::heads::BoundHeads,
     panel: Panel,
     open: bool,
     catalog: Option<Arc<Catalog>>,
     screen: CachedScreen,
+    paint: ui_engine::engine::RetainedPaint,
+    settled: bool,
+    painted_world: ui_engine::engine::glass::Backdrop,
     frame: Option<EngineFrame>,
+    /// Unresolved regions whose item actions are captured in the last frame.
+    collection_hits: Option<Weak<[json_ui::HitRegion]>>,
     viewport: [f64; 2],
     drag: Option<usize>,
     vector_drag: Option<vector::Drag>,
@@ -135,10 +143,15 @@ impl ModUi {
         panel: Option<&Panel>,
     ) -> Result<bool, String> {
         let Some(panel) = panel else {
-            return Ok(self
-                .mod_panel
-                .take_if(|panel| panel.owner == owner)
-                .is_some());
+            let Some(removed) = self.mod_panel.take_if(|panel| panel.owner == owner) else {
+                return Ok(false);
+            };
+            if !removed.heads.is_empty()
+                && let Some(prepared) = self.prepared_panel_ui.get_mut(&owner)
+            {
+                prepared.restart_bindings();
+            }
+            return Ok(true);
         };
         if self
             .mod_panel
@@ -163,6 +176,11 @@ impl ModUi {
             let data_changed = !same_shape || !data::same_values(&current.panel, panel);
             if current.owner != owner {
                 current.embeds = Default::default();
+                if !std::mem::take(&mut current.heads).is_empty()
+                    && let Some(previous) = self.prepared_panel_ui.get_mut(&current.owner)
+                {
+                    previous.restart_bindings();
+                }
             }
             if !same_shape {
                 let transitions = (current.owner == owner && current.open)
@@ -206,6 +224,9 @@ impl ModUi {
             if !same_shape {
                 current.collection_reveals = reveal::CollectionReveals::default();
             }
+            if !same_shape || current.panel.surface.collections != panel.surface.collections {
+                current.collection_hits = None;
+            }
             current.collection_reveals.publish(panel);
             current.panel = panel.clone();
             if data_changed {
@@ -215,11 +236,16 @@ impl ModUi {
             self.mod_panel = Some(ModPanel {
                 owner,
                 embeds: Default::default(),
+                heads: Default::default(),
                 panel: panel.clone(),
                 open: false,
                 catalog: prepared.as_ref().map(|route| Arc::clone(&route.catalog)),
                 screen: CachedScreen::default(),
+                paint: Default::default(),
+                settled: false,
+                painted_world: Default::default(),
                 frame: None,
+                collection_hits: None,
                 viewport: [0.0; 2],
                 drag: None,
                 vector_drag: None,
@@ -263,7 +289,6 @@ impl ModUi {
     /// Closing releases input at once; a painted surface whose transitions declare exit values
     /// keeps drawing until they settle, including authored panel chrome.
     /// Reopening during that exit eases back from the displayed values.
-    /// Whether the visibility changed; a panel that stays shown is built every frame anyway.
     pub fn set_mod_panel_open(&mut self, open: bool) -> bool {
         let exit = !self.reduced_motion;
         let Some(panel) = self.mod_panel.as_mut() else {
@@ -329,6 +354,30 @@ impl ModUi {
         self.mod_panel.as_ref().is_some_and(ModPanel::painting)
     }
 
+    /// When each binding a closed panel still eases to its exit value settles, on the paint clock.
+    pub fn mod_panel_exit_ends(&self) -> impl Iterator<Item = f64> + '_ {
+        self.mod_panel
+            .iter()
+            .filter(|panel| panel.exiting())
+            .flat_map(|panel| panel.motion.transitions.ends())
+    }
+
+    /// Embedded surfaces and live input must paint again.
+    pub fn retained_panel(&self) -> Option<&ui_engine::engine::RetainedPaint> {
+        let panel = self.mod_panel.as_ref()?;
+        (panel.open && panel.settled && !self.mod_panel_motion_active()).then_some(&panel.paint)
+    }
+
+    /// Keep the next wheel tween anchored at the last displayed frame.
+    pub fn repeat_panel(&mut self, now: f64) {
+        if let Some(panel) = &mut self.mod_panel
+            && panel.open
+            && panel.panel.motion
+        {
+            panel.motion.now = panel.motion.now.max(now);
+        }
+    }
+
     /// Native feedback, surface transitions, scrollbar fades and exits need frames only while
     /// they are moving.
     pub fn mod_panel_motion_active(&self) -> bool {
@@ -365,10 +414,8 @@ impl ModUi {
         pressed: bool,
         held: bool,
     ) -> Vec<Event> {
-        let exit = !self.reduced_motion;
-        self.mod_panel.as_mut().map_or_else(Vec::new, |panel| {
-            panel.pointer_events(position, pressed, held, exit)
-        })
+        self.update_mod_panel_pointer(position, pressed, held)
+            .unwrap_or_default()
     }
 
     /// Draws the open or exiting panel, fitted to its authored reference size.
@@ -467,6 +514,20 @@ impl ModUi {
             panel.motion.write(Arc::make_mut(&mut panel.data));
             panel.motion_data_dirty = false;
         }
+        let surface = &panel.panel.surface;
+        let rebound = panel.heads.write(
+            &self.hud_surfaces.heads,
+            &mut panel.data,
+            surface,
+            self.panel_actor_authority.players,
+            surface.bindings.keys(),
+        );
+        if rebound.restart {
+            panel.screen.restart_bindings();
+            if let Some(owner) = self.prepared_panel_ui.get_mut(&panel.owner) {
+                owner.restart_bindings();
+            }
+        }
         self.local_player_identity.write(&mut panel.data);
         panel.resolve_items(icon);
         let data = Arc::clone(&panel.data);
@@ -481,6 +542,8 @@ impl ModUi {
             return;
         }
         let caller = std::mem::take(&mut paint_frame.renderers);
+        let previous_settled = std::mem::take(&mut panel.settled);
+        let custom = !caller.is_empty();
         let result = {
             let mut glass = GlassRenderer::new(world);
             let editing = panel.edit.is_some();
@@ -521,33 +584,26 @@ impl ModUi {
                     ui::mod_panel::SurfaceCollection::INITIAL_WINDOW,
                 );
             }
-            let laid = {
-                let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut base];
-                renderer
-                    .prepare(
-                        ScreenArt::default(),
-                        &mut paint_frame.with_renderers(&mut renderers),
-                        |env, root| {
-                            panel.collection_reveals.apply(
-                                &panel.panel,
-                                catalog,
-                                &mut panel.view,
-                                &mut panel.motion,
-                                env,
-                            );
-                            screen.render_shared_with(
-                                SCREEN,
-                                catalog,
-                                crate::personal_context(),
-                                Arc::clone(&data),
-                                (root, px, language),
-                                env,
-                                &panel.view,
-                            )
-                        },
+            let laid = renderer
+                .layout_only(paint_frame, |env, root| {
+                    panel.collection_reveals.apply(
+                        &panel.panel,
+                        catalog,
+                        &mut panel.view,
+                        &mut panel.motion,
+                        env,
+                    );
+                    screen.render_shared_with(
+                        SCREEN,
+                        catalog,
+                        crate::personal_context(),
+                        Arc::clone(&data),
+                        (root, px, language),
+                        env,
+                        &panel.view,
                     )
-                    .map(|render| Arc::clone(&render.nodes))
-            };
+                })
+                .map(|render| Arc::clone(&render.nodes));
             if let Some(laid) = laid {
                 let panel_metrics = paint_frame.metrics;
                 paint_frame.metrics = hud_metrics;
@@ -564,6 +620,12 @@ impl ModUi {
                 paint_frame.metrics = panel_metrics;
             }
             let mut renderers: [&mut dyn CustomRenderer; 1] = [&mut base];
+            let reusable = !custom
+                && !editing
+                && panel.embeds.is_empty()
+                && panel.icons.is_empty()
+                && !changed
+                && !panel.motion.active();
             let mut previews = panel.embeds.renderer(panel.owner, &mut self.hud_surfaces);
             let mut combined = RendererChain {
                 first: &mut previews,
@@ -574,7 +636,9 @@ impl ModUi {
                 view: Some(&panel.view),
                 ..Default::default()
             };
-            renderer.draw(
+            let result = renderer.draw_retained(
+                &mut panel.paint,
+                previous_settled && reusable && panel.painted_world == world,
                 art,
                 &mut paint_frame.with_renderers(&mut preview_renderers),
                 |env, root| {
@@ -588,22 +652,28 @@ impl ModUi {
                         &panel.view,
                     )
                 },
-            )
+            );
+            panel.painted_world = world;
+            panel.settled = reusable && !screen.needs_feedback();
+            result
         };
         paint_frame.renderers = caller;
         match result {
             Ok(Some(mut frame)) => {
                 if !panel.panel.surface.collections.is_empty() {
-                    surface::resolve_collection_hits(
-                        &panel.panel.surface,
-                        Arc::make_mut(&mut frame.hits),
-                    );
+                    panel.resolve_hits(&mut frame.hits);
                 }
+                let scroll = panel.view.scroll.clone();
                 scrolling::reconcile_scroll(
                     &mut panel.view,
                     &frame.report,
                     std::mem::take(&mut panel.carried_scroll),
                 );
+                panel.settled &= scroll == panel.view.scroll
+                    && panel
+                        .frame
+                        .as_ref()
+                        .is_some_and(|old| old.hits == frame.hits);
                 if !panel.held
                     && panel
                         .frame
@@ -666,6 +736,32 @@ fn out_of_render(panel: &mut ModPanel, paint_frame: &mut PaintFrame<'_>, rollbac
 }
 
 impl ModPanel {
+    /// The selected surface whose world references need resolving.
+    pub(crate) fn surface(&self) -> &ui::mod_panel::Surface {
+        &self.panel.surface
+    }
+
+    /// Reuses mapped actions until layout, animation or the collection order changes.
+    fn resolve_hits(&mut self, hits: &mut Arc<[json_ui::HitRegion]>) {
+        if let Some(unique) = Arc::get_mut(hits) {
+            self.collection_hits = None;
+            surface::resolve_collection_hits(&self.panel.surface, unique);
+            return;
+        }
+        let source = Arc::downgrade(hits);
+        if let Some(frame) = &self.frame
+            && self
+                .collection_hits
+                .as_ref()
+                .is_some_and(|old| Weak::ptr_eq(old, &source))
+        {
+            *hits = Arc::clone(&frame.hits);
+            return;
+        }
+        self.collection_hits = Some(source);
+        surface::resolve_collection_hits(&self.panel.surface, Arc::make_mut(hits));
+    }
+
     /// Samples native feedback and surface transitions under both animation preferences.
     fn advance_motion(&mut self, now: f64, animate: bool) -> bool {
         let animate = animate && self.panel.motion;
@@ -749,6 +845,8 @@ impl ModPanel {
             }
         }
         self.frame = None;
+        self.settled = false;
+        self.paint.forget();
         self.view = ViewState::default();
         self.carried_scroll = false;
         self.motion = motion::PanelMotion::default();
@@ -865,38 +963,6 @@ impl ModPanel {
     /// Whether native feedback or declared surface transitions rewrite published bindings.
     fn animated(&self) -> bool {
         self.panel.motion || !self.panel.surface.transitions.is_empty()
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl ModUi {
-    pub fn mod_panel_state(&self) -> Option<crate::test_support::ModPanelState<'_>> {
-        let panel = self.mod_panel.as_ref()?;
-        let screen = panel
-            .prepared
-            .as_ref()
-            .filter(|_| panel.edit.is_none())
-            .and_then(|route| {
-                self.prepared_panel_ui
-                    .get(&panel.owner)?
-                    .cached_screen(route)
-            })
-            .unwrap_or(&panel.screen);
-        Some(crate::test_support::ModPanelState {
-            catalog: panel.catalog.as_ref(),
-            frame: panel.frame.as_ref(),
-            passes: screen.passes,
-            #[cfg(feature = "test-support")]
-            resolves: screen.resolves,
-        })
-    }
-
-    /// Ink fits the panel's embedded HUD controls have computed.
-    #[cfg(test)]
-    pub(crate) fn mod_panel_embed_fits(&self) -> usize {
-        self.mod_panel
-            .as_ref()
-            .map_or(0, |panel| panel.embeds.fit_computations())
     }
 }
 

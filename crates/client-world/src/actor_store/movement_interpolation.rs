@@ -31,6 +31,31 @@ pub(super) fn duration(interpolation: ActorInterpolation) -> Option<u32> {
 }
 
 impl ActorSnapshot {
+    /// The pose a rider getting off is placed from: the target the mount still moves toward,
+    /// or where it stands.
+    pub(super) fn exit_pose(&self) -> ActorPose {
+        if self.interpolation_ticks_remaining > 0 {
+            self.received_pose
+        } else {
+            self.current_pose()
+        }
+    }
+
+    /// The native origin a rider getting off is placed from.
+    #[must_use]
+    pub fn exit_origin(&self) -> [f32; 3] {
+        self.exit_pose()
+            .native_position(self.network_position_offset())
+    }
+
+    /// The way from where the mount last stood to [`Self::exit_origin`], whose heading orders
+    /// the sides a rider gets off on.
+    #[must_use]
+    pub fn exit_motion(&self) -> [f32; 3] {
+        let to = self.exit_pose().position;
+        std::array::from_fn(|axis| to[axis] - self.previous_pose.position[axis])
+    }
+
     /// The render position `alpha` of the way from the previous tick's pose to the current one,
     /// or `None` when a component is not finite.
     #[must_use]
@@ -219,6 +244,17 @@ impl ActorSnapshot {
             update(pose);
         }
         self.set_current_pose(current);
+    }
+
+    /// With a received target and no counters or queue, a tick retains the current pose exactly.
+    /// Before the first move even a zero-counter tick can restore the spawn pose and wrap angles.
+    pub(super) fn motion_settled(&self) -> bool {
+        let state = &self.status.movement_interpolation;
+        self.interpolation_ticks_remaining == 0
+            && state.last_received.is_some()
+            && state.rotation_ticks == 0
+            && state.head_ticks == 0
+            && state.queued.is_none()
     }
 
     /// The pose state an interpolation tick reads and writes.

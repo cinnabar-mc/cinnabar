@@ -1,6 +1,6 @@
 use assets::{BlockOverlay, MATERIAL_FLAG_NORMAL_DIMMING, Material, ModelQuad, ModelTemplate};
 
-use super::super::bake_template;
+use super::super::{TemplateLighting, bake_template};
 use super::*;
 
 const BLOCK: [i32; 3] = [4, 5, 6];
@@ -87,7 +87,14 @@ fn bake(inputs: &Scene, positions: [[i16; 3]; 4], flags: u32, emitting: bool) ->
     let assets = base.with_block_overlay(1, &overlay).unwrap();
     let mut baked = Vec::new();
     assert!(bake_template(
-        inputs, &assets, BLOCK, template, 0, 1, emitting, &mut baked
+        inputs,
+        &assets,
+        BLOCK,
+        template,
+        0,
+        1,
+        TemplateLighting::Authored(emitting),
+        &mut baked
     ));
     baked[0]
         .samples()

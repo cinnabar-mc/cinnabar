@@ -65,6 +65,44 @@ fn always_show_nametags_do_not_require_show_name_flag() {
     }
 }
 
+/// A warm lobby keeps its lines while camera movement, score distance and eligibility remain live.
+#[test]
+fn crowd_reuses_text_and_matches_fresh_projection_through_visibility_changes() {
+    let stream = actor_stream(60, Some("7 wins".into()), 0);
+    let names = stream.authority().nametag_ui();
+    let boards = ui::ScoreboardStore::default();
+    let mut cache = NametagTextCache::default();
+    let project = |cache: &mut NametagTextCache, z: f32, players| {
+        project_nametags(
+            cache,
+            &boards,
+            names,
+            &Default::default(),
+            view(Vec3::Z * z),
+            None,
+            0.5,
+            players,
+            |_| true,
+        )
+    };
+    let first = project(&mut cache, 3.0, true);
+    assert_eq!(first.len(), 60);
+    cache.recycle_anchors(Vec::new());
+    let (moved, allocations) = test_alloc::count(|| project(&mut cache, 4.0, true));
+    assert_eq!(allocations, 0);
+    assert_eq!(moved, project(&mut NametagTextCache::default(), 4.0, true));
+    for (old, new) in first.iter().zip(&moved) {
+        assert!(Arc::ptr_eq(&old.lines, &new.lines));
+        assert_ne!(old.view_depth, new.view_depth);
+        assert_eq!(new.lines.len(), 2);
+    }
+    let far = project(&mut cache, 12.0, true);
+    assert_eq!(far, project(&mut NametagTextCache::default(), 12.0, true));
+    assert!(far.iter().all(|tag| tag.lines.len() == 1));
+    assert!(project(&mut cache, 4.0, false).is_empty());
+    assert_eq!(project(&mut cache, 4.0, true), moved);
+}
+
 #[test]
 fn projected_player_tags_follow_always_show_metadata_updates() {
     let mut stream = actor_stream(1, None, 0);
@@ -121,6 +159,7 @@ fn projected_player_tags_follow_always_show_metadata_updates() {
             &mut cache,
             &boards,
             stream.authority().nametag_ui(),
+            &Default::default(),
             view(Vec3::new(0.0, 0.0, 5.0)),
             None,
             1.0,
@@ -135,10 +174,7 @@ fn projected_player_tags_follow_always_show_metadata_updates() {
             }
             assert_eq!(tag.lines.as_ref(), expected);
             assert_eq!(tag.lines.len(), expected_lines);
-            assert_eq!(
-                scene(&tags).records.len(),
-                expected_lines * NAMETAG_RECORDS_PER_LINE
-            );
+            assert_eq!(scene(&tags).records.len(), 1 + expected_lines);
         }
     }
 }
@@ -165,6 +201,7 @@ fn camera_position_controls_visibility_and_score_range() {
             },
             None,
             "Player".into(),
+            &Default::default(),
             Some(&boards),
             Vec3::ZERO,
         );
@@ -269,5 +306,116 @@ fn depth_tested_nameplates_keep_the_upright_quad_position() {
         assert_eq!(ordinary.anchor, tested.anchor);
         assert_eq!(ordinary.color, tested.color);
         assert_eq!(tested.depth_tested, 1);
+    }
+}
+
+#[test]
+fn display_names_refresh_cached_tags_and_keep_scores_and_authority() {
+    use ui::mod_presentation::{ActorGrants, ModPresentation, Presentation};
+    let stream = actor_stream(1, Some("7 wins".into()), 0);
+    let mut cache = NametagTextCache::default();
+    let output = ModPresentation {
+        display_names: [(1, "Alias".into())].into(),
+        ..Default::default()
+    };
+    let names = Presentation::merge([(
+        ActorGrants {
+            players: true,
+            entities: false,
+        },
+        &output,
+    )]);
+    let native = Presentation::default();
+    for (presentation, expected) in [(&native, "p"), (&names, "Alias"), (&native, "p")] {
+        let tags = project_nametags(
+            &mut cache,
+            &Default::default(),
+            stream.authority().nametag_ui(),
+            presentation,
+            view(Vec3::new(0.0, 0.0, 5.0)),
+            None,
+            1.0,
+            true,
+            |_| true,
+        );
+        assert_eq!(
+            tags[0].lines.as_ref(),
+            [Arc::from(expected), Arc::from("7 wins")]
+        );
+        assert_eq!(stream.authority().actor_name_tag(1).as_deref(), Some("p"));
+    }
+}
+
+/// A replacement never reveals a tag that the server's own name and score would leave empty.
+#[test]
+fn display_names_appear_only_on_tags_the_original_name_or_score_shows() {
+    use ui::mod_presentation::{ActorGrants, ModPresentation, Presentation};
+    let output = ModPresentation {
+        display_names: [(1, "Alias".into())].into(),
+        ..Default::default()
+    };
+    let names = Presentation::merge([(
+        ActorGrants {
+            players: true,
+            entities: true,
+        },
+        &output,
+    )]);
+    let boards = ui::ScoreboardStore::default();
+    let camera = view(Vec3::new(0.0, 0.0, 5.0));
+    for (original, score, expected) in [
+        ("\n\n", None, None),
+        ("\n\n", Some("\n"), None),
+        ("\n\n", Some("7 wins"), Some(vec!["Alias", "7 wins"])),
+        ("Original", None, Some(vec!["Alias"])),
+    ] {
+        let mut stream = actor_stream(1, score.map(Arc::from), 0);
+        stream
+            .submit(
+                2,
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Metadata(
+                    protocol::ActorMetadataUpdateEvent {
+                        dimension: 0,
+                        runtime_id: 1,
+                        metadata: Arc::from([protocol::ActorMetadata {
+                            key: ActorDataKey::Name.wire_value(),
+                            value: ActorMetadataValue::String(original.into()),
+                        }]),
+                        properties: Arc::from([]),
+                        tick: 0,
+                    },
+                )),
+            )
+            .unwrap();
+        let authority = stream.authority();
+        assert_eq!(authority.actor_name_tag(1).as_deref(), Some(original));
+        let remote = project_nametags(
+            &mut NametagTextCache::default(),
+            &boards,
+            authority.nametag_ui(),
+            &names,
+            camera,
+            None,
+            1.0,
+            true,
+            |_| true,
+        )
+        .pop();
+        let own = extract_nametag_at_feet(
+            authority.actor(1).unwrap(),
+            camera,
+            None,
+            original.into(),
+            &names,
+            Some(&boards),
+            Vec3::ZERO,
+        );
+        for (path, tag) in [("remote", remote), ("own", own)] {
+            let lines = tag.map(|tag| tag.lines.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+            let expected = expected
+                .as_ref()
+                .map(|lines| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+            assert_eq!(lines, expected, "{path}: {original:?}, score {score:?}");
+        }
     }
 }

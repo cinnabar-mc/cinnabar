@@ -424,7 +424,7 @@ impl RuntimeAssets {
         }
         let mut model_quads = self.model_quads.to_vec();
         for quad in &overlay.model_quads {
-            if !model_quad_flags_are_valid(quad.flags) {
+            if !model_quad_flags_are_valid(quad.flags & !crate::MODEL_QUAD_FLAG_CUBE_LIGHTING) {
                 return Err(invalid("overlay model quad flags are invalid"));
             }
             model_quads.push(ModelQuad {
@@ -511,7 +511,7 @@ impl RuntimeAssets {
                         !crate::model::unit_cube_quad_geometry_is_valid(
                             face,
                             quad.positions,
-                            quad.flags,
+                            quad.flags & !crate::MODEL_QUAD_FLAG_CUBE_LIGHTING,
                         )
                     })
             {
@@ -523,6 +523,7 @@ impl RuntimeAssets {
         super::face_overrides::apply(
             &overlay.face_overrides,
             &mut visuals,
+            &self.model_templates,
             &materials,
             material_base..material_base + overlay.materials.len() as u32,
         )?;
@@ -599,18 +600,6 @@ impl RuntimeAssets {
         }
         let mut light_properties = self.light_properties.to_vec();
         light_properties.extend_from_slice(&overlay.light_properties);
-        // A hash the base or an earlier overlay state already owns keeps its owner.
-        let mut hashed = self.hashed.entries().to_vec();
-        for (index, hash) in overlay.hashes.iter().copied().enumerate() {
-            let Some(hash) = hash else {
-                continue;
-            };
-            if self.sequential_id_for_hash(hash).is_none() {
-                hashed.push((hash, first_id + index as u32));
-            }
-        }
-        hashed.sort_by_key(|entry| entry.0);
-        hashed.dedup_by_key(|entry| entry.0);
         let mut texture_pages = self.texture_pages.to_vec();
         let mut overlay_page_layer_counts = Vec::with_capacity(shards);
         for shard in &overlay.textures {
@@ -620,7 +609,7 @@ impl RuntimeAssets {
         Ok(Self {
             visuals: visuals.into_boxed_slice(),
             light_properties: light_properties.into_boxed_slice(),
-            hashed: super::hashed_ids::HashedIds::new(hashed.into_boxed_slice()),
+            hashed: self.hashed.with_overlay(&overlay.hashes, first_id),
             materials: materials.into_boxed_slice(),
             model_templates: model_templates.into_boxed_slice(),
             model_random_offsets: model_random_offsets.into_boxed_slice(),

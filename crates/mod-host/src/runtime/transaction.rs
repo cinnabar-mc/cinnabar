@@ -21,6 +21,7 @@ impl State {
             presentation: self.presentation.transaction(),
             facts: self.facts.transaction(),
             files: self.files.transaction(),
+            storage: self.storage.transaction(),
             pending: None,
             writes: 0,
             grants: self.grants.clone(),
@@ -43,12 +44,12 @@ impl State {
             render: self.render.transaction(),
             drawing_policy: self.drawing_policy,
             presentation_epoch: self.presentation_epoch,
-            asset_files: self.asset_files.clone(),
-            declared: self.declared.clone(),
+            asset_files: Arc::clone(&self.asset_files),
+            declared: Arc::clone(&self.declared),
             server_policy: Arc::clone(&self.server_policy),
             layout: self.layout.clone(),
             session: Arc::clone(&self.session),
-            screens: self.screens.clone(),
+            screens: Arc::clone(&self.screens),
             pending_screens: None,
             calls: 0,
             output: 0,
@@ -57,8 +58,11 @@ impl State {
                 modifiers: self.events.modifiers,
                 started: self.events.started,
                 elapsed: self.events.elapsed,
+                imports_cells: self.events.imports_cells,
+                cells: self.events.cells.clone(),
             },
             touch: self.touch.transaction(),
+            imports_clock: self.imports_clock,
             clock: self.clock,
             packet_link: self.packet_link.clone(),
         }
@@ -71,6 +75,7 @@ impl State {
         state.environment.begin_callback();
         state.gameplay_reads = 0;
         state.camera_writes = 0;
+        state.item_use_policy.tap_calls = 0;
         state.player_state.begin_callback();
         state.motion.begin_callback();
         state.controls.reset_budget();
@@ -84,11 +89,9 @@ impl State {
         state.presentation.begin();
         state.facts.begin();
         state.files.begin();
-        let now = chrono::Local::now();
-        state.clock = Some(cinnabar::extension::clock::LocalTime {
-            unix_ms: u64::try_from(now.timestamp_millis()).unwrap_or(0),
-            utc_offset_seconds: now.offset().local_minus_utc(),
-        });
+        state.storage.begin();
+        // A first read after a yield still observes the invocation's start time.
+        state.clock = (state.grants.clock && state.imports_clock).then(local_time);
         state.events.elapsed = Some(state.events.started.elapsed().as_secs_f64());
     }
 
@@ -111,6 +114,7 @@ impl State {
             presentation,
             facts,
             files,
+            storage,
             pending,
             writes: _,
             grants: _,
@@ -142,6 +146,7 @@ impl State {
             inventory,
             events: _,
             touch,
+            imports_clock: _,
             clock: _,
             packet_link,
         } = transaction;
@@ -164,6 +169,7 @@ impl State {
         self.player_state.accept_reads(player_state);
         self.facts.accept_reads(facts);
         self.files.accept(files);
+        self.storage.accept(storage);
         // Drawing owns both tokens and staging, and must reconcile current actor lifetimes.
         self.render.accept(render);
         if !current_frame && let Some(screens) = &mut pending_screens {
@@ -242,6 +248,7 @@ fn commit_event_outputs(state: &mut State, drawing_committed: bool) {
     state.controls.commit();
     state.touch.commit();
     state.files.commit();
+    state.storage.commit();
     state.packet_link.commit();
     state.inventory.commit();
     state.environment.commit();
@@ -253,6 +260,6 @@ fn commit_event_outputs(state: &mut State, drawing_committed: bool) {
         .take()
         .and_then(player_mod::ScreenTransaction::commit)
     {
-        state.screens = screens;
+        state.screens = Arc::new(screens);
     }
 }

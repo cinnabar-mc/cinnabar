@@ -22,6 +22,8 @@ pub(in crate::menu) struct MenuTextFields {
     pub(in crate::menu) friend_query: ChatEditor,
     pub(in crate::menu) settings_query: ChatEditor,
     pub(in crate::menu) storage_query: ChatEditor,
+    /// The number typed into whichever slider readout is open.
+    pub(in crate::menu) setting_value: ChatEditor,
     /// Command macro command boxes; edits write through to persisted settings.
     pub(in crate::menu) macro_commands:
         [ChatEditor; launcher::menu::settings_options::COMMAND_MACRO_COUNT],
@@ -36,9 +38,10 @@ pub(in crate::menu) fn field_editor(field: MenuField) -> ChatEditor {
 /// A field's byte budget; world fields allow their vanilla character limits in any script.
 fn max_bytes(field: MenuField) -> usize {
     match field {
-        MenuField::FriendQuery | MenuField::SettingsQuery | MenuField::StorageQuery => {
-            ui::MAX_CHAT_INPUT_BYTES
-        }
+        MenuField::FriendQuery
+        | MenuField::SettingsQuery
+        | MenuField::StorageQuery
+        | MenuField::WebsiteCode => ui::MAX_CHAT_INPUT_BYTES,
         MenuField::RealmCode => MAX_SERVER_ADDRESS_BYTES,
         MenuField::TouchLayoutCode => {
             launcher::menu::settings_options::touch_layout::MAX_TOUCH_CODE_BYTES
@@ -51,6 +54,7 @@ fn max_bytes(field: MenuField) -> usize {
         MenuField::WorldOption(_) => i32::MAX.to_string().len(),
         MenuField::SkinName => launcher::dressing_room::MAX_SKIN_NAME_BYTES,
         MenuField::MacroCommand(_) => ui::MAX_CHAT_INPUT_BYTES,
+        MenuField::SettingValue(_) => launcher::menu::settings_options::sliders::MAX_TYPED_BYTES,
     }
 }
 
@@ -61,6 +65,7 @@ impl super::MenuRuntime {
             MenuField::FriendQuery => &self.text.friend_query,
             MenuField::SettingsQuery => &self.text.settings_query,
             MenuField::StorageQuery => &self.text.storage_query,
+            MenuField::WebsiteCode => &self.account.website_link.code,
             MenuField::RealmCode => &self.catalog.realm_membership.code,
             MenuField::TouchLayoutCode => &self.preferences.touch_layout.code,
             MenuField::Name => &self.text.name,
@@ -71,6 +76,7 @@ impl super::MenuRuntime {
             MenuField::WorldOption(id) => &self.worlds.local_ui.options[&id],
             MenuField::SkinName => &self.text.skin_name,
             MenuField::MacroCommand(slot) => &self.text.macro_commands[slot],
+            MenuField::SettingValue(_) => &self.text.setting_value,
         }
     }
 
@@ -80,6 +86,7 @@ impl super::MenuRuntime {
             MenuField::FriendQuery => &mut self.text.friend_query,
             MenuField::SettingsQuery => &mut self.text.settings_query,
             MenuField::StorageQuery => &mut self.text.storage_query,
+            MenuField::WebsiteCode => &mut self.account.website_link.code,
             MenuField::RealmCode => &mut self.catalog.realm_membership.code,
             MenuField::TouchLayoutCode => {
                 self.preferences.touch_layout.error = None;
@@ -98,6 +105,7 @@ impl super::MenuRuntime {
                 .expect("numeric world option"),
             MenuField::SkinName => &mut self.text.skin_name,
             MenuField::MacroCommand(slot) => &mut self.text.macro_commands[slot],
+            MenuField::SettingValue(_) => &mut self.text.setting_value,
         }
     }
 

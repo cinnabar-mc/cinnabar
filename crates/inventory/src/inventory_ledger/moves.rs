@@ -40,7 +40,6 @@ impl PlayerInventoryLedger {
         }
         let generation = self.gesture_preflight(false)?;
         let (source, destination) = (Cell::Inventory(slot), Cell::Offhand);
-        self.check_surfaces([source, destination])?;
         let from = self.movable(source)?;
         let to = self.movable(destination)?;
         if let Some(from) = &from
@@ -88,7 +87,6 @@ impl PlayerInventoryLedger {
             DropSource::Cursor => Cell::Cursor,
         };
         let personal_generation = self.gesture_preflight(!matches!(cell, Cell::Storage(_)))?;
-        self.check_surfaces([cell])?;
         let held = match cell {
             Cell::Cursor => self.named(self.view().get(Cell::Cursor).cloned())?,
             cell => self.movable(cell)?,
@@ -113,7 +111,6 @@ impl PlayerInventoryLedger {
                 amount: u16::from(amount),
                 source_id: id,
             },
-            requires_distinct_stack_ids: false,
             registry_bound_merge: false,
         };
         self.submit_built(built, personal_generation)
@@ -165,7 +162,6 @@ impl PlayerInventoryLedger {
                 }
                 Err(error)
             })?;
-        self.check_surfaces([source, destination])?;
         let from = self.movable(source)?;
         let to = self.movable(destination)?;
         let identity = self.window_address();
@@ -287,7 +283,6 @@ impl PlayerInventoryLedger {
         };
         let personal_generation =
             self.gesture_preflight(world_drop.is_none() && !matches!(cell, Cell::Storage(_)))?;
-        self.check_surfaces([cell])?;
         let held = match cell {
             Cell::Cursor => self.named(self.view().get(Cell::Cursor).cloned())?,
             cell if world_drop.is_some() => {
@@ -315,7 +310,6 @@ impl PlayerInventoryLedger {
                 source_id: id,
             }],
             personal_generation,
-            requires_distinct_stack_ids: false,
             registry_bound_merge: false,
         };
         self.submit_request(submission, world_drop)
@@ -346,7 +340,6 @@ impl PlayerInventoryLedger {
             actions: vec![built.action],
             groups: vec![built.group],
             personal_generation,
-            requires_distinct_stack_ids: built.requires_distinct_stack_ids,
             registry_bound_merge: built.registry_bound_merge,
         })
     }

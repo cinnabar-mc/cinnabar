@@ -3,12 +3,18 @@
 package bridgecontract
 
 const (
-	// MaxFrameLen: Largest session frame payload in bytes.
+	// MaxFrameLen: Largest session frame payload the core accepts, in bytes.
 	MaxFrameLen = 67108864
+	// MaxCoreFrameLen: Largest session frame payload the core sends: a kind byte and one whole upstream batch.
+	MaxCoreFrameLen = 268435457
 	// MaxControlFrameLen: Largest control request or response payload in bytes.
 	MaxControlFrameLen = 65536
 	// MaxPingTargets: Most server addresses admitted in one ping request.
 	MaxPingTargets = 64
+	// MaxServerAvatarURLBytes: Largest resolved server avatar URL in bytes.
+	MaxServerAvatarURLBytes = 2048
+	// PingResponseMaxFrameLen: Response budget for a full ping batch with JSON-escaped avatar URLs.
+	PingResponseMaxFrameLen = 1048576
 	// SessionKindConnect: Client session setup carrying JSON login data.
 	SessionKindConnect = 1
 	// SessionKindBatch: A batch of length-prefixed packets in either direction.
@@ -179,6 +185,8 @@ const (
 	MethodCinnabarAPI = "cinnabar_api.v1"
 	// MethodCinnabarPlayers: Control method for nearby Cinnabar emotes and cosmetics.
 	MethodCinnabarPlayers = "cinnabar_players.v1"
+	// MethodCinnabarLink: Redeem a website code through the current verified game connection.
+	MethodCinnabarLink = "cinnabar_link.v1"
 	// MethodCinnabarMods: Control method for the authenticated marketplace library.
 	MethodCinnabarMods = "cinnabar_mods.v1"
 	// CinnabarModsMaxEntries: Maximum marketplace library selections; checked against the pinned API schema.
@@ -283,6 +291,8 @@ const (
 	GameModeAdventure = "adventure"
 	// BackendBds: Local-world host identity, including the marker retained for older saved worlds. Bds.
 	BackendBds = "bds"
+	// BackendUnastar: Local-world host identity, including the marker retained for older saved worlds. Unastar.
+	BackendUnastar = "unastar"
 	// BackendLegacyDragonfly: Local-world host identity, including the marker retained for older saved worlds. LegacyDragonfly.
 	BackendLegacyDragonfly = "dragonfly"
 	// WorldStateIdle: Lifecycle of the open local world. Idle.
@@ -370,6 +380,38 @@ const (
 	// ConnectStageConnecting: Join progress stage reported by the core. Connecting.
 	ConnectStageConnecting = "connecting"
 )
+
+// PackExperiment: One experiment as declared by the server's pack stack.
+type PackExperiment struct {
+	// Name: Experiment name, including unknown names.
+	Name string `json:"name"`
+	// Enabled: Current state of the toggle.
+	Enabled bool `json:"enabled"`
+}
+
+// PackMetadata: Pack negotiation for one session, independent of archive selection and StartGame settings.
+type PackMetadata struct {
+	// OfferRequired: Whether the offer required acquisition.
+	OfferRequired bool `json:"offer_required"`
+	// HasAddOnPacks: The offer declares add-ons.
+	HasAddOnPacks bool `json:"has_add_on_packs"`
+	// HasScripts: The offer declares scripts. This grants no permission to run them.
+	HasScripts bool `json:"has_scripts"`
+	// ForceDisableVibrantVisuals: The server requests that Vibrant Visuals be disabled.
+	ForceDisableVibrantVisuals bool `json:"force_disable_vibrant_visuals"`
+	// WorldTemplateUUID: Template identifier from the offer.
+	WorldTemplateUUID string `json:"world_template_uuid"`
+	// WorldTemplateVersion: Template version from the offer.
+	WorldTemplateVersion string `json:"world_template_version"`
+	// BaseGameVersion: Base game version for pack loading.
+	BaseGameVersion string `json:"base_game_version"`
+	// Experiments: Stack toggles in packet order, including duplicates and disabled entries.
+	Experiments []PackExperiment `json:"experiments"`
+	// ExperimentsPreviouslyToggled: Experiment history supplied with the stack.
+	ExperimentsPreviouslyToggled bool `json:"experiments_previously_toggled"`
+	// EditorPackTypes: Requested built-in editor packs.
+	EditorPackTypes uint8 `json:"editor_pack_types"`
+}
 
 // CinnabarCosmeticSlot: One namespaced cosmetic item in a supported slot.
 type CinnabarCosmeticSlot struct {

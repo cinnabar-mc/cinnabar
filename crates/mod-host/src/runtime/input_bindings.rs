@@ -272,7 +272,7 @@ mod tests {
             state.read_bindings(Some(1), 0, 1).unwrap().unwrap(),
             Some(bindings())
         );
-        for _ in 3..super::super::MAX_IMPORT_WRITES {
+        for _ in 3..mod_api::MAX_IMPORT_WRITES {
             state.read_controls().unwrap().unwrap();
         }
         assert!(state.read_bindings(Some(2), 0, 1).is_err());

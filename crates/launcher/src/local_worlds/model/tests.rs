@@ -156,7 +156,10 @@ fn create_lists_the_world_then_launches_it_through_every_stage() {
         menu.apply(Event::Status(status(WorldState::Running, "fresh")))
             .is_empty()
     );
+    assert!(menu.view().busy);
+    assert!(menu.update(Input::Play).is_empty());
     assert_eq!(menu.take_ready().as_deref(), Some("fresh"));
+    assert!(!menu.busy());
     assert!(menu.take_ready().is_none());
     assert_eq!((menu.screen(), menu.progress()), (Screen::List, None));
 }
@@ -315,6 +318,29 @@ fn back_while_opening_closes_and_ignores_late_status() {
 }
 
 #[test]
+fn cancelled_open_ignores_a_late_eula_request() {
+    let mut menu = loaded(&["a"]);
+    menu.update(Input::Play);
+    assert_eq!(menu.update(Input::Back), vec![Effect::Close]);
+    assert!(menu.apply(Event::EulaRequired("id0".into())).is_empty());
+    assert_eq!(menu.screen(), Screen::List);
+    assert!(menu.update(Input::AcceptEula).is_empty());
+}
+
+#[test]
+fn cancelled_open_cannot_prompt_for_another_world() {
+    let mut menu = loaded(&["a", "b"]);
+    menu.update(Input::Play);
+    menu.update(Input::Back);
+    menu.update(Input::Select(1));
+    menu.update(Input::Play);
+    menu.apply(Event::EulaRequired("id0".into()));
+    assert_eq!(menu.screen(), Screen::Opening);
+    menu.apply(Event::Status(status(WorldState::Running, "id1")));
+    assert_eq!(menu.take_ready().as_deref(), Some("id1"));
+}
+
+#[test]
 fn status_for_another_world_is_ignored() {
     let mut menu = loaded(&["a", "b"]);
     menu.update(Input::Play);
@@ -341,12 +367,11 @@ fn request_failure_surfaces_message_and_unblocks() {
     assert!(!menu.busy());
 }
 
-fn with_reason(reason: UnavailableReason) -> WorldStatus {
-    let mut status = status(WorldState::Idle, "");
-    status.world_id = None;
-    status.backend_unavailable_reason = Some(reason);
-    status.setup = Some(setup(SetupState::Unsupported));
-    status
+fn with_reason(reason: UnavailableReason) -> BdsStatus {
+    BdsStatus {
+        setup: Some(setup(SetupState::Unsupported)),
+        unavailable: Some(reason),
+    }
 }
 
 fn docker_menu(reason: UnavailableReason, names: &[&str]) -> WorldsMenu {
@@ -363,8 +388,10 @@ fn prompt(kind: PromptKind, blocking: PromptFor) -> Option<Prompt> {
 #[test]
 fn prefs_are_polled_until_docker_detection_settles() {
     let mut menu = loaded(&["a"]);
-    let mut checking = status(WorldState::Idle, "");
-    checking.setup = Some(setup(SetupState::CheckingRuntime));
+    let checking = BdsStatus {
+        setup: Some(setup(SetupState::CheckingRuntime)),
+        ..Default::default()
+    };
     assert_eq!(
         menu.apply(Event::Prefs(Prefs::default(), checking)),
         vec![Effect::PollPrefs]
@@ -383,7 +410,7 @@ fn prefs_are_polled_until_docker_detection_settles() {
 #[test]
 fn no_backend_reason_never_shows_the_docker_modal() {
     let mut menu = loaded(&["a"]);
-    menu.apply(Event::Prefs(Prefs::default(), status(WorldState::Idle, "")));
+    menu.apply(Event::Prefs(Prefs::default(), BdsStatus::default()));
     menu.update(Input::BeginCreate);
     assert_eq!(menu.screen(), Screen::Create);
     assert_eq!(menu.create_form().generator, Generator::Normal);
@@ -431,7 +458,7 @@ fn missing_docker_prompt_links_retries_and_preserves_the_form() {
             menu.update(Input::Prompt(PromptButton::Retry)),
             vec![REDETECT]
         );
-        let effects = menu.apply(Event::Prefs(Prefs::default(), status(WorldState::Idle, "")));
+        let effects = menu.apply(Event::Prefs(Prefs::default(), BdsStatus::default()));
         let [Effect::Create(spec)] = effects.as_slice() else {
             panic!("an installed Docker must continue the create: {effects:?}");
         };
@@ -452,7 +479,7 @@ fn a_stale_docker_verdict_is_probed_again_before_the_modal() {
         menu.prompt(),
         prompt(PromptKind::Checking, PromptFor::CreateBds)
     );
-    let effects = menu.apply(Event::Prefs(Prefs::default(), status(WorldState::Idle, "")));
+    let effects = menu.apply(Event::Prefs(Prefs::default(), BdsStatus::default()));
     assert!(
         matches!(effects.as_slice(), [Effect::Create(_)]),
         "{effects:?}"
@@ -469,7 +496,7 @@ fn cancelling_the_docker_probe_drops_the_action() {
     assert!(menu.update(Input::Prompt(PromptButton::Retry)).is_empty());
     menu.update(Input::Prompt(PromptButton::Cancel));
     assert_eq!(menu.screen(), Screen::Create);
-    let idle = status(WorldState::Idle, "");
+    let idle = BdsStatus::default();
     assert!(
         menu.apply(Event::Prefs(Prefs::default(), idle.clone()))
             .is_empty()
@@ -514,9 +541,53 @@ fn retry_redetects_and_continues_once_docker_is_up() {
         prompt(PromptKind::DockerNotRunning, PromptFor::CreateBds)
     );
     menu.update(Input::Prompt(PromptButton::Retry));
-    menu.apply(Event::Prefs(Prefs::default(), status(WorldState::Idle, "")));
+    menu.apply(Event::Prefs(Prefs::default(), BdsStatus::default()));
     assert_eq!(menu.screen(), Screen::Create);
     assert!(menu.busy());
+}
+
+#[test]
+fn server_choice_is_per_world_even_without_docker() {
+    let mut menu = docker_menu(UnavailableReason::DockerNotRunning, &["BDS"]);
+    menu.worlds[0].backend = Backend::Bds;
+    assert!(!menu.bds_can_run());
+    menu.update(Input::BeginCreate);
+    assert_eq!(menu.screen(), Screen::Create);
+    menu.update(Input::SetBackend(Backend::LegacyDragonfly));
+    assert_eq!(menu.create_form().backend, Backend::Bds);
+    submit_against(&mut menu, UnavailableReason::DockerNotRunning);
+    menu.update(Input::Back);
+    menu.update(Input::SetBackend(Backend::Unastar));
+    assert!(!menu.bds_can_run());
+    let effects = menu.update(Input::SubmitCreate);
+    let [Effect::Create(spec)] = effects.as_slice() else {
+        panic!("expected create, got {effects:?}");
+    };
+    assert_eq!(spec.backend, Some(Backend::Unastar));
+    let mut created = world("rust", &spec.name);
+    created.backend = spec.backend.unwrap();
+    let open = vec![Effect::Open(created.id.clone())];
+    assert_eq!(menu.apply(Event::Created(created)), open);
+    let mut failed = status(WorldState::Failed, "rust");
+    failed.backend = Some(Backend::Unastar);
+    failed.error = Some("Missing server".into());
+    assert_eq!(menu.apply(Event::Status(failed)), vec![Effect::Close]);
+    assert_eq!(menu.screen(), Screen::Error);
+    assert_eq!(menu.error(), Some("Missing server"));
+    menu.update(Input::Back);
+    assert_eq!(menu.update(Input::Play), open);
+    menu.update(Input::Back);
+    menu.update(Input::BeginEdit(0));
+    menu.update(Input::SetBackend(Backend::Bds));
+    assert!(!menu.view().export_available());
+    assert!(menu.update(Input::Export).is_empty());
+    assert_eq!(menu.update(Input::PlayFromEdit), open);
+    menu.update(Input::Back);
+    menu.update(Input::BeginCreate);
+    assert_eq!(menu.create_form().backend, Backend::Bds);
+    menu.update(Input::Back);
+    menu.update(Input::Select(1));
+    assert_eq!(menu.update(Input::Play), vec![REDETECT]);
 }
 
 #[test]
@@ -541,7 +612,7 @@ fn playing_a_dragonfly_world_skips_the_modal_but_a_bds_world_needs_docker() {
     );
     menu.update(Input::Prompt(PromptButton::Retry));
     assert_eq!(
-        menu.apply(Event::Prefs(Prefs::default(), status(WorldState::Idle, ""))),
+        menu.apply(Event::Prefs(Prefs::default(), BdsStatus::default())),
         vec![Effect::Open("id0".to_owned())]
     );
 }
@@ -553,9 +624,9 @@ fn docker_stopping_mid_open_offers_retry() {
     bds.backend = Backend::Bds;
     menu.apply(Event::Listed(vec![bds]));
     menu.update(Input::Play);
-    let mut failed = with_reason(UnavailableReason::DockerNotRunning);
-    failed.state = WorldState::Failed;
-    failed.world_id = Some("id0".to_owned());
+    let mut failed = status(WorldState::Failed, "id0");
+    failed.setup = Some(setup(SetupState::Unsupported));
+    failed.backend_unavailable_reason = Some(UnavailableReason::DockerNotRunning);
     failed.error = Some("Docker is not running".to_owned());
     assert_eq!(menu.apply(Event::Status(failed)), vec![Effect::Close]);
     assert_eq!(
@@ -568,13 +639,13 @@ fn docker_stopping_mid_open_offers_retry() {
 fn eula_required_prompts_then_reopens_the_same_world_after_acceptance() {
     let mut menu = loaded(&["a"]);
     menu.update(Input::Play);
-    assert!(menu.apply(Event::EulaRequired).is_empty());
+    assert!(menu.apply(Event::EulaRequired("id0".into())).is_empty());
     assert_eq!(menu.screen(), Screen::Eula);
     assert!(menu.update(Input::Back).is_empty());
     assert_eq!(menu.screen(), Screen::List);
 
     menu.update(Input::Play);
-    menu.apply(Event::EulaRequired);
+    menu.apply(Event::EulaRequired("id0".into()));
     assert_eq!(
         menu.update(Input::OpenEulaLink),
         vec![Effect::OpenUrl(EULA_URL)]
@@ -599,8 +670,10 @@ fn accept_eula_outside_the_eula_screen_does_nothing() {
 fn create_defaults_to_bds_and_normal_independent_of_bds_availability() {
     for state in [SetupState::Ready, SetupState::Unsupported] {
         let mut menu = loaded(&[]);
-        let mut idle = status(WorldState::Idle, "");
-        idle.setup = Some(setup(state));
+        let idle = BdsStatus {
+            setup: Some(setup(state)),
+            ..Default::default()
+        };
         menu.apply(Event::Prefs(Prefs::default(), idle));
         menu.update(Input::BeginCreate);
         assert_eq!(menu.create_form().generator, Generator::Normal);
@@ -745,7 +818,7 @@ fn review_preferences_reply_cannot_unlock_a_pending_creation() {
         menu.update(Input::SubmitCreate).as_slice(),
         [Effect::Create(_)]
     ));
-    menu.apply(Event::Prefs(Prefs::default(), status(WorldState::Idle, "")));
+    menu.apply(Event::Prefs(Prefs::default(), BdsStatus::default()));
     assert!(menu.busy());
     assert!(menu.update(Input::SubmitCreate).is_empty());
 }
@@ -1117,3 +1190,5 @@ fn world_options_toggles_drop_invalid_text_in_gated_fields() {
 }
 
 mod packs;
+mod refresh;
+mod unastar;

@@ -3,9 +3,10 @@ package proxy
 import (
 	"context"
 	"crypto/ecdsa"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -122,10 +123,45 @@ func dialLoopbackAccount(
 
 // localHopDialer confines a local retry's or a LAN host's offline identity to its original address.
 func localHopDialer(target *resolvedUpstreamTarget, address string, dialer minecraft.Dialer, account oauth2.TokenSource) minecraft.Dialer {
-	if (target.keylessFallback || target.hostOffline || target.lanFallback) && !strings.EqualFold(address, target.address) && dialer.TokenSource == nil && account != nil {
+	if (target.keylessFallback || target.hostOffline || target.lanFallback) && !target.matchesAddress(address) && dialer.TokenSource == nil && account != nil {
 		dialer.TokenSource = account
 		dialer.IdentityData = login.IdentityData{}
 	}
+	if dialer.TokenSource != nil {
+		target.signedIn.apply(&dialer.ClientData)
+	}
 	target.loginTokens, _ = dialer.TokenSource.(service.TokenSource)
 	return dialer
+}
+
+// signedInClaims are the IDs a login with an account claims as retail does. An offline login keeps the saved
+// ones: its SelfSignedId, which keys the player's save, derives from them.
+type signedInClaims struct {
+	deviceID       login.DeviceID // empty keeps the saved ID
+	clientRandomID int64          // zero keeps the saved ID
+}
+
+// apply claims the IDs in data, with the empty SelfSignedId of a signed-in retail client.
+func (claims signedInClaims) apply(data *login.ClientData) {
+	if claims.deviceID != "" {
+		data.DeviceID = claims.deviceID
+		sortClaims(data, "DeviceId")
+	}
+	if claims.clientRandomID != 0 {
+		data.ClientRandomID = claims.clientRandomID
+		sortClaims(data, "ClientRandomId")
+	}
+	clearSelfSignedID(data)
+}
+
+// clearSelfSignedID sends an empty SelfSignedId.
+// The dialer derives a value for an empty field, so the claim is overridden instead.
+func clearSelfSignedID(data *login.ClientData) {
+	extra := maps.Clone(data.ExtraData)
+	if extra == nil {
+		extra = make(map[string]json.RawMessage, 1)
+	}
+	extra["SelfSignedId"] = json.RawMessage(`""`)
+	data.ExtraData = extra
+	sortClaims(data, "SelfSignedId")
 }

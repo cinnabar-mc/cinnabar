@@ -23,6 +23,13 @@ State lookup uses an index built when the collision registry loads.
 | Stairs | Use the stair yaw encoding and strict side-hit midpoint. Resolve the placed corner and changed horizontal stair neighbors together. |
 | Loom and glazed terracotta | Use their individual four-way direction tables. |
 | Dispensers and pistons | Nearby placements above/below the player use strict body bounds; other placements use the yaw table and the type's rotation offset. Reset dispenser triggering. |
+| Droppers | Like dispensers. |
+| Fence gates, chests, furnaces, smokers, shelves, carved pumpkins, lecterns, stonecutters and golem statues | Turn to face the player: cardinal direction from yaw minus 180 degrees. |
+| Anvils | Stand across the view: cardinal direction from yaw minus 90 degrees. |
+| Lightning rods | Point along the clicked face. |
+| End rods | Top and bottom clicks use the clicked face, side clicks its opposite. Against another rod on the same axis they point the opposite way to it. |
+| Leaves | Set the persistent bit. |
+| Seeds | Stacks with no block or with their declared crop require a valid planting face and support, with air on every layer of the adjacent cell. A refused planting leaves the cell and stack unchanged. A different held block keeps its own placement rules. |
 | Doors | Resolve lower and upper cells together, with the door rotation and upper-half hinge. Require two air cells and floor support. Hinge neighbors are limited to known air, stone and doors. |
 | Levers | Wall clicks choose the attachment direction; floor/ceiling clicks choose the axis by yaw. Preserve the open bit. |
 | Ordinary signs | Top clicks select the matching standing sign and one of 16 rotations. Side clicks select the matching wall sign and clicked face. |
@@ -41,11 +48,14 @@ Unknown support shapes defer attachment placement rather than selecting a later 
 
 ## Incomplete parity
 
-Directional types outside the explicit table, including droppers, observers, barrels and furnaces,
-remain server-confirmed until their per-type callbacks and rotation offsets are established.
+Directional types outside the explicit table, including observers, barrels, grindstones and
+campfires, remain server-confirmed until their per-type rules are established. A placed gate
+leaves the lowered shape beside walls to the server's update.
 Beds need verified support traits and local block-entity visual publication. Walls need their
 above-block collision rules; rails and redstone dust need complete connection and neighbor rules.
 Flowers and other substrate-sensitive plants need complete substrate membership.
+Seeds that allow any solid surface use known full attachment support for unlisted blocks.
+Unresolved support faces wait for the server.
 
 Existing vine/multiface masks, wet attachments, special support shapes, unknown door-hinge
 neighbors, snow covering plants, hanging signs, and unrecognized state keys also defer.

@@ -36,6 +36,7 @@ mod presence_targets;
 mod reconnect;
 mod renderer;
 mod replays;
+mod restart;
 mod saved_servers;
 pub mod screen_focus;
 #[cfg(test)]
@@ -56,6 +57,7 @@ mod sign_in_fixture;
 mod touch_layout;
 pub mod video_settings;
 mod view;
+mod website_link;
 mod worlds_tab;
 mod xbox_presence;
 
@@ -97,6 +99,7 @@ use launcher::menu::DEFAULT_PORT;
 
 use launcher::menu::split_address;
 
+use launcher::menu::server_list::{ServerGroup, ServerRows};
 use launcher::menu::{MenuAction, MenuDialog, MenuField, MenuScreen};
 
 #[derive(Debug, Resource)]
@@ -128,6 +131,7 @@ struct MenuCatalog {
     saves: ServerWriter,
     featured: MenuList<MenuServerCard>,
     ping_targets: account_control::PingTargets,
+    avatars: catalog_art::SavedAvatars,
     realms: MenuList<MenuRealmCard>,
     friends: MenuList<MenuFriendCard>,
     lan_worlds: MenuList<MenuLanCard>,
@@ -138,6 +142,16 @@ struct MenuCatalog {
     feeds: MenuFeeds,
     realm_membership: realm_membership::RealmUi,
     realm_leave: realm_leave::RealmLeaveUi,
+}
+
+impl MenuCatalog {
+    fn server_rows(&self) -> ServerRows<'_> {
+        ServerRows {
+            saved: &self.servers,
+            catalog: &self.featured,
+            feeds: &self.feeds,
+        }
+    }
 }
 
 /// The current or requested session and the prompts it raises.
@@ -175,6 +189,8 @@ struct MenuPreferences {
     settings_apply: bool,
     /// Stored choices beneath session-only overrides, restored before saving preferences.
     session_overrides: Vec<launcher::menu::settings_options::OptionPreference>,
+    /// The last reset, until the player answers its offer to undo or leaves Settings.
+    undo: Option<settings_options::UndoableReset>,
     /// A developer controller is driving: hotkey toggles stay in memory.
     transient_toggles: bool,
     touch_layout: touch_layout::TouchLayoutMenu,
@@ -301,7 +317,7 @@ impl MenuRuntime {
     pub fn set_visible(&mut self, visible: bool) {
         if !visible {
             self.clear_shader_preview();
-            self.apply_global_resources_on_leave();
+            self.leave_settings_page();
         }
         self.nav.visible = visible;
         if !visible {
@@ -471,7 +487,7 @@ impl MenuRuntime {
             && matches!(
                 action,
                 MenuAction::PlaySaved(_)
-                    | MenuAction::PlayFeatured(_)
+                    | MenuAction::PlayCatalog(_)
                     | MenuAction::PlayRealm(_)
                     | MenuAction::PlayFriend(_)
                     | MenuAction::PlayLocalWorld(_)
@@ -490,7 +506,7 @@ impl MenuRuntime {
         }
         match action.text_field() {
             Some(field) => self.focus_field(field),
-            None => self.text.field = None,
+            None => self.leave_field(),
         }
         self.nav.pressed = Some(action);
         self.message = None;
@@ -590,11 +606,7 @@ impl MenuRuntime {
                     self.request_connect(address);
                 }
             }
-            MenuAction::PlayFeatured(index) => {
-                if let Some(server) = self.catalog.featured.get(index) {
-                    self.request_featured_connect(server.address.clone());
-                }
-            }
+            MenuAction::PlayCatalog(row) => self.request_catalog_connect(row),
             MenuAction::RealmMembership(action) => self.activate_realm_membership(action),
             MenuAction::LeaveRealmDialog(_) | MenuAction::ConfirmLeaveRealm(_) => {
                 self.activate_realm_leave(action)
@@ -616,15 +628,14 @@ impl MenuRuntime {
                     }
                 }
             }
-            MenuAction::ToggleCatalogPin(index) => {
-                if let Some(server) = self.catalog.featured.get(index) {
+            MenuAction::ToggleServerPin(row) => {
+                if let Some(server) = self.catalog.server_rows().catalog_server(row) {
                     std::sync::Arc::make_mut(&mut self.preferences.settings_options)
                         .toggle_catalog_pin(&server.address);
                     self.preferences.settings_dirty = true;
-                }
-            }
-            MenuAction::ToggleFavorite(index) => {
-                if let Some(server) = self.catalog.servers.get_mut(index) {
+                } else if row.group == ServerGroup::Saved
+                    && let Some(server) = self.catalog.servers.get_mut(row.index)
+                {
                     server.favorite = !server.favorite;
                     self.message = Some(if server.favorite {
                         format!("{} added to Favorites.", server.name)
@@ -654,7 +665,11 @@ impl MenuRuntime {
             MenuAction::ConfirmRemoveSaved(index) => {
                 if index < self.catalog.servers.len() {
                     let removed = self.catalog.servers.remove(index);
-                    self.catalog.feeds.selected_saved = None;
+                    // Later rows moved up, so a saved pick would name another server.
+                    self.catalog
+                        .feeds
+                        .selected_server
+                        .take_if(|row| row.group == ServerGroup::Saved);
                     self.save_servers();
                     self.message = Some(format!("Removed {}.", removed.name));
                 }
@@ -731,6 +746,7 @@ impl MenuRuntime {
             MenuAction::SettingsStorage(action) => self.activate_storage(action),
             MenuAction::SettingsSupport(action) => self.activate_support(action),
             MenuAction::SettingsTransfer(action) => self.activate_settings_transfer(action),
+            MenuAction::SettingsRestart(action) => self.activate_restart(action),
             MenuAction::SettingsSection(section) => self.activate_settings_section(section),
             MenuAction::SettingsSearchSection(section) => {
                 self.focus_pointer(MenuAction::SettingsSection(section));
@@ -747,18 +763,19 @@ impl MenuRuntime {
             | MenuAction::ClearSettingsSearch
             | MenuAction::SettingsFullscreen(_)
             | MenuAction::SettingsOption(..)
+            | MenuAction::SettingsValue(_)
             | MenuAction::SettingsVideoPreset(_)
             | MenuAction::SettingsLanguage(_)
             | MenuAction::SettingsDropdown(_)
             | MenuAction::SettingsResetBindings(_)
             | MenuAction::SettingsResetGroup(_)
             | MenuAction::SettingsConfirmResetGroup(_)
+            | MenuAction::SettingsUndoReset(_)
             | MenuAction::SettingsConfirmResetBindings(_)
             | MenuAction::SettingsKey(_)
             | MenuAction::SettingsResetKey(_)
             | MenuAction::SettingsMacroCommand(_)
             | MenuAction::SettingsResetChat
-            | MenuAction::SettingsAdvancedGraphics
             | MenuAction::TouchLayout(_)
             | MenuAction::EditTouchControls) => self.activate_settings(action),
             MenuAction::Respawn => {
@@ -767,13 +784,24 @@ impl MenuRuntime {
                 }
             }
             MenuAction::SignOut => self.account.sign_out_requested = true,
-            MenuAction::SelectFeatured(index) => self.catalog.feeds.select(index),
-            MenuAction::SelectSaved(index) => self.catalog.feeds.select_saved(index),
+            MenuAction::SelectServer(row) => self.catalog.feeds.select(row),
             MenuAction::ServerDetail(_) => {}
             MenuAction::ServerList(action) => {
                 self.preferences.settings_dirty |=
                     std::sync::Arc::make_mut(&mut self.preferences.settings_options)
                         .apply_server_list(action);
+            }
+            MenuAction::StepServerGroup(group, step) => {
+                let options = &self.preferences.settings_options;
+                let listed = self
+                    .catalog
+                    .server_rows()
+                    .listed_groups(options.server_list());
+                if let Some(action) = step.action(group, &listed) {
+                    self.preferences.settings_dirty |=
+                        std::sync::Arc::make_mut(&mut self.preferences.settings_options)
+                            .apply_server_list(action);
+                }
             }
             MenuAction::SelectRealm(index) => self.catalog.feeds.selected_realm = Some(index),
             MenuAction::GlobalResources(action) => {
@@ -781,7 +809,7 @@ impl MenuRuntime {
             }
             MenuAction::Mods(launcher::mods::Action::ViewUpdates) => {
                 if !self.over_world() {
-                    self.apply_global_resources_on_leave();
+                    self.leave_settings_page();
                     self.preferences.settings.section =
                         launcher::menu::settings_sections::SettingSection::Mods
                             .definition()
@@ -821,17 +849,32 @@ impl MenuRuntime {
         }
     }
 
-    /// Queues a join to `address` for the session controller.
+    /// Queues a destination chosen by the player.
     pub fn request_connect(&mut self, address: String) {
+        self.request_connect_with_trust(address, false);
+    }
+
+    /// Keeps the server's trust requirement across invites and retries.
+    pub(crate) fn request_connect_with_trust(
+        &mut self,
+        address: String,
+        requires_server_trust: bool,
+    ) {
+        let mut intent = JoinIntent {
+            address,
+            auth_cache: None,
+            requires_server_trust,
+            local_world: false,
+        };
         if self.external.is_some() {
-            self.request_external_connect(address);
+            self.request_external_connect(intent);
             return;
         }
         if self.account_change_pending() {
             self.message = Some("Please wait for the account change to finish.".into());
             return;
         }
-        if address.trim().is_empty() {
+        if intent.address.trim().is_empty() {
             self.message = Some("That server has no address.".to_owned());
             return;
         }
@@ -839,14 +882,11 @@ impl MenuRuntime {
         self.remember_session_origin();
         self.stop_catalog();
         self.hold_join_for_sign_in();
-        let auth_cache = self.launcher_auth_cache();
-        self.remember_retry_target(&address, auth_cache.as_deref(), false);
+        intent.auth_cache = self.launcher_auth_cache();
+        self.forget_placement();
+        self.remember_retry_target(&intent);
         self.play.local_world_joined = false;
-        self.play.intents.join = Some(JoinIntent {
-            address,
-            auth_cache,
-            local_world: false,
-        });
+        self.play.intents.join = Some(intent);
         self.play.disconnect_message = None;
         self.show_connecting();
     }
@@ -854,10 +894,10 @@ impl MenuRuntime {
     /// Supplies one authorized test join's private cache without changing the selected account.
     #[cfg(feature = "developer-control")]
     pub fn use_auth_cache_for_pending_join(&mut self, auth_cache: PathBuf) {
-        if let Some(join) = self.play.intents.join.as_mut() {
-            join.auth_cache = Some(auth_cache.clone());
-            let address = join.address.clone();
-            self.remember_retry_target(&address, Some(&auth_cache), false);
+        if let Some(mut join) = self.play.intents.join.take() {
+            join.auth_cache = Some(auth_cache);
+            self.remember_retry_target(&join);
+            self.play.intents.join = Some(join);
         }
     }
 }
@@ -884,6 +924,8 @@ use client_state::{JoinIntent, SessionStatus};
 
 #[cfg(test)]
 mod reconnect_tests;
+#[cfg(test)]
+mod server_directory_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

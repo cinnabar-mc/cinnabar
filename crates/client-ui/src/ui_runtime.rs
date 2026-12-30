@@ -4,6 +4,7 @@ pub mod anvil;
 pub mod bed;
 pub mod book_screen;
 mod boss;
+pub mod cartography;
 pub mod chat_completion;
 pub mod chat_send;
 pub mod credits;
@@ -81,7 +82,8 @@ pub struct SequencedUiEvent {
     pub session_id: u64,
     pub fifo_sequence: u64,
     pub local_millis: u64,
-    /// Ordering metadata only. Timed HUD state stamps exclusively from
+    /// Anchors the non-rewinding HUD presentation clock without enforcing
+    /// packet-order rejection. Timed HUD state still stamps exclusively from
     /// `local_millis`; a populated tick on a timed family is rejected by
     /// `apply` instead of being converted, so the two clocks can never mix.
     pub server_tick: Option<u64>,
@@ -262,16 +264,17 @@ impl UiRuntime {
     }
 
     /// Retains the local player's own MobEquipment echo. Like vanilla, an offhand echo changes
-    /// nothing: the local offhand is only ever read from the inventory ledger.
+    /// nothing: the local offhand is only ever read from the inventory ledger. Whether the
+    /// selection or the retained equipment changed.
     pub fn retain_local_selected_equipment(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         fifo_sequence: u64,
         event: EquipmentEvent,
-    ) {
+    ) -> bool {
         player_runtime
             .inventory
-            .retain_local_selected_equipment(fifo_sequence, event);
+            .retain_local_selected_equipment(fifo_sequence, event)
     }
 
     pub const fn hud(&self) -> &HudStore {
@@ -692,6 +695,7 @@ impl UiRuntime {
         } else {
             self.session.screen.search_focused = false;
             self.session.screen.anvil_focused = false;
+            self.session.screen.cartography_focused = false;
         }
         UiAuthorityTransition {
             consumes_text: false,
@@ -712,6 +716,7 @@ impl UiRuntime {
         self.session.screen.inventory = None;
         self.session.screen.search_focused = false;
         self.session.screen.anvil_focused = false;
+        self.session.screen.cartography_focused = false;
         player_runtime
             .inventory
             .ledger_mut()
@@ -794,7 +799,6 @@ impl UiRuntime {
         session_id: u64,
         fifo_sequence: u64,
         local_millis: u64,
-        server_tick: Option<u64>,
     ) -> Result<(), UiRuntimeError> {
         if session_id != self.session.session_id {
             return Err(UiRuntimeError::WrongSession {
@@ -817,12 +821,6 @@ impl UiRuntime {
                 previous,
                 actual: local_millis,
             });
-        }
-        if let (Some(previous), Some(actual)) = (self.session.last_server_tick, server_tick)
-            && actual != 0
-            && actual < previous
-        {
-            return Err(UiRuntimeError::NonMonotonicServerTick { previous, actual });
         }
         Ok(())
     }

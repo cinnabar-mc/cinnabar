@@ -22,7 +22,11 @@ impl UiPresentationRuntime {
             .gui_models
             .screen_model_drawn
             .load(std::sync::atomic::Ordering::Relaxed);
-        if on_screen || !self.doll_draws_captured_actor(view, true) {
+        if on_screen
+            || !self.doll_draws_captured_actor(view, true)
+            || (view != PreviewView::Hud
+                && self.hud.hud_renderers[0].pair != self.live_pair_bounds())
+        {
             return None;
         }
         // The controls around the doll did not change, so the build's admission still stands.
@@ -45,20 +49,13 @@ impl UiPresentationRuntime {
         let live = &self.gui_models.live_player;
         let controllers = &self.gui_models.player_layers;
         let ui_context = matches!(view, PreviewView::Live { .. });
+        // The HUD uses the actor's UI animation, including equipped models. Standalone dolls
+        // have their own controller context and keep their preview items.
+        let live_hands = ui_context || view == PreviewView::Hud;
+        let hide_hands = live_hands && controllers.visibility.hides_held_items();
         let body_visible = !ui_context || !controllers.visibility.hides_body();
-        let held = if ui_context && controllers.visibility.hides_held_items() {
-            [None, None]
-        } else {
-            held
-        };
-        let skin = self.gui_models.skin.as_ref()?;
-        let [width, height] = skin.dimensions();
-        let icon = IconRef {
-            color_mask: None,
-            page: (self.images.textures.dynamic_start() + super::super::SKIN_PAGE) as u16,
-            uv: [0, 0, width.try_into().ok()?, height.try_into().ok()?],
-            glint: false,
-        };
+        let held = if hide_hands { [None, None] } else { held };
+        let icon = self.skin_icon()?;
         let mut cache = self
             .gui_models
             .doll_model(in_hud)
@@ -89,6 +86,11 @@ impl UiPresentationRuntime {
                          optional: Option<Optional>|
          -> Option<()> {
             let geometry = model.geometry.as_ref()?;
+            let screen = if model.companion {
+                screen * Mat4::from_translation(live.pair?.companion_offset(view)?)
+            } else {
+                screen
+            };
             let posed = |(bone, frame): (usize, &Affine3A)| {
                 if layer
                     .is_some_and(|layer| layer.hidden_bones.binary_search(&(bone as u32)).is_ok())
@@ -122,7 +124,11 @@ impl UiPresentationRuntime {
                     }),
                 icon,
                 icon.color_mask,
-                layer.map_or(live.overlay_color, |layer| layer.overlay),
+                if model.is_pet {
+                    [0.0; 4]
+                } else {
+                    layer.map_or(live.overlay_color, |layer| layer.overlay)
+                },
             )?;
             if let Some(layer) = layer {
                 cache.style_last_layer(start, layer);
@@ -156,6 +162,14 @@ impl UiPresentationRuntime {
                 }
             } else {
                 model(&live.body, icon, &turned, None, None)?;
+                if view == PreviewView::Hud {
+                    // Keep the HUD's full skin and add only controllers with their own geometry.
+                    for draw in &controllers.live {
+                        if let (Some(source), Some(icon)) = (&draw.model, draw.icon) {
+                            model(source, icon, &|_| false, Some(&draw.layer), None)?;
+                        }
+                    }
+                }
             }
         }
 
@@ -241,7 +255,7 @@ impl UiPresentationRuntime {
                 model(source, *icon, &|_| false, Some(layer), None)?;
             }
         }
-        if ui_context && !controllers.visibility.hides_held_items() {
+        if live_hands && !hide_hands {
             for (hand, layers) in self.gui_models.live_equipment.hands.iter().enumerate() {
                 for draw in layers.iter().flatten() {
                     model(
@@ -314,11 +328,13 @@ impl UiPresentationRuntime {
             }
         }
         for (hand, model) in held.iter().enumerate() {
-            if ui_context && self.gui_models.live_equipment.hands[hand].is_some() {
+            if live_hands && self.gui_models.live_equipment.hands[hand].is_some() {
                 continue;
             }
             let Some(model) = model else { continue };
-            let (frame, part) = if ui_context {
+            let (frame, part) = if ui_context
+                || (view == PreviewView::Hud && live.hands[hand].is_some())
+            {
                 let Some(parent) = live.hands[hand] else {
                     continue;
                 };
@@ -386,7 +402,7 @@ impl UiPresentationRuntime {
                 cache.effect(particles.vertices(), Some(particles.indices()), batch)?;
             }
         }
-        cache.finish(admit)
+        cache.finish(None, admit)
     }
 }
 

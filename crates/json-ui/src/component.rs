@@ -33,14 +33,14 @@ pub use slider::{SliderManager, SliderMeta};
 pub use sound::SoundMeta;
 pub use toggle::{ToggleManager, ToggleMeta};
 pub use tooltip::{TooltipMeta, TooltipPopup};
-pub(crate) use tooltip::{holds_trigger, place_popups, popup_visibility};
+pub(crate) use tooltip::{holds_trigger, place_popups, popup_visibility, try_place_popups};
 
 /// What a control's components write into property bags, keyed by layout key.
 /// Binding reads these over the screen's data, as vanilla's bag writes persist
 /// until a controller answers the binding again.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Components {
-    bags: BTreeMap<String, BTreeMap<String, Value>>,
+    pub(crate) bags: BTreeMap<String, BTreeMap<String, Value>>,
     edits: BTreeMap<String, TextEdit>,
     /// The selected edit box or slider box, by control key.
     selected: Option<String>,
@@ -130,6 +130,7 @@ pub(crate) fn write_bag(
     components: &Components,
     key: &str,
     own: &mut BTreeMap<String, crate::predicate::Scalar>,
+    mut on_write: impl FnMut(&str),
 ) {
     use crate::predicate::Scalar;
     // A toggle's component names its grid collection in its bag at creation.
@@ -154,6 +155,7 @@ pub(crate) fn write_bag(
             Value::String(text) => Scalar::Text(text.clone()),
             _ => continue,
         };
+        on_write(name);
         own.insert(name.clone(), scalar);
     }
 }
@@ -177,7 +179,7 @@ pub(crate) fn write_properties(
 pub enum ScreenEvent {
     /// A mapped button event: `id` is the `to_button_id`.
     Button(ButtonEvent),
-    /// A toggle changed (`ToggleChangeEventData`).
+    /// A toggle changed its checked state.
     Toggle {
         name: String,
         key: String,
@@ -242,6 +244,8 @@ pub struct Widget {
     pub toggle_manager: Option<ToggleManager>,
     pub slider_manager: Option<SliderManager>,
     pub sounds: Option<SoundMeta>,
+    /// An enabled control that switches visual states on hover without taking focus.
+    pub hover_without_focus: bool,
     /// A button's `consume_event` (default true).
     pub consume: bool,
     /// `gesture_tracking_button`: the button whose hold turns pointer motion into gesture deltas.
@@ -262,6 +266,7 @@ impl Widget {
             toggle_manager: ToggleManager::read(control),
             slider_manager: SliderManager::read(control),
             sounds: SoundMeta::read(control, matches!(kind, "button" | "toggle" | "dropdown")),
+            hover_without_focus: false,
             consume: crate::widgets::bound_bool(control, "consume_event").unwrap_or(true),
             gesture: text_of(control, "gesture_tracking_button"),
         }

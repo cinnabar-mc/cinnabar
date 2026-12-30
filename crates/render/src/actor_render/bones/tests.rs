@@ -76,7 +76,7 @@ pub(super) fn frame(actors: &[(u64, usize)]) -> ActorRigRenderFrame {
 
 /// Prepares renderer data from an immutable CPU publication.
 pub(super) fn prepare(cache: &mut BoneResidency, frame: &ActorRigRenderFrame) -> BoneFrame {
-    cache.prepare(frame, |_| {}).unwrap()
+    cache.prepare(frame, &[]).unwrap()
 }
 
 /// Applies exactly the planned GPU writes, then checks every endpoint and projected record.
@@ -210,6 +210,7 @@ fn production_builder_reuses_endpoints_while_instance_scalars_advance() {
     }
     let second = builder.build(0.75, None, submissions.clone());
     let uploaded = prepare(&mut cache, &second);
+    assert_eq!(uploaded.shared, [true, true]);
     assert_eq!(uploaded.uploaded_bytes(), 0);
     assert_eq!(uploaded.instances[0].partial_tick, 0.75);
     assert_eq!(uploaded.instances[0].world_from_actor[0][3], 17.0);
@@ -223,6 +224,69 @@ fn production_builder_reuses_endpoints_while_instance_scalars_advance() {
     let uploaded = prepare(&mut cache, &third);
     assert_eq!(uploaded.uploaded_bytes(), 30 * ACTOR_BONE_MATRIX_BYTES);
     apply_and_compare(&cache, &uploaded, &third, &mut gpu);
+}
+
+#[test]
+fn stable_crowd_shares_projections_and_skips_each_unchanged_endpoint() {
+    let mut source = frame(&(1..=150).map(|id| (id, 3)).collect::<Vec<_>>());
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = prepare(&mut cache, &source);
+    apply_and_compare(&cache, &first, &source, &mut gpu);
+    Arc::make_mut(&mut source.instances)[30].world_from_actor[0][3] = 7.0;
+    let moved = prepare(&mut cache, &source);
+    assert_eq!(moved.shared, [true, true]);
+    assert_eq!(moved.uploaded_bytes(), 0);
+    assert!(Arc::ptr_eq(&moved.instances, &source.instances));
+    assert!(Arc::ptr_eq(&moved.manifest, &source.manifest));
+    apply_and_compare(&cache, &moved, &source, &mut gpu);
+
+    source.current_bones = source.current_bones.to_vec().into();
+    let copied = prepare(&mut cache, &source);
+    assert_eq!(copied.shared, [true, false]);
+    assert_eq!(copied.uploaded_bytes(), 0);
+    Arc::make_mut(&mut source.previous_bones)[42][0][2] = -0.0;
+    let changed = prepare(&mut cache, &source);
+    assert_eq!(changed.shared, [false, true]);
+    assert_eq!(changed.previous.as_slice(), std::slice::from_ref(&(42..45)));
+    assert!(changed.current.is_empty());
+    apply_and_compare(&cache, &changed, &source, &mut gpu);
+}
+
+#[test]
+fn shared_endpoints_follow_source_offsets_resets_routes_and_reordered_owners() {
+    let mut source = frame(&[(1, 2), (2, 2), (3, 2), (4, 2)]);
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = prepare(&mut cache, &source);
+    apply_and_compare(&cache, &first, &source, &mut gpu);
+
+    let entries = Arc::make_mut(&mut source.manifest);
+    entries[0].reset_generation += 1;
+    entries[2].route = ActorRigRoute::StaticFallback;
+    let dirty = prepare(&mut cache, &source);
+    assert_eq!(dirty.previous.as_slice(), &[0..2, 4..6]);
+    assert_eq!(dirty.current.as_slice(), &[0..2, 4..6]);
+    apply_and_compare(&cache, &dirty, &source, &mut gpu);
+
+    for (index, base) in [(0, 2), (1, 0)] {
+        Arc::make_mut(&mut source.manifest)[index].current_bone_base = base;
+        Arc::make_mut(&mut source.instances)[index].current_bone_base = base;
+    }
+    let remapped = prepare(&mut cache, &source);
+    assert!(remapped.previous.is_empty());
+    assert_eq!(remapped.current.as_slice(), std::slice::from_ref(&(0..4)));
+    apply_and_compare(&cache, &remapped, &source, &mut gpu);
+    let entries = Arc::make_mut(&mut source.manifest);
+    entries[2].identity.runtime_id = 4;
+    entries[3].identity.runtime_id = 3;
+    let reordered = prepare(&mut cache, &source);
+    assert_eq!(reordered.manifest[2].current_bone_base, 6);
+    apply_and_compare(&cache, &reordered, &source, &mut gpu);
+    let stable = prepare(&mut cache, &source);
+    assert_eq!(stable.shared, [true, true]);
+    assert_eq!(stable.uploaded_bytes(), 0);
+    apply_and_compare(&cache, &stable, &source, &mut gpu);
 }
 
 #[test]
@@ -339,6 +403,30 @@ fn geometry_appends_retain_slots_and_upload_only_newcomers() {
 
 /// Upload order follows arena offsets, never draw or lookup order.
 #[test]
+fn a_moving_crowd_coalesces_endpoints_without_overwriting_quiet_actors() {
+    let mut cache = BoneResidency::default();
+    let mut source = frame(&(1..=30).map(|id| (id, 3)).collect::<Vec<_>>());
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = prepare(&mut cache, &source);
+    apply_and_compare(&cache, &first, &source, &mut gpu);
+    cache.recycle(first.previous, first.current);
+    for (index, bone) in Arc::make_mut(&mut source.current_bones)
+        .iter_mut()
+        .enumerate()
+    {
+        if !(30..33).contains(&index) {
+            bone[0][3] += 1.0;
+        }
+    }
+    let moving = prepare(&mut cache, &source);
+    assert!(moving.previous.is_empty());
+    assert_eq!(moving.current.as_slice(), &[0..30, 33..90]);
+    apply_and_compare(&cache, &moving, &source, &mut gpu);
+    cache.recycle(moving.previous, moving.current);
+    assert_eq!(prepare(&mut cache, &source).uploaded_bytes(), 0);
+}
+
+#[test]
 fn dirty_ranges_are_ordered_and_coalesced_after_reordering() {
     let mut cache = BoneResidency::default();
     let mut gpu = [Vec::new(), Vec::new()];
@@ -405,7 +493,10 @@ fn fragmentation_compacts_without_losing_admitted_actors_or_increasing_capacity(
         sparse.previous_bones.len() * ACTOR_BONE_MATRIX_BYTES * 2
     );
     apply_and_compare(&cache, &prepared, &sparse, &mut gpu);
-    assert_eq!(prepare(&mut cache, &sparse).uploaded_bytes(), 0);
+    let stable = prepare(&mut cache, &sparse);
+    assert_eq!(stable.shared, [true, true]);
+    assert_eq!(stable.uploaded_bytes(), 0);
+    apply_and_compare(&cache, &stable, &sparse, &mut gpu);
 }
 
 #[test]
@@ -423,7 +514,7 @@ fn invalid_or_empty_publication_discards_proof_without_partial_draws() {
             4 => Arc::make_mut(&mut next.manifest)[0].route = ActorRigRoute::NoDraw,
             _ => next = ActorRigRenderFrame::default(),
         }
-        assert!(cache.prepare(&next, |_| {}).is_none());
+        assert!(cache.prepare(&next, &[]).is_none());
         assert!(cache.slots.is_empty());
         assert_eq!(
             prepare(&mut cache, &original).uploaded_bytes(),
@@ -520,4 +611,45 @@ fn interpolated_points_normals_and_motion_history_keep_dense_cpu_contract() {
         assert_eq!(history.bones, reference.bones);
         assert_eq!(source, untouched);
     }
+}
+
+#[test]
+fn transform_only_frames_keep_projected_offsets_and_validate_new_instances() {
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let mut first = frame(&[(1, 2), (2, 3)]);
+    Arc::make_mut(&mut first.manifest)[1].identity.layer = render_model::ACTOR_LAYER_CLOSING_MASK;
+    let prepared = prepare(&mut cache, &first);
+    apply_and_compare(&cache, &prepared, &first, &mut gpu);
+    let mut source = frame(&[(2, 3), (1, 2)]);
+    Arc::make_mut(&mut source.manifest)[0].identity.layer = render_model::ACTOR_LAYER_CLOSING_MASK;
+    let moved = prepare(&mut cache, &source);
+    apply_and_compare(&cache, &moved, &source, &mut gpu);
+    source.frame_generation += 5;
+    Arc::make_mut(&mut source.instances)[0].partial_tick = 0.875;
+    let next = prepare(&mut cache, &source);
+    assert!(Arc::ptr_eq(&next.manifest, &moved.manifest));
+    assert_eq!(next.uploaded_bytes(), 0);
+    assert_eq!(next.instances[0].previous_bone_base, 2);
+    apply_and_compare(&cache, &next, &source, &mut gpu);
+    // A new depth-only raster routes the closing layer even with the same receipt.
+    source.rasters = Arc::from([render_api::render_state::RenderState {
+        write_color: false,
+        ..Default::default()
+    }]);
+    Arc::make_mut(&mut source.instances)[0].material = assets::EntityRenderMaterial::Default as u32;
+    let edited = prepare(&mut cache, &source);
+    assert_ne!(
+        edited.instances[0].material & crate::actor::material::CLOSING_MASK,
+        0
+    );
+    assert!(Arc::ptr_eq(&edited.manifest, &next.manifest));
+    assert_eq!(edited.instances[0].previous_bone_base, 2);
+    let mut broken = source.clone();
+    Arc::make_mut(&mut broken.instances)[0].current_bone_base = 1;
+    assert!(cache.prepare(&broken, &[]).is_none());
+    assert_eq!(
+        prepare(&mut cache, &source).uploaded_bytes(),
+        10 * ACTOR_BONE_MATRIX_BYTES
+    );
 }

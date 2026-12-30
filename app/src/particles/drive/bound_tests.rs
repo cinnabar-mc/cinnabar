@@ -33,7 +33,7 @@ fn packet_effects_are_drawn_at_their_exact_offset_from_a_far_actor() {
 
     let mut system = totem_tests::system();
     system.set_camera(actor);
-    spawn_spawn_packet(
+    route_spawn(
         &mut system,
         &stream,
         &SpawnParticleEffectEvent {
@@ -43,6 +43,7 @@ fn packet_effects_are_drawn_at_their_exact_offset_from_a_far_actor() {
             effect: TOTEM_PARTICLE_EFFECT.into(),
             molang_variables: None,
         },
+        None,
     );
     follow_bound_emitters(&mut system, &stream);
     system.tick(0.025, &EmptyWorld);

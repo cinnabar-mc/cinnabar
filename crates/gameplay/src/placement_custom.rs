@@ -134,5 +134,6 @@ pub(crate) fn predict(
         position,
         block,
         additional: Vec::new(),
+        contained_liquid: None,
     })
 }

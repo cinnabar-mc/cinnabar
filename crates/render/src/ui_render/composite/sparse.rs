@@ -1,0 +1,250 @@
+//! An acquired sRGB output that can also blend the last HUD layer as encoded bytes.
+use super::*;
+use bevy::render::render_resource::PrimitiveTopology;
+
+impl RetainedLayer {
+    /// Shares one upload lifetime between the fallback mask and the direct draw's spans.
+    pub(super) fn upload_tiles(
+        &mut self,
+        tiles: &UiTiles,
+        uploads: &crate::upload_staging::FrameUploads,
+        profile: Option<&super::super::profile::UiProfile>,
+    ) {
+        let size = self.texture.size();
+        let spans = tiles.sparse_spans([size.width, size.height]);
+        self.sparse_instances = spans.as_ref().map(|runs| runs.len() as u32);
+        let bytes = bytemuck::cast_slice(spans.as_deref().unwrap_or_default());
+        let bindings = self.bindings.lock().expect("UI composite bindings lock");
+        let buffer = bindings.tiles();
+        uploads.write_batch(&[
+            (buffer, 0, tiles.bytes()),
+            (buffer, size_of::<UiTiles>() as u64, bytes),
+        ]);
+        self.uploaded = *tiles;
+        if let Some(profile) = profile {
+            profile.record_upload(
+                super::super::profile::UploadKind::Viewport,
+                (size_of::<UiTiles>() + bytes.len()) as u64,
+            );
+        }
+    }
+}
+
+/// Kept only from swap-chain acquisition to the end of this render.
+pub(crate) struct DirectOutput {
+    pub(crate) linear: TextureView,
+    pub(crate) encoded: TextureView,
+    hud: Option<TileDraw>,
+}
+
+struct TileDraw {
+    pipeline: RenderPipeline,
+    binding: BindGroup,
+    instances: u32,
+    spans: Buffer,
+}
+
+/// The screen and projected parts of one accepted immutable batch list.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BatchUse {
+    layer: Option<bool>,
+    pub(crate) projected: bool,
+    pub(crate) needs_depth: bool,
+}
+
+impl BatchUse {
+    /// Projected draws without a depth attachment still need unresolved colour.
+    pub(super) fn new(batches: &[UiRenderBatch]) -> Self {
+        let mut usage = Self {
+            layer: screen_layer(batches),
+            ..default()
+        };
+        for batch in batches.iter().filter(|batch| batch.world_projection != 0) {
+            usage.projected = true;
+            if batch.depth_test != 0 || batch.depth_write != 0 {
+                usage.needs_depth = true;
+                break;
+            }
+        }
+        usage
+    }
+
+    /// Uses the retained plan only while it still describes the GPU's batches.
+    pub(crate) fn current(world: &World) -> Self {
+        let Some(gpu) = world.get_resource::<UiGpu>() else {
+            return default();
+        };
+        if let Some(store) = world.get_resource::<UiLayerStore>()
+            && store.planned.matches(&gpu.batches)
+        {
+            return store.planned.usage;
+        }
+        Self::new(&gpu.batches)
+    }
+}
+
+/// Only leading inverts and one final alpha layer can draw without an intermediate scene.
+fn screen_layer(batches: &[UiRenderBatch]) -> Option<bool> {
+    let mut layered = false;
+    for batch in batches.iter().filter(|batch| batch.world_projection == 0) {
+        if super::super::backdrop::is_backdrop(batch)
+            || batch.filter_group.is_some()
+            || super::super::filter::is_filter_composite(batch)
+        {
+            return None;
+        }
+        if batch.blend_mode == UI_BLEND_INVERT {
+            if layered {
+                return None;
+            }
+        } else {
+            layered = true;
+        }
+    }
+    Some(layered)
+}
+
+/// The hardware blend reads and writes premultiplied gamma values through UNORM.
+fn tile_pipeline(
+    layout: BindGroupLayoutDescriptor,
+    format: TextureFormat,
+) -> RenderPipelineDescriptor {
+    let mut descriptor = composite_pipeline_descriptor(layout);
+    descriptor.label = Some("occupied HUD tiles".into());
+    descriptor.primitive.topology = PrimitiveTopology::TriangleStrip;
+    descriptor.vertex.entry_point = Some("tile_vertex".into());
+    descriptor.vertex.buffers = vec![VertexBufferLayout {
+        array_stride: size_of::<[u8; 4]>() as u64,
+        step_mode: VertexStepMode::Instance,
+        attributes: vec![VertexAttribute {
+            format: VertexFormat::Uint8x4,
+            offset: 0,
+            shader_location: 0,
+        }],
+    }];
+    let fragment = descriptor.fragment.as_mut().unwrap();
+    fragment.entry_point = Some("tile_fragment".into());
+    let target = fragment.targets[0].as_mut().unwrap();
+    target.format = format;
+    target.blend = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+    descriptor
+}
+
+impl DirectOutput {
+    /// Admits a direct scene only when the entire remaining HUD can be presented.
+    pub(crate) fn prepare(
+        world: &World,
+        entity: Entity,
+        output: &TextureView,
+        ui: BatchUse,
+    ) -> Option<Self> {
+        let layer = world.get::<UiLayerTexture>(entity)?;
+        let scaled = world
+            .get::<crate::render_scale::RenderScaleOutput>(entity)
+            .is_some();
+        let native = world
+            .get::<NativeUiTarget>(entity)
+            .is_some_and(NativeUiTarget::is_available);
+        if !layer.direct_output
+            || layer.texture.size() != output.texture().size()
+            || scaled != native
+        {
+            return None;
+        }
+        let instances = if ui.layer? {
+            let retained = world
+                .get_resource::<UiLayerStore>()?
+                .views
+                .get(&entity)?
+                .last()?;
+            if !layer.shares(retained)
+                || !layer
+                    .texture
+                    .usage()
+                    .contains(TextureUsages::TEXTURE_BINDING)
+            {
+                return None;
+            }
+            retained.sparse_instances?
+        } else {
+            UiTiles::EMPTY.sparse_spans(crate::render_bounds::extent(output))?;
+            0
+        };
+        let format = output.texture().format().remove_srgb_suffix();
+        let hud = if instances == 0 {
+            None
+        } else {
+            let cache = world.get_resource::<PipelineCache>()?;
+            let composite = world.get_resource::<UiCompositePipeline>()?;
+            let layout = &composite.sparse_layout;
+            let slot = render_scene::SCENE_FORMATS
+                .iter()
+                .position(|f| *f == format.add_srgb_suffix())?;
+            let id = *composite.sparse[slot]
+                .get_or_init(|| cache.queue_render_pipeline(tile_pipeline(layout.clone(), format)));
+            let pipeline = cache.get_render_pipeline(id)?.clone();
+            let mut bindings = layer.bindings.lock().expect("UI composite bindings lock");
+            let binding = bindings.sparse(
+                world.resource::<RenderDevice>(),
+                &cache.get_bind_group_layout(layout),
+                &layer.view,
+            );
+            Some(TileDraw {
+                pipeline,
+                binding,
+                instances,
+                spans: bindings.tiles().clone(),
+            })
+        };
+        Some(Self {
+            linear: output.clone(),
+            encoded: output
+                .texture()
+                .create_view(&TextureViewDescriptor {
+                    format: Some(format),
+                    usage: Some(TextureUsages::RENDER_ATTACHMENT),
+                    ..default()
+                })
+                .into(),
+            hud,
+        })
+    }
+
+    /// Marks the scene for presentation even when no HUD pass is needed.
+    pub(super) fn present(
+        &self,
+        world: &World,
+        context: &mut RenderContext,
+        output: &ViewTarget,
+        layer: &UiLayerTexture,
+    ) {
+        let Some(mut attachment) = output.out_texture_color_attachment(None) else {
+            return;
+        };
+        let Some(draw) = self.hud.as_ref().filter(|_| layer.present_deferred()) else {
+            return;
+        };
+        attachment.view = &self.encoded;
+        if let Some(profile) = world.get_resource::<super::super::profile::UiProfile>() {
+            profile.record_pass(render_scene::RuntimeStage::GpuUiComposite);
+            profile.record_draw(render_scene::RuntimeStage::GpuUiComposite, 0);
+        }
+        let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("occupied HUD tiles"),
+            color_attachments: &[Some(attachment)],
+            timestamp_writes: crate::gpu_timing::ui_pass_timestamps(
+                world,
+                render_scene::RuntimeStage::GpuUiComposite,
+            ),
+            ..default()
+        });
+        pass.set_render_pipeline(&draw.pipeline);
+        pass.set_bind_group(0, &draw.binding, &[]);
+        pass.set_vertex_buffer(0, draw.spans.slice(size_of::<UiTiles>() as u64..));
+        pass.draw(0..4, 0..draw.instances);
+    }
+}
+
+#[cfg(test)]
+#[path = "sparse_tests.rs"]
+mod tests;

@@ -11,6 +11,7 @@ on:
       - tools/jsonui-editor/**
       - tools/figma-plugin/**
       - assets/**
+      - THIRD_PARTY_NOTICES.md
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
@@ -42,7 +43,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: wasm32-unknown-unknown
       # The wasm library, its host build scripts and proc-macros, and the debug font compiler.
@@ -87,6 +88,11 @@ jobs:
           path: ${{ runner.temp }}/artifact.tar
           retention-days: 1
           if-no-files-found: error
+      # The ZIP now holds the plugin. New files beside tracked sources prevent a cache save.
+      - name: Remove generated Figma files before saving the cache
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        continue-on-error: true
+        run: git -C tools/figma-plugin clean -fdXq -- dist node_modules pkg
       - name: Save Rust build cache
         if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the deployment.

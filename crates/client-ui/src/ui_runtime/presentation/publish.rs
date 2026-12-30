@@ -55,15 +55,18 @@ pub fn capture_hud_frame(
         runtime.session_id(),
     );
     let mut runtime_changed = runtime.sync_anvil_name(player_runtime);
+    runtime_changed |= runtime.sync_cartography_name(player_runtime);
     runtime_changed |= observe_storage_block(runtime, player_runtime, world);
     // Inventory capture precedes lectern opening and screen selection. Selected-item
     // and sleep observations run after item capture, immediately before publication.
     let armor = observations::armor(player_runtime, runtime, world);
     runtime_changed |= runtime.set_derived_armor(armor);
-    let mount_health = runtime
-        .gameplay_hud()
-        .mount_unique_id()
-        .and_then(|unique| world.and_then(|world| world.actor_health_by_unique(unique)));
+    let mount = runtime.gameplay_hud().mount_unique_id();
+    let mount_health = mount.and_then(|unique| world?.actor_health_by_unique(unique));
+    let mount_flash = mount.and_then(|unique| {
+        let damage = world?.container_actor(unique)?.status.damage;
+        damage.flash_active().then_some(damage.previous_health)
+    });
     presentation_changed |=
         prepare_shield_art(player_runtime, runtime, presentation, world, |stack| {
             world?.canonical_item_stack(stack)
@@ -127,7 +130,7 @@ pub fn capture_hud_frame(
         },
         &icon_frames,
     );
-    let mount_jump = runtime.gameplay_hud().mount_unique_id().and_then(|unique| {
+    let mount_jump = mount.and_then(|unique| {
         world
             .filter(|world| world.mount_has_jump(unique))
             .map(|_| runtime.mount_jump_charge(now_millis))
@@ -142,13 +145,17 @@ pub fn capture_hud_frame(
     let mut changed = frame.sleep.observe(sleeping, now_millis);
     changed |= store(&mut frame.first_person, first_person);
     changed |= store(&mut frame.mount_health, mount_health);
+    changed |= store(&mut frame.mount_flash, mount_flash);
     changed |= store(&mut frame.hotbar_durability, hotbar.durability);
     changed |= store(&mut frame.hotbar_stacks, hotbar.stacks);
     changed |= store(&mut frame.offhand_durability, equipment.offhand_durability);
     changed |= store(&mut frame.hotbar_icons, hotbar.icons);
+    // Keep hidden slots current for the next open. The hotbar and offhand have their own icons.
+    let mut inventory_icons_changed = store(&mut frame.cursor_icon, cursor_icon)
+        | store(&mut frame.armor_icons, equipment.armor_icons);
     if let Some(contents) = projections.contents {
-        changed |= store(&mut frame.inventory_icons, contents.inventory_icons);
-        changed |= store(&mut frame.storage_icons, contents.storage_icons);
+        inventory_icons_changed |= store(&mut frame.inventory_icons, contents.inventory_icons);
+        inventory_icons_changed |= store(&mut frame.storage_icons, contents.storage_icons);
         changed |= store(&mut frame.crafting, contents.crafting);
     }
     if let Some(names) = projections.item_names {
@@ -163,9 +170,7 @@ pub fn capture_hud_frame(
         changed |= store(&mut frame.durability, durability);
     }
     changed |= store(&mut frame.window_text, window_text);
-    changed |= store(&mut frame.cursor_icon, cursor_icon);
     changed |= store(&mut frame.cursor_durability, cursor_durability);
-    changed |= store(&mut frame.armor_icons, equipment.armor_icons);
     changed |= store(&mut frame.armor_durability, equipment.armor_durability);
     changed |= store(&mut frame.offhand_icon, equipment.offhand_icon);
     // The preview, hand and viewmodel carriers are publication's: it sets them before every
@@ -182,6 +187,10 @@ pub fn capture_hud_frame(
     changed |= store(&mut frame.holding_filled_map, equipment.holding_filled_map);
     changed |= store(&mut frame.mount_jump, mount_jump);
     changed |= store(&mut frame.attack_indicator_charge, Some(1.0));
+    changed |= inventory_icons_changed
+        && (runtime.inventory_open()
+            || presentation.mod_ui().experience_modal_open()
+            || presentation.inventory_preparation_needed(player_runtime, runtime));
     // Logging only; no frame reads it.
     observations::note_diagnostics(runtime, presentation);
     HudCapture {
@@ -234,6 +243,11 @@ pub fn hovered_stack(
             Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Anvil) => {
                 return runtime
                     .anvil_output(player_runtime)
+                    .map(|stack| (stack, None));
+            }
+            Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Cartography) => {
+                return runtime
+                    .cartography_output(player_runtime)
                     .map(|stack| (stack, None));
             }
             Hit::CraftOutput if ledger.window_kind() == Some(protocol::WindowKind::Grindstone) => {

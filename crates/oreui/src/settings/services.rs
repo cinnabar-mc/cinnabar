@@ -7,6 +7,7 @@ use launcher::menu::settings_sections::SettingSection;
 use launcher::menu::{
     MenuAction,
     auth::AuthState,
+    settings_options::SettingsGroup,
     settings_storage::{CATEGORIES, StorageAction, StorageFolder},
     settings_support::{SupportAction, SupportLink},
 };
@@ -101,6 +102,7 @@ fn account(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                 Some(MenuAction::SettingsSupport(SupportAction::Open(link))),
             )?;
         }
+        website_link(content)?;
         action_row(
             content,
             "menu.account.signOutOfMicrosoft.title",
@@ -115,6 +117,47 @@ fn account(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             "",
             "menu.account.signIn.buttonLabel",
             Some(content.view.sign_in_action()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Link through the currently authenticated game session, without asking for credentials.
+fn website_link(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
+    let link = &content.view.website_link;
+    let edit = MenuAction::SettingsSupport(SupportAction::EditWebsiteCode);
+    let (label, action) = if link.pending {
+        ("Linking…", None)
+    } else if link.code.is_some() {
+        (
+            "Link",
+            Some(MenuAction::SettingsSupport(SupportAction::LinkWebsite)),
+        )
+    } else {
+        ("Enter code", Some(edit))
+    };
+    action_row_text(
+        content,
+        "Link website account",
+        link.status
+            .unwrap_or("Get a code from Link Xbox on the Cinnabar website."),
+        label,
+        action,
+    )?;
+    if let Some(code) = &link.code {
+        let field = MenuAction::SettingsSupport(SupportAction::FocusWebsiteCode);
+        let [left, right] = content.inset();
+        let bounds = content.row("", "", right - left, Some(field), content.canvas.r(8.0))?;
+        let middle = (bounds[1] + bounds[3]) * 0.5;
+        let half = content.canvas.r(2.4);
+        widgets::text_field_on_panel(
+            content.canvas,
+            content.view,
+            [left, middle - half, right, middle + half],
+            code,
+            "XXXX-XXXX",
+            content.view.field == field.text_field(),
+            Some(field),
         )?;
     }
     Ok(())
@@ -476,11 +519,17 @@ pub(super) fn action_row_text(
 
 /// Touch-capable hosts expose the live touch preference instead of the desktop placeholder.
 fn touch(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading("menu.touch.tab.title", "menu.touch.tab.description")?;
+    let group = SettingsGroup::Section(SettingSection::Touch);
+    content.counted_heading(
+        "menu.touch.tab.title",
+        "menu.touch.tab.description",
+        content.view.modified_in(group),
+    )?;
     if content.view.touch_available {
         for option in launcher::menu::settings_options::layout::SettingPanel::Touch.options() {
             content.option(option.id)?;
         }
+        super::reset::row(content, group)?;
         touch_layout::draw(content)?;
     } else {
         content.label("", "hudScreen.controlCustomization.tooltip.notouch")?;

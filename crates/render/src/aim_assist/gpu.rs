@@ -1,6 +1,5 @@
 //! One retained uniform and two texture bindings implement target highlight drawing.
 
-use crate::queue_writes::ProfiledQueue as _;
 use bevy::prelude::IntoScheduleConfigs;
 #[cfg(test)]
 use bevy::prelude::System;
@@ -40,7 +39,7 @@ use bevy::{
             TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
             TextureViewDescriptor, TextureViewDimension, Variants, VertexState,
         },
-        renderer::{RenderDevice, RenderQueue},
+        renderer::RenderDevice,
         sync_world::MainEntity,
         view::{ExtractedView, ViewUniform, ViewUniformOffset, ViewUniforms},
     },
@@ -152,13 +151,13 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
 /// Only a changed texture identity, target pose, or view buffer incurs GPU preparation work.
 fn prepare(
     scene: Res<AimAssistHighlightScene>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     pipeline_cache: Res<PipelineCache>,
     pipeline: Res<HighlightPipeline>,
     view_uniforms: Res<ViewUniforms>,
     gpu: Option<ResMut<HighlightGpu>>,
 ) {
+    let device = &uploads.device;
     let Some(mut gpu) = gpu else { return };
     let gpu = &mut *gpu;
     let view = view_uniforms
@@ -178,7 +177,7 @@ fn prepare(
             };
             if let Some(source) = source {
                 let texture = device.create_texture_with_data(
-                    &queue,
+                    &uploads.queue,
                     &TextureDescriptor {
                         label: Some("aim highlight texture"),
                         size: Extent3d {
@@ -191,6 +190,7 @@ fn prepare(
                         dimension: TextureDimension::D2,
                         format: TextureFormat::Rgba8UnormSrgb,
                         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                        texture_binding_view_dimension: None,
                         view_formats: &[],
                     },
                     TextureDataOrder::LayerMajor,
@@ -239,7 +239,7 @@ fn prepare(
     if let Some(target) = scene.target.filter(|_| gpu.selected.is_some()) {
         let record = target.record();
         if gpu.record != Some(record) {
-            queue.profiled_write_buffer(&gpu.record_buffer, 0, bytemuck::cast_slice(&record));
+            uploads.write(&gpu.record_buffer, 0, bytemuck::cast_slice(&record));
             gpu.record = Some(record);
             gpu.uniform_uploads += 1;
         }
@@ -339,7 +339,7 @@ impl FromWorld for HighlightPipeline {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct PipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     occluded: bool,
 }
 
@@ -367,11 +367,7 @@ impl Specializer<RenderPipeline> for PipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -389,7 +385,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for HighlightPipeline {
                 cache,
                 PipelineKey {
                     msaa: view.msaa,
-                    hdr: view.hdr,
+                    format: view.format,
                     occluded,
                 },
             )?);
@@ -422,7 +418,7 @@ fn queue_highlight(
         return;
     }
     let draw_function = draw_functions.read().id::<DrawCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa) in &views {
+    for (view_entity, main_entity, view, _, msaa) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -431,7 +427,7 @@ fn queue_highlight(
                 &pipeline_cache,
                 PipelineKey {
                     msaa: *msaa,
-                    hdr: extracted_camera.hdr,
+                    format: view.target_format,
                     occluded,
                 },
             ) else {
@@ -486,7 +482,10 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for DrawHighlight<I> {
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use {crate::queue_review_support as fixture, render_scene::AimAssistHighlight};
+    use {
+        crate::queue_review_support as fixture, bevy::render::renderer::RenderQueue,
+        render_scene::AimAssistHighlight,
+    };
 
     /// A small NOOP fixture retains a real view binding and exercises upload bookkeeping.
     fn app() -> App {
@@ -601,17 +600,17 @@ mod tests {
         app.init_resource::<HighlightPipeline>();
         let (&msaa, view) = app
             .world_mut()
-            .query::<(&Msaa, &bevy::render::camera::ExtractedCamera)>()
+            .query::<(&Msaa, &ExtractedView)>()
             .single(app.world())
             .unwrap();
-        let hdr = view.hdr;
+        let format = view.target_format;
         app.world_mut()
             .resource_scope(|world, mut pipeline: Mut<HighlightPipeline>| {
                 let cache = world.resource::<PipelineCache>();
                 let mut ids = Vec::new();
                 let warm = WarmView {
                     msaa,
-                    hdr,
+                    format,
                     shader_pack: false,
                     output: None,
                 };
@@ -620,7 +619,7 @@ mod tests {
                 for occluded in [true, false] {
                     let key = PipelineKey {
                         msaa,
-                        hdr,
+                        format,
                         occluded,
                     };
                     let drawn = pipeline.variants.specialize(cache, key).unwrap();

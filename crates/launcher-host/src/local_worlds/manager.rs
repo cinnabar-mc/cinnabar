@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError};
 use launcher::local_worlds::{
     in_world::{Applied, Timing, timing},
     options::OptionChanges,
-    packs::{PackKind, WorldPack, WorldPacks},
+    packs::{PackKind, StagedPack, SubpackSelection, WorldPack, WorldPacks},
     world::{NewWorld, Prefs, PrefsUpdate, SetupState, World, WorldUpdate},
 };
 
@@ -46,7 +46,8 @@ pub enum Host {
 pub(crate) struct Parts {
     pub store: Arc<Store>,
     pub runner: Option<Arc<dyn Runner>>,
-    /// The dedicated-server installer whose status is reported and whose EULA gates BDS worlds.
+    pub unastar: Option<Arc<dyn Runner>>,
+    /// Both local servers share this install's Minecraft EULA record.
     pub setup: Option<Arc<Provisioner>>,
     pub stop_timeout: Duration,
     /// How long a create waits for a runtime detection in flight.
@@ -60,12 +61,19 @@ impl Parts {
         Self {
             store,
             runner: None,
+            unastar: None,
             setup: None,
             stop_timeout: DEFAULT_STOP_TIMEOUT,
             runtime_wait: DEFAULT_RUNTIME_WAIT,
             host_wait: DEFAULT_HOST_WAIT,
         }
     }
+}
+
+/// A saved list or the next save to wait for before retrying.
+pub enum WorldList {
+    Ready(Vec<World>),
+    Waiting(Receiver<()>),
 }
 
 /// Owns the saved worlds and at most one running local server; clones share it.
@@ -77,6 +85,7 @@ pub struct Manager {
 struct Inner {
     store: Arc<Store>,
     runner: Option<Arc<dyn Runner>>,
+    unastar: Option<Arc<dyn Runner>>,
     setup: Option<Arc<Provisioner>>,
     stop_timeout: Duration,
     runtime_wait: Duration,
@@ -116,6 +125,8 @@ struct Life {
     generation: u64,
     /// Pending edits applied live by one server generation; only that server can save them.
     live_applied: Option<(u64, OptionChanges)>,
+    /// The host this server took an operator grant for; see [`Manager::grant_operator`].
+    op_granted_to: Option<String>,
 }
 
 /// A world whose exited or closing server has not finished backend cleanup, or that is exporting.
@@ -146,6 +157,7 @@ impl Manager {
                 },
                 store: parts.store,
                 runner: parts.runner,
+                unastar: parts.unastar,
                 setup: parts.setup,
                 stop_timeout: parts.stop_timeout,
                 runtime_wait: parts.runtime_wait,
@@ -177,15 +189,24 @@ impl Manager {
 
     /// Saved worlds after pending server saves finish, most recently played first.
     pub fn list(&self) -> Result<Vec<World>, WorldError> {
-        let after: Vec<_> = lock(&self.inner.life)
+        loop {
+            match self.try_list()? {
+                WorldList::Ready(worlds) => return Ok(worlds),
+                WorldList::Waiting(done) => _ = done.recv(),
+            }
+        }
+    }
+
+    /// Reads the list unless a save is pending. Retry when the returned channel disconnects.
+    pub fn try_list(&self) -> Result<WorldList, WorldError> {
+        if let Some(save) = lock(&self.inner.life)
             .retiring
             .iter()
-            .map(|retiring| retiring.done.clone())
-            .collect();
-        for done in after {
-            let _ = done.recv();
+            .find(|save| !save.done())
+        {
+            return Ok(WorldList::Waiting(save.done.clone()));
         }
-        self.inner.store.list()
+        self.inner.store.list().map(WorldList::Ready)
     }
 
     /// World `id`'s saved menu thumbnail, if one was captured.
@@ -199,7 +220,7 @@ impl Manager {
         self.inner.store.save_thumbnail(id, image)
     }
 
-    /// Saves a BDS world after any runtime detection completes; unsupported hosts save nothing.
+    /// Saves a world after any required runtime detection completes.
     /// A world whose packs cannot be installed is not kept.
     pub fn create(&self, world: &NewWorld) -> Result<World, WorldError> {
         let mut world = world.clone();
@@ -208,7 +229,13 @@ impl Manager {
         world.backend = Some(backend);
         let created = self.inner.store.create(&world)?;
         for pack in &world.packs {
-            if let Err(error) = self.add_pack(&created.id, pack.kind, &pack.path, &|| false) {
+            let result = self
+                .add_pack(&created.id, pack.kind, &pack.path, &|| false)
+                .and_then(|packs| match &pack.subpack {
+                    Some(selection) => self.select_subpack(&created.id, pack.kind, selection),
+                    None => Ok(packs),
+                });
+            if let Err(error) = result {
                 let _ = self.delete(&created.id);
                 return Err(error);
             }
@@ -226,6 +253,17 @@ impl Manager {
     ) -> Result<WorldPack, WorldError> {
         let staging = self.inner.store.staging()?;
         super::packs::preview(kind, file, &staging, cancelled)
+    }
+
+    /// Reads an archive for the create form, including dependencies on other staged files.
+    pub fn stage_pack(
+        &self,
+        kind: PackKind,
+        file: &std::path::Path,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<StagedPack, WorldError> {
+        let staging = self.inner.store.staging()?;
+        super::packs::stage(kind, file, &staging, cancelled)
     }
 
     /// Imports the `.mcworld` at `archive` as a new world on this machine's default backend.
@@ -246,8 +284,10 @@ impl Manager {
 
     /// The backend a new world runs on, or why none can be saved yet.
     fn creatable_backend(&self, requested: Option<Backend>) -> Result<Backend, WorldError> {
-        if requested == Some(Backend::LegacyDragonfly) {
-            return Err(WorldError::LegacyWorld);
+        match requested.unwrap_or_default() {
+            Backend::LegacyDragonfly => return Err(WorldError::LegacyWorld),
+            Backend::Unastar => return Ok(Backend::Unastar),
+            Backend::Bds => {}
         }
         if let Some(setup) = &self.inner.setup
             && !setup.await_runtime(self.inner.runtime_wait)
@@ -270,11 +310,6 @@ impl Manager {
     /// Renames a world or changes its game mode or difficulty, which apply on its next open.
     pub fn update(&self, id: &str, update: &WorldUpdate) -> Result<World, WorldError> {
         self.inner.store.update(id, update)
-    }
-
-    /// Sets the connected host's login name for targeted server commands.
-    pub fn set_player_name(&self, name: &str) {
-        *lock(&self.inner.player_name) = name.to_owned();
     }
 
     /// Saves `update` to world `id` and sends the running server the commands that apply it at
@@ -303,21 +338,12 @@ impl Manager {
             });
         };
         let mut commands = super::bds::live_commands(&world, update);
-        let target_missing = if update.game_mode.is_some() {
-            let name = lock(&self.inner.player_name);
-            if name.is_empty() {
-                true
-            } else {
-                commands.push(format!(
-                    "gamemode {} {}",
-                    super::world::wire_name(world.game_mode),
-                    serde_json::to_string(name.as_str()).expect("player name serializes")
-                ));
-                false
-            }
-        } else {
-            false
-        };
+        let name = lock(&self.inner.player_name).clone();
+        let target_missing = update.game_mode.is_some() && name.is_empty();
+        if update.game_mode.is_some() && !name.is_empty() {
+            let mode = super::world::wire_name(world.game_mode);
+            commands.push(targeting(&format!("gamemode {mode}"), &name));
+        }
         let sent = commands
             .iter()
             .all(|command| match instance.console(command) {
@@ -343,6 +369,8 @@ impl Manager {
                     .extend(&changes.filtered(|id| timing(id) == Timing::Live));
             }
         }
+        // Cheats may just have come on. A failed grant is retried, so it is not a missed change.
+        self.grant_operator(&name);
         Ok(Applied {
             world,
             missed: !sent,
@@ -373,9 +401,10 @@ impl Manager {
     /// The server folder of world `id`, once no server is using it.
     fn idle_level_dir(&self, id: &str) -> Result<std::path::PathBuf, WorldError> {
         let dir = self.inner.store.dir(id)?.join(super::store::LEVEL_DIR);
-        if !dir.is_dir() {
-            // A world BDS has never opened has no server folder, and so no packs.
-            self.inner.store.get(id)?;
+        if self.inner.store.get(id)?.backend == Backend::Unastar {
+            return Err(WorldError::Rejected(
+                "Rust BDS does not support world packs".into(),
+            ));
         }
         Self::ensure_idle(&lock(&self.inner.life), id)?;
         Ok(dir)
@@ -429,6 +458,18 @@ impl Manager {
         super::packs::read(&level)
     }
 
+    /// Saves the selected folder for a pack in an idle world.
+    pub fn select_subpack(
+        &self,
+        id: &str,
+        kind: PackKind,
+        selection: &SubpackSelection,
+    ) -> Result<WorldPacks, WorldError> {
+        let level = self.idle_level_dir(id)?;
+        super::packs::select_subpack(&level, kind, selection)?;
+        super::packs::read(&level)
+    }
+
     /// Moves pack `pack` to index `to` of world `id`'s list of `kind`.
     pub fn move_pack(
         &self,
@@ -463,7 +504,7 @@ impl Manager {
         super::export::export(&self.inner.store, id, destination, cancelled)
     }
 
-    /// Records the user's acceptance of the Minecraft EULA, so BDS worlds may download the server.
+    /// Records Minecraft consent for both local server backends.
     pub fn accept_eula(&self) -> Result<(), WorldError> {
         self.inner
             .setup
@@ -502,24 +543,36 @@ impl Manager {
         }
         let world = self.inner.store.get(id)?;
         let dir = self.inner.store.dir(id)?;
-        if world.backend == Backend::LegacyDragonfly {
-            return Err(WorldError::LegacyWorld);
-        }
-        {
-            let setup = self
-                .inner
-                .setup
-                .as_ref()
-                .ok_or(WorldError::BackendUnavailable)?
-                .status()
-                .0;
-            if setup.state == SetupState::Unsupported {
-                return Err(WorldError::BackendUnavailable);
+        let runner = match world.backend {
+            Backend::LegacyDragonfly => return Err(WorldError::LegacyWorld),
+            Backend::Unastar => {
+                let setup = self
+                    .inner
+                    .setup
+                    .as_ref()
+                    .ok_or(WorldError::BackendUnavailable)?;
+                if !setup.eula_accepted() {
+                    return Err(WorldError::EulaRequired);
+                }
+                self.inner.unastar.clone()
             }
-            if !setup.eula_accepted {
-                return Err(WorldError::EulaRequired);
+            Backend::Bds => {
+                let setup = self
+                    .inner
+                    .setup
+                    .as_ref()
+                    .ok_or(WorldError::BackendUnavailable)?
+                    .status()
+                    .0;
+                if setup.state == SetupState::Unsupported {
+                    return Err(WorldError::BackendUnavailable);
+                }
+                if !setup.eula_accepted {
+                    return Err(WorldError::EulaRequired);
+                }
+                self.inner.runner.clone()
             }
-        }
+        };
         let (handle, cancel) = cancel_pair();
         let (start_running, start_done) = crossbeam_channel::bounded::<()>(0);
         life.retiring.retain(|retiring| !retiring.done());
@@ -530,6 +583,7 @@ impl Manager {
             .collect();
         life.generation += 1;
         life.live_applied = None;
+        life.op_granted_to = None;
         let generation = life.generation;
         life.world = Some(world.clone());
         life.instance = None;
@@ -546,7 +600,7 @@ impl Manager {
             local_terrain: self.inner.local_terrain.clone(),
         };
         let started = self.background(move |manager| {
-            manager.start(&spec, &cancel, generation, after);
+            manager.start(&spec, &cancel, generation, after, runner.as_deref());
             drop(start_running);
         });
         if !started {
@@ -557,7 +611,14 @@ impl Manager {
     }
 
     /// Starts `spec`'s server once every server in `after` has finished stopping.
-    fn start(&self, spec: &StartSpec, cancel: &Cancel, generation: u64, after: Vec<Receiver<()>>) {
+    fn start(
+        &self,
+        spec: &StartSpec,
+        cancel: &Cancel,
+        generation: u64,
+        after: Vec<Receiver<()>>,
+        runner: Option<&dyn Runner>,
+    ) {
         for retiring in after {
             let cancelled = crossbeam_channel::select! {
                 recv(retiring) -> _ => false,
@@ -567,11 +628,7 @@ impl Manager {
                 break;
             }
         }
-        let grant = self
-            .inner
-            .runner
-            .as_ref()
-            .map_or(HostGrant::None, |runner| runner.host_grant());
+        let grant = runner.map_or(HostGrant::None, Runner::host_grant);
         // Set before launch, so a new world's creation run counts against the host's wait.
         let host_deadline = Instant::now() + self.inner.host_wait;
         let host_xuid = match grant {
@@ -595,10 +652,7 @@ impl Manager {
                         host_xuid: host_xuid.clone(),
                         local_terrain: spec.local_terrain.clone(),
                     };
-                    let started = self
-                        .inner
-                        .runner
-                        .as_ref()
+                    let started = runner
                         .ok_or(WorldError::BackendUnavailable)
                         .and_then(|runner| runner.start(&fresh, cancel));
                     fresh_world = Some(fresh.world);
@@ -900,6 +954,12 @@ impl Manager {
 mod host;
 #[path = "manager_report.rs"]
 mod report;
+
+/// The console `command` aimed at the player called `name`.
+fn targeting(command: &str, name: &str) -> String {
+    let name = serde_json::to_string(name).expect("player name serializes");
+    format!("{command} {name}")
+}
 
 /// The XUID `host` names, `None` while signed out or loading.
 fn host_xuid_of(host: &Host) -> Option<String> {

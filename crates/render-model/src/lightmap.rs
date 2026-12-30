@@ -1,25 +1,11 @@
 //! Classic RGB lightmap.
 
-/// Raw light values and byte-truncated values shared by all world materials.
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-#[repr(C)]
-pub struct LightmapUniform {
-    pub raw: [[f32; 4]; 256],
-    pub native: [[f32; 4]; 256],
-}
+/// The two packed light nibbles address a square texture.
+pub const LIGHTMAP_SIDE: u32 = 1 << 4;
 
-impl LightmapUniform {
-    /// Keeps raw consumers unchanged and quantizes each native RGB entry once per upload.
-    pub fn new(raw: [[f32; 4]; 256]) -> Self {
-        let native = raw.map(|rgba| {
-            let mut quantized = rgba;
-            for channel in &mut quantized[..3] {
-                *channel = (channel.clamp(0.0, 1.0) * 255.0).floor() / 255.0;
-            }
-            quantized
-        });
-        Self { raw, native }
-    }
+/// Truncates the native lightmap to gamma bytes. Shader packs round their own copy.
+pub fn native_lightmap_texels(raw: &[[f32; 4]; 256]) -> [[u8; 4]; 256] {
+    std::array::from_fn(|index| raw[index].map(|channel| (channel.clamp(0.0, 1.0) * 255.0) as u8))
 }
 
 /// Inputs to the classic light texture builder, before material color conversion.
@@ -126,9 +112,9 @@ pub fn darkness_pulse(tick: f32, partial: f32, previous: f32, current: f32, ampl
 mod tests {
     use super::*;
 
-    /// Checks raw and prequantized uploads across byte boundaries and all environment builders.
+    /// Checks truncation at byte boundaries and across the environment builders.
     #[test]
-    fn lightmap_upload_preserves_raw_values_and_truncates_only_native_rgb() {
+    fn native_lightmap_truncates_each_channel_to_bytes() {
         let mut cases = vec![None];
         for dimension_tint in [None, Some([0.22, 0.28, 0.25]), Some([0.7, 0.1, 0.4])] {
             for (sky_darken, brightness, night_vision, darkness, lightning) in [
@@ -149,32 +135,30 @@ mod tests {
         }
         for inputs in cases {
             let raw = inputs.map_or([[1.0; 4]; 256], LightmapInputs::build);
-            let upload = LightmapUniform::new(raw);
-            assert_eq!(upload.raw, raw);
-            for (entry, native) in raw.into_iter().zip(upload.native) {
+            let texels = native_lightmap_texels(&raw);
+            for (entry, native) in raw.into_iter().zip(texels) {
                 for channel in 0..3 {
                     assert_eq!(
                         native[channel],
-                        (entry[channel].clamp(0.0, 1.0) * 255.0).floor() / 255.0
+                        (entry[channel].clamp(0.0, 1.0) * 255.0).floor() as u8
                     );
                 }
-                assert_eq!(native[3], entry[3]);
+                assert_eq!(native[3], 255);
             }
         }
         let raw: [[f32; 4]; 256] = std::array::from_fn(|byte| {
             let boundary = byte as f32 / 255.0;
             [boundary.next_down(), boundary, boundary.next_up(), 0.25]
         });
-        let upload = LightmapUniform::new(raw);
-        assert_eq!(upload.raw, raw);
-        for (raw, native) in raw.into_iter().zip(upload.native) {
+        let texels = native_lightmap_texels(&raw);
+        for (raw, native) in raw.into_iter().zip(texels) {
             for channel in 0..3 {
                 assert_eq!(
                     native[channel],
-                    (raw[channel].clamp(0.0, 1.0) * 255.0).floor() / 255.0
+                    (raw[channel].clamp(0.0, 1.0) * 255.0).floor() as u8
                 );
             }
-            assert_eq!(native[3], 0.25);
+            assert_eq!(native[3], 63);
         }
     }
 }

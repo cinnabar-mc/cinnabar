@@ -2,7 +2,7 @@
 
 use crate::PackInputs;
 use rayon::prelude::*;
-use resource_pack::{PackAdmission, PackDependency, ValidatedPackStack};
+use resource_pack::{PackAdmission, PackDependency, ValidatedPack, ValidatedPackStack};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -139,21 +139,31 @@ impl Changes {
         stack: &ValidatedPackStack,
         previous: Option<(&PackAdmission, &Dependencies)>,
     ) -> Self {
-        let prior = previous.and_then(|(admission, _)| admission.stack());
-        // The same archives in the same order replay every recorded read identically.
-        let identical = prior.is_some_and(|old| old.same_contents(stack));
+        let Some((admission, dependencies)) = previous else {
+            return Self::all();
+        };
+        let Some(old) = admission.stack() else {
+            return Self::all();
+        };
+        // Equal leading and trailing layer digests cancel even when empty layers are omitted.
+        let (old, new) = changed_layers(old.packs(), stack.packs());
+        let trie = (!old.is_empty() || !new.is_empty())
+            .then(|| PrefixTrie::new(dependencies.values().flatten()));
+        let layers = trie
+            .as_ref()
+            .map(|trie| rayon::join(|| trie.index(old), || trie.index(new)));
         let changed = |subscriber| {
-            let Some((old, inputs)) =
-                prior.zip(previous.and_then(|(_, dependencies)| dependencies.get(&subscriber)))
-            else {
+            let Some(inputs) = dependencies.get(&subscriber) else {
                 return true;
             };
-            if identical {
+            let Some((old, new)) = &layers else {
                 return false;
-            }
+            };
+            // UI definitions and animation sidecars also resolve mixed-case JSON names.
+            let fold = subscriber == Subscriber::Ui;
             let (before, after) = rayon::join(
-                || dependency_fingerprint(old, inputs),
-                || dependency_fingerprint(stack, inputs),
+                || fingerprint(old, inputs, fold),
+                || fingerprint(new, inputs, fold),
             );
             before != after
         };
@@ -197,16 +207,142 @@ impl Changes {
     }
 }
 
+/// Keeps layer order intact while skipping common archives on either side of an edit.
+fn changed_layers<'a>(
+    old: &'a [ValidatedPack],
+    new: &'a [ValidatedPack],
+) -> (&'a [ValidatedPack], &'a [ValidatedPack]) {
+    let start = old
+        .iter()
+        .zip(new)
+        .take_while(|(a, b)| a.known_same_reads(b))
+        .count();
+    let (old, new) = (&old[start..], &new[start..]);
+    let end = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(|(a, b)| a.known_same_reads(b))
+        .count();
+    (&old[..old.len() - end], &new[..new.len() - end])
+}
+
 /// Replays readable and rejected file dependencies without consuming unrelated textures.
 pub fn dependency_fingerprint(
     stack: &ValidatedPackStack,
     inputs: &BTreeSet<PackDependency>,
 ) -> [u8; 32] {
+    fingerprint(&PrefixTrie::new(inputs).index(stack.packs()), inputs, false)
+}
+
+#[derive(Default)]
+struct Node {
+    edges: BTreeMap<u8, usize>,
+    bucket: Option<usize>,
+}
+
+/// One bucket per folded prefix, shared across subscribers and case variants.
+struct PrefixTrie {
+    nodes: Vec<Node>,
+    buckets: usize,
+}
+
+impl PrefixTrie {
+    /// File reads already have a direct index. Listings and deferred reads share this walk.
+    fn new<'a>(inputs: impl IntoIterator<Item = &'a PackDependency>) -> Self {
+        let mut nodes = vec![Node::default()];
+        let mut buckets = 0;
+        for input in inputs {
+            let prefix = match input {
+                PackDependency::File { .. } | PackDependency::ArchiveDirectory { .. } => continue,
+                PackDependency::Directory(prefix)
+                | PackDependency::Contents(prefix)
+                | PackDependency::DirectoryWithSuffixes { prefix, .. } => prefix,
+            };
+            let mut node = 0;
+            for byte in prefix.bytes() {
+                let byte = byte.to_ascii_lowercase();
+                let next = nodes.len();
+                node = *nodes[node].edges.entry(byte).or_insert(next);
+                if node == next {
+                    nodes.push(Node::default());
+                }
+            }
+            if nodes[node].bucket.is_none() {
+                nodes[node].bucket = Some(buckets);
+                buckets += 1;
+            }
+        }
+        Self { nodes, buckets }
+    }
+
+    /// Visits every matching ancestor, including the empty and full-path prefixes.
+    fn matches<'a>(&self, paths: impl Iterator<Item = &'a str>) -> Vec<Vec<&'a str>> {
+        let mut matches = vec![Vec::new(); self.buckets];
+        if self.buckets == 0 {
+            return matches;
+        }
+        for path in paths {
+            let mut node = &self.nodes[0];
+            let mut bytes = path.bytes();
+            loop {
+                if let Some(bucket) = node.bucket {
+                    matches[bucket].push(path);
+                }
+                let Some(next) = bytes
+                    .next()
+                    .and_then(|byte| node.edges.get(&byte.to_ascii_lowercase()))
+                else {
+                    break;
+                };
+                node = &self.nodes[*next];
+            }
+        }
+        matches
+    }
+
+    /// Each layer is indexed once, before the subscribers compare their own reads.
+    fn index<'a>(&'a self, packs: &'a [ValidatedPack]) -> Vec<Layer<'a>> {
+        packs
+            .par_iter()
+            .map(|pack| Layer {
+                pack,
+                trie: self,
+                matches: self.matches(pack.file_paths()),
+            })
+            .collect()
+    }
+}
+
+struct Layer<'a> {
+    pack: &'a ValidatedPack,
+    trie: &'a PrefixTrie,
+    matches: Vec<Vec<&'a str>>,
+}
+
+impl<'a> Layer<'a> {
+    /// Replays one recorded prefix in original lexical order.
+    fn paths(&self, prefix: &str) -> impl Iterator<Item = &'a str> {
+        let mut node = &self.trie.nodes[0];
+        for byte in prefix.bytes() {
+            node = &self.trie.nodes[node.edges[&byte.to_ascii_lowercase()]];
+        }
+        self.matches[node.bucket.expect("recorded prefix")]
+            .iter()
+            .copied()
+    }
+}
+
+/// Preserves layer boundaries and dependency order independently of parallel reads.
+fn fingerprint(
+    layers: &[Layer<'_>],
+    inputs: &BTreeSet<PackDependency>,
+    fold_listings: bool,
+) -> [u8; 32] {
     let _zone = tracing::info_span!("pack.diff.fingerprint", inputs = inputs.len()).entered();
-    let layers: Vec<_> = stack
-        .packs()
+    let layers: Vec<_> = layers
         .par_iter()
-        .map(|pack| layer_fingerprint(pack, inputs))
+        .map(|layer| layer_fingerprint(layer, inputs, fold_listings))
         .collect();
     let mut hash = Sha256::new();
     for layer in layers.into_iter().flatten() {
@@ -238,9 +374,11 @@ enum Read {
 
 /// The layer's digest over `inputs`, or `None` when none of them is present in `pack`.
 fn layer_fingerprint(
-    pack: &resource_pack::ValidatedPack,
+    layer: &Layer<'_>,
     inputs: &BTreeSet<PackDependency>,
+    fold_listings: bool,
 ) -> Option<[u8; 32]> {
+    let pack = layer.pack;
     let mut parts = Vec::new();
     for input in inputs {
         match input {
@@ -248,34 +386,55 @@ fn layer_fingerprint(
                 path,
                 limit: *limit,
             }),
-            PackDependency::Directory(prefix) => {
-                parts.extend(pack.files_under(prefix).into_vec().into_iter().map(|path| {
+            PackDependency::ArchiveDirectory { prefix, suffix } => {
+                parts.extend(pack.archive_files(prefix, suffix).into_iter().map(|path| {
                     Part::Listed {
-                        tag: 1,
+                        tag: 5,
                         prefix,
                         path,
                     }
                 }));
             }
-            PackDependency::DirectoryWithSuffixes { prefix, suffixes } => parts.extend(
-                pack.files_under(prefix)
-                    .into_vec()
-                    .into_iter()
-                    .filter(|path| suffixes.iter().any(|suffix| path.ends_with(suffix)))
-                    .map(|path| Part::Listed {
-                        tag: 3,
-                        prefix,
-                        path,
-                    }),
-            ),
+            PackDependency::Directory(prefix) => {
+                parts.extend(
+                    layer
+                        .paths(prefix)
+                        .filter(|path| path.starts_with(prefix))
+                        .map(|path| Part::Listed {
+                            tag: 1,
+                            prefix,
+                            path,
+                        }),
+                );
+            }
+            PackDependency::DirectoryWithSuffixes { prefix, suffixes } => {
+                // The atlas discovers image extensions across the whole archive by exact spelling.
+                let fold_listings = fold_listings && !prefix.is_empty();
+                parts.extend(
+                    layer
+                        .paths(prefix)
+                        .filter(|path| fold_listings || path.starts_with(prefix))
+                        .filter(|path| {
+                            suffixes.iter().any(|suffix| {
+                                if fold_listings {
+                                    path.len() >= suffix.len()
+                                        && path.as_bytes()[path.len() - suffix.len()..]
+                                            .eq_ignore_ascii_case(suffix.as_bytes())
+                                } else {
+                                    path.ends_with(suffix)
+                                }
+                            })
+                        })
+                        .map(|path| Part::Listed {
+                            tag: 3,
+                            prefix,
+                            path,
+                        }),
+                );
+            }
             // Later reads ignore case, so other spellings of the prefix count too.
             PackDependency::Contents(prefix) => {
-                parts.extend(
-                    pack.files_under_any_case(prefix)
-                        .into_vec()
-                        .into_iter()
-                        .map(Part::Contents),
-                );
+                parts.extend(layer.paths(prefix).map(Part::Contents));
             }
         }
     }

@@ -55,16 +55,16 @@ pub use actor::{
     PLAYER_SKIN_BUDGET_BYTES, RenderBoneTransform, SKIN_CLASS_SIDES, STANDARD_BIPED_BONES,
     STANDARD_BIPED_VERTEX_COUNT, STANDARD_SKIN_BYTES, STANDARD_SKIN_SIDE, UNIT_AXIS_SCALE,
     actor_catalog_budget_bytes, actor_skin_side, append_entity_cube_vertices, attachable_geometry,
-    attachable_raster_frame, cosmetic_rig_id, default_actor_skin_rgba8, diagnostic_geometry,
-    entity_geometry, equipment_geometry, equipment_rig_id, find_geometry_index, fit_rgba_within,
-    fitted_channel, fitted_dimensions, geometry_bone_binding_expressions, geometry_bone_names,
-    geometry_bone_pivots, geometry_from_geometry_index, geometry_from_runtime_assets,
-    install_default_player_skin, is_equipment_rig_id, is_layer_geometry_rig_id,
-    is_pack_equipment_rig_id, is_pack_rig_id, is_skin_rig_id, item_mesh_rig_id, layer_geometries,
-    layer_geometry_rig_id, normalize_actor_skin, pack_equipment_rig_id, pack_geometries,
-    pack_rig_id, player_skins_fit, prepare_actor_skin_cached, resolve_geometry_bones,
-    sampled_locator_transform, skin_geometry, skin_rig_id, standard_biped_overlay_vertices,
-    standard_biped_vertices,
+    attachable_raster_frame, bone_bind_pivot, cosmetic_rig_id, default_actor_skin_rgba8,
+    diagnostic_geometry, entity_geometry, equipment_geometry, equipment_rig_id,
+    find_geometry_index, fit_rgba_within, fitted_channel, fitted_dimensions,
+    folded_equipment_rig_id, geometry_bone_names, geometry_bone_pivots, geometry_from_bones,
+    geometry_from_geometry_index, geometry_from_runtime_assets, install_default_player_skin,
+    is_equipment_rig_id, is_layer_geometry_rig_id, is_pack_equipment_rig_id, is_pack_rig_id,
+    is_skin_rig_id, item_mesh_rig_id, layer_geometries, layer_geometry_rig_id,
+    normalize_actor_skin, pack_equipment_rig_id, pack_geometries, pack_rig_id, player_skins_fit,
+    prepare_actor_skin_cached, resolve_geometry_bones, sampled_locator_transform, skin_geometry,
+    skin_rig_id, standard_biped_overlay_vertices, standard_biped_vertices,
 };
 pub use chunk_metrics::{
     ModelWorkloadCount, ModelWorkloadMetricsSnapshot, TransparentSortMetricsSnapshot,
@@ -73,9 +73,9 @@ pub use dropped_item::{DroppedItemBlock, DroppedItemCube, DroppedItemSprite, OPA
 pub use dynamic_resolution::{DynamicResolution, FrameEvidence, ResolutionLimits};
 pub use entity_shadow::{
     EntityShadow, EntityShadowFrame, EntityShadowParams, MAX_ENTITY_SHADOWS,
-    SHADOW_VOLUME_BOTTOM_RADIUS, SHADOW_VOLUME_BOTTOM_Y, SHADOW_VOLUME_SIDES,
-    SHADOW_VOLUME_TOP_RADIUS, SHADOW_VOLUME_TOP_Y, SHADOW_VOLUME_VERTICES, entity_shadow_colour,
-    shadow_screen_rect, shadow_volume_mesh, unit_volume_contains,
+    SHADOW_VOLUME_BOTTOM_RADIUS, SHADOW_VOLUME_BOTTOM_Y, SHADOW_VOLUME_INDICES,
+    SHADOW_VOLUME_SIDES, SHADOW_VOLUME_TOP_RADIUS, SHADOW_VOLUME_TOP_Y, SHADOW_VOLUME_VERTICES,
+    entity_shadow_colour, shadow_volume_mesh, unit_volume_contains, visible_shadows,
 };
 pub use frame_latency::{FrameLatencyPolicy, FrameWorkSample};
 pub use frame_pacing::{
@@ -90,13 +90,14 @@ pub use nametag::{
     MAX_NAMETAG_RECORDS, NAMETAG_ALPHA_CUTOFF, NAMETAG_ANNOTATION_TEXT, NAMETAG_ATLAS_SIDE,
     NAMETAG_BLOCKS_PER_FONT_PIXEL, NAMETAG_DIM_TEXT_ALPHA, NAMETAG_LINE_PITCH_PX,
     NAMETAG_TEXT_REVERSE_Z_BIAS, NametagAtlasRect, NametagLabel, NametagRecord, NametagScene,
-    java_nametag_line_backgrounds, nametag_line_backgrounds, nametag_line_left,
+    TEXT_ACOS_CUBIC, TEXT_ACOS_LINEAR, TEXT_HORIZONTAL_ZERO, nametag_background,
+    nametag_line_backgrounds, nametag_line_left,
 };
 pub use panorama::{MAX_PANORAMA_FACE_SIDE, PanoramaFaces, PanoramaView};
 pub use presentation::{
-    DisplayTiming, FrameRateContext, PresentModeKind, PresentationIntent, SurfacePresentModes,
-    VrrStatus, configured_present_mode, frame_rate_target, initial_present_mode,
-    select_present_mode, vrr_ceiling,
+    DisplayTiming, FrameRateContext, MetalPresentation, PresentModeKind, PresentationIntent,
+    SurfacePresentModes, VrrStatus, configured_present_mode, frame_rate_target,
+    initial_present_mode, preferred_present_mode, select_present_mode, vrr_ceiling,
 };
 pub use refresh_cap::{RefreshCapFrames, RefreshCapMonitor, RefreshCapRequest};
 pub use ui::{
@@ -106,7 +107,7 @@ pub use ui::{
     UI_STYLE_ADDITIVE, UI_STYLE_COLOR_MASK, UI_STYLE_GLINT, UI_STYLE_PARTICLE,
     UI_STYLE_RADIAL_GRADIENT, UiRenderBatch, UiRenderInput, UiRenderReject, UiRenderRejectReason,
     UiRenderScene, UiRenderStats, UiRenderStatsSnapshot, UiRenderTextureArray, UiRenderVertex,
-    UiScissor, ui_particle_uv,
+    UiScissor, UiVertexBuffers, ui_particle_uv,
 };
 pub use ui_textures::{
     MAX_UI_ART_PAGES, MAX_UI_DYNAMIC_PAGES, MAX_UI_MODEL_ATLAS_PAGES, MAX_UI_NATIVE_SHEET_BYTES,
@@ -119,7 +120,7 @@ pub use ui_textures::{
     UI_SERVER_IMAGE_GROUPS, UI_SERVER_IMAGE_PAGE_OFFSET, UI_SERVER_IMAGE_PAGES,
     UI_SERVER_IMAGE_SIDE, UI_SERVER_UI_PAGES, UI_SESSION_GLYPH_PAGE_OFFSET,
     UI_SESSION_GLYPH_PAGE_SIDE, UI_SESSION_GLYPH_PAGES, UI_SESSION_ICON_PAGE_OFFSET,
-    UI_SHIELD_PAGE_OFFSET, UI_TRIM_PAGE_OFFSET, UiServerImageGroup, UiTextureBucket,
+    UI_SHIELD_PAGE_OFFSET, UI_TRIM_PAGE_OFFSET, UiPageCanvas, UiServerImageGroup, UiTextureBucket,
     UiTextureCatalog, UiTextureFormat, UiTextureLocation, UiTexturePage, UiTexturePlan,
     ui_native_sheet_growth, ui_server_image_group,
 };
@@ -211,16 +212,15 @@ pub use celestial::{
 pub use dropped_item::ItemMeshVertex;
 pub use dropped_item::{
     DYNAMIC_LIGHT_LEVELS, DroppedItemInstance, DroppedItemModel, DynamicLightRun,
-    MAX_DROPPED_ITEM_INSTANCES, MAX_DYNAMIC_ITEM_VERTICES, MAX_ITEM_LAYERS, MAX_ITEM_SPRITE_SIDE,
-    MIN_ITEM_ATLAS_SIDE, TerrainItemInstance, TerrainItemTransition, WHITE_LAYER,
-    dropped_item_transform,
+    MAX_DYNAMIC_ITEM_VERTICES, MAX_ITEM_LAYERS, MAX_ITEM_SPRITE_SIDE, MIN_ITEM_ATLAS_SIDE,
+    TerrainItemInstance, TerrainItemTransition, WHITE_LAYER, dropped_item_transform,
 };
 pub use dropped_item::{DroppedItemShape, DroppedItemSpawnPose, native_dropped_item_transform};
 pub use dropped_item::{rope_color, rope_point, rope_ribbon};
 pub use hand::{
     HAND_ITEM_LAYER_FLAG, HAND_OFFHAND_LAYER_FLAG, HandItemAlphaMode, HandItemAtlas, HandRigLight,
 };
-pub use lightmap::{LightmapInputs, LightmapUniform, darkness_pulse};
+pub use lightmap::{LIGHTMAP_SIDE, LightmapInputs, darkness_pulse, native_lightmap_texels};
 
 pub use viewmodel::{ViewmodelGeometry, ViewmodelSkin};
 pub use weather::{
@@ -237,4 +237,4 @@ pub use block_entity::block_matrix;
 pub use weather::ColumnSampler;
 
 mod actor_bindings;
-pub use actor_bindings::{ActorAttachmentBindings, CapeBoneBinding};
+pub use actor_bindings::{ActorAttachmentBindings, BipedBones, CapeBoneBinding};

@@ -19,7 +19,7 @@ impl ActorSnapshot {
         if !matches!(self.kind, ActorKind::Player { .. })
             || !self.status.dead
             || self.status.player_death_completed
-            || self.status.native_death_ticks <= i16::from(DEATH_DURATION_TICKS)
+            || self.status.native_death_ticks() <= i16::from(DEATH_DURATION_TICKS)
             || self.is_spectator(world_default)
         {
             return;

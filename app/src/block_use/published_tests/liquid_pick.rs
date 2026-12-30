@@ -1,27 +1,37 @@
 //! Bucket and bottle targets through the production interaction producer and negotiated item registry.
 
 use super::*;
+use crate::block_use::pick::LIQUID_RAYS;
 use assets::facts::{EMPTY_BUCKET_IDENTIFIER, FROG_SPAWN_IDENTIFIER, GLASS_BOTTLE_IDENTIFIER};
 
 /// Replays the server's block runtime id on the held block item descriptor.
 fn set_held_block_runtime_id(world: &mut World, block_runtime_id: u32) {
+    receive_held_block_runtime_id(world, block_runtime_id, None);
+}
+
+/// Has a server whose air block is `air` name `block_runtime_id` as the held item's block.
+fn receive_held_block_runtime_id(world: &mut World, block_runtime_id: u32, air: Option<u32>) {
     world.resource_scope(|world, mut ui: Mut<UiRuntimeResource>| {
         let mut player = world.resource_mut::<client_state::PlayerRuntime>();
         let mut stack = player.selected_stack().unwrap().clone();
         stack.block_runtime_id = i32::try_from(block_runtime_id).unwrap();
-        ui.inventory_ledger_mut(&mut player)
-            .apply(&InventoryEvent::Slot(InventorySlotEvent {
-                identity: SlotIdentity {
-                    container: ContainerIdentity {
-                        window_id: Some(0),
-                        slot_type: None,
-                        dynamic_id: None,
-                    },
-                    slot: 0,
+        let event = InventoryEvent::Slot(InventorySlotEvent {
+            identity: SlotIdentity {
+                container: ContainerIdentity {
+                    window_id: Some(0),
+                    slot_type: None,
+                    dynamic_id: None,
                 },
-                stack,
-                storage_item: None,
-            }));
+                slot: 0,
+            },
+            stack,
+            storage_item: None,
+        });
+        let event = match air {
+            Some(air) => event.without_air_blocks(air),
+            None => event,
+        };
+        ui.inventory_ledger_mut(&mut player).apply(&event);
     });
 }
 
@@ -310,11 +320,15 @@ fn a_bucket_moves_water_before_the_server_answers() {
     .find(|record| record.name.as_ref() == "minecraft:air")
     .unwrap()
     .sequential_id;
-    for (held, depth, moved, left_over) in [
-        (EMPTY_BUCKET_IDENTIFIER, 0, air, 301),
-        ("minecraft:water_bucket", 1, source, 300),
+    // Some servers name air as the block of an item that places none.
+    for (held, depth, moved, left_over, block) in [
+        (EMPTY_BUCKET_IDENTIFIER, 0, air, 301, 0),
+        ("minecraft:water_bucket", 1, source, 300, 0),
+        (EMPTY_BUCKET_IDENTIFIER, 0, air, 301, air),
+        ("minecraft:water_bucket", 1, source, 300, air),
     ] {
         let (mut world, mut captured) = bucket_fixture(held, depth);
+        receive_held_block_runtime_id(&mut world, block, Some(air));
         assert_ne!(water_cell(&world), moved, "{held}");
         world.run_system_cached(produce_block_use).unwrap();
         let uses = captured
@@ -345,7 +359,7 @@ fn frogspawn_uses_the_liquid_aware_pick_for_water_sources() {
         .pick(world.resource::<MovementTicker>())
         .expect("frogspawn should retain a frame pick");
     assert!(matches!(
-        pick.hits.liquid,
+        pick.liquid_hit(),
         Some(gameplay::block_use::PickResult::Block(hit)) if hit.position == [4, 2, 6]
     ));
     world.run_system_cached(produce_block_use).unwrap();
@@ -515,10 +529,12 @@ fn a_held_repeat_uses_a_chest_placed_after_the_saved_pick() {
     world.insert_resource(physics);
     hold_use(&mut world);
     world.resource_mut::<BlockUseRuntime>().clear_picks();
+    LIQUID_RAYS.with(|count| count.set(0));
     frame_picks::retain(&mut world, [4.5, 2.5, 8.5], Quat::IDENTITY);
     frame_picks::update(&mut world, [4, 2, 5], "minecraft:chest");
     world.run_system_cached(produce_block_use).unwrap();
     assert_eq!(transaction_targets(&mut captured), [[4, 2, 5]]);
+    assert_eq!(LIQUID_RAYS.with(std::cell::Cell::get), 0);
 }
 
 /// A streaming gap beyond a loaded source cannot erase the independently available liquid pick.
@@ -616,4 +632,201 @@ fn a_valid_liquid_pick_survives_an_unavailable_ordinary_query() {
         .unwrap();
     world.run_system_cached(produce_block_use).unwrap();
     assert_eq!(transaction_targets(&mut captured), [[4, 2, 12]]);
+}
+
+/// Keeps the frame's frozen query alive across later world edits.
+fn picked(world: &World) -> FramePick {
+    world
+        .resource::<BlockUseRuntime>()
+        .pick(world.resource::<MovementTicker>())
+        .unwrap()
+}
+
+#[test]
+fn a_deferred_liquid_pick_sees_an_overlay_added_in_front_of_water() {
+    use gameplay::block_use::PickResult;
+    let (mut world, _) = liquid_fixture(EMPTY_BUCKET_IDENTIFIER, 0, "minecraft:water", 0, false);
+    // A second layer off the ray keeps the liquid pass deferred even after the ordinary hit.
+    let water = water_cell(&world);
+    frame_picks::commit(
+        &mut world,
+        protocol::WorldEvent::BlockUpdates(vec![protocol::BlockUpdateEvent {
+            dimension: 0,
+            position: [5, 2, 6],
+            layer: 1,
+            network_id: water,
+        }]),
+    );
+    publish_fixed_pick(&mut world);
+    let before = picked(&world);
+    frame_picks::add_stone_overlay(&mut world, [4, 2, 7]);
+    publish_fixed_pick(&mut world);
+    let after = picked(&world);
+    assert!(after.hits.liquid.is_none());
+    assert!(matches!(
+        after.hits.ordinary,
+        Some(PickResult::Block(hit)) if hit.position == [4, 2, 7] && hit.overlay.is_some()
+    ));
+    assert_eq!(after.liquid_hit(), after.hits.ordinary);
+    assert!(matches!(
+        before.liquid_hit(),
+        Some(PickResult::Block(hit)) if hit.position == [4, 2, 6] && hit.overlay.is_none()
+    ));
+}
+
+/// A later item change must still see the water that was present in the picked frame.
+#[test]
+fn deferred_liquid_hit_matches_eager_geometry_across_item_and_world_changes() {
+    let (mut world, _) = liquid_fixture(EMPTY_BUCKET_IDENTIFIER, 8, "minecraft:water", 0, false);
+    let eager = |liquids| {
+        let client = world.resource::<session_world::ClientWorld>();
+        let stream = client.stream().unwrap();
+        let registry = world.resource::<PhysicsCollisionRegistries>();
+        let ray = world
+            .resource::<InteractionOriginSnapshot>()
+            .outbound_ray()
+            .unwrap();
+        let vector = |v: Vec3| sim::Vec3::new(f64::from(v.x), f64::from(v.y), f64::from(v.z));
+        let hit = PaletteWorld::new(
+            stream.collision_store(),
+            registry.registry(stream.network_id_mode()),
+            stream.current_dimension(),
+            assets::block_shapes::PickContext {
+                liquids,
+                ..Default::default()
+            },
+        )
+        .block_interaction_ray_current(
+            vector(ray.origin()),
+            vector(ray.direction()),
+            gameplay::mining::survival_reach(PlayerInputMode::Mouse),
+        )
+        .unwrap()
+        .unwrap();
+        Some(gameplay::block_use::PickResult::Block(
+            gameplay::block_use::BlockPick {
+                position: hit.block_pos,
+                face: hit.face,
+                point: [
+                    hit.hit_world.x as f32,
+                    hit.hit_world.y as f32,
+                    hit.hit_world.z as f32,
+                ],
+                indirect: false,
+                overlay: hit.overlay,
+            },
+        ))
+    };
+    let (ordinary, liquid) = (eager(false), eager(true));
+    LIQUID_RAYS.with(|count| count.set(0));
+    world.resource_mut::<BlockUseRuntime>().clear_picks();
+    for _ in 0..4 {
+        world
+            .run_system_cached(crate::block_use::retain_block_use_pick)
+            .unwrap();
+    }
+    let saved = picked(&world);
+    assert_eq!(saved.hits.ordinary, ordinary);
+    assert_eq!(
+        frame_picks::target(&mut world).unwrap().target.position,
+        [4, 2, 5]
+    );
+    assert_eq!(LIQUID_RAYS.with(std::cell::Cell::get), 0);
+    item_use_tests::hold_air_stack(&mut world, 300, 1, std::sync::Arc::from([]));
+    frame_picks::update(&mut world, [4, 2, 6], "minecraft:air");
+    let observed = frame_picks::target(&mut world).unwrap();
+    assert_eq!(observed.target.position, [4, 2, 6]);
+    assert_eq!(saved.liquid_hit(), liquid);
+    assert_eq!(picked(&world).liquid_hit(), liquid);
+    assert_eq!(LIQUID_RAYS.with(std::cell::Cell::get), 1);
+}
+
+/// Over open water only the off-hand bucket reaches anything, so a block in the main hand clicks
+/// the air instead of being placed against the water.
+#[test]
+fn an_offhand_bucket_scoops_open_water_past_a_main_hand_block() {
+    let (mut world, mut captured) = liquid_fixture_before(
+        EMPTY_BUCKET_IDENTIFIER,
+        0,
+        "minecraft:water",
+        0,
+        false,
+        "minecraft:air",
+    );
+    hold_bucket(&mut world, "minecraft:powder_snow_bucket");
+    let records = assets::read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    let stone = records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:stone")
+        .unwrap();
+    set_held_block_runtime_id(&mut world, stone.sequential_id);
+    let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+    let ledger = player.inventory.ledger_mut();
+    ledger.set_offhand_parity(true);
+    ledger.apply(&protocol::InventoryEvent::Content(
+        protocol::InventoryContentEvent {
+            container: protocol::ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+            slots: [protocol::NetworkItemStack {
+                network_id: 300,
+                stack_network_id: 9,
+                count: 1,
+                ..protocol::NetworkItemStack::empty()
+            }]
+            .into(),
+            storage_item: protocol::NetworkItemStack::empty(),
+        },
+    ));
+    world.run_system_cached(produce_block_use).unwrap();
+    use protocol::test_support::transactions::ItemUseAction;
+    let uses: Vec<_> = captured
+        .drain()
+        .iter()
+        .filter_map(item_use)
+        .map(|used| (used.action, used.item.network_id, used.predicted_success))
+        .collect();
+    assert_eq!(uses.len(), 2, "{uses:?}");
+    assert_eq!((uses[0].0, uses[0].1), (ItemUseAction::ClickAir, 303));
+    assert_eq!(uses[1], (ItemUseAction::ClickBlock, 300, true));
+    let client = world.resource::<session_world::ClientWorld>();
+    assert_eq!(water_cell(&world), client.stream().unwrap().air_block_id());
+
+    // With the main hand empty, a new press in the air uses the full bucket before the server
+    // restates the slot.
+    let empty = protocol::NetworkItemStack::empty;
+    world
+        .resource_mut::<client_state::PlayerRuntime>()
+        .inventory
+        .ledger_mut()
+        .apply(&protocol::InventoryEvent::Content(
+            protocol::InventoryContentEvent {
+                container: protocol::ContainerIdentity::window(
+                    protocol::PLAYER_INVENTORY_WINDOW_ID,
+                ),
+                slots: vec![empty(); usize::from(protocol::PLAYER_INVENTORY_SLOTS)].into(),
+                storage_item: empty(),
+            },
+        ));
+    // An air press waits for the movement before it.
+    super::riptide_tests::flush_and_acknowledge(&mut world);
+    let mut blocks = world.resource_mut::<BlockUseRuntime>();
+    blocks.forget_press_resolution();
+    blocks.intention = Default::default();
+    world
+        .resource_mut::<client_interaction::item_use::ItemUseRuntime>()
+        .observe_press(true);
+    world
+        .run_system_cached(crate::item_use::produce_item_use)
+        .unwrap();
+    let used: Vec<_> = captured
+        .drain()
+        .iter()
+        .filter_map(item_use)
+        .map(|used| used.item.network_id)
+        .collect();
+    assert!(!used.contains(&300), "{used:?}");
+    assert_eq!(used.last(), Some(&301), "{used:?}");
 }

@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    mem::size_of_val,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -16,11 +17,13 @@ use assets::{
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{fs::File, io::Read};
-use tokio::sync::mpsc::{
-    Receiver, Sender as SyncSender, channel as sync_channel, error::TrySendError,
+use tokio::sync::{
+    OwnedSemaphorePermit, Semaphore,
+    mpsc::{Receiver, Sender as SyncSender, channel as sync_channel, error::TrySendError},
 };
 
 mod host;
+mod prewarm;
 pub use host::{SoundDecodeDriver, SoundDecodeRequest};
 
 use super::{server::ServerSoundPack, voice::Pcm};
@@ -34,6 +37,8 @@ const DECODE_WORKERS: usize = 2;
 /// Decodes queued at once, and their compressed bytes; a lookup beyond either is `Busy`.
 pub(super) const MAX_QUEUED_DECODES: usize = 64;
 const MAX_QUEUED_DECODE_BYTES: usize = 32 * 1024 * 1024;
+/// Completed PCM waiting for the next pump. A larger track takes the whole queue alone.
+const MAX_COMPLETED_BYTES: usize = 16 * 1024 * 1024;
 const PREWARM_SOUNDS_PER_GROUP: usize = 4;
 const PREWARM_BYTES: usize = 1024 * 1024;
 
@@ -50,14 +55,19 @@ pub struct MusicEntry {
     pub max_delay: f32,
 }
 
+#[derive(Default)]
 pub struct SoundBank {
     #[cfg(not(target_arch = "wasm32"))]
     file: Option<Arc<File>>,
-    index: SoundBankIndex,
+    index: Option<SoundBankIndex>,
     tables: SoundEventTables,
+    base_sounds: Value,
     catalog: Option<Arc<RuntimeAudioCatalog>>,
     server: Option<Arc<ServerSoundPack>>,
     merged: Option<SoundEventTables>,
+    inherited: HashMap<Box<str>, AudioDefinition>,
+    /// Index into the ranked server paths, followed by one normal-memory common pass.
+    next_prewarm: Option<usize>,
     music: HashMap<Box<str>, MusicEntry>,
     cache: HashMap<Box<str>, Arc<Pcm>>,
     cache_order: VecDeque<Box<str>>,
@@ -65,6 +75,7 @@ pub struct SoundBank {
     failed: HashSet<Box<str>>,
     decoder: Option<Decoder>,
     decode_generation: u64,
+    definitions: Arc<()>,
     /// Paths being decoded, with their stream flag and compressed size.
     in_flight: HashMap<Box<str>, (bool, usize)>,
     in_flight_bytes: usize,
@@ -127,8 +138,33 @@ impl BankEntry {
 }
 
 type DecodeJob = (u64, Box<str>, DecodeSource, EncodedPermit);
-type DecodeResult = (u64, Box<str>, Option<Pcm>);
+type DecodeResult = (u64, Box<str>, Option<Pcm>, OwnedSemaphorePermit);
 type CurrentServer = Arc<Mutex<(u64, Option<Arc<ServerSoundPack>>)>>;
+
+#[derive(Clone)]
+struct Completions {
+    results: SyncSender<DecodeResult>,
+    bytes: Arc<Semaphore>,
+}
+
+impl Completions {
+    /// Allows a full batch of short cues to complete between pumps.
+    fn channel() -> (Self, Receiver<DecodeResult>) {
+        let (results, done) = sync_channel(MAX_QUEUED_DECODES);
+        let bytes = Arc::new(Semaphore::new(MAX_COMPLETED_BYTES));
+        (Self { results, bytes }, done)
+    }
+
+    /// Holds the decoded byte charge until the bank consumes or discards this result.
+    async fn send(&self, epoch: u64, path: Box<str>, pcm: Option<Pcm>) -> bool {
+        let size = pcm.as_ref().map_or(0, |pcm| size_of_val(&*pcm.samples));
+        let permit = Arc::clone(&self.bytes)
+            .acquire_many_owned(size.min(MAX_COMPLETED_BYTES) as u32)
+            .await
+            .expect("the PCM budget stays open");
+        self.results.send((epoch, path, pcm, permit)).await.is_ok()
+    }
+}
 
 struct EncodedPermit {
     bytes: usize,
@@ -143,7 +179,7 @@ impl Drop for EncodedPermit {
 
 struct Decoder {
     jobs: SyncSender<DecodeJob>,
-    done: Mutex<Receiver<DecodeResult>>,
+    done: Receiver<DecodeResult>,
     generation: Arc<AtomicU64>,
     encoded_bytes: Arc<AtomicUsize>,
     server: CurrentServer,
@@ -155,7 +191,7 @@ impl Decoder {
     #[cfg(not(target_arch = "wasm32"))]
     fn spawn(generation: u64, server: Option<Arc<ServerSoundPack>>) -> Option<Self> {
         let (jobs, job_queue) = sync_channel::<DecodeJob>(MAX_QUEUED_DECODES);
-        let (results, done) = sync_channel(DECODE_WORKERS);
+        let (results, done) = Completions::channel();
         let job_queue = Arc::new(Mutex::new(job_queue));
         let server = Arc::new(Mutex::new((generation, server)));
         let generation = Arc::new(AtomicU64::new(generation));
@@ -197,7 +233,7 @@ impl Decoder {
                         if generation.load(Ordering::Acquire) != epoch {
                             continue;
                         }
-                        if results.blocking_send((epoch, path, pcm)).is_err() {
+                        if !bevy::tasks::block_on(results.send(epoch, path, pcm)) {
                             return;
                         }
                     }
@@ -206,7 +242,7 @@ impl Decoder {
         }
         Some(Self {
             jobs,
-            done: Mutex::new(done),
+            done,
             generation,
             encoded_bytes: Arc::new(AtomicUsize::new(0)),
             server,
@@ -293,88 +329,54 @@ impl SoundBank {
     /// Builds routing and cache state from an already verified bank prefix.
     fn from_index(index: SoundBankIndex, catalog: Option<Arc<RuntimeAudioCatalog>>) -> Self {
         let json = |bytes: &[u8]| pack_json::parse_jsonc::<Value>(bytes).unwrap_or(Value::Null);
-        let tables =
-            SoundEventTables::from_json(&json(index.sounds_json()), &json(index.materials_json()));
+        let base_sounds = json(index.sounds_json());
+        let tables = SoundEventTables::from_json(&base_sounds, &json(index.materials_json()));
         Self {
-            #[cfg(not(target_arch = "wasm32"))]
-            file: None,
             music: parse_music(index.music_json()),
-            index,
+            index: Some(index),
+            base_sounds,
             tables,
             catalog,
-            server: None,
-            merged: None,
-            cache: HashMap::new(),
-            cache_order: VecDeque::new(),
-            cache_bytes: 0,
-            failed: HashSet::new(),
-            decoder: None,
-            decode_generation: 0,
-            in_flight: HashMap::new(),
-            in_flight_bytes: 0,
-            ready_streams: HashMap::new(),
+            ..Self::default()
         }
     }
 
-    /// Prepares finite combat alternatives before common UI, footstep and block sounds.
-    pub fn prewarm_common(&mut self) {
-        let Some(catalog) = &self.catalog else { return };
-        let mut combat: HashSet<_> = self
-            .tables()
-            .individual_events()
-            .filter(|(event, _)| event.starts_with("attack."))
-            .map(|(_, route)| route.sound.clone())
-            .collect();
-        combat.extend(
-            self.tables()
-                .entity_events(assets::facts::VanillaEntity::Player.identifier())
-                .filter(|(event, _)| event.starts_with("attack.") || *event == "hurt")
-                .map(|(_, route)| route.sound),
-        );
-        let mut definitions: Vec<_> = catalog.definitions().iter().collect();
-        definitions.sort_by_key(|definition| !combat.contains(&definition.identifier));
-        let mut counts = [0; 3];
-        let mut bytes = 0;
-        let mut paths = Vec::new();
-        for definition in definitions {
-            let group = if combat.contains(&definition.identifier) {
-                None
-            } else if definition.category.as_deref() == Some("ui") {
-                Some(0)
-            } else if definition.identifier.starts_with("step.") {
-                Some(1)
-            } else if definition.identifier.starts_with("dig.")
-                || definition.identifier.starts_with("hit.")
-            {
-                Some(2)
-            } else {
-                continue;
-            };
-            for alternative in &definition.alternatives {
-                if group.is_some_and(|group| counts[group] == PREWARM_SOUNDS_PER_GROUP) {
-                    break;
-                }
-                if alternative.stream == Some(true) || paths.contains(&alternative.name) {
-                    continue;
-                }
-                let Some(entry) = self.index.entry(&alternative.name) else {
-                    continue;
-                };
-                let size = entry.len as usize;
-                if bytes + size > PREWARM_BYTES {
-                    continue;
-                }
-                paths.push(alternative.name.clone());
-                bytes += size;
-                if let Some(group) = group {
-                    counts[group] += 1;
-                }
+    /// A native bank can serve a pack without an installed carrier.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn server_only(&self) -> bool {
+        self.index.is_none()
+    }
+
+    /// Feeds at most one batch per pump and leaves queue space for immediate playback.
+    fn prewarm_server(&mut self, low_memory: bool) {
+        let Some(next) = self.next_prewarm else {
+            return;
+        };
+        let Some(pack) = self
+            .server
+            .as_ref()
+            .filter(|pack| next < pack.prewarm.len())
+        else {
+            // A common effect may reference only bank files, outside the pack's ranked paths.
+            if !low_memory {
+                self.next_prewarm = None;
+                self.prewarm_common();
             }
+            return;
+        };
+        let end = pack.prewarm_len(low_memory).min(next + DECODE_WORKERS);
+        if next >= end {
+            return;
         }
-        for path in paths {
-            if matches!(self.lookup(&path, false), PcmLookup::Busy) {
+        let pack = Arc::clone(pack);
+        for index in next..end {
+            if self.in_flight.len() >= DECODE_WORKERS || self.cache_bytes >= CACHE_BUDGET_BYTES {
                 break;
             }
+            if matches!(self.lookup(&pack.prewarm[index], false), PcmLookup::Busy) {
+                break;
+            }
+            self.next_prewarm = Some(index + 1);
         }
     }
 
@@ -388,7 +390,7 @@ impl SoundBank {
     }
 
     pub fn file_count(&self) -> usize {
-        self.index.len()
+        self.index.as_ref().map_or(0, SoundBankIndex::len)
     }
 
     /// Replaces the session's server pack; `None` restores vanilla definitions.
@@ -400,15 +402,38 @@ impl SoundBank {
         } {
             return;
         }
+        self.inherited = pack
+            .as_ref()
+            .zip(self.catalog.as_deref())
+            .map(|(pack, catalog)| pack.inherited_definitions(catalog))
+            .unwrap_or_default();
         self.merged = pack
             .as_ref()
-            .and_then(|pack| pack.tables.clone())
+            .and_then(|pack| pack.overlay_tables(&self.base_sounds))
             .map(|overlay| {
                 let mut merged = self.tables.clone();
                 merged.merge(overlay);
                 merged
             });
+        let overridden = |path: &str| {
+            self.server
+                .iter()
+                .chain(&pack)
+                .any(|pack| pack.contains(path))
+        };
+        self.cache_order.retain(|path| {
+            if !overridden(path) {
+                return true;
+            }
+            if let Some(pcm) = self.cache.remove(path) {
+                self.cache_bytes -= size_of_val(&*pcm.samples);
+            }
+            false
+        });
+        self.ready_streams.retain(|path, _| !overridden(path));
+        self.failed.clear();
         self.server = pack;
+        self.definitions = Arc::new(());
         self.decode_generation = self.decode_generation.wrapping_add(1);
         if let Some(decoder) = &self.decoder {
             *decoder
@@ -422,38 +447,52 @@ impl SoundBank {
         }
         self.in_flight.clear();
         self.in_flight_bytes = 0;
-        self.ready_streams.clear();
-        self.failed.clear();
-        self.cache.clear();
-        self.cache_order.clear();
-        self.cache_bytes = 0;
+        // Settings arrive with the first pump. Only queue universally playable paths here.
+        self.next_prewarm = Some(0);
+        self.prewarm_common_with_memory(true);
+        self.prewarm_server(true);
+    }
+
+    /// Identifies the active definitions across pack swaps and complete bank replacements.
+    pub(super) fn definition_generation(&self) -> &Arc<()> {
+        &self.definitions
     }
 
     /// Definition by name, the server pack winning over the vanilla catalog.
     pub fn definition(&self, name: &str) -> Option<&AudioDefinition> {
-        self.server
-            .as_ref()
-            .and_then(|pack| pack.definitions.get(name))
+        self.inherited
+            .get(name)
+            .or_else(|| self.server.as_ref()?.definitions.get(name))
             .or_else(|| self.catalog.as_ref()?.lookup(name))
+    }
+
+    /// Checks a borrowed catalog path before a cache miss needs an owned job key.
+    pub(super) fn cached(&self, path: &str) -> Option<Arc<Pcm>> {
+        self.cache.get(path).cloned()
     }
 
     /// PCM for an alternative's sound path (no extension), queueing a background decode on a
     /// miss; workers read and decode the file, and non-streaming sounds are cached.
     pub fn lookup(&mut self, path: &str, stream: bool) -> PcmLookup {
-        if let Some(found) = self.cache.get(path) {
-            return PcmLookup::Ready(Arc::clone(found));
+        if let Some(found) = self.cached(path) {
+            return PcmLookup::Ready(found);
         }
-        if let Some(found) = self.ready_streams.get(path) {
-            return PcmLookup::Ready(Arc::clone(found));
+        if let Some(found) = self.ready_streams.get(path).cloned() {
+            if !stream && size_of_val(&*found.samples) <= CACHE_BUDGET_BYTES {
+                self.ready_streams.remove(path);
+                self.remember(path, &found);
+            }
+            return PcmLookup::Ready(found);
         }
         if self.failed.contains(path) {
             return PcmLookup::Failed;
         }
-        if self.in_flight.contains_key(path) {
+        if let Some((stream_only, _)) = self.in_flight.get_mut(path) {
+            *stream_only &= stream;
             return PcmLookup::Pending;
         }
         let server = self.server.as_ref().is_some_and(|pack| pack.contains(path));
-        let entry = self.index.entry(path);
+        let entry = self.index.as_ref().and_then(|index| index.entry(path));
         if !server && entry.is_none() {
             self.failed.insert(path.into());
             return PcmLookup::Failed;
@@ -520,6 +559,11 @@ impl SoundBank {
 
     /// Collects finished decodes.
     pub fn poll(&mut self) {
+        self.poll_with_memory(false);
+    }
+
+    /// Collects decodes and advances speculative work for the active playback settings.
+    pub(super) fn poll_with_memory(&mut self, low_memory: bool) {
         if let Some(decoder) = &self.decoder
             && decoder.external
             && decoder.jobs.is_closed()
@@ -533,16 +577,17 @@ impl SoundBank {
                 .extend(self.in_flight.drain().map(|(path, _)| path));
             self.in_flight_bytes = 0;
         }
-        for _ in 0..DECODE_WORKERS {
-            let finished = self.decoder.as_ref().and_then(|decoder| {
-                decoder
-                    .done
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .try_recv()
-                    .ok()
-            });
-            let Some((generation, path, pcm)) = finished else {
+        // Snapshot one bounded batch so workers refilling it cannot extend this pump.
+        let available = self
+            .decoder
+            .as_ref()
+            .map_or(0, |decoder| decoder.done.len());
+        for _ in 0..available {
+            let Some((generation, path, pcm, _permit)) = self
+                .decoder
+                .as_mut()
+                .and_then(|decoder| decoder.done.try_recv().ok())
+            else {
                 break;
             };
             if generation != self.decode_generation {
@@ -560,6 +605,7 @@ impl SoundBank {
                 Some(pcm) => self.remember(&path, &pcm),
             }
         }
+        self.prewarm_server(low_memory);
     }
 
     /// Drops decoded streams no start claimed, so an abandoned track is not held in memory.
@@ -568,17 +614,21 @@ impl SoundBank {
     }
 
     fn remember(&mut self, path: &str, pcm: &Arc<Pcm>) {
-        let size = pcm.samples.len() * 2;
+        let size = size_of_val(&*pcm.samples);
         if size > CACHE_BUDGET_BYTES {
             self.ready_streams.insert(path.into(), Arc::clone(pcm));
             return;
+        }
+        // End speculative work at the first eviction so it cannot cycle through the cache.
+        if self.cache_bytes + size > CACHE_BUDGET_BYTES {
+            self.next_prewarm = None;
         }
         while self.cache_bytes + size > CACHE_BUDGET_BYTES {
             let Some(oldest) = self.cache_order.pop_front() else {
                 break;
             };
             if let Some(evicted) = self.cache.remove(&oldest) {
-                self.cache_bytes -= evicted.samples.len() * 2;
+                self.cache_bytes -= size_of_val(&*evicted.samples);
             }
         }
         self.cache.insert(path.into(), Arc::clone(pcm));
@@ -696,10 +746,10 @@ mod tests {
         let mut probe = bank.file.as_ref().unwrap().try_clone().unwrap();
         let before = probe.stream_position().unwrap();
         let (jobs, mut job_queue) = sync_channel(MAX_QUEUED_DECODES);
-        let (_results, done) = sync_channel(DECODE_WORKERS);
+        let (_results, done) = Completions::channel();
         bank.decoder = Some(Decoder {
             jobs,
-            done: Mutex::new(done),
+            done,
             generation: Arc::new(AtomicU64::new(0)),
             encoded_bytes: Arc::new(AtomicUsize::new(0)),
             server: Arc::new(Mutex::new((0, None))),

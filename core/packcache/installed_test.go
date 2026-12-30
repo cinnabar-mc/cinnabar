@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,8 +20,12 @@ func storedPack(t *testing.T, id uuid.UUID, version, payload string) (*resource.
 	t.Helper()
 	var b bytes.Buffer
 	zw := zip.NewWriter(&b)
+	headerVersion := fmt.Sprintf("[%s]", csvVersion(version))
+	if strings.ContainsAny(version, "-+") {
+		headerVersion = fmt.Sprintf("%q", version)
+	}
 	files := map[string]string{
-		"manifest.json": fmt.Sprintf(`{"format_version":2,"header":{"name":"test","description":"test","uuid":"%s","version":[%s],"min_engine_version":[1,0,0]},"modules":[{"type":"resources","uuid":"%s","version":[%s]}]}`, id, csvVersion(version), uuid.New(), csvVersion(version)),
+		"manifest.json": fmt.Sprintf(`{"format_version":2,"header":{"name":"test","description":"test","uuid":"%s","version":%s,"min_engine_version":[1,0,0]},"modules":[{"type":"resources","uuid":"%s","version":[%s]}]}`, id, headerVersion, uuid.New(), csvVersion(version)),
 		"payload.txt":   payload,
 	}
 	for _, name := range []string{"manifest.json", "payload.txt"} {
@@ -147,4 +152,55 @@ func TestInstalledStoresAndReferencesThroughFallbackOnly(t *testing.T) {
 		t.Fatal("Reference did not lend the fallback cache's archive")
 	}
 	var _ minecraft.ResourcePackCache = installed
+}
+
+func TestPackVersionIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		manifest, offer, lookup string
+		match                   bool
+	}{
+		{"1.0.0", "1.0", "1.0.0+build-tag", true},
+		{"1.0.0-beta.2", "1.0.0-beta.2", "1.0.0-beta.2+different", true},
+		{"1.0.0-beta+local", "1.0.0-beta+server", "1.0.0-beta", true},
+		{"1.0.0-beta", "1.0.0", "", false},
+		{"1.0.0", "1.0.0-beta", "", false},
+		{"1.0.0-beta", "1.0.0-rc", "", false},
+	} {
+		t.Run(tc.manifest+"_as_"+tc.offer, func(t *testing.T) {
+			pack, key, data := storedPack(t, uuid.New(), tc.manifest, "test")
+			key.Version = tc.offer
+			dir := t.TempDir()
+			writeInstalled(t, dir, "test.mcpack", data)
+			if got, err := NewInstalled(dir, nil).Load(t.Context(), key); err != nil || (got != nil) != tc.match {
+				t.Errorf("installed hit = %v, err = %v, want %v", got != nil, err, tc.match)
+			}
+			cache := newTestCache(t, 1<<20)
+			if err := cache.Store(t.Context(), key, pack); (err == nil) != tc.match {
+				t.Errorf("Store err = %v, want match %v", err, tc.match)
+			}
+			if !tc.match {
+				name, err := objectName(key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeInstalled(t, cache.root, name, data)
+				if got, err := cache.Load(t.Context(), key); err != nil || got != nil {
+					t.Errorf("mismatched on-disk hit = %v, err = %v", got != nil, err)
+				}
+				return
+			}
+			key.Version = tc.lookup
+			if got, err := cache.Load(t.Context(), key); err != nil || got == nil || got.Checksum() != pack.Checksum() {
+				t.Errorf("equivalent spelling hit = %v, err = %v", got != nil, err)
+			}
+			_, checksum, release, err := cache.Reference(pack)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if checksum != pack.Checksum() {
+				t.Fatal("reference returned different bytes")
+			}
+		})
+	}
 }

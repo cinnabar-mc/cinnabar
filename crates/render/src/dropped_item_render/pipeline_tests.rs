@@ -46,7 +46,7 @@ fn dropped_item_coverage_is_prewarmed_at_each_sample_count() {
                 &cache,
                 WarmView {
                     msaa,
-                    hdr: false,
+                    format: render_scene::SCENE_COLOR_FORMAT,
                     shader_pack: false,
                     output: None,
                 },
@@ -64,7 +64,7 @@ fn dropped_item_coverage_is_prewarmed_at_each_sample_count() {
                         &cache,
                         ItemPipelineKey {
                             msaa,
-                            hdr: false,
+                            format: render_scene::SCENE_COLOR_FORMAT,
                             cull_back,
                             invert_culling,
                         },

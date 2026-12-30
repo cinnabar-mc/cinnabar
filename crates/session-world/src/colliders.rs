@@ -32,6 +32,7 @@ impl MovementColliderCache {
                     bounds: sim::Aabb::new(vector(min), vector(max)),
                     collidable: collider.collidable,
                     stackable: collider.stackable,
+                    falling_block: collider.falling_block,
                     ejection_limit: collider.ejection_limit,
                 }
             })
@@ -46,7 +47,7 @@ impl MovementColliderCache {
     }
 }
 
-/// Borrows terrain and retains solid actor bounds and the floor under the current dimension
+/// Borrows terrain and retains solid actor bounds and the height of the current dimension
 /// for prediction and correction replay.
 pub fn collision_world<'a>(
     stream: &'a chunk_pipeline::WorldStream,
@@ -58,7 +59,7 @@ pub fn collision_world<'a>(
     let world = sim::PaletteWorld::for_movement(stream.collision_store(), registry, dimension)
         .with_actor_colliders(colliders);
     match stream.dimension_range(dimension) {
-        Some(range) => world.with_dimension_floor(range.base_sub_chunk_y.saturating_mul(16)),
+        Some(range) => world.with_dimension_rows(range.block_rows()),
         None => world,
     }
 }

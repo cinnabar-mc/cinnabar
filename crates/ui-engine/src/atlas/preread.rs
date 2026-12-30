@@ -11,6 +11,7 @@ use super::{IMAGE_EXTENSIONS, PackTextures, ServerAtlas, Source};
 #[derive(Default)]
 pub struct PrereadTextures {
     images: BTreeMap<String, Option<Source>>,
+    blank: BTreeSet<String>,
     sidecars: BTreeMap<String, Option<TextureMeta>>,
     /// Animation frames the pack itself has; a miss still falls back to the local vanilla pack.
     frames: BTreeMap<String, Frames>,
@@ -28,6 +29,12 @@ impl std::fmt::Debug for PrereadTextures {
 }
 
 impl PrereadTextures {
+    /// Keeps known-transparent artwork from showing the carrier while its pixels load.
+    pub fn with_blank_images(mut self, keys: impl IntoIterator<Item = String>) -> Self {
+        self.blank.extend(keys);
+        self
+    }
+
     /// Reads `keys` from `view` under the spelling an atlas over it looks up on first use.
     pub fn read(view: &resource_pack::LayeredPackView, keys: &BTreeSet<String>) -> Self {
         let keys: BTreeSet<&str> = keys
@@ -52,6 +59,7 @@ impl PrereadTextures {
         }
         Self {
             images,
+            blank: BTreeSet::new(),
             sidecars: keys
                 .iter()
                 .map(|&key| (key.to_owned(), pack.sidecar(key)))
@@ -77,7 +85,8 @@ pub fn draws_nothing(view: &resource_pack::LayeredPackView, key: &str) -> bool {
             view.layers()
                 .rev()
                 .find_map(|layer| {
-                    match layer.read_file_with_limit(&path, resource_pack::MAX_PACK_TEXTURE_BYTES) {
+                    match layer.read_file_with_limit(&path, resource_pack::MAX_INLINE_TEXTURE_BYTES)
+                    {
                         Err(resource_pack::AdmissionError::FileTooLarge) => Some(None),
                         copy => copy.ok().flatten().map(Some),
                     }
@@ -93,7 +102,7 @@ impl ServerAtlas {
     /// Names images a worker found to have no visible pixel. One draws nothing until it is
     /// resident, where another shows the carrier's image.
     pub fn with_blank_images(mut self, keys: impl IntoIterator<Item = String>) -> Self {
-        self.blank = keys.into_iter().collect();
+        self.blank.extend(keys);
         self
     }
 
@@ -121,6 +130,7 @@ impl ServerAtlas {
                     .map(|(key, sidecar)| (key.clone(), *sidecar)),
             );
         }
+        self.blank.extend(preread.blank.iter().cloned());
         self.frames.seed(&preread.frames);
         self
     }

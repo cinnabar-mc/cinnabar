@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod probe;
+
 /// Tells a spawned core which PID to outlive; bedrock-core's `lifeline.ParentEnv` reads it.
 const PARENT_ENV: &str = "BEDROCK_CORE_PARENT_PID";
 const POLL: Duration = Duration::from_millis(10);
@@ -38,7 +40,7 @@ pub enum StopOutcome {
 /// A tracked worker: a child process, or on iOS a core running in this process.
 #[derive(Debug)]
 enum Process {
-    Os(Child),
+    Os(Child, Option<probe::Tree>),
     #[cfg(target_os = "ios")]
     Embedded(embedded::Core),
 }
@@ -47,7 +49,7 @@ impl Process {
     /// Returns the operating-system PID or the iOS core's process-local identifier.
     fn id(&self) -> u32 {
         match self {
-            Self::Os(child) => child.id(),
+            Self::Os(child, _) => child.id(),
             #[cfg(target_os = "ios")]
             Self::Embedded(core) => core.id(),
         }
@@ -56,7 +58,8 @@ impl Process {
     /// Collects a completed worker's status without waiting for a running one.
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         match self {
-            Self::Os(child) => child.try_wait(),
+            Self::Os(child, tree @ Some(_)) => probe::try_wait(child, tree),
+            Self::Os(child, None) => child.try_wait(),
             #[cfg(target_os = "ios")]
             Self::Embedded(core) => Ok(core.try_wait()),
         }
@@ -65,7 +68,7 @@ impl Process {
     /// SIGKILL for a child; an in-process core can only be cancelled.
     fn kill(&mut self) {
         match self {
-            Self::Os(child) => {
+            Self::Os(child, _) => {
                 let _ = child.kill();
             }
             #[cfg(target_os = "ios")]
@@ -76,7 +79,7 @@ impl Process {
     /// Transfers the host's stdin writer out of the tracked worker once.
     fn take_stdin(&mut self) -> Option<ChildStdin> {
         match self {
-            Self::Os(child) => child.stdin.take(),
+            Self::Os(child, _) => child.stdin.take(),
             #[cfg(target_os = "ios")]
             Self::Embedded(core) => core.stdin.take(),
         }
@@ -85,7 +88,7 @@ impl Process {
     /// Transfers the host's stdout reader out of the tracked worker once.
     fn take_stdout(&mut self) -> Option<ChildStdout> {
         match self {
-            Self::Os(child) => child.stdout.take(),
+            Self::Os(child, _) => child.stdout.take(),
             #[cfg(target_os = "ios")]
             Self::Embedded(core) => core.stdout.take(),
         }
@@ -94,7 +97,7 @@ impl Process {
     /// Transfers the host's stderr reader out of the tracked worker once.
     fn take_stderr(&mut self) -> Option<ChildStderr> {
         match self {
-            Self::Os(child) => child.stderr.take(),
+            Self::Os(child, _) => child.stderr.take(),
             #[cfg(target_os = "ios")]
             Self::Embedded(core) => core.stderr.take(),
         }
@@ -188,7 +191,7 @@ impl Children {
 
     /// [`Self::track`] for a child that needs up to `grace` to exit after its stop request.
     fn track_with(&self, child: Child, grace: Duration) -> Spawned {
-        let entry = Arc::new(Tracked::new(Process::Os(child), grace, false));
+        let entry = Arc::new(Tracked::new(Process::Os(child, None), grace, false));
         let mut live = lock(&self.live);
         live.entries
             .retain(|entry| running(&mut lock(&entry.child)));
@@ -208,7 +211,7 @@ impl Children {
             seal_inherited_sockets();
             #[cfg(all(windows, not(debug_assertions)))]
             crate::desktop::windows::hide_console(command);
-            command.spawn().map(Process::Os)
+            command.spawn().map(|child| Process::Os(child, None))
         })
     }
 
@@ -387,7 +390,7 @@ mod embedded;
 /// Marks every open socket close-on-exec before a spawn, so no child holds a listener or
 /// connection a C library opened without the flag (Tracy's listener would stall every capture).
 #[cfg(unix)]
-fn seal_inherited_sockets() {
+pub(super) fn seal_inherited_sockets() {
     use rustix::process::{Resource, getrlimit};
     let limit = getrlimit(Resource::Nofile)
         .current
@@ -457,7 +460,7 @@ impl Spawned {
     #[cfg(windows)]
     pub(crate) fn process_handle(&self) -> io::Result<std::os::windows::io::OwnedHandle> {
         use std::os::windows::io::AsHandle;
-        let Process::Os(child) = &*lock(&self.0.child);
+        let Process::Os(child, _) = &*lock(&self.0.child);
         child.as_handle().try_clone_to_owned()
     }
 
@@ -577,7 +580,7 @@ fn signal(process: &mut Process, outcome: StopOutcome) {
         return;
     }
     match process {
-        Process::Os(child) => signal_child(child, outcome),
+        Process::Os(child, _) => signal_child(child, outcome),
         #[cfg(target_os = "ios")]
         Process::Embedded(core) => core.cancel(),
     }

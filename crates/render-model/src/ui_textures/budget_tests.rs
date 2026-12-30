@@ -15,6 +15,11 @@ fn sheet(dimensions: [u32; 2], value: u8) -> UiTexturePage {
 }
 
 fn near_fixed_limit() -> UiTextureCatalog {
+    near_fixed_limit_with_art(rgba([UI_ART_PAGE_SIDE; 2]), 0)
+}
+
+/// Leaves one texel free after reserving the supplied full-size artwork.
+fn near_fixed_limit_with_art(art: UiTexturePage, selected_pages: usize) -> UiTextureCatalog {
     let small = rgba([UI_DYNAMIC_PAGE_SIDE; 2]);
     let local = rgba([UI_LOCAL_FONT_PAGE_SIDE; 2]);
     let mut dynamic = (0..MAX_UI_DYNAMIC_PAGES)
@@ -23,15 +28,20 @@ fn near_fixed_limit() -> UiTextureCatalog {
             _ => small.clone(),
         })
         .collect::<Vec<_>>();
+    dynamic.extend(std::iter::repeat_n(art, MAX_UI_ART_PAGES));
     dynamic.extend(std::iter::repeat_n(
-        rgba([UI_ART_PAGE_SIDE; 2]),
-        MAX_UI_ART_PAGES,
+        small.clone(),
+        MAX_UI_NATIVE_SHEET_PAGES,
     ));
-    dynamic.extend(std::iter::repeat_n(small, MAX_UI_NATIVE_SHEET_PAGES));
-    let dynamic_bytes = dynamic
-        .iter()
-        .map(|page| page.pixels().len())
-        .sum::<usize>();
+    let dynamic_bytes = dynamic.iter().map(UiTexturePage::byte_len).sum::<usize>()
+        + selected_pages * small.byte_len();
+    if selected_pages > 0 {
+        dynamic.extend(std::iter::repeat_n(
+            UiTexturePage::empty_server_image(),
+            UI_SERVER_IMAGE_PAGES,
+        ));
+        dynamic.extend(std::iter::repeat_n(small, selected_pages));
+    }
     let mut bytes = MAX_UI_FIXED_TEXTURE_BYTES - dynamic_bytes - 4;
     let full_bytes = MAX_UI_TEXTURE_SIDE as usize * MAX_UI_TEXTURE_SIDE as usize * 4;
     let full = rgba([MAX_UI_TEXTURE_SIDE; 2]);
@@ -53,9 +63,8 @@ fn near_fixed_limit() -> UiTextureCatalog {
     UiTextureCatalog::new(pages, dynamic_start).unwrap()
 }
 
-#[test]
-fn native_slot_growth_cannot_displace_admitted_static_artwork() {
-    let base = near_fixed_limit();
+/// Fills the native slots alongside the catalog's existing reservations.
+fn grown_native_pages(base: &UiTextureCatalog) -> Vec<UiTexturePage> {
     let mut pages = base.pages()[base.dynamic_start()..].to_vec();
     pages[UI_PLAYER_SKIN_PAGE_OFFSET] = rgba([render_api::MAX_STANDARD_SKIN_SIDE; 2]);
     let model = rgba([UI_MODEL_ATLAS_SIDE; 2]).with_terrain_mips().unwrap();
@@ -64,25 +73,31 @@ fn native_slot_growth_cannot_displace_admitted_static_artwork() {
     {
         *page = model.clone();
     }
-    for page in &mut pages[UI_SESSION_MODEL_PAGES] {
-        *page = rgba([UI_MODEL_ATLAS_SIDE; 2]);
-    }
+    pages[UI_SESSION_MODEL_PAGES].fill(rgba([UI_MODEL_ATLAS_SIDE; 2]));
     for page in &mut pages
         [UI_PACK_EQUIPMENT_PAGE_OFFSET..UI_PACK_EQUIPMENT_PAGE_OFFSET + MAX_UI_PACK_EQUIPMENT_PAGES]
     {
         *page = model.clone();
     }
-    pages[UI_SESSION_ICON_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
-    pages[UI_PARTICLE_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
-    pages[UI_NATIVE_SHEET_PAGE_OFFSET] = rgba([MAX_UI_TEXTURE_SIDE; 2]);
+    let large = &base.pages()[0];
+    assert_eq!(large.dimensions(), [MAX_UI_TEXTURE_SIDE; 2]);
+    pages[UI_SESSION_ICON_PAGE_OFFSET] = large.clone();
+    pages[UI_PARTICLE_PAGE_OFFSET] = large.clone();
+    pages[UI_NATIVE_SHEET_PAGE_OFFSET] = large.clone();
     pages[UI_NATIVE_SHEET_PAGE_OFFSET + 1] = rgba([MAX_UI_TEXTURE_SIDE, MAX_UI_TEXTURE_SIDE / 2]);
     let glyph = sheet([MAX_UI_TEXTURE_SIDE, 2], 1);
     assert_eq!(glyph.resident_dimensions(), [UI_SESSION_GLYPH_PAGE_SIDE; 2]);
     for page in &mut pages[UI_SESSION_GLYPH_SLOTS] {
         *page = glyph.clone();
     }
+    pages
+}
+
+#[test]
+fn native_slot_growth_cannot_displace_admitted_static_artwork() {
+    let base = near_fixed_limit();
     let resized = base
-        .replace_dynamic(pages)
+        .replace_dynamic(grown_native_pages(&base))
         .expect("native slots have independent growth capacity");
     assert_eq!(resized.fixed_budget_bytes(), base.fixed_budget_bytes());
     assert_eq!(resized.static_identity(), base.static_identity());
@@ -153,6 +168,163 @@ fn unused() -> UiTextureCatalog {
         }
     }));
     UiTextureCatalog::new(pages, 1).unwrap()
+}
+
+/// Compact menu pages leave enough fixed capacity to grow both slots to full height.
+#[test]
+fn menu_art_resizes_without_spending_the_reserved_budget() {
+    let base = unused();
+    let mut pages = base.pages()[base.dynamic_start()..].to_vec();
+    let first = MAX_UI_DYNAMIC_PAGES;
+    pages[first] = rgba([UI_ART_PAGE_SIDE, 128]);
+    pages[first + 1] = UiTexturePage::empty_server_image();
+    let compact = base.replace_dynamic(pages.clone()).unwrap();
+    assert_eq!(compact.static_identity(), base.static_identity());
+    assert_eq!(compact.fixed_budget_bytes(), base.fixed_budget_bytes());
+    assert!(compact.resident_plan().bytes() < base.resident_plan().bytes());
+    let restored = compact
+        .replace_dynamic(base.pages()[base.dynamic_start()..].to_vec())
+        .unwrap();
+    assert_eq!(restored, base);
+    for dimensions in [
+        [UI_ART_PAGE_SIDE, UI_ART_PAGE_SIDE + 1],
+        [UI_DYNAMIC_PAGE_SIDE; 2],
+    ] {
+        pages[first] = rgba(dimensions);
+        assert!(compact.replace_dynamic(pages.clone()).is_err());
+    }
+}
+
+/// Switching menu formats cannot free fixed capacity needed to restore the old art.
+#[test]
+fn cleared_menu_art_cannot_fund_local_font_growth() {
+    let full = rgba([UI_ART_PAGE_SIDE; 2]).with_terrain_mips().unwrap();
+    let base = near_fixed_limit_with_art(full, 0);
+    let mut dynamic = base.pages()[base.dynamic_start()..].to_vec();
+    dynamic[UI_ART_SLOTS].fill(UiTexturePage::coverage([1; 2], Arc::from([0])).unwrap());
+    let cleared = base.replace_dynamic(dynamic.clone()).unwrap();
+
+    let font = &mut dynamic[UI_LOCAL_FONT_PAGE_OFFSET];
+    *font = font.clone().with_terrain_mips().unwrap();
+    assert!(matches!(
+        cleared.replace_dynamic(dynamic),
+        Err(UiRenderRejectReason::TextureByteLimitExceeded {
+            limit: MAX_UI_FIXED_TEXTURE_BYTES,
+            ..
+        })
+    ));
+    assert_eq!(cleared.fixed_budget_bytes(), base.fixed_budget_bytes());
+    let mut static_pages = cleared.pages()[..cleared.dynamic_start()].to_vec();
+    static_pages.push(rgba([1; 2]));
+    let rebased = cleared
+        .replace_static(static_pages.clone(), [0; 32])
+        .unwrap();
+    assert_eq!(rebased.fixed_budget_bytes(), MAX_UI_FIXED_TEXTURE_BYTES);
+    static_pages.push(rgba([1; 2]));
+    assert!(matches!(
+        cleared.replace_static(static_pages, [0; 32]),
+        Err(UiRenderRejectReason::TextureByteLimitExceeded { actual, limit })
+            if actual == MAX_UI_FIXED_TEXTURE_BYTES + 4 && limit == MAX_UI_FIXED_TEXTURE_BYTES
+    ));
+    let restored = cleared
+        .replace_dynamic(base.pages()[base.dynamic_start()..].to_vec())
+        .unwrap();
+    assert_eq!(restored, base);
+}
+
+/// Full native and server texture usage leaves capacity for both mipmapped menu pages.
+#[test]
+fn mipmapped_menu_art_regrows_at_the_fixed_limit() {
+    let mipmapped_art = |height| {
+        let dimensions = [UI_ART_PAGE_SIDE, height];
+        UiTexturePage::owned(dimensions, vec![13; page_bytes(dimensions).unwrap()].into())
+            .unwrap()
+            .with_terrain_mips()
+            .unwrap()
+    };
+    let full = mipmapped_art(UI_ART_PAGE_SIDE);
+    let base = near_fixed_limit_with_art(full.clone(), 3);
+    let mut pages = base.pages()[..base.dynamic_start()].to_vec();
+    pages.push(rgba([1; 2]));
+    let dynamic_start = pages.len();
+
+    let mut dynamic = grown_native_pages(&base);
+    let blank_bytes = page_bytes([UI_DYNAMIC_PAGE_SIDE; 2]).unwrap();
+    let sheet_bytes = dynamic[UI_NATIVE_SHEET_PAGE_OFFSET..UI_SERVER_IMAGE_PAGE_OFFSET]
+        .iter()
+        .map(|page| ui_native_sheet_growth(page.byte_len()))
+        .sum::<usize>();
+    let remaining = MAX_UI_NATIVE_SHEET_BYTES - sheet_bytes + blank_bytes;
+    let row_bytes = MAX_UI_TEXTURE_SIDE as usize * UiTextureFormat::Rgba8.bytes_per_texel();
+    assert_eq!(remaining % row_bytes, 0);
+    dynamic[UI_NATIVE_SHEET_PAGE_OFFSET + 2] =
+        rgba([MAX_UI_TEXTURE_SIDE, (remaining / row_bytes) as u32]);
+
+    let selected = dynamic[UI_NATIVE_SHEET_PAGE_OFFSET..][..3].to_vec();
+    for group in &UI_SERVER_IMAGE_GROUPS {
+        let dim = [group.page_side; 2];
+        let open = UiTexturePage::owned(dim, vec![7; page_bytes(dim).unwrap()].into()).unwrap();
+        dynamic[UI_SERVER_IMAGE_SLOTS][group.slots()].fill(open);
+    }
+    dynamic[UI_SELECTED_MODEL_PAGE_OFFSET..].clone_from_slice(&selected);
+
+    let short = mipmapped_art(UI_ART_PAGE_SIDE / 2);
+    dynamic[UI_ART_SLOTS].fill(short.clone());
+    pages.extend(dynamic.iter().cloned());
+    let compact = UiTextureCatalog::new(pages, dynamic_start).unwrap();
+    assert_eq!(compact.fixed_budget_bytes(), MAX_UI_FIXED_TEXTURE_BYTES);
+
+    // Extra shield and trim mips would spend the space needed to restore the menu pages.
+    let mut over = dynamic.clone();
+    let model = over[UI_MODEL_ATLAS_PAGE_OFFSET].clone();
+    over[UI_SHIELD_PAGE_OFFSET..UI_PACK_EQUIPMENT_PAGE_OFFSET].fill(model.clone());
+    assert!(matches!(
+        compact.replace_dynamic(over),
+        Err(UiRenderRejectReason::TextureByteLimitExceeded {
+            limit: MAX_UI_TEXTURE_BYTES,
+            ..
+        })
+    ));
+
+    dynamic[UI_ART_SLOTS].fill(full.clone());
+    let grown = compact.replace_dynamic(dynamic).unwrap();
+    assert_eq!(grown.fixed_budget_bytes(), MAX_UI_FIXED_TEXTURE_BYTES);
+    assert_eq!(grown.static_identity(), compact.static_identity());
+    assert_eq!(grown.dynamic_start(), dynamic_start);
+    assert_eq!(
+        grown.plan().bytes() - compact.plan().bytes(),
+        MAX_UI_ART_PAGES * (full.byte_len() - short.byte_len()),
+    );
+    assert_eq!(
+        grown.resident_plan().bytes() - compact.resident_plan().bytes(),
+        MAX_UI_ART_PAGES * (full.byte_len() - short.byte_len()),
+    );
+    assert_eq!(grown.plan().bytes(), MAX_UI_TEXTURE_BYTES);
+    assert_eq!(
+        grown.pages()[dynamic_start..][UI_SERVER_IMAGE_SLOTS],
+        compact.pages()[dynamic_start..][UI_SERVER_IMAGE_SLOTS],
+    );
+
+    let full_pages = grown.pages()[dynamic_start..].to_vec();
+    let mut cleared_pages = full_pages.clone();
+    cleared_pages[UI_ART_SLOTS].fill(UiTexturePage::empty_server_image());
+    let cleared = grown.replace_dynamic(cleared_pages.clone()).unwrap();
+    let rebased = cleared
+        .replace_static(cleared.pages()[..dynamic_start].to_vec(), [0; 32])
+        .unwrap();
+    cleared_pages[UI_SHIELD_PAGE_OFFSET] = model;
+    for catalog in [cleared, rebased] {
+        assert!(matches!(
+            catalog.replace_dynamic(cleared_pages.clone()),
+            Err(UiRenderRejectReason::TextureByteLimitExceeded {
+                limit: MAX_UI_TEXTURE_BYTES,
+                ..
+            })
+        ));
+        assert_eq!(catalog.fixed_budget_bytes(), grown.fixed_budget_bytes());
+        assert_eq!(catalog.static_identity(), grown.static_identity());
+        assert_eq!(catalog.replace_dynamic(full_pages.clone()).unwrap(), grown);
+    }
 }
 
 /// Full server slots, full original sheets and full selected player art are all admitted

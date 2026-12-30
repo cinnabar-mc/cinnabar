@@ -105,12 +105,10 @@ pub(super) fn sample_clips_reused<'a>(
     let assets = evaluator.assets;
     let mut local = PoseBuffer::lease(bones.len());
     // Shortest-path blends sample each state into its own fresh pose before composing.
-    let mut sides = clips.iter().any(|clip| clip.blend.is_some()).then(|| {
-        [
-            vec![LocalDelta::default(); bones.len()],
-            vec![LocalDelta::default(); bones.len()],
-        ]
-    });
+    let mut sides = clips
+        .iter()
+        .any(|clip| clip.blend.is_some())
+        .then(|| std::array::from_fn(|_| PoseBuffer::lease(bones.len())));
     let mut pending: Option<ControllerBlend> = None;
     let mut legacy_weight = 0.0_f32;
     let legacy_attack = !evaluator.pack
@@ -167,10 +165,11 @@ pub(super) fn sample_clips_reused<'a>(
                 _ => {}
             }
         }
-        if let Some(cacheable) = budget.static_draw.as_mut() {
-            *cacheable &= weighted.blend.is_none()
-                && clip.loop_mode != EntityAnimationLoop::Once
-                && clip.anim_time_update.is_none();
+        if weighted.blend.is_some()
+            || clip.loop_mode == EntityAnimationLoop::Once
+            || clip.anim_time_update.is_some()
+        {
+            budget.static_draw = None;
         }
         let length = clip.length_seconds.get();
         // A clip's own clock starts when its controller state was entered.
@@ -211,8 +210,8 @@ pub(super) fn sample_clips_reused<'a>(
             }
         }
         for channel in channels {
-            if let Some(cacheable) = budget.static_draw.as_mut() {
-                *cacheable &= channel.keyframe_count == 1;
+            if channel.keyframe_count != 1 {
+                budget.static_draw = None;
             }
             budget.charge_work()?;
             let Some(index) = channel_bones.resolve(channel) else {
@@ -376,7 +375,7 @@ impl<'a> ChannelBones<'a> {
 
 /// Lerps the outgoing and incoming poses, rotating the short way round, then adds translation
 /// and rotation to `local` and multiplies its scale. Both sides reset for the next blend.
-fn compose_blend(local: &mut [LocalDelta], sides: &mut [Vec<LocalDelta>; 2], amount: f32) {
+fn compose_blend(local: &mut [LocalDelta], sides: &mut [PoseBuffer; 2], amount: f32) {
     let [from, to] = sides;
     for ((bone, from), to) in local.iter_mut().zip(from.iter_mut()).zip(to.iter_mut()) {
         for axis in 0..3 {
@@ -504,7 +503,7 @@ fn sample_channel(
     }
 }
 
-/// Composes skeletons without retained programs, including alternate render and skin layers.
+/// Composes skeletons without retained programs.
 pub(super) fn compose_pose(
     bones: &[RuntimeBone],
     local: &[LocalDelta],

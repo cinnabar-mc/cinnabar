@@ -12,7 +12,7 @@ use render_model::{PresentModeKind, SurfacePresentModes, configured_present_mode
 
 pub(in crate::chunk) fn adapter_metadata_field(value: String) -> String {
     if value.trim().is_empty() {
-        "unavailable".to_owned()
+        GraphicsAdapterMetadata::UNAVAILABLE.to_owned()
     } else {
         value
     }

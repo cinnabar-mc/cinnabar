@@ -88,8 +88,9 @@ pub(crate) fn collect_raw_input(
     mut wheel: bevy::prelude::Local<client_interaction::hotbar::WheelSteps>,
 ) {
     let mode = inputs.effective_mode.as_ref().map(|m| m.0);
-    let ordered = ordered::collect(&inputs, events.as_deref(), &mut cursor, &mut wheel);
-    let mut translated = translate_device_frame(inputs);
+    let held = ordered::Modifiers::from_keys(inputs.keys.get_pressed());
+    let ordered = ordered::collect(&inputs, events.as_deref(), &mut cursor, &mut wheel, held);
+    let mut translated = translate_device_frame(inputs, held);
     if let Some((events, lost)) = ordered {
         translated.frame.window_focus_lost |= lost;
         if admits_keyboard_mouse_input(mode) {
@@ -202,7 +203,15 @@ fn select_lowest_by_key<T>(
     limit: usize,
     key: impl Fn(&T) -> u64,
 ) -> BoundedSamples<T> {
-    let mut selected = Vec::with_capacity(limit);
+    let mut samples = samples.into_iter().peekable();
+    if samples.peek().is_none() {
+        return BoundedSamples {
+            samples: Vec::new(),
+            ignored: 0,
+        };
+    }
+    let capacity = samples.size_hint().1.unwrap_or(limit).min(limit);
+    let mut selected = Vec::with_capacity(capacity);
     let mut observed = 0_usize;
     for sample in samples {
         observed = observed.saturating_add(1);
@@ -247,7 +256,22 @@ struct TranslatedDeviceFrame {
     ignored_touches: usize,
 }
 
-fn translate_device_frame(inputs: SemanticPhysicalInputs) -> TranslatedDeviceFrame {
+/// Raw buttons can share a binding. The frame carries sets of codes, while the
+/// ordered event stream keeps every transition, including those aliases.
+fn mouse_codes<'a>(buttons: impl Iterator<Item = &'a MouseButton>) -> Vec<u8> {
+    let mut codes = buttons
+        .filter_map(|button| mouse_button_code(*button))
+        .collect::<Vec<_>>();
+    codes.sort_unstable();
+    codes.dedup();
+    codes
+}
+
+/// Samples every device present now, even when another device supplied the previous frame.
+fn translate_device_frame(
+    inputs: SemanticPhysicalInputs,
+    mut modifiers: ordered::Modifiers,
+) -> TranslatedDeviceFrame {
     let SemanticPhysicalInputs {
         window,
         keys,
@@ -290,20 +314,14 @@ fn translate_device_frame(inputs: SemanticPhysicalInputs) -> TranslatedDeviceFra
                 .collect::<Vec<_>>();
             keyboard_keys.sort_unstable();
             keyboard_keys.dedup();
-            let mut buttons = mouse_buttons
-                .get_pressed()
-                .filter_map(|button| mouse_button_code(*button))
-                .collect::<Vec<_>>();
-            buttons.sort_unstable();
-            buttons.dedup();
-            let sampled_key = |key| keys.pressed(key) || keys.just_pressed(key);
             KeyboardMouseFrame {
                 activity_sequence: 0,
                 keys: keyboard_keys,
-                mouse_buttons: buttons,
+                mouse_buttons: mouse_codes(mouse_buttons.get_pressed()),
                 key_edges: ButtonEdges {
                     pressed: keys
                         .get_just_pressed()
+                        .inspect(|key| modifiers.set(**key, true))
                         .filter_map(|key| keyboard_usage(*key))
                         .collect(),
                     released: keys
@@ -312,25 +330,24 @@ fn translate_device_frame(inputs: SemanticPhysicalInputs) -> TranslatedDeviceFra
                         .collect(),
                 },
                 mouse_edges: ButtonEdges {
-                    pressed: mouse_buttons
-                        .get_just_pressed()
-                        .filter_map(|button| mouse_button_code(*button))
-                        .collect(),
-                    released: mouse_buttons
-                        .get_just_released()
-                        .filter_map(|button| mouse_button_code(*button))
-                        .collect(),
+                    pressed: mouse_codes(mouse_buttons.get_just_pressed()),
+                    released: mouse_codes(mouse_buttons.get_just_released()),
                 },
                 mouse_motion: mouse_motion.delta.to_array(),
-                modifiers: ModifierChord {
-                    shift: sampled_key(KeyCode::ShiftLeft) || sampled_key(KeyCode::ShiftRight),
-                    control: sampled_key(KeyCode::ControlLeft)
-                        || sampled_key(KeyCode::ControlRight),
-                    alt: sampled_key(KeyCode::AltLeft) || sampled_key(KeyCode::AltRight),
-                    super_key: sampled_key(KeyCode::SuperLeft) || sampled_key(KeyCode::SuperRight),
-                },
+                modifiers: modifiers.chord(),
             }
         });
+    // A lifted contact can still carry a routed pulse. Leave it to the full touch path.
+    if gamepads.is_empty() && touch_targets.is_empty() && touches.iter().next().is_none() {
+        return TranslatedDeviceFrame {
+            frame: DeviceFrame {
+                keyboard_mouse,
+                ..DeviceFrame::default()
+            },
+            ignored_controllers: 0,
+            ignored_touches: 0,
+        };
+    }
     let bounded_gamepads = select_lowest_by_key(gamepads.iter(), MAX_CONTROLLERS, |(entity, _)| {
         u64::from(entity.index().index())
     });

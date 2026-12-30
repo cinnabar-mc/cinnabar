@@ -28,7 +28,8 @@ pub(in crate::chunk) struct ChunkPipelineSpecializer;
 #[derive(Resource)]
 pub(crate) struct ChunkPipeline {
     pub(in crate::chunk) variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
-    pub(in crate::chunk) unit_variants: [Variants<RenderPipeline, ChunkPipelineSpecializer>; 4],
+    pub(in crate::chunk) unit_variants:
+        [Variants<RenderPipeline, ChunkPipelineSpecializer>; super::units::STREAM_COUNT],
     pub(in crate::chunk) unit_supported: bool,
     pub(in crate::chunk) compact: bool,
     /// Whether the opaque layout binds the per-quad tint cache; see
@@ -36,8 +37,8 @@ pub(crate) struct ChunkPipeline {
     pub(in crate::chunk) tint_cache: bool,
     pub(in crate::chunk) solid_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
     pub(in crate::chunk) model_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
-    /// Sorted transparent liquid and model draws, one pipeline so they never switch programs.
     pub(in crate::chunk) transparent_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
+    pub(in crate::chunk) mixed_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
     pub(in crate::chunk) depth_liquid_variants: Variants<RenderPipeline, ChunkPipelineSpecializer>,
     pub(in crate::chunk) bind_group_layout: BindGroupLayoutDescriptor,
     pub(in crate::chunk) transparent_bind_group_layout: BindGroupLayoutDescriptor,
@@ -72,11 +73,15 @@ impl FromWorld for ChunkPipeline {
         ] = descriptors::build(compact, tint_cache);
         let bind_group_layout = descriptor.layout[0].clone();
         let transparent_bind_group_layout = transparent_descriptor.layout[0].clone();
+        let mut mixed_descriptor = transparent_descriptor.clone();
+        descriptors::ordered_faces(&mut mixed_descriptor);
+        let model_solid = descriptors::solid(&model_descriptor, "packed solid model pipeline");
         let unit_variants = [
             &solid_descriptor,
             &descriptor,
             &model_descriptor,
             &depth_liquid_descriptor,
+            &model_solid,
         ]
         .map(|descriptor| Variants::new(ChunkPipelineSpecializer, unit_descriptor(descriptor)));
         Self {
@@ -88,6 +93,7 @@ impl FromWorld for ChunkPipeline {
             solid_variants: Variants::new(ChunkPipelineSpecializer, solid_descriptor),
             model_variants: Variants::new(ChunkPipelineSpecializer, model_descriptor),
             transparent_variants: Variants::new(ChunkPipelineSpecializer, transparent_descriptor),
+            mixed_variants: Variants::new(ChunkPipelineSpecializer, mixed_descriptor),
             depth_liquid_variants: Variants::new(ChunkPipelineSpecializer, depth_liquid_descriptor),
             bind_group_layout,
             transparent_bind_group_layout,
@@ -114,10 +120,8 @@ fn unit_descriptor(source: &RenderPipelineDescriptor) -> RenderPipelineDescripto
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 pub(in crate::chunk) struct ChunkPipelineKey {
     pub(in crate::chunk) msaa: Msaa,
-    pub(in crate::chunk) hdr: bool,
-    /// Whether this frame binds a complete per-quad tint cache (see
-    /// [`crate::chunk::gpu::tint_cache::TintCacheState::covers`]). Only cube programs
-    /// carry the cache definition; callers pass false for every other program.
+    pub(in crate::chunk) format: wgpu::TextureFormat,
+    /// Cube and model vertices can read baked entries and blend individual misses.
     pub(in crate::chunk) tint_cache: bool,
 }
 
@@ -129,11 +133,6 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
         key: Self::Key,
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Self::Key>, BevyError> {
-        // The cached cube vertex program draws a cache miss untinted (see `chunk.wesl`), so
-        // it may be selected only while a complete cache is bound: with no cache, a failed
-        // allocation or quads past the cache's entries, the uncached program computes the
-        // blend instead. Only cube descriptors carry the definition, so stripping it is a
-        // no-op for every other program.
         if !key.tint_cache {
             let cache_def = crate::chunk::gpu::tint_cache::SHADER_DEF.into();
             descriptor
@@ -148,13 +147,15 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
                     || fragment.shader == MODEL_SHADER_HANDLE)
         });
         crate::alpha_coverage::apply(descriptor, cutout);
-        let native_gamma = super::super::transparent::gamma_pass::admitted(key.hdr, key.msaa)
-            && descriptor
-                .fragment
-                .as_ref()
-                .unwrap()
-                .shader_defs
-                .contains(&"NATIVE_GAMMA_BLEND".into());
+        let native_gamma = super::super::transparent::gamma_pass::admitted(
+            !key.format.has_srgb_suffix(),
+            key.msaa,
+        ) && descriptor
+            .fragment
+            .as_ref()
+            .unwrap()
+            .shader_defs
+            .contains(&"NATIVE_GAMMA_BLEND".into());
         if !native_gamma {
             descriptor
                 .fragment
@@ -166,12 +167,10 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else if native_gamma {
-            render_scene::SCENE_COLOR_FORMAT.remove_srgb_suffix()
+            .format = if native_gamma {
+            key.format.remove_srgb_suffix()
         } else {
-            render_scene::SCENE_COLOR_FORMAT
+            key.format
         };
         Ok(key)
     }
@@ -541,6 +540,14 @@ mod review_tests {
                 &layout,
             );
         }
+        crate::shader_test_support::assert_binding_visibility(
+            &crate::shader_source::composed(
+                include_str!("../../transparent_terrain.wesl"),
+                &["PACKED_TERRAIN", descriptors::ORDERED_FACES_DEF],
+            ),
+            0,
+            &layout,
+        );
     }
     #[test]
     fn review_render_storage_budget_covers_the_actual_layout() {
@@ -578,7 +585,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ChunkPipeline {
     ) -> Result<(), BevyError> {
         let key = |tint_cache| ChunkPipelineKey {
             msaa: view.msaa,
-            hdr: view.hdr,
+            format: view.format,
             tint_cache,
         };
         for variants in [
@@ -586,6 +593,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ChunkPipeline {
             &mut self.solid_variants,
             &mut self.model_variants,
             &mut self.transparent_variants,
+            &mut self.mixed_variants,
             &mut self.depth_liquid_variants,
         ] {
             ids.push(variants.specialize(cache, key(false))?);
@@ -596,13 +604,15 @@ impl crate::pipeline_warmup::PrewarmPipelines for ChunkPipeline {
             }
         }
         // A supported cache can still be absent or incomplete on a frame, which draws the
-        // uncached program, so warm the cached cube programs too.
+        // uncached program, so warm both variants.
         if self.tint_cache {
             ids.push(self.variants.specialize(cache, key(true))?);
             ids.push(self.solid_variants.specialize(cache, key(true))?);
+            ids.push(self.model_variants.specialize(cache, key(true))?);
             if self.unit_supported {
-                ids.push(self.unit_variants[0].specialize(cache, key(true))?);
-                ids.push(self.unit_variants[1].specialize(cache, key(true))?);
+                for stream in super::units::OPAQUE_ORDER {
+                    ids.push(self.unit_variants[stream].specialize(cache, key(true))?);
+                }
             }
         }
         Ok(())

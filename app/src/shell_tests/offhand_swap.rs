@@ -168,6 +168,23 @@ fn closing_inventory_ignores_repeats_until_a_fresh_swap_press() {
 }
 
 #[test]
+fn a_mouse_binding_after_idle_swaps_once_even_when_held() {
+    let mut app = session();
+    assert!(!tick_swaps(&mut app));
+    let button = MouseButton::Forward;
+    let code = client_shell::physical_input::mouse_button_code(button).unwrap();
+    bind_swap(&mut app, PhysicalControl::MouseButton(code));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(button);
+    assert!(tick_swaps(&mut app));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+    assert!(!tick_swaps(&mut app));
+}
+
+#[test]
 fn the_controller_button_asks_for_a_swap() {
     let mut app = session();
     let mut pad = Gamepad::default();

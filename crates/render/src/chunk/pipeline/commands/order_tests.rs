@@ -1,5 +1,4 @@
 use super::*;
-use bevy::math::Affine3A;
 
 #[test]
 fn cube_order_draws_near_before_far_and_preserves_entity_ties() {
@@ -8,47 +7,39 @@ fn cube_order_draws_near_before_far_and_preserves_entity_ties() {
     let side = Entity::from_bits(3);
     let visible = [
         (far, SubChunkKey::new(0, 0, 0, 0)),
-        (side, SubChunkKey::new(0, 2, 0, 4)),
+        (side, SubChunkKey::new(0, 1, 0, 5)),
         (near, SubChunkKey::new(0, 0, 0, 4)),
     ];
-    let rangefinder = ViewRangefinder3d::from_world_from_view(&Affine3A::from_translation(
-        Vec3::new(0.0, 0.0, 80.0),
-    ));
+    let cell = gpu_cull::order::eye_sub_chunk(Vec3::new(0.0, 0.0, 80.0));
     let mut ties = [near, side];
     ties.sort();
     let expected = [ties[0], ties[1], far];
-    assert_eq!(front_to_back_cube_entities(visible, &rangefinder), expected);
+    assert_eq!(front_to_back_cube_entities(visible, cell), expected);
     assert_eq!(
-        front_to_back_cube_entities(visible.into_iter().rev(), &rangefinder),
+        front_to_back_cube_entities(visible.into_iter().rev(), cell),
         expected,
         "draw order must not depend on extraction order"
     );
 }
 
 #[test]
-fn cube_order_follows_the_view_when_the_camera_turns() {
+fn cube_order_changes_across_cells_and_floors_negative_positions() {
+    assert_eq!(
+        gpu_cull::order::eye_sub_chunk(Vec3::new(-0.01, -16.0, -16.1)),
+        [-1, -1, -2]
+    );
     let left = Entity::from_bits(1);
     let right = Entity::from_bits(2);
     let visible = [
         (left, SubChunkKey::new(0, -2, 0, 0)),
         (right, SubChunkKey::new(0, 2, 0, 0)),
     ];
-    let view = Affine3A::from_rotation_translation(
-        Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2),
-        Vec3::new(-80.0, 0.0, 0.0),
-    );
-    let rangefinder = ViewRangefinder3d::from_world_from_view(&view);
     assert_eq!(
-        front_to_back_cube_entities(visible, &rangefinder),
+        front_to_back_cube_entities(visible, [-5, 0, 0]),
         [left, right]
     );
-    let view = Affine3A::from_rotation_translation(
-        Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
-        Vec3::new(80.0, 0.0, 0.0),
-    );
-    let rangefinder = ViewRangefinder3d::from_world_from_view(&view);
     assert_eq!(
-        front_to_back_cube_entities(visible, &rangefinder),
+        front_to_back_cube_entities(visible, [5, 0, 0]),
         [right, left]
     );
 }

@@ -5,6 +5,7 @@
 //! Binding and property-bag names match those files and the vanilla HUD controller.
 
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::Context;
 use crate::bind::{CollectionItem, DataSource, FactoryItem};
@@ -16,6 +17,7 @@ use crate::predicate::Scalar;
 pub struct HudModel {
     pub survival_ui: bool,
     pub armor_visible: bool,
+    pub hide_centered: bool,
     pub hotbar_visible: bool,
     /// Shows inventory access beside the classic hotbar on touch-capable hosts.
     pub touch_inventory: bool,
@@ -155,6 +157,12 @@ pub fn hud_context(base: &Context) -> Context {
         .with_flag("compress_hud_width", false)
 }
 
+/// Internal source of a factory label whose text was substituted during resolution.
+pub(crate) const TEXT_SOURCE: &str = "__hud_text_source";
+/// Source bits for the control's own bag, including intermediate view properties.
+pub(crate) const BAG_TEXT_SOURCES: &str = "__hud_bag_text_sources";
+/// Source bits for properties a factory panel passes on to its descendants.
+pub(crate) const CHILD_TEXT_SOURCES: &str = "__hud_child_text_sources";
 const TITLE_CLOCK: &str = "hud_title_text";
 const ACTIONBAR_CLOCK: &str = "hud_actionbar_text";
 const ITEM_NAME_CLOCK: &str = "item_name_text";
@@ -164,6 +172,65 @@ const POPUP_CLOCK: &str = "popup_item_text";
 const JUKEBOX_CLOCK: &str = "popup_jukebox_text";
 /// The tip text's own fade clock, named by `hud_tip_text`'s `$destroy_id`.
 const TIP_CLOCK: &str = "popup_tip_text";
+
+/// The globals the controller answers with server texts, for any control to bind.
+const TITLE_BINDING: &str = "#hud_title_text_string";
+const SUBTITLE_BINDING: &str = "#hud_subtitle_text_string";
+const TIP_BINDING: &str = "#tip_text";
+const ITEM_BINDING: &str = "#item_text";
+const JUKEBOX_BINDING: &str = "#jukebox_text";
+
+/// One server text, as the HUD controller hands it to the templates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudText {
+    Title,
+    Subtitle,
+    ActionBar,
+    Tip,
+    Popup,
+    JukeboxPopup,
+}
+
+impl HudText {
+    /// The global this text is bound from; the action bar only reaches its own instance.
+    pub fn binding(self) -> Option<&'static str> {
+        match self {
+            Self::Title => Some(TITLE_BINDING),
+            Self::Subtitle => Some(SUBTITLE_BINDING),
+            Self::ActionBar => None,
+            Self::Tip => Some(TIP_BINDING),
+            Self::Popup => Some(ITEM_BINDING),
+            Self::JukeboxPopup => Some(JUKEBOX_BINDING),
+        }
+    }
+
+    /// The server text supplied by this controller property, if any.
+    pub(crate) fn from_binding(name: &str) -> Option<Self> {
+        match name {
+            TITLE_BINDING => Some(Self::Title),
+            SUBTITLE_BINDING => Some(Self::Subtitle),
+            TIP_BINDING => Some(Self::Tip),
+            ITEM_BINDING => Some(Self::Popup),
+            JUKEBOX_BINDING => Some(Self::JukeboxPopup),
+            _ => None,
+        }
+    }
+
+    /// Factory expressions may combine several channels in one resolved label.
+    pub(crate) fn source_bit(self) -> u8 {
+        1 << (self as u8)
+    }
+
+    /// Only the HUD controller's own creation supplies these variables.
+    pub(crate) fn factory_channel(clock: &str, variable: &str) -> Option<Self> {
+        match (clock, variable) {
+            (TITLE_CLOCK, "title_text") => Some(Self::Title),
+            (TITLE_CLOCK, "subtitle_text") => Some(Self::Subtitle),
+            (ACTIONBAR_CLOCK, "actionbar_text") => Some(Self::ActionBar),
+            _ => None,
+        }
+    }
+}
 
 /// When the title, action bar, and item name were last set, the clocks their
 /// fades read at paint time (so a re-send does not re-bind the screen).
@@ -195,7 +262,7 @@ pub fn hud_data_source(model: &HudModel) -> DataSource {
     let mut data = DataSource::new();
     data.set_strict(true);
     for write in HUD_PARTS {
-        write(&mut data, model);
+        write(&mut data, model, None);
     }
     data
 }
@@ -241,7 +308,8 @@ impl HudChanges {
     }
 }
 
-const HUD_PARTS: [fn(&mut DataSource, &HudModel); HudChanges::ALL.components().len()] = [
+type Writer = fn(&mut DataSource, &HudModel, Option<&DataSource>);
+const HUD_PARTS: [Writer; HudChanges::ALL.components().len()] = [
     status_data,
     hotbar_data,
     text_data,
@@ -278,7 +346,7 @@ impl HudBindings {
             {
                 if changed {
                     let mut next = DataSource::new();
-                    write(&mut next, model);
+                    write(&mut next, model, Some(data));
                     replace_part(data, part, next);
                 }
             }
@@ -317,16 +385,19 @@ struct PartKeys {
 fn replace_part(data: &mut DataSource, keys: &mut PartKeys, next: DataSource) {
     macro_rules! replace {
         ($($field:ident),+) => {$(
-            for key in keys.$field.drain(..) { data.$field.remove(&key); }
-            keys.$field.extend(next.$field.keys().cloned());
-            data.$field.extend(next.$field);
+            if keys.$field.len() != next.$field.len() || keys.$field.iter().any(|key| data.$field.get(key) != next.$field.get(key)) {
+                let bag = Arc::make_mut(&mut data.$field);
+                for key in keys.$field.drain(..) { bag.remove(&key); }
+                keys.$field.extend(next.$field.keys().cloned());
+                bag.extend(Arc::unwrap_or_clone(next.$field));
+            }
         )+};
     }
     replace!(globals, collections, collection_defaults, factories);
 }
 
 /// Writes visibility and numeric status bindings.
-fn status_data(data: &mut DataSource, model: &HudModel) {
+fn status_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
     // Unbound flags read as false, as the controller answers them.
     data.set_strict(true);
     let flag = |data: &mut DataSource, name: &str, value: bool| {
@@ -334,8 +405,8 @@ fn status_data(data: &mut DataSource, model: &HudModel) {
     };
     for (name, value) in [
         ("#hud_visible", true),
-        ("#hud_visible_centered", true),
-        ("#hud_visible_centered_gui_elements", true),
+        ("#hud_visible_centered", !model.hide_centered),
+        ("#hud_visible_centered_gui_elements", !model.hide_centered),
         ("#show_survival_ui", model.survival_ui),
         // Older pack HUDs gate both their status rows and hotbar on these names.
         ("#is_not_creative_mode", model.survival_ui),
@@ -387,7 +458,7 @@ fn status_data(data: &mut DataSource, model: &HudModel) {
 }
 
 /// Writes item cells and their matching icon references.
-fn hotbar_data(data: &mut DataSource, model: &HudModel) {
+fn hotbar_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
     data.set_grid_dimensions("#hotbar_grid_dimensions", [model.hotbar.len() as u32, 1]);
     data.set_collection("hotbar_items", model.hotbar.iter().map(slot_item).collect());
     data.set_global(
@@ -401,10 +472,10 @@ fn hotbar_data(data: &mut DataSource, model: &HudModel) {
 }
 
 /// Writes timed text and controller creation identities.
-fn text_data(data: &mut DataSource, model: &HudModel) {
+fn text_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
     titles(data, model);
     if let Some(tip) = &model.tip {
-        data.set_global("#tip_text", Scalar::Text(tip.text.clone()));
+        data.set_global(TIP_BINDING, Scalar::Text(tip.text.clone()));
         // The tip text's own factory: its `$destroy_id` names the instance the
         // fade removes, and the clock restarts that fade on a re-send.
         data.set_factory(
@@ -417,32 +488,32 @@ fn text_data(data: &mut DataSource, model: &HudModel) {
         );
     }
     let mut item_text = Vec::new();
-    let item_request = |clock: &str| {
-        FactoryItem::new("item_text", 0.0)
+    let item_request = |role: &str, clock: &str| {
+        FactoryItem::new(role, 0.0)
             .clocked(clock)
             .named(clock)
             .var("localize", Value::Bool(false))
             .var("show_survival_padding", Value::Bool(model.survival_ui))
-            .var("show_text_background", Value::Bool(false))
-            .var("item_text_background_alpha", Value::from(0.0))
+            .var(
+                "item_text_background_alpha",
+                Value::from(model.text_background_alpha),
+            )
+    };
+    let popup_request = |role: &str, clock: &str| {
+        item_request(role, clock)
+            .var("destroy_id", Value::from(clock))
+            .var("show_text_background", Value::Bool(true))
     };
     if let Some(popup) = &model.popup {
-        data.set_global("#item_text", Scalar::Text(popup.text.clone()));
-        item_text.push(item_request(POPUP_CLOCK).var("destroy_id", Value::from(POPUP_CLOCK)));
+        data.set_global(ITEM_BINDING, Scalar::Text(popup.text.clone()));
+        item_text.push(popup_request("item_text", POPUP_CLOCK));
     } else if let Some(item) = &model.item_name {
-        data.set_global("#item_text", Scalar::Text(item.text.clone()));
-        item_text.push(item_request(ITEM_NAME_CLOCK));
+        data.set_global(ITEM_BINDING, Scalar::Text(item.text.clone()));
+        item_text.push(item_request("item_text", ITEM_NAME_CLOCK));
     }
     if let Some(popup) = &model.jukebox_popup {
-        data.set_global("#jukebox_text", Scalar::Text(popup.text.clone()));
-        item_text.push(
-            FactoryItem::new("jukebox_text", 0.0)
-                .clocked(JUKEBOX_CLOCK)
-                .named(JUKEBOX_CLOCK)
-                .var("destroy_id", Value::from(JUKEBOX_CLOCK))
-                .var("localize", Value::Bool(false))
-                .var("show_survival_padding", Value::Bool(model.survival_ui)),
-        );
+        data.set_global(JUKEBOX_BINDING, Scalar::Text(popup.text.clone()));
+        item_text.push(popup_request("jukebox_text", JUKEBOX_CLOCK));
     }
     if !item_text.is_empty() {
         data.set_factory("item_text_factory", item_text);
@@ -450,7 +521,7 @@ fn text_data(data: &mut DataSource, model: &HudModel) {
 }
 
 /// Writes the bounded chat notification collection and factory instances.
-fn chat_data(data: &mut DataSource, model: &HudModel) {
+fn chat_data(data: &mut DataSource, model: &HudModel, old: Option<&DataSource>) {
     data.set_global("#chat_visible", Scalar::Bool(model.chat_visible));
     data.set_global(
         crate::vanilla::Binding::EditorChatVisible.as_str(),
@@ -465,61 +536,75 @@ fn chat_data(data: &mut DataSource, model: &HudModel) {
         Scalar::Json(serde_json::json!([0, 0])),
     );
     if model.chat_visible {
-        data.set_collection(
+        text_rows(
+            data,
+            old,
             "chat_text_grid",
-            model
-                .chat
-                .iter()
-                .map(|line| {
-                    CollectionItem::default().with("#chat_text", Scalar::Text(line.text.clone()))
-                })
-                .collect(),
+            "#chat_text",
+            model.chat.iter().map(|line| &line.text),
         );
+        let prior = old.and_then(|old| old.factories.get("chat_item_factory"));
+        let style = [
+            ("chat_item_lifetime", Value::from(model.chat_lifetime)),
+            (
+                "chat_background_opacity",
+                Value::from(model.chat_background_opacity),
+            ),
+            ("chat_font_type", Value::from("default")),
+            (
+                "chat_font_scale_factor",
+                Value::from(model.chat_text.font_scale),
+            ),
+            (
+                "chat_line_spacing",
+                Value::from(model.chat_text.line_spacing),
+            ),
+        ];
+        let prior = prior.filter(|items| {
+            items.get(0).is_some_and(|item| {
+                style
+                    .iter()
+                    .all(|(name, value)| item.vars.get(*name) == Some(value))
+            })
+        });
         let chat = model
             .chat
             .iter()
             .enumerate()
             .map(|(index, line)| {
-                FactoryItem::new("chat_item", line.born)
+                if let Some(item) = prior.and_then(|items| items.row(index))
+                    && item.born == line.born
+                    && matches!(item.values.get("#text"), Some(Scalar::Text(text)) if text == &line.text)
+                {
+                    return Arc::clone(item);
+                }
+                let item = FactoryItem::new("chat_item", line.born)
                     .named("chat_grid_item")
                     .at("chat_text_grid", index)
-                    .value("#text", Scalar::Text(line.text.clone()))
-                    .var("chat_item_lifetime", Value::from(model.chat_lifetime))
-                    .var(
-                        "chat_background_opacity",
-                        Value::from(model.chat_background_opacity),
-                    )
-                    .var("chat_font_type", Value::from("default"))
-                    .var(
-                        "chat_font_scale_factor",
-                        Value::from(model.chat_text.font_scale),
-                    )
-                    .var(
-                        "chat_line_spacing",
-                        Value::from(model.chat_text.line_spacing),
-                    )
+                    .value("#text", Scalar::Text(line.text.clone()));
+                Arc::new(style.iter().fold(item, |item, (key, value)| item.var(*key, value.clone())))
             })
             .collect();
-        data.set_factory("chat_item_factory", chat);
+        data.set_shared_factory("chat_item_factory", chat);
     }
 }
 
 /// Writes the already ordered sidebar projection.
-fn sidebar_data(data: &mut DataSource, model: &HudModel) {
+fn sidebar_data(data: &mut DataSource, model: &HudModel, old: Option<&DataSource>) {
     data.set_global(
         "#scoreboard_sidebar_visible",
         Scalar::Bool(model.sidebar.is_some()),
     );
-    sidebar(data, model.sidebar.as_ref());
+    sidebar(data, model.sidebar.as_ref(), old);
 }
 
 /// Writes the stable visible boss-bar stack.
-fn boss_data(data: &mut DataSource, model: &HudModel) {
+fn boss_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
     boss_bars(data, &model.boss_bars);
 }
 
 /// Writes translated world text and its background setting.
-fn world_data(data: &mut DataSource, model: &HudModel) {
+fn world_data(data: &mut DataSource, model: &HudModel, _: Option<&DataSource>) {
     for (line, visible, text) in [
         (
             &model.player_position,
@@ -591,7 +676,7 @@ mod tests;
 
 fn titles(data: &mut DataSource, model: &HudModel) {
     data.set_global(
-        "#hud_title_text_string",
+        TITLE_BINDING,
         Scalar::Text(model.title_text.clone().unwrap_or_else(|| {
             model
                 .title
@@ -600,7 +685,7 @@ fn titles(data: &mut DataSource, model: &HudModel) {
         })),
     );
     data.set_global(
-        "#hud_subtitle_text_string",
+        SUBTITLE_BINDING,
         Scalar::Text(model.subtitle_text.clone().unwrap_or_else(|| {
             model
                 .title
@@ -653,7 +738,7 @@ fn titles(data: &mut DataSource, model: &HudModel) {
     }
 }
 
-fn sidebar(data: &mut DataSource, sidebar: Option<&Sidebar>) {
+fn sidebar(data: &mut DataSource, sidebar: Option<&Sidebar>, old: Option<&DataSource>) {
     let Some(sidebar) = sidebar else {
         return;
     };
@@ -665,25 +750,42 @@ fn sidebar(data: &mut DataSource, sidebar: Option<&Sidebar>) {
         "#scoreboard_sidebar_size",
         Scalar::Num(sidebar.rows.len() as f64),
     );
-    let text = |name: &str, value: &str| {
-        CollectionItem::default().with(name, Scalar::Text(value.to_owned()))
-    };
-    data.set_collection(
+    text_rows(
+        data,
+        old,
         "scoreboard_players",
-        sidebar
-            .rows
-            .iter()
-            .map(|(name, _)| text("#player_name_sidebar", name))
-            .collect(),
+        "#player_name_sidebar",
+        sidebar.rows.iter().map(|row| &row.0),
     );
-    data.set_collection(
+    text_rows(
+        data,
+        old,
         "scoreboard_scores",
-        sidebar
-            .rows
-            .iter()
-            .map(|(_, score)| text("#player_score_sidebar", score))
-            .collect(),
+        "#player_score_sidebar",
+        sidebar.rows.iter().map(|row| &row.1),
     );
+}
+
+fn text_rows<'a>(
+    data: &mut DataSource,
+    old: Option<&DataSource>,
+    name: &str,
+    key: &str,
+    texts: impl Iterator<Item = &'a String>,
+) {
+    let prior = old.and_then(|old| old.collections.get(name));
+    let rows = texts
+        .enumerate()
+        .map(|(index, text)| {
+            if let Some(row) = prior.and_then(|rows| rows.row(index))
+                && matches!(row.values.get(key),Some(Scalar::Text(value)) if value == text)
+            {
+                return Arc::clone(row);
+            }
+            Arc::new(CollectionItem::default().with(key, Scalar::Text(text.clone())))
+        })
+        .collect();
+    data.set_shared_rows(name, rows);
 }
 
 /// A `#rrggbb` tint as the `[r, g, b, a]` array a colour binding answers; other

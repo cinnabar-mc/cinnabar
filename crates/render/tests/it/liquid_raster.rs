@@ -39,6 +39,7 @@ fn native_liquid_faces_admit_only_their_original_and_marked_reverse_windings() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     gpu.queue.write_texture(
@@ -137,7 +138,7 @@ fn native_liquid_faces_admit_only_their_original_and_marked_reverse_windings() {
                         },
                         wgpu::BindGroupEntry {
                             binding: 27,
-                            resource: lightmap.as_entire_binding(),
+                            resource: wgpu::BindingResource::TextureView(&lightmap),
                         },
                         wgpu::BindGroupEntry {
                             binding: 28,
@@ -235,8 +236,8 @@ const WITNESS: &str = r#"
     out.textures.x = 0u;
     out.textures.y = 0u;
     out.frame_blend = 0.0;
-    out.water_tint = vec4(1.0, 1.0, 1.0, 0.5);
-    out.lighting = vec3(1.0);
+    out.face_tint = vec3(1.0);
+    out.water_alpha = 0.5;
     out.native_light_levels = vec2(0.0);
     out.native_face_shade = 1.0;
     out.depth_write_route = u32((data.z & LIQUID_DEPTH_WRITE_BIT) != 0u);

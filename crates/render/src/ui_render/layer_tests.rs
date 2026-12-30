@@ -15,14 +15,14 @@ fn batch() -> UiRenderBatch {
 fn partial_clear_waits_for_its_pipeline_and_an_ordinary_first_pass() {
     let rect = UiDamage::Rect(UiScissor::new(2, 3, 4, 5));
     let first = batch();
-    assert_eq!(damage_for_passes(rect, Some(&first), true, true), rect);
+    assert_eq!(damage_for_passes(rect, [&first], true, |_| true), rect);
     assert_eq!(
-        damage_for_passes(rect, Some(&first), false, true),
+        damage_for_passes(rect, [&first], false, |_| true),
         UiDamage::Full
     );
-    assert_eq!(damage_for_passes(rect, None, true, true), UiDamage::Full);
+    assert_eq!(damage_for_passes(rect, [], true, |_| true), UiDamage::Full);
     assert_eq!(
-        damage_for_passes(rect, Some(&first), true, false),
+        damage_for_passes(rect, [&first], true, |_| false),
         UiDamage::Full
     );
     for change in 0..3 {
@@ -34,12 +34,12 @@ fn partial_clear_waits_for_its_pipeline_and_an_ordinary_first_pass() {
             _ => unreachable!(),
         }
         assert_eq!(
-            damage_for_passes(rect, Some(&first), true, true),
+            damage_for_passes(rect, [&first], true, |_| true),
             UiDamage::Full
         );
     }
     assert_eq!(
-        damage_for_passes(UiDamage::Unchanged, None, false, false),
+        damage_for_passes(UiDamage::Unchanged, [], false, |_| false),
         UiDamage::Unchanged
     );
 }

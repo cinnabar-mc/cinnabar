@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use sim::{
     Aabb, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery, CollisionWorld,
-    MovementInput, MovementMode, PlayerState, Simulator, SurfaceResponse, TickResult, Vec3,
-    WorldQueryError,
+    MovementInput, MovementMode, PlayerState, PredictionHistory, Simulator, SurfaceResponse,
+    TickResult, Vec3, WorldQueryError,
 };
 
 /// Explicit collision boxes and per-cell facts; unlisted cells are air.
@@ -122,6 +122,15 @@ impl Cells {
             )],
             ..Self::default()
         }
+    }
+
+    /// A lone full cube, so the box a body stands on names its cell.
+    fn cube(facts: BlockPhysicsFacts) -> Self {
+        Self {
+            boxes: vec![Aabb::new(Vec3::ZERO, Vec3::ONE)],
+            ..Self::default()
+        }
+        .with([0; 3], facts)
     }
 
     fn with(mut self, block: [i32; 3], facts: BlockPhysicsFacts) -> Self {
@@ -256,7 +265,7 @@ fn standing_on_slime_damps_horizontal_velocity_after_friction() {
         ..facts(BlockPhysicsFlags::default(), SurfaceResponse::None)
     };
     let walk = |surface, sneaking| {
-        let world = Cells::floor(1.0).with([0, 0, 0], surface);
+        let world = Cells::cube(surface);
         let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
         let result = tick(
             &world,
@@ -361,6 +370,39 @@ fn stuck_blocks_slow_every_travel_mode_except_creative_flight() {
     );
 }
 
+/// Strict-server case: the tick that starts a creative flight still travels as a walk, so the web
+/// holds the next move too, but no later one. The tick that ends one has already shed it.
+#[test]
+fn a_web_holds_the_move_after_the_tick_that_starts_a_flight() {
+    let web = slowing(BlockPhysicsFlags::COBWEB, 0.25, 0.05);
+    let world = Cells::default().with([0, 4, 0], web);
+    let flying = MovementInput {
+        mode: MovementMode::Flying,
+        creative_flight: true,
+        ..MovementInput::default()
+    };
+    let walking = MovementInput {
+        mode: MovementMode::Walking,
+        ..flying
+    };
+    for (before, after, held) in [(walking, flying, true), (flying, walking, false)] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 4.2, 0.5));
+        let toggle = MovementInput {
+            travel_mode: Some(before.mode),
+            ..after
+        };
+        tick(&world, &mut state, toggle);
+        state.velocity = Vec3::new(0.4, 0.0, 0.0);
+        let moved = tick(&world, &mut state, after).movement.x;
+        assert_eq!(moved < 0.2, held, "{:?}: {moved}", before.mode);
+        if after.mode == MovementMode::Flying {
+            state.velocity = Vec3::new(0.4, 0.0, 0.0);
+            let steady = tick(&world, &mut state, after).movement.x;
+            assert!(steady >= 0.2, "steady flight: {steady}");
+        }
+    }
+}
+
 /// NoClip passes through cobwebs, berry bushes and powder snow without their
 /// move slowdown, as spectator travel does.
 #[test]
@@ -452,8 +494,7 @@ fn soul_sand_acceleration_reads_the_friction_probe_block() {
 #[test]
 fn a_swimmer_resting_on_slime_feels_its_damping() {
     let rest = |response| {
-        let world = Cells::floor(1.0)
-            .with([0, 0, 0], facts(BlockPhysicsFlags::default(), response))
+        let world = Cells::cube(facts(BlockPhysicsFlags::default(), response))
             .with([0, 1, 0], water(SurfaceResponse::None));
         let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
         state.swim_pose_active = true;
@@ -476,10 +517,8 @@ fn a_swimmer_resting_on_slime_feels_its_damping() {
 fn honey_contact_damps_velocity_before_the_floor_does() {
     let honey = facts(BlockPhysicsFlags::default(), SurfaceResponse::Honey);
     let plain = facts(BlockPhysicsFlags::default(), SurfaceResponse::None);
-    let sticky = Cells::floor(1.0)
-        .with([0, 0, 0], honey)
-        .with([0, 1, 0], honey);
-    let free = Cells::floor(1.0).with([0, 0, 0], plain);
+    let sticky = Cells::cube(honey).with([0, 1, 0], honey);
+    let free = Cells::cube(plain);
     for step in 1..100_u8 {
         let run = |world: &Cells| {
             let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
@@ -686,4 +725,63 @@ fn a_web_replaced_between_ticks_slows_one_more_move() {
     step(&mut entering, &without);
     assert_eq!(step(&mut entering, &with_web), full);
     assert!(step(&mut entering, &with_web) < full * 0.5);
+}
+
+/// Honey and slime damp a replayed tick by the block it first stood on, not the current one.
+#[test]
+fn a_replayed_tick_keeps_the_damping_of_the_block_it_first_stood_on() {
+    let floor = |response| {
+        let mut cells =
+            Cells::default().with([0, 0, 0], facts(BlockPhysicsFlags::default(), response));
+        cells.boxes.push(Aabb::new(Vec3::ZERO, Vec3::ONE));
+        cells
+    };
+    let simulator = Simulator::default();
+    for (first, later) in [
+        (SurfaceResponse::Honey, SurfaceResponse::None),
+        (SurfaceResponse::Slime, SurfaceResponse::None),
+        (SurfaceResponse::None, SurfaceResponse::Honey),
+    ] {
+        let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
+        let mut history = PredictionHistory::new(4).unwrap();
+        let world = floor(first);
+        history
+            .predict(&mut state, MovementInput::default(), &simulator, &world)
+            .unwrap();
+        state.velocity.z = 0.1;
+        let mut corrected = history.state_at(1).unwrap().clone();
+        corrected.velocity.z = 0.1;
+        history
+            .predict(&mut state, MovementInput::default(), &simulator, &world)
+            .unwrap();
+        let live = state.velocity;
+        history
+            .rewind_and_replay(&mut state, corrected, &simulator, &floor(later))
+            .unwrap();
+        assert_eq!(state.velocity, live, "{first:?} replaced by {later:?}");
+    }
+}
+
+/// A berry bush slows a replayed tick only where the body met one when the tick first ran.
+#[test]
+fn a_replayed_tick_keeps_the_bushes_it_first_met() {
+    let bush = slowing(BlockPhysicsFlags::PASSABLE, 0.8, 0.75);
+    let bushes = Cells::floor(1.0).with([0, 1, 0], bush);
+    let without = Cells::floor(1.0);
+    let simulator = Simulator::default();
+    for (first, later) in [(&without, &bushes), (&bushes, &without)] {
+        let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
+        let mut history = PredictionHistory::new(4).unwrap();
+        for _ in 0..3 {
+            history
+                .predict(&mut state, forward(), &simulator, first)
+                .unwrap();
+        }
+        let live = state.clone();
+        let corrected = history.state_at(1).unwrap().clone();
+        history
+            .rewind_and_replay(&mut state, corrected, &simulator, later)
+            .unwrap();
+        assert_eq!(state.position, live.position);
+    }
 }

@@ -22,7 +22,7 @@ fn index(name: &str) -> usize {
 
 #[test]
 fn server_list_actions_save_preferences_without_changing_selection_or_gameplay() {
-    use launcher::menu::server_list::{ServerGroup, ServerListAction};
+    use launcher::menu::server_list::{ServerGroup, ServerListAction, ServerRow};
     use {crate::menu::MenuRuntime, launcher::menu::MenuAction};
     let mut menu = MenuRuntime::new(true, 2, "Server list test".into());
     menu.catalog.featured.push(launcher::menu::MenuServerCard {
@@ -32,11 +32,13 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
         image_path: String::new(),
         icon: None,
     });
-    menu.catalog.feeds.select_saved(2);
+    let saved = ServerRow::new(ServerGroup::Saved, 2);
+    menu.catalog.feeds.select(saved);
     menu.preferences.settings_apply = false;
-    menu.activate(MenuAction::ToggleCatalogPin(
+    menu.activate(MenuAction::ToggleServerPin(ServerRow::new(
+        ServerGroup::Featured,
         menu.catalog.featured.len() - 1,
-    ));
+    )));
     assert!(menu.preferences.settings_dirty);
     menu.activate(MenuAction::ServerList(ServerListAction::Toggle(
         ServerGroup::Featured,
@@ -47,7 +49,7 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
     )));
     assert!(menu.preferences.settings_dirty);
     assert!(!menu.preferences.settings_apply);
-    assert_eq!(menu.catalog.feeds.selected_saved, Some(2));
+    assert_eq!(menu.catalog.feeds.selected_server, Some(saved));
     menu.sync_user_settings(None);
     assert!(!menu.preferences.settings_dirty);
     menu.flush_user_settings().unwrap();
@@ -59,6 +61,8 @@ fn server_list_actions_save_preferences_without_changing_selection_or_gameplay()
         [
             ServerGroup::Creator,
             ServerGroup::Saved,
+            ServerGroup::Partner,
+            ServerGroup::Popular,
             ServerGroup::Featured
         ]
     );

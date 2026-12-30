@@ -1,17 +1,26 @@
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    ops::Range,
+    sync::Arc,
+};
 
 use thiserror::Error;
 
 use crate::{BlockIds, ChunkKey, SubChunk, SubChunkKey};
 mod cell_overlays;
+#[path = "nbt_tree.rs"]
+mod nbt_tree;
 mod piston_motion;
 mod shape_actor;
+mod shulker_lid;
 pub use cell_overlays::{
     CELL_OVERLAYS_BLOCK_ENTITY_ID, CellOverlay, CellOverlays, OverlayItem, OverlayLook,
     ResolvedCellOverlays,
 };
+pub use nbt_tree::{NbtCompound, NbtValue};
 pub use piston_motion::{PistonMotion, PistonStep};
 pub use shape_actor::ShapeActor;
+pub use shulker_lid::ShulkerLid;
 
 /// Maximum encoded size retained for one block entity.
 pub const MAX_BLOCK_ENTITY_NBT_BYTES: usize = 1024 * 1024;
@@ -27,10 +36,6 @@ pub const MAX_NBT_TAGS: usize = 16_384;
 pub const MAX_BLOCK_ENTITY_TAIL_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum aggregate exact NBT bytes retained in one sparse chunk column.
 pub const MAX_BLOCK_ENTITY_BYTES_PER_CHUNK: usize = MAX_BLOCK_ENTITY_TAIL_BYTES;
-/// Maximum sparse records accepted for one complete chunk column.
-pub const MAX_BLOCK_ENTITIES_PER_CHUNK: usize = 16_384;
-/// Maximum sparse records accepted in one 16³ subchunk.
-pub const MAX_BLOCK_ENTITIES_PER_SUB_CHUNK: usize = 4_096;
 
 /// Absolute position of one block entity, including dimension identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -309,7 +314,11 @@ impl BlockEntityNbt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedBlockEntities {
     entities: BTreeMap<BlockEntityKey, Arc<BlockEntityNbt>>,
+    /// Records some column could need, in arrival order, until its limit settles which stay.
+    records: Vec<(BlockEntityKey, Arc<BlockEntityNbt>)>,
     bytes_consumed: usize,
+    malformed: usize,
+    over_limit: usize,
 }
 
 impl DecodedBlockEntities {
@@ -322,19 +331,16 @@ impl DecodedBlockEntities {
         let mut decoded = decode_scoped_entities(
             BlockEntityScope::Chunk { chunk, y_range },
             reader.remaining(),
-            MAX_BLOCK_ENTITIES_PER_CHUNK,
         );
         decoded.bytes_consumed = payload.len();
+        decoded.records = Vec::new(); // the packet replaces the whole column, so the fit is final
         decoded
     }
 
-    /// Decodes every block entity after one serialized SubChunkPacket entry.
+    /// Decodes every block entity after one serialized SubChunkPacket entry, within the byte limit
+    /// of an otherwise empty column. Its commit counts what the other sub-chunks hold.
     pub fn decode_sub_chunk_tail(sub_chunk: SubChunkKey, payload: &[u8]) -> Self {
-        decode_scoped_entities(
-            BlockEntityScope::SubChunk(sub_chunk),
-            payload,
-            MAX_BLOCK_ENTITIES_PER_SUB_CHUNK,
-        )
+        decode_scoped_entities(BlockEntityScope::SubChunk(sub_chunk), payload)
     }
 
     /// Validates an exact packet-56 payload against its outer packet position.
@@ -375,6 +381,32 @@ impl DecodedBlockEntities {
     #[must_use]
     pub const fn bytes_consumed(&self) -> usize {
         self.bytes_consumed
+    }
+
+    /// Records dropped because they were malformed or past a retention limit.
+    #[must_use]
+    pub const fn skipped(&self) -> usize {
+        self.malformed + self.over_limit
+    }
+
+    /// Keeps, in arrival order, the records that fit a column already retaining `retained` bytes,
+    /// and returns the bytes it then retains. The first record of a position that fits takes it.
+    pub(crate) fn fit_column(&mut self, mut retained: usize) -> usize {
+        self.entities.clear();
+        self.over_limit = 0;
+        for (key, nbt) in &self.records {
+            let Entry::Vacant(position) = self.entities.entry(*key) else {
+                continue;
+            };
+            let total = retained + nbt.bytes().len();
+            if total <= MAX_BLOCK_ENTITY_BYTES_PER_CHUNK {
+                retained = total;
+                position.insert(Arc::clone(nbt));
+            } else {
+                self.over_limit += 1;
+            }
+        }
+        retained
     }
 
     #[must_use]
@@ -423,19 +455,6 @@ impl DecodedSubChunk {
     }
 }
 
-/// Bytes vanilla's lenient NBT read consumes for one root at the start of
-/// `input`: one byte for a non-compound root, the rest of the input when a
-/// compound is malformed.
-pub(crate) fn lenient_nbt_len(input: &[u8]) -> usize {
-    match input.first() {
-        Some(&COMPOUND_TAG) => {
-            BlockEntityNbt::scan_prefix(input).map_or(input.len(), |(_, consumed, _)| consumed)
-        }
-        Some(_) => 1,
-        None => 0,
-    }
-}
-
 const COMPOUND_TAG: u8 = 10;
 
 #[derive(Debug, Clone)]
@@ -447,27 +466,27 @@ enum BlockEntityScope {
     SubChunk(SubChunkKey),
 }
 
-/// Reads roots until the payload ends, as vanilla does, skipping malformed
-/// NBT and entities outside the scope or at an already taken position.
-fn decode_scoped_entities(
-    scope: BlockEntityScope,
-    payload: &[u8],
-    max_entities: usize,
-) -> DecodedBlockEntities {
-    let mut entities = BTreeMap::new();
+/// Reads roots until the payload ends, as vanilla does, skipping malformed or oversized
+/// NBT and entities outside the scope.
+fn decode_scoped_entities(scope: BlockEntityScope, payload: &[u8]) -> DecodedBlockEntities {
+    let mut records = Vec::new();
+    let mut best = BTreeMap::new();
     let mut consumed = 0;
-    let mut retained_bytes = 0;
-    while consumed < payload.len() && entities.len() < max_entities {
+    let mut malformed = 0;
+    while consumed < payload.len() {
         let input = &payload[consumed..];
         if input[0] != COMPOUND_TAG {
             consumed += 1;
             continue;
         }
         let Ok((nbt, used, semantic_error)) = BlockEntityNbt::scan_prefix(input) else {
-            break;
+            consumed += root_extent(input);
+            malformed += 1;
+            continue;
         };
         consumed += used;
         if semantic_error.is_some() {
+            malformed += 1;
             continue;
         }
         let Some([x, y, z]) = nbt.embedded_position() else {
@@ -484,17 +503,37 @@ fn decode_scoped_entities(
             ),
         };
         let key = BlockEntityKey::new(dimension, x, y, z);
-        if in_scope && !entities.contains_key(&key) {
-            let total = retained_bytes + nbt.bytes().len();
-            if total <= MAX_BLOCK_ENTITY_BYTES_PER_CHUNK {
-                entities.insert(key, Arc::new(nbt));
-                retained_bytes = total;
-            }
+        // Without an id a record creates no actor, so one with an id always beats it. Otherwise a
+        // repeat matters only where the ones before it do not fit, so it must be smaller.
+        let rank = (nbt.id().is_none(), nbt.bytes().len());
+        if in_scope && best.get(&key).is_none_or(|best| rank < *best) {
+            best.insert(key, rank);
+            records.push((key, Arc::new(nbt)));
         }
     }
-    DecodedBlockEntities {
-        entities,
+    records.retain(|(key, nbt)| nbt.id().is_none() == best[key].0);
+    let mut decoded = DecodedBlockEntities {
+        entities: BTreeMap::new(),
+        records,
         bytes_consumed: payload.len(),
+        malformed,
+        over_limit: 0,
+    };
+    decoded.fit_column(0);
+    decoded
+}
+
+/// Bytes taken by a named root that cannot be kept, whatever its size or depth. Malformed wire
+/// ends where vanilla's stream stops: a short read uses up the input, anything else only what
+/// was read.
+fn root_extent(input: &[u8]) -> usize {
+    let mut reader = Reader {
+        max_bytes: usize::MAX,
+        ..Reader::new(input)
+    };
+    match reader.skip_root() {
+        Err(BlockEntityNbtError::UnexpectedEof { .. }) => input.len(),
+        _ => reader.position(),
     }
 }
 
@@ -504,8 +543,6 @@ pub enum BlockEntityError {
     CollisionRevision(#[from] crate::CollisionRevisionError),
     #[error(transparent)]
     Nbt(#[from] BlockEntityNbtError),
-    #[error("block-entity tail exceeds {max} sparse records")]
-    TooManyEntities { max: usize },
     #[error("chunk block entities retain {len} NBT bytes, exceeding {max}")]
     ChunkEntityBytesTooLarge { len: usize, max: usize },
     #[error("live block-entity position mismatch: expected {expected:?}, got {actual:?}")]
@@ -563,7 +600,7 @@ fn scan_payload(
         1 => reader.skip(1, "byte"),
         2 => reader.skip(2, "short"),
         3 => reader.skip_zigzag_i32("int"),
-        4 => reader.skip_zigzag_i64("long"),
+        4 => reader.read_zigzag_i64("long").map(|_| ()),
         5 => reader.skip(4, "float"),
         6 => reader.skip(8, "double"),
         7 => {
@@ -618,7 +655,7 @@ fn scan_payload(
             let len = reader.read_collection_length("long array")?;
             reader.check_collection_limit(len, 1, "long array elements")?;
             for _ in 0..len {
-                reader.skip_zigzag_i64("long array element")?;
+                reader.read_zigzag_i64("long array element")?;
             }
             Ok(())
         }
@@ -642,11 +679,22 @@ fn minimum_payload_size(tag: u8) -> Result<usize, BlockEntityNbtError> {
 struct Reader<'a> {
     input: &'a [u8],
     position: usize,
+    max_bytes: usize,
+}
+
+/// A container whose children [`Reader::skip_root`] has not finished stepping over.
+enum OpenTag {
+    Compound,
+    List { element: u8, remaining: usize },
 }
 
 impl<'a> Reader<'a> {
     const fn new(input: &'a [u8]) -> Self {
-        Self { input, position: 0 }
+        Self {
+            input,
+            position: 0,
+            max_bytes: MAX_BLOCK_ENTITY_NBT_BYTES,
+        }
     }
 
     const fn position(&self) -> usize {
@@ -665,9 +713,9 @@ impl<'a> Reader<'a> {
     ) -> Result<&'a [u8], BlockEntityNbtError> {
         self.require_remaining(len, context)?;
         let end = self.position + len;
-        if end > MAX_BLOCK_ENTITY_NBT_BYTES {
+        if end > self.max_bytes {
             return Err(BlockEntityNbtError::TooManyBytes {
-                max: MAX_BLOCK_ENTITY_NBT_BYTES,
+                max: self.max_bytes,
             });
         }
         let bytes = &self.input[self.position..end];
@@ -746,7 +794,9 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn skip_zigzag_i64(&mut self, context: &'static str) -> Result<(), BlockEntityNbtError> {
+    /// Checks the final byte before discarding the upper bits of an overflowing long.
+    fn read_zigzag_i64(&mut self, context: &'static str) -> Result<i64, BlockEntityNbtError> {
+        let mut value = 0_u64;
         for index in 0..10 {
             let byte = self.read_u8(context)?;
             if index == 9 {
@@ -757,8 +807,9 @@ impl<'a> Reader<'a> {
                     return Err(BlockEntityNbtError::VarLongOverflow);
                 }
             }
+            value |= u64::from(byte & 0x7f) << (index * 7);
             if byte & 0x80 == 0 {
-                return Ok(());
+                return Ok(((value >> 1) as i64) ^ -((value & 1) as i64));
             }
         }
         Err(BlockEntityNbtError::VarLongTooLong)
@@ -786,6 +837,82 @@ impl<'a> Reader<'a> {
         }
         std::str::from_utf8(self.read_exact(len, context)?)
             .map_err(|_| BlockEntityNbtError::InvalidUtf8)
+    }
+
+    /// Steps over one named root, tracking open containers on the heap so that depth cannot
+    /// exhaust the stack.
+    fn skip_root(&mut self) -> Result<(), BlockEntityNbtError> {
+        let mut tag = self.read_u8("root tag")?;
+        self.skip_string("root name")?;
+        let mut open = Vec::new();
+        loop {
+            self.skip_value(tag, &mut open)?;
+            tag = loop {
+                match open.last_mut() {
+                    None => return Ok(()),
+                    Some(OpenTag::Compound) => {
+                        let child = self.read_u8("compound tag")?;
+                        if child != 0 {
+                            self.skip_string("tag name")?;
+                            break child;
+                        }
+                    }
+                    Some(OpenTag::List { element, remaining }) => {
+                        if let Some(left) = remaining.checked_sub(1) {
+                            *remaining = left;
+                            break *element;
+                        }
+                    }
+                }
+                open.pop();
+            };
+        }
+    }
+
+    /// Steps over one scalar or array, or opens a container for its children.
+    fn skip_value(&mut self, tag: u8, open: &mut Vec<OpenTag>) -> Result<(), BlockEntityNbtError> {
+        match tag {
+            3 | 4 => self.skip_varint(),
+            7 => {
+                let len = self.read_collection_length("byte array")?;
+                self.skip(len, "byte array")
+            }
+            8 => self.skip_string("string"),
+            9 => {
+                let element = self.read_u8("list element tag")?;
+                let remaining = self.read_collection_length("list")?;
+                // A list of end tags has no element bytes, whatever its length says.
+                if element != 0 {
+                    open.push(OpenTag::List { element, remaining });
+                }
+                Ok(())
+            }
+            10 => {
+                open.push(OpenTag::Compound);
+                Ok(())
+            }
+            11 | 12 => {
+                for _ in 0..self.read_collection_length("array")? {
+                    self.skip_varint()?;
+                }
+                Ok(())
+            }
+            _ => self.skip(minimum_payload_size(tag)?, "scalar"),
+        }
+    }
+
+    fn skip_string(&mut self, context: &'static str) -> Result<(), BlockEntityNbtError> {
+        let len = self.read_var_u32(context)? as usize;
+        self.skip(len, context)
+    }
+
+    fn skip_varint(&mut self) -> Result<(), BlockEntityNbtError> {
+        for _ in 0..10 {
+            if self.read_u8("varint")? & 0x80 == 0 {
+                return Ok(());
+            }
+        }
+        Err(BlockEntityNbtError::VarLongTooLong)
     }
 }
 

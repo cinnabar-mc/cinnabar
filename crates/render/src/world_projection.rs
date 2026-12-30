@@ -4,8 +4,8 @@ use bevy::{
     asset::{load_internal_asset, uuid_handle},
     ecs::query::Has,
     prelude::{
-        App, Camera3d, Commands, Component, GlobalTransform, Handle, IntoScheduleConfigs, Mat4,
-        Plugin, Query, Shader, Vec3, With,
+        App, Camera3d, Commands, Component, DetectChangesMut, GlobalTransform, Handle,
+        IntoScheduleConfigs, Mat4, Plugin, Query, Shader, Vec3, With,
     },
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems, sync_world::RenderEntity,
@@ -74,7 +74,9 @@ fn extract_remainders(
             remainder.at(transform.translation())
         });
         match extracted.get_mut(entity) {
-            Ok(mut current) => *current = remainder,
+            Ok(mut current) => {
+                current.set_if_neq(remainder);
+            }
             Err(_) => {
                 commands.entity(entity).insert(remainder);
             }
@@ -85,15 +87,14 @@ fn extract_remainders(
 /// Runs once on each frame's freshly extracted views, before anything reads their projection.
 fn offset_eyes(mut views: Query<(&mut ExtractedView, &EyeRemainder)>) {
     for (mut view, remainder) in &mut views {
-        offset_eye(&mut view, remainder.0);
+        if remainder.0 != Vec3::ZERO && view.clip_from_world.is_none() {
+            offset_eye(&mut view, remainder.0);
+        }
     }
 }
 
 /// Moves the eye by `remainder` in world space, leaving the view's own position unchanged.
 fn offset_eye(view: &mut ExtractedView, remainder: Vec3) {
-    if remainder == Vec3::ZERO || view.clip_from_world.is_some() {
-        return;
-    }
     let offset = view.world_from_view.affine().matrix3.inverse() * remainder;
     view.clip_from_view *= Mat4::from_translation(-offset);
 }

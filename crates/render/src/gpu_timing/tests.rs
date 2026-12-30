@@ -4,6 +4,148 @@ use bevy::prelude::Component;
 use bevy::{ecs::system::RunSystemOnce, render::renderer::PendingCommandBuffers};
 use render_scene::RuntimeStage;
 
+/// Bevy tonemaps an SDR image target in a separate pass, which the marker gate must not drop.
+#[test]
+fn post_process_markers_follow_each_views_prepared_passes() {
+    use bevy::{
+        anti_alias::fxaa::Fxaa,
+        camera::{Hdr, RenderTarget},
+        prelude::*,
+        render::{camera::ExtractedCamera, renderer::CurrentView, view::Tonemapping},
+    };
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins(bevy::window::WindowPlugin {
+            primary_window: None,
+            ..default()
+        })
+        .add_plugins((bevy::asset::AssetPlugin::default(), TransformPlugin))
+        .add_plugins(crate::chunk::noop_render_plugin(wgpu::Features::empty()))
+        .add_plugins((
+            bevy::image::ImagePlugin::default(),
+            bevy::mesh::MeshPlugin,
+            bevy::camera::CameraPlugin,
+            bevy::core_pipeline::CorePipelinePlugin,
+        ));
+    let target = Image::new_target_texture(8, 8, wgpu::TextureFormat::Rgba8Unorm, None);
+    let target = app.world_mut().resource_mut::<Assets<Image>>().add(target);
+    let camera = app
+        .world_mut()
+        .spawn((Camera3d::default(), RenderTarget::Image(target.into())))
+        .id();
+    app.finish();
+    app.cleanup();
+    for (hdr, method, fxaa, expected) in [
+        (false, Tonemapping::Linear, None, (true, false)),
+        (false, Tonemapping::None, Some(true), (false, true)),
+        (true, Tonemapping::Linear, Some(false), (true, false)),
+        (true, Tonemapping::None, None, (false, false)),
+    ] {
+        let mut settings = app.world_mut().entity_mut(camera);
+        settings.insert(method).remove::<Hdr>();
+        if hdr {
+            settings.insert(Hdr);
+        }
+        // The first frame prepares the target image.
+        app.update();
+        app.update();
+        let world = app.sub_app_mut(RenderApp).world_mut();
+        let view = world
+            .query_filtered::<Entity, With<ExtractedCamera>>()
+            .single(world)
+            .unwrap();
+        world.insert_resource(CurrentView(view));
+        world.entity_mut(view).remove::<Fxaa>();
+        if let Some(enabled) = fxaa {
+            world.entity_mut(view).insert(Fxaa {
+                enabled,
+                ..default()
+            });
+        }
+        assert_eq!(
+            (
+                world.run_system_once(separate_tonemapping).unwrap(),
+                world.run_system_once(fxaa_enabled).unwrap(),
+            ),
+            expected,
+            "HDR {hdr}, {method:?}"
+        );
+    }
+}
+
+#[test]
+fn readback_covers_only_the_used_timestamp_prefix() {
+    let pair = 2 * TIMESTAMP_BYTES;
+    assert_eq!(readback_bytes(0, 0), 0);
+    assert_eq!(readback_bytes(1, 0), pair);
+    assert_eq!(readback_bytes(PASS_SPANS, 0), u64::from(PASS_SPANS) * pair);
+    assert_eq!(readback_bytes(0, 1), u64::from(PASS_SPANS + 1) * pair);
+    assert_eq!(readback_bytes(2, DRAW_SPANS), SLOT_BYTES);
+}
+
+/// A claimed slot alone is not GPU work and must not create a command buffer.
+#[test]
+fn an_empty_readback_needs_no_encoder_and_releases_its_slot() {
+    let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
+    let mut timestamps = GpuTimestamps::new(&device, &queue, true).unwrap();
+    timestamps.begin(1, |_, _, _| unreachable!());
+    let mut world = World::new();
+    world.insert_resource(timestamps);
+    assert!(run_readback(&mut world, &device).is_empty());
+    let mut timestamps = world.remove_resource::<GpuTimestamps>().unwrap();
+    timestamps.request_readback(&crate::device_poll::FrameWork::immediate(queue));
+    assert!(timestamps.ring.oldest_in_flight().is_none());
+}
+
+/// An untimed system does not need a render device or pending command buffers.
+#[cfg(not(feature = "tracy"))]
+#[test]
+fn an_unlabelled_system_needs_no_timing_context() {
+    let mut world = World::new();
+    let calls = Arc::new(AtomicU32::new(0));
+    let seen = calls.clone();
+    let mut schedule = bevy::ecs::schedule::Schedule::default();
+    schedule.add_systems(profiled(
+        move || {
+            seen.fetch_add(1, Ordering::Relaxed);
+        },
+        None,
+        "untimed",
+    ));
+    schedule.run(&mut world);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+/// Reusing the same system must never close the previous frame's detailed span.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_coarse_frame_between_detailed_frames_only_marks_the_root() {
+    let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
+    let (mut world, runs) = timed_world();
+    world.schedule_scope(Core3d, |_, schedule| {
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    });
+    world.insert_resource(GpuTimestamps::new(&device, &queue, false).unwrap());
+    for (id, detail) in [true, false, true].into_iter().enumerate() {
+        let mut timestamps = world.resource_mut::<GpuTimestamps>();
+        timestamps.pass_detail = detail;
+        timestamps.begin(id as u64, |_, _, _| {});
+        MARKER_PASSES.with(|count| count.set(0));
+        if !detail {
+            world.run_system_once(begin_coarse_graph).unwrap();
+        }
+        queue.submit(run_opaque(&mut world, &device));
+        assert_eq!(
+            MARKER_PASSES.with(std::cell::Cell::get),
+            if detail { 2 } else { 1 }
+        );
+        let mut timestamps = world.resource_mut::<GpuTimestamps>();
+        finish_frame(&mut timestamps, &device, &queue);
+        complete_readback(&mut timestamps, &device, &queue);
+    }
+    assert_eq!(runs.load(Ordering::Relaxed), 3);
+}
+
 #[test]
 fn shaderpack_owned_query_policy_claims_only_detailed_owned_passes() {
     let (device, queue) = noop_device(wgpu::Features::TIMESTAMP_QUERY);
@@ -946,6 +1088,11 @@ fn mapped_frame(
         bytes.slice(..8).copy_from_slice(&first.to_le_bytes());
         bytes.slice(8..16).copy_from_slice(&last.to_le_bytes());
     }
+    slot.buffer.unmap();
+    slot.buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, Result::unwrap);
+    device.poll(wgpu::PollType::Poll).unwrap();
     slot.passes = 1;
     slot.stages[0] = RuntimeStage::GpuFrame;
     slot.graph_coverage = coverage;

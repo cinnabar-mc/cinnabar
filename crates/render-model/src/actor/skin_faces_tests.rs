@@ -100,6 +100,27 @@ fn texels_a_face_only_partly_covers_still_count() {
     }
 }
 
+/// Rectangular armor sheets have independent front and back charts and a shorter row axis.
+#[test]
+fn armor_uses_the_full_width_and_half_height_of_its_layer() {
+    let dimensions = [SIDE as u16, SIDE as u16 / 2];
+    let mut texels = vec![255; SIDE * SIDE / 2 * 4];
+    let mut face = quad(0.0, [48.0, 32.0], [56.0, 48.0]);
+    for (vertex, other) in face.iter_mut().zip(quad(0.0, [56.0, 48.0], [64.0, 64.0])) {
+        vertex.back_uv = other.uv;
+    }
+    let sort = |pixels: &[u8]| SkinFaces::sort_rgba8(&face, pixels, dimensions).unwrap();
+    paint(&mut texels, [48, 24], [1, 1], 0);
+    assert_eq!(sort(&texels).solid.len(), 6, "outside both charts");
+    for (corner, alpha) in [([48, 16], 0), ([55, 23], 254), ([63, 31], 0)] {
+        paint(&mut texels, corner, [1, 1], alpha);
+        assert_eq!(sort(&texels).cutout.len(), 6, "{corner:?}");
+        paint(&mut texels, corner, [1, 1], 255);
+    }
+    assert!(SkinFaces::sort_rgba8(&face, &texels[4..], dimensions).is_none());
+    assert!(SkinFaces::sort_rgba8(&face, &[], [0, 32]).is_none());
+}
+
 #[test]
 fn both_sides_of_a_face_decide_its_list() {
     let mut texels = blank();

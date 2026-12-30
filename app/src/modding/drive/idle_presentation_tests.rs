@@ -2,7 +2,7 @@
 //! it changes something.
 
 use super::super::{
-    ModRuntime, begin_mod_frame, configure_registration_systems,
+    ModHosts, ModRuntime, begin_mod_frame, configure_registration_systems,
     gameplay::GameplayContext,
     input::{focus_tests, prepare_mod_input},
     interaction, packet_render, pointer,
@@ -39,6 +39,9 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+
+#[path = "event_read_tests.rs"]
+mod event_read_tests;
 
 /// The guest frame, counted from one, on which the changing guest changes its label.
 const CHANGE: u32 = 5;
@@ -187,6 +190,18 @@ fn load(guest: &str, grants: ModGrants, connection: u64) -> ModHost {
     host
 }
 
+fn live_world() -> WorldStream {
+    WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    })
+}
+
 /// Puts the UI's session in the live world `stream` serves, as mods observe one.
 fn enter_world(app: &mut App, stream: WorldStream) {
     let session = app.world().resource::<UiRuntimeResource>().session_id();
@@ -210,11 +225,13 @@ fn app_in(guest: &str, grants: ModGrants, stream: Option<WorldStream>) -> App {
     let connection = stream
         .as_ref()
         .map_or(0, |stream| stream.authority().actor_session_id());
+    app_with(load(guest, grants, connection), stream)
+}
+
+/// [`app_in`] for a host already loaded in the session `stream` serves.
+fn app_with(host: ModHost, stream: Option<WorldStream>) -> App {
     let mut app = view(stream);
-    let mut runtime = ModRuntime::new(
-        load(guest, grants, connection),
-        HostMetadata::environment(0),
-    );
+    let mut runtime = ModRuntime::new(host, HostMetadata::environment(0));
     // A wall-clock budget could suspend the guest's callback on a slow runner.
     runtime.hosts.use_scheduling_clock(|| Duration::ZERO);
     app.insert_resource(runtime);
@@ -410,6 +427,30 @@ fn hud() -> ModGrants {
     }
 }
 
+#[test]
+fn observations_require_an_active_reader_for_each_grant() {
+    use super::presentation_facts::Readers;
+
+    let guest = label_guest("");
+    for (connection, enabled) in [(0, true), (1, false), (1, true)] {
+        let grants = ModGrants {
+            player_state: enabled,
+            entities: enabled,
+            terrain: enabled,
+            ..hud()
+        };
+        let mut hosts = ModHosts::new(load(&guest, grants, connection), Vec::new());
+        let readers = Readers::active(&hosts);
+        assert_eq!(readers.player, enabled);
+        assert_eq!(readers.actors, enabled && connection != 0);
+        assert_eq!(readers.terrain, enabled && connection != 0);
+
+        hosts.host_mut(0).revoke();
+        let readers = Readers::active(&hosts);
+        assert!(!readers.player && !readers.actors && !readers.terrain);
+    }
+}
+
 /// A mod whose label stays the same lets the UI repeat while it keeps running.
 #[test]
 fn an_idle_mod_leaves_the_presentation_unchanged() {
@@ -421,16 +462,7 @@ fn an_idle_mod_leaves_the_presentation_unchanged() {
 /// Reading a live world's sidebar for the mod leaves the presentation unchanged too.
 #[test]
 fn an_idle_mod_in_a_live_world_leaves_the_presentation_unchanged() {
-    let stream = WorldStream::new(protocol::WorldBootstrap {
-        dimension: 0,
-        local_player_runtime_id: 1,
-        local_player_unique_id: 1,
-        player_position: [0.0; 3],
-        world_spawn_position: [0; 3],
-        air_network_id: 0,
-        block_network_ids_are_hashes: false,
-    });
-    let mut app = app_in(&label_guest(""), hud(), Some(stream));
+    let mut app = app_in(&label_guest(""), hud(), Some(live_world()));
     let observed = |gameplay: GameplayContext, ui: Res<UiRuntimeResource>| {
         gameplay.world_observation(&ui).is_some()
     };
@@ -440,6 +472,68 @@ fn an_idle_mod_in_a_live_world_leaves_the_presentation_unchanged() {
     );
     assert_eq!(changing_frames(&mut app), [0; 0]);
     assert_eq!(label(&mut app).as_deref(), Some("Hello"));
+}
+
+/// A session opened from a running core without an address has no world identity, but its local
+/// player facts still reach a granted mod under the scope of the player-state snapshot.
+#[test]
+fn local_facts_reach_a_granted_mod_without_a_destination_identity() {
+    use super::super::{module_observations::ModuleObserver, presentation_facts::Readers};
+
+    let stream = WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    });
+    let mut app = view(Some(stream));
+    app.insert_resource(crate::session::SessionController::default());
+    for granted in [true, false] {
+        let observe =
+            move |gameplay: GameplayContext,
+                  ui: Res<UiRuntimeResource>,
+                  player: Res<client_state::PlayerRuntime>,
+                  mut presentation: ResMut<UiPresentationResource>| {
+                let world = gameplay.world_observation(&ui);
+                assert_eq!(world, None);
+                let readers = Readers {
+                    player: granted,
+                    ..Default::default()
+                };
+                let (modules, _) = ModuleObserver::default().capture(
+                    &gameplay,
+                    &ui,
+                    world.as_ref(),
+                    &player,
+                    None,
+                    &readers,
+                    mod_host::module_observations::ModuleObservations::default(),
+                );
+                let snapshot = gameplay.player_state(granted, &player, &ui);
+                let live = snapshot.map(|snapshot| (snapshot.session, snapshot.dimension));
+                assert_eq!(live.is_some(), granted);
+                let scope = gameplay.action_scope(&ui).filter(|_| readers.player);
+                assert_eq!(scope, live);
+                let display = super::super::presentation_facts::Snapshots::default().display(
+                    0,
+                    scope,
+                    &player,
+                    &ui,
+                    presentation.bypass_change_detection(),
+                );
+                assert_eq!(display.is_some(), granted);
+                assert_eq!(modules.attributes.map(|r| (r.session, r.dimension)), live);
+                assert_eq!(modules.abilities.map(|r| (r.session, r.dimension)), live);
+                assert_eq!(
+                    modules.movement_states.map(|r| (r.session, r.dimension)),
+                    live
+                );
+            };
+        app.world_mut().run_system_once(observe).unwrap();
+    }
 }
 
 /// A new label marks the presentation on the frame the mod sets it, and only then.
@@ -456,10 +550,9 @@ fn a_changed_mod_label_marks_the_presentation_that_frame() {
     assert_eq!(label(&mut app).as_deref(), Some("ello"));
 }
 
-/// A mod with a panel lets the UI repeat while the panel is closed; opening, showing and closing
-/// it each mark the presentation.
+/// Pointer movement and visibility changes invalidate a settled panel.
 #[test]
-fn a_mod_panel_marks_the_presentation_only_while_it_shows() {
+fn a_mod_panel_repeats_until_input_or_visibility_changes() {
     let controls = ModGrants {
         controls: true,
         ..Default::default()
@@ -477,8 +570,17 @@ fn a_mod_panel_marks_the_presentation_only_while_it_shows() {
     set_open(&mut app, true);
     // Input routing would close a panel the driver has not presented yet.
     app.world_mut().run_system_cached(drive_mod).unwrap();
-    for _ in 0..2 {
-        assert_eq!(frame(&mut app), (true, true), "a shown panel");
+    assert!(frame(&mut app).1, "opening the panel builds");
+    assert_idles(&mut app, "a shown panel");
+    for point in [Some(Vec2::new(40.0, 40.0)), None] {
+        let world = app.world_mut();
+        world
+            .query::<&mut Window>()
+            .single_mut(world)
+            .unwrap()
+            .set_cursor_position(point);
+        assert_eq!(frame(&mut app), (true, true), "pointer at {point:?}");
+        assert_idles(&mut app, "a stationary pointer");
         assert!(shown(&app));
     }
     set_open(&mut app, false);
@@ -726,4 +828,261 @@ fn an_idle_watched_mod_keeps_a_packet_sessions_panel() {
     assert_eq!(publish(app), Ok(true));
     assert_idles(app, "a packet session's panel");
     assert_eq!(publish(app), Ok(false));
+}
+
+/// Import and grant must belong to the same active component.
+#[test]
+fn actor_details_require_a_matching_granted_import() {
+    use crate::modding::presentation_facts::Readers;
+    use mod_host::module_observations::ActorImports;
+    let (name, version) = package();
+    let effects = format!(
+        r#"(component
+        (import "{name}/player-state@{version}" (instance
+          (type $e (record (field "effect-id" u8) (field "ambient" bool)))
+          (export "actor-effect" (type $effect (eq $e)))
+          (export "read-actor-effects" (func (param "runtime-ids" (list u64))
+            (result (result (list (option (list $effect))) (error string)))))))
+        (core module $m (func (export "init")) (func (export "frame") unreachable))
+        (core instance $i (instantiate $m))
+        (func (export "init") (canon lift (core func $i "init")))
+        (func (export "frame") (canon lift (core func $i "frame"))))"#
+    );
+    let players = ModGrants {
+        players: true,
+        ..Default::default()
+    };
+    let unrelated = load(&label_guest(""), players, 1);
+    let denied = load(&effects, ModGrants::default(), 1);
+    let mut hosts = ModHosts::new(unrelated, vec![denied]);
+    assert!(Readers::active(&hosts).details == Default::default());
+    let granted = load(
+        &effects,
+        ModGrants {
+            entities: true,
+            ..Default::default()
+        },
+        1,
+    );
+    *hosts.host_mut(1) = granted;
+    let reads = Readers::active(&hosts).details;
+    assert!(reads.players == ActorImports::default());
+    assert!(reads.entities.effects && !reads.entities.equipment);
+    assert!(hosts.host_mut(1).frame(false).is_err());
+    assert!(!hosts.host(1).is_active());
+    assert!(Readers::active(&hosts).details == Default::default());
+}
+
+/// Reads one remote player's effects in `data-changed` and in `frame`. Its label is each callback's
+/// last answer, in that order: "Y" for a present actor and "N" for an absent one. `event` runs
+/// at the start of `data-changed`.
+fn effects_guest(event: &str) -> String {
+    let (name, version) = package();
+    format!(
+        r#"(component
+  (import "{name}/hud@{version}" (instance $hud
+    (export "set-label" (func (param "text" string) (result (result (error string)))))))
+  (import "{name}/player-state@{version}" (instance $player-state
+    (type $e (record (field "effect-id" u8) (field "ambient" bool)))
+    (export "actor-effect" (type $effect (eq $e)))
+    (export "read-actor-effects" (func (param "runtime-ids" (list u64))
+      (result (result (list (option (list $effect))) (error string)))))))
+  (type $sources (enum "items" "recipes"))
+  (export $source "data-source" (type $sources))
+  (alias export $hud "set-label" (func $set-label))
+  (alias export $player-state "read-actor-effects" (func $read))
+  (core module $memory-module
+    (memory (export "memory") 1)
+    (global $next (mut i32) (i32.const 4096))
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32)
+      (local $old i32)
+      global.get $next local.get 2 i32.add i32.const 1 i32.sub
+      i32.const 0 local.get 2 i32.sub i32.and local.tee $old
+      local.get 3 i32.add global.set $next local.get $old))
+  (core instance $mem (instantiate $memory-module))
+  (alias core export $mem "memory" (core memory $memory))
+  (alias core export $mem "realloc" (core func $realloc))
+  (core func $lower-label (canon lower (func $set-label) (memory $memory) (realloc $realloc)))
+  (core func $lower-read (canon lower (func $read) (memory $memory) (realloc $realloc)))
+  (core module $code
+    (import "host" "label" (func $label (param i32 i32 i32)))
+    (import "host" "read" (func $read (param i32 i32 i32)))
+    (import "host" "memory" (memory 1))
+    (data (i32.const 1024) "NN")
+    (func $answer (param $at i32)
+      i32.const 512 i64.const 2 i64.store
+      i32.const 512 i32.const 1 i32.const 256 call $read
+      i32.const 256 i32.load8_u if unreachable end
+      local.get $at i32.const 89 i32.const 78
+      i32.const 260 i32.load i32.load8_u select i32.store8)
+    (func (export "init"))
+    (func (export "data-changed") (param i32 i32) {event} i32.const 1024 call $answer)
+    (func (export "frame")
+      i32.const 1025 call $answer
+      i32.const 1024 i32.const 2 i32.const 256 call $label))
+  (core instance $host
+    (export "label" (func $lower-label))
+    (export "read" (func $lower-read))
+    (export "memory" (memory $memory)))
+  (core instance $run (instantiate $code (with "host" (instance $host))))
+  (func (export "init") (canon lift (core func $run "init")))
+  (func (export "frame") (canon lift (core func $run "frame")))
+  (func (export "data-changed") (param "sources" (list $source))
+    (canon lift (core func $run "data-changed") (memory $memory) (realloc $realloc))))"#
+    )
+}
+
+/// Runs a package of `effects_guest`, which may own the screens, beside a player with effects.
+/// The first frame delivers the session's data. Without `address` only the socket directory is
+/// known, as `--socket-dir` connects.
+fn effects_app(event: &str, screen: bool, address: Option<&str>) -> App {
+    use sha2::{Digest, Sha256};
+    let mut stream = WorldStream::new(protocol::WorldBootstrap {
+        dimension: 0,
+        local_player_runtime_id: 1,
+        local_player_unique_id: 1,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    });
+    stream
+        .submit(
+            1,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
+                dimension: 0,
+                unique_id: 2,
+                runtime_id: 2,
+                kind: protocol::ActorKind::Player {
+                    uuid: [2; 16],
+                    username: "fixture".into(),
+                },
+                position: [0.; 3],
+                velocity: [0.; 3],
+                pitch: 0.,
+                yaw: 0.,
+                head_yaw: 0.,
+                body_yaw: 0.,
+                held_item: Default::default(),
+                metadata: [protocol::ActorMetadata {
+                    key: protocol_ids::ActorDataKey::VisibleMobEffects.wire_value(),
+                    value: protocol::ActorMetadataValue::Long(3),
+                }]
+                .into(),
+                attributes: [].into(),
+                properties: [].into(),
+                links: [].into(),
+            })),
+        )
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let component = wat::parse_str(effects_guest(event)).unwrap();
+    let hash: String = Sha256::digest(&component)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    std::fs::write(dir.path().join("mod.wasm"), component).unwrap();
+    std::fs::write(
+        dir.path().join(mod_host::package::MANIFEST),
+        format!(
+            "id = \"effects\"\nversion = \"0.1.0\"\napi = \"0.1\"\n\
+             permissions = [\"screen\", \"items\"]\n[files]\n\"mod.wasm\" = \"{hash}\"\n"
+        ),
+    )
+    .unwrap();
+    let connection = stream.authority().actor_session_id();
+    let host = ModHost::prepare_package_in_session(
+        dir.path(),
+        mod_host::package::Package::read(dir.path()).unwrap(),
+        ModGrants {
+            players: true,
+            items: true,
+            screen,
+            ..hud()
+        },
+        None,
+        Some(mod_api::drawing::DrawingSession {
+            connection,
+            permissions: session_permissions(connection),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    let mut app = app_with(host, Some(stream));
+    app.insert_resource(crate::session::SessionController::default().with_address(address));
+    app
+}
+
+/// A session without a destination identity still has admitted actors.
+#[test]
+fn actor_reads_need_no_destination_identity() {
+    let mut app = effects_app("", false, None);
+    let identified = |gameplay: GameplayContext, ui: Res<UiRuntimeResource>| {
+        gameplay.world_observation(&ui).is_some()
+    };
+    assert!(!app.world_mut().run_system_once(identified).unwrap());
+    app.update();
+    assert_eq!(label(&mut app).as_deref(), Some("YY"));
+}
+
+/// A socket-only session can present a body even though it cannot identify the destination.
+#[test]
+fn actor_bones_follow_the_live_session_without_a_destination_identity() {
+    use crate::modding::{actor_bones::Publication, actor_details::FrameActors};
+    let mut app = effects_app("", false, None);
+    let observe =
+        |gameplay: GameplayContext, ui: Res<UiRuntimeResource>, runtime: Res<ModRuntime>| {
+            assert!(gameplay.world_observation(&ui).is_none());
+            let world = gameplay.live_actors(&ui).unwrap();
+            let mut drawn = Publication::drawn_body(world, 2);
+            let mut observer = Default::default();
+            let actors = FrameActors::new(&mut observer, Some(world), Some(&mut drawn));
+            let rows = actors.finish(&runtime.hosts);
+            assert!(rows.actor_bones.unwrap().contains_key(&2));
+            let mut stale = Publication::drawn_body(world, 2);
+            let actors = FrameActors::new(&mut observer, None, Some(&mut stale));
+            assert!(actors.finish(&runtime.hosts).actor_bones.is_none());
+            assert!(stale.take(Some(world)).is_none());
+        };
+    app.world_mut().run_system_once(observe).unwrap();
+}
+
+/// Event callbacks run before the frame's observations, for the screen owner and other packages.
+#[test]
+fn event_callbacks_read_the_current_actors() {
+    for screen in [false, true] {
+        let mut app = effects_app("", screen, Some("play.example.test"));
+        app.update();
+        assert_eq!(label(&mut app).as_deref(), Some("YY"), "screen: {screen}");
+    }
+}
+
+/// The only reader stops in an event callback, so neither this frame nor a later event captures.
+#[test]
+fn a_reader_stopped_by_an_event_leaves_no_actor_capture() {
+    use crate::modding::actor_details::FrameActors;
+    for screen in [false, true] {
+        let mut app = effects_app("unreachable", screen, Some("play.example.test"));
+        // A capture retains the item registry generation it projected.
+        let generation = {
+            let world = app.world().resource::<session_world::ClientWorld>();
+            let authority = world.stream().unwrap().authority();
+            Arc::clone(authority.item_presentation_generation())
+        };
+        let retained = Arc::strong_count(&generation);
+        app.world_mut().run_system_cached(drive_mod).unwrap();
+        let mut runtime = app.world_mut().remove_resource::<ModRuntime>().unwrap();
+        assert!(!runtime.hosts.host(0).is_active());
+        assert_eq!(Arc::strong_count(&generation), retained);
+
+        let world = app.world().resource::<session_world::ClientWorld>();
+        let mut observer = Default::default();
+        let mut actors = FrameActors::new(
+            &mut observer,
+            Some(world.stream().unwrap().authority()),
+            None,
+        );
+        actors.observe(&mut runtime.hosts, 0).unwrap();
+        assert_eq!(Arc::strong_count(&generation), retained);
+    }
 }

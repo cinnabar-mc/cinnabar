@@ -125,6 +125,8 @@ fn release(
         advance(physics, ticker, controls(pose, 0), world);
         let tick = ticker.completed_tick();
         let frame = UseFrame {
+            main_miss: None,
+            hand: protocol::ItemUseHand::Mainhand,
             riptide_facing: Default::default(),
             riptide: Some(RiptideUse {
                 level: 3,
@@ -302,7 +304,7 @@ fn assert_history(
         "retained aim keeps the cancelled spin eye"
     );
     assert_eye_history(physics, equivalent, facing, world);
-    assert_eq!(physics.state(), equivalent.state());
+    crate::movement::integration_tests::assert_replayed_state(physics, equivalent);
 }
 
 /// Compares pose offsets and liquid probes against the reference on the accepted body positions.

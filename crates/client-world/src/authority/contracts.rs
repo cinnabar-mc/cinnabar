@@ -99,6 +99,11 @@ pub enum CommittedControlEvent {
         sequence: u64,
         creation_time: u64,
     },
+    /// A server's transaction to answer; its actor, if any, exists at this point of the stream.
+    TransactionRequest {
+        sequence: u64,
+        request: protocol::TransactionRequestEvent,
+    },
     /// A MobEffect change for the local movement simulator. Its packet tick is
     /// retained as correlation metadata, not used as a local expiry clock.
     /// The same event is also retained in [`CommittedUiEvent::LocalEffect`].
@@ -133,6 +138,8 @@ pub enum CommittedControlEvent {
         movement: Option<MovementSpeedAttribute>,
         /// Movement state arrived or was replaced, even when no prediction model is available.
         movement_received: bool,
+        /// A new actor starts with these attributes. One that changes dimension keeps its own.
+        replacement: bool,
         underwater: Option<f64>,
         lava: Option<f64>,
         modifiers: MovementModifiers,
@@ -323,6 +330,14 @@ pub struct CommittedParticleEvent {
     pub sequence: u64,
     pub dimension: i32,
     pub event: protocol::ParticleEvent,
+    /// Lifetime and precise placement of a client-generated world-space spawn.
+    pub actor_origin: Option<ActorParticleOrigin>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ActorParticleOrigin {
+    pub actor: actor_animation::ActorLifetimeId,
+    pub position_remainder: [f32; 3],
 }
 
 /// One packet-order-preserving server camera command committed by the world stream.

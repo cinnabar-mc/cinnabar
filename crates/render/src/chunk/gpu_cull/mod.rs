@@ -19,7 +19,7 @@ mod limits_tests;
 pub(in crate::chunk) mod model;
 mod node;
 pub(in crate::chunk) mod occlusion;
-mod order;
+pub(in crate::chunk) mod order;
 #[cfg(test)]
 mod pixel_tests;
 mod prepare;
@@ -41,19 +41,17 @@ mod work_admission;
 
 use bevy::{
     camera::{primitives::Frustum, visibility::RenderLayers},
-    render::{
-        ExtractSchedule, render_phase::DrawFunctionId, render_resource::CachedRenderPipelineId,
-    },
+    render::{render_phase::DrawFunctionId, render_resource::CachedRenderPipelineId},
 };
 
 use crate::chunk::*;
 use direct::{DirectOcclusion, direct_occlusion_supported, reset_direct_occlusion_frame};
 pub(in crate::chunk) use direct::{DirectOcclusionFrame, SkipOccludedTerrain};
 use model::STREAM_COUNT;
-pub(crate) use node::GpuCullLateLabel;
 pub(in crate::chunk) use node::{DrawGpuCulledCommands, draw_function_ids, install_commands};
+pub(crate) use node::{GpuCullLateLabel, direct_depth, late_depth};
 pub(in crate::chunk) use prepare::ChunkHiddenEntities;
-use prepare::{GpuCull, extract_hidden_chunks, prepare_gpu_cull, upload_gpu_cull};
+use prepare::{GpuCull, prepare_gpu_cull, upload_gpu_cull};
 
 /// ARM's PCI vendor ID, reported by Mali adapters.
 const ARM_MALI_VENDOR_ID: u32 = 0x13B5;
@@ -198,6 +196,7 @@ pub(in crate::chunk) fn install(app: &mut App) {
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
+    prepare::install_visibility(render_app, support.0 || direct.0);
     render_app
         .insert_resource(support)
         .insert_resource(direct)
@@ -225,8 +224,6 @@ pub(in crate::chunk) fn install(app: &mut App) {
     });
     render_app
         .insert_resource(feedback::GpuCullFeedback::from_env())
-        .init_resource::<ChunkHiddenEntities>()
-        .add_systems(ExtractSchedule, extract_hidden_chunks)
         .add_systems(
             Render,
             feedback::submit_feedback

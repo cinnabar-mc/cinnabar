@@ -86,6 +86,7 @@ impl ActorStore {
         let Some(profile) = self.roster.players.remove(uuid) else {
             return;
         };
+        self.roster.portraits.remove(uuid);
         if appearance_in_use(
             &self.actors,
             &self.unique_to_runtime,
@@ -96,6 +97,7 @@ impl ActorStore {
         ) {
             self.roster.unlisted_players.insert(*uuid, profile);
         } else {
+            self.roster.ready_appearances.retired(*uuid);
             self.roster.retained_player_skin_bytes = self
                 .roster
                 .retained_player_skin_bytes
@@ -115,6 +117,7 @@ impl ActorStore {
                 profile.unique_id,
             );
             if !live {
+                self.roster.ready_appearances.retired(*uuid);
                 self.roster.retained_player_skin_bytes = self
                     .roster
                     .retained_player_skin_bytes

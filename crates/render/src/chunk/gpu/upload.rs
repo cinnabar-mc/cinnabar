@@ -2,7 +2,7 @@ use crate::chunk::*;
 use meshing::liquid::LIQUID_FACE_INSET;
 use render_scene::{
     ChunkBiomeTints, ChunkInstanceChanges, ChunkRenderInstance, ChunkTextureAssets,
-    ChunkUploadAcknowledgements, ChunkUploadBudget, RuntimeStageProfiler,
+    ChunkUploadAcknowledgements, RuntimeStageProfiler,
 };
 mod arena_writes;
 #[allow(
@@ -22,7 +22,12 @@ pub(in crate::chunk) use lighting::packed_lighting_records;
 #[cfg(test)]
 pub(in crate::chunk) use model_draw_bases::absolutize_model_draw_refs;
 pub(in crate::chunk) use model_draw_bases::absolutize_partitioned_model_draw_refs;
-use publication_removals::prepare_publication_removals;
+use publication_removals::{prepare_publication_removals, room_once_withdrawn, withdraw_resident};
+mod waiting;
+use waiting::{release_blocked_payloads, release_obsolete_payloads, room_is_coming};
+mod limits;
+use limits::ChunkUploadLimits;
+pub(in crate::chunk) use limits::{PreparationDeadline, frame_limits};
 mod marked_instances;
 pub(in crate::chunk) use marked_instances::ChunkInstanceQueries;
 #[derive(SystemParam)]
@@ -34,17 +39,6 @@ pub(in crate::chunk) struct ChunkUploadPublication<'w> {
         Option<ResMut<'w, crate::dropped_item_render::terrain_items::TerrainItemMeshGenerations>>,
     coverage: Option<ResMut<'w, crate::chunk::TerrainCoverage>>,
     recovery: Option<Res<'w, super::super::recovery::TerrainGpuRecovery>>,
-}
-/// Sub-chunk uploads admitted per frame while a shader pack draws the terrain. The pack
-/// expands at most `FRAME_EXPANSION_FACES` a frame from these sections, so admitting
-/// a whole streaming burst (up to the publication's 512 items, ~50 µs of CPU each) only puts
-/// the burst's cost into one frame; 24 a frame stays above the server's arrival rate.
-const SHADER_PACK_FRAME_UPLOADS: usize = 24;
-/// The upload budget, and whether a shader pack draws the terrain these uploads feed.
-#[derive(SystemParam)]
-pub(in crate::chunk) struct ChunkUploadLimits<'w> {
-    budget: Res<'w, ChunkUploadBudget>,
-    pack: Option<Res<'w, render_scene::shaderpack::ShaderPackDrawnCategories>>,
 }
 #[allow(clippy::too_many_arguments)]
 pub(in crate::chunk) fn prepare_gpu_chunks(
@@ -62,11 +56,18 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     upload_queue: TerrainUploadQueue,
     retirement_fence: Res<TransparentRetirementFence>,
     mut fairness: ResMut<GpuUpdateFairness>,
-    mut writes: Local<ArenaWrites>,
+    (mut writes, mut partition): (
+        Local<ArenaWrites>,
+        Local<super::model_layout::ModelPartition>,
+    ),
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let budget = &*limits.budget;
-    let deadline = PreparationDeadline::new(Instant::now(), budget.max_preparation_time);
+    let (frame_items, allowance) = frame_limits(
+        budget,
+        limits.pack.as_deref().is_some_and(|drawn| drawn.terrain),
+    );
+    let deadline = PreparationDeadline::new(Instant::now(), allowance);
     #[cfg(feature = "tracy")]
     let _span = bevy::log::info_span!("prepare_gpu_chunks").entered();
     let ChunkUploadPublication {
@@ -116,6 +117,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             })
             .collect()
     };
+    release_obsolete_payloads(&candidates, &instances.queries.p0(), active_tint_identity);
     let urgent_updates = candidates
         .iter()
         .filter(|candidate| candidate.priority.is_urgent())
@@ -208,23 +210,15 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     let mut candidates_examined = 0;
     let mut model_streams_validated = 0;
     let mut range_plans = 0;
-    // Set when the device ran out of memory for a growth buffer; uploads needing growth then
-    // wait for the next frame's attempt instead of retrying it per upload.
-    let mut growth_failed = false;
-    let frame_items = if limits.pack.as_deref().is_some_and(|drawn| drawn.terrain) {
-        SHADER_PACK_FRAME_UPLOADS
-    } else {
-        budget
-            .max_per_frame
-            .max(PublicationServiceConfig::DEFAULT.maximum_frame_items)
-    };
+    let mut defer_growth = arena.growth.waiting();
     // Spread large buffer allocations across frames while leaving room for uploads now.
     if !recovering
+        && !defer_growth
         && arena.origin_len == 0
         && arena.quad_len == 0
         && arena.geometry_stream_len == 0
         && arena.migration.is_none()
-        && !arena.growth_blocked
+        && !arena.growth.speculative_blocked
     {
         let initial_target = super::capacity::initial_capacity_target(
             capacity_target,
@@ -243,13 +237,8 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             first_arena_growth(arena_capacities(&arena), initial_target, arena.limits)
         {
             let growth = super::capacity::backlog_growth(&arena, stream, minimum, initial_target);
-            if !begin_arena_migration(
-                &mut arena,
-                uploads.device,
-                stream,
-                growth,
-                crate::gpu_allocation::Requirement::Optional,
-            ) {
+            if !begin_arena_migration(&mut arena, uploads.device, stream, growth) {
+                arena.growth.speculative_blocked = true;
                 break;
             }
             migrations_started += 1;
@@ -264,18 +253,28 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         }
     }
     let mut time_limited = false;
-    for entity in fairness.examination_order(&selected) {
-        if upload_reservation.items >= frame_items {
-            break;
-        }
-        if !deadline.admits_more(Instant::now(), successful_updates.len()) {
-            time_limited = true;
+    let mut waiting = Vec::new();
+    // A section that gave up its ranges goes first, and keeps its room while something delays it.
+    let held = fairness
+        .reserved_room
+        .take()
+        .filter(|room| selected.contains(&room.entity));
+    let reserved = held.as_ref().map(|room| room.entity);
+    let mut room =
+        held.filter(|room| upload_reservation.growth_copy_bytes > 0 || room.is_coming(&arena));
+    let mut order = fairness.examination_order(&selected, reserved);
+    while let Some(entity) = order.next() {
+        let full = upload_reservation.items >= frame_items;
+        time_limited = !full && !deadline.admits_more(Instant::now(), successful_updates.len());
+        if full || time_limited {
+            fairness.hold_back(std::iter::once(entity).chain(order));
             break;
         }
         let Ok((_, instance)) = all_instances.get(entity) else {
             continue;
         };
         candidates_examined += 1;
+        let place = fairness.turns.leave(entity);
         let publication_permit = instance.publication_permit.as_ref();
         // Main-world copies can re-extract a completed slot after a texture-only reload.
         let completed = publication_permit.is_some_and(PublicationPermitSlot::is_completed);
@@ -284,7 +283,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         // Deferred removals already occupy resident GPU ranges. Do not admit
         // more fresh chunks while completion cannot make retirement room.
         // Replacements still use their ordinary bounded COW admission below.
-        if retirement_pressure && !arena.allocations.contains_key(&entity) {
+        if retirement_pressure
+            && reserved != Some(entity)
+            && !arena.allocations.contains_key(&entity)
+        {
             continue;
         }
         let instance_bytes = chunk_instance_upload_byte_len(instance);
@@ -306,9 +308,15 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         } else {
             preliminary.try_reserve(*budget, instance_bytes)
         };
+        let starved = fairness.wait_age(entity) >= GPU_UPDATE_STARVED_FRAMES;
         if !can_prepare {
+            if starved && publication_permit.is_some() {
+                fairness.turns.wait(entity, place);
+            }
             continue;
         }
+        // Past this point only the arena, not the frame's budget, can keep a payload waiting.
+        waiting.extend(publication_permit.map(|slot| (slot.clone(), starved)));
         let validation_limit = fairness.limit;
         let (valid, validated) =
             fairness
@@ -393,7 +401,7 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             arena.origin_len,
             arena.free_origins.len(),
             arena.limits.max_origin_items,
-            old.is_some(),
+            old.is_some() || reserved == Some(entity),
         ) else {
             bevy::log::warn!(
                 "chunk origin arena cannot admit this allocation while preserving COW headroom"
@@ -433,8 +441,45 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         range_plans += 1;
         let Some(projected_ranges) = plan_fresh_chunk_ranges(&arena, stream_counts, biome_required)
         else {
+            if !arena.limits.can_hold(stream_counts) {
+                // Waiting for room that no arena here has would keep recovery and startup from
+                // finishing, so the publication completes without drawing its geometry.
+                if token.is_some_and(|token| !acknowledgements.try_reserve(instance.key, token)) {
+                    continue;
+                }
+                bevy::log::error!("sub-chunk geometry exceeds the GPU storage binding limit");
+                if let Some(resident) = retirement {
+                    let coverage = coverage.as_deref_mut();
+                    withdraw_resident(&mut arena, &mut commands, coverage, resident);
+                }
+                applied_tokens.extend(token.map(|token| (instance.key, token, 0)));
+                applied_publication_permits
+                    .extend(publication_permit.and_then(|slot| Some((slot.clone(), slot.take()?))));
+                successful_updates.push(entity);
+                continue;
+            }
+            if reserved == Some(entity) {
+                room = room.and_then(|room| room.refit(&arena, stream_counts, biome_required));
+            } else if room.is_none()
+                && (starved || !room_is_coming(&arena))
+                && let Some(resident) = retirement
+                && let Some(made) = room_once_withdrawn(&arena, &resident, instance, stream_counts)
+            {
+                room = Some(made);
+                withdraw_resident(&mut arena, &mut commands, coverage.as_deref_mut(), resident);
+            }
             continue;
         };
+        if let Some(room) = &room
+            && room.entity != entity
+            && room.overlaps(&projected_ranges)
+        {
+            continue;
+        }
+        if reserved == Some(entity) {
+            // Only the upload itself, or an arena that cannot grow, gives these ranges up.
+            room = Some(ReservedRoom::planned(entity, &projected_ranges));
+        }
         let required_lengths = ArenaRequiredLengths {
             quads: projected_ranges.quad_len,
             geometry_stream_words: projected_ranges.geometry_stream_len,
@@ -447,13 +492,16 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
                 Ok(None) => break true,
                 Ok(Some((stream, minimum))) => {
                     if arena.migration.is_none() {
-                        if growth_failed {
+                        if defer_growth {
                             break false;
                         }
                         // Earlier uploads reserved one write. Issue them before a migration
                         // can make the write path mirror them into an uncharged destination.
                         if !writes.is_empty() {
                             result = result.and(writes.issue(&arena, uploads));
+                        }
+                        if result.is_err() {
+                            break false;
                         }
                         let growth = if recovering {
                             minimum
@@ -472,9 +520,12 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
                             growth,
                             minimum,
                         ) {
-                            growth_failed = true;
+                            arena.growth.failed();
+                            arena.tint_cache.release_for_required_storage();
+                            defer_growth = true;
                             break false;
                         }
+                        arena.growth.reset_minimum();
                         migrations_started += 1;
                     }
                     // A slice copy is submitted at once; stage this frame's earlier
@@ -495,6 +546,9 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         };
         if !fits {
             uploads_waiting_for_growth += 1;
+            if reserved == Some(entity) && arena.migration.is_none() {
+                room = None;
+            }
             continue;
         }
         if token.is_some_and(|token| !acknowledgements.try_reserve(instance.key, token)) {
@@ -599,25 +653,19 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             plan.liquid_lighting_start,
         )
         .expect("aligned arena layout and bounded biome offset produce a valid origin record");
-        writes.collect_chunk(instance, &plan, metadata_index, biome_words, origin);
-        // Ice and other transparent models interleave with the water's own face order.
-        let order_independent_liquid = instance.has_transparent_liquid
-            && transparent_model_draw_range.is_none()
-            && liquid_quads_are_order_independent(
-                instance
-                    .liquid_quads
-                    .get(
-                        ..instance
-                            .depth_liquid_start
-                            .map_or(instance.liquid_quads.len(), |start| start as usize),
-                    )
-                    .unwrap_or_default(),
-            );
+        let (draws, model_layout) = partition.prepare(instance, texture_assets.assets());
+        writes.collect_chunk(instance, draws, &plan, metadata_index, biome_words, origin);
+        let planar_water = classify_planar_water(
+            instance,
+            texture_assets.assets().materials(),
+            biome_tints.entries(),
+        );
         let gpu = GpuChunkAllocation {
             key: instance.key,
             generation: instance.generation,
             tint_identity: instance.tint_identity,
             quad_range,
+            model_layout,
             cube_layout: instance
                 .cube_layout
                 .checked(&instance.cube_quads, texture_assets.assets().materials()),
@@ -631,11 +679,16 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             has_depth_liquid: instance.has_depth_liquid,
             has_transparent_liquid: instance.has_transparent_liquid,
             depth_liquid_range,
-            order_independent_liquid,
+            order_independent_liquid: planar_water.order_independent,
+            water_sheet: planar_water.sheet,
             metadata_index,
         };
         commands.entity(entity).insert(gpu.clone());
-        arena.tint_cache.queue_bake(entity, &gpu.quad_range);
+        arena.tint_cache.queue_bake(
+            entity,
+            gpu.cube_lighting_range.is_some(),
+            gpu.model_draw_range.is_some(),
+        );
         if let Some(coverage) = coverage.as_deref_mut() {
             // A reused entity may leave another column.
             if let Some(old) = &old {
@@ -689,7 +742,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             applied_publication_permits.push(permit);
         }
         successful_updates.push(entity);
+        room = room.filter(|room| room.entity != entity);
     }
+    fairness.reserved_room = room;
+    release_blocked_payloads(&arena, &waiting);
     fairness.finish_frame(&selected, &successful_updates, &urgent_updates);
 
     result = result.and(writes.issue(&arena, uploads));
@@ -745,6 +801,9 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
     upload_stats.range_plans = range_plans;
     upload_stats.candidates_deferred = selected.len().saturating_sub(successful_updates.len());
     upload_stats.publication_complete = result.is_ok() && upload_stats.candidates_deferred == 0;
+    if upload_stats.publication_complete {
+        arena.growth.reset_minimum();
+    }
     upload_stats.time_limited = time_limited;
     #[cfg(feature = "tracy")]
     if let Some(client) = tracy_client::Client::running() {
@@ -776,26 +835,6 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             upload_stats.chunk_updates,
             upload_stats.chunk_budget,
         );
-    }
-}
-
-/// Elapsed-time allowance for one frame's upload preparation loop, from a caller-read start.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::chunk) struct PreparationDeadline {
-    started: Instant,
-    allowance: Duration,
-}
-
-impl PreparationDeadline {
-    /// Starts the allowance at the render edge's supplied observation.
-    pub(in crate::chunk) const fn new(started: Instant, allowance: Duration) -> Self {
-        Self { started, allowance }
-    }
-
-    /// Whether another candidate may be prepared at `now`; a frame that has admitted nothing
-    /// always may, so one expensive item still progresses.
-    pub(in crate::chunk) fn admits_more(self, now: Instant, admitted: usize) -> bool {
-        admitted == 0 || now.saturating_duration_since(self.started) < self.allowance
     }
 }
 

@@ -2,7 +2,13 @@ use super::*;
 use client_world::sub_chunk_requests::{SubChunkRequestPacker, has_room};
 
 impl WorldStream {
-    /// Prepares the oldest admitted column intents without crossing a reservation.
+    /// Ranks the current frame's ready requests by horizontal distance from the camera.
+    pub fn prioritize_sub_chunk_requests(&mut self, center: [i32; 3]) {
+        self.pump_deferred_retries();
+        self.requests.queue.prioritize(center);
+    }
+
+    /// Prepares the leading column intents without crossing a reservation.
     /// Uses the preferred center when it fits, otherwise a live column's packet origin.
     /// An intent the packet has no room for stays queued for the next one.
     pub fn prepare_sub_chunk_request(
@@ -123,7 +129,11 @@ impl WorldStream {
     }
 
     /// Records one admitted packet and the exact member attempts awaiting a write receipt.
-    pub fn record_sub_chunk_request_transport_pending(&mut self, batch: &SubChunkRequestBatch) {
+    pub fn record_sub_chunk_request_transport_pending(
+        &mut self,
+        batch: &SubChunkRequestBatch,
+        queued_reply_sequence: u64,
+    ) {
         let receipt = &batch.receipt;
         if receipt.owner != self.terrain_generation()
             || self.requests.transport.contains_key(&receipt.id)
@@ -133,6 +143,10 @@ impl WorldStream {
         for intent in &batch.intents {
             self.requests.queue.confirm_popped(intent);
         }
+        let sequence = self
+            .order
+            .last_admitted_sequence()
+            .max(queued_reply_sequence);
         for member in receipt.members.iter() {
             let key = SubChunkKey::new(
                 receipt.dimension,
@@ -147,6 +161,7 @@ impl WorldStream {
                 .and_then(|column| column.get_mut(&key.y))
                 .filter(|pending| pending.demand == member.demand)
             {
+                pending.record_dispatch(sequence, self.requests.latest_cache_reply_id);
                 pending.latest_transport_packet = pending.latest_transport_packet.max(receipt.id);
                 pending.pending_transport_attempts = pending
                     .pending_transport_attempts
@@ -255,8 +270,10 @@ impl WorldStream {
             column.remove(&key.y);
             if column.is_empty() {
                 self.requests.requested.remove(&key.chunk());
+                self.settle_light_column(key.chunk());
             }
         }
+        self.requests.forget_confirmation(key);
         self.requests.admitted_replies.remove(&key);
         self.requests.correlated_attempts.remove(&key);
         if let Some(column) = self.requests.recoveries.get_mut(&key.chunk()) {

@@ -47,6 +47,7 @@ fn snow_and_other_world_models_use_native_terrain_colour_at_day_and_night() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     gpu.queue.write_texture(
@@ -142,7 +143,7 @@ fn snow_and_other_world_models_use_native_terrain_colour_at_day_and_night() {
             },
             wgpu::BindGroupEntry {
                 binding: 27,
-                resource: lightmap.as_entire_binding(),
+                resource: wgpu::BindingResource::TextureView(&lightmap),
             },
         ];
         for (material, fragment, flags) in [
@@ -226,7 +227,6 @@ struct ModelWitnessCase { light_texture: vec4<f32>, distance_frames: vec4<f32> }
     out.material_flags = MATERIAL_FLAGS;
     out.frame_blend = witness.distance_frames.y * 0.5;
     out.normal = vec3(0.0, 1.0, 0.0);
-    out.lighting = witness.light_texture.rgb;
     out.native_light_levels = vec2(0.0, 15.0);
     out.native_ao_face = witness.distance_frames.z;
     out.tint_gamma = vec3(1.0);

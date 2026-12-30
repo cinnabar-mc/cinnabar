@@ -1,3 +1,5 @@
+mod below_name;
+
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -6,10 +8,8 @@ use std::{
 
 pub const MAX_OBJECTIVES: usize = 128;
 pub const MAX_SCORES: usize = 8_192;
-pub const MAX_BOSS_BARS: usize = 64;
 pub const MAX_RETAINED_UI_TEXT_FIELD_BYTES: usize = crate::UiLimits::MAX_TEXT_BYTES;
 pub const MAX_SCOREBOARD_RETAINED_TEXT_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_BOSS_RETAINED_TEXT_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RetainedUiApply {
@@ -48,11 +48,7 @@ pub enum ScoreSortOrder {
     Unsupported(i32),
 }
 
-/// How a displayed objective's scores present, classified from the wire's
-/// criteria/render-type name. Bedrock carries no separate render-type field,
-/// so this classification is explicitly provisional pending native evidence:
-/// the known health-style criteria select a bounded hearts presentation and
-/// every other name keeps integer text.
+/// Health criteria provisionally select hearts until the wire classification is verified.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ScoreRenderType {
     #[default]
@@ -88,7 +84,7 @@ pub enum ScoreAction {
     RemoveFromAll,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ScoreOwner {
     Player(i64),
     Entity(i64),
@@ -114,11 +110,7 @@ impl ScoreOwner {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScoreEntry {
-    /// Whether this entry sets or clears a score.
-    ///
-    /// Bedrock 1.26.40 moved the verb from the packet header onto each entry, so
-    /// one SetScore packet may mix removals with changes (gophertunnel's
-    /// `ScoreboardEntry.Marshal` tags every entry independently).
+    /// Since 1.26.40 one packet may mix score removals and changes.
     pub action: ScoreAction,
     pub scoreboard_id: i64,
     pub objective_name: Arc<str>,
@@ -208,6 +200,8 @@ fn is_retained(staged: &StagedScores, objective: &ObjectiveState, key: &(Arc<str
 #[derive(Clone, Debug, Default)]
 pub struct ScoreboardStore {
     revision: u64,
+    below_name_revision: u64,
+    below_name: below_name::BelowName,
     last_sequence: Option<u64>,
     objectives: BTreeMap<Arc<str>, ObjectiveState>,
     slots: BTreeMap<DisplaySlot, Arc<str>>,
@@ -221,14 +215,15 @@ impl ScoreboardStore {
     pub fn next_session(&self) -> Self {
         Self {
             revision: self.revision.saturating_add(1),
+            below_name_revision: self
+                .below_name_revision
+                .saturating_add(u64::from(self.slots.contains_key(&DisplaySlot::BelowName))),
             ..Self::default()
         }
     }
 
     pub fn clear(&mut self) {
-        let revision = self.revision.saturating_add(1);
-        *self = Self::default();
-        self.revision = revision;
+        *self = self.next_session();
     }
 
     pub const fn revision(&self) -> u64 {
@@ -265,6 +260,7 @@ impl ScoreboardStore {
                 actual: sequence,
             });
         }
+        let display = !matches!(event, ScoreboardEvent::Scores { .. });
         let result = match event {
             ScoreboardEvent::DisplayObjective {
                 display_slot,
@@ -287,6 +283,9 @@ impl ScoreboardStore {
         self.last_sequence = Some(sequence);
         if result == RetainedUiApply::Applied {
             self.revision = self.revision.saturating_add(1);
+            if display {
+                self.sync_below_name();
+            }
         }
         Ok(result)
     }
@@ -303,24 +302,7 @@ impl ScoreboardStore {
         self.projection(DisplaySlot::BelowName)
     }
 
-    /// The single below-name score for one entity, the way a nameplate
-    /// presents it: the owner's value under the below-name objective, with the
-    /// objective display name as the suffix label. `None` when no below-name
-    /// objective is displayed or the owner has no score in it.
-    pub fn below_name_for_owner(&self, owner: &ScoreOwner) -> Option<(i32, Arc<str>)> {
-        let objective_name = self.slots.get(&DisplaySlot::BelowName)?;
-        let objective = self.objectives.get(objective_name)?;
-        let score = objective
-            .scores
-            .values()
-            .find(|score| &score.owner == owner)?;
-        Some((score.score, Arc::clone(&objective.display_name)))
-    }
-
-    /// Resolves a rawtext score component: the value a named owner holds in an
-    /// objective, independent of display slots. Only fake-player rows carry a
-    /// display name inside the store; entity/player rows require the actor
-    /// authority a caller may layer on top.
+    /// Only fake players carry literal names in the store.
     pub fn score_for_named_owner(&self, objective: &str, owner_name: &str) -> Option<i32> {
         self.score_for_resolved_owner(objective, owner_name, |_| None)
     }
@@ -658,10 +640,18 @@ impl ScoreboardStore {
                 self.diagnostics.missing_objectives.saturating_add(1);
             return RetainedUiApply::Ignored;
         }
+        let mut below_changed = false;
         for ((objective_name, entry_id), replacement) in staged {
             let Some(objective) = self.objectives.get_mut(&objective_name) else {
                 return RetainedUiApply::Ignored;
             };
+            if self.slots.get(&DisplaySlot::BelowName) == Some(&objective_name) {
+                let old = objective.scores.get(&entry_id);
+                if old != replacement.as_ref() {
+                    self.below_name.replace(entry_id, old, replacement.as_ref());
+                    below_changed = true;
+                }
+            }
             match replacement {
                 Some(score) => {
                     objective.scores.insert(entry_id, score);
@@ -671,6 +661,9 @@ impl ScoreboardStore {
                 }
             }
         }
+        self.below_name_revision = self
+            .below_name_revision
+            .saturating_add(u64::from(below_changed));
         self.score_count = next_score_count;
         self.retained_text_bytes = next_text_bytes;
         RetainedUiApply::Applied
@@ -692,309 +685,7 @@ fn compare_scores(
     score_order.then_with(|| left_id.cmp(&right_id))
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BossAction {
-    Show,
-    RegisterPlayer,
-    Hide,
-    UnregisterPlayer,
-    SetProgress,
-    SetTitle,
-    UpdateProperties,
-    Texture,
-    Query,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BossColor {
-    Pink,
-    Blue,
-    Red,
-    Green,
-    Yellow,
-    Purple,
-    RebeccaPurple,
-    White,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BossOverlay {
-    Progress,
-    Notched6,
-    Notched10,
-    Notched12,
-    Notched20,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BossStyle {
-    pub color: BossColor,
-    pub overlay: BossOverlay,
-    pub darken_sky: Option<bool>,
-    pub create_world_fog: Option<bool>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct BossBarEvent {
-    pub target_entity_id: i64,
-    pub action: BossAction,
-    pub title: Arc<str>,
-    pub filtered_title: Arc<str>,
-    pub health: f32,
-    pub style: BossStyle,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct BossBarView {
-    pub target_entity_id: i64,
-    pub title: Arc<str>,
-    pub filtered_title: Arc<str>,
-    pub health: f32,
-    pub style: BossStyle,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct BossBarDiagnostics {
-    pub stale_sequences: u64,
-    pub missing_bars: u64,
-    pub bar_limit_rejections: u64,
-    pub text_field_rejections: u64,
-    pub text_budget_rejections: u64,
-    pub invalid_health_rejections: u64,
-    pub ignored_queries: u64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct BossBarState {
-    first_show_sequence: u64,
-    title: Arc<str>,
-    filtered_title: Arc<str>,
-    health: f32,
-    style: BossStyle,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct BossBarStore {
-    last_sequence: Option<u64>,
-    bars: BTreeMap<i64, BossBarState>,
-    retained_text_bytes: usize,
-    diagnostics: BossBarDiagnostics,
-}
-
-impl BossBarStore {
-    pub fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    /// Whether every bar's actor passes `has_actor`, so [`Self::retain_actors`] would keep all.
-    pub fn retains_all(&self, mut has_actor: impl FnMut(i64) -> bool) -> bool {
-        self.bars.keys().all(|id| has_actor(*id))
-    }
-
-    /// Retires local actor lifetimes without advancing the received wire sequence.
-    pub fn retain_actors(&mut self, mut has_actor: impl FnMut(i64) -> bool) -> usize {
-        let previous_count = self.bars.len();
-        let mut text_bytes = 0;
-        self.bars.retain(|id, bar| {
-            if !has_actor(*id) {
-                return false;
-            }
-            text_bytes += bar.title.len() + bar.filtered_title.len();
-            true
-        });
-        self.retained_text_bytes = text_bytes;
-        previous_count - self.bars.len()
-    }
-
-    pub const fn retained_text_bytes(&self) -> usize {
-        self.retained_text_bytes
-    }
-
-    pub const fn diagnostics(&self) -> &BossBarDiagnostics {
-        &self.diagnostics
-    }
-
-    /// Iterates active boss bars in stable first-show order without
-    /// allocating a temporary ordering vector.
-    pub fn stacked_iter(&self) -> impl Iterator<Item = BossBarView> + '_ {
-        let mut previous = None;
-        std::iter::from_fn(move || {
-            let (target_entity_id, bar) = self
-                .bars
-                .iter()
-                .filter(|(target_entity_id, bar)| {
-                    previous.is_none_or(|previous| {
-                        (bar.first_show_sequence, **target_entity_id) > previous
-                    })
-                })
-                .min_by_key(|(target_entity_id, bar)| {
-                    (bar.first_show_sequence, **target_entity_id)
-                })?;
-            previous = Some((bar.first_show_sequence, *target_entity_id));
-            Some(BossBarView {
-                target_entity_id: *target_entity_id,
-                title: Arc::clone(&bar.title),
-                filtered_title: Arc::clone(&bar.filtered_title),
-                health: bar.health,
-                style: bar.style,
-            })
-        })
-    }
-
-    /// Materializes the stable boss-bar presentation order for callers that
-    /// need an owned collection outside the per-frame rendering path.
-    pub fn stacked(&self) -> Vec<BossBarView> {
-        self.stacked_iter().collect()
-    }
-
-    pub fn apply(
-        &mut self,
-        sequence: u64,
-        event: BossBarEvent,
-    ) -> Result<RetainedUiApply, RetainedUiSequenceError> {
-        if let Some(previous) = self.last_sequence
-            && sequence <= previous
-        {
-            self.diagnostics.stale_sequences = self.diagnostics.stale_sequences.saturating_add(1);
-            return Err(RetainedUiSequenceError {
-                previous,
-                actual: sequence,
-            });
-        }
-        let result = self.apply_event(sequence, event);
-        self.last_sequence = Some(sequence);
-        Ok(result)
-    }
-
-    fn apply_event(&mut self, sequence: u64, event: BossBarEvent) -> RetainedUiApply {
-        if event.action != BossAction::Hide && !event.health.is_finite() {
-            self.diagnostics.invalid_health_rejections =
-                self.diagnostics.invalid_health_rejections.saturating_add(1);
-            return RetainedUiApply::Ignored;
-        }
-        match event.action {
-            BossAction::Show => self.show(sequence, event),
-            BossAction::Hide => self.hide(event.target_entity_id),
-            // The wire names no player, so membership changes only need a bar.
-            BossAction::RegisterPlayer | BossAction::UnregisterPlayer => {
-                if self.bars.contains_key(&event.target_entity_id) {
-                    RetainedUiApply::Applied
-                } else {
-                    self.note_missing_bar()
-                }
-            }
-            BossAction::SetProgress => {
-                let Some(bar) = self.bars.get_mut(&event.target_entity_id) else {
-                    return self.note_missing_bar();
-                };
-                bar.health = event.health;
-                RetainedUiApply::Applied
-            }
-            BossAction::SetTitle => self.set_title(event),
-            BossAction::UpdateProperties | BossAction::Texture => {
-                let Some(bar) = self.bars.get_mut(&event.target_entity_id) else {
-                    return self.note_missing_bar();
-                };
-                bar.style = event.style;
-                RetainedUiApply::Applied
-            }
-            BossAction::Query => {
-                self.diagnostics.ignored_queries =
-                    self.diagnostics.ignored_queries.saturating_add(1);
-                RetainedUiApply::Ignored
-            }
-        }
-    }
-
-    fn show(&mut self, sequence: u64, event: BossBarEvent) -> RetainedUiApply {
-        if !text_is_bounded(&event.title) || !text_is_bounded(&event.filtered_title) {
-            self.diagnostics.text_field_rejections =
-                self.diagnostics.text_field_rejections.saturating_add(1);
-            return RetainedUiApply::Ignored;
-        }
-        if !self.bars.contains_key(&event.target_entity_id) && self.bars.len() >= MAX_BOSS_BARS {
-            self.diagnostics.bar_limit_rejections =
-                self.diagnostics.bar_limit_rejections.saturating_add(1);
-            return RetainedUiApply::Ignored;
-        }
-        let old_bytes = self
-            .bars
-            .get(&event.target_entity_id)
-            .map_or(0, |bar| bar.title.len() + bar.filtered_title.len());
-        let next_bytes = self
-            .retained_text_bytes
-            .saturating_sub(old_bytes)
-            .saturating_add(event.title.len())
-            .saturating_add(event.filtered_title.len());
-        if next_bytes > MAX_BOSS_RETAINED_TEXT_BYTES {
-            self.diagnostics.text_budget_rejections =
-                self.diagnostics.text_budget_rejections.saturating_add(1);
-            return RetainedUiApply::Ignored;
-        }
-        match self.bars.get_mut(&event.target_entity_id) {
-            Some(bar) => {
-                bar.title = event.title;
-                bar.filtered_title = event.filtered_title;
-                bar.health = event.health;
-                bar.style = event.style;
-            }
-            None => {
-                self.bars.insert(
-                    event.target_entity_id,
-                    BossBarState {
-                        first_show_sequence: sequence,
-                        title: event.title,
-                        filtered_title: event.filtered_title,
-                        health: event.health,
-                        style: event.style,
-                    },
-                );
-            }
-        }
-        self.retained_text_bytes = next_bytes;
-        RetainedUiApply::Applied
-    }
-
-    fn hide(&mut self, target_entity_id: i64) -> RetainedUiApply {
-        let Some(bar) = self.bars.remove(&target_entity_id) else {
-            return self.note_missing_bar();
-        };
-        self.retained_text_bytes = self
-            .retained_text_bytes
-            .saturating_sub(bar.title.len() + bar.filtered_title.len());
-        RetainedUiApply::Applied
-    }
-
-    fn set_title(&mut self, event: BossBarEvent) -> RetainedUiApply {
-        if !text_is_bounded(&event.title) || !text_is_bounded(&event.filtered_title) {
-            self.diagnostics.text_field_rejections =
-                self.diagnostics.text_field_rejections.saturating_add(1);
-            return RetainedUiApply::Ignored;
-        }
-        let Some(bar) = self.bars.get_mut(&event.target_entity_id) else {
-            return self.note_missing_bar();
-        };
-        let next_bytes = self
-            .retained_text_bytes
-            .saturating_sub(bar.title.len() + bar.filtered_title.len())
-            .saturating_add(event.title.len() + event.filtered_title.len());
-        if next_bytes > MAX_BOSS_RETAINED_TEXT_BYTES {
-            self.diagnostics.text_budget_rejections =
-                self.diagnostics.text_budget_rejections.saturating_add(1);
-            return RetainedUiApply::Ignored;
-        }
-        bar.title = event.title;
-        bar.filtered_title = event.filtered_title;
-        self.retained_text_bytes = next_bytes;
-        RetainedUiApply::Applied
-    }
-
-    fn note_missing_bar(&mut self) -> RetainedUiApply {
-        self.diagnostics.missing_bars = self.diagnostics.missing_bars.saturating_add(1);
-        RetainedUiApply::Ignored
-    }
-}
-
-fn text_is_bounded(text: &str) -> bool {
+/// Whether one retained text field fits its bound.
+pub(crate) fn text_is_bounded(text: &str) -> bool {
     text.len() <= MAX_RETAINED_UI_TEXT_FIELD_BYTES
 }

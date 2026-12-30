@@ -1092,6 +1092,7 @@ fn legacy_host_requests_are_refused_without_saving() {
 fn pack_archive(dir: &std::path::Path, file: &str, id: &str, name: &str) -> std::path::PathBuf {
     let manifest = serde_json::json!({
         "format_version": 2,
+        "subpacks": [{"folder_name": "high"}],
         "header": { "name": name, "description": "d", "uuid": id, "version": [1, 0, 0] },
         "modules": [{
             "type": "resources",
@@ -1134,6 +1135,10 @@ fn a_world_created_with_packs_carries_them_or_is_not_kept() {
     let file = |kind, path: &std::path::Path| PackFile {
         kind,
         path: path.to_owned(),
+        subpack: (path == a).then(|| launcher::local_worlds::packs::SubpackSelection {
+            pack: A.into(),
+            folder: Some("high".into()),
+        }),
     };
     // Installed last-to-first, so the list's first pack ends first.
     let world = manager
@@ -1152,6 +1157,9 @@ fn a_world_created_with_packs_carries_them_or_is_not_kept() {
         .collect();
     assert_eq!(ids, [A, B]);
 
+    let packs = manager.packs(&world.id).unwrap();
+    assert_eq!(packs.resource[0].subpack.as_deref(), Some("high"));
+    assert_eq!(packs.resource[1].subpack, None);
     let before = manager.list().expect("list").len();
     let missing = dir.join("gone.mcpack");
     let result = manager.create(&NewWorld {

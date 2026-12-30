@@ -11,6 +11,17 @@ pub(super) enum QuarantinedControl {
     TouchContact(u64),
 }
 
+impl QuarantinedControl {
+    /// Names a desktop key or button; other controls are not consumed one at a time.
+    pub(super) fn desktop(control: PhysicalControl) -> Option<Self> {
+        match control {
+            PhysicalControl::KeyboardUsage(code) => Some(Self::KeyboardUsage(code)),
+            PhysicalControl::MouseButton(code) => Some(Self::MouseButton(code)),
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn quarantine_active_controls(
     frame: &DeviceFrame,
     output: &mut Vec<QuarantinedControl>,
@@ -70,13 +81,17 @@ pub(super) fn push_quarantine(output: &mut Vec<QuarantinedControl>, control: Qua
     }
 }
 
-pub(super) fn without_quarantined_controls(
-    frame: &DeviceFrame,
+/// A controller can lose mode eligibility even with no controls in quarantine.
+pub(super) fn without_quarantined_controls<'a>(
+    frame: &'a DeviceFrame,
     quarantine: &[QuarantinedControl],
     quarantined_controllers: &[u32],
     controller_activity_baselines: &[ControllerActivityBaseline],
     settings: &ControlSettings,
-) -> DeviceFrame {
+) -> Cow<'a, DeviceFrame> {
+    if quarantine.is_empty() && frame.controllers.is_empty() {
+        return Cow::Borrowed(frame);
+    }
     let mut filtered = frame.clone();
     if let Some(keyboard) = filtered.keyboard_mouse.as_mut() {
         for keys in [
@@ -139,5 +154,5 @@ pub(super) fn without_quarantined_controls(
     filtered.touches.retain(|contact| {
         !quarantine.contains(&QuarantinedControl::TouchContact(contact.contact_id))
     });
-    filtered
+    Cow::Owned(filtered)
 }

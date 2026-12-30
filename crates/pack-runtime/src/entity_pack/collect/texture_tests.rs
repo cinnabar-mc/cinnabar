@@ -205,3 +205,35 @@ fn cancelled_entity_compiles_stop_collecting_texture_set_colours() {
         "cancellation stops collection before the next texture set"
     );
 }
+
+#[test]
+fn concurrent_plain_rasters_keep_the_serial_stem_order_and_reads() {
+    let entity = json!({"format_version":"1.10.0","minecraft:client_entity":{"description":{
+        "identifier":"example:moth","textures":{"z":"textures/z","a":"textures/a","b":"textures/b"}
+    }}})
+    .to_string();
+    let stack = crate::test_support::stored_stack(&[
+        ("entity/moth.json", entity.as_bytes()),
+        ("textures/a.png", b"first"),
+        ("textures/z.tga", b"last"),
+        ("textures/b.png", b"middle"),
+    ]);
+    let gather = |threads| {
+        let view = LayeredPackView::tracked(stack.clone());
+        let files = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| collect_files(&view, None, None));
+        (files, view.dependencies().unwrap().snapshot())
+    };
+    let serial = gather(1);
+    let rasters: Vec<_> = serial
+        .0
+        .iter()
+        .filter(|(path, _)| path.starts_with("textures/"))
+        .map(|(_, bytes)| bytes.as_slice())
+        .collect();
+    assert_eq!(rasters, [b"first".as_slice(), b"middle", b"last"]);
+    assert_eq!(serial, gather(4));
+}

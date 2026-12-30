@@ -2,6 +2,19 @@ use super::*;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
 impl WorldAuthority {
+    /// Whether the current server pack reads primary block tags from actor scripts.
+    pub fn needs_actor_block_tags(&self) -> bool {
+        self.actors.needs_actor_block_tags()
+    }
+
+    /// Supplies an immutable primary block view for the next actor evaluation.
+    pub fn set_actor_block_tags(
+        &mut self,
+        tags: Option<std::sync::Arc<dyn actor_animation::ActorBlockTags>>,
+    ) {
+        self.actors.set_actor_block_tags(tags);
+    }
+
     /// Shares immutable base analysis with display actors, preserving separate session state.
     pub fn actor_animation_catalog(&self) -> Option<actor_animation::ActorAnimationCatalog> {
         self.actors.animation_catalog()
@@ -60,6 +73,19 @@ impl WorldAuthority {
     /// Borrows a listed player's admitted skin without requiring a spawned actor.
     pub fn player_list_skin(&self, uuid: &[u8; 16]) -> Option<&protocol::PlayerSkin> {
         self.actors.player_list_skin(uuid)
+    }
+    /// Borrows a listed player's Tab-list head, which a worker may still be drawing.
+    pub fn player_list_portrait(
+        &self,
+        uuid: &[u8; 16],
+    ) -> Option<&render_model::actor::skin_portrait::PendingPortrait> {
+        self.actors.player_list_portrait(uuid)
+    }
+
+    /// Borrows the current head of a listed player once its portrait is ready.
+    pub fn actor_player_head(&self, runtime_id: u64) -> Option<&render_model::UiTexturePage> {
+        let (_, uuid) = self.actor_player_roster_identity(runtime_id)?;
+        self.player_list_portrait(uuid)?.page()
     }
 
     /// Counts named players on the authoritative roster.
@@ -174,9 +200,9 @@ impl WorldAuthority {
     }
 
     fn publish_actor_particles(&mut self) {
-        for event in self.actors.take_particle_effects() {
-            self.push_committed_particle(event);
-        }
+        self.committed
+            .committed_particles
+            .append(self.actors.take_particle_queue());
     }
     fn publish_actor_audio(&mut self) {
         for mut event in self.actors.take_synchronized_audio() {
@@ -236,11 +262,10 @@ impl WorldAuthority {
     /// Samples one actor's shadow volume source at the render frame's interpolation fraction.
     pub fn actor_shadow_caster(
         &self,
-        runtime_id: u64,
+        actor: &ActorSnapshot,
         partial_tick: f32,
     ) -> Option<crate::ActorShadowCaster> {
-        self.actors
-            .shadow_caster(self.actors.get(runtime_id)?, partial_tick)
+        self.actors.shadow_caster(actor, partial_tick)
     }
 
     /// Sets the view `[pitch, yaw]` (degrees) that camera-facing billboard rigs sample per tick.
@@ -372,10 +397,34 @@ impl WorldAuthority {
         self.actors
             .rider_controls_vehicle(self.local.local_player_unique_id)
     }
+    /// Whether the local player may sprint on its mount.
+    pub fn local_rider_can_sprint(&self) -> bool {
+        self.actors
+            .rider_can_sprint(self.local.local_player_unique_id)
+    }
+    /// Whether the local player gets off its mount by jumping.
+    pub fn local_jump_leaves_mount(&self) -> bool {
+        self.actors
+            .jump_leaves_vehicle(self.local.local_player_unique_id)
+    }
     /// Seat feet position and body yaw of the local player on its mount, when placed.
     pub fn local_rider_seat_pose(&self) -> Option<([f32; 3], f32)> {
         self.actors
             .rider_seat_pose(self.local.local_player_unique_id)
+    }
+    /// The local player's seat feet for each physics tick of the coming frame.
+    pub fn local_rider_seats(&self) -> Option<crate::RiderSeats> {
+        self.actors.rider_seats(self.local.local_player_unique_id)
+    }
+    /// Seat feet the local player gets off its mount from, when placed.
+    pub fn local_rider_exit_seat(&self) -> Option<[f32; 3]> {
+        self.actors
+            .rider_exit_seat(self.local.local_player_unique_id)
+    }
+    /// Records that a frame drew the actors `alpha` of the way through their current tick,
+    /// which turns the local rider's seat for the next frame's physics ticks.
+    pub fn note_drawn_frame(&mut self, alpha: f32) {
+        self.actors.note_drawn_frame(alpha);
     }
     /// Feet of the local player on its streamed mount's seat as the mount draws `alpha` of the
     /// way through the actor clock's tick, for the view and picks. The sent position stays
@@ -504,15 +553,24 @@ impl WorldAuthority {
             .block_entity_candidates_into(partial_tick, candidates);
     }
     /// End crystal beams with interpolated endpoints and actor animation age.
-    pub fn crystal_beams(&self, partial_tick: f32) -> Vec<crate::CrystalBeamView> {
+    pub fn crystal_beams(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = crate::CrystalBeamView> + '_ {
         self.actors.crystal_beams(partial_tick)
     }
     /// Dying dragon body centers and ray parameters at the supplied frame fraction.
-    pub fn dragon_death_rays(&self, partial_tick: f32) -> Vec<crate::DragonDeathView> {
+    pub fn dragon_death_rays(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = crate::DragonDeathView> + '_ {
         self.actors.dragon_death_rays(partial_tick)
     }
     /// Loyalty ropes from thrown tridents to their present owners at the frame fraction.
-    pub fn loyalty_ropes(&self, partial_tick: f32) -> Vec<crate::LoyaltyRopeView> {
+    pub fn loyalty_ropes(
+        &self,
+        partial_tick: f32,
+    ) -> impl Iterator<Item = crate::LoyaltyRopeView> + '_ {
         self.actors.loyalty_ropes(partial_tick)
     }
     /// Replaces `ropes` with fishing lines and leads at their interpolated endpoints.
@@ -602,13 +660,13 @@ impl WorldAuthority {
             .actor_retargeted_pose_cached(runtime_id, partial_tick, targets, cache)
     }
     /// The animated skin layers at the frame fraction, each retargeted by the model-space
-    /// targets `targets` writes from its skeleton's bone names and rest pose.
+    /// targets `targets` writes from its skeleton's biped indices and rest pose.
     pub fn actor_retargeted_layers(
         &self,
         runtime_id: u64,
         partial_tick: f32,
         targets: impl FnMut(
-            &[Box<str>],
+            &render_model::BipedBones,
             &[actor_animation::BoneTransform],
             &mut Vec<Option<actor_animation::BoneTransform>>,
         ) -> Option<()>,
@@ -620,6 +678,10 @@ impl WorldAuthority {
     /// Iterates the retained actor rigs for presentation.
     pub fn actor_rigs(&self) -> impl Iterator<Item = ActorRigSnapshot<'_>> {
         self.actors.actor_rigs()
+    }
+    /// Equal revisions mean the completed actor particle controllers have not changed.
+    pub fn particle_controller_revision(&self) -> u64 {
+        self.actors.particle_controller_revision()
     }
     /// Borrows controller states that completed authored actor animation evaluation.
     pub fn actor_particle_controllers(
@@ -658,6 +720,11 @@ impl WorldAuthority {
         assets: Option<(std::sync::Arc<assets::RuntimeEntityAssets>, Vec<u32>)>,
     ) {
         self.actors.set_pack_entities(assets);
+    }
+
+    /// Counts actor types with an admitted server property schema in this session.
+    pub fn synced_property_schema_count(&self) -> usize {
+        self.actors.synced_property_schema_count()
     }
 
     /// Seeds `query.property` definitions from pack behavior defaults for entity types the

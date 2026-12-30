@@ -11,7 +11,8 @@ enum ReplayTrigger {
     Frame,
 }
 
-/// Applies one packet to the same owners used by live movement frames.
+/// Applies one packet to the same owners used by live movement frames, then starts the next tick,
+/// which takes the writes that waited for it.
 fn apply_control(
     control: CommittedControlEvent,
     ticker: &mut MovementTicker,
@@ -32,6 +33,7 @@ fn apply_control(
     .apply(control, &VersionedFloor(1), |event| {
         observations.push(event)
     });
+    crate::movement::settle_server_writes(ticker, physics, &VersionedFloor(1));
     observations
 }
 
@@ -137,7 +139,7 @@ fn check_pending_speed(update: CommittedControlEvent, expected: f32, trigger: Re
         Duration::from_millis(50),
         MovementInput {
             movement_speed: Some(f64::from(expected)),
-            ..physics_movement_input([0.0, 1.0], 180.0, true, false, false, false, None)
+            ..physics_movement_input([0.0, 1.0], -180.0, true, false, false, false, None)
         },
         PhysicsSampleContext {
             movement_speed_attribute: speed.attribute(),
@@ -173,29 +175,128 @@ fn check_pending_speed(update: CommittedControlEvent, expected: f32, trigger: Re
     assert_eq!(speed.current(), Some(f64::from(expected)));
 }
 
+/// A rewind replaces the speed attribute that arrived since the last tick. The tick after its
+/// stamp still keeps a stamped one for later rewinds, while an unstamped one is gone.
 #[test]
-fn pending_speed_attribute_survives_correction_and_frame_replay_adoption() {
-    for trigger in [
-        ReplayTrigger::Correction,
-        ReplayTrigger::Motion,
-        ReplayTrigger::Flags,
-        ReplayTrigger::Frame,
-    ] {
-        check_pending_speed(
-            CommittedControlEvent::LocalMovementSpeed {
+fn a_rewind_overtakes_a_speed_attribute_that_no_tick_has_run_with() {
+    for stamped in [false, true] {
+        let (mut physics, mut ticker) = walked_physics(0);
+        let mut locals = super::super::LocomotionState::default();
+        let mut effects = super::super::LocalMovementEffectTimeline::default();
+        let mut speed = super::super::LocalMovementSpeedAuthority::default();
+        speed.begin_session(7, 0);
+        assert!(speed.apply(7, 1, 0, attribute(f64::from(0.1_f32), 0.1, None)));
+        let step = |physics: &mut _,
+                    ticker: &mut _,
+                    locals: &mut super::super::LocomotionState,
+                    effects: &mut _,
+                    speed: &mut _,
+                    delta| {
+            let mut frame = speed_frame(Default::default());
+            frame.delta = delta;
+            assert!(locals.advance(frame, physics, ticker, effects, speed, &VersionedFloor(1)));
+        };
+        let tick = Duration::from_millis(50);
+        for _ in 0..4 {
+            step(
+                &mut physics,
+                &mut ticker,
+                &mut locals,
+                &mut effects,
+                &mut speed,
+                tick,
+            );
+        }
+        let latest = ticker.completed_tick();
+        let anchor = physics.sample_at(latest - 2).unwrap().clone();
+        let update = CommittedControlEvent::LocalMovementSpeed {
+            sequence: 2,
+            dimension: 0,
+            movement: Some(attribute(f64::from(0.2_f32), 0.2, None)),
+            movement_received: true,
+            replacement: false,
+            underwater: None,
+            lava: None,
+            modifiers: Default::default(),
+            tick: if stamped { latest } else { 0 },
+        };
+        let before = speed.current();
+        apply_control(update, &mut ticker, &mut physics, &mut effects, &mut speed);
+        let received = speed.current();
+        assert_ne!(received, before);
+        let control = replay_control(ReplayTrigger::Correction, &anchor);
+        apply_control(control, &mut ticker, &mut physics, &mut effects, &mut speed);
+        step(
+            &mut physics,
+            &mut ticker,
+            &mut locals,
+            &mut effects,
+            &mut speed,
+            tick,
+        );
+        assert_eq!(speed.current(), before, "{stamped}");
+
+        reconcile_timeline_rewind(&mut ticker, &mut physics, latest - 1, &VersionedFloor(1))
+            .unwrap();
+        step(
+            &mut physics,
+            &mut ticker,
+            &mut locals,
+            &mut effects,
+            &mut speed,
+            Duration::ZERO,
+        );
+        let kept = if stamped { received } else { before };
+        assert_eq!(speed.current(), kept, "{stamped}");
+    }
+}
+
+/// The next correction brings back a stamped speed attribute that a rewind overtook, because the
+/// tick after its stamp counts as changed.
+#[test]
+fn the_next_correction_restores_an_overtaken_speed_attribute() {
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = super::super::LocomotionState::default();
+    let mut effects = super::super::LocalMovementEffectTimeline::default();
+    let mut speed = super::super::LocalMovementSpeedAuthority::default();
+    speed.begin_session(7, 0);
+    assert!(speed.apply(7, 1, 0, attribute(f64::from(0.1_f32), 0.1, None)));
+    let mut received = None;
+    for index in 0..5 {
+        assert!(locals.advance(
+            speed_frame(Default::default()),
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &VersionedFloor(1),
+        ));
+        let newest = ticker.completed_tick();
+        if index == 1 {
+            let update = CommittedControlEvent::LocalMovementSpeed {
                 sequence: 2,
                 dimension: 0,
                 movement: Some(attribute(f64::from(0.2_f32), 0.2, None)),
                 movement_received: true,
+                replacement: false,
                 underwater: None,
                 lava: None,
                 modifiers: Default::default(),
-                tick: 0,
-            },
-            0.2,
-            trigger,
-        );
+                tick: newest,
+            };
+            apply_control(update, &mut ticker, &mut physics, &mut effects, &mut speed);
+            received = speed.current();
+            let anchor = physics.sample_at(newest - 1).unwrap().clone();
+            let control = replay_control(ReplayTrigger::Correction, &anchor);
+            apply_control(control, &mut ticker, &mut physics, &mut effects, &mut speed);
+        } else if index == 2 {
+            assert_ne!(speed.current(), received);
+            let anchor = physics.sample_at(newest).unwrap().clone();
+            let control = replay_control(ReplayTrigger::Correction, &anchor);
+            apply_control(control, &mut ticker, &mut physics, &mut effects, &mut speed);
+        }
     }
+    assert_eq!(speed.current(), received);
 }
 
 #[test]
@@ -431,6 +532,7 @@ fn actor_replacement_without_movement_resets_live_and_replayed_speed() {
                 dimension: 0,
                 movement: None,
                 movement_received: true,
+                replacement: true,
                 underwater: None,
                 lava: None,
                 modifiers: Default::default(),

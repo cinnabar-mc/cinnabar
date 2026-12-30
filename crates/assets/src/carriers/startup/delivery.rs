@@ -38,9 +38,9 @@ pub fn startup_carriers() -> impl Iterator<Item = &'static Carrier> {
     required().chain(std::iter::once(&ACTOR))
 }
 
-/// The required delivery set plus supported optional artwork, from the canonical table.
+/// The required delivery set plus supported optional audio, from the canonical table.
 fn delivery_carriers() -> impl Iterator<Item = &'static Carrier> {
-    startup_carriers().chain([&carriers::FONT, &carriers::AUDIO])
+    startup_carriers().chain(std::iter::once(&carriers::AUDIO))
 }
 
 impl DeliveryManifest {
@@ -81,6 +81,7 @@ impl DeliveryManifest {
                     | Recipe::EntityFacts
                     | Recipe::Atmosphere
                     | Recipe::Entity
+                    | Recipe::Font
                     | Recipe::Actor
                     | Recipe::Lang
                     | Recipe::Ui
@@ -155,15 +156,14 @@ impl MemoryCarriers {
         self.manifest.carriers()
     }
 
-    /// Decodes the optional bundled font; an absent or unusable font keeps diagnostic text.
-    fn font(&self) -> Option<Arc<crate::RuntimeFontCatalog>> {
-        let manifest = carriers::FONT.font_face?.manifest;
+    /// Decodes the bundled font every other face falls back to.
+    fn font(&self) -> Result<Arc<crate::RuntimeFontCatalog>, DeliveryError> {
         crate::RuntimeFontCatalog::decode(
-            self.read(&carriers::FONT).ok()?,
-            canonical_source_manifest_sha256(manifest),
+            self.read(&carriers::FONT)?,
+            canonical_source_manifest_sha256(super::FONT_SOURCE_JSON.as_bytes()),
         )
-        .ok()
         .map(Arc::new)
+        .map_err(|error| DeliveryError(format!("invalid {}: {error}", carriers::FONT.output)))
     }
 
     /// Keeps startup muted when the optional catalog is absent, invalid or from another source.
@@ -212,6 +212,7 @@ impl MemoryCarriers {
             crate::facts::entity::EntityFacts::validate_pinned(
                 self.read(&carriers::ENTITY_FACTS)?,
             )?;
+            let font = self.font()?;
             let world = RuntimeAssets::decode(self.read(&carriers::WORLD)?)?;
             super::world_provenance::verify_world_carrier(
                 Path::new(carriers::WORLD.output),
@@ -238,19 +239,24 @@ impl MemoryCarriers {
             }
             let registry = pinned_block_registry_bytes();
             let protocol = active_content_registry_protocol();
-            if format!("{:x}", Sha256::digest(self.read(&carriers::BLOCK_PHYSICS)?))
+            let preg = self.read(&carriers::BLOCK_PHYSICS)?;
+            // Insertion already verified this entry against the immutable payload.
+            let digest = self
+                .manifest
+                .entries
+                .iter()
+                .find(|entry| entry.name == carriers::BLOCK_PHYSICS.name)
+                .expect("inserted carrier has a manifest entry")
+                .sha256;
+            if format!("{:x}", sha2::digest::Output::<Sha256>::from(digest))
                 != include_str!("../../../data/block-physics-v2259.sha256").trim()
             {
                 return Err("physics carrier does not match its startup pin".into());
             }
-            let (_, physics) = PhysicsRegistry::read_with_blocks(
-                self.read(&carriers::BLOCK_PHYSICS)?,
-                registry,
-                protocol,
-            )?;
+            let (_, physics) = PhysicsRegistry::read_with_blocks(preg, registry, protocol)?;
             Ok(StartupCarriers {
                 audio: self.audio(),
-                font: self.font(),
+                font,
                 world: Arc::new(world),
                 item_facts,
                 atmosphere: Arc::new(atmosphere),
@@ -282,7 +288,7 @@ impl MemoryCarriers {
 /// Validated domain data for client composition; no browser objects escape the web host.
 pub struct StartupCarriers {
     pub audio: Option<Arc<crate::RuntimeAudioCatalog>>,
-    pub font: Option<Arc<crate::RuntimeFontCatalog>>,
+    pub font: Arc<crate::RuntimeFontCatalog>,
     pub world: Arc<RuntimeAssets>,
     pub item_facts: Arc<crate::facts::ItemFacts>,
     pub atmosphere: Arc<RuntimeAtmosphereAssets>,
@@ -357,26 +363,26 @@ mod tests {
         assert!(source.audio().is_none());
     }
     #[test]
-    fn optional_font_is_indexed_but_unknown_or_duplicate_entries_are_rejected() {
+    fn font_is_required_and_unknown_or_duplicate_entries_are_rejected() {
         let mut index = manifest(b"font bytes");
-        let entry = DeliveryEntry {
-            name: carriers::FONT.name.into(),
-            bytes: 10,
-            sha256: Sha256::digest(b"font bytes").into(),
-        };
-        index.entries.push(entry.clone());
+        let font = |entry: &DeliveryEntry| entry.name == carriers::FONT.name;
+        let entry = index.entries.iter().find(|entry| font(entry)).unwrap();
+        let entry = entry.clone();
+        let mut missing = index.clone();
+        missing.entries.retain(|entry| !font(entry));
+        assert!(missing.validate().is_err());
         let mut source = MemoryCarriers::new(index.clone()).unwrap();
         assert!(
             source
                 .entries()
                 .any(|carrier| carrier.name == carriers::FONT.name)
         );
-        assert!(source.font().is_none());
+        assert!(source.font().is_err());
         source
             .insert(carriers::FONT.name, b"font bytes".to_vec())
             .unwrap();
         assert!(
-            source.font().is_none(),
+            source.font().is_err(),
             "a delivery digest does not bypass font validation"
         );
         index.entries.push(entry);
@@ -429,41 +435,91 @@ mod tests {
         );
     }
 
+    /// Encodes a one-glyph font from the given source manifest.
+    fn font_blob(source_manifest_sha256: [u8; 32]) -> Box<[u8]> {
+        let texel = vec![255; 4].into_boxed_slice();
+        let page = crate::FontTexturePage {
+            source_path: "font/fixture.png".into(),
+            source_bytes: 4,
+            source_sha256: Sha256::digest(&texel).into(),
+            pixels_sha256: Sha256::digest(&texel).into(),
+            width: 1,
+            height: 1,
+            pixels: crate::FontPixels::Rgba8(texel.into()),
+        };
+        let glyph = crate::GlyphMetrics {
+            codepoint: 'A',
+            page: 0,
+            uv: [0, 0, 1, 1],
+            bearing: [0, 0],
+            advance_64: 64,
+        };
+        crate::encode_font_catalog(source_manifest_sha256, &[glyph], &[page]).unwrap()
+    }
+
+    /// Delivers only the given payloads, under matching digests, and returns the startup error.
+    fn startup_error(payloads: &[(&Carrier, &[u8])]) -> String {
+        let mut index = manifest(b"not loaded");
+        for (carrier, bytes) in payloads {
+            let entry = index
+                .entries
+                .iter_mut()
+                .find(|entry| entry.name == carrier.name)
+                .unwrap();
+            entry.bytes = bytes.len() as u64;
+            entry.sha256 = Sha256::digest(bytes).into();
+        }
+        let mut source = MemoryCarriers::new(index).unwrap();
+        for (carrier, bytes) in payloads {
+            source.insert(carrier.name, bytes.to_vec()).unwrap();
+        }
+        source.decode_startup().err().unwrap().to_string()
+    }
+
+    /// Returns the reviewed item facts as delivered bytes.
+    fn pinned_item_facts() -> Vec<u8> {
+        let directory = tempfile::tempdir().unwrap();
+        let world = directory.path().join(carriers::WORLD.output);
+        super::super::test_carriers::write_pinned_item_facts(&world);
+        std::fs::read(world.with_file_name(carriers::ITEM_FACTS.output)).unwrap()
+    }
+
+    /// An embedder that ignores a failed font download must not boot with unreadable text.
+    #[test]
+    fn memory_startup_rejects_a_missing_or_unusable_font() {
+        let items = pinned_item_facts();
+        let facts: [(&Carrier, &[u8]); 2] = [
+            (&carriers::ITEM_FACTS, &items),
+            (&carriers::ENTITY_FACTS, crate::facts::entity::SOURCE_BYTES),
+        ];
+        let stale = font_blob([1; 32]);
+        for font in [None, Some(b"invalid font".as_slice()), Some(&stale)] {
+            let font = font.map(|bytes| (&carriers::FONT, bytes));
+            let error = startup_error(&facts.into_iter().chain(font).collect::<Vec<_>>());
+            assert!(error.contains(carriers::FONT.output), "{error}");
+            assert!(error.contains("make assets"), "{error}");
+        }
+    }
+
     #[test]
     fn memory_startup_requires_the_same_entity_facts_pin_as_file_startup() {
         use crate::facts::entity::{EntityFacts, SOURCE_BYTES};
-        let directory = tempfile::tempdir().unwrap();
-        let world = directory.path().join(carriers::WORLD.output);
-        super::super::test_carriers::write_pinned_facts(&world);
-        let item_bytes = std::fs::read(world.with_file_name(carriers::ITEM_FACTS.output)).unwrap();
+        let items = pinned_item_facts();
+        let font = font_blob(canonical_source_manifest_sha256(
+            super::super::FONT_SOURCE_JSON.as_bytes(),
+        ));
         let mut changed =
             EntityFacts::decode(SOURCE_BYTES, active_content_registry_protocol()).unwrap();
         changed.records[0].fact.provisional = !changed.records[0].fact.provisional;
-        for (pinned, entity_bytes) in [
+        for (pinned, entities) in [
             (true, SOURCE_BYTES.to_vec()),
             (false, changed.encode().unwrap()),
         ] {
-            let mut index = manifest(b"not loaded");
-            for (carrier, bytes) in [
-                (carriers::ITEM_FACTS, item_bytes.as_slice()),
-                (carriers::ENTITY_FACTS, entity_bytes.as_slice()),
-            ] {
-                let entry = index
-                    .entries
-                    .iter_mut()
-                    .find(|entry| entry.name == carrier.name)
-                    .unwrap();
-                entry.bytes = bytes.len() as u64;
-                entry.sha256 = Sha256::digest(bytes).into();
-            }
-            let mut source = MemoryCarriers::new(index).unwrap();
-            source
-                .insert(carriers::ITEM_FACTS.name, item_bytes.clone())
-                .unwrap();
-            source
-                .insert(carriers::ENTITY_FACTS.name, entity_bytes)
-                .unwrap();
-            let error = source.decode_startup().err().unwrap().to_string();
+            let error = startup_error(&[
+                (&carriers::ITEM_FACTS, &items),
+                (&carriers::ENTITY_FACTS, &entities),
+                (&carriers::FONT, &font),
+            ]);
             if pinned {
                 assert!(error.contains(carriers::WORLD.output), "{error}");
             } else {

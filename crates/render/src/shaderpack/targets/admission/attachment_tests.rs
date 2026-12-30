@@ -203,3 +203,101 @@ fn after_deferred_effect_storage_alias_fails_admission() {
         }
     }
 }
+
+/// Gives the selected program a sampler and gives water a distinct output.
+fn fixture(
+    gpu: &GpuContext,
+    program: &str,
+    sample: &str,
+) -> Arc<crate::shaderpack::loader::PackGpu> {
+    let vertex = "#version 120\nvoid main() { gl_Position = ftransform(); }";
+    let fragment = format!(
+        "#version 120\nuniform sampler2D {sample};\nvoid main() {{ gl_FragData[0] = texture2D({sample}, vec2(0.5)); }}"
+    );
+    let vertex_name = format!("{program}.vsh");
+    let fragment_name = format!("{program}.fsh");
+    let source = shaderpack::ShaderPack::new(shaderpack::PackSource::from_files([
+        ("gbuffers_basic.vsh", vertex),
+        (
+            "gbuffers_basic.fsh",
+            "#version 120\nvoid main() { gl_FragColor = vec4(1.0); }",
+        ),
+        ("gbuffers_water.vsh", vertex),
+        (
+            "gbuffers_water.fsh",
+            "#version 120\n/* DRAWBUFFERS:1 */\nvoid main() { gl_FragData[0] = vec4(0.5); }",
+        ),
+        (vertex_name.as_str(), vertex),
+        (fragment_name.as_str(), fragment.as_str()),
+    ]));
+    let pack = build(
+        &source,
+        "attachment reads",
+        "",
+        &Default::default(),
+        None,
+        gpu,
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    assert!(pack.programs.iter().any(|p| p.name == program));
+    Arc::new(pack)
+}
+
+#[test]
+fn opaque_depth_is_allocated_for_all_pack_stages_and_attached_aliases() {
+    let gpu = gpu();
+    for program in [
+        "gbuffers_terrain",
+        "prepare",
+        "deferred",
+        "composite",
+        "final",
+        "shadow",
+    ] {
+        let pack = fixture(&gpu, program, "depthtex1");
+        let state = ViewState::new(&gpu.device, pack, [4, 4]).unwrap();
+        assert!(state.targets.depth[1].is_some(), "{program}");
+    }
+    for (program, need_copy) in [
+        ("final", false),
+        ("shadow", false),
+        ("gbuffers_terrain", true),
+    ] {
+        let pack = fixture(&gpu, program, "depthtex0");
+        let state = ViewState::new(&gpu.device, pack, [4, 4]).unwrap();
+        assert_eq!(state.targets.depth[1].is_some(), need_copy, "{program}");
+    }
+}
+
+#[test]
+fn compatible_draws_share_a_pass_until_an_encoder_operation_or_target_change() {
+    use crate::shaderpack::draws::DrawKind;
+    use crate::shaderpack::frame_geometry::ActiveGeometryPass;
+    let gpu = gpu();
+    let pack = fixture(&gpu, "gbuffers_terrain", "colortex0");
+    let mut state = ViewState::new(&gpu.device, pack, [4, 4]).unwrap();
+    assert!(state.targets.depth[1].is_none());
+    let depth = state.targets.geometry_depth.as_ref().unwrap().view.clone();
+    let device = bevy::render::renderer::RenderDevice::from(gpu.device.clone());
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    let mut passes = ActiveGeometryPass::new(&mut encoder, &device);
+    let depth = Some((&depth, [4, 4]));
+    passes
+        .open(&mut state, DrawKind::TerrainSolid, 0, depth)
+        .unwrap();
+    passes
+        .open(&mut state, DrawKind::TerrainCutout, 0, depth)
+        .unwrap();
+    assert_eq!(passes.opened, 1);
+    passes.encoder().insert_debug_marker("copy boundary");
+    passes
+        .open(&mut state, DrawKind::TerrainSolid, 0, depth)
+        .unwrap();
+    assert_eq!(passes.opened, 2);
+    passes
+        .open(&mut state, DrawKind::Translucent, 0, depth)
+        .unwrap();
+    assert_eq!(passes.opened, 3);
+}

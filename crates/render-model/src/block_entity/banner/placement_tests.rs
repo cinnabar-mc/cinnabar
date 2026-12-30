@@ -99,19 +99,13 @@ fn cloth_attaches_to_crossbar_for_every_mount_and_wave_phase() {
                     .map(|vertex| unmount.transform_point3(Vec3::from(vertex.position)).y)
                     .fold(f32::NEG_INFINITY, f32::max);
                 assert!((bar_top - 1.28).abs() < 1.0e-5, "{mount:?}: {bar_top}");
-                let overlay: Vec<_> = builder
-                    .solid
+                let decal: Vec<_> = builder
+                    .decal
                     .iter()
                     .filter(|vertex| vertex.color[1] > 0.0 && vertex.color[0] == 0.0)
                     .map(|vertex| uncloth.transform_point3(Vec3::from(vertex.position)))
                     .collect();
-                assert!(!overlay.is_empty());
-                for point in overlay {
-                    // Inflation separates artwork layers around the same cloth and hinge.
-                    assert!((-0.401..=0.401).contains(&point.x));
-                    assert!((-1.601..=0.001).contains(&point.y));
-                    assert!((-0.081..=-0.039).contains(&point.z));
-                }
+                assert_eq!(decal, cloth, "the mask must follow the cloth exactly");
             }
         }
     }
@@ -169,7 +163,59 @@ fn warmed_banner_emission_reuses_texture_names() {
         SceneClock { ticks: 2.0 },
     );
     assert_eq!(builder.solid, expected.solid);
+    assert_eq!(builder.decal, expected.decal);
     assert!(!builder.solid.is_empty());
+    assert!(!builder.decal.is_empty());
+    assert!(builder.overlay.is_empty());
+}
+
+#[test]
+fn pattern_red_and_alpha_control_coverage_over_the_original_cloth() {
+    use crate::block_entity::{BlockEntityArtworkPreparer, MIN_DYNAMIC_ATLAS_WIDTH};
+    let base = geometry::BANNER_TEXTURE.0;
+    let gradient = assets::banner::pattern_by_code("gra").unwrap().path;
+    let shared = assets::banner::pattern_by_code("ts").unwrap().path;
+    let bell = geometry::textures::AtlasTexture::EntityBellBell.path();
+    let width = MIN_DYNAMIC_ATLAS_WIDTH;
+    let tile = |name: &str, x, width| assets::BlockEntityPlacement {
+        name: name.into(),
+        x,
+        y: 0,
+        width,
+        height: 1,
+    };
+    let mut pixels = vec![0; width as usize * 4];
+    pixels[4..12].copy_from_slice(&[221, 175, 117, 255, 180, 130, 95, 255]);
+    pixels[16..32].copy_from_slice(&[
+        0, 0, 0, 255, 128, 0, 0, 128, 255, 0, 0, 175, 255, 255, 255, 0,
+    ]);
+    let gold = [255, 210, 60, 255];
+    pixels[32..36].copy_from_slice(&gold);
+    let bytes = assets::encode_block_entity_catalog(
+        b"{}",
+        width,
+        1,
+        &pixels,
+        &[
+            tile(base, 1, 2),
+            tile(gradient, 4, 4),
+            tile(shared, 8, 1),
+            tile(bell, 8, 1),
+        ],
+    )
+    .unwrap();
+    let assets = assets::RuntimeBlockEntityAssets::decode(&bytes).unwrap();
+    let prepared = BlockEntityArtworkPreparer::default()
+        .prepare(&assets)
+        .unwrap();
+    let atlas = prepared.atlas();
+    assert_eq!(atlas.texel(gradient, 0, 0), Some([221, 175, 117, 0]));
+    assert_eq!(atlas.texel(gradient, 1, 0), Some([221, 175, 117, 64]));
+    assert_eq!(atlas.texel(gradient, 2, 0), Some([180, 130, 95, 175]));
+    assert_eq!(atlas.texel(gradient, 3, 0), Some([180, 130, 95, 0]));
+    assert_eq!(atlas.texel(bell, 0, 0), Some(gold));
+    assert_ne!(atlas.identity(), assets.identity());
+    assert_eq!(assets.atlas_rgba8().as_ref(), pixels.as_slice());
 }
 
 #[test]
@@ -212,6 +258,7 @@ fn warmed_banner_publications_reuse_arrays_and_preserve_retained_frames() {
     reference.install_assets(&assets);
     let expected = reference.update(SceneClock { ticks: 10.0 }, &[], &submissions);
     assert_eq!(frame.solid, expected.solid);
+    assert_eq!(frame.decal, expected.decal);
     assert_eq!(frame.overlay, expected.overlay);
     assert_eq!(frame.crack, expected.crack);
     assert_eq!(frame.portal, expected.portal);

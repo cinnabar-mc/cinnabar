@@ -166,7 +166,66 @@ fn vehicle_resolution_follows_move_commit_order_before_controls_drain() {
 }
 
 #[test]
-fn pending_transport_correction_keeps_the_presented_view_without_advancing_authority() {
+fn subdividing_a_tick_preserves_prediction_order_and_wire_input() {
+    use bevy::prelude::{ResMut, Resource};
+    #[derive(Resource, Default)]
+    struct Predictions(Vec<u64>);
+
+    let run = |frames: u32| {
+        let initial = [4.5, 1.0 + protocol::PLAYER_NETWORK_OFFSET, 8.5];
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position(initial, 100, true);
+        let mut ticker = authorized_ticker(false);
+        ticker.reset(7, 100, initial);
+        ticker.set_source(MovementSource::Physics);
+        let mut app = wiring_app(ticker, physics);
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .set_stream(grounded_stream(initial));
+        app.insert_resource(client_presentation::camera::AutoFly::new(false))
+            .init_resource::<client_state::SemanticInputSnapshot>()
+            .init_resource::<Predictions>()
+            .add_systems(
+                Update,
+                (
+                    (|mut seen: ResMut<Predictions>,
+                      physics: bevy::prelude::Res<LocalPhysicsController>| {
+                        seen.0.push(physics.state().unwrap().tick);
+                    })
+                    .run_if(crate::melee::held_break::prediction_due),
+                    super::super::advance_local_physics,
+                )
+                    .chain()
+                    .after(reconcile_world_stream_before_physics),
+            );
+        for frame in 1..=frames {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(simulation_clock::TICK_DURATION / frames);
+            app.update();
+            if frame < frames {
+                assert!(app.world().resource::<Predictions>().0.is_empty());
+                assert_eq!(app.world().resource::<MovementTicker>().pending_count(), 0);
+            }
+        }
+        assert_eq!(app.world().resource::<Predictions>().0, [100]);
+        assert_eq!(
+            app.world()
+                .resource::<LocalPhysicsController>()
+                .state()
+                .unwrap()
+                .tick,
+            101
+        );
+        let packets = flush_capturing(&mut app.world_mut().resource_mut::<MovementTicker>());
+        assert_eq!(packets.len(), 1);
+        protocol::encode(&packets[0]).unwrap().to_vec()
+    };
+    assert_eq!(run(1), run(50));
+}
+
+#[test]
+fn a_correction_waits_for_the_next_tick_and_then_eases_the_view() {
     let initial = [4.5, 1.0 + protocol::PLAYER_NETWORK_OFFSET, 8.5];
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position(initial, 100, true);
@@ -212,6 +271,7 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
         .resource::<LocalPhysicsController>()
         .network_position()
         .unwrap();
+    let predicted = position;
     position[0] += 2.0;
     let mut admitted = None;
     flush_player_auth_inputs(
@@ -246,11 +306,10 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
 
     let physics = app.world().resource::<LocalPhysicsController>();
     let ticker = app.world().resource::<MovementTicker>();
-    assert!(!ticker.can_advance_physics_frame());
     assert_eq!(ticker.pending_count(), 2);
     assert_eq!(physics.state().unwrap().tick, tick);
     assert!((physics.tick_alpha() - 0.5).abs() < 1e-6);
-    assert_eq!(physics.state().unwrap().position.x, f64::from(position[0]));
+    assert_eq!(physics.network_position(), Some(predicted));
     assert_eq!(
         app.world()
             .resource::<ClientWorld>()
@@ -288,6 +347,7 @@ fn pending_transport_correction_keeps_the_presented_view_without_advancing_autho
     }
     let physics = app.world().resource::<LocalPhysicsController>();
     assert_eq!(physics.state().unwrap().tick, tick + 1);
+    assert!((physics.state().unwrap().position.x - f64::from(position[0])).abs() < 0.1);
     assert!(
         (physics.tick_alpha() - 0.5).abs() < 1.0e-6,
         "{}",

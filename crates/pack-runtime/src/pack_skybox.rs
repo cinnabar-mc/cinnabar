@@ -1,56 +1,68 @@
 //! Bounded numbered sky textures from the admitted resource stack.
 
+use assets::texture::policy::{MAX_IMAGE_BYTES, device_policy, rgba8_bytes};
 use assets::{PackSkybox, SkyboxDimension, SkyboxFace};
-use image::ImageFormat;
-use resource_pack::LayeredPackView;
-
-const IMAGE_EXTENSIONS: [(&str, Option<ImageFormat>); 6] = [
-    ("tga", Some(ImageFormat::Tga)),
-    ("png", Some(ImageFormat::Png)),
-    ("jpg", Some(ImageFormat::Jpeg)),
-    ("jpeg", Some(ImageFormat::Jpeg)),
-    ("hdr", None),
-    ("ktx", None),
-];
+use image::{ImageReader, Limits};
+use pack_compile_input::texture_path::{IMAGE_EXTENSIONS, detect_image_format};
+use resource_pack::{LayeredPackView, MAX_FILE_BYTES};
+use std::io::Cursor;
 
 /// Resolves each face independently so upper packs can replace individual images.
 pub fn prepare_pack_skyboxes(view: &LayeredPackView) -> [PackSkybox; SkyboxDimension::ALL.len()] {
     SkyboxDimension::ALL.map(|dimension| PackSkybox {
         faces: std::array::from_fn(|face| {
             let path = format!("{}{face}", dimension.texture_prefix());
-            let texture = decode_face(view, &path)?;
-            Some(SkyboxFace {
-                width: texture.width,
-                height: texture.height,
-                rgba8: texture.rgba8,
-            })
+            load_face(view, &path)
         }),
     })
 }
 
 /// Chooses the highest pack, then its first image extension; an invalid winner stays absent.
-fn decode_face(view: &LayeredPackView, path: &str) -> Option<crate::pack_textures::DecodedTexture> {
-    let limit = resource_pack::MAX_PACK_TEXTURE_BYTES;
-    let candidates =
-        IMAGE_EXTENSIONS.map(|(extension, format)| (format!("{path}.{extension}"), format));
-    if let Some(dependencies) = view.dependencies() {
-        dependencies.extend(candidates.iter().map(|(path, _)| {
-            resource_pack::PackDependency::File {
-                path: path.clone(),
-                limit,
-            }
-        }));
-    }
-    for layer in view.layers().rev() {
-        for (path, format) in &candidates {
-            if let Some(bytes) = layer.read_file_with_limit(path, limit).ok()? {
-                // The bounded raster decoder does not admit HDR or compressed KTX images.
-                if format.is_none() {
-                    return None;
-                }
-                return crate::pack_textures::decode_image(&bytes);
+fn load_face(view: &LayeredPackView, path: &str) -> Option<SkyboxFace> {
+    let candidates = IMAGE_EXTENSIONS
+        .into_iter()
+        .map(|(extension, _)| (extension, true))
+        .chain([("hdr", false), ("ktx", false)])
+        .map(|(extension, supported)| {
+            let path = format!("{path}.{extension}");
+            view.track_file(&path, MAX_FILE_BYTES);
+            (path, supported)
+        })
+        .collect::<Vec<_>>();
+    for pack in view.stack().packs().iter().rev() {
+        for (path, supported) in &candidates {
+            if let Some(bytes) = pack.read_shared(path, MAX_FILE_BYTES).ok()? {
+                return if *supported {
+                    decode_face(&bytes)
+                } else {
+                    None
+                };
             }
         }
     }
     None
+}
+
+/// Fits large faces to the device and retained pixel budget before expanding to RGBA8.
+fn decode_face(bytes: &[u8]) -> Option<SkyboxFace> {
+    let policy = device_policy();
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(policy.decode_bytes());
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), detect_image_format(bytes));
+    reader.limits(limits);
+    let mut image = reader.decode().ok()?;
+    let mut side = policy.max_side();
+    if rgba8_bytes(image.width(), image.height())? > MAX_IMAGE_BYTES {
+        side = side.min((MAX_IMAGE_BYTES / 4).isqrt() as u32);
+    }
+    if image.width().max(image.height()) > side {
+        image = image.thumbnail(side, side);
+    }
+    let (width, height) = (image.width(), image.height());
+    policy.source_bytes(width, height, false)?;
+    Some(SkyboxFace {
+        width,
+        height,
+        rgba8: image.into_rgba8().into_raw().into_boxed_slice(),
+    })
 }

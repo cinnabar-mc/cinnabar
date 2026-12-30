@@ -67,9 +67,13 @@ impl UiPresentationRuntime {
             next: &mut paint_next,
             renderers: &mut [],
         };
-        engine.draw(ScreenArt::default(), &mut paint_frame, |env, root| {
-            Some(debug_overlay::render(cache, lines, (root, scale), env))
-        })?;
+        engine.draw_retained(
+            &mut painted.controls,
+            false,
+            ScreenArt::default(),
+            &mut paint_frame,
+            |env, root| Some(debug_overlay::render(cache, lines, (root, scale), env)),
+        )?;
         painted.key = Some(key);
         painted.catalog = Some(std::sync::Arc::clone(engine.catalog()));
         painted.count = paint_next - 1;

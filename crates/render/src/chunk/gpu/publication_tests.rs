@@ -9,6 +9,8 @@ use render_scene::{
 mod empty;
 #[path = "publication_tests/full_arena.rs"]
 mod full_arena;
+#[path = "publication_tests/oversized.rs"]
+mod oversized;
 #[path = "publication_removal_tests.rs"]
 mod removal_pressure;
 
@@ -963,21 +965,33 @@ fn identical_indirect_commands_are_not_rewritten() {
         first_instance: 0,
     }; 4];
     let mut arena = app.world_mut().resource_mut::<ChunkGpuArena>();
-    let bytes =
-        4 * (INDEXED_INDIRECT_BYTES + crate::chunk::gpu::arena::buffers::INDIRECT_OFFSET_BYTES);
+    let stride = INDEXED_INDIRECT_BYTES + crate::chunk::gpu::arena::buffers::INDIRECT_OFFSET_BYTES;
     assert_eq!(
-        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).unwrap(),
-        bytes
+        upload_indirect_commands_if_changed(&mut arena, &device, &queue, None, &commands).unwrap(),
+        4 * stride
     );
     assert_eq!(
-        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).unwrap(),
+        upload_indirect_commands_if_changed(&mut arena, &device, &queue, None, &commands).unwrap(),
         0
     );
     let mut changed = commands;
     changed[1].instance_count = 4;
     assert_eq!(
-        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &changed).unwrap(),
-        bytes
+        upload_indirect_commands_if_changed(&mut arena, &device, &queue, None, &changed).unwrap(),
+        stride
+    );
+    assert_eq!(
+        upload_indirect_commands_if_changed(&mut arena, &device, &queue, None, &changed[..2])
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        upload_indirect_commands_if_changed(&mut arena, &device, &queue, None, &commands).unwrap(),
+        3 * stride
+    );
+    assert_eq!(
+        arena.uploaded_indirect_bytes,
+        bytemuck::cast_slice::<_, u8>(&commands)
     );
 }
 
@@ -1002,8 +1016,22 @@ fn uploaded_indirect_commands_carry_planned_draws_in_their_offsets() {
     ];
     let commands: Vec<DrawIndexedIndirectArgs> =
         planned.iter().map(|&words| bytemuck::cast(words)).collect();
+    let mut initial = commands.clone();
+    initial[1].base_vertex = 88;
+    initial[1].first_instance = 32;
+    let staging = crate::upload_staging::BufferUploadStaging::new(device);
     let written =
-        upload_indirect_commands_if_changed(&mut arena, device, queue, &commands).unwrap();
+        upload_indirect_commands_if_changed(&mut arena, device, queue, Some(&staging), &initial)
+            .unwrap();
+    let patched =
+        upload_indirect_commands_if_changed(&mut arena, device, queue, Some(&staging), &commands)
+            .unwrap();
+    assert_eq!(staging.stats().batches, 2);
+    assert_eq!(staging.stats().staged_writes, 4);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    staging.encode_pending(&mut encoder);
+    queue.submit([encoder.finish()]);
+    assert_eq!(patched * commands.len() as u64, written);
     let args = read_buffer(
         device,
         queue,

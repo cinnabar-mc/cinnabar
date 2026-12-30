@@ -243,7 +243,7 @@ pub(crate) fn exposed_columns<'a>(
     masks: &VisibilityMasks,
     neighbour_facts: &[OnceCell<PaletteFacts<'a>>; Face::ALL.len()],
     leaves: &super::leaves::LeafOcclusion<'_, 'a>,
-) -> Columns {
+) -> (Columns, u64) {
     let neighbour = context
         .neighbourhood
         .sub_chunk(face_offset(face))
@@ -266,6 +266,7 @@ pub(crate) fn exposed_columns<'a>(
     });
     let leaf_slices = leaves.cullable_slices(face);
     let mut exposed = [[0_u64; SIDE]; SIDE];
+    let mut slices = 0;
 
     for (v, exposed_row) in exposed.iter_mut().enumerate() {
         for (u, exposed_cell) in exposed_row.iter_mut().enumerate() {
@@ -289,9 +290,10 @@ pub(crate) fn exposed_columns<'a>(
                 }
             }
             *exposed_cell = faces;
+            slices |= faces;
         }
     }
-    exposed
+    (exposed, slices)
 }
 
 /// Column bit of the slice whose neighbour toward `face` lies in the adjacent sub-chunk.

@@ -1,6 +1,4 @@
-/// TopSnow renders its cuboid on the snow pass and the block it covers on that
-/// block's own pass, as vanilla does. A crossed
-/// plant is not a conflicting solid and must not become a diagnostic cube.
+/// Snow and a covered plant keep their own render passes without a diagnostic cube.
 #[test]
 fn covered_snow_keeps_all_five_observed_plant_families_on_every_height() {
     let fixture = compiled_snow_fixture();
@@ -288,7 +286,7 @@ fn covered_mushroom_light_does_not_select_emitting_snow_shading() {
                 let direct = meshing::bake_quad_lighting_with_sampler(
                     &classifier, &fixture.assets, mode, &MeshNeighbourhood::new(&covered),
                     &|_| sample, [8, 8, 8], Face::NegativeX,
-                    [[0, 0, 0], [0, 0, 256], [0, 256, 256], [0, 256, 0]],
+                    meshing::QuadGeometry::Stored([[0, 0, 0], [0, 0, 256], [0, 256, 256], [0, 256, 0]]),
                 );
                 assert!(direct.samples().iter().all(|value| value & (1 << 11) == 0));
                 assert_eq!(actual.cube_lighting(), baseline.cube_lighting(), "full-height snow keeps its own material shading");

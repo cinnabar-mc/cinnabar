@@ -4,6 +4,71 @@ mod batch_layout;
 mod lazy_compaction;
 mod memory;
 
+/// Dense replay layers must match a uniform layer plus its final writes, even after later edits.
+#[test]
+fn runtime_layers_match_batch_packing_and_retention() {
+    assert!(crate::SubChunk::from_runtime_layers(&[]).has_no_storages());
+    let mut layers = vec![[u32::MAX; BLOCKS_PER_SUB_CHUNK]];
+    for len in [1, 2, 3, 5, 9, 17, 33, 65, 257, BLOCKS_PER_SUB_CHUNK] {
+        layers.push(std::array::from_fn(|i| {
+            ((i % len) as u32).wrapping_mul(0x9e37_79b9)
+        }));
+    }
+    let section = crate::SubChunk::from_runtime_layers(&layers);
+    assert_eq!((section.version(), section.y_index()), (8, None));
+    assert_eq!(section.storages().len(), layers.len());
+    for (storage, values) in section.storages().iter().zip(layers) {
+        let mut expected = PalettedStorage::uniform(values[0]);
+        let updates: Vec<_> = values.into_iter().enumerate().collect();
+        expected.apply_runtime_updates(&updates);
+        let mut actual = storage.clone();
+        assert_eq!(actual.retained_heap_bytes(), expected.retained_heap_bytes());
+        assert_eq!(
+            actual.retained_heap_bytes_bound(),
+            expected.retained_heap_bytes_bound()
+        );
+        assert_storage_matches(&actual, &expected);
+        compare_edit(&mut actual, &mut expected, 0, u32::MAX);
+        compare_edit(&mut actual, &mut expected, BLOCKS_PER_SUB_CHUNK - 1, 0);
+    }
+}
+
+/// Padding must not shift the first or last slot of any packed word.
+#[test]
+fn packed_addresses_match_integer_division() {
+    for bits in PACKED_BITS {
+        let per_word = u32::BITS as usize / usize::from(bits);
+        assert_eq!(word_count(bits), BLOCKS_PER_SUB_CHUNK.div_ceil(per_word));
+        for linear in 0..BLOCKS_PER_SUB_CHUNK {
+            assert_eq!(
+                packing(bits).locate(linear),
+                (linear / per_word, linear % per_word),
+                "bits={bits} cell={linear}"
+            );
+        }
+    }
+}
+
+/// Borrowed indices skip word padding and never build an edited layer's canonical cache.
+#[test]
+fn packed_views_require_direct_complete_words() {
+    assert!(PalettedStorage::uniform(0).packed_indices().is_none());
+    for bits in PACKED_BITS {
+        let mask = (1_usize << bits) - 1;
+        let mut layer = packed(bits, vec![0, 1], |i| (i * 37) & mask);
+        let view = layer.packed_indices().unwrap();
+        for i in 0..BLOCKS_PER_SUB_CHUNK {
+            assert_eq!(Some(view.index(i)), layer.palette_index(i));
+        }
+        layer.words = Box::new([]);
+        assert!(layer.packed_indices().is_none());
+    }
+    let mut layer = packed(2, vec![0, 1, 2], |i| i.min(2));
+    assert!(layer.apply_runtime_update(0, 3));
+    assert!(layer.packed_indices().is_none());
+    assert!(layer.edits.unwrap().canonical_words.get().is_none());
+}
+
 /// Column decoding agrees with per-block lookup at every width, including truncated words.
 #[test]
 fn column_indices_match_block_lookup() {

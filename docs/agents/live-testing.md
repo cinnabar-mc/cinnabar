@@ -26,6 +26,23 @@ appropriate presentation evidence and remain incomplete without it. With no swap
 to wait on, the render world's frame poll waits for the GPU once three frames are queued,
 so an uncapped hidden client runs at the GPU's completion rate.
 
+Set `CINNABAR_LOGICAL_OUTPUT=1` before starting the Windows client to let the
+desktop scale the whole game window. At 200% desktop scaling, each dimension
+of the presented image is halved, reducing the transfer between GPUs. The HUD
+and text also lose resolution. At 100% there is no pixel saving. The option
+applies only to that process and leaves ordinary offscreen captures unchanged.
+Leave it unset for native output and when comparing at equal pixel counts.
+
+For a manual Windows Vulkan or DX12 session, set `CINNABAR_DIRECT_DISPLAY=1` to
+center the window on the selected GPU's sole directly connected active display.
+Decorated windows are fitted and centered clear of the taskbar. The startup log
+reports the placement decision. Cloned or ambiguous displays, failed queries,
+processes without per-monitor DPI awareness, windows that do not fit, and hidden,
+explicitly positioned or fullscreen windows keep normal placement. This does not
+change GPU selection.
+Without the opt-in, startup skips the display query. Logical output takes
+precedence over direct display placement.
+
 A signed-in capture account still receives Xbox join requests and other toasts, which `F1` does
 not hide. `--hide-toasts` (`developer-control` builds only) stops drawing toasts for the session
 so they cannot land in a comparison capture; they still queue and expire as usual.
@@ -130,6 +147,33 @@ hardware gets lower resolution or view distance, never permission to stutter.
 For repeatable FPS comparisons of graphics backends, culling modes and DX12 shader compilers,
 use the [renderer matrix](../benchmarks.md#renderer-matrix).
 
+## Deterministic work tests
+
+For a performance, cache or fast-path change, exercise representative production
+inputs and an adversarial workload. Use checked-in registry data where available.
+Drive bounded caches past twice their capacity and revisit hot keys. Mutate
+invalidation-sensitive inputs every tick. Check warm allocations separately.
+
+Match the direct or reference path's output and order. Assert the work saved
+with a counter such as draws, misses, cell reads, evaluations or rebuilds.
+A skipped installed-carrier fixture leaves its acceptance evidence outstanding.
+
+## Performance review
+
+Answer all three questions in the review outcomes.
+
+1. Can direct computation remove the cache or fast path at comparable cost?
+2. What work survives capacity pressure and repeated invalidation? Show a bound
+   on repeated work, including any whole-cache reset.
+3. Which production inputs exercise the optimization, and which measured
+   counter proves the saving while preserving results?
+
+Shader changes and claimed rendering gains require target-hardware A/B evidence.
+Compare each [foliage view](../../tools/localserver/opaque-overdraw.md#hardware-comparison)
+with `--compare --base-binary BASE --head-binary HEAD` for terrain and shaders.
+Use the [FFA crowd](../benchmarks.md#ffa-crowd-scene) for actors. Report each
+scene separately and keep profiling runs separate from throughput measurements.
+
 ## Tracy frame attribution
 
 Tracy is the standard interactive frame/stall trace. `make play TRACY=1` enables
@@ -197,18 +241,20 @@ runtime. `CINNABAR_LOG_JSON=1` also writes each event as one JSON object per lin
 `CINNABAR_LOG` or `RUST_LOG` is set. F3 shows the active filter.
 
 F3+P, or Settings → General → Advanced → Copy performance report, copies a redacted plain-text
-summary of the build, hardware, display, settings and the last 60 seconds of focused frames, with
-a bottleneck verdict. `HUD publication` counts UI frames, whichever screen showed, by whether they
-were built, repeated or repeated with only the paper doll's pose moved, with the most frequent
-rebuild causes; a build counts under every input that had changed. After hard hitches the report
-also splits their mean time between the main update and the rest of the frame, gives the render
-thread's `surface wait` for a drawable, which overlaps both, and names the slowest stages timed
-before the main update ended. `GPU passes` lists the last timed frame's three slowest passes, plus
-`gpu_opaque` whenever it was timed. On Metal that line says `overlapping`: each pass is timed from
-vertex start to fragment end, so never add the times up. The critical-path frame map names the lane
-that sets the pace, splits main updates by whether they ran a simulation tick, and breaks down each
-lane by stage; `unattributed` is time no top-level stage covers. Ask players for the report when
-they describe low or uneven frame rates.
+summary of the build, hardware, display, settings and the last 60 seconds of focused frames, with a
+bottleneck verdict. It describes gameplay frames; menus and loading screens run under their own
+frame cap, so they get one line of their own, or the whole section when nothing else was measured.
+`HUD publication` counts UI frames by whether they were built, repeated or repeated with only the
+paper doll's pose moved, with the most frequent rebuild causes; a build counts under every input
+that had changed. After hard hitches the report also splits their mean time between the main update
+and the rest of the frame, gives the render thread's `surface wait` for a drawable, which overlaps
+both, and lists every stage timed before the main update ended, then the render-thread and
+between-update stages timed after it. `GPU passes` lists the last timed frame's three slowest
+passes, plus `gpu_opaque` whenever it was timed. On Metal that line says `overlapping`: each pass is
+timed from vertex start to fragment end, so never add the times up. The critical-path frame map
+names the lane that sets the pace, splits main updates by whether they ran a simulation tick, and
+breaks down each lane by stage; `unattributed` is time no top-level stage covers. Ask players for
+the report when they describe low or uneven frame rates.
 
 Every client also starts a `--crash-monitor` process that exits with it and logs to
 `logs/crash-monitor.log`. A crash, abort or kill opens the crash window once the client is gone;
@@ -272,8 +318,9 @@ overlapping wall-time spans, not additive CPU or GPU time. A worker span can beg
 the window where it completes. `surface_preparation` includes drawable
 acquisition, normally between preparing and rendering the frame, and schedule overhead;
 `render_submission` is Bevy's `render_system`, which runs the render graph. With a render thread, `render_tail` is the work deferred until the render
-world is handed back: finishing and submitting the graph's command buffers, `Present`, and the
-device poll with its wait for the GPU when too many frames are in flight. It overlaps the next
+world is handed back: finishing and submitting the graph's command buffers (`render_submit`),
+`Present` (`render_present`), and the device poll with its wait for the GPU when too many frames
+are in flight (`render_device_poll`). It overlaps the next
 extraction, but the next render frame waits for it. Frames that must submit immediately, such as
 ones with a screenshot or GPU readback, submit in `render_submission` instead. Without a render
 thread, as in browsers, `render_submission` also covers submission and presentation, the poll is
@@ -283,11 +330,13 @@ changing gameplay. `render_frame` is render-world time excluding drawable acquis
 `render_tail`; the frame map's render lane adds the tail, while its render median and the render CPU
 budget do not.
 `input_age` runs from the update's start, where input is sampled, to the end of its render
-extraction. `input_pacing_wait` is the deliberate main-thread delay before the next input sample, until the
-latest of its frame-rate cadence slot, the predicted render-thread completion and, on Metal and
-DX12 without display sync, the predicted GPU queue drain; `frame_pacing_lateness` is how far past
-that deadline the wait woke. `CINNABAR_INPUT_PACING=0` stops both predicted delays and
-the DX12 clock readings they need; a frame-rate cap still applies.
+extraction. `input_pacing_wait` is the deliberate main-thread delay before the next input sample,
+until the latest of its frame-rate cadence slot, the predicted render-thread completion and, on
+Metal and DX12 without display sync, the predicted GPU queue drain. Finished rendering and measured
+GPU completions end it early, and it ignores the GPU queue while an uncapped client's main thread is
+the slower side. `frame_pacing_lateness` is how far past its deadline the wait woke.
+`CINNABAR_INPUT_PACING=0` stops both predicted delays and the DX12 clock readings they need; a
+frame-rate cap still applies.
 `world_service` is the world-stream service thread's polling time between frames, recorded
 at reclaim; it overlaps extraction and pacing and is not main-thread time. Trace exports
 show it as a background-work counter at receipt, not a continuous execution span.
@@ -298,6 +347,9 @@ same-binary control for chunk-streaming comparisons.
 `CINNABAR_CPU_CORES=<n>` sizes every thread pool (rayon, Bevy task pools, world workers, mod
 compiles, panel loads) as on a machine with `n` logical processors, at most the real count, to
 check pool starvation on low-core laptops. It does not limit the cores the OS schedules on.
+`CINNABAR_COMPILE_WORKERS=<n>` sets the pipeline compile workers, at most the logical processors (four on Android).
+A software-rendered client that starts for screenshots compiles its shaders sooner with more; they
+would compete with frames in play.
 
 GPU timing uses timestamp queries when the adapter supports them, read back
 asynchronously, so `gpu_*` stages describe a frame a few frames older than the
@@ -370,6 +422,16 @@ is sampled at startup and has no effect without UI diagnostics.
 totals at that interval (target `cinnabar::gpu_memory`), its largest allocations summed by
 label, and the memory blocks with the most reserved-but-unused room with what holds each.
 Backends without an allocator report (Metal, GL) log nothing.
+
+Process memory footprint logs (target `cinnabar::memory`) appear before and after allocator
+return at join publication (`join_published`), pack preparation and replacement
+(`pack_reads_retired`, `packs_replaced`), and session teardown (`session_world_retired`,
+`session_artwork_retired`, `session_packs_retired`). Each line reports `VmRSS`, `VmSwap` and
+`VmHWM`, plus glibc `mallinfo2` arena, in-use, free, mmapped and keep bytes in MiB. On Linux
+glibc each boundary calls `malloc_trim(0)` off the frame; compare `arena_mib`/`free_mib` across
+joins and the before/after lines to distinguish live allocations from retained freed heap. The
+allocator fields stay zero before glibc 2.33, which added `mallinfo2`. Other platforms neither
+trim nor log.
 
 The once-a-second `CINNABAR_VISIBILITY_SNAPSHOT` line stops with the startup visibility
 probe. Runs with `--acceptance-seconds` or `--metrics-out` keep it for the whole session.

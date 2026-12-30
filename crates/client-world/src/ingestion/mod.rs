@@ -26,7 +26,7 @@ pub use prepare::{
 };
 pub use protocol::{CustomBlocks, CustomStateValue};
 
-/// Maximum admitted light events, including retained committed consumers.
+/// Maximum unfinished light events, including ingress reservations.
 pub const MAX_ADMITTED_WORLD_EVENTS: usize = 64;
 /// Maximum admitted terrain and block mutation events.
 pub const MAX_ADMITTED_HEAVY_EVENTS: usize = 32;

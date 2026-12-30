@@ -100,6 +100,9 @@ pub(crate) fn drive_data_driven_input(
     window: Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
     mut focus: Option<ResMut<client_state::CursorFocus>>,
     driven: Option<Res<client_state::DrivenInput>>,
+    #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))] isolation: Option<
+        Res<crate::developer_control::cursor_isolation::Isolation>,
+    >,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut motion: ResMut<AccumulatedMouseMotion>,
@@ -120,14 +123,31 @@ pub(crate) fn drive_data_driven_input(
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     let input_available = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
+    let owns_input = runtime.data_driven_ui().owns_input();
     // Keys and left-button edges in arrival order, so text typed after a click reaches the
     // field that click focused.
     let mut inputs: Vec<FormInput> = window_events
         .as_deref()
         .map(|events| {
+            if !owns_input {
+                // Advance past gameplay events without copying text or translating pointer moves.
+                event_cursor.clear(events);
+                return Vec::new();
+            }
             event_cursor
-                .read(events)
-                .filter_map(FormInput::of)
+                .read_with_id(events)
+                .filter_map(|(event, _id)| {
+                    #[cfg(all(feature = "developer-control", not(target_arch = "wasm32")))]
+                    if driven.is_some()
+                        && matches!(event, WindowEvent::CursorMoved(_))
+                        && !isolation
+                            .as_ref()
+                            .is_some_and(|state| state.is_virtual_move(_id.id))
+                    {
+                        return None;
+                    }
+                    FormInput::of(event, window.scale_factor())
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -149,7 +169,7 @@ pub(crate) fn drive_data_driven_input(
         return;
     }
     let covered = frame.covers(Scene::DataDriven) && !matches!(frame.top(), Scene::Menu(_));
-    if covered || !runtime.data_driven_ui().owns_input() {
+    if covered || !owns_input {
         wheel.clear();
         if gesture.owned_last_frame {
             presentation.set_data_driven_pointer(None, None);
@@ -362,7 +382,7 @@ enum FormInput {
 }
 
 impl FormInput {
-    fn of(event: &WindowEvent) -> Option<Self> {
+    fn of(event: &WindowEvent, scale: f32) -> Option<Self> {
         match event {
             WindowEvent::KeyboardInput(input) if input.state == ButtonState::Pressed => {
                 Some(Self::Key(
@@ -377,9 +397,12 @@ impl FormInput {
             WindowEvent::TouchInput(touch) if touch.phase == TouchPhase::Ended => {
                 Some(Self::TouchEnded)
             }
-            WindowEvent::CursorMoved(moved) => ui::UiPoint::new(moved.position.x, moved.position.y)
-                .ok()
-                .map(Self::Cursor),
+            WindowEvent::CursorMoved(moved) => {
+                let position = (moved.physical_position / f64::from(scale)).as_vec2();
+                ui::UiPoint::new(position.x, position.y)
+                    .ok()
+                    .map(Self::Cursor)
+            }
             _ => None,
         }
     }
@@ -522,6 +545,19 @@ fn slide(
 mod tests {
     use super::*;
 
+    /// Ordered moves use physical pixels even when the form uses logical pixels.
+    #[test]
+    fn cursor_events_follow_the_window_scale() {
+        let event = WindowEvent::CursorMoved(bevy::window::RawCursorMoved {
+            window: bevy::prelude::Entity::PLACEHOLDER,
+            physical_position: bevy::math::DVec2::new(60.0, 30.0),
+        });
+        let Some(FormInput::Cursor(point)) = FormInput::of(&event, 1.5) else {
+            panic!("expected cursor move");
+        };
+        assert_eq!((point.x(), point.y()), (40.0, 20.0));
+    }
+
     /// UIKit supplies Return as text without a physical key.
     #[test]
     fn software_return_reads_as_enter() {
@@ -536,7 +572,7 @@ mod tests {
                 window: bevy::prelude::Entity::PLACEHOLDER,
             });
             assert!(matches!(
-                FormInput::of(&event),
+                FormInput::of(&event, 1.0),
                 Some(FormInput::Key(KeyCode::Enter, _, false))
             ));
         }

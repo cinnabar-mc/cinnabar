@@ -30,6 +30,29 @@ impl HeldControls {
         }
     }
 
+    /// Lets go of every control, as a loading screen does after the first tick it holds. The
+    /// sprint flag, ground contact and pose stay until a tick reads controls again.
+    pub(super) fn release_controls(&mut self) {
+        let sample = &mut self.sample;
+        sample.input = super::super::TickInput {
+            kept_sprint: sample.input.sprint_down || sample.input.kept_sprint,
+            ..Default::default()
+        };
+        sample.move_vector = [0.0; 2];
+        sample.raw_move_vector = [0.0; 2];
+        sample.analogue_move_vector = [0.0; 2];
+        sample.jumping = false;
+        self.input = MovementInput {
+            sprinting: self.input.sprinting,
+            yaw_degrees: self.input.yaw_degrees,
+            pitch_degrees: self.input.pitch_degrees,
+            sneak_profile: self.input.sneak_profile,
+            no_clip: self.input.no_clip,
+            spectator: self.input.spectator,
+            ..MovementInput::default()
+        };
+    }
+
     /// Restores the kept controls on a completed sample, leaving its device state live.
     pub(super) fn restore(&self, sample: &mut PhysicsMovementSample, live_yaw: f32) {
         let held = &self.sample;
@@ -54,6 +77,9 @@ impl HeldControls {
             spin_started: false,
             flight_request: None,
             refused_sprint: false,
+            refused_glide: false,
+            // No sprint decision runs, so a flag the server changed is no action of this tick.
+            sprinting_before: Some(held.processed.sprinting),
             ..held.processed
         };
     }

@@ -41,6 +41,7 @@ pub use chunk::build::{
     MeshOptions, mesh_sub_chunk, mesh_sub_chunk_in_neighbourhood,
     mesh_sub_chunk_in_neighbourhood_with_lighting, mesh_sub_chunk_in_neighbourhood_with_options,
     mesh_sub_chunk_in_neighbourhood_with_scratch, mesh_sub_chunk_with_lighting,
+    mesh_with_lazy_tint,
 };
 pub use classifier::BlockClassifier;
 pub use cloud::{
@@ -56,8 +57,10 @@ pub use cube_layout::{
 };
 pub use lighting::{
     FULL_BRIGHT_BLOCK_LIGHT, FULL_BRIGHT_SKY_LIGHT, FullBrightLightSampler, MeshLightSample,
-    MeshLightSampler, bake_quad_lighting, bake_quad_lighting_with_sampler, bake_template_lighting,
-    bake_template_lighting_with_sampler, mesh_dependency_mask,
+    MeshLightSampler, QuadGeometry, TemplateContributor, bake_cube_face_lighting_with_sampler,
+    bake_quad_lighting, bake_quad_lighting_with_sampler, bake_template_lighting,
+    bake_template_lighting_for_contributor, bake_template_lighting_with_sampler,
+    mesh_dependency_mask,
 };
 pub use liquid::{CameraMedium, LiquidLevel, sample_camera_medium};
 pub use publication::{CHUNK_PUBLICATION_ORIGIN_BYTES, chunk_publication_byte_len};

@@ -169,12 +169,13 @@ pub(crate) fn prepare_actor_bind_group(
         return;
     }
     let gpu = &mut *gpu;
-    let (Some(view_binding), Some(view_buffer), Some(vertices), Some(spans), Some(artwork)) = (
-        view_uniforms.uniforms.binding(),
+    // Clear even on a reused frame. A pipeline or a whole phase may be unavailable this time.
+    gpu.submitted.clear();
+    gpu.submitted.resize_with(gpu.spans.len(), Default::default);
+    let (Some(view_buffer), Some(vertices), Some(spans)) = (
         view_uniforms.uniforms.buffer(),
         gpu.geometry_vertices.buffer(),
         gpu.geometry_spans.buffer(),
-        ArtworkBindings::new(&render_device, &pipeline_cache, &pipeline, gpu),
     ) else {
         gpu.bind_group = None;
         return;
@@ -182,17 +183,16 @@ pub(crate) fn prepare_actor_bind_group(
     let buffers = [view_buffer.id(), vertices.id(), spans.id()];
     let frame_stale = gpu.bind_group.is_none() || gpu.bound_buffers != Some(buffers);
     let player_stale = gpu.artwork.player_bind_group.is_none();
-    if !frame_stale
-        && !player_stale
-        && gpu
-            .artwork
-            .pages
-            .iter()
-            .flatten()
-            .all(|page| page.bind_group.is_some())
-    {
+    if !frame_stale && !player_stale && !gpu.artwork.pages_dirty {
         return;
     }
+    let (Some(view_binding), Some(artwork)) = (
+        view_uniforms.uniforms.binding(),
+        ArtworkBindings::new(&render_device, &pipeline_cache, &pipeline, gpu),
+    ) else {
+        gpu.bind_group = None;
+        return;
+    };
     let built = gpu_allocation::checked(&render_device, "actor bindings", 0, || {
         let frame_group = frame_stale.then(|| {
             render_device.create_bind_group(
@@ -277,4 +277,45 @@ pub(crate) fn prepare_actor_bind_group(
     {
         page.bind_group = Some(group);
     }
+    gpu.artwork.pages_dirty = false;
+}
+
+/// Resource preparation still runs behind opaque screens. A suppressed world pass
+/// draws no bodies even if the frame's buffers and artwork are ready.
+pub(super) fn publish_draw_outcome(
+    gpu: Res<ActorGpu>,
+    frame: Res<ActorRenderFrame>,
+    outcome: Res<render_scene::ActorDrawOutcome>,
+    coverage: crate::shaderpack::native_actors::NativeActorCoverage,
+    views: Query<Entity, bevy::prelude::With<ExtractedView>>,
+    panorama: Option<Res<render_scene::panorama::PanoramaScene>>,
+) {
+    if !render_scene::panorama::world_passes_enabled(panorama) {
+        outcome.publish(false, []);
+        return;
+    }
+    if frame.rig.instances.is_empty() {
+        return;
+    }
+    if gpu.instance_count == 0 || gpu.spans.is_empty() {
+        outcome.publish(false, []);
+        return;
+    }
+    // The pack can replace a native draw. Otherwise require the command to have
+    // reached its draw with the actual view's target format, MSAA and material.
+    let pack = views.iter().any(|view| coverage.actors(view));
+    outcome.publish(
+        true,
+        gpu.spans
+            .iter()
+            .zip(&gpu.submitted)
+            .filter_map(|(span, submitted)| {
+                let native = submitted.load(std::sync::atomic::Ordering::Relaxed);
+                let drawn = native
+                    || (pack
+                        && (span.page == 0 || gpu.artwork_current)
+                        && gpu.pack_supports_span(span));
+                (!drawn).then_some(span.page)
+            }),
+    );
 }

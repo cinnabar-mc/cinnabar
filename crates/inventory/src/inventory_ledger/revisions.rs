@@ -1,6 +1,14 @@
 //! Per-slot authoritative write epochs for locally predicted item-use state.
 
-use super::{Cell, PlayerInventoryLedger};
+use super::{Cell, InventoryTarget, PlayerInventoryLedger};
+
+/// The backing cell selected for a shot or charge, valid only until its next server write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AmmunitionSource {
+    target: InventoryTarget,
+    revision: u64,
+    stack: protocol::NetworkItemStack,
+}
 
 impl PlayerInventoryLedger {
     /// A server restatement advances this epoch even when its bytes are unchanged,
@@ -9,6 +17,39 @@ impl PlayerInventoryLedger {
         self.known
             .get(usize::from(slot))?
             .then_some(self.slot_revisions[usize::from(slot)])
+    }
+
+    /// The backing off-hand epoch remains available during a pending screen move.
+    pub const fn authoritative_offhand_revision(&self) -> Option<u64> {
+        self.offhand.revision
+    }
+
+    /// Captures an inventory or offhand stack for prediction after admission.
+    pub fn ammunition_source(&self, target: InventoryTarget) -> Option<AmmunitionSource> {
+        let revision = match target {
+            InventoryTarget::Player(slot) => self.authoritative_slot_revision(slot)?,
+            InventoryTarget::Offhand => self.offhand.revision?,
+            _ => return None,
+        };
+        let stack = self.confirmed.get(target.cell())?.stack.clone();
+        Some(AmmunitionSource {
+            target,
+            revision,
+            stack,
+        })
+    }
+
+    /// A release carries no replacement stack identity. Keep the surviving stack's name.
+    pub fn settle_ammunition(&mut self, source: AmmunitionSource) -> bool {
+        if self.ammunition_source(source.target).as_ref() != Some(&source) {
+            return false;
+        }
+        let cell = source.target.cell();
+        let Some(before) = self.confirmed.get(cell).cloned() else {
+            return false;
+        };
+        self.consume_retained_source(cell, &before, source.stack.stack_network_id);
+        true
     }
 
     pub(super) fn note_authoritative_write(&mut self, cell: Cell) {
@@ -27,7 +68,7 @@ impl PlayerInventoryLedger {
                     *known = true;
                 }
             }
-            Cell::Offhand => self.offhand_known = true,
+            Cell::Offhand => self.offhand.note_write(),
             _ => {}
         }
     }
@@ -42,6 +83,40 @@ mod tests {
 
     use super::*;
     use crate::PlayerInventorySlot;
+
+    #[test]
+    fn ammunition_decrements_the_captured_stack_once_and_respects_restatements() {
+        for (window, target) in [
+            (protocol::OFFHAND_WINDOW_ID, InventoryTarget::Offhand),
+            (
+                protocol::PLAYER_INVENTORY_WINDOW_ID,
+                InventoryTarget::Player(0),
+            ),
+        ] {
+            let mut ledger = PlayerInventoryLedger::default();
+            let InventoryEvent::Slot(slot) = pearl_slot(0, 3) else {
+                unreachable!()
+            };
+            let event = InventoryEvent::Content(InventoryContentEvent {
+                container: ContainerIdentity::window(window),
+                slots: vec![slot.stack].into(),
+                storage_item: NetworkItemStack::empty(),
+            });
+            ledger.apply(&event);
+            let stale = ledger.ammunition_source(target).unwrap();
+            ledger.apply(&event);
+            assert!(!ledger.settle_ammunition(stale));
+            let current = ledger.ammunition_source(target).unwrap();
+            assert!(ledger.settle_ammunition(current.clone()));
+            assert!(!ledger.settle_ammunition(current.clone()));
+            let remainder = ledger.ammunition_source(target).unwrap();
+            assert_eq!(remainder.stack.count, 2);
+            assert_eq!(
+                remainder.stack.stack_network_id,
+                current.stack.stack_network_id
+            );
+        }
+    }
 
     #[test]
     fn identical_slot_restatements_advance_only_the_addressed_slot() {
@@ -119,6 +194,33 @@ mod tests {
             },
             storage_item: None,
         })
+    }
+
+    #[test]
+    fn offhand_parity_consumption_never_writes_hotbar_zero_or_a_restated_stack() {
+        let mut ledger = PlayerInventoryLedger::default();
+        ledger.apply(&pearl_slot(0, 3));
+        let InventoryEvent::Slot(slot) = pearl_slot(0, 3) else {
+            unreachable!()
+        };
+        let event = InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+            slots: vec![slot.stack].into(),
+            storage_item: NetworkItemStack::empty(),
+        });
+        ledger.apply(&event);
+        assert!(ledger.offhand_for_use().is_none());
+        ledger.set_offhand_parity(true);
+        let change = change(&ledger, 0);
+        let hand = protocol::ItemUseHand::Offhand;
+        let old = ledger.offhand_for_use().unwrap().1;
+        assert!(ledger.apply_sequenced(&event, 2));
+        assert!(!ledger.settle_hand_change(hand, 0, old, &change));
+        let current = ledger.offhand_for_use().unwrap().1;
+        assert!(ledger.settle_hand_change(hand, 0, current, &change));
+        assert_eq!(ledger.offhand_for_use().unwrap().0.count, 2);
+        assert_eq!(ledger.backing_stack(0).unwrap().count, 3);
+        assert!(!ledger.settle_hand_change(hand, 0, current, &change));
     }
 
     /// Builds one admitted decrement for a known backing stack.

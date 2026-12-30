@@ -1059,3 +1059,29 @@ fn aim_assist_rotation_actions_are_attack_and_release() {
         SwingSource::ThrowItem
     )));
 }
+
+#[test]
+fn offhand_actor_interaction_keeps_melee_on_the_hotbar() {
+    use bedrock_protocol_1_26_70::enums::HandSlot;
+    for (action, expected, index) in [
+        (ActorUseAction::Interact, HandSlot::Offhand, 0),
+        (ActorUseAction::Attack, HandSlot::Mainhand, 4),
+    ] {
+        let request = ActorUseRequest {
+            action,
+            ..base_actor_request()
+        };
+        let packet =
+            protocol::use_actor_packet_in_hand(request, protocol::ItemUseHand::Offhand).unwrap();
+        let packets::Packet::InventoryTransaction(packet) = &*packet.data else {
+            panic!()
+        };
+        let InventoryTransactionPacketData::ItemUseOnActorInventoryTransaction {
+            hand, slot, ..
+        } = &packet.transaction
+        else {
+            panic!()
+        };
+        assert_eq!((*hand, slot.0), (expected, index));
+    }
+}

@@ -22,22 +22,8 @@ pub(super) enum Cell {
     CreatedOutput,
 }
 
-/// Declares the surfaces once, so `ALL` lists every variant in discriminant order.
-macro_rules! cell_surfaces {
-    ($($(#[$doc:meta])* $surface:ident,)*) => {
-        #[derive(Debug, Clone, Copy, Eq, PartialEq)]
-        pub(super) enum CellSurface {
-            $($(#[$doc])* $surface,)*
-        }
-
-        impl CellSurface {
-            pub(super) const ALL: [Self; [$(stringify!($surface)),*].len()] =
-                [$(Self::$surface),*];
-        }
-    };
-}
-
-cell_surfaces! {
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(super) enum CellSurface {
     Player,
     Storage,
     Cursor,
@@ -159,7 +145,7 @@ impl Held {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub(super) struct Cells {
     player: Arc<Vec<Option<Held>>>,
     cursor: Option<Held>,
@@ -190,6 +176,8 @@ impl Cells {
     pub(super) fn shares_presentation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.player, &other.player)
             && Arc::ptr_eq(&self.storage, &other.storage)
+            && Arc::ptr_eq(&self.armor, &other.armor)
+            && self.offhand == other.offhand
             && Arc::ptr_eq(&self.craft, &other.craft)
             && self.created_output == other.created_output
     }

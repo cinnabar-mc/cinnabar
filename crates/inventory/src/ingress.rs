@@ -20,6 +20,14 @@ pub struct SequencedInventoryEvent {
     pub event: InventoryAuthorityEvent,
 }
 
+/// An event the session applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedInventoryEvent {
+    pub sequenced: SequencedInventoryEvent,
+    /// It only rewrote cells with what they already held, so nothing drawn changed.
+    pub restated: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InventoryAuthorityEvent {
     Inventory(InventoryEvent),
@@ -126,8 +134,9 @@ impl InventorySession {
     }
 
     /// Apply exactly one FIFO event before the caller updates its UI and evidence projections.
-    pub fn apply_next(&mut self) -> Option<SequencedInventoryEvent> {
+    pub fn apply_next(&mut self) -> Option<AppliedInventoryEvent> {
         let sequenced = self.pending_inventory.pop_front()?;
+        let mut restated = false;
         match &sequenced.event {
             InventoryAuthorityEvent::Registry(registry) => {
                 self.ledger_mut().apply_registry(registry)
@@ -140,7 +149,9 @@ impl InventorySession {
                     self.set_furnace_options(update.kind, update.options);
                 }
                 if !matches!(event, InventoryEvent::CraftingRules(_)) {
-                    self.ledger_mut().apply(event);
+                    restated = self
+                        .ledger_mut()
+                        .apply_sequenced(event, sequenced.fifo_sequence);
                 }
                 if let InventoryEvent::SelectedSlot(selected) = event
                     && selected.select_slot
@@ -149,6 +160,10 @@ impl InventorySession {
                     self.apply_server_selected_slot(selected.slot);
                 }
             }
+        }
+        // Once per drain: a held item that really changed stays unequal until it is announced.
+        if self.pending_inventory.is_empty() {
+            self.adopt_restated_equipment();
         }
         let writes = match sequenced.event {
             InventoryAuthorityEvent::Inventory(_) => self.inventory_ledger.personal_updates(),
@@ -162,11 +177,14 @@ impl InventorySession {
             &sequenced.event,
             writes,
         );
-        Some(sequenced)
+        Some(AppliedInventoryEvent {
+            sequenced,
+            restated,
+        })
     }
 
     /// Apply one event preceding `sequence`, leaving later inventory updates queued.
-    pub fn apply_next_before(&mut self, sequence: u64) -> Option<SequencedInventoryEvent> {
+    pub fn apply_next_before(&mut self, sequence: u64) -> Option<AppliedInventoryEvent> {
         if self.pending_inventory.front()?.fifo_sequence >= sequence {
             return None;
         }

@@ -152,10 +152,11 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
     }
     *app.world_mut()
         .resource_mut::<client_presentation::environment::WorldClock>() = Default::default();
-    let (network, sender) =
-        NetworkHandle::<resource_packs::PackApplication>::stub_with_control_sender();
+    let (network, mut sent) =
+        client_session::NetworkHandle::<resource_packs::PackApplication>::stub_capturing_packets();
+    let (network, sender) = network.with_control_sender();
     sender.try_send(bootstrap(packs, blocks.clone())).unwrap();
-    app.insert_resource(network);
+    app.insert_resource(NetworkHandle::from(network));
     app.world_mut()
         .run_system_cached(receive_network_events)
         .unwrap();
@@ -166,18 +167,16 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
             .is_none()
     );
     assert!(app.world().resource::<LocalPhysicsController>().is_active());
-    let forward = app
+    let view = app
         .world()
         .resource::<LocalViewPose>()
-        .player_camera_rotation()
-        * Vec3::NEG_Z;
+        .player_camera_rotation();
+    assert!((view * Vec3::Y).y > 0.0, "the joined view is upside down");
+    let forward = view * Vec3::NEG_Z;
     assert!(
         forward.abs_diff_eq(Vec3::new(-3.0_f32.sqrt() / 2.0, -0.5, 0.0), 1e-5),
         "the initial server heading must be applied before the first player input: {forward:?}"
     );
-    let (network, mut sent) =
-        NetworkHandle::<resource_packs::PackApplication>::stub_capturing_packets();
-    app.insert_resource(network);
     {
         let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
         let stream = world.stream_mut().unwrap();
@@ -236,6 +235,22 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
         app.world().resource::<PackReload>().progress().is_none()
     });
 
+    let joining = |app: &App| {
+        app.world()
+            .resource::<session_world::ClientWorld>()
+            .session
+            .as_ref()
+            .unwrap()
+            .joining
+    };
+    assert!(joining(&app), "a new session holds the player");
+    sender
+        .try_send(NetworkControlEvent::StartupInitializationSent)
+        .unwrap();
+    app.world_mut()
+        .run_system_cached(receive_network_events)
+        .unwrap();
+    assert!(!joining(&app), "startup recovery releases the join hold");
     // Press before the first frame selecting the prepared pack, then observe that exact frame.
     drop(sent.drain());
     app.world_mut()

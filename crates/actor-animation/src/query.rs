@@ -57,12 +57,40 @@ pub(super) struct QueryInputs<'a> {
     pub(super) bone_names: &'a [Box<str>],
 }
 
+/// The part of a tick context replaced by a presentation sample.
+#[derive(Clone, Copy)]
+pub(super) struct FrameInputs {
+    pub(super) alpha: f32,
+    pub(super) camera_rotation: [f32; 2],
+    pub(super) camera_position: [f32; 3],
+}
+
+impl From<&ActorTickContext> for FrameInputs {
+    fn from(context: &ActorTickContext) -> Self {
+        Self {
+            alpha: context.frame_alpha,
+            camera_rotation: context.camera_rotation,
+            camera_position: context.camera_position,
+        }
+    }
+}
+
 /// Reads one query from retained actor state; a listed query the client has no data for
 /// reads its idle value (0.0, or `''` for names).
 pub(super) fn query(
     evaluator: &QueryInputs<'_>,
     name: Q,
     arguments: &[MolangValue],
+) -> MolangValue {
+    query_at(evaluator, name, arguments, evaluator.context.into())
+}
+
+/// Evaluates against a borrowed tick and the camera and time of this sample.
+pub(super) fn query_at(
+    evaluator: &QueryInputs<'_>,
+    name: Q,
+    arguments: &[MolangValue],
+    frame: FrameInputs,
 ) -> MolangValue {
     let text = |value: Option<&str>| {
         MolangValue::String(match value.filter(|value| !value.is_empty()) {
@@ -71,25 +99,17 @@ pub(super) fn query(
         })
     };
     match name {
-        Q::IsSpectator => MolangValue::Number(truth(match evaluator.actor.player_game_mode() {
-            Some(protocol::GameModeUpdate::Explicit(mode)) => {
-                mode == protocol::PlayerGameMode::Spectator
-            }
-            Some(protocol::GameModeUpdate::WorldDefault) => {
-                evaluator.context.world_game_mode == Some(protocol::PlayerGameMode::Spectator)
-            }
-            _ => false,
-        })),
+        Q::IsSpectator => {
+            MolangValue::Number(truth(is_spectator(evaluator.actor, evaluator.context)))
+        }
         Q::GetEquippedItemName => {
             text(hand_item(evaluator.context, arguments.first()).map(item_name))
         }
         Q::GetName => text(Some(display_name(evaluator.actor))),
-        Q::OwnerIdentifier => text(
-            evaluator
-                .context
-                .attachable
-                .map(|_| actor_identifier(evaluator.actor)),
-        ),
+        Q::OwnerIdentifier => MolangValue::String(match evaluator.context.attachable {
+            Some(_) => Arc::clone(owner_identifier(evaluator.actor)),
+            None => empty_text(),
+        }),
         // Native query requires a string argument; unknown names pass through.
         Q::ItemSlotToBoneName => text(evaluator.context.attachable.and_then(|_| {
             let Some(MolangValue::String(slot)) = arguments.first() else {
@@ -112,8 +132,9 @@ pub(super) fn query(
             }
             _ => false,
         })),
+        Q::GetRootLocatorOffset => MolangValue::Number(root_locator_offset(evaluator, arguments)),
         Q::GetDefaultBonePivot => MolangValue::Number(default_bone_pivot(evaluator, arguments)),
-        _ => MolangValue::Number(number(evaluator, name, arguments)),
+        _ => MolangValue::Number(number(evaluator, name, arguments, frame)),
     }
 }
 
@@ -125,11 +146,28 @@ fn display_name(actor: &dyn AnimatedActor) -> &str {
     }
 }
 
-fn actor_identifier(actor: &dyn AnimatedActor) -> &str {
+/// Shares the exact identifier used by attachable conditions and their cache.
+pub(super) fn owner_identifier(actor: &dyn AnimatedActor) -> &Arc<str> {
+    static PLAYER: std::sync::LazyLock<Arc<str>> =
+        std::sync::LazyLock::new(|| Arc::from(assets::facts::VanillaEntity::Player.identifier()));
     match actor.kind() {
-        ActorKind::Player { .. } => assets::facts::VanillaEntity::Player.identifier(),
-        ActorKind::Entity { identifier } => identifier.as_ref(),
+        ActorKind::Player { .. } => &PLAYER,
+        ActorKind::Entity { identifier } => identifier,
     }
+}
+
+/// The invulnerability timer accepted by the Wither's animation queries.
+pub fn wither_invulnerable_ticks(actor: &dyn AnimatedActor) -> f32 {
+    metadata_number(actor, ActorDataKey::InvulnerableTicks.wire_value()).unwrap_or_default()
+}
+
+/// Whether the Wither shows its armor and shield particles.
+pub fn wither_shield_powered(actor: &dyn AnimatedActor) -> bool {
+    actor.entity_fact().is_wither()
+        && !matches!(
+            actor.metadata().get(&ActorDataKey::AerialAttack.wire_value()),
+            Some(ActorMetadataValue::Short(value)) if *value != 0
+        )
 }
 
 fn has_owner(actor: &dyn AnimatedActor) -> bool {
@@ -188,6 +226,33 @@ fn property(evaluator: &QueryInputs<'_>, name: Option<&MolangValue>) -> MolangVa
     }
 }
 
+/// Reads an axis of a named locator relative to its bone on the root animation component.
+fn root_locator_offset(inputs: &QueryInputs<'_>, arguments: &[MolangValue]) -> f32 {
+    let [MolangValue::String(name), axis] = arguments else {
+        return 0.0;
+    };
+    let axis = match axis {
+        MolangValue::Number(value) if (0.0..3.0).contains(&value.trunc()) => *value as usize,
+        MolangValue::String(axis) => match axis.as_ref() {
+            "x" => 0,
+            "y" => 1,
+            "z" => 2,
+            _ => return 0.0,
+        },
+        _ => return 0.0,
+    };
+    let locators = if inputs.context.attachable.is_some() {
+        inputs.context.owner_locators.as_deref()
+    } else {
+        inputs
+            .rest_pivots
+            .and_then(|pivots| pivots.locators.as_deref())
+    };
+    locators
+        .and_then(|locators| locators.offset(name, axis))
+        .unwrap_or_default()
+}
+
 /// A bone's rest pivot on one axis in authored pixels; 0 for an unknown bone or axis.
 fn default_bone_pivot(evaluator: &QueryInputs<'_>, arguments: &[MolangValue]) -> f32 {
     let (Some(MolangValue::String(name)), Some(axis)) = (arguments.first(), arguments.get(1))
@@ -217,7 +282,12 @@ fn default_bone_pivot(evaluator: &QueryInputs<'_>, arguments: &[MolangValue]) ->
     }
 }
 
-fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f32 {
+fn number(
+    evaluator: &QueryInputs<'_>,
+    name: Q,
+    arguments: &[MolangValue],
+    frame: FrameInputs,
+) -> f32 {
     let (actor, input, context) = (evaluator.actor, evaluator.input, evaluator.context);
     if name == Q::AnimTime
         && let Some(time) = evaluator.anim_time
@@ -287,10 +357,10 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         Q::IsLocalPlayer => truth(context.is_local_player),
         Q::IsOnFire => truth(actor.is_on_fire()),
         Q::OnFireTime => actor.on_fire_time().unwrap_or(0) as f32,
-        Q::FrameAlpha => context.frame_alpha,
+        Q::FrameAlpha => frame.alpha,
         Q::AnimTime => evaluator.anim_tick as f32 * ACTOR_TICK_DURATION.as_secs_f32(),
         Q::LifeTime => {
-            (evaluator.life_tick as f32 + context.frame_alpha) * ACTOR_TICK_DURATION.as_secs_f32()
+            (evaluator.life_tick as f32 + frame.alpha) * ACTOR_TICK_DURATION.as_secs_f32()
         }
         Q::DeltaTime => delta_time(context),
         Q::ModifiedDistanceMoved => input.distance_moved,
@@ -316,10 +386,35 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         }
         // Degrees; billboards turn to face the view, sampled at the last camera feed.
         Q::CameraRotation => argument(0).map_or(0.0, |axis| match axis as i32 {
-            0 => context.camera_rotation[0],
-            1 => context.camera_rotation[1],
+            0 => frame.camera_rotation[0],
+            1 => frame.camera_rotation[1],
             _ => 0.0,
         }),
+        Q::RelativeBlockHasAnyTag => {
+            if arguments.len() < 4 {
+                return 0.0;
+            }
+            let Some(blocks) = context
+                .block_tags
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+            else {
+                return 0.0;
+            };
+            let position = native_position(actor, input);
+            let block = std::array::from_fn(|axis| {
+                (position[axis].floor() as i32).wrapping_add(arguments[axis].number() as i32)
+            });
+            truth(
+                arguments[3..]
+                    .iter()
+                    .map_while(|value| match value {
+                        MolangValue::String(tag) => Some(tag.as_ref()),
+                        _ => None,
+                    })
+                    .any(|tag| blocks.has_tag(block, tag)),
+            )
+        }
         Q::Position if arguments.len() == 1 => {
             let position = native_position(actor, input);
             argument(0)
@@ -333,19 +428,29 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         }
         Q::Position => 0.0,
         Q::RotationToCamera => argument(0).map_or(0.0, |axis| {
-            rotation_to_camera(native_position(actor, input), context.camera_position, axis)
+            rotation_to_camera(native_position(actor, input), frame.camera_position, axis)
         }),
-        Q::DistanceFromCamera => distance_from_camera(native_position(actor, input), context),
+        Q::DistanceFromCamera => {
+            distance_from_camera(native_position(actor, input), frame.camera_position)
+        }
         Q::CameraDistanceRangeLerp => match arguments {
             [start, end] => camera_distance_range_lerp(
-                distance_from_camera(native_position(actor, input), context),
+                distance_from_camera(native_position(actor, input), frame.camera_position),
                 start.number(),
                 end.number(),
             ),
             _ => 0.0,
         },
         Q::TextureFrameIndex => texture_frame_index(actor),
-        // Client-derived from the Hurt event; streamed metadata is not authoritative.
+        Q::OverlayAlpha if actor.entity_fact().is_wither() => {
+            let death_ticks = actor.death_ticks();
+            if death_ticks > 0 || actor.is_dead() {
+                wither_death_overlay_alpha(death_ticks)
+            } else {
+                let age = actor.age_ticks().map_or(evaluator.life_tick, u64::from);
+                wither_spawn_overlay_alpha(actor, age)
+            }
+        }
         Q::OverlayAlpha => actor.overlay_alpha(),
         Q::HurtTime => f32::from(actor.hurt_time()),
         // 26.50 returns the signed actor shake counter as float.
@@ -384,15 +489,10 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         Q::HasTarget => truth(has_target(actor)),
         Q::SwellAmount if actor.is_creeper() => evaluator
             .swell_amount
-            .unwrap_or_else(|| actor.creeper_swell_amount(context.frame_alpha)),
+            .unwrap_or_else(|| actor.creeper_swell_amount(frame.alpha)),
         Q::SwellAmount => metadata_number(actor, ActorDataKey::Swell.wire_value())
             .map_or(0.0, |swell| (swell / actor.swell_full_ticks()).max(0.0)),
-        // Wither armor shows below half health.
-        Q::IsShieldPowered => truth(
-            actor
-                .health()
-                .is_some_and(|health| health.max > 0.0 && health.current <= health.max * 0.5),
-        ),
+        Q::IsShieldPowered => truth(wither_shield_powered(actor)),
         Q::SwimAmount => input.swim_amount,
         // Unsmoothed 0/1 stand-in for the pose blend.
         Q::StandingScale => truth(actor_flag(actor, ActorFlag::Standing.wire_value())),
@@ -419,6 +519,7 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         Q::ArmorTextureSlot => argument(0).map_or(0.0, |slot| armor_texture_slot(context, slot)),
         Q::ArmorColorSlot => armor_color_slot(context, argument(0), argument(1)),
         Q::EquipmentCount => f32::from(context.equipment_count),
+        Q::HasHeadGear => truth(context.worn_item(0).is_some()),
         Q::HasArmorSlot => truth(match arguments {
             [slot] => {
                 let slot = slot.number().floor();
@@ -430,7 +531,7 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         Q::IsRiding => truth(input.is_riding),
         Q::IsAttachedToEntity => truth(attached_to_entity(actor)),
         Q::IsMoving => truth(input.position_delta.iter().any(|axis| *axis != 0.0)),
-        Q::IsAlive => truth(health(actor).is_none_or(|health| health > 0.0)),
+        Q::IsAlive => truth(!actor.is_dead() && health(actor).is_none_or(|health| health > 0.0)),
         Q::Health => health(actor).unwrap_or(0.0),
         Q::TailAngle => wolf::tail_angle(actor),
         Q::IsSleeping => truth(actor.is_sleeping()),
@@ -473,7 +574,7 @@ fn number(evaluator: &QueryInputs<'_>, name: Q, arguments: &[MolangValue]) -> f3
         Q::ItemMaxUseDuration => item_use::max_duration(evaluator),
         Q::ItemInUseDuration => item_use::elapsed_duration(evaluator),
         Q::IsNameAny => truth(level::is_any_name(display_name(actor), arguments)),
-        Q::IsOwnerIdentifierAny => truth(level::is_any_name(actor_identifier(actor), arguments)),
+        Q::IsOwnerIdentifierAny => truth(level::is_any_name(owner_identifier(actor), arguments)),
         Q::HasRider => truth(context.has_rider),
         Q::HasPlayerRider => truth(context.has_player_rider),
         Q::GetAnimationFrame | Q::BaseSwingDuration => 0.0,
@@ -490,9 +591,9 @@ fn native_position(actor: &dyn AnimatedActor, input: &ActorTickInput) -> [f32; 3
     [x, y + actor.network_position_offset(), z]
 }
 
-fn distance_from_camera(position: [f32; 3], context: &ActorTickContext) -> f32 {
+fn distance_from_camera(position: [f32; 3], camera: [f32; 3]) -> f32 {
     (0..3)
-        .map(|axis| (context.camera_position[axis] - position[axis]).powi(2))
+        .map(|axis| (camera[axis] - position[axis]).powi(2))
         .sum::<f32>()
         .sqrt()
 }
@@ -528,6 +629,19 @@ pub(super) fn has_zero_body_yaw(actor: &dyn AnimatedActor) -> bool {
     is_arrow(actor) || super::shulker::is_shulker(actor)
 }
 
+/// Resolves a player's effective game mode, including the level default.
+pub(super) fn is_spectator(actor: &dyn AnimatedActor, context: &ActorTickContext) -> bool {
+    match actor.player_game_mode() {
+        Some(protocol::GameModeUpdate::Explicit(mode)) => {
+            mode == protocol::PlayerGameMode::Spectator
+        }
+        Some(protocol::GameModeUpdate::WorldDefault) => {
+            context.world_game_mode == Some(protocol::PlayerGameMode::Spectator)
+        }
+        _ => false,
+    }
+}
+
 fn worn_armor(context: &ActorTickContext, slot: f32) -> Option<&super::tick::WornArmor> {
     if !(0.0..5.0).contains(&slot) {
         return None;
@@ -535,7 +649,7 @@ fn worn_armor(context: &ActorTickContext, slot: f32) -> Option<&super::tick::Wor
     context.armor[slot as usize].as_ref()
 }
 
-/// Elytra suppresses the player's cape and outer chest skin layer while equipped.
+/// Gliders use a distinct chest texture index.
 pub(super) fn wearing_elytra(context: &ActorTickContext) -> bool {
     worn_armor(context, 1.0).is_some_and(|armor| {
         armor
@@ -604,9 +718,11 @@ fn equipped_item_any_tag(context: &ActorTickContext, arguments: &[MolangValue]) 
 fn hand_item<'a>(context: &'a ActorTickContext, hand: Option<&MolangValue>) -> Option<&'a str> {
     let off_hand = match hand {
         None => false,
-        Some(MolangValue::Number(value)) => value.trunc() == 1.0,
-        Some(MolangValue::String(name)) => name.as_ref() == "off_hand",
-        Some(MolangValue::ActorReference(_)) => false,
+        Some(MolangValue::Number(value)) if value.trunc() == 0.0 => false,
+        Some(MolangValue::Number(value)) if value.trunc() == 1.0 => true,
+        Some(MolangValue::String(name)) if name.as_ref() == "main_hand" => false,
+        Some(MolangValue::String(name)) if name.as_ref() == "off_hand" => true,
+        _ => return None,
     };
     if off_hand {
         context.off_hand.as_deref()
@@ -629,12 +745,6 @@ fn slot_item<'a>(
     slot: &str,
     index: Option<usize>,
 ) -> Option<&'a str> {
-    let worn = |slot: usize| match &context.slot_items {
-        Some(items) => items.armor[slot].as_deref(),
-        None => context.armor[slot]
-            .as_ref()
-            .map(|armor| armor.item.as_ref()),
-    };
     let own = |slots: fn(&crate::SlotItems) -> &[Option<Arc<str>>]| {
         slots(context.slot_items.as_deref()?)
             .get(index?)?
@@ -643,11 +753,11 @@ fn slot_item<'a>(
     match slot {
         "slot.weapon.mainhand" => context.main_hand.as_deref(),
         "slot.weapon.offhand" => context.off_hand.as_deref(),
-        "slot.armor.head" => worn(0),
-        "slot.armor.chest" => worn(1),
-        "slot.armor.legs" => worn(2),
-        "slot.armor.feet" => worn(3),
-        "slot.armor.body" => worn(4),
+        "slot.armor.head" => context.worn_item(0),
+        "slot.armor.chest" => context.worn_item(1),
+        "slot.armor.legs" => context.worn_item(2),
+        "slot.armor.feet" => context.worn_item(3),
+        "slot.armor.body" => context.worn_item(4),
         "slot.hotbar" => own(|items| &items.hotbar),
         "slot.inventory" => own(|items| &items.inventory),
         _ => None,
@@ -750,6 +860,16 @@ fn carries_block(actor: &dyn AnimatedActor, context: &ActorTickContext) -> bool 
     context
         .air_block_network_id
         .is_some_and(|air| *runtime_id as u32 != air)
+}
+
+/// Samples the white spawn fade for a living Wither at its completed actor age.
+#[must_use]
+pub fn wither_spawn_overlay_alpha(actor: &dyn AnimatedActor, age_ticks: u64) -> f32 {
+    if wither_invulnerable_ticks(actor) > 0.0 {
+        (1.0 - age_ticks as f32 * 0.0075).max(0.0)
+    } else {
+        0.0
+    }
 }
 
 fn metadata_number(actor: &dyn AnimatedActor, key: u32) -> Option<f32> {

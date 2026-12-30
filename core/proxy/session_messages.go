@@ -25,6 +25,8 @@ type sessionConnectRequest struct {
 	// ClientData holds the Bedrock login client-data claims, as gophertunnel's login.ClientData names them.
 	// Its ThirdPartyName names an offline login; a signed-in core joins as its account.
 	ClientData json.RawMessage `json:"client_data"`
+	// SignedInClientRandomID replaces ClientData's ClientRandomId in a login with an account; zero keeps it.
+	SignedInClientRandomID int64 `json:"signed_in_client_random_id,omitempty"`
 }
 
 // sessionTarget is a connect.v1 target.
@@ -35,12 +37,15 @@ type sessionTarget struct {
 
 // sessionHandoff is everything the client needs before play; StartGame travels in the startup packets.
 type sessionHandoff struct {
+	PackMetadata *bridgecontract.PackMetadata `json:"pack_metadata,omitempty"`
+
 	PackStream    uint64          `json:"pack_stream,omitempty"` // web join whose archives arrive on a separate stream
 	Identity      sessionIdentity `json:"identity"`
-	ClientCache   bool            `json:"client_cache"`         // the upstream login advertised blob-cache support
-	PacksRequired bool            `json:"packs_required"`       // the offer or the stack required the packs
-	Packs         []sessionPack   `json:"packs"`                // application order; uncached archives follow as PackData
-	TraceConn     int64           `json:"trace_conn,omitempty"` // latency-trace ID both processes stamp on this connection
+	ClientCache   bool            `json:"client_cache"`             // the upstream login advertised blob-cache support
+	PacksRequired bool            `json:"packs_required"`           // the offer or the stack required the packs
+	StackRequired *bool           `json:"stack_required,omitempty"` // only a required stack suppresses globals
+	Packs         []sessionPack   `json:"packs"`                    // application order; uncached archives follow as PackData
+	TraceConn     int64           `json:"trace_conn,omitempty"`     // latency-trace ID both processes stamp on this connection
 }
 
 // sessionIdentity is the upstream login's canonical player identity.
@@ -81,6 +86,7 @@ type sessionTransfer struct {
 	Address     string `json:"address"`
 	Port        uint16 `json:"port"`
 	ReloadWorld bool   `json:"reload_world"`
+	Loopback    bool   `json:"loopback,omitempty"` // isLoopbackTransfer: the next join needs no trust check
 }
 
 // sessionDisconnect ends a session with the server's reason or a join-failure lang key.
@@ -169,8 +175,8 @@ func encodeSessionHandoff(handoff sessionHandoff, startup [][]byte) ([]byte, err
 	for _, data := range startup {
 		frame = appendSessionBatchPacket(frame, data)
 	}
-	if len(frame) > streamnet.MaxFrameLen {
-		return nil, fmt.Errorf("proxy: session handoff is %d bytes; maximum is %d", len(frame), streamnet.MaxFrameLen)
+	if len(frame) > streamnet.MaxCoreFrameLen {
+		return nil, fmt.Errorf("proxy: session handoff is %d bytes; maximum is %d", len(frame), streamnet.MaxCoreFrameLen)
 	}
 	return frame, nil
 }

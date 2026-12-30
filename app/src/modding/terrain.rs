@@ -37,6 +37,8 @@ const PHYSICS_FLAGS: [(BlockPhysicsFlags, TerrainPhysicsFlags); 7] = [
 /// round-robin cursors across every mod's subscriptions and the scans behind block searches.
 #[derive(Default)]
 pub(super) struct TerrainSampling {
+    /// The last callback pass left watches to revoke if the runtime is suspended.
+    pub(super) watching_blocks: bool,
     sampler: sim::TerrainSampler,
     descriptors: mod_host::TerrainDescriptors,
     scheduler: mod_host::TerrainScheduler,
@@ -408,10 +410,11 @@ fn physics(facts: sim::BlockPhysicsFacts) -> TerrainPhysics {
                 flags | *flag
             }),
         surface: match facts.surface_response {
-            SurfaceResponse::None | SurfaceResponse::Geyser | SurfaceResponse::Carpet => {
-                TerrainSurfaceResponse::None
-            }
-            SurfaceResponse::Slime => TerrainSurfaceResponse::Slime,
+            SurfaceResponse::None
+            | SurfaceResponse::Geyser
+            | SurfaceResponse::Carpet
+            | SurfaceResponse::LilyPad => TerrainSurfaceResponse::None,
+            SurfaceResponse::Slime | SurfaceResponse::MovedSlime => TerrainSurfaceResponse::Slime,
             SurfaceResponse::Bed => TerrainSurfaceResponse::Bed,
             SurfaceResponse::Honey => TerrainSurfaceResponse::Honey,
             SurfaceResponse::SoulSand => TerrainSurfaceResponse::SoulSand,

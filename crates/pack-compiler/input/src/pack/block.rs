@@ -67,10 +67,19 @@ impl BlockTextureMap {
         self.component_crosses.get(identifier).copied()
     }
 
+    /// Shares world binding precedence while accepting bare vanilla identifiers from callers.
+    fn exact_entry(&self, block_name: &str) -> Option<&BlockSourceEntry> {
+        if block_name.contains(':') {
+            self.world_entry(block_name)
+        } else {
+            self.world_entry(&format!("minecraft:{block_name}"))
+        }
+    }
+
     /// Returns a block texture key only when the source uses the scalar form.
     #[must_use]
     pub fn get_exact_scalar(&self, block_name: &str) -> Option<&str> {
-        match &self.entries.get(block_name)?.textures {
+        match &self.exact_entry(block_name)?.textures {
             TextureValue::Key(key) => Some(key),
             TextureValue::Faces(_) => None,
         }
@@ -79,7 +88,7 @@ impl BlockTextureMap {
     /// Returns the exact scalar source used by a reviewed vanilla block only
     /// when its entry contains the expected sound and no additional fields.
     pub fn get_exact_scalar_plain(&self, block_name: &str, expected_sound: &str) -> Option<&str> {
-        let entry = self.entries.get(block_name)?;
+        let entry = self.exact_entry(block_name)?;
         if entry.sound.as_ref()?.as_str()? != expected_sound || !entry.extra.is_empty() {
             return None;
         }
@@ -92,7 +101,7 @@ impl BlockTextureMap {
     /// Returns six explicit face keys. Fallback `side` routing is deliberately
     /// excluded so exact model families cannot accept an underspecified map.
     pub fn get_exact_faces(&self, block_name: &str) -> Option<[&str; 6]> {
-        let TextureValue::Faces(faces) = &self.entries.get(block_name)?.textures else {
+        let TextureValue::Faces(faces) = &self.exact_entry(block_name)?.textures else {
             return None;
         };
         if faces.side.is_some() || !faces.extra.is_empty() {
@@ -128,7 +137,7 @@ impl BlockTextureMap {
     /// Returns the exact vanilla pillar form: down/up caps plus one horizontal
     /// side fallback and no explicit horizontal overrides.
     pub fn get_exact_pillar(&self, block_name: &str) -> Option<[&str; 3]> {
-        let TextureValue::Faces(faces) = &self.entries.get(block_name)?.textures else {
+        let TextureValue::Faces(faces) = &self.exact_entry(block_name)?.textures else {
             return None;
         };
         if faces.west.is_some()
@@ -150,7 +159,7 @@ impl BlockTextureMap {
     /// plus down/up caps and no explicit horizontal overrides.
     #[must_use]
     pub fn get_exact_side_caps(&self, block_name: &str) -> Option<[&str; 3]> {
-        let TextureValue::Faces(faces) = &self.entries.get(block_name)?.textures else {
+        let TextureValue::Faces(faces) = &self.exact_entry(block_name)?.textures else {
             return None;
         };
         if faces.west.is_some()
@@ -298,6 +307,29 @@ pub(super) struct BlockSourceEntry {
     pub(super) extra: BTreeMap<String, Value>,
 }
 
+/// Texture binding spellings in precedence order for a canonical block identifier.
+fn binding_names(name: &str) -> impl Iterator<Item = &str> {
+    [
+        Some(name),
+        name.strip_prefix("minecraft:"),
+        legacy_resource_pack_block_alias(name),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+impl BlockTextureMap {
+    /// The winning spelling that supplies world textures, excluding carried-only entries.
+    pub(super) fn world_binding_name<'a>(&self, name: &'a str) -> Option<&'a str> {
+        binding_names(name).find(|key| self.entries.contains_key(*key))
+    }
+
+    /// The resource-pack entry that supplies the world texture and face metadata.
+    fn world_entry(&self, identifier: &str) -> Option<&BlockSourceEntry> {
+        self.entries.get(self.world_binding_name(identifier)?)
+    }
+}
+
 pub fn resolve_texture_key(
     blocks: &BlockTextureMap,
     record: &RegistryRecord,
@@ -306,16 +338,7 @@ pub fn resolve_texture_key(
     if let Some(model) = blocks.component_model(record) {
         return TextureKey::resolved(&model.texture, 0);
     }
-    let block_name = record
-        .name
-        .strip_prefix("minecraft:")
-        .unwrap_or(&record.name);
-    let resource_pack_name = if blocks.entries.contains_key(block_name) {
-        block_name
-    } else {
-        legacy_resource_pack_block_alias(block_name).unwrap_or(block_name)
-    };
-    let Some(entry) = blocks.entries.get(resource_pack_name) else {
+    let Some(entry) = blocks.world_entry(&record.name) else {
         return if record.name.starts_with("minecraft:")
             || record.name.as_ref() == assets::facts::block::RESERVED_BLOCK_NAME
         {
@@ -365,11 +388,9 @@ pub fn runtime_binding_identity(
         .name
         .strip_prefix("minecraft:")
         .unwrap_or(&record.name);
-    let binding_name = if blocks.entries.contains_key(name) {
-        name
-    } else {
-        legacy_resource_pack_block_alias(name).unwrap_or(name)
-    };
+    let binding_name = blocks
+        .world_binding_name(&record.name)
+        .unwrap_or_else(|| legacy_resource_pack_block_alias(name).unwrap_or(name));
     let axis = match state_axis(&record.canonical_state) {
         AxisState::Exact(axis) => axis,
         AxisState::Absent | AxisState::Invalid => Axis::Y,
@@ -426,14 +447,9 @@ pub fn resolve_carried_fallback_key(
     record: &RegistryRecord,
     face: BlockFace,
 ) -> Option<Box<str>> {
-    let name = record
-        .name
-        .strip_prefix("minecraft:")
-        .unwrap_or(&record.name);
     let entry = blocks
         .entries
-        .get(name)
-        .or_else(|| blocks.entries.get(legacy_resource_pack_block_alias(name)?))?;
+        .get(blocks.world_binding_name(&record.name)?)?;
     let key = match &entry.textures {
         TextureValue::Key(key) => key.as_str(),
         TextureValue::Faces(faces) => faces.resolve(face)?,
@@ -441,21 +457,14 @@ pub fn resolve_carried_fallback_key(
     (!key.is_empty()).then(|| key.into())
 }
 
+/// Resolves carried art first, with an optional fallback to the winning world binding.
 fn carried_or_world_key<'a>(
     blocks: &'a BlockTextureMap,
     record: &RegistryRecord,
     face: BlockFace,
     world_fallback: bool,
 ) -> Option<std::borrow::Cow<'a, str>> {
-    let block_name = record
-        .name
-        .strip_prefix("minecraft:")
-        .unwrap_or(&record.name);
-    let names = [
-        Some(block_name),
-        legacy_resource_pack_block_alias(block_name),
-    ];
-    for name in names.into_iter().flatten() {
+    for name in binding_names(&record.name) {
         let carried = blocks
             .carried_only
             .get(name)
@@ -475,10 +484,9 @@ fn carried_or_world_key<'a>(
     if !world_fallback {
         return None;
     }
-    let entry = names
-        .into_iter()
-        .flatten()
-        .find_map(|name| blocks.entries.get(name))?;
+    let entry = blocks
+        .entries
+        .get(blocks.world_binding_name(&record.name)?)?;
     let key = match &entry.textures {
         TextureValue::Key(key) => key.as_str(),
         TextureValue::Faces(faces) => faces.resolve(face)?,
@@ -608,11 +616,8 @@ fn state_axis(canonical_state: &str) -> AxisState {
     }
 }
 
-/// The source face and packed UV rotation a pillar draws on one world face.
-///
-/// `BlockTessellator::tessellateTreeInWorld` sets each face's native rotation code (1 and 2 are
-/// opposite quarter turns, 3 a half turn): x-axis down 2, up 1, north and south 1; z-axis down
-/// and up 3, west and east 1. Native codes 2 and 3 are packed codes 3 and 2.
+/// Maps a world face to its pillar texture and UV rotation. The up and down faces show
+/// side textures with opposite quarter turns on the X axis and half turns on the Z axis.
 fn orient_face(face: BlockFace, axis: Axis) -> (BlockFace, u32) {
     use assets::{
         MATERIAL_FLAG_ROTATE_UV as QUARTER, MATERIAL_FLAG_UV_ROTATE_180 as HALF,

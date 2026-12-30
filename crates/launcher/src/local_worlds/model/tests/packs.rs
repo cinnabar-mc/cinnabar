@@ -9,6 +9,8 @@ fn pack(id: &str) -> WorldPack {
         version: [1, 0, 0],
         name: id.to_owned(),
         description: String::new(),
+        subpacks: vec![],
+        subpack: None,
         external: false,
     }
 }
@@ -28,7 +30,7 @@ fn editing_packs() -> WorldsMenu {
         id: "id0".to_owned(),
         packs: WorldPacks {
             resource: vec![pack("a"), pack("b")],
-            behaviour: Vec::new(),
+            ..WorldPacks::default()
         },
     });
     menu
@@ -39,7 +41,7 @@ fn pack_tabs_open_only_for_a_bds_world() {
     let mut menu = editing_packs();
     menu.update(Input::SelectTab(Tab::ResourcePacks));
     assert_eq!(menu.view().tab, Tab::ResourcePacks);
-    assert!(!menu.view().tab_available(Tab::Experiments));
+    assert!(menu.view().tab_available(Tab::Experiments));
 
     let mut menu = loaded(&["a"]);
     menu.update(Input::BeginEdit(0));
@@ -81,6 +83,7 @@ fn pack_edits_hold_the_form_until_the_worker_answers() {
         id: "id0".to_owned(),
         message: "world is open".to_owned(),
     });
+    assert!(menu.apply(Event::Listed(menu.worlds().to_vec())).is_empty());
     assert!(!menu.busy());
     assert_eq!(menu.view().pack_error.as_deref(), Some("world is open"));
     assert_eq!(menu.view().packs.unwrap().resource.len(), 2);
@@ -136,8 +139,10 @@ fn staged(kind: PackKind, file: &str, id: &str) -> StagedPack {
         file: PackFile {
             kind,
             path: file.into(),
+            subpack: None,
         },
         pack: pack(id),
+        contents: Default::default(),
     }
 }
 
@@ -224,6 +229,31 @@ fn packs_chosen_while_creating_ride_with_the_new_world() {
         ["a2.mcpack", "c.mcpack", "b.mcpack"],
         "installed last to first, so each list's first pack ends first"
     );
+}
+
+#[test]
+fn switching_to_rust_bds_excludes_staged_bds_packs() {
+    let mut menu = loaded(&[]);
+    menu.update(Input::BeginCreate);
+    menu.update(Input::SelectTab(Tab::ResourcePacks));
+    assert_eq!(menu.view().tab, Tab::ResourcePacks);
+    menu.update(Input::AddPack(PackKind::Resource));
+    menu.apply(Event::PackStaged(
+        menu.packs.form(),
+        Some(staged(PackKind::Resource, "a.mcpack", "a")),
+    ));
+    menu.update(Input::SetBackend(Backend::Unastar));
+    assert_eq!(menu.view().tab, Tab::General);
+    assert!(menu.update(Input::AddPack(PackKind::Resource)).is_empty());
+    menu.update(Input::SetBackend(Backend::Bds));
+    assert_eq!(ids(&menu, PackKind::Resource), ["a"]);
+    menu.update(Input::SetBackend(Backend::Unastar));
+    let effects = menu.update(Input::SubmitCreate);
+    let [Effect::Create(spec)] = effects.as_slice() else {
+        panic!("expected create, got {effects:?}");
+    };
+    assert_eq!(spec.backend, Some(Backend::Unastar));
+    assert!(spec.packs.is_empty());
 }
 
 #[test]
@@ -340,7 +370,7 @@ fn only_a_pack_the_world_lacks_can_be_found_in_the_game_folders() {
                     ..pack("b")
                 },
             ],
-            behaviour: Vec::new(),
+            ..WorldPacks::default()
         },
     });
     assert!(
@@ -368,4 +398,106 @@ fn only_a_pack_the_world_lacks_can_be_found_in_the_game_folders() {
     });
     assert!(!menu.busy());
     assert_eq!(menu.view().pack_error.as_deref(), Some("No copy"));
+}
+
+#[test]
+fn experiments_allow_changes_before_save_and_lock_saved_toggles() {
+    use crate::local_worlds::options::WorldOption as O;
+    let mut menu = editing_packs();
+    let beta = O::ALL
+        .iter()
+        .copied()
+        .find(|id| id.definition().label == "Beta APIs")
+        .unwrap();
+    menu.update(Input::SelectTab(Tab::Experiments));
+    assert_eq!(menu.view().tab, Tab::Experiments);
+    for value in [1, 0, 1] {
+        menu.update(Input::SetOption(beta, value));
+        assert_eq!(menu.view().edit.unwrap().options.get(beta), value);
+    }
+    let mut saved = menu.view().edited.unwrap();
+    saved.options.set(beta, 1);
+    let mut menu = WorldsMenu::default();
+    menu.apply(Event::Listed(vec![saved]));
+    menu.update(Input::BeginEdit(0));
+    menu.update(Input::SetOption(beta, 0));
+    assert!(menu.view().edit.unwrap().options.enabled(beta));
+    assert!(!beta.supported_by(Backend::Unastar));
+}
+
+#[test]
+fn staged_dependencies_follow_additions_and_removals_on_either_tab() {
+    let mut menu = loaded(&[]);
+    menu.update(Input::BeginCreate);
+    let mut rules = staged(PackKind::Behaviour, "rules.mcpack", "rules");
+    rules.contents.required.push("art".into());
+    let mut art = staged(PackKind::Resource, "art.mcpack", "art");
+    art.contents.provided.push("art".into());
+    let missing = |menu: &WorldsMenu| {
+        menu.view().packs.unwrap().behaviour[0]
+            .description
+            .contains("Missing pack art")
+    };
+    menu.apply(Event::PackStaged(menu.packs.form(), Some(rules)));
+    assert!(missing(&menu));
+    menu.apply(Event::PackStaged(menu.packs.form(), Some(art)));
+    assert!(!missing(&menu));
+    menu.update(Input::RemovePack(PackKind::Resource, 0));
+    assert!(missing(&menu));
+}
+
+#[test]
+fn subpack_control_cycles_staged_and_saved_worlds_by_folder() {
+    use crate::menu::LocalWorldAction;
+    let kind = PackKind::Resource;
+    let mut staged = staged(kind, "art.mcpack", "art");
+    staged.pack.subpacks = vec![resource_pack::Subpack {
+        name: "Detailed".into(),
+        folder: "high".into(),
+        memory_tier: 1,
+    }];
+    let mut edit = editing_packs();
+    edit.apply(Event::Packs {
+        id: "id0".into(),
+        packs: WorldPacks {
+            resource: vec![staged.pack.clone()],
+            ..Default::default()
+        },
+    });
+    let actions = LocalWorldAction::pack_list(kind, &edit.view().packs.unwrap().resource);
+    let action = LocalWorldAction::CycleSubpack(kind, 0);
+    assert!(actions.contains(&action));
+    let effects = edit.update(action.input().unwrap());
+    let [
+        Effect::SelectSubpack {
+            id,
+            kind: selected_kind,
+            selection,
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("expected a subpack edit, got {effects:?}");
+    };
+    assert_eq!(id, "id0");
+    assert_eq!(*selected_kind, kind);
+    assert_eq!(selection.pack, "art");
+    assert_eq!(selection.folder.as_deref(), Some("high"));
+    assert!(edit.busy());
+
+    let mut create = loaded(&["a"]);
+    create.update(Input::BeginCreate);
+    create.apply(Event::PackStaged(create.packs.form(), Some(staged)));
+    for expected in [Some("high"), None, Some("high")] {
+        assert!(create.update(action.input().unwrap()).is_empty());
+        assert_eq!(
+            create.view().packs.unwrap().resource[0].subpack.as_deref(),
+            expected
+        );
+    }
+    create.update(Input::SetName("New".into()));
+    let effects = create.update(Input::SubmitCreate);
+    let [Effect::Create(new)] = effects.as_slice() else {
+        panic!("expected create")
+    };
+    assert_eq!(new.packs[0].subpack.as_ref(), Some(selection));
 }

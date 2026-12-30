@@ -2,6 +2,7 @@
 
 use super::*;
 use bevy::input::touch::{TouchInput, Touches};
+use client_shell::ui_resources::update;
 use oreui::BedHit;
 use ui_screens::chat_screen::ChatHit;
 mod touch;
@@ -59,7 +60,7 @@ pub(crate) fn drive_chat_ui_actions(
         .unwrap_or_default();
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     if !frame.reads(|scene| matches!(scene, Scene::Bed | Scene::Chat | Scene::Loading)) {
-        client_shell::ui_resources::update(&mut presentation, |presentation| {
+        update(&mut presentation, |presentation| {
             presentation.set_bed_pointer(None) | presentation.set_chat_pointer(None)
         });
         gesture.cancel();
@@ -73,7 +74,9 @@ pub(crate) fn drive_chat_ui_actions(
     let menu_visible = menu.as_ref().is_some_and(|menu| menu.is_visible());
     let bed =
         !menu_visible && input_available && runtime.local_sleeping() && !runtime.chat_focused();
-    presentation.set_bed_pointer(pointer.filter(|_| bed));
+    update(&mut presentation, |view| {
+        view.set_bed_pointer(pointer.filter(|_| bed))
+    });
     // The bed screen's keys, including a keyboard Menu Cancel, are routed with the frame's keys.
     if bed && let Some(button) = menu_cancel_mouse(menu.as_deref(), &mouse_buttons) {
         mouse_buttons.reset(button);
@@ -103,13 +106,14 @@ pub(crate) fn drive_chat_ui_actions(
         return;
     }
     if menu_visible || !runtime.chat_focused() || !input_available {
-        presentation.set_chat_pointer(None);
+        update(&mut presentation, |view| view.set_chat_pointer(None));
         gesture.cancel();
         return;
     }
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
-    coordinates.publish(&player_runtime, &runtime, &mut presentation);
-    presentation.set_chat_pointer(pointer);
+    update(&mut presentation, |view| {
+        coordinates.publish(&player_runtime, &runtime, view) | view.set_chat_pointer(pointer)
+    });
     if let Some(wheel) = wheel.as_deref()
         && wheel.delta.y != 0.0
     {
@@ -124,7 +128,8 @@ pub(crate) fn drive_chat_ui_actions(
     }
     // The tap that opens chat lands before chat draws, so it cannot dismiss it.
     let dismissable = cfg!(target_os = "ios") && presentation.chat_drawn();
-    match gesture.drive(&touches, &touch_events, &mut presentation, dismissable) {
+    match gesture.drive(&touches, &touch_events, &presentation, dismissable) {
+        Some(touch::ChatTouchAction::Scroll(delta)) => presentation.scroll_chat(delta, true),
         Some(touch::ChatTouchAction::Dismiss) => {
             runtime.dismiss_chat();
             if let Some(focus) = focus.as_deref_mut() {

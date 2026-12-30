@@ -18,6 +18,20 @@ open = [
 
 # Mod host
 [[gap]]
+id = "mod-api-mouse-buttons"
+kind = "unverified"
+paths = ["app/src/modding/input.rs", "app/src/semantic_controls/physical/ordered.rs"]
+summary = "Live acceptance of side and numbered mouse buttons through mod controls is missing."
+closes_when = "Buttons 4 through 8 pass live observation, rebinding, key and scroll reservation, and attack and use gate checks."
+
+[[gap]]
+id = "mod-api-clipboard"
+kind = "unverified"
+paths = ["app/src/modding/clipboard.rs", "crates/mod-host/src/runtime/input_host.rs"]
+summary = "Live clipboard writes after a panel press or field submission and platform refusal remain unverified."
+closes_when = "Desktop and mobile devices confirm copy, paste and refusal across callback suspension."
+
+[[gap]]
 id = "mod-api-extension-isolation"
 kind = "defect"
 paths = ["crates/mod-host/src/runtime.rs", "crates/client-extensions/src/modding.rs"]
@@ -44,6 +58,13 @@ kind = "defect"
 paths = ["crates/mod-host/src/runtime/input_host.rs"]
 summary = "Held-key lists stop at 64, so overflow can differ from native gates; wheel observations and chord reservations lack device acceptance."
 closes_when = "Overflow matches and devices pass."
+
+[[gap]]
+id = "mod-api-act-use-item"
+kind = "unverified"
+paths = ["crates/mod-host/src/item_use.rs", "crates/input/src/action_filter.rs", "app/src/modding/drive.rs"]
+summary = "Use taps without physical input lack live packet timing, release and server policy acceptance."
+closes_when = "A live comparison matches physical taps and server denial prevents use."
 
 [[gap]]
 id = "mod-api-interaction-capabilities"
@@ -138,6 +159,20 @@ summary = "One-shot mod sounds and their interaction with built-in cues and soun
 closes_when = "A live client plays granted sounds alongside UI cues and suppresses cancelled requests."
 
 [[gap]]
+id = "mod-api-display-names"
+kind = "unverified"
+paths = ["crates/mod-host/src/presentation_host.rs", "app/src/ui_runtime/presentation/publish.rs"]
+summary = "Actor display names lack live acceptance on nametags and player-list rows."
+closes_when = "A live client shows annotated replacements on both surfaces, keeps real names in chat and clears replacements on world change."
+
+[[gap]]
+id = "mod-api-camera-projection"
+kind = "unverified"
+paths = ["app/src/modding/gameplay.rs", "crates/mod-host/src/gameplay.rs"]
+summary = "Camera projection into HUD coordinates lacks live rendered acceptance."
+closes_when = "A live overlay tracks known world points through perspective, FOV, GUI scale and safe-area changes."
+
+[[gap]]
 id = "mod-api-hand-item-gui-scales"
 kind = "unverified"
 paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs"]
@@ -178,6 +213,13 @@ kind = "unverified"
 paths = ["crates/mod-render/src/retained/entities.rs", "crates/mod-host/src/drawing.rs"]
 summary = "World drawing has headless captures only; bone attachment, silhouettes, full-block highlights, ordering, resolution changes, clips and block grids lack platform and hardware acceptance."
 closes_when = "Displayed captures pass within budget."
+
+[[gap]]
+id = "mod-api-first-person-masks"
+kind = "unverified"
+paths = ["crates/render/src/actor_render/masks/hand.rs", "crates/mod-host/src/masks.rs"]
+summary = "First-person mask coverage lacks live acceptance across animations, pack models, hidden views and mixed actor effects, and shader-pack replacement draws have no native coverage."
+closes_when = "Live comparisons match each drawn subject through view changes and pass hardware frame budgets."
 
 [[gap]]
 id = "mod-api-blur-and-masks"
@@ -242,3 +284,80 @@ kind = "defect"
 paths = ["docs/marketplace.md", "crates/launcher-host/src/marketplace.rs"]
 summary = "Marketplace entry points stay hidden; a first send that fails is not retried until an account change or restart, and production and real-domain acceptance are missing."
 closes_when = "Production passes and failures retry."
+
+[[gap]]
+id = "mod-api-block-changes"
+kind = "unverified"
+paths = ["crates/mod-host/src/terrain_changes.rs", "crates/chunk-pipeline/src/stream/block_changes.rs", "app/src/modding/drive.rs"]
+summary = "Loaded block change batches lack live client acceptance."
+closes_when = "A live terrain subscriber observes predictions and server corrections, excludes chunk loads, detects overflow and clears on permission and world changes."
+
+[[gap]]
+id = "mod-api-local-player-facts"
+kind = "unverified"
+paths = ["app/src/modding/module_observations/local_player_facts.rs", "crates/mod-host/src/player_state.rs"]
+summary = "Local attribute, ability and movement reads lack live acceptance across menus and world changes."
+closes_when = "A granted component reads replicated updates through a menu and sees no stale rows after a transfer or reconnect."
+
+[[gap]]
+id = "mod-api-actor-details"
+kind = "unverified"
+paths = ["app/src/modding/actor_details.rs", "crates/mod-host/src/player_state.rs"]
+summary = "Actor equipment and visible effect reads lack live acceptance across equipment changes, effect clears and dimension changes."
+closes_when = "A live component observes each change under the appropriate actor grant."
+
+[[gap]]
+id = "mod-api-named-hud-elements"
+kind = "unverified"
+paths = ["crates/mod-host/src/hud/surface.rs", "crates/ui-screens/src/hud/elements.rs"]
+summary = "Named HUD visibility, painted bounds and hidden touch regions lack live acceptance across layouts and pack changes."
+closes_when = "Live frames confirm bounds, independent hiding, touch routing and retention across dimension changes."
+
+[[gap]]
+id = "mod-api-hidden-visuals"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/environment_host.rs", "crates/client-presentation/src/camera/presentation.rs", "crates/client-presentation/src/camera/fov.rs"]
+summary = "Live acceptance of hidden visuals with overlapping effects, portal contact and fog suppression is missing."
+closes_when = "A live session confirms independent visual changes, intact icons and portal rendering, ordinary fog behavior and unchanged movement packets."
+
+[[gap]]
+id = "mod-api-screen-cells"
+kind = "unverified"
+paths = ["app/src/modding/screens.rs", "crates/ui-screens/src/containers/cells.rs", "crates/mod-host/src/runtime/player_mod.rs"]
+summary = "Visible container slot reads lack live acceptance and frame cost measurements."
+closes_when = "A live component matches drawn slots across scrolling, clipping, view changes and closure, with unchanged-frame costs measured."
+
+[[gap]]
+id = "mod-api-document-storage"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/storage.rs", "crates/launcher-host/src/mod_library/marketplace.rs"]
+summary = "Private document persistence and marketplace transfer lack live desktop acceptance."
+closes_when = "A live mod reads its saved bytes after restart and update, reports a write failure and loses the documents on removal."
+
+[[gap]]
+id = "mod-api-hotbar-selection"
+kind = "unverified"
+paths = ["app/src/modding/inventory.rs", "app/src/hotbar/ordered.rs"]
+summary = "Mod hotbar selection lacks live acceptance for equipment announcements, same-frame attacks and use, and interruption of active item use."
+closes_when = "Live comparisons match player input for packet bodies, order and timing, including reselecting the current slot."
+
+[[gap]]
+id = "mod-api-actor-bones"
+kind = "unverified"
+paths = ["app/src/modding/actor_bones.rs", "crates/mod-host/src/player_state/bones.rs"]
+summary = "Live acceptance of named body poses against the rendered frame is missing."
+closes_when = "Compare pivots and axes with animated, scaled, baby, mounted, swimming and sneaking bodies, third-person skins and pack models far from the origin. Check culling, mask-only actors and life changes."
+
+[[gap]]
+id = "mod-api-display-observations"
+kind = "unverified"
+paths = ["crates/mod-host/src/display.rs", "app/src/modding/drive.rs"]
+summary = "Live acceptance of resolved HUD text, boss bars and active form reads across menus and world transitions is missing."
+closes_when = "A live component observes updates, expiry and dismissal, reads through a non-form menu and checks dimension and session changes without sending a response."
+
+[[gap]]
+id = "mod-api-player-heads"
+kind = "unverified"
+paths = ["crates/mod-ui/src/hud_surface/heads.rs", "crates/client-ui/src/ui_runtime/player_roster.rs"]
+summary = "Player-head images on mod HUDs and panels lack live acceptance."
+closes_when = "A live capture confirms hat layers, skin updates, departures, world changes and grant revocation alongside the player list."

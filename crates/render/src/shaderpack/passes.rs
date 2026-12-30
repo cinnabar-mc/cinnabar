@@ -4,18 +4,19 @@
 //! variants), `final` into the screen, the copy-back (or exchange of textures) of buffers
 //! that end flipped, and the screen's presentation into the view.
 
+mod clears;
+
 use super::center_depth::CenterDepth;
 use super::draws::DrawKind;
 use super::effects::Effect;
 use super::frame_geometry::{
     FrameGeometry, bind_geometry, record_opaque, record_shadow, record_translucent,
 };
+use super::host_pipelines::blit_attachment;
 use super::loader::{PackGpu, ProgramPipeline};
 use super::plan::PassStep;
 use super::targets::{Groups, ViewBindings, ViewTargets, is_compute};
-use super::uniforms::{
-    DrawUniforms, FAR_PLANE_SCALE, FrameUniforms, GL_NEAR, HostValue, pack_block,
-};
+use super::uniforms::{DrawUniforms, FAR_PLANE_SCALE, FrameUniforms, GL_NEAR, HostValue};
 use crate::gpu_timing::{GpuTimestamps, within_stage};
 use bevy::math::{Mat4, Vec3};
 use render_scene::RuntimeStage;
@@ -60,6 +61,7 @@ pub(super) type SceneDepthParameters = [f32; 8];
 pub(crate) struct ViewState {
     pub pack: Arc<PackGpu>,
     pub targets: ViewTargets,
+    pub(super) clears: clears::Clears,
     pub bindings: ViewBindings,
     /// View-local scene conversion planes and source rectangle.
     pub(super) depth_parameters: wgpu::Buffer,
@@ -71,8 +73,6 @@ pub(crate) struct ViewState {
     pub geometry_shader: Option<super::geometry_shader::Scratch>,
     custom: CustomUniforms,
     scratch: Vec<u8>,
-    unknown: BTreeSet<String>,
-    unknown_logged: bool,
     /// The developer uniform dump, when [`super::uniform_audit::DUMP_ENV`] names a file.
     audit: Option<super::uniform_audit::UniformAudit>,
     /// Programs and draws already reported as skipped.
@@ -119,7 +119,7 @@ impl ViewState {
                 super::geometry_shader::SCRATCH_ALLOCATION
             )
         })?;
-        let custom = pack.custom_uniforms.clone();
+        let custom = pack.uniform_plans.custom.clone();
         let center_depth = pack.host.center_depth.as_ref().map(|pipeline| {
             CenterDepth::new(
                 device,
@@ -127,7 +127,7 @@ impl ViewState {
                 targets.geometry_depth.as_ref().map(|depth| &depth.view),
             )
         });
-        Ok(Self {
+        let mut state = Self {
             depth_parameters: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("shader pack view depth parameters"),
                 size: std::mem::size_of::<SceneDepthParameters>() as u64,
@@ -137,6 +137,7 @@ impl ViewState {
             geometry_shader,
             pack,
             scene_bindings: Default::default(),
+            clears: clears::Clears::new(&device.limits()),
             overlay_depth: Default::default(),
             targets,
             bindings,
@@ -144,15 +145,17 @@ impl ViewState {
             actors: Default::default(),
             custom,
             scratch: vec![],
-            unknown: BTreeSet::new(),
-            unknown_logged: false,
             audit: super::uniform_audit::UniformAudit::from_env(),
             skipped: BTreeSet::new(),
             atlas_generation: None,
             effects: Default::default(),
             center_depth,
             in_world: false,
-        })
+        };
+        state
+            .targets
+            .prepare_image_clears(device, &state.pack.custom_images)?;
+        Ok(state)
     }
 
     /// Whether the state still matches `pack` and the screen size.
@@ -234,24 +237,7 @@ impl ViewState {
         frame_time: f32,
         context: &DrawContext,
     ) {
-        let builtin = |name: &str| -> Option<shaderpack::UniformValue> {
-            if let Some(value) = frame.value(name) {
-                return value.to_custom();
-            }
-            // `gbufferModelView.3.1`: a matrix element (column, row).
-            let (matrix, rest) = name.split_once('.')?;
-            let (column, row) = rest.split_once('.')?;
-            let (column, row): (usize, usize) = (column.parse().ok()?, row.parse().ok()?);
-            match frame.value(matrix)? {
-                HostValue::Mat4(m) if column < 4 && row < 4 => {
-                    Some(shaderpack::UniformValue::Float(m.col(column)[row]))
-                }
-                HostValue::Mat3(m) if column < 3 && row < 3 => {
-                    Some(shaderpack::UniformValue::Float(m.col(column)[row]))
-                }
-                _ => None,
-            }
-        };
+        let plans = &self.pack.uniform_plans;
         let auditing = self
             .audit
             .as_mut()
@@ -259,13 +245,16 @@ impl ViewState {
         let missing_inputs: Vec<String> = if auditing {
             self.custom
                 .inputs()
-                .filter(|name| builtin(name).is_none())
-                .map(str::to_owned)
+                .enumerate()
+                .filter(|(index, _)| plans.input(frame, *index).is_none())
+                .map(|(_, name)| name.to_owned())
                 .collect()
         } else {
             Vec::new()
         };
-        let custom = self.custom.evaluate(&builtin, frame_time);
+        let custom = self
+            .custom
+            .evaluate_indexed(|index, _| plans.input(frame, index), frame_time);
         if let Some(center_depth) = &self.center_depth {
             center_depth.write_share(queue, frame.center_depth_share());
         }
@@ -276,17 +265,29 @@ impl ViewState {
                 .map(|(_, v)| HostValue::from_custom(*v))
                 .or_else(|| frame.value(name))
         };
-        for (program, buffer) in self.pack.programs.iter().zip(&self.bindings.uniforms) {
+        for ((program, buffer), plan) in self
+            .pack
+            .programs
+            .iter()
+            .zip(&self.bindings.uniforms)
+            .zip(&plans.programs)
+        {
             let (Some(block), Some(buffer)) = (&program.reflection.uniforms, buffer) else {
                 continue;
             };
-            pack_block(block, &lookup, &mut self.scratch, &mut self.unknown);
+            plan.pack(frame, None, custom, &mut self.scratch);
             queue.write_buffer(buffer, 0, &self.scratch);
-            if let Some(audit) = &mut self.audit {
+            if auditing && let Some(audit) = &mut self.audit {
                 audit.block(&format!("program {}", program.name), block, &lookup);
             }
         }
-        for (draw, binding) in self.pack.draws.iter().zip(&mut self.bindings.draws) {
+        for ((draw, binding), plan) in self
+            .pack
+            .draws
+            .iter()
+            .zip(&mut self.bindings.draws)
+            .zip(&plans.draws)
+        {
             let program = &self.pack.programs[draw.program];
             let (Some(block), Some(buffer)) = (&program.reflection.uniforms, &binding.uniforms)
             else {
@@ -319,29 +320,19 @@ impl ViewState {
                 entity_id: effect.map_or(-1, |effect| self.pack.effects.entity_id(effect)),
                 alpha_test_ref: draw.alpha_test.map_or(0.0, |t| t.reference),
             };
-            let lookup = |name: &str| values.value(name).or_else(|| lookup(name));
-            pack_block(block, &lookup, &mut self.scratch, &mut self.unknown);
-            queue.write_buffer(buffer, 0, &self.scratch);
-            binding.base.clone_from(&self.scratch);
+            plan.pack(frame, Some(&values), custom, &mut binding.base);
+            queue.write_buffer(buffer, 0, &binding.base);
             binding.atlas_size = values.atlas_size;
-            if let Some(audit) = &mut self.audit {
+            if auditing && let Some(audit) = &mut self.audit {
                 audit.block(
                     &format!("draw {:?} with {}", draw.kind, program.name),
                     block,
-                    &lookup,
+                    &|name| values.value(name).or_else(|| lookup(name)),
                 );
             }
         }
         if let Some(audit) = &mut self.audit {
             audit.finish(custom, missing_inputs.iter().map(String::as_str));
-        }
-        if !self.unknown_logged && !self.unknown.is_empty() {
-            self.unknown_logged = true;
-            bevy::log::debug!(
-                target: "cinnabar::shaderpack",
-                pack = %self.pack.name, count = self.unknown.len(),
-                "uniforms without a host value are zero: {:?}", self.unknown
-            );
         }
     }
 }
@@ -457,24 +448,10 @@ pub(crate) fn record_frame(
         center_depth.publish(encoder, &pack.center_depth.before, &state.bindings.uniforms);
     }
     state.targets.clear_images(encoder, &pack.custom_images);
-    for plan in &pack.buffers {
-        let (Some(clear), Some(buffer)) = (
-            plan.clear,
-            state.targets.buffers[plan.index as usize].as_ref(),
-        ) else {
-            continue;
-        };
-        let colour = clear.resolve(io.fog_color);
-        for view in &buffer.attachment {
-            pass(
-                encoder,
-                "shader pack clear",
-                &[clear_attachment(view, colour)],
-                None,
-            );
-        }
-    }
     let geometry = io.geometry.as_ref().filter(|_| !pack.draws.is_empty());
+    state
+        .clears
+        .begin(&pack, &state.targets, io.fog_color, geometry.is_some());
     let timestamps = io.timestamps;
     if let Some(geometry) = geometry {
         bind_geometry(device, state, geometry);
@@ -513,6 +490,7 @@ pub(crate) fn record_frame(
                 None => {
                     copy_scene(
                         encoder,
+                        &mut state.clears,
                         &pack,
                         &state.targets,
                         state.scene_bindings.current(),
@@ -578,6 +556,7 @@ fn record_composite(encoder: &mut CommandEncoder, state: &mut ViewState, io: &Fr
         state.targets.screen_size,
         io.timestamps,
     );
+    state.clears.finish(encoder);
     let targets = &state.targets;
     for &index in &pack.frame.swap_back {
         let Some(buffer) = targets.buffers[index as usize].as_ref() else {
@@ -609,7 +588,7 @@ fn record_composite(encoder: &mut CommandEncoder, state: &mut ViewState, io: &Fr
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack preserve viewport exterior",
-            &[load_attachment(io.destination)],
+            &[blit_attachment(io.destination, None)],
             None,
             io.timestamps.and_then(|timestamps| {
                 timestamps.shaderpack_render_pass(RuntimeStage::GpuShaderpackComposite)
@@ -631,7 +610,7 @@ fn record_composite(encoder: &mut CommandEncoder, state: &mut ViewState, io: &Fr
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack present",
-            &[load_attachment(io.destination)],
+            &[blit_attachment(io.destination, Some(io.viewport))],
             None,
             io.timestamps.and_then(|timestamps| {
                 timestamps.shaderpack_render_pass(RuntimeStage::GpuShaderpackComposite)
@@ -698,6 +677,7 @@ fn run_steps(
     for (step, groups) in steps.iter().zip(groups) {
         run_step(
             encoder,
+            &mut state.clears,
             &pack,
             &state.targets,
             &state.bindings,
@@ -715,6 +695,7 @@ fn run_steps(
 /// geometry depth, which `depthtex0` reads.
 fn copy_scene(
     encoder: &mut CommandEncoder,
+    clears: &mut clears::Clears,
     pack: &PackGpu,
     targets: &ViewTargets,
     bindings: &super::scene_bindings::SceneBindings,
@@ -723,10 +704,11 @@ fn copy_scene(
     let host = &pack.host;
     if let Some(buffer) = targets.buffers[0].as_ref() {
         let view = &buffer.attachment[buffer.side(pack.frame.scene_alt & 1 != 0)];
+        clears.overwrite(view);
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack scene colour",
-            &[load_attachment(view)],
+            &[blit_attachment(view, None)],
             None,
             io.timestamps.and_then(|timestamps| {
                 timestamps.shaderpack_render_pass(RuntimeStage::GpuShaderpackOpaque)
@@ -744,7 +726,7 @@ fn copy_scene(
         let attachments = targets
             .depth
             .each_ref()
-            .map(|d| d.as_ref().and_then(|d| load_attachment(&d.view)));
+            .map(|d| d.as_ref().and_then(|d| blit_attachment(&d.view, None)));
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack scene depth",
@@ -825,7 +807,7 @@ fn generate_mipmaps(
         let mut render = pass_with_timestamps(
             encoder,
             "shader pack mipmap",
-            &[load_attachment(target)],
+            &[blit_attachment(target, None)],
             None,
             timestamps.and_then(|timestamps| timestamps.shaderpack_render_pass(stage)),
         );
@@ -841,6 +823,7 @@ fn generate_mipmaps(
 #[allow(clippy::too_many_arguments, reason = "one pass's frame state")]
 fn run_step(
     encoder: &mut CommandEncoder,
+    clears: &mut clears::Clears,
     pack: &PackGpu,
     targets: &ViewTargets,
     bindings: &ViewBindings,
@@ -851,6 +834,10 @@ fn run_step(
     timestamps: Option<&GpuTimestamps>,
     stage: RuntimeStage,
 ) {
+    let program = &pack.programs[step.program];
+    if clears.inputs(pack, targets, program, step.read_alt, &step.mipmaps) {
+        clears.flush(encoder);
+    }
     for &index in &step.mipmaps {
         generate_mipmaps(
             encoder,
@@ -863,7 +850,6 @@ fn run_step(
             stage,
         );
     }
-    let program = &pack.programs[step.program];
     targets.take_snapshots(encoder, program, step.read_alt);
     match &program.pipeline {
         ProgramPipeline::Geometry | ProgramPipeline::Inert => {}
@@ -891,33 +877,41 @@ fn run_step(
             debug_assert!(!is_compute(pack, step));
             let mut size = None;
             let mut consistent = true;
-            let attachments: Vec<_> = if matches!(program.pipeline, ProgramPipeline::StoreOnly(_)) {
-                size = Some(targets.screen_size);
-                vec![load_attachment(&targets.screen.view)]
-            } else {
-                program
-                    .color_targets
-                    .iter()
-                    .enumerate()
-                    .map(|(location, present)| {
-                        if !present {
-                            return None;
-                        }
-                        let (view, extent) = if program.group == ProgramGroup::Final {
-                            if location != 0 {
+            let mut attachments: Vec<_> =
+                if matches!(program.pipeline, ProgramPipeline::StoreOnly(_)) {
+                    size = Some(targets.screen_size);
+                    vec![load_attachment(&targets.screen.view)]
+                } else {
+                    program
+                        .color_targets
+                        .iter()
+                        .enumerate()
+                        .map(|(location, present)| {
+                            if !present {
                                 return None;
                             }
-                            (&targets.screen.view, targets.screen_size)
-                        } else {
-                            let (index, alt) = step.writes.get(location).copied().flatten()?;
-                            let buffer = targets.buffers[index as usize].as_ref()?;
-                            (&buffer.attachment[buffer.side(alt)], buffer.size)
-                        };
-                        consistent &= *size.get_or_insert(extent) == extent;
-                        load_attachment(view)
-                    })
-                    .collect()
-            };
+                            let (view, extent, buffer_index) = if program.group
+                                == ProgramGroup::Final
+                            {
+                                if location != 0 {
+                                    return None;
+                                }
+                                (&targets.screen.view, targets.screen_size, 0)
+                            } else {
+                                let (index, alt) = step.writes.get(location).copied().flatten()?;
+                                let buffer = targets.buffers[index as usize].as_ref()?;
+                                (&buffer.attachment[buffer.side(alt)], buffer.size, index)
+                            };
+                            consistent &= *size.get_or_insert(extent) == extent;
+                            if step.full_write & (1 << buffer_index) != 0 {
+                                // Pack shaders cannot rely on the unsafe host-blit guarantee.
+                                clear_attachment(view, [0.0; 4])
+                            } else {
+                                load_attachment(view)
+                            }
+                        })
+                        .collect()
+                };
             let Some(extent) = size.filter(|_| consistent) else {
                 if skipped.insert(program.name.clone()) {
                     bevy::log::warn!(
@@ -928,6 +922,7 @@ fn run_step(
                 }
                 return;
             };
+            clears.fold(&mut attachments);
             let mut render = pass_with_timestamps(
                 encoder,
                 &program.name,

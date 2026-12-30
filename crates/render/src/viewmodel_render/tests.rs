@@ -173,19 +173,15 @@ fn neutral_shader_validates_and_has_private_projection_abi() {
 #[test]
 fn hand_attachment_specialization_matches_hdr_and_msaa_without_world_depth() {
     for samples in [1, 2, 4, 8] {
-        for hdr in [false, true] {
-            let pipeline = specialized_hand_pipeline(hand_layout(), samples, hdr);
+        for format in render_scene::SCENE_FORMATS {
+            let pipeline = specialized_hand_pipeline(hand_layout(), samples, format);
             assert_eq!(pipeline.multisample.count, samples);
             assert_eq!(
                 pipeline.fragment.unwrap().targets[0]
                     .as_ref()
                     .unwrap()
                     .format,
-                if hdr {
-                    render_scene::SCENE_HDR_FORMAT
-                } else {
-                    render_scene::SCENE_COLOR_FORMAT
-                }
+                format
             );
             let depth = pipeline.depth_stencil.unwrap();
             assert_eq!(depth.format, TextureFormat::Depth32Float);
@@ -196,35 +192,41 @@ fn hand_attachment_specialization_matches_hdr_and_msaa_without_world_depth() {
 
 #[test]
 fn hand_pipeline_variants_are_bounded_across_toggles_and_disabled_frames() {
-    let mut entries = [None; 8];
+    let mut entries = [None; crate::scene_target::HAND_VARIANTS];
     let mut creations = 0u32;
-    let mut expected = [[0u32; 4]; 2];
+    let mut expected = [[0u32; 4]; render_scene::SCENE_FORMATS.len()];
     for cycle in 0..16 {
-        for (hdr_index, hdr) in [false, true].into_iter().enumerate() {
+        for (format_index, format) in render_scene::SCENE_FORMATS.into_iter().enumerate() {
             for (sample_index, samples) in [1, 2, 4, 8].into_iter().enumerate() {
-                let id = memoized_hand_pipeline(&mut entries, samples, hdr, || {
+                let id = memoized_hand_pipeline(&mut entries, samples, format, || {
                     creations += 1;
                     creations
                 })
                 .unwrap();
                 if cycle == 0 {
-                    expected[hdr_index][sample_index] = id;
+                    expected[format_index][sample_index] = id;
                 }
-                assert_eq!(id, expected[hdr_index][sample_index]);
+                assert_eq!(id, expected[format_index][sample_index]);
             }
         }
     }
-    assert_eq!(creations, 8);
-    assert_eq!(entries.iter().filter(|entry| entry.is_some()).count(), 8);
+    assert_eq!(creations as usize, entries.len());
+    assert_eq!(
+        entries.iter().filter(|entry| entry.is_some()).count(),
+        entries.len()
+    );
     for unsupported in [0, 3, 16, u32::MAX] {
         assert!(
-            memoized_hand_pipeline(&mut entries, unsupported, false, || {
-                panic!("unsupported key created pipeline")
-            })
+            memoized_hand_pipeline(
+                &mut entries,
+                unsupported,
+                render_scene::SCENE_COLOR_FORMAT,
+                || { panic!("unsupported key created pipeline") }
+            )
             .is_none()
         );
     }
-    assert_eq!(creations, 8);
+    assert_eq!(creations as usize, entries.len());
 }
 
 #[test]
@@ -239,11 +241,16 @@ fn actual_empty_hand_deactivation_preserves_variants_for_reenable() {
     let mut gpu = world.resource_mut::<HandGpu>();
     let mut creations = 0;
     for _ in 0..8 {
-        for (samples, hdr) in [(1, false), (4, true), (1, false)] {
-            let selected = memoized_hand_pipeline(&mut gpu.pipeline_variants, samples, hdr, || {
-                creations += 1;
-                CachedRenderPipelineId::INVALID
-            });
+        for (samples, format) in [
+            (1, render_scene::SCENE_COLOR_FORMAT),
+            (4, render_scene::SCENE_HDR_FORMAT),
+            (1, render_scene::SCENE_COLOR_FORMAT),
+        ] {
+            let selected =
+                memoized_hand_pipeline(&mut gpu.pipeline_variants, samples, format, || {
+                    creations += 1;
+                    CachedRenderPipelineId::INVALID
+                });
             assert!(selected.is_some());
             gpu.pipeline = selected;
             let before = gpu.pipeline_variants;
@@ -420,6 +427,42 @@ fn test_token() -> ViewmodelToken {
         geometry: [6; 32],
         revision: 1,
     }
+}
+
+/// A failed skin replacement keeps the previous view reusable without admitting stale pixels.
+#[test]
+fn failed_skin_upload_preserves_the_previous_skin_until_retry() {
+    let mut world = empty_hand_world();
+    let mut gpu = world.remove_resource::<HandGpu>().unwrap();
+    let device = world.resource::<RenderDevice>();
+    let queue = world.resource::<RenderQueue>();
+    let token = test_token();
+    let skin = |value, identity| {
+        render_model::ViewmodelSkin::new(
+            vec![value; render_model::viewmodel::VIEWMODEL_TEXTURE_BYTES].into(),
+            identity,
+        )
+        .unwrap()
+    };
+    let previous = skin(255, token.skin);
+    assert!(ensure_skin(&mut gpu, device, queue, token, &previous));
+    let view = gpu.skin.as_ref().unwrap().view.id();
+    let next = ViewmodelToken {
+        skin: [7; 32],
+        ..token
+    };
+    let replacement = skin(0, next.skin);
+    {
+        let _failure =
+            crate::gpu_allocation::inject(|label, _| label == "validated neutral hand skin");
+        assert!(!ensure_skin(&mut gpu, device, queue, next, &replacement));
+        assert!(ensure_skin(&mut gpu, device, queue, token, &previous));
+        assert_eq!(gpu.skin.as_ref().unwrap().view.id(), view);
+    }
+    assert!(ensure_skin(&mut gpu, device, queue, next, &replacement));
+    let skin = gpu.skin.as_ref().unwrap();
+    assert_eq!(skin.identity, next.skin);
+    assert_ne!(skin.view.id(), view);
 }
 
 /// Neutral-hand depth backs off and retries changed requests without retaining stale targets.
@@ -647,6 +690,7 @@ fn same_hand_token_reallocates_only_private_depth_when_internal_resolution_chang
         dimension: TextureDimension::D2,
         format: render_scene::SCENE_COLOR_FORMAT,
         usage: TextureUsages::RENDER_ATTACHMENT,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let target = RenderTarget::Window(bevy::window::WindowRef::Entity(token.owner))

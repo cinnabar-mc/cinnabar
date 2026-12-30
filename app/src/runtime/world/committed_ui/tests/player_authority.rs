@@ -148,7 +148,7 @@ fn targeted_game_mode_updates_reach_live_hud_and_input_authority_after_fifo_comm
 }
 
 /// Binds the live player resource to the fixture stream.
-fn bind_ability_fixture(app: &mut App) {
+pub(super) fn bind_ability_fixture(app: &mut App) {
     let stream = app
         .world()
         .resource::<ClientWorld>()
@@ -282,6 +282,7 @@ fn actual_drain_cannot_repopulate_after_fatal_transfer_or_missing_stream() {
                     .transfer_notice = Some(session_world::TransferNotice {
                     host: "127.0.0.1".into(),
                     port: 19132,
+                    loopback: false,
                 })
             }
             _ => app.world_mut().resource_mut::<ClientWorld>().session = None,
@@ -383,6 +384,7 @@ fn actual_terminal_control_then_drain_retires_queued_abilities_without_rearming(
             target: SessionTransferTarget {
                 host: "127.0.0.1".into(),
                 port: 19132,
+                loopback: false,
             },
             decode_error_count: 0,
         },
@@ -545,6 +547,7 @@ fn actual_stale_bootstrap_is_noop_but_current_failed_setup_retires_ability_evide
                 hud_rules: protocol::HudRules::default(),
                 death_rules: protocol::DeathRules::default(),
                 crafting_rules: Default::default(),
+                offhand_parity: false,
                 packs,
                 terrain_before_spawn: true,
                 level_identity: None,

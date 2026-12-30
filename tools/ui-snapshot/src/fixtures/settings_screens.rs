@@ -1,7 +1,7 @@
 //! Settings screens at fixed, anonymous states.
 
 use super::*;
-use launcher::menu::settings_options::layout::{SettingsFilter, VideoTab};
+use launcher::menu::settings_options::layout::{SettingPanel, SettingsFilter, VideoTab};
 
 /// Opens a settings category by its registered name rather than a copied index.
 pub fn settings(section: &str) -> MenuView {
@@ -204,6 +204,12 @@ pub(super) const WORLD_STATES: &[State] = &[
         fixture: || settings_world_game(true),
     },
     State {
+        name: "settings-world-game-unastar",
+        size: [1280, 3200],
+        gui_scale: GUI_SCALE,
+        fixture: || settings_world_game_on(bridge::Backend::Unastar, true),
+    },
+    State {
         name: "settings-world-game-live-failed",
         size: [1280, 3200],
         gui_scale: GUI_SCALE,
@@ -238,6 +244,11 @@ fn settings_world_game_live_failed() -> Fixture {
 
 /// The Game section of an anonymous dedicated-server world.
 fn settings_world_game(cheats: bool) -> Fixture {
+    settings_world_game_on(bridge::Backend::Bds, cheats)
+}
+
+/// The Game section of an anonymous world running on `backend`.
+fn settings_world_game_on(backend: bridge::Backend, cheats: bool) -> Fixture {
     use launcher::local_worlds::{in_world, options::WorldOptions, world::World};
     let mut view = settings(SettingSection::Game.definition().name);
     view.over_world = true;
@@ -249,7 +260,7 @@ fn settings_world_game(cheats: bool) -> Fixture {
         game_mode: Default::default(),
         generator: Default::default(),
         difficulty: Default::default(),
-        backend: bridge::Backend::Bds,
+        backend,
         seed: 1_234_567,
         options,
         options_unavailable: false,
@@ -318,6 +329,18 @@ pub(super) const PAGE_STATES: &[State] = &[
         fixture: || video_tab(VideoTab::Performance),
     },
     State {
+        name: "settings-video-vsync",
+        size: [1280, 720],
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut view = settings(SettingSection::Video.definition().name);
+            view.settings.video_tab = VideoTab::Performance;
+            Arc::make_mut(&mut view.settings_options)
+                .set(SettingId::Vsync.index(), render_api::VsyncMode::On as i32);
+            Fixture::Menu(Box::new(view))
+        },
+    },
+    State {
         name: "settings-video-camera",
         size: [1280, 1150],
         gui_scale: GUI_SCALE,
@@ -325,7 +348,7 @@ pub(super) const PAGE_STATES: &[State] = &[
     },
     State {
         name: "settings-video-graphics",
-        size: [1280, 1370],
+        size: [1280, 1450],
         gui_scale: GUI_SCALE,
         fixture: || video_tab(VideoTab::Graphics),
     },
@@ -367,7 +390,6 @@ fn filtered(filter: SettingsFilter) -> Fixture {
 fn video_tab(tab: VideoTab) -> Fixture {
     let mut view = settings(SettingSection::Video.definition().name);
     view.settings.video_tab = tab;
-    view.settings.advanced_graphics = tab == VideoTab::Display;
     Fixture::Menu(Box::new(view))
 }
 
@@ -403,12 +425,12 @@ pub(super) fn settings_general_toggle(id: SettingId) -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
-/// The Advanced rows with Verbose logging and Record network session turned on.
+/// The General section with its Advanced toggles on.
 pub(super) fn settings_general_diagnostics_on() -> Fixture {
     let mut view = settings(SettingSection::General.definition().name);
     let mut options = (*view.settings_options).clone();
-    for id in [SettingId::VerboseLogging, SettingId::RecordNetworkSession] {
-        options.set(id.index(), 1);
+    for row in SettingPanel::GeneralAdvanced.options() {
+        options.set(row.id.index(), 1);
     }
     view.settings_options = Arc::new(options);
     view.focused_action = Some(MenuAction::SettingsOption(
@@ -456,14 +478,11 @@ fn settings_search(query: &str) -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
-/// Shows the Accessibility GUI-scale slider with a 1440p window's three modifiers, set to the
-/// middle one.
+/// Shows the Accessibility GUI-scale slider above its default.
 pub(super) fn settings_gui_scale() -> Fixture {
     let mut view = settings("accessibility_forced_index");
-    view.gui_scale_choices = ui::DesktopGuiScale::for_window([2560, 1440])
-        .choices()
-        .collect();
-    view.gui_scale_offset = view.gui_scale_choices[1].offset;
+    view.gui_scale_percent = ui::GuiScalePercent::new(135).unwrap();
+    view.gui_scale_modified = true;
     Fixture::Menu(Box::new(view))
 }
 

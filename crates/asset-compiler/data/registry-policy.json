@@ -755,6 +755,11 @@
       "states": 32
     },
     {
+      "name": "minecraft:shelf_mushroom",
+      "behavior": "Bed",
+      "states": 8
+    },
+    {
       "name": "minecraft:slime",
       "behavior": "Slime",
       "states": 1
@@ -783,6 +788,11 @@
       "name": "minecraft:water",
       "behavior": "Water",
       "states": 16
+    },
+    {
+      "name": "minecraft:waterlily",
+      "behavior": "LilyPad",
+      "states": 1
     },
     {
       "name": "minecraft:web",
@@ -862,7 +872,6 @@
       "minecraft:poplar_trapdoor",
       "minecraft:purple_shulker_box",
       "minecraft:red_shulker_box",
-      "minecraft:shelf_mushroom",
       "minecraft:spruce_door",
       "minecraft:spruce_fence_gate",
       "minecraft:spruce_trapdoor",
@@ -5776,6 +5785,131 @@
       ]
     },
     {
+      "id": "placement-faces-player",
+      "fact": "placement:FacesPlayer",
+      "status": "provisional",
+      "members": [
+        "minecraft:acacia_fence_gate",
+        "minecraft:acacia_shelf",
+        "minecraft:bamboo_fence_gate",
+        "minecraft:bamboo_shelf",
+        "minecraft:birch_fence_gate",
+        "minecraft:birch_shelf",
+        "minecraft:blast_furnace",
+        "minecraft:carved_pumpkin",
+        "minecraft:cherry_fence_gate",
+        "minecraft:cherry_shelf",
+        "minecraft:chest",
+        "minecraft:copper_chest",
+        "minecraft:copper_golem_statue",
+        "minecraft:crimson_fence_gate",
+        "minecraft:crimson_shelf",
+        "minecraft:dark_oak_fence_gate",
+        "minecraft:dark_oak_shelf",
+        "minecraft:ender_chest",
+        "minecraft:exposed_copper_chest",
+        "minecraft:exposed_copper_golem_statue",
+        "minecraft:fence_gate",
+        "minecraft:furnace",
+        "minecraft:jungle_fence_gate",
+        "minecraft:jungle_shelf",
+        "minecraft:lectern",
+        "minecraft:lit_blast_furnace",
+        "minecraft:lit_furnace",
+        "minecraft:lit_pumpkin",
+        "minecraft:lit_smoker",
+        "minecraft:mangrove_fence_gate",
+        "minecraft:mangrove_shelf",
+        "minecraft:oak_shelf",
+        "minecraft:oxidized_copper_chest",
+        "minecraft:oxidized_copper_golem_statue",
+        "minecraft:pale_oak_fence_gate",
+        "minecraft:pale_oak_shelf",
+        "minecraft:poplar_fence_gate",
+        "minecraft:poplar_shelf",
+        "minecraft:smoker",
+        "minecraft:spruce_fence_gate",
+        "minecraft:spruce_shelf",
+        "minecraft:stonecutter_block",
+        "minecraft:trapped_chest",
+        "minecraft:warped_fence_gate",
+        "minecraft:warped_shelf",
+        "minecraft:waxed_copper_chest",
+        "minecraft:waxed_copper_golem_statue",
+        "minecraft:waxed_exposed_copper_chest",
+        "minecraft:waxed_exposed_copper_golem_statue",
+        "minecraft:waxed_oxidized_copper_chest",
+        "minecraft:waxed_oxidized_copper_golem_statue",
+        "minecraft:waxed_weathered_copper_chest",
+        "minecraft:waxed_weathered_copper_golem_statue",
+        "minecraft:weathered_copper_chest",
+        "minecraft:weathered_copper_golem_statue"
+      ]
+    },
+    {
+      "id": "placement-faces-side",
+      "fact": "placement:FacesSide",
+      "status": "provisional",
+      "members": [
+        "minecraft:anvil",
+        "minecraft:chipped_anvil",
+        "minecraft:damaged_anvil",
+        "minecraft:deprecated_anvil"
+      ]
+    },
+    {
+      "id": "placement-clicked-face",
+      "fact": "placement:ClickedFace",
+      "status": "provisional",
+      "members": [
+        "minecraft:exposed_lightning_rod",
+        "minecraft:lightning_rod",
+        "minecraft:oxidized_lightning_rod",
+        "minecraft:waxed_exposed_lightning_rod",
+        "minecraft:waxed_lightning_rod",
+        "minecraft:waxed_oxidized_lightning_rod",
+        "minecraft:waxed_weathered_lightning_rod",
+        "minecraft:weathered_lightning_rod"
+      ]
+    },
+    {
+      "id": "placement-end-rod",
+      "fact": "placement:EndRod",
+      "status": "provisional",
+      "members": [
+        "minecraft:end_rod"
+      ]
+    },
+    {
+      "id": "placement-leaves",
+      "fact": "placement:Leaves",
+      "status": "provisional",
+      "members": [
+        "minecraft:acacia_leaves",
+        "minecraft:azalea_leaves",
+        "minecraft:azalea_leaves_flowered",
+        "minecraft:birch_leaves",
+        "minecraft:cherry_leaves",
+        "minecraft:dark_oak_leaves",
+        "minecraft:jungle_leaves",
+        "minecraft:mangrove_leaves",
+        "minecraft:oak_leaves",
+        "minecraft:orange_poplar_leaves",
+        "minecraft:pale_oak_leaves",
+        "minecraft:red_poplar_leaves",
+        "minecraft:spruce_leaves",
+        "minecraft:yellow_poplar_leaves"
+      ]
+    },
+    {
+      "id": "placement-dropper",
+      "fact": "placement:Dispenser",
+      "status": "provisional",
+      "members": [
+        "minecraft:dropper"
+      ]
+    },
+    {
       "id": "placement-loom",
       "fact": "placement:Loom",
       "status": "provisional",
@@ -6387,6 +6521,17 @@
       ],
       "facts": {
         "native_class": "HappyGhast"
+      }
+    },
+    {
+      "id": "class-Camel",
+      "status": "verified",
+      "members": [
+        "minecraft:camel",
+        "minecraft:camel_husk"
+      ],
+      "facts": {
+        "native_class": "Camel"
       }
     },
     {
@@ -7714,7 +7859,8 @@
     "VanillaEntity": {
       "Boat": "minecraft:boat",
       "ChestBoat": "minecraft:chest_boat",
-      "Player": "minecraft:player"
+      "Player": "minecraft:player",
+      "Wither": "minecraft:wither"
     }
   },
   "presentation": {

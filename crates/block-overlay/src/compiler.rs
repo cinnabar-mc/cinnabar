@@ -6,6 +6,7 @@ use assets::material_keys::MaterialKeys;
 
 mod bindings;
 mod condition;
+mod fences;
 mod items;
 pub use items::compile_block_item_overlay;
 mod geometry_inputs;
@@ -265,6 +266,7 @@ pub fn compile_block_overlay_with_textures(
         builder.override_vanilla_bindings(keys, &legacy);
         builder.override_marker_bindings(keys, &legacy);
         builder.bind_vanilla_blocks(keys, &bindings);
+        builder.copy_retextured_fences();
     }
     builder.gaps.unmatched_material_bindings = bindings.unmatched();
     builder.gaps.unresolved_binding_masks = builder.unresolved_masks.len() as u32;
@@ -417,10 +419,10 @@ impl Builder<'_> {
         let checkpoint = self.texture_checkpoint();
         // Quarter turns keep a full cube; positive scale and translation move its faces. A
         // reflecting or zero scale would turn model faces inside out, so it stays a cube.
-        let cube_transform = components.transformation.is_none_or(|transform| {
-            (transform.scale == [1.0; 3] && transform.translation == [0.0; 3])
-                || transform.scale.iter().any(|&axis| axis <= 0.0)
-        });
+        let cube_transform = preserves_unit_cube(components)
+            || components
+                .transformation
+                .is_some_and(|transform| transform.scale.iter().any(|&axis| axis <= 0.0));
         let visual = match components.geometry.as_deref() {
             // Blending cubes take the model path: each face keeps its own render layer, and
             // blended faces stay drawn against identical neighbours.
@@ -862,6 +864,13 @@ const FACE_NORMALS: [[i32; 3]; 6] = [
     [0, 0, 1],
 ];
 
+/// Quarter turns leave a unit cube's boundary unchanged.
+fn preserves_unit_cube(components: &CustomVisualComponents) -> bool {
+    components
+        .transformation
+        .is_none_or(|transform| transform.scale == [1.0; 3] && transform.translation == [0.0; 3])
+}
+
 /// Applies the block transformation about the block centre and converts to
 /// carrier fixed point: 1/256 block positions and 1/4096 tile UVs.
 fn quantize(
@@ -937,6 +946,16 @@ fn quantize(
         };
     if two_sided {
         flags |= MODEL_QUAD_FLAG_TWO_SIDED;
+    }
+    if matches!(
+        components.geometry.as_deref(),
+        None | Some(FULL_BLOCK | FULL_BLOCK_V1)
+    ) && components
+        .random_offset
+        .is_none_or(block_transform::random_offset::RandomOffsetComponent::is_always_zero)
+        && preserves_unit_cube(components)
+    {
+        flags |= assets::MODEL_QUAD_FLAG_CUBE_LIGHTING;
     }
     Some(ModelQuad {
         positions,

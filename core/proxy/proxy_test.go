@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime/pprof"
@@ -31,6 +32,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
+	"github.com/sandertv/gophertunnel/minecraft/service"
 	"golang.org/x/oauth2"
 )
 
@@ -903,6 +905,22 @@ func TestConnectUpstreamReportsConnectionFailure(t *testing.T) {
 	}
 }
 
+// An authentication service's answer may name the account, so a failed connection logs only its status.
+func TestConnectUpstreamOmitsServiceResponses(t *testing.T) {
+	var output lockedBuffer
+	refused := service.NewResponseError(&http.Response{
+		StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader("account-detail")),
+	})
+	_, err := connectUpstream(t.Context(), "localhost:19132", "microsoft", slog.New(slog.NewTextHandler(&output, nil)),
+		func(context.Context, string) (upstreamSession, error) { return nil, refused })
+	if !errors.Is(err, refused) {
+		t.Fatalf("connectUpstream() error = %v, want the service's", err)
+	}
+	if logged := output.String(); strings.Contains(logged, "account-detail") || !strings.Contains(logged, "HTTP 403") {
+		t.Fatalf("connection failure log = %s", logged)
+	}
+}
+
 func TestDialFollowingTransfersRejectsCyclesAndInvalidDestinations(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1199,7 +1217,7 @@ func TestRelayRewritesChatIdentityThroughSessionWrappers(t *testing.T) {
 	down := newFakeDownstream(nil)
 	up := newFakeUpstream(nil)
 	up.identity = login.IdentityData{DisplayName: "Canonical", XUID: "2535"}
-	wrapped := observeDisconnects(observeTransfers(up, new(TransferState), nil), func(DisconnectInfo) {})
+	wrapped := observeDisconnects(observeTransfers(up, "", new(TransferState), nil), func(DisconnectInfo) {})
 	down.useBatchReads = true
 	down.batchReads <- batchResult{packets: []packet.Packet{&packet.Text{TextType: packet.TextTypeChat, SourceName: "offline", XUID: "1", Message: "hi"}}}
 	down.batchReads <- batchResult{err: io.EOF}

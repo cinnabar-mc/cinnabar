@@ -13,6 +13,7 @@ use super::{
     collision::{guard_sneak_edge, resolve_motion},
     controls, effects,
     environment::SampledEnvironment,
+    met_shapes::MoveShapes,
     scaffolding::ScaffoldingView,
 };
 
@@ -46,6 +47,7 @@ pub(super) fn glide_ascent(velocity: Vec3) -> Vec3 {
 }
 
 /// Completes a stationary tick while retaining independent motion and block contacts.
+/// `requested_movement` keeps the last tick that travelled.
 pub(super) fn tick_without_travel(
     mut next: PlayerState,
     state: &mut PlayerState,
@@ -64,10 +66,10 @@ pub(super) fn tick_without_travel(
         controls
     };
     next.movement = Vec3::ZERO;
-    next.requested_movement = Vec3::ZERO;
-    let mut identity = sampled.identity.clone();
+    let mut identity = sampled.take_identity();
+    // The look still steers a swimmer whose travel a teleport suppresses.
+    super::water::steer_swimmer(world, &mut next, &input, &mut sampled, &mut identity)?;
     let height = next.hitbox_height(input);
-    next.reshape_collision_box(height);
     super::inside::after_move(
         world,
         next.collision_box(height),
@@ -107,14 +109,16 @@ pub(super) fn tick_mode(
     if input.travel() == MovementMode::Riding {
         // Vehicles reset their passengers' fall distance.
         next.fall_distance = 0.0;
-        next.velocity = Vec3::ZERO;
+        if state.seated {
+            next.velocity = Vec3::ZERO;
+        }
         next.movement = Vec3::ZERO;
         next.requested_movement = Vec3::ZERO;
         next.jump_delay = 0;
         let result = TickResult {
             tick: next.tick,
             position: next.position,
-            velocity: Vec3::ZERO,
+            velocity: next.velocity,
             movement: Vec3::ZERO,
             // A seated rider never moves on its own, so its last contacts stay reported.
             collisions: next.collisions,
@@ -131,7 +135,7 @@ pub(super) fn tick_mode(
     }
     let mut controls = controls;
     let in_water = sampled.movement.in_water;
-    let mut identity = sampled.identity.clone();
+    let mut identity = sampled.take_identity();
     let flight_ground_friction = if input.travel() == MovementMode::Flying && grounded_at_start {
         sampled.friction
     } else {
@@ -146,76 +150,49 @@ pub(super) fn tick_mode(
             });
             apply_relative_movement(
                 &mut next.velocity,
-                super::movement_impulse(controls.move_vector[0]),
-                super::movement_impulse(controls.move_vector[1]),
+                super::movement_impulse(&input, controls.move_vector[0]),
+                super::movement_impulse(&input, controls.move_vector[1]),
                 input.yaw_degrees,
                 super::flight::horizontal_speed(&input),
             );
-            if input.swim_flag && in_water {
-                let rises = super::water::flight_swim_rises(world, &next, &input, &mut sampled)?;
-                identity = identity.merge(&rises.identity)?;
-                super::water::steer(
-                    &mut next.velocity.y,
-                    &input,
-                    next.previous_rotation,
-                    rises.value,
-                );
-            }
+            super::water::steer_swimmer(world, &mut next, &input, &mut sampled, &mut identity)?;
             super::flight::lift_off(&mut next.velocity, grounded_at_start);
         }
         MovementMode::Swimming if in_water => {
             apply_relative_movement(
                 &mut next.velocity,
-                super::movement_impulse(controls.move_vector[0]),
-                super::movement_impulse(controls.move_vector[1]),
+                super::movement_impulse(&input, controls.move_vector[0]),
+                super::movement_impulse(&input, controls.move_vector[1]),
                 input.yaw_degrees,
                 super::water_travel_speed(&input, grounded_at_start),
             );
-            if !input.jumping {
-                let attach = input
-                    .liquid_attach_height
-                    .map(|height| {
-                        super::water::sample_attach(
-                            world,
-                            next.position,
-                            height,
-                            sampled.block_samples,
-                        )
-                    })
-                    .transpose()?;
-                if let Some(attach) = &attach {
-                    identity = identity.merge(&attach.identity)?;
-                    sampled.block_samples += 1;
-                }
-                super::water::steer(
-                    &mut next.velocity.y,
-                    &input,
-                    next.previous_rotation,
-                    attach.is_none_or(|sample| sample.value),
-                );
-            }
+            super::water::steer_swimmer(world, &mut next, &input, &mut sampled, &mut identity)?;
         }
         MovementMode::Gliding => {
             // A slow glide keeps the fall distance at one block.
             if next.velocity.y > -0.5 {
                 next.fall_distance = 1.0;
             }
-            next.velocity = glide_velocity(next.velocity, &input, next.previous_rotation);
+            next.velocity = glide_velocity(next.velocity, &input);
         }
         _ => {}
     }
 
-    let pose_height = next.hitbox_height(input);
-    let height = next.moving_height(pose_height);
+    let height = next.hitbox_height(input);
     let collision_box = next.collision_box(height);
     let view = ScaffoldingView::new(world, collision_box, sampled.descend_through)
         .with_powder_snow(next.fall_distance, input.can_stand_on_snow);
-    let stuck = super::inside::stuck_multiplier(next.stuck.unwrap_or(sampled.stuck), &input);
+    let stuck = super::inside::stuck_multiplier(
+        super::inside::entry_contact(next.stuck, sampled.stuck, &input),
+        &input,
+    );
     let mut retained_velocity =
         super::move_limits::limit_request(&mut next.velocity, stuck, input.no_clip);
+    let step_height = next.step_height(sampled.honey_jump);
+    let shapes = MoveShapes::of_player(&view, &mut next, collision_box, step_height);
     if input.sneak_control() && !input.no_clip && grounded_at_start {
         guard_sneak_edge(
-            &view,
+            &shapes,
             &mut next,
             &mut retained_velocity,
             height,
@@ -224,18 +201,19 @@ pub(super) fn tick_mode(
     }
     next.requested_movement = next.velocity;
     let motion = resolve_motion(
-        &view,
+        &shapes,
         collision_box,
         next.velocity,
         input.can_step(grounded_at_start),
+        step_height,
         input.no_clip,
         next.depenetration.player_limit(),
     )?;
-    let mut identity = identity.merge(&motion.identity)?;
+    identity.merge_in_place(&motion.identity)?;
     let pre_collision_velocity = next.velocity;
     next.position = motion.position;
     next.retain_collision_box(motion.aabb, height);
-    next.reshape_collision_box(pose_height);
+    next.raising_floor = motion.raising_floor;
     next.on_ground = if input.no_clip {
         false
     } else if motion.collisions.y {
@@ -289,7 +267,10 @@ pub(super) fn tick_mode(
             super::water::apply_drag(&mut next.velocity, &input, next.on_ground);
             effects::apply_vertical(&mut next.velocity.y, input.effects, 0.0, 1.0);
         }
-        MovementMode::Gliding => {}
+        // The glide has its own gravity and drag, but levitation still lifts it after the move.
+        MovementMode::Gliding => {
+            effects::apply_vertical(&mut next.velocity.y, input.effects, 0.0, 1.0);
+        }
         _ => {
             effects::apply_vertical(
                 &mut next.velocity.y,
@@ -321,7 +302,7 @@ pub(super) fn tick_mode(
             &mut next.velocity,
             &mut sampled.block_samples,
         )?;
-        identity = identity.merge(&exit.identity)?;
+        identity.merge_in_place(&exit.identity)?;
     }
     super::inside::after_move(
         world,
@@ -366,17 +347,11 @@ pub(super) fn interpolated_degrees(previous: f32, current: f32) -> f32 {
 }
 
 /// Elytra travel: lift from the current pitch, look steering from the interpolated rotation.
-fn glide_velocity(
-    velocity: Vec3,
-    input: &MovementInput,
-    previous_rotation: Option<[f32; 2]>,
-) -> Vec3 {
+fn glide_velocity(velocity: Vec3, input: &MovementInput) -> Vec3 {
     let pitch = input.pitch_degrees as f32;
     let yaw = input.yaw_degrees as f32;
-    let [previous_pitch, previous_yaw] = previous_rotation.unwrap_or([pitch, yaw]);
-    let look_yaw =
-        interpolated_degrees(previous_yaw, yaw) * -1.0_f32.to_radians() + -std::f32::consts::PI;
-    let look_pitch = interpolated_degrees(previous_pitch, pitch) * -1.0_f32.to_radians();
+    let look_yaw = yaw * -1.0_f32.to_radians() + -std::f32::consts::PI;
+    let look_pitch = pitch * -1.0_f32.to_radians();
     let sin = |angle: f32| minecraft_sin(f64::from(angle)) as f32;
     let cos = |angle: f32| minecraft_cos(f64::from(angle)) as f32;
     let horizontal = -cos(look_pitch);

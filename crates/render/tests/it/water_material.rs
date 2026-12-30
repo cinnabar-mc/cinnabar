@@ -22,6 +22,7 @@ fn water_fragment_preserves_submerged_receiver_and_native_gamma_lighting() {
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
         view_formats: &[],
     });
     let texels = [[155_u8, 178, 201, 255], [202, 161, 129, 190]];
@@ -123,7 +124,7 @@ fn water_fragment_preserves_submerged_receiver_and_native_gamma_lighting() {
                 },
                 wgpu::BindGroupEntry {
                     binding: 27,
-                    resource: lightmap.as_entire_binding(),
+                    resource: wgpu::BindingResource::TextureView(&lightmap),
                 },
                 wgpu::BindGroupEntry {
                     binding: 28,
@@ -187,6 +188,78 @@ fn water_fragment_preserves_submerged_receiver_and_native_gamma_lighting() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The tint is constant over a face, so quantizing it once per vertex must give every fragment the
+/// bytes that quantizing the interpolated linear tint there gave.
+#[test]
+fn vertex_quantized_tint_matches_the_fragment_quantized_tint() {
+    let Some(gpu) = Gpu::for_fixture("water vertex tint") else {
+        return;
+    };
+    let source = format!(
+        "{}\n{TINT_WITNESS}",
+        shader_source::standalone(include_str!("../../src/liquid.wesl"), &[])
+    );
+    for shade in [1.0, 0.95, 0.9, 0.875, 0.8, 0.6, 0.5] {
+        let shade = gpu.buffer(&[shade, 0.0, 0.0, 0.0], wgpu::BufferUsages::UNIFORM);
+        let bindings = [wgpu::BindGroupEntry {
+            binding: 28,
+            resource: shade.as_entire_binding(),
+        }];
+        let [fragment, vertex] = ["quantize_in_fragment", "quantized_in_vertex"].map(|fragment| {
+            gpu.render(
+                &source,
+                "tint_grid",
+                &[Draw {
+                    fragment,
+                    vertices: 0..256 * 6,
+                    bindings: &bindings,
+                    blend: None,
+                    write_depth: false,
+                }],
+            )
+        });
+        assert!(
+            fragment
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] > 100),
+            "the grid drew nothing"
+        );
+        assert!(fragment == vertex, "hoisting the tint changed a pixel");
+    }
+}
+
+// A 16x16 grid of flat cells, one per byte of red, with green and blue following other steps.
+const TINT_WITNESS: &str = r#"
+@group(0) @binding(28) var<uniform> grid_shade: vec4<f32>;
+struct GridOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) tint_linear: vec3<f32>,
+    @location(1) @interpolate(flat) shade: f32,
+    @location(2) @interpolate(flat) face_tint: vec3<f32>,
+}
+@vertex fn tint_grid(@builtin(vertex_index) index: u32) -> GridOutput {
+    let cell = index / 6u;
+    let corner = vec2(f32((0x32u >> (index % 6u)) & 1u), f32((0x2cu >> (index % 6u)) & 1u));
+    let place = (vec2(f32(cell % 16u), f32(cell / 16u)) + corner) / 8.0 - vec2(1.0);
+    let bytes = vec3(f32(cell), f32((cell * 37u) & 255u), f32((cell * 113u) & 255u));
+    var out: GridOutput;
+    out.clip_position = vec4(place, 0.5, 1.0);
+    out.tint_linear = tint_to_linear(vec4(bytes / 255.0, 1.0)).rgb;
+    out.shade = grid_shade.x;
+    out.face_tint = liquid_face_tint(out.tint_linear, out.shade);
+    return out;
+}
+@fragment fn quantize_in_fragment(in: GridOutput) -> @location(0) vec4<f32> {
+    let tint_gamma = tint_to_gamma(vec4(in.tint_linear, 1.0)).rgb;
+    return vec4(floor(clamp(tint_gamma * in.shade, vec3(0.0), vec3(1.0)) * 255.0 + vec3(0.0001)) / 255.0, 1.0);
+}
+@fragment fn quantized_in_vertex(in: GridOutput) -> @location(0) vec4<f32> {
+    return vec4(in.face_tint, 1.0);
+}
+"#;
+
 const WITNESS: &str = r#"
 @group(0) @binding(28) var<storage, read> witness_case: array<vec4<f32>>;
 @vertex fn witness(@builtin(vertex_index) index: u32) -> VertexOutput {
@@ -198,11 +271,10 @@ const WITNESS: &str = r#"
     out.textures.x = 0u;
     out.textures.y = 1u;
     out.frame_blend = witness_case[1].w;
-    out.water_tint = tint_to_linear(witness_case[0]);
-    out.water_tint.a = liquid_vertex_alpha(out.water_tint.a, witness_case[2].x, atmosphere.liquid_distance.x);
-    out.lighting = world_lightmap.raw[0].rgb;
     out.native_light_levels = vec2(0.0);
     out.native_face_shade = witness_case[2].y;
+    out.face_tint = liquid_face_tint(tint_to_linear(witness_case[0]).rgb, out.native_face_shade);
+    out.water_alpha = liquid_vertex_alpha(witness_case[0].a, witness_case[2].x, atmosphere.liquid_distance.x);
     out.depth_write_route = 0u;
     out.two_sided = u32(witness_case[2].z);
     out.world_position = vec3(witness_case[2].x, 0.0, 0.0);

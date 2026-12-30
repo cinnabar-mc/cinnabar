@@ -27,8 +27,7 @@ pub(in crate::compiler) fn compile_rule(
     let template = if let Some(&template) = templates.get(&materials) {
         template
     } else {
-        // BlockTessellator::tessellateHoneyBlockInWorld draws the inset core first,
-        // then the full cube with face 0's texture and an explicit all-faces mask.
+        // Draw the inset core first, then use the bottom texture on all six faces of the shell.
         let quads = vanilla_cuboid_quads(materials, [16; 3], [240; 3])
             .into_iter()
             .chain(vanilla_cuboid_quads(

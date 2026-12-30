@@ -43,8 +43,8 @@ fn projection(app: &mut App) -> PerspectiveProjection {
 
 #[test]
 fn native_full_viewport_fov_sets_vertical_angle_and_aspect_only_scales_horizontal_axis() {
-    // Vanilla FOV uses normalized viewport fractions; bx::mtxProjRh
-    // stores cot(FOV/2) on Y and cot(FOV/2)/aspect on X.
+    // With normalized viewport fractions, bx's right-handed projection scales Y by cot(FOV/2)
+    // and X by cot(FOV/2) divided by the aspect ratio.
     for degrees in [30.0_f32, 60.0, 90.0, 110.0, 120.0] {
         for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 9.0 / 16.0] {
             let projection = PerspectiveProjection {
@@ -450,4 +450,133 @@ fn world_hurt_rotation_samples_actor_ticks_and_clears_when_the_stream_retires() 
         .unwrap()
         .rotation;
     assert!(rotation.abs_diff_eq(Quat::IDENTITY, 1e-6));
+}
+
+#[test]
+fn hidden_visuals_merge_at_the_camera_without_removing_hud_effects() {
+    use crate::environment::{ClientPartEnvironment, ModEnvironment};
+    use client_presentation::camera::{CameraFovInputs, VisionEffects};
+    use client_shell::ui_resources::UiRuntimeResource;
+    use mod_api::presentation::HiddenVisuals;
+    use protocol::{ActorEffectAction, ActorEffectEvent};
+
+    let (mut app, _) = camera_app(1600, 900);
+    let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
+    for effect_id in [15, 30] {
+        ui.apply_local_effect(
+            1,
+            effect_id as u64,
+            ActorEffectEvent {
+                dimension: 0,
+                actor_runtime_id: 1,
+                action: ActorEffectAction::Add,
+                effect_id,
+                amplifier: 0,
+                particles: true,
+                ambient: false,
+                duration_ticks: -1,
+                tick: 1,
+            },
+            0,
+        )
+        .unwrap();
+    }
+    app.insert_resource(UiRuntimeResource(ui))
+        .insert_resource(ModEnvironment {
+            hidden_visuals: HiddenVisuals {
+                blindness: true,
+                movement_speed_fov: true,
+                ..default()
+            },
+            ..default()
+        })
+        .insert_resource(ClientPartEnvironment {
+            hidden_visuals: HiddenVisuals {
+                darkness: true,
+                ..default()
+            },
+            ..default()
+        });
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_secs(1));
+    app.update();
+    assert_eq!(
+        *app.world().resource::<VisionEffects>(),
+        VisionEffects::default()
+    );
+    assert!(
+        app.world()
+            .resource::<CameraFovInputs>()
+            .hide_movement_speed_fov
+    );
+    assert_eq!(
+        app.world()
+            .resource::<UiRuntimeResource>()
+            .0
+            .gameplay_hud()
+            .effects()
+            .len(),
+        2
+    );
+    app.world_mut().remove_resource::<ModEnvironment>();
+    app.update();
+    let vision = app.world().resource::<VisionEffects>();
+    assert!(vision.sky_hidden && vision.blindness > 0.0);
+    assert_eq!(vision.darkness, 0.0);
+    assert!(
+        !app.world()
+            .resource::<CameraFovInputs>()
+            .hide_movement_speed_fov
+    );
+}
+
+/// Mods run inside the camera update, so the view they request shows on that same frame.
+#[test]
+fn a_hidden_speed_fov_applies_on_the_frame_that_requests_it() {
+    use crate::environment::ModEnvironment;
+    use client_shell::ui_resources::UiRuntimeResource;
+    use protocol::{ActorEffectAction, ActorEffectEvent};
+
+    let shown_fov = |before: bool, requested: bool| {
+        let (mut app, _) = camera_app(1600, 900);
+        let mut ui = client_ui::ui_runtime::UiRuntime::new(1);
+        ui.apply_local_effect(
+            1,
+            1,
+            ActorEffectEvent {
+                dimension: 0,
+                actor_runtime_id: 1,
+                action: ActorEffectAction::Add,
+                effect_id: 2,
+                amplifier: 3,
+                particles: true,
+                ambient: false,
+                duration_ticks: -1,
+                tick: 1,
+            },
+            0,
+        )
+        .unwrap();
+        let mut environment = ModEnvironment::default();
+        environment.hidden_visuals.movement_speed_fov = before;
+        app.insert_resource(UiRuntimeResource(ui))
+            .insert_resource(environment)
+            .add_systems(
+                Update,
+                (move |mut environment: ResMut<ModEnvironment>| {
+                    environment.hidden_visuals.movement_speed_fov = requested;
+                })
+                .in_set(client_state::ModCameraInputSet),
+            );
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs(1));
+        app.update();
+        projection(&mut app).fov
+    };
+    let (hidden, native) = (shown_fov(true, true), shown_fov(false, false));
+    assert_ne!(hidden, native);
+    assert_eq!(shown_fov(false, true), hidden);
+    assert_eq!(shown_fov(true, false), native);
 }

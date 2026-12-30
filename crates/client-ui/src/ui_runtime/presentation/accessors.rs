@@ -71,9 +71,19 @@ impl UiPresentationRuntime {
             .find_map(|(action, bounds)| bounds.contains(position).then_some(*action))
     }
 
-    /// Selects a fixed desktop GUI scale; `None` or 0 restores auto.
+    /// Selects a fixed desktop GUI scale; `None` or 0 restores the player's modifier.
     pub fn set_gui_scale_preference(&mut self, preference: Option<u8>) {
         self.gui_scale_preference = preference.filter(|value| *value > 0);
+    }
+
+    /// Updates the player's scale relative to the optimal desktop scale.
+    pub fn set_gui_scale_modifier(&mut self, modifier: ui::GuiScaleModifier) {
+        self.gui_scale_modifier = modifier;
+    }
+
+    /// Reads the player's scale setting independently of any override.
+    pub fn gui_scale_modifier(&self) -> ui::GuiScaleModifier {
+        self.gui_scale_modifier
     }
 
     /// Applies the platform safe area to layout and render clipping.
@@ -108,12 +118,15 @@ impl UiPresentationRuntime {
     ) -> Vec<nametags::NametagAnchor> {
         self.nametags.nametag_bounds.finish_frame();
         if tracing::enabled!(tracing::Level::DEBUG) {
-            let badges = anchors.iter().filter(|tag| tag.cinnabar_badge).count();
+            let badges = anchors
+                .iter()
+                .filter(|tag| tag.cinnabar_badge.is_some())
+                .count();
             let previous = self
                 .nametags
                 .nametag_anchors
                 .iter()
-                .filter(|tag| tag.cinnabar_badge)
+                .filter(|tag| tag.cinnabar_badge.is_some())
                 .count();
             if (anchors.len(), badges) != (self.nametags.nametag_anchors.len(), previous) {
                 tracing::debug!(
@@ -123,22 +136,78 @@ impl UiPresentationRuntime {
                 );
             }
         }
+        let previous = &self.nametags.nametag_anchors;
+        if self.nametags.published_style.is_some()
+            && (previous.len() != anchors.len()
+                || previous.iter().zip(&anchors).any(|(a, b)| {
+                    // Depth ordering distinguishes the two signed zeroes.
+                    a != b
+                        || a.view_depth.to_bits() != b.view_depth.to_bits()
+                        || a.camera_forward_y.to_bits() != b.camera_forward_y.to_bits()
+                }))
+        {
+            self.nametags.published_style = None;
+        }
         std::mem::replace(&mut self.nametags.nametag_anchors, anchors)
     }
 
     /// Selects the local actor identity for a separate own-tag cosmetic colour.
     /// Name tags only, which the UI frame never draws.
     pub fn set_nametag_local_actor(&mut self, runtime_id: Option<u64>) {
+        if self.nametags.nametag_local_actor != runtime_id {
+            self.nametags.published_style = None;
+        }
         self.nametags.nametag_local_actor = runtime_id;
     }
 
     /// The world-space tag quads for this frame's anchors.
     pub fn nametag_scene(&mut self) -> render_model::NametagScene {
+        let scene = self.nametag_scene_if_changed(None).expect("forced scene");
+        // A standalone caller need not have installed the result in the render destination.
+        self.nametags.published_style = None;
+        scene
+    }
+
+    /// Reuses the last scene only while its destination still holds the published atlas.
+    /// Pass `None` if the destination was replaced or the previous scene was not retained.
+    pub fn nametag_scene_if_changed(
+        &mut self,
+        previous_revision: Option<u64>,
+    ) -> Option<render_model::NametagScene> {
         let palette = self.formatting_palette().copied().unwrap_or_default();
         self.nametags.nametag_atlas.set_palette(palette);
+        let opacity = self
+            .gameplay_settings()
+            .value(launcher::menu::settings_options::SettingId::NametagBackgroundOpacity)
+            as f32
+            / 100.0;
         let (font, glyphs) = (&self.text.font, &self.images.session_glyphs);
         let dynamic_start = self.images.textures.dynamic_start();
         let style = self.screens.mod_ui.mod_nametag_style();
+        if previous_revision == Some(self.nametags.nametag_atlas.revision())
+            && self
+                .nametags
+                .published_style
+                .as_ref()
+                .is_some_and(|(previous, alpha)| previous.as_ref() == style && *alpha == opacity)
+            && self.nametags.nametag_atlas.reusable(font)
+        {
+            return None;
+        }
+        let tags = &mut self.nametags;
+        let appearance = nametags::retained::Appearance {
+            style: style.cloned(),
+            opacity,
+            local: tags.nametag_local_actor,
+        };
+        if tags.nametag_atlas.reusable(font)
+            && let Some(scene) =
+                tags.quads
+                    .place(&tags.nametag_anchors, &appearance, &mut tags.nametag_atlas)
+        {
+            tags.published_style = Some((appearance.style, opacity));
+            return Some(scene);
+        }
         let mut scene = nametags::build_nametag_scene(
             &self.nametags.nametag_anchors,
             style,
@@ -149,16 +218,20 @@ impl UiPresentationRuntime {
                 nametag_atlas::font_page(font, page).or_else(|| glyphs.page(dynamic_start, page))
             },
         );
-        let opacity = self
-            .gameplay_settings()
-            .value(launcher::menu::settings_options::SettingId::NametagBackgroundOpacity)
-            as f32
-            / 100.0;
+        self.nametags.published_style = Some((style.cloned(), opacity));
         nametags::style::background_opacity(&mut scene, opacity);
         if let Some(style) = style {
             nametags::style::style_scene(&mut scene, style, self.nametags.nametag_local_actor);
         }
-        scene
+        self.nametags
+            .quads
+            .remember(&self.nametags.nametag_anchors, appearance, &scene);
+        Some(scene)
+    }
+
+    /// The font drawing text now, even while a replacement is decoding.
+    pub fn installed_font(&self) -> &Arc<RuntimeFontCatalog> {
+        &self.text.font
     }
 
     /// Installs this session's font before label bounds reserve presentation resources; whether
@@ -216,9 +289,48 @@ impl UiPresentationRuntime {
 
     /// Physical pixels per GUI unit: a mod's scale lowered to fit the window, or the player's.
     pub fn effective_gui_scale(&self, physical_size: [u32; 2]) -> f32 {
-        match self.screens.mod_ui.gui_scale() {
-            Some(scale) => ui::fit_gui_scale(physical_size, scale),
-            None => ui::gui_scale(physical_size, self.gui_scale_preference) as f32,
+        self.overriding_gui_scale(physical_size).unwrap_or_else(|| {
+            ui::DesktopGuiScale::for_window(physical_size).scale(self.gui_scale_modifier)
+        })
+    }
+
+    /// The mod's or fixed GUI scale used instead of the player's modifier.
+    fn overriding_gui_scale(&self, physical_size: [u32; 2]) -> Option<f32> {
+        if let Some(scale) = self.screens.mod_ui.gui_scale() {
+            Some(ui::fit_gui_scale(physical_size, scale))
+        } else {
+            self.gui_scale_preference
+                .map(|fixed| ui::gui_scale(physical_size, Some(fixed)) as f32)
+        }
+    }
+
+    /// Effective and native GUI scales painted into a menu frame.
+    pub(super) fn menu_gui_scales(&self, physical_size: [u32; 2]) -> [f32; 2] {
+        match self.overriding_gui_scale(physical_size) {
+            Some(scale) => [scale, scale],
+            None => {
+                let desktop = ui::DesktopGuiScale::for_window(physical_size);
+                [
+                    desktop.scale(self.gui_scale_modifier),
+                    desktop.native_scale(self.gui_scale_modifier),
+                ]
+            }
+        }
+    }
+
+    /// Text and sprite metrics at the effective GUI scale.
+    pub(super) fn text_metrics(
+        &self,
+        physical_size: [u32; 2],
+        dpi_scale: ui::DpiScale,
+    ) -> TextMetrics {
+        match self.overriding_gui_scale(physical_size) {
+            Some(scale) => TextMetrics::for_gui_scale(dpi_scale, scale),
+            None => TextMetrics::for_modifier(
+                dpi_scale,
+                ui::DesktopGuiScale::for_window(physical_size),
+                self.gui_scale_modifier,
+            ),
         }
     }
 
@@ -227,22 +339,21 @@ impl UiPresentationRuntime {
         &self,
         physical_size: [u32; 2],
         dpi_scale: f32,
-    ) -> Option<HudGeometry> {
-        HudGeometry::new(
+    ) -> Option<GuiGeometry> {
+        GuiGeometry::new(
             physical_size,
             dpi_scale,
             self.safe_area,
-            self.effective_gui_scale(physical_size),
+            self.effective_gui_scale(physical_size) / dpi_scale,
         )
     }
 
-    /// The effective GUI preference consumed by the app scale adapter.
+    /// The fixed GUI override, if one was requested.
     pub fn gui_scale_preference(&self) -> Option<u8> {
         self.gui_scale_preference
     }
 
-    /// The gameplay HUD root's size in GUI units for a window, inset by the safe area; none
-    /// when the window cannot hold the HUD.
+    /// The gameplay HUD root's size in GUI units inside the safe area.
     pub fn hud_gui_viewport(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<[f32; 2]> {
         let geometry = self.hud_geometry(physical_size, dpi_scale)?;
         Some([geometry.gui_width, geometry.gui_height])
@@ -256,10 +367,21 @@ impl UiPresentationRuntime {
         physical_size: [u32; 2],
         dpi_scale: f32,
     ) -> Option<[f32; 2]> {
-        let geometry = self.hud_geometry(physical_size, dpi_scale)?;
+        self.hud_geometry(physical_size, dpi_scale)?;
+        self.unfitted_hud_gui_point(logical, physical_size, dpi_scale)
+    }
+
+    /// [`Self::hud_gui_point`], also in a window too small to hold the HUD.
+    pub fn unfitted_hud_gui_point(
+        &self,
+        logical: [f32; 2],
+        physical_size: [u32; 2],
+        dpi_scale: f32,
+    ) -> Option<[f32; 2]> {
+        let scale = self.effective_gui_scale(physical_size) / dpi_scale;
         let point = [
-            (logical[0] - self.safe_area.left()) / geometry.scale,
-            (logical[1] - self.safe_area.top()) / geometry.scale,
+            (logical[0] - self.safe_area.left()) / scale,
+            (logical[1] - self.safe_area.top()) / scale,
         ];
         point.iter().all(|value| value.is_finite()).then_some(point)
     }

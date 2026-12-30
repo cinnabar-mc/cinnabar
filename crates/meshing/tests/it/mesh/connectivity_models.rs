@@ -857,6 +857,6 @@ fn surface_rules_preserve_opaque_model_faces_and_only_reserve_matching_draws() {
     ) - bounds.for_sub_chunk(&glass, &fixture.assets, NetworkIdMode::Sequential);
     assert_eq!(
         extra,
-        4096 * 2 * 6 * 4 * std::mem::size_of::<meshing::PackedModelDrawRef>() as u64
+        6 * 4 * std::mem::size_of::<meshing::PackedModelDrawRef>() as u64
     );
 }

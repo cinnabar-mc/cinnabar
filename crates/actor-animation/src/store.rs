@@ -10,6 +10,7 @@ pub struct ActorAnimationStore {
     pub(super) pack: Option<PackCatalog>,
     pub(super) server_compiler: Option<ServerAnimationCompiler>,
     pub(super) rigs: RigMap,
+    pub(super) tick_scratch: TickScratch,
     /// Advances whenever the catalog snapshots and frame samples read may change.
     pub(super) catalog_revision: super::rig_map::Stamp,
     pub(super) skin_preparation: skin::SkinPreparationQueue,
@@ -31,8 +32,34 @@ pub struct ActorAnimationStore {
     pub(super) schedule: schedule::TestSchedule,
 }
 
+/// Only empty allocations survive a tick. Jobs and their borrowed rig inputs never do.
+#[derive(Default)]
+pub(super) struct TickScratch {
+    pub(super) ordered: Vec<(ActorLifetimeId, &'static mut ActorRigState)>,
+    pub(super) visible: Vec<schedule::TickJob<'static>>,
+    pub(super) offscreen: Vec<schedule::TickJob<'static>>,
+}
+
+impl std::fmt::Debug for TickScratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TickScratch")
+    }
+}
+
+/// Reuses the allocation in place across lifetimes after dropping every borrowed element.
+pub(super) fn recycle<T, U>(mut storage: Vec<T>) -> Vec<U> {
+    storage.clear();
+    storage
+        .into_iter()
+        .map(|_| -> U { unreachable!() })
+        .collect()
+}
+
 #[derive(Debug)]
 pub(super) struct PackCatalog {
+    reads_block_tags: bool,
+    block_tags: Option<Arc<dyn ActorBlockTags>>,
+    parent_setups: Option<Arc<evaluation::parent_setup::Setups>>,
     /// Rig geometry bindings with pack artwork; players may use session skin artwork instead.
     pub(super) artwork: std::collections::BTreeSet<u32>,
     pub(super) assets: Arc<RuntimeEntityAssets>,
@@ -83,6 +110,7 @@ impl ActorAnimationStore {
             pack: None,
             server_compiler: None,
             rigs: RigMap::default(),
+            tick_scratch: TickScratch::default(),
             catalog_revision: super::rig_map::next_revision(),
             skin_preparation: skin::SkinPreparationQueue::default(),
             runtime_to_lifetime: HashMap::new(),
@@ -110,8 +138,22 @@ impl ActorAnimationStore {
             if let Some(vanilla) = &self.assets {
                 layout.plans.bind_attachments(vanilla);
             }
+            let layout = Arc::new(layout);
+            let reads_block_tags = (0..assets.molang_symbols().len()).any(|index| {
+                assets.molang_query_binding(index as u32)
+                    == Some(assets::MolangQuery::RelativeBlockHasAnyTag)
+            });
             PackCatalog {
-                layout: Arc::new(layout),
+                reads_block_tags,
+                block_tags: None,
+                parent_setups: evaluation::parent_setup::Setups::bind(
+                    &assets,
+                    &layout,
+                    self.assets
+                        .as_deref()
+                        .map(|assets| (assets, self.layout.as_ref())),
+                ),
+                layout,
                 artwork: artwork.into_iter().collect(),
                 assets,
             }
@@ -123,13 +165,31 @@ impl ActorAnimationStore {
         self.server_compiler = Some(compiler);
     }
 
+    /// Only packs that read block tags need a snapshot of the current dimension.
+    pub fn needs_block_tags(&self) -> bool {
+        self.pack.as_ref().is_some_and(|pack| pack.reads_block_tags)
+    }
+
+    /// Replaces the world view shared by all actor evaluations in this tick.
+    pub fn set_block_tags(&mut self, tags: Option<Arc<dyn ActorBlockTags>>) {
+        if let Some(pack) = &mut self.pack {
+            pack.block_tags = tags;
+        }
+    }
+
+    pub fn block_tags(&self) -> Option<std::sync::Weak<dyn ActorBlockTags>> {
+        self.pack.as_ref()?.block_tags.as_ref().map(Arc::downgrade)
+    }
+
     pub fn clear(&mut self) {
+        self.set_block_tags(None);
         self.catalog_revision = super::rig_map::next_revision();
         self.layout.plans.clear();
         if let Some(pack) = &self.pack {
             pack.layout.plans.clear();
         }
         self.rigs.clear();
+        self.tick_scratch = TickScratch::default();
         self.clip_effects.clear();
         self.skin_preparation = skin::SkinPreparationQueue::default();
         self.prewarm_skin_catalog();
@@ -185,6 +245,10 @@ impl ActorAnimationStore {
                 .local_body
                 .set_authority(Some(authority), &mut state.java.motion);
         }
+        state.parent_setups = self
+            .pack
+            .as_ref()
+            .and_then(|pack| pack.parent_setups.clone());
         state.reset_generation = self.next_reset_generation;
         state.rest_reset_generation = self.take_rest_generation().unwrap_or(0);
         self.bump_generation();
@@ -341,7 +405,6 @@ impl ActorAnimationStore {
     }
 
     /// Changes the local draw context without advancing motion or clip time.
-    #[cfg(test)]
     pub fn refresh_local_view<A: AnimatedActor>(
         &mut self,
         actors: &HashMap<u64, A>,
@@ -389,18 +452,37 @@ impl ActorAnimationStore {
 
     /// The rig's [`PresentationRevision`], without building its snapshot.
     pub fn presentation_revision(&self, runtime_id: u64) -> Option<PresentationRevision> {
-        let lifetime = self.runtime_to_lifetime.get(&runtime_id)?;
-        let state = self.rigs.get(lifetime)?;
-        Some(PresentationRevision::new(
-            *lifetime,
+        Some(self.rig_with_revision(runtime_id)?.1)
+    }
+
+    /// Resolves a rig and its cache identity with a single store lookup.
+    pub(super) fn rig_with_revision(
+        &self,
+        runtime_id: u64,
+    ) -> Option<(&ActorRigState, PresentationRevision)> {
+        let lifetime = *self.runtime_to_lifetime.get(&runtime_id)?;
+        let state = self.rigs.get(&lifetime)?;
+        Some((state, self.revision(lifetime, state)))
+    }
+
+    /// Both catalog changes and rig changes invalidate a presentation.
+    fn revision(&self, actor: ActorLifetimeId, state: &ActorRigState) -> PresentationRevision {
+        PresentationRevision::new(
+            actor,
             self.catalog_revision.0,
             state.presentation_revision.0,
-        ))
+        )
     }
 
     pub fn get(&self, runtime_id: u64) -> Option<ActorRigSnapshot<'_>> {
         let lifetime = *self.runtime_to_lifetime.get(&runtime_id)?;
         self.snapshot(lifetime, self.rigs.get(&lifetime)?)
+    }
+
+    /// Returns the body's completed simulation yaw, including for rigs outside the view.
+    pub fn tick_body_yaw(&self, runtime_id: u64) -> Option<f32> {
+        let lifetime = self.runtime_to_lifetime.get(&runtime_id)?;
+        Some(self.rigs.get(lifetime)?.motion.body_yaw)
     }
 
     /// The local actor's full-body pose while the main evaluation drives first-person hands.
@@ -569,11 +651,7 @@ impl ActorAnimationStore {
             ),
             java: state.java.motion,
             java_equipped: state.java.equipped(),
-            presentation_revision: PresentationRevision::new(
-                actor,
-                self.catalog_revision.0,
-                state.presentation_revision.0,
-            ),
+            presentation_revision: self.revision(actor, state),
         })
     }
 

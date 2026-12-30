@@ -23,7 +23,7 @@ fn id(value: u32) -> UiNodeId {
     UiNodeId::new(value)
 }
 
-/// A two-page font: `A` on page 0, `B` on page 1.
+/// A two-page font: `A` on page 0, `B` on page 1, and an Arabic letter with a mark.
 fn font() -> CompiledFontCatalog {
     let page = |index: u8| {
         let pixels = vec![255; 4].into_boxed_slice();
@@ -44,7 +44,14 @@ fn font() -> CompiledFontCatalog {
         bearing: [0, 0],
         advance_64: 64,
     };
-    let glyphs = [glyph('A', 0), glyph('B', 1), glyph('\u{fffd}', 0)];
+    let glyphs = [
+        ('A', 0),
+        ('B', 1),
+        ('ب', 0),
+        ('\u{64e}', 0),
+        ('\u{fffd}', 0),
+    ]
+    .map(|(codepoint, page)| glyph(codepoint, page));
     let bytes = encode_font_catalog([9; 32], &glyphs, &[page(0), page(1)]).unwrap();
     CompiledFontCatalog::decode(&bytes, [9; 32]).unwrap()
 }
@@ -529,6 +536,8 @@ fn obfuscated_text_is_emitted_again_for_each_seed_like_a_full_build() {
     };
     let mut draw =
         RetainedDraw::build(&nodes, viewport(), scale, SafeArea::ZERO, effects(0)).unwrap();
+    let mut glyphs =
+        RetainedDraw::build(&nodes, viewport(), scale, SafeArea::ZERO, effects(0)).unwrap();
     let mut last = nodes.clone();
     let mut rebuilt = false;
     for seed in 1..64 {
@@ -544,7 +553,16 @@ fn obfuscated_text_is_emitted_again_for_each_seed_like_a_full_build() {
             .expect("§k text keeps the retained list");
         assert_eq!(update.emitted, 1, "only the §k label is emitted again");
         rebuilt |= update.rebuilt;
+        let reroll = glyphs.reroll_text(&nodes, effects(seed)).unwrap();
+        assert_eq!(reroll, update, "only the same ranges change at seed {seed}");
         let expected = full_at(seed);
+        let patched = glyphs.draw_list();
+        assert_eq!(
+            patched.vertices, expected.vertices,
+            "glyph vertices at {seed}"
+        );
+        assert_eq!(patched.indices, expected.indices, "glyph indices at {seed}");
+        assert_eq!(patched.batches, expected.batches, "glyph batches at {seed}");
         let actual = draw.draw_list();
         assert_eq!(actual.vertices, expected.vertices, "seed {seed}");
         assert_eq!(actual.indices, expected.indices, "seed {seed}");
@@ -867,6 +885,42 @@ fn long_labels_draw_only_the_lines_their_clip_shows() {
     }
 }
 
+/// Marks stacked on one letter all draw in its place, where no clip hides them. A label full of
+/// them must leave room for its own later text and for the rest of the frame.
+#[test]
+fn a_label_of_stacked_marks_leaves_the_rest_of_the_frame_drawn() {
+    let font = font();
+    let label = text(&font, &format!("§lب{}\nB", "\u{64e}".repeat(100_000)));
+    assert_eq!(label.glyphs().len(), 100_002);
+    let place = label.glyphs()[1].bounds_64;
+    assert!(
+        label.glyphs()[1..=100_000]
+            .iter()
+            .all(|glyph| glyph.bounds_64 == place)
+    );
+    for shadow in [TextShadow::None, TextShadow::Offset64(64)] {
+        let nodes = [
+            UiNode::new(id(1), None, rect(8.0, 8.0, 40.0, 40.0)).with_visual(UiVisual::Text {
+                layout: Arc::clone(&label),
+                color: [255; 4],
+                shadow,
+            }),
+            UiNode::new(id(2), None, rect(0.0, 0.0, 8.0, 8.0)).with_visual(UiVisual::Solid {
+                texture_page: 0,
+                color: [9; 4],
+            }),
+        ];
+        let draw = full(&nodes);
+        assert!(draw.vertices.len() > UiLimits::MAX_UI_VERTICES / 3);
+        assert_eq!(draw.vertices.last().unwrap().color, [9; 4]);
+        assert!(
+            draw.batches.iter().any(|batch| batch.texture_page == 1),
+            "the line after the marks draws"
+        );
+        assert_eq!(retained(&nodes).draw.draw_list().vertices, draw.vertices);
+    }
+}
+
 /// A form's opening animation transforms its labels, so culling must follow the drawn position.
 #[test]
 fn transformed_long_labels_keep_the_lines_moved_into_the_clip() {
@@ -891,4 +945,44 @@ fn transformed_long_labels_keep_the_lines_moved_into_the_clip() {
             .map(|quad| quad[0].position[1])
     };
     assert!(tops().any(|top| top == 20.0) && tops().any(|top| top == 29.5));
+}
+
+#[test]
+fn two_separated_removals_preserve_the_rows_between_them() {
+    let mut rows: Vec<_> = (1..=50)
+        .map(|i| {
+            UiNode::new(id(i), None, rect(i as f32, 0.0, i as f32 + 1.0, 8.0))
+                .with_visual(sprite(0, [i as u8; 4]))
+        })
+        .collect();
+    let mut draw = retained(&rows);
+    rows.remove(40);
+    rows.remove(4);
+    let rows = numbered(&rows);
+    let update = redraw(&mut draw, &rows).unwrap();
+    assert_eq!(update.emitted, 0);
+    assert_equal(&draw, &rows);
+}
+
+#[test]
+fn small_glyph_count_flips_reuse_storage_with_exact_draw_lengths() {
+    let font = font();
+    let mut nodes = hud(&font);
+    let mut current = retained(&nodes);
+    let mut buffers = [None; 2];
+    for i in 0..8 {
+        nodes[3] = nodes[3].clone().with_visual(UiVisual::Text {
+            layout: text(&font, if i % 2 == 0 { "AAAAAA" } else { "AA" }),
+            color: [255; 4],
+            shadow: TextShadow::None,
+        });
+        redraw(&mut current, &nodes).unwrap();
+        assert_equal(&current, &nodes);
+        let list = current.draw.draw_list();
+        let storage = (list.vertices.as_ptr(), list.indices.as_ptr());
+        if let Some(previous) = buffers[i % 2] {
+            assert_eq!(storage, previous);
+        }
+        buffers[i % 2] = Some(storage);
+    }
 }

@@ -4,7 +4,7 @@
 use pack_json::parse_jsonc;
 
 use crate::{
-    AdmissionError, MAX_ARCHIVE_BYTES, MAX_DECLARED_BYTES_PER_PACK, MAX_MANIFEST_BYTES, MAX_PACKS,
+    AdmissionError, MAX_DECLARED_BYTES_PER_PACK, MAX_MANIFEST_BYTES, MAX_PACKS,
     library::{ImportReport, InstalledPack, LibraryError},
     manifest::{Version, manifest_identity, read_manifest},
     parser::{
@@ -39,6 +39,11 @@ pub struct PreparedImport {
 }
 
 impl PreparedImport {
+    /// A local pack or add-on can occupy the full per-pack admission budget on disk.
+    pub const MAX_SOURCE_BYTES: usize = MAX_DECLARED_BYTES_PER_PACK as usize;
+    /// Retained local archives share the stack budget, including during profile preview.
+    pub const MAX_PREVIEW_BYTES: usize = crate::MAX_DECLARED_BYTES_PER_STACK as usize;
+
     /// The archive memory retained by this preview, for the host's aggregate bound.
     pub fn archive_bytes(&self) -> usize {
         self.archives.iter().map(|(_, bytes)| bytes.len()).sum()
@@ -63,11 +68,11 @@ pub fn prepare_import(path: &Path) -> Result<PreparedImport, LibraryError> {
         directory::archive(path)?
     } else if metadata.is_file() && !metadata.file_type().is_symlink() && is_pack_import_path(path)
     {
-        crate::library::read_bounded(path, MAX_ARCHIVE_BYTES)?
+        crate::library::read_bounded(path, PreparedImport::MAX_SOURCE_BYTES)?
     } else {
         return Err(LibraryError::UnsupportedExtension);
     };
-    let (mut report, archives) = read_import(bytes, path)?;
+    let (mut report, archives) = Bundle::global().read(bytes, path)?;
     report.imported = archives
         .iter()
         .map(|(metadata, _)| metadata.clone())
@@ -94,115 +99,155 @@ pub(crate) fn read_import(
     bytes: Vec<u8>,
     source: &Path,
 ) -> Result<(ImportReport, ImportedArchives), LibraryError> {
-    let mut report = ImportReport::default();
-    let mut imported = Vec::new();
-    let source = source
-        .file_name()
-        .unwrap_or(source.as_os_str())
-        .to_string_lossy();
-    read_bundle(bytes, &source, 0, &mut report, &mut imported)
-        .map_err(|error| file_error(&source, error))?;
-    if imported.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > crate::MAX_STACK_ARCHIVE_BYTES
-    {
-        return Err(AdmissionError::StackArchiveTooLarge.into());
-    }
-    Ok((report, imported))
+    Bundle::default().read(bytes, source)
 }
 
-/// Splits directory bundles or one level of nested pack archives without filesystem extraction.
-fn read_bundle(
-    mut bytes: Vec<u8>,
-    source: &str,
-    depth: usize,
-    report: &mut ImportReport,
-    imported: &mut ImportedArchives,
-) -> Result<(), LibraryError> {
-    if bytes.len() > MAX_ARCHIVE_BYTES {
-        return Err(AdmissionError::ArchiveTooLarge.into());
-    }
-    prepare_zip_bytes(&mut bytes)?;
-    let mut archive =
-        ZipArchive::new(Cursor::new(bytes)).map_err(|_| AdmissionError::MalformedZip)?;
-    let paths = index_archive(&mut archive)?;
-    let roots = paths
-        .iter()
-        .filter_map(|(_, path)| {
-            let (root, name) = path
-                .rsplit_once('/')
-                .map_or(("", path.as_str()), |(root, name)| {
-                    (&path[..root.len() + 1], name)
-                });
-            MANIFEST_NAMES.contains(&name).then(|| root.to_owned())
-        })
-        .collect::<HashSet<_>>();
-    // A Java pack is one more candidate: its outcome never hides nested sibling archives.
-    let java_root = roots.is_empty().then(|| java::root(&paths)).flatten();
-    if let Some(root) = &java_root {
-        let result = java::translate(&mut archive, &paths, root, source)
-            .and_then(|translated| read_bundle(translated, source, depth + 1, report, imported));
-        if let Err(error) = result {
-            if depth > 0 {
-                return Err(error);
-            }
-            report.rejected.push(format!("{source}: {error}"));
+/// Tracks admission across all the archives of a single import.
+#[derive(Default)]
+struct Bundle {
+    global: bool,
+    report: ImportReport,
+    imported: ImportedArchives,
+    nested_bytes: usize,
+    retained_bytes: usize,
+}
+
+impl Bundle {
+    /// Session packs can use world resources. Only global imports filter them out.
+    fn global() -> Self {
+        Self {
+            global: true,
+            ..Self::default()
         }
     }
-    let java_assets = java_root.map(|root| format!("{root}assets/"));
-    let mut roots = roots.into_iter().collect::<Vec<_>>();
-    roots.sort();
-    if roots.len() > MAX_PACKS {
-        return Err(AdmissionError::TooManyPacks.into());
+
+    /// Labels errors with the selected file and keeps nested failures local to each member.
+    fn read(
+        mut self,
+        bytes: Vec<u8>,
+        source: &Path,
+    ) -> Result<(ImportReport, ImportedArchives), LibraryError> {
+        let name = source
+            .file_name()
+            .unwrap_or(source.as_os_str())
+            .to_string_lossy();
+        self.read_bundle(bytes, &name, 0)
+            .map_err(|error| file_error(&name, error))?;
+        Ok((self.report, self.imported))
     }
-    for root in &roots {
-        if imported.len() >= MAX_PACKS {
+
+    /// Allows a ZIP wrapper around an add-on of pack archives, without extracting files.
+    fn read_bundle(
+        &mut self,
+        mut bytes: Vec<u8>,
+        source: &str,
+        depth: usize,
+    ) -> Result<(), LibraryError> {
+        let source_limit = if self.global {
+            PreparedImport::MAX_SOURCE_BYTES
+        } else {
+            crate::MAX_ARCHIVE_BYTES
+        };
+        let total_limit = if self.global {
+            PreparedImport::MAX_PREVIEW_BYTES
+        } else {
+            crate::MAX_STACK_ARCHIVE_BYTES
+        };
+        if bytes.len() > source_limit {
+            return Err(AdmissionError::ArchiveTooLarge.into());
+        }
+        prepare_zip_bytes(&mut bytes)?;
+        let mut archive =
+            ZipArchive::new(Cursor::new(bytes)).map_err(|_| AdmissionError::MalformedZip)?;
+        let paths = index_archive(&mut archive)?;
+        let roots = paths
+            .iter()
+            .filter_map(|(_, path)| {
+                let (root, name) = path
+                    .rsplit_once('/')
+                    .map_or(("", path.as_str()), |(root, name)| {
+                        (&path[..root.len() + 1], name)
+                    });
+                MANIFEST_NAMES.contains(&name).then(|| root.to_owned())
+            })
+            .collect::<HashSet<_>>();
+        // A Java pack is one more candidate: its outcome never hides nested sibling archives.
+        let java_root = roots.is_empty().then(|| java::root(&paths)).flatten();
+        if let Some(root) = &java_root {
+            let result = java::translate(&mut archive, &paths, root, source)
+                .and_then(|translated| self.read_bundle(translated, source, depth + 1));
+            if let Err(error) = result {
+                self.report.rejected.push(format!("{source}: {error}"));
+            }
+        }
+        let java_assets = java_root.map(|root| format!("{root}assets/"));
+        let mut roots = roots.into_iter().collect::<Vec<_>>();
+        roots.sort();
+        if roots.len() > MAX_PACKS {
             return Err(AdmissionError::TooManyPacks.into());
         }
-        let result = read_candidate(&mut archive, &paths, root, &roots);
-        match result {
-            Ok(Some(pack)) => imported.push(pack),
-            Ok(None) => report.skipped_behavior += 1,
-            Err(error) => report.rejected.push(format!("{source}: {error}")),
-        }
-    }
-    if depth == 0 {
-        let mut nested_bytes = 0usize;
-        for (index, path) in &paths {
-            if !roots.iter().any(|root| path.starts_with(root))
-                && !java_assets
-                    .as_ref()
-                    .is_some_and(|assets| path.starts_with(assets.as_str()))
-                && is_pack_import_path(Path::new(path))
-            {
-                let bytes = match read_entry(&mut archive, *index, MAX_ARCHIVE_BYTES as u64) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        report.rejected.push(format!("{source}/{path}: {error}"));
-                        continue;
-                    }
-                };
-                nested_bytes = nested_bytes.saturating_add(bytes.len());
-                if nested_bytes > crate::MAX_STACK_ARCHIVE_BYTES {
-                    return Err(AdmissionError::StackArchiveTooLarge.into());
+        for root in &roots {
+            if self.imported.len() >= MAX_PACKS {
+                return Err(AdmissionError::TooManyPacks.into());
+            }
+            let result = read_candidate(&mut archive, &paths, root, &roots, self.global);
+            match result {
+                Ok(Candidate::Resource(pack, bytes)) => {
+                    self.retained_bytes = self
+                        .retained_bytes
+                        .checked_add(bytes.len())
+                        .filter(|&total| total <= total_limit)
+                        .ok_or(AdmissionError::StackArchiveTooLarge)?;
+                    self.imported.push((pack, bytes));
                 }
-                let nested_source = format!("{source}/{path}");
-                if let Err(error) = read_bundle(bytes, &nested_source, depth + 1, report, imported)
+                Ok(Candidate::Behavior(name)) => {
+                    self.report.skipped_behavior += 1;
+                    self.report.world_packs.push(name);
+                }
+                Ok(Candidate::World(name)) => self.report.world_packs.push(name),
+                Err(error) => self.report.rejected.push(format!("{source}: {error}")),
+            }
+        }
+        let mut found = !roots.is_empty() || java_assets.is_some();
+        if depth < 2 {
+            for (index, path) in &paths {
+                if roots.iter().any(|root| path.starts_with(root))
+                    || java_assets
+                        .as_ref()
+                        .is_some_and(|assets| path.starts_with(assets))
+                    || !is_pack_import_path(Path::new(path))
                 {
-                    report.rejected.push(format!("{nested_source}: {error}"));
+                    continue;
+                }
+                found = true;
+                let nested_source = format!("{source}/{path}");
+                let remaining = total_limit - self.nested_bytes;
+                let limit = remaining.min(source_limit);
+                let result = read_entry(&mut archive, *index, limit as u64).and_then(|bytes| {
+                    self.nested_bytes += bytes.len();
+                    self.read_bundle(bytes, &nested_source, depth + 1)
+                });
+                if let Err(error) = result {
+                    self.report
+                        .rejected
+                        .push(format!("{nested_source}: {error}"));
                 }
             }
         }
+        if !found {
+            return Err(AdmissionError::MissingManifest.into());
+        }
+        Ok(())
     }
-    if roots.is_empty() && java_assets.is_none() && depth > 0 {
-        return Err(AdmissionError::MissingManifest.into());
+}
+
+/// A nested pack can use the same archive budget as one opened directly.
+pub(super) fn member_limit(path: &str) -> u64 {
+    if is_pack_import_path(Path::new(path)) {
+        PreparedImport::MAX_SOURCE_BYTES as u64
+    } else {
+        import_file_limit(path)
     }
-    if depth == 0
-        && imported.is_empty()
-        && report.skipped_behavior == 0
-        && report.rejected.is_empty()
-    {
-        return Err(AdmissionError::MissingManifest.into());
-    }
-    Ok(())
 }
 
 /// Rejects encrypted ZIPs and bounds every declared entry before reading payloads.
@@ -228,7 +273,7 @@ fn index_archive(
         };
         if file.is_dir()
             || !is_regular_file(file.unix_mode())
-            || file.size() > import_file_limit(&path)
+            || file.size() > member_limit(&path)
             || !matches!(
                 file.compression(),
                 CompressionMethod::Stored | CompressionMethod::Deflated
@@ -242,13 +287,21 @@ fn index_archive(
     Ok(paths)
 }
 
+/// Only the resource packs eligible for this import need archive storage.
+enum Candidate {
+    Resource(InstalledPack, Vec<u8>),
+    Behavior(String),
+    World(String),
+}
+
 /// Re-roots a candidate archive by copying compressed entries, then reuses server admission.
 fn read_candidate(
     archive: &mut ZipArchive<Cursor<Vec<u8>>>,
     paths: &[(usize, String)],
     root: &str,
     roots: &[String],
-) -> Result<Option<(InstalledPack, Vec<u8>)>, LibraryError> {
+    global: bool,
+) -> Result<Candidate, LibraryError> {
     let (manifest_name, manifest_index) = MANIFEST_NAMES
         .into_iter()
         .find_map(|name| {
@@ -261,11 +314,26 @@ fn read_candidate(
     let manifest_path = format!("{root}{manifest_name}");
     let manifest = read_entry(archive, manifest_index, MAX_MANIFEST_BYTES as u64)
         .map_err(|error| file_error(&manifest_path, error))?;
+    let document: Value = parse_jsonc(&manifest)
+        .map_err(|error| file_error(&manifest_path, LibraryError::PackJson(error)))?;
+    let header = &document["header"];
     let Some(mut metadata) =
-        read_metadata(&manifest).map_err(|error| file_error(&manifest_path, error))?
+        read_metadata(&manifest, &document).map_err(|error| file_error(&manifest_path, error))?
     else {
-        return Ok(None);
+        return Ok(Candidate::Behavior(
+            header["name"]
+                .as_str()
+                .unwrap_or("Behaviour pack")
+                .to_owned(),
+        ));
     };
+    if global {
+        match header["pack_scope"].as_str() {
+            Some("world") => return Ok(Candidate::World(metadata.name)),
+            Some("system") => return Err(file_error(&manifest_path, LibraryError::SystemPack)),
+            _ => {}
+        }
+    }
     if let Some((index, path)) = paths
         .iter()
         .find(|(_, path)| path == &format!("{root}contents.json"))
@@ -274,7 +342,7 @@ fn read_candidate(
             .and_then(|bytes| reject_encrypted_index(&bytes));
         result.map_err(|error| file_error(path, error))?;
     }
-    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut writer = ZipWriter::new(directory::BoundedArchive::default());
     for (index, path) in paths {
         let Some(relative) = path.strip_prefix(root) else {
             continue;
@@ -304,7 +372,7 @@ fn read_candidate(
         metadata.id,
         Version(metadata.version),
         "",
-        bytes.clone(),
+        bytes,
         None,
         None,
     )
@@ -314,7 +382,12 @@ fn read_candidate(
     {
         localize_metadata(&mut metadata, &language);
     }
-    Ok(Some((metadata, bytes)))
+    let bytes = validated.archive_bytes();
+    drop(validated);
+    Ok(Candidate::Resource(
+        metadata,
+        std::sync::Arc::unwrap_or_clone(bytes),
+    ))
 }
 
 /// Accepts content-only indexes but never requests or derives marketplace keys.
@@ -331,8 +404,8 @@ fn reject_encrypted_index(bytes: &[u8]) -> Result<(), LibraryError> {
 }
 
 /// Reads manifest display fields after the shared identity/module validation.
-fn read_metadata(bytes: &[u8]) -> Result<Option<InstalledPack>, LibraryError> {
-    let root: Value = parse_jsonc(bytes).map_err(LibraryError::PackJson)?;
+fn read_metadata(bytes: &[u8], root: &Value) -> Result<Option<InstalledPack>, LibraryError> {
+    let (id, Version(version)) = manifest_identity(bytes, root)?;
     if root["modules"].as_array().is_some_and(|modules| {
         !modules.iter().any(|module| module["type"] == "resources")
             && modules
@@ -342,7 +415,6 @@ fn read_metadata(bytes: &[u8]) -> Result<Option<InstalledPack>, LibraryError> {
         return Ok(None);
     }
     let header = &root["header"];
-    let (id, Version(version)) = manifest_identity(bytes, &root)?;
     let manifest = read_manifest(bytes, id, Version(version))?;
     let min_engine_version = if header["min_engine_version"].is_null() {
         None
@@ -386,32 +458,25 @@ fn read_entry(
         return Err(AdmissionError::FileTooLarge.into());
     }
     let mut bytes = Vec::new();
-    file.by_ref().take(limit + 1).read_to_end(&mut bytes)?;
+    file.by_ref().take(declared + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 != declared {
         return Err(AdmissionError::InvalidFileData.into());
     }
     Ok(bytes)
 }
 
-/// Resolves known English fallback keys; PackManifest and Pack load pack localization.
+/// Resolves the pack name and description against the English fallback translations.
 fn localize_metadata(metadata: &mut InstalledPack, bytes: &[u8]) {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return;
     };
     let (name_key, description_key) = (metadata.name.clone(), metadata.description.clone());
-    for line in text.trim_start_matches('\u{feff}').lines() {
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let value = value
-            .split_once("##")
-            .map_or(value, |(text, _)| text)
-            .trim();
-        if key.trim() == name_key {
-            metadata.name = value.to_owned();
+    for (key, value) in pack_json::lang::translations(text).flatten() {
+        if key.eq_ignore_ascii_case(&name_key) {
+            metadata.name = value.trim().to_owned();
         }
-        if key.trim() == description_key {
-            metadata.description = value.to_owned();
+        if key.eq_ignore_ascii_case(&description_key) {
+            metadata.description = value.trim().to_owned();
         }
     }
 }

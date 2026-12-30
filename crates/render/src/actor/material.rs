@@ -50,7 +50,7 @@ pub(crate) fn solid_faces(
 ) -> Option<u32> {
     use assets::{EntityRenderMaterial, EntityRenderMaterialState as State};
     use render_api::render_state::CompareFunction as Compare;
-    // Culling follows the raster state, and the vertex stage applies overlay suppression.
+    // Culling follows the raster state, and both shaders respect overlay suppression.
     let shading =
         word & !(State::CULL | State::DISABLE_OVERLAY | render_model::LEGACY_COMBAT_MATERIAL_FLAG);
     let alpha_tested = EntityRenderMaterial::Default as u32 | State::AUTHORED | State::ALPHA_TEST;

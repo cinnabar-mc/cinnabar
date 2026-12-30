@@ -28,6 +28,7 @@ use inventory::inventory_ledger::InventoryTarget;
 /// First UI inventory slot of the personal 2x2 and the workbench 3x3 grids.
 const PERSONAL_CRAFT_SLOT: u8 = 28;
 const WORKBENCH_CRAFT_SLOT: u8 = 32;
+mod bindings;
 mod cells;
 mod held_stack;
 #[cfg(test)]
@@ -41,7 +42,7 @@ mod storage_radio;
 use held_stack::{controller_cursor, held_stack};
 
 /// Which screen the engine drew, for mapping its cells back to ledger targets.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenLayout {
     /// The survival inventory (and the creative one); `book` shows the recipe book.
     Personal {
@@ -78,6 +79,11 @@ impl ScreenLayout {
     /// equal GUI px).
     pub fn hit(self, frame: &EngineFrame, gui: [f32; 2]) -> Option<InventoryCellHit> {
         let region = hit_test(&frame.hits, [f64::from(gui[0]), f64::from(gui[1])])?;
+        self.region_hit(region)
+    }
+
+    /// Resolves a region already verified by the frame's hit test.
+    fn region_hit(self, region: &json_ui::HitRegion) -> Option<InventoryCellHit> {
         if !matches!(self, ScreenLayout::Book) && region.pressed.as_deref() == Some(CLOSE_BUTTON) {
             return Some(InventoryCellHit::Widget(Widget::Close));
         }
@@ -142,6 +148,13 @@ pub fn player_cell(collection: &str, index: usize) -> Option<InventoryCellHit> {
 /// The container screens' retained layout and recipe rows, carried across builds.
 #[derive(Default)]
 pub struct ContainerScreen {
+    /// Whether to suppress the hover text, a pack's bound text included, leaving the pointer and
+    /// held stack intact. None while it names a control rather than an item.
+    pub hide_item_tooltip: Option<bool>,
+    /// The last successful paint's item tooltip before suppression.
+    pub item_tooltip: ui::mod_hud::ElementState,
+    /// What `hide_item_tooltip` was when the retained paint, which may hold bound text, ran.
+    painted_hide: Option<bool>,
     /// The last container screen's layout, other than the personal inventory.
     cache: Option<ScreenCache>,
     /// The personal inventory's layout, kept apart so other containers never evict it and opening
@@ -158,6 +171,9 @@ pub struct ContainerScreen {
     failed: pack_fallback::FailedScreens,
     /// Screens resolved from the catalog, for cache tests.
     resolves: usize,
+    bindings: bindings::Projection,
+    paint: bindings::Paint,
+    pending_feedback: bool,
     /// Immutable creative rows reused across hover and scroll frames.
     book: Option<recipe_book::BookCache>,
     furnace: Option<furnace_book::FurnaceBookCache>,
@@ -179,11 +195,18 @@ pub struct ContainerInput<'a> {
     pub tooltip: Option<&'a str>,
     /// The scene's animation clocks.
     pub clocks: &'a BTreeMap<String, f64>,
+    /// Caller renderers whose pixels or side effects cannot be replayed.
+    pub dynamic_renderer: fn(&str) -> bool,
     /// Icons `#item_id_aux` renderers name, from [`container_data::id_aux_icons`].
     pub id_aux: &'a [(i64, IconRef)],
 }
 
 impl ContainerScreen {
+    /// Animation state of the last visible paint.
+    pub fn retained_paint(&self) -> Option<&ui_engine::engine::RetainedPaint> {
+        (!self.pending_feedback).then_some(&self.paint.retained)
+    }
+
     /// Shares container data and layout preparation between prewarming and visible painting. A
     /// failed paint leaves `frame` as it was.
     fn render(
@@ -204,6 +227,7 @@ impl ContainerScreen {
             tooltip,
             clocks,
             id_aux,
+            dynamic_renderer,
         } = input;
         let (reference, _) = layout.screen();
         let mut context = engine
@@ -236,18 +260,16 @@ impl ContainerScreen {
             ScreenLayout::Book => context = book_screen::context(context),
             _ => context = recipe_book::context(context),
         }
-        let mut icons = Vec::new();
-        let mut data = screen_data(
+        let mut data = self.bindings.project(
             source,
             items,
-            layout,
-            title,
-            &mut icons,
+            input,
+            frame.language,
             (&mut self.book, &mut self.furnace),
         );
         let screen = source.screen();
-        if let Some(frame) = previous {
-            storage_radio::select(&mut data, &frame.hits, screen.storage_radios);
+        if let Some(frame) = previous.filter(|_| !screen.storage_radios.is_empty()) {
+            storage_radio::select(Arc::make_mut(&mut data), &frame.hits, screen.storage_radios);
         }
         let view = ViewState {
             hovered: previous
@@ -274,25 +296,45 @@ impl ContainerScreen {
             ..ViewState::default()
         };
         if let Some(resources) = prepare {
-            self.start_preparing(engine, context, data, view, frame, resources);
+            self.start_preparing(
+                engine,
+                context,
+                Arc::unwrap_or_clone(data),
+                view,
+                frame,
+                resources,
+            );
             return Ok(None);
         }
+        let icons = &mut self.bindings.icons;
+        let base_icons = icons.len();
         let mut overlay = held_stack(
             source.player().inventory.ledger().cursor_stack(),
             items.cursor_icon,
             items.cursor_durability,
             pointer,
-            &mut icons,
+            icons,
         );
         overlay.extend(pointer.filter(|_| controller).map(controller_cursor));
         // The search box, anvil name box or book field draws its caret or selection.
         let edit = screen
             .search_caret
             .or(screen.anvil_caret)
+            .or(screen.cartography_caret)
             .or(screen.book.as_ref().and_then(|book| book.caret))
             .as_ref()
             .map(crate::menu_caret::feedback);
+        let bounds = ui_engine::engine::PaintBounds::default();
+        let hide = self.hide_item_tooltip;
+        let select = |_, node: &json_ui::DrawNode| {
+            matches!(&node.draw, json_ui::Draw::Custom { renderer, .. } if renderer == ui_engine::engine::tooltip::RENDERER)
+                .then_some((0, hide?))
+        };
         let art = ScreenArt {
+            select_paint: Some(ui_engine::engine::PaintSelection {
+                bounds: std::slice::from_ref(&bounds),
+                select: &select,
+            }),
             view: Some(&view),
             tooltip,
             pointer,
@@ -301,10 +343,7 @@ impl ContainerScreen {
             edit,
             ..ScreenArt::default()
         };
-        let mut item_renderer = ItemRenderer {
-            icons: &icons,
-            id_aux,
-        };
+        let mut item_renderer = ItemRenderer { icons, id_aux };
         let rollback = (frame.nodes.len(), *frame.next);
         let text = (frame.metrics.scale.get(), frame.language);
         let caller = std::mem::take(&mut frame.renderers);
@@ -318,6 +357,8 @@ impl ContainerScreen {
             cache.as_ref().map(|cached| Arc::as_ptr(&cached.resolved))
         };
         let before = resolved(cache);
+
+        let paints = self.paint.retained.paints;
         let baseline = engine.base_catalog();
         let drawn = {
             let mut renderers: Vec<&mut dyn CustomRenderer> = Vec::with_capacity(caller.len() + 1);
@@ -326,14 +367,39 @@ impl ContainerScreen {
                 renderers.push(&mut **renderer);
             }
             let mut paint_frame = frame.with_renderers(&mut renderers);
+            let now = paint_frame.now;
             let draw = |env: &json_ui::LayoutEnv<'_>, root| {
                 ScreenCache::render(
                     cache, catalog, baseline, reference, &context, &data, &view, root, env, text,
-                )
+                )?;
+                let animator = &mut engine.animator();
+                cache.as_mut()?.animate(env, animator, now, Some(clocks))
             };
-            engine.draw(art, &mut paint_frame, draw)
+            let reusable = self.painted_hide == hide
+                && self
+                    .paint
+                    .matches(&icons[..base_icons], id_aux, dynamic_renderer);
+            engine.draw_retained(
+                &mut self.paint.retained,
+                reusable,
+                art,
+                &mut paint_frame,
+                draw,
+            )
         };
         frame.renderers = caller;
+        icons.truncate(base_icons);
+        let repainted = self.paint.retained.paints != paints;
+        // A replayed paint draws hover text again only under the host's text or an overlay.
+        if repainted || tooltip.is_some() || !overlay.is_empty() {
+            let px = frame.metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+            self.item_tooltip = ui::mod_hud::ElementState::from_paint(bounds.get(), px);
+            self.painted_hide = hide;
+        }
+        if repainted {
+            self.paint
+                .remember(cache.as_ref(), icons, id_aux, dynamic_renderer);
+        }
         if resolved(cache) != before {
             self.resolves += 1;
         }
@@ -341,6 +407,8 @@ impl ContainerScreen {
             frame.nodes.truncate(rollback.0);
             *frame.next = rollback.1;
         } else if let Some(cached) = cache {
+            self.pending_feedback =
+                cached.data.is_none() || cached.binding.has_pending_visibility();
             cached.live = true;
         }
         drawn
@@ -406,8 +474,10 @@ struct ScreenCache {
     data: Option<Arc<DataSource>>,
     /// The bound tree while no layout holds it, so a relayout never clones it.
     tree: Option<json_ui::ResolvedControl>,
-    /// The tree's measurements at the laid root size, reused while scrolling.
+    /// The tree's measurements under `measured`, reused while scrolling.
     measures: json_ui::MeasureCache,
+    /// Outlives `laid`, which data and texture changes drop.
+    measured: Option<json_ui::LayoutCacheKey>,
     laid: Option<(ViewState, json_ui::LayoutCacheKey, Arc<json_ui::FormRender>)>,
     /// The open screen's live bindings across data refreshes.
     binding: json_ui::BindState,
@@ -422,6 +492,8 @@ struct ScreenCache {
     layouts: usize,
     /// Controls those layouts placed rather than spliced, for cache tests.
     placed: usize,
+    /// Animated lengths ignored so far because they were not finite numbers.
+    non_finite: u64,
 }
 
 impl ScreenCache {
@@ -441,17 +513,53 @@ impl ScreenCache {
         ))
     }
 
-    /// Releases texture-dependent measurements and layout while retaining the live bound tree.
+    /// Releases texture-dependent measurements and layout while retaining the live bound tree
+    /// and its text measurements.
     fn invalidate_textures(&mut self) {
-        if let Some((_, _, render)) = self.laid.take()
-            && self.tree.is_none()
-        {
-            self.tree = Some(
-                Arc::try_unwrap(render)
-                    .map_or_else(|shared| shared.bound.clone(), |render| render.bound),
+        self.tree = self.bound_tree();
+        if let Some(tree) = &self.tree {
+            self.measures.forget_textures(tree);
+        }
+    }
+
+    /// The screen just rendered under `env`, with its size and offset animations applied to layout
+    /// at `now`. It lays out once more only when one changed a length.
+    fn animate(
+        &mut self,
+        env: &json_ui::LayoutEnv,
+        animator: &mut json_ui::Animator,
+        now: f64,
+        clocks: Option<&std::collections::BTreeMap<String, f64>>,
+    ) -> Option<Arc<json_ui::FormRender>> {
+        let skipped = self.non_finite;
+        let changed =
+            self.measures
+                .sample_animations(animator, now, clocks, env, &mut self.non_finite);
+        if skipped == 0 && self.non_finite > 0 {
+            tracing::warn!(
+                target: "json_ui",
+                reference = self.reference,
+                "screen animation reached a length that is not finite; keeping the last one"
             );
         }
-        self.measures = json_ui::MeasureCache::default();
+        if changed {
+            let (view, layout, _) = self.laid.as_ref()?;
+            let (view, layout) = (view.clone(), *layout);
+            let tree = self.bound_tree()?;
+            let render =
+                json_ui::render_bound_gated(tree, layout.root(), env, &view, &mut self.measures);
+            self.placed += self.measures.placed();
+            // Cells and scroll state an animation newly shows bind next frame.
+            let grid_moved = self.binding.show_grid_cells(&render.report);
+            let scrolled =
+                self.binding.publish_scrolls(&render.report) && self.binding.observes_scroll();
+            if grid_moved || scrolled {
+                self.data = None;
+            }
+            self.layouts += 1;
+            self.laid = Some((view, layout, Arc::new(render)));
+        }
+        self.laid.as_ref().map(|(_, _, render)| Arc::clone(render))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -487,6 +595,7 @@ impl ScreenCache {
                 data: None,
                 tree: None,
                 measures: json_ui::MeasureCache::default(),
+                measured: None,
                 laid: None,
                 binding: recipe_book::screen_binding(virtualize_recipe_book),
                 live: false,
@@ -495,15 +604,13 @@ impl ScreenCache {
                 language: text.1,
                 layouts: 0,
                 placed: 0,
+                non_finite: 0,
             });
         }
         let cached = cache.as_mut()?;
         let layout = json_ui::LayoutCacheKey::new(root, text.0, env);
         let text_changed = cached.language != text.1;
-        let layout_changed = cached
-            .laid
-            .as_ref()
-            .is_some_and(|(_, previous, _)| *previous != layout);
+        let layout_changed = cached.measured.replace(layout) != Some(layout);
         if text_changed {
             cached.language = text.1;
         }
@@ -615,9 +722,13 @@ pub(crate) fn hover_text(
         "§f"
     };
     let mut text = format!("{italic}{color}{}§r", name.as_deref().unwrap_or_default());
-    for line in display.lore {
+    for line in display.lore.iter() {
+        // A label lays out no more than this, so later lines could never show.
+        if text.len() >= ui::UiLimits::MAX_LAYOUT_TEXT_BYTES {
+            break;
+        }
         text.push_str("\n§5§o");
-        text.push_str(&line);
+        text.push_str(line);
     }
     text.push_str("§r§r");
     text
@@ -631,6 +742,16 @@ struct Cells<'a> {
 }
 
 impl Cells<'_> {
+    /// Empty cells reserve their index so later slots keep the same bindings.
+    fn reserve_icon(&mut self, icon: Option<IconRef>) {
+        self.icons.push(icon.unwrap_or(IconRef {
+            color_mask: None,
+            page: 0,
+            uv: [0; 4],
+            glint: false,
+        }));
+    }
+
     fn cell(
         &mut self,
         stack: Option<&NetworkItemStack>,
@@ -638,13 +759,7 @@ impl Cells<'_> {
         durability: Option<f32>,
     ) -> CollectionItem {
         let index = self.icons.len();
-        // Empty cells reserve an entry but never address it: their binding is Null.
-        self.icons.push(icon.unwrap_or(IconRef {
-            color_mask: None,
-            page: 0,
-            uv: [0; 4],
-            glint: false,
-        }));
+        self.reserve_icon(icon);
         let mut item =
             CollectionItem::default().with("#item_renderer_data", Scalar::Json(Value::Null));
         if stack.is_some() && icon.is_some() {
@@ -701,32 +816,39 @@ pub fn player_rows(
     frame: &ContainerFrame<'_>,
     icons: &mut Vec<IconRef>,
 ) -> [Vec<CollectionItem>; 2] {
-    let ledger = player_runtime.inventory.ledger();
     let mut cells = Cells {
         names: frame.item_names,
-        facts: ledger.item_facts(),
+        facts: player_runtime.inventory.ledger().item_facts(),
         icons,
     };
-    let player_icon = |index: usize| frame.inventory_icons.get(index).copied().flatten();
-    let inventory = (9..36)
-        .map(|index| {
-            cells.cell(
-                ledger.displayed_stack(index as u8),
-                player_icon(index),
-                frame.player_durability[index],
-            )
-        })
-        .collect();
-    let hotbar = (0..9)
-        .map(|index| {
-            cells.cell(
-                ledger.displayed_stack(index as u8),
-                player_icon(index),
-                frame.hotbar_durability[index],
-            )
-        })
-        .collect();
-    [inventory, hotbar]
+    player_slots(player_runtime, frame, |stack, icon, bar| {
+        cells.cell(stack, icon, bar)
+    })
+}
+
+/// The main and hotbar rows in their stable icon-table order.
+fn player_slots<T>(
+    player: &player_state::PlayerState,
+    frame: &ContainerFrame<'_>,
+    mut make: impl FnMut(Option<&NetworkItemStack>, Option<IconRef>, Option<f32>) -> T,
+) -> [Vec<T>; 2] {
+    let ledger = player.inventory.ledger();
+    [9..36, 0..9].map(|range| {
+        range
+            .map(|index| {
+                let bar = if index < 9 {
+                    frame.hotbar_durability[index]
+                } else {
+                    frame.player_durability[index]
+                };
+                make(
+                    ledger.displayed_stack(index as u8),
+                    frame.inventory_icons[index],
+                    bar,
+                )
+            })
+            .collect()
+    })
 }
 
 /// The bindings `layout` reads; icons the cells name append to `icons`.
@@ -741,116 +863,7 @@ pub fn screen_data(
         &mut Option<furnace_book::FurnaceBookCache>,
     ),
 ) -> DataSource {
-    let (book_cache, furnace_cache) = caches;
-    let player_runtime = source.player();
-    let ledger = player_runtime.inventory.ledger();
-    let mut data = DataSource::new();
-    // Bindings the controller does not answer read as false, as in vanilla.
-    data.set_strict(true);
-    // The survival defaults go first, so the recipe book's layout globals override them.
-    survival_globals(&mut data, title);
-    // The recipe book's icons go first: its rows name icons by table index, so behind the
-    // inventory's icons a moved item would shift every row and rebind the whole book.
-    if let ScreenLayout::Personal { book } | ScreenLayout::Workbench { book } = layout {
-        recipe_book::book_data(source, &mut data, frame, icons, book, book_cache);
-    }
-    let [inventory, hotbar] = player_rows(player_runtime, frame, icons);
-    data.set_collection("inventory_items", inventory);
-    data.set_collection("hotbar_items", hotbar);
-    let mut cells = Cells {
-        names: frame.item_names,
-        facts: ledger.item_facts(),
-        icons,
-    };
-    match layout {
-        ScreenLayout::Personal { .. } | ScreenLayout::Workbench { .. } => {
-            let width = if matches!(layout, ScreenLayout::Workbench { .. }) {
-                3
-            } else {
-                2
-            };
-            let first = layout.craft_slot();
-            let icon = |index: usize| frame.crafting.icons.get(index).copied().flatten();
-            let grid = (0..width * width)
-                .map(|index| {
-                    let slot = first + index as u8;
-                    match ledger.target_stack(InventoryTarget::Craft(slot)) {
-                        Some(stack) => {
-                            let bar = frame
-                                .ui_durability
-                                .get(usize::from(slot))
-                                .copied()
-                                .flatten();
-                            cells.cell(Some(stack), icon(index), bar)
-                        }
-                        None => match ledger.crafting_ghost_stack(slot) {
-                            Some(ghost) => ghost_cell(cells.cell(Some(ghost), icon(index), None)),
-                            None => cells.cell(None, icon(index), None),
-                        },
-                    }
-                })
-                .collect();
-            data.set_collection("crafting_input_items", grid);
-            let output = match frame.crafting.output.as_ref() {
-                // An unfilled recipe-book selection shows its result as a ghost too.
-                Some((icon, stack)) if frame.crafting.output_is_ghost => {
-                    ghost_cell(cells.cell(Some(stack), *icon, None))
-                }
-                Some((icon, stack)) => cells.cell(Some(stack), *icon, None),
-                None => cells.cell(None, None, None),
-            };
-            data.set_collection("crafting_output_items", vec![output]);
-            let armor = (0..4u8)
-                .map(|slot| {
-                    let stack = ledger.target_stack(InventoryTarget::Armor(slot));
-                    cells
-                        .cell(
-                            stack,
-                            frame.armor_icons[usize::from(slot)],
-                            frame.armor_durability[usize::from(slot)],
-                        )
-                        .with("#empty_armor_image_visible", Scalar::Bool(stack.is_none()))
-                })
-                .collect();
-            data.set_collection("armor_items", armor);
-            let offhand = ledger.target_stack(InventoryTarget::Offhand);
-            let offhand = cells
-                .cell(offhand, frame.offhand_icon, frame.offhand_durability)
-                .with(
-                    "#empty_offhand_image_visible",
-                    Scalar::Bool(offhand.is_none()),
-                );
-            data.set_collection("offhand_items", vec![offhand]);
-        }
-        ScreenLayout::Station(kind) => {
-            if furnace_book::active(player_runtime) {
-                furnace_book::data(source, frame, &mut data, cells.icons, furnace_cache);
-            }
-            for (collection, addressed) in kind.collections {
-                let shown =
-                    container_data::collection_len(player_runtime, collection, addressed.len());
-                let items = addressed[..shown]
-                    .iter()
-                    .map(|cell| {
-                        let (stack, icon, durability) = station_cell(player_runtime, frame, *cell);
-                        let item = cells.cell(stack, icon, durability);
-                        container_data::decorate(source, collection, stack.is_none(), item)
-                    })
-                    .collect();
-                data.set_collection(*collection, items);
-            }
-            if let Some(window) = ledger.window_kind() {
-                container_data::station_globals(source, &mut data, window);
-                container_data::station_controls(source, &mut data, frame, window);
-            }
-        }
-        ScreenLayout::Book => {
-            if let Some(book) = &source.screen().book {
-                book_screen::book_data(&mut data, book);
-            }
-        }
-    }
-    data
+    bindings::Rows::default().build(source, frame, layout, title, icons, caches)
 }
 
 #[cfg(test)]
@@ -893,7 +906,7 @@ fn station_cell<'a>(
         Cell::Output => {
             if matches!(
                 ledger.window_kind(),
-                Some(protocol::WindowKind::Trade { .. })
+                Some(protocol::WindowKind::Trade { .. } | protocol::WindowKind::Cartography)
             ) {
                 return frame.recipe_output.map_or((None, None, None), |output| {
                     (Some(&output.stack), output.icon, output.durability)

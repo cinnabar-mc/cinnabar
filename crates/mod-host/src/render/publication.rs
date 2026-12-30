@@ -75,7 +75,9 @@ mod tests {
             render.masks.select(mask, &[target]).unwrap();
         }
         render.commit_retained();
-        let transaction = render.transaction();
+        let mut transaction = render.transaction();
+        transaction.begin_callback();
+        assert!(Arc::ptr_eq(&transaction.masks.0, &render.masks.0));
         assert_eq!(render.entity_keys().collect::<Vec<_>>(), [actor.into()]);
         render.masks.publish_targets(&[]);
         assert_eq!(render.entity_keys().collect::<Vec<_>>(), [actor.into()]);
@@ -88,6 +90,30 @@ mod tests {
                 .iter()
                 .all(|mask| mask.entities.is_empty())
         );
+    }
+
+    #[test]
+    fn discarded_mask_writes_detach_and_never_recycle_handles() {
+        use mod_api::drawing::{DrawingPermissions, DrawingSession, MaskDepth};
+        let mut native = RenderState::new();
+        native.masks.bind(DrawingSession {
+            connection: 7,
+            permissions: DrawingPermissions::ALL,
+            ..Default::default()
+        });
+        let mut failed = native.transaction();
+        let abandoned = failed.masks.create(MaskDepth::Test).unwrap();
+        assert!(!Arc::ptr_eq(&failed.masks.0, &native.masks.0));
+        drop(failed);
+        native.commit_retained();
+        assert!(native.output().masks.is_empty());
+        let mut guest = native.transaction();
+        let accepted = guest.masks.create(MaskDepth::Test).unwrap();
+        assert_ne!(accepted, abandoned);
+        native.accept(guest);
+        assert_eq!(native.output().masks.len(), 1);
+        assert!(native.masks.bindings(&[accepted]).is_ok());
+        assert!(native.masks.bindings(&[abandoned]).is_err());
     }
 
     #[test]

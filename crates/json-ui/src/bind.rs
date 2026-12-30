@@ -17,6 +17,7 @@ mod declarations;
 mod derive;
 pub(crate) mod feed;
 mod grid;
+mod hud_inputs;
 mod native;
 mod output;
 mod pages;
@@ -61,7 +62,7 @@ pub trait ControlLibrary {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> BTreeMap<String, Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<ResolvedControl> {
         let _ = (key, vars);
         self.resolve(reference)
@@ -73,7 +74,7 @@ pub trait ControlLibrary {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> BTreeMap<String, Value>,
+        vars: &dyn Fn() -> crate::FactoryVars,
     ) -> Option<Arc<ResolvedControl>> {
         self.resolve_with(reference, key, vars).map(Arc::new)
     }
@@ -181,9 +182,7 @@ fn bind_with(
     state.views_run = 0;
     state.expire_grid_cells(data);
     let mut changes = match &state.data {
-        Some(previous) if incremental && !truncated && data.components.is_empty() => {
-            reuse::changes(previous, data)
-        }
+        Some(previous) if incremental && !truncated => reuse::changes(previous, data),
         _ => None,
     };
     for grid in std::mem::take(&mut state.moved_windows) {
@@ -233,6 +232,24 @@ fn bind_with(
 /// The collection a `collection_details` binding names, for hit regions.
 pub(crate) const COLLECTION_NAME_KEY: &str = "#collection_name";
 
+/// The row attached to a child, or none when it inherits its enclosing cursor.
+fn attached_index(src: &Src, grid: bool) -> Option<i64> {
+    if src.prop("ignoreCollectionItem").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let index = src
+        .prop("collection_index")
+        .and_then(Value::as_i64)
+        .map(|index| index as i32 as i64)
+        .filter(|index| *index != -1);
+    let index = match (index, grid) {
+        (Some(index), _) => index,
+        (None, true) => return None,
+        (None, false) => -1,
+    };
+    Some(index)
+}
+
 /// The collection cursors and inherited bags a control is created under.
 #[derive(Clone, Debug)]
 struct Scope {
@@ -246,6 +263,8 @@ struct Scope {
     display_text: Option<Arc<str>>,
     /// The parent's `property_bag_for_children`.
     for_children: Arc<Bag>,
+    child_inputs: Option<Arc<BTreeMap<String, u8>>>,
+    factory_text: Option<Arc<hud_inputs::Inputs>>,
     /// The parent's layout-key hash.
     parent_key: u64,
     /// The nearest retained ancestor's key hash.
@@ -271,6 +290,8 @@ impl Default for Scope {
             values: Arc::default(),
             display_text: None,
             for_children: Arc::default(),
+            child_inputs: None,
+            factory_text: None,
             parent_key: state::KEY_ROOT,
             retained_parent: state::KEY_ROOT,
             retained_incarnation: None,
@@ -438,7 +459,7 @@ impl<'a> Binder<'a> {
         let mut scope = scope.clone();
         let selection = self.attach_item(&src, &mut scope);
         let control = src.get();
-        if !self.data.components.is_empty() {
+        if self.data.track_components || !self.data.components.is_empty() {
             scope.layout_key = crate::layout::instance_key(
                 &scope.layout_key,
                 src.name(),
@@ -458,6 +479,7 @@ impl<'a> Binder<'a> {
             memory.custom_instance = Some(state::new_custom_instance());
         }
         let mut own = if created {
+            memory.seed_inputs(control, &scope);
             let mut own = declaration.bags.own(&scope.for_children);
             for (name, value) in scope.values.iter() {
                 own.entry(name.clone()).or_insert_with(|| value.clone());
@@ -471,6 +493,9 @@ impl<'a> Binder<'a> {
         };
         memory.creation_inputs = Arc::clone(&scope.values);
         if let Some(values) = self.data.controls.get(src.name()) {
+            memory
+                .hud_inputs
+                .retain(|name, _| !values.contains_key(name));
             own.extend(
                 values
                     .iter()
@@ -478,10 +503,21 @@ impl<'a> Binder<'a> {
             );
         }
         // Component bag writes stand until a binding the screen answers replaces them.
-        crate::component::write_bag(control, &self.data.components, &scope.layout_key, &mut own);
+        crate::component::write_bag(
+            control,
+            &self.data.components,
+            &scope.layout_key,
+            &mut own,
+            |name| {
+                memory.hud_inputs.remove(name);
+            },
+        );
         let published = self.state.published.remove(&key);
         let had_published = published.is_some();
         if let Some(published) = published {
+            memory
+                .hud_inputs
+                .retain(|name, _| !published.contains_key(name));
             own.extend(published);
         }
         let mut native = Native {
@@ -524,7 +560,8 @@ impl<'a> Binder<'a> {
             .any(|name| native.props.contains_key(*name))
             .then(|| src.clone());
         let src = native_grid(src, &native);
-        let track = reuse::Track::built(reads, declaration.observes_scroll, origin, prior);
+        let mut track = reuse::Track::built(reads, declaration.observes_scroll, origin, prior);
+        track.repeat = repeat;
         let control = src.get();
         if let Some(capacity) = grid_capacity(&src) {
             own.insert("#grid_number_size".to_owned(), Scalar::Int(capacity as i64));
@@ -550,6 +587,7 @@ impl<'a> Binder<'a> {
             child_scope.retained_incarnation = child_scope.incarnation;
         }
         child_scope.for_children = for_children;
+        child_scope.inherit_inputs(control);
         child_scope.parent_collection =
             collection_name(control).map(|name| (name.to_owned(), control.is_grid()));
         let builds = child_scope.shows_contents(&src, &native);
@@ -592,26 +630,11 @@ impl<'a> Binder<'a> {
         key
     }
 
-    /// `UIControlFactory`'s collection item: a child of a collection panel is
-    /// an item at its `collection_index`, `-1` without one. A grid's cell is
-    /// its grid item and keeps the enclosing index without one.
-    /// Enters the collection item `src` is, if any; returns the item-scoped list key that could
-    /// replace the shared list, which the item's reads must track.
+    /// Enters the item and returns the list key to watch for overrides of the shared list.
+    /// Without a `collection_index`, panel children use `-1` and grid cells keep the enclosing index.
     fn attach_item(&self, src: &Src, scope: &mut Scope) -> Option<String> {
         let (collection, grid) = scope.parent_collection.take()?;
-        if src.prop("ignoreCollectionItem").and_then(Value::as_bool) == Some(true) {
-            return None;
-        }
-        let index = src
-            .prop("collection_index")
-            .and_then(Value::as_i64)
-            .map(|index| index as i32 as i64)
-            .filter(|index| *index != -1);
-        let index = match (index, grid) {
-            (Some(index), _) => index,
-            (None, true) => return None,
-            (None, false) => -1,
-        };
+        let index = attached_index(src, grid)?;
         // A factory or grid instance already entered its own list; a collection panel's child inside a
         // factory item reads that item's own list when one is registered, else the shared one.
         let entered = scope
@@ -715,12 +738,11 @@ impl<'a> Binder<'a> {
         let mut nodes = Vec::with_capacity(control.children.len().min(self.remaining_nodes()));
         let mut created = Vec::new();
         let mut siblings = crate::layout::SiblingKeys::default();
-        for index in 0..control.children.len() {
+        for (index, authored) in control.children.iter().enumerate() {
             if !self.can_create() {
                 break;
             }
             let child = src.child(index);
-            let authored = &control.children[index];
             let cell = columns.and_then(|columns| grid_cell_index(authored, columns));
             let repeat = siblings.repeat(
                 &authored.name,
@@ -749,7 +771,9 @@ impl<'a> Binder<'a> {
         if let Some(resolved) = self.resolved.get(reference) {
             return resolved.clone();
         }
-        let resolved = self.lib.resolve_shared(reference, "", &BTreeMap::new);
+        let resolved = self
+            .lib
+            .resolve_shared(reference, "", &crate::FactoryVars::default);
         self.resolved.insert(reference.clone(), resolved.clone());
         resolved
     }
@@ -781,6 +805,15 @@ impl<'a> Binder<'a> {
         let fresh = fresh || expanded;
         for child in &mut node.children {
             expanded |= self.expand_deferred(child, fresh);
+        }
+        // An edit box reads its named label even through a hidden panel.
+        let control = node.src.get();
+        if control.control_type.as_deref() == Some("edit_box")
+            && let Some(name) = crate::widgets::prop_str(control, "text_control")
+        {
+            for child in &mut node.children {
+                expanded |= self.expand_named(child, name, &|| true, false);
+            }
         }
         node.track.dirty |= expanded;
         expanded
@@ -826,56 +859,6 @@ impl<'a> Binder<'a> {
         }
         name.to_owned()
     }
-
-    /// Keep the tree for the next refresh, and the memory of dropped controls
-    /// inside subtrees still hidden.
-    fn retain(&mut self, node: Node) {
-        self.state.rebuilt_total = self
-            .state
-            .rebuilt_total
-            .saturating_add(self.state.built.len());
-        self.state.generation += 1;
-        let generation = self.state.generation;
-        let mut leftover = std::mem::take(&mut self.state.controls);
-        for (_, dropped) in self.pool.drain() {
-            reuse::dormant(dropped, generation, &mut leftover);
-        }
-        if !leftover.is_empty() {
-            let mut built: state::KeyMap<_> = leftover
-                .values()
-                .map(|memory| (memory.parent, None))
-                .collect();
-            reuse::live(&node, &mut built);
-            // A control not built this refresh stays only under a still-hidden one.
-            let kept: Vec<u64> = leftover
-                .iter()
-                .filter(|(_, memory)| {
-                    let mut parent = memory.parent;
-                    let mut expected = memory.parent_incarnation;
-                    for _ in 0..MAX_KEEP_DEPTH {
-                        if let Some(&Some((deferred, incarnation))) = built.get(&parent) {
-                            return deferred && incarnation == expected;
-                        }
-                        match leftover.get(&parent) {
-                            Some(above) if above.incarnation == expected => {
-                                parent = above.parent;
-                                expected = above.parent_incarnation;
-                            }
-                            _ => return false,
-                        }
-                    }
-                    false
-                })
-                .map(|(key, _)| *key)
-                .collect();
-            for key in kept {
-                if let Some(memory) = leftover.remove(&key) {
-                    self.state.controls.insert(key, memory);
-                }
-            }
-        }
-        self.state.tree = Some(Box::new(node));
-    }
 }
 
 /// The key same-named siblings under `parent` share.
@@ -919,9 +902,6 @@ fn bake_output(node: &Node, components: &crate::component::Components) -> crate:
     feed::display_label(node, &mut properties);
     properties.into()
 }
-
-/// Ancestors a hidden control's memory is traced through.
-const MAX_KEEP_DEPTH: usize = 256;
 
 /// A grid's bound dimensions and item cap as the literals its expansion reads.
 fn native_grid(src: Src, native: &Native) -> Src {

@@ -18,9 +18,6 @@ use ui_screens::recipe_book::BookEntry;
 
 type Outcome = Result<i32, InventoryGestureError>;
 
-/// The cartography table's map input slot.
-const CARTOGRAPHY_INPUT_SLOT: u8 = 12;
-
 /// The held stack and target stack a click starts from.
 struct PlaceSnapshot {
     target: InventoryTarget,
@@ -58,11 +55,7 @@ pub(super) const fn gesture_target(hit: InventoryCellHit) -> Option<InventoryTar
     })
 }
 
-/// What the engine-drawn recipe book lists on the current tab: the creative
-/// catalog in creative (a group of several items with a name and a known icon
-/// folds into its head until expanded; search lists flat), else the craftable
-/// recipes whose output the catalog files under that tab (every one without a
-/// catalog), or matching the search.
+/// Lists the current tab's creative items or survival recipes in display and hit order.
 pub fn recipe_book_entries<'a>(
     player_runtime: &'a player_state::PlayerState,
     runtime: &UiRuntime,
@@ -194,7 +187,7 @@ impl UiRuntime {
                 if ui_screens::furnace_book::active(player_runtime) {
                     return None;
                 }
-                match recipe_book_entries(player_runtime, self).get(usize::from(index))? {
+                match recipe_book_entries(player_runtime, self).get(index)? {
                     BookEntry::Creative { item, .. } => Some(item.creative_network_id),
                     BookEntry::Group { index, group, .. } => self
                         .inventory_ledger(player_runtime)
@@ -663,9 +656,20 @@ impl UiRuntime {
                 self.inventory_ledger_mut(player_runtime)
                     .begin_screen_output_into(&ScreenCraft::Loom { pattern }, sink)
             }
-            Some(
-                kind @ (WindowKind::Stonecutter | WindowKind::Smithing | WindowKind::Cartography),
-            ) => {
+            Some(WindowKind::Cartography) => {
+                let plan = player_runtime
+                    .inventory
+                    .named_cartography_plan(&self.screen_state().cartography_name)
+                    .ok_or(InventoryGestureError::InvalidRequest)?;
+                let craft = ScreenCraft::Cartography {
+                    recipe_network_id: plan.recipe_network_id,
+                    name: protocol::item_custom_name(&plan.output.extra_data).unwrap_or_default(),
+                    output: plan.output,
+                };
+                self.inventory_ledger_mut(player_runtime)
+                    .begin_screen_output_into(&craft, sink)
+            }
+            Some(WindowKind::Stonecutter | WindowKind::Smithing) => {
                 if let Some(output) = player_runtime.inventory.predicted_smithing_trim() {
                     let recipe_network_id = self
                         .active_screen_recipe(player_runtime)
@@ -685,23 +689,9 @@ impl UiRuntime {
                     .active_screen_recipe(player_runtime)
                     .and_then(|recipe| Some((recipe.id, recipe.output.clone()?)))
                     .ok_or(InventoryGestureError::InvalidRequest)?;
-                let craft = if kind == WindowKind::Cartography {
-                    // Without a name box, restating the map's custom name keeps it.
-                    let name = self
-                        .inventory_ledger(player_runtime)
-                        .target_stack(InventoryTarget::Craft(CARTOGRAPHY_INPUT_SLOT))
-                        .and_then(|stack| protocol::item_custom_name(&stack.extra_data))
-                        .unwrap_or_else(|| std::sync::Arc::from(""));
-                    ScreenCraft::Cartography {
-                        recipe_network_id,
-                        output,
-                        name,
-                    }
-                } else {
-                    ScreenCraft::Predicted {
-                        recipe_network_id,
-                        output,
-                    }
+                let craft = ScreenCraft::Predicted {
+                    recipe_network_id,
+                    output,
                 };
                 self.inventory_ledger_mut(player_runtime)
                     .begin_screen_output_into(&craft, sink)
@@ -803,6 +793,10 @@ impl UiRuntime {
                 self.screen_state_mut().anvil_focused = true;
                 Ok(0)
             }
+            Widget::CartographyName => {
+                self.screen_state_mut().cartography_focused = true;
+                Ok(0)
+            }
             Widget::Reader(button) => {
                 self.reader_button(player_runtime, button);
                 Ok(0)
@@ -843,11 +837,12 @@ impl UiRuntime {
                         options.filtering = !options.filtering
                     });
                 }
-                self.inventory_ledger_mut(player_runtime)
-                    .clear_recipe_selection();
                 self.change_inventory_options(player_runtime, true, |controller| {
                     controller.options.filtering = !controller.options.filtering
-                })
+                })?;
+                self.inventory_ledger_mut(player_runtime)
+                    .clear_recipe_selection();
+                Ok(0)
             }
             Widget::InventoryRightTab(tab) => self.select_inventory_right_tab(player_runtime, tab),
             Widget::StorageRadio { group, index } => {

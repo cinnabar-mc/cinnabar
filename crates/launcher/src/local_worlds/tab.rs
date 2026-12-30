@@ -25,7 +25,7 @@ world_tabs! {
     Cheats: "Cheats", true;
     ResourcePacks: "Resource packs", true;
     BehaviourPacks: "Behaviour packs", true;
-    Experiments: "Experiments", false;
+    Experiments: "Experiments", true;
 }
 
 impl Tab {

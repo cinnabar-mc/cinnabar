@@ -13,10 +13,10 @@ mod unavailable;
 
 /// Handle to the process-wide platform clipboard.
 ///
-/// Every handle shares one long-lived arboard clipboard. On X11 the copied
-/// selection is served by that clipboard object, so it must outlive each copy
+/// Every handle shares the same long-lived arboard clipboards. On X11 the copied
+/// selection is served by the clipboard object, so it must outlive each copy
 /// for other applications to paste the text when no clipboard manager runs.
-/// The application releases it during shutdown.
+/// The application releases them during shutdown.
 #[derive(Default)]
 pub struct PlatformClipboard;
 
@@ -30,13 +30,15 @@ pub enum PlatformClipboardError {
     ShuttingDown,
 }
 
-static PLATFORM_CLIPBOARD: ClipboardOwner<SystemClipboard> = ClipboardOwner::new();
+static PLATFORM_CLIPBOARD: SharedClipboard<SystemClipboard> = SharedClipboard::new();
 
 impl ChatClipboard for PlatformClipboard {
     type Error = PlatformClipboardError;
 
     fn read_text_bounded(&mut self, maximum_bytes: usize) -> Result<Option<Arc<str>>, Self::Error> {
-        PLATFORM_CLIPBOARD.read_text_bounded(maximum_bytes)
+        PLATFORM_CLIPBOARD
+            .foreground
+            .read_text_bounded(maximum_bytes)
     }
 }
 
@@ -44,16 +46,22 @@ impl PlatformClipboard {
     /// Places `text` on the platform clipboard and keeps serving it after
     /// this call returns.
     pub fn write_text(&mut self, text: String) -> Result<(), PlatformClipboardError> {
-        PLATFORM_CLIPBOARD.write_text(text)
+        PLATFORM_CLIPBOARD.foreground.write_text(text)
     }
 
-    /// Releases the retained connection on graceful exit so its destructor can
+    /// Writes on a worker without taking the foreground owner's mutex. The platform may
+    /// still serialize clipboard access, including through arboard's shared X11 selection.
+    pub fn write_text_in_background(&mut self, text: String) -> Result<(), PlatformClipboardError> {
+        PLATFORM_CLIPBOARD.background.write_text(text)
+    }
+
+    /// Releases the retained connections on graceful exit so their destructors can
     /// hand copied text to the clipboard manager, and prevents further access.
     pub fn shutdown() {
         PLATFORM_CLIPBOARD.shutdown();
     }
 
-    /// Abandons the connection on forced exit unless clipboard I/O holds its lock.
+    /// Abandons each connection on forced exit unless clipboard I/O holds its lock.
     /// Skips destruction and handoff so process termination cannot wait on them.
     pub fn shutdown_if_idle() {
         PLATFORM_CLIPBOARD.shutdown_if_idle();
@@ -82,6 +90,34 @@ impl ClipboardBackend for SystemClipboard {
 
     fn set_text(&mut self, text: String) -> Result<(), SystemClipboardError> {
         SystemClipboard::set_text(self, text)
+    }
+}
+
+/// Separate application locks for player and worker handles. The backend can share a connection.
+struct SharedClipboard<B> {
+    foreground: ClipboardOwner<B>,
+    background: ClipboardOwner<B>,
+}
+
+impl<B: ClipboardBackend> SharedClipboard<B> {
+    /// Both owners with no connection opened yet.
+    const fn new() -> Self {
+        Self {
+            foreground: ClipboardOwner::new(),
+            background: ClipboardOwner::new(),
+        }
+    }
+
+    /// Shuts both owners down, waiting for I/O in progress.
+    fn shutdown(&self) {
+        self.foreground.shutdown();
+        self.background.shutdown();
+    }
+
+    /// Forgets both connections, skipping one that is busy.
+    fn shutdown_if_idle(&self) {
+        self.foreground.shutdown_if_idle();
+        self.background.shutdown_if_idle();
     }
 }
 
@@ -343,6 +379,56 @@ mod tests {
 
         assert_eq!(DROPPED_CONNECTIONS.load(Ordering::SeqCst), 1);
         assert_eq!(served_selection(), None);
+    }
+
+    #[test]
+    fn player_copy_and_paste_do_not_take_the_background_owner_lock() {
+        let _platform = reset_platform();
+        let clipboard = Arc::new(SharedClipboard::<SelectionServingBackend>::new());
+        // A background write waiting on the platform holds its owner's lock throughout.
+        let stalled = clipboard
+            .background
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (send, receive) = std::sync::mpsc::channel();
+        let player = Arc::clone(&clipboard);
+        let thread = std::thread::spawn(move || {
+            player
+                .foreground
+                .write_text("player's copy".to_owned())
+                .expect("write succeeds");
+            let pasted = player.foreground.read_text_bounded(64);
+            send.send(pasted.expect("read succeeds")).unwrap();
+        });
+        let pasted = receive.recv_timeout(std::time::Duration::from_secs(10));
+        drop(stalled);
+        thread.join().unwrap();
+
+        assert_eq!(
+            pasted.expect("the player's clipboard is free").as_deref(),
+            Some("player's copy")
+        );
+    }
+
+    #[test]
+    fn shutdown_covers_background_writes() {
+        let _platform = reset_platform();
+        let clipboard = SharedClipboard::<SelectionServingBackend>::new();
+        clipboard
+            .background
+            .write_text("mod's copy".to_owned())
+            .expect("write succeeds");
+
+        clipboard.shutdown();
+
+        assert_eq!(DROPPED_CONNECTIONS.load(Ordering::SeqCst), 1);
+        for owner in [&clipboard.foreground, &clipboard.background] {
+            assert!(matches!(
+                owner.write_text("late copy".to_owned()),
+                Err(PlatformClipboardError::ShuttingDown)
+            ));
+        }
     }
 
     #[test]

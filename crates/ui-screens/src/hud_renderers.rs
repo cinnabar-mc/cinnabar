@@ -31,6 +31,10 @@ pub use status::{HEART_COLUMNS, HEART_ROW_PITCH, HeartPaint, HungerPaint};
 pub const CROSSHAIR_TEXTURE: &str = "textures/ui/cross_hair";
 /// The standalone crosshair's side in GUI px.
 pub const CROSSHAIR_SIDE: f32 = 16.0;
+const MOUNT_JUMP_TEXTURES: [&str; 2] = [
+    "textures/ui/horse_jump_empty",
+    "textures/ui/horse_jump_full",
+];
 pub const HUNGER_RENDERER: &str = "hunger_renderer";
 /// Vanilla's status effect column.
 pub const MOB_EFFECTS_RENDERER: &str = "mob_effects_renderer";
@@ -131,6 +135,7 @@ impl HudPaint {
         .chain(self.hunger.textures())
         .chain(self.locator.iter().flat_map(LocatorPaint::textures))
         .chain(SLOT_ART)
+        .chain(self.mount_jump.iter().flat_map(|_| MOUNT_JUMP_TEXTURES))
         .chain(self.crosshair.into_iter().flat_map(|_| {
             [
                 CROSSHAIR_TEXTURE,
@@ -234,6 +239,7 @@ impl CustomRenderer for HudRenderer<'_> {
             bounds.include(painted);
         }
         if node.renderer == CURSOR_RENDERER
+            && !node.suppressed
             && let Some(cursors) = self.cursors
         {
             let [left, top, right, bottom] = node.dest;
@@ -324,6 +330,9 @@ fn paint(
         }
         "horse_jump_renderer" => {
             if let Some((background, fill, filled)) = hud.mount_jump {
+                let [empty, full] = MOUNT_JUMP_TEXTURES;
+                let background = standalone_sprite(canvas, empty).unwrap_or(background);
+                let fill = standalone_sprite(canvas, full).unwrap_or(fill);
                 sheet(canvas, background, dest, alpha);
                 let fraction = filled.clamp(0.0, 1.0);
                 let width = (dest[2] - dest[0]) * fraction;
@@ -476,7 +485,9 @@ fn paint_sprite(
         return;
     }
     let color = alpha(color);
+    // Canvas draws missing paths as white, which would hide the regular sprite.
     let visual = preferred
+        .filter(|path| !canvas.textures().missing(path))
         .and_then(|path| canvas.sprite(path, json_ui::UvRect::full(), color, Default::default()))
         .or_else(|| canvas.sprite(texture, json_ui::UvRect::full(), color, Default::default()));
     if let Some(visual) = visual {
@@ -529,22 +540,20 @@ fn sheet(
     let _ = canvas.push(visual, bounds);
 }
 
+/// Resolves standalone pack artwork in atlas texels before clipping or blending.
+fn standalone_sprite(canvas: &Canvas<'_>, path: &str) -> Option<SheetSprite> {
+    let (page, [x, y, width, height]) = canvas.textures().sprite(path)?;
+    Some(SheetSprite {
+        page,
+        uv: [x, y, x + width, y + height].map(|value| value as u16),
+    })
+}
+
 /// Centers the pack crosshair or built-in art with the selected color blending.
 fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend: ui::UiBlendMode) {
     let role = assets::HudTextureRole::Crosshair;
     let standalone =
-        canvas
-            .textures()
-            .sprite(CROSSHAIR_TEXTURE)
-            .map(|(page, [x, y, width, height])| {
-                (
-                    SheetSprite {
-                        page,
-                        uv: [x, y, x + width, y + height].map(|value| value as u16),
-                    },
-                    CROSSHAIR_SIDE,
-                )
-            });
+        standalone_sprite(canvas, CROSSHAIR_TEXTURE).map(|sprite| (sprite, CROSSHAIR_SIDE));
     let from_icons = standalone.is_none();
     let (sprite, gui_side) = standalone
         .or_else(|| {

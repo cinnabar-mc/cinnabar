@@ -9,7 +9,6 @@ pub enum UiRuntimeError {
     StaleBlockCrackSequence { previous: u64, actual: u64 },
     InventoryQueueFull { maximum: usize },
     NonMonotonicLocalTime { previous: u64, actual: u64 },
-    NonMonotonicServerTick { previous: u64, actual: u64 },
     TimedEventRequiresLocalClock { fifo_sequence: u64 },
     ChatRejected(ChatApplyResult),
     ChatAutocomplete(ChatAutocompleteError),

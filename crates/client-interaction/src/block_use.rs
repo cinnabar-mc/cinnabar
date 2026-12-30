@@ -2,8 +2,12 @@
 use bevy::prelude::Resource;
 use client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose};
 use client_ui::ui_runtime::UiRuntime;
-use gameplay::mining::{FrozenMiningSelection, verified_selection};
+use gameplay::{
+    block_use::PickResult,
+    mining::{FrozenMiningSelection, verified_selection},
+};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
+use std::sync::{Arc, OnceLock};
 
 mod prediction_frames;
 
@@ -31,7 +35,7 @@ impl std::ops::DerefMut for BlockUseRuntime {
 }
 
 /// One frame's eye ray; vanilla builds from the picks of the frames before each tick.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FramePick {
     /// Position authority when the pick was taken; any correction or reanchor retires it.
     authority: (SessionGeneration, PositionAuthorityGeneration),
@@ -40,9 +44,33 @@ pub struct FramePick {
     pub origin: bevy::prelude::Vec3,
     pub direction: bevy::prelude::Vec3,
     pub hits: FrameHits,
+    deferred: Option<DeferredLiquid>,
 }
 
-/// Independent frame picks; None means that query was unavailable, not a clear miss.
+/// The press and held queue share the same frozen query and its first result.
+#[derive(Clone)]
+struct DeferredLiquid(Arc<dyn Fn() -> Option<PickResult> + Send + Sync>);
+
+impl std::fmt::Debug for DeferredLiquid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeferredLiquid")
+    }
+}
+
+impl PartialEq for DeferredLiquid {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl FramePick {
+    /// Resolves a liquid use against the original frame even after an item change.
+    pub fn liquid_hit(&self) -> Option<PickResult> {
+        self.hits.liquid.or_else(|| (self.deferred.as_ref()?.0)())
+    }
+}
+
+/// Eager results only. Use `FramePick::liquid_hit` for a possibly deferred liquid pick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameHits {
     /// Full float segment endpoint captured before choosing or trimming either hit.
@@ -73,6 +101,30 @@ impl BlockUseRuntime {
         authority: (SessionGeneration, PositionAuthorityGeneration),
         hits: FrameHits,
     ) {
+        self.retain(origin, authority, hits, None);
+    }
+
+    /// Keeps the alternate query alive only as long as its frame can still be used.
+    pub fn retain_with_deferred_liquid(
+        &mut self,
+        origin: &InteractionOriginSnapshot,
+        authority: (SessionGeneration, PositionAuthorityGeneration),
+        hits: FrameHits,
+        capture: impl Fn() -> Option<PickResult> + Send + Sync + 'static,
+    ) {
+        let result = OnceLock::new();
+        let deferred = DeferredLiquid(Arc::new(move || *result.get_or_init(&capture)));
+        self.retain(origin, authority, hits, Some(deferred));
+    }
+
+    /// Retires the previous authority before enqueuing either kind of pick.
+    fn retain(
+        &mut self,
+        origin: &InteractionOriginSnapshot,
+        authority: (SessionGeneration, PositionAuthorityGeneration),
+        hits: FrameHits,
+        deferred: Option<DeferredLiquid>,
+    ) {
         if self
             .pending_picks
             .last()
@@ -87,8 +139,9 @@ impl BlockUseRuntime {
             origin: ray.origin(),
             direction: ray.direction(),
             hits,
+            deferred,
         });
-        if let Some(pick) = self.previous_pick {
+        if let Some(pick) = self.previous_pick.clone() {
             self.pending_picks.push(pick);
         }
     }
@@ -122,6 +175,7 @@ impl BlockUseRuntime {
     /// player since it was taken.
     pub fn pick(&self, movement: &gameplay::movement::MovementTicker) -> Option<FramePick> {
         self.previous_pick
+            .clone()
             .filter(|previous| previous.authority == movement.position_authority_identity())
     }
 }

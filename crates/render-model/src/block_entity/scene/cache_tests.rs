@@ -100,8 +100,10 @@ fn reference_frame(
             revision: scene.frame.revision.wrapping_add(1),
             atlas: scene.image.clone(),
             dynamic_revision: text.revision(),
+            animated: None,
             canvases: text.canvases(),
             solid: builder.solid.into(),
+            decal: builder.decal.into(),
             overlay: builder.overlay.into(),
             crack: builder.crack.into(),
             portal: builder.portal.into(),
@@ -134,6 +136,7 @@ fn assert_matches_reference(
     let (expected, rejected) = reference_frame(scene, clock, cracks, submissions);
     let frame = scene.update(clock, cracks, submissions);
     assert_eq!(frame.solid, expected.solid);
+    assert_eq!(frame.decal, expected.decal);
     assert_eq!(frame.overlay, expected.overlay);
     assert_eq!(frame.crack, expected.crack);
     assert_eq!(frame.portal, expected.portal);
@@ -377,7 +380,7 @@ fn assert_cached_fragment_capacity(
     };
     let mut original = MeshBuilder::new(atlas.size());
     emit(&mut original);
-    let fragment = CachedSubmission::capture(&submission, [0; 5], 0, &original);
+    let fragment = CachedSubmission::capture(&submission, [0; cache::LAYER_COUNT], 0, &original);
     let emitted = layer(&mut original).len();
     assert_ne!(emitted, 0);
     let mut fitting_prefix = MeshBuilder::new(atlas.size());

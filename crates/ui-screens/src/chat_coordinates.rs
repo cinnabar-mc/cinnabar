@@ -19,6 +19,12 @@ pub struct ChatCoordinates {
 }
 
 impl ChatCoordinates {
+    /// When the current copy confirmation disappears.
+    pub fn feedback_until(&self) -> Option<u64> {
+        self.copied_at
+            .map(|at| at.saturating_add(COPIED_TOAST_MILLIS))
+    }
+
     /// Formats the selected source exactly as the native copy callbacks do.
     fn text(&self) -> Option<String> {
         if self.facing {
@@ -32,10 +38,14 @@ impl ChatCoordinates {
 }
 
 impl ChatCoordinates {
-    /// Supplies current local feet and the same verified block target used by picking.
-    pub fn set(&mut self, position: Option<[f32; 3]>, block: Option<[i32; 3]>) {
+    /// Returns whether either coordinate source changed.
+    pub fn set(&mut self, position: Option<[f32; 3]>, block: Option<[i32; 3]>) -> bool {
+        // The header formats negative zero with a minus sign.
+        let bits = |axes: [f32; 3]| axes.map(f32::to_bits);
+        let changed = self.position.map(bits) != position.map(bits) || self.block != block;
         self.position = position;
         self.block = block;
+        changed
     }
 
     /// Edits only the transient header selection; it never changes the chat draft.
@@ -127,6 +137,15 @@ pub(crate) fn action(region: &HitRegion) -> Option<ChatHit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_sources_hold_until_a_displayed_sign_or_block_changes() {
+        let mut coordinates = ChatCoordinates::default();
+        assert!(coordinates.set(Some([0.0; 3]), None));
+        assert!(!coordinates.set(Some([0.0; 3]), None));
+        assert!(coordinates.set(Some([-0.0; 3]), None));
+        assert!(coordinates.set(Some([-0.0; 3]), Some([1; 3])));
+    }
 
     #[test]
     fn native_copy_formats_and_invalid_targets_are_preserved() {

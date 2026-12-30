@@ -19,8 +19,12 @@ async fn prepared_startup_does_not_wait_for_radius_but_keeps_spawn_and_registry_
     ] {
         let (client, peer) = tokio::io::duplex(8192);
         let (read, write) = tokio::io::split(client);
-        let (reader, frames, writer) =
-            bridge::tasks::prepare_bounded_connection(read, write, bridge::MAX_FRAME_LEN, 4096);
+        let (reader, frames, writer) = bridge::tasks::prepare_bounded_connection(
+            read,
+            write,
+            bridge::FrameLimits::CLIENT,
+            4096,
+        );
         let writer = tokio::spawn(writer);
         let jobs = Rc::new(Cell::new(0));
         let preparation = LocalPreparation(Rc::clone(&jobs));

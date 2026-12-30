@@ -4,11 +4,8 @@ use std::sync::atomic::Ordering;
 type TestStream = rodio::source::UniformSourceIterator<MixerLease, f32>;
 
 /// Creates the production output route with a pull-driven transport instead of hardware.
-fn route() -> (
-    Route<u32, TestStream>,
-    Arc<dynamic_mixer::DynamicMixerController<f32>>,
-) {
-    let (controller, mixer) = dynamic_mixer::mixer::<f32>(CAPTURE_CHANNELS, MIXER_RATE);
+fn route() -> (Route<u32, TestStream>, Arc<MixerInput>) {
+    let (controller, mixer) = mixer(CAPTURE_CHANNELS, MIXER_RATE);
     (
         Route {
             stream: None,
@@ -84,7 +81,7 @@ fn an_unchanged_endpoint_keeps_the_existing_stream() {
 fn an_idle_mixer_stays_attached_for_later_sounds() {
     let (mut route, controller) = route();
     route.refresh(Some(MIXER_RATE), PartialEq::eq, open);
-    let (hardware, mut output) = dynamic_mixer::mixer::<f32>(CAPTURE_CHANNELS, MIXER_RATE);
+    let (hardware, mut output) = rodio::dynamic_mixer::mixer::<f32>(CAPTURE_CHANNELS, MIXER_RATE);
     hardware.add(route.stream.take().unwrap().1);
     for _ in 0..16 {
         assert_eq!(output.next(), Some(0.0));
@@ -152,7 +149,7 @@ fn no_initial_device_can_recover_and_shutdown_releases_pending_sources() {
 
 #[test]
 fn a_temporary_output_gap_does_not_discard_the_owner() {
-    let (controller, _) = dynamic_mixer::mixer::<f32>(CAPTURE_CHANNELS, MIXER_RATE);
+    let (controller, _) = mixer(CAPTURE_CHANNELS, MIXER_RATE);
     let (release, released) = mpsc::channel();
     let mut device = super::super::AudioDevice {
         output: Some(Output {
@@ -376,7 +373,7 @@ fn a_device_handoff_shorter_than_the_threshold_never_marks_the_output_unavailabl
 
 #[test]
 fn the_device_reports_the_owner_threads_outage_flag() {
-    let (controller, _) = dynamic_mixer::mixer::<f32>(CAPTURE_CHANNELS, MIXER_RATE);
+    let (controller, _) = mixer(CAPTURE_CHANNELS, MIXER_RATE);
     let (release, _released) = mpsc::channel();
     let unavailable = Arc::new(AtomicBool::new(false));
     let mut device = super::super::AudioDevice {

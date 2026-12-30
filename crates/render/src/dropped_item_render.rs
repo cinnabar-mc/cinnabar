@@ -1,4 +1,5 @@
 //! Draws dropped-item and block models plus dynamic line geometry in the opaque 3D phase.
+mod batching;
 mod mesh_storage;
 mod model_upload;
 use bevy::prelude::IntoScheduleConfigs;
@@ -57,8 +58,7 @@ use render_model::{DroppedItemModel, MIN_ITEM_ATLAS_SIDE};
 use std::ops::Range;
 use {
     render_model::{
-        DYNAMIC_LIGHT_LEVELS, ItemMeshVertex, MAX_DROPPED_ITEM_INSTANCES,
-        MAX_DYNAMIC_ITEM_VERTICES,
+        DYNAMIC_LIGHT_LEVELS, ItemMeshVertex, MAX_DYNAMIC_ITEM_VERTICES,
         dropped_item::{DroppedItemBounds, DroppedItemCullView, ITEM_MESH_VERTEX_BYTES},
     },
     render_scene::DroppedItemScene,
@@ -117,7 +117,9 @@ fn install(app: &mut App) {
                     .after(RenderSystems::ExtractCommands)
                     .before(RenderSystems::Queue),
                 prepare_items.in_set(RenderSystems::PrepareResources),
-                prepare_bind_group.in_set(RenderSystems::PrepareBindGroups),
+                prepare_bind_group
+                    .in_set(RenderSystems::PrepareBindGroups)
+                    .run_if(|gpu: Res<ItemGpu>| !gpu.draws.is_empty() || gpu.dynamic_count != 0),
                 queue_items
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
@@ -130,7 +132,7 @@ pub(crate) fn item_shader(source: &str, path: impl Into<String>) -> bevy::shader
     crate::shader_safety::from_wesl(crate::material_shader::source(source), path)
 }
 
-/// Per-copy vertex-rate data: three affine rows, then model index, light levels and overlay,
+/// Per-copy vertex-rate data: three affine rows, then texture placement, light levels and overlay,
 /// then the item glint UV scale (zero without glint).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -147,10 +149,13 @@ struct ItemGpu {
     sampler: Sampler,
     environment: Buffer,
     instance_buffer: Buffer,
+    instance_growth: crate::gpu_allocation::UploadRetry,
     mesh_buffer: Option<Buffer>,
     dynamic_buffer: Buffer,
     /// Vertex range of each model's mesh; empty for rejected models.
     ranges: Vec<ItemMeshRange>,
+    models: std::sync::Arc<[render_model::DroppedItemModel]>,
+    order: Vec<batching::CopyOrder>,
     glint_sampler: Sampler,
     /// The uploaded item glint and the pixels it holds (`None` for the transparent fallback).
     glint: Option<glint::UploadedGlint>,
@@ -182,12 +187,24 @@ struct ItemGpu {
 }
 
 /// A model's uploaded vertices and the cull mode its surface supports.
+#[derive(Clone, Default)]
 struct ItemMeshRange {
+    layers: Range<u32>,
+    cost: Option<render_model::dropped_item::ItemModelCost>,
+    extent: glam::Vec3,
     vertices: Range<u32>,
     cull_back: bool,
     bounds: Option<DroppedItemBounds>,
     /// Valid geometry that fits alone but lost admission to other meshes.
     capacity_rejected: bool,
+}
+
+impl ItemMeshRange {
+    /// Low half selects the first layer, high half scales local UVs to the physical array.
+    fn placement(&self, side: u32) -> u32 {
+        let ratio = side / self.cost.expect("only admitted models draw").side;
+        self.layers.start | (ratio << u16::BITS)
+    }
 }
 
 /// One ordered draw, including the cull mode allowed by its model and transform.
@@ -268,10 +285,10 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }),
+        instance_growth: default(),
         instance_buffer: device.create_buffer(&BufferDescriptor {
-            label: Some("bounded dropped item instances"),
-            size: ((MAX_DROPPED_ITEM_INSTANCES + DYNAMIC_LIGHT_LEVELS)
-                * size_of::<GpuItemInstance>()) as u64,
+            label: Some("dropped item instances"),
+            size: (2 * DYNAMIC_LIGHT_LEVELS * size_of::<GpuItemInstance>()) as u64,
             usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }),
@@ -283,6 +300,8 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
             mapped_at_creation: false,
         }),
         ranges: Vec::new(),
+        models: default(),
+        order: Vec::new(),
         glint_sampler: glint::sampler(&device),
         glint: None,
         _atlas: None,
@@ -368,38 +387,14 @@ fn prepare_items(
     instances.clear();
     let mut draws = std::mem::take(&mut gpu.draws);
     draws.clear();
-    for instance in scene
-        .instances
-        .iter()
-        .chain(
-            scene
-                .terrain_instances
-                .iter()
-                .filter(|candidate| terrain.visible(candidate))
-                .map(|candidate| &candidate.instance),
-        )
-        .take(MAX_DROPPED_ITEM_INSTANCES)
-    {
-        let Some(range) = gpu
-            .ranges
-            .get(instance.model as usize)
-            .filter(|range| !range.vertices.is_empty())
-        else {
-            continue;
-        };
-        let rows = instance
-            .world_from_item
-            .map(|row| glam::Vec3::new(row[0], row[1], row[2]));
-        draws.push(ItemDraw {
-            vertices: range.vertices.clone(),
-            instance: instances.len() as u32,
-            cull_back: range.cull_back && rows[0].dot(rows[1].cross(rows[2])) > 0.0,
-            bounds: range
-                .bounds
-                .and_then(|bounds| bounds.transformed(instance.world_from_item)),
-        });
-        instances.push(glint::pack_instance(instance));
-    }
+    batching::collect(
+        &scene,
+        &terrain,
+        &uploads.device,
+        &mut gpu,
+        &mut draws,
+        &mut instances,
+    );
     dynamic_light_draws(&scene, &mut instances, &mut gpu.dynamic_draws);
     uploads.write(
         &gpu.instance_buffer,
@@ -443,7 +438,7 @@ fn prepare_items(
             gpu.upload_calls += 1;
         }
     }
-    gpu.prepared = !gpu.upload.failed();
+    gpu.prepared = !gpu.upload.failed() && !gpu.instance_growth.failed();
 }
 
 struct ItemPipelineSpecializer;
@@ -628,7 +623,7 @@ fn item_pipeline_descriptor(layout: BindGroupLayoutDescriptor) -> RenderPipeline
 #[derive(Clone, Copy, PartialEq, Eq, Hash, SpecializerKey)]
 struct ItemPipelineKey {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     cull_back: bool,
     invert_culling: bool,
 }
@@ -652,11 +647,7 @@ impl Specializer<RenderPipeline> for ItemPipelineSpecializer {
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
             .unwrap()
-            .format = if key.hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
+            .format = key.format;
         Ok(key)
     }
 }
@@ -750,7 +741,7 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
         return;
     }
     let draw_function = params.draw_functions.read().id::<DrawItemCommands>();
-    for (view_entity, main_entity, view, extracted_camera, msaa, jitter) in &params.views {
+    for (view_entity, main_entity, view, _, msaa, jitter) in &params.views {
         let Some(phase) = params.phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -758,7 +749,7 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
             &params.pipeline_cache,
             ItemPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
                 cull_back: false,
                 invert_culling: view.invert_culling,
             },
@@ -770,7 +761,7 @@ fn queue_items(mut commands: Commands, mut params: QueueItemParams<'_, '_>) {
             &params.pipeline_cache,
             ItemPipelineKey {
                 msaa: *msaa,
-                hdr: extracted_camera.hdr,
+                format: view.target_format,
                 cull_back: closed_item_culling(*msaa),
                 invert_culling: view.invert_culling,
             },
@@ -930,7 +921,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ItemPipeline {
                     cache,
                     ItemPipelineKey {
                         msaa: view.msaa,
-                        hdr: view.hdr,
+                        format: view.format,
                         cull_back,
                         invert_culling,
                     },

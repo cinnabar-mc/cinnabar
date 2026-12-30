@@ -83,7 +83,7 @@ pub fn ui_server_image_group(slot: usize) -> Option<&'static UiServerImageGroup>
 }
 
 /// The side of an unopened slot's page, so all of them share one texel.
-const EMPTY_SIDE: u32 = 1;
+pub(super) const EMPTY_SIDE: u32 = 1;
 
 /// Whether `slot` accepts a page of `dimensions`: empty, or its group's size.
 pub(super) fn valid_dimensions(slot: usize, dimensions: [u32; 2]) -> bool {

@@ -1,12 +1,16 @@
 //! Bounded text retention with verified content and linked LRU order.
 
 use super::*;
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 #[cfg(test)]
 #[path = "cache_tests.rs"]
 mod tests;
 
-#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub(super) struct CacheKey {
     content_hash: u128,
     // The content digest is zero here: the fast hash selects a candidate and
@@ -15,12 +19,22 @@ pub(super) struct CacheKey {
     single_line_width: Option<u32>,
 }
 
+impl CacheKey {
+    /// Compact links identify one candidate. Hits still verify the full key and source.
+    fn index(&self) -> u64 {
+        let mut hash = DefaultHasher::new();
+        self.hash(&mut hash);
+        hash.finish()
+    }
+}
+
 struct CacheEntry {
+    key: CacheKey,
     text: Box<str>,
     layout: Arc<TextLayout>,
     retained_bytes: usize,
-    previous: Option<CacheKey>,
-    next: Option<CacheKey>,
+    previous: Option<u64>,
+    next: Option<u64>,
 }
 
 pub struct TextLayoutCache {
@@ -28,11 +42,12 @@ pub struct TextLayoutCache {
     byte_cap: usize,
     retained_bytes: usize,
     next_id: u64,
+    shaped: u64,
     clock: u64,
     visual_overflows: u64,
-    entries: BTreeMap<CacheKey, CacheEntry>,
-    oldest: Option<CacheKey>,
-    newest: Option<CacheKey>,
+    entries: HashMap<u64, CacheEntry>,
+    oldest: Option<u64>,
+    newest: Option<u64>,
     #[cfg(test)]
     work: CacheWork,
 }
@@ -52,9 +67,10 @@ impl TextLayoutCache {
             byte_cap,
             retained_bytes: 0,
             next_id: 1,
+            shaped: 0,
             clock: 0,
             visual_overflows: 0,
-            entries: BTreeMap::new(),
+            entries: HashMap::new(),
             oldest: None,
             newest: None,
             #[cfg(test)]
@@ -64,9 +80,15 @@ impl TextLayoutCache {
 
     /// Lays out the longest UTF-8 prefix within the layout byte limit.
     /// Cache identity and retention use that same prefix.
-    pub fn layout(
+    pub fn layout(&mut self, request: TextLayoutRequest<'_>) -> Result<Arc<TextLayout>, TextError> {
+        self.layout_inner(request, true)
+    }
+
+    /// Ellipsis probes can read existing layouts without retaining rejected prefixes.
+    pub(super) fn layout_inner(
         &mut self,
         mut request: TextLayoutRequest<'_>,
+        retain: bool,
     ) -> Result<Arc<TextLayout>, TextError> {
         request.text = text_prefix(request.text, crate::UiLimits::MAX_LAYOUT_TEXT_BYTES);
         validate_request(request)?;
@@ -81,6 +103,25 @@ impl TextLayoutCache {
             .next_id
             .checked_add(1)
             .ok_or(TextError::CacheCounterOverflow)?;
+        if let Some(limit) = request.wrap.max_lines {
+            let mut measured = key.clone();
+            measured.parameters.wrap.max_lines = None;
+            measured.parameters.wrap.align = TextLineAlign::Left;
+            measured.parameters.wrap.align_grid_65536 = 0;
+            if let Some(layout) = self.lookup(&measured, request.text)
+                && !layout.ellipsized()
+                && layout.lines_needed <= usize::from(limit)
+            {
+                let painted = layout_key(request, layout.key.content_sha256);
+                let layout = Arc::new(layout::align_measured(&layout, painted, id)?);
+                return if retain {
+                    self.retain(key, request.text, layout)
+                } else {
+                    Ok(layout)
+                };
+            }
+        }
+        self.shaped += 1;
         #[cfg(test)]
         {
             self.work.sha256_calls += 1;
@@ -90,7 +131,11 @@ impl TextLayoutCache {
         if layout.size_64()[0] > request.width_64 {
             self.visual_overflows = self.visual_overflows.saturating_add(1);
         }
-        self.retain(key, request.text, layout)
+        if retain {
+            self.retain(key, request.text, layout)
+        } else {
+            Ok(layout)
+        }
     }
 
     /// Counts newly shaped layouts with ink wider than their wrapping control.
@@ -100,7 +145,7 @@ impl TextLayoutCache {
 
     /// Counts shaping attempts, including failed and uncached layouts.
     pub const fn built_layout_count(&self) -> u64 {
-        self.next_id - 1
+        self.shaped
     }
 
     /// Indexes content without calculating the published SHA-256 layout digest.
@@ -121,14 +166,15 @@ impl TextLayoutCache {
 
     /// Verifies a hash candidate's source bytes before updating its LRU position.
     pub(super) fn lookup(&mut self, key: &CacheKey, text: &str) -> Option<Arc<TextLayout>> {
-        let entry = self.entries.get(key)?;
-        if entry.text.as_ref() != text {
+        let index = key.index();
+        let entry = self.entries.get(&index)?;
+        if entry.key != *key || entry.text.as_ref() != text {
             return None;
         }
         let layout = Arc::clone(&entry.layout);
-        if self.newest.as_ref() != Some(key) {
-            self.unlink(key);
-            self.link_newest(key);
+        if self.newest != Some(index) {
+            self.unlink(&index);
+            self.link_newest(&index);
         }
         Some(layout)
     }
@@ -146,7 +192,8 @@ impl TextLayoutCache {
         }
 
         // A collision may replace a candidate, but can never reuse its output.
-        self.remove(&key);
+        let index = key.index();
+        self.remove(&index);
         while self.entries.len() >= self.entry_cap
             || self
                 .retained_bytes
@@ -162,8 +209,9 @@ impl TextLayoutCache {
             .checked_add(retained_bytes)
             .ok_or(TextError::FixedPointOverflow)?;
         self.entries.insert(
-            key.clone(),
+            index,
             CacheEntry {
+                key,
                 text: text.into(),
                 layout: Arc::clone(&layout),
                 retained_bytes,
@@ -171,7 +219,7 @@ impl TextLayoutCache {
                 next: None,
             },
         );
-        self.link_newest(&key);
+        self.link_newest(&index);
         Ok(layout)
     }
 
@@ -197,7 +245,7 @@ impl TextLayoutCache {
     }
 
     /// Removes a retained entry from the LRU chain without reallocating it.
-    fn unlink(&mut self, key: &CacheKey) {
+    fn unlink(&mut self, key: &u64) {
         let entry = self.entries.get_mut(key).expect("retained LRU entry");
         let previous = entry.previous.take();
         let next = entry.next.take();
@@ -205,9 +253,9 @@ impl TextLayoutCache {
             self.entries
                 .get_mut(previous)
                 .expect("previous LRU entry")
-                .next = next.clone();
+                .next = next;
         } else {
-            self.oldest = next.clone();
+            self.oldest = next;
         }
         if let Some(next) = &next {
             self.entries.get_mut(next).expect("next LRU entry").previous = previous;
@@ -217,15 +265,15 @@ impl TextLayoutCache {
     }
 
     /// Appends an unlinked retained entry after the newest entry.
-    fn link_newest(&mut self, key: &CacheKey) {
-        let previous = self.newest.replace(key.clone());
+    fn link_newest(&mut self, key: &u64) {
+        let previous = self.newest.replace(*key);
         if let Some(previous) = &previous {
             self.entries
                 .get_mut(previous)
                 .expect("newest LRU entry")
-                .next = Some(key.clone());
+                .next = Some(*key);
         } else {
-            self.oldest = Some(key.clone());
+            self.oldest = Some(*key);
         }
         self.entries
             .get_mut(key)
@@ -234,7 +282,7 @@ impl TextLayoutCache {
     }
 
     /// Removes one indexed entry and releases its complete retention charge.
-    fn remove(&mut self, key: &CacheKey) {
+    fn remove(&mut self, key: &u64) {
         if self.entries.contains_key(key) {
             self.unlink(key);
             let removed = self.entries.remove(key).expect("retained LRU entry");
@@ -244,7 +292,7 @@ impl TextLayoutCache {
 
     /// Selects the oldest entry directly, without walking the retained map.
     fn evict_lru(&mut self) -> bool {
-        let Some(key) = self.oldest.clone() else {
+        let Some(key) = self.oldest else {
             return false;
         };
         #[cfg(test)]
@@ -262,6 +310,7 @@ fn retained_layout_bytes(layout: &TextLayout, source_bytes: usize) -> Result<usi
         .glyphs
         .len()
         .checked_mul(size_of::<GlyphQuad>())
+        .and_then(|bytes| bytes.checked_add(2 * size_of::<usize>()))
         .ok_or(TextError::FixedPointOverflow)?;
     let arc_allocation = conservative_allocation_bytes(
         size_of::<TextLayout>()
@@ -271,17 +320,18 @@ fn retained_layout_bytes(layout: &TextLayout, source_bytes: usize) -> Result<usi
     [
         arc_allocation,
         conservative_allocation_bytes(glyph_bytes)?,
+        conservative_allocation_bytes(std::mem::size_of_val(&*layout.widths_64))?,
         conservative_allocation_bytes(
             layout
                 .source_indices
                 .len()
                 .checked_mul(size_of::<Option<usize>>())
+                .and_then(|bytes| bytes.checked_add(2 * size_of::<usize>()))
                 .ok_or(TextError::FixedPointOverflow)?,
         )?,
         conservative_allocation_bytes(source_bytes)?,
-        size_of::<CacheKey>(),
-        size_of::<CacheEntry>(),
-        CONSERVATIVE_BTREE_NODE_BYTES,
+        // Allow for a half-full hash table, including its control bytes.
+        2 * (size_of::<(u64, CacheEntry)>() + 1),
         ALLOCATOR_METADATA_BYTES,
     ]
     .into_iter()

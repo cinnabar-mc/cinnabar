@@ -26,9 +26,12 @@ impl Destination {
     }
 }
 
+/// Prefixes a remote server's identity.
+pub(super) const REMOTE_IDENTITY: &str = "remote:";
+
 /// Names a remote server the same way for every spelling of its address.
 pub(super) fn remote_identity(address: &str) -> String {
-    format!("remote:{}", address.trim().to_lowercase())
+    format!("{REMOTE_IDENTITY}{}", address.trim().to_lowercase())
 }
 
 /// The one session the client can hold.
@@ -231,6 +234,7 @@ mod tests {
         JoinIntent {
             address: "Play.Example.net:19132 ".to_owned(),
             auth_cache: None,
+            requires_server_trust: false,
             local_world: false,
         }
     }
@@ -240,6 +244,7 @@ mod tests {
             generation: 1,
             address: intent().address,
             auth_cache: None,
+            requires_server_trust: false,
             local_world: false,
             stage,
         }

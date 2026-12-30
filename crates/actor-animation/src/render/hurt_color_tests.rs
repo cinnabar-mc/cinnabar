@@ -35,7 +35,7 @@ fn sampled_overlay(store: &mut ActorAnimationStore, actor: &TestActor) -> [f32; 
         .overlay
 }
 
-/// Native `RenderController::getOverlayColor` only reads `is_hurt_color` while the actor is hurt.
+/// The overlay reads `is_hurt_color` only while the actor is hurt.
 #[test]
 fn a_constant_hurt_color_tints_the_actor_only_while_it_is_hurt() {
     let identifier = "custom:hurt_color";
@@ -102,4 +102,36 @@ fn hurt_colors_follow_damage_between_ticks() {
     assert_eq!(sampled_overlay(&mut store, &actor), HURT);
     actor.status.overlay_alpha = 0.0;
     assert_eq!(sampled_overlay(&mut store, &actor), OVERLAY);
+}
+
+#[test]
+fn death_dissolve_reads_unclamped_hurt_alpha_without_a_damage_flash() {
+    let identifier = "minecraft:ender_dragon";
+    let mut compiled = crate::test_support::counting_random_compiled(identifier);
+    compiled.render.layers[0].material = assets::EntityRenderMaterial::DissolveDepth;
+    compiled.render.layers[0].hurt_color = Some([3; 4]);
+    compiled.molang_ops[11] = MolangOp::Push(EntityGeometryScalar::new(1.3).unwrap());
+    let assets = RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap();
+    let mut actor = tests::actor_with_metadata(HashMap::new());
+    actor.kind = protocol::ActorKind::Entity {
+        identifier: identifier.into(),
+    };
+    actor.status.dead = true;
+    actor.status.death_ticks = 100;
+    assert!(!actor.shows_damage());
+    let mut store = ActorAnimationStore::with_assets(Arc::new(assets));
+    store.insert(1, 0, &actor);
+    store.advance_tick(
+        &HashMap::from([(actor.runtime_id, actor.clone())]),
+        None,
+        None,
+        true,
+        true,
+        |_| Default::default(),
+    );
+    assert_eq!(
+        store.get(actor.runtime_id).unwrap().render[0].overlay[3],
+        1.3
+    );
+    assert_eq!(sampled_overlay(&mut store, &actor)[3], 1.3);
 }

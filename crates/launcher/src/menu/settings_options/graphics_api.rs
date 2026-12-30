@@ -40,6 +40,16 @@ pub const CHOICES: &[SettingChoice] = &choices();
 pub const OPTION: SettingDefinition = SettingId::GraphicsApi.definition();
 
 impl SettingsOptions {
+    /// The platform whose graphics APIs and notes these options describe.
+    pub fn platform(&self) -> Platform {
+        self.platform
+    }
+
+    /// Describes another platform's settings, for tests and captures.
+    pub fn set_platform(&mut self, platform: Platform) {
+        self.platform = platform;
+    }
+
     /// Identifies explicit API selections, including choosing the current Auto value again.
     pub fn graphics_api_revision(&self) -> u64 {
         self.graphics_api_revision
@@ -48,7 +58,7 @@ impl SettingsOptions {
     /// Reads the saved startup override; unsupported transferred preferences become Auto.
     pub fn graphics_api(&self) -> Option<Backend> {
         backend(self.value(OPTION.id) as usize)
-            .filter(|backend| Platform::current().backends().contains(backend))
+            .filter(|backend| self.platform.backends().contains(backend))
     }
 }
 
@@ -75,12 +85,26 @@ mod tests {
             );
             options = loaded;
         }
-        let previous = options.graphics_api_revision();
-        options.reset_group(super::super::SettingsGroup::Video);
-        assert_ne!(options.graphics_api_revision(), previous);
-        let previous = options.graphics_api_revision();
-        options.reset_group(super::super::SettingsGroup::Audio);
-        assert_eq!(options.graphics_api_revision(), previous);
+    }
+
+    /// Auto runs the same API whether it is saved or not, so only leaving a chosen API counts.
+    #[test]
+    fn a_reset_advances_the_recovery_revision_only_from_a_chosen_api() {
+        use super::super::SettingsGroup;
+        let mut options = SettingsOptions::default();
+        options.set_platform(Platform::Windows);
+        for (choice, advance) in [(0, 0), (Backend::Vulkan as i32 + 1, 1)] {
+            options.set(OPTION.id.index(), choice);
+            let saved = options.graphics_api_revision();
+            for (group, expected) in [
+                (SettingsGroup::AUDIO, saved),
+                (SettingsGroup::VIDEO, saved + advance),
+                (SettingsGroup::VIDEO, saved + advance),
+            ] {
+                options.reset_group(group);
+                assert_eq!(options.graphics_api_revision(), expected, "{choice}");
+            }
+        }
     }
 
     #[test]
@@ -105,7 +129,7 @@ mod tests {
             if let Some(backend) = backend(choice) {
                 assert_eq!(definition.name, backend.name());
             }
-            options.reset_group(super::super::SettingsGroup::Video);
+            options.reset_group(super::super::SettingsGroup::VIDEO);
             assert_eq!(options.graphics_api(), None);
         }
     }

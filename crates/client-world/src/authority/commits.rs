@@ -48,6 +48,19 @@ impl WorldAuthority {
                     creation_time,
                 });
             }
+            // Vanilla drops a transaction whose actor does not exist. The local player does from
+            // the start, before its first pose publishes it.
+            WorldEvent::TransactionRequest(request) => {
+                if !matches!(request, protocol::TransactionRequestEvent::Actor { actor_runtime_id, .. }
+                    if actor_runtime_id != self.local.local_player_runtime_id
+                        && self.actors.get(actor_runtime_id).is_none())
+                {
+                    self.push_committed_control(CommittedControlEvent::TransactionRequest {
+                        sequence: sequence.expect("transaction requests commit through submit"),
+                        request,
+                    });
+                }
+            }
             WorldEvent::ActorMotion(motion) => {
                 let sequence = sequence.expect("sequenced actor motion commits through submit");
                 if motion.actor_runtime_id != self.local.local_player_runtime_id {
@@ -71,13 +84,14 @@ impl WorldAuthority {
             }
             WorldEvent::WorldSpawn(update) => self.world_spawn = update.position,
             WorldEvent::ServerFog(identifiers) => self.server.server_fog = identifiers,
-            WorldEvent::ServerPolicy(policy) => {
-                if policy.revision > self.server.server_policy.revision {
-                    self.server
-                        .disabled_mods
-                        .extend(policy.disabled_mods.iter().cloned());
-                    self.server.server_policy = policy;
-                }
+            WorldEvent::ServerPolicy(mut policy) => {
+                // Snapshots arrive in order, but servers behind one proxy each number their
+                // own, so count them here: comparing theirs could keep a lifted denial.
+                policy.revision = self.server.server_policy.revision + 1;
+                self.server
+                    .disabled_mods
+                    .extend(policy.disabled_mods.iter().cloned());
+                self.server.server_policy = policy;
             }
             WorldEvent::SetTime(update) => {
                 let sequence = sequence.expect("sequenced SetTime commits through submit");
@@ -85,10 +99,10 @@ impl WorldAuthority {
             }
             WorldEvent::WorldClocks(updates) => {
                 let sequence = sequence.expect("sequenced world clocks commit through submit");
-                for update in updates {
-                    self.push_committed_control(CommittedControlEvent::WorldClocks {
+                if !updates.is_empty() {
+                    self.push_control(QueuedControl::Clocks {
                         sequence,
-                        update,
+                        updates: updates.into(),
                     });
                 }
             }
@@ -138,14 +152,15 @@ impl WorldAuthority {
                 }
             }
             WorldEvent::PrimitiveShapes(event) => {
-                assert!(
-                    self.committed.committed_primitive_shapes.len() < MAX_ADMITTED_WORLD_EVENTS
-                );
+                assert!(self.committed.committed_primitive_shapes.len() < WORLD_EVENT_CAPACITY);
                 self.committed.committed_primitive_shapes.push_back(event);
             }
             WorldEvent::ItemCooldown(event) => {
-                assert!(self.committed.committed_item_cooldowns.len() < MAX_ADMITTED_WORLD_EVENTS);
-                self.committed.committed_item_cooldowns.push_back(event);
+                assert!(self.committed.committed_item_cooldowns.len() < WORLD_EVENT_CAPACITY);
+                let sequence = sequence.expect("item cooldowns commit through submit");
+                self.committed
+                    .committed_item_cooldowns
+                    .push_back((sequence, event));
             }
             WorldEvent::Camera(protocol::CameraEvent::InputLocks(locks)) => {
                 let sequence = sequence.expect("input locks commit through submit");
@@ -586,6 +601,7 @@ impl WorldAuthority {
                         self.push_committed_particle(CommittedParticleEvent {
                             sequence,
                             dimension: self.current_dimension,
+                            actor_origin: None,
                             event: protocol::ParticleEvent::ActorCritical {
                                 actor_runtime_id,
                                 magic,
@@ -602,6 +618,8 @@ impl WorldAuthority {
         }
         Ok(())
     }
+    /// Resolves and queues a server move of the local player. A teleport that names no known
+    /// vehicle takes the player off its mount at once, ahead of the server's unlink.
     pub fn commit_local_player_move(
         &mut self,
         sequence: u64,
@@ -610,6 +628,9 @@ impl WorldAuthority {
     ) -> ResolvedServerPosition {
         let riding_actor_resolved =
             movement.riding_runtime_id != 0 && self.actor(movement.riding_runtime_id).is_some();
+        if movement.mode.is_teleport() && !riding_actor_resolved {
+            self.leave_local_mount();
+        }
         let resolved = if movement.mode.is_rotation_only() {
             self.resolved_server_position()
         } else {
@@ -650,6 +671,11 @@ impl WorldAuthority {
 
     /// Retains a committed control within its admission-backed queue bound.
     pub fn push_committed_control(&mut self, event: CommittedControlEvent) {
+        self.push_control(QueuedControl::Single(event));
+    }
+
+    /// Each entry holds one control or one complete clock packet.
+    fn push_control(&mut self, event: QueuedControl) {
         assert!(
             self.committed.committed_controls.len() < COMMITTED_CONTROL_CAPACITY,
             "control admission invariant exceeded bounded commit-delta capacity"
@@ -674,10 +700,7 @@ impl WorldAuthority {
     }
     /// Particle triggers are visual-only: under backpressure the oldest is dropped.
     pub fn push_committed_particle(&mut self, event: CommittedParticleEvent) {
-        if self.committed.committed_particles.len() >= COMMITTED_PARTICLE_CAPACITY {
-            self.committed.committed_particles.pop_front();
-        }
-        self.committed.committed_particles.push_back(event);
+        self.committed.committed_particles.push(event);
     }
     /// Retains a committed camera event within its admission-backed queue bound.
     pub fn push_committed_camera(&mut self, event: CommittedCameraEvent) {

@@ -11,17 +11,18 @@ import render::model::{VertexOutput as ModelOutput, model_vertex, shade_blend};
 struct VertexOutput {
     // Invariant like both families' outputs, so shared edges keep identical positions.
     @builtin(position) @invariant clip_position: vec4<f32>,
-    @location(0) @interpolate(flat) routing: vec4<u32>,
+    // Family tag (0 model, 1 liquid face, 2 water sheet) followed by either liquid sidedness and
+    // depth route or model visibility and flags.
+    @location(0) @interpolate(flat) routing: vec3<u32>,
     @location(1) @interpolate(flat) textures: vec2<u32>,
-    @location(2) @interpolate(flat) material_biome: vec2<u32>,
-    @location(3) @interpolate(flat) frame_face: vec2<f32>,
+    @location(3) @interpolate(flat) frame_blend: f32,
     // Shading reads neither family's biome lattice position, baked lightmap colour nor normal,
     // and distant water's many small triangles pay for every interpolant they carry.
     @location(6) world_position: vec3<f32>,
     @location(9) native_light_ao: vec3<f32>,
     @location(10) @interpolate(flat) tint_gamma: vec3<f32>,
     @location(11) liquid_uv: vec2<f32>,
-    @location(12) water_tint: vec4<f32>,
+    @location(12) water_alpha: f32,
     // Centroid sampling stays separate from the liquid's ordinary UV interpolation.
     @location(13) @interpolate(perspective, centroid) model_uv: vec2<f32>,
 }
@@ -41,32 +42,29 @@ fn terrain_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
         let record = liquid_record(instance_index & ~TRANSPARENT_WATER_DRAW_FLAG);
         let liquid = vertex_for_record(record, vertex_index);
         out.clip_position = liquid.clip_position;
-        out.routing.x = 1u;
+        out.routing.x = 1u + liquid.sheet;
         out.textures.x = liquid.textures.x;
         out.textures.y = liquid.textures.y;
-        out.frame_face.x = liquid.frame_blend;
+        out.frame_blend = liquid.frame_blend;
         out.routing.y = liquid.two_sided;
         out.world_position = liquid.world_position;
         out.native_light_ao = vec3(liquid.native_light_levels, 0.0);
         out.liquid_uv = liquid.uv;
-        out.water_tint = liquid.water_tint;
+        out.tint_gamma = liquid.face_tint;
+        out.water_alpha = liquid.water_alpha;
         out.routing.z = liquid.depth_write_route;
-        out.frame_face.y = liquid.native_face_shade;
         return out;
     }
     let model = model_vertex(vertex_index, instance_index);
     out.clip_position = model.clip_position;
-    out.routing.x = 0u;
+    out.routing = vec3(0u, model.visibility.x, model.material_flags);
     out.textures.x = model.textures.x;
     out.textures.y = model.textures.y;
-    out.frame_face.x = model.frame_blend;
+    out.frame_blend = model.frame_blend;
     out.world_position = model.world_position;
     out.native_light_ao = vec3(model.native_light_levels, model.native_ao_face);
     out.tint_gamma = model.tint_gamma;
     out.model_uv = model.uv;
-    out.material_biome.x = model.material_flags;
-    out.material_biome.y = model.biome_record;
-    out.routing.w = model.visibility.x;
     return out;
 }
 
@@ -84,12 +82,13 @@ fn liquid_output(in: VertexOutput) -> LiquidOutput {
     liquid.uv = in.liquid_uv;
     liquid.textures.x = in.textures.x;
     liquid.textures.y = in.textures.y;
-    liquid.frame_blend = in.frame_face.x;
-    liquid.water_tint = in.water_tint;
+    liquid.frame_blend = in.frame_blend;
+    liquid.face_tint = in.tint_gamma;
+    liquid.water_alpha = in.water_alpha;
+    liquid.sheet = in.routing.x - 1u;
     liquid.native_light_levels = in.native_light_ao.xy;
     liquid.depth_write_route = in.routing.z;
     liquid.world_position = in.world_position;
-    liquid.native_face_shade = in.frame_face.y;
     liquid.two_sided = in.routing.y;
     return liquid;
 }
@@ -99,11 +98,10 @@ fn model_output(in: VertexOutput) -> ModelOutput {
     model.clip_position = in.clip_position;
     model.uv = in.model_uv;
     model.textures.x = in.textures.x;
-    model.material_flags = in.material_biome.x;
-    model.biome_record = in.material_biome.y;
+    model.material_flags = in.routing.z;
     model.textures.y = in.textures.y;
-    model.frame_blend = in.frame_face.x;
-    model.visibility.x = in.routing.w;
+    model.frame_blend = in.frame_blend;
+    model.visibility.x = in.routing.y;
     model.native_light_levels = in.native_light_ao.xy;
     model.native_ao_face = in.native_light_ao.z;
     model.tint_gamma = in.tint_gamma;

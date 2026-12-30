@@ -8,9 +8,9 @@ use protocol_ids::ActorDataKey;
 pub const MIN_COLLISION_DIMENSION: f32 = 0.005;
 
 impl ActorSnapshot {
-    /// Bounds for movement use constructor dimensions when the server omits them.
+    /// An actor smaller than the minimum on every axis offers no support or obstruction.
     pub(super) fn movement_collision_bounds(&self) -> Option<ActorCollisionBounds> {
-        self.bounding_box()
+        self.bounds_at(self.position, true)
     }
 
     /// Uses the synced collision flag when supplied, otherwise the default definition.
@@ -45,6 +45,11 @@ impl ActorSnapshot {
     /// [`Self::bounding_box`] with the feet at `position`.
     #[must_use]
     pub fn bounding_box_at(&self, position: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
+        self.bounds_at(position, false)
+    }
+
+    /// Resolves the shape before translating it to the actor's current or predicted feet.
+    fn bounds_at(&self, position: [f32; 3], for_movement: bool) -> Option<ActorCollisionBounds> {
         if let Some(painting) = &self.painting {
             use assets::painting::{PAINTING_HALF_DEPTH, PAINTING_HITBOX_INSET, motive};
             use protocol::PaintingDirection;
@@ -67,13 +72,23 @@ impl ActorSnapshot {
         if let Some(bounds) = self.shulker_box_at(position) {
             return Some(bounds);
         }
-        let defaults = self.entity_fact.collision.unwrap_or([
-            DEFAULT_ACTOR_COLLISION_WIDTH,
-            DEFAULT_ACTOR_COLLISION_HEIGHT,
-        ]);
+        let defaults = if self.is_falling_block() {
+            [FALLING_BLOCK_SIZE; 2]
+        } else {
+            self.entity_fact.collision.unwrap_or([
+                DEFAULT_ACTOR_COLLISION_WIDTH,
+                DEFAULT_ACTOR_COLLISION_HEIGHT,
+            ])
+        };
         let width = self.scaled_collision_dimension(ActorDataKey::Width, defaults[0])?;
         let height = self.scaled_collision_dimension(ActorDataKey::Height, defaults[1])?;
-        let half_width = width * 0.5;
+        // A minimum-sized interaction box must not turn a scaled-down point into a platform.
+        // Check before rounding the faces to world coordinates.
+        if for_movement && width < MIN_COLLISION_DIMENSION && height < MIN_COLLISION_DIMENSION {
+            return None;
+        }
+        let half_width = width.max(MIN_COLLISION_DIMENSION) * 0.5;
+        let height = height.max(MIN_COLLISION_DIMENSION);
         let [x, y, z] = position;
         Some((
             [x - half_width, y, z - half_width],
@@ -81,7 +96,7 @@ impl ActorSnapshot {
         ))
     }
 
-    /// Applies server scale and the collision minimum to one dimension, independently of position.
+    /// Applies server scale to one dimension before any minimum or world-space rounding.
     pub(super) fn scaled_collision_dimension(
         &self,
         key: ActorDataKey,
@@ -99,9 +114,7 @@ impl ActorSnapshot {
             _ => 1.0,
         };
         let scaled = dimension * scale;
-        scaled
-            .is_finite()
-            .then_some(scaled.max(MIN_COLLISION_DIMENSION))
+        scaled.is_finite().then_some(scaled)
     }
 
     /// Interaction boxes at the actor's current pose.

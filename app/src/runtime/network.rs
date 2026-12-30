@@ -97,6 +97,16 @@ pub(crate) fn receive_network_events(
                     acceptance: acceptance.reborrow(),
                 },
             );
+            if let Some(profiler) = profiler.as_deref().filter(|profiler| profiler.enabled())
+                && let Some(stream) = state.client_world.stream_mut()
+            {
+                let profiler = profiler.clone();
+                stream.observe_mesh_waits(move |dependency, ready, worker| {
+                    profiler.record_background_sample(RuntimeStage::MeshDependencyWait, dependency);
+                    profiler.record_background_sample(RuntimeStage::MeshReadyQueueWait, ready);
+                    profiler.record_background_sample(RuntimeStage::MeshDispatchWait, worker);
+                });
+            }
         } else {
             terminal = controls::apply(
                 control,

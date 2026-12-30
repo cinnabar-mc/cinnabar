@@ -124,11 +124,8 @@ fn tint_to_linear(rgba: vec4<f32>) -> vec4<f32> {
     return vec4(select(gamma / 12.92, pow((gamma + 0.055) / 1.055, vec3(2.4)), gamma > vec3(0.04045)), rgba.a);
 }
 
-struct LightmapUniform {
-    raw: array<vec4<f32>, 256>,
-    native: array<vec4<f32>, 256>,
-}
-@group(1) @binding(0) var<uniform> world_lightmap: LightmapUniform;
+@group(1) @binding(0) var world_lightmap: texture_2d<f32>;
+@group(1) @binding(3) var world_lightmap_sampler: sampler;
 
 struct PointLightUniform {
     enabled: vec4<f32>,
@@ -140,7 +137,7 @@ struct PointLightUniform {
 
 // Returns the brightest smooth block-light level contributed by any source.
 fn point_light_block_level(position: vec3<f32>) -> f32 {
-    if (world_point_light.enabled.x < 0.5) { return 0.0; }
+    if (world_point_light.enabled.y < 0.5) { return 0.0; }
     var result = 0.0;
     for (var source_index = 0u; source_index < 8u; source_index += 1u) {
         let source = world_point_light.sources[source_index];
@@ -157,37 +154,21 @@ fn point_light_block_level(position: vec3<f32>) -> f32 {
     return result;
 }
 
-// Both nibbles address the same environment table in every ordinary world pass.
-fn light_colour(sample: u32) -> vec3<f32> {
-    return world_lightmap.raw[sample & 255u].rgb;
-}
-
-// Native consumers read the byte-truncated table prepared once at upload.
-fn native_light_texel(sample: u32) -> vec3<f32> {
-    return world_lightmap.native[sample & 255u].rgb;
-}
-
-// Current terrain emitters pack two four-bit levels. Installed near-version
-// 1.26.51.01 RenderChunk Metal divides each by15 in the vertex shader, then
-// samples the clamp-linear16x16 byte texture in the fragment shader. Unlike
-// actors' /16 lookup, interpolate levels before this nonlinear table lookup.
-const TERRAIN_LIGHTMAP_SIDE: u32 = 1u << 4u;
-
+// The low nibble addresses block light along U, the high nibble sky light along V.
 fn terrain_light_levels(sample: u32) -> vec2<f32> {
     return vec2(f32(sample & 15u), f32((sample >> 4u) & 15u));
 }
 
+// Hands and emission overrides address exact texel centers.
+fn native_light_texel(sample: u32) -> vec3<f32> {
+    let uv = (terrain_light_levels(sample) + vec2(0.5)) / 16.0;
+    return textureSampleLevel(world_lightmap, world_lightmap_sampler, uv, 0.0).rgb;
+}
+
+// RenderChunk (1.26.51.01 Metal) interpolates levels normalized by 15.
+// The sampler applies the half-texel shift and clamps the two endpoints.
 fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
-    let last = TERRAIN_LIGHTMAP_SIDE - 1u;
-    let coordinate = clamp(levels * (f32(TERRAIN_LIGHTMAP_SIDE) / f32(last)) - vec2(0.5), vec2(0.0), vec2(f32(last)));
-    let lower = vec2<u32>(floor(coordinate));
-    let upper = min(lower + vec2(1u), vec2(last));
-    let fraction = coordinate - vec2<f32>(lower);
-    return mix(
-        mix(native_light_texel(lower.x | (lower.y << 4u)), native_light_texel(upper.x | (lower.y << 4u)), fraction.x),
-        mix(native_light_texel(lower.x | (upper.y << 4u)), native_light_texel(upper.x | (upper.y << 4u)), fraction.x),
-        fraction.y,
-    );
+    return textureSampleLevel(world_lightmap, world_lightmap_sampler, levels / 15.0, 0.0).rgb;
 }
 
 fn point_light_tinted_extra(base: vec3<f32>, dynamic: vec3<f32>) -> vec3<f32> {
@@ -200,59 +181,16 @@ fn point_light_tinted_extra(base: vec3<f32>, dynamic: vec3<f32>) -> vec3<f32> {
 // light and authored surface colors are preserved rather than directionally shaded.
 fn point_lit_terrain_light_colour(levels: vec2<f32>, position: vec3<f32>) -> vec3<f32> {
     let block_level = max(levels.x, point_light_block_level(position));
-    if (block_level <= levels.x) { return terrain_light_colour(levels); }
     let base = terrain_light_colour(levels);
+    if (block_level <= levels.x) { return base; }
     let dynamic = terrain_light_colour(vec2(block_level, levels.y));
     return point_light_tinted_extra(base, dynamic);
 }
 
-// The first-person hand uses the raw table; interpolate only its new block-light range.
-fn point_lit_raw_light_colour(levels: vec2<f32>, position: vec3<f32>) -> vec3<f32> {
-    let block_level = max(levels.x, point_light_block_level(position));
-    let block = u32(levels.x);
-    let sky = u32(levels.y);
-    let base = light_colour(block | (sky << 4u));
-    if (block_level <= levels.x) { return base; }
-    let lower = u32(floor(block_level));
-    let upper = min(lower + 1u, 15u);
-    let dynamic = mix(
-        light_colour(lower | (sky << 4u)),
-        light_colour(upper | (sky << 4u)),
-        fract(block_level),
-    );
-    return point_light_tinted_extra(base, dynamic);
-}
-
-// The Java-style hand path uses the byte-quantized table at integer light levels.
-fn point_lit_native_light_colour(levels: vec2<f32>, position: vec3<f32>) -> vec3<f32> {
-    let block_level = max(levels.x, point_light_block_level(position));
-    let block = u32(levels.x);
-    let sky = u32(levels.y);
-    let base = native_light_texel(block | (sky << 4u));
-    if (block_level <= levels.x) { return base; }
-    let lower = u32(floor(block_level));
-    let upper = min(lower + 1u, 15u);
-    let dynamic = mix(
-        native_light_texel(lower | (sky << 4u)),
-        native_light_texel(upper | (sky << 4u)),
-        fract(block_level),
-    );
-    return point_light_tinted_extra(base, dynamic);
-}
-
-// Actor constants use (sky, block)/16, without a half-texel bias.
-// Vanilla clamps 16*uv-.5 then interpolates the byte table in gamma.
-// Our shared table is transposed: block in the low nibble, sky in the high.
+// Actor constants use /16 without a center bias, halfway between adjacent texels.
 fn actor_light_colour(sample: u32) -> vec3<f32> {
-    let block = sample & 15u;
-    let sky = (sample >> 4u) & 15u;
-    let previous_block = max(block, 1u) - 1u;
-    let previous_sky = max(sky, 1u) - 1u;
-    return mix(
-        mix(native_light_texel(previous_block | (previous_sky << 4u)), native_light_texel(block | (previous_sky << 4u)), 0.5),
-        mix(native_light_texel(previous_block | (sky << 4u)), native_light_texel(block | (sky << 4u)), 0.5),
-        0.5,
-    );
+    let uv = terrain_light_levels(sample) / 16.0;
+    return textureSampleLevel(world_lightmap, world_lightmap_sampler, uv, 0.0).rgb;
 }
 
 // Dropped items keep actor-table sampling while gaining a fractional dynamic block level.
@@ -302,7 +240,7 @@ fn light_ao_factor(level: u32) -> f32 {
     return 1.0 - f32(min(level, 4u)) * 0.2;
 }
 
-// Vertex colors interpolate the lightmap result rather than nonlinear light levels.
+// Applies unquantized illumination before distance fog.
 fn lit_colour(colour: vec3<f32>, lighting: vec3<f32>) -> vec3<f32> {
     return colour * lighting;
 }

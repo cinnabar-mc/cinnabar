@@ -455,6 +455,48 @@ fn importing_a_skin_with_geometry_keeps_the_custom_model_across_restarts() {
 }
 
 #[test]
+fn picked_skin_pair_uses_both_chosen_paths_in_either_order() {
+    let layout = layout();
+    let local = LocalPlayerSkin::generated_default("fixture");
+    let mut view = load(&layout, &local);
+    let image = layout.user_data_root.join("0/Robot.png");
+    let model = layout.user_data_root.join("1/robot.geo.JSON");
+    png(&image, [20, 160, 230, 255]);
+    fs::create_dir_all(model.parent().unwrap()).unwrap();
+    let data = serde_json::json!({"geometry.robot":{
+        "texturewidth":64,"textureheight":64,
+        "bones":[{"name":"body","cubes":[{"origin":[0,0,0],"size":[8,8,8],"uv":[0,0]}]}]
+    }})
+    .to_string();
+    fs::write(&model, &data).unwrap();
+    fs::write(image.with_extension("json"), b"unselected").unwrap();
+
+    for paths in [[&image, &model], [&model, &image]] {
+        import_picked(&layout, &mut view, &paths).unwrap();
+        let selected = view.selected_skin().unwrap();
+        assert_eq!(selected.model, SkinModel::Custom);
+        assert_eq!(
+            selected
+                .skin
+                .geometry
+                .as_ref()
+                .unwrap()
+                .geometry_data
+                .as_ref(),
+            data
+        );
+    }
+    let saved = view.clone();
+    let other = model.with_file_name("other.json");
+    fs::rename(&model, &other).unwrap();
+    for paths in [[&image, &other], [&image, &image]] {
+        assert!(import_picked(&layout, &mut view, &paths).is_err());
+        assert_eq!(view, saved);
+    }
+    assert_eq!(load(&layout, &local).selected_skin(), saved.selected_skin());
+}
+
+#[test]
 fn invalid_loose_geometry_does_not_replace_the_selection_or_preferences() {
     let layout = layout();
     native_fixture(&layout);
@@ -548,7 +590,7 @@ fn pack_import_keeps_custom_model_and_engine_version_for_startup_login_and_delet
     let mut view = load(&layout, &local);
     let source = layout.user_data_root.join("fixture.mcpack");
     skin_pack(&source, false);
-    import(&layout, &mut view, &source).unwrap();
+    import_picked(&layout, &mut view, &[&source]).unwrap();
     let selected = view.selected_skin().unwrap().clone();
     assert_eq!(selected.model, SkinModel::Custom);
     assert_eq!(selected.engine_version.as_ref(), "1.21.0");

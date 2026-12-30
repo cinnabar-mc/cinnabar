@@ -26,6 +26,7 @@ const POSES: [sim::MovementMode; 3] = [
     sim::MovementMode::Swimming,
     sim::MovementMode::Crawling,
 ];
+const CRAWLING: u8 = 1 << 2;
 /// Flag word bits after the three pose bits, which follow [`POSES`].
 const SPINNING: u8 = 1 << POSES.len();
 const USING_ITEM: u8 = SPINNING << 1;
@@ -78,7 +79,7 @@ impl FlagWrite {
         for (bit, flag) in [
             (1, flags.gliding),
             (1 << 1, flags.swimming),
-            (1 << 2, flags.crawling),
+            (CRAWLING, flags.crawling),
             (SPINNING, flags.spinning),
             (USING_ITEM, flags.using_item),
         ] {
@@ -106,7 +107,7 @@ impl FlagCorrection {
         client_world::MovementFlagUpdate {
             gliding: flag(1),
             swimming: flag(1 << 1),
-            crawling: flag(1 << 2),
+            crawling: flag(CRAWLING),
             spinning: flag(SPINNING),
             ..Default::default()
         }
@@ -392,13 +393,12 @@ impl LocalPhysicsController {
         self.posture.server_flags.pending_using_item = Some(using);
     }
 
-    /// Applies a correction live and retains whether accepting it caused a resize.
-    fn correct_live(&mut self, correction: FlagCorrection) -> posture::PoseWrite {
+    /// Applies a correction to the live player.
+    fn correct_live(&mut self, correction: FlagCorrection) {
         let live = self.live_flag_word();
         if correction.mask & USING_ITEM != 0 {
             self.write_server_using_item(correction.value & USING_ITEM != 0);
         }
-        let mut resized = false;
         if let Some(state) = self.state.as_mut() {
             apply_live_correction(
                 correction,
@@ -407,14 +407,9 @@ impl LocalPhysicsController {
                 state,
                 &mut self.posture.server_flags,
             );
-            resized = self
-                .posture
+            self.posture
                 .sync_state
-                .accept_poses(self.modes.pose_flags(), state.spin_attack_ticks.is_some());
-        }
-        posture::PoseWrite {
-            correction,
-            resized,
+                .accept_server_poses(self.modes.pose_flags(), state.spin_attack_ticks.is_some());
         }
     }
 
@@ -433,14 +428,13 @@ impl LocalPhysicsController {
         if correction.is_empty() {
             return;
         }
-        let write = self.correct_live(correction);
+        self.correct_live(correction);
         if tick == 0 {
             self.posture
                 .sync_pending
-                .push(posture::ServerWrite::LivePose(write));
+                .push(posture::ServerWrite::LivePose(correction));
             return;
         }
-        let sync_write = posture::ServerWrite::PoseCorrection(write);
         let Some(current) = self.state.as_ref().map(|state| state.tick) else {
             return;
         };
@@ -453,14 +447,14 @@ impl LocalPhysicsController {
             {
                 frame.flags.pose_correction = frame.flags.pose_correction.then(correction);
             }
-            // Its flag correction belongs to the completed frame, while the
-            // accepted resize follows that frame and any pending dimensions.
             self.posture
                 .sync_pending
-                .push(posture::ServerWrite::LivePose(write));
+                .push(posture::ServerWrite::LivePose(correction));
             return;
         }
-        self.posture.sync_pending.push(sync_write);
+        self.posture
+            .sync_pending
+            .push(posture::ServerWrite::PoseCorrection(correction));
         let Some(next) = current.checked_add(1) else {
             return;
         };
@@ -472,8 +466,7 @@ impl LocalPhysicsController {
     }
 
     /// Attaches a write stamped at retained `tick` to the following frame as
-    /// the difference from that frame's capture, and applies it live. Changed
-    /// adopted bits request replay from the stamp. Without a
+    /// the difference from that frame's capture, and applies it live. Without a
     /// following frame, as when a stale stamp clamps to the only retained
     /// tick, the write applies live and waits for the next capture. Returns
     /// whether a retained frame changed.
@@ -487,24 +480,17 @@ impl LocalPhysicsController {
             self.adopt_live_server_flags(tick, write);
             return false;
         };
-        let frame = &mut self.retained.controller_history[index];
+        let frame = &self.retained.controller_history[index];
         let correction = FlagCorrection::against(write, frame.flags.pose_entry);
         if correction.is_empty() {
             return false;
         }
+        let frame = &mut self.retained.controller_history[index];
         frame.flags.pose_correction = frame.flags.pose_correction.then(correction);
-        let write = self.correct_live(correction);
+        self.correct_live(correction);
         self.retained.controller_history[index]
             .sync_server
-            .push(posture::ServerWrite::PoseCorrection(write));
-        if write.resized {
-            self.posture
-                .sync_pending
-                .push(posture::ServerWrite::LivePose(posture::PoseWrite {
-                    correction: Default::default(),
-                    ..write
-                }));
-        }
+            .push(posture::ServerWrite::PoseCorrection(correction));
         true
     }
 
@@ -517,11 +503,30 @@ impl LocalPhysicsController {
         }
     }
 
-    /// Discards server writes waiting for the next tick when respawn or a
-    /// dimension change replaces the old life or world, and ends the old
-    /// life's Riptide spin with its saved counter; the spatial snap that
-    /// follows keeps flag state as it finds it.
+    /// Applies the server flag writes that wait for the next tick before a dimension change,
+    /// which the same player crosses. Its Riptide spin and item use end with the old world; the
+    /// spatial snap that follows keeps the other flags as it finds them.
+    pub(crate) fn carry_server_flag_writes(&mut self) {
+        self.apply_actor_data();
+        self.end_spin_and_item_use();
+    }
+
+    /// Discards the server flag writes that wait for the next tick when a respawn replaces the
+    /// old life, and ends its Riptide spin and item use. The spatial snap that follows keeps
+    /// flag state as it finds it.
     pub fn discard_server_flag_writes(&mut self) {
+        // The actor outlives its life, and so does its size.
+        for data in self.take_actor_data() {
+            if let Some(dimensions) = data.dimensions {
+                self.note_server_dimensions(dimensions);
+            }
+        }
+        self.waited_flags = Default::default();
+        self.end_spin_and_item_use();
+    }
+
+    /// Ends the Riptide spin with its saved counter, and item use with every write that names it.
+    fn end_spin_and_item_use(&mut self) {
         self.posture.server_flags.queued = None;
         self.posture.server_flags.cleared_spin = None;
         self.posture.server_flags.pending_using_item = None;
@@ -532,13 +537,23 @@ impl LocalPhysicsController {
         }
     }
 
-    /// Records a game-mode change to spectator in packet order with flag
-    /// writes: vanilla's change stops item use and clears the flag, superseding
-    /// earlier writes, while later writes still reconcile.
+    /// Clears the item-use flag in packet order: it supersedes the server's earlier writes, even
+    /// those queued for the next tick, while later ones still reconcile.
+    pub fn clear_server_using_item(&mut self) {
+        self.supersede_queued_item_use();
+        self.write_local_using_item(false);
+    }
+
+    /// Records a game-mode change to spectator, which stops item use and clears its flag.
     pub fn stop_item_use_for_game_mode(&mut self) {
-        self.posture.server_flags.live_using_item = false;
-        self.posture.server_flags.pending_using_item = None;
+        self.clear_server_using_item();
         self.posture.server_flags.pending_item_use_stop = true;
+    }
+
+    /// Whether item-use admission must consume a server stop or a later live flag.
+    pub const fn has_server_item_use_write(&self) -> bool {
+        self.posture.server_flags.pending_item_use_stop
+            || self.posture.server_flags.pending_using_item.is_some()
     }
 
     /// Takes a stop caused by actor replacement or game mode before its later server flag.

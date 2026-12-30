@@ -31,23 +31,21 @@ pub struct RefreshCapRequest {
 }
 
 impl RefreshCapRequest {
-    /// The refresh period frames are free to beat. `None` when VSync, the client's own cap or an
-    /// unknown display could explain frames at the refresh rate.
+    /// The refresh period a VSync-off request could beat without a driver cap or FIFO fallback.
     #[must_use]
     pub fn beatable_period(self) -> Option<Duration> {
         let refresh = self
             .refresh
             .filter(|rate| rate.millihertz() >= MIN_REFRESH_MILLIHERTZ)?;
-        let tearing = self.mode == PresentModeKind::Immediate
-            && matches!(
-                self.intent,
-                PresentationIntent::LowLatency | PresentationIntent::TearFree
-            );
+        let check_pacing = matches!(
+            self.mode,
+            PresentModeKind::Immediate | PresentModeKind::Fifo
+        ) && self.intent == PresentationIntent::LowLatency;
         let clear = self.frame_cap.is_none_or(|cap| {
             u64::from(cap.millihertz()) * 100
                 > u64::from(refresh.millihertz()) * CAP_CLEARANCE_PERCENT
         });
-        (tearing && clear).then(|| Duration::from_nanos(refresh.period_nanos()))
+        (check_pacing && clear).then(|| Duration::from_nanos(refresh.period_nanos()))
     }
 }
 

@@ -90,22 +90,13 @@ fn uses_render_query(
 pub(super) fn pose_expressions(
     assets: &RuntimeEntityAssets,
     rig: usize,
-    geometry: usize,
-    controllers: &[ControllerState],
-    extra_clips: &[usize],
+    mut expressions: Vec<u32>,
 ) -> Vec<u32> {
-    let mut expressions = render_expressions(assets, rig);
+    expressions.extend(render_expressions(assets, rig));
     if let Some(rig) = assets.rig_bindings().get(rig) {
         expressions.extend(rig.initialize);
         expressions.extend(rig.scale_expressions.into_iter().flatten());
     }
-    expressions.extend(animation_expressions(
-        assets,
-        rig,
-        geometry,
-        controllers,
-        extra_clips,
-    ));
     expressions.sort_unstable();
     expressions.dedup();
     expressions
@@ -317,6 +308,7 @@ fn apply_spear_variables(
             evaluator.context,
             evaluator.input,
             swing.unwrap_or(evaluator.input.attack_time),
+            evaluator.frame_inputs().alpha,
         );
     }
 }

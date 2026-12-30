@@ -98,7 +98,7 @@ open = ["native bucket composition", "full-frame acceptance"]
 
 [[area]]
 title = "Graphics API startup recovery"
-built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. `WGPU_BACKEND` stays strict."
+built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. Android and Windows Vulkan stay under crash recovery until the world pipelines compile. `WGPU_BACKEND` stays strict."
 open = [
     "OpenGL on Windows hardware",
     "hardware crash reproduction, Android lifecycle and rendered Video acceptance",
@@ -106,9 +106,17 @@ open = [
 
 [[area]]
 title = "Graphics adapter selection"
-built = "Adapters rank by power preference, device type, backend order and blocklist; failures advance through all candidates with one retry, and cancelled startups write no sentinel."
+built = "Adapters rank by power preference, device type, backend order and blocklist, then the winning GPU starts with its measured API if it has one (Vulkan on AMD Polaris under Windows); failures advance through all candidates with one retry, and cancelled startups write no sentinel."
 
 # Lighting, sky, fog and weather
+[[gap]]
+id = "rendering-resource-pack-fog"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/client-packs/src/reload_environment/fog.rs"]
+summary = "Resource pack fog overrides and startup defaults for omitted media lack live comparisons, including the vanilla biome table used for base game versions before 1.21.40."
+closes_when = "Paired captures match for partial fog overrides with and without the legacy vanilla table."
+
 [[gap]]
 id = "rendering-encoded-fog"
 kind = "unmeasured"
@@ -146,8 +154,8 @@ id = "rendering-fog-coverage"
 kind = "defect"
 gate = "P2.7-ATMOSPHERE"
 paths = ["crates/client-presentation/src/environment/fog.rs", "crates/render/src/cloud.wesl"]
-summary = "Clouds draw through fog, server fog is ignored in custom dimensions whose camera biome has no visual profile, and shader packs always get the default powder snow fogColor."
-closes_when = "All three follow the active fog."
+summary = "Clouds draw through fog and shader packs always get the default powder snow fogColor."
+closes_when = "Clouds and shader packs follow the active fog."
 
 [[gap]]
 id = "rendering-positional-weather-fog"
@@ -164,6 +172,14 @@ gate = "P2.7-ATMOSPHERE"
 paths = ["crates/render-scene/src/lighting.rs", "crates/launcher/src/menu/settings_options/definitions.rs"]
 summary = "Vanilla dynamic light is a lightmap prototype: its 2-8 block curve is an approximation, colour is fixed, nothing occludes it, and the first-person hand and shader packs lack it."
 closes_when = "A version-matched reference sets the curve, and texture contrast, source blending and cost pass."
+
+[[gap]]
+id = "rendering-filtered-lightmap"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/render/src/lighting.wesl", "crates/render/src/lightmap_texture.rs"]
+summary = "Hardware lightmap filtering lacks matched retail captures and target GPU timings on DX12, Vulkan and Metal."
+closes_when = "Paired day, night and torchlight views confirm the filtered colours and record opaque terrain and actor GPU times on each backend."
 
 [[gap]]
 id = "rendering-lighting-transfer"
@@ -229,6 +245,14 @@ paths = ["crates/pack-runtime/src/pack_skybox.rs"]
 summary = "HDR and KTX skyboxes are not supported."
 closes_when = "Packs with either format draw their skybox."
 
+[[gap]]
+id = "rendering-large-skybox-faces"
+kind = "unverified"
+gate = "P2.7-ATMOSPHERE"
+paths = ["crates/pack-runtime/src/pack_skybox.rs"]
+summary = "Large skybox faces lack matched retail captures, and files beyond the pack read or decoder budget can still leave holes."
+closes_when = "Matched captures confirm face coverage and filtering across the file, decode and device limits."
+
 # Terrain visibility and draws
 [[gap]]
 id = "rendering-occlusion-hardware"
@@ -261,6 +285,30 @@ gate = "P5.7-PARITY-PERF"
 paths = ["crates/render/src/chunk/transparent"]
 summary = "Coalesced sorted water draws have no matched encoding-time or target-GPU measurement."
 closes_when = "A matched scene records both."
+
+[[gap]]
+id = "rendering-water-sheet"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/chunk/transparent/planar.rs"]
+summary = "Drawing a uniform ocean section as one sheet has no A/B frame timing on an RX 570."
+closes_when = "A matched ocean scene records the saving."
+
+[[gap]]
+id = "rendering-water-sheet-batches"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Instanced ocean tiles lack RX 570 frame and submission timings during steady views, turns and streaming."
+closes_when = "Matched runs compare draw counts, uploads and frame times against separate sheet draws."
+
+[[gap]]
+id = "rendering-water-sheet-comparison"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/liquid.wesl", "crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Single and batched ocean sheets have no version-matched retail comparison."
+closes_when = "Matched views above, below and across the surface agree with retail."
 
 # Far-from-spawn drawing and debug shapes
 [[gap]]
@@ -352,6 +400,13 @@ summary = "Legacy particle events without a native handler run the pack emitter,
 closes_when = "The current handlers are read and each type matches."
 
 [[gap]]
+id = "rendering-particle-pack-admission"
+kind = "unverified"
+paths = ["crates/client-packs/src/reload_environment/particles.rs", "crates/client-packs/src/reload_environment.rs", "crates/pack-compiler/src/particle.rs"]
+summary = "Large particle catalogs and duplicate identifiers in differently ordered archives and directories lack a matched retail comparison."
+closes_when = "Matched reloads agree on the available effects and the winning definitions across layers and file orders."
+
+[[gap]]
 id = "rendering-particle-frames"
 kind = "unverified"
 paths = ["crates/particles/src/emitter.rs", "docs/reference/particle-materials.md"]
@@ -402,6 +457,22 @@ closes_when = "A low-memory desktop GPU recovers its tiles."
 
 # Presentation, pacing and memory
 [[gap]]
+id = "rendering-video-defaults"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/ui/src/settings.rs", "crates/render-api/src/vsync.rs", "docs/reference/rendering.md"]
+summary = "The 1× MSAA default and platform VSync defaults lack version-matched comparisons with retail Bedrock on Windows, Android and iOS."
+closes_when = "A comparison of first-run captures from Cinnabar and version-matched retail Bedrock records both clients’ MSAA and VSync defaults on all three platforms."
+
+[[gap]]
+id = "rendering-two-sample-edges"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/scene_target/resolve_lut.rs", "crates/render/src/ui_composite.wgsl"]
+summary = "Full-client 2× MSAA edge colour and frame times during HUD coverage changes remain unverified on Polaris."
+closes_when = "Matched DX12 and Vulkan captures show stable terrain edges and frame times across direct and fused HUD presentation."
+
+[[gap]]
 id = "rendering-render-resolution"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
@@ -450,6 +521,14 @@ summary = "Displayed cadence, input latency, reconfiguration stalls, macOS autom
 closes_when = "Displayed-frame captures on reference hardware pass."
 
 [[gap]]
+id = "rendering-reflex"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing/reflex.rs", "app/src/frame_pacing.rs"]
+summary = "NVIDIA Reflex pacing, marker timing and recovery after surface replacement lack DX12 and Vulkan hardware captures."
+closes_when = "Displayed runs compare input latency, frame intervals and driver markers with Reflex off, on and boosted, including FPS caps, VRR and resize."
+
+[[gap]]
 id = "rendering-refresh-hold-detection"
 kind = "unverified"
 gate = "P5.7-PARITY-PERF"
@@ -464,6 +543,14 @@ gate = "P5.7-PARITY-PERF"
 paths = ["crates/render/src/present_mode.rs"]
 summary = "Windowed DX12 with VSync off still hitches while DXGI holds the swap chain's latency handle, for an unconfirmed reason."
 closes_when = "PresentMon shows whether Windows or the GPU retired the two preceding presents late, and the hitch is gone."
+
+[[gap]]
+id = "rendering-uncapped-input-pacing"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing.rs", "crates/render/src/input_pacing/wait.rs", "crates/render/src/device_poll.rs"]
+summary = "Input pacing's stall handling, early wakes and device poll have no before and after capture on an uncapped, CPU-bound DX12 client."
+closes_when = "A Windows capture records input_pacing_wait, render_tail and their p99."
 
 [[gap]]
 id = "rendering-late-swapchain-acquire"
@@ -496,6 +583,14 @@ summary = "Cold and missed cloud windows still make the frame wait for geometry.
 closes_when = "No frame waits, and hardware captures pass."
 
 [[gap]]
+id = "rendering-opaque-equipment"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/actor_render/skin_faces.rs"]
+summary = "Opaque equipment faces and shared vertex indices lack matched close-up images and GPU timings on Apple Silicon."
+closes_when = "Before and after captures match for plain, cutout, dyed and enchanted armor and record opaque pass timings."
+
+[[gap]]
 id = "rendering-combined-frame-acceptance"
 kind = "unmeasured"
 gate = "P5.7-PARITY-PERF"
@@ -513,11 +608,11 @@ closes_when = "Captures record each within budget."
 
 [[gap]]
 id = "rendering-memory-pressure"
-kind = "defect"
+kind = "unverified"
 gate = "P5.7-PARITY-PERF"
-paths = ["crates/render-scene/src/device_memory.rs", "crates/render/src/chunk/gpu/arena.rs"]
-summary = "Real memory pressure, Bevy-owned view targets and discrete-GPU placement and recovery of terrain arenas are unqualified."
-closes_when = "A pressured device recovers with stable pacing."
+paths = ["crates/render-scene/src/device_memory.rs", "crates/render/src/chunk/gpu/upload.rs", "crates/render/src/far_terrain/gpu.rs", "crates/render/src/gpu_allocation.rs"]
+summary = "The renderer preserves terrain when the chunk arena cannot grow and skips failed panorama and hand uploads, but failure to grow the quad buffer for one oversized far tile still invalidates the terrain generation."
+closes_when = "Low-VRAM captures verify discrete GPU placement, terrain visibility and stable frame times through far tile growth, Bevy view target allocation and upload retries."
 
 [[gap]]
 id = "rendering-device-loss"
@@ -564,6 +659,13 @@ kind = "unverified"
 paths = ["docs/android.md", "crates/render/src/device_settings.rs"]
 summary = "Android startup, resume and terrain rendering on physical devices are unverified, including the depth-writing liquid pipeline on a Xiaomi Pad 6."
 closes_when = "Physical devices start, resume and draw water."
+
+[[gap]]
+id = "rendering-android-world-entry"
+kind = "unverified"
+paths = ["crates/render/src/actor_render/pipeline.rs", "app/src/ui_runtime/presentation/publish/loading.rs"]
+summary = "World entry after actor shader failure remains unverified on the Huawei JNY-LX1 with Android 10 and Mali graphics."
+closes_when = "A device trace identifies the stalled gate and a paired retail join confirms terrain presentation and loading completion timing."
 
 [[gap]]
 id = "rendering-gles-robustness"
@@ -615,6 +717,20 @@ summary = "Proprietary Adreno 619, 735 and 740 drivers still stop shortly after 
 closes_when = "An affected phone starts, or a reduced failing shader is filed."
 
 [[gap]]
+id = "rendering-adreno-model-corners"
+kind = "unverified"
+paths = ["crates/render/src/model.wesl"]
+summary = "That Adreno 825 compiles `corner * 3 / 2` as `corner` is inferred from two phone captures, and the replacement address has not run on that phone."
+closes_when = "The reporting Adreno 825 draws stairs, slabs and cacti whole on Vulkan and GLES."
+
+[[gap]]
+id = "rendering-adreno-biome-buffer"
+kind = "unverified"
+paths = ["crates/render/src/biome_tint.wesl", "crates/render/src/shader_safety/spirv_tests.rs"]
+summary = "Direct SPIR-V biome word access remains unverified against Vulkan pipeline creation faults on Adreno 710 and 725."
+closes_when = "Both Android devices finish menu warmup and enter a world on Vulkan with cold and warm pipeline caches."
+
+[[gap]]
 id = "rendering-lost-device-buffer-panics"
 kind = "defect"
 paths = ["crates/render/src"]
@@ -639,7 +755,7 @@ closes_when = "Terrain shading and fixed passes reach parity on that device."
 id = "rendering-terrain-table-paging"
 kind = "defect"
 paths = ["crates/render/src/chunk/gpu"]
-summary = "The compact four-buffer terrain table cannot page when its sources exceed one storage binding."
+summary = "The compact four-buffer terrain table cannot page when its sources exceed one storage binding, so a section larger than the binding stays undrawn."
 closes_when = "Larger tables page."
 
 [[gap]]
@@ -664,6 +780,13 @@ summary = "The Intel rule ranks a flagged driver above WARP and ignores unreadab
 closes_when = "Both run on affected drivers."
 
 [[gap]]
+id = "rendering-gpu-api-preference"
+kind = "unmeasured"
+paths = ["crates/launcher/src/graphics_backend/preference.rs"]
+summary = "Vulkan first on AMD Polaris rests on one Radeon RX 570, Vega, RDNA, Intel and Qualcomm GPUs keep DX12 without a comparison, and Auto's choice and warm-up recovery have not run on Polaris hardware."
+closes_when = "Each family has a matched DX12 and Vulkan run, and a Polaris machine starts with Vulkan and recovers to DX12."
+
+[[gap]]
 id = "rendering-warp-fallback"
 kind = "unverified"
 paths = ["crates/launcher/src/graphics_backend.rs"]
@@ -681,9 +804,9 @@ closes_when = "It fits in eight."
 [[gap]]
 id = "rendering-shader-pack-dx12"
 kind = "unverified"
-paths = ["crates/shaderpack/src/translate.rs"]
-summary = "DX12's integer-backed dot accumulation is unchecked for non-finite samples and only checked to flushing for subnormals."
-closes_when = "Hardware DX12 pack acceptance passes."
+paths = ["crates/render/src/shaderpack/loader.rs", "crates/shaderpack/src/transform/dot.rs"]
+summary = "Native dot products on DX12 GPUs have no frame-time or noise capture and may round twice, and WARP's integer-backed ones are unchecked for non-finite samples and only checked to flushing for subnormals."
+closes_when = "Hardware DX12 pack acceptance passes and WARP's integer-backed dots match on every sample."
 
 [[gap]]
 id = "rendering-shader-pack-transfers"
@@ -747,6 +870,14 @@ kind = "provisional"
 paths = ["crates/shaderpack/src/java_sky.rs"]
 summary = "Java sky and fog curves and sunrise colours are provisional, rain uses scattered Bedrock sprites, and weather vertices carry open-sky light."
 closes_when = "Java sources set the curves, texture and light."
+
+[[gap]]
+id = "rendering-shader-pack-streaming"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/shaderpack/geometry/residency.rs", "crates/render/src/chunk/gpu/upload.rs"]
+summary = "Shader-pack fill time, cave visibility changes and frame pacing under memory pressure lack matched shared and discrete GPU captures."
+closes_when = "Hardware runs measure fill time, page use and frame deadlines during streaming, cave reveals and compaction, including mobile memory pressure."
 
 [[gap]]
 id = "rendering-shader-pack-acceptance"

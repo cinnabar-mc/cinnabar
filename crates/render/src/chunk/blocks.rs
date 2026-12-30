@@ -23,7 +23,7 @@ use sorting::{Face, Order};
 #[derive(Clone, Copy, Hash, PartialEq, Eq, SpecializerKey)]
 struct Key {
     msaa: Msaa,
-    hdr: bool,
+    format: wgpu::TextureFormat,
     clipped: bool,
     always: bool,
     additive: bool,
@@ -41,7 +41,7 @@ impl Specializer<RenderPipeline> for Specialization {
         pipeline::layouts::ChunkPipelineSpecializer.specialize(
             pipeline::layouts::ChunkPipelineKey {
                 msaa: key.msaa,
-                hdr: key.hdr,
+                format: key.format,
                 // Retained block descriptors are built without the cache definition.
                 tint_cache: false,
             },
@@ -93,9 +93,7 @@ impl FromWorld for Pipelines {
     /// Uses the terrain owner's canonical shader descriptors and table layouts.
     fn from_world(world: &mut World) -> Self {
         let mut descriptors = pipeline::layouts::descriptors::build(false, false);
-        let transparent = &mut descriptors[3];
-        transparent.vertex.entry_point = Some("vertex_blocks".into());
-        transparent.vertex.shader_defs.push("MOD_BLOCKS".into());
+        pipeline::layouts::descriptors::ordered_faces(&mut descriptors[3]);
         Self {
             variants: descriptors.map(|descriptor| Variants::new(Specialization, descriptor)),
             supported: world.get_resource::<RenderDevice>().is_some_and(|device| {
@@ -291,7 +289,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for Pipelines {
                     for mirrored in [false, true] {
                         let key = Key {
                             msaa: view.msaa,
-                            hdr: view.hdr,
+                            format: view.format,
                             clipped,
                             always,
                             additive,

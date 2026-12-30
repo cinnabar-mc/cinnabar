@@ -6,8 +6,23 @@ use bevy::{
 };
 use semantic_input::{KeyboardKey, ScrollUnit};
 
-/// Bevy key codes for every desktop key that has a HID usage.
-pub const DESKTOP_KEYS: &[(KeyCode, KeyboardKey)] = &[
+// Keep binding enumeration and direct lookup on the same mapping.
+macro_rules! desktop_keys {
+    ($(($code:path, $key:path)),* $(,)?) => {
+        /// Bevy key codes for every desktop key that has a HID usage.
+        pub const DESKTOP_KEYS: &[(KeyCode, KeyboardKey)] = &[$(($code, $key)),*];
+
+        /// The semantic key a Bevy key code reports.
+        pub fn keyboard_key(key: KeyCode) -> KeyboardKey {
+            match key {
+                $($code => $key,)*
+                _ => KeyboardKey::Unidentified,
+            }
+        }
+    };
+}
+
+desktop_keys![
     (KeyCode::KeyA, KeyboardKey::KeyA),
     (KeyCode::KeyD, KeyboardKey::KeyD),
     (KeyCode::KeyB, KeyboardKey::KeyB),
@@ -129,14 +144,6 @@ pub const DESKTOP_KEYS: &[(KeyCode, KeyboardKey)] = &[
     (KeyCode::SuperRight, KeyboardKey::SuperRight),
 ];
 
-/// The semantic key a Bevy key code reports.
-pub fn keyboard_key(key: KeyCode) -> KeyboardKey {
-    DESKTOP_KEYS
-        .iter()
-        .find_map(|(candidate, semantic)| (*candidate == key).then_some(*semantic))
-        .unwrap_or(KeyboardKey::Unidentified)
-}
-
 /// Converts a desktop key to the USB usage used by settings and gameplay.
 pub fn keyboard_usage(key: KeyCode) -> Option<u16> {
     keyboard_key(key).usage()
@@ -154,7 +161,11 @@ pub const fn scroll_unit(unit: MouseScrollUnit) -> ScrollUnit {
 /// so it never reaches a gameplay binding, and every screen treats it as a fixed Menu Cancel.
 pub const PLATFORM_BACK: MouseButton = MouseButton::Other(u16::MAX);
 
-/// Converts desktop mouse buttons to the persisted gameplay binding codes.
+/// Whether the window backend is X11 or Wayland, which number extra mouse buttons differently.
+const LINUX_MOUSE_BUTTONS: bool = cfg!(target_os = "linux");
+
+/// Converts desktop mouse buttons to the persisted gameplay binding codes. Buttons beyond the
+/// last bindable one have no code.
 pub fn mouse_button_code(button: MouseButton) -> Option<u8> {
     Some(match button {
         MouseButton::Left => 1,
@@ -162,8 +173,22 @@ pub fn mouse_button_code(button: MouseButton) -> Option<u8> {
         MouseButton::Middle => 3,
         MouseButton::Back => 4,
         MouseButton::Forward => 5,
-        MouseButton::Other(code) => u8::try_from(code).ok()?.checked_add(1)?,
+        MouseButton::Other(raw) => extra_mouse_button_code(raw, LINUX_MOUSE_BUTTONS)?,
     })
+}
+
+/// Numbers a button the window backend has no name for. Backends count on from Forward, but X11
+/// does so after the four wheel buttons and Wayland sends evdev codes, `BTN_TASK` onwards.
+fn extra_mouse_button_code(raw: u16, linux: bool) -> Option<u8> {
+    const X11_FIRST: u16 = 10;
+    const BTN_TASK: u16 = 0x117;
+    let index = match raw {
+        BTN_TASK.. if linux => raw - BTN_TASK + 5,
+        X11_FIRST.. if linux => raw - X11_FIRST + 5,
+        _ => raw,
+    };
+    let code = u8::try_from(index).ok()?.checked_add(1)?;
+    (usize::from(code) <= semantic_input::MAX_MOUSE_BUTTONS).then_some(code)
 }
 
 /// The exact gamepad buttons this layer translates, and the binding codes they
@@ -228,6 +253,20 @@ pub fn release_hidden_cursor(cursor: &mut Mut<CursorOptions>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every backend's first three unnamed buttons are bindable, and later ones have no code
+    /// instead of invalidating the whole input frame.
+    #[test]
+    fn extra_mouse_buttons_share_codes_across_window_backends() {
+        for (first, linux) in [(5, false), (5, true), (10, true), (0x117, true)] {
+            let codes = [0, 1, 2, 3].map(|offset| extra_mouse_button_code(first + offset, linux));
+            assert_eq!(codes, [Some(6), Some(7), Some(8), None], "{first} {linux}");
+        }
+        for (raw, linux) in [(10, false), (0x117, false), (u16::MAX, true)] {
+            assert_eq!(extra_mouse_button_code(raw, linux), None, "{raw} {linux}");
+        }
+        assert_eq!(mouse_button_code(PLATFORM_BACK), None);
+    }
 
     /// Unsupported backends must never see a changed cursor, including release requests.
     #[test]

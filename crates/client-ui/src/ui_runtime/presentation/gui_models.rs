@@ -20,6 +20,7 @@ mod atlas;
 mod block_models;
 mod cosmetic_particles;
 mod cosmetic_previews;
+mod emote_previews;
 mod fire;
 mod held;
 pub(super) mod hud_model;
@@ -153,6 +154,7 @@ pub(super) struct GuiModels {
     /// The NPC an open dialogue shows, and its retained model.
     pub(super) npc_portrait: npc_portrait::NpcPortrait,
     portrait_model: std::sync::Mutex<hud_model::HudModel>,
+    emote_previews: emote_previews::EmotePreviews,
     live_renderer_shown: std::sync::atomic::AtomicBool,
     /// Whether the last build drew the player model in any preview.
     player_model_drawn: std::sync::atomic::AtomicBool,
@@ -212,8 +214,11 @@ impl GuiModels {
     }
 
     /// Every retained model a frame may place, the HUD's doll first.
-    pub(super) fn skinned_models(&self) -> [&std::sync::Mutex<hud_model::HudModel>; 3] {
-        [&self.hud_model, &self.screen_model, &self.portrait_model]
+    pub(super) fn skinned_models(&self) -> hud_model::SkinnedModels<'_> {
+        let mut models = [&self.hud_model, &self.screen_model, &self.portrait_model]
+            .into_iter()
+            .chain(self.emote_previews.performers.iter().map(|one| &one.model));
+        std::array::from_fn(|_| models.next().expect("one model for each skinned control"))
     }
 
     /// Clears selected hand models when their equipment catalog changes.
@@ -424,6 +429,7 @@ impl UiPresentationRuntime {
                 self.apply_gui_player_model_in(nodes, viewport, safe_area, effects, &targets, view);
             }
         }
+        self.apply_emote_previews(nodes);
         self.apply_cosmetic_gallery_models(nodes);
     }
 
@@ -649,6 +655,14 @@ impl UiPresentationRuntime {
         );
     }
 
+    /// Uses the captured pose's envelope when the renderer has a live actor to draw.
+    pub(super) fn live_pair_bounds(&self) -> Option<player_preview::fitting::OrbitBounds> {
+        self.gui_models
+            .live_player
+            .pair
+            .or_else(|| self.preview.menu_preview_model.companion_bounds())
+    }
+
     /// Whether a doll with `view` draws the captured actor from its bone palette.
     fn doll_draws_captured_actor(&self, view: player_preview::PreviewView, in_hud: bool) -> bool {
         use player_preview::PreviewView;
@@ -695,19 +709,23 @@ impl UiPresentationRuntime {
         self.project_gui_player_mesh(&self.gui_player_sources(view)?, held, view)
     }
 
+    /// The whole skin texture the player's model samples.
+    fn skin_icon(&self) -> Option<IconRef> {
+        let [width, height] = self.gui_models.skin.as_ref()?.dimensions();
+        Some(IconRef {
+            color_mask: None,
+            page: (self.images.textures.dynamic_start() + SKIN_PAGE) as u16,
+            uv: [0, 0, width.try_into().ok()?, height.try_into().ok()?],
+            glint: false,
+        })
+    }
+
     /// Resolves unprojected skin, cape, armor and flame sources once for this frame.
     fn gui_player_sources(
         &self,
         view: player_preview::PreviewView,
     ) -> Option<player_preview::geometry::MeshSources<'_>> {
-        let skin = self.gui_models.skin.as_ref()?;
-        let [width, height] = skin.dimensions();
-        let skin = IconRef {
-            color_mask: None,
-            page: (self.images.textures.dynamic_start() + SKIN_PAGE) as u16,
-            uv: [0, 0, width.try_into().ok()?, height.try_into().ok()?],
-            glint: false,
-        };
+        let skin = self.skin_icon()?;
         let armor = std::array::from_fn(|slot| {
             let texture = self.preview.player_preview_gear.armor[slot].as_ref()?;
             self.gui_models
@@ -778,13 +796,15 @@ impl UiPresentationRuntime {
                 if let Some(icon) = self.menu_artwork_icon(&layer.key) {
                     sources = sources.with_attachment(
                         &layer.vertices,
-                        layer.frame(icon, self.time.clock.seconds()),
+                        layer.frame(icon, &self.time.clock),
+                        None,
                     );
                 }
             }
         }
         for &hat in &self.preview.menu_preview_model.cosmetics {
-            if render_model::hats::rig(hat).is_ground_effect() {
+            let rig = render_model::hats::rig(hat);
+            if rig.is_ground_effect() {
                 continue;
             }
             let Some(icon) = self.menu_artwork_icon(&hat.texture_key()) else {
@@ -802,7 +822,11 @@ impl UiPresentationRuntime {
             } else {
                 self.gui_models.cosmetics.vertices(hat)
             };
-            sources = sources.with_attachment(vertices, icon);
+            let offset = rig
+                .companion()
+                .and_then(|_| self.preview.menu_preview_model.companion_bounds())
+                .and_then(|bounds| bounds.companion_offset(view));
+            sources = sources.with_attachment(vertices, icon, offset);
         }
         // Particles follow the view they were last placed for.
         if view == self.preview.player_preview_view {

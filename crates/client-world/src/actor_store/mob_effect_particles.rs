@@ -26,7 +26,7 @@ const SPREAD: f32 = 1.1;
 
 /// The synced word packs up to eight effects from its low end: an ambient bit, then the id.
 const EFFECT_BITS: u32 = 7;
-const PACKED_EFFECTS_MASK: u64 = (1 << (8 * EFFECT_BITS)) - 1;
+const PACKED_EFFECTS_MASK: u64 = (1 << (VisibleEffects::MAX * EFFECT_BITS)) - 1;
 const EFFECT_ID_MASK: u64 = 0x3f;
 
 /// The RGB tint and particles of one status effect's swirls.
@@ -93,16 +93,41 @@ static EFFECT_SWIRLS: [EffectSwirl; 38] = [
 
 /// Whether the server lists visible effects on an actor whose class draws them.
 pub(super) fn shows_mob_effects(actor: &ActorSnapshot) -> bool {
-    ticks_as_mob(actor) && packed_mob_effects(actor) != 0
+    ticks_as_mob(actor) && VisibleEffects::of(actor).is_some_and(|effects| effects.0 != 0)
 }
 
-fn packed_mob_effects(actor: &ActorSnapshot) -> u64 {
-    match actor
-        .metadata
-        .get(&ActorDataKey::VisibleMobEffects.wire_value())
-    {
-        Some(ActorMetadataValue::Long(packed)) => *packed as u64 & PACKED_EFFECTS_MASK,
-        _ => 0,
+/// The visible effects synced for one actor: effect IDs with their ambient bits, in metadata order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisibleEffects(u64);
+
+impl VisibleEffects {
+    /// Number of entries in the synced word.
+    pub const MAX: u32 = 8;
+
+    /// Missing or mistyped metadata is unknown. A reported zero is a known empty list.
+    pub fn of(actor: &ActorSnapshot) -> Option<Self> {
+        match actor
+            .metadata
+            .get(&ActorDataKey::VisibleMobEffects.wire_value())
+        {
+            Some(ActorMetadataValue::Long(packed)) => {
+                Some(Self(*packed as u64 & PACKED_EFFECTS_MASK))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Iterator for VisibleEffects {
+    type Item = (u8, bool);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.0 == 0 {
+            return None;
+        }
+        let entry = (((self.0 >> 1) & EFFECT_ID_MASK) as u8, self.0 & 1 != 0);
+        self.0 >>= EFFECT_BITS;
+        Some(entry)
     }
 }
 
@@ -114,7 +139,7 @@ fn ticks_as_mob(actor: &ActorSnapshot) -> bool {
     }
     match actor.entity_fact.native_class {
         Unresolved | Ordinary | Player | Horse | Creeper | EnderDragon | Wolf | Sheep
-        | Tropicalfish | Shulker | HappyGhast => true,
+        | Tropicalfish | Shulker | HappyGhast | Camel | Wither => true,
         Arrow | Boat | Minecart | EnderCrystal | FallingBlock | Tnt | Painting | FishingHook
         | LightningBolt | Item | XpOrb | SplashPotion | LingeringPotion | DragonFireball
         | FireworksRocket | AreaEffectCloud | ThrownTrident => false,
@@ -123,7 +148,7 @@ fn ticks_as_mob(actor: &ActorSnapshot) -> bool {
 
 /// Rolls this tick's swirl: one listed effect at random, in its own colour.
 fn roll_mob_effect_swirl(actor: &ActorSnapshot, dimension: u8) -> Option<SpawnParticleEffectEvent> {
-    let packed = packed_mob_effects(actor);
+    let VisibleEffects(packed) = VisibleEffects::of(actor)?;
     let count = (u64::BITS - packed.leading_zeros()).div_ceil(EFFECT_BITS);
     let mut seed = actor.runtime_id ^ u64::from(actor.status.age_ticks).rotate_left(32);
     let index = (next_unit(&mut seed) * count as f32) as u32;
@@ -157,7 +182,7 @@ fn roll_mob_effect_swirl(actor: &ActorSnapshot, dimension: u8) -> Option<SpawnPa
         .unwrap_or(&EFFECT_SWIRLS[0]);
     let [_, red, green, blue] = swirl.color.to_be_bytes();
     Some(SpawnParticleEffectEvent {
-        dimension,
+        dimension: dimension.into(),
         actor_unique_id: None,
         position,
         effect: if ambient {

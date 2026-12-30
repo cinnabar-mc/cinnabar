@@ -121,6 +121,100 @@ fn pending_replacement_keeps_previous_texture_and_uses_latest_material_flags() {
     assert!(ready.multitexture);
 }
 
+/// One texel leaves no smaller upload to fall back to after a failure.
+fn raster(value: u8) -> render_model::EquipmentRaster {
+    render_model::EquipmentRaster {
+        width: 1,
+        height: 1,
+        rgba8: [value; 4].into(),
+    }
+}
+
+#[test]
+fn shared_equipment_layers_take_one_write_per_budgeted_band() {
+    use render_scene::runtime_profile_uploads::measure;
+
+    let (device, queue) = device();
+    let mut gpu = GpuArtwork::default();
+    assert!(gpu.prepare(&ActorArtworkPages::default(), &device, &queue));
+    let rasters = [raster(1), raster(2), raster(3)];
+    let (pages, _) = ActorArtworkPages::default().with_equipment_rasters(&rasters);
+    let layer = rasters[0].rgba8.len();
+    for (bytes, ready) in [(2 * layer, false), (layer, true)] {
+        let (prepared, writes) =
+            measure(|| gpu.prepare_pages(&pages, [1].into_iter(), &device, &queue, 2 * layer));
+        assert!(prepared);
+        assert_eq!(writes, (1, bytes as u64));
+        assert_eq!(gpu.page(0).is_some(), ready);
+    }
+}
+
+#[test]
+fn identical_reassigned_layers_keep_the_completed_texture() {
+    let (device, queue) = device();
+    let (first, slots) =
+        ActorArtworkPages::default().with_equipment_rasters(&[raster(1), raster(2)]);
+    let mut gpu = GpuArtwork::default();
+    assert!(gpu.prepare(&first, &device, &queue));
+    let texture = gpu.page(0).unwrap()._texture.id();
+    let next = first
+        .with_equipment_layer_updates(&[(slots[1].unwrap(), raster(2))])
+        .unwrap();
+    assert!(!gpu.page_is_current(0, &next.pages[0]));
+    let budget = next.pages[0].rgba8.len() / 2;
+    assert!(gpu.prepare_pages(&next, [1].into_iter(), &device, &queue, budget));
+    assert_eq!(gpu.page(0).unwrap()._texture.id(), texture);
+    assert!(gpu.page_is_current(0, &next.pages[0]));
+}
+
+#[test]
+fn failed_reassigned_page_keeps_unrelated_draws_during_backoff() {
+    use crate::actor_render::tests::allocation_fault_tests::{draw_frame, fixture, publication};
+
+    let mut app = fixture();
+    let mut frame = publication(1, &[1, 2], 1);
+    let (packed, slots) =
+        ActorArtworkPages::default().with_equipment_rasters(&[raster(1), raster(2)]);
+    let (first, _) = packed.with_equipment_rasters(&[raster(3)]);
+    let next = first
+        .clone()
+        .with_equipment_layer_updates(&[(slots[0].unwrap(), raster(4))])
+        .unwrap();
+    frame.artwork = Arc::new(first);
+    let control = draw_frame(&mut app, &frame);
+    assert_eq!(control.len(), 2);
+    frame.artwork = Arc::new(next);
+    let _failure = gpu_allocation::inject(|label, _| label == "actor page upload");
+    for _ in 0..3 {
+        assert_eq!(draw_frame(&mut app, &frame), &control[1..]);
+    }
+}
+
+#[test]
+fn reassigned_layers_cannot_draw_old_pixels_during_upload_or_after_failure() {
+    let (device, queue) = device();
+    let (first, slots) =
+        ActorArtworkPages::default().with_equipment_rasters(&[raster(1), raster(2)]);
+    let next = first
+        .clone()
+        .with_equipment_layer_updates(&[(slots[1].unwrap(), raster(3))])
+        .unwrap();
+    let mut gpu = GpuArtwork::default();
+    assert!(gpu.prepare(&first, &device, &queue));
+    let budget = next.pages[0].rgba8.len() / 2;
+    assert!(gpu.prepare_pages(&next, [1].into_iter(), &device, &queue, budget));
+    assert!(gpu.page(0).is_none());
+    assert!(gpu.prepare_pages(&next, [1].into_iter(), &device, &queue, budget));
+    let ready = gpu.page(0).unwrap();
+    assert!(ready.source.shares_pixels_with(&next.pages[0]));
+
+    let mut gpu = GpuArtwork::default();
+    assert!(gpu.prepare(&first, &device, &queue));
+    let _failure = gpu_allocation::inject(|label, _| label == "immutable actor page");
+    assert!(!gpu.prepare(&next, &device, &queue));
+    assert!(gpu.page(0).is_none());
+}
+
 #[test]
 fn superseded_pending_pixels_are_released_without_being_published() {
     let (device, queue) = device();
@@ -279,7 +373,12 @@ fn channel_write_and_equal_depth_spans_are_retained_by_native_drawing() {
         let world = app.sub_app_mut(RenderApp).world_mut();
         let pipeline = world
             .resource::<ActorPipeline>()
-            .draw_variant(Msaa::Off, false, material, raster)
+            .draw_variant(
+                Msaa::Off,
+                render_scene::SCENE_COLOR_FORMAT,
+                material,
+                raster,
+            )
             .expect("admitted material was prewarmed");
         world
             .resource_mut::<PipelineCache>()

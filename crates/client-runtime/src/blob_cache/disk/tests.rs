@@ -93,6 +93,7 @@ fn blob_cache_corrupt_body_becomes_miss_and_is_deleted() {
     drop(cache);
     let store = Store::open(&path, CLIENT_BLOB_DISK_CAP_BYTES).unwrap();
     assert!(!store.index.contains_key(&hash));
+    assert!(store.ages.is_empty());
     assert!(store.read(hash).unwrap().is_none());
 }
 
@@ -168,11 +169,45 @@ fn blob_cache_disk_cap_evicts_least_recently_used() {
     assert!(!store.index.contains_key(&hashes[1]));
     assert!(store.index.contains_key(&hashes[2]));
     assert!(store.bytes <= cap / 4);
-    store.compact().unwrap();
+    store.db.compact().unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() <= cap);
     drop(store);
     let reopened = Store::open(&path, cap).unwrap();
     assert!(!reopened.index.contains_key(&hashes[1]));
+}
+
+/// Rewrites, removals and stale touches must leave one age per live hash across restarts.
+#[test]
+fn blob_cache_evicts_in_stamp_then_hash_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("blobs.redb");
+    let cap = 21 * 1024 * 1024;
+    let mut store = Store::open(&path, cap).unwrap();
+    let mut writes = HashMap::new();
+    for (hash, stamp) in [(1, 1), (2, 2), (3, 5), (4, 5), (5, 3), (6, 4)] {
+        writes.insert(hash, (Arc::<[u8]>::from([hash as u8]), stamp));
+    }
+    store.flush(writes, HashMap::new()).unwrap();
+    store.remove(1).unwrap();
+    store
+        .flush(
+            HashMap::from([(2, (Arc::from([2]), 7))]),
+            HashMap::from([(5, 8), (2, 1), (1, 10)]),
+        )
+        .unwrap();
+    let expected = [(4, 6), (5, 3), (5, 4), (7, 2), (8, 5)];
+    assert!(store.ages.iter().copied().eq(expected));
+    drop(store);
+    let mut store = Store::open(&path, cap).unwrap();
+    assert!(store.ages.iter().copied().eq(expected));
+
+    // Leave space for exactly the two newest records beside the new body.
+    let charge = store.bytes / expected.len() as u64;
+    let body = vec![0; (cap / 4 - 3 * charge + 1) as usize];
+    let victims = store.flush(batch(&body, 9), HashMap::new()).unwrap();
+    assert_eq!(victims, [6, 3, 4]);
+    assert_eq!(store.bytes, cap / 4);
+    assert_eq!(store.ages.len(), store.index.len());
 }
 
 /// The backend's hard ceiling also bounds physical growth inside an unfinished transaction.
@@ -239,8 +274,8 @@ fn blob_cache_writer_queue_is_bounded_and_nonblocking() {
         disk.persist(hash, body.clone());
     }
     let mailbox = shared.mailbox.lock().unwrap();
-    assert!(mailbox.queued_bytes <= MAX_QUEUED_BYTES);
-    assert!(mailbox.writes.len() <= WRITE_BATCH_ENTRIES);
+    assert_eq!(mailbox.queued_bytes, MAX_QUEUED_BYTES);
+    assert_eq!(mailbox.writes.len(), MAX_QUEUED_BYTES / body.len());
     let before = mailbox.writes.len();
     disk.persist(u64::MAX, body);
     assert_eq!(mailbox.writes.len(), before);
@@ -380,9 +415,10 @@ fn blob_cache_store_workload_cost() {
     let cache = ClientBlobCache::default();
     let weak = cache.downgrade();
     let start = std::time::Instant::now();
+    let snapshot = store.read_batch().unwrap();
     for hash in hashes {
         assert!(
-            weak.admit(hash, store.read(hash).unwrap().unwrap())
+            weak.admit(hash, store.read_in(&snapshot, hash).unwrap().unwrap())
                 .unwrap()
         );
     }
@@ -458,6 +494,65 @@ fn blob_cache_crash_mid_transaction_preserves_committed_body() {
     );
 }
 
+#[test]
+fn blob_cache_trims_below_pressure_and_requires_growth_after_compaction() {
+    let temp = tempfile::tempdir().unwrap();
+    let cap = 32 * 1024 * 1024;
+    let mut store = Store::open(&temp.path().join("blobs.redb"), cap).unwrap();
+    let mut writes = HashMap::new();
+    for i in 0..16 {
+        writes.extend(batch(&vec![i; 512 * 1024], u64::from(i)));
+    }
+    let victims = store.flush(writes, HashMap::new()).unwrap();
+    assert!(victims.len() > 1);
+    assert!(store.bytes <= cap / 4 - cap / 32);
+    assert!(
+        store
+            .flush(batch(b"later", 17), HashMap::new())
+            .unwrap()
+            .is_empty()
+    );
+
+    let large = cap / 2 + 100;
+    let next = database::next_compaction(cap, large);
+    assert!(next > large + 1 && next < cap);
+    assert_eq!(database::next_compaction(cap, cap / 4), cap / 2);
+}
+
+#[test]
+fn blob_cache_queues_bursts_and_keeps_later_touches_across_batches() {
+    let disk = DiskCache {
+        shared: Arc::default(),
+        worker: Mutex::new(None),
+    };
+    let body: Arc<[u8]> = Arc::from([7]);
+    for hash in 0..=MAX_QUEUED_ENTRIES {
+        disk.persist(hash as u64, body.clone());
+    }
+    let last = (MAX_QUEUED_ENTRIES - 1) as u64;
+    disk.touch(&[last]);
+    let shared = disk.shared.clone();
+    let mut mailbox = shared.mailbox.lock().unwrap();
+    assert_eq!(mailbox.writes.len(), MAX_QUEUED_ENTRIES);
+    let first = mailbox.take_writes();
+    assert_eq!(first.len(), WRITE_BATCH_ENTRIES);
+    assert!(first.contains_key(&0));
+    assert_eq!(
+        mailbox.queued_bytes,
+        MAX_QUEUED_ENTRIES - WRITE_BATCH_ENTRIES
+    );
+    assert_eq!(mailbox.writes[&last].1, mailbox.clock);
+    drop(mailbox);
+    drop(disk);
+    let mut mailbox = shared.mailbox.lock().unwrap();
+    let remaining = mailbox.take_writes();
+    assert_eq!(remaining.len(), MAX_QUEUED_ENTRIES - WRITE_BATCH_ENTRIES);
+    assert_eq!(remaining[&last].1, mailbox.clock);
+    assert!(mailbox.writes.is_empty());
+    assert!(mailbox.write_order.is_empty());
+    assert_eq!(mailbox.queued_bytes, 0);
+}
+
 /// A valid maximum-sized reconstructed body can enter an otherwise empty writer queue.
 #[test]
 fn blob_cache_writer_accepts_largest_deliverable_body() {
@@ -473,5 +568,52 @@ fn blob_cache_writer_accepts_largest_deliverable_body() {
     assert_eq!(
         mailbox.queued_bytes,
         protocol::MAX_CLIENT_BLOB_RECONSTRUCTED_BYTES
+    );
+}
+
+#[test]
+fn persisted_hashes_only_refresh_age_until_evicted() {
+    let shared = Arc::new(Shared::default());
+    let disk = DiskCache {
+        shared: shared.clone(),
+        worker: Mutex::new(None),
+    };
+    let body: Arc<[u8]> = Arc::from(b"known".as_slice());
+    let hash = protocol::client_blob_hash(&body);
+    shared.mailbox.lock().unwrap().keys.insert(hash);
+    disk.persist(hash, body.clone());
+    {
+        let mut mailbox = shared.mailbox.lock().unwrap();
+        assert!(mailbox.writes.is_empty());
+        assert_eq!(mailbox.queued_bytes, 0);
+        assert_eq!(mailbox.touches.get(&hash), Some(&1));
+        mailbox.keys.remove(&hash);
+    }
+    disk.persist(hash, body.clone());
+    assert_eq!(shared.mailbox.lock().unwrap().queued_bytes, body.len());
+}
+
+#[test]
+fn a_durable_empty_batch_checkpoints_earlier_burst_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blobs.redb");
+    let mut store = Store::open(&path, CLIENT_BLOB_DISK_CAP_BYTES).unwrap();
+    store
+        .commit_batch(
+            batch(b"deferred", 1),
+            HashMap::new(),
+            redb::Durability::None,
+        )
+        .unwrap();
+    store.flush(HashMap::new(), HashMap::new()).unwrap();
+    drop(store);
+    let reopened = Store::open(&path, CLIENT_BLOB_DISK_CAP_BYTES).unwrap();
+    assert_eq!(
+        reopened
+            .read(protocol::client_blob_hash(b"deferred"))
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"deferred"
     );
 }
