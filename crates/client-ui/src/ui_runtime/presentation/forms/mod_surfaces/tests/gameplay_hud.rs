@@ -24,6 +24,7 @@ fn personal_settings_hide_base_hud_and_restore_it_on_close() {
             TextMetrics::for_viewport([1280, 720], DpiScale::new(1.).unwrap(), None),
             [1280., 720.],
             false,
+            &mut None,
         )
         .unwrap();
         nodes.len()
@@ -100,6 +101,7 @@ fn authored_panels_opt_into_gameplay_hud_but_never_crosshair() {
             TextMetrics::for_viewport([1280, 720], DpiScale::new(1.).unwrap(), None),
             [1280., 720.],
             crosshair,
+            &mut None,
         )
         .unwrap();
         nodes.len()

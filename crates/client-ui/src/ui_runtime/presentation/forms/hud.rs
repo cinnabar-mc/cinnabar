@@ -155,6 +155,7 @@ impl UiPresentationRuntime {
         metrics: TextMetrics,
         content: [f32; 2],
         crosshair: bool,
+        native: &mut Option<ui_screens::hud_renderers::HudPaint>,
     ) -> Result<bool, UiPresentationError> {
         let pair = self.live_pair_bounds();
         let Some(renderer) = self.engine.as_deref() else {
@@ -231,14 +232,17 @@ impl UiPresentationRuntime {
             self.screens
                 .hud
                 .begin(model, &self.time.scene_clock, runtime.session_id(), catalog);
-        let mut paint = hud_layout::capture_hud_paint(
-            player_runtime,
-            runtime,
-            frame,
-            clock,
-            self.hud.hud_textures.as_ref(),
-            self.screens.chat.settings.options(),
-        );
+        // A pack can place native controls on either screen. Both read the same frame.
+        let paint = native.get_or_insert_with(|| {
+            hud_layout::capture_hud_paint(
+                player_runtime,
+                runtime,
+                frame,
+                clock,
+                self.hud.hud_textures.as_ref(),
+                self.screens.chat.settings.options(),
+            )
+        });
         let player_preview = frame.player_preview;
         // Packs may replace the native cursor renderer with ordinary image controls.
         // Gate the whole overlay so these controls obey the same camera and HUD settings.
@@ -248,7 +252,9 @@ impl UiPresentationRuntime {
                 .observe_crosshair(&[], None, false, [0., 0.]);
             return Ok(true);
         }
-        let drawn_elements = Drawn::of(&paint, sidebar_shown, position_shown);
+        let drawn_elements = (!crosshair).then(|| Drawn::of(paint, sidebar_shown, position_shown));
+        let cursor = paint.crosshair;
+        let light = paint.vignette;
         if !crosshair {
             // The separate overlay draws the crosshair; a HUD cursor can only hide it, in
             // `hide_cancelled_crosshair`.
@@ -257,13 +263,15 @@ impl UiPresentationRuntime {
         // The HUD screen owns the vignette, so only its paint steps the light.
         let light_target = paint.vignette.filter(|_| !crosshair);
         paint.vignette = light_target.map(|target| self.hud.hud_vignette.advance(target));
-        if hidden.contains(VanillaElement::StatusEffects) {
-            paint.effects.clear();
-            paint.java_effects.clear();
-        }
-        if hidden.contains(VanillaElement::Hunger) {
-            paint.hunger.sprites = None;
-        }
+        let effects = hidden.contains(VanillaElement::StatusEffects).then(|| {
+            (
+                std::mem::take(&mut paint.effects.icons),
+                std::mem::take(&mut paint.java_effects),
+            )
+        });
+        let hunger = hidden
+            .contains(VanillaElement::Hunger)
+            .then(|| paint.hunger.sprites.take());
         // A hidden crosshair still lays out, for its bounds, but none of its draws are kept.
         let hide_crosshair = crosshair && hidden.contains(VanillaElement::Crosshair);
         let rollback = (nodes.len(), *next);
@@ -303,7 +311,7 @@ impl UiPresentationRuntime {
                 catalog,
                 context: &context,
                 data,
-                paint: &paint,
+                paint,
                 icons: if crosshair {
                     &[]
                 } else {
@@ -312,6 +320,16 @@ impl UiPresentationRuntime {
             },
             &mut paint_frame,
         )?;
+        // A draws-last overlay can also follow the main HUD.
+        paint.crosshair = cursor;
+        paint.vignette = light;
+        if let Some((icons, java)) = effects {
+            paint.effects.icons = icons;
+            paint.java_effects = java;
+        }
+        if let Some(sprites) = hunger {
+            paint.hunger.sprites = sprites;
+        }
         let screen = if crosshair {
             &self.screens.hud.crosshair
         } else {
@@ -337,13 +355,13 @@ impl UiPresentationRuntime {
                 true,
                 hud_origin,
             );
-        } else {
+        } else if let Some(drawn_elements) = drawn_elements {
             let main = VanillaElement::Health.index()..=VanillaElement::Actionbar.index();
             self.hud.hud_elements.states[main.clone()]
                 .copy_from_slice(&self.screens.hud.elements[main]);
             let effects = self.screens.hud.effect_bounds();
             self.hud.hud_elements.observe_hud(
-                self.screens.hud.hud.nodes(),
+                self.screens.hud.hud.shared_nodes(),
                 &drawn_elements,
                 effects.map(|bounds| bounds.map(|edge| edge / px)),
             );

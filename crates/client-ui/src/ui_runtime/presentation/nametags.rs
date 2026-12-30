@@ -380,12 +380,12 @@ fn nametag_geometry_at_feet(
     picked_actor: Option<u64>,
     feet: Vec3,
 ) -> Option<(Vec3, f32)> {
-    if !visible(actor, picked_actor) {
-        return None;
-    }
     let distance_squared = camera_position.distance_squared(feet);
     let maximum = render_distance(actor);
     if !distance_squared.is_finite() || distance_squared > maximum * maximum {
+        return None;
+    }
+    if !visible(actor, picked_actor) {
         return None;
     }
     let position = tag_world_position(actor, feet);
@@ -567,6 +567,7 @@ pub fn project_nametags(
     // Keep borrows local to this projection. Larger crowds still admit in distance order,
     // looking up any candidate beyond the inline slots by its runtime ID.
     let mut actors = [None; MAX_PRESENTED_NAMETAGS];
+    let alpha = partial_tick.clamp(0.0, 1.0);
     for actor in authority.remote_actors() {
         // Hidden passengers also suppress their mount's score.
         if let Some(mount) = authority.ridden_unique_id(actor.unique_id) {
@@ -575,12 +576,13 @@ pub fn project_nametags(
         if !show_players && matches!(actor.kind, ActorKind::Player { .. }) {
             continue;
         }
-        let Some(name) = authority.actor_name_tag(actor.unique_id) else {
-            continue;
-        };
         let Some((position, distance_squared)) =
             nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)
         else {
+            continue;
+        };
+        // Resolving a name also checks player appearance readiness through the roster.
+        let Some(name) = authority.actor_name_tag(actor.unique_id) else {
             continue;
         };
         let actor_index = candidates.len();
@@ -628,9 +630,7 @@ pub fn project_nametags(
         ) else {
             continue;
         };
-        let alpha = partial_tick.clamp(0.0, 1.0);
-        let remainder = actor.interpolated_position_remainder(alpha).into();
-        anchor.set_position_remainder(remainder, view);
+        anchor.set_position_remainder(actor.interpolated_position_remainder(alpha).into(), view);
         if !admit(&mut anchor) {
             continue;
         }

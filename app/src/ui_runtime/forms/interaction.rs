@@ -89,17 +89,32 @@ pub(crate) fn read_pointer_edges(
     cursor: &mut MessageCursor<MouseButtonInput>,
     held: &mut bool,
 ) -> (engine_input::PointerButtons, Vec<bool>) {
+    let mut edges = Vec::new();
+    let pointer = sample_pointer(mouse, messages, cursor, held, |down| edges.push(down));
+    (pointer, edges)
+}
+
+/// Drains ordered edges and preserves the physical hold even while gameplay owns the pointer.
+fn sample_pointer(
+    mouse: &ButtonInput<MouseButton>,
+    messages: Option<&Messages<MouseButtonInput>>,
+    cursor: &mut MessageCursor<MouseButtonInput>,
+    held: &mut bool,
+    mut emit: impl FnMut(bool),
+) -> engine_input::PointerButtons {
     let mut pointer = engine_input::PointerButtons {
         pressed: mouse.just_pressed(MouseButton::Left),
         released: mouse.just_released(MouseButton::Left),
         held: false,
     };
-    let mut pointer_edges = Vec::new();
+    let mut raw = false;
     if let Some(messages) = messages {
         for input in cursor.read(messages) {
             if input.button == MouseButton::Left {
                 let down = input.state == ButtonState::Pressed;
-                pointer_edges.push(down);
+                raw = true;
+                *held = down;
+                emit(down);
                 if down {
                     pointer.pressed = true;
                 } else {
@@ -108,22 +123,20 @@ pub(crate) fn read_pointer_edges(
             }
         }
     }
-    if pointer_edges.is_empty() {
+    if !raw {
         if pointer.pressed {
-            pointer_edges.push(true);
+            emit(true);
+            *held = true;
         }
         if pointer.released {
-            pointer_edges.push(false);
-        }
-        if pointer_edges.is_empty() {
+            emit(false);
+            *held = false;
+        } else if !pointer.pressed {
             *held |= mouse.pressed(MouseButton::Left);
         }
     }
-    for down in &pointer_edges {
-        *held = *down;
-    }
     pointer.held = *held;
-    (pointer, pointer_edges)
+    pointer
 }
 
 /// One frame of raw input for an engine-drawn screen, without its held keys and animator. A
@@ -296,11 +309,17 @@ pub(crate) fn drive_server_form_input(
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     // Raw edges are read before any frame the form doesn't own returns, so edges a screen above
     // it took never wait for the form.
-    let (pointer, pointer_edges) = read_pointer_edges(
+    let mut pointer_edges = Vec::new();
+    let pointer = sample_pointer(
         &mouse,
         button_messages.as_deref(),
         &mut button_cursor,
         &mut held,
+        |down| {
+            if had_active_form {
+                pointer_edges.push(down);
+            }
+        },
     );
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     if frame.top() == Scene::ResourcePackLoading {
@@ -721,6 +740,28 @@ mod focus_tests {
             &[press(KeyCode::KeyV)],
         );
         assert!(!shortcut(&held));
+    }
+
+    #[test]
+    fn gameplay_edges_keep_the_hold_without_replaying_a_press_into_a_form() {
+        let mouse = ButtonInput::default();
+        let mut messages = Messages::default();
+        let mut cursor = MessageCursor::default();
+        let mut held = false;
+        let edge = |state| MouseButtonInput {
+            button: MouseButton::Left,
+            state,
+            window: bevy::prelude::Entity::PLACEHOLDER,
+        };
+        messages.write(edge(ButtonState::Pressed));
+        sample_pointer(&mouse, Some(&messages), &mut cursor, &mut held, |_| {});
+        let (pointer, edges) = read_pointer_edges(&mouse, Some(&messages), &mut cursor, &mut held);
+        assert!(pointer.held && !pointer.pressed && edges.is_empty());
+        messages.write(edge(ButtonState::Released));
+        messages.write(edge(ButtonState::Pressed));
+        let (pointer, edges) = read_pointer_edges(&mouse, Some(&messages), &mut cursor, &mut held);
+        assert!(pointer.held && pointer.pressed && pointer.released);
+        assert_eq!(edges, [false, true]);
     }
 
     #[test]

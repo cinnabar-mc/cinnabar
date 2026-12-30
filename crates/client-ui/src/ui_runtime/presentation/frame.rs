@@ -152,7 +152,8 @@ impl UiPresentationRuntime {
             }
             // Every cursor style belongs to gameplay input, including pack image
             // replacements. Personal modal surfaces own input outside the scene stack.
-            let crosshair_visible = stack.receives_input(Scene::Gameplay)
+            let gameplay_input = stack.receives_input(Scene::Gameplay);
+            let crosshair_visible = gameplay_input
                 && !self.touch_hides_crosshair()
                 && !self.screens.mod_ui.mod_panel_open()
                 && !self.screens.mod_ui.experience_modal_open();
@@ -176,6 +177,7 @@ impl UiPresentationRuntime {
             let animated = self.gameplay_settings().value(SettingId::ScreenAnimations) != 0;
             let mut menu_hit_targets = Vec::new();
             // The HUD's own player doll keeps its pose while a screen shows another one.
+            let mut native_hud = None;
             let mut crosshair_nodes = 0..0;
             let mut hud_nodes = 0..0;
             for scene in &scenes {
@@ -190,9 +192,7 @@ impl UiPresentationRuntime {
                         self.append_java_hud(player_runtime, nodes, next, hud_geometry)?;
                         // An overlay opening over gameplay gets first use of the frame.
                         // Keep servicing work already submitted to the inventory worker.
-                        if stack.receives_input(Scene::Gameplay)
-                            || self.engine_inventory_preparation_pending()
-                        {
+                        if gameplay_input || self.engine_inventory_preparation_pending() {
                             self.prewarm_engine_inventory(
                                 player_runtime,
                                 runtime,
@@ -219,6 +219,7 @@ impl UiPresentationRuntime {
                                 content
                             },
                             crosshair,
+                            &mut native_hud,
                         )?;
                         if crosshair {
                             crosshair_nodes = hud_start..nodes.len();
@@ -507,10 +508,6 @@ impl UiPresentationRuntime {
                 (effects, self.gui_models.skinned_models()),
             )
             .inspect_err(|_| self.publication.last_frame = None)?;
-            if redrawn.is_none() {
-                // A declined redraw leaves the retained frame stale.
-                self.publication.last_frame = None;
-            }
             if let Some(redrawn) = redrawn {
                 #[cfg(test)]
                 {
@@ -525,6 +522,13 @@ impl UiPresentationRuntime {
                 self.remember_menu(runtime, frame);
                 return Ok(input);
             }
+            // A declined redraw leaves the retained draw stale. Recycle its node buffer.
+            let mut retained_nodes = self
+                .publication
+                .last_frame
+                .take()
+                .map(|last| last.nodes)
+                .unwrap_or_default();
             #[cfg(feature = "tracy")]
             let _span = tracing::info_span!("ui.geometry_rebuild").entered();
             #[cfg(test)]
@@ -551,8 +555,9 @@ impl UiPresentationRuntime {
                 &mut self.publication.vertex_buffers,
             )
             .map_err(UiPresentationError::Adapter)?;
+            retained_nodes.clone_from(&nodes);
             self.publication.last_frame = Some(BuiltFrame {
-                nodes: nodes.clone(),
+                nodes: retained_nodes,
                 frame,
                 draw,
             });
@@ -782,7 +787,10 @@ fn redraw_changed(
             buffers,
         )
         .map_err(UiPresentationError::Adapter)?;
-        if previous.textures.as_ref() != textures.as_ref() || previous.models != model_poses {
+        if (!Arc::ptr_eq(&previous.textures, textures)
+            && previous.textures.as_ref() != textures.as_ref())
+            || previous.models != model_poses
+        {
             let mut input = patched.unwrap_or_else(|| previous.clone());
             input.textures = Arc::clone(textures);
             input.models = model_poses;

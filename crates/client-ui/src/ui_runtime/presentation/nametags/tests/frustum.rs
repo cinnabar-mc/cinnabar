@@ -405,3 +405,68 @@ fn static_behind_camera_labels_do_not_reshape_after_warmup() {
         assert_eq!(layouts.built_layout_count(), built);
     }
 }
+
+/// A warmed rejection must follow the camera, changed formatting and the server's distance.
+#[test]
+fn projected_formatted_lines_follow_the_eye_and_distance_limit() {
+    let stream = actor_stream(1, Some("§b7 wins".into()), 0);
+    let boards = ui::ScoreboardStore::default();
+    let mut cache = NametagTextCache::default();
+    let mut bounds = BoundsCache::default();
+    let font = ui_engine::test_support::fixture_font();
+    let mut layouts = TextLayoutCache::new(16, 1 << 20);
+    let mut project = |text: &mut NametagTextCache, z: f32, rotation: Quat, alias: &str| {
+        let camera = Vec3::new(0.5, HEAD_CLEARANCE + DEFAULT_HEIGHT, z);
+        let view = NametagView {
+            camera_position: camera,
+            camera_forward: rotation * Vec3::NEG_Z,
+        };
+        let presentation = ui::mod_presentation::Presentation {
+            display_names: [(
+                1,
+                ui::mod_presentation::ByKind {
+                    player: Some(alias.into()),
+                    other: None,
+                },
+            )]
+            .into(),
+            ..Default::default()
+        };
+        let clip = clip(camera, rotation);
+        bounds.begin_frame();
+        let tags = project_nametags(
+            text,
+            &boards,
+            stream.authority().nametag_ui(),
+            &presentation,
+            view,
+            None,
+            1.0,
+            true,
+            |tag| bounds.intersects_view(tag, clip, rotation, &font, &mut layouts, None),
+        );
+        bounds.finish_frame();
+        tags
+    };
+    let back = Quat::from_rotation_y(std::f32::consts::PI);
+    let first = project(&mut cache, 5.0, Quat::IDENTITY, "§aPlayer");
+    assert_eq!(first[0].lines.len(), 2);
+    for _ in 0..2 {
+        assert!(project(&mut cache, 5.0, back, "§aPlayer").is_empty());
+    }
+    let shown = project(&mut cache, 5.0, Quat::IDENTITY, "§aPlayer");
+    assert!(Arc::ptr_eq(&first[0].lines, &shown[0].lines));
+    let recolored = project(&mut cache, 5.0, Quat::IDENTITY, "§cPlayer");
+    assert_eq!(&*recolored[0].lines[0], "§cPlayer");
+    assert!(!Arc::ptr_eq(&shown[0].lines, &recolored[0].lines));
+    assert!(
+        project(
+            &mut cache,
+            DEFAULT_RENDER_DISTANCE + 1.0,
+            Quat::IDENTITY,
+            "§cPlayer"
+        )
+        .is_empty()
+    );
+    assert!(cache.entries.is_empty());
+}

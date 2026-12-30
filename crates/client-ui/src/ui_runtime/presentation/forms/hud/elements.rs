@@ -1,6 +1,7 @@
 //! Where vanilla lays out the HUD elements mods may read and hide, from the painted HUD.
 
 use json_ui::{Draw, DrawNode};
+use std::sync::{Arc, Weak};
 use ui::mod_hud::{ElementState, ElementStates, VanillaElement};
 use ui_screens::hud_renderers::{CURSOR_RENDERER, HUNGER_RENDERER};
 
@@ -13,6 +14,10 @@ const POSITION_CONTROL: &str = json_ui::vanilla::Control::PlayerPosition.as_str(
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct HudElements {
     pub states: ElementStates,
+    layout: Option<Weak<[DrawNode]>>,
+    hunger_origin: Option<[f32; 2]>,
+    sidebar: Option<[f32; 4]>,
+    position: Option<[f32; 4]>,
 }
 
 /// What vanilla draws for the HUD screen's elements this frame, before any mod hides them.
@@ -65,12 +70,33 @@ impl HudElements {
     /// hiding, and where in GUI units. Hunger covers the drawn row of shanks, effects the
     /// painted artwork `effects` as `[left, top, right, bottom]`, and the sidebar and position
     /// line their laid-out draws; hidden effects, sidebars and position lines have none.
-    pub fn observe_hud(&mut self, nodes: &[DrawNode], drawn: &Drawn, effects: Option<[f32; 4]>) {
-        let custom = |name: &str| {
-            nodes.iter().find(
-                |node| matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == name),
-            )
-        };
+    pub fn observe_hud(
+        &mut self,
+        layout: Option<&Arc<[DrawNode]>>,
+        drawn: &Drawn,
+        effects: Option<[f32; 4]>,
+    ) {
+        // Only layout changes move the controls. Native effects and hunger extents stay live.
+        let nodes = layout.map_or(&[][..], Arc::as_ref);
+        if !self
+            .layout
+            .as_ref()
+            .zip(layout)
+            .is_some_and(|(old, nodes)| std::ptr::eq(old.as_ptr(), Arc::as_ptr(nodes)))
+        {
+            self.hunger_origin = nodes.iter().find(
+                |node| matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == HUNGER_RENDERER),
+            ).map(|node| [node.dest.x as f32, node.dest.y as f32]);
+            self.sidebar = None;
+            self.position = None;
+            self.layout = layout.map(Arc::downgrade);
+        }
+        if drawn.sidebar && self.sidebar.is_none() {
+            self.sidebar = union(nodes, |node| under(node, SIDEBAR_CONTROL));
+        }
+        if drawn.position && self.position.is_none() {
+            self.position = union(nodes, |node| under(node, POSITION_CONTROL));
+        }
         self.states[VanillaElement::StatusEffects.index()] = ElementState {
             visible: drawn.effects,
             bounds: effects.map(|extent| offset(extent, [0.; 2])),
@@ -78,25 +104,20 @@ impl HudElements {
         };
         self.states[VanillaElement::Hunger.index()] = ElementState {
             visible: drawn.hunger.is_some(),
-            bounds: custom(HUNGER_RENDERER)
+            bounds: self
+                .hunger_origin
                 .zip(drawn.hunger)
-                .map(|(node, extent)| offset(extent, [node.dest.x as f32, node.dest.y as f32])),
+                .map(|(origin, extent)| offset(extent, origin)),
             ..ElementState::default()
         };
         self.states[VanillaElement::Sidebar.index()] = ElementState {
             visible: drawn.sidebar,
-            bounds: drawn
-                .sidebar
-                .then(|| union(nodes, |node| under(node, SIDEBAR_CONTROL)))
-                .flatten(),
+            bounds: self.sidebar.filter(|_| drawn.sidebar),
             ..ElementState::default()
         };
         self.states[VanillaElement::Position.index()] = ElementState {
             visible: drawn.position,
-            bounds: drawn
-                .position
-                .then(|| union(nodes, |node| under(node, POSITION_CONTROL)))
-                .flatten(),
+            bounds: self.position.filter(|_| drawn.position),
             ..ElementState::default()
         };
     }
@@ -211,7 +232,7 @@ mod tests {
 
     #[test]
     fn elements_report_vanilla_visibility_and_the_union_of_their_draws() {
-        let nodes = [
+        let nodes: Arc<[DrawNode]> = Arc::from([
             node("root/hud/hunger", HUNGER_RENDERER, [100., 200., 81., 9.]),
             node("root/scoreboard_sidebar/row[1]", "x", [500., 100., 60., 9.]),
             node("root/scoreboard_sidebar/title", "x", [490., 90., 80., 10.]),
@@ -222,7 +243,7 @@ mod tests {
                 [3., 3., 90., 9.],
             ),
             node("root/number_of_days_played", "x", [2., 14., 90., 12.]),
-        ];
+        ]);
         let mut elements = HudElements::default();
         let drawn = Drawn {
             effects: true,
@@ -230,7 +251,7 @@ mod tests {
             position: true,
             hunger: Some([-80., 0., 1., 9.]),
         };
-        elements.observe_hud(&nodes, &drawn, Some([300., 10., 324., 34.]));
+        elements.observe_hud(Some(&nodes), &drawn, Some([300., 10., 324., 34.]));
         let state =
             |elements: &HudElements, element: VanillaElement| elements.states[element.index()];
         assert_eq!(
@@ -248,7 +269,7 @@ mod tests {
             "the drawn row of shanks extends left of the renderer's origin"
         );
         elements.observe_hud(
-            &nodes,
+            Some(&nodes),
             &Drawn {
                 hunger: None,
                 ..drawn
@@ -274,7 +295,7 @@ mod tests {
             "the line and its background, without the days-played line"
         );
         elements.observe_hud(
-            &nodes[..3],
+            Some(&Arc::from(&nodes[..3])),
             &Drawn {
                 position: true,
                 ..drawn

@@ -120,7 +120,6 @@ pub(crate) fn drive_data_driven_input(
     ),
 ) {
     let (window, mut cursor) = window.into_inner();
-    let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     let input_available = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     let owns_input = runtime.data_driven_ui().owns_input();
@@ -160,6 +159,13 @@ pub(crate) fn drive_data_driven_input(
         gesture.cursor = None;
         return;
     }
+    // An idle form has no hit targets. Closing and pack-loading frames still settle the cursor.
+    if !owns_input && !gesture.owned_last_frame && !runtime.resource_pack_loading() {
+        wheel.clear();
+        *gesture = FormGesture::default();
+        return;
+    }
+    let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     if frame.top() == Scene::ResourcePackLoading {
         wheel.clear();
         gesture.drop_press();

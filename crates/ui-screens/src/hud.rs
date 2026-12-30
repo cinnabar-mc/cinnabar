@@ -165,6 +165,7 @@ pub struct HudScreens {
     chat_mentions_only_self: bool,
     crosshair_data: Arc<DataSource>,
     model_clocks: BTreeMap<String, f64>,
+    scene_clocks_added: bool,
     hunger_animation: HungerAnimation,
     /// The HUD context, kept while the engine context, placement and chat width stay.
     context: crate::hud_placement::PlacedContext<(crate::hud_placement::HudPlacement, f64)>,
@@ -327,7 +328,11 @@ impl HudScreens {
                 if changes.text {
                     self.model_clocks = hud_clocks(model);
                 }
-                self.clocks.clone_from(&self.model_clocks);
+                // Scene overrides last until the next main HUD. A fade alone changes no clocks.
+                if changes.text || self.scene_clocks_added {
+                    self.clocks.clone_from(&self.model_clocks);
+                    self.scene_clocks_added = false;
+                }
                 // Only the last step's handle is kept, so none of them copies the data to write it.
                 drop(self.bindings.update(model, changes));
                 if changes.status || self.opacity != Some(opacity) {
@@ -338,6 +343,7 @@ impl HudScreens {
                 self.bindings.set_components(&self.touch.view.components)
             }
         };
+        self.scene_clocks_added |= !scene_clock.is_empty();
         self.clocks.extend(
             scene_clock
                 .iter()
@@ -503,8 +509,13 @@ impl HudScreens {
             }
             retained.effect_bounds = effect_bounds.get();
             retained.cursors = cursors.into_inner();
-            retained.drawn = matches!(drawn, Ok(Some(_)))
-                .then(|| (paint.clone(), icons.to_vec(), [color, mention]));
+            // A fade can repaint with unchanged native rows and icons. An overlay changing
+            // from cursor-only to other controls needs the full set of inputs again.
+            if !matches!(drawn, Ok(Some(_))) {
+                retained.drawn = None;
+            } else if !reuse || crosshair {
+                retained.drawn = Some((paint.clone(), icons.to_vec(), [color, mention]));
+            }
             retained.hunger = advanced.into_inner();
         }
         drawn

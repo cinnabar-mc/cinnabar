@@ -1028,3 +1028,37 @@ fn shader_comparison_draws_the_world_and_keeps_the_cursor() {
             .render_game_behind
     );
 }
+
+/// Input probes must agree with the painted stack even when a pack changes HUD ownership.
+#[test]
+fn gameplay_focus_follows_pack_overlay_bindings_and_chat_transitions() {
+    for crosshair in [true, false] {
+        for hud in [true, false] {
+            let mut player = player_state::PlayerState::new(1);
+            let table = ScreenSettingsTable(HashMap::from([
+                (
+                    json_ui::vanilla::Reference::HudCrosshairHudCrosshairScreen.as_str(),
+                    settings(json!({"absorbs_input":crosshair})),
+                ),
+                (
+                    json_ui::vanilla::Reference::HudHudScreen.as_str(),
+                    settings(json!({"absorbs_input":hud})),
+                ),
+            ]));
+            let mut runtime = in_world(&mut player, Arc::new(table));
+            for chat in [false, true, false] {
+                if chat {
+                    runtime.open_chat(&mut player);
+                } else {
+                    runtime.close_chat();
+                }
+                let stack = runtime.scenes(&player, host(None));
+                assert_eq!(
+                    runtime.gameplay_input(&player, None),
+                    stack.receives_input(Scene::Gameplay)
+                );
+                assert_eq!(runtime.ui_focused(&player), crosshair || hud || chat);
+            }
+        }
+    }
+}

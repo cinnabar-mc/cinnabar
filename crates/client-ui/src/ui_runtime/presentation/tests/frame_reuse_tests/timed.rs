@@ -252,3 +252,35 @@ fn a_toast_replays_a_pack_fade_between_slide_samples() {
     let resting = builds(&mut harness, 1000, 1);
     assert!((1..=5).contains(&resting), "{resting}");
 }
+
+/// Alpha-only ticks keep geometry topology through both replay and periodic audit builds.
+#[cfg(debug_assertions)]
+#[test]
+fn audited_display_fades_patch_vertices_without_rebinding() {
+    let fade = json!({"anim_type":"alpha","from":1,"to":0,"duration":0.971});
+    let mut harness = on_display(75, &fade);
+    harness.repeating.set_frame_reuse(FrameReuse::Audit);
+    let passes = harness.repeating.hud_passes();
+    let trees = harness.repeating.publication.tree_builds;
+    let components = harness.repeating.hud_component_constructions();
+    let first = harness.published.clone().unwrap();
+    let mut changed = 0;
+    for _ in 0..12 {
+        let old = harness.revision();
+        harness.now += harness.repeating.time.clock.hud_step_millis;
+        assert!(harness.frame());
+        changed += usize::from(harness.revision() != old);
+        let period = crate::ui_runtime::presentation::publish::reuse::AUDIT_PERIOD;
+        for repeat in 1..=period {
+            assert_eq!(harness.frame(), repeat == period);
+        }
+        let current = harness.published.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&first.indices, &current.indices));
+        assert!(Arc::ptr_eq(&first.batches, &current.batches));
+    }
+    assert!(changed > 0);
+    assert_eq!(harness.repeating.hud_passes(), passes);
+    assert_eq!(harness.repeating.hud_component_constructions(), components);
+    assert_eq!(harness.repeating.publication.tree_builds, trees);
+    assert_eq!(harness.repeating.frame_reuse_mismatches(), 0);
+}

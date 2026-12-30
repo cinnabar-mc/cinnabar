@@ -252,6 +252,7 @@ impl SemanticHud {
         frame: &HudFrame,
     ) -> bool {
         let facts = player.inventory.ledger().item_facts();
+        let selected = player.selected_hotbar_slot();
         self.model.hotbar.len() == frame.hotbar_stacks.len()
             && self.model.hotbar.iter().enumerate().all(|(index, slot)| {
                 self.slot_matches(
@@ -260,7 +261,7 @@ impl SemanticHud {
                     frame.hotbar_stacks[index].as_ref(),
                     frame.hotbar_icons[index],
                     hud_durability(player, frame.hotbar_durability[index]),
-                    player.selected_hotbar_slot() == Some(index as u8),
+                    selected == Some(index as u8),
                 )
             })
             && match (&self.model.offhand, runtime.local_offhand_stack(player)) {
@@ -319,16 +320,18 @@ impl SemanticHud {
                 durability: stack.and(hud_durability(player, durability)).map(f64::from),
             }
         };
-        self.model.hotbar = (0..frame.hotbar_stacks.len())
-            .map(|index| {
+        let selected = player.selected_hotbar_slot();
+        self.model.hotbar.clear();
+        self.model
+            .hotbar
+            .extend((0..frame.hotbar_stacks.len()).map(|index| {
                 slot(
                     frame.hotbar_stacks[index].as_ref(),
                     frame.hotbar_icons[index],
                     frame.hotbar_durability[index],
-                    player.selected_hotbar_slot() == Some(index as u8),
+                    selected == Some(index as u8),
                 )
-            })
-            .collect();
+            }));
         self.model.offhand = runtime.local_offhand_stack(player).map(|stack| {
             slot(
                 Some(stack),
@@ -447,28 +450,36 @@ impl SemanticHud {
             &mut self.model.chat_local_player,
             Arc::clone(&runtime.session.local_player_display_name),
         );
-        if reset
-            || self.chat_options != Some(options)
-            || !rows().map(|(id, _)| id).eq(self.chat_rows.iter().copied())
-        {
+        // Check row identity and advance future timestamps in the same pass. A mismatch
+        // replaces the entire list, including any clocks already advanced in its prefix.
+        let mut retained = self.chat_rows.iter().zip(&mut self.model.chat);
+        let reuse = !reset
+            && self.chat_options == Some(options)
+            && rows().all(|(id, line)| {
+                let Some((&old, model)) = retained.next() else {
+                    return false;
+                };
+                if old != id {
+                    return false;
+                }
+                changed |= replace(&mut model.born, seconds(born(clock, line.received_millis)));
+                true
+            })
+            && retained.next().is_none();
+        if !reuse {
             self.chat_rows.clear();
-            self.model.chat = rows()
-                .map(|(id, line)| {
-                    let born = born(clock, line.received_millis);
-                    self.chat_rows.push(id);
-                    let text = resolve_chat_line(line, |key| runtime.translation(key));
-                    Timed {
-                        text: text.into_owned(),
-                        born: seconds(born),
-                    }
-                })
-                .collect();
+            self.model.chat.clear();
+            self.model.chat.extend(rows().map(|(id, line)| {
+                let born = born(clock, line.received_millis);
+                self.chat_rows.push(id);
+                let text = resolve_chat_line(line, |key| runtime.translation(key));
+                Timed {
+                    text: text.into_owned(),
+                    born: seconds(born),
+                }
+            }));
             self.chat_options = Some(options);
             changed = true;
-        }
-        // A future timestamp advances only the row clock, keeping its resolved text.
-        for ((_, line), model) in rows().zip(&mut self.model.chat) {
-            changed |= replace(&mut model.born, seconds(born(clock, line.received_millis)));
         }
         changed |= replace(
             &mut self.model.chat_visible,
