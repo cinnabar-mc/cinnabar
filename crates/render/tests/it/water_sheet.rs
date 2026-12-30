@@ -113,7 +113,8 @@ fn ocean(gpu: &Gpu, grid: u8) -> Scene {
             .flatten()
             .chain(std::iter::repeat_n(LIGHT, 2 * FACES as usize * 2))
             .collect(),
-        refs: vec![0; 2],
+        // A nonzero offset, with the two sheet references in reverse spatial order.
+        refs: vec![0, 0, FACES, 1, 0, 0],
         model_templates: vec![0; 16],
         texture: wave_texture(gpu),
         // Linear filtering turns the last-bit UV difference into a colour difference below one byte.
@@ -212,6 +213,12 @@ fn sheet_draws_its_faces_pixels_and_leaves_no_seam() {
                     let separate = render(&[faces(&pipeline, 0), faces(&pipeline, 1)]);
                     let beside_faces = render(&[sheet(&pipeline, 0), faces(&pipeline, 1)]);
                     let both = render(&[sheet(&pipeline, 0), sheet(&pipeline, 1)]);
+                    let start = TRANSPARENT_WATER_DRAW_FLAG | 1;
+                    let batched = render(&[IndexedDraw {
+                        instances: start..start + 2,
+                        ..sheet(&pipeline, 0)
+                    }]);
+                    assert_eq!(largest_difference(&both, &batched), 0, "{label}: batched");
                     assert!(
                         largest_difference(&separate, &render(&[faces(&pipeline, 1)])) > 8,
                         "{label}: the merged section is out of view"
