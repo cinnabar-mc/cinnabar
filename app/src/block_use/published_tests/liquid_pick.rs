@@ -810,6 +810,8 @@ fn an_offhand_bucket_scoops_open_water_past_a_main_hand_block() {
                 storage_item: empty(),
             },
         ));
+    // An air press waits for the movement before it.
+    super::riptide_tests::flush_and_acknowledge(&mut world);
     let mut blocks = world.resource_mut::<BlockUseRuntime>();
     blocks.forget_press_resolution();
     blocks.intention = Default::default();
