@@ -1,18 +1,141 @@
-//! Bone matrices appended directly to the frame arena without per-actor temporary buffers.
+//! Pose conversion and independent publication of the two dense bone arenas.
 
 use std::sync::Arc;
 
 use foldhash::fast::FixedState;
 use hashbrown::HashMap;
 
-use super::{EntityRigId, RenderBoneTransform, affine_matrix};
+use super::{ActorRigRenderInput, EntityRigId, RenderBoneTransform, affine_matrix};
+
+type Matrix = [[f32; 4]; 3];
+
+/// The exact inputs to one admitted matrix range. Strong references prevent address reuse.
+#[derive(Debug)]
+struct Sources {
+    poses: [Arc<[RenderBoneTransform]>; 2],
+    pivots: Arc<[[f32; 3]]>,
+    geometry: EntityRigId,
+}
+
+/// Only admitted ranges participate in comparisons, in their final packed order.
+#[derive(Debug, Default)]
+pub(super) struct PublishedBones {
+    sources: Vec<Sources>,
+    arenas: [Arc<[Matrix]>; 2],
+    scratch: Vec<Matrix>,
+    changed: [bool; 2],
+    shared: bool,
+    len: usize,
+}
+
+// The manifest reuse check reads the very same poses that define the packed ranges.
+impl std::ops::Index<usize> for PublishedBones {
+    type Output = [Arc<[RenderBoneTransform]>; 2];
+
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.sources[index].poses
+    }
+}
+
+impl PublishedBones {
+    /// Starts a comparison against the last complete draw sequence.
+    pub(super) fn begin_frame(&mut self) {
+        self.scratch.clear();
+        self.changed = [false; 2];
+        self.shared = true;
+        self.len = 0;
+    }
+
+    /// Records a validated draw and returns its common base in both arenas.
+    pub(super) fn admit(
+        &mut self,
+        index: usize,
+        input: &ActorRigRenderInput,
+        geometry: EntityRigId,
+        pivots: &Arc<[[f32; 3]]>,
+    ) -> u32 {
+        let poses = [&input.previous_bones, &input.current_bones];
+        self.shared &= Arc::ptr_eq(poses[0], poses[1]);
+        if let Some(old) = self.sources.get_mut(index) {
+            if !Arc::ptr_eq(&old.pivots, pivots) {
+                self.changed = [true; 2];
+                old.pivots = Arc::clone(pivots);
+            }
+            old.geometry = geometry;
+            for (endpoint, pose) in poses.into_iter().enumerate() {
+                if !Arc::ptr_eq(&old.poses[endpoint], pose) {
+                    self.changed[endpoint] = true;
+                    old.poses[endpoint] = Arc::clone(pose);
+                }
+            }
+        } else {
+            self.changed = [true; 2];
+            self.sources.push(Sources {
+                poses: poses.map(Arc::clone),
+                geometry,
+                pivots: Arc::clone(pivots),
+            });
+        }
+        let base = self.len;
+        self.len += poses[0].len();
+        base as u32
+    }
+
+    /// Materializes only changed endpoints. A shared pair can reuse either unchanged arena.
+    pub(super) fn publish(&mut self, count: usize, cache: &PoseMatrixCache) -> [Arc<[Matrix]>; 2] {
+        if self.sources.len() != count {
+            self.sources.truncate(count);
+            self.changed = [true; 2];
+        }
+        if self.shared {
+            let keep = usize::from(self.changed[0] && !self.changed[1]);
+            self.rebuild_if_changed(keep, cache);
+            if !Arc::ptr_eq(&self.arenas[0], &self.arenas[1]) {
+                self.arenas[1 - keep] = Arc::clone(&self.arenas[keep]);
+            }
+        } else {
+            self.rebuild_if_changed(0, cache);
+            self.rebuild_if_changed(1, cache);
+        }
+        self.arenas.clone()
+    }
+
+    /// Every recorded source was prepared in this frame and stays resident through publication.
+    fn rebuild_if_changed(&mut self, endpoint: usize, cache: &PoseMatrixCache) {
+        if !self.changed[endpoint] {
+            return;
+        }
+        self.scratch.clear();
+        self.scratch.reserve(self.len);
+        for source in &self.sources {
+            let key = pose_key(&source.poses[endpoint], source.geometry);
+            self.scratch
+                .extend_from_slice(&cache.entries[&key].matrices);
+        }
+        Self::update(&mut self.arenas[endpoint], &self.scratch);
+    }
+
+    /// Keeps readers of earlier frames isolated when any packed matrix changed.
+    fn update(published: &mut Arc<[Matrix]>, matrices: &[Matrix]) {
+        if bytemuck::cast_slice::<_, u8>(published.as_ref())
+            != bytemuck::cast_slice::<_, u8>(matrices)
+        {
+            *published = Arc::from(matrices);
+        }
+    }
+}
+
+/// The entry retains its pose, so two live poses cannot share a key for the same geometry.
+fn pose_key(pose: &Arc<[RenderBoneTransform]>, geometry: EntityRigId) -> (usize, EntityRigId) {
+    (Arc::as_ptr(pose).cast::<u8>() as usize, geometry)
+}
 
 /// One drawn pose's matrices for one geometry.
 #[derive(Debug)]
 struct CachedMatrices {
     /// Held so the pose's address names this pose while the entry lives.
     pose: Arc<[RenderBoneTransform]>,
-    matrices: Vec<[[f32; 4]; 3]>,
+    matrices: Vec<Matrix>,
     /// The frame that last drew the pose.
     frame: u64,
     pivots: Arc<[[f32; 3]]>,
@@ -22,7 +145,9 @@ impl CachedMatrices {
     /// Whether these are `pose`'s matrices about `pivots`.
     fn matches(&self, pose: &Arc<[RenderBoneTransform]>, pivots: &Arc<[[f32; 3]]>) -> bool {
         Arc::ptr_eq(&self.pose, pose)
-            && (Arc::ptr_eq(&self.pivots, pivots) || *self.pivots == **pivots)
+            && (Arc::ptr_eq(&self.pivots, pivots)
+                || bytemuck::cast_slice::<_, u8>(self.pivots.as_ref())
+                    == bytemuck::cast_slice::<_, u8>(pivots.as_ref()))
     }
 }
 
@@ -33,14 +158,31 @@ impl CachedMatrices {
 pub(super) struct PoseMatrixCache {
     entries: HashMap<(usize, EntityRigId), CachedMatrices, FixedState>,
     /// Matrix buffers of released entries, reused by the next poses computed.
-    spare: Vec<Vec<[[f32; 4]; 3]>>,
+    spare: Vec<Vec<Matrix>>,
     frame: u64,
+    #[cfg(test)]
+    converted_bones: usize,
 }
 
 impl PoseMatrixCache {
+    /// An unchanged manifest needs no cache walk. Release leftovers after the last draw departs.
+    pub(super) fn reuse_frame(&mut self, empty: bool) {
+        if empty && !self.entries.is_empty() {
+            self.begin_frame();
+        }
+        #[cfg(test)]
+        {
+            self.converted_bones = 0;
+        }
+    }
+
     /// Releases poses no frame drew since the previous one, keeping their buffers for reuse.
     pub(super) fn begin_frame(&mut self) {
         self.frame += 1;
+        #[cfg(test)]
+        {
+            self.converted_bones = 0;
+        }
         let oldest = self.frame.saturating_sub(1);
         let spare = &mut self.spare;
         spare.clear();
@@ -60,7 +202,7 @@ impl PoseMatrixCache {
         geometry: EntityRigId,
         pivots: &Arc<[[f32; 3]]>,
     ) -> bool {
-        let key = (Arc::as_ptr(pose).cast::<u8>() as usize, geometry);
+        let key = pose_key(pose, geometry);
         if let Some(entry) = self.entries.get(&key)
             && entry.matches(pose, pivots)
         {
@@ -78,35 +220,41 @@ impl PoseMatrixCache {
         pose: &Arc<[RenderBoneTransform]>,
         geometry: EntityRigId,
     ) -> bool {
-        let key = (Arc::as_ptr(pose).cast::<u8>() as usize, geometry);
+        let key = pose_key(pose, geometry);
         self.entries
             .get(&key)
             .is_some_and(|entry| Arc::ptr_eq(&entry.pose, pose))
     }
 
-    /// [`append_pose_matrices`] through the cache.
-    pub(super) fn append(
+    /// Validates and pins one converted slice until the next frame. No arena is written here.
+    fn prepare(
         &mut self,
-        arena: &mut Vec<[[f32; 4]; 3]>,
         pose: &Arc<[RenderBoneTransform]>,
         geometry: EntityRigId,
         pivots: &Arc<[[f32; 3]]>,
     ) -> bool {
-        let key = (Arc::as_ptr(pose).cast::<u8>() as usize, geometry);
+        let key = pose_key(pose, geometry);
         if let Some(entry) = self.entries.get_mut(&key)
             && entry.matches(pose, pivots)
         {
             entry.frame = self.frame;
-            arena.extend_from_slice(&entry.matrices);
             return true;
         }
-        let start = arena.len();
-        if !append_pose_matrices(arena, pose, pivots) {
+        let mut matrices = self.spare.pop().unwrap_or_default();
+        // A succession of large models must not leave a large allocation on every small rig.
+        if matrices.capacity() > (2 * pose.len()).max(4) {
+            matrices = Vec::new();
+        } else {
+            matrices.clear();
+        }
+        if !append_pose_matrices(&mut matrices, pose, pivots) {
+            self.spare.push(matrices);
             return false;
         }
-        let mut matrices = self.spare.pop().unwrap_or_default();
-        matrices.clear();
-        matrices.extend_from_slice(&arena[start..]);
+        #[cfg(test)]
+        {
+            self.converted_bones += matrices.len();
+        }
         let replaced = self.entries.insert(
             key,
             CachedMatrices {
@@ -120,6 +268,18 @@ impl PoseMatrixCache {
             self.spare.push(replaced.matrices);
         }
         true
+    }
+
+    /// Prepares each distinct endpoint once, also for the staged-geometry admission pass.
+    pub(super) fn prepare_pair(
+        &mut self,
+        input: &ActorRigRenderInput,
+        geometry: EntityRigId,
+        pivots: &Arc<[[f32; 3]]>,
+    ) -> bool {
+        self.prepare(&input.previous_bones, geometry, pivots)
+            && (Arc::ptr_eq(&input.previous_bones, &input.current_bones)
+                || self.prepare(&input.current_bones, geometry, pivots))
     }
 }
 

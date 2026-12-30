@@ -70,6 +70,207 @@ fn submission(runtime_id: u64, bones: usize) -> ActorRigSubmission {
 }
 
 #[test]
+fn shared_arenas_survive_placement_changes_and_split_at_the_first_distinct_pair() {
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 3).unwrap();
+    let mut builder = ActorRigFrameBuilder::new([geometry]).unwrap();
+    let mut a = submission(1, 3);
+    a.input.current_bones = Arc::clone(&a.input.previous_bones);
+    let first = builder.build(0.1, None, [a.clone()]);
+    assert!(Arc::ptr_eq(&first.previous_bones, &first.current_bones));
+    a.world_from_actor[0][3] += 2.0;
+    let moved = builder.build(0.2, None, [a.clone()]);
+    assert!(Arc::ptr_eq(&first.previous_bones, &moved.current_bones));
+    assert_ne!(first.instances, moved.instances);
+
+    let b = submission(2, 3);
+    let mut c = submission(3, 3);
+    c.input.current_bones = Arc::clone(&c.input.previous_bones);
+    let distinct = builder.build(0.3, None, [b]);
+    let mixed = builder.build(0.4, None, [a.clone(), submission(2, 3), c]);
+    assert_eq!(mixed.previous_bones.len(), 9);
+    for (index, draw) in mixed.manifest.iter().enumerate() {
+        let expected = if draw.identity.runtime_id == 2 {
+            &distinct
+        } else {
+            &first
+        };
+        let range = index * 3..index * 3 + 3;
+        assert_eq!(
+            &mixed.previous_bones[range.clone()],
+            expected.previous_bones.as_ref()
+        );
+        assert_eq!(&mixed.current_bones[range], expected.current_bones.as_ref());
+    }
+    let shared = builder.build(0.5, None, [a]);
+    assert!(Arc::ptr_eq(&shared.previous_bones, &shared.current_bones));
+    assert_eq!(shared.current_bones, first.current_bones);
+}
+
+#[test]
+fn publication_preserves_signed_zero_and_prior_frame_bytes() {
+    let mut published = Arc::<[Matrix]>::default();
+    let mut matrices = [[[0.0; 4]; 3]; 1];
+    PublishedBones::update(&mut published, &matrices);
+    let original = Arc::clone(&published);
+    matrices[0][1][2] = -0.0;
+    PublishedBones::update(&mut published, &matrices);
+    let changed = Arc::clone(&published);
+    assert_eq!(original[0][1][2].to_bits(), 0.0_f32.to_bits());
+    assert_eq!(changed[0][1][2].to_bits(), (-0.0_f32).to_bits());
+    let before = test_alloc::thread_allocations();
+    PublishedBones::update(&mut published, &matrices);
+    assert_eq!(test_alloc::thread_allocations(), before);
+    assert!(Arc::ptr_eq(&changed, &published));
+}
+
+/// Compares every draw field and the packed bytes, allowing for separate builder lifetimes.
+fn assert_matches_cold(
+    actual: &ActorRigRenderFrame,
+    geometry: &ActorRigGeometry,
+    inputs: &[ActorRigSubmission],
+) {
+    let mut cold = ActorRigFrameBuilder::new([geometry.clone()]).unwrap();
+    cold.frame_generation = actual.frame_generation - 1;
+    let mut expected = cold.build(0.75, None, inputs.iter().cloned());
+    expected.geometry_vertices.epoch = actual.geometry_vertices.epoch;
+    assert_eq!(actual, &expected);
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&actual.instances[..]),
+        bytemuck::cast_slice::<_, u8>(&expected.instances[..])
+    );
+    for (drawn, reference) in [
+        (&actual.previous_bones, &expected.previous_bones),
+        (&actual.current_bones, &expected.current_bones),
+    ] {
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&drawn[..]),
+            bytemuck::cast_slice::<_, u8>(&reference[..])
+        );
+    }
+}
+
+#[test]
+fn crowd_motion_reuses_both_arenas_and_one_sample_converts_only_its_new_endpoint() {
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 12).unwrap();
+    let mut builder = ActorRigFrameBuilder::new([geometry.clone()]).unwrap();
+    let mut crowd: Vec<_> = (1..=50).map(|id| submission(id, 12)).collect();
+    let first = builder.build(0.0, None, crowd.iter().cloned());
+    for actor in &mut crowd {
+        actor.world_from_actor[2][3] += 1.5;
+        actor.material.glint.time_seconds = 0.125;
+        actor.light = crate::pack_actor_light(4, 7);
+        actor.overlay_rgba8 = 0x44556677;
+    }
+    let moved = builder.build(0.75, None, crowd.iter().cloned());
+    assert_matches_cold(&moved, &geometry, &crowd);
+    assert_ne!(first.instances, moved.instances);
+    assert!(Arc::ptr_eq(&first.previous_bones, &moved.previous_bones));
+    assert!(Arc::ptr_eq(&first.current_bones, &moved.current_bones));
+    assert_eq!(builder.matrices.converted_bones, 0);
+    assert!(builder.scratch.poses.scratch.is_empty());
+
+    Arc::make_mut(&mut crowd[24].input.current_bones)[7] = bone(123);
+    let sampled = builder.build(0.75, None, crowd.iter().cloned());
+    assert_matches_cold(&sampled, &geometry, &crowd);
+    assert!(Arc::ptr_eq(&moved.previous_bones, &sampled.previous_bones));
+    assert!(!Arc::ptr_eq(&moved.current_bones, &sampled.current_bones));
+    assert_eq!(builder.matrices.converted_bones, 12);
+    assert_eq!(builder.scratch.poses.changed, [false, true]);
+
+    crowd[24].input.previous_bones = Arc::clone(&crowd[24].input.current_bones);
+    let advanced = builder.build(0.75, None, crowd.iter().cloned());
+    assert_matches_cold(&advanced, &geometry, &crowd);
+    assert!(Arc::ptr_eq(&sampled.current_bones, &advanced.current_bones));
+    assert_eq!(builder.matrices.converted_bones, 0);
+    assert_eq!(builder.scratch.poses.changed, [true, false]);
+}
+
+#[test]
+fn converging_endpoints_reuse_current_across_an_unrelated_catalog_insert() {
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 3).unwrap();
+    let mut builder = ActorRigFrameBuilder::new([geometry.clone()]).unwrap();
+    let mut actor = submission(1, 3);
+    let distinct = builder.build(0.5, None, [actor.clone()]);
+    actor.input.previous_bones = Arc::clone(&actor.input.current_bones);
+    builder
+        .insert_geometry(geometry.with_id(EntityRigId(4)))
+        .unwrap();
+    let shared = builder.build(0.5, None, [actor.clone()]);
+    assert!(Arc::ptr_eq(&distinct.current_bones, &shared.previous_bones));
+    assert!(Arc::ptr_eq(&distinct.current_bones, &shared.current_bones));
+    assert!(builder.scratch.poses.scratch.is_empty());
+    assert_eq!(builder.matrices.converted_bones, 0);
+
+    // The manifest comparison recognizes bit-identical poses before conversion.
+    actor.input.current_bones = Arc::from(actor.input.current_bones.as_ref());
+    let equal = builder.build(0.5, None, [actor]);
+    assert!(Arc::ptr_eq(&shared.current_bones, &equal.current_bones));
+    assert!(Arc::ptr_eq(&shared.manifest, &equal.manifest));
+    assert_eq!(builder.matrices.converted_bones, 0);
+}
+
+#[test]
+fn a_shared_pose_is_converted_once_then_released_after_departure() {
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 3).unwrap();
+    let mut builder = ActorRigFrameBuilder::new([geometry.clone()]).unwrap();
+    let mut actor = submission(1, 3);
+    actor.input.current_bones = Arc::clone(&actor.input.previous_bones);
+    let source = Arc::downgrade(&actor.input.previous_bones);
+    let original = builder.build(0.75, None, [actor]);
+    assert_eq!(builder.matrices.converted_bones, 3);
+    assert!(Arc::ptr_eq(
+        &original.previous_bones,
+        &original.current_bones
+    ));
+    assert!(source.upgrade().is_some());
+
+    let mut replacement = submission(1, 3);
+    Arc::make_mut(&mut replacement.input.previous_bones)[1] = bone(999);
+    replacement.input.current_bones = Arc::clone(&replacement.input.previous_bones);
+    let replaced = builder.build(0.75, None, [replacement.clone()]);
+    assert_matches_cold(&replaced, &geometry, &[replacement]);
+    assert_ne!(replaced.current_bones, original.current_bones);
+    assert_eq!(builder.matrices.converted_bones, 3);
+
+    let empty = builder.build(0.75, None, []);
+    assert_matches_cold(&empty, &geometry, &[]);
+    assert!(source.upgrade().is_none());
+    assert!(builder.scratch.poses.sources.is_empty());
+    let again = builder.build(0.75, None, []);
+    assert!(Arc::ptr_eq(&empty.previous_bones, &again.previous_bones));
+    assert!(builder.matrices.entries.is_empty());
+}
+
+#[test]
+fn rejected_draws_do_not_dirty_the_admitted_sequence_and_removals_compact_it() {
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 3).unwrap();
+    let mut builder = ActorRigFrameBuilder::new([geometry.clone()]).unwrap();
+    let mut actors: Vec<_> = (1..=5).map(|id| submission(id, 3)).collect();
+    let first = builder.build(0.75, None, [actors[0].clone(), actors[4].clone()]);
+    Arc::make_mut(&mut actors[1].input.current_bones)[2].rotation = [0.0; 4];
+    actors[2].input.reset_generation = u64::MAX;
+    actors[3].input.rig = EntityRigId(99);
+    Arc::make_mut(&mut actors[3].input.previous_bones)[1].rotation[0] = f32::NAN;
+    let filtered = builder.build(0.75, None, actors.iter().cloned());
+    assert_matches_cold(&filtered, &geometry, &actors);
+    assert_eq!(filtered.rejects.non_finite_pose, 2);
+    assert_eq!(filtered.rejects.invalid_identity, 1);
+    assert!(Arc::ptr_eq(&first.previous_bones, &filtered.previous_bones));
+    assert!(Arc::ptr_eq(&first.current_bones, &filtered.current_bones));
+    assert!(builder.scratch.poses.scratch.is_empty());
+    actors.remove(0);
+    let compact = builder.build(0.75, None, actors.iter().cloned());
+    assert_matches_cold(&compact, &geometry, &actors);
+    assert_eq!(compact.manifest[0].previous_bone_base, 0);
+    assert_eq!(compact.current_bones.len(), 3);
+}
+
+#[test]
 fn actor_pose_accepts_models_above_the_player_skin_bone_limit() {
     let count = assets::MAX_SKIN_GEOMETRY_BONES + 1;
     let geometry = ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], count)
@@ -90,11 +291,10 @@ fn large_actor_models_share_the_bounded_pose_arena() {
     let geometry =
         ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], bones).unwrap();
     let mut builder = ActorRigFrameBuilder::new([geometry]).unwrap();
-    let frame = builder.build(
-        0.5,
-        None,
-        (1..=capacity + 1).map(|id| submission(id as u64, bones)),
-    );
+    let mut actors: Vec<_> = (1..=capacity + 1)
+        .map(|id| submission(id as u64, bones))
+        .collect();
+    let frame = builder.build(0.5, None, actors.iter().cloned());
     assert_eq!(frame.instances.len(), capacity);
     assert_eq!(frame.rejects.bone_capacity, 1);
     assert_eq!(frame.rejects.actor_capacity, 0);
@@ -102,6 +302,19 @@ fn large_actor_models_share_the_bounded_pose_arena() {
         (frame.previous_bones.len() + frame.current_bones.len()) * crate::ACTOR_BONE_MATRIX_BYTES
             <= crate::MAX_ACTOR_BONE_ARENA_BYTES
     );
+    Arc::make_mut(&mut actors[capacity].input.current_bones)[0] = bone(123);
+    let again = builder.build(0.5, None, actors.iter().cloned());
+    assert_eq!(again.rejects, frame.rejects);
+    assert_eq!(again.manifest, frame.manifest);
+    assert!(Arc::ptr_eq(&frame.previous_bones, &again.previous_bones));
+    assert!(Arc::ptr_eq(&frame.current_bones, &again.current_bones));
+    assert_eq!(builder.matrices.converted_bones, 0);
+    actors.remove(0);
+    let shifted = builder.build(0.5, None, actors);
+    assert_eq!(shifted.rejects, ActorRigRejects::default());
+    assert_eq!(shifted.instances.len(), capacity);
+    assert_eq!(builder.matrices.converted_bones, 2 * bones);
+    assert_ne!(shifted.current_bones, again.current_bones);
 }
 
 #[test]
@@ -416,14 +629,15 @@ fn frame_cost_bench_actor_bone_arena_50x64() {
 fn review_render_pose_cache_accounts_for_changed_bone_pivots() {
     let pose: Arc<[RenderBoneTransform]> = Arc::from([bone(0)]);
     let mut cache = PoseMatrixCache::default();
-    let mut old = Vec::new();
-    assert!(cache.append(&mut old, &pose, EntityRigId(3), &Arc::from([[0.0; 3]])));
+    let key = pose_key(&pose, EntityRigId(3));
+    assert!(cache.prepare(&pose, EntityRigId(3), &Arc::from([[0.0; 3]])));
+    let old = cache.entries[&key].matrices.clone();
     let pivots: Arc<[[f32; 3]]> = Arc::from([[1.0, 2.0, 3.0]]);
     let expected = reference_matrices(&pose, &pivots).unwrap();
-    let mut actual = Vec::new();
-    assert!(cache.append(&mut actual, &pose, EntityRigId(3), &pivots));
-    assert_eq!(actual, expected);
-    assert_ne!(actual, old);
+    assert!(cache.prepare(&pose, EntityRigId(3), &pivots));
+    let actual = &cache.entries[&key].matrices;
+    assert_eq!(actual, &expected);
+    assert_ne!(actual, &old);
 }
 
 #[test]

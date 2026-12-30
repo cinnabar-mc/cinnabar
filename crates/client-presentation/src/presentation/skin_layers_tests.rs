@@ -210,6 +210,44 @@ fn new_pixels_in_a_replacement_skin_receive_their_own_slot() {
 }
 
 #[test]
+fn bodies_without_persona_layers_do_not_require_a_second_rig_lookup() {
+    let mut cache = ActorLayerCache::default();
+    let mut batch = ActorPresentationBatch::default();
+    let body = crate::presentation::actors::local_diagnostic_presentation(
+        7,
+        0,
+        2,
+        render_api::PoseGeneration::new(1),
+        [0.0; 3],
+        0.0,
+        0.0,
+    )
+    .unwrap();
+    batch.submissions.push(body.submission);
+    let calls = std::cell::Cell::new(0);
+    let base = ActorArtworkPages::default();
+    for expected in [1, 2] {
+        assert!(
+            cache
+                .apply(
+                    &mut batch,
+                    &base,
+                    |id| {
+                        assert_eq!(id, 2);
+                        calls.set(calls.get() + 1);
+                        None
+                    },
+                    &mut SkinRigCache::default(),
+                    |_| panic!("no geometry to register"),
+                    |_, _| None,
+                )
+                .is_none()
+        );
+        assert_eq!(calls.get(), expected);
+    }
+}
+
+#[test]
 fn empty_batches_keep_resident_pages_without_drawing_or_resolving_rigs() {
     let base = ActorArtworkPages::default();
     let image = raster();

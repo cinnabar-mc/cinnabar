@@ -314,11 +314,9 @@ struct BuildScratch {
     draw_order: Vec<DrawKey>,
     /// Artwork location of each instance the last build drew.
     instance_locations: Vec<Option<ActorArtworkLocation>>,
-    poses: Vec<[Arc<[RenderBoneTransform]>; 2]>,
+    poses: bone_arena::PublishedBones,
     buffers: crate::FrameBuffers<ActorGpuInstance>,
     instances: Vec<ActorGpuInstance>,
-    previous_bones: Vec<[[f32; 4]; 3]>,
-    current_bones: Vec<[[f32; 4]; 3]>,
     manifest: Vec<ActorDrawManifestEntry>,
     rasters: Vec<render_api::render_state::RenderState>,
 }
@@ -425,9 +423,7 @@ impl ActorRigFrameBuilder {
             return Err(ActorRigGeometryError::DuplicateRig);
         }
         let revision = self.appended_revision(&geometries);
-        self.insert_reclaiming_staged(geometries, revision)?;
-        self.matrices = PoseMatrixCache::default();
-        Ok(())
+        self.insert_reclaiming_staged(geometries, revision)
     }
 
     /// Catalog revision after appending `geometries`.
@@ -562,6 +558,12 @@ impl ActorRigFrameBuilder {
         let mut scratch = std::mem::take(&mut self.scratch);
         let mut rejects = ActorRigRejects::default();
         scratch.order_submissions(submissions, view, page_of, &mut rejects);
+        scratch.poses.begin_frame();
+        // Staged admission may already convert a pose. Keep those conversions through packing.
+        let staged = !self.staged.is_empty();
+        if staged {
+            self.matrices.begin_frame();
+        }
         self.admit_staged(
             scratch
                 .candidates
@@ -574,8 +576,14 @@ impl ActorRigFrameBuilder {
         if self.published.rejects.invalid_identity == 0
             && scratch.reuses_pose(&self.catalog, &self.published)
         {
+            if !staged {
+                self.matrices.reuse_frame(scratch.draw_order.is_empty());
+            }
             scratch.refresh_instances(&mut self.published, partial_tick);
         } else {
+            if !staged {
+                self.matrices.begin_frame();
+            }
             self.rebuild_poses(&mut scratch, partial_tick, &mut rejects);
         }
         scratch.submissions.clear();
@@ -594,7 +602,6 @@ impl ActorRigFrameBuilder {
         partial_tick: f32,
         rejects: &mut ActorRigRejects,
     ) {
-        self.matrices.begin_frame();
         let BuildScratch {
             submissions: ordered,
             locations,
@@ -602,65 +609,42 @@ impl ActorRigFrameBuilder {
             instances,
             instance_locations,
             poses,
-            previous_bones,
-            current_bones,
             manifest,
             rasters,
             ..
         } = scratch;
         instances.clear();
-        poses.clear();
-        previous_bones.clear();
-        current_bones.clear();
         manifest.clear();
         rasters.clear();
         let mut maximum_vertex_count = 0;
+        let mut last_geometry = None;
         for draw in draw_order.iter() {
             let submission = &ordered[draw.index as usize];
             let location = locations[draw.index as usize];
-            let previous = &submission.input.previous_bones;
-            let current = &submission.input.current_bones;
-            let (geometry_id, geometry) =
-                match eligibility::geometry(&self.catalog.geometries, &self.matrices, submission) {
-                    Ok(geometry) => geometry,
-                    Err(error) => {
-                        error.count(rejects);
-                        continue;
-                    }
-                };
-            let previous_bone_base = previous_bones.len() as u32;
-            let current_bone_base = current_bones.len() as u32;
-            let previous_valid =
-                self.matrices
-                    .append(previous_bones, previous, geometry_id, &geometry.bone_pivots);
-            // One allocation posing both endpoints has the matrices just appended.
-            let current_valid = if previous_valid && Arc::ptr_eq(previous, current) {
-                current_bones.extend_from_slice(&previous_bones[previous_bone_base as usize..]);
-                true
-            } else {
-                self.matrices
-                    .append(current_bones, current, geometry_id, &geometry.bone_pivots)
+            let resolved = match eligibility::prepare_draw(
+                &self.catalog,
+                &mut last_geometry,
+                &mut self.matrices,
+                submission,
+            ) {
+                Ok(resolved) => resolved,
+                Err(error) => {
+                    error.count(rejects);
+                    continue;
+                }
             };
-            if !previous_valid || !current_valid {
-                previous_bones.truncate(previous_bone_base as usize);
-                current_bones.truncate(current_bone_base as usize);
-                rejects.non_finite_pose = rejects.non_finite_pose.saturating_add(1);
-                continue;
-            }
-            let Some(&geometry_index) = self.catalog.indices.get(&geometry_id) else {
-                previous_bones.truncate(previous_bone_base as usize);
-                current_bones.truncate(current_bone_base as usize);
-                rejects.invalid_geometry = rejects.invalid_geometry.saturating_add(1);
-                continue;
-            };
-            let span = self.catalog.published_spans[geometry_index as usize];
-            maximum_vertex_count = maximum_vertex_count.max(span.vertex_count);
+            maximum_vertex_count = maximum_vertex_count.max(resolved.vertex_count);
             let Ok(reset_generation) = u32::try_from(submission.input.reset_generation) else {
-                previous_bones.truncate(previous_bone_base as usize);
-                current_bones.truncate(current_bone_base as usize);
                 rejects.invalid_identity = rejects.invalid_identity.saturating_add(1);
                 continue;
             };
+            let previous_bone_base = poses.admit(
+                instances.len(),
+                &submission.input,
+                resolved.geometry.id,
+                &resolved.geometry.bone_pivots,
+            );
+            let current_bone_base = previous_bone_base;
             let instance_index = instances.len() as u32;
             let raster = submission.material.raster();
             // A frame draws few distinct states, so a linear search beats hashing.
@@ -674,14 +658,13 @@ impl ActorRigFrameBuilder {
             let mut instance = ActorGpuInstance {
                 previous_bone_base,
                 current_bone_base,
-                geometry_id: geometry_index,
+                geometry_id: resolved.index,
                 reset_generation,
                 raster,
                 ..Default::default()
             };
             instance.refresh(submission, location, partial_tick);
             instances.push(instance);
-            poses.push([Arc::clone(previous), Arc::clone(current)]);
             manifest.push(ActorDrawManifestEntry {
                 identity: submission.input.identity,
                 rig: submission.input.rig,
@@ -691,20 +674,18 @@ impl ActorRigFrameBuilder {
                 instance_index,
                 previous_bone_base,
                 current_bone_base,
-                bone_count: previous.len() as u32,
+                bone_count: submission.input.previous_bones.len() as u32,
             });
             instance_locations.push(location);
         }
         debug_assert!(instances.len() <= MAX_ACTOR_RENDER_INSTANCES);
-        debug_assert!(
-            previous_bones.len() * ACTOR_BONE_MATRIX_BYTES * 2 <= MAX_ACTOR_BONE_ARENA_BYTES
-        );
         let published = &mut self.published;
         published.geometry_revision = self.catalog.revision;
         published.geometry_vertices = self.catalog.vertices.clone();
         published.geometry_spans = Arc::clone(&self.catalog.published_spans);
-        published.previous_bones = Arc::from(previous_bones.as_slice());
-        published.current_bones = Arc::from(current_bones.as_slice());
+        [published.previous_bones, published.current_bones] =
+            poses.publish(instances.len(), &self.matrices);
+        debug_assert!(published.previous_bones.len() <= MAX_ACTOR_POSE_BONES);
         if published.manifest.as_ref() != manifest.as_slice() {
             published.manifest = Arc::from(manifest.as_slice());
         }
@@ -725,6 +706,9 @@ pub fn actor_rig_submission_is_visible(
     submission: &ActorRigSubmission,
     view: Option<ActorCullView>,
 ) -> bool {
+    if view.is_none() {
+        return true;
+    }
     // The culling box grows with the instance's scale so scaled models are not cut early.
     let scale = submission.culling_scale();
     let feet = submission.world_from_actor.map(|row| row[3]);

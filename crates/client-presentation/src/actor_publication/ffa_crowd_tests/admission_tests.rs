@@ -1,0 +1,162 @@
+//! Warm admission must preserve the ordered draws and the current camera's culling decisions.
+use super::*;
+
+#[test]
+fn moving_crowd_reuses_reach_and_local_bounds_until_equipment_changes() {
+    let (mut warm, mut cold) = (Arena::new(), Arena::new());
+    let sessions = [&warm, &cold].map(|arena| arena.stream.authority().actor_session_id());
+    for step in 0..5 {
+        for arena in [&mut warm, &mut cold] {
+            match step {
+                2 => arena.submit(hand_event(PLAYERS, Default::default())),
+                3 => arena.tick(),
+                4 => arena.submit(hand_event(PLAYERS, enchanted(SWORD))),
+                _ => {}
+            }
+        }
+        // A clear sight normally skips even the reach lookup. Exercise the next proof.
+        warm.caches.scratch.clear_sights();
+        cold.caches.scratch.invalidate_assemblies();
+        let alpha = 0.2 + step as f32 * 0.05;
+        let expected = cold.draw(alpha, Some(1000), None, 0);
+        bodies::REUSED_BOUNDS.set(0);
+        let actual = warm.draw(alpha, Some(1000), None, 0);
+        assert_same_draws(&actual, &expected, sessions);
+        if step == 1 {
+            assert!(bodies::REUSED_BOUNDS.get() > 0);
+            assert_eq!(warm.caches.scratch.reach_hits(), PLAYERS as usize);
+        }
+    }
+}
+
+#[test]
+fn custom_skin_slots_are_pinned_until_the_geometry_cache_resets() {
+    let (assets, artwork) = catalog(None, true, "Geometry.default");
+    let stream = crowd_world(&assets, PLAYERS, |id| skin(id, true), |id| feet(id, 0));
+    let mut caches = Caches::default();
+    let mut expected = None;
+    for pass in 0..3 {
+        if pass == 2 {
+            caches.skin_rigs = Default::default();
+        }
+        let before = SkinRigCache::registration_probes();
+        let (mut sampled, geometries) = caches.sample(&stream, &artwork, 0.5);
+        let registrations = if pass == 1 { 0 } else { PLAYERS as usize };
+        assert_eq!(SkinRigCache::registration_probes() - before, registrations);
+        assert_eq!(geometries.len(), registrations);
+        assert_eq!(sampled.remotes.len(), PLAYERS as usize);
+        if let Some(expected) = &expected {
+            assert_eq!(&sampled.remotes, expected);
+        } else {
+            expected = Some(std::mem::take(&mut sampled.remotes));
+        }
+        caches.scratch.recycle(
+            sampled.java_posed,
+            sampled.remote_skin_layers,
+            sampled.remote_equipment,
+            sampled.remotes,
+        );
+    }
+}
+
+/// Samples with a fresh terrain proof each time while retaining the actors and their equipment.
+fn visible(caches: &mut Caches, stream: &WorldStream, artwork: &ActorArtworkPages) -> Vec<u64> {
+    caches.scratch.clear_sights();
+    let (sampled, _) = caches.sample(stream, artwork, 0.5);
+    let ids = sampled
+        .remotes
+        .iter()
+        .map(|body| body.submission.input.identity.runtime_id)
+        .collect();
+    caches.scratch.recycle(
+        sampled.java_posed,
+        sampled.remote_skin_layers,
+        sampled.remote_equipment,
+        sampled.remotes,
+    );
+    ids
+}
+
+#[test]
+fn a_live_line_emote_hat_or_cape_changes_only_its_wearers_wall_proof() {
+    let (assets, artwork) = catalog(None, true, "Geometry.default");
+    let mut stream = crowd_world(&assets, PLAYERS, |id| skin(id, false), |_| FEET);
+    seed_equipment(&mut stream);
+    let mut caches = Caches {
+        equipment: Some(equipment(None)),
+        wall: Some(narrow_wall),
+        cape_reach: 1.25,
+        ..Default::default()
+    };
+    assert!(visible(&mut caches, &stream, &artwork).is_empty());
+    stream
+        .submit(PLAYERS + 2, hand_event(5, stack(SWORD)))
+        .unwrap();
+    assert_eq!(visible(&mut caches, &stream, &artwork), [5]);
+    let spawn = |id| stream.authority().actor(id).unwrap().spawn_revision;
+    caches.remote_emotes.push(RemoteEmote {
+        runtime_id: 2,
+        spawn_revision: spawn(2),
+        emote: cosmetics::test_support::playback_emote(),
+        elapsed: 0.1,
+    });
+    caches.remote_hats.push(RemoteHat {
+        runtime_id: 3,
+        spawn_revision: spawn(3),
+        hat: render_model::hats::fixture::rigid(),
+    });
+    let protocol::PlayerSkin::Standard(mut replacement) = skin(900, false) else {
+        unreachable!()
+    };
+    replacement.cape = Some(render_api::CapeImage {
+        width: 64,
+        height: 32,
+        rgba8: [50, 180, 90, 255].repeat(64 * 32).into(),
+    });
+    let change_skin = |skin| {
+        WorldEvent::Actor(ActorEvent::Skin {
+            uuid: 4_u128.to_le_bytes(),
+            skin,
+        })
+    };
+    stream
+        .submit(
+            PLAYERS + 3,
+            change_skin(protocol::PlayerSkin::Standard(replacement)),
+        )
+        .unwrap();
+    prepare_player_crowd(&mut stream, PLAYERS as usize);
+    let hook = hook_behind_camera(1);
+    let unique_id = hook.unique_id;
+    stream
+        .submit(PLAYERS + 4, WorldEvent::Actor(ActorEvent::Spawn(hook)))
+        .unwrap();
+    assert_eq!(visible(&mut caches, &stream, &artwork), [1, 2, 3, 4, 5]);
+    caches.wall = Some(wide_wall);
+    assert_eq!(visible(&mut caches, &stream, &artwork), [1, 2]);
+    caches.remote_emotes.clear();
+    caches.remote_hats.clear();
+    stream
+        .submit(
+            PLAYERS + 5,
+            WorldEvent::Actor(ActorEvent::Remove(protocol::ActorRemoveEvent {
+                dimension: 0,
+                unique_id,
+            })),
+        )
+        .unwrap();
+    stream
+        .submit(PLAYERS + 6, change_skin(skin(4, false)))
+        .unwrap();
+    stream
+        .submit(PLAYERS + 7, hand_event(5, Default::default()))
+        .unwrap();
+    prepare_player_crowd(&mut stream, PLAYERS as usize);
+    caches.wall = Some(narrow_wall);
+    assert!(visible(&mut caches, &stream, &artwork).is_empty());
+    caches.wall = None;
+    assert_eq!(
+        visible(&mut caches, &stream, &artwork).len(),
+        PLAYERS as usize
+    );
+}

@@ -220,6 +220,7 @@ pub fn advance_actor_frame(
         .is_some_and(|equipment| equipment.is_added())
     {
         hand_reuse.invalidate();
+        body_scratch.invalidate_assemblies();
     }
     let speed = input.local_feed.as_ref().map_or(0.0, |feed| {
         render_model::hats::forward_speed(feed.velocity, feed.yaw)
@@ -246,6 +247,7 @@ pub fn advance_actor_frame(
         prepared.as_ref().map(|art| Arc::as_ptr(art).cast()),
     );
     if new_session || pack_changed || items_changed || prepared_changed || artwork.is_changed() {
+        body_scratch.invalidate_assemblies();
         let _setup = profiler
             .as_deref()
             .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorSessionSetup));

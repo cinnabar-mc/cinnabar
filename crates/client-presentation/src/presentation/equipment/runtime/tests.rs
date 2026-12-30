@@ -962,7 +962,7 @@ fn attachment_placement_reuses_unchanged_inputs_and_invalidates_owner_and_local_
                     paired: true,
                     hidden: &hidden,
                     scale: [1.0; 3],
-                    alpha: None,
+                    alpha: || None,
                 },
                 |endpoint, index| {
                     work.set(work.get() + 1);
@@ -1022,7 +1022,7 @@ fn attachment_placement_shared_endpoint_composes_once() {
                 local: &local,
                 hidden: &Arc::from([]),
                 scale: [1.0; 3],
-                alpha: None,
+                alpha: || None,
                 paired: false,
             },
             |endpoint, _| {
@@ -1124,7 +1124,7 @@ fn attachment_placement_recomposes_when_the_body_layer_leaves_the_controller_ord
                     local: &local,
                     hidden: &hidden,
                     scale: [1.0; 3],
-                    alpha: None,
+                    alpha: || None,
                     paired: false,
                 },
                 |_, _| {
@@ -1145,6 +1145,7 @@ fn attachment_placement_recomposes_when_the_body_layer_leaves_the_controller_ord
 }
 
 mod placement;
+mod remote;
 mod walls;
 
 #[test]

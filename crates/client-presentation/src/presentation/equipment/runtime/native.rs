@@ -2,7 +2,7 @@
 
 use actor_animation::AttachableAnimationInput;
 use assets::{EntityAssetKind, EquipmentBinding};
-use render_model::equipment::{ItemDisplay, attach_to_bone};
+use render_model::equipment::ItemDisplay;
 
 use super::*;
 
@@ -439,22 +439,9 @@ impl EquipmentRuntime {
                 runtime.held_mesh_dimensions(item, input)
             })
         };
-        let (Some(previous), Some(current)) = (
-            body.input.previous_bones.get(hand),
-            body.input.current_bones.get(hand),
-        ) else {
+        let Some(poses) = self.poses.held_poses(body, layer, hand, display) else {
             return;
         };
-        let (Some(previous), Some(current)) = (
-            attach_to_bone(*previous, display),
-            attach_to_bone(*current, display),
-        ) else {
-            return;
-        };
-        let poses = self
-            .poses
-            .memo
-            .share(body, layer, [&[previous], &[current]]);
         layers.push(push::held_glint(
             layer_presentation(body, layer, mesh, poses, location, 0),
             item,

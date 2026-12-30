@@ -37,7 +37,7 @@ mod spear_tests;
 mod third_person_tests;
 #[cfg(test)]
 mod visibility_tests;
-pub(super) use native_pose::NativePoseCache;
+pub(super) use native_pose::{NativePoseCache, body_layer};
 
 /// Vanilla draws the first-person rig in view space as a zero-yaw actor, feet one eye height
 /// below the camera; the pack's first-person arm offsets are authored for that facing.
