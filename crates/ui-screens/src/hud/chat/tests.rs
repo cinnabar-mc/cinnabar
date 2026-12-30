@@ -357,13 +357,22 @@ fn encoded_message_fixture_binds_only_its_caption() {
 
 #[test]
 fn hud_factory_keeps_the_server_caption_across_refreshes() {
-    for remap in [false, true] {
+    let panel = json!({"namespace":"hud","chat_panel":{
+        "factory":{"name":"chat_item_factory","control_ids":{"chat_item":"@hover.grid"}}
+    }});
+    let hud = json!({"namespace":"hud",
+        "root_panel":{"controls":[{"native_chat":{"type":"stack_panel","factory":{
+            "name":"chat_item_factory","control_ids":{"chat_item":"@hud.remapped"}
+        }}}]},
+        "remapped@hud.chat_grid_item":{"controls":[{"message@hover.row":{}}]}
+    });
+    for remap in [None, Some(panel), Some(hud)] {
         assert_hud_factory_decodes_caption(remap);
     }
 }
 
 /// Checks both an override of the default row and a factory using a different template.
-fn assert_hud_factory_decodes_caption(remap: bool) {
+fn assert_hud_factory_decodes_caption(remap: Option<Value>) {
     let builtin = builtin();
     let mut pack = builtin.clone();
     let files = crate::test_support::hover_chat::files();
@@ -372,15 +381,16 @@ fn assert_hud_factory_decodes_caption(remap: bool) {
             .iter()
             .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
     );
-    if remap {
+    if let Some(remap) = remap {
         pack.insert(builtin.lookup("hud", "chat_grid_item").unwrap().clone());
         pack.overlay_text(
-            "ui/hud_screen.json",
-            &json!({"namespace":"hud","chat_panel":{
-                "factory":{"name":"chat_item_factory","control_ids":{"chat_item":"@hover.row"}}
+            "ui/hover_grid.json",
+            &json!({"namespace":"hover","grid":{
+                "type":"grid","size":[160,12],"grid_dimensions":[1,1],"grid_item_template":"row"
             }})
             .to_string(),
         );
+        pack.overlay_text("ui/hud_screen.json", &remap.to_string());
     }
     prefer_builtin(&mut pack, &builtin);
     let context = json_ui::Context::empty();

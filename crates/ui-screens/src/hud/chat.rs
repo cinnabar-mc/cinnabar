@@ -23,10 +23,8 @@ pub(super) fn prefer_builtin(catalog: &mut Catalog, builtin: &Catalog) -> Vec<Ra
         return Vec::new();
     };
     let overlay_ref = ControlRef::parse(reference, "hud");
-    let mut message_row = content::factory_row(catalog)
-        .or_else(|| authored_content(catalog, builtin, "hud", "chat_grid_item"));
+    let mut message_row = authored_content(catalog, builtin, "hud", "chat_grid_item");
     let mut message_text = authored_content(catalog, builtin, "chat", "messages_text");
-    let content_scope = content::isolate(catalog, &mut message_row, &mut message_text);
     let empty = screen
         .props
         .get("$cinnabar_additional_content|default")
@@ -38,11 +36,7 @@ pub(super) fn prefer_builtin(catalog: &mut Catalog, builtin: &Catalog) -> Vec<Ra
         .collect::<BTreeSet<_>>();
     chat.insert(overlay_ref.clone());
     let mut derived = BTreeMap::<_, Vec<_>>::new();
-    for control in catalog.controls().filter(|control| {
-        content_scope
-            .as_ref()
-            .is_none_or(|scope| !scope.contains_namespace(&control.owner_ns))
-    }) {
+    for control in catalog.controls() {
         if let Some(base) = &control.base {
             derived
                 .entry(ControlRef::parse(base, &control.owner_ns))
@@ -58,6 +52,16 @@ pub(super) fn prefer_builtin(catalog: &mut Catalog, builtin: &Catalog) -> Vec<Ra
             }
         }
     }
+    let factory_row = content::factory_row(catalog, &chat);
+    if let Some((template, _)) = &factory_row {
+        chat.insert(template.clone());
+    }
+    let content_scope = content::isolate(
+        catalog,
+        &mut message_row,
+        &mut message_text,
+        factory_row.is_some(),
+    );
     let mut visibility = ROOTS
         .into_iter()
         .filter_map(|name| {
@@ -98,6 +102,12 @@ pub(super) fn prefer_builtin(catalog: &mut Catalog, builtin: &Catalog) -> Vec<Ra
             let mut control = control.clone();
             if let Some(rules) = visibility.get(&reference) {
                 rules.merge_into(&mut control);
+            }
+            if reference.namespace == "hud"
+                && reference.name == "chat_panel"
+                && let (Some((template, vars)), Some(scope)) = (&factory_row, &content_scope)
+            {
+                content::remap_factory(&mut control, &scope.reference(template), vars);
             }
             collect_globals(&control, &mut global_names);
             catalog.insert(control);

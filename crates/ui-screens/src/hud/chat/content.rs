@@ -1,41 +1,83 @@
 //! Message definitions resolve independently of the protected chat shell.
 
-use json_ui::{Catalog, ControlScope, RawControl};
+use std::collections::{BTreeMap, BTreeSet};
+
+use json_ui::{Catalog, ControlRef, ControlScope, RawControl, ResolvedControl};
+use serde_json::Value;
 
 use super::Rules;
 
-/// Retains the message template chosen by the pack's chat panel while the
-/// built-in factory continues to own placement and message lifetime.
-pub(super) fn factory_row(catalog: &Catalog) -> Option<RawControl> {
+type MessageFactory = (ControlRef, BTreeMap<String, Value>);
+
+/// Finds a pack's message-row mapping before replacing its chat placement.
+pub(super) fn factory_row(
+    catalog: &Catalog,
+    chat: &BTreeSet<ControlRef>,
+) -> Option<MessageFactory> {
     let context = crate::menu_screens::retail_context();
-    let panel = json_ui::resolve(catalog, "hud.chat_panel", &context).control?;
-    let factory = panel
-        .find(&|control| {
-            control.factory.as_ref().is_some_and(|factory| {
-                factory.name.as_deref() == Some("chat_item_factory")
-                    && factory.control_ids.contains_key("chat_item")
-            })
-        })?
-        .factory
-        .as_ref()?;
-    let template = factory.control_ids.get("chat_item")?;
-    if template.namespace == "hud" && template.name == "chat_grid_item" {
-        return None;
+    let default = ControlRef::new("hud", "chat_grid_item");
+    let panel = json_ui::resolve(catalog, "hud.chat_panel", &context).control;
+    let row = |control: &ResolvedControl| {
+        let factory = control.factory.as_ref()?;
+        let template = factory.control_ids.get("chat_item")?;
+        if factory.name.as_deref() == Some("chat_item_factory")
+            && template != &default
+            && catalog
+                .lookup(&template.namespace, &template.name)
+                .is_some()
+        {
+            return Some((template.clone(), factory.variables.clone()));
+        }
+        None
+    };
+    if let Some(row) = panel
+        .as_ref()
+        .and_then(|panel| panel.find(&|control| row(control).is_some()))
+        .and_then(row)
+    {
+        return Some(row);
     }
-    catalog.lookup(&template.namespace, &template.name)?;
-    Some(RawControl {
-        owner_ns: "hud".to_owned(),
-        definition_scope: None,
-        name: "chat_grid_item".to_owned(),
-        base: Some(template.to_string()),
-        props: factory
-            .variables
-            .iter()
-            .map(|(name, value)| (format!("${}", name.trim_start_matches('$')), value.clone()))
-            .collect(),
-        children: Vec::new(),
-        has_controls: false,
-    })
+    let hud = json_ui::resolve(catalog, "hud.hud_screen", &context).control?;
+    // The HUD can have auxiliary factories on the same event. Outside the chat panel, a
+    // replacement must identify itself as message content by inheriting the HUD chat row.
+    let source =
+        hud.find(&|control| row(control).is_some_and(|(template, _)| chat.contains(&template)))?;
+    row(source)
+}
+
+/// Retargets the built-in factory directly to the scoped row, keeping its namespace and variables.
+pub(super) fn remap_factory(
+    control: &mut RawControl,
+    template: &ControlRef,
+    vars: &BTreeMap<String, Value>,
+) -> bool {
+    if let Some(factory) = control
+        .props
+        .get_mut("factory")
+        .and_then(Value::as_object_mut)
+        && factory.get("name").and_then(Value::as_str) == Some("chat_item_factory")
+        && let Some(item) = factory
+            .get_mut("control_ids")
+            .and_then(Value::as_object_mut)
+            .and_then(|ids| ids.get_mut("chat_item"))
+    {
+        *item = Value::String(format!("chat_item@{template}"));
+        if !vars.is_empty() {
+            let names = vars
+                .keys()
+                .map(|name| format!("${}", name.trim_start_matches('$')));
+            factory.insert(
+                "factory_variables".to_owned(),
+                Value::Array(names.clone().map(Value::String).collect()),
+            );
+            control.props.extend(names.zip(vars.values().cloned()));
+        }
+        return true;
+    }
+    control
+        .children
+        .iter_mut()
+        .any(|child| remap_factory(child, template, vars))
 }
 
 /// Snapshots pack definitions before suppression and gives retained message roots
@@ -44,8 +86,9 @@ pub(super) fn isolate(
     catalog: &mut Catalog,
     row: &mut Option<RawControl>,
     messages: &mut Option<RawControl>,
+    mapped_row: bool,
 ) -> Option<ControlScope> {
-    if row.is_none() && messages.is_none() {
+    if row.is_none() && messages.is_none() && !mapped_row {
         return None;
     }
     let scope = catalog.scope_definitions();
