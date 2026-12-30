@@ -409,16 +409,23 @@ impl MeasureCache {
                 self.unmeasure(&unlogged);
             }
             self.begin_tick();
-            for (trail, program) in &mut programs {
+            programs.retain(|trail, program| {
+                if program.gated() {
+                    self.set_lengths(trail.iter().copied(), Lengths::default());
+                    self.geometry
+                        .undrive(*trail.last().expect("a trail starts at the root"));
+                    return false;
+                }
                 let first = program.authored();
                 let Some(lengths) = program.take() else {
-                    continue;
+                    return true;
                 };
                 if first {
                     self.geometry.drive(trail.iter().copied());
                 }
                 self.set_lengths(trail.iter().copied(), lengths);
-            }
+                true
+            });
         }
         self.placements.programs = programs;
         changed

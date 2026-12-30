@@ -247,6 +247,44 @@ fn a_locked_button_grows_what_it_always_shows() {
     }
 }
 
+/// Unlocking a button makes the one control it showed depend on hover, which hands the animation
+/// layout ran back to paint, even while hover hides that control.
+#[test]
+fn unlocking_a_gated_button_hands_its_animation_back_to_paint() {
+    let still = json!({"from":[10,10],"to":[10,10],"play_event":"fixture.play"});
+    let button = json!({"button":{"type":"button","size":[40,40],"default_control":"idle",
+        "bindings":[{"binding_name":"#shown","binding_name_override":"#enabled"}],"controls":[
+        {"idle":{"type":"panel","size":[10,10],"anims":["@fixture.widen"],"controls":[
+            {"face":{"type":"label","text":"face","size":[10,"100%"]}}]}}
+    ]}});
+    for hovered in [None, Some("/root/button".to_owned())] {
+        let mut fixture = Fixture::beside(still.clone(), Some(button.clone()), true);
+        let face = |fixture: &mut Fixture, now: f64| {
+            let (nodes, _) = fixture.frame(now);
+            nodes.iter().find(|node| node.name == "face").cloned()
+        };
+        fixture.shown = false;
+        for (now, height) in [(0.0, 10.0), (0.5, 20.0)] {
+            assert_eq!(face(&mut fixture, now).unwrap().dest.h, height, "at {now}");
+        }
+        fixture.shown = true;
+        fixture.view.hovered = hovered.clone();
+        let unlocked = face(&mut fixture, 0.6).unwrap();
+        assert_eq!(unlocked.dest.h, 10.0, "hovered {hovered:?}");
+        let mut painter = Animator::new();
+        let painted = [0.0, 0.5].map(|now| unlocked.animate(&mut painter, now, None, None).dest.h);
+        assert!(painted[1] > painted[0], "hovered {hovered:?}: {painted:?}");
+        let passes = fixture.screen.passes;
+        face(&mut fixture, 0.7);
+        assert_eq!(fixture.screen.passes, passes, "paint needs no layout");
+        // Locked again, it always shows and layout takes it over.
+        fixture.shown = false;
+        let start = face(&mut fixture, 1.0).unwrap().dest.h;
+        let grown = face(&mut fixture, 1.5).unwrap().dest.h;
+        assert_eq!((start, grown), (10.0, 20.0), "hovered {hovered:?}");
+    }
+}
+
 /// Paint moves an anchored control, so it stays out of the layout until it is scrolled into view.
 #[test]
 fn an_anchored_slide_out_of_view_waits_for_the_scroll() {

@@ -532,6 +532,7 @@ impl Walk<'_, '_, '_> {
             &self.trail,
             node.anim.as_deref(),
             shows.is_some(),
+            false,
         );
         let mut cancel = None;
         let inner = shows.map(|scope| scope.inner(node.control, &node.key, node.rect));
@@ -610,13 +611,13 @@ impl Walk<'_, '_, '_> {
             }));
         }
         let shows = scope.filter(|_| node.visible);
-        // Hover, press and focus change no gated layout, so what only some show animates at paint.
-        let always = gating.gates.iter().all(|gate| gate.mask == u8::MAX);
+        let varies = gating.gates.iter().any(|gate| gate.mask != u8::MAX);
         geometry::record(
             &mut self.placements.programs,
             &self.trail,
             node.anim.as_deref(),
-            shows.is_some() && always,
+            shows.is_some(),
+            varies,
         );
         geometry::hide_unplaced(
             &mut self.placements.programs,
