@@ -284,3 +284,56 @@ fn audited_display_fades_patch_vertices_without_rebinding() {
     assert_eq!(harness.repeating.publication.tree_builds, trees);
     assert_eq!(harness.repeating.frame_reuse_mismatches(), 0);
 }
+
+/// A fast server-pack strip advances internally between display samples. Compare each
+/// publication with an unconditional paint, including the periodic repeat audit.
+#[cfg(debug_assertions)]
+#[test]
+fn audited_combat_strip_only_changes_on_display_samples() {
+    let hud = json!({"namespace":"hud",
+    "pulse":{"anim_type":"flip_book","fps":500,"frame_count":16,"looping":true},
+    "hud_screen":{"type":"screen","controls":[
+        {"heart":{"type":"image","texture":"textures/ui/pulse","size":[9,9],
+            "uv":[0,0],"uv_size":[4,4],"anims":["@hud.pulse"]}}
+    ]}});
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(64, 4, image::Rgba([255, 20, 20, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let mut harness = Harness::new(
+        || {
+            let mut p = fixture_presentation()?;
+            p.set_server_ui_pack(&ServerUiPack {
+                ui_layers: vec![vec![
+                    (
+                        "ui/_ui_defs.json".into(),
+                        br#"{"ui_defs":["ui/hud_screen.json"]}"#.to_vec(),
+                    ),
+                    ("ui/hud_screen.json".into(), hud.to_string().into_bytes()),
+                ]],
+                textures: vec![("textures/ui/pulse.png".into(), png.clone())],
+                ..Default::default()
+            });
+            Some(p)
+        },
+        FrameReuse::Audit,
+    )
+    .unwrap();
+    harness.present(|p| p.set_hud_refresh(FrameRate::from_hz(75)));
+    harness.frame();
+    harness.run(200, 1);
+    let trees = harness.repeating.publication.tree_builds;
+    let mut changes = 0;
+    for _ in 0..130 {
+        let before = harness.revision();
+        harness.now += 1;
+        harness.frame();
+        if before != harness.revision() {
+            assert!(harness.now.is_multiple_of(13), "unpaced at {}", harness.now);
+            changes += 1;
+        }
+    }
+    assert_eq!(changes, 10);
+    assert_eq!(harness.repeating.publication.tree_builds, trees);
+    assert_eq!(harness.repeating.frame_reuse_mismatches(), 0);
+}

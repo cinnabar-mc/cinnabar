@@ -28,7 +28,7 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
     {
         return false;
     }
-    let color = match (&old.visual, &new.visual) {
+    let (color, uv) = match (&old.visual, &new.visual) {
         (
             UiVisual::Text {
                 layout: a,
@@ -60,61 +60,60 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
                 texture_page: b,
                 color,
             },
-        ) if a == b => *color,
+        ) if a == b => (*color, None),
         (
             UiVisual::Sprite {
-                texture_page: a,
-                uv: ua,
-                ..
+                texture_page: a, ..
             },
             UiVisual::Sprite {
                 texture_page: b,
-                uv: ub,
+                uv,
                 color,
             },
         )
         | (
             UiVisual::GlintSprite {
-                texture_page: a,
-                uv: ua,
-                ..
+                texture_page: a, ..
             },
             UiVisual::GlintSprite {
                 texture_page: b,
-                uv: ub,
+                uv,
                 color,
             },
         )
         | (
             UiVisual::RgbCoverageSprite {
-                texture_page: a,
-                uv: ua,
-                ..
+                texture_page: a, ..
             },
             UiVisual::RgbCoverageSprite {
                 texture_page: b,
-                uv: ub,
+                uv,
                 color,
             },
-        ) if a == b && ua == ub => *color,
+        ) if a == b => (*color, Some(uv.map(f32::from))),
         (
             UiVisual::StyledSprite {
                 texture_page: a,
-                uv: ua,
                 style: sa,
                 ..
             },
             UiVisual::StyledSprite {
                 texture_page: b,
-                uv: ub,
+                uv,
                 style: sb,
                 color,
             },
-        ) if a == b && ua == ub && sa == sb => *color,
+        ) if a == b && sa == sb => (*color, Some(*uv)),
         _ => return false,
     };
     if is_empty(bounds) || vertices.len() != 4 {
         return false;
+    }
+    if let Some([u0, v0, u1, v1]) = uv {
+        vertices[0].uv = [u0, v0];
+        vertices[1].uv = [u1, v0];
+        vertices[2].uv = [u1, v1];
+        vertices[3].uv = [u0, v1];
     }
     let (left, top) = (bounds.min().x(), bounds.min().y());
     let (right, bottom) = (bounds.max().x(), bounds.max().y());

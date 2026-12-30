@@ -347,3 +347,80 @@ fn custom_edits_match_fresh_forms_and_leave_unrelated_controls_alone() {
         assert_eq!(form.passes, [step + 1; 2]);
     }
 }
+
+/// Preparing an action menu publishes no provisional hits. The live view is applied
+/// after collection and must agree with a direct render at the same scroll offset.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn action_layout_is_collected_before_paint_and_rechecks_the_view() {
+    let mut form = engine(long_form());
+    let live = scrolled(35.0);
+    let prepared = paint(&mut form, 0.0, |form, frame| {
+        let start = ViewState::default();
+        assert!(form.preparing_action_menu(&model(), &start, frame, || {
+            super::super::layout_task::LayoutResources {
+                font: fixture_font(),
+                layouts: TextLayoutCache::new(16, 1024 * 1024),
+                translate: Arc::new(|_| None),
+            }
+        }));
+        assert!(form.cache.is_none());
+        assert!(frame.nodes.is_empty());
+        assert_eq!(form.passes, [0, 0]);
+        assert!(form.preparing_action_menu(&model(), &start, frame, || panic!("duplicate job")));
+        test_time::eventually("action layout", || form.poll_form_layout());
+        assert_eq!(form.passes, [1, 1]);
+        assert!(!form.preparing_action_menu(&model(), &live, frame, || panic!("already bound")));
+        form.render(&model(), &live, frame)
+    });
+    let direct = draw(&mut engine(long_form()), &live, 0.0);
+    assert_same_frame(&prepared, &direct);
+    assert_eq!(prepared.1.len(), direct.1.len());
+    for (left, right) in prepared.1.iter().zip(&direct.1) {
+        assert_eq!(left.id(), right.id());
+        assert_eq!(left.parent(), right.parent());
+        assert_eq!(left.bounds(), right.bounds());
+        match (left.visual(), right.visual()) {
+            (
+                ui::UiVisual::Text {
+                    layout: l,
+                    color: lc,
+                    shadow: ls,
+                },
+                ui::UiVisual::Text {
+                    layout: r,
+                    color: rc,
+                    shadow: rs,
+                },
+            ) => {
+                assert_eq!(l.key(), r.key());
+                assert_eq!(l.glyphs(), r.glyphs());
+                assert_eq!(lc, rc);
+                assert_eq!(ls, rs);
+            }
+            (l, r) => assert_eq!(l, r),
+        }
+    }
+}
+
+/// A pack replacement must retire its pending layout before accepting new hit regions.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn replacing_a_pack_cancels_its_pending_action_menu() {
+    let mut form = engine(long_form());
+    let view = ViewState::default();
+    let (frame, _) = paint(&mut form, 0.0, |form, frame| {
+        assert!(form.preparing_action_menu(&model(), &view, frame, || {
+            super::super::layout_task::LayoutResources {
+                font: fixture_font(),
+                layouts: TextLayoutCache::new(16, 1024 * 1024),
+                translate: Arc::new(|_| None),
+            }
+        }));
+        form.install_pack_catalog(Arc::new(buttons()), None);
+        assert!(!form.poll_form_layout());
+        form.render(&model(), &view, frame)
+    });
+    assert_eq!(frame.hits.len(), 2);
+    assert_eq!(form.passes, [1, 1]);
+}

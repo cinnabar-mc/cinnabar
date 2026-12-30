@@ -1006,3 +1006,30 @@ fn small_glyph_count_flips_reuse_storage_with_exact_draw_lengths() {
         buffers[i % 2] = Some(storage);
     }
 }
+
+/// Same-page sprite changes and a counter edit keep the HUD's draw order and clipping.
+#[test]
+fn heart_cells_hotbar_motion_and_counter_fades_match_full_emission() {
+    let font = font();
+    let mut nodes = hud(&font);
+    let mut draw = retained(&nodes);
+    for (x, alpha, label) in [(9u16, 200, "A"), (18, 100, "AA"), (0, 255, "B")] {
+        let left = f32::from(x) / 3.0;
+        nodes[1] = nodes[1]
+            .clone()
+            .with_bounds(rect(left, 1.25, left + 9.0, 10.25))
+            .with_visual(UiVisual::Sprite {
+                texture_page: 0,
+                uv: [x + 9, 1, x, 10],
+                color: [255, alpha, 200, alpha],
+            });
+        nodes[3] = nodes[3].clone().with_visual(UiVisual::Text {
+            layout: text(&font, label),
+            color: [255, 255, 255, alpha],
+            shadow: TextShadow::Offset64(64),
+        });
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert_eq!(update.emitted, 2);
+        assert_equal(&draw, &nodes);
+    }
+}

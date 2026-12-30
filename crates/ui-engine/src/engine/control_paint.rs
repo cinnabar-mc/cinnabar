@@ -46,7 +46,12 @@ struct Leaf {
 
 impl Leaf {
     /// Rejoins the current clip and contributes the same bounds as an uncached push.
-    fn replay(&self, canvas: &mut Canvas<'_>, clip: [f32; 4]) -> Result<(), PaintError> {
+    fn replay(
+        &self,
+        canvas: &mut Canvas<'_>,
+        clip: [f32; 4],
+        tint: Option<[u8; 4]>,
+    ) -> Result<(), PaintError> {
         let parent = canvas.group(clip)?;
         if canvas.paint_bounds.is_some() {
             let rect = self.painted.bounds();
@@ -66,9 +71,17 @@ impl Leaf {
             }
         }
         let id = canvas.id();
-        canvas
-            .nodes
-            .push(self.painted.clone().with_identity(id, Some(parent)));
+        let mut node = self.painted.clone().with_identity(id, Some(parent));
+        if let Some(color) = tint
+            && let ui::UiVisual::Text { layout, shadow, .. } = self.painted.visual()
+        {
+            node = node.with_visual(ui::UiVisual::Text {
+                layout: std::sync::Arc::clone(layout),
+                shadow: *shadow,
+                color,
+            });
+        }
+        canvas.nodes.push(node);
         Ok(())
     }
 }
@@ -103,9 +116,18 @@ impl Controls {
             .retain(|_, entry| std::mem::take(&mut entry.used));
     }
 
-    /// Animated, filtered and editable controls keep their per-paint side effects.
+    /// A fading label keeps its glyphs while its sampled color changes. Motion, filters
+    /// and custom renderers still need their live geometry or per-paint side effects.
     pub(super) fn slot(&mut self, node: &DrawNode) -> Option<Slot<'_>> {
-        if node.anim.is_some() || matches!(node.draw, Draw::Custom { .. }) {
+        if matches!(node.draw, Draw::Custom { .. })
+            || node.anim.as_ref().is_some_and(|anim| {
+                !matches!(node.draw, Draw::Text { .. })
+                    || !anim.movers.is_empty()
+                    || !anim.clip_movers.is_empty()
+                    || anim.transform.is_some()
+                    || anim.filter.is_some()
+            })
+        {
             return None;
         }
         let key = node.key.as_str();
@@ -137,11 +159,11 @@ impl Slot<'_> {
         let Some(leaf) = self
             .entry
             .as_ref()
-            .filter(|leaf| leaf.node == *node && leaf.label.is_some())
+            .filter(|leaf| node.anim.is_none() && leaf.node == *node && leaf.label.is_some())
         else {
             return Ok(false);
         };
-        leaf.replay(canvas, clip)?;
+        leaf.replay(canvas, clip, None)?;
         Ok(true)
     }
 
@@ -151,7 +173,7 @@ impl Slot<'_> {
         canvas: &mut Canvas<'a>,
         node: &DrawNode,
         clip: [f32; 4],
-        label: Option<(&str, FontCatalogIdentity)>,
+        label: Option<(&str, FontCatalogIdentity, [u8; 4])>,
         paint: impl FnOnce(&mut Canvas<'a>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError> {
         if let Some(leaf) = self.entry.as_ref()
@@ -160,9 +182,15 @@ impl Slot<'_> {
                 .label
                 .as_ref()
                 .map(|(text, face)| (text.as_str(), *face))
-                == label
+                == label.map(|(text, face, _)| (text, face))
         {
-            leaf.replay(canvas, clip)?;
+            leaf.replay(
+                canvas,
+                clip,
+                label
+                    .filter(|_| node.anim.is_some())
+                    .map(|(_, _, color)| color),
+            )?;
             return Ok(());
         }
         *self.rebuilt += 1;
@@ -183,7 +211,7 @@ impl Slot<'_> {
         };
         *self.entry = Some(Box::new(Leaf {
             node: node.clone(),
-            label: label.map(|(text, face)| (text.to_owned(), face)),
+            label: label.map(|(text, face, _)| (text.to_owned(), face)),
             painted: leaf.clone(),
         }));
         Ok(())
@@ -191,6 +219,25 @@ impl Slot<'_> {
 }
 
 impl Canvas<'_> {
+    /// Hold a flip-book until its first visible cell can actually be drawn.
+    pub(super) fn waiting_for_sprite(&self, node: &DrawNode) -> bool {
+        matches!(&node.draw, Draw::Sprite { texture, .. } if
+            node
+                .anim
+                .as_ref()
+                .and_then(|anim| anim.own.as_ref())
+                .is_some_and(|own| {
+                    own.graph.nodes.iter().any(|anim| {
+                        matches!(
+                            anim.kind,
+                            json_ui::AnimKind::FlipBook | json_ui::AnimKind::Aseprite
+                        )
+                    })
+                })
+            && !self.textures.animation_ready(texture)
+        )
+    }
+
     /// Paints one draw node, then moves what it pushed by its paint transform.
     pub(super) fn paint(
         &mut self,

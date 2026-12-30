@@ -44,8 +44,17 @@ pub fn render_prepared_ui(
         .set_animation_seed(prepared.now_millis / presentation.time.clock.glyph_step());
     presentation.publication.last_publication = None;
     let inputs = CapturedInputs::of(&prepared);
+    // Poll once before deciding whether to audit a repeat. A result arriving during
+    // the audit belongs to the next publication, just as it does on a skipped frame.
+    let menu_ready = presentation.projections.form.preparing
+        && presentation
+            .engine
+            .as_deref_mut()
+            .is_some_and(|engine| engine.poll_form_layout());
     let reuse = if !changed.is_empty() {
         Reuse::Build(changed)
+    } else if menu_ready {
+        Reuse::Build(UiRebuildCause::AsyncWork.into())
     } else if presentation.publication.frame_reuse == FrameReuse::Off {
         Reuse::Build(UiRebuildCause::ReuseCheck.into())
     } else {
@@ -189,7 +198,7 @@ fn build_prepared_ui(
                     prepared.now_millis,
                     prepared.physical_size,
                     prepared.dpi_scale,
-                    inputs_changed,
+                    Some(inputs_changed),
                 )
             },
         )

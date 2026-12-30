@@ -205,6 +205,9 @@ pub(super) struct FrameProjections {
 /// The server form a build drew: the fallback dialog's rows, or the engine frame.
 #[derive(Default)]
 pub(super) struct FormProjection {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) prepare_menu: bool,
+    pub(super) preparing: bool,
     /// The form the fallback dialog drew.
     identity: Option<ServerFormIdentity>,
     pub(super) hits: Vec<(LocalFormAction, UiRect)>,
@@ -509,7 +512,10 @@ impl UiPresentationRuntime {
     /// Retire animation state no paint touched this frame, so a control that
     /// comes back starts its animations afresh.
     pub(super) fn end_animation_frame(&mut self) {
-        if self.projections.form.frame.is_none() {
+        if !self.projections.form.preparing && self.projections.form.frame.is_none() {
+            if let Some(engine) = self.engine.as_deref_mut() {
+                engine.cancel_form_layout();
+            }
             self.screens.form_model = model::ModelCache::default();
         }
         if let Some(engine) = self.engine.as_ref() {
@@ -809,6 +815,16 @@ impl UiPresentationRuntime {
                             next: &mut *next,
                             renderers: &mut [&mut items],
                         };
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.projections.form.prepare_menu
+                            && renderer.preparing_action_menu(form, &state.view, &frame, || {
+                                layout_resources(runtime, &self.text.font)
+                            })
+                        {
+                            self.projections.form.preparing = true;
+                            time.holds_until(Some(f64::INFINITY));
+                            return Ok(());
+                        }
                         let catalog = renderer.catalog_label();
                         let reuse = !self.screens.form_drew_item;
                         let scale = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
@@ -889,6 +905,19 @@ impl UiPresentationRuntime {
         );
         self.time.clock.changes_every_frame();
         self.append_fallback_form(runtime, nodes, next, metrics, width, height)
+    }
+}
+
+/// A detached translator and measurement cache for inventory and action menu layouts.
+fn layout_resources(
+    runtime: &UiRuntime,
+    font: &Arc<assets::RuntimeFontCatalog>,
+) -> ui_engine::engine::layout_task::LayoutResources {
+    let translator = runtime.translator();
+    ui_engine::engine::layout_task::LayoutResources {
+        font: Arc::clone(font),
+        layouts: ui::TextLayoutCache::new(super::TEXT_CACHE_ENTRIES, super::TEXT_CACHE_BYTES),
+        translate: Arc::new(move |key| translator.lookup(key)),
     }
 }
 

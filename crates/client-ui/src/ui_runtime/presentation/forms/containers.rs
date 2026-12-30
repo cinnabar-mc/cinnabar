@@ -525,15 +525,7 @@ impl UiPresentationRuntime {
             .is_none_or(|hit| hit.is_item_cell())
             .then(|| self.screens.mod_ui.hidden_hud_elements().contains(element));
         let drawn = if prepare {
-            let translator = runtime.translator();
-            let resources = ui_engine::engine::layout_task::LayoutResources {
-                font: Arc::clone(&self.text.font),
-                layouts: ui::TextLayoutCache::new(
-                    super::super::TEXT_CACHE_ENTRIES,
-                    super::super::TEXT_CACHE_BYTES,
-                ),
-                translate: Arc::new(move |key| translator.lookup(key)),
-            };
+            let resources = super::layout_resources(runtime, &self.text.font);
             self.screens.containers.prepare(
                 renderer,
                 &source,

@@ -60,6 +60,42 @@ pub(super) struct GeometryForm {
 type InitialView<'a> = &'a dyn Fn(&[HitRegion], &mut ViewState, [f64; 2]);
 
 impl FormCache {
+    /// Restart bindings for changed fields, retaining compatible factory subtrees.
+    fn bind(
+        templates: &mut FormTemplates,
+        previous: Option<Self>,
+        model: &FormModel,
+        view: &ViewState,
+        catalog: &Arc<Catalog>,
+        context: &json_ui::Context,
+    ) -> Self {
+        let _span = tracing::trace_span!("ui.form.bind").entered();
+        let components = &view.components;
+        let previous = previous.filter(|cache| {
+            Arc::ptr_eq(&cache.catalog, catalog)
+                && form_template(&cache.model) == form_template(model)
+        });
+        let (mut binding, bound, laid) = match previous {
+            Some(cache) => (
+                cache.binding,
+                cache.tree.map(FormTree::into_bound),
+                cache.laid,
+            ),
+            None => (Box::default(), None, None),
+        };
+        let tree = templates
+            .bind_incremental(model, catalog, context, components, &mut binding, bound)
+            .map(|bound| FormTree::Bound(Box::new(bound)));
+        Self {
+            components: components.clone(),
+            model: model.clone(),
+            catalog: Arc::clone(catalog),
+            binding,
+            tree,
+            laid,
+        }
+    }
+
     /// Updates the retained layout for this view and samples its current geometry.
     fn layout(
         &mut self,
@@ -78,6 +114,7 @@ impl FormCache {
             rebound || laid.measured != measured || !same
         });
         if self.laid.is_none() {
+            let _span = tracing::trace_span!("ui.form.layout").entered();
             let measures = last.is_some_and(|last| last.measured == measured);
             let tree = match self.tree.take()? {
                 tree @ FormTree::Geometry(_) if measures => tree,
@@ -149,7 +186,105 @@ impl FormTree {
     }
 }
 
+/// One action menu owns the templates until its layout completes or the screen closes.
+pub(super) enum PendingLayout {
+    Working(super::layout_task::LayoutTask<Box<(FormTemplates, FormCache, usize)>>),
+    Failed,
+}
+
 impl FormEngine {
+    /// Only matching bindings can supply the next layout. View and measurement changes
+    /// are checked separately by FormCache::layout before publishing pixels or hits.
+    fn form_current(&self, model: &FormModel, view: &ViewState) -> bool {
+        self.cache.as_ref().is_some_and(|cache| {
+            cache.model == *model
+                && cache.components.same_bindings(&view.components)
+                && Arc::ptr_eq(&cache.catalog, &self.catalog)
+        })
+    }
+
+    /// Starts a cold action menu off-thread. A pending result owns the engine's form templates
+    /// until collected or cancelled. Direct renders and worker failures use the inline path.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn preparing_action_menu(
+        &mut self,
+        model: &FormModel,
+        view: &ViewState,
+        frame: &PaintFrame<'_>,
+        resources: impl FnOnce() -> super::layout_task::LayoutResources,
+    ) -> bool {
+        if !matches!(model, FormModel::Action(_)) {
+            return false;
+        }
+        if let Some(layout) = &self.form_layout {
+            return matches!(layout, PendingLayout::Working(_));
+        }
+        if self.form_current(model, view) {
+            return false;
+        }
+        let mut templates = std::mem::take(&mut self.form_templates);
+        let previous = self.cache.take();
+        let context = self.form_context.clone();
+        let catalog = Arc::clone(&self.catalog);
+        let view = view.clone();
+        let model = model.clone();
+        let text = frame.language;
+        let font = frame.font.identity();
+        let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
+        self.form_layout = super::layout_task::LayoutTask::spawn(
+            resources(),
+            frame.metrics,
+            frame.content,
+            self.textures.metadata_revision(),
+            move |env, root| {
+                let mut cache =
+                    FormCache::bind(&mut templates, previous, &model, &view, &catalog, &context);
+                let mut passes = 0;
+                let measured = MeasuredWith {
+                    layout: json_ui::LayoutCacheKey::new(root, px, env),
+                    text,
+                    font,
+                    texture_metadata: env.textures.metadata_revision(),
+                };
+                let _ = cache.layout(measured, env, root, &view, &mut passes);
+                Box::new((templates, cache, passes))
+            },
+        )
+        .map(PendingLayout::Working);
+        self.form_layout.is_some()
+    }
+
+    /// Services a bounded metadata batch without waiting. The next paint rechecks the
+    /// model, components, view, font, viewport and texture epoch before using this layout.
+    pub fn poll_form_layout(&mut self) -> bool {
+        let Some(PendingLayout::Working(mut task)) = self.form_layout.take() else {
+            return false;
+        };
+        match task.poll(self) {
+            std::task::Poll::Pending => {
+                self.form_layout = Some(PendingLayout::Working(task));
+                false
+            }
+            std::task::Poll::Ready(result) => {
+                if let Some(prepared) = result {
+                    let (templates, cache, passes) = *prepared;
+                    self.form_templates = templates;
+                    self.cache = Some(cache);
+                    self.passes[0] += 1;
+                    self.passes[1] += passes;
+                } else {
+                    self.form_layout = Some(PendingLayout::Failed);
+                }
+                true
+            }
+        }
+    }
+
+    /// Drop the reply channel on dismissal, direct rendering, input mode or pack changes.
+    pub fn cancel_form_layout(&mut self) {
+        self.form_layout = None;
+    }
+
     /// The last form's sprite textures, and those resolving to no source.
     #[cfg(any(test, feature = "test-support"))]
     pub fn drawn_sprites(&self) -> (Vec<String>, Vec<String>) {
@@ -192,6 +327,7 @@ impl FormEngine {
             return;
         }
         self.form_context = std::mem::take(&mut self.form_context).with_input_mode(mode);
+        self.cancel_form_layout();
         self.form_templates = FormTemplates::default();
         self.cache = None;
     }
@@ -244,45 +380,17 @@ impl FormEngine {
         frame: &mut PaintFrame<'_>,
         initialize: Option<InitialView<'_>>,
     ) -> Result<Option<EngineFrame>, PaintError> {
-        let current = self.cache.as_ref().is_some_and(|cache| {
-            cache.model == *model
-                && cache.components.same_bindings(&view.components)
-                && Arc::ptr_eq(&cache.catalog, &self.catalog)
-        });
-        if !current {
+        self.cancel_form_layout();
+        if !self.form_current(model, view) {
             self.passes[0] += 1;
-            let components = &view.components;
-            let previous = self.cache.take().filter(|cache| {
-                Arc::ptr_eq(&cache.catalog, &self.catalog)
-                    && form_template(&cache.model) == form_template(model)
-            });
-            let (mut binding, bound, laid) = match previous {
-                Some(cache) => (
-                    cache.binding,
-                    cache.tree.map(FormTree::into_bound),
-                    cache.laid,
-                ),
-                None => (Box::default(), None, None),
-            };
-            let tree = self
-                .form_templates
-                .bind_incremental(
-                    model,
-                    &self.catalog,
-                    &self.form_context,
-                    components,
-                    &mut binding,
-                    bound,
-                )
-                .map(|bound| FormTree::Bound(Box::new(bound)));
-            self.cache = Some(FormCache {
-                components: components.clone(),
-                model: model.clone(),
-                catalog: Arc::clone(&self.catalog),
-                binding,
-                tree,
-                laid,
-            });
+            self.cache = Some(FormCache::bind(
+                &mut self.form_templates,
+                self.cache.take(),
+                model,
+                view,
+                &self.catalog,
+                &self.form_context,
+            ));
         }
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let now = frame.now;
@@ -359,6 +467,7 @@ impl FormEngine {
                 .unwrap_or_else(|poison| poison.into_inner())
                 .hold_display_fades();
         }
+        let _span = tracing::trace_span!("ui.form.paint").entered();
         let drawn = draw_laid_reusing(art, retained, reuse, screen_art, frame, render.as_deref());
         if initial_view.is_some() {
             art.animator

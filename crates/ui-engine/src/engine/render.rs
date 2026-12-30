@@ -482,17 +482,44 @@ fn edit_texts(
     edited: Option<(&str, &Arc<ui::TextLayout>)>,
 ) -> Vec<EditText> {
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
-    hits.iter()
+    let mut fields = hits
+        .iter()
         .filter_map(|region| {
             let (target, ..) = region.widget.edit.as_ref()?.text_target.as_ref()?;
-            nodes.iter().find_map(|node| match &node.draw {
+            Some((region, target.as_str()))
+        })
+        .peekable();
+    let Some(first) = fields.next() else {
+        return Vec::new();
+    };
+    // Single-edit screens keep their allocation-free search. For a form with many
+    // fields, index each text control once, retaining the first draw of a shared key.
+    let labels = fields.peek().is_some().then(|| {
+        let mut labels = std::collections::HashMap::new();
+        for node in nodes {
+            if matches!(node.draw, Draw::Text { .. }) {
+                labels.entry(node.key.as_str()).or_insert(node);
+            }
+        }
+        labels
+    });
+    std::iter::once(first)
+        .chain(fields)
+        .filter_map(|(region, target)| {
+            let node = match &labels {
+                Some(labels) => *labels.get(target)?,
+                None => nodes
+                    .iter()
+                    .find(|node| node.key == target && matches!(node.draw, Draw::Text { .. }))?,
+            };
+            match &node.draw {
                 Draw::Text {
                     text,
                     scale,
                     localize,
                     options,
                     ..
-                } if node.key == *target => {
+                } => {
                     let text = sizing_text(text, *localize, options, translate);
                     let face = label_font(font, &text, options);
                     let label = label_metrics(metrics, font, face, *scale);
@@ -515,7 +542,7 @@ fn edit_texts(
                     })
                 }
                 _ => None,
-            })
+            }
         })
         .collect()
 }

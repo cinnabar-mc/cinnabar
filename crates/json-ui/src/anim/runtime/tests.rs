@@ -703,3 +703,52 @@ fn static_and_moving_draws_must_overlap_their_screen_clip() {
     });
     assert!(draw.lasts(&mut animator, 1.5, None));
 }
+
+/// A display-clocked HUD ticks even on intervening frames, publishing the accumulated cell
+/// on the next refresh. A standalone animator supplies the per-tick reference.
+#[test]
+fn display_paces_looping_sprite_writes_without_losing_ticks() {
+    let mut strip = node("flip_book", 0.0, 0.0);
+    strip.frame_count = 23;
+    strip.fps = 500.0;
+    strip.looping = true;
+    let anim = control(
+        vec![strip, node("aseprite_flip_book", 0.0, 0.0)],
+        vec![0, 1],
+    );
+    let (mut held, mut fresh) = (Animator::new(), Animator::new());
+    held.set_hud_step_millis(13);
+    let mut record: Option<AnimationRecord> = None;
+    for ms in 0..=104 {
+        let now = f64::from(ms) / 1000.0;
+        let expected = fresh.sample(&anim, now, None);
+        let repeats = record.as_ref().is_some_and(|last| held.replay(last, now));
+        assert_eq!(repeats, ms % 13 != 0, "at {ms}");
+        if !repeats {
+            held.record_hud_screen();
+            assert_eq!(held.sample(&anim, now, None), expected);
+            record = Some(held.finish_record());
+        }
+        held.end_frame();
+        fresh.end_frame();
+    }
+}
+
+#[test]
+fn hud_tint_replays_until_the_painted_channel_changes() {
+    let mut anim = control(vec![node("color", 0.0, 0.01)], vec![0]);
+    Arc::make_mut(&mut anim).has_sprite = true;
+    let mut animator = Animator::new();
+    animator.set_hud_step_millis(13);
+    animator.record_hud_screen();
+    let first = animator.sample(&anim, 0.0, None);
+    let record = animator.finish_record();
+    animator.end_frame();
+    assert!(animator.replay(&record, 0.013));
+    animator.end_frame();
+    assert!(!animator.replay(&record, 0.260));
+    animator.record_hud_screen();
+    let current = animator.sample(&anim, 0.260, None);
+    assert_eq!(first.sprite_color().unwrap()[0], 0);
+    assert_eq!(current.sprite_color().unwrap()[0], 1);
+}

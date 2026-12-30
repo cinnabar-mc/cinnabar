@@ -115,6 +115,8 @@ struct Component {
     last: f64,
     /// Motion cadence for a component held by its last paint, including replay.
     hud_step_millis: Option<u64>,
+    /// A live display samples looping sprite cells together with other HUD motion.
+    pace_cells: bool,
     touched: bool,
     first_replay: usize,
     destroyed: bool,
@@ -192,6 +194,7 @@ struct SheetSample {
     control: Arc<ControlAnims>,
     sheet: Arc<crate::sidecar::AsepriteSheet>,
     origin: [f32; 2],
+    elapsed_ms: Option<i64>,
 }
 
 impl AnimationRecord {
@@ -407,6 +410,7 @@ impl Animator {
                 component.anims = Arc::clone(anims);
             }
             component.hud_step_millis = hud_step_millis;
+            component.pace_cells = self.hud_step_millis != 0 && hud_step_millis.is_some();
             component.sample(
                 now,
                 !self.fired.is_empty(),
@@ -423,6 +427,7 @@ impl Animator {
         }
         let mut component = Component::new(Arc::clone(anims), born, now);
         component.hud_step_millis = hud_step_millis;
+        component.pace_cells = self.hud_step_millis != 0 && hud_step_millis.is_some();
         for event in &self.fired {
             component.fire(event);
         }
@@ -587,6 +592,10 @@ impl Animator {
             record.sheets.push(SheetSample {
                 control: Arc::clone(control),
                 sheet: Arc::clone(sheet),
+                elapsed_ms: self
+                    .components
+                    .get(&control.key)
+                    .and_then(|component| component.written.aseprite_ms),
                 origin,
             });
         }
@@ -724,7 +733,8 @@ impl Animator {
                 .get(&sample.control.key)
                 .and_then(|component| component.written.aseprite_ms)
                 .is_some_and(|ms| {
-                    super::paint::aseprite_origin(&sample.sheet.frames, ms) == sample.origin
+                    sample.elapsed_ms == Some(ms)
+                        || super::paint::aseprite_origin(&sample.sheet.frames, ms) == sample.origin
                 })
         });
         self.fade_moved = holds
@@ -840,6 +850,7 @@ impl Component {
             born,
             last: now,
             hud_step_millis: None,
+            pace_cells: false,
             touched: true,
             first_replay: 0,
             destroyed: false,

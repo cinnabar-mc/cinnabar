@@ -26,7 +26,7 @@ pub struct LayoutResources {
     pub translate: Arc<Translate>,
 }
 
-/// Main-thread metadata requests served per closed-screen frame. Binding, text measurement
+/// Main-thread metadata requests served per preparation poll. Binding, text measurement
 /// and control placement run entirely on the worker.
 pub const METADATA_REQUESTS_PER_FRAME: usize = 8;
 
@@ -96,7 +96,7 @@ impl<T: Send + 'static> LayoutTask<T> {
     ) -> Option<Self> {
         let (events, receiver) = mpsc::channel();
         std::thread::Builder::new()
-            .name("inventory-layout".into())
+            .name("ui-layout".into())
             .spawn(move || {
                 let mut layouts = resources.layouts;
                 let cache = RefCell::new(&mut layouts);

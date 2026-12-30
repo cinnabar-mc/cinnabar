@@ -66,7 +66,7 @@ impl UiPresentationRuntime {
             now_millis,
             physical_size,
             dpi_scale,
-            true,
+            None,
         )
     }
 
@@ -78,8 +78,9 @@ impl UiPresentationRuntime {
         now_millis: u64,
         physical_size: [u32; 2],
         dpi_scale: DpiScale,
-        inputs_changed: bool,
+        publication_changes: Option<bool>,
     ) -> Result<UiRenderInput, UiPresentationError> {
+        let inputs_changed = publication_changes.unwrap_or(true);
         self.time.clock.restart(now_millis);
         self.sync_hotbar_texture_setting();
         // A texture change while this frame paints, such as a decode a later request collects,
@@ -166,7 +167,22 @@ impl UiPresentationRuntime {
                     [-safe_area.left(), -safe_area.top()],
                 )?;
             }
+            // Offline snapshots draw synchronously. A live pack's opening menu can prepare
+            // while gameplay continues, without exposing partial or previous hit regions.
+            #[cfg(not(target_arch = "wasm32"))]
+            let prepare_menu = publication_changes.is_some()
+                && runtime
+                    .server_ui()
+                    .is_some_and(|pack| pack.catalog.is_some())
+                && runtime
+                    .server_forms()
+                    .active()
+                    .is_some_and(|entry| self.form_engine_frame(entry.identity).is_none());
             self.begin_form_frame();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.projections.form.prepare_menu = prepare_menu;
+            }
             let open: Vec<Scene> = stack.scenes().iter().map(|scene| scene.key).collect();
             // Entrance timestamps are discrete inputs. The paint reports any ensuing motion.
             self.time

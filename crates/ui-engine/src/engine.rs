@@ -90,6 +90,7 @@ pub struct FormEngine {
     form_context: Context,
     /// What form binds resolved from `catalog` in `form_context`, reused by the next.
     form_templates: json_ui::FormTemplates,
+    form_layout: Option<server_form::PendingLayout>,
     /// Base form bind and layout passes, excluding sampled geometry refreshes.
     pub passes: [usize; 2],
     screens: screen_cache::ScreenCache,
@@ -192,6 +193,7 @@ impl FormEngine {
             form_paint: RetainedPaint::default(),
             form_context: registry.context().clone(),
             form_templates: json_ui::FormTemplates::default(),
+            form_layout: None,
             passes: [0; 2],
             animator: std::sync::Mutex::default(),
             dependencies: std::sync::Mutex::default(),
@@ -315,6 +317,7 @@ impl FormEngine {
         self.builtin_screens = builtin_screens.unwrap_or_else(|| Arc::clone(&self.base));
         self.formatting_palette = formatting_colors::from_catalog(&catalog);
         self.catalog = catalog;
+        self.cancel_form_layout();
         self.cache = None;
         self.form_paint.forget();
         self.form_templates =
@@ -776,21 +779,7 @@ impl Canvas<'_> {
         slot: Option<control_paint::Slot<'_>>,
         suppressed: bool,
     ) -> Result<(), PaintError> {
-        if let Draw::Sprite { texture, .. } = &node.draw
-            && node
-                .anim
-                .as_ref()
-                .and_then(|anim| anim.own.as_ref())
-                .is_some_and(|own| {
-                    own.graph.nodes.iter().any(|anim| {
-                        matches!(
-                            anim.kind,
-                            json_ui::AnimKind::FlipBook | json_ui::AnimKind::Aseprite
-                        )
-                    })
-                })
-            && !self.textures.animation_ready(texture)
-        {
+        if self.waiting_for_sprite(node) {
             return Ok(());
         }
         let drawn = node.animate(
@@ -913,9 +902,13 @@ impl Canvas<'_> {
                 options,
             };
             if let Some(slot) = slot.filter(|_| style.edit.is_none()) {
-                return slot.paint(self, node, clip, Some((text, face.identity())), |canvas| {
-                    canvas.text_in(text, face, dest, clip, style)
-                });
+                return slot.paint(
+                    self,
+                    node,
+                    clip,
+                    Some((text, face.identity(), style.color)),
+                    |canvas| canvas.text_in(text, face, dest, clip, style),
+                );
             }
             return self.text_in(text, face, dest, clip, style);
         }

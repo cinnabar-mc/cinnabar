@@ -871,3 +871,31 @@ fn hiding_a_sibling_keeps_following_labels_cached() {
         assert_eq!(retained, fixture.frame(0.0, false, false));
     }
 }
+
+/// A title fade reuses the shaped label, but a text change invalidates it immediately.
+#[test]
+fn fading_labels_reuse_layout_and_keep_current_text_and_color() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture",
+            "fade":{"anim_type":"alpha","from":1,"to":0,"duration":1},
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"title":{"type":"label","size":[50,20],"text":"#text","anims":["@fixture.fade"],
+                    "bindings":[{"binding_name":"#title","binding_name_override":"#text"}]}}
+            ]}
+        }),
+    );
+    for (now, title, rebuilt) in [
+        (0.0, "02", 1),
+        (0.25, "02", 0),
+        (0.5, "20", 1),
+        (0.75, "20", 0),
+    ] {
+        Arc::make_mut(&mut fixture.data).set_global("#title", json_ui::Scalar::Text(title.into()));
+        let actual = fixture.frame(now, false, true);
+        assert!(!actual.0.is_empty());
+        assert_eq!(fixture.retained.rebuilt_controls(), rebuilt);
+        assert_eq!(actual, fixture.frame(now, false, false));
+    }
+}

@@ -11,6 +11,14 @@ use crate::emit::{Draw, DrawNode, RectOut, UvRect};
 use crate::layout::Rect;
 use crate::sidecar::TextureSource;
 
+impl Written {
+    /// The sprite tint consumed by paint and by replay's visible-change test.
+    pub(super) fn sprite_color(&self) -> Option<[u8; 4]> {
+        self.color
+            .map(|color| color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8))
+    }
+}
+
 /// Flip-book frames sit this far inside their cell, in texture pixels.
 const FRAME_INSET: f32 = 0.00390625;
 /// And are this much smaller than it.
@@ -261,9 +269,7 @@ impl DrawNode {
             if let Draw::Sprite { texture, uv, .. } = &self.draw {
                 // Artwork that finished after layout starts here; its rect is right next frame.
                 out.hidden = animator.outran_layout(own);
-                out.color = written.color.map(|color| {
-                    color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
-                });
+                out.color = written.sprite_color();
                 let mut written = written;
                 let sheet = own
                     .writes(AnimKind::Aseprite)

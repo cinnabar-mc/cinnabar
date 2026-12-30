@@ -35,6 +35,14 @@ fn opened(
     let mut harness = Harness::new(presentation, FrameReuse::Skip).unwrap();
     harness.frame();
     harness.run(1_000, 100);
+    admit_menu(&mut harness, images);
+    assert!(harness.frame(), "the opened form builds");
+    assert_eq!(harness.hits().len(), 3, "the engine draws the form");
+    harness
+}
+
+/// Admit the menu without publishing it, so tests can observe its first frame.
+fn admit_menu(harness: &mut Harness, images: Vec<Option<FormButtonImage>>) {
     harness.change(|_, runtime| {
         let session = runtime.session_id();
         let model = ServerFormModel::TextMenu(TextMenuForm {
@@ -54,9 +62,37 @@ fn opened(
         runtime.server_forms_mut().admit(event, 1, session, false);
         true
     });
-    assert!(harness.frame(), "the opened form builds");
-    assert_eq!(harness.hits().len(), 3, "the engine draws the form");
-    harness
+}
+
+/// A live pack may finish between publications. Input sees neither old nor partial
+/// geometry, and the completed layout wakes publication even with a stationary clock.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_live_action_menu_wakes_a_repeating_frame_with_current_hits() {
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    let catalog = Arc::clone(harness.repeating.engine.as_ref().unwrap().catalog());
+    harness.runtime.set_server_ui(Some(Arc::new(ServerUiPack {
+        catalog: Some(catalog),
+        ..Default::default()
+    })));
+    harness.frame();
+    harness.run(1000, 100);
+    admit_menu(&mut harness, Vec::new());
+    let id = harness.runtime.server_forms().active().unwrap().identity;
+    assert!(harness.round(true).0.is_some());
+    assert!(harness.repeating.projections.form.preparing);
+    assert!(harness.repeating.form_engine_frame(id).is_none());
+    assert!(harness.repeating.form_button_count(id).is_none());
+    test_time::eventually("live menu hit regions", || {
+        let published = harness.round(false).0.is_some();
+        if harness.repeating.form_engine_frame(id).is_none() {
+            return false;
+        }
+        assert!(published);
+        true
+    });
+    assert!(!harness.repeating.projections.form.preparing);
+    assert_eq!(harness.hits().len(), 3);
 }
 
 impl Harness {

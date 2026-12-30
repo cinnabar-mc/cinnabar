@@ -15,6 +15,7 @@ impl Animator {
             for component in self.components.values_mut() {
                 if component.hud_step_millis.is_some() {
                     component.hud_step_millis = Some(step);
+                    component.pace_cells = true;
                 }
             }
         }
@@ -48,27 +49,37 @@ impl Component {
             self.tick(dt, events, destroyed);
             return;
         };
+        let same_sample = Animator::hud_step(previous, step) == Animator::hud_step(self.last, step);
+        let hold_cells = same_sample && self.pace_cells;
         if !self.active.iter().any(|chain| {
             matches!(
                 self.anims.graph.nodes[chain.node].kind,
                 AnimKind::Size | AnimKind::Offset | AnimKind::Clip | AnimKind::Color | AnimKind::Uv
             )
         }) {
-            self.tick(dt, events, destroyed);
+            self.tick_sample(|_| dt, hold_cells, events, destroyed);
             return;
         }
         let (mut written, layout, turns) = (self.written, self.layout, self.turns);
-        self.tick(dt, events, destroyed);
+        self.tick_sample(|_| dt, hold_cells, events, destroyed);
         if turns != self.turns {
             return;
         }
         written.alpha = self.written.alpha;
         written.flip = self.written.flip;
         written.aseprite_ms = self.written.aseprite_ms;
-        if Animator::hud_step(previous, step) == Animator::hud_step(self.last, step) {
+        if same_sample {
             self.written = written;
             self.layout = layout;
-        } else if written != self.written || layout != self.layout {
+            return;
+        }
+        // Compare packed sprite channels without quantizing the live animation state.
+        if written.color != self.written.color
+            && written.sprite_color() == self.written.sprite_color()
+        {
+            written.color = self.written.color;
+        }
+        if written != self.written || layout != self.layout {
             self.turns = self.turns.wrapping_add(1);
         }
     }
@@ -90,6 +101,18 @@ impl Component {
         events: &mut Vec<AnimEvent>,
         destroyed: &mut BTreeMap<String, DestroyedRoot>,
     ) {
+        self.tick_sample(dt, false, events, destroyed);
+    }
+
+    /// Keep the per-tick accumulators exact, including catch-up, while holding only the
+    /// displayed cell. Chain transitions and event-driven samples publish immediately.
+    fn tick_sample(
+        &mut self,
+        dt: impl Fn(Chain) -> f64,
+        hold_cells: bool,
+        events: &mut Vec<AnimEvent>,
+        destroyed: &mut BTreeMap<String, DestroyedRoot>,
+    ) {
         if self.destroyed {
             return;
         }
@@ -104,7 +127,7 @@ impl Component {
                     slot += 1;
                     break;
                 }
-                let Some(leftover) = self.step(index, step) else {
+                let Some(leftover) = self.step(index, step, hold_cells && links == 0) else {
                     slot += 1;
                     break;
                 };
@@ -155,7 +178,7 @@ impl Component {
     }
 
     /// Advance one instance by `dt`; `Some(leftover)` once it has finished.
-    fn step(&mut self, index: usize, dt: f64) -> Option<f64> {
+    fn step(&mut self, index: usize, dt: f64, hold_cells: bool) -> Option<f64> {
         let node = &self.anims.graph.nodes[index];
         let has_sprite = self.anims.has_sprite;
         let rest_alpha = self.anims.rest_alpha;
@@ -167,14 +190,18 @@ impl Component {
                 // Compare the actual write so replay observes exactly the same boundaries.
                 let before = written.flip;
                 let next = flip_step(node, instance, written, dt);
-                if written.flip != before {
+                if hold_cells && node.looping && before.is_some() {
+                    written.flip = before;
+                } else if written.flip != before {
                     self.turns = self.turns.wrapping_add(1);
                 }
                 return next;
             }
             AnimKind::Aseprite => {
                 instance.accum += dt as f32;
-                written.aseprite_ms = Some((instance.accum * 1000.0) as i32 as i64);
+                if !hold_cells || written.aseprite_ms.is_none() {
+                    written.aseprite_ms = Some((instance.accum * 1000.0) as i32 as i64);
+                }
                 return None;
             }
             // Sprite animations on a control without a sprite end at once.
