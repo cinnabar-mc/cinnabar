@@ -1,5 +1,6 @@
 //! `§k` text and toasts end a repeated frame only when their own timing moves them.
 
+use render_model::FrameRate;
 use serde_json::{Value, json};
 
 use super::layout_animation::showing;
@@ -19,8 +20,6 @@ fn builds(harness: &mut Harness, frames: usize, step: u64) -> usize {
 /// Compare every publication with an unconditional build, including duplicate milliseconds.
 #[test]
 fn display_paces_motion_and_glyphs_together_without_delaying_input() {
-    use render_model::FrameRate;
-
     let hud = json!({"namespace":"hud",
         "move":{"anim_type":"offset","from":[0,0],"to":[100,0],"duration":10},
         "fade":{"anim_type":"alpha","from":1,"to":0.25,"duration":10},
@@ -28,7 +27,17 @@ fn display_paces_motion_and_glyphs_together_without_delaying_input() {
             {"secret":{"type":"label","text":"§kSecret","localize":false,
                 "anims":["@hud.move","@hud.fade"]}}]}});
     let mut harness = Harness::new(|| showing(&hud), FrameReuse::Skip).unwrap();
-    for (hz, step) in [(0, 8), (30, 16), (60, 16), (120, 8), (240, 8), (75, 13)] {
+    for (hz, step) in [
+        (0, 8),
+        (30, 16),
+        (60, 16),
+        (90, 11),
+        (120, 8),
+        (144, 6),
+        (240, 4),
+        (2_000, 1),
+        (75, 13),
+    ] {
         harness.present(|p| p.set_hud_refresh(FrameRate::from_hz(hz)));
         let clock = &harness.repeating.time.clock;
         assert_eq!(clock.hud_step_millis, step);
@@ -61,6 +70,63 @@ fn display_paces_motion_and_glyphs_together_without_delaying_input() {
         "changing displays retires the old deadline"
     );
     assert_eq!(harness.repeating.time.clock.hud_step_millis, 8);
+}
+
+/// A HUD label playing `animation` from its first frame, on a display refreshing at `hz`.
+fn on_display(hz: u32, animation: &Value) -> Harness {
+    let hud = json!({"namespace":"hud","play":animation,"hud_screen":{"type":"screen","controls":[
+        {"notice":{"type":"label","text":"Notice","localize":false,"anims":["@hud.play"]}}]}});
+    let mut harness = Harness::new(|| showing(&hud), FrameReuse::Skip).unwrap();
+    harness.present(|p| p.set_hud_refresh(FrameRate::from_hz(hz)));
+    assert!(harness.frame());
+    harness.run(200, 10);
+    harness
+}
+
+/// Motion capped below the display's own rate would judder on it.
+#[test]
+fn fast_displays_move_hud_motion_on_every_refresh() {
+    for (hz, step) in [(144, 6), (240, 4)] {
+        let mut harness = on_display(
+            hz,
+            &json!({"anim_type":"offset","from":[0,0],"to":[100,0],"duration":10}),
+        );
+        let start = harness.now;
+        for refresh in 1..=u64::from(hz) / 2 {
+            harness.now = start + refresh * 1_000 / u64::from(hz);
+            assert!(harness.frame(), "{hz} Hz repeated refresh {refresh}");
+        }
+        // Rendering faster than the display adds no builds between its samples.
+        for _ in 0..step * 4 {
+            harness.now += 1;
+            let due = harness.now.is_multiple_of(step);
+            assert_eq!(harness.frame(), due, "{hz} Hz at {} ms", harness.now);
+        }
+    }
+}
+
+/// A faster display must never step a fade less often than a slower one.
+#[test]
+fn held_fades_step_on_every_display_sample() {
+    // An odd duration in milliseconds keeps each sampled alpha off a rounding boundary.
+    let fade = json!({"anim_type":"alpha","from":1,"to":0,"duration":0.971});
+    let mut slower = 0;
+    for (hz, step) in [(60, 16), (90, 11), (120, 8), (144, 6), (240, 4)] {
+        let mut harness = on_display(hz, &fade);
+        let mut steps = 0;
+        for _ in 0..240 {
+            harness.now += 1;
+            let moved = harness.frame();
+            let due = harness.now.is_multiple_of(step);
+            assert_eq!(moved, due, "{hz} Hz at {} ms", harness.now);
+            steps += usize::from(moved);
+        }
+        assert!(
+            steps > slower,
+            "{hz} Hz stepped {steps} times, not {slower}"
+        );
+        slower = steps;
+    }
 }
 
 /// Glyphs that re-rolled with the raw clock would build every frame the text shows.

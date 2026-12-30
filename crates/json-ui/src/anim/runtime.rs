@@ -379,7 +379,7 @@ impl Animator {
             .recording
             .as_ref()
             .is_some_and(|record| record.holds_fades)
-            .then_some(self.hud_step_millis.max(Self::HUD_STEP_MILLIS));
+            .then(|| self.motion_step());
         // A re-laid control keeps its instances while its program is the same.
         if let Some(component) = self.components.get_mut(anims.key.as_str())
             && component.born == born

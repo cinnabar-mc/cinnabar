@@ -266,6 +266,30 @@ fn display_step_updates_replay_and_preserves_an_off_grid_end() {
     assert_eq!(animator.take_events(), [AnimEvent::End("done".into())]);
 }
 
+/// A display faster than the default cadence must see motion move on each of its refreshes.
+#[test]
+fn a_fast_display_moves_motion_on_every_refresh() {
+    let anim = control(vec![node("offset", 0.0, 20.0)], vec![0]);
+    for (hz, step) in [(144.0, 6), (240.0, 4)] {
+        let mut animator = Animator::new();
+        animator.set_hud_step_millis(step);
+        let mut last: Option<(AnimationRecord, Written)> = None;
+        for refresh in 0..100 {
+            let now = f64::from(refresh) / hz;
+            if let Some((record, _)) = &last {
+                assert!(!animator.replay(record, now), "{hz} Hz held {refresh}");
+            }
+            animator.record_hud_screen();
+            let written = animator.sample(&anim, now, None);
+            if let Some((_, before)) = &last {
+                assert_ne!(written.offset, before.offset, "{hz} Hz at {refresh}");
+            }
+            last = Some((animator.finish_record(), written));
+            animator.end_frame();
+        }
+    }
+}
+
 /// A form drawn after a reused HUD paint must not inherit the HUD's samples or stepped fades.
 #[test]
 fn a_replayed_screen_leaves_nothing_for_the_next_paint_to_record() {
@@ -300,7 +324,7 @@ fn a_replayed_screen_leaves_nothing_for_the_next_paint_to_record() {
 fn a_held_fade_steps_when_layout_samples_it_first() {
     let anim = control(vec![node("alpha", 1.0, 0.0)], vec![0]);
     let mut animator = Animator::new();
-    for (now, expected) in [(0.0, 1.0), (0.1, 0.904), (0.111, 0.904), (0.112, 0.888)] {
+    for (now, expected) in [(0.0, 1.0), (0.1, 0.904), (0.103, 0.904), (0.104, 0.896)] {
         animator.hold_fades();
         animator.record_layout(|animator| {
             animator.sample_layout(&anim, now, None, &Ready);

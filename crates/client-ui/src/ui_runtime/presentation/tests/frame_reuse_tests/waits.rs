@@ -1,6 +1,7 @@
 //! A HUD whose controls only wait to animate repeats its frame until the first wait ends. The
 //! waits end between game ticks, whose builds reuse the paint.
 
+use render_model::FrameRate;
 use serde_json::{Value, json};
 
 use super::layout_animation::{below, showing};
@@ -197,6 +198,7 @@ fn a_slowly_easing_fade_repeats_frames_its_alpha_does_not_move_on() {
     let controls: [(&str, &[&str]); 2] = [("spacer", &[]), ("notice", &["@hud.leave"])];
     let mut harness =
         Harness::new(|| waiting_hud(&animations, &controls), FrameReuse::Skip).unwrap();
+    harness.present(|p| p.set_hud_refresh(FrameRate::from_hz(60)));
     assert!(harness.frame());
     let (before, repeated) = (paints(&harness), harness.repeats);
     harness.run(1_000, 5);
@@ -226,6 +228,7 @@ fn overlapping_fades_build_together() {
     ];
     for reuse in modes {
         let mut harness = Harness::new(|| waiting_hud(&animations, &controls), reuse).unwrap();
+        harness.present(|p| p.set_hud_refresh(FrameRate::from_hz(60)));
         assert!(harness.frame());
         let before = paints(&harness);
         harness.run(720, 3);

@@ -3,12 +3,13 @@
 use super::*;
 
 impl Animator {
-    /// Spacing of continuous HUD motion samples. Discrete changes have their own deadlines.
+    /// Spacing of continuous HUD motion samples while the display's refresh is unknown. Discrete
+    /// changes have their own deadlines.
     pub const HUD_STEP_MILLIS: u64 = 8;
 
     /// Updates retained HUD paints as well as future recordings when the display changes.
     pub fn set_hud_step_millis(&mut self, millis: u64) {
-        let step = millis.max(Self::HUD_STEP_MILLIS);
+        let step = millis.max(1);
         if self.hud_step_millis != step {
             self.hud_step_millis = step;
             for component in self.components.values_mut() {
@@ -16,6 +17,14 @@ impl Animator {
                     component.hud_step_millis = Some(step);
                 }
             }
+        }
+    }
+
+    /// The display's cadence, or the default until one arrives.
+    pub(super) fn motion_step(&self) -> u64 {
+        match self.hud_step_millis {
+            0 => Self::HUD_STEP_MILLIS,
+            step => step,
         }
     }
 

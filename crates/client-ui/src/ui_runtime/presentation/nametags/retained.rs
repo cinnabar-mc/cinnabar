@@ -75,6 +75,33 @@ impl Quads {
         {
             return None;
         }
+        if self.arrange(anchors, appearance).is_none() {
+            // A label that no longer matches leaves every other one as it was.
+            for (_, index, range) in self.order.drain(..) {
+                self.labels
+                    .get_mut(&anchors[index].runtime_id)
+                    .expect("arranged label")
+                    .1 = range;
+            }
+            return None;
+        }
+        self.order.sort_unstable_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then(anchors[a.1].runtime_id.cmp(&anchors[b.1].runtime_id))
+        });
+        let (atlas, atlas_revision) = atlas.publish();
+        let mut scene = NametagScene {
+            records: Vec::with_capacity(self.records.len()),
+            labels: Vec::with_capacity(self.order.len()),
+            atlas,
+            atlas_revision,
+        };
+        self.write(anchors, &mut scene);
+        Some(scene)
+    }
+
+    /// Moves every label's range into `order` with its depth, or stops at the first changed one.
+    fn arrange(&mut self, anchors: &[NametagAnchor], appearance: &Appearance) -> Option<()> {
         self.order.clear();
         for (index, tag) in anchors.iter().enumerate() {
             let (old, range) = self.labels.get_mut(&tag.runtime_id)?;
@@ -92,22 +119,10 @@ impl Quads {
                 return None;
             }
             let depth = tag.view_depth + tag.camera_forward_y * self.records[range.start].line_lift;
-            // Taking the range rejects duplicate identities. A miss replaces the cache.
+            // Taking the range rejects duplicate identities.
             self.order.push((depth, index, std::mem::take(range)));
         }
-        self.order.sort_unstable_by(|a, b| {
-            b.0.total_cmp(&a.0)
-                .then(anchors[a.1].runtime_id.cmp(&anchors[b.1].runtime_id))
-        });
-        let (atlas, atlas_revision) = atlas.publish();
-        let mut scene = NametagScene {
-            records: Vec::with_capacity(self.records.len()),
-            labels: Vec::with_capacity(self.order.len()),
-            atlas,
-            atlas_revision,
-        };
-        self.write(anchors, &mut scene);
-        Some(scene)
+        Some(())
     }
 
     /// Copies local quads in current painter order, retaining the exact high and low anchor parts.

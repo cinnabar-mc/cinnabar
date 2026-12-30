@@ -416,9 +416,9 @@ impl Layer {
         self.root
     }
 
-    /// Whether a transition is still easing a binding.
-    pub fn transitioning(&self) -> bool {
-        self.transitions.active()
+    /// When each binding still easing settles.
+    pub fn ends(&self) -> impl Iterator<Item = f64> + '_ {
+        self.transitions.ends()
     }
 
     /// Advances transitions and follows a changed root size. Whether either changed the layer.

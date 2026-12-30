@@ -87,6 +87,33 @@ fn moving_crowd_matches_full_assembly_and_only_allocates_owned_output() {
     assert!(cache.place(&tags, &appearance(), &mut atlas).is_none());
 }
 
+/// A miss part way through the crowd must not strip the labels it had already matched.
+#[test]
+fn a_missed_crowd_leaves_every_retained_label_in_place() {
+    let tags = crowd();
+    let mut atlas = NametagAtlas::default();
+    let font = ui_engine::test_support::fixture_font();
+    let mut cache = Quads::default();
+    let first = assemble(&tags, &mut atlas, &font);
+    cache.remember(&tags, appearance(), &first);
+    let last = tags.len() - 1;
+    let mut changed = tags.clone();
+    changed[last].lines = anchor("§aChanged").lines;
+    let mut unknown = tags.clone();
+    unknown[last].runtime_id = 1_000;
+    let mut duplicated = tags.clone();
+    duplicated[last] = duplicated[0].clone();
+    for missed in [&changed, &unknown, &duplicated] {
+        assert!(cache.place(missed, &appearance(), &mut atlas).is_none());
+        assert!(cache.order.is_empty());
+        assert!(cache.labels.values().all(|(_, range)| !range.is_empty()));
+        assert_eq!(
+            cache.place(&tags, &appearance(), &mut atlas).unwrap(),
+            first
+        );
+    }
+}
+
 #[test]
 fn a_new_contributor_frame_invalidates_only_the_styled_scene() {
     let mut tag = anchor("Player\nScore");

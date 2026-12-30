@@ -155,14 +155,15 @@ fn packed_panorama_matches_each_camera_and_keeps_transparent_gutters() {
     );
     let page = &images.pages[0];
     let stride = page.dimensions[0] as usize * 4;
-    let mut expected = vec![0; page.pixels.len()];
+    let mut expected = vec![0_u8; page.pixels.len()];
     for view in &VIEWS {
         let [x, y, _, _] = images.sprites[view.key].bounds.map(usize::from);
         let pixels = view.render(match view.set {
             PanoramaSet::Primary => &bright,
             PanoramaSet::Alternate => &dungeon,
         });
-        for (row, src) in pixels.chunks_exact(VIEW_SIZE[0] as usize * 4).enumerate() {
+        let rows = pixels.as_chunks::<{ VIEW_SIZE[0] as usize * 4 }>().0;
+        for (row, src) in rows.iter().enumerate() {
             let start = (y + row) * stride + x * 4;
             expected[start..start + src.len()].copy_from_slice(src);
         }

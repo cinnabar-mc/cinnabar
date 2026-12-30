@@ -8,6 +8,9 @@
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+/// Seconds before a surface's own end at which the clock counts as on it, against rounding.
+const END_SLACK: f64 = 1e-6;
+
 /// One build's clock, in milliseconds.
 #[derive(Debug)]
 pub struct FrameClock {
@@ -47,9 +50,10 @@ impl Default for FrameClock {
 
 impl super::UiPresentationRuntime {
     /// Changes only continuous motion deadlines. An unknown display retains the default cadence.
+    /// A known period rounds down, so every refresh of the display reaches a new sample.
     pub fn set_hud_refresh(&mut self, refresh: Option<render_model::FrameRate>) -> bool {
         let step = refresh.map_or(json_ui::Animator::HUD_STEP_MILLIS, |rate| {
-            (rate.period_nanos() / 1_000_000).clamp(json_ui::Animator::HUD_STEP_MILLIS, 1_000 / 60)
+            (rate.period_nanos() / 1_000_000).clamp(1, 1_000 / 60)
         });
         if self.time.clock.hud_step_millis == step {
             return false;
@@ -249,17 +253,23 @@ pub struct EngineTime<'a> {
 }
 
 impl EngineTime<'_> {
-    /// The shared HUD sample for a surface that reports whether it is still transitioning.
-    pub(super) fn hud_seconds(&self) -> f64 {
-        self.clock.hud_sample(self.clock.now) as f64 / 1000.0
+    /// The shared HUD sample, or the last of a surface's `ends` reached since it, so easing that
+    /// stops between samples settles on time.
+    pub(super) fn hud_seconds(&self, ends: impl Iterator<Item = f64>) -> f64 {
+        let reached = self.clock.now_seconds + END_SLACK;
+        let sample = self.clock.hud_sample(self.clock.now) as f64 / 1000.0;
+        ends.filter(|end| *end <= reached).fold(sample, f64::max)
     }
 
-    /// Wakes an easing surface at the next HUD sample. Settled surfaces wait for input.
+    /// Wakes an easing surface at the next HUD sample or the first of its `ends`. A settled
+    /// surface has none and waits for input.
     #[track_caller]
-    pub(super) fn hud_transition(self, active: bool) {
+    pub(super) fn hud_transition(self, ends: impl Iterator<Item = f64>) {
         self.reported.set(true);
-        if active {
+        if let Some(end) = ends.min_by(f64::total_cmp) {
             self.clock.hud_millis();
+            self.clock
+                .holds_until(((end - END_SLACK) * 1_000.0).ceil() as u64);
         }
     }
 
@@ -353,6 +363,26 @@ mod tests {
         let clock = FrameClock::new(5);
         clock.engine().holds_until(None);
         assert!(!clock.holds_at(5));
+    }
+
+    /// An end between two samples is a deadline and then a sample of its own.
+    #[test]
+    fn easing_wakes_and_samples_at_an_end_between_hud_samples() {
+        let ends = [1.201, 1.3];
+        let clock = FrameClock::new(1_200);
+        let time = clock.engine();
+        assert_eq!(time.hud_seconds(ends.into_iter()), 1.2);
+        time.hud_transition(ends.into_iter());
+        assert!(clock.holds_at(1_200) && !clock.holds_at(1_201));
+        // The frame after the end may come late, but still before the next sample.
+        let clock = FrameClock::new(1_203);
+        let time = clock.engine();
+        assert_eq!(time.hud_seconds(ends.into_iter()), 1.201);
+        time.hud_transition(ends.into_iter().skip(1));
+        assert!(clock.holds_at(1_207) && !clock.holds_at(1_208));
+        let clock = FrameClock::new(1_203);
+        clock.engine().hud_transition(std::iter::empty());
+        assert!(clock.holds_at(u64::MAX - 1));
     }
 
     /// The frame that builds is the first whose own time in seconds reaches the paint's end.

@@ -168,7 +168,7 @@ impl UiPresentationRuntime {
             if inputs_changed {
                 time.seconds()
             } else {
-                time.hud_seconds()
+                time.hud_seconds(self.screens.mod_ui.hud_surface_ends())
             }
         });
         let mut paint = paint_frame!(
@@ -178,7 +178,7 @@ impl UiPresentationRuntime {
             .mod_ui
             .paint_hud_surfaces(self.engine.as_deref(), &mut paint, &icon);
         if let Some(time) = time {
-            time.hud_transition(self.screens.mod_ui.hud_surfaces_transitioning());
+            time.hud_transition(self.screens.mod_ui.hud_surface_ends());
         }
     }
 
@@ -242,7 +242,7 @@ impl UiPresentationRuntime {
         let exit_engine = self.engine.as_deref().filter(|_| exiting);
         let before = exit_engine.map(|engine| engine.animator().uses());
         let now = if exiting && !inputs_changed {
-            time.hud_seconds()
+            time.hud_seconds(self.screens.mod_ui.mod_panel_exit_ends())
         } else {
             time.seconds()
         };
@@ -255,7 +255,7 @@ impl UiPresentationRuntime {
         // A binding-only exit has no retained panel or animation bookkeeping to replay.
         // An exit that sampled JSON-UI still needs a paint to keep those components alive.
         if exiting && before == exit_engine.map(|engine| engine.animator().uses()) {
-            time.hud_transition(self.screens.mod_ui.mod_panel_painting());
+            time.hud_transition(self.screens.mod_ui.mod_panel_exit_ends());
         } else {
             time.holds_until(
                 self.screens

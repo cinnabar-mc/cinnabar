@@ -31,6 +31,41 @@ impl Harness {
         self.run(320, 16);
         assert_eq!(self.repeats, repeats + 20, "{what} must repeat");
     }
+
+    /// The opacity the repeating presentation's mod surface last gave its box.
+    fn surface_opacity(&self) -> f64 {
+        let bindings = self
+            .repeating
+            .mod_ui()
+            .hud_surface_bindings(PanelUiOwner::Environment(0))
+            .unwrap();
+        let json_ui::Scalar::Num(alpha) = bindings["#fade"] else {
+            panic!("expected a numeric opacity");
+        };
+        alpha
+    }
+
+    /// Starts a 200 ms transition through `change` one millisecond after a HUD sample, then
+    /// checks frames build only on samples and on the millisecond it ends. `settled` reads
+    /// whether the transition is over.
+    fn assert_ends_between_samples(
+        &mut self,
+        change: impl Fn(&mut UiPresentationRuntime) -> bool,
+        settled: impl Fn(&Self) -> bool,
+    ) {
+        let step = json_ui::Animator::HUD_STEP_MILLIS;
+        self.now += step - self.now % step + 1;
+        self.present(change);
+        assert!(self.frame());
+        let end = self.now + 200;
+        assert!(!end.is_multiple_of(step));
+        while self.now < end {
+            self.now += 1;
+            let due = self.now == end || self.now.is_multiple_of(step);
+            assert_eq!(self.frame(), due, "at {} of {end} ms", self.now);
+            assert_eq!(settled(self), self.now == end, "at {} ms", self.now);
+        }
+    }
 }
 
 #[test]
@@ -192,20 +227,28 @@ fn hud_surface_retargets_at_input_time_and_holds_between_samples() {
         assert_eq!(harness.frame(), harness.now.is_multiple_of(step));
         assert!(!harness.frame());
         if ms == 1 {
-            let bindings = harness
-                .repeating
-                .mod_ui()
-                .hud_surface_bindings(PanelUiOwner::Environment(0))
-                .unwrap();
-            let json_ui::Scalar::Num(alpha) = bindings["#fade"] else {
-                panic!("expected a numeric opacity");
-            };
+            let alpha = harness.surface_opacity();
             assert!(
                 (alpha - 0.995).abs() < 1e-6,
                 "one millisecond into the fade: {alpha}"
             );
         }
     }
+}
+
+/// A tween that ends between samples settles on that millisecond, not on the next sample.
+#[test]
+fn a_hud_surface_transition_settles_on_its_own_millisecond() {
+    let mut harness = settled();
+    let (shown, hidden) = (surface(1.0), surface(0.0));
+    harness.present(|p| publish(p, 1, &shown));
+    harness.assert_builds("the surface");
+    harness.assert_idles("the surface");
+    harness.assert_ends_between_samples(
+        |p| publish(p, 2, &hidden),
+        |harness| harness.surface_opacity() == 0.0,
+    );
+    harness.assert_idles("the settled surface");
 }
 
 #[test]
@@ -236,17 +279,15 @@ fn touch_controls_build_only_when_a_contact_changes() {
     }
 }
 
-#[test]
-fn closing_panel_eases_over_gameplay_only_on_hud_samples() {
-    use ui::mod_panel::SurfaceValue;
-
-    let mut harness = settled();
+/// Opens a panel over the gameplay HUD whose one surface fades out over 0.2 seconds on closing.
+fn open_fading_panel(harness: &mut Harness) {
     let mut panel = mod_ui::test_support::sample_panel();
     panel.motion = true;
     panel.show_gameplay_hud = true;
     panel.controls.clear();
     panel.surface = Arc::unwrap_or_clone(surface(1.0));
-    panel.surface.transitions.get_mut("#fade").unwrap().exit = Some(SurfaceValue::Number(0.0));
+    panel.surface.transitions.get_mut("#fade").unwrap().exit =
+        Some(ui::mod_panel::SurfaceValue::Number(0.0));
     harness.present(|presentation| {
         let ui = presentation.mod_ui_mut();
         ui.set_mod_panel(PanelUiOwner::Environment(0), Some(&panel))
@@ -255,6 +296,25 @@ fn closing_panel_eases_over_gameplay_only_on_hud_samples() {
     });
     harness.assert_builds("opening the panel");
     harness.run(320, 16);
+}
+
+/// A closing panel leaves when its exit ends, even between samples.
+#[test]
+fn a_closing_panel_leaves_on_the_millisecond_its_exit_ends() {
+    let mut harness = settled();
+    open_fading_panel(&mut harness);
+    harness.assert_ends_between_samples(
+        |p| p.mod_ui_mut().set_mod_panel_open(false),
+        |harness| !harness.repeating.mod_ui().mod_panel_painting(),
+    );
+    harness.run(64, 16);
+    harness.assert_repeats("finished panel exit");
+}
+
+#[test]
+fn closing_panel_eases_over_gameplay_only_on_hud_samples() {
+    let mut harness = settled();
+    open_fading_panel(&mut harness);
     harness.present(|p| p.mod_ui_mut().set_mod_panel_open(false));
     harness.now += 1;
     assert!(harness.frame());

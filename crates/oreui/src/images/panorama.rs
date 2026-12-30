@@ -172,7 +172,8 @@ fn append(
                 if let Some(faces) = faces {
                     let offset = column * (VIEW_SIZE[0] + GUTTER) as usize * 4;
                     let pixels = view.render(faces);
-                    for (y, row) in pixels.chunks_exact(VIEW_SIZE[0] as usize * 4).enumerate() {
+                    let rows = pixels.as_chunks::<{ VIEW_SIZE[0] as usize * 4 }>().0;
+                    for (y, row) in rows.iter().enumerate() {
                         let start = offset + y * stride;
                         dest[start..start + row.len()].copy_from_slice(row);
                     }

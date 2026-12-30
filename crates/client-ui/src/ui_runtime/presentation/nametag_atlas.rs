@@ -146,12 +146,12 @@ impl NametagAtlas {
         self.revision
     }
 
-    /// A complete static packing needs no animation, retry or font refresh on a repeated scene.
+    /// A complete static packing needs no animation, retry or font refresh on a repeated scene,
+    /// including one that only fit after a rebuild.
     pub(super) fn reusable(&self, font: &RuntimeFontCatalog) -> bool {
         self.frame_active
             && !self.rebuild_pending
             && !self.rebuilt_this_frame
-            && self.rebuilt_lines.is_none()
             && self
                 .prepared_seed
                 .is_none_or(|seed| seed == self.animation_seed)
