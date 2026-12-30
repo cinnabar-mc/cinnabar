@@ -227,6 +227,7 @@ fn event_callbacks_read_the_display_of_its_own_world_until_the_frame_ends() {
             .player_state
             .set_event_actors(crate::module_observations::ModuleObservations {
                 actor_lives: Arc::new(vec![crate::module_observations::ActorLifeObservation {
+                    head_available: false,
                     runtime_id: 9,
                     player: true,
                     life: crate::ActorLife {
