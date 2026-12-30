@@ -26,30 +26,34 @@ fn policy(revision: u64, mods: &[&str]) -> ServerPolicy {
     }
 }
 
+/// Snapshots arrive in order, so the last one applies however its sender numbered it: servers
+/// behind one proxy each count from 1 on the same connection.
 #[test]
-fn only_newer_snapshots_replace_the_policy() {
+fn the_last_snapshot_applies_whatever_its_senders_numbering() {
     let mut authority = authority();
     assert_eq!(authority.server_policy(), &ServerPolicy::default());
-    let mut sequence = 0;
-    let mut commit = |sent, expected| {
-        sequence += 1;
+    let sent = [
+        policy(5, &["a", "b"]),
+        policy(1, &["b"]),
+        policy(1, &[]),
+        policy(u64::MAX, &["c"]),
+        policy(1, &[]),
+    ];
+    for (sent, received) in sent.into_iter().zip(1..) {
+        let disabled = sent.disabled_mods.clone();
         authority
-            .apply_ordered_event(WorldEvent::ServerPolicy(sent), Some(sequence))
+            .apply_ordered_event(WorldEvent::ServerPolicy(sent), Some(received))
             .unwrap();
-        assert_eq!(authority.server_policy(), &expected);
-    };
-    let first = policy(5, &["a", "b"]);
-    commit(first.clone(), first.clone());
-    commit(policy(5, &[]), first.clone());
-    commit(policy(4, &["c"]), first);
-    commit(policy(6, &["b"]), policy(6, &["b"]));
-    commit(policy(9, &[]), policy(9, &[]));
+        let current = authority.server_policy();
+        assert_eq!(current.disabled_mods, disabled);
+        assert_eq!(current.revision, received, "mods see every snapshot as new");
+    }
 }
 
 #[test]
 fn the_policy_outlives_a_dimension_change_but_not_the_connection() {
     let mut first = authority();
-    let sent = policy(5, &["a"]);
+    let sent = policy(1, &["a"]);
     first
         .apply_ordered_event(WorldEvent::ServerPolicy(sent.clone()), Some(1))
         .unwrap();
@@ -67,7 +71,7 @@ fn the_policy_outlives_a_dimension_change_but_not_the_connection() {
 #[test]
 fn a_replaced_denial_is_still_drained_once() {
     let mut authority = authority();
-    for (sequence, sent) in [policy(1, &["a", "b"]), policy(2, &["b"]), policy(2, &["c"])]
+    for (sequence, sent) in [policy(1, &["a", "b"]), policy(2, &["b"]), policy(1, &["c"])]
         .into_iter()
         .enumerate()
     {
@@ -77,7 +81,7 @@ fn a_replaced_denial_is_still_drained_once() {
     }
     assert_eq!(
         authority.take_disabled_mods(),
-        policy(0, &["a", "b"]).disabled_mods
+        policy(0, &["a", "b", "c"]).disabled_mods
     );
     assert!(authority.take_disabled_mods().is_empty());
 }
