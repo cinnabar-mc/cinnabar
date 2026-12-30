@@ -17,6 +17,46 @@ fn water(x: i32, entity: u64) -> VisibleWater {
 }
 
 #[test]
+fn water_key_cursor_matches_binary_search_across_dense_and_sparse_views() {
+    let keys: Vec<_> = (0..4096)
+        .map(|x| SubChunkKey::new(0, x * 2, 0, 0))
+        .collect();
+    for stride in [1, 2, 3, 17, 128, 4095, 8191] {
+        let mut cursor = WaterKeyCursor::default();
+        for x in (-1..8200).step_by(stride) {
+            let target = SubChunkKey::new(0, x, 0, 0);
+            assert_eq!(
+                cursor.find(&keys, target, |key| *key),
+                keys.binary_search(&target).ok()
+            );
+        }
+    }
+    let mut dense = WaterKeyCursor::default();
+    let mut comparisons = 0;
+    for (index, &target) in keys.iter().enumerate() {
+        assert_eq!(
+            dense.find(&keys, target, |key| {
+                comparisons += 1;
+                *key
+            }),
+            Some(index)
+        );
+    }
+    assert_eq!(comparisons, keys.len());
+
+    let mut sparse = WaterKeyCursor::default();
+    let mut comparisons = 0;
+    assert_eq!(
+        sparse.find(&keys, keys[4000], |key| {
+            comparisons += 1;
+            *key
+        }),
+        Some(4000)
+    );
+    assert!(comparisons <= 2 * keys.len().ilog2() + 2);
+}
+
+#[test]
 fn duplicate_keys_draw_the_indexed_resident() {
     let key = SubChunkKey::new(0, 1, 0, 0);
     let (older, newer) = (water(1, 1), water(1, 7));

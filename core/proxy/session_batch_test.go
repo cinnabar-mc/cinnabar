@@ -106,3 +106,37 @@ func BenchmarkSessionBatchChunks(b *testing.B) {
 		})
 	}
 }
+
+// TestSessionBatchKeepsBoundedPrefix checks reuse across multi-packet overflow and a following small batch.
+func TestSessionBatchKeepsBoundedPrefix(t *testing.T) {
+	const limit = bridgecontract.SessionPackChunkBytes
+	local, peer := newMemoryConnPair()
+	defer local.Close()
+	receiver := streamnet.NewFramedConn(peer)
+	scratch := make([]byte, 0, limit)
+	session := &sessionConn{conn: streamnet.NewFramedConn(local), pending: scratch}
+	packet := bytes.Repeat([]byte{0x09}, limit/2)
+	for _, count := range []int{3, 1} {
+		want := []byte{bridgecontract.SessionKindBatch}
+		for i := range count {
+			packet[1] = byte(i)
+			want = appendSessionBatchPacket(want, packet)
+			if err := session.WritePacketRaw(packet); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := session.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := receiver.ReadPacket()
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%d packets: got %d bytes, err=%v", count, len(got), err)
+		}
+		if cap(session.overflow) != 0 {
+			t.Fatal("retained overflow storage")
+		}
+		if cap(session.pending) != limit || &session.pending[:1][0] != &scratch[:1][0] {
+			t.Fatal("discarded bounded prefix after overflow")
+		}
+	}
+}

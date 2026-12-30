@@ -155,6 +155,14 @@ impl RuntimeStageProfiler {
         }
     }
 
+    /// Refreshes an extracted identity without retaining another handle to the same recorder.
+    pub fn extract_frame_from(&mut self, source: &Self) {
+        if !Arc::ptr_eq(&self.state, &source.state) {
+            self.state = Arc::clone(&source.state);
+        }
+        self.frame_id = Some(source.frame_id());
+    }
+
     /// Hands an owned snapshot to the process queue after releasing recorder locks.
     fn report(&self, report: impl std::fmt::Display + Send + 'static) {
         if let Some(sink) = self.state.diagnostic_sink.get() {

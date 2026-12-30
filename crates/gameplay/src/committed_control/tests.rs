@@ -656,16 +656,19 @@ fn a_repeated_speed_counts_after_one_for_the_newest_tick() {
             dimension: 0,
             dimension_transfer_active: false,
         };
+        // Establish the join speed before ticking so the first stamped update
+        // records exact 0.1 rather than rounding from the 0.7 registered default.
+        send(&mut state, 1, 0, slow);
         for _ in 0..4 {
             run(&mut state);
         }
-        send(&mut state, 1, 101, slow);
-        send(&mut state, 2, 103, steady);
+        send(&mut state, 2, 101, slow);
+        send(&mut state, 3, 103, steady);
         rewind(&mut state);
         assert!(state.physics.recorded_speed_matches(102, &slow));
         assert_eq!(state.speed.current(), Some(steady.current));
 
-        send(&mut state, 3, stamp, fast);
+        send(&mut state, 4, stamp, fast);
         assert_eq!(state.speed.current(), Some(fast.current));
         assert_eq!(
             state.physics.recorded_speed_matches(102, &slow),
@@ -675,7 +678,7 @@ fn a_repeated_speed_counts_after_one_for_the_newest_tick() {
         assert!(state.physics.recorded_speed_matches(102, &slow));
         run(&mut state);
         assert_eq!(state.speed.current(), Some(steady.current));
-        send(&mut state, 4, 102, slow);
+        send(&mut state, 5, 102, slow);
         assert_eq!(
             state.speed.current(),
             Some(expected.current),

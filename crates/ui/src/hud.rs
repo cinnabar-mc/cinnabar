@@ -396,6 +396,16 @@ impl HudStore {
             .filter(|text| text.visible_at(self.presentation_millis))
     }
 
+    /// The last title until an explicit clear or reset, faded or not.
+    pub fn title_request(&self) -> Option<&TimedText> {
+        self.title.as_ref()
+    }
+
+    /// The last title's subtitle until an explicit clear or reset, faded or not.
+    pub fn subtitle_request(&self) -> Option<&TimedText> {
+        self.subtitle.as_ref()
+    }
+
     pub fn actionbar(&self) -> Option<&TimedText> {
         self.actionbar
             .as_ref()

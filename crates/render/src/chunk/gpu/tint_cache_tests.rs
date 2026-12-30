@@ -162,10 +162,14 @@ fn bakes_reuse_buffers_and_bind_groups_until_one_is_replaced() {
     let mut state = fixture.state();
     fixture.prepare(&mut state, true, None);
     let first = identity(&state);
+    assert!(!state.needs_bake_bindings(false));
+    assert!(state.needs_bake_bindings(true));
     fixture.prepare(&mut state, true, None);
     assert_eq!(identity(&state), first, "unchanged inputs create nothing");
     state.wanted_jobs = plan::INITIAL_JOB_CAPACITY as usize + 1;
+    assert!(state.needs_bake_bindings(false));
     fixture.prepare(&mut state, false, None);
+    assert!(!state.needs_bake_bindings(false));
     assert_eq!(
         state.wanted_jobs, 0,
         "stable terrain bindings allow job growth"

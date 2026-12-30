@@ -99,9 +99,12 @@ fn selection_never_requests_an_unadvertised_mode_or_relies_on_fallback() {
 }
 
 #[test]
-fn unprobed_player_requests_start_on_fifo() {
+fn unprobed_requests_fall_back_to_fifo_when_immediate_is_unavailable() {
     assert_eq!(initial_present_mode(Synchronized), Fifo);
-    assert_eq!(initial_present_mode(LowLatency), Fifo);
+    assert_eq!(
+        initial_present_mode(LowLatency),
+        if cfg!(windows) { Immediate } else { Fifo }
+    );
     assert_eq!(initial_present_mode(TearFree), Fifo);
     assert_eq!(initial_present_mode(Unpaced), Immediate);
     let fifo_only = SurfacePresentModes::FIFO_ONLY;

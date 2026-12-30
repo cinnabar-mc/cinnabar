@@ -88,7 +88,7 @@ fn cadence_run(refresh: Option<u32>) -> Vec<(Instant, Instant)> {
         } else {
             now + ms(2.0)
         };
-        handoff_pacer.render_started();
+        handoff_pacer.render_started(None);
         let finished = handoff_pacer.clone();
         let sender = render_sender.clone();
         handoff_clock.schedule(done, move || {

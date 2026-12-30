@@ -92,6 +92,7 @@ func TestClientMessagesConformToPinnedSchema(t *testing.T) {
 	for _, message := range []any{
 		helloMessage{Type: typeHello, Protocol: protocolVersion, ClientVersion: "0.1.18", ClientBuild: 42, Channel: "nightly", Visible: true, Token: "aGVhZGVy.cGF5bG9hZA.c2ln"},
 		proofMessage{Type: typeProof, Signature: signature},
+		proofMessage{Type: typeProof, Signature: signature, ReleaseProof: testReleaseProof},
 		visibilityMessage{Type: typeVisibility, Visible: false},
 		serverPlayMessage{Type: typeServerPlay, Server: new("islands")},
 		serverPlayMessage{Type: typeServerPlay, Server: new("islands"), Placed: true},

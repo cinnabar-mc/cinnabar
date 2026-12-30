@@ -430,3 +430,21 @@ fn growth_without_memory_keeps_slots_and_retries() {
     pool.grow();
     assert_eq!(pool.slots.len(), 4);
 }
+
+/// Ready slots are fallbacks even when they precede an active fit.
+#[test]
+fn reservation_prefers_active_then_ready_then_largest_fragment() {
+    let choose = |cursors: &[Option<u64>], bytes| {
+        Pool::choose_piece(cursors.iter().copied(), 64, bytes)
+            .map(|piece| (piece.slot, piece.start, piece.bytes))
+    };
+    let slots = [None, Some(0), Some(12), Some(8), Some(0)];
+    assert_eq!(choose(&slots, 48), Some((2, 16, 48)));
+    assert_eq!(choose(&slots, 60), Some((1, 0, 60)));
+    assert_eq!(choose(&slots, 68), Some((1, 0, 64)));
+    assert_eq!(
+        choose(&[Some(32), None, Some(12), Some(16)], 52),
+        Some((2, 16, 48))
+    );
+    assert_eq!(choose(&[None, Some(60)], 4), None);
+}

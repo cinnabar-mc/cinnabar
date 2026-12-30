@@ -26,6 +26,23 @@ appropriate presentation evidence and remain incomplete without it. With no swap
 to wait on, the render world's frame poll waits for the GPU once three frames are queued,
 so an uncapped hidden client runs at the GPU's completion rate.
 
+Set `CINNABAR_LOGICAL_OUTPUT=1` before starting the Windows client to let the
+desktop scale the whole game window. At 200% desktop scaling, each dimension
+of the presented image is halved, reducing the transfer between GPUs. The HUD
+and text also lose resolution. At 100% there is no pixel saving. The option
+applies only to that process and leaves ordinary offscreen captures unchanged.
+Leave it unset for native output and when comparing at equal pixel counts.
+
+For a manual Windows Vulkan or DX12 session, set `CINNABAR_DIRECT_DISPLAY=1` to
+center the window on the selected GPU's sole directly connected active display.
+Decorated windows are fitted and centered clear of the taskbar. The startup log
+reports the placement decision. Cloned or ambiguous displays, failed queries,
+processes without per-monitor DPI awareness, windows that do not fit, and hidden,
+explicitly positioned or fullscreen windows keep normal placement. This does not
+change GPU selection.
+Without the opt-in, startup skips the display query. Logical output takes
+precedence over direct display placement.
+
 A signed-in capture account still receives Xbox join requests and other toasts, which `F1` does
 not hide. `--hide-toasts` (`developer-control` builds only) stops drawing toasts for the session
 so they cannot land in a comparison capture; they still queue and expire as usual.

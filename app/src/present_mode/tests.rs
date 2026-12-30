@@ -18,7 +18,10 @@ fn attributable_runs_and_explicit_flags_lock_the_requested_policy() {
         automatic.policy.preference().intent() == PresentationIntent::Synchronized,
         render_api::VsyncMode::DEFAULT.enabled()
     );
-    assert_eq!(automatic.window_present_mode(), PresentMode::Fifo);
+    assert_eq!(
+        automatic.window_present_mode(),
+        window_present_mode(initial_present_mode(automatic.intent()))
+    );
 
     for (runtime, expected_preference, startup_mode) in [
         (
@@ -29,7 +32,7 @@ fn attributable_runs_and_explicit_flags_lock_the_requested_policy() {
         (
             PresentModeRuntime::from_startup(false, true, false, false),
             PresentModePreference::NoVsync,
-            PresentMode::Fifo,
+            window_present_mode(initial_present_mode(PresentationIntent::LowLatency)),
         ),
         (
             PresentModeRuntime::from_startup(false, false, true, false),
@@ -125,14 +128,17 @@ fn toggling_the_user_setting_switches_the_present_mode_live() {
 
     publish_vsync(&mut app, false);
     assert_eq!(preference(&app), PresentModePreference::NoVsync);
-    assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
+    assert_eq!(
+        primary_present_mode(&mut app),
+        window_present_mode(initial_present_mode(PresentationIntent::LowLatency))
+    );
 
     publish_vsync(&mut app, true);
     assert_eq!(preference(&app), PresentModePreference::Auto);
     assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
 }
 
-/// The safe pre-probe FIFO request is replaced by the best advertised VSync-off mode.
+/// The queue depth follows the presentation intent, including before the surface probe.
 #[test]
 fn the_vsync_setting_applies_the_surface_latency_policy() {
     let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
@@ -186,7 +192,10 @@ fn presentation_updates_keep_the_fixed_frame_latency() {
 fn a_completed_probe_moves_no_vsync_to_mailbox() {
     let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
     publish_vsync(&mut app, false);
-    assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
+    assert_eq!(
+        primary_present_mode(&mut app),
+        window_present_mode(initial_present_mode(PresentationIntent::LowLatency))
+    );
 
     publish_capabilities(&app, MAILBOX_ONLY);
     app.update();
@@ -287,7 +296,10 @@ fn a_setting_update_retries_until_the_primary_window_exists() {
     let runtime = app.world().resource::<PresentModeRuntime>();
     assert_eq!(runtime.observed_settings_generation(), 1);
     assert_eq!(runtime.policy.preference(), PresentModePreference::NoVsync);
-    assert_eq!(primary_present_mode(&mut app), PresentMode::Fifo);
+    assert_eq!(
+        primary_present_mode(&mut app),
+        window_present_mode(initial_present_mode(PresentationIntent::LowLatency))
+    );
 }
 
 /// Changes delivered to a window consumer after presentation policy runs.

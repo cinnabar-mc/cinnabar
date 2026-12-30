@@ -30,7 +30,6 @@ use bevy::{
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
-        extract_resource::ExtractResourcePlugin,
         render_phase::{
             BinnedRenderPhaseType, DrawFunctionId, DrawFunctions, InputUniformIndex, PhaseItem,
             PhaseItemExtraIndex, RenderCommand, RenderCommandResult, SetItemPipeline,
@@ -100,12 +99,13 @@ fn install(app: &mut App) {
     {
         return;
     }
-    app.add_plugins(ExtractResourcePlugin::<
-        render_scene::BlockEntityFrameResource,
-    >::default());
-    app.add_plugins(ExtractResourcePlugin::<
-        render_scene::BlockSelectionFrameResource,
-    >::default());
+    app.sub_app_mut(RenderApp).add_systems(
+        bevy::render::ExtractSchedule,
+        crate::extraction::resources!(
+            frame: render_scene::BlockEntityFrameResource,
+            selection: render_scene::BlockSelectionFrameResource,
+        ),
+    );
     crate::lighting::install(app);
     crate::upload_staging::install(app);
     load_internal_asset!(app, SHADER_HANDLE, "block_entity.wesl", |source, path| {
@@ -136,13 +136,13 @@ fn install(app: &mut App) {
             Render,
             (
                 prepare_resources.in_set(RenderSystems::PrepareResources),
-                prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                prepare_bind_groups
+                    .in_set(RenderSystems::PrepareBindGroups)
+                    .run_if(vertices::has_draws),
                 (
                     queue_solid,
-                    queue_overlay,
-                    queue_outline,
-                    queue_crack,
-                    queue_additive,
+                    (queue_overlay, queue_outline, queue_crack, queue_additive)
+                        .run_if(vertices::has_blended_lists),
                 )
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
@@ -275,24 +275,26 @@ pub(crate) fn prepare_resources(
     mut shared_atlases: SharedAtlasRelease,
 ) {
     let raw_views = crate::actor::gpu::ArtworkRawViews::current(raw_views);
-    let atmosphere = atmosphere.as_deref().copied().unwrap_or_default();
-    let [red, green, blue] = atmosphere.fog_color();
-    let portal_parameters = [
-        frame.portal_star_rect,
-        [frame.portal_time_seconds, 0.0, 0.0, 0.0],
-        [red, green, blue, atmosphere.fog_start()],
-        [atmosphere.fog_end(), 0.0, 0.0, 0.0],
-    ];
-    if !frame.portal.is_empty() && gpu.portal_parameters != Some(portal_parameters) {
-        uploads.write(
-            &gpu.portal_uniform,
-            0,
-            bytemuck::cast_slice(&portal_parameters),
-        );
-        gpu.portal_parameters = Some(portal_parameters);
-        #[cfg(test)]
-        {
-            gpu.portal_uploads += 1;
+    if !frame.portal.is_empty() {
+        let atmosphere = atmosphere.as_deref().copied().unwrap_or_default();
+        let [red, green, blue] = atmosphere.fog_color();
+        let portal_parameters = [
+            frame.portal_star_rect,
+            [frame.portal_time_seconds, 0.0, 0.0, 0.0],
+            [red, green, blue, atmosphere.fog_start()],
+            [atmosphere.fog_end(), 0.0, 0.0, 0.0],
+        ];
+        if gpu.portal_parameters != Some(portal_parameters) {
+            uploads.write(
+                &gpu.portal_uniform,
+                0,
+                bytemuck::cast_slice(&portal_parameters),
+            );
+            gpu.portal_parameters = Some(portal_parameters);
+            #[cfg(test)]
+            {
+                gpu.portal_uploads += 1;
+            }
         }
     }
     let atlas = frame
@@ -346,6 +348,9 @@ pub(crate) fn prepare_resources(
             );
         }
         gpu.dynamic_revision = frame.dynamic_revision;
+    }
+    if gpu.frame_revision == frame.revision && gpu.selection_revision == selection.revision {
+        return;
     }
     let BlockEntityGpu {
         solid,
@@ -431,26 +436,24 @@ pub(crate) fn prepare_resources(
             uploaded.outline = Arc::clone(&selection.outline);
         }
     }
-    if *frame_revision != frame.revision || *selection_revision != selection.revision {
-        uploaded.animated = None;
-        crack_scratch.clear();
-        crack_scratch.extend_from_slice(&frame.crack);
-        crack_scratch.extend_from_slice(&selection.highlight);
-        if crack.upload(
-            &uploaded.crack,
-            crack_scratch,
-            &uploads,
-            "block-entity crack vertices",
-        ) {
-            *frame_crack_count = frame.crack.len() as u32;
-            std::mem::swap(crack_scratch, &mut uploaded.crack);
-            if frame_published {
-                uploaded.animated.clone_from(&frame.animated);
-                *frame_revision = frame.revision;
-            }
-            if selection_published {
-                *selection_revision = selection.revision;
-            }
+    uploaded.animated = None;
+    crack_scratch.clear();
+    crack_scratch.extend_from_slice(&frame.crack);
+    crack_scratch.extend_from_slice(&selection.highlight);
+    if crack.upload(
+        &uploaded.crack,
+        crack_scratch,
+        &uploads,
+        "block-entity crack vertices",
+    ) {
+        *frame_crack_count = frame.crack.len() as u32;
+        std::mem::swap(crack_scratch, &mut uploaded.crack);
+        if frame_published {
+            uploaded.animated.clone_from(&frame.animated);
+            *frame_revision = frame.revision;
+        }
+        if selection_published {
+            *selection_revision = selection.revision;
         }
     }
 }
@@ -753,8 +756,8 @@ fn queue_crack(
     pack: render_scene::shaderpack::ShaderPackDrawnEffects,
 ) {
     // Check partition ranges when drawing, after this frame's vertex upload.
+    let functions = draw_functions.read();
     for highlight in [false, true] {
-        let functions = draw_functions.read();
         let draw_function = if highlight {
             functions.id::<DrawHighlightCommands>()
         } else {

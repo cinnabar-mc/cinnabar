@@ -164,11 +164,13 @@ const fn preference_order(intent: PresentationIntent) -> &'static [PresentModeKi
     }
 }
 
-/// The mode to request before the surface is probed; player-facing intents start on FIFO.
+/// On Windows the first surface can already request Immediate with a FIFO fallback.
+/// Avoid a second swap chain when the probe confirms the low-latency choice.
 #[must_use]
 pub const fn initial_present_mode(intent: PresentationIntent) -> PresentModeKind {
     match intent {
-        PresentationIntent::Unpaced => PresentModeKind::Immediate,
+        PresentationIntent::Unpaced => preference_order(intent)[0],
+        PresentationIntent::LowLatency if cfg!(windows) => preference_order(intent)[0],
         PresentationIntent::Synchronized
         | PresentationIntent::LowLatency
         | PresentationIntent::TearFree => PresentModeKind::Fifo,
