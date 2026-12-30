@@ -74,8 +74,8 @@ impl UiPresentationRuntime {
         self.screens.emote.set_input_mode(mode);
     }
 
-    /// Which slots the current packs' wheel shows, and where.
-    pub fn emote_wheel_layout(&self) -> WheelLayout {
+    /// Which slots the current packs' wheel and equip popup show, and where.
+    pub fn emote_wheel_layout(&self) -> [WheelLayout; 2] {
         self.screens.emote.wheel_layout()
     }
 

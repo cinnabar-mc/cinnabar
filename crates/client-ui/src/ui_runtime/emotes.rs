@@ -31,7 +31,8 @@ enum Mode {
 pub struct EmoteState {
     slots: [Option<Item>; EMOTE_SLOT_COUNT],
     mode: Mode,
-    wheel: WheelLayout,
+    /// The layouts of the wheel and of the equip popup.
+    wheels: [WheelLayout; 2],
     selected: Option<usize>,
     playback: Option<EmotePlayback>,
     playback_revision: u64,
@@ -50,7 +51,7 @@ impl Default for EmoteState {
         Self {
             slots,
             mode: Mode::Closed,
-            wheel: WheelLayout::default(),
+            wheels: Default::default(),
             selected: None,
             playback: None,
             playback_revision: 0,
@@ -93,20 +94,24 @@ impl EmoteState {
     pub fn slots(&self) -> &[Option<Item>; EMOTE_SLOT_COUNT] {
         &self.slots
     }
-    pub fn wheel_layout(&self) -> WheelLayout {
-        self.wheel
+    pub fn wheel_layout(&self) -> [WheelLayout; 2] {
+        self.wheels
     }
-    /// Keeps selection, playback and catalog pages to the slots the wheel on screen shows.
-    pub fn set_wheel_layout(&mut self, wheel: WheelLayout) {
-        self.wheel = wheel;
-        self.selected = self.selected.filter(|slot| *slot < wheel.slot_count());
+    /// The layout of the wheel this stage shows.
+    fn wheel(&self) -> WheelLayout {
+        self.wheels[usize::from(self.is_equipping())]
+    }
+    /// Keeps selection, playback, equipping and catalog pages to the slots each wheel shows.
+    pub fn set_wheel_layout(&mut self, wheels: [WheelLayout; 2]) {
+        self.wheels = wheels;
         self.catalog_page = self.catalog_page.min(self.page_count() - 1);
     }
     pub fn selected_slot(&self) -> Option<usize> {
         self.selected
+            .filter(|slot| *slot < self.wheel().slot_count())
     }
     pub fn hover_slot(&mut self, slot: Option<usize>) {
-        self.selected = slot.filter(|slot| *slot < self.wheel.slot_count());
+        self.selected = slot;
     }
     /// Opens a paged list of supported clips the account owns.
     pub fn change_emotes(&mut self) {
@@ -134,7 +139,10 @@ impl EmoteState {
             .then(|| (self.catalog_page, self.page_count()))
     }
     fn page_count(&self) -> usize {
-        self.catalog.len().div_ceil(self.wheel.slot_count()).max(1)
+        self.catalog
+            .len()
+            .div_ceil(self.wheels[0].slot_count())
+            .max(1)
     }
     /// Cycles catalog pages without changing equipped slots or playback.
     pub fn next_catalog_page(&mut self) {
@@ -146,7 +154,7 @@ impl EmoteState {
     /// Lists catalog choices during browsing, otherwise the equipped slots.
     pub fn display_slots(&self) -> [Option<Item>; EMOTE_SLOT_COUNT] {
         if self.is_choosing() {
-            let page_size = self.wheel.slot_count();
+            let page_size = self.wheels[0].slot_count();
             let page = self.catalog.iter().skip(self.catalog_page * page_size);
             let mut page = page.take(page_size).copied();
             std::array::from_fn(|_| page.next())
@@ -162,7 +170,7 @@ impl EmoteState {
     }
 
     pub fn activate_slot(&mut self, slot: usize, now_millis: u64) -> Option<Item> {
-        if !self.is_open() || slot >= self.wheel.slot_count() {
+        if !self.is_open() || slot >= self.wheel().slot_count() {
             return None;
         }
         self.selected = Some(slot);
@@ -211,9 +219,11 @@ impl EmoteState {
             UiAction::Cancel if self.is_equipping() => self.mode = Mode::Choose,
             UiAction::Cancel if self.is_choosing() => self.mode = Mode::Wheel,
             UiAction::Cancel => self.close(),
-            UiAction::Accept => return self.activate_slot(self.selected.unwrap_or(0), now_millis),
+            UiAction::Accept => {
+                return self.activate_slot(self.selected_slot().unwrap_or(0), now_millis);
+            }
             UiAction::Navigate(step) if step != [0, 0] => {
-                self.selected = Some(next_slot(self.wheel, self.selected, step));
+                self.selected = Some(next_slot(self.wheel(), self.selected_slot(), step));
             }
             _ => {}
         }

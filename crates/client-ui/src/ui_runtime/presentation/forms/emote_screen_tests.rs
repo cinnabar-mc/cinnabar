@@ -50,7 +50,7 @@ fn wheel_and_equip_popup_render_every_slot_and_unique_catalog_label() {
             EMOTE_SLOT_COUNT
         );
         let center = [hit.rect.x + hit.rect.w / 2.0, hit.rect.y + hit.rect.h / 2.0];
-        assert_eq!(presentation.emote_wheel_layout(), WheelLayout::Tiles);
+        assert_eq!(presentation.emote_wheel_layout(), [WheelLayout::Tiles; 2]);
         let radius = hit.rect.w.min(hit.rect.h) * 0.35;
         let origin = frame.origin;
         let scale = frame.scale;
@@ -324,13 +324,17 @@ fn a_server_packs_own_wheel_keeps_its_slices() {
         });
         apply_pack(&mut presentation, &[layout]);
         let layout = presentation.emote_wheel_layout();
-        assert_eq!(layout, WheelLayout::Slices(slices), "known before drawing");
+        assert_eq!(
+            layout,
+            [WheelLayout::Slices(slices); 2],
+            "known before drawing"
+        );
         assert!(!corner_drawn(&mut presentation));
         let expected = EmoteHit::Slot(if slices == 4 { 0 } else { 1 });
         assert_eq!(drawn_wheel(&presentation).1, Some(expected));
         presentation.close_emote_screen();
         presentation.set_server_ui_pack(&Default::default());
-        assert_eq!(presentation.emote_wheel_layout(), WheelLayout::Tiles);
+        assert_eq!(presentation.emote_wheel_layout(), [WheelLayout::Tiles; 2]);
         assert!(corner_drawn(&mut presentation));
     }
 }
@@ -374,7 +378,7 @@ fn a_pack_that_replaces_the_wheels_slots_inherits_vanillas_four_slices() {
         };
         apply_pack(&mut presentation, &layers);
         let layout = presentation.emote_wheel_layout();
-        assert_eq!(layout, WheelLayout::Slices(4), "{layers:?}");
+        assert_eq!(layout, [WheelLayout::Slices(4); 2], "{layers:?}");
         draw(&mut presentation, &runtime);
         let (wheel, corner) = drawn_wheel(&presentation);
         assert_eq!(wheel.slice_count, 4, "{layers:?}");
@@ -396,6 +400,50 @@ fn a_pack_that_replaces_the_wheels_slots_inherits_vanillas_four_slices() {
             return;
         };
         apply_pack(&mut presentation, &[layer]);
-        assert_eq!(presentation.emote_wheel_layout(), WheelLayout::Tiles);
+        assert_eq!(presentation.emote_wheel_layout(), [WheelLayout::Tiles; 2]);
+    }
+}
+
+/// A pack may give its slot picker other slices than its wheel; each takes only the ones it shows.
+#[test]
+fn a_packs_own_slot_picker_equips_only_the_slots_it_shows() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    for (slices, corner) in [(1, 0), (EMOTE_SLOT_COUNT, 1)] {
+        let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
+            return;
+        };
+        let states: Vec<_> = std::iter::once("default_state".to_owned())
+            .chain((0..slices).map(|slice| format!("emote_slot_{slice}")))
+            .map(|name| json!({ "control_name": name }))
+            .collect();
+        let picker = json!({ "wheel@persona_common.emote_selection_wheel": {
+            "$slice_count": slices,
+            "state_controls": states,
+        } });
+        let layer = json!({
+            "namespace": "persona_popups",
+            "emote_wheel_content": { "controls": [picker] },
+        });
+        apply_pack(&mut presentation, &[layer]);
+        let mut runtime = super::super::pack_harness::menu_runtime();
+        let emotes = runtime.emotes_mut();
+        emotes.set_wheel_layout(presentation.emote_wheel_layout());
+        emotes.open();
+        draw(&mut presentation, &runtime);
+        let (wheel, hit) = drawn_wheel(&presentation);
+        assert_eq!((wheel.slice_count, hit), (4, Some(EmoteHit::Slot(0))));
+        runtime.emotes_mut().change_emotes();
+        runtime.emotes_mut().activate_slot(0, 0);
+        draw(&mut presentation, &runtime);
+        let (wheel, hit) = drawn_wheel(&presentation);
+        assert_eq!(wheel.slice_count, slices);
+        assert_eq!(hit, Some(EmoteHit::Slot(corner)));
+        for slot in slices..EMOTE_SLOT_COUNT {
+            runtime.emotes_mut().activate_slot(slot, 0);
+            assert!(runtime.emotes().is_equipping(), "hidden slot {slot}");
+        }
+        runtime.emotes_mut().activate_slot(slices - 1, 0);
+        assert!(!runtime.emotes().is_equipping(), "shown slot {slices}");
+        assert!(runtime.emotes().slots()[slices - 1].is_some());
     }
 }
