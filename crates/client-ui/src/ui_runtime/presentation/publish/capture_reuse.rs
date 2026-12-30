@@ -15,18 +15,19 @@ use ui::IconRef;
 /// The last capture's inputs besides the runtimes, and the viewmodel icons it returned.
 pub(in crate::ui_runtime::presentation) struct CaptureRecord {
     key: Key,
+    /// Held across repeats so replaced allocations cannot reuse either address.
+    registry: Option<Arc<()>>,
+    textures: Arc<render_model::UiRenderTextureArray>,
     icons: (Option<IconRef>, Option<IconRef>),
 }
 
-/// What a capture reads besides the player and UI runtime.
+/// Capture values compared by content. Allocation identities stay with the record.
+#[derive(PartialEq)]
 struct Key {
     session: u64,
     sleeping: bool,
     /// The local actor's pitch, only while the HUD draws the hand it tilts.
     hand_pitch: Option<f32>,
-    /// Held, so a replaced registry or catalog never reuses its address.
-    registry: Option<Arc<()>>,
-    textures: Arc<render_model::UiRenderTextureArray>,
     icon_epoch: u64,
     dials: inventory::DialFrames,
     frames: ItemIconFrames,
@@ -59,8 +60,6 @@ impl Key {
                 .is_some_and(|actor| actor.is_sleeping()),
             hand_pitch: (first_person && !presentation.hud.hud_frame.hand_rig_active)
                 .then(|| local_pitch(world)),
-            registry: world.map(|world| Arc::clone(world.item_presentation_generation())),
-            textures: Arc::clone(&presentation.images.textures),
             icon_epoch: presentation
                 .hud
                 .inventory_cache
@@ -71,23 +70,6 @@ impl Key {
             first_person,
             inventory_inputs: presentation.inventory_inputs_needed(player_runtime, runtime),
         }
-    }
-
-    fn matches(&self, other: &Self) -> bool {
-        self.session == other.session
-            && self.sleeping == other.sleeping
-            && self.hand_pitch == other.hand_pitch
-            && match (&self.registry, &other.registry) {
-                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-                (None, None) => true,
-                _ => false,
-            }
-            && Arc::ptr_eq(&self.textures, &other.textures)
-            && self.icon_epoch == other.icon_epoch
-            && self.dials == other.dials
-            && self.frames == other.frames
-            && self.first_person == other.first_person
-            && self.inventory_inputs == other.inventory_inputs
     }
 }
 
@@ -106,31 +88,38 @@ pub fn capture_hud_frame_if_changed(
     icon_frames: ItemIconFrames,
     runtimes_unchanged: bool,
 ) -> HudCapture {
-    let key = Key::of(
-        player_runtime,
-        runtime,
-        presentation,
-        world,
-        first_person,
-        icon_frames,
-    );
-    let quiet = !runtime.inventory_open()
+    let registry = world.map(|world| world.item_presentation_generation());
+    if runtimes_unchanged
+        && !runtime.inventory_open()
         && runtime
             .inventory_ledger(player_runtime)
             .window_position()
             .is_none()
         && runtime.gameplay_hud().mount_unique_id().is_none()
         && !presentation.gui_models.shield_icons.dirty()
-        && !presentation.gui_models.trim_icons.dirty();
-    let last = presentation
-        .hud
-        .inventory_cache
-        .as_mut()
-        .and_then(|cache| cache.hud_capture.take());
-    if runtimes_unchanged
-        && quiet
-        && let Some(last) = last.filter(|last| last.key.matches(&key))
+        && !presentation.gui_models.trim_icons.dirty()
+        && let Some(last) = presentation
+            .hud
+            .inventory_cache
+            .as_ref()
+            .and_then(|cache| cache.hud_capture.as_ref())
+        && Arc::ptr_eq(&last.textures, &presentation.images.textures)
+        && match (&last.registry, registry) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        }
+        && last.key
+            == Key::of(
+                player_runtime,
+                runtime,
+                presentation,
+                world,
+                first_person,
+                icon_frames,
+            )
     {
+        let icons = last.icons;
         // The session and local identity observations are cheap and read no revisioned input.
         let mut presentation_changed =
             super::super::dynamic_textures::observe_session(presentation, runtime.session_id());
@@ -152,13 +141,9 @@ pub fn capture_hud_frame_if_changed(
                 icon_frames,
             );
             assert!(
-                !fresh.runtime_changed && !fresh.presentation_changed && fresh.icons == last.icons,
+                !fresh.runtime_changed && !fresh.presentation_changed && fresh.icons == icons,
                 "a repeated HUD capture differs from a fresh one"
             );
-        }
-        let icons = last.icons;
-        if let Some(cache) = presentation.hud.inventory_cache.as_mut() {
-            cache.hud_capture = Some(last);
         }
         return HudCapture {
             icons,
@@ -191,6 +176,8 @@ pub fn capture_hud_frame_if_changed(
     if let Some(cache) = presentation.hud.inventory_cache.as_mut() {
         cache.hud_capture = Some(CaptureRecord {
             key,
+            registry: registry.cloned(),
+            textures: Arc::clone(&presentation.images.textures),
             icons: capture.icons,
         });
     }

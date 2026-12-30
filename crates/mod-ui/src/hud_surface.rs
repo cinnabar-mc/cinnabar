@@ -205,10 +205,11 @@ impl ModUi {
         !self.hud_surfaces.layers.is_empty()
     }
 
-    /// Whether a transition is still easing a surface binding, so the next paint may differ.
-    /// Authored animations don't count: a part keeps its painted artwork until an input changes.
-    pub fn hud_surfaces_transitioning(&self) -> bool {
-        self.hud_surfaces.layers.iter().any(Layer::transitioning)
+    /// When each surface binding still easing settles, on the paint clock; none once the next
+    /// paint repeats. Authored animations don't count: a part keeps its painted artwork until an
+    /// input changes.
+    pub fn hud_surface_ends(&self) -> impl Iterator<Item = f64> + '_ {
+        self.hud_surfaces.layers.iter().flat_map(Layer::ends)
     }
 
     /// Paints every layer over gameplay. The caller shows them only while the gameplay HUD

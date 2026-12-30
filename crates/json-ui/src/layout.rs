@@ -580,6 +580,7 @@ fn place_subtree<'a>(
             && (allows || virtual_grid.is_some())
             && (virtual_grid.is_some()
                 || (!style.unclipped_descendant
+                    && !style.moves
                     && control.children.iter().all(|child| {
                         let style = measure::style(child);
                         child.children.is_empty() || style.clips
@@ -756,7 +757,8 @@ fn place_subtree<'a>(
                 seen.start.min(index)..seen.end.max(index + 1)
             }));
         }
-        // Scroll content wholly outside its viewport neither draws nor takes input.
+        // Scroll content wholly outside its viewport neither draws nor takes input. An animation
+        // may bring it in, so one runs clipped as it does in an ungated layout.
         if ctx.cull
             && ctx
                 .scrolls
@@ -765,6 +767,7 @@ fn place_subtree<'a>(
             && allows
             && measure::style(child).allows != Some(false)
             && !measure::style(child).unclipped_descendant
+            && !measure::style(child).moves
             && (child.children.is_empty() || measure::style(child).clips)
             && disjoint(
                 bounds::subtree(child, child_rect, ctx.env, inherit.space.transform),

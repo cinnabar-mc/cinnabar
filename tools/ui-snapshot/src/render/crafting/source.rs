@@ -35,6 +35,8 @@ impl<'a> Source<'a> {
                 mount_equipment: Default::default(),
                 anvil_name: "",
                 anvil_caret: None,
+                cartography_name: "",
+                cartography_caret: None,
                 anvil_cost: None,
                 recipe_choice: None,
                 beacon: (0, 0),

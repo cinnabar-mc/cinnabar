@@ -317,18 +317,13 @@ fn a_four_slot_wheel_never_reaches_the_slots_it_hides() {
 fn directions_reach_every_slice_of_a_server_packs_wheel() {
     for count in 1..=EMOTE_SLOT_COUNT {
         let wheel = WheelLayout::Slices(count);
-        let mut reached = vec![next_slot(wheel, None, [0, -1])];
-        let mut next = 0;
-        while let Some(from) = reached.get(next).copied() {
-            next += 1;
-            for step in [[0, -1], [1, 0], [0, 1], [-1, 0]] {
-                let slot = next_slot(wheel, Some(from), step);
-                if !reached.contains(&slot) {
-                    reached.push(slot);
-                }
+        let mut reached = std::collections::BTreeSet::from([next_slot(wheel, None, [0, -1])]);
+        for _ in 0..count {
+            for from in reached.clone() {
+                let steps = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+                reached.extend(steps.map(|step| next_slot(wheel, Some(from), step)));
             }
         }
-        reached.sort_unstable();
-        assert_eq!(reached, (0..count).collect::<Vec<_>>());
+        assert!(reached.into_iter().eq(0..count), "{count} slices");
     }
 }

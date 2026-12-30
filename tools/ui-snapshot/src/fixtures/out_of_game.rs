@@ -218,7 +218,7 @@ pub(super) fn reset_bindings() -> Fixture {
 /// Shows the settings reset confirmation.
 pub(super) fn reset_settings() -> Fixture {
     dialog(MenuDialog::SettingsResetGroup(
-        launcher::menu::settings_options::SettingsGroup::Video,
+        launcher::menu::settings_options::SettingsGroup::VIDEO,
     ))
 }
 

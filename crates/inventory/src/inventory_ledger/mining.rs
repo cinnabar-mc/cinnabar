@@ -94,6 +94,7 @@ impl PlayerInventoryLedger {
                 request_id,
                 actions: Vec::new(),
                 filter_strings: Vec::new(),
+                filter_origin: protocol::FilterTextOrigin::AnvilText,
                 groups: Vec::new(),
                 state: InventoryPendingState::AwaitingResponse,
                 unsent: Default::default(),

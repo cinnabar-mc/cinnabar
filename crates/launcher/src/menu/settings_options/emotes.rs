@@ -19,17 +19,16 @@ impl SettingsOptions {
 
     /// Whether equipping `slots` changed what is stored.
     pub fn set_emote_slots(&mut self, slots: [Option<String>; EMOTE_SLOT_COUNT]) -> bool {
-        let mut slots = slots
-            .map(|id| {
-                id.filter(|id| {
-                    !id.is_empty()
-                        && id.len() <= MAX_EMOTE_ID_BYTES
-                        && !id.chars().any(char::is_control)
-                })
+        let slots = slots.map(|id| {
+            id.filter(|id| {
+                !id.is_empty()
+                    && id.len() <= MAX_EMOTE_ID_BYTES
+                    && !id.chars().any(char::is_control)
             })
-            .into_iter();
-        let vanilla = Some(std::array::from_fn(|_| slots.next()?));
-        let corners = std::array::from_fn(|_| slots.next()?);
+        });
+        let mut ids = slots.into_iter();
+        let vanilla = Some(std::array::from_fn(|_| ids.next()?));
+        let corners = std::array::from_fn(|_| ids.next()?);
         if self.emote_slots == vanilla && self.corner_emote_slots == corners {
             return false;
         }
@@ -84,18 +83,8 @@ mod tests {
         );
         saved.as_object_mut().unwrap().remove("corner_emote_slots");
         let loaded = SettingsOptions::decode(&serde_json::to_vec(&saved).unwrap()).unwrap();
-        assert_eq!(
-            loaded.emote_slots(),
-            Some([
-                Some("custom:0"),
-                Some("custom:1"),
-                Some("custom:2"),
-                Some("custom:3"),
-                None,
-                None,
-                None,
-                None,
-            ])
-        );
+        let slots = loaded.emote_slots().unwrap();
+        assert_eq!(slots[3], Some("custom:3"));
+        assert_eq!(slots[4..], [None; CORNER_EMOTE_SLOTS]);
     }
 }

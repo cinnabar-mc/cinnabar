@@ -137,6 +137,8 @@ impl UiPresentationRuntime {
         // Without placements the previews only reset, reading no time.
         let now = if previews.placements.is_empty() {
             0.0
+        } else if live_actor || self.menu.menu_view.is_none() {
+            self.time.clock.hud_millis() as f64 / 1000.0
         } else {
             self.time.clock.seconds()
         };

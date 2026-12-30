@@ -2,7 +2,7 @@
 
 use super::super::theme::{self, BODY, CAPTION, EDGE, NEUTRAL80, TEXT, TEXT_DIMMER};
 use super::super::widgets::{self, Interaction};
-use super::{Content, button};
+use super::{Content, button, reset};
 use launcher::menu::settings_sections::SettingSection;
 use launcher::menu::{
     MenuAction, MenuField,
@@ -27,8 +27,9 @@ pub(super) fn draw(
         SettingSection::Accessibility => accessibility(content),
         SettingSection::Video => video(content),
         SettingSection::Appearance => {
-            content.heading("Appearance", "")?;
-            options(content, SettingPanel::Appearance)
+            title(content, section, "Appearance", "")?;
+            options(content, SettingPanel::Appearance)?;
+            reset::row(content, SettingsGroup::APPEARANCE)
         }
         SettingSection::Shaders => super::renderer::shaders(content),
         SettingSection::Sound => audio(content),
@@ -41,8 +42,14 @@ pub(super) fn draw(
         SettingSection::Chat => chat(content),
         SettingSection::Discord => discord(content),
         SettingSection::Privacy => {
-            content.heading("Privacy", "Choose what Cinnabar shares about you.")?;
-            options(content, SettingPanel::Privacy)
+            title(
+                content,
+                section,
+                "Privacy",
+                "Choose what Cinnabar shares about you.",
+            )?;
+            options(content, SettingPanel::Privacy)?;
+            reset::row(content, SettingsGroup::Section(section))
         }
         SettingSection::Server => content.heading(
             section.title(),
@@ -50,6 +57,17 @@ pub(super) fn draw(
         ),
         _ => Ok(()),
     }
+}
+
+/// A page's first heading, with how many of its settings are modified.
+fn title(
+    content: &mut Content<'_, '_>,
+    section: SettingSection,
+    title: &str,
+    description: &str,
+) -> Result<(), PaintError> {
+    let modified = content.view.modified_in(SettingsGroup::Section(section));
+    content.counted_heading(title, description, modified)
 }
 
 /// Draws the rows assigned to a panel by the settings registry.
@@ -75,7 +93,8 @@ pub(super) const fn panel_heading(panel: SettingPanel) -> &'static str {
         SettingPanel::VideoPerformance => "Frame rate & rendering",
         SettingPanel::VideoCamera => "Perspective",
         SettingPanel::VideoHud => "Interface",
-        SettingPanel::VideoAdvanced | SettingPanel::GeneralAdvanced => "options.cinnabar.advanced",
+        SettingPanel::VideoRenderer => "Renderer",
+        SettingPanel::GeneralAdvanced => "options.cinnabar.advanced",
         SettingPanel::Appearance
         | SettingPanel::Audio
         | SettingPanel::Keyboard
@@ -97,7 +116,9 @@ pub(super) const fn panel_heading(panel: SettingPanel) -> &'static str {
 }
 
 fn accessibility(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading(
+    title(
+        content,
+        SettingSection::Accessibility,
         "menu.accessibility.tab.title",
         "menu.accessibility.tab.description",
     )?;
@@ -111,11 +132,7 @@ fn accessibility(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         "menu.accessibility.tab.ui.description",
     )?;
     options(content, SettingPanel::AccessibilityUi)?;
-    reset(
-        content,
-        SettingsGroup::Accessibility,
-        "options.accessibility.resetSettings",
-    )
+    reset::row(content, SettingsGroup::ACCESSIBILITY)
 }
 
 fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
@@ -127,72 +144,55 @@ fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     if tab == VideoTab::Graphics {
         super::renderer::draw(content)?;
     }
+    // Overview resets the whole category, because its rows also belong to the other tabs.
+    let group = match tab {
+        VideoTab::Overview => SettingsGroup::VIDEO,
+        tab => SettingsGroup::VideoTab(tab),
+    };
+    let mut modified = content.view.modified_in(group);
     for &panel in SettingPanel::ALL
         .iter()
         .filter(|panel| panel.video_tab() == Some(tab))
     {
         if !panel
             .options()
-            .any(|option| content.option_available(option.id))
+            .any(|option| content.view.setting_available(option.id))
         {
             continue;
         }
-        let heading = panel_heading(panel);
-        if panel == SettingPanel::VideoAdvanced {
-            let expanded = content.view.settings.advanced_graphics;
-            let title = content.word(heading);
-            super::services::action_row_text(
-                content,
-                &title,
-                "",
-                &content.word(if expanded { "Hide" } else { "Show" }),
-                Some(MenuAction::SettingsAdvancedGraphics),
-            )?;
-            if !expanded {
-                continue;
-            }
-        } else {
-            content.heading(heading, "")?;
-        }
+        content.counted_heading(panel_heading(panel), "", std::mem::take(&mut modified))?;
         options(content, panel)?;
     }
-    if tab == VideoTab::Overview {
-        super::services::action_row(
-            content,
-            "options.video.resetSettings",
-            "Restore Video and Appearance settings to their defaults.",
-            "options.video.resetSettings.buttonLabel",
-            Some(MenuAction::SettingsResetGroup(SettingsGroup::Video)),
-        )?;
-    }
-    Ok(())
+    reset::row(content, group)
 }
 
 fn audio(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading("menu.audio.tab.title", "menu.audio.tab.description")?;
-    options(content, SettingPanel::Audio)?;
-    reset(content, SettingsGroup::Audio, "options.sound.resetSettings")
-}
-
-fn reset(content: &mut Content<'_, '_>, group: SettingsGroup, key: &str) -> Result<(), PaintError> {
-    super::services::action_row(
+    title(
         content,
-        key,
-        &format!("{key}.description"),
-        &format!("{key}.buttonLabel"),
-        Some(MenuAction::SettingsResetGroup(group)),
-    )
+        SettingSection::Sound,
+        "menu.audio.tab.title",
+        "menu.audio.tab.description",
+    )?;
+    options(content, SettingPanel::Audio)?;
+    reset::row(content, SettingsGroup::AUDIO)
 }
 
 fn keyboard(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading(
+    title(
+        content,
+        SettingSection::KeyboardAndMouse,
         "menu.keyboardAndMouse.tab.title",
         "menu.keyboardAndMouse.tab.description",
     )?;
     options(content, SettingPanel::Keyboard)?;
-    content.heading(
+    reset::row(
+        content,
+        SettingsGroup::Section(SettingSection::KeyboardAndMouse),
+    )?;
+    content.counted_heading(
         "menu.keyboardAndMouse.tab.mappings.title",
         "menu.keyboardAndMouse.tab.mappings.description",
+        content.view.modified_mappings(false),
     )?;
     bindings(content, false)?;
     draw_macros(content)?;
@@ -326,14 +326,21 @@ fn draw_macro_command(content: &mut Content<'_, '_>, slot: usize) -> Result<(), 
 }
 
 fn controller(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading(
+    title(
+        content,
+        SettingSection::ControllerAndSwitch,
         "menu.controller.tab.title",
         "menu.controller.tab.description",
     )?;
     options(content, SettingPanel::Controller)?;
-    content.heading(
+    reset::row(
+        content,
+        SettingsGroup::Section(SettingSection::ControllerAndSwitch),
+    )?;
+    content.counted_heading(
         "menu.controller.tab.mappings.title",
         "menu.controller.tab.mappings.description",
+        content.view.modified_mappings(true),
     )?;
     bindings(content, true)?;
     super::services::action_row(
@@ -489,7 +496,12 @@ fn binding_field(
 }
 
 fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading("menu.general.tab.title", "menu.general.tab.description")?;
+    title(
+        content,
+        SettingSection::General,
+        "menu.general.tab.title",
+        "menu.general.tab.description",
+    )?;
     options(content, SettingPanel::General)?;
     content.heading(
         "menu.general.tab.pause.title",
@@ -536,6 +548,7 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         )?;
     }
     settings_transfer(content)?;
+    reset::all(content)?;
     for (key, action) in [
         ("options.helpCenter", SupportAction::Open(SupportLink::Help)),
         (
@@ -569,7 +582,8 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         Some(MenuAction::SettingsSupport(
             SupportAction::CopyPerformanceReport,
         )),
-    )
+    )?;
+    reset::row(content, SettingsGroup::Section(SettingSection::General))
 }
 
 /// Offers the settings file actions; export needs a file manager to show the new file.
@@ -595,22 +609,32 @@ fn settings_transfer(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
 
 fn creator(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     // Vanilla's tab description lists content-log and script tools the client does not have.
-    content.heading("menu.creator.tab.title", "")?;
-    options(content, SettingPanel::CreatorCoordinates)
+    title(
+        content,
+        SettingSection::Creator,
+        "menu.creator.tab.title",
+        "",
+    )?;
+    options(content, SettingPanel::CreatorCoordinates)?;
+    reset::row(content, SettingsGroup::Section(SettingSection::Creator))
 }
 
 /// Exposes the existing chat preferences and their shared reset route in the launcher.
 fn chat(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading(
+    title(
+        content,
+        SettingSection::Chat,
         SettingSection::Chat.title(),
         "options.chat.title.description",
     )?;
     options(content, SettingPanel::Chat)?;
-    reset(content, SettingsGroup::Chat, "chat.settings.reset")
+    reset::row(content, SettingsGroup::CHAT)
 }
 
 fn discord(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading(
+    title(
+        content,
+        SettingSection::Discord,
         SettingSection::Discord.title(),
         "discord.settings.description",
     )?;
@@ -620,7 +644,7 @@ fn discord(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         "discord.settings.details.description",
     )?;
     options(content, SettingPanel::DiscordDetails)?;
-    reset(content, SettingsGroup::Discord, "discord.settings.reset")
+    reset::row(content, SettingsGroup::DISCORD)
 }
 
 #[cfg(test)]

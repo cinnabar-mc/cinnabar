@@ -36,6 +36,93 @@ fn inventory_measures_nested_contents_and_cache_clear_preserves_other_data() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn inventory_orders_files_and_deep_worlds_by_size_then_name() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    assert!(entries(root).unwrap().is_empty());
+    assert!(entries(&root.join("missing")).unwrap().is_empty());
+    let mut db = root.join("alpha");
+    for _ in 0..32 {
+        db.push("sub");
+    }
+    fs::create_dir_all(&db).unwrap();
+    fs::write(db.join("chunk"), [0; 7]).unwrap();
+    fs::write(root.join("alpha/level.dat"), [0; 6]).unwrap();
+    fs::write(root.join("beta"), [0; 13]).unwrap();
+    fs::write(root.join("large"), [0; 14]).unwrap();
+    fs::create_dir(root.join("empty")).unwrap();
+
+    let items = entries(root).unwrap();
+    let rows: Vec<_> = items.iter().map(|i| (i.name.as_str(), i.bytes)).collect();
+    assert_eq!(
+        rows,
+        [("large", 14), ("alpha", 13), ("beta", 13), ("empty", 0)]
+    );
+    assert!(entries(&root.join("beta")).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn inventory_uses_current_size_after_a_write_through_another_hard_link() {
+    let root = tempfile::tempdir().unwrap();
+    let worlds = root.path().join("worlds");
+    let db = worlds.join("world/db");
+    fs::create_dir_all(&db).unwrap();
+    let source = root.path().join("source");
+    fs::write(&source, [0; 2]).unwrap();
+    fs::hard_link(&source, db.join("Chunk-λ.ldb")).unwrap();
+    fs::write(&source, [0; 5]).unwrap();
+    assert_eq!(entries(&worlds).unwrap()[0].bytes, 5);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_stale_file_entry_defers_to_the_path_walk() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("chunk");
+    fs::write(&path, [0; 7]).unwrap();
+    let entry = fs::read_dir(root.path()).unwrap().next().unwrap().unwrap();
+    let mut sizes = windows::file_sizes(root.path());
+    assert_eq!(sizes(&entry), Some(7));
+    fs::remove_file(&path).unwrap();
+    assert_eq!(sizes(&entry), None);
+    assert_eq!(
+        tree_bytes(&path).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("child"), [0; 13]).unwrap();
+    assert_eq!(sizes(&entry), None);
+    assert_eq!(tree_bytes(&path).unwrap(), 13);
+}
+
+#[cfg(windows)]
+#[test]
+fn inventory_skips_top_level_and_nested_junctions() {
+    let root = tempfile::tempdir().unwrap();
+    let worlds = root.path().join("worlds");
+    let world = worlds.join("world");
+    fs::create_dir_all(&world).unwrap();
+    fs::write(world.join("level.dat"), [0; 5]).unwrap();
+    let outside = root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("private"), [0; 100]).unwrap();
+    for link in [r"worlds\linked", r"worlds\world\linked"] {
+        let result = std::process::Command::new("cmd")
+            .current_dir(root.path())
+            .args(["/d", "/c", "mklink", "/J", link, "outside"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+    let items = entries(&worlds).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, world);
+    assert_eq!(items[0].bytes, 5);
+}
+
 #[cfg(unix)]
 #[test]
 fn linked_roots_and_entries_are_never_deleted_or_counted() {

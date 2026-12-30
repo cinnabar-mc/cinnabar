@@ -5,7 +5,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use cosmetics::emotes::Item;
 use json_ui::{
-    CollectionItem, DataSource, HitKind, InputMode, Scalar, SelectionWheelMeta, ViewState,
+    CollectionItem, DataSource, HitKind, InputMode, ResolvedControl, Scalar, SelectionWheelMeta,
+    ViewState,
 };
 use launcher::menu::settings_options::{EMOTE_SLOT_COUNT, SettingsOptions, key_name};
 use semantic_input::PhysicalControl;
@@ -19,7 +20,7 @@ use ui_engine::frame::EngineFrame;
 
 use crate::regions::window_rect;
 
-pub use layout::install;
+pub use layout::{install, replaced, uninstall};
 
 pub const EMOTE_SCREEN: &str = "persona_emote.emote_wheel_screen";
 pub const EMOTE_PICKER_SCREEN: &str = "cinnabar_emotes.picker_screen";
@@ -74,11 +75,12 @@ pub enum WheelLayout {
 }
 
 impl WheelLayout {
-    fn of(wheel: &SelectionWheelMeta) -> Self {
+    fn of(wheel: &ResolvedControl) -> Self {
         if layout::is_tiled(wheel) {
             Self::Tiles
         } else {
-            Self::Slices(wheel.slice_count.clamp(1, EMOTE_SLOT_COUNT))
+            let slices = SelectionWheelMeta::read(wheel).slice_count;
+            Self::Slices(slices.clamp(1, EMOTE_SLOT_COUNT))
         }
     }
 
@@ -160,24 +162,15 @@ impl EmoteScreen {
             ..Default::default()
         };
         let translate = frame.translate;
-        let instructions = instructions(
-            self.input_mode,
-            self.wheel,
-            input.picker.is_some(),
-            input.settings,
-        );
+        let instructions = if input.picker.is_some() {
+            picker_instructions(self.input_mode, input.settings)
+        } else {
+            instructions(self.input_mode, self.wheel.slot_count(), input.settings)
+        };
         let data = emote_data(&input, self.input_mode, &instructions, &|key| {
             translate(key).map(|text| text.to_string())
         });
-        let context = engine
-            .context()
-            .clone()
-            .with_flag(json_ui::vanilla::Variable::StoreDisabled.key(), false)
-            .with_var(
-                "cinnabar_emote_grid",
-                serde_json::json!([PICKER_COLUMNS, PICKER_ROWS]),
-            )
-            .with_var("cinnabar_emote_choice_size", layout::choice_size());
+        let context = context(engine.context());
         let catalog = Arc::clone(engine.catalog());
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let language = frame.language;
@@ -216,14 +209,6 @@ impl EmoteScreen {
                 &view,
             )
         })?;
-        if let Some(wheel) = self.frame.as_ref().and_then(|frame| {
-            frame
-                .hits
-                .iter()
-                .find_map(|hit| hit.widget.selection_wheel.as_ref())
-        }) {
-            self.wheel = WheelLayout::of(wheel);
-        }
         Ok(())
     }
 
@@ -242,7 +227,7 @@ impl EmoteScreen {
                     f64::from((point.y() - frame.origin[1]) / frame.scale),
                 ];
                 let rect = [region.rect.x, region.rect.y, region.rect.w, region.rect.h];
-                return match WheelLayout::of(wheel) {
+                return match self.wheel {
                     WheelLayout::Tiles => slot_at(rect, point),
                     WheelLayout::Slices(_) => wheel.slice_at_rect(rect, point),
                 }
@@ -272,7 +257,7 @@ impl EmoteScreen {
         self.input_mode = mode;
     }
 
-    /// The layout of the wheel last painted.
+    /// The layout of the current packs' wheel.
     pub fn wheel_layout(&self) -> WheelLayout {
         self.wheel
     }
@@ -286,10 +271,28 @@ impl EmoteScreen {
         self.pointer = None;
     }
 
-    /// Forgets the last wheel's layout, which a new pack may have replaced.
-    pub fn pack_changed(&mut self) {
-        self.wheel = WheelLayout::default();
+    /// Reads which wheel the packs now supply, before any input can reach its slots.
+    pub fn pack_changed(&mut self, engine: &FormEngine) {
+        let screen = json_ui::resolve(engine.catalog(), EMOTE_SCREEN, &context(engine.context()));
+        let wheel = screen.control.as_ref().and_then(find_wheel);
+        self.wheel = wheel.map_or_else(WheelLayout::default, WheelLayout::of);
     }
+}
+
+/// The variables the wheel and the picker resolve with. Changing emotes works without the
+/// Marketplace.
+fn context(base: &json_ui::Context) -> json_ui::Context {
+    let store_disabled = json_ui::vanilla::Variable::StoreDisabled.key();
+    let grid = serde_json::json!([PICKER_COLUMNS, PICKER_ROWS]);
+    base.clone()
+        .with_flag(store_disabled, false)
+        .with_var("cinnabar_emote_grid", grid)
+        .with_var("cinnabar_emote_choice_size", layout::choice_size())
+}
+
+/// The wheel the resolved emote `screen` shows.
+fn find_wheel(screen: &ResolvedControl) -> Option<&ResolvedControl> {
+    screen.find(&|one| one.control_type.as_deref() == Some("selection_wheel"))
 }
 
 /// The slot whose square tile covers `point` in the wheel at `[x, y, width, height]`.
@@ -302,34 +305,36 @@ fn slot_at([x, y, width, height]: [f64; 4], point: [f64; 2]) -> Option<usize> {
     SLOT_CELLS.iter().position(|slot| *slot == cell)
 }
 
-/// Names the controls the wheel, or the picker, offers on the current input device.
-pub fn instructions(
-    mode: InputMode,
-    wheel: WheelLayout,
-    picking: bool,
-    settings: &SettingsOptions,
-) -> String {
-    let button =
-        |code| key_name(settings.swap_gamepad_control(PhysicalControl::GamepadButton(code)));
-    match (mode, picking) {
-        (InputMode::Mouse, false) => format!("1–{}: play. C: change", wheel.slot_count()),
-        (InputMode::Gamepad, false) => {
-            format!("D-pad/{}: play. {}: change", button(0), button(2))
+/// Names the wheel's controls on the current input device.
+pub fn instructions(mode: InputMode, slot_count: usize, settings: &SettingsOptions) -> String {
+    match mode {
+        InputMode::Mouse => format!("1–{slot_count}: play. C: change"),
+        InputMode::Gamepad => {
+            let [play, change] = [0, 2].map(|code| gamepad_button(settings, code));
+            format!("D-pad/{play}: play. {change}: change")
         }
-        (InputMode::Touch, false) => "Tap an emote or Change Emotes".to_owned(),
-        (InputMode::Mouse, true) => {
+        InputMode::Touch => "Tap an emote or Change Emotes".to_owned(),
+    }
+}
+
+/// Names the picker's controls on the current input device.
+fn picker_instructions(mode: InputMode, settings: &SettingsOptions) -> String {
+    match mode {
+        InputMode::Mouse => {
             "Click a slot, then its emote.\nClick the emote again to remove it.".to_owned()
         }
-        (InputMode::Gamepad, true) => {
-            format!(
-                "LB/RB: choose a slot.\n{}: set or remove its emote.",
-                button(0)
-            )
+        InputMode::Gamepad => {
+            let choose = gamepad_button(settings, 0);
+            format!("LB/RB: choose a slot.\n{choose}: set or remove its emote.")
         }
-        (InputMode::Touch, true) => {
+        InputMode::Touch => {
             "Tap a slot, then its emote.\nTap the emote again to remove it.".to_owned()
         }
     }
+}
+
+fn gamepad_button(settings: &SettingsOptions, code: u8) -> String {
+    key_name(settings.swap_gamepad_control(PhysicalControl::GamepadButton(code)))
 }
 
 fn emote_data(
@@ -452,4 +457,51 @@ fn choice_items(state: &EmoteInput<'_>, picker: &EmotePicker) -> Vec<CollectionI
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    use launcher::menu::settings_options::SettingId;
+
+    #[test]
+    fn controller_instructions_follow_both_button_swaps() {
+        for (swap_ab, swap_xy, accept, change) in [
+            (false, false, "A", "Y"),
+            (true, false, "B", "Y"),
+            (false, true, "A", "X"),
+            (true, true, "B", "X"),
+        ] {
+            let mut settings = SettingsOptions::default();
+            settings.set(SettingId::SwapGamepadAbButtons.index(), i32::from(swap_ab));
+            settings.set(SettingId::SwapGamepadXyButtons.index(), i32::from(swap_xy));
+            assert_eq!(
+                instructions(InputMode::Gamepad, EMOTE_SLOT_COUNT, &settings),
+                format!("D-pad/{accept}: play. {change}: change"),
+                "swap_ab={swap_ab}, swap_xy={swap_xy}"
+            );
+            assert_eq!(
+                picker_instructions(InputMode::Gamepad, &settings),
+                format!("LB/RB: choose a slot.\n{accept}: set or remove its emote."),
+            );
+            for (mode, expected) in [
+                (InputMode::Mouse, "1–8: play. C: change"),
+                (InputMode::Touch, "Tap an emote or Change Emotes"),
+            ] {
+                assert_eq!(instructions(mode, EMOTE_SLOT_COUNT, &settings), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn every_tile_around_the_empty_centre_is_one_slot() {
+        let wheel = [100.0, 50.0, 300.0, 300.0];
+        for (slot, cell) in SLOT_CELLS.into_iter().enumerate() {
+            // Points near a tile's corners belong to it as much as its middle does.
+            for inset in [1.0, 50.0, 99.0] {
+                let [x, y] = cell.map(|cell| cell as f64 * 100.0 + inset);
+                assert_eq!(slot_at(wheel, [100.0 + x, 50.0 + y]), Some(slot));
+            }
+        }
+        for outside in [[250.0, 200.0], [99.0, 200.0], [250.0, 351.0]] {
+            assert_eq!(slot_at(wheel, outside), None);
+        }
+    }
+}

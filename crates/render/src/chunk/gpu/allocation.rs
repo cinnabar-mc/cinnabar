@@ -2,6 +2,7 @@
 
 use super::arena::{INITIAL_ARENA_CAPACITIES, INITIAL_INDIRECT_CAPACITY, SharedBiomeRanges};
 use super::telemetry::ArenaMemoryTelemetry;
+use crate::chunk::water_sheet::WATER_SHEET_INDICES;
 use crate::chunk::*;
 use crate::gpu_allocation::{initialize, initialized_buffer};
 
@@ -111,7 +112,9 @@ impl ChunkGpuArena {
                 render_device,
                 &BufferInitDescriptor {
                     label: Some("shared chunk quad indices"),
-                    contents: bytemuck::cast_slice(&STATIC_QUAD_INDICES),
+                    contents: bytemuck::cast_slice(
+                        &[&STATIC_QUAD_INDICES[..], &WATER_SHEET_INDICES[..]].concat(),
+                    ),
                     usage: BufferUsages::INDEX,
                 },
             )?,

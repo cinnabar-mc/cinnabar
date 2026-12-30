@@ -3,6 +3,11 @@ use super::*;
 use assets::facts::ItemUseAnimationFact;
 
 impl ItemUseRuntime {
+    /// Whether an admitted eating or drinking tick has left an unplayed cue.
+    pub const fn consume_step_pending(&self) -> bool {
+        self.consume_step.is_some()
+    }
+
     /// Takes the latest due eating or drinking step; a catch-up frame keeps only its last one.
     pub fn take_consume_step(&mut self) -> Option<client_world::ConsumeStep> {
         self.consume_step.take()

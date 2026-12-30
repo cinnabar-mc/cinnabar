@@ -44,6 +44,7 @@ fn a_brush_uses_itself_on_any_block_without_swinging() {
         crate::interaction_authority::FrozenBlockObservation::fixture([2, 63, 0], 1, brush);
     let packets = use_packets(
         (&observed, 9),
+        None,
         [2.5, 65.62, 0.5],
         ItemUseTrigger::SimulationTick,
         LocalUse::UseItem,

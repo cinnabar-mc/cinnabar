@@ -117,7 +117,7 @@ pub(super) struct Placements {
     pinned: Option<Memo<usize, ()>>,
     /// Each scroll view's role controls when a layout last opened it, by record key.
     scroll_roles: Memo<usize, [Option<usize>; 5]>,
-    /// The size and offset animations ungated layouts found, whether or not they kept records.
+    /// The size and offset animations the layouts found, whether or not they kept records.
     pub(super) programs: Programs,
     /// The last output's draws and hit regions, shared with it.
     draws: Retained<DrawNode>,
@@ -532,6 +532,7 @@ impl Walk<'_, '_, '_> {
             &self.trail,
             node.anim.as_deref(),
             shows.is_some(),
+            false,
         );
         let mut cancel = None;
         let inner = shows.map(|scope| scope.inner(node.control, &node.key, node.rect));
@@ -610,6 +611,21 @@ impl Walk<'_, '_, '_> {
             }));
         }
         let shows = scope.filter(|_| node.visible);
+        let varies = gating.gates.iter().any(|gate| gate.mask != u8::MAX);
+        geometry::record(
+            &mut self.placements.programs,
+            &self.trail,
+            node.anim.as_deref(),
+            shows.is_some(),
+            varies,
+        );
+        geometry::hide_unplaced(
+            &mut self.placements.programs,
+            &self.trail,
+            node.children
+                .iter()
+                .map(|child| std::ptr::from_ref(child.control).addr()),
+        );
         let mut cancel = None;
         let inner = shows.map(|scope| scope.inner(node.control, &node.key, node.rect));
         if let Some((inner, opened)) = &inner {

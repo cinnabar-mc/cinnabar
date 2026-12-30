@@ -317,7 +317,7 @@ mod persistence_tests {
         let path = root.join(SETTINGS_FILE);
         let mut options = SettingsOptions::default();
         options.toggle_favorite(SettingId::GuiScale);
-        options.reset_group(SettingsGroup::Video);
+        options.reset_group(SettingsGroup::VIDEO);
         options.save(&path).unwrap();
         let mut legacy = serde_json::to_value(SettingsOptions::default()).unwrap();
         legacy["values"][SettingId::Gamma.name()] = 80.into();

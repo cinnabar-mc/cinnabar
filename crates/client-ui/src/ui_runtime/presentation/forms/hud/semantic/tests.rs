@@ -654,6 +654,25 @@ fn timed_text_preserves_requests_and_reacts_to_expiry_and_time_jumps() {
 }
 
 #[test]
+fn chat_expiry_wakes_only_on_the_first_absent_millisecond() {
+    for received in [0, 1, 13, 999, 1_001] {
+        let mut fixture = Fixture::default();
+        fixture.chat("Message", received);
+        let lifetime = fixture.settings.chat_lifetime();
+        let end = received + ((lifetime + 1.0) * 1_000.0) as u64;
+        let mut cache = SemanticHud::default();
+        let clock = FrameClock::new(end - 2);
+        cache.refresh_chat(&fixture.runtime, &clock, &fixture.settings, true);
+        for ms in end - 2..=end + 1 {
+            let visible = seconds(received) > seconds(ms) - lifetime - 1.0;
+            assert_eq!(clock.holds_at(ms), visible, "arrival {received}, now {ms}");
+            fixture.now = ms;
+            fixture.check(&mut cache);
+        }
+    }
+}
+
+#[test]
 fn chat_membership_tracks_future_timestamps_settings_and_both_clock_directions() {
     let mut fixture = Fixture::default();
     fixture.chat("Past", 0);

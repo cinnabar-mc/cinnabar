@@ -48,6 +48,8 @@ pub(crate) fn observe_mount_jump_input(
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct PublishExtras<'w, 's> {
     #[cfg(not(target_arch = "wasm32"))]
+    display: Option<Res<'w, crate::present_mode::DisplayRefresh>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pointer_source: Option<Res<'w, crate::ui_runtime::touch_pointer::UiPointerSource>>,
     frame_poll: Res<'w, WorldStreamFramePoll>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -65,6 +67,7 @@ pub(crate) struct PublishExtras<'w, 's> {
     server_camera: Option<Res<'w, client_presentation::camera::ServerCameraView>>,
     picked_actor: Option<Res<'w, crate::block_selection::CrosshairActor>>,
     spectator: Option<Res<'w, client_presentation::camera::SpectatorCamera>>,
+    cooldown_cache: Local<'s, cooldowns::HotbarCache>,
     nametag_cache: Local<'s, nametags::NametagTextCache>,
     fatal_error: ResMut<'w, session_world::FatalError>,
     actor_partial: Res<'w, client_presentation::actor_publication::ActorFramePartialTick>,
@@ -116,6 +119,8 @@ pub(crate) fn prepare_ui_runtime(
 ) {
     let PublishExtras {
         #[cfg(not(target_arch = "wasm32"))]
+        display,
+        #[cfg(not(target_arch = "wasm32"))]
         pointer_source,
         frame_poll,
         #[cfg(not(target_arch = "wasm32"))]
@@ -134,6 +139,7 @@ pub(crate) fn prepare_ui_runtime(
         picked_actor,
         spectator,
         mut nametag_cache,
+        mut cooldown_cache,
         mut fatal_error,
         actor_partial,
         local_frame,
@@ -180,6 +186,10 @@ pub(crate) fn prepare_ui_runtime(
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::UiPreparation));
     prepared.0 = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        presentation.set_hud_refresh(display.as_deref().and_then(|display| display.0.refresh))
+    });
     // Every write below reports whether it changed anything, so an idle frame leaves the UI
     // runtime and presentation unchanged and publication may repeat the last frame.
     let mod_presentation = std::sync::Arc::clone(presentation.mod_ui().mod_presentation());
@@ -558,6 +568,7 @@ pub(crate) fn prepare_ui_runtime(
     }
     let item_icons = capture.icons;
     let hotbar_cooldowns = cooldowns::hotbar_cooldowns(
+        &mut cooldown_cache,
         &player_runtime,
         &runtime,
         client_world.stream(),
@@ -671,44 +682,49 @@ pub(crate) fn prepare_ui_runtime(
     // Mod nametag rules decide each tag after native eligibility; with none, every tag is
     // native, and none draws while the HUD is hidden.
     let hud_hidden = !overlays.nametags;
-    let own_visibility = client_world.stream().and_then(|stream| {
-        let authority = stream.authority();
-        let actor = authority.actor(authority.local_player_runtime_id())?;
-        Some(mod_presentation.nametag_visibility(
-            &client_presentation::actor_publication::mod_actor_facts(authority, actor),
-            hud_hidden,
-        ))
-    });
+    let has_rules = !mod_presentation.nametag_rules.1.is_empty();
+    let own_visibility = client_world
+        .stream()
+        .filter(|_| has_rules && !first_person)
+        .and_then(|stream| {
+            let authority = stream.authority();
+            let actor = authority.actor(authority.local_player_runtime_id())?;
+            Some(mod_presentation.nametag_visibility(
+                &client_presentation::actor_publication::mod_actor_facts(authority, actor),
+                hud_hidden,
+            ))
+        });
     // An annotation on the local player shows its own tag, as other annotated players' tags do.
-    let annotated_self = client_world.stream().is_some_and(|stream| {
-        mod_presentation
-            .nametag(stream.authority().local_player_runtime_id(), true)
-            .is_some()
-    });
+    let annotated_self = !first_person
+        && client_world.stream().is_some_and(|stream| {
+            mod_presentation
+                .nametag(stream.authority().local_player_runtime_id(), true)
+                .is_some()
+        });
     let show_self_tag = (own_visibility == Some(NametagVisibility::Shown)
         || annotated_self
         || settings.value(SettingId::F5SelfVisuals) != 0)
         && !first_person;
     // Name tags draw outside the UI frame, so their bounds and anchors change no frame input.
     let nametag_presentation = presentation.bypass_change_detection();
+    let camera = cameras.single().ok().map(|(_, transform, projection)| {
+        let transform = GlobalTransform::from(*transform);
+        let clip = projection.get_clip_from_view() * transform.to_matrix().inverse();
+        (transform, clip)
+    });
+    let badges = runtime.session.player_roster.has_visible_badges();
     let nametags = client_world
         .stream()
         .filter(|_| {
             !hud_hidden || (!menu_visible && mod_presentation.shows_nametags_with_hidden_hud())
         })
-        .zip(cameras.single().ok().map(|(_, transform, projection)| {
-            (
-                GlobalTransform::from(*transform),
-                projection.get_clip_from_view(),
-            )
-        }))
-        .map(|(stream, (transform, clip_from_view))| {
+        .zip(camera)
+        .map(|(stream, (transform, clip_from_world))| {
             let authority = stream.authority();
             let nametag_view = nametags::NametagView {
                 camera_position: transform.translation(),
                 camera_forward: *transform.forward(),
             };
-            let clip_from_world = clip_from_view * transform.to_matrix().inverse();
             let rotation = transform.rotation();
             let sparkle = contributor_badge::frame(now_millis / contributor_badge::STEP_MILLIS);
             let mut admit = |tag: &mut nametags::NametagAnchor| {
@@ -722,30 +738,31 @@ pub(crate) fn prepare_ui_runtime(
                 {
                     return false;
                 }
-                let Some(facts) = authority.actor(tag.runtime_id()).map(|actor| {
-                    client_presentation::actor_publication::mod_actor_facts(authority, actor)
-                }) else {
-                    return false;
-                };
-                if mod_presentation.nametag_visibility(&facts, hud_hidden)
-                    == NametagVisibility::Hidden
-                {
-                    return false;
+                if has_rules || !mod_presentation.nametags.is_empty() {
+                    let Some(actor) = authority.actor(tag.runtime_id()) else {
+                        return false;
+                    };
+                    let facts =
+                        client_presentation::actor_publication::mod_actor_facts(authority, actor);
+                    if mod_presentation.nametag_visibility(&facts, hud_hidden)
+                        == NametagVisibility::Hidden
+                    {
+                        return false;
+                    }
+                    tag.set_annotation(
+                        mod_presentation
+                            .nametag(tag.runtime_id(), facts.player)
+                            .cloned(),
+                        nametag_view,
+                    );
                 }
-                let player = facts.player;
                 let roster = &runtime.session.player_roster;
-                let identity = authority.actor_player_roster_identity(tag.runtime_id());
-                tag.set_cinnabar_badge(
-                    identity.is_some_and(|(xuid, uuid)| roster.has_badge(xuid, uuid)),
-                );
-                tag.set_contributor_frame(
-                    identity
-                        .is_some_and(|(xuid, uuid)| roster.contributor_badge(xuid, uuid))
-                        .then_some(sparkle),
-                );
-                tag.set_annotation(
-                    mod_presentation.nametag(tag.runtime_id(), player).cloned(),
-                    nametag_view,
+                let identity = badges
+                    .then(|| authority.actor_player_roster_identity(tag.runtime_id()))
+                    .flatten();
+                tag.set_badge(
+                    identity.and_then(|(xuid, uuid)| roster.badge(xuid, uuid)),
+                    sparkle,
                 );
 
                 nametag_presentation.nametag_intersects_view(tag, clip_from_world, rotation)
@@ -794,10 +811,7 @@ pub(crate) fn prepare_ui_runtime(
             tags
         })
         .unwrap_or_default();
-    let hud_camera = cameras.single().ok().map(|(_, transform, projection)| {
-        (projection.get_clip_from_view() * GlobalTransform::from(*transform).to_matrix().inverse())
-            .to_cols_array()
-    });
+    let hud_camera = camera.map(|(_, clip)| clip.to_cols_array());
     let actor_stream = client_world.stream();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation

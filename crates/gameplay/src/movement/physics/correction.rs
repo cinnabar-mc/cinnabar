@@ -101,6 +101,7 @@ impl LocalPhysicsController {
             modes,
             last_environment,
             dimension_waiting: _,
+            waited_flags: _,
             held_controls,
             prediction_sync,
             vehicle: _,
@@ -209,6 +210,7 @@ impl LocalPhysicsController {
             let jump_edge_pending = self.jump.jump_edge_pending;
             let input_edges = self.input_edges;
             let modes = self.modes;
+            let waited_flags = std::mem::take(&mut self.waited_flags);
             // The spin and its counter, including one a server clear saved, are
             // flag state a spatial snap leaves alone.
             let spin = self.state.as_ref().map(|state| {
@@ -224,6 +226,8 @@ impl LocalPhysicsController {
             self.jump.jump_edge_pending = jump_edge_pending;
             self.input_edges = input_edges;
             self.modes = modes;
+            // The server can still repeat flags from before the snap.
+            self.waited_flags = waited_flags;
             self.posture.live_climber = previous_climber;
             if let (Some(state), Some(previous)) = (self.state.as_mut(), previous_state.as_ref()) {
                 state.keep_climber_contact(previous);

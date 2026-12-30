@@ -10,6 +10,7 @@ use {
     launcher::menu::{
         MenuAction, MenuDialog, MenuScreen, MenuServerTab,
         flow::{MenuInputOwner, PendingLayers},
+        settings_options::restart::{RestartAction, RestartPrompt},
         worlds_tab::LocalWorldAction,
     },
 };
@@ -269,6 +270,7 @@ impl MenuRuntime {
         }
         if screen != MenuScreen::Settings || self.scene() != Some(MenuScreen::Settings) {
             self.preferences.transfer.abandon();
+            self.preferences.undo = None;
         }
         self.close_realm_membership();
         if screen == MenuScreen::Death
@@ -311,6 +313,9 @@ impl MenuRuntime {
             }
             MenuInputOwner::Dialog(MenuDialog::Accounts) if self.sign_in_focus().is_some() => {
                 self.activate(MenuAction::CancelSignIn);
+            }
+            MenuInputOwner::Dialog(MenuDialog::SettingsRestart(RestartPrompt::LeavingSettings)) => {
+                self.activate_restart(RestartAction::Later);
             }
             MenuInputOwner::Dialog(_) => self.dismiss_accounts(),
             MenuInputOwner::SignIn => self.activate(MenuAction::CancelSignIn),
@@ -359,6 +364,9 @@ impl MenuRuntime {
             return;
         }
         if self.shader_catalog_back() || self.shader_options_back() {
+            return;
+        }
+        if self.nav.screen == MenuScreen::Settings && self.ask_restart_before_leaving() {
             return;
         }
         match self.nav.screen {

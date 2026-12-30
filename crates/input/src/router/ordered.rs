@@ -33,16 +33,22 @@ impl SemanticInputRouter {
                     return (self.sample(filtered, mode), None, Vec::new());
                 };
                 let mut sample = Sample::default();
-                // The initial buttons exclude motion, even if a mouse axis is bound to an action.
-                let replay = !events.events().is_empty() || keyboard.mouse_motion != [0.0; 2];
+                let replay = !events.events().is_empty();
                 if replay {
                     self.replay_desktop(keyboard, events, &mut output, &mut sample);
                 }
                 let admitted = self.finalize_desktop_admission(frame, mode, &mut sample);
                 if !replay {
+                    // Motion alone needs no rewind or copy of the held keys. The initial
+                    // buttons exclude mouse axes even when they share a digital action.
+                    let active = if keyboard.mouse_motion == [0.0; 2] {
+                        sample.active
+                    } else {
+                        self.desktop_holds(&self.admitted_desktop_frame(frame), false)
+                            .active
+                    };
                     output.set_initial_buttons(
-                        ActionButtons::new(sample.active)
-                            .with_modifiers(events.initial_modifiers()),
+                        ActionButtons::new(active).with_modifiers(events.initial_modifiers()),
                     );
                 }
                 return (sample, Some(output), admitted);
@@ -92,7 +98,9 @@ impl SemanticInputRouter {
             ..Default::default()
         };
         let mut held_modifiers = events.initial_modifiers();
-        let mut active = self.sample_desktop(&state, mode).active;
+        let mut active = self
+            .desktop_holds(&self.admitted_desktop_frame(&state), false)
+            .active;
         output.set_initial_buttons(ActionButtons::new(active).with_modifiers(held_modifiers));
         for (index, event) in events.events().iter().enumerate() {
             let previous = match *event {
@@ -188,12 +196,6 @@ impl SemanticInputRouter {
             }
             active = resolved.active;
         }
-    }
-
-    /// Applies desktop quarantine consistently to held state and event-time samples.
-    fn sample_desktop(&self, frame: &DeviceFrame, mode: InputMode) -> Sample {
-        let filtered = self.admitted_desktop_frame(frame);
-        self.sample(&filtered, mode)
     }
 }
 

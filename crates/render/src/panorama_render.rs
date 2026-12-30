@@ -3,7 +3,6 @@
 //!
 //! The opaque backdrop draws after world geometry and before screen UI, so startup
 //! can keep gathering GPU visibility evidence without exposing unfinished terrain.
-use crate::queue_writes::ProfiledQueue as _;
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
     camera::{MainPassResolutionOverride, Viewport},
@@ -90,9 +89,20 @@ fn install(app: &mut App) {
                 prepare_panorama.in_set(RenderSystems::PrepareResources),
                 prepare_bind_group.in_set(RenderSystems::PrepareBindGroups),
                 queue_panorama.in_set(RenderSystems::Queue),
-            ),
+            )
+                .run_if(panorama_work_pending),
         );
     install_pass(app.sub_app_mut(RenderApp).world_mut());
+}
+
+/// Keeps the hide frame, face changes and failed uploads live even behind gameplay.
+fn panorama_work_pending(scene: Res<PanoramaScene>, gpu: Res<PanoramaGpu>) -> bool {
+    !scene.game_visible()
+        || gpu.visible
+        || !gpu.pipelines.is_empty()
+        || gpu.faces_revision != Some(scene.faces_revision)
+        || gpu.bind_group.is_none()
+        || gpu.upload_backoff != 0
 }
 
 #[derive(Resource)]
@@ -134,6 +144,7 @@ fn panorama_visible(gpu: Option<Res<PanoramaGpu>>) -> bool {
 #[derive(Resource)]
 struct PanoramaGpu {
     uniform: Buffer,
+    uploaded: Option<[f32; 8]>,
     sampler: Sampler,
     faces: Option<(Texture, TextureView)>,
     faces_revision: Option<u64>,
@@ -184,6 +195,7 @@ fn texture_array(
 
 fn init_gpu(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQueue>) {
     commands.insert_resource(PanoramaGpu {
+        uploaded: None,
         uniform: device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("menu panorama view"),
             contents: bytemuck::bytes_of(&PanoramaUniform::default()),
@@ -210,15 +222,19 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>, queue: Res<Render
 
 fn prepare_panorama(
     scene: Res<PanoramaScene>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<PanoramaGpu>,
 ) {
     gpu.upload_backoff = gpu.upload_backoff.saturating_sub(1);
     if gpu.faces_revision != Some(scene.faces_revision) && gpu.upload_backoff == 0 {
         let uploaded = match &scene.faces {
-            Some(faces) => texture_array(&device, &queue, faces.side(), faces.layer_major()),
-            None => texture_array(&device, &queue, 1, &[0; 24]),
+            Some(faces) => texture_array(
+                &uploads.device,
+                &uploads.queue,
+                faces.side(),
+                faces.layer_major(),
+            ),
+            None => texture_array(&uploads.device, &uploads.queue, 1, &[0; 24]),
         };
         if let Some(faces) = uploaded {
             gpu.faces = Some(faces);
@@ -241,11 +257,15 @@ fn prepare_panorama(
         return;
     };
     gpu.visible = true;
-    queue.profiled_write_buffer(
-        &gpu.uniform,
-        0,
-        bytemuck::cast_slice(&view.shader_uniform()),
-    );
+    let uniform = view.shader_uniform();
+    if gpu
+        .uploaded
+        .as_ref()
+        .is_none_or(|old| bytemuck::bytes_of(old) != bytemuck::bytes_of(&uniform))
+    {
+        uploads.write(&gpu.uniform, 0, bytemuck::bytes_of(&uniform));
+        gpu.uploaded = Some(uniform);
+    }
 }
 
 struct PanoramaPipelineSpecializer;
@@ -513,6 +533,30 @@ mod review_tests {
     use super::*;
     use crate::queue_review_support as fixture;
     use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn idle_gameplay_skips_panorama_until_visibility_or_faces_change() {
+        let (mut app, _) = fixture::app();
+        app.init_resource::<PanoramaScene>()
+            .init_resource::<PanoramaPipeline>();
+        let world = app.world_mut();
+        world.run_system_once(init_gpu).unwrap();
+        assert!(world.run_system_once(panorama_work_pending).unwrap());
+        world.run_system_once(prepare_panorama).unwrap();
+        world.run_system_once(prepare_bind_group).unwrap();
+        assert!(!world.run_system_once(panorama_work_pending).unwrap());
+        world
+            .resource_mut::<PanoramaScene>()
+            .set_game_visible(false);
+        assert!(world.run_system_once(panorama_work_pending).unwrap());
+        world.run_system_once(prepare_panorama).unwrap();
+        world.resource_mut::<PanoramaScene>().set_game_visible(true);
+        assert!(world.run_system_once(panorama_work_pending).unwrap());
+        world.run_system_once(prepare_panorama).unwrap();
+        assert!(!world.run_system_once(panorama_work_pending).unwrap());
+        world.resource_mut::<PanoramaScene>().set_faces(None);
+        assert!(world.run_system_once(panorama_work_pending).unwrap());
+    }
 
     /// Hiding a panorama drops its prepared views in the same frame.
     #[test]

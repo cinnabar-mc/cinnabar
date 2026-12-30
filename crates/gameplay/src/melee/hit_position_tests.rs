@@ -185,6 +185,14 @@ fn pending_remote_ticks_do_not_advance_sent_hit_positions() {
             3.0,
         )
         .unwrap();
+        assert_eq!(
+            pick_world_actor(&world, [12.0, 64.9, 20.0], [-1.0, 0.0, 0.0], 3.0),
+            Some(hit)
+        );
+        assert_eq!(
+            pick_world_actor(&world, [12.0, 64.9, 20.0], [1.0, 0.0, 0.0], 3.0),
+            None
+        );
         assert_packets(&world, hit, min, max);
         assert!((hit.point[0] - max[0]).abs() < 1e-5);
         assert!(

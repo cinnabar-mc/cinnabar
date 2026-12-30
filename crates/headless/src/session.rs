@@ -227,6 +227,7 @@ impl Session {
                     player_game_mode,
                     world_default_game_mode,
                     player_game_mode_uses_world_default,
+                    offhand_parity,
                     server_authoritative_block_breaking,
                     player_rotation,
                     overworld_range,
@@ -239,6 +240,10 @@ impl Session {
                 } => {
                     self.identity = identity;
                     let mut player = PlayerState::new(session_generation.get());
+                    player
+                        .inventory
+                        .ledger_mut()
+                        .set_offhand_parity(offhand_parity);
                     player
                         .inventory
                         .publish_local_runtime_id(

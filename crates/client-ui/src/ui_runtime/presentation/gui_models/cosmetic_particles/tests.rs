@@ -4,6 +4,8 @@ use super::*;
 /// Prepares the source skin and one equipped emitting item without a world or artwork worker.
 fn runtime() -> UiPresentationRuntime {
     let mut runtime = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    // Every millisecond is a HUD sample, so effects advance by exactly the times the tests set.
+    runtime.set_hud_refresh(render_model::FrameRate::from_hz(1_000));
     runtime.set_gui_particle_assets(Some(super::super::test_support::particle_fixture_assets()));
     runtime.gui_models.skin =
         Some(UiTexturePage::owned([64; 2], vec![255; 64 * 64 * 4].into()).unwrap());

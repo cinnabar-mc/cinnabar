@@ -104,6 +104,7 @@ pub enum MenuDialog {
     SettingsResetGroup(settings_options::SettingsGroup),
     /// Confirms replacing the settings with the checked file.
     SettingsImport,
+    SettingsRestart(settings_options::restart::RestartPrompt),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,6 +127,8 @@ pub enum MenuField {
     TouchLayoutCode,
     /// One command macro slot's command box.
     MacroCommand(usize),
+    /// The number typed into a slider's readout.
+    SettingValue(settings_options::SettingId),
 }
 
 /// A renderer or shader-pack choice; packs carry their list revision so stale picks miss.
@@ -209,6 +212,8 @@ pub enum MenuAction {
     SettingsSupport(settings_support::SupportAction),
     SettingsTransfer(settings_transfer::SettingsTransferAction),
     SettingsOption(u16, i32),
+    /// Presses a slider's readout, to type its value.
+    SettingsValue(settings_options::SettingId),
     /// Applies one graphics preset without changing personal video preferences.
     SettingsVideoPreset(settings_options::video_presets::VideoPreset),
     SettingsDropdown(u16),
@@ -221,8 +226,10 @@ pub enum MenuAction {
     SettingsResetGroup(settings_options::SettingsGroup),
     SettingsConfirmResetBindings(bool),
     SettingsConfirmResetGroup(settings_options::SettingsGroup),
+    /// Answers the bar that offers to undo the last reset.
+    SettingsUndoReset(settings_options::reset::UndoAction),
     SettingsResetChat,
-    SettingsAdvancedGraphics,
+    SettingsRestart(settings_options::restart::RestartAction),
     /// The OreUI renderer and shader-pack pickers.
     SelectRenderer(RendererChoice),
     /// Opens the Shaders settings tab from Video.

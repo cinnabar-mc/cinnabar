@@ -21,7 +21,6 @@ use bevy::{
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
-        extract_resource::ExtractResourcePlugin,
         render_resource::{
             AddressMode, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType,
             BlendComponent, BlendFactor, BlendOperation, BlendState, Buffer, BufferBindingType,
@@ -145,11 +144,14 @@ fn install_ui_render(app: &mut App) {
     crate::pipeline_warmup::register::<composite::UiCompositePipeline>(app);
     crate::pipeline_warmup::register::<backdrop::UiBackdropPipeline>(app);
     let stats = app.world().resource::<UiRenderStatsResource>().clone();
-    app.add_plugins((
-        ExtractResourcePlugin::<UiRenderSceneResource>::default(),
-        ExtractResourcePlugin::<UiGlintSettings>::default(),
-        ExtractResourcePlugin::<UiItemGlintTexture>::default(),
-    ));
+    app.sub_app_mut(RenderApp).add_systems(
+        bevy::render::ExtractSchedule,
+        crate::extraction::resources!(
+            scene: UiRenderSceneResource,
+            glint: UiGlintSettings,
+            texture: UiItemGlintTexture,
+        ),
+    );
     upscale::install(app);
     load_internal_asset!(app, UI_SHADER_HANDLE, "ui.wgsl", shader::from_wgsl);
     load_internal_asset!(

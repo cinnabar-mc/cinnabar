@@ -39,6 +39,12 @@ pub fn local_world_state(menu: &MenuRuntime) -> (bool, bool) {
     (menu.play.local_world_active, menu.play.local_world_joined)
 }
 
+/// Plays the local world `id`, or none, without opening one.
+pub fn set_playing_local_world(menu: &mut MenuRuntime, id: Option<&str>) {
+    menu.play.local_world_active = id.is_some();
+    menu.worlds.local_ui.world_id = id.map(str::to_owned);
+}
+
 /// Rebinds a physical control in an isolated input fixture.
 pub fn remap_control(
     menu: &mut MenuRuntime,

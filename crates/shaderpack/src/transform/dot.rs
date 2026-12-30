@@ -7,10 +7,11 @@
 //! last-bit difference into an unrelated value, so pack noise (BSL's waving foliage) came out
 //! as a different pattern. Calls in function bodies therefore go through `iris_dot` helpers
 //! spelled with explicit `fma`. Constant expressions keep the built-in: naga folds those
-//! itself and cannot call functions there. Backends that need software rounding also replace
-//! the initial product, preserving subnormal values and signed zero without float64. Their
-//! helpers accumulate in a loop, so each call inlines the software step once rather than once
-//! per component: backend compilers inline every call, and DXC spent minutes on the copies.
+//! itself and cannot call functions there. On DX12 `fma` becomes `mad`, which a GPU's driver may
+//! leave unfused. CPU adapters need software rounding, which also replaces the initial product,
+//! preserving subnormal values and signed zero without float64. Their helpers accumulate in a
+//! loop, so each call inlines the software step once rather than once per component: backend
+//! compilers inline every call, and DXC spent minutes on the copies.
 
 use crate::token::{Tok, id, lex};
 

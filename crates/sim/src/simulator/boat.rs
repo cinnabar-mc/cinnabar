@@ -245,12 +245,8 @@ pub fn tick_boat(
     paddle_power: impl Into<Option<[f32; 2]>>,
     buoyancy: BoatBuoyancy,
 ) -> Result<BoatTick, WorldQueryError> {
-    let [x, _, z] = previous.position;
-    world.ensure_movement_origin(Vec3::new(
-        f64::from(x),
-        f64::from(previous.feet_y()),
-        f64::from(z),
-    ))?;
+    let [x, y, z] = previous.position.map(f64::from);
+    world.ensure_movement_origin(Vec3::new(x, y, z))?;
     let mut state = *previous;
     let current = world.liquid_current(state.collision_box())?;
     if let Some(current) = &current {

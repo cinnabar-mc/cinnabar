@@ -156,7 +156,7 @@ closes_when = "Windows, macOS and Linux pass with a matching NetherNet server."
 id = "platform-unastar-provisioning"
 kind = "unverified"
 paths = ["assets/unastar-source.json", "crates/launcher-host/src/local_worlds/unastar_provision.rs"]
-summary = "Rust BDS needs desktop acceptance of consent, cancellation, data loading, protocol-matched updates, startup cache use and offline fallback with published releases."
+summary = "Rust BDS needs desktop acceptance of consent, cancellation, data loading, protocol-matched updates and their chat notice, startup cache use and offline fallback with published releases."
 closes_when = "A pinned release opens a new world, upgrades and reopens it offline on Windows, macOS and Linux."
 
 [[gap]]

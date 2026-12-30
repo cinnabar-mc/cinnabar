@@ -210,6 +210,57 @@ fn walkers(
 }
 
 #[test]
+fn installed_armored_sprinter_holds_a_nearby_pose_without_replaying_molang() {
+    use protocol_ids::{ActorDataKey, ActorFlag};
+
+    let Some(assets) = crate::test_support::installed_entity_assets("paced armored player") else {
+        return;
+    };
+    let (mut store, mut actors) = walkers(assets, &[1]);
+    for _ in 0..3 {
+        let actor = actors.get_mut(&1).unwrap();
+        actor.previous_position = actor.position;
+        actor.position[0] += 0.25;
+        actor.metadata.insert(
+            ActorDataKey::Flags.wire_value(),
+            ActorMetadataValue::Flags(1 << ActorFlag::Sprinting.wire_value()),
+        );
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            let mut context = ActorTickContext {
+                main_hand: Some("minecraft:diamond_sword".into()),
+                ..Default::default()
+            };
+            context.armor[1] = Some(crate::WornArmor {
+                item: "minecraft:diamond_chestplate".into(),
+                fact: Default::default(),
+                dye_rgb: None,
+            });
+            context
+        });
+    }
+    // Beside the player and looking past it, so only distance sets the tier.
+    let camera = [actors[&1].position[0] - 4.0, 0.0, 0.0];
+    let actors = Snapshots(&actors, 1);
+    let sample = |index, alpha| {
+        let mut frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], camera, alpha);
+        frame.set_animation_lod(AnimationLod::at_fps(index, 1, 1_200));
+        frame.sample_remote_players(&[1]);
+        assert_eq!(frame.animation_work().high, 1);
+        frame
+    };
+    let first = sample(0, 0.1);
+    assert!(first.remaining_ops() < MAX_MOLANG_OPS_PER_RENDER_FRAME);
+    let held = sample(1, 0.12);
+    assert_eq!(held.animation_work().held, 1);
+    assert_eq!(held.remaining_ops(), MAX_MOLANG_OPS_PER_RENDER_FRAME);
+    assert!(std::ptr::eq(
+        &**first.sampled_layers(1).unwrap(),
+        &**held.sampled_layers(1).unwrap()
+    ));
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+#[test]
 fn installed_walking_player_reuses_the_exact_native_pose_without_a_revision() {
     let Some(assets) = crate::test_support::installed_entity_assets("retained player pose") else {
         return;

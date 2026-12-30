@@ -71,7 +71,7 @@ impl UiPresentationRuntime {
         self.screens.emote.set_input_mode(mode);
     }
 
-    /// Which slots the wheel last painted shows, and where.
+    /// Which slots the current packs' wheel shows, and where.
     pub fn emote_wheel_layout(&self) -> WheelLayout {
         self.screens.emote.wheel_layout()
     }
