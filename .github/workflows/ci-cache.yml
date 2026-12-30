@@ -127,7 +127,7 @@ jobs:
           # What ci.yml's preflight job runs.
           - lane: preflight-ci
             builds: |
-              -p devtool
+              -p devtool --no-default-features
               -p architecture
           # What ci.yml's Go tests run.
           - lane: go-fixtures-ci
