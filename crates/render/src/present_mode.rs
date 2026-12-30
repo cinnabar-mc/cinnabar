@@ -43,10 +43,8 @@ pub enum PresentModePreference {
     Auto = 0,
     /// VSync on, pinned by a launch flag or evidence run.
     Vsync = 1,
-    /// VSync off: Immediate first.
+    /// VSync off: the platform's best uncapped mode.
     NoVsync = 2,
-    /// VSync off without tearing: Mailbox first.
-    TearFree = 3,
 }
 
 impl PresentModePreference {
@@ -54,7 +52,6 @@ impl PresentModePreference {
         match value {
             1 => Self::Vsync,
             2 => Self::NoVsync,
-            3 => Self::TearFree,
             _ => Self::Auto,
         }
     }
@@ -64,7 +61,6 @@ impl PresentModePreference {
         match self {
             Self::Auto | Self::Vsync => PresentationIntent::Synchronized,
             Self::NoVsync => PresentationIntent::LowLatency,
-            Self::TearFree => PresentationIntent::TearFree,
         }
     }
 }

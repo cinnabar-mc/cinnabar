@@ -680,6 +680,24 @@ fn vsync_defaults_and_saved_toggle_values_survive_loading() {
     }
 }
 
+/// Clamping to the last choice would turn a saved Off (no tearing) into On.
+#[test]
+fn a_saved_no_tearing_choice_becomes_an_ordinary_off() {
+    use render_api::VsyncMode;
+    let load = |value: i32| {
+        let bytes = serde_json::to_vec(&serde_json::json!({"values":{"vsync": value}})).unwrap();
+        SettingsOptions::decode(&bytes).unwrap()
+    };
+    let migrated = load(2);
+    assert_eq!(migrated, load(VsyncMode::Off as i32));
+    assert_eq!(migrated.user_settings().video.vsync, VsyncMode::Off);
+    // Off counts as modified only where the default is On.
+    assert_eq!(
+        migrated.modified(SettingId::Vsync),
+        VsyncMode::DEFAULT.enabled()
+    );
+}
+
 #[test]
 fn motion_blur_defaults_off_persists_every_preset_and_resets_with_video() {
     let mut settings = SettingsOptions::default();

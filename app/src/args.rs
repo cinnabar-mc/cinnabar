@@ -34,7 +34,7 @@ Options:
   --auto-fly                   Developer/acceptance builds: fly the camera automatically
   --freecam                    Developer/acceptance builds: use non-authoritative free-camera movement
   --vsync                      Force FIFO presentation and disable driver workarounds
-  --no-vsync                   Allow tearing and disable display-rate synchronization
+  --no-vsync                   Disable display-rate synchronization; may tear
   --frame-cap <FPS>            Cap acceptance updates to 1-1000 FPS
   --render-mode <MODE>         vanilla or shaderpack; CINNABAR_RENDER_MODE is the fallback
   --shader-pack <PATH>         Draw this Java shader pack (zip or folder) for the session only

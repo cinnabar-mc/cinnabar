@@ -658,6 +658,21 @@ fn directx_names_find_the_graphics_api_only_where_directx_is_offered() {
     }
 }
 
+/// iOS presents only through FIFO, so a VSync row there would do nothing.
+#[test]
+fn vsync_is_found_everywhere_but_ios() {
+    let mut view = settings_view("video_forced_index");
+    for (platform, offered) in [(Platform::Android, true), (Platform::Ios, false)] {
+        std::sync::Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        assert_eq!(
+            located(&mut view, "vsync")
+                .contains(&(SettingPanel::VideoPerformance, SettingId::Vsync)),
+            offered,
+            "{platform:?}"
+        );
+    }
+}
+
 #[test]
 fn panel_headings_find_their_settings() {
     let mut view = settings_view("accessibility_forced_index");

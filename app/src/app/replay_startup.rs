@@ -134,20 +134,22 @@ fn presentation(args: &ClientArgs, saved: VsyncMode) -> (PresentMode, NonZeroU32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use VsyncMode::{Off, OffNoTearing, On};
+    use VsyncMode::{Off, On};
 
-    /// The no-tearing choice must not collapse into Off, which tears.
+    /// Bevy falls back from Mailbox to Immediate, and from AutoNoVsync to Mailbox.
     #[test]
     fn replays_follow_the_saved_vsync_choice_unless_a_launch_flag_overrides_it() {
+        let uncapped = if cfg!(target_os = "macos") {
+            PresentMode::Mailbox
+        } else {
+            PresentMode::AutoNoVsync
+        };
         for (saved, force_vsync, no_vsync, mode, vsync) in [
             (On, false, false, PresentMode::Fifo, true),
-            (Off, false, false, PresentMode::AutoNoVsync, false),
-            (OffNoTearing, false, false, PresentMode::Mailbox, false),
+            (Off, false, false, uncapped, false),
             (Off, true, false, PresentMode::Fifo, true),
-            (OffNoTearing, true, false, PresentMode::Fifo, true),
-            (On, false, true, PresentMode::AutoNoVsync, false),
-            (OffNoTearing, false, true, PresentMode::AutoNoVsync, false),
-            (On, true, true, PresentMode::AutoNoVsync, false),
+            (On, false, true, uncapped, false),
+            (On, true, true, uncapped, false),
         ] {
             let args = ClientArgs {
                 force_vsync,
