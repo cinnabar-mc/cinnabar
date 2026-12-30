@@ -75,6 +75,7 @@ fn matches(terms: &[String], text: &str) -> bool {
 /// Other words players search for; DirectX names count only where the platform offers it.
 fn aliases(id: SettingId, platform: Platform) -> &'static str {
     match id {
+        SettingId::GyroActivation => "gyro aim motion calibrate ratchet tilt",
         SettingId::MaxFramerate => "fps frame rate cap limit lag",
         SettingId::RenderDistance => "lag chunks view distance",
         SettingId::RenderResolution => "lag resolution scaling",

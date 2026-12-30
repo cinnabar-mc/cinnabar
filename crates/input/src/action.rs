@@ -45,6 +45,7 @@ pub enum Action {
     PickItem,
     FlyUpSlow,
     FlyDownSlow,
+    GyroPause,
 }
 
 impl Action {
@@ -92,6 +93,7 @@ impl Action {
             Self::PickItem => "pick-item",
             Self::FlyUpSlow => "fly-up-slow",
             Self::FlyDownSlow => "fly-down-slow",
+            Self::GyroPause => "gyro-pause",
         }
     }
 
@@ -102,7 +104,7 @@ impl Action {
             .find(|action| action.binding_name() == name)
     }
 
-    pub const COUNT: usize = 41;
+    pub const COUNT: usize = 42;
 
     pub(crate) const ALL: [Self; Self::COUNT] = [
         Self::MoveForward,
@@ -146,6 +148,7 @@ impl Action {
         Self::PickItem,
         Self::FlyUpSlow,
         Self::FlyDownSlow,
+        Self::GyroPause,
     ];
 
     pub(crate) const fn is_ui_preview(self) -> bool {

@@ -7,6 +7,7 @@ mod camera;
 mod cape;
 mod capture;
 pub(crate) mod cursor_isolation;
+mod gyro;
 mod input;
 mod inventory;
 #[cfg(target_os = "macos")]
@@ -147,6 +148,12 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
                 auth_cache,
             } => connect(world, address, auth_cache),
             Command::Disconnect => disconnect(world),
+            Command::GyroSample {
+                gyro_rad_s,
+                gravity,
+                dt_s,
+                rotation,
+            } => gyro::inject(world, gyro_rad_s, gravity, dt_s, rotation),
             Command::Input(command) => input::apply(world, &command),
             Command::LookAt(command) => input::look_at(world, &command),
             Command::ImportSkin { path } => {

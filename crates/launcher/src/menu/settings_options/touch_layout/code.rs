@@ -5,7 +5,7 @@ use crate::menu::settings_options::touch_control_mode::TOUCH_CONTROL_MODES;
 use ui::mod_touch::TOUCH_CONTROL_SCALE;
 
 // Version 1 reserves these bit positions for the lifetime of the code.
-const CONTROLS: [&str; 10] = [
+const CONTROLS: [&str; 11] = [
     "joystick",
     "dpad",
     "jump",
@@ -16,7 +16,24 @@ const CONTROLS: [&str; 10] = [
     "menu",
     "chat",
     "utilities",
+    "gyro_pause",
 ];
+// The first ten placements precede the two mode bits. Later controls follow both.
+const MODE_SHIFT: usize = 10;
+const MODE_BITS: usize = 2;
+const MODE_MASK: u16 = ((1 << MODE_BITS) - 1) << MODE_SHIFT;
+const _: () = assert!(TOUCH_CONTROL_MODES.len() <= 1 << MODE_BITS);
+const _: () = assert!(CONTROLS.len() + MODE_BITS <= u16::BITS as usize);
+
+/// Keeps the original v1 mode and placement bits stable as new controls are appended.
+fn control_bit(index: usize) -> u16 {
+    1 << if index < MODE_SHIFT {
+        index
+    } else {
+        index + MODE_BITS
+    }
+}
+
 const VERSION: u8 = 1;
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const HEADER: usize = 3;
@@ -43,11 +60,11 @@ impl TouchSetup {
     /// Encodes built-in control placements and mode as a compact, case-insensitive offline code.
     pub fn share_code(&self) -> String {
         let mut bytes = vec![VERSION, 0, 0];
-        let mut flags = u16::from(self.mode) << CONTROLS.len();
+        let mut flags = u16::from(self.mode) << MODE_SHIFT;
         let [min, max] = TOUCH_CONTROL_SCALE;
         for (index, name) in CONTROLS.into_iter().enumerate() {
             if let Some(position) = self.layout.position(name) {
-                flags |= 1 << index;
+                flags |= control_bit(index);
                 bytes.extend(position.map(unit_byte));
                 bytes.push(unit_byte((self.layout.scale(name) - min) / (max - min)));
             }
@@ -117,9 +134,10 @@ impl TouchSetup {
             return Err(Version);
         }
         let flags = u16::from_le_bytes([body[1], body[2]]);
-        let mode = flags >> CONTROLS.len();
-        let mask = flags & ((1 << CONTROLS.len()) - 1);
+        let mode = (flags & MODE_MASK) >> MODE_SHIFT;
+        let mask = flags & !MODE_MASK;
         if usize::from(mode) >= TOUCH_CONTROL_MODES.len()
+            || u32::from(flags) >= 1 << (CONTROLS.len() + MODE_BITS)
             || body.len() != HEADER + RECORD * mask.count_ones() as usize
         {
             return Err(Invalid);
@@ -129,7 +147,7 @@ impl TouchSetup {
         let (records, _) = body[HEADER..].as_chunks::<RECORD>();
         let mut records = records.iter();
         for (index, name) in CONTROLS.into_iter().enumerate() {
-            if mask & (1 << index) != 0 {
+            if mask & control_bit(index) != 0 {
                 let &[x, y, scale] = records.next().expect("validated placement count");
                 let position = [x, y].map(|v| f32::from(v) / 255.);
                 let scale = if scale == unit_byte((1. - min) / (max - min)) {
@@ -164,6 +182,25 @@ fn checksum(bytes: &[u8]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_crosshair_code_keeps_its_mode_and_gains_an_optional_ratchet() {
+        // Version 1, Jump at bottom left and Utilities at top right, both at factory scale.
+        let legacy = "0420M-07Z6F-ZG0CV-Y";
+        let mut setup = TouchSetup::from_share_code(legacy).unwrap();
+        assert_eq!(
+            setup.control_mode(),
+            semantic_input::TouchControlMode::Crosshair
+        );
+        assert_eq!(setup.layout.position("jump"), Some([0., 1.]));
+        assert_eq!(setup.layout.position("utilities"), Some([1., 0.]));
+        assert_eq!(setup.layout.position("gyro_pause"), None);
+        assert_eq!(setup.share_code(), legacy);
+        setup.layout.set_scaled("gyro_pause", [1., 1.], 2.);
+        let encoded = setup.share_code();
+        assert_ne!(encoded, legacy);
+        assert_eq!(TouchSetup::from_share_code(&encoded).unwrap(), setup);
+    }
 
     #[test]
     fn portable_codes_round_trip_every_control_and_leave_mod_data_out() {

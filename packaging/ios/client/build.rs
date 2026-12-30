@@ -32,6 +32,7 @@ fn main() {
     println!("cargo:rustc-link-lib=static={name}");
     // The Go runtime's TLS roots and DNS resolver.
     println!("cargo:rustc-link-lib=framework=CoreFoundation");
+    println!("cargo:rustc-link-lib=framework=CoreMotion");
     println!("cargo:rustc-link-lib=framework=Security");
     println!("cargo:rustc-link-lib=resolv");
 }

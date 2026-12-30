@@ -100,6 +100,51 @@ fn server_input_locks_allow_freelook_focus_loss_cleanup() {
     assert_locked_freelook_cleanup(true);
 }
 
+/// Gyro degrees reach the same actor rotation, scope damping and server camera lock as mouse look.
+#[test]
+fn gyro_turn_respects_scope_and_camera_lock() {
+    let mut app = App::new();
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(7));
+    player.facts.apply_input_locks(
+        7,
+        ClientInputLocks::from_bits(ClientInputLock::Camera as u32),
+    );
+    app.insert_resource(player)
+        .insert_resource(LocalViewPose::new(Vec3::Y, Quat::IDENTITY))
+        .insert_resource(AutoFly::new(false))
+        .insert_resource(client_state::GyroTurn([10., -5.]))
+        .insert_resource(client_state::GameplayScreenControls {
+            spyglass_mouse_damping: 0.5,
+            ..Default::default()
+        })
+        .insert_resource(fov::CameraFovInputs {
+            spyglass_scoping: true,
+            ..Default::default()
+        })
+        .init_resource::<SemanticInputSnapshot>()
+        .init_resource::<CameraSettingsAuthority>()
+        .init_resource::<Time>()
+        .init_resource::<look::LookSmoother>()
+        .add_systems(Update, update_look);
+    app.update();
+    assert_eq!(
+        app.world().resource::<LocalViewPose>().rotation(),
+        Quat::IDENTITY
+    );
+    app.world_mut()
+        .resource_mut::<client_state::PlayerRuntime>()
+        .facts
+        .apply_input_locks(7, ClientInputLocks::default());
+    app.update();
+    let (yaw, pitch, _) = app
+        .world()
+        .resource::<LocalViewPose>()
+        .rotation()
+        .to_euler(EulerRot::YXZ);
+    assert!((yaw.to_degrees() + 1.).abs() < 1e-4);
+    assert!((pitch.to_degrees() - 0.5).abs() < 1e-4);
+}
+
 /// Exercises a physical look source while locked and after its permission is restored.
 fn assert_look_locks(mut router: SemanticInputRouter, mut device: impl FnMut(u64) -> DeviceFrame) {
     let mut app = App::new();

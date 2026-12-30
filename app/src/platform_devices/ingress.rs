@@ -1,6 +1,7 @@
 //! Process-wide queues the platform edge (Android JNI callbacks) fills from its own threads and
 //! the game loop drains each frame, plus the OS pointer-capture driver.
 
+use semantic_input::{DisplayOrientation, GyroSample};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -249,6 +250,74 @@ pub fn set_platform_physical_devices(mice: u32, keyboards: u32) {
 pub fn platform_physical_devices() -> (u32, u32) {
     let packed = PLATFORM_PHYSICAL_DEVICES.load(Ordering::Acquire);
     ((packed >> 32) as u32, (packed & 0xFFFF_FFFF) as u32)
+}
+
+static GYRO_AVAILABLE: AtomicBool = AtomicBool::new(false);
+static GYRO_ACTIVE: AtomicBool = AtomicBool::new(false);
+static GYRO_DRIVER: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Installs the platform wakeup for demand transitions. No polling is needed while off.
+pub fn set_gyro_driver(driver: fn()) {
+    let _ = GYRO_DRIVER.set(driver);
+}
+
+static GYRO_SAMPLES: Mutex<std::collections::VecDeque<GyroSample>> =
+    Mutex::new(std::collections::VecDeque::new());
+const MAX_GYRO_SAMPLES: usize = 256;
+
+/// Records device capability independently of whether the sensor is currently powered.
+pub fn set_platform_gyro_available(value: bool) {
+    GYRO_AVAILABLE.store(value, Ordering::Release);
+}
+/// Whether the native shell found a rate sensor.
+pub fn platform_gyro_available() -> bool {
+    GYRO_AVAILABLE.load(Ordering::Acquire)
+}
+/// Publishes demand to the foreground platform driver.
+pub fn set_platform_gyro_active(value: bool) {
+    if GYRO_ACTIVE.swap(value, Ordering::AcqRel) != value
+        && let Some(driver) = GYRO_DRIVER.get()
+    {
+        driver();
+    }
+}
+/// Whether the foreground driver should sample motion.
+pub fn platform_gyro_active() -> bool {
+    GYRO_ACTIVE.load(Ordering::Acquire)
+}
+/// Converts a native display quarter-turn and sensor fields into one portable sample.
+pub fn push_platform_gyro_reading(
+    gyro_rad_s: [f32; 3],
+    gravity: Option<[f32; 3]>,
+    dt_s: f32,
+    rotation: i32,
+) {
+    if let Some(orientation) = DisplayOrientation::from_rotation(rotation) {
+        push_platform_gyro_sample(GyroSample {
+            gyro_rad_s,
+            gravity,
+            dt_s,
+            orientation,
+        });
+    }
+}
+/// Keeps the newest motion when a platform callback outruns the frame loop.
+pub fn push_platform_gyro_sample(sample: GyroSample) {
+    if sample.valid()
+        && let Ok(mut queue) = GYRO_SAMPLES.lock()
+    {
+        if queue.len() == MAX_GYRO_SAMPLES {
+            queue.pop_front();
+        }
+        queue.push_back(sample);
+    }
+}
+/// Transfers the current batch in order, releasing the lock before filtering.
+pub fn drain_platform_gyro_samples(out: &mut Vec<GyroSample>) {
+    out.clear();
+    if let Ok(mut queue) = GYRO_SAMPLES.lock() {
+        out.extend(queue.drain(..));
+    }
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ use semantic_input::{
     ReleaseReason, RouterError, SemanticInputRouter, TouchContact,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod gyro;
 pub(crate) mod physical;
 pub(crate) use physical::{
     PendingDeviceFrame, SemanticRouteState, collect_raw_input,

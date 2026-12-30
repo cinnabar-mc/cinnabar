@@ -26,6 +26,20 @@ fn parse(value: serde_json::Value) -> Result<Command, String> {
 }
 
 #[test]
+fn gyro_samples_parse_from_the_loopback_protocol() {
+    assert_eq!(
+        parse(json!({"cmd":"gyro_sample","gyro_rad_s":[0,1,0],"dt_s":0.01})).unwrap(),
+        Command::GyroSample {
+            gyro_rad_s: [0., 1., 0.],
+            gravity: None,
+            dt_s: 0.01,
+            rotation: 0
+        }
+    );
+    assert!(parse(json!({"cmd":"gyro_sample","gyro_rad_s":[0,1],"dt_s":0.01})).is_err());
+}
+
+#[test]
 fn commands_parse_from_their_wire_form() {
     assert_eq!(
         parse(json!({ "cmd": "connect", "address": "127.0.0.1:19132" })).unwrap(),

@@ -3,6 +3,10 @@ package @APPLICATION_ID@;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.graphics.Rect;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -122,6 +126,7 @@ public final class CinnabarActivity extends NativeActivity {
         startupGeneration++;
         startupActive = true;
         super.onResume();
+        motion.resume();
         immersiveMode.restore();
         notifyDeviceStateChanged();
     }
@@ -162,6 +167,7 @@ public final class CinnabarActivity extends NativeActivity {
     }
 
     @Override protected void onPause() {
+        motion.pause();
         startupActive = false;
         startupGeneration++;
         clearHeldMouseButtons();
@@ -281,6 +287,7 @@ public final class CinnabarActivity extends NativeActivity {
     }
 
     @Override protected void onDestroy() {
+        motion.pause();
         if (inputDeviceListener != null) {
             final InputManager im = (InputManager) getSystemService(INPUT_SERVICE);
             if (im != null) im.unregisterInputDeviceListener(inputDeviceListener);
@@ -458,6 +465,105 @@ public final class CinnabarActivity extends NativeActivity {
         }
     }
 
+    private final Motion motion = new Motion();
+
+    /** Called once per demand transition by the native game loop. */
+    public void refreshGyro() {
+        runOnUiThread(motion::refresh);
+    }
+
+    /** The activity thread owns registration and timestamps for each foreground interval. */
+    private final class Motion implements SensorEventListener {
+        private SensorManager manager;
+        private Sensor gyro, gravity;
+        private boolean resumed, listening, hasGravity;
+        private float gx, gy, gz;
+        private long lastTime;
+
+        void resume() {
+            manager = (SensorManager) getSystemService(SENSOR_SERVICE);
+            if (manager == null) return;
+            gyro = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            if (gyro == null) gyro = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED);
+            gravity = manager.getDefaultSensor(Sensor.TYPE_GRAVITY);
+            if (gravity == null) gravity = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            resumed = true;
+            try {
+                nativeSetGyroAvailable(gyro != null);
+                refresh();
+            } catch (UnsatisfiedLinkError ignored) {
+                pause();
+            }
+        }
+
+        void pause() {
+            resumed = false;
+            stop();
+        }
+
+        private void stop() {
+            if (listening) manager.unregisterListener(this);
+            listening = hasGravity = false;
+            gx = gy = gz = 0f;
+            lastTime = 0;
+        }
+
+        void refresh() {
+            try {
+                if (!resumed || gyro == null || !nativeIsGyroActive()) {
+                    stop();
+                } else if (!listening) {
+                    listening = manager.registerListener(this, gyro, SensorManager.SENSOR_DELAY_FASTEST);
+                    if (listening && gravity != null) {
+                        manager.registerListener(this, gravity, SensorManager.SENSOR_DELAY_FASTEST);
+                    }
+                    nativeSetGyroAvailable(listening);
+                }
+            } catch (SecurityException | UnsatisfiedLinkError ignored) {
+                stop();
+                try { nativeSetGyroAvailable(false); } catch (UnsatisfiedLinkError unavailable) {}
+            }
+        }
+
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+        @Override public void onSensorChanged(SensorEvent event) {
+            if (!listening) return;
+            if (event.sensor == gravity) {
+                float x = event.values[0], y = event.values[1], z = event.values[2];
+                if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) return;
+                // Low-pass accelerometer readings when no fused gravity sensor exists.
+                float blend = hasGravity && gravity.getType() == Sensor.TYPE_ACCELEROMETER ? 0.08f : 1f;
+                gx += blend * (x - gx);
+                gy += blend * (y - gy);
+                gz += blend * (z - gz);
+                hasGravity = true;
+                return;
+            }
+            if (event.sensor != gyro) return;
+            long previous = lastTime;
+            lastTime = event.timestamp;
+            if (previous == 0 || lastTime <= previous) return;
+            try {
+                if (!nativeIsGyroActive()) {
+                    stop();
+                    return;
+                }
+                Display display = getWindow().getDecorView().getDisplay();
+                if (display != null) {
+                    nativeOnGyroSample(event.values[0], event.values[1], event.values[2],
+                            hasGravity, gx, gy, gz, lastTime - previous, display.getRotation());
+                }
+            } catch (UnsatisfiedLinkError ignored) {
+                stop();
+            }
+        }
+    }
+
+    private static native void nativeSetGyroAvailable(boolean available);
+    private static native boolean nativeIsGyroActive();
+    private static native void nativeOnGyroSample(float rx, float ry, float rz, boolean hasGravity,
+            float gx, float gy, float gz, long dtNanos, int rotation);
     private static native void nativeOnDeviceStateChange(int physicalMice, int physicalKeyboards);
     private static native void nativeOnMouseMotion(float dx, float dy);
     private static native void nativeOnMouseButton(int buttonMask, boolean pressed, int metaState);

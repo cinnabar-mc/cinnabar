@@ -24,6 +24,14 @@ pub(crate) fn world_inventory_keys()
 
 pub(crate) fn configure_client_authority_systems(app: &mut App) {
     configure_emote_swing_cancellation(app);
+    app.init_resource::<crate::semantic_controls::gyro::GyroRuntime>()
+        .init_resource::<client_state::GyroTurn>()
+        .add_systems(
+            Update,
+            crate::semantic_controls::gyro::sample_gyro
+                .after(finalize_semantic_input_after_ui_authority)
+                .in_set(ClientFrameSet::SemanticFinalize),
+        );
     app.init_resource::<client_interaction::movement::LocomotionState>();
     app.init_resource::<crate::ui_runtime::touch_pointer::UiPointerSource>();
     app.init_resource::<crate::ui_runtime::touch_pointer::UiTouchStep>();

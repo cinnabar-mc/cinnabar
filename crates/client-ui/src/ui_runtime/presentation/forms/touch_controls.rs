@@ -32,6 +32,7 @@ const CONTROLS: &[(&str, u16)] = &[
     ("jump", touch::JUMP),
     ("sneak", touch::SNEAK),
     ("sprint", touch::SPRINT),
+    ("gyro_pause", touch::GYRO_PAUSE),
     ("attack", touch::ATTACK),
     ("use", touch::USE),
     ("menu", touch::MENU),
@@ -59,6 +60,7 @@ pub(in super::super) struct TouchControls {
     enabled: bool,
     opacity: TouchOpacityPercent,
     mode: TouchControlMode,
+    gyro_label: Option<&'static str>,
     utilities_open: bool,
     debug_toggle_pending: bool,
     editor: Option<mod_ui::HudEditor>,
@@ -362,11 +364,27 @@ impl UiPresentationRuntime {
         preview_safe_area: Option<ui::SafeArea>,
     ) -> Result<(), UiPresentationError> {
         let safe_area = preview_safe_area.unwrap_or(self.safe_area);
+        let settings = self.gameplay_settings();
+        let gyro_label = match settings
+            .value(launcher::menu::settings_options::SettingId::GyroActivation)
+        {
+            _ if settings.value(launcher::menu::settings_options::SettingId::GyroPause) == 0 => {
+                None
+            }
+            v if v == semantic_input::GyroActivation::Off as i32 => None,
+            v if v == semantic_input::GyroActivation::HoldButton as i32 => Some("Aim"),
+            _ => Some("Pause"),
+        };
         let state = if preview_safe_area.is_some() {
             &mut self.screens.touch_preview
         } else {
             &mut self.screens.touch
         };
+        if state.gyro_label != gyro_label {
+            state.gyro_label = gyro_label;
+            state.base_viewport = None;
+            state.editor_viewport = None;
+        }
         if !state.enabled && state.editor.is_none() {
             return Ok(());
         }
@@ -400,6 +418,11 @@ impl UiPresentationRuntime {
         }
         let mut data = DataSource::new();
         set_mode_bindings(&mut data, state.mode);
+        data.set_global("#touch_gyro_shown", Scalar::Bool(gyro_label.is_some()));
+        data.set_global(
+            "#touch_gyro_label",
+            Scalar::Text(gyro_label.unwrap_or_default().into()),
+        );
         if state.mode.uses_dpad() {
             set_dpad_bindings(&mut data, &state.contacts);
         }
@@ -476,6 +499,7 @@ impl UiPresentationRuntime {
                 base_data.set_global(editor::scale_binding(&name), Scalar::Num(1.));
             }
             set_mode_bindings(&mut base_data, state.mode);
+            base_data.set_global("#touch_gyro_shown", Scalar::Bool(gyro_label.is_some()));
             state.base = renderer.draw(ScreenArt::default(), &mut paint, |env, root| {
                 screen.render_with(
                     SCREEN,
@@ -772,6 +796,12 @@ mod tests {
         let mut presentation = crate::test_support::mini_engine_presentation();
         presentation.enable_touch_controls(true);
         presentation.toggle_touch_utilities();
+        let mut options = launcher::menu::settings_options::SettingsOptions::default();
+        options.set(
+            launcher::menu::settings_options::SettingId::GyroActivation.index(),
+            semantic_input::GyroActivation::AlwaysOn as i32,
+        );
+        presentation.set_chat_settings_snapshot((Arc::new(options), None));
         let mut actual = std::collections::BTreeSet::new();
         for mode in [
             TouchControlMode::Touch,

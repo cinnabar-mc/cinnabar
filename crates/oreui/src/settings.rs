@@ -5,6 +5,7 @@ mod button;
 mod callout;
 pub(super) mod controls;
 mod gui_scale;
+mod gyro;
 mod labels;
 mod layout;
 mod localization;
@@ -769,7 +770,8 @@ impl Content<'_, '_> {
                     ),
                     SettingId::Msaa => value.to_string(),
                     SettingId::ChatFontSize => format!("{}%", value * 10),
-                    _ => format!("{value}%"),
+                    _ => launcher::menu::settings_options::gyro::slider_label(id, value)
+                        .unwrap_or_else(|| format!("{value}%")),
                 };
                 let (title, shown) = if id == SettingId::ChatFontSize && title.contains("%s") {
                     (title.replace("%s", &shown), String::new())

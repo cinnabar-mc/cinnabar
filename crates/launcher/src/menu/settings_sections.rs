@@ -61,6 +61,7 @@ sections! {
     KeyboardAndMouse => "keyboard_and_mouse_forced_index", 14, Some("options.keyboardAndMouseSettings"), Some("menu.keyboardAndMouse.tab.title"), None;
     ControllerAndSwitch => "controller_and_switch_forced_index", 15, Some("options.controllerSettings"), Some("menu.controller.tab.title"), None;
     Touch => "touch_forced_index", 16, None, Some("menu.touch.tab.title"), None;
+    Gyro => "cinnabar_gyro_index", 51, Some("Gyro Aim"), Some("Gyro Aim"), Some(SettingsGroup::Controls);
     Video => "video_forced_index", 21, Some("options.videoTitle"), Some("menu.video.tab.title"), Some(SettingsGroup::Video);
     Shaders => "cinnabar_shaders_index", 46, Some("Shaders"), Some("Shaders"), None;
     Sound => "sound_forced_index", 23, Some("options.sounds.title"), Some("menu.audio.tab.title"), Some(SettingsGroup::Audio);

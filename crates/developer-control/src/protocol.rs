@@ -504,6 +504,15 @@ pub enum Command {
         auth_cache: Option<PathBuf>,
     },
     Disconnect,
+    /// Synthetic IMU sample in natural device axes. Rotation is clockwise display quarter-turns.
+    GyroSample {
+        gyro_rad_s: [f32; 3],
+        #[serde(default)]
+        gravity: Option<[f32; 3]>,
+        dt_s: f32,
+        #[serde(default)]
+        rotation: i32,
+    },
     Input(InputCommand),
     /// Aims at an actor id or world coordinate; the client resolves the Bedrock angles.
     LookAt(LookAt),

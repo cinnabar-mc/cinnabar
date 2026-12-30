@@ -12,6 +12,7 @@
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+  <key>NSMotionUsageDescription</key><string>Gyro Aim uses device motion to adjust your view and calibrate aiming.</string>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>MinimumOSVersion</key><string>@DEPLOYMENT_TARGET@</string>
   <key>DTPlatformName</key><string>iphoneos</string>

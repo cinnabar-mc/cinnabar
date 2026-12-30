@@ -16,6 +16,28 @@ use launcher::menu::settings_options::{
 use {crate::menu::MenuRuntime, client_state::RuntimeSettings};
 
 impl MenuRuntime {
+    /// Only a visible, unfiltered gyro page requests preview samples.
+    pub fn gyro_panel_open(&self) -> bool {
+        self.is_visible()
+            && self.screen() == launcher::menu::MenuScreen::Settings
+            && self.settings_section()
+                == Some(launcher::menu::settings_sections::SettingSection::Gyro)
+            && !self.settings_search_active()
+    }
+
+    /// Live measurements are transient and bypass the profile writer.
+    pub fn gyro_view(&mut self) -> &mut launcher::menu::settings_options::gyro::GyroView {
+        &mut self.preferences.settings.gyro
+    }
+
+    /// Use the normal settings handoff for calibration completion and reset.
+    pub fn save_gyro_bias(&mut self, bias: [f32; 3]) {
+        if Arc::make_mut(&mut self.preferences.settings_options).set_gyro_bias(bias) {
+            self.preferences.settings_dirty = true;
+            self.preferences.settings_apply = true;
+        }
+    }
+
     /// Refreshes untouched render distance from the selected device before settings publication.
     pub fn sync_render_distance_device(&mut self, device: ui::RenderDistanceDevice) {
         if Arc::make_mut(&mut self.preferences.settings_options).set_render_distance_device(device)

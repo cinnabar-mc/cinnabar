@@ -772,6 +772,9 @@ impl MenuRuntime {
             | MenuAction::SettingsResetKey(_)
             | MenuAction::SettingsMacroCommand(_)
             | MenuAction::SettingsResetChat
+            | MenuAction::GyroCalibrate
+            | MenuAction::GyroRecenter
+            | MenuAction::GyroReset
             | MenuAction::TouchLayout(_)
             | MenuAction::EditTouchControls) => self.activate_settings(action),
             MenuAction::Respawn => {

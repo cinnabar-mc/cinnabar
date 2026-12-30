@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui_runtime::presentation::forms::pack_harness;
+use launcher::menu::settings_options::touch_layout::TouchProfile;
 
 /// Paints both HUD and touch controls using the installed UI carrier.
 fn paint(
@@ -24,6 +25,134 @@ fn paint(
         .append_touch_controls(runtime, &mut nodes, &mut next, metrics, content)
         .unwrap();
     nodes
+}
+
+#[test]
+fn gyro_pause_hit_follows_activation_and_hud_visibility() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    let mut presentation = crate::test_support::mini_engine_presentation();
+    presentation.enable_touch_controls(true);
+    for (enabled, shown) in [(false, true), (true, true), (true, false)] {
+        let mut options = SettingsOptions::default();
+        options.set(SettingId::GyroActivation.index(), i32::from(enabled));
+        options.set(SettingId::GyroPause.index(), i32::from(shown));
+        presentation.set_chat_settings_snapshot((Arc::new(options), None));
+        presentation
+            .append_touch_controls(
+                &UiRuntime::new(1),
+                &mut Vec::new(),
+                &mut 0,
+                TextMetrics::for_viewport([854, 480], ui::DpiScale::new(1.).unwrap(), None),
+                [854., 480.],
+            )
+            .unwrap();
+        let frame = presentation.screens.touch.frame.as_ref().unwrap();
+        assert_eq!(
+            frame
+                .hits
+                .iter()
+                .any(|hit| control_id(hit.pressed.as_deref()) == Some(touch::GYRO_PAUSE)),
+            enabled && shown
+        );
+    }
+}
+
+const GYRO_VIEWPORTS: [[u32; 2]; 3] = [[1280, 720], [1920, 1080], [2400, 1080]];
+
+/// Enables every right-hand action alongside the ratchet.
+fn enable_ratchet(p: &mut UiPresentationRuntime, profile: TouchProfile) {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    let mut options = SettingsOptions::default();
+    options.switch_touch_profile(profile);
+    options.set(
+        SettingId::GyroActivation.index(),
+        semantic_input::GyroActivation::AlwaysOn as i32,
+    );
+    p.set_chat_settings_snapshot((Arc::new(options), None));
+    p.enable_touch_controls(true);
+    p.set_touch_control_mode(TouchControlMode::Crosshair);
+}
+
+/// Measures the same clipped, transformed rectangles used by gameplay input.
+fn button_bounds(p: &UiPresentationRuntime, window: [f32; 2], id: u16) -> TouchBounds {
+    let frame = p.screens.touch.frame.as_ref().unwrap();
+    let hit = frame
+        .hits
+        .iter()
+        .find(|hit| control_id(hit.pressed.as_deref()) == Some(id))
+        .unwrap();
+    region_bounds(frame, hit, window, id).unwrap().bounds
+}
+
+/// Two buttons must have a separating axis, even when both centers are reachable.
+fn separated(a: TouchBounds, b: TouchBounds) -> bool {
+    (0..2).any(|i| a.max[i] <= b.min[i] || b.max[i] <= a.min[i])
+}
+
+#[test]
+fn gyro_pause_clears_the_default_action_buttons() {
+    let mut p = crate::test_support::mini_engine_presentation();
+    for profile in TouchProfile::ALL {
+        enable_ratchet(&mut p, profile);
+        for size in GYRO_VIEWPORTS {
+            let window = size.map(|v| v as f32);
+            p.append_touch_controls(
+                &UiRuntime::new(1),
+                &mut Vec::new(),
+                &mut 0,
+                TextMetrics::for_viewport(size, ui::DpiScale::new(1.).unwrap(), None),
+                window,
+            )
+            .unwrap();
+            let pause = button_bounds(&p, window, touch::GYRO_PAUSE);
+            for id in [
+                touch::JUMP,
+                touch::SNEAK,
+                touch::SPRINT,
+                touch::ATTACK,
+                touch::USE,
+            ] {
+                let other = button_bounds(&p, window, id);
+                assert!(
+                    separated(pause, other),
+                    "{profile:?} {size:?} {id}: {pause:?} and {other:?}"
+                );
+            }
+            for id in [touch::JUMP, touch::GYRO_PAUSE] {
+                let b = button_bounds(&p, window, id);
+                let center = std::array::from_fn(|i| (b.min[i] + b.max[i]) / 2.);
+                assert_eq!(p.gameplay_touch_region(center, window).unwrap().hit_id, id);
+            }
+        }
+    }
+}
+
+#[test]
+fn gyro_pause_clears_the_painted_hotbar() {
+    let Some(mut p) = pack_harness::engine_presentation() else {
+        eprintln!("skipping gyro hotbar geometry: missing installed UI carrier (make assets)");
+        return;
+    };
+    enable_ratchet(&mut p, TouchProfile::Survival);
+    let mut player = player_state::PlayerState::new(1);
+    player.inventory.set_local_selected_slot(0);
+    let runtime = pack_harness::menu_runtime();
+    for size in GYRO_VIEWPORTS {
+        paint(&mut p, &player, &runtime, size);
+        let window = size.map(|v| v as f32);
+        let pause = button_bounds(&p, window, touch::GYRO_PAUSE);
+        let hud = p.screens.touch.hud.as_ref().unwrap();
+        let mut saw_slot = false;
+        for hit in hud.hits.iter() {
+            if let Some(action) = HudAction::of(hit)
+                && let Some(region) = region_bounds(hud, hit, window, hud_action_id(action))
+            {
+                saw_slot |= matches!(action, HudAction::SelectSlot(_));
+                assert!(separated(pause, region.bounds), "{size:?} {action:?}");
+            }
+        }
+        assert!(saw_slot, "{size:?}");
+    }
 }
 
 /// Utility buttons keep one centered row and use their painted bounds for input at both scales.

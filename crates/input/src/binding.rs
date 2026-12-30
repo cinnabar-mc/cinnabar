@@ -393,6 +393,7 @@ fn default_bindings() -> Vec<ActionBinding> {
         (Attack, touch::ATTACK, Gameplay),
         (Use, touch::USE, Gameplay),
         (CyclePerspective, touch::PERSPECTIVE, Gameplay),
+        (GyroPause, touch::GYRO_PAUSE, Gameplay),
         (Menu, touch::MENU, Gameplay),
         (Back, touch::BACK, UiFocused),
         (Hotbar1, touch::HOTBAR_1, Gameplay),

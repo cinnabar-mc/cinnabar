@@ -637,6 +637,14 @@ summary = "The raw, analogue and processed vectors match retail for a scripted s
 closes_when = "Per-device retail captures match."
 
 [[gap]]
+id = "movement-gyro-aim"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/gyro.rs", "app/src/semantic_controls/gyro.rs", "packaging/android/CinnabarActivity.java", "packaging/ios/client/src/motion.rs"]
+summary = "Gyro Aim still needs physical Android and iOS verification of orientation, calibration, foreground sensor lifetime, touch ratcheting and camera turns."
+closes_when = "Device captures verify both landscape orientations, suspension, stationary drift and scoped and unscoped input timing."
+
+[[gap]]
 id = "movement-controller-look"
 kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"

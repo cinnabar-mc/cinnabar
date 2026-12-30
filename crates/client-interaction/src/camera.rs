@@ -79,6 +79,7 @@ pub fn update_perspective(
 /// Borrows current owner facts and forwards them at the existing system boundary.
 #[allow(clippy::too_many_arguments)]
 pub fn update_look(
+    gyro: Option<Res<client_state::GyroTurn>>,
     player: Option<Res<client_state::PlayerRuntime>>,
     spyglass: (
         Option<Res<client_state::GameplayScreenControls>>,
@@ -94,6 +95,11 @@ pub fn update_look(
     server: Option<ResMut<ServerCameraView>>,
 ) {
     client_presentation::camera::update_look(
+        gyro.map_or(Vec2::ZERO, |turn| Vec2::from_array(turn.0)),
+        spyglass
+            .0
+            .as_ref()
+            .map_or(0., |controls| controls.spyglass_mouse_damping),
         (
             spyglass.0.as_ref().map_or(0.0, |controls| {
                 match input

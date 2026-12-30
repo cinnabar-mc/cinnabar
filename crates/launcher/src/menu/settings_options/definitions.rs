@@ -675,5 +675,64 @@ settings! {
         [(SettingPanel::Touch, 4)], [], None, None;
     RenderFog => "render_fog", toggle("options.renderFog", true),
         [(SettingPanel::VideoClouds, 5)], [SettingsGroup::Video], None, None;
+    GyroPreset => "gyro_preset", dropdown("Aim preset", super::gyro::PRESETS, 0),
+        [(SettingPanel::Gyro, 0)], [SettingsGroup::Controls], None, None;
+    GyroActivation => "gyro_activation", dropdown("Activation", super::gyro::ACTIVATION, 0),
+        [(SettingPanel::Gyro, 1)], [SettingsGroup::Controls], None, None;
+    GyroSpace => "gyro_space", dropdown("Space", super::gyro::SPACES, 0),
+        [(SettingPanel::Gyro, 2)], [SettingsGroup::Controls], None, None;
+    GyroSensitivity => "gyro_sensitivity", stepped_slider("Horizontal sensitivity (RWS)", 25, 1000, (semantic_input::GyroSettings::DEFAULT.sensitivity*100.) as i32, 5),
+        [(SettingPanel::Gyro, 3)], [SettingsGroup::Controls], None, None;
+    GyroVertical => "gyro_vertical", slider("Vertical scale", 25, 150, (semantic_input::GyroSettings::DEFAULT.vertical_scale*100.) as i32),
+        [(SettingPanel::Gyro, 4)], [SettingsGroup::Controls], None, None;
+    GyroInvertX => "gyro_invert_x", toggle("Invert X", false),
+        [(SettingPanel::Gyro, 5)], [SettingsGroup::Controls], None, None;
+    GyroInvertY => "gyro_invert_y", toggle("Invert Y", false),
+        [(SettingPanel::Gyro, 6)], [SettingsGroup::Controls], None, None;
+    GyroTightening => "gyro_tightening", slider("Steady hand tightening", 0, 50, (semantic_input::GyroSettings::DEFAULT.tightening_deg_s*10.) as i32),
+        [(SettingPanel::Gyro, 7)], [SettingsGroup::Controls], None, None;
+    GyroSmoothing => "gyro_smoothing", slider("Smoothing", 0, 40, semantic_input::GyroSettings::DEFAULT.smoothing_ms as i32),
+        [(SettingPanel::Gyro, 8)], [SettingsGroup::Controls], None, None;
+    GyroAcceleration => "gyro_acceleration", slider("Acceleration", 100, 300, (semantic_input::GyroSettings::DEFAULT.accel_max*100.) as i32),
+        [(SettingPanel::Gyro, 9)], [SettingsGroup::Controls], None, None;
+    GyroConflict => "gyro_conflict", dropdown("Touch look conflict", super::gyro::CONFLICT, 0),
+        [(SettingPanel::Gyro, 10)], [SettingsGroup::Controls], None, None;
+    GyroPause => "gyro_pause", toggle("Show touch pause / ratchet button", true),
+        [(SettingPanel::Gyro, 11)], [SettingsGroup::Controls], None, None;
 
+}
+
+impl super::SettingsOptions {
+    /// Saves a choice snapped to its declared range and returns whether the saved choice changed.
+    /// A choice equal to the current default is saved too, so it outlives a change of default.
+    pub fn set(&mut self, index: usize, value: i32) -> bool {
+        let changed = self.store_value(index, value);
+        changed | self.update_gyro_preset(index, changed)
+    }
+
+    /// Applies registry bounds without interpreting persisted rows as interactive edits.
+    pub(super) fn store_value(&mut self, index: usize, value: i32) -> bool {
+        let Some(definition) = SETTINGS_OPTIONS.get(index) else {
+            return false;
+        };
+        if matches!(definition.kind, SettingKind::Host) {
+            return false;
+        }
+        let value = value.clamp(definition.min, definition.max);
+        let value = definition.min + ((value - definition.min) / definition.step) * definition.step;
+        let value = if definition.id == SettingId::Msaa {
+            self.anti_aliasing_support
+                .counts()
+                .min_by_key(|samples| samples.abs_diff(value as u32))
+                .unwrap_or(1) as i32
+        } else {
+            value
+        };
+        let changed = self.values.insert(definition.name.to_owned(), value) != Some(value);
+        if definition.id == SettingId::GraphicsApi {
+            self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
+            return true;
+        }
+        changed
+    }
 }

@@ -102,7 +102,8 @@ fn display_value(
                 translate("options.renderDistanceFormat").replace("%s", &chunks.to_string())
             })
         }
-        _ => format!("{value}%"),
+        _ => launcher::menu::settings_options::gyro::slider_label(option.id, value)
+            .unwrap_or_else(|| format!("{value}%")),
     }
 }
 
