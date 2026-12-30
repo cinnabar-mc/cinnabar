@@ -74,7 +74,7 @@ impl BuildScratch {
 
     /// A catalog publication owns its pivots. A pose revision alone cannot prove identical bones.
     pub(super) fn reuses_pose(
-        &self,
+        &mut self,
         catalog: &GeometryCatalog,
         last: &ActorRigRenderFrame,
     ) -> bool {
@@ -89,8 +89,8 @@ impl BuildScratch {
                     && entry.route == submission.route
                     && entry.reset_generation == input.reset_generation
                     && last.rasters[instance.raster as usize] == submission.material.raster()
-                    && same_pose(&self.poses[i][0], &input.previous_bones)
-                    && same_pose(&self.poses[i][1], &input.current_bones)
+                    && same_pose(&mut self.poses[i][0], &input.previous_bones)
+                    && same_pose(&mut self.poses[i][1], &input.current_bones)
             })
     }
 
@@ -133,7 +133,15 @@ impl BuildScratch {
     }
 }
 
-/// Covers newly sampled but bit-identical endpoints as well as shared tick poses.
-fn same_pose(a: &Arc<[RenderBoneTransform]>, b: &Arc<[RenderBoneTransform]>) -> bool {
-    Arc::ptr_eq(a, b) || bytemuck::cast_slice::<_, u8>(a) == bytemuck::cast_slice::<_, u8>(b)
+/// Retains an equal resampled endpoint so subsequent frames need only a pointer check.
+fn same_pose(held: &mut Arc<[RenderBoneTransform]>, next: &Arc<[RenderBoneTransform]>) -> bool {
+    if Arc::ptr_eq(held, next) {
+        return true;
+    }
+    if bytemuck::cast_slice::<_, u8>(held.as_ref()) != bytemuck::cast_slice::<_, u8>(next.as_ref())
+    {
+        return false;
+    }
+    *held = Arc::clone(next);
+    true
 }

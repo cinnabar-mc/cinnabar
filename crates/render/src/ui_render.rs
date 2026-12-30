@@ -250,6 +250,8 @@ pub(crate) struct UiGpu {
     linear_sampler: Sampler,
     item_glint: item_glint::GpuItemGlint,
     pub(crate) batches: Arc<[UiRenderBatch]>,
+    /// Rebuilt after a batch, animation damage or page binding change.
+    screen: std::sync::OnceLock<Option<batches::ScreenPlan>>,
     accepted_revision: Option<u64>,
     /// The accepted revision draws glint, which animates without a new revision.
     animated: bool,

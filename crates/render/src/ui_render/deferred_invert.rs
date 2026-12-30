@@ -78,7 +78,7 @@ pub(super) struct PlanInputs<'a> {
 /// are rescaled, or a pipeline the composite would need is not compiled yet.
 pub(super) fn plan(
     plan: &segments::UiPassPlan,
-    batches: &[(usize, &UiRenderBatch, render_model::UiTextureLocation)],
+    batches: &[(usize, UiRenderBatch, render_model::UiTextureLocation)],
     inputs: &PlanInputs<'_>,
 ) -> Option<(usize, DeferredInvert)> {
     if !inputs.full_viewport || inputs.target.is_native() {
@@ -129,7 +129,7 @@ pub(super) fn plan(
     let invert = DeferredInvert {
         index,
         skip: inputs.skip.cloned(),
-        batch: *batch,
+        batch,
         location,
         main: inputs.invert,
         output,
@@ -146,8 +146,13 @@ fn separated_invert<T: std::borrow::Borrow<UiRenderBatch>, L>(
     residency: u64,
     slot: &DeferredInvertSlot,
 ) -> Option<usize> {
-    let position = leading_invert(plan, batches)?;
-    let layered = &batches[plan.segments.last()?.layered.clone()];
+    let [first, last] = plan.segments.as_slice() else {
+        return None;
+    };
+    let position = first
+        .inverted
+        .filter(|_| first.layered.is_empty() && last.present)?;
+    let layered = &batches[last.layered.clone()];
     let key = Separation {
         revision: input.revision,
         residency,
@@ -155,11 +160,12 @@ fn separated_invert<T: std::borrow::Borrow<UiRenderBatch>, L>(
         layered: layered.len(),
     };
     slot.separated(key, || {
-        disjoint(
-            input,
-            batches[position].1.borrow(),
-            layered.iter().map(|(_, batch, _)| batch.borrow()),
-        )
+        leading_invert(plan, batches).is_some()
+            && disjoint(
+                input,
+                batches[position].1.borrow(),
+                layered.iter().map(|(_, batch, _)| batch.borrow()),
+            )
     })
     .then_some(position)
 }

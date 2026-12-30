@@ -25,6 +25,42 @@ type SelectionViewComponents = (
     Option<&'static Msaa>,
 );
 
+/// Keeps a matching prefix in place and replaces only the first differing suffix.
+fn replace_order(target: &mut Vec<u32>, mut slots: impl Iterator<Item = u32>) -> bool {
+    for index in 0..target.len() {
+        let Some(slot) = slots.next() else {
+            target.truncate(index);
+            return true;
+        };
+        if target[index] != slot {
+            target.truncate(index);
+            target.push(slot);
+            target.extend(slots);
+            return true;
+        }
+    }
+    let len = target.len();
+    target.extend(slots);
+    target.len() != len
+}
+
+#[test]
+fn retained_raster_order_tracks_growth_changes_and_retired_suffixes() {
+    let mut order = Vec::new();
+    for (slots, dirty) in [
+        (&[3, 1][..], true),
+        (&[3, 1], false),
+        (&[3, 1, 5], true),
+        (&[3, 5, 1], true),
+        (&[3], true),
+        (&[], true),
+        (&[], false),
+    ] {
+        assert_eq!(replace_order(&mut order, slots.iter().copied()), dirty);
+        assert_eq!(order, slots);
+    }
+}
+
 impl GpuCullQueue<'_, '_> {
     /// The experiment keeps all colour streams in the ordinary CPU command order.
     pub(in crate::chunk) fn raster_enabled(&self) -> bool {
@@ -41,13 +77,13 @@ impl GpuCullQueue<'_, '_> {
     ) {
         if let Some(state) = self.state.as_deref_mut() {
             for (target, entities) in state.raster_orders.iter_mut().zip(orders) {
-                target.clear();
-                target.extend(entities.iter().filter_map(|entity| {
+                let slots = entities.iter().filter_map(|entity| {
                     allocations
                         .get(*entity)
                         .ok()
                         .map(|allocation| allocation.metadata_index)
-                }));
+                });
+                state.raster_orders_dirty |= replace_order(target, slots);
             }
         }
     }

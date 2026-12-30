@@ -588,6 +588,7 @@ pub(super) fn prepare_ui_bind_group(
             );
         });
     }
+    gpu.screen.take();
     // Disjoint field borrows let unchanged frames skip cloning the shared bindings.
     let UiGpu {
         viewport_buffer: viewport,

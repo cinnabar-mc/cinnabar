@@ -480,6 +480,16 @@ pub(super) fn actor_bind_group_layout() -> BindGroupLayoutDescriptor {
                 count: None,
             },
             BindGroupLayoutEntry {
+                binding: 15,
+                visibility: ShaderStages::VERTEX,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: BufferSize::new(size_of::<[f32; 2]>() as u64),
+                },
+                count: None,
+            },
+            BindGroupLayoutEntry {
                 binding: 5,
                 visibility: ShaderStages::VERTEX,
                 ty: BindingType::Buffer {

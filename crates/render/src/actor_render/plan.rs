@@ -57,18 +57,43 @@ impl Inputs {
     }
 }
 
-/// Appends adjacent byte-different records as one write. A shorter prefix needs no tail clear.
-pub(super) fn changed_runs(
+/// Restores every fraction when leaving the shared clock, including records the last
+/// publication reused without writing. An unused tail is overwritten on growth.
+pub(super) fn instance_writes(
+    out: &mut Vec<Range<usize>>,
+    old: &Arc<[ActorGpuInstance]>,
+    new: &Arc<[ActorGpuInstance]>,
+    reset: bool,
+    previous: Option<f32>,
+    tick: Option<f32>,
+) {
+    out.clear();
+    if reset || (previous.is_some() && tick.is_none()) {
+        out.push(0..new.len());
+    } else if !Arc::ptr_eq(old, new) {
+        changed_runs(out, old, new, tick.is_some());
+    }
+}
+
+/// Appends adjacent byte-different records as one write, ignoring only the overridden word.
+fn changed_runs(
     out: &mut Vec<Range<usize>>,
     old: &[ActorGpuInstance],
     new: &[ActorGpuInstance],
+    shared: bool,
 ) {
     let mut start = None;
     for (i, instance) in new.iter().enumerate() {
-        if old
-            .get(i)
-            .is_none_or(|prev| bytemuck::bytes_of(prev) != bytemuck::bytes_of(instance))
-        {
+        if old.get(i).is_none_or(|prev| {
+            let a = bytemuck::bytes_of(prev);
+            let b = bytemuck::bytes_of(instance);
+            if !shared {
+                return a != b;
+            }
+            const TICK: usize = std::mem::offset_of!(ActorGpuInstance, partial_tick);
+            const AFTER: usize = TICK + size_of::<f32>();
+            a[..TICK] != b[..TICK] || a[AFTER..] != b[AFTER..]
+        }) {
             start.get_or_insert(i);
         } else if let Some(first) = start.take() {
             out.push(first..i);
@@ -87,11 +112,11 @@ fn instance_writes_follow_changed_runs_and_ignore_retired_tail() {
         next[index].texture_layer = 1;
     }
     let mut writes = Vec::new();
-    changed_runs(&mut writes, &old, &next);
+    changed_runs(&mut writes, &old, &next, false);
     assert_eq!(writes, [1..3, 4..5]);
     writes.clear();
-    changed_runs(&mut writes, &old, &old[..3]);
+    changed_runs(&mut writes, &old, &old[..3], false);
     assert!(writes.is_empty());
-    changed_runs(&mut writes, &old[..3], &old);
+    changed_runs(&mut writes, &old[..3], &old, false);
     assert_eq!(writes.as_slice(), std::slice::from_ref(&(3..6)));
 }

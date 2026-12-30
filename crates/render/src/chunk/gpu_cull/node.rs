@@ -212,7 +212,7 @@ pub(crate) fn early_cull(
         return Ok(());
     };
     let encoder = render_context.command_encoder();
-    cull.clear_fixed_args(encoder);
+    cull.clear_before_cull(encoder);
     cull.kernels.encode_cull(
         encoder,
         &groups[0],

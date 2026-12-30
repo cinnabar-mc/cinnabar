@@ -121,6 +121,34 @@ fn retained_publication_plans_no_vertex_or_index_uploads() {
 }
 
 #[test]
+fn held_screen_reuses_passes_and_bindings_until_the_page_groups_change() {
+    let mut world = retained_world();
+    world.run_system_once(prepare_ui_bind_group).unwrap();
+    let gpu = world.resource::<UiGpu>();
+    let plan = batches::ScreenPlan::get(gpu).unwrap();
+    assert!(plan.complete);
+    assert_eq!(plan.passes.layer_count(), 1);
+    let binding = gpu.textures.page_binding(0).unwrap().id();
+    let arenas = (gpu.vertex_arena_id, gpu.index_arena_id);
+    world.run_system_once(prepare_ui_resources).unwrap();
+    world.run_system_once(prepare_ui_bind_group).unwrap();
+    let gpu = world.resource::<UiGpu>();
+    assert!(gpu.screen.get().is_some());
+    let before = test_alloc::thread_allocations();
+    let repeated = batches::ScreenPlan::get(gpu).unwrap();
+    assert_eq!(test_alloc::thread_allocations(), before);
+    assert_eq!(repeated.batches[0].1, gpu.batches[0]);
+    assert_eq!(gpu.textures.page_binding(0).unwrap().id(), binding);
+    assert_eq!((gpu.vertex_arena_id, gpu.index_arena_id), arenas);
+    world.resource_mut::<UiGpu>().textures.invalidate_bindings();
+    world.run_system_once(prepare_ui_bind_group).unwrap();
+    let gpu = world.resource::<UiGpu>();
+    assert!(gpu.screen.get().is_none());
+    assert!(batches::ScreenPlan::get(gpu).unwrap().complete);
+    assert_ne!(gpu.textures.page_binding(0).unwrap().id(), binding);
+}
+
+#[test]
 fn retained_groups_rebuild_after_model_storage_is_invalidated() {
     let mut world = retained_world();
     let group = |world: &World| {

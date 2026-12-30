@@ -227,6 +227,44 @@ fn production_builder_reuses_endpoints_while_instance_scalars_advance() {
 }
 
 #[test]
+fn tick_rollover_and_reset_keep_the_shared_clock_separate_from_endpoint_writes() {
+    let mut source = frame(&[(1, 2), (2, 3)]);
+    let mut cache = BoneResidency::default();
+    let mut gpu = [Vec::new(), Vec::new()];
+    let first = prepare(&mut cache, &source);
+    apply_and_compare(&cache, &first, &source, &mut gpu);
+    for tick in [0.5, 1.0, 0.0] {
+        for instance in Arc::make_mut(&mut source.instances) {
+            instance.partial_tick = tick;
+        }
+        if tick == 0.0 {
+            for entry in Arc::make_mut(&mut source.manifest) {
+                entry.completed_tick += 1;
+            }
+            source.previous_bones = source.current_bones.clone();
+            Arc::make_mut(&mut source.current_bones)[0][2][3] += 1.0;
+        }
+        let next = prepare(&mut cache, &source);
+        assert_eq!(next.shared_tick, Some(tick));
+        assert_eq!(
+            next.uploaded_bytes(),
+            if tick == 0.0 {
+                7 * ACTOR_BONE_MATRIX_BYTES
+            } else {
+                0
+            }
+        );
+        apply_and_compare(&cache, &next, &source, &mut gpu);
+    }
+    Arc::make_mut(&mut source.manifest)[1].reset_generation += 1;
+    Arc::make_mut(&mut source.instances)[1].partial_tick = 0.75;
+    let mixed = prepare(&mut cache, &source);
+    assert_eq!(mixed.shared_tick, None);
+    assert_eq!(mixed.uploaded_bytes(), 6 * ACTOR_BONE_MATRIX_BYTES);
+    apply_and_compare(&cache, &mixed, &source, &mut gpu);
+}
+
+#[test]
 fn stable_crowd_shares_projections_and_skips_each_unchanged_endpoint() {
     let mut source = frame(&(1..=150).map(|id| (id, 3)).collect::<Vec<_>>());
     let mut cache = BoneResidency::default();

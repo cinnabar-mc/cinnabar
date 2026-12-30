@@ -44,7 +44,13 @@ pub(crate) fn draw_ui_view(
     batches: &[UiRenderBatch],
 ) -> Result<(), BevyError> {
     // Screen-only UI, a static HUD's usual case, has nothing to project.
-    if !batches.iter().any(|batch| batch.world_projection != 0) {
+    let complete_view = std::ptr::eq(batches, gpu.batches.as_ref());
+    let projected = if complete_view {
+        super::super::composite::sparse::BatchUse::current(world).projected
+    } else {
+        batches.iter().any(|batch| batch.world_projection != 0)
+    };
+    if !projected {
         return Ok(());
     }
     let Some(pipeline_cache) = world.get_resource::<PipelineCache>() else {
@@ -57,7 +63,6 @@ pub(crate) fn draw_ui_view(
     ) else {
         return Ok(());
     };
-    let complete_view = std::ptr::eq(batches, gpu.batches.as_ref());
     let Some(batches) = resolved_batches(
         gpu.accepted_revision,
         batches,

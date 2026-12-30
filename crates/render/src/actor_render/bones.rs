@@ -118,6 +118,8 @@ pub(super) struct BoneResidency {
 
 /// Exact GPU instance/receipt projection and the endpoint ranges this preparation changed.
 pub(super) struct BoneFrame {
+    /// Shared only when each instance uses the same interpolation fraction.
+    pub shared_tick: Option<f32>,
     pub instances: Arc<[ActorGpuInstance]>,
     pub manifest: Arc<[ActorDrawManifestEntry]>,
     pub previous: render_model::FrameScratch<Range<usize>>,
@@ -284,6 +286,7 @@ impl BoneResidency {
         };
         self.scratch.finish_frame();
         Some(BoneFrame {
+            shared_tick: layout.shared_tick,
             instances,
             manifest,
             previous,
@@ -451,6 +454,7 @@ fn valid_instance(
 }
 
 struct Layout {
+    shared_tick: Option<f32>,
     stable: bool,
     direct: bool,
     routing: bool,
@@ -467,6 +471,7 @@ fn validate(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<Layout> {
         return None;
     }
     let mut layout = Layout {
+        shared_tick: Some(frame.instances[0].partial_tick),
         stable: slots.len() == frame.manifest.len(),
         direct: true,
         routing: false,
@@ -492,6 +497,9 @@ fn validate(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<Layout> {
             || entry.route == ActorRigRoute::NoDraw
         {
             return None;
+        }
+        if layout.shared_tick.map(f32::to_bits) != Some(instance.partial_tick.to_bits()) {
+            layout.shared_tick = None;
         }
         layout.routing |= super::dissolve::needs_routing(entry, instance);
         if layout.stable {

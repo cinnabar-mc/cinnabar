@@ -226,6 +226,9 @@ pub(crate) struct ActorGpu {
     artwork_identity: [u8; 32],
     artwork_current: bool,
     instance_buffer: Buffer,
+    clock_buffer: Buffer,
+    /// While set, resident instance fractions may be stale. Other words remain exact.
+    shared_tick: Option<f32>,
     previous_bone_buffer: Buffer,
     current_bone_buffer: Buffer,
     current_bone_offset: u64,
@@ -329,6 +332,16 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         drawn_spans: default(),
         artwork_identity: [0; 32],
         artwork_current: false,
+        shared_tick: None,
+        clock_buffer: gpu_allocation::buffer(
+            render_device,
+            &BufferDescriptor {
+                label: Some("actor interpolation clock"),
+                size: size_of::<[f32; 2]>() as u64,
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )?,
         instance_buffer: gpu_allocation::buffer(
             render_device,
             &BufferDescriptor {
@@ -376,24 +389,43 @@ fn upload_actor_frame(
     prepared: &bones::BoneFrame,
     uploads: &crate::upload_staging::FrameUploads,
     rig: &render_model::ActorRigRenderFrame,
+    pack: bool,
 ) -> bool {
     debug_assert_eq!(prepared.instances.len(), rig.instances.len());
-    let writes = &mut gpu.instance_writes;
-    writes.clear();
-    if gpu.frame_generation == u64::MAX || gpu.instance_count == 0 {
-        writes.push(0..prepared.instances.len());
-    } else if !std::sync::Arc::ptr_eq(&gpu.instances, &prepared.instances) {
-        plan::changed_runs(writes, &gpu.instances, &prepared.instances);
-    }
+    let reset = gpu.frame_generation == u64::MAX || gpu.instance_count == 0;
+    // A full upload already carries the fractions. Stay in per-instance mode until
+    // a shared change can save a write, preserving sparse edits to individual rigs.
+    let tick = prepared.shared_tick.filter(|fraction| {
+        !pack
+            && !reset
+            && (gpu.shared_tick.is_some()
+                || gpu
+                    .instances
+                    .first()
+                    .is_some_and(|old| old.partial_tick.to_bits() != fraction.to_bits()))
+    });
+    let clock = tick.map_or([0.0; 2], |fraction| [fraction, 1.0]);
+    let write_clock = reset || gpu.shared_tick.map(f32::to_bits) != tick.map(f32::to_bits);
+    plan::instance_writes(
+        &mut gpu.instance_writes,
+        &gpu.instances,
+        &prepared.instances,
+        reset,
+        gpu.shared_tick,
+        tick,
+    );
+    gpu.shared_tick = tick;
     let gpu = &*gpu;
     let writes = &gpu.instance_writes;
     let instance_writes = writes.len();
-    let count = instance_writes + prepared.previous.len() + prepared.current.len();
+    let bone_writes = prepared.previous.len() + prepared.current.len();
+    let count = instance_writes + bone_writes + usize::from(write_clock);
     if count == 0 {
         return true;
     }
     let bytes = writes.iter().map(|run| run.len()).sum::<usize>() * size_of::<ActorGpuInstance>()
-        + prepared.uploaded_bytes();
+        + prepared.uploaded_bytes()
+        + usize::from(write_clock) * size_of::<[f32; 2]>();
     #[cfg(feature = "tracy")]
     let _span = bevy::log::info_span!(
         "actor.frame_upload",
@@ -401,7 +433,8 @@ fn upload_actor_frame(
         instances = prepared.instances.len(),
         bones = rig.current_bones.len(),
         bone_bytes = prepared.uploaded_bytes(),
-        bone_writes = count - instance_writes,
+        bone_writes,
+        write_clock,
         compacted = prepared.compacted,
         bytes,
     )
@@ -412,6 +445,9 @@ fn upload_actor_frame(
         bytes as u64,
         || {
             uploads.write_generated(count, |index| {
+                if index == instance_writes + bone_writes {
+                    return (&*gpu.clock_buffer, 0, bytemuck::bytes_of(&clock));
+                }
                 if index < instance_writes {
                     let run = &writes[index];
                     return (
@@ -452,6 +488,11 @@ fn prepare_actor_resources(
     gpu.drawn_spans.get_mut().unwrap().clear();
     gpu.bones.begin_frame();
     let raw_views = crate::actor::gpu::ArtworkRawViews::current(raw_views);
+    // Pack skinning reads the instance buffer directly, even when the rig was republished
+    // unchanged during the switch. Restore its fractions before exposing that buffer.
+    if raw_views.0 && gpu.shared_tick.take().is_some() {
+        gpu.frame_generation = u64::MAX;
+    }
     gpu.artwork.set_raw_views(raw_views);
     gpu.skins.set_raw_views(raw_views);
     if gpu.skins.failed(&frame.skins) {
@@ -513,7 +554,7 @@ fn prepare_actor_resources(
             .then(|| gpu.bones.prepare(rig, &frame.closing_mask_riders))
             .flatten();
         if let Some(prepared) = prepared {
-            if !upload_actor_frame(&mut gpu, &prepared, &uploads, rig) {
+            if !upload_actor_frame(&mut gpu, &prepared, &uploads, rig, raw_views.0) {
                 gpu.bones.recycle(prepared.previous, prepared.current);
                 gpu.bones.clear();
                 gpu.instance_count = 0;

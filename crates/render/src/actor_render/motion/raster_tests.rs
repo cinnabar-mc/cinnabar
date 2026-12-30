@@ -82,6 +82,7 @@ fn velocity_pixel(
                 usage: wgpu::BufferUsages::STORAGE,
             })
     };
+    let clock = gpu.buffer(&[0.0; 2], wgpu::BufferUsages::UNIFORM);
     let instances = storage(bytemuck::cast_slice(&current.instances));
     let vertices = storage(bytemuck::cast_slice(
         &[[-1.0, -1.0, 0.0], [3.0, -1.0, 0.0], [-1.0, 3.0, 0.0]].map(|position| ActorRigVertex {
@@ -111,6 +112,7 @@ fn velocity_pixel(
         (4, &previous_bones),
         (5, &current_bones),
         (8, &class),
+        (15, &clock),
         (22, &motion),
         (23, &rendered_bones),
     ]

@@ -1,6 +1,81 @@
 use render_model::{UI_BLEND_INVERT, UiRenderBatch, UiScissor};
 use std::ops::Range;
 
+use super::{UiGpu, damage::UiDamage, segments::UiPassPlan};
+
+type ScreenBatch = (usize, UiRenderBatch, render_model::UiTextureLocation);
+
+/// A resolved draw order for one admitted batch list and its resident pages. View-dependent
+/// clipping, pipeline readiness and hand coverage are checked at draw time.
+pub(super) struct ScreenPlan {
+    pub batches: Vec<ScreenBatch>,
+    pub backdrops: Vec<ScreenBatch>,
+    pub passes: UiPassPlan,
+    pub complete: bool,
+    pub animation: Vec<UiDamage>,
+}
+
+impl ScreenPlan {
+    /// Resolves once across views and repeated frames, including partially resident pages.
+    pub(super) fn get(gpu: &UiGpu) -> Option<&Self> {
+        gpu.screen
+            .get_or_init(|| {
+                let resolved = resolved_batches(
+                    gpu.accepted_revision,
+                    &gpu.batches,
+                    &gpu.textures.locations,
+                    gpu.textures.allocated_buckets(),
+                )?;
+                let (backdrops, batches): (Vec<_>, Vec<_>) = resolved
+                    .filter(|(_, batch, _)| {
+                        batch.world_projection == 0
+                            && gpu
+                                .textures
+                                .page_binding(batch.texture_page as usize)
+                                .is_some()
+                    })
+                    .map(|(index, batch, location)| (index, *batch, location))
+                    .partition(|(_, batch, _)| super::backdrop::is_backdrop(batch));
+                let passes = super::segments::plan_ui_passes(&batches, true);
+                let animation = passes
+                    .segments
+                    .iter()
+                    .map(|segment| {
+                        batches[segment.layered.clone()].iter().fold(
+                            UiDamage::Unchanged,
+                            |damage, (index, _, _)| {
+                                damage.union(
+                                    gpu.animation_damage
+                                        .get(*index)
+                                        .copied()
+                                        .unwrap_or(UiDamage::Full),
+                                )
+                            },
+                        )
+                    })
+                    .collect();
+                Some(Self {
+                    batches,
+                    backdrops,
+                    passes,
+                    complete: super::overlay::screen_pages_complete(gpu),
+                    animation,
+                })
+            })
+            .as_ref()
+    }
+}
+
+/// Borrows the batch records only when a raster needs replay.
+pub(super) fn borrowed(
+    batches: &[ScreenBatch],
+) -> Vec<(usize, &UiRenderBatch, render_model::UiTextureLocation)> {
+    batches
+        .iter()
+        .map(|(index, batch, location)| (*index, batch, *location))
+        .collect()
+}
+
 /// What a UI draw binds besides its pipeline and buffers. The texture layer is not part of it,
 /// since each vertex names its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

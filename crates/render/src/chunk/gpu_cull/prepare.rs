@@ -86,6 +86,9 @@ pub(in crate::chunk) struct GpuCull {
     pub(super) raster: Option<super::raster::RasterCull>,
     pub(super) raster_enabled: bool,
     pub(super) raster_orders: [Vec<u32>; 2],
+    pub(super) raster_orders_dirty: bool,
+    /// A failed publication leaves old visibility on the device until its next consumer.
+    reset_history: std::sync::atomic::AtomicBool,
     pub(super) depth_pipelines: HashMap<CachedRenderPipelineId, CachedRenderPipelineId>,
     pub(super) raster_viewport: [f32; 4],
     pub(super) bind_groups: Option<[wgpu::BindGroup; 2]>,
@@ -111,6 +114,8 @@ impl GpuCull {
             raster: None,
             raster_enabled: false,
             raster_orders: Default::default(),
+            raster_orders_dirty: true,
+            reset_history: default(),
             depth_pipelines: Default::default(),
             raster_viewport: [0.0; 4],
             bind_groups: None,
@@ -125,6 +130,8 @@ impl GpuCull {
         self.draw_counts = Some(Buffer::from(storage.draw_counts.clone()));
         self.draw_offsets = Some(Buffer::from(storage.draw_offsets.clone()));
         self.storage = Some(storage);
+        *self.reset_history.get_mut() = false;
+        self.raster_orders_dirty = true;
         self.uploaded_uniforms = default();
         self.bind_groups = None;
         self.raster = None;
@@ -162,7 +169,7 @@ impl GpuCull {
     }
 
     /// Resets derived records and temporal visibility while retaining physical storage.
-    pub(super) fn invalidate_publication(&mut self, device: &RenderDevice, queue: &RenderQueue) {
+    pub(super) fn invalidate_publication(&mut self) {
         self.table = default();
         self.order = default();
         self.failed = default();
@@ -171,11 +178,8 @@ impl GpuCull {
         self.raster = None;
         self.raster_orders = default();
         self.prepared_view = None;
-        if let Some(storage) = &self.storage {
-            let mut encoder = device.create_command_encoder(&Default::default());
-            encoder.clear_buffer(&storage.history, 0, None);
-            queue.submit([encoder.finish()]);
-        }
+        self.raster_orders_dirty = true;
+        *self.reset_history.get_mut() = self.storage.is_some();
     }
 
     /// Enables the experiment only after the adapter and developer override admit it.
@@ -211,7 +215,14 @@ impl GpuCull {
         }
     }
 
-    pub(super) fn clear_fixed_args(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// Clears invalidated history on the selected view's encoder before the early dispatch.
+    pub(super) fn clear_before_cull(&self, encoder: &mut wgpu::CommandEncoder) {
+        use std::sync::atomic::Ordering;
+        if self.reset_history.load(Ordering::Relaxed) {
+            let storage = self.storage.as_ref().expect("prepared cull has storage");
+            encoder.clear_buffer(&storage.history, 0, None);
+            self.reset_history.store(false, Ordering::Relaxed);
+        }
         if self.submission == GpuCullSubmission::Fixed
             && let Some(args) = &self.args
         {
@@ -452,26 +463,30 @@ pub(super) fn prepare_gpu_cull(
         cull.bound_pyramid = pyramid_id;
     }
     if cull.raster_enabled {
-        cull.order
-            .set_visible_prefix(&cull.raster_orders[1], cull.table.records().len());
-        if crate::gpu_allocation::terrain_write(
-            device,
-            "terrain cull order upload",
-            storage.enabled.size(),
-            || {
-                uploads.write_generated(cull.raster_orders.len(), |index| {
-                    (
-                        &storage.enabled,
-                        storage.order_offset(index as u32, 0),
-                        bytemuck::cast_slice(&cull.raster_orders[index]),
-                    )
-                });
-            },
-        )
-        .is_err()
+        if cull.raster_orders_dirty || cull.order.slots().len() != cull.table.records().len() {
+            cull.order
+                .set_visible_prefix(&cull.raster_orders[1], cull.table.records().len());
+        }
+        if cull.raster_orders_dirty
+            && crate::gpu_allocation::terrain_write(
+                device,
+                "terrain cull order upload",
+                storage.enabled.size(),
+                || {
+                    uploads.write_generated(cull.raster_orders.len(), |index| {
+                        (
+                            &storage.enabled,
+                            storage.order_offset(index as u32, 0),
+                            bytemuck::cast_slice(&cull.raster_orders[index]),
+                        )
+                    });
+                },
+            )
+            .is_err()
         {
             return;
         }
+        cull.raster_orders_dirty = false;
     } else {
         cull.order.update(
             cull.table.records(),

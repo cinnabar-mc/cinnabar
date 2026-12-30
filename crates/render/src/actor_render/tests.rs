@@ -499,6 +499,7 @@ fn plugin_install_is_idempotent_and_starts_one_shared_gpu_state() {
 fn initial_actor_allocation_failure_leaves_the_app_running_without_actor_resources() {
     for label in [
         "unchanged player material class",
+        "actor interpolation clock",
         "bounded shared actor instance arena",
         "bounded shared actor previous-bone arena",
         "bounded shared actor current-bone arena",
@@ -981,7 +982,7 @@ fn failed_actor_buffer_publications_skip_draws_and_later_publications_recover() 
 }
 
 #[test]
-fn unchanged_actor_publications_skip_writes_but_instance_updates_upload() {
+fn unchanged_actor_publications_skip_writes_and_fraction_changes_only_upload_the_clock() {
     use bevy::ecs::system::RunSystemOnce;
     use std::{cell::RefCell, rc::Rc};
 
@@ -1016,9 +1017,6 @@ fn unchanged_actor_publications_skip_writes_but_instance_updates_upload() {
     world
         .run_system_once(super::prepare_actor_resources)
         .unwrap();
-    assert_eq!(
-        &*writes.borrow(),
-        &[size_of::<render_model::ActorGpuInstance>() as u64]
-    );
+    assert_eq!(&*writes.borrow(), &[size_of::<[f32; 2]>() as u64]);
     assert_eq!(world.resource::<ActorGpu>().instances[0].partial_tick, 0.5);
 }

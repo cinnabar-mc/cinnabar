@@ -94,6 +94,18 @@ fn raster(
     views: [&wgpu::TextureView; 4],
     layer: u32,
 ) -> Vec<u8> {
+    raster_pose(gpu, vertices, views, layer, [0.0; 2], None)
+}
+
+/// Supplies translations at both endpoints. The instance word stays at one to catch stale reads.
+fn raster_pose(
+    gpu: &Gpu,
+    vertices: &[ActorRigVertex],
+    views: [&wgpu::TextureView; 4],
+    layer: u32,
+    endpoints: [f32; 2],
+    shared: Option<f32>,
+) -> Vec<u8> {
     let eye = Vec3::new(0.45, 0.7, 0.55);
     let clip = glam::camera::rh::proj::directx::perspective_infinite_reverse(1.0, 1.0, 0.05)
         * glam::camera::rh::view::look_at_mat4(eye, Vec3::new(0.0, 0.25, 0.0), Vec3::Y);
@@ -122,7 +134,15 @@ fn raster(
         &[f32::from_bits(0), f32::from_bits(vertices.len() as u32)],
         wgpu::BufferUsages::STORAGE,
     );
-    let bones = gpu.buffer(bytemuck::cast_slice(&affine), wgpu::BufferUsages::STORAGE);
+    let [previous, current] = endpoints.map(|x| {
+        let mut matrix = affine;
+        matrix[0][3] = x;
+        gpu.buffer(bytemuck::cast_slice(&matrix), wgpu::BufferUsages::STORAGE)
+    });
+    let clock = gpu.buffer(
+        &shared.map_or([0.0; 2], |x| [x, 1.0]),
+        wgpu::BufferUsages::UNIFORM,
+    );
     let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
         min_filter: wgpu::FilterMode::Nearest,
         mag_filter: wgpu::FilterMode::Nearest,
@@ -155,8 +175,9 @@ fn raster(
         buffer(1, &instance),
         buffer(2, &mesh),
         buffer(3, &spans),
-        buffer(4, &bones),
-        buffer(5, &bones),
+        buffer(4, &previous),
+        buffer(5, &current),
+        buffer(15, &clock),
         texture(6, views[0]),
         wgpu::BindGroupEntry {
             binding: 7,
@@ -189,6 +210,28 @@ fn raster(
             write_depth: true,
         }],
     )
+}
+
+#[test]
+fn shared_actor_clock_raster_matches_cpu_interpolated_translations() {
+    let Some(gpu) = Gpu::for_fixture("shared actor interpolation clock") else {
+        return;
+    };
+    let cube = box_uv_cube();
+    let skin = skin_array(&gpu, STANDARD_SKIN_SIDE, &noise(STANDARD_SKIN_SIDE));
+    let draw = |endpoints, clock| raster_pose(&gpu, &cube, [&skin; 4], 0, endpoints, clock);
+    let endpoints = [-0.125, 0.125];
+    let fallback = draw(endpoints, None);
+    for tick in [0.0, 0.25, 0.5, 1.0] {
+        let x = endpoints[0] + (endpoints[1] - endpoints[0]) * tick;
+        let actual = draw(endpoints, Some(tick));
+        assert!(actual == draw([x; 2], None), "GPU pose at {tick}");
+        assert_eq!(
+            actual == fallback,
+            tick == 1.0,
+            "instance fallback at {tick}"
+        );
+    }
 }
 
 #[test]

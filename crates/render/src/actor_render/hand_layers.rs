@@ -247,17 +247,29 @@ impl HandLayers {
             return;
         };
         let mut keep_depth = keep_depth;
-        for sorted in [false, true] {
-            let spans = || {
+        let gamma = crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa);
+        let mut draws = [false, true]
+            .into_iter()
+            .flat_map(|sorted| {
                 gpu.hand_spans
                     .iter()
                     .filter(move |span| phase::sorted(span.material, &span.raster) == sorted)
-            };
-            if spans().next().is_none() {
-                continue;
-            }
-            let encoded =
-                sorted && crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa);
+                    .map(move |span| (sorted && gamma, span))
+            })
+            .filter_map(|(encoded, span)| {
+                let (_, _, group) = self.pages.iter().find(|(page, ..)| *page == span.page)?;
+                let id = pipeline.draw_variant(
+                    view.msaa,
+                    view.scene_target.format(),
+                    span.material,
+                    span.raster,
+                )?;
+                Some((encoded, span, group, id, cache.get_render_pipeline(id)?))
+            })
+            .peekable();
+        // Only the gamma-space blend needs another attachment. A compiling span neither
+        // opens an empty pass nor consumes the first ready draw's depth clear.
+        while let Some(&(encoded, ..)) = draws.peek() {
             let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("first-person model layers"),
                 color_attachments: &[Some(
@@ -282,22 +294,8 @@ impl HandLayers {
             keep_depth = true;
             let mut bound = None;
             let mut page = None;
-            for span in spans() {
-                let Some((_, _, group)) = self.pages.iter().find(|(page, ..)| *page == span.page)
-                else {
-                    continue;
-                };
-                let Some(id) = pipeline.draw_variant(
-                    view.msaa,
-                    view.scene_target.format(),
-                    span.material,
-                    span.raster,
-                ) else {
-                    continue;
-                };
-                let Some(variant) = cache.get_render_pipeline(id) else {
-                    continue;
-                };
+            while let Some((_, span, group, id, variant)) = draws.next_if(|draw| draw.0 == encoded)
+            {
                 if let Some(frame) = capture.as_deref_mut() {
                     frame.layer(world, gpu, id, span, group);
                 }

@@ -2,6 +2,7 @@
 use super::pipeline::{UiPipeline, UiPipelineKey};
 #[cfg(test)]
 use super::segments::UiSegment;
+#[cfg(test)]
 use super::segments::plan_ui_passes;
 use super::target::{NativeUiTarget, UiTarget};
 use super::*;
@@ -550,20 +551,12 @@ pub(crate) fn ui_overlay(
     ) else {
         return Ok(());
     };
-    let Some(batches) = resolved_batches(
-        gpu.accepted_revision,
-        &gpu.batches,
-        &gpu.textures.locations,
-        gpu.textures.allocated_buckets(),
-    ) else {
+    let Some(screen) = batches::ScreenPlan::get(gpu) else {
         return Ok(());
     };
-    let pages_complete = screen_pages_complete(gpu);
-    let batches = batches.filter(|(_, batch, _)| {
-        gpu.textures
-            .page_binding(batch.texture_page as usize)
-            .is_some()
-    });
+    let batches = screen.batches.as_slice();
+    let plan = &screen.passes;
+    let present = world.contains_resource::<super::composite::output::UiPresentInstalled>();
     let (Some(layer_pipeline), Some(composite_pipeline)) = (
         pipeline_cache.get_render_pipeline(*alpha),
         gpu.composite_pipelines
@@ -572,7 +565,8 @@ pub(crate) fn ui_overlay(
     ) else {
         return Ok(());
     };
-    let composite_layout = pipeline_cache.get_bind_group_layout(&composite.layout);
+    let composite_layout =
+        std::cell::LazyCell::new(|| pipeline_cache.get_bind_group_layout(&composite.layout));
     let viewport = overlay_viewport(camera.viewport.as_ref(), resolution_override);
     let skip = world.get_resource::<UiHandCoverage>().and_then(|coverage| {
         coverage.range(
@@ -584,10 +578,7 @@ pub(crate) fn ui_overlay(
         )
     });
     // Backdrops replace the scene under them before any layer composites over it.
-    let (backdrops, batches): (Vec<_>, Vec<_>) = batches
-        .filter(|(_, batch, _)| batch.world_projection == 0)
-        .partition(|(_, batch, _)| super::backdrop::is_backdrop(batch));
-    if !backdrops.is_empty() {
+    if !screen.backdrops.is_empty() {
         crate::scene_target::ensure_resolved(world, view_entity, context);
         super::backdrop::apply_backdrops(
             context,
@@ -601,17 +592,13 @@ pub(crate) fn ui_overlay(
                 output_extent,
             },
             target,
-            &backdrops,
+            &batches::borrowed(&screen.backdrops),
         );
     }
     let model_depth = world
         .get_resource::<super::model_depth::UiModelDepths>()
         .and_then(|depths| depths.compatible(view_entity, layer));
     let mut model_lifetime = super::model_depth::ModelDepthLifetime::default();
-    let plan = plan_ui_passes(
-        &batches,
-        world.contains_resource::<super::composite::output::UiPresentInstalled>(),
-    );
     let publication = gpu
         .last_admitted_publication
         .upgrade()
@@ -619,12 +606,12 @@ pub(crate) fn ui_overlay(
     let profile = world.get_resource::<super::profile::UiProfile>();
     // Leading inverts can draw in order on the acquired scene without an intermediate layer.
     let direct = scene.and_then(|scene| scene.hud_output(native.is_some()));
-    let postponed = if direct.is_some() {
+    let postponed = if !present || direct.is_some() {
         None
     } else {
         super::deferred_invert::plan(
-            &plan,
-            &batches,
+            plan,
+            batches,
             &super::deferred_invert::PlanInputs {
                 world,
                 view: view_entity,
@@ -645,9 +632,9 @@ pub(crate) fn ui_overlay(
     // crosshair) must see the scene, so the layer composites before it.
     let raster_count = plan.layer_count();
     let mut raster_index = 0;
-    let mut frame_complete = pages_complete;
+    let mut frame_complete = screen.complete;
     let mut frame_encoded = false;
-    for segment in &plan.segments {
+    for (segment, animation) in plan.segments.iter().zip(&screen.animation) {
         let layered = &batches[segment.layered.clone()];
         let retained = if layered.is_empty() {
             None
@@ -682,7 +669,7 @@ pub(crate) fn ui_overlay(
             keep: false,
         };
         let content = retained
-            .filter(|_| segment.independent_depth(&batches))
+            .filter(|_| segment.independent_depth(batches))
             .and(gpu.accepted_revision)
             .map(|revision| super::composite::UiLayerContent {
                 revision,
@@ -692,24 +679,14 @@ pub(crate) fn ui_overlay(
                     .as_ref()
                     .map(|viewport| (viewport.physical_position, viewport.physical_size)),
                 model_depth: model_depth.is_some(),
-                segment: segment.publication_range(&batches),
+                segment: segment.publication_range(batches),
                 inverted: inverted.map(|(index, _, _)| *index),
             });
         let held = content.as_ref().and_then(|content| raster.holds(content));
-        let animation = layered
-            .iter()
-            .fold(UiDamage::Unchanged, |damage, (index, _, _)| {
-                damage.union(
-                    gpu.animation_damage
-                        .get(*index)
-                        .copied()
-                        .unwrap_or(UiDamage::Full),
-                )
-            })
-            .for_projection(
-                viewport.is_none()
-                    && [raster.texture.width(), raster.texture.height()] == gpu.viewport_size,
-            );
+        let animation = animation.for_projection(
+            viewport.is_none()
+                && [raster.texture.width(), raster.texture.height()] == gpu.viewport_size,
+        );
         let proposed = match (content.as_ref(), publication.as_ref()) {
             _ if profile.is_some_and(|profile| profile.baseline_replay) => UiDamage::Full,
             _ if held.is_some() => animation,
@@ -721,7 +698,7 @@ pub(crate) fn ui_overlay(
         .for_projection(output_extent.is_none());
         let damage = super::layer::damage_for_passes(
             proposed,
-            layered.iter().map(|(_, batch, _)| *batch),
+            layered.iter().map(|(_, batch, _)| batch),
             layer_draw.clear.is_some(),
             |batch| layer_draw.pipeline(batch).is_some(),
         );
@@ -739,10 +716,8 @@ pub(crate) fn ui_overlay(
         let (complete, encoded, nonempty) = if layered.is_empty() {
             (true, false, false)
         } else if damage == UiDamage::Unchanged {
-            // Color reuse must still advance scope transitions before the next invert.
-            for (_, batch, _) in layered {
-                model_lifetime.enter(batch.isolated_depth_scope);
-            }
+            // Only an independent segment can be held. Its depth cannot reach the next invert.
+            model_lifetime.enter(None);
             let encoded = held.unwrap_or(!layered.is_empty());
             let nonempty = raster.retained_nonempty();
             if held.is_none() {
@@ -763,7 +738,7 @@ pub(crate) fn ui_overlay(
             let drawn = super::filter::draw_layer(
                 context,
                 &layer_draw,
-                layered,
+                &batches::borrowed(layered),
                 &mut model_lifetime,
                 if let UiDamage::Rect(rect) = damage {
                     Some(rect)
@@ -787,7 +762,7 @@ pub(crate) fn ui_overlay(
         // composite's own pass, which already targets the new main texture.
         let invert = match inverted {
             Some(inverted) => {
-                let batch = inverted.1;
+                let batch = &inverted.1;
                 let scoped = batch.isolated_depth_scope.is_some();
                 model_lifetime.enter(batch.isolated_depth_scope);
                 let depth = super::segments::invert_needs_depth(batch);
@@ -812,10 +787,10 @@ pub(crate) fn ui_overlay(
             }
             None => None,
         };
-        if encoded && segment.present {
+        if encoded && present && segment.present {
             layer.defer_present();
         }
-        let composited = encoded && !segment.present;
+        let composited = encoded && !(present && segment.present);
         // Both read or write the resolved scene.
         if composited || invert.is_some() {
             crate::scene_target::ensure_resolved(world, view_entity, context);
@@ -887,7 +862,7 @@ pub(crate) fn ui_overlay(
                 viewport.as_ref(),
                 crate::render_bounds::extent(target.main_texture_view()),
                 output_extent,
-                std::slice::from_ref(inverted),
+                &[(inverted.0, &inverted.1, inverted.2)],
                 skip.as_ref(),
                 None,
                 profile.map(|profile| (profile, render_scene::RuntimeStage::GpuUiInvert)),

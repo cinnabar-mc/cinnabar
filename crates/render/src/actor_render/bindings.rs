@@ -220,6 +220,10 @@ pub(crate) fn prepare_actor_bind_group(
                         resource: gpu.previous_bone_buffer.as_entire_binding(),
                     },
                     BindGroupEntry {
+                        binding: 15,
+                        resource: gpu.clock_buffer.as_entire_binding(),
+                    },
+                    BindGroupEntry {
                         binding: 5,
                         resource: gpu.current_bone_buffer.as_entire_binding(),
                     },

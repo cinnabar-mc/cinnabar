@@ -669,7 +669,9 @@ fn projected_actor_uploads_only_stage_changed_bytes_and_recover_after_empty_fram
     let mut next = super::generic_frame();
     let instance_bytes = std::mem::size_of::<render_model::ActorGpuInstance>() as u64;
     let bone_bytes = render_model::ACTOR_BONE_MATRIX_BYTES as u64;
-    assert_eq!(prepare(world, &next), (3, instance_bytes + 2 * bone_bytes));
+    let clock_bytes = size_of::<[f32; 2]>() as u64;
+    let full = (4, instance_bytes + 2 * bone_bytes + clock_bytes);
+    assert_eq!(prepare(world, &next), full);
     next.rig.frame_generation += 1;
     assert_eq!(prepare(world, &next), (0, 0));
     next.rig.frame_generation += 1;
@@ -677,7 +679,7 @@ fn projected_actor_uploads_only_stage_changed_bytes_and_recover_after_empty_fram
     assert_eq!(prepare(world, &next), (1, bone_bytes));
     next.rig.frame_generation += 1;
     Arc::make_mut(&mut next.rig.instances)[0].partial_tick = -0.;
-    assert_eq!(prepare(world, &next), (1, instance_bytes));
+    assert_eq!(prepare(world, &next), (1, clock_bytes));
     let mut empty = next.clone();
     empty.rig.frame_generation += 1;
     empty.rig.instances = Arc::from([]);
@@ -686,7 +688,7 @@ fn projected_actor_uploads_only_stage_changed_bytes_and_recover_after_empty_fram
     assert_eq!(prepare(world, &empty), (0, 0));
     assert_eq!(world.resource::<ActorGpu>().instance_count, 0);
     next.rig.frame_generation = empty.rig.frame_generation + 1;
-    assert_eq!(prepare(world, &next), (3, instance_bytes + 2 * bone_bytes));
+    assert_eq!(prepare(world, &next), full);
     assert_eq!(world.resource::<ActorGpu>().instance_count, 1);
 }
 
@@ -701,7 +703,7 @@ fn actor_instances_and_both_bone_endpoints_take_one_pool_lock() {
     let before = world.resource::<BufferUploadStaging>().stats();
     world.run_system_once(prepare_actor_resources).unwrap();
     let after = world.resource::<BufferUploadStaging>().stats();
-    assert_eq!(after.staged_writes - before.staged_writes, 3);
+    assert_eq!(after.staged_writes - before.staged_writes, 4);
     assert_eq!(after.batches - before.batches, 1);
     assert_eq!(after.fallback_writes, 0);
 }

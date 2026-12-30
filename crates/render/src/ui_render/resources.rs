@@ -62,6 +62,7 @@ pub(super) fn init_ui_gpu(
             profile.as_deref(),
         ),
         batches: Arc::from([]),
+        screen: default(),
         accepted_revision: None,
         animated: false,
         backdrop_blur: 0.,
@@ -86,6 +87,7 @@ type UiPreparationOptions<'w> = (
 
 /// Stops drawing a publication and preserves the empty slices across idle frames.
 fn clear_publication(gpu: &mut UiGpu) {
+    gpu.screen.take();
     gpu.accepted_revision = None;
     if !gpu.batches.is_empty() {
         gpu.batches = Arc::from([]);
@@ -241,6 +243,7 @@ pub(crate) fn prepare_ui_resources(
                     gpu.textures.invalidate_bindings();
                 }
                 if gpu.animated && !input.models.is_empty() {
+                    gpu.screen.take();
                     super::damage::update_model_animation_damage(
                         input,
                         Arc::make_mut(&mut gpu.animation_damage),
@@ -349,6 +352,7 @@ pub(crate) fn prepare_ui_resources(
             Arc::make_mut(&mut gpu.animation_damage),
         );
     }
+    gpu.screen.take();
     gpu.batches = Arc::clone(&input.batches);
     gpu.animated = animated;
     gpu.index_count = input.indices.len();

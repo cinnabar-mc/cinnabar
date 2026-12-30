@@ -637,6 +637,47 @@ fn a_repacked_page_rebinds_only_itself_and_keeps_bone_slots() {
 }
 
 #[test]
+fn clock_only_frames_retain_instance_storage_until_pack_skinning_needs_the_words() {
+    let mut app = fixture();
+    let mut frame = publication(1, &[20, 30], 1);
+    assert_eq!(draw_frame(&mut app, &frame).len(), 2);
+    let binding = app
+        .sub_app(RenderApp)
+        .world()
+        .resource::<ActorGpu>()
+        .bind_group
+        .as_ref()
+        .unwrap()
+        .id();
+    frame.rig.frame_generation += 1;
+    for instance in Arc::make_mut(&mut frame.rig.instances) {
+        instance.partial_tick = 0.625;
+    }
+    assert_eq!(draw_frame(&mut app, &frame).len(), 2);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.shared_tick, Some(0.625));
+    assert!(gpu.instance_writes.is_empty());
+    assert_eq!(gpu.bind_group.as_ref().unwrap().id(), binding);
+    frame.rig.frame_generation += 1;
+    Arc::make_mut(&mut frame.rig.instances)[1].tint ^= 1;
+    draw_frame(&mut app, &frame);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(
+        gpu.instance_writes.as_slice(),
+        std::slice::from_ref(&(1..2))
+    );
+    app.sub_app_mut(RenderApp)
+        .insert_resource(crate::actor::gpu::ArtworkRawViews(true));
+    draw_frame(&mut app, &frame);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.shared_tick, None);
+    assert_eq!(
+        gpu.instance_writes.as_slice(),
+        std::slice::from_ref(&(0..2))
+    );
+}
+
+#[test]
 fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
     for label in [
         "shared actor rig vertices",

@@ -444,7 +444,12 @@ fn raster_batch_in_scene(
     atmosphere[19] = 1000.0;
     atmosphere[20] = 1001.0;
     let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);
+    let clock = gpu.buffer(&[0.0, 0.0], wgpu::BufferUsages::UNIFORM);
     let bindings = [
+        wgpu::BindGroupEntry {
+            binding: 15,
+            resource: clock.as_entire_binding(),
+        },
         wgpu::BindGroupEntry {
             binding: 0,
             resource: view.as_entire_binding(),
