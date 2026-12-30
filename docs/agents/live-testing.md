@@ -35,9 +35,11 @@ Leave it unset for native output and when comparing at equal pixel counts.
 
 For a manual Windows Vulkan or DX12 session, set `CINNABAR_DIRECT_DISPLAY=1` to
 center the window on the selected GPU's sole directly connected active display.
-The startup log reports the placement decision. Cloned or ambiguous displays,
-failed queries, windows that do not fit, and hidden, explicitly positioned or
-fullscreen windows keep normal placement. This does not change GPU selection.
+Decorated windows are fitted and centered clear of the taskbar. The startup log
+reports the placement decision. Cloned or ambiguous displays, failed queries,
+processes without per-monitor DPI awareness, windows that do not fit, and hidden,
+explicitly positioned or fullscreen windows keep normal placement. This does not
+change GPU selection.
 Without the opt-in, startup skips the display query. Logical output takes
 precedence over direct display placement.
 

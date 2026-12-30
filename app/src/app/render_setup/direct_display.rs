@@ -1,7 +1,7 @@
 //! Opt-in Windows startup placement on the selected renderer's direct display.
 
 use bevy::{
-    math::IVec2,
+    math::{IRect, IVec2},
     window::{Window, WindowMode, WindowPosition},
 };
 
@@ -16,11 +16,10 @@ pub(super) fn configure(
     if std::env::var_os("CINNABAR_DIRECT_DISPLAY").as_deref() != Some(std::ffi::OsStr::new("1")) {
         return;
     }
-    // DisplayConfig reports physical coordinates, which are not valid for a virtualized window.
-    // SAFETY: The call only queries the calling thread's DPI context.
-    if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsProcessDPIAware() } == 0 {
+    // Windows virtualizes coordinates and scales on other monitors for any lesser awareness.
+    if !native::per_monitor_aware() {
         log(format_args!(
-            "Desktop scaling active, retaining Windows placement"
+            "No per-monitor DPI awareness, retaining Windows placement"
         ));
         return;
     }
@@ -44,25 +43,29 @@ pub(super) fn configure(
     }
     log(format_args!(
         "Direct display {:?} to {:?}, initial position override={position:?}",
-        output.start, output.end
+        output.monitor.min, output.monitor.max
     ));
 }
 
 #[derive(Clone, Copy)]
 struct Output {
-    start: IVec2,
-    end: IVec2,
+    monitor: IRect,
+    work: IRect, // Excludes the taskbar and docked toolbars.
     scale: f32,
 }
 
 mod native {
-    use super::{IVec2, Output};
+    use super::{IRect, IVec2, Output};
     use windows_sys::Win32::{
         Devices::Display::*,
         Foundation::{ERROR_SUCCESS, LUID, RECT},
-        Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect},
         UI::{
-            HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+            HiDpi::{
+                AdjustWindowRectExForDpi, DPI_AWARENESS_PER_MONITOR_AWARE,
+                GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor,
+                GetThreadDpiAwarenessContext, MDT_EFFECTIVE_DPI,
+            },
             WindowsAndMessaging::{USER_DEFAULT_SCREEN_DPI, WS_OVERLAPPEDWINDOW},
         },
     };
@@ -70,6 +73,22 @@ mod native {
     /// Keeps the low and high words in the order of a native Windows LUID.
     fn key(id: LUID) -> u64 {
         (u64::from(id.HighPart.cast_unsigned()) << 32) | u64::from(id.LowPart)
+    }
+
+    /// Whether this thread sees every monitor's physical coordinates and own scale.
+    pub(super) fn per_monitor_aware() -> bool {
+        // SAFETY: Both calls only read the calling thread's DPI context.
+        let awareness =
+            unsafe { GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) };
+        awareness == DPI_AWARENESS_PER_MONITOR_AWARE
+    }
+
+    /// Keeps the exclusive right and bottom edges of a Win32 rectangle.
+    fn bounds(rect: RECT) -> IRect {
+        IRect {
+            min: IVec2::new(rect.left, rect.top),
+            max: IVec2::new(rect.right, rect.bottom),
+        }
     }
 
     /// Includes the title bar and resizable frame when reserving desktop space.
@@ -136,9 +155,17 @@ mod native {
         {
             return None;
         }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: The monitor is non-null and the writable record carries its own size.
+        if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+            return None;
+        }
         Some(Output {
-            start: IVec2::new(rect.left, rect.top),
-            end: IVec2::new(rect.right, rect.bottom),
+            monitor: bounds(rect),
+            work: bounds(info.rcWork),
             scale: x as f32 / USER_DEFAULT_SCREEN_DPI as f32,
         })
     }
@@ -213,6 +240,30 @@ mod native {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use windows_sys::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, DPI_AWARENESS_CONTEXT_UNAWARE,
+            SetThreadDpiAwarenessContext,
+        };
+
+        /// A system-aware thread reads its own DPI for a differently scaled monitor.
+        #[test]
+        fn mixed_dpi_desktops_require_per_monitor_awareness() {
+            for (context, expected) in [
+                (DPI_AWARENESS_CONTEXT_UNAWARE, false),
+                (DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, false),
+                (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, true),
+                (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, true),
+            ] {
+                // SAFETY: Only this test thread's context changes, and it is restored below.
+                let previous = unsafe { SetThreadDpiAwarenessContext(context) };
+                assert!(!previous.is_null());
+                let aware = per_monitor_aware();
+                // SAFETY: The previous context came from the call above.
+                unsafe { SetThreadDpiAwarenessContext(previous) };
+                assert_eq!(aware, expected);
+            }
+        }
 
         /// An extended desktop source and its attached HDMI target.
         fn display(
@@ -269,8 +320,13 @@ mod native {
 }
 
 /// Centers only an automatically placed window that fits on the selected desktop output.
+/// Decorated windows stay clear of the taskbar; undecorated ones may cover the whole monitor.
 fn placement(window: &Window, output: Output) -> Option<IVec2> {
-    let Output { start, end, scale } = output;
+    let Output {
+        monitor,
+        work,
+        scale,
+    } = output;
     if !window.visible
         || window.mode != WindowMode::Windowed
         || window.position != WindowPosition::Automatic
@@ -278,10 +334,12 @@ fn placement(window: &Window, output: Output) -> Option<IVec2> {
         return None;
     }
     let client_scale = window.resolution.scale_factor_override().unwrap_or(scale);
-    let mut size = (window.size() * client_scale).round().as_uvec2();
-    if window.decorations {
-        size = native::decorated_size(size, scale)?;
-    }
+    let client = (window.size() * client_scale).round().as_uvec2();
+    let (area, size) = if window.decorations {
+        (work, native::decorated_size(client, scale)?)
+    } else {
+        (monitor, client)
+    };
     let center = |min: i32, max: i32, length: u32| {
         let spare = max
             .checked_sub(min)?
@@ -289,8 +347,8 @@ fn placement(window: &Window, output: Output) -> Option<IVec2> {
         (length > 0 && spare >= 0).then(|| min + spare / 2)
     };
     Some(IVec2::new(
-        center(start.x, end.x, size.x)?,
-        center(start.y, end.y, size.y)?,
+        center(area.min.x, area.max.x, size.x)?,
+        center(area.min.y, area.max.y, size.y)?,
     ))
 }
 
@@ -298,9 +356,13 @@ fn placement(window: &Window, output: Output) -> Option<IVec2> {
 mod tests {
     use super::*;
 
+    const LEFT_BOUNDS: IRect = IRect {
+        min: IVec2::new(-1920, -100),
+        max: IVec2::new(0, 980),
+    };
     const LEFT: Output = Output {
-        start: IVec2::new(-1920, -100),
-        end: IVec2::new(0, 980),
+        monitor: LEFT_BOUNDS,
+        work: LEFT_BOUNDS,
         scale: 1.0,
     };
 
@@ -322,7 +384,36 @@ mod tests {
         };
         assert_eq!(placement(&window, LEFT), None);
         window.decorations = false;
-        assert_eq!(placement(&window, LEFT), Some(LEFT.start));
+        assert_eq!(placement(&window, LEFT), Some(LEFT_BOUNDS.min));
+    }
+
+    #[test]
+    fn decorated_windows_fit_and_center_clear_of_the_taskbar() {
+        let mut window = Window {
+            resolution: (1280, 720).into(),
+            ..Default::default()
+        };
+        let decorated = native::decorated_size(bevy::math::UVec2::new(1280, 720), 1.0).unwrap();
+        let monitor = IRect {
+            min: IVec2::ZERO,
+            max: decorated.as_ivec2() + IVec2::new(0, 40),
+        };
+        let top_taskbar = |height| Output {
+            monitor,
+            work: IRect {
+                min: IVec2::new(0, height),
+                max: monitor.max,
+            },
+            scale: 1.0,
+        };
+        assert_eq!(placement(&window, top_taskbar(0)), Some(IVec2::new(0, 20)));
+        assert_eq!(placement(&window, top_taskbar(40)), Some(IVec2::new(0, 40)));
+        assert_eq!(placement(&window, top_taskbar(41)), None);
+
+        let full = monitor.max.as_uvec2();
+        window.resolution = (full.x, full.y).into();
+        window.decorations = false;
+        assert_eq!(placement(&window, top_taskbar(41)), Some(monitor.min));
     }
 
     #[test]
