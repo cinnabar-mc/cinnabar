@@ -18,7 +18,7 @@ pub struct ProfileSkinSync {
 impl ProfileSkinSync {
     /// Checks the ingest-time pixel hash before allocating or encoding an image.
     pub fn changed(&mut self, local: &LocalPlayerSkin) -> Option<CinnabarProfileSkin> {
-        if local.default_fallback || local.geometry.is_some() {
+        if local.default_fallback || matches!(local.skin_model, SkinModel::Custom) {
             self.previous = None;
             return None;
         }

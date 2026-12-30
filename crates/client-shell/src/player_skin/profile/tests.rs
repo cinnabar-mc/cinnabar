@@ -91,7 +91,11 @@ fn profile_skin_skips_fallback_geometry_and_invalid_rasters() {
         geometry_data: "{}".into(),
         animations: Arc::default(),
     }));
+    // Catalog imports attach built-in classic/slim geometry and must still sync.
+    assert!(sync.changed(&local).is_some());
+    local.skin_model = SkinModel::Custom;
     assert!(sync.changed(&local).is_none());
+    local.skin_model = SkinModel::Classic;
     local.geometry = None;
     local.rgba8 = vec![0; 8].into();
     assert!(sync.changed(&local).is_none());
