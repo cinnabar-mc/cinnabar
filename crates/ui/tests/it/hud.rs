@@ -280,7 +280,7 @@ fn queued_toasts_show_one_after_another_and_expire_in_order() {
 fn cleared_toasts_leave_the_screen_and_the_queue() {
     let toast =
         |title: &str, sequence, at| Toast::new(Arc::from(title), Arc::from(""), sequence, at);
-    let mut hud = HudStore::new();
+    let mut hud = HudStore::default();
     hud.push_toast(toast("First", 1, 1_000));
     hud.push_toast(toast("Second", 2, 1_000));
     assert!(hud.showing_toast(2_000).is_some());
