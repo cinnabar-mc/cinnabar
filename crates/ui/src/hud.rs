@@ -719,6 +719,16 @@ impl HudStore {
         changed
     }
 
+    /// Drops every queued toast at `now_millis`, the one on screen included. A standing toast stays.
+    pub fn clear_toasts(&mut self, now_millis: u64) {
+        if self.toasts.is_empty() {
+            return;
+        }
+        self.toasts.clear();
+        self.toast_retained_bytes = 0;
+        self.queue_ended_millis = now_millis;
+    }
+
     pub const fn standing_toast(&self) -> Option<&StandingToast> {
         self.standing.as_ref()
     }

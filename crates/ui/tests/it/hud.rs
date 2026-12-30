@@ -275,6 +275,24 @@ fn queued_toasts_show_one_after_another_and_expire_in_order() {
     assert!(hud.toasts().is_empty());
 }
 
+/// The next toast takes the freed place at once instead of the turn it would have had.
+#[test]
+fn cleared_toasts_leave_the_screen_and_the_queue() {
+    let toast =
+        |title: &str, sequence, at| Toast::new(Arc::from(title), Arc::from(""), sequence, at);
+    let mut hud = HudStore::new();
+    hud.push_toast(toast("First", 1, 1_000));
+    hud.push_toast(toast("Second", 2, 1_000));
+    assert!(hud.showing_toast(2_000).is_some());
+
+    hud.clear_toasts(2_000);
+    assert!(hud.toasts().is_empty());
+    assert!(hud.showing_toast(2_000).is_none());
+
+    hud.push_toast(toast("Later", 3, 2_100));
+    assert_eq!(hud.showing_toast(2_100).unwrap().title.as_ref(), "Later");
+}
+
 #[test]
 fn expired_toasts_release_their_retained_byte_budget() {
     let mut hud = HudStore::default();

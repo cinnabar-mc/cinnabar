@@ -608,6 +608,11 @@ impl UiRuntime {
         self.session.hud.push_toast(toast);
     }
 
+    /// Drops the queued toasts, the one on screen included, at `now_millis`.
+    pub fn clear_toasts(&mut self, now_millis: u64) {
+        self.session.hud.clear_toasts(now_millis);
+    }
+
     /// Stands a client toast that stays while its cause lasts.
     pub fn stand_toast(&mut self, toast: ui::StandingToast) {
         self.session.hud.stand_toast(toast);
