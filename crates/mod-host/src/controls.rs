@@ -100,6 +100,8 @@ pub(super) struct ControlState {
     pub(super) clipboard: Option<String>,
     pub panel: Option<Arc<Panel>>,
     pub bundle: Option<Arc<ValidPanelBundle>>,
+    /// The bundle's world references named a world that has since ended.
+    pub(super) bundle_world_ended: bool,
     pub open: bool,
     pub open_requested: bool,
     pub open_order: u64,
@@ -145,6 +147,7 @@ impl ControlState {
             clipboard: None,
             panel: self.panel.clone(),
             bundle: self.bundle.clone(),
+            bundle_world_ended: self.bundle_world_ended,
             open: self.open,
             open_requested: false,
             open_order: 0,
@@ -184,8 +187,28 @@ impl ControlState {
         }
     }
 
+    /// Installs a catalog admitted in the current world and shows its panel.
+    pub(super) fn admit_bundle(&mut self, bundle: Arc<ValidPanelBundle>) {
+        self.bundle = Some(bundle);
+        self.bundle_world_ended = false;
+        self.restore_bundle_panel();
+    }
+
+    /// Starts a fresh guest from the admitted panel, whose world references work only in the
+    /// world it was admitted to.
+    pub(super) fn restore_bundle_panel(&mut self) {
+        self.panel = self.bundle.as_ref().map(|bundle| {
+            let mut panel = bundle.panel.clone();
+            if self.bundle_world_ended {
+                super::world_lifecycle::clear_surface_world(&mut panel.surface);
+            }
+            Arc::new(panel)
+        });
+    }
+
     /// Retains panel preferences while removing references into the departed world.
     pub(super) fn clear_world_projections(&mut self) {
+        self.bundle_world_ended = true;
         self.pointer = Default::default();
         for panel in self
             .panel
@@ -214,6 +237,7 @@ impl ControlState {
             clipboard: _,
             panel: _,
             bundle: _,
+            bundle_world_ended: _,
             open: _,
             open_requested: _,
             open_order: _,
@@ -265,6 +289,7 @@ impl ControlState {
             clipboard: None,
             panel: None,
             bundle: None,
+            bundle_world_ended: false,
             open: false,
             open_requested: false,
             open_order: 0,

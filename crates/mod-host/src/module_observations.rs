@@ -15,6 +15,7 @@ pub struct ActorLifeObservation {
     pub runtime_id: u64,
     /// Player rows require the players grant; other actors require entities.
     pub player: bool,
+    pub head_available: bool,
     pub life: ActorLife,
 }
 
@@ -304,6 +305,7 @@ pub(crate) mod tests {
     #[test]
     fn unsorted_repeated_or_oversized_lives_are_rejected() {
         let life = |runtime_id| ActorLifeObservation {
+            head_available: false,
             runtime_id,
             player: false,
             life: ActorLife {

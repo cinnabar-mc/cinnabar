@@ -823,6 +823,7 @@ fn actor_details_survive_a_real_frame_suspension() {
     instance
         .observe_modules(ModuleObservations {
             actor_lives: Arc::new(vec![ActorLifeObservation {
+                head_available: false,
                 runtime_id: 9,
                 player: true,
                 life: crate::ActorLife {

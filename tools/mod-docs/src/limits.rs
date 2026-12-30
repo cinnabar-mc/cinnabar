@@ -77,6 +77,7 @@ pub(super) fn render() -> String {
     );
     page.push_str("After the host observes a new world session, each personal mod may run one frame callback with `WORLD_ENTRY_FRAME_FUEL`. Across all local mods, only one such callback is admitted per game update. It needs a full `FRAME_FUEL` reservation for admission and receives the full world-entry allowance. Its actual fuel use is charged to the shared frame pool; unused reservation fuel is refunded, and use beyond the pool reduces later frames' capacity. If the extra slot is busy, ordinary callbacks can continue and the mod keeps its pending allowance. A temporary missing world, dimension change, guest recovery or hot replacement does not renew a used allowance.\n\nThe guest's `budget.remaining-fuel` reports its cumulative invocation allowance across suspension. Elapsed time only schedules suspendible frames; fuel is their only execution fault limit. Host-call limits, validation, events, loading and synchronous decision-handler instances keep their separate limits. Fuel does not guarantee a wall-clock duration.\n\n");
     section!("Controls and presentation",
+        mod_api::MAX_IMPORT_WRITES => "Standard import write allowance per callback.",
         mod_api::MAX_GAMEPLAY_READS => "Combined frame, movement, camera pose, projection, perspective and damage shake reads per callback.",
         mod_api::MAX_SELECTED_SLOT_READS => "Selected-slot reads per callback, apart from the player-state read allowance.",
         mod_api::MAX_INPUT_BINDINGS_PER_READ => "Physical binding entries copied per read.",
@@ -152,6 +153,7 @@ pub(super) fn render() -> String {
         mod_api::MAX_ACTOR_BONE_NAMES => "Exact name filters per body pose read.",
         mod_api::MAX_ACTOR_BONE_ROWS => "Total bones per body pose read.",
         mod_api::MAX_ACTOR_BONE_BYTES => "Canonical list data bytes per body pose read, input and output together.",
+        mod_api::MAX_PLAYER_HEADS => "Runtime IDs per player-head read.",
         mod_api::MAX_ACTOR_EFFECTS => "Visible effects per actor.",
         mod_api::MAX_ACTOR_LIFE_READS => "Actor IDs per life, equipment or effects lookup.",
         mod_api::MAX_COMBAT_READ_EVENTS => "Combat events per incremental read.",

@@ -105,6 +105,9 @@ impl UiPresentationRuntime {
                 .set_hud_step_millis(self.time.clock.hud_step_millis);
         }
         self.publish_local_player_identity(runtime.session_id());
+        if let Some(engine) = self.engine.as_deref() {
+            self.screens.mod_ui.prepare_player_heads(engine);
+        }
         session_glyphs::observe(self, Some(runtime.session_glyphs()));
         // Install artwork before any screen resolves its pixel UVs.
         self.poll_menu_artwork();

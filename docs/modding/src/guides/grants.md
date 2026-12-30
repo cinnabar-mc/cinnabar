@@ -26,11 +26,11 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 
 | Grant | Label | Admits |
 | --- | --- | --- |
-| `player_state` | Player status | The `facts` interface and all `player-state` reads except actor reads. Includes active HUD texts, boss bars and original server form content. |
+| `player_state` | Player status | The `facts` interface and all `player-state` reads except actor and player-head reads. Includes active HUD texts, boss bars and original server form content. |
 | `clock` | Clock | `clock.read-local-time` |
 | `environment` | Environment | Visual time and weather overrides, local fog suppression, hidden effect visuals, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
-| `players` | Player poses | Player body bones (including your own in third person), remote player rows, equipment and visible effects; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection`; per-actor presentation rows for players |
+| `players` | Player poses | Player body bones (including your own in third person), remote player rows, equipment and visible effects, player-head images and availability with `hud` or `controls`; `gameplay.read-frame`, `gameplay.read-camera` and `gameplay.read-projection`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player bodies, bones, equipment and visible effects; per-actor presentation rows for other actors |
 | `hud` | HUD | HUD surfaces, [vanilla HUD visibility and bounds](presentation.md#vanilla-hud-elements), nametag style and rules, display names, annotation policy, actor tints, tooltip lines, chat actions, dropped-item sizes, the GUI scale |
 | `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
