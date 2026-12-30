@@ -36,7 +36,8 @@ enum Mode {
 pub struct EmoteState {
     slots: [Option<Item>; EMOTE_SLOT_COUNT],
     mode: Mode,
-    wheel: WheelLayout,
+    /// The layouts of the wheel and of the picker's.
+    wheels: [WheelLayout; 2],
     /// The highlighted slot, which the picker fills.
     selected: Option<usize>,
     /// The highlighted choice on the picker's page.
@@ -57,7 +58,7 @@ impl Default for EmoteState {
         Self {
             slots,
             mode: Mode::Closed,
-            wheel: WheelLayout::default(),
+            wheels: Default::default(),
             selected: None,
             focused: None,
             playback: None,
@@ -96,16 +97,20 @@ impl EmoteState {
     pub fn slots(&self) -> &[Option<Item>; EMOTE_SLOT_COUNT] {
         &self.slots
     }
-    pub fn wheel_layout(&self) -> WheelLayout {
-        self.wheel
+    pub fn wheel_layout(&self) -> [WheelLayout; 2] {
+        self.wheels
     }
-    /// Keeps selection and playback to the slots the wheel on screen shows.
-    pub fn set_wheel_layout(&mut self, wheel: WheelLayout) {
-        self.wheel = wheel;
-        self.selected = self.selected.filter(|slot| *slot < wheel.slot_count());
+    /// The layout of the wheel on screen.
+    fn wheel(&self) -> WheelLayout {
+        self.wheels[usize::from(self.is_picking())]
+    }
+    /// Keeps selection, playback and equipping to the slots each wheel shows.
+    pub fn set_wheel_layout(&mut self, wheels: [WheelLayout; 2]) {
+        self.wheels = wheels;
     }
     pub fn selected_slot(&self) -> Option<usize> {
         self.selected
+            .filter(|slot| *slot < self.wheel().slot_count())
     }
     /// Highlights what the pointer moved onto. The picker keeps its slot until another is pressed.
     pub fn hover(&mut self, hit: Option<EmoteHit>) {
@@ -116,9 +121,7 @@ impl EmoteState {
             };
         } else {
             self.selected = match hit {
-                Some(EmoteHit::Slot(slot)) => {
-                    Some(slot).filter(|slot| *slot < self.wheel.slot_count())
-                }
+                Some(EmoteHit::Slot(slot)) => Some(slot),
                 _ => None,
             };
         }
@@ -133,15 +136,10 @@ impl EmoteState {
         self.catalog = Item::owned();
         self.catalog_page = 0;
         self.focused = None;
-        self.selected = self
-            .selected
-            .or_else(|| {
-                self.slots[..self.wheel.slot_count()]
-                    .iter()
-                    .position(Option::is_none)
-            })
-            .or(Some(0));
         self.mode = Mode::Picker;
+        let slots = &self.slots[..self.wheel().slot_count()];
+        let empty = slots.iter().position(Option::is_none);
+        self.selected = self.selected_slot().or(empty).or(Some(0));
     }
     pub fn is_picking(&self) -> bool {
         self.mode == Mode::Picker
@@ -172,8 +170,12 @@ impl EmoteState {
     }
     /// Moves the picker to another slot, clockwise for positive `steps`.
     pub fn cycle_slot(&mut self, steps: isize) {
-        if let (true, WheelLayout::Slices(count)) = (self.is_picking(), self.wheel) {
-            self.selected = Some(wrapping_step(self.selected.unwrap_or(0), steps, count));
+        if let (true, WheelLayout::Slices(count)) = (self.is_picking(), self.wheel()) {
+            self.selected = Some(wrapping_step(
+                self.selected_slot().unwrap_or(0),
+                steps,
+                count,
+            ));
         } else if self.is_picking() {
             let place = CLOCKWISE
                 .iter()
@@ -185,7 +187,7 @@ impl EmoteState {
     /// Puts the emote at `index` of the picker's page in the selected slot, trading places with
     /// what is there if another slot had it. Choosing the slot's own emote empties the slot.
     pub fn choose(&mut self, index: usize) {
-        let (true, Some(slot)) = (self.is_picking(), self.selected) else {
+        let (true, Some(slot)) = (self.is_picking(), self.selected_slot()) else {
             return;
         };
         let Some(emote) = self
@@ -222,7 +224,7 @@ impl EmoteState {
 
     /// Plays the wheel's emote at `slot`, or points the picker at that slot.
     pub fn activate_slot(&mut self, slot: usize, now_millis: u64) -> Option<Item> {
-        if !self.is_open() || slot >= self.wheel.slot_count() {
+        if !self.is_open() || slot >= self.wheel().slot_count() {
             return None;
         }
         self.selected = Some(slot);
@@ -265,12 +267,14 @@ impl EmoteState {
                     self.choose(index);
                 }
             }
-            UiAction::Accept => return self.activate_slot(self.selected.unwrap_or(0), now_millis),
+            UiAction::Accept => {
+                return self.activate_slot(self.selected_slot().unwrap_or(0), now_millis);
+            }
             UiAction::Navigate(step) if step != [0, 0] => {
                 if self.is_picking() {
                     self.move_focus(step);
                 } else {
-                    self.selected = Some(next_slot(self.wheel, self.selected, step));
+                    self.selected = Some(next_slot(self.wheel(), self.selected_slot(), step));
                 }
             }
             _ => {}

@@ -287,30 +287,40 @@ fn a_four_slot_wheel_never_reaches_the_slots_it_hides() {
     let mut state = EmoteState::default();
     state.open();
     state.hover(Some(EmoteHit::Slot(6)));
-    state.set_wheel_layout(WheelLayout::Slices(4));
-    assert_eq!(
-        state.selected_slot(),
-        None,
-        "the highlighted slot is hidden"
-    );
-    for (step, slot) in [([0, -1], 0), ([1, 0], 1), ([0, 1], 2), ([-1, 0], 3)] {
+    state.set_wheel_layout([WheelLayout::Slices(4); 2]);
+    assert_eq!(state.selected_slot(), None);
+    let clockwise = [([0, -1], 0), ([1, 0], 1), ([0, 1], 2), ([-1, 0], 3)];
+    let straight_across = [([1, 0], 1), ([0, -1], 0), ([0, 1], 2), ([-1, 0], 3)];
+    for (step, slot) in clockwise.into_iter().chain(straight_across) {
         state.handle_action(UiAction::Navigate(step), 0);
         assert_eq!(state.selected_slot(), Some(slot));
     }
-    for (step, slot) in [([1, 0], 1), ([0, -1], 0), ([0, 1], 2)] {
-        state.handle_action(UiAction::Navigate(step), 0);
-        assert_eq!(state.selected_slot(), Some(slot), "vanilla's direct choice");
-    }
-    state.handle_action(UiAction::Navigate([-1, 0]), 0);
     assert_eq!(state.activate_slot(4, 0), None);
     assert!(state.is_open() && state.playback().is_none());
     state.change_emotes();
     assert_eq!(state.selected_slot(), Some(3));
     state.cycle_slot(1);
     assert_eq!(state.selected_slot(), Some(0));
-    state.set_wheel_layout(WheelLayout::Tiles);
+    state.set_wheel_layout([WheelLayout::Tiles; 2]);
     state.open();
     assert_eq!(state.activate_slot(4, 0), Some(clips[4]));
+}
+
+#[test]
+fn a_slot_highlighted_on_a_larger_wheel_is_not_filled_in_the_smaller_picker() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut state = EmoteState::default();
+    state.apply_preferences(Some(&preferences([None])));
+    state.set_wheel_layout([WheelLayout::Slices(8), WheelLayout::Slices(4)]);
+    state.open();
+    state.hover(Some(EmoteHit::Slot(7)));
+    assert_eq!(state.selected_slot(), Some(7));
+    state.change_emotes();
+    assert_eq!(state.selected_slot(), Some(0), "the first empty slot");
+    state.press(EmoteHit::Slot(7), 0);
+    state.press(EmoteHit::Choice(0), 0);
+    assert!(state.slots()[0].is_some());
+    assert!(state.slots()[1..].iter().all(Option::is_none));
 }
 
 #[test]
