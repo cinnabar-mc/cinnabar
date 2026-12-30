@@ -13,7 +13,7 @@ mod progress;
 pub mod selection;
 mod server_flag;
 mod use_on;
-pub use admission::step_and_send;
+pub use admission::{admit_on_tick, step_and_send};
 use assets::item_use::ItemUseRequirement as Needs;
 use classify::Draw;
 pub use classify::{AirUse, classify};
@@ -27,6 +27,7 @@ pub const RIPTIDE_CHARGE_TICKS: u64 = 10;
 
 #[derive(Debug, Clone, PartialEq)]
 struct ActiveUse {
+    hand: protocol::ItemUseHand,
     selection: FrozenMiningSelection,
     started_tick: u64,
     max_ticks: u32,
@@ -75,6 +76,7 @@ struct RiptideRelease {
 /// A throw's locally consumed stack, shown until the server restates the slot.
 #[derive(Debug, Clone, PartialEq)]
 struct PredictedStack {
+    hand: protocol::ItemUseHand,
     slot: u8,
     /// The server's stack when the throw was predicted.
     server: VerifiedNetworkItemStack,
@@ -99,6 +101,9 @@ pub struct ArmorEquip {
 /// One unsent tick's view of the use input and the selected stack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UseFrame {
+    /// Nonempty primary selection to try once before a secondary air action.
+    pub main_miss: Option<FrozenMiningSelection>,
+    pub hand: protocol::ItemUseHand,
     pub riptide: Option<RiptideUse>,
     /// Effective action facing at this frame; non-Riptide item use ignores it.
     pub riptide_facing: RiptideFacing,
@@ -139,7 +144,11 @@ pub struct PendingUseInput {
     /// The latched press is a mod's use pulse rather than a physical press.
     pulse: bool,
     /// A rejected click retries only while its verified selection remains current.
-    deferred_selection: Option<FrozenMiningSelection>,
+    deferred_selection: Option<(
+        protocol::ItemUseHand,
+        FrozenMiningSelection,
+        Option<FrozenMiningSelection>,
+    )>,
     /// Only this owner's rejected batch may retry a published tick.
     rejected_swing_tick: Option<(
         u64,
@@ -307,7 +316,8 @@ impl ItemUseRuntime {
         revision: u64,
         stack: &protocol::NetworkItemStack,
     ) -> Option<Option<assets::item_use::ItemProjectileRole>> {
-        self.crossbows.projectile_for_stack(slot, revision, stack)
+        self.crossbows
+            .projectile_for_stack(protocol::ItemUseHand::Mainhand, slot, revision, stack)
     }
 
     /// The slot and item a running use started with.
@@ -341,6 +351,7 @@ impl ItemUseRuntime {
     /// Returns true only when this call captures the first accepted release observation.
     pub fn observe_riptide_release(
         &mut self,
+        hand: protocol::ItemUseHand,
         tick: u64,
         held: bool,
         riptide: Option<RiptideUse>,
@@ -353,7 +364,9 @@ impl ItemUseRuntime {
         if !self.is_releasing(held) {
             return false;
         }
-        if active.release_selection_changed(selection, !self.release.is_captured()) {
+        if active.hand != hand
+            || active.release_selection_changed(selection, !self.release.is_captured())
+        {
             self.stop_without_release();
         } else if self.riptide_release.is_none() {
             self.riptide_release = Some(RiptideRelease {
@@ -508,6 +521,7 @@ impl ItemUseRuntime {
     /// Ends a use on release, depletion or reselection, then resolves a press or held repeat.
     pub fn step(&mut self, frame: &UseFrame) -> UseOutcome {
         self.observe_riptide_release(
+            frame.hand,
             frame.tick,
             frame.held,
             frame.riptide,
@@ -563,6 +577,11 @@ impl ItemUseRuntime {
         let Some(active) = &self.active else {
             return false;
         };
+        if active.hand != frame.hand {
+            self.stop_active_use();
+            self.riptide_release = None;
+            return false;
+        }
         let mut selection = match &frame.selection {
             Some(_)
                 if active.release_selection_changed(
@@ -604,6 +623,7 @@ impl ItemUseRuntime {
             return false;
         }
         let release_cooldown = active.release_cooldown;
+        let hand = active.hand;
         let ready = draw.is_none_or(|draw| draw.ready(elapsed, frame.charge_projectile.is_some()));
         if completed {
             if loading && ready {
@@ -620,7 +640,10 @@ impl ItemUseRuntime {
             })
         });
         self.stop_active_use();
-        if let Ok(packet) = protocol::release_item_packet(held_request(&selection, frame)) {
+        if let Ok(packet) = protocol::release_item_packet(HeldItemRequest {
+            hand,
+            ..held_request(&selection, frame)
+        }) {
             outcome.packets.push(packet);
             outcome.released = true;
             if ready {
@@ -685,13 +708,15 @@ impl ItemUseRuntime {
         };
         // The server equips armor even when the ledger could not predict the
         // swap, so both paths must disarm the held repeat.
-        let equips_armor = self.armor_use && air_use.is_none();
+        let main_hand = frame.hand == protocol::ItemUseHand::Mainhand;
+        let equips_armor = main_hand && self.armor_use && air_use.is_none();
         // A held button must not swap an equipped piece back; only a fresh press equips.
         let armor_change = self
             .armor_equip
             .as_ref()
             .filter(|equip| {
-                pressed
+                main_hand
+                    && pressed
                     && air_use.is_none()
                     && equip.slot == selection.slot
                     && Some(equip.revision) == frame.inventory_revision
@@ -736,6 +761,7 @@ impl ItemUseRuntime {
                 }) =>
             {
                 active_use = Some(ActiveUse {
+                    hand: frame.hand,
                     selection: selection.clone(),
                     started_tick: frame.tick,
                     max_ticks,
@@ -752,6 +778,7 @@ impl ItemUseRuntime {
                 if !frame.creative {
                     let to = selection.item.less_one(legacy_request_id);
                     predicted_stack = frame.selection.as_ref().map(|server| PredictedStack {
+                        hand: frame.hand,
                         slot: selection.slot,
                         server: server.item.clone(),
                         stack: to.clone(),
@@ -783,6 +810,19 @@ impl ItemUseRuntime {
             None => protocol::click_air_packet(held_request(&selection, frame), change),
         };
         if let Ok(packet) = packet {
+            if pressed
+                && !main_hand
+                && let Some(main) = &frame.main_miss
+            {
+                let request = HeldItemRequest {
+                    hand: protocol::ItemUseHand::Mainhand,
+                    ..held_request(main, frame)
+                };
+                let Ok(primary) = protocol::click_air_packet(request, None) else {
+                    return;
+                };
+                outcome.packets.push(primary);
+            }
             outcome.packets.push(packet);
             outcome.used = true;
             outcome.started = active_use.is_some();
@@ -820,7 +860,7 @@ impl ItemUseRuntime {
             }
             if fired {
                 self.crossbows
-                    .predict(&selection, frame.inventory_revision, None);
+                    .predict(frame.hand, &selection, frame.inventory_revision, None);
             }
         }
     }
@@ -850,10 +890,11 @@ impl ItemUseRuntime {
     /// The selected stack with an unconfirmed throw applied; `None` when nothing is held.
     fn displayed_selection(&mut self, frame: &UseFrame) -> Option<FrozenMiningSelection> {
         let server = frame.selection.as_ref()?;
-        let predicted = self
-            .predicted
-            .as_ref()
-            .filter(|predicted| predicted.slot == server.slot && predicted.server == server.item);
+        let predicted = self.predicted.as_ref().filter(|predicted| {
+            predicted.hand == frame.hand
+                && predicted.slot == server.slot
+                && predicted.server == server.item
+        });
         let selection = match predicted {
             Some(predicted) => FrozenMiningSelection {
                 slot: server.slot,
@@ -934,33 +975,10 @@ impl ActiveUse {
 
 fn held_request(selection: &FrozenMiningSelection, frame: &UseFrame) -> HeldItemRequest {
     HeldItemRequest {
-        hand: protocol::ItemUseHand::Mainhand,
+        hand: frame.hand,
         selected_slot: selection.slot,
         selected_item: selection.item.clone(),
         player_position: frame.position,
-    }
-}
-
-/// Commits accepted item use and its exact unsent movement tick in one gameplay phase.
-/// Packet admission precedes the tick flag; rejected admission preserves the existing retry rules.
-pub fn admit_on_tick(
-    runtime: &mut ItemUseRuntime,
-    swings: &mut SwingTracker,
-    movement: &mut crate::movement::MovementTicker,
-    frame: &UseFrame,
-    local_runtime_id: u64,
-    swing_duration: i32,
-    send: impl FnOnce(Vec<protocol::Packet>) -> Result<(), BatchSendError>,
-) {
-    if step_and_send(
-        runtime,
-        swings,
-        frame,
-        local_runtime_id,
-        swing_duration,
-        send,
-    ) {
-        movement.mark_started_using_item(frame.tick);
     }
 }
 

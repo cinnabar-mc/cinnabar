@@ -500,6 +500,8 @@ fn start_use(app: &mut App, stack: &NetworkItemStack) {
     receive(app, 1, [slot(0, stack)]);
     app.update();
     let frame = gameplay::item_use::UseFrame {
+        main_miss: None,
+        hand: protocol::ItemUseHand::Mainhand,
         riptide: None,
         riptide_facing: Default::default(),
         tick: 1,

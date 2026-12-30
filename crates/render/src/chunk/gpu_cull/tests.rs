@@ -233,6 +233,94 @@ fn culled_draw_counts_never_reach_past_their_args_region() {
     }
 }
 
+/// The single-group shortcut and short prefix scans preserve rank and clear stale counts.
+#[test]
+fn compacted_draws_match_across_scan_boundaries() {
+    let Some(gpu) = crate::gpu_snapshot::Gpu::for_fixture("terrain cull prefix boundaries") else {
+        return;
+    };
+    let device = RenderDevice::from(gpu.device.clone());
+    let queue = RenderQueue::new(gpu.queue.clone());
+    let kernels = kernels::CullKernels::new(&gpu.device);
+    let width = kernels.workgroup;
+    let capacity = 2 * width + 1;
+    let storage = storage::CullStorage::new(&gpu.device, capacity, true);
+    let records: Vec<_> = (0..capacity)
+        .map(|slot| {
+            CullRecord::new(&model::CullRecordSource {
+                model: 0..slot + 1,
+                ..default()
+            })
+            .unwrap()
+        })
+        .collect();
+    gpu.queue
+        .write_buffer(&storage.records, 0, bytemuck::cast_slice(&records));
+    gpu.queue.write_buffer(
+        &storage.enabled,
+        0,
+        bytemuck::cast_slice(&vec![u32::MAX; capacity.div_ceil(32) as usize]),
+    );
+    gpu.queue.write_buffer(
+        &storage.history,
+        0,
+        bytemuck::cast_slice(&vec![model::HISTORY_VISIBLE; capacity as usize]),
+    );
+    let phase = CullPhase::Early;
+    let groups = kernels.bind_groups(&gpu.device, &storage, None);
+    let input = CullViewInput {
+        planes: [[0.0, 0.0, 0.0, 1.0]; 5],
+        clip_from_world: default(),
+        camera: CullCamera::new(None),
+        viewport: [0.0, 0.0, 1.0, 1.0],
+        depth_size: [1, 1],
+        hiz_mips: 0,
+        index_counts: [6; STREAM_COUNT],
+    };
+    for slots in [capacity, width, 0, 1, width + 1] {
+        let order: Vec<_> = (0..slots).rev().collect();
+        storage.write_order(&gpu.queue, 0, &order);
+        let uniform = CullViewUniform::new(&input, phase, slots, capacity, width);
+        storage.write_uniform(&gpu.queue, phase, &uniform);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        kernels.encode_cull(&mut encoder, &groups[phase as usize], slots, None);
+        gpu.queue.submit([encoder.finish()]);
+        let counts = crate::render_test_support::read_buffer(
+            &device,
+            &queue,
+            &storage.draw_counts,
+            0,
+            storage.draw_counts.size(),
+        );
+        let mut expected = [0u32; STREAM_COUNT * model::PHASE_COUNT];
+        expected[model::count_index(phase, CullStream::Model) as usize] = slots;
+        assert_eq!(
+            bytemuck::cast_slice::<u8, u32>(&counts),
+            expected,
+            "{slots} slots"
+        );
+        if slots == 0 {
+            continue;
+        }
+        let offset = args_region(capacity, phase, CullStream::Model);
+        let args = crate::render_test_support::read_buffer(
+            &device,
+            &queue,
+            &storage.args,
+            u64::from(offset) * 4,
+            u64::from(slots * ARGS_WORDS) * 4,
+        );
+        for (command, slot) in bytemuck::cast_slice::<u8, u32>(&args)
+            .as_chunks::<{ ARGS_WORDS as usize }>()
+            .0
+            .iter()
+            .zip(order)
+        {
+            assert_eq!(command[1], slot + 1, "{slots} slots, rank of {slot}");
+        }
+    }
+}
+
 /// Every count-capable backend, DX12 included, consumes compacted counts; the rest use cleared
 /// fixed regions.
 #[test]
@@ -342,6 +430,34 @@ fn slot_table_tracks_moves_removals_cave_visibility_and_tint() {
     assert_eq!(table.take_dirty(), [1, 2, 3]);
 }
 
+#[test]
+fn solid_draw_ceiling_is_tight_for_every_occupancy_and_facing_mask() {
+    for occupied in 0_u8..64 {
+        let mut end = 0;
+        let solid_ends = std::array::from_fn(|slot| {
+            if occupied & (1 << slot) != 0 {
+                end += 1 + slot as u32;
+            }
+            end
+        });
+        let record = CullRecord::new(&model::CullRecordSource {
+            cube: 100..100 + end,
+            solid_ends,
+            ..model::CullRecordSource::default()
+        })
+        .unwrap();
+        let most = (0..64)
+            .map(|mask| record.solid_runs(mask).len())
+            .max()
+            .unwrap();
+        assert_eq!(
+            record.max_draws()[0] as usize,
+            most,
+            "occupied {occupied:06b}"
+        );
+    }
+}
+
 /// Each phase submits only the draws its enabled records can emit, never one per slot and stream.
 #[test]
 fn fixed_draw_counts_cover_exactly_what_enabled_records_can_emit() {
@@ -356,7 +472,7 @@ fn fixed_draw_counts_cover_exactly_what_enabled_records_can_emit() {
     solid_only.has_depth_liquid = false;
     let solid_only = cull_record(&solid_only, None);
     assert_eq!(every_stream.max_draws(), [3, 1, 1, 1]);
-    assert_eq!(solid_only.max_draws(), [3, 1, 0, 0]);
+    assert_eq!(solid_only.max_draws(), [2, 1, 0, 0]);
 
     let mut hidden = HashSet::from([entity(3)]);
     let mut table = CullSlots::default();
@@ -365,7 +481,7 @@ fn fixed_draw_counts_cover_exactly_what_enabled_records_can_emit() {
     table.update(entity(2), 2, tint, solid_only, &hidden);
     table.update(entity(3), 3, tint, every_stream, &hidden);
     // Four slots used to submit [12, 4, 4, 4]; the empty slot and the cave-hidden one add nothing.
-    assert_eq!(table.draw_bounds(), [6, 2, 1, 1]);
+    assert_eq!(table.draw_bounds(), [5, 2, 1, 1]);
 
     let index_counts = [6, 6, 6, 6];
     let order = (0..table.slot_count()).collect::<Vec<_>>();
@@ -397,7 +513,7 @@ fn fixed_draw_counts_cover_exactly_what_enabled_records_can_emit() {
     };
     hidden.clear();
     table.refresh_entity(entity(3), &hidden);
-    assert_eq!(table.draw_bounds(), [9, 3, 2, 2]);
+    assert_eq!(table.draw_bounds(), [8, 3, 2, 2]);
     table.update(entity(2), 5, tint, every_stream, &hidden);
     assert_eq!(table.draw_bounds(), [9, 3, 3, 3]);
     table.remove(entity(0));

@@ -390,7 +390,6 @@ fn filtered(filter: SettingsFilter) -> Fixture {
 fn video_tab(tab: VideoTab) -> Fixture {
     let mut view = settings(SettingSection::Video.definition().name);
     view.settings.video_tab = tab;
-    view.settings.advanced_graphics = tab == VideoTab::Display;
     Fixture::Menu(Box::new(view))
 }
 

@@ -90,9 +90,6 @@ impl MenuRuntime {
                 if let Some(tab) = panel.video_tab() {
                     self.preferences.settings.video_tab = tab;
                 }
-                if panel == launcher::menu::settings_options::layout::SettingPanel::VideoAdvanced {
-                    self.preferences.settings.advanced_graphics = true;
-                }
                 let target = if let MenuAction::SettingsLocate(_, id) = target {
                     let index = id.index() as u16;
                     let current = self.preferences.settings_options.value(id);
@@ -131,10 +128,6 @@ impl MenuRuntime {
                 self.nav.focused = 0;
             }
             MenuAction::SettingsResetChat => self.reset_chat_settings(),
-            MenuAction::SettingsAdvancedGraphics => {
-                self.preferences.settings.advanced_graphics =
-                    !self.preferences.settings.advanced_graphics;
-            }
             MenuAction::SettingsScale(percent) => self.set_gui_scale_percent(percent),
             MenuAction::SettingsFullscreen(fullscreen) => {
                 self.display.fullscreen = fullscreen;

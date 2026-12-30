@@ -503,17 +503,30 @@ impl LocalPhysicsController {
         }
     }
 
-    /// Discards server flag writes waiting for the next tick when respawn or a
-    /// dimension change replaces the old life or world, and ends the old
-    /// life's Riptide spin with its saved counter; the spatial snap that
-    /// follows keeps flag state as it finds it.
+    /// Applies the server flag writes that wait for the next tick before a dimension change,
+    /// which the same player crosses. Its Riptide spin and item use end with the old world; the
+    /// spatial snap that follows keeps the other flags as it finds them.
+    pub(crate) fn carry_server_flag_writes(&mut self) {
+        self.apply_actor_data();
+        self.end_spin_and_item_use();
+    }
+
+    /// Discards the server flag writes that wait for the next tick when a respawn replaces the
+    /// old life, and ends its Riptide spin and item use. The spatial snap that follows keeps
+    /// flag state as it finds it.
     pub fn discard_server_flag_writes(&mut self) {
-        // The actor outlives its world and life, and so does its size.
+        // The actor outlives its life, and so does its size.
         for data in self.take_actor_data() {
             if let Some(dimensions) = data.dimensions {
                 self.note_server_dimensions(dimensions);
             }
         }
+        self.waited_flags = Default::default();
+        self.end_spin_and_item_use();
+    }
+
+    /// Ends the Riptide spin with its saved counter, and item use with every write that names it.
+    fn end_spin_and_item_use(&mut self) {
         self.posture.server_flags.queued = None;
         self.posture.server_flags.cleared_spin = None;
         self.posture.server_flags.pending_using_item = None;
@@ -535,6 +548,12 @@ impl LocalPhysicsController {
     pub fn stop_item_use_for_game_mode(&mut self) {
         self.clear_server_using_item();
         self.posture.server_flags.pending_item_use_stop = true;
+    }
+
+    /// Whether item-use admission must consume a server stop or a later live flag.
+    pub const fn has_server_item_use_write(&self) -> bool {
+        self.posture.server_flags.pending_item_use_stop
+            || self.posture.server_flags.pending_using_item.is_some()
     }
 
     /// Takes a stop caused by actor replacement or game mode before its later server flag.

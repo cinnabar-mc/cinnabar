@@ -1,7 +1,6 @@
 //! Mod post passes: each enabled pass reads the previous scene colour and writes the next,
 //! after post-processing and before the HUD, timed per pass slot.
 
-use crate::queue_writes::ProfiledQueue as _;
 use bevy::prelude::IntoScheduleConfigs;
 use bevy::prelude::Vec4Swizzles;
 use bevy::tasks::Task;
@@ -23,7 +22,7 @@ use bevy::{
             TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
             TextureView, TextureViewDimension, TextureViewId,
         },
-        renderer::{RenderContext, RenderDevice, RenderQueue},
+        renderer::{RenderContext, RenderDevice},
         view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
     },
 };
@@ -397,7 +396,7 @@ fn has_passes(scene: Option<Res<ModRenderScene>>) -> bool {
 fn prepare(
     scene: Option<Res<ModRenderScene>>,
     (time, preflight): (Res<Time>, Res<SampleCountPreflight>),
-    (device, queue, cache): (Res<RenderDevice>, Res<RenderQueue>, Res<PipelineCache>),
+    (uploads, cache): (crate::upload_staging::FrameUploads, Res<PipelineCache>),
     gpu: Option<ResMut<PassGpu>>,
     masks: Option<Res<crate::actor_render::masks::MaskGpu>>,
     views: Query<(
@@ -411,6 +410,7 @@ fn prepare(
     let (Some(scene), Some(mut gpu)) = (scene, gpu) else {
         return;
     };
+    let device = &*uploads.device;
     failed.retain(|view| views.contains(view));
     let gpu = &mut *gpu;
     let current = |revision: u64| scene.passes.iter().any(|p| p.revision == revision);
@@ -447,7 +447,7 @@ fn prepare(
                 };
                 let source = crate::scene_sampling::view_depth(depth).id();
                 match failed.attempt(entity, source, || {
-                    ResolvedDepth::with_pipeline(&device, depth, stage, pipeline)
+                    ResolvedDepth::with_pipeline(device, depth, stage, pipeline)
                 }) {
                     Some(resolved) => gpu.resolved_depth.insert(entity, resolved),
                     None => gpu.resolved_depth.remove(&entity),
@@ -466,7 +466,7 @@ fn prepare(
         .map(|(_, uniform)| uniform)
         .collect();
     if !retired.is_empty() {
-        crate::device_poll::on_frame_complete(&queue, move || drop(retired));
+        crate::device_poll::on_frame_complete(&uploads.queue, move || drop(retired));
     }
     let resolved_depth = &gpu.resolved_depth;
     let dummy_depth = gpu.dummy_depth_view.id();
@@ -508,7 +508,7 @@ fn prepare(
         let format = target.main_texture_format();
         // Disabled passes compile too, so enabling one never compiles on first sight.
         for pass in scene.passes.iter() {
-            gpu.ensure_pipeline(&device, &cache, pass, format);
+            gpu.ensure_pipeline(device, &cache, pass, format);
         }
         for (slot, pass) in scene.passes.iter().enumerate() {
             if !pass.enabled {
@@ -531,7 +531,7 @@ fn prepare(
                     FRAME_UNIFORM_BYTES as u64,
                     || {
                         crate::gpu_allocation::buffer(
-                            &device,
+                            device,
                             &BufferDescriptor {
                                 label: Some("mod pass frame"),
                                 size: FRAME_UNIFORM_BYTES as u64,
@@ -546,7 +546,7 @@ fn prepare(
                 entry.insert(buffer);
             }
             let buffer = &gpu.uniforms[&key];
-            queue.profiled_write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
+            uploads.write(buffer, 0, bytemuck::bytes_of(&uniform));
         }
     }
 }

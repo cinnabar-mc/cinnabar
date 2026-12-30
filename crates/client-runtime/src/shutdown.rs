@@ -48,9 +48,13 @@ impl ShutdownWatchdog {
             end_cut_short(
                 code,
                 || launcher_host::lifecycle::children::stop_all(Duration::ZERO),
+                |code| {
+                    diagnostics::console::flush_before_exit();
+                    launcher_host::lifecycle::crash::announce_exit(code);
+                },
                 launcher_host::lifecycle::update::apply_after_exit,
-                launcher_host::lifecycle::crash::announce_exit,
             );
+            diagnostics::console::flush_before_exit();
             std::process::exit(code)
         })
     }
@@ -123,19 +127,20 @@ impl ShutdownWatchdog {
 }
 
 /// Runs the exit steps a teardown cut short by the watchdog would otherwise skip: `stop` ends
-/// owned children, a successful exit still runs `hand_off_update` so an accepted update reaches
-/// its helper, and `announce` reports the status to the crash monitor last.
+/// owned children, `announce` finishes the log and reports the status to the crash monitor, and a
+/// successful exit still runs `hand_off` last, so an accepted update reaches its helper and a
+/// relaunched client finds this session closed.
 fn end_cut_short(
     code: i32,
     stop: impl FnOnce(),
-    hand_off_update: impl FnOnce(),
     announce: impl FnOnce(i32),
+    hand_off: impl FnOnce(),
 ) {
     stop();
-    if code == 0 {
-        hand_off_update();
-    }
     announce(code);
+    if code == 0 {
+        hand_off();
+    }
 }
 
 /// Arms the watchdog when the world is torn down without an `AppExit`, as macOS `terminate:`
@@ -343,19 +348,19 @@ mod tests {
         end_cut_short(
             code,
             || steps.borrow_mut().push("stop".to_owned()),
-            || steps.borrow_mut().push("hand off update".to_owned()),
             |code| steps.borrow_mut().push(format!("announce {code}")),
+            || steps.borrow_mut().push("hand off".to_owned()),
         );
         steps.into_inner()
     }
 
     #[test]
-    fn a_successful_exit_cut_short_still_hands_off_an_accepted_update() {
-        assert_eq!(cut_short(0), ["stop", "hand off update", "announce 0"]);
+    fn a_successful_exit_cut_short_hands_off_after_closing_its_session() {
+        assert_eq!(cut_short(0), ["stop", "announce 0", "hand off"]);
     }
 
     #[test]
-    fn a_failed_exit_cut_short_never_installs_an_update() {
+    fn a_failed_exit_cut_short_never_hands_off() {
         assert_eq!(cut_short(1), ["stop", "announce 1"]);
         assert_eq!(
             cut_short(i32::from(PANIC_EXIT_CODE)),

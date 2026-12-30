@@ -649,6 +649,48 @@ fn a_masked_actors_blended_layers_draw_before_its_closing_mask() {
 }
 
 #[test]
+fn projected_actor_uploads_only_stage_changed_bytes_and_recover_after_empty_frames() {
+    use crate::upload_staging::BufferUploadStaging;
+    let mut app = render_app();
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let staging = BufferUploadStaging::new(world.resource());
+    world.insert_resource(staging);
+    let prepare = |world: &mut World, frame: &ActorRenderFrame| {
+        world.insert_resource(frame.clone());
+        let before = world.resource::<BufferUploadStaging>().stats();
+        world.run_system_once(prepare_actor_resources).unwrap();
+        let after = world.resource::<BufferUploadStaging>().stats();
+        assert_eq!(after.fallback_writes, before.fallback_writes);
+        (
+            after.staged_writes - before.staged_writes,
+            after.staged_bytes - before.staged_bytes,
+        )
+    };
+    let mut next = super::generic_frame();
+    let instance_bytes = std::mem::size_of::<render_model::ActorGpuInstance>() as u64;
+    let bone_bytes = render_model::ACTOR_BONE_MATRIX_BYTES as u64;
+    assert_eq!(prepare(world, &next), (3, instance_bytes + 2 * bone_bytes));
+    next.rig.frame_generation += 1;
+    assert_eq!(prepare(world, &next), (0, 0));
+    next.rig.frame_generation += 1;
+    Arc::make_mut(&mut next.rig.current_bones)[0][0][0] = 1.;
+    assert_eq!(prepare(world, &next), (1, bone_bytes));
+    next.rig.frame_generation += 1;
+    Arc::make_mut(&mut next.rig.instances)[0].partial_tick = -0.;
+    assert_eq!(prepare(world, &next), (1, instance_bytes));
+    let mut empty = next.clone();
+    empty.rig.frame_generation += 1;
+    empty.rig.instances = Arc::from([]);
+    empty.rig.manifest = Arc::from([]);
+    empty.instance_pages = Arc::from([]);
+    assert_eq!(prepare(world, &empty), (0, 0));
+    assert_eq!(world.resource::<ActorGpu>().instance_count, 0);
+    next.rig.frame_generation = empty.rig.frame_generation + 1;
+    assert_eq!(prepare(world, &next), (3, instance_bytes + 2 * bone_bytes));
+    assert_eq!(world.resource::<ActorGpu>().instance_count, 1);
+}
+
+#[test]
 fn actor_instances_and_both_bone_endpoints_take_one_pool_lock() {
     use crate::upload_staging::BufferUploadStaging;
     let mut app = render_app();

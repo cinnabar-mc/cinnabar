@@ -122,6 +122,7 @@ fn deferred_riptide_release_keeps_edge_eligibility_and_cannot_ignore_reselection
                 _ => {}
             }
             runtime.observe_riptide_release(
+                protocol::ItemUseHand::Mainhand,
                 edge.tick,
                 edge.held,
                 edge.riptide,
@@ -130,6 +131,7 @@ fn deferred_riptide_release_keeps_edge_eligibility_and_cannot_ignore_reselection
             );
             let later = trident(150, false, 3, true);
             runtime.observe_riptide_release(
+                protocol::ItemUseHand::Mainhand,
                 later.tick,
                 later.held,
                 later.riptide,
@@ -160,6 +162,7 @@ fn deferred_riptide_release_keeps_edge_eligibility_and_cannot_ignore_reselection
     runtime.step(&trident(100, true, 3, true));
     let edge = trident(110, false, 3, true);
     runtime.observe_riptide_release(
+        protocol::ItemUseHand::Mainhand,
         edge.tick,
         edge.held,
         edge.riptide,
@@ -180,6 +183,7 @@ fn observing_riptide_release_facts_leaves_other_held_items_on_their_admission_cl
         let start = item_frame(100, true, selection(2, MENU_ITEM), identifier);
         assert!(runtime.step(&start).started);
         runtime.observe_riptide_release(
+            protocol::ItemUseHand::Mainhand,
             101,
             false,
             None,
@@ -206,4 +210,24 @@ fn observing_riptide_release_facts_leaves_other_held_items_on_their_admission_cl
         );
         assert_eq!(runtime.take_riptide_launch(), None);
     }
+}
+
+#[test]
+fn offhand_riptide_does_not_capture_a_release_from_an_identical_main_hand() {
+    let mut runtime = ItemUseRuntime::default();
+    let mut start = trident(100, true, 3, true);
+    start.hand = protocol::ItemUseHand::Offhand;
+    runtime.observe_press(true);
+    assert!(runtime.step(&start).started);
+    let release = trident(112, false, 3, true);
+    assert!(!runtime.observe_riptide_release(
+        release.hand,
+        release.tick,
+        release.held,
+        release.riptide,
+        release.selection.as_ref(),
+        release.riptide_facing,
+    ));
+    assert!(runtime.riptide_release_facing().is_none());
+    assert!(!runtime.is_using());
 }

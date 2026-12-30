@@ -3,7 +3,7 @@ use bevy::{
     ecs::{change_detection::DetectChanges, system::SystemParam},
     prelude::*,
 };
-use gameplay::melee::{Crosshair, TargetRange, classify_block_hit, pick_actor};
+use gameplay::melee::{Crosshair, TargetRange, classify_block_hit, pick_world_actor};
 use render_model::{BlockSelectionTarget, CrackShape, crack_shape_for_block};
 use simulation_clock::identity::SessionGeneration;
 
@@ -130,8 +130,8 @@ fn target(
     let direct = picks
         .ray(vector(ray.origin()), vector(ray.direction()), reach)
         .ok()?;
-    let actor = pick_actor(
-        stream.authority().pick_candidates(),
+    let actor = pick_world_actor(
+        stream.authority(),
         ray.origin().to_array(),
         ray.direction().to_array(),
         reach,

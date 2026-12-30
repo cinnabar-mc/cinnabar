@@ -36,14 +36,13 @@ use bevy::{
     mesh::Mesh,
     prelude::{
         App, BevyError, Camera3d, Changed, Color, Commands, Component, Entity, ExtractSchedule,
-        FromWorld, GlobalTransform, InheritedVisibility, Last, Local, Mat4, Msaa, ParamSet, Plugin,
-        Query, RemovedComponents, Res, ResMut, Resource, Result, Schedule, SubApp, SystemSet, Time,
+        FromWorld, GlobalTransform, Last, Local, Mat4, Msaa, ParamSet, Plugin, Query,
+        RemovedComponents, Res, ResMut, Resource, Result, Schedule, SubApp, SystemSet, Time,
         Update, Vec3, Visibility, With, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
         camera::ExtractedCamera,
-        extract_resource::ExtractResourcePlugin,
         render_phase::{
             AddRenderCommand, BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
             PhaseItemExtraIndex, RenderCommand, RenderCommandResult, SetItemPipeline,

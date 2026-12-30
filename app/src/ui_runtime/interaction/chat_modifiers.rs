@@ -19,8 +19,8 @@ pub(crate) fn capture_before_events(
     gameplay: &ButtonInput<KeyCode>,
     events: &[KeyboardInput],
 ) {
-    for key in MODIFIERS {
-        if gameplay.pressed(key) && !events.iter().any(|event| event.key_code == key) {
+    for &key in gameplay.get_pressed() {
+        if MODIFIERS.contains(&key) && !events.iter().any(|event| event.key_code == key) {
             held.press(key);
         }
     }

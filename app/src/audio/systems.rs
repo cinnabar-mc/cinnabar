@@ -47,11 +47,14 @@ pub(crate) fn configure(app: &mut App) {
             .after(crate::melee::produce_attacks)
             .after(crate::block_use::produce_block_use),
         // Attacks dispatched before or after movement sound in the frame they are sent.
-        drive_attack_cues
+        (drive_attack_cues, drive_consume_audio)
+            .chain_ignore_deferred()
             .after(crate::melee::produce_attacks)
-            .after(crate::item_use::produce_item_use),
-        drive_consume_audio,
-        drive_actor_audio,
+            .after(crate::item_use::produce_item_use)
+            .run_if(predicted_cues_due),
+        drive_actor_audio.run_if(|inbox: Option<Res<ParticleInbox>>| {
+            inbox.is_some_and(|inbox| inbox.status_audio_pending())
+        }),
         pump_audio
             .after(client_state::ClientFrameSet::Camera)
             .after(client_state::ModCameraInputSet),
@@ -72,6 +75,14 @@ pub(crate) fn configure(app: &mut App) {
         .add_systems(Update, systems);
 }
 
+/// Both sources publish before this point, even on a frame without a movement tick.
+fn predicted_cues_due(
+    attacks: Res<bevy::ecs::message::Messages<client_audio::audio::predicted::LocalAttackCue>>,
+    item: Option<Res<client_interaction::item_use::ItemUseRuntime>>,
+) -> bool {
+    !attacks.is_empty() || item.is_some_and(|item| item.consume_step_pending())
+}
+
 pub(crate) fn drive_inventory_audio(
     mut player_runtime: ResMut<client_state::PlayerRuntime>,
     world: Res<ClientWorld>,
@@ -79,13 +90,13 @@ pub(crate) fn drive_inventory_audio(
     engine: ResMut<AudioEngine>,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
-    let _timer = profiler
-        .as_deref()
-        .map(|profiler| profiler.time(RuntimeStage::Audio));
     // Borrowing the player mutably for no drop would mark it changed for the UI frame.
     if !player_runtime.inventory.ledger().world_drops_pending() {
         return;
     }
+    let _timer = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(RuntimeStage::Audio));
     client_audio::audio::inventory::drive_inventory_audio(
         &mut player_runtime,
         client_audio::observations::WorldObservation {

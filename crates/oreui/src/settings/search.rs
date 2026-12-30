@@ -6,6 +6,7 @@ use super::super::{
     widgets,
 };
 use super::{Content, sections, services};
+use launcher::graphics_backend::{Backend, Platform};
 use launcher::menu::{
     MenuAction, MenuField, MenuView,
     settings_options::{
@@ -71,7 +72,8 @@ fn matches(terms: &[String], text: &str) -> bool {
     terms.iter().all(|term| text.contains(term))
 }
 
-fn aliases(id: SettingId) -> &'static str {
+/// Other words players search for; DirectX names count only where the platform offers it.
+fn aliases(id: SettingId, platform: Platform) -> &'static str {
     match id {
         SettingId::MaxFramerate => "fps frame rate cap limit lag",
         SettingId::RenderDistance => "lag chunks view distance",
@@ -83,6 +85,7 @@ fn aliases(id: SettingId) -> &'static str {
         SettingId::Gamma => "brightness luminosité",
         SettingId::GuiScale => "ui size interface scale",
         SettingId::Vsync => "vertical sync screen tearing",
+        SettingId::GraphicsApi if platform.backends().contains(&Backend::Dx12) => "dx12 d3d12",
         _ => "",
     }
 }
@@ -96,7 +99,7 @@ fn choices(content: &Content<'_, '_>, option: &SettingDefinition) -> String {
         .iter()
         .enumerate()
         .filter(|(index, _)| content.view.setting_choice_visible(option, *index))
-        .map(|(_, choice)| content.word(choice.label))
+        .map(|(index, _)| content.word(content.view.setting_choice_label(option, index, choices)))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -191,7 +194,8 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         }
         let (label, description) = content.option_text(id);
         let name = option.name.replace('_', " ");
-        let names = format!("{label} {name} {}", aliases(id));
+        let platform = content.view.settings_options.platform();
+        let names = format!("{label} {name} {}", aliases(id, platform));
         let best = option
             .section
             .iter()

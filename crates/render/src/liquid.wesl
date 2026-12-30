@@ -6,7 +6,7 @@ import render::chunk_bindings::{
     LIQUID_FACE_INSET, LIQUID_TOP_INSET_BIT, LIQUID_DEPTH_WRITE_BIT, LIQUID_TWO_SIDED_BIT,
     TRANSPARENT_WATER_RECORD_FLAG,
 };
-import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, texture_uv_scale, texture_gradient_scale};
+import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, terrain_texture_address};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
 @if(!DEPTH_WRITING_LIQUID)
 import render::biome_tint::blended_biome_tint;
@@ -295,23 +295,23 @@ fn sample_texture_ref(texture_ref: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
     if (page == 0u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_0, 0));
-        return textureSampleGrad(terrain_gamma_page_0, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_0, texture_ref, uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_0, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 1u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_1, 0));
-        return textureSampleGrad(terrain_gamma_page_1, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_1, texture_ref, uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_1, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 2u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_2, 0));
-        return textureSampleGrad(terrain_gamma_page_2, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_2, texture_ref, uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_2, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 3u) {
-        let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_3, 0));
-        return textureSampleGrad(terrain_gamma_page_3, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+        let address = terrain_texture_address(terrain_gamma_page_3, texture_ref, uv, dx, dy, false);
+        return textureSampleGrad(terrain_gamma_page_3, block_sampler, address.uv, layer, address.dx, address.dy);
     }
-    let scale = texture_gradient_scale(texture_ref, textureDimensions(terrain_gamma_page_4, 0));
-    return textureSampleGrad(terrain_gamma_page_4, block_sampler, uv * texture_uv_scale(texture_ref), layer, dx * scale, dy * scale);
+    let address = terrain_texture_address(terrain_gamma_page_4, texture_ref, uv, dx, dy, false);
+    return textureSampleGrad(terrain_gamma_page_4, block_sampler, address.uv, layer, address.dx, address.dy);
 }
 
 // Native liquid vertex colours are byte-quantized tint * face shade, without AO.

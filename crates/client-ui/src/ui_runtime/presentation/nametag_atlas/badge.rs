@@ -1,33 +1,54 @@
-//! The original gem and the contributors' sparkle sheet share a pinned atlas cell, independent of
-//! name churn.
+//! The original gem, the contributors' sparkle sheet and the unverified gem share a pinned atlas
+//! cell, independent of name churn.
 
 use std::sync::LazyLock;
 
 use super::*;
 
-use ui_screens::{contributor_badge, player_list::CINNABAR_BADGE_PNG};
+use ui_screens::{
+    contributor_badge,
+    player_list::{Badge, CINNABAR_BADGE_PNG, UNVERIFIED_BADGE_PNG},
+};
 
-/// The plain gem, then every frame of the contributors' badge, in one row of equal squares.
+/// Squares in [`GEM`]: the two still gems around the contributors' sheet.
+const SQUARES: u32 = contributor_badge::FRAMES + 2;
+
+/// The plain gem, every frame of the contributors' badge, then the unverified gem, in one row of
+/// equal squares.
 static GEM: LazyLock<(u32, u32, Arc<[u8]>)> = LazyLock::new(|| {
-    let [gem, sheet] = [CINNABAR_BADGE_PNG, contributor_badge::CONTRIBUTOR_BADGE_PNG].map(|png| {
+    let images = [
+        CINNABAR_BADGE_PNG,
+        contributor_badge::CONTRIBUTOR_BADGE_PNG,
+        UNVERIFIED_BADGE_PNG,
+    ]
+    .map(|png| {
         image::load_from_memory(png)
             .expect("embedded Cinnabar badges are valid PNGs")
             .into_rgba8()
     });
-    let mut row = image::RgbaImage::new(gem.width() + sheet.width(), gem.height());
-    image::imageops::replace(&mut row, &gem, 0, 0);
-    image::imageops::replace(&mut row, &sheet, i64::from(gem.width()), 0);
+    let width = images.iter().map(image::RgbaImage::width).sum();
+    let mut row = image::RgbaImage::new(width, images[0].height());
+    let mut left = 0;
+    for image in &images {
+        image::imageops::replace(&mut row, image, left, 0);
+        left += i64::from(image.width());
+    }
     (row.width(), row.height(), row.into_raw().into())
 });
 
-/// The atlas texels of one badge in the pinned cell: a contributor's sparkle frame or the gem.
+/// The atlas texels of `badge` in the pinned cell; a contributor's draws its `sparkle` frame.
 pub(in crate::ui_runtime::presentation) fn badge_cell(
-    badge: AtlasLine,
-    contributor_frame: Option<u32>,
+    line: AtlasLine,
+    badge: Badge,
+    sparkle: u32,
 ) -> [u32; 4] {
-    let [x, y, width, height] = badge.cell;
-    let side = width / (contributor_badge::FRAMES + 1);
-    let index = contributor_frame.map_or(0, |frame| contributor_badge::in_sheet(frame) + 1);
+    let [x, y, width, height] = line.cell;
+    let side = width / SQUARES;
+    let index = match badge {
+        Badge::Gem => 0,
+        Badge::Contributor => 1 + contributor_badge::in_sheet(sparkle),
+        Badge::Unverified => SQUARES - 1,
+    };
     [x + index * side, y, side, height]
 }
 

@@ -25,6 +25,7 @@ impl UiPresentationRuntime {
         content: [f32; 2],
     ) -> Result<(), UiPresentationError> {
         self.screens.hud.toast_press = None;
+        self.hud.toast_animation = None;
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(());
         };
@@ -34,12 +35,13 @@ impl UiPresentationRuntime {
         let hud = runtime.hud();
         // A step a millisecond is the time itself.
         let clock = &self.time.clock;
-        let now = clock.steps_until(0, 1, |now| next_toast_change(hud, now));
-        let Some(toast) = hud.showing_toast(now) else {
+        let now = clock.steps_until(0, 1, |now| {
+            next_toast_change(hud, now, clock.hud_step_millis)
+        });
+        let Some(toast) = sampled_toast(hud, now, clock.hud_sample(now)) else {
             return Ok(());
         };
         let time = clock.engine();
-        let animator_uses = renderer.animator().uses();
         let translate = |key: &str| runtime.translation(key);
         let mut paint_frame = PaintFrame {
             layouts: &mut self.text.layouts,
@@ -55,15 +57,18 @@ impl UiPresentationRuntime {
             next,
             renderers: &mut [],
         };
+        renderer.animator().record_hud_screen();
         let frame = toast_screen::paint(
             &mut self.screens.hud.toast,
             renderer,
             &toast,
             &mut paint_frame,
-        )?;
-        // The slide is bound rather than animated; a pack's own animations may change every frame.
-        let still = renderer.animator().uses() == animator_uses;
-        time.holds_until(still.then_some(f64::INFINITY));
+        );
+        let mut animator = renderer.animator();
+        let record = animator.finish_record();
+        let frame = frame?;
+        time.holds_until(animator.holds_until(&record));
+        self.hud.toast_animation = Some((record, animator.events_fired()));
         if let Some(press) = toast.press
             && let Some(frame) = frame
         {
@@ -75,24 +80,58 @@ impl UiPresentationRuntime {
     }
 }
 
-/// When the toast `hud` shows at `now` may next move, appear or leave; none once nothing is due.
-fn next_toast_change(hud: &ui::HudStore, now: u64) -> Option<u64> {
-    let next = now.saturating_add(1);
-    let shown = hud.showing_toast(now);
-    if shown.is_some_and(|toast| toast.slide < 1.0) || hud.showing_toast(next) != shown {
-        return Some(next);
+/// Samples only the slide on the HUD grid. The queue and the fully shown state use real time.
+fn sampled_toast(hud: &ui::HudStore, now: u64, sample: u64) -> Option<ui::ShownToast<'_>> {
+    let mut shown = hud.showing_toast(now)?;
+    if shown.slide < 1.0 {
+        let at = sample.max(shown.started_millis);
+        if let Some(sample) = hud.showing_toast(at) {
+            shown.slide = sample.slide;
+        }
     }
+    Some(shown)
+}
+
+/// When the toast `hud` shows at `now` may next move, appear or leave; none once nothing is due.
+fn next_toast_change(hud: &ui::HudStore, now: u64, step: u64) -> Option<u64> {
+    let slide = hud.showing_toast(now).into_iter().flat_map(|toast| {
+        let moving = toast.slide < 1.0 || hud.showing_toast(now.saturating_add(1)) != Some(toast);
+        [
+            toast
+                .started_millis
+                .saturating_add(ui::TOAST_SLIDE_IN_MILLIS),
+            if moving {
+                now.saturating_add(step - now % step)
+            } else {
+                now
+            },
+        ]
+    });
     // A toast starts leaving one slide before it ends, a standing one also before the next starts.
     let leaves = |end: u64| end.saturating_sub(ui::TOAST_SLIDE_OUT_MILLIS);
     let queued = hud.toasts().iter().flat_map(|toast| {
         let start = toast.started_millis;
-        [leaves(start), start, leaves(toast.expires_millis)]
+        [
+            leaves(start),
+            start,
+            leaves(toast.expires_millis),
+            toast.expires_millis,
+        ]
     });
-    let standing = hud
-        .standing_toast()
-        .into_iter()
-        .flat_map(|toast| [toast.since_millis, toast.until_millis]);
-    queued.chain(standing).filter(|edge| *edge > now).min()
+    let standing = hud.standing_toast().into_iter().flat_map(|toast| {
+        [
+            toast.since_millis,
+            toast.until_millis,
+            toast
+                .until_millis
+                .saturating_add(ui::TOAST_SLIDE_OUT_MILLIS),
+        ]
+    });
+    queued
+        .chain(standing)
+        .chain(slide)
+        .filter(|edge| *edge > now)
+        .min()
 }
 
 #[cfg(test)]
@@ -130,19 +169,25 @@ mod tests {
         brief.expires_millis = 12_496;
         hud.push_toast(brief);
 
+        let clock = crate::ui_runtime::presentation::frame_clock::FrameClock::default();
         let mut change = u64::MAX;
         for now in (0..END).rev() {
-            if hud.showing_toast(now) != hud.showing_toast(now + 1) {
+            if sampled_toast(&hud, now, clock.hud_sample(now))
+                != sampled_toast(&hud, now + 1, clock.hud_sample(now + 1))
+            {
                 change = now + 1;
             }
-            let until = next_toast_change(&hud, now).unwrap_or(u64::MAX);
+            let until = next_toast_change(&hud, now, clock.hud_step_millis).unwrap_or(u64::MAX);
             assert!(
                 now < until && until <= change,
                 "at {now}: {until} is not by {change}"
             );
         }
         // The standing toast rests until it makes way for the first queued one.
-        assert_eq!(next_toast_change(&hud, 1_000), Some(2_000));
-        assert_eq!(next_toast_change(&hud, END), None);
+        assert_eq!(
+            next_toast_change(&hud, 1_000, clock.hud_step_millis),
+            Some(2_000)
+        );
+        assert_eq!(next_toast_change(&hud, END, clock.hud_step_millis), None);
     }
 }

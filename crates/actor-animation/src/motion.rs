@@ -147,6 +147,11 @@ impl MotionState {
         self.swing_ticks = ticks.max(1);
     }
 
+    /// Distinguishes a request from its first tick even though both have zero attack progress.
+    pub(super) fn swing_start(&self) -> Option<i32> {
+        self.swing.filter(|&counter| matches!(counter, -1 | 0))
+    }
+
     /// Effect changes alter the current denominator without restarting the swing.
     pub(super) fn set_swing_duration(&mut self, ticks: i32) {
         self.swing_ticks = ticks.max(1);

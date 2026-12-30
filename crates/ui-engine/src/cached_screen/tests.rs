@@ -47,6 +47,37 @@ fn expanded_nodes(tree: &ResolvedControl) -> usize {
 }
 
 #[test]
+fn missing_root_is_known_only_until_the_catalog_supplies_it() {
+    let mut screen = CachedScreen::default();
+    assert!(!screen.missing_root());
+    let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), None);
+    let measure = DisplayMeasure { metrics, px: 2.0 };
+    let env = LayoutEnv {
+        text: &measure,
+        textures: &measure,
+    };
+    let mut catalog = Catalog::default();
+    for missing in [true, false] {
+        if !missing {
+            catalog.overlay_text(
+                "ui/hud.json",
+                r#"{"namespace":"hud","root":{"type":"panel"}}"#,
+            );
+        }
+        let drawn = screen.render(
+            "hud.root",
+            &Arc::new(catalog.clone()),
+            &Context::default(),
+            Arc::new(DataSource::new()),
+            ([100.0; 2], 2.0, [0; 3]),
+            &env,
+        );
+        assert_eq!(drawn.is_none(), missing);
+        assert_eq!(screen.missing_root(), missing);
+    }
+}
+
+#[test]
 fn prepared_screen_node_limit_survives_catalog_replacement_and_factory_refresh() {
     let mut catalog = Catalog::default();
     catalog.overlay_text("ui/limited.json", r#"{"namespace":"limited",

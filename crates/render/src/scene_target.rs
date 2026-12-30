@@ -261,7 +261,7 @@ impl SceneTarget {
         world: &World,
         target: &ViewTarget,
     ) {
-        if self.pending.swap(false, Ordering::Relaxed) {
+        if self.pending.load(Ordering::Relaxed) && self.pending.swap(false, Ordering::Relaxed) {
             self.finish(context, world, target);
         }
     }
@@ -728,6 +728,7 @@ pub(crate) fn install_graph(world: &mut World) {
                     Some(render_scene::RuntimeStage::GpuBlit),
                     "EndMainPass",
                 )
+                .run_if(nodes::needs_finish)
                 .in_set(ScenePass::Finish),
             ));
         })

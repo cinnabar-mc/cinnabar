@@ -392,7 +392,9 @@ impl NativeSheets {
     /// Publishes completed immutable pages; pack replacement drops the whole namespace.
     pub(super) fn collect(&mut self) -> bool {
         let mut completed = false;
-        while let Ok((key, sheet)) = self.receiver.try_recv() {
+        if self.pending.is_some()
+            && let Ok((key, sheet)) = self.receiver.try_recv()
+        {
             completed = true;
             self.pending = None;
             self.publish(key, sheet);

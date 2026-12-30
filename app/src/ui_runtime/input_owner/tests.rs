@@ -136,6 +136,11 @@ fn press(app: &mut App, window: Entity, key_code: KeyCode, text: Option<&str>) {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(key_code);
+    send_key_event(app, window, key_code, text);
+}
+
+/// Delivers the buffered key messages independently of the current button state.
+fn send_key_event(app: &mut App, window: Entity, key_code: KeyCode, text: Option<&str>) {
     let event = KeyboardInput {
         key_code,
         logical_key: Key::Unidentified(NativeKey::Unidentified),
@@ -158,6 +163,27 @@ fn is_open(app: &App, screen: Screen) -> bool {
         Screen::Form => runtime.server_forms().active().is_some(),
         Screen::DataDriven => runtime.data_driven_ui().active().is_some(),
     }
+}
+
+#[test]
+fn a_new_form_ignores_previous_gameplay_edges_and_reads_fresh_ones() {
+    let (mut app, window) = app_with(&[]);
+    send_key_event(&mut app, window, KeyCode::Escape, None);
+    app.update();
+    app.world_mut().resource_scope(
+        |world, mut player: bevy::prelude::Mut<client_state::PlayerRuntime>| {
+            open(
+                Screen::DataDriven,
+                &mut world.resource_mut::<UiRuntimeResource>(),
+                &mut player,
+            );
+        },
+    );
+    app.update();
+    assert!(is_open(&app, Screen::DataDriven));
+    press(&mut app, window, KeyCode::Escape, None);
+    app.update();
+    assert!(!is_open(&app, Screen::DataDriven));
 }
 
 /// What the sign and the chat box hold.

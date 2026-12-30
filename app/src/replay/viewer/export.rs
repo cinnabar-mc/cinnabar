@@ -94,15 +94,26 @@ pub(super) fn prepare_rendering(app: &mut App) {
         );
 }
 
-fn extract_export_warmup(mut commands: Commands, export: Extract<Res<VideoExport>>) {
+fn extract_export_warmup(
+    mut commands: Commands,
+    export: Extract<Res<VideoExport>>,
+    current: Option<ResMut<ExportWarmup>>,
+) {
     if let Some(run) = export.run.as_ref()
         && !run.rendered.load(Ordering::Acquire)
     {
+        if let Some(mut current) = current {
+            if current.target != run.target || !Arc::ptr_eq(&current.rendered, &run.rendered) {
+                current.target = run.target.clone();
+                current.rendered = Arc::clone(&run.rendered);
+            }
+            return;
+        }
         commands.insert_resource(ExportWarmup {
             target: run.target.clone(),
             rendered: Arc::clone(&run.rendered),
         });
-    } else {
+    } else if current.is_some() {
         commands.remove_resource::<ExportWarmup>();
     }
 }

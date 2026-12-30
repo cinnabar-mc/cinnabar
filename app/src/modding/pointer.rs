@@ -56,7 +56,10 @@ fn install_schedule(app: &mut App) {
 /// Installs the main-thread native commit after the backend's ordinary window updates.
 pub(super) fn configure(app: &mut App) {
     install_schedule(app);
-    app.add_systems(ApplyNativePointer, apply);
+    app.add_systems(
+        ApplyNativePointer,
+        apply.run_if(|pending: Res<Pending>| pending.0.is_some()),
+    );
 }
 
 /// Current authority is checked again after all application and backend systems have run.

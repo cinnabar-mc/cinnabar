@@ -817,6 +817,11 @@ impl MovementTicker {
         self.queues.tick_evidence.drain(..).collect()
     }
 
+    /// Releases admitted tick evidence without allocating a copy for a discarded batch.
+    pub fn discard_tick_evidence(&mut self) {
+        self.queues.tick_evidence.clear();
+    }
+
     #[must_use]
     pub const fn session_generation(&self) -> u64 {
         self.session_generation

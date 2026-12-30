@@ -44,17 +44,6 @@ impl UiPresentationRuntime {
         &mut self.screens.mod_ui
     }
 
-    /// The frame's time for a surface that is `drawn`. One with nothing set paints nothing at any
-    /// time, so it gets zero and the clock stays unread.
-    #[track_caller]
-    fn seconds_if(&self, drawn: bool) -> f64 {
-        if drawn {
-            self.time.clock.seconds()
-        } else {
-            0.0
-        }
-    }
-
     /// Replaces the merged native presentation parameters, first revoking chat links bound to
     /// chat actions the new parameters no longer publish. Whether they were replaced.
     pub fn set_mod_presentation(
@@ -144,6 +133,7 @@ impl UiPresentationRuntime {
     }
 
     /// Draws mods' HUD surfaces while the HUD shows content.
+    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn append_hud_surfaces(
         &mut self,
         player: &player_state::PlayerState,
@@ -152,6 +142,7 @@ impl UiPresentationRuntime {
         next: &mut u32,
         metrics: TextMetrics,
         content: [f32; 2],
+        inputs_changed: bool,
     ) {
         self.refresh_label_metrics(metrics);
         if !self.mod_hud_visible(player, runtime) || !self.screens.hud.hud.has_visible_content() {
@@ -172,7 +163,14 @@ impl UiPresentationRuntime {
         };
         let drawn = self.screens.mod_ui.has_hud_surfaces();
         let time = drawn.then(|| self.time.clock.engine());
-        let now = time.as_ref().map_or(0.0, |time| time.seconds());
+        // Start and retarget tweens at input time. Only intermediate samples use the grid.
+        let now = time.as_ref().map_or(0.0, |time| {
+            if inputs_changed {
+                time.seconds()
+            } else {
+                time.hud_seconds(self.screens.mod_ui.hud_surface_ends())
+            }
+        });
         let mut paint = paint_frame!(
             self, runtime, nodes, next, metrics, content, &translate, now
         );
@@ -180,8 +178,7 @@ impl UiPresentationRuntime {
             .mod_ui
             .paint_hud_surfaces(self.engine.as_deref(), &mut paint, &icon);
         if let Some(time) = time {
-            let settled = !self.screens.mod_ui.hud_surfaces_transitioning();
-            time.holds_until(settled.then_some(f64::INFINITY));
+            time.hud_transition(self.screens.mod_ui.hud_surface_ends());
         }
     }
 
@@ -217,12 +214,12 @@ impl UiPresentationRuntime {
     /// Draws the personal panel.
     pub(in super::super) fn append_mod_panel(
         &mut self,
-        _player: &player_state::PlayerState,
         runtime: &UiRuntime,
         nodes: &mut Vec<UiNode>,
         next: &mut u32,
         metrics: TextMetrics,
         content: [f32; 2],
+        inputs_changed: bool,
     ) {
         let translate = |key: &str| runtime.translation(key);
         let session_icons = &self.images.session_icons;
@@ -241,19 +238,32 @@ impl UiPresentationRuntime {
             return;
         }
         let time = self.time.clock.engine();
-        let now = time.seconds();
+        let exiting = !self.screens.mod_ui.mod_panel_open();
+        let exit_engine = self.engine.as_deref().filter(|_| exiting);
+        let before = exit_engine.map(|engine| engine.animator().uses());
+        let now = if exiting && !inputs_changed {
+            time.hud_seconds(self.screens.mod_ui.mod_panel_exit_ends())
+        } else {
+            time.seconds()
+        };
         let mut paint = paint_frame!(
             self, runtime, nodes, next, metrics, content, &translate, now
         );
         self.screens
             .mod_ui
             .paint_mod_panel_with_icons(self.engine.as_deref(), &mut paint, &icon);
-        time.holds_until(
-            self.screens
-                .mod_ui
-                .retained_panel()
-                .and_then(|panel| self.engine.as_ref()?.retained_holds_until(panel)),
-        );
+        // A binding-only exit has no retained panel or animation bookkeeping to replay.
+        // An exit that sampled JSON-UI still needs a paint to keep those components alive.
+        if exiting && before == exit_engine.map(|engine| engine.animator().uses()) {
+            time.hud_transition(self.screens.mod_ui.mod_panel_exit_ends());
+        } else {
+            time.holds_until(
+                self.screens
+                    .mod_ui
+                    .retained_panel()
+                    .and_then(|panel| self.engine.as_ref()?.retained_holds_until(panel)),
+            );
+        }
     }
 
     /// Draws the client part's modal over the gameplay scenes; trusted chrome draws after it.
@@ -279,7 +289,18 @@ impl UiPresentationRuntime {
         };
         let translate = |key: &str| runtime.translation(key);
         let hud_frame = &self.hud.hud_frame;
-        let now = self.seconds_if(self.screens.mod_ui.has_experience_modal());
+        // The last closed modal keeps its catalog for reopening, but draws nothing.
+        self.hud.modal_animation = None;
+        let renderer = self
+            .engine
+            .as_deref()
+            .filter(|_| over_gameplay && self.screens.mod_ui.experience_modal_open());
+        let now = if let Some(renderer) = renderer {
+            renderer.animator().record_hud_screen();
+            self.time.clock.motion_millis() as f64 / 1_000.0
+        } else {
+            0.0
+        };
         let mut paint = paint_frame!(
             self, runtime, nodes, next, metrics, content, &translate, now
         );
@@ -290,6 +311,15 @@ impl UiPresentationRuntime {
             &id_aux,
             |icons| super::containers::player_rows(player_runtime, hud_frame, icons),
         );
+        if let Some(renderer) = renderer {
+            let mut animator = renderer.animator();
+            let record = animator.finish_record();
+            self.time
+                .clock
+                .engine()
+                .holds_until(animator.holds_until(&record));
+            self.hud.modal_animation = Some((record, animator.events_fired()));
+        }
     }
 
     /// Draws trusted chrome last, including when server UI or the HUD is hidden.
@@ -301,11 +331,15 @@ impl UiPresentationRuntime {
         metrics: TextMetrics,
         content: [f32; 2],
     ) {
-        let now = self.seconds_if(self.screens.mod_ui.has_experience_chrome());
-        let mut paint = paint_frame!(self, runtime, nodes, next, metrics, content, &|_| None, now);
+        // The trusted template reads only revisioned text and the preceding review state.
+        let ready = self.screens.mod_ui.experience_approval_ready();
+        let mut paint = paint_frame!(self, runtime, nodes, next, metrics, content, &|_| None, 0.0);
         self.screens
             .mod_ui
             .paint_experience_chrome(self.engine.as_deref(), &mut paint);
+        if ready != self.screens.mod_ui.experience_approval_ready() {
+            self.time.clock.changes_every_frame();
+        }
     }
 
     /// Draws the mod's view and overlay over the container screen this build drew, from node
@@ -332,7 +366,7 @@ impl UiPresentationRuntime {
         });
         let translate = |key: &str| runtime.translation(key);
         let container = self.projections.container.as_ref().map(|(frame, _)| frame);
-        let now = self.seconds_if(self.screens.mod_ui.has_mod_screens());
+        let now = self.time.clock.seconds();
         let mut paint = paint_frame!(
             self, runtime, nodes, next, metrics, content, &translate, now
         );

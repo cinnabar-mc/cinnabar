@@ -656,6 +656,7 @@ pub(in crate::chunk) fn queue_transparent_chunks(
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     use crate::chunk::transparent::mixed::DrawMixedTerrainCommands;
+    use crate::chunk::transparent::visible_order::WaterKeyCursor;
     mixed.begin_frame();
     let _timer = profiler
         .as_deref()
@@ -709,6 +710,8 @@ pub(in crate::chunk) fn queue_transparent_chunks(
             );
         }
         let camera = view.world_from_view.translation();
+        let mut group_cursor = WaterKeyCursor::default();
+        let mut model_cursor = WaterKeyCursor::default();
         for VisibleWater {
             key: water_key,
             entity,
@@ -723,9 +726,7 @@ pub(in crate::chunk) fn queue_transparent_chunks(
                 .zip(snapshot)
                 .filter(|_| !direct)
                 .and_then(|(groups, committed)| {
-                    let index = groups
-                        .binary_search_by(|group| group.key.cmp(&water_key))
-                        .ok()?;
+                    let index = group_cursor.find(groups, water_key, |group| group.key)?;
                     Some((committed, &groups[index]))
                 });
             let Some((committed, group)) = sorted else {
@@ -747,7 +748,7 @@ pub(in crate::chunk) fn queue_transparent_chunks(
                 continue;
             };
             // Native deferred water uses layer 2, not ordinary blend layer 3.
-            if let Ok(model_index) = models.binary_search_by_key(&group.key, |model| model.key)
+            if let Some(model_index) = model_cursor.find(models, group.key, |model| model.key)
                 && let Some(&VisibleModel { entity, main, .. }) = models.get(model_index)
                 && let (Ok(instance), Ok(allocation)) =
                     (instances.get(entity), allocations.get(entity))

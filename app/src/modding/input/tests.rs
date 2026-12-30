@@ -81,12 +81,48 @@ fn shift_snapshot_uses_the_focused_physical_key_owner() {
 }
 
 #[test]
+fn unchanged_pointer_and_unreserved_keyboard_need_no_allocations() {
+    let mut physical = PhysicalControls::default();
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::KeyW);
+    let mut events = Messages::default();
+    let window = Entity::PLACEHOLDER;
+    events.write(MouseButtonInput {
+        window,
+        button: MouseButton::Left,
+        state: ButtonState::Pressed,
+    });
+    assert_eq!(
+        physical.pointer_edges(Some(&events), None, window, true),
+        ["MouseLeft"]
+    );
+    let (pressed, allocations) = test_alloc::measure(|| {
+        consume_reserved(&mut keys, None, &[]);
+        physical.pointer_edges(Some(&events), None, window, true)
+    });
+    assert_eq!(allocations, test_alloc::Allocations::default());
+    assert!(pressed.is_empty() && physical.left_held);
+    assert!(keys.pressed(KeyCode::KeyW) && keys.just_pressed(KeyCode::KeyW));
+    events.write(MouseButtonInput {
+        window,
+        button: MouseButton::Left,
+        state: ButtonState::Released,
+    });
+    assert!(
+        physical
+            .pointer_edges(Some(&events), None, window, true)
+            .is_empty()
+    );
+    assert!(!physical.left_held && physical.held_keys.is_empty());
+}
+
+#[test]
 fn reserved_fast_tap_never_reaches_gameplay_edges() {
     let mut keys = ButtonInput::default();
     keys.press(KeyCode::KeyW);
     keys.release(KeyCode::KeyW);
     keys.press(KeyCode::KeyA);
-    consume_reserved(&mut keys, None, &["KeyW".into()], None);
+    consume_reserved(&mut keys, None, &["KeyW".into()]);
     assert!(!keys.just_pressed(KeyCode::KeyW));
     assert!(!keys.just_released(KeyCode::KeyW));
     assert!(keys.pressed(KeyCode::KeyA));
@@ -351,7 +387,7 @@ fn reserved_controls_stay_capturable_but_do_not_satisfy_native_pulse_gates() {
         "MouseLeft".into(),
         "MouseRight".into(),
     ];
-    consume_reserved(&mut keys, Some(&mut mouse), &reserved, None);
+    consume_reserved(&mut keys, Some(&mut mouse), &reserved);
     let mut app = App::new();
     app.insert_resource(keys)
         .insert_resource(mouse)
@@ -436,7 +472,6 @@ fn mouse_button_reservations_preserve_raw_edges_and_holds() {
             &mut ButtonInput::default(),
             Some(&mut mouse),
             &[name.into()],
-            None,
         );
         assert!(!mouse.pressed(button) && !mouse.just_pressed(button));
         assert!(

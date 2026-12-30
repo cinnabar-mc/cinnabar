@@ -3,10 +3,11 @@
 use super::*;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
-/// Item lookups an actor's motion facts share with the rest of its tick context.
+/// Equipment and appearance shared by motion and the admitted rig's full tick context.
 #[derive(Clone, Copy)]
 struct HeldLookups<'a> {
     lifetime: ActorLifetimeId,
+    skin: Option<&'a render_api::StandardSkin>,
     right: Option<&'a crate::ActorEquipmentSnapshot>,
     left: Option<&'a crate::ActorEquipmentSnapshot>,
     attack: Option<&'a protocol::ItemAttackTiming>,
@@ -166,9 +167,11 @@ impl ActorStore {
             if actor.interpolation_ticks_remaining > 0 {
                 actor.status.native_velocity = [0.0; 3];
             }
-            let mut state = actor.motion_state();
-            state.tick();
-            actor.apply_motion_state(state);
+            if !actor.motion_settled() {
+                let mut state = actor.motion_state();
+                state.tick();
+                actor.apply_motion_state(state);
+            }
             if actor.is_horse() {
                 let standing = actor.flag(protocol_ids::ActorFlag::Standing.wire_value());
                 actor.status.rearing =
@@ -348,12 +351,12 @@ impl ActorStore {
                     held_identifier(left)
                 };
                 let attack = main_hand.as_deref().and_then(|id| items.attack_timing(id));
-                let skin_geometry = match &actor.kind {
+                let skin = match &actor.kind {
                     ActorKind::Player { uuid, .. } => players
                         .get(uuid)
                         .or_else(|| unlisted.get(uuid))
                         .and_then(|profile| match &profile.skin {
-                            protocol::PlayerSkin::Standard(skin) => skin.geometry.as_ref(),
+                            protocol::PlayerSkin::Standard(skin) => Some(skin),
                             protocol::PlayerSkin::Packed(_)
                             | protocol::PlayerSkin::Unavailable(_) => None,
                         }),
@@ -433,16 +436,18 @@ impl ActorStore {
                 };
                 let held = HeldLookups {
                     lifetime,
+                    skin,
                     right,
                     left,
                     attack,
                 };
-                (context, skin_geometry, held)
+                (context, skin.and_then(|skin| skin.geometry.as_ref()), held)
             };
             let complete = |actor: &ActorSnapshot,
                             facts: actor_animation::ActorTickContext,
                             HeldLookups {
                                 lifetime,
+                                skin,
                                 right,
                                 left,
                                 attack,
@@ -481,16 +486,6 @@ impl ActorStore {
                     riders.get(&actor.unique_id).copied().unwrap_or_default();
                 let held_item_facts = held_ids.map(|id| items.animation_fact(id));
                 let armor = items.armor(actor.runtime_id);
-                let profile = match &actor.kind {
-                    ActorKind::Player { uuid, .. } => {
-                        players.get(uuid).or_else(|| unlisted.get(uuid))
-                    }
-                    ActorKind::Entity { .. } => None,
-                };
-                let skin = profile.and_then(|profile| match &profile.skin {
-                    protocol::PlayerSkin::Standard(skin) => Some(skin),
-                    protocol::PlayerSkin::Packed(_) | protocol::PlayerSkin::Unavailable(_) => None,
-                });
                 actor_animation::ActorTickContext {
                     // The last two evaluations split the interval, so script time advances once.
                     animation_elapsed_ticks: frame.then_some(if ticks == 0 || tick + 1 == ticks {

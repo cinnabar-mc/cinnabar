@@ -109,12 +109,18 @@ pub struct SkinAnimation {
 }
 
 impl SkinAnimation {
+    /// Whole frames a scrolling strip has played, before wrapping to its length. It never falls
+    /// as time passes, so a caller can search it for the next change.
+    pub fn frames_played(life_seconds: f32) -> f32 {
+        (life_seconds * 7.0).floor()
+    }
+
     /// Returns the vertical atlas offset for the pack scroll or the face controller's blink.
     pub fn uv_offset(&self, life_seconds: f32, blinking: f32) -> f32 {
         if self.kind == SkinAnimationKind::Face && self.blinking {
             blinking * 0.5
         } else {
-            (life_seconds * 7.0).floor().rem_euclid(self.frames as f32) / self.frames as f32
+            Self::frames_played(life_seconds).rem_euclid(self.frames as f32) / self.frames as f32
         }
     }
 }

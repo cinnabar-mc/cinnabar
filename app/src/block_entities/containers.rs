@@ -51,8 +51,18 @@ impl ContainerLids {
         open: bool,
         delta_seconds: f32,
     ) -> f32 {
+        // Closed lids have no history to advance. Most lobby chests never open.
+        if !open && self.openness.is_empty() {
+            return 0.0;
+        }
         let step = kind.rate() * TICKS_PER_SECOND * delta_seconds.max(0.0);
-        let (value, seen) = self.openness.entry(position).or_insert((0.0, self.frame));
+        let (value, seen) = if open {
+            self.openness.entry(position).or_insert((0.0, self.frame))
+        } else if let Some(lid) = self.openness.get_mut(&position) {
+            lid
+        } else {
+            return 0.0;
+        };
         *seen = self.frame;
         *value = if open {
             (*value + step).min(1.0)
@@ -64,7 +74,8 @@ impl ContainerLids {
 
     pub(super) fn finish(&mut self) {
         let frame = self.frame;
-        self.openness.retain(|_, (_, seen)| *seen == frame);
+        self.openness
+            .retain(|_, (value, seen)| *seen == frame && *value > 0.0);
     }
 }
 
@@ -83,6 +94,26 @@ mod tests {
         lids.begin();
         let closing = lids.advance([0; 3], ContainerKind::Chest, false, 0.25);
         assert!((closing - 0.5).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn resting_lids_need_no_entries_and_reopen_after_settling() {
+        let mut lids = ContainerLids::default();
+        for (open, expected) in [(false, 0.0), (true, 0.5), (false, 0.0), (true, 0.5)] {
+            lids.begin();
+            assert_eq!(
+                lids.advance([0; 3], ContainerKind::Chest, open, 0.25),
+                expected
+            );
+            for x in 1..=64 {
+                assert_eq!(
+                    lids.advance([x, 0, 0], ContainerKind::Chest, false, 0.25),
+                    0.0
+                );
+            }
+            lids.finish();
+            assert_eq!(lids.openness.len(), usize::from(open));
+        }
     }
 
     #[test]

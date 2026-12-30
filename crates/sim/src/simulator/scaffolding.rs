@@ -380,8 +380,8 @@ impl<W: CollisionWorld + ?Sized> CollisionWorld for ScaffoldingView<'_, W> {
     }
 
     /// Preserves the underlying terrain availability requirement for movement origins.
-    fn ensure_movement_origin(&self, feet: crate::Vec3) -> Result<(), WorldQueryError> {
-        self.inner.ensure_movement_origin(feet)
+    fn ensure_movement_origin(&self, position: crate::Vec3) -> Result<(), WorldQueryError> {
+        self.inner.ensure_movement_origin(position)
     }
 
     fn begin_tick(&self, tick: u64) {

@@ -171,6 +171,13 @@ pub(super) fn instance(
             .flags
             .insert(wgpu::InstanceFlags::METAL_ASYNC_WINDOWED_PRESENTATION);
     }
+    // DXGI interop requires adapter-specific fence and texture import support. Keep the
+    // native swap chain unless a developer explicitly requests an interop measurement.
+    #[cfg(all(windows, feature = "developer-control"))]
+    {
+        descriptor.backend_options.vulkan.swapchain_kind =
+            wgpu::wgt::VulkanSwapchainKind::from_env().unwrap_or_default();
+    }
     descriptor.backend_options.dx12.shader_compiler = dx12_shader_compiler;
     descriptor.backend_options.dx12.presentation_system =
         wgpu::wgt::Dx12SwapchainKind::from_env().unwrap_or_default();

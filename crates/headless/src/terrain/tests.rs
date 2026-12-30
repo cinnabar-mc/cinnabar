@@ -827,3 +827,23 @@ fn a_full_physics_queue_retains_the_unsent_input() -> Result<()> {
     assert!(terrain.motion.ticker.physics_is_authorized());
     Ok(())
 }
+
+/// No reply names a section outside the dimension, so movement there must not wait for one.
+#[test]
+fn a_pending_column_is_open_outside_the_dimension() -> Result<()> {
+    let mut terrain = fixture()?;
+    let physics = registries()?;
+    terrain.column(
+        &LevelChunkEvent {
+            mode: LevelChunkMode::LimitedRequests { highest: 1 },
+            ..column()
+        },
+        &[],
+    )?;
+    let world = collision_world(&terrain.authority, &physics);
+    for (y, open) in [(-65., true), (-64., false), (319., true), (320., true)] {
+        let origin = sim::Vec3::new(0.5, y, 0.5);
+        assert_eq!(world.ensure_movement_origin(origin).is_ok(), open, "y {y}");
+    }
+    Ok(())
+}

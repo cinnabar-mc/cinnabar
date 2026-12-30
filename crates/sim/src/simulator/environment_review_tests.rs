@@ -48,6 +48,7 @@ fn review_support_none_cannot_erase_an_overlapping_bubble_column() {
     let sampled = sample(
         &world,
         Vec3::new(0.05, 1.0, 0.5),
+        0.0,
         crate::PLAYER_WIDTH,
         1.8,
         None,
@@ -75,6 +76,7 @@ fn review_swept_only_cells_cannot_apply_body_contact_effects() {
         let sampled = sample(
             &world,
             Vec3::new(0.5, 1.0, 0.5),
+            0.0,
             crate::PLAYER_WIDTH,
             1.8,
             None,
@@ -124,6 +126,7 @@ fn review_air_under_the_feet_probe_keeps_default_friction() {
         sample(
             world,
             Vec3::new(0.5, 1.0, 0.5),
+            0.0,
             crate::PLAYER_WIDTH,
             1.8,
             None,
@@ -251,6 +254,7 @@ fn rounded_current_faces_outside_the_sample_and_negative_zero_keep_the_full_read
     let sampled = sample(
         &world,
         feet,
+        0.0,
         crate::PLAYER_WIDTH,
         crate::PLAYER_HEIGHT,
         None,

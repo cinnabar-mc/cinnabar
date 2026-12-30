@@ -197,9 +197,9 @@ pub(super) fn prepare_mod_input(
             super::drive::present_frame_panel(extension, presentation)
         });
     }
-    let viewport = windows
-        .single()
-        .ok()
+    let viewport = packets
+        .as_ref()
+        .and_then(|_| windows.single().ok())
         .map(|(_, window, _)| presentation.mod_panel_viewport([window.width(), window.height()]))
         .filter(|size| size.iter().all(|extent| *extent > 0.0));
     // A detached panel leaves the presentation unchanged for the UI frame's revision.
@@ -788,12 +788,10 @@ pub(super) fn prepare_mod_input(
     );
     if !open {
         let subscriptions = extension.hosts.reserved_keys();
-        consume_reserved(
-            &mut keys,
-            mouse.as_deref_mut(),
-            &subscriptions,
-            reserved.as_deref_mut(),
-        );
+        consume_reserved(&mut keys, mouse.as_deref_mut(), &subscriptions);
+        if let Some(reserved) = reserved {
+            reserved.into_inner().keys = subscriptions;
+        }
     }
 }
 
@@ -839,13 +837,15 @@ fn finish_capture(
     }
 }
 
-/// Removes reserved held state and edges from both gameplay input paths.
+/// Removes reserved held state and edges before gameplay samples the buttons.
 fn consume_reserved(
     keys: &mut ButtonInput<KeyCode>,
     mouse: Option<&mut ButtonInput<MouseButton>>,
     reserved: &[String],
-    mut consumed: Option<&mut super::ReservedControls>,
 ) {
+    if reserved.is_empty() {
+        return;
+    }
     let is_reserved = |name: &str| reserved.iter().any(|key| key == name);
     let consumed_keys: Vec<_> = keys
         .get_pressed()
@@ -873,9 +873,6 @@ fn consume_reserved(
         for button in consumed_buttons {
             mouse.reset(button);
         }
-    }
-    if let Some(consumed) = consumed.as_mut() {
-        consumed.keys.extend_from_slice(reserved);
     }
 }
 

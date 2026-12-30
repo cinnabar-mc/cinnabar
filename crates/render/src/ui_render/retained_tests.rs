@@ -121,6 +121,27 @@ fn retained_publication_plans_no_vertex_or_index_uploads() {
 }
 
 #[test]
+fn retained_groups_rebuild_after_model_storage_is_invalidated() {
+    let mut world = retained_world();
+    let group = |world: &World| {
+        world.resource::<UiGpu>().textures.buckets[0]
+            .as_ref()
+            .unwrap()
+            .bind_group
+            .as_ref()
+            .map(|binding| binding.id())
+    };
+    world.run_system_once(prepare_ui_bind_group).unwrap();
+    let initial = group(&world).unwrap();
+    world.run_system_once(prepare_ui_bind_group).unwrap();
+    assert_eq!(group(&world), Some(initial));
+    world.resource_mut::<UiGpu>().textures.invalidate_bindings();
+    assert!(group(&world).is_none());
+    world.run_system_once(prepare_ui_bind_group).unwrap();
+    assert_ne!(group(&world).unwrap(), initial);
+}
+
+#[test]
 fn item_glint_rebinds_retained_ui_without_uploading_geometry() {
     let mut world = retained_world();
     world.insert_resource(profile::UiProfile::with_baseline_replay(false));

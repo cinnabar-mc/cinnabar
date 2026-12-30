@@ -625,6 +625,26 @@ fn page_size_query_guards(
 /// Every cube fragment samples, so textures that fill their page must not pay for a size query.
 #[test]
 fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
+    assert_guarded_page_queries("cube", include_str!("../../chunk.wesl"));
+}
+
+/// Model and liquid sampling share the same full-page shortcut on all terrain paths.
+#[test]
+fn model_and_liquid_fragments_only_query_sizes_for_rescaled_references() {
+    for (name, shader) in [
+        ("model", include_str!("../../model.wesl")),
+        ("liquid", include_str!("../../liquid.wesl")),
+        (
+            "transparent",
+            include_str!("../../transparent_terrain.wesl"),
+        ),
+    ] {
+        assert_guarded_page_queries(name, shader);
+    }
+}
+
+/// Checks each reachable size query against full-page and rescaled GPU references.
+fn assert_guarded_page_queries(name: &str, shader: &str) {
     use crate::material_shader::gpu_grid_texture_ref;
     let page_size = assets::TILE_SIZE;
     for definitions in [
@@ -633,13 +653,13 @@ fn cube_fragments_query_texture_sizes_only_for_rescaled_references() {
         &["TERRAIN_UNITS"][..],
         &[crate::alpha_coverage::SHADER_DEF][..],
     ] {
-        let source = crate::shader_source::composed(include_str!("../../chunk.wesl"), definitions);
+        let source = crate::shader_source::composed(shader, definitions);
         let module = naga::front::wgsl::parse_str(&source).unwrap();
         for entry in &module.entry_points {
             if entry.stage != naga::ShaderStage::Fragment {
                 continue;
             }
-            let label = format!("{definitions:?} {}", entry.name);
+            let label = format!("{name} {definitions:?} {}", entry.name);
             let mut guards = Vec::new();
             page_size_query_guards(
                 &module,

@@ -760,6 +760,7 @@ impl Terrain {
         if frozen {
             interactions.suspend();
             self.motion.controls.take_drops();
+            self.motion.controls.take_offhand_swap();
         }
         let mut scene = Scene {
             world: &mut self.authority,
@@ -828,7 +829,7 @@ fn collision_world<'a>(
     )
     .with_actor_colliders(colliders);
     match authority.dimension_range(dimension) {
-        Some(range) => world.with_dimension_floor(range.base_sub_chunk_y.saturating_mul(16)),
+        Some(range) => world.with_dimension_rows(range.block_rows()),
         None => world,
     }
 }

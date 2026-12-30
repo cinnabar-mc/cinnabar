@@ -111,6 +111,7 @@ impl Frames {
                 predicted_eye: Some([0.0, 65.62, 0.0]),
                 predicted_feet: Some([0.0, 64.0, 0.0]),
                 local_equipment: (self.input.clone()).into(),
+                uses_offhand: false,
                 swing_progress: swing,
                 renders_game: true,
                 hide_hand: false,
