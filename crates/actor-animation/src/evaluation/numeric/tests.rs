@@ -319,6 +319,143 @@ fn fused_load_boundaries_stop_at_the_same_semantic_instruction() {
 }
 
 #[test]
+fn frame_misses_reuse_validated_queries_without_changing_charges() {
+    let harness = Harness::new(vec![
+        MolangOp::LoadQuery(QUERY),
+        MolangOp::CallQuery(MolangCall {
+            symbol: QUERY,
+            arguments: 0,
+        }),
+        MolangOp::Add,
+    ]);
+    assert!(harness.fast.numeric[0].is_some());
+    let actor = crate::tests::actor_with_metadata(HashMap::new());
+    for layout in [&harness.fast, &harness.generic] {
+        let source = layout.fresh(7);
+        let mut scratch = variables::frame::FrameVariables::default();
+        let mut sample = |time, work_left, actor_left| {
+            let evaluator = Evaluator {
+                assets: &harness.assets,
+                layout,
+                pack: false,
+                program: None,
+                actor: &actor,
+                input: &ActorTickInput::default(),
+                context: &ActorTickContext::default(),
+                anim_tick: 0,
+                anim_time: Some(time),
+                swell_amount: None,
+                frame: None,
+                presentation_alpha: None,
+                query_history: None,
+                life_tick: 0,
+                finished: (false, false),
+                state_time: 0.0,
+                rest_pivots: None,
+                bones: &[],
+                bone_names: &[],
+                camera_read: None,
+            };
+            let mut budget = EvalBudget {
+                actor_left,
+                world_left: &mut 3,
+                work_left,
+                used: 0,
+                stack: Default::default(),
+                static_draw: None,
+            };
+            take_query_work();
+            let result = evaluator.number(0, &mut scratch.lease(&source), 0.0, &mut budget);
+            (result, take_query_work(), budget.used, budget.work_left)
+        };
+        assert_eq!(sample(1.0, 1, 3), (Ok(2.0), 1, 3, 0));
+        assert_eq!(sample(1.0, 1, 3), (Ok(2.0), 1, 0, 0));
+        assert_eq!(sample(2.0, 1, 3), (Ok(4.0), 1, 3, 0));
+        // Failed validation must not expose the previous invocation's time.
+        assert_eq!(sample(3.0, 0, 3), (Ok(6.0), 2, 3, 0));
+        assert_eq!(sample(4.0, 1, 1), (Err(EvalError::ActorBudget), 1, 1, 0));
+        assert_eq!(sample(4.0, 1, 3), (Ok(8.0), 1, 3, 0));
+    }
+}
+
+#[test]
+fn frame_camera_loads_resolve_once_and_only_executed_live_reads_count() {
+    let harness = Harness::with_query(
+        vec![
+            MolangOp::LoadVariable(VARIABLE),
+            MolangOp::JumpIfFalse(6),
+            MolangOp::LoadQuery(QUERY),
+            MolangOp::LoadQuery(QUERY),
+            MolangOp::Add,
+            MolangOp::Jump(7),
+            MolangOp::Push(scalar(-1.0)),
+        ],
+        "query.distance_from_camera",
+    );
+    assert!(harness.fast.numeric[0].is_some());
+    let actor = crate::tests::actor_with_metadata(HashMap::new());
+    for layout in [&harness.fast, &harness.generic] {
+        let mut source = layout.fresh(7);
+        let mut scratch = variables::frame::FrameVariables::default();
+        let camera = std::cell::Cell::new(false);
+        let evaluator = Evaluator {
+            assets: &harness.assets,
+            layout,
+            pack: false,
+            program: None,
+            actor: &actor,
+            input: &ActorTickInput::default(),
+            context: &ActorTickContext::default(),
+            anim_tick: 0,
+            anim_time: None,
+            swell_amount: None,
+            frame: None,
+            presentation_alpha: None,
+            query_history: None,
+            life_tick: 0,
+            finished: (false, false),
+            state_time: 0.0,
+            rest_pivots: None,
+            bones: &[],
+            bone_names: &[],
+            camera_read: Some(&camera),
+        };
+        let distance = evaluator.query(QUERY, &[]).number();
+        let history = [(QUERY, MolangValue::Number(-4.0))];
+        let mut sample = |gate, retained: bool, actor_left| {
+            source.assign_variable(0, MolangValue::Number(gate));
+            let evaluator = Evaluator {
+                query_history: retained.then_some(&history),
+                ..evaluator
+            };
+            let mut budget = EvalBudget {
+                actor_left,
+                world_left: &mut 6,
+                work_left: 2,
+                used: 0,
+                stack: Default::default(),
+                static_draw: None,
+            };
+            camera.set(false);
+            take_query_work();
+            let result = evaluator.number(0, &mut scratch.lease(&source), 0.0, &mut budget);
+            assert_eq!(take_query_work(), 1);
+            assert_eq!(budget.work_left, 0);
+            (result, camera.get(), budget.used)
+        };
+        assert_eq!(sample(0.0, false, 6), (Ok(-1.0), false, 3));
+        assert_eq!(
+            sample(1.0, false, 2),
+            (Err(EvalError::ActorBudget), false, 2)
+        );
+        assert_eq!(sample(1.0, false, 6), (Ok(distance + distance), true, 6));
+        assert_eq!(sample(1.0, false, 6), (Ok(distance + distance), true, 0));
+        assert_eq!(sample(1.0, true, 6), (Ok(-8.0), false, 6));
+        assert_eq!(sample(0.0, false, 6), (Ok(-1.0), false, 3));
+    }
+}
+
+#[test]
 fn short_circuit_skips_queries_and_preserves_nan_truthiness() {
     for branch in [MolangOp::JumpIfFalse(4), MolangOp::JumpIfTrue(4)] {
         let harness = Harness::new(vec![
