@@ -114,7 +114,9 @@ impl PlayerInventoryLedger {
         self.refold();
     }
 
-    /// Checks item compatibility and the settled identities needed for a new merge.
+    /// Checks item compatibility and the settled identities needed for a new merge. Equal server
+    /// stack IDs do not prevent one: a server may give identical stacks the same ID, and a request
+    /// names each stack by its slot as well. A legacy request ID in two cells is still unsettled.
     pub(super) fn occupied_stack_relation(
         &self,
         source: &Held,
@@ -124,8 +126,7 @@ impl PlayerInventoryLedger {
         if self.authority == Some(protocol::InventoryAuthority::Server)
             && (self.stack_awaiting_identity(source_stack)
                 || self.stack_awaiting_identity(destination_stack)
-                || ((source_stack.stack_network_id > 0
-                    || protocol::is_legacy_request_id(source_stack.stack_network_id))
+                || (protocol::is_legacy_request_id(source_stack.stack_network_id)
                     && source_stack.stack_network_id == destination_stack.stack_network_id))
         {
             return OccupiedStackRelation::Unsupported;

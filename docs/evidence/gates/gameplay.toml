@@ -484,6 +484,14 @@ summary = "Vanilla keeps some block items, such as slabs and leaves, apart by bl
 closes_when = "A version-matched packet comparison passes."
 
 [[gap]]
+id = "gameplay-shared-stack-ids"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/registry.rs"]
+summary = "Merging stacks a server gave the same stack ID follows the native item comparison, without a retail capture from such a server."
+closes_when = "A matched capture shows the same merge requests."
+
+[[gap]]
 id = "gameplay-creative-capacity"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
