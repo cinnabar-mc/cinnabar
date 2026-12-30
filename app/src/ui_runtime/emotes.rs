@@ -353,7 +353,7 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
                         .emotes_mut()
                         .handle_action(UiAction::Cancel, now);
                 }
-                None => {}
+                _ => {}
             }
             dismissed |= !input.runtime.emotes().is_open();
         }

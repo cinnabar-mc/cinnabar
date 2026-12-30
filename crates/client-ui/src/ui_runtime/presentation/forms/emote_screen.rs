@@ -22,7 +22,7 @@ impl UiPresentationRuntime {
     ) -> Result<(), UiPresentationError> {
         // The native wheel authors image controls. Each slice's marker is replaced by a player
         // performing that slice's emote, leaving the shared preview to the HUD doll.
-        let previews = std::array::from_fn(|slot| self.emote_preview_icon(slot));
+        let previews = std::array::from_fn(|index| self.emote_preview_icon(index));
         self.preview.player_preview_view = super::super::player_preview::PreviewView::Hud;
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(());
@@ -53,6 +53,7 @@ impl UiPresentationRuntime {
                 selected_slot: state.selected_slot(),
                 slots: &slots,
                 catalog_page: state.catalog_page(),
+                picker: None,
                 previews,
             },
             &mut paint_frame,
