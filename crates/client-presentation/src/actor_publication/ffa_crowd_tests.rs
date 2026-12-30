@@ -430,10 +430,11 @@ fn fast_frames_preserve_crowd_motion_and_combat() {
     }
     for (id, count) in (1..=PLAYERS).zip(samples) {
         if SWINGING.contains(&id) {
-            assert_eq!(count, 2 * STEPS, "player {id}");
+            // The swing restarts once and can wake the player between high-tier slots.
+            assert!((12..=13).contains(&count), "player {id}: {count}");
         } else if CLOSE.contains(&id) {
-            // Each new tick can wake a player before its next slot.
-            assert!((24..=26).contains(&count), "player {id}: {count}");
+            // At the 120 Hz fallback, two ticks span twelve slots regardless of phase.
+            assert_eq!(count, 12, "player {id}");
         } else if MID.contains(&id) {
             assert_eq!(count, 3, "player {id}");
         } else {
