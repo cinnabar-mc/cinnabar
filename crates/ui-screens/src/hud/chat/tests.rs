@@ -357,6 +357,179 @@ fn encoded_message_fixture_binds_only_its_caption() {
 
 #[test]
 fn hud_factory_keeps_the_server_caption_across_refreshes() {
+    let panel = json!({"namespace":"hud","chat_panel":{
+        "factory":{"name":"chat_item_factory","control_ids":{"chat_item":"@hover.grid"}}
+    }});
+    let hud = json!({"namespace":"hud",
+        "hud_screen":{"controls":[
+            {"builtin_chat@hud.java_chat":{}},
+            {"root_panel@hud.root_panel":{}}
+        ]},
+        "root_panel":{"controls":[{"native_chat":{"type":"stack_panel","factory":{
+            "name":"chat_item_factory","control_ids":{"chat_item":"@hud.remapped"}
+        }}}]},
+        "remapped@hud.chat_grid_item":{"controls":[{"message@hover.row":{}}]}
+    });
+    for remap in [None, Some(panel), Some(hud)] {
+        assert_hud_factory_decodes_caption(remap);
+    }
+}
+
+#[test]
+fn auxiliary_chat_rows_leave_ordinary_hud_chat_in_place() {
+    let builtin = builtin();
+    for ordinary in [
+        Value::Null,
+        json!({"ordinary@hud.chat_panel":{}}),
+        json!({"ordinary":{"type":"stack_panel","factory":{
+            "name":"chat_item_factory","control_name":"@hud.chat_grid_item"
+        }}}),
+    ] {
+        assert_ordinary_hud_chat_keeps_its_row(&builtin, ordinary);
+    }
+}
+
+#[test]
+fn auxiliary_factories_in_the_pack_chat_panel_keep_the_ordinary_row() {
+    let builtin = builtin();
+    let local = json!({"namespace":"hud",
+            "chat_panel":{"controls":[{"notice_feed":{"type":"stack_panel","factory":{
+                "name":"chat_item_factory","control_ids":{"chat_item":"@hud.notice"}
+            }}}]},
+            "notice":{"type":"label","text":"Notice"}
+    });
+    let mut external = local.clone();
+    external["chat_panel"]["factory"] =
+        json!({"name":"chat_item_factory","control_ids":{"chat_item":"@hud.notice"}});
+    external["root_panel"]["controls"] = json!([{"ordinary":{"type":"stack_panel","factory":{
+        "name":"chat_item_factory","control_ids":{"chat_item":"@hud.chat_grid_item"}
+    }}}]);
+    for document in [local, external] {
+        let mut pack = layered(&builtin, "ui/hud_screen.json", document);
+        prefer_builtin(&mut pack, &builtin);
+        let root = json_ui::resolve(&pack, "hud.java_chat", &json_ui::Context::empty())
+            .control
+            .unwrap();
+        assert_eq!(
+            root.child("panel")
+                .unwrap()
+                .factory
+                .as_ref()
+                .unwrap()
+                .control_ids["chat_item"],
+            ControlRef::new("hud", "chat_grid_item")
+        );
+    }
+}
+
+fn assert_ordinary_hud_chat_keeps_its_row(builtin: &Catalog, ordinary: Value) {
+    let mut document = json!({"namespace":"hud",
+            "root_panel":{"controls":[
+                {"notice_feed":{"type":"stack_panel","factory":{
+                    "name":"chat_item_factory","control_ids":{"chat_item":"@hud.notice"}
+                }}}
+            ]},
+            "notice":{"type":"label","bindings":[
+                {"binding_type":"collection","binding_collection_name":"chat_text_grid",
+                    "binding_name":"#chat_text","binding_name_override":"#text"},
+                visible_when("(#text = 'notice')")
+            ]}
+    });
+    if !ordinary.is_null() {
+        document["root_panel"]["controls"]
+            .as_array_mut()
+            .unwrap()
+            .push(ordinary);
+    }
+    let mut pack = layered(builtin, "ui/hud_screen.json", document);
+    prefer_builtin(&mut pack, builtin);
+    let context = json_ui::Context::empty();
+    let chat = json_ui::resolve(&pack, "hud.java_chat", &context)
+        .control
+        .unwrap();
+    let panel = chat.child("panel").unwrap();
+    assert_eq!(
+        panel.factory.as_ref().unwrap().control_ids["chat_item"],
+        ControlRef::new("hud", "chat_grid_item")
+    );
+    let root = json_ui::resolve(&pack, "hud.root_panel", &context)
+        .control
+        .unwrap();
+    assert_eq!(
+        root.child("notice_feed")
+            .unwrap()
+            .factory
+            .as_ref()
+            .unwrap()
+            .control_ids["chat_item"],
+        ControlRef::new("hud", "notice")
+    );
+}
+
+#[test]
+fn mapped_hud_chat_rows_keep_saved_settings() {
+    let builtin = builtin();
+    let mut pack = layered(
+        &builtin,
+        "ui/hud_screen.json",
+        json!({"namespace":"hud",
+            "chat_panel":{
+                "$chat_font_scale_factor":0.8,"$chat_line_spacing":2.0,
+                "$chat_background_opacity":0.9,"$message":"Message",
+                "factory":{
+                    "name":"chat_item_factory","control_ids":{"chat_item":"@hud.mapped"},
+                    "factory_variables":["$chat_font_scale_factor","$chat_line_spacing",
+                        "$chat_background_opacity","$message"]
+                }
+            },
+            "mapped@hud.base_row":{"$chat_font_scale_factor":0.8,
+                "variables":[{"requires":true,"$chat_line_spacing":2.0}]},
+            "shared":{"type":"panel","alpha":0.5,"propagate_alpha":true},
+            "base_row@hud.shared":{"controls":[
+                {"chat_background@hud.shared":{"alpha":null,"$chat_background_opacity":0.9}},
+                {"chat_text@hud.message_label":{}}
+            ]},
+            "message_label":{"type":"label","text":"$message",
+                "font_scale_factor":1.0,"line_padding":0.0}
+        }),
+    );
+    prefer_builtin(&mut pack, &builtin);
+    let context = json_ui::Context::empty();
+    let root = json_ui::resolve(&pack, "hud.java_chat", &context)
+        .control
+        .unwrap();
+    let mut data = json_ui::DataSource::new();
+    data.set_factory(
+        "chat_item_factory",
+        vec![
+            json_ui::FactoryItem::new("chat_item", 0.0)
+                .named("mapped")
+                .var("chat_font_scale_factor", json!(1.5))
+                .var("chat_line_spacing", json!(1.75))
+                .var("chat_background_opacity", json!(0.25)),
+        ],
+    );
+    let bound = json_ui::bind_screen(
+        &root,
+        &pack,
+        &context,
+        &data,
+        &mut json_ui::BindState::new(),
+    );
+    let background = bound
+        .find(&|control| control.name == "chat_background")
+        .unwrap();
+    let text = bound.find(&|control| control.name == "chat_text").unwrap();
+    let row = bound.find(&|control| control.name == "mapped").unwrap();
+    assert_eq!(row.properties["alpha"], 0.5);
+    assert_eq!(background.properties["alpha"], 0.25);
+    assert_eq!(text.properties["font_scale_factor"], 1.5);
+    assert_eq!(text.properties["text"], "Message");
+    assert!((text.properties["line_padding"].as_f64().unwrap() - 0.749).abs() < 1e-6);
+}
+
+/// Checks both an override of the default row and a factory using a different template.
+fn assert_hud_factory_decodes_caption(remap: Option<Value>) {
     let builtin = builtin();
     let mut pack = builtin.clone();
     let files = crate::test_support::hover_chat::files();
@@ -365,6 +538,17 @@ fn hud_factory_keeps_the_server_caption_across_refreshes() {
             .iter()
             .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
     );
+    if let Some(remap) = remap {
+        pack.insert(builtin.lookup("hud", "chat_grid_item").unwrap().clone());
+        pack.overlay_text(
+            "ui/hover_grid.json",
+            &json!({"namespace":"hover","grid":{
+                "type":"grid","size":[160,12],"grid_dimensions":[1,1],"grid_item_template":"row"
+            }})
+            .to_string(),
+        );
+        pack.overlay_text("ui/hud_screen.json", &remap.to_string());
+    }
     prefer_builtin(&mut pack, &builtin);
     let context = json_ui::Context::empty();
     let root = json_ui::resolve(&pack, "hud.java_chat", &context)

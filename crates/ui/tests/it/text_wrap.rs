@@ -262,6 +262,21 @@ fn line_limit_ends_in_an_ellipsis() {
     assert!(!whole.ellipsized());
 }
 
+#[test]
+fn ellipsis_is_hidden_when_wider_than_the_label() {
+    let cut = layout(
+        "abcd",
+        1,
+        TextWrap {
+            max_lines: Some(1),
+            ..label(WordChop::Hyphen)
+        },
+    )
+    .unwrap();
+    assert!(cut.glyphs().is_empty());
+    assert!(cut.ellipsized());
+}
+
 /// A saved vanilla line ends in a newline; ellipsis must not remove a fitting glyph.
 #[test]
 fn ellipsis_keeps_the_last_visible_glyph_when_it_fits() {
@@ -319,7 +334,7 @@ fn glyph_sources_survive_format_codes_wrapping_and_generated_punctuation() {
     }
     let cut = layout(
         text,
-        5,
+        10,
         TextWrap {
             chop: WordChop::Hyphen,
             max_lines: Some(1),
@@ -328,6 +343,7 @@ fn glyph_sources_survive_format_codes_wrapping_and_generated_punctuation() {
     )
     .unwrap();
     assert!(cut.ellipsized());
+    assert!(cut.glyphs().len() >= 3);
     assert!(
         cut.glyphs()
             .iter()
