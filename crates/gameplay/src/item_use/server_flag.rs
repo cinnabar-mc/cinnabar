@@ -126,6 +126,11 @@ impl ItemUseRuntime {
         }
     }
 
+    /// Whether the next movement synchronization has a local item flag to consume.
+    pub const fn has_local_using_item_write(&self) -> bool {
+        self.local_using.is_some()
+    }
+
     /// Takes the item-use flag the latest local start (`true`) or end
     /// (`false`) wrote, for movement's live flag word.
     pub fn take_local_using_item(&mut self) -> Option<bool> {

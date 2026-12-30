@@ -366,6 +366,9 @@ fn absent_devices_need_no_sample_buffers() {
         let empty = select_lowest_by_key(std::iter::empty::<u64>(), limit, |id| *id);
         assert_eq!(empty.samples.capacity(), 0);
         assert_eq!(empty.ignored, 0);
+        let unknown = select_lowest_by_key(std::iter::from_fn(|| None::<u64>), limit, |id| *id);
+        assert_eq!(unknown.samples.capacity(), 0);
+        assert_eq!(unknown.ignored, 0);
     }
 }
 

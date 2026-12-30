@@ -1,7 +1,7 @@
 //! Lists saved clips in the menu and opens each in its own offline viewer process.
 
 use super::{EXTENSION, clip::Clip, record::SaveRequest};
-use bevy::prelude::{App, Res, ResMut, Resource, Update};
+use bevy::prelude::{App, IntoScheduleConfigs, Res, ResMut, Resource, Update};
 use client_shell::menu::MenuRuntime;
 use launcher::{
     menu::{MenuScreen, file_size},
@@ -54,7 +54,17 @@ pub(super) fn install(app: &mut App, directory: PathBuf, world_assets: PathBuf) 
         work: None,
         viewers: Vec::new(),
     })
-    .add_systems(Update, drive);
+    .add_systems(Update, drive.run_if(library_due));
+}
+
+/// Opening and closing invalidate the listing. Workers and viewers can finish off screen.
+fn library_due(library: Res<ReplayLibrary>, menu: Res<MenuRuntime>) -> bool {
+    menu.replay_library().available != AVAILABLE
+        || menu.has_replay_requests()
+        || library.scanned != (menu.scene() == Some(MenuScreen::Replays))
+        || !library.deletions.is_empty()
+        || library.work.is_some()
+        || !library.viewers.is_empty()
 }
 
 fn drive(

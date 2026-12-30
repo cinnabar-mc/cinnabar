@@ -142,7 +142,7 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
         .add_systems(
             Update,
             receive_network_events
-                .run_if(bevy::prelude::resource_exists::<client_interaction::movement::PhysicsCollisionRegistries>)
+                .in_set(authority::WorldIngress)
                 .before(drive_server_form_input)
                 .before(drain_inventory_authority)
                 .before(ClientFrameSet::Physics),
@@ -157,6 +157,7 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
         .add_systems(
             Update,
             crate::hotbar::flush_hotbar_selection
+                .in_set(client_interaction::UnorderedInput)
                 .in_set(client_state::ClientInteractionSet::HotbarSend)
                 .after(ClientFrameSet::SemanticFinalize)
                 .before(ClientFrameSet::ActorPreparation),

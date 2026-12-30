@@ -4,6 +4,16 @@ use bevy::{input::touch::Touches, prelude::*};
 mod wheel_hotbar;
 
 #[test]
+fn ordered_modifier_release_keeps_the_opposite_side_held() {
+    let mut state = Modifiers::from_keys([KeyCode::ControlRight, KeyCode::KeyE].iter());
+    state.set(KeyCode::ControlLeft, true);
+    state.set(KeyCode::ControlRight, false);
+    assert!(state.chord().control);
+    state.set(KeyCode::ControlLeft, false);
+    assert!(!state.chord().control);
+}
+
+#[test]
 fn mod_reservations_remove_ordered_mouse_edges_and_preserve_other_controls() {
     let mut app = App::new();
     app.add_message::<WindowEvent>()

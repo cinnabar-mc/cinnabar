@@ -550,6 +550,12 @@ impl LocalPhysicsController {
         self.posture.server_flags.pending_item_use_stop = true;
     }
 
+    /// Whether item-use admission must consume a server stop or a later live flag.
+    pub const fn has_server_item_use_write(&self) -> bool {
+        self.posture.server_flags.pending_item_use_stop
+            || self.posture.server_flags.pending_using_item.is_some()
+    }
+
     /// Takes a stop caused by actor replacement or game mode before its later server flag.
     pub fn take_server_item_use_stop(&mut self) -> bool {
         std::mem::take(&mut self.posture.server_flags.pending_item_use_stop)
