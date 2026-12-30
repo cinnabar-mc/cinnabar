@@ -802,7 +802,7 @@ impl UiPresentationRuntime {
                 if let Some(icon) = self.menu_artwork_icon(&layer.key) {
                     sources = sources.with_attachment(
                         &layer.vertices,
-                        layer.frame(icon, self.time.clock.seconds()),
+                        layer.frame(icon, &self.time.clock),
                         None,
                     );
                 }

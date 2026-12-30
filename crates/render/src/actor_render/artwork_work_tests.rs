@@ -86,8 +86,17 @@ fn unused_artwork_is_bounded_but_demanded_pages_are_immediate() {
             .iter()
             .all(|&id| gpu.page(usize::from(id) - 1).is_some())
     );
-    assert!(gpu.prepare_demanded(&pages, &demanded, &device, &queue));
+    let allocated = test_alloc::thread_allocations();
+    for ids in [&demanded[..], &[12, 12, 3, 0], &[]] {
+        assert!(gpu.prepare_demanded(&pages, ids, &device, &queue));
+    }
+    assert_eq!(test_alloc::thread_allocations(), allocated);
     assert_eq!(take_work(), Work::default());
+    let old = gpu.page(0).unwrap().view.id();
+    gpu.set_raw_views(ArtworkRawViews(true));
+    assert!(gpu.prepare_demanded(&pages, &[1], &device, &queue));
+    assert_ne!(gpu.page(0).unwrap().view.id(), old);
+    assert!(gpu.page(0).unwrap().raw_texture().is_some());
 }
 
 #[test]

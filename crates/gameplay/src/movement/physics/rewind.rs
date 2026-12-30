@@ -120,6 +120,8 @@ pub(super) struct PendingWrites {
     /// A speed attribute joined a retained frame since the last rewind. Until the next one,
     /// vanilla takes every attribute as received instead of comparing it with its frame.
     attributes_unsettled: bool,
+    /// The last tick that ran without a history of the player's own, which no write can name.
+    vehicle_tick: Option<u64>,
     /// A changed speed waits for the frame that has not run yet, which unsettles the attributes
     /// once it is added. A rewind before that tick does not cover it.
     attribute_waits: bool,
@@ -185,6 +187,23 @@ impl PendingWrites {
             ..Self::default()
         };
     }
+
+    /// Ends the player's history with `tick`, which stepped a vehicle the client predicts.
+    ///
+    /// Vanilla empties the history when the player gets on and lends it to the vehicle, so writes
+    /// stamped during the ride only change the live player. Getting off starts a new history,
+    /// which treats older stamps as one started by a reset does.
+    pub(super) fn lend_history(&mut self, tick: u64) {
+        let view = self.view;
+        self.forget_frames();
+        self.vehicle_tick = Some(tick);
+        self.view = view;
+    }
+
+    /// Whether `tick` ran after the last one a vehicle took the history of.
+    pub(super) fn follows_ride(&self, tick: u64) -> bool {
+        self.vehicle_tick.is_none_or(|lent| tick > lent)
+    }
 }
 
 /// Adds a write to those of its frame. A motion replaces the one right before it.
@@ -208,8 +227,10 @@ impl LocalPhysicsController {
     pub(super) fn oldest_frame(&self) -> Option<u64> {
         let frames = &self.retained.controller_history;
         frames
-            .get(frames.len().saturating_sub(self.addressable_ticks()))
+            .iter()
+            .skip(frames.len().saturating_sub(self.addressable_ticks()))
             .map(|frame| frame.tick)
+            .find(|tick| self.corrections.writes.follows_ride(*tick))
     }
 
     /// Whether `tick` names a retained frame or one still to come.
@@ -301,8 +322,18 @@ impl LocalPhysicsController {
     }
 
     /// The player after `tick` as vanilla compares a correction with it: what the following frame
-    /// started from, or the live player before that frame has run.
+    /// started from, or the live player before that frame has run. `None` for every tick up to
+    /// the last one of a predicted ride, also while it goes on.
     pub(in crate::movement) fn state_after(&self, tick: u64) -> Option<&PlayerState> {
+        if !self.corrections.writes.follows_ride(tick) {
+            return None;
+        }
+        self.recorded_after(tick)
+    }
+
+    /// [`Self::state_after`] for any recorded tick, also one whose history a vehicle took. It can
+    /// confirm a correction, but no replay starts from it.
+    pub(in crate::movement) fn recorded_after(&self, tick: u64) -> Option<&PlayerState> {
         let following = self
             .retained
             .controller_history
@@ -373,7 +404,19 @@ impl LocalPhysicsController {
         });
     }
 
-    pub(in crate::movement) fn take_actor_data(&mut self) -> Vec<ActorData> {
+    /// Applies the queued actor flags and sizes in the order they arrived.
+    pub(in crate::movement) fn apply_actor_data(&mut self) {
+        for data in self.take_actor_data() {
+            if let Some(edited) = self.apply_server_movement_flags(data.tick, data.flags) {
+                self.note_edit(edited, Edit::Noted);
+            }
+            if let Some(dimensions) = data.dimensions {
+                self.note_server_dimensions(dimensions);
+            }
+        }
+    }
+
+    pub(super) fn take_actor_data(&mut self) -> Vec<ActorData> {
         std::mem::take(&mut self.corrections.writes.actor_data)
     }
 
@@ -391,7 +434,8 @@ impl LocalPhysicsController {
 
     /// Where the newest position write left the player, for a rewind that cannot replay to it.
     /// `None` if no correction waits for one, as every other write moved the live player when it
-    /// arrived, or if an earlier rewind already covered the newest.
+    /// arrived, or if an earlier rewind already covered the newest. Writes from before the player
+    /// got off a vehicle do not count.
     /// A placement keeps the velocity of the motion write before it.
     pub(in crate::movement) fn latest_position_write(&self) -> Option<PhysicsAnchor> {
         /// The newest position write and the velocity the player has after it.
@@ -429,15 +473,20 @@ impl LocalPhysicsController {
                 .iter()
                 .any(|write| matches!(write, SpatialEdit::Correction(_)))
         };
+        let frames = self
+            .retained
+            .controller_history
+            .iter()
+            .filter(|frame| self.corrections.writes.follows_ride(frame.tick));
         let waiting = corrects(&self.corrections.writes.next_spatial)
-            || self.retained.controller_history.iter().any(|frame| {
+            || frames.clone().any(|frame| {
                 !frame.settled && (corrects(&frame.spatial) || corrects(&frame.overtaking))
             });
         if !waiting {
             return None;
         }
         let mut latest = Written::default();
-        for frame in &self.retained.controller_history {
+        for frame in frames {
             latest.renewed = false;
             follow(&mut latest, &frame.spatial);
             place(&mut latest, frame.actor_position);

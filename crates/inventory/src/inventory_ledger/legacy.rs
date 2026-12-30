@@ -415,11 +415,33 @@ impl PlayerInventoryLedger {
         revision: u64,
         change: &protocol::PredictedSlotChange,
     ) -> bool {
-        if change.from.count() == change.to.count() {
-            return self.settle_book_init_slot_change(slot, revision, change);
-        }
-        let cell = Cell::Inventory(slot);
-        if self.authoritative_slot_revision(slot) != Some(revision)
+        self.settle_hand_change(protocol::ItemUseHand::Mainhand, slot, revision, change)
+    }
+
+    /// Applies a consumed stack to the hand that sent the transaction, never to the other hand.
+    pub fn settle_hand_change(
+        &mut self,
+        hand: protocol::ItemUseHand,
+        slot: u8,
+        revision: u64,
+        change: &protocol::PredictedSlotChange,
+    ) -> bool {
+        let (cell, current) = match hand {
+            protocol::ItemUseHand::Mainhand => {
+                if change.from.count() == change.to.count() {
+                    return self.settle_book_init_slot_change(slot, revision, change);
+                }
+                (
+                    Cell::Inventory(slot),
+                    self.authoritative_slot_revision(slot),
+                )
+            }
+            protocol::ItemUseHand::Offhand => (
+                Cell::Offhand,
+                self.offhand_for_use().map(|(_, revision)| revision),
+            ),
+        };
+        if current != Some(revision)
             || !protocol::is_legacy_request_id(change.legacy_request_id)
             || change.to != change.from.less_one(change.legacy_request_id)
         {

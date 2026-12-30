@@ -138,12 +138,16 @@ impl CommittedGameplayState<'_> {
             dimension,
             movement,
             movement_received,
+            replacement,
             underwater,
             lava,
             modifiers,
             tick,
         } = control
         {
+            if replacement {
+                self.speed.replace_actor(self.session_generation, dimension);
+            }
             let mut edited = false;
             if movement_received && movement.is_none() {
                 self.speed
@@ -218,8 +222,6 @@ impl CommittedGameplayState<'_> {
         } = control
         {
             if replacement {
-                self.speed
-                    .replace_actor(self.session_generation, self.dimension);
                 self.physics
                     .replace_actor_authority(flags, dimensions.expect("replacement dimensions"));
                 return ControlDisposition::Handled;
@@ -489,18 +491,23 @@ impl CommittedGameplayState<'_> {
                     .place_live(resolved.position, correction.on_ground);
                 SpatialReset::Correction
             }
-            CommittedControlEvent::ChangeDimension { resolved, .. } => {
+            CommittedControlEvent::ChangeDimension {
+                resolved, change, ..
+            } => {
                 let tick = self.movement.completed_tick();
                 // Not a server teleport for HandledTeleport acknowledgement:
                 // drop any armed assertion instead of leaking it across the
                 // boundary.
                 self.movement.clear_pending_teleport_ack();
-                // Server flag writes for the old world never reach the destination, nor do its
-                // boats.
-                self.physics.discard_server_flag_writes();
+                // The player crosses with the flags that arrived before the change, while item
+                // use and boats stay behind.
+                self.physics.carry_server_flag_writes();
                 self.physics.end_vehicle_prediction();
+                // One batch can pass through several dimensions, each with its own speed updates.
                 self.speed
-                    .replace_dimension(self.session_generation, self.dimension);
+                    .replace_dimension(self.session_generation, change.dimension);
+                // The player is the same actor, which nothing moves until the client is loaded.
+                let on_ground = self.physics.state().is_some_and(|state| state.on_ground);
                 observe(ControlObservation::Dimension);
                 if self.movement.physics_is_authorized() {
                     let previous = self.physics.network_position().unwrap_or(resolved.position);
@@ -509,7 +516,7 @@ impl CommittedGameplayState<'_> {
                         self.physics,
                         resolved.position,
                         tick,
-                        false,
+                        on_ground,
                         PhysicsCorrectionMode::Snap,
                         world,
                     ) {
@@ -525,7 +532,7 @@ impl CommittedGameplayState<'_> {
                     self.physics.reanchor_network_position_before_advance(
                         resolved.position,
                         tick,
-                        false,
+                        on_ground,
                     );
                 }
                 SpatialReset::Dimension

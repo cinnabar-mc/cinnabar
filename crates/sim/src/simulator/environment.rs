@@ -184,9 +184,11 @@ pub(super) fn sample_primary(
 }
 
 /// Samples the current body and preceding liquid-sensing pose, without sweeping motion.
+/// `origin_height` is how far above the feet the mover keeps its own position.
 pub(super) fn sample(
     world: &(impl CollisionWorld + ?Sized),
     position: Vec3,
+    origin_height: f64,
     width: f64,
     height: f64,
     liquid_contact_height: Option<f64>,
@@ -198,7 +200,12 @@ pub(super) fn sample(
         player.max.component_max(liquid_player.max),
     );
     crate::world::validate_collision_query(contact)?;
-    world.ensure_movement_origin(position)?;
+    let origin = Vec3::new(
+        f64::from(position.x as f32),
+        f64::from(position.y as f32 + origin_height as f32),
+        f64::from(position.z as f32),
+    );
+    world.ensure_movement_origin(origin)?;
     let min = block_at(contact.min)?;
     let max = inclusive_max_block_at(contact.max)?;
     let support = block_below(position)?;

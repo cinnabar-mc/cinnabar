@@ -521,11 +521,7 @@ impl Instance {
         let guest = self.store.guest_mut();
         guest.data_mut().begin_callback();
         if fuel == FRAME_FUEL && !self.exports.requires_synchronous_frames() {
-            let epoch_yields = self
-                .callback_budget
-                .as_ref()
-                .is_none_or(|budget| budget.time.epoch_yields());
-            crate::execution::arm_resumable(guest, allowance, epoch_yields)?;
+            crate::execution::arm_unscheduled(guest, allowance)?;
         } else {
             crate::execution::arm(guest, allowance, fuel == LOAD_FUEL)?;
         }

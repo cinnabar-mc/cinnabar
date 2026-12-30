@@ -246,6 +246,17 @@ impl ActorSnapshot {
         self.set_current_pose(current);
     }
 
+    /// With a received target and no counters or queue, a tick retains the current pose exactly.
+    /// Before the first move even a zero-counter tick can restore the spawn pose and wrap angles.
+    pub(super) fn motion_settled(&self) -> bool {
+        let state = &self.status.movement_interpolation;
+        self.interpolation_ticks_remaining == 0
+            && state.last_received.is_some()
+            && state.rotation_ticks == 0
+            && state.head_ticks == 0
+            && state.queued.is_none()
+    }
+
     /// The pose state an interpolation tick reads and writes.
     pub(super) fn motion_state(&self) -> MotionState {
         MotionState {

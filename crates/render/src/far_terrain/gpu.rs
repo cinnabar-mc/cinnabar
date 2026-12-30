@@ -12,7 +12,10 @@ use std::{
 use bevy::{
     camera::primitives::{Aabb, Frustum},
     math::{Affine3A, Vec3},
-    prelude::{Camera3d, Commands, Component, Entity, Query, Res, ResMut, Resource, Time, With},
+    prelude::{
+        Camera3d, Commands, Component, DetectChanges, Entity, Query, Res, ResMut, Resource, Time,
+        With,
+    },
     render::{
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
@@ -906,6 +909,28 @@ pub(crate) fn prepare_far_terrain(
     time: Option<Res<Time>>,
     mut gpu: ResMut<FarTerrainGpu>,
 ) {
+    // Admission, protection changes and failed uploads invalidate the applied snapshots.
+    // A completed fade also needs one final pass to clear its last presentation step.
+    if !scene.is_changed()
+        && gpu
+            .applied_tiles
+            .as_ref()
+            .is_some_and(|tiles| Arc::ptr_eq(tiles, &scene.tiles))
+        && gpu
+            .applied_world
+            .as_ref()
+            .is_some_and(|world| world.same_world(&scene.residency))
+        && gpu.capacity == scene.capacity
+        && gpu.tile_handoffs.is_empty()
+        && gpu.presentation_steps.is_empty()
+        && (scene.target.is_some()
+            || gpu
+                .applied_mask
+                .as_ref()
+                .is_some_and(|mask| Arc::ptr_eq(mask, &scene.near)))
+    {
+        return;
+    }
     if !gpu
         .applied_world
         .as_ref()

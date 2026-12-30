@@ -289,7 +289,7 @@ func TestFinishFrameCompletesShortVectoredWrites(t *testing.T) {
 	payload := []byte{7, 8, 9}
 	for written := int64(0); written < int64(len(header)+len(payload)); written++ {
 		var out bytes.Buffer
-		total, err := finishFrame(&trickleWriter{w: &out}, header, payload, written)
+		total, err := finishFrame(&trickleWriter{w: &out}, header, payload[:1], payload[1:], written)
 		if err != nil {
 			t.Fatalf("written=%d: %v", written, err)
 		}

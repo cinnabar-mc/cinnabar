@@ -575,6 +575,59 @@ fn back_to_back_packs_leave_only_the_latest_session_gating_readiness() {
 }
 
 #[test]
+fn repeated_instance_requests_distinguish_raster_tables_and_view_targets() {
+    let mut app = actor_warmup_app();
+    let world = app.world_mut();
+    let instance = ActorGpuInstance {
+        material: assets::EntityRenderMaterialState::AUTHORED,
+        ..Default::default()
+    };
+    let other = ActorGpuInstance {
+        raster: 1,
+        ..instance
+    };
+    let first = assets::entity::material::UNAUTHORED_RENDER_STATE;
+    let second = render_api::render_state::RenderState {
+        cull: render_api::render_state::CullMode::Front,
+        ..first
+    };
+    let mut rig = render_model::ActorRigRenderFrame {
+        instances: std::sync::Arc::from([instance, other, instance, other]),
+        rasters: std::sync::Arc::from([first, second]),
+        ..Default::default()
+    };
+    world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
+        let cache = world.resource::<PipelineCache>();
+        for view in [
+            (Msaa::Off, render_scene::SCENE_COLOR_FORMAT),
+            (Msaa::Sample4, render_scene::SCENE_COLOR_FORMAT),
+            (Msaa::Sample4, render_scene::SCENE_HDR_FORMAT),
+        ] {
+            pipeline.prewarm_frame(cache, view, &rig).unwrap();
+            for raster in [first, second] {
+                assert!(
+                    pipeline
+                        .draw_variant(view.0, view.1, instance.material, raster)
+                        .is_some()
+                );
+            }
+            let changed = render_api::render_state::RenderState {
+                write_color: !first.write_color,
+                ..first
+            };
+            std::sync::Arc::make_mut(&mut rig.rasters)[0] = changed;
+            pipeline.prewarm_frame(cache, view, &rig).unwrap();
+            assert!(
+                pipeline
+                    .frame_requests
+                    .contains(&(view, instance.material, changed))
+            );
+            std::sync::Arc::make_mut(&mut rig.rasters)[0] = first;
+        }
+    });
+}
+
+#[test]
 fn authored_session_rasters_keep_native_pipelines_when_msaa_changes() {
     use bevy::ecs::system::RunSystemOnce;
 

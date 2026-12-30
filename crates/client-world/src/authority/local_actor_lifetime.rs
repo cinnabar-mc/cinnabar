@@ -118,6 +118,7 @@ fn movement_attributes<'a>(
         dimension,
         movement,
         movement_received: replacement || received.is_some(),
+        replacement,
         underwater,
         lava,
         modifiers,

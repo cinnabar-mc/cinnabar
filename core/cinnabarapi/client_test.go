@@ -38,6 +38,8 @@ type fakeAPI struct {
 type fakeSession struct {
 	conn  *websocket.Conn
 	hello helloMessage
+	nonce string
+	proof proofMessage
 	key   *ecdsa.PublicKey
 	done  chan struct{}
 }
@@ -100,7 +102,7 @@ func (api *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		ModLibrary     []serverModEntry `json:"mod_library,omitempty"`
 		parameters
 	}{Type: typeWelcome, XUID: "2535400000000001", OwnedCosmetics: api.ownedCosmetics, ModLibrary: serverMods(api.modLibrary), parameters: api.welcome})
-	session := &fakeSession{conn: conn, hello: hello, key: key.(*ecdsa.PublicKey), done: make(chan struct{})}
+	session := &fakeSession{conn: conn, hello: hello, nonce: nonce, proof: proof, key: key.(*ecdsa.PublicKey), done: make(chan struct{})}
 	api.sessions <- session
 	select {
 	case <-session.done:
@@ -252,12 +254,12 @@ func TestLookupRoundTripsUUIDs(t *testing.T) {
 	if len(lookup.XUIDs) != 1 || len(lookup.UUIDs) != 1 || lookup.UUIDs[0] != uuid {
 		t.Fatalf("lookup = %+v", lookup)
 	}
-	session.send(t, map[string]any{"type": typeLookupResult, "id": lookup.ID, "cinnabar": []string{}, "cinnabar_uuids": []string{uuid}, "contributors": []string{uuid}})
+	session.send(t, map[string]any{"type": typeLookupResult, "id": lookup.ID, "cinnabar": []string{}, "cinnabar_uuids": []string{uuid}, "contributors": []string{uuid}, "unverified": []string{uuid}})
 	if err := receive(t, errs); err != nil {
 		t.Fatal(err)
 	}
 	if found := receive(t, results); len(found.Cinnabar) != 0 || len(found.CinnabarUUIDs) != 1 || found.CinnabarUUIDs[0] != uuid ||
-		len(found.Contributors) != 1 || found.Contributors[0] != uuid {
+		len(found.Contributors) != 1 || found.Contributors[0] != uuid || len(found.Unverified) != 1 || found.Unverified[0] != uuid {
 		t.Fatalf("found = %+v", found)
 	}
 }

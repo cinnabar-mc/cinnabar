@@ -3,7 +3,7 @@ use super::*;
 use client_interaction::block_use::FrameHits;
 use gameplay::{
     block_use::{BlockPick, PickResult},
-    melee::{ActorHit, Crosshair, TargetRange, classify, classify_block_hit, pick_actor},
+    melee::{ActorHit, Crosshair, TargetRange, classify, classify_block_hit, pick_world_actor},
     mining::{creative_reach, survival_reach},
 };
 
@@ -143,12 +143,7 @@ pub(crate) fn retain_block_use_pick(
         return;
     };
     let endpoint = std::array::from_fn(|axis| origin[axis] + normalized[axis] * reach as f32);
-    let actor = pick_actor(
-        stream.authority().pick_candidates(),
-        origin,
-        direction,
-        reach,
-    );
+    let actor = pick_world_actor(stream.authority(), origin, direction, reach);
     let range = TargetRange::for_player(player.facts.game_mode_capabilities(), mode);
     let overlay_ids = stream.authority().decode_ids(stream.current_dimension());
     let registry = context.collisions.registry(stream.network_id_mode());

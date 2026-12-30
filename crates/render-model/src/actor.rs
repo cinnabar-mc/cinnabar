@@ -19,8 +19,8 @@ mod texel_fit;
 mod texture_mesh;
 
 pub use asset_geometry::{
-    entity_geometry, equipment_geometry, find_geometry_index, geometry_bone_binding_expressions,
-    geometry_bone_names, geometry_bone_pivots, geometry_from_geometry_index,
+    bone_bind_pivot, entity_geometry, equipment_geometry, find_geometry_index, geometry_bone_names,
+    geometry_bone_pivots, geometry_from_bones, geometry_from_geometry_index,
     geometry_from_runtime_assets, pack_geometries, resolve_geometry_bones, skin_geometry,
 };
 pub use biped::{
@@ -30,9 +30,9 @@ pub use biped::{
 pub use geometry::{ONE_SIDED_BACK_UV, append_entity_cube_vertices};
 pub use ids::{
     DIAGNOSTIC_RIG_ID, ITEM_MESH_RIG_ID_CAPACITY, MAX_SKIN_RIGS, cosmetic_rig_id, equipment_rig_id,
-    is_equipment_rig_id, is_layer_geometry_rig_id, is_pack_equipment_rig_id, is_pack_rig_id,
-    is_skin_rig_id, item_mesh_rig_id, layer_geometries, layer_geometry_rig_id,
-    pack_equipment_rig_id, pack_rig_id, skin_rig_id,
+    folded_equipment_rig_id, is_equipment_rig_id, is_layer_geometry_rig_id,
+    is_pack_equipment_rig_id, is_pack_rig_id, is_skin_rig_id, item_mesh_rig_id, layer_geometries,
+    layer_geometry_rig_id, pack_equipment_rig_id, pack_rig_id, skin_rig_id,
 };
 pub use material_masks::ActorMaterialMasks;
 pub use rig::{

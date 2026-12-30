@@ -566,10 +566,14 @@ fn remote_pose_rates_follow_elapsed_time_even_inside_the_alpha_reuse_window() {
         (60, 60, 8.0, 60),
         (120, 120, 8.0, 120),
         (144, 144, 8.0, 144),
+        (165, 165, 8.0, 165),
         (240, 240, 8.0, 240),
         (360, 360, 8.0, 360),
         (900, 0, 8.0, 240),
-        (900, 144, 8.0, 240),
+        (900, 30, 8.0, 60),
+        (900, 75, 8.0, 75),
+        (900, 144, 8.0, 144),
+        (900, 240, 8.0, 240),
         (900, 360, 8.0, 360),
         (900, 360, 20.0, 30),
         (900, 360, 60.0, 12),
@@ -819,6 +823,7 @@ fn urgent_remote_batches_sample_every_frame_at_900_fps() {
 
     for action in [
         "local",
+        "local player",
         "first person",
         "targeted",
         "swing",
@@ -842,6 +847,7 @@ fn urgent_remote_batches_sample_every_frame_at_900_fps() {
         for _ in 0..3 {
             store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
                 is_local: action == "local",
+                is_local_player: action == "local player",
                 is_local_first_person: action == "first person",
                 is_riding: action == "riding",
                 ..Default::default()
@@ -849,13 +855,16 @@ fn urgent_remote_batches_sample_every_frame_at_900_fps() {
         }
         let tracked = Snapshots(&actors, 1);
         let camera = [0.0, 0.0, if action == "targeted" { -60.0 } else { 60.0 }];
+        let local = matches!(action, "local" | "local player" | "first person");
         let frames = 900 / simulation_clock::TICKS_PER_SECOND;
         for index in 0..frames {
             let alpha = (index + 1) as f32 / (frames + 1) as f32;
             let mut frame = ActorRenderFrame::new(&store, &tracked, [0.0; 2], camera, alpha);
             frame.set_animation_lod(AnimationLod::at_fps(u64::from(index), 1, 900));
             frame.sample_remote_players(&[1]);
-            assert_eq!(frame.animation_work().held, 0, "{action}, frame {index}");
+            let work = frame.animation_work();
+            assert_eq!(work.high, usize::from(!local), "{action}");
+            assert_eq!(work.held, 0, "{action}, frame {index}");
             assert_eq!(
                 frame.layers_with_skin(1).unwrap().render[0].color[0],
                 alpha,

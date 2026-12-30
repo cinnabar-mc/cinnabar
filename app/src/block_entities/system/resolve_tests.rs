@@ -75,7 +75,7 @@ impl Fixture {
             delta_seconds: delta,
             now_seconds: now,
             font: &self.font,
-            readers: &self.readers,
+            readers: &|| self.readers.clone(),
         };
         resolve(
             template,
@@ -131,9 +131,11 @@ fn admit(
     template: &Template,
     block: [i32; 3],
 ) -> bool {
+    let mut frustum = culling::Frustum::default();
+    frustum.begin(Some(matrix));
     work.admit(
         None::<&culling::CaveCulling<'_, fn(SubChunkKey) -> bool>>,
-        Some(matrix),
+        &mut frustum,
         culling::bounds(&BlockEntityScene::default(), template, block),
     )
 }
@@ -168,6 +170,7 @@ fn frustum_hidden_cue_and_reader_changes_match_uninterrupted_animation_on_reentr
         let mut visible = Fixture::new();
         let mut culled = Fixture::new();
         let mut sequence = 0;
+        let mut frustum = culling::Frustum::default();
         for tick in 0..=32 {
             let ticks = f64::from(tick) + 0.5;
             for fixture in [&mut visible, &mut culled] {
@@ -195,12 +198,16 @@ fn frustum_hidden_cue_and_reader_changes_match_uninterrupted_animation_on_reentr
                 culled.cue(sequence, positions[1], 1);
             }
             let hidden = tick < 32 && (hidden_from_start || tick > 2);
-            let matrix = clip_from_world(!hidden);
+            frustum.begin(Some(clip_from_world(!hidden)));
             let mut work = culling::BlockEntityWork::default();
             for (template, position) in templates.iter().zip(positions) {
                 let frame = (ticks / TICKS_PER_SECOND, 0.05);
                 let expected = visible.resolve(template, position, frame, false);
-                let prepare = admit(&mut work, matrix, template, position);
+                let prepare = work.admit(
+                    None::<&culling::CaveCulling<'_, fn(SubChunkKey) -> bool>>,
+                    &mut frustum,
+                    culling::bounds(&culled.scene, template, position),
+                );
                 assert_eq!(prepare, !hidden);
                 let actual = culled.resolve(template, position, frame, !prepare);
                 if hidden {
@@ -214,6 +221,7 @@ fn frustum_hidden_cue_and_reader_changes_match_uninterrupted_animation_on_reentr
                 work.prepared,
                 if hidden { 0 } else { templates.len() as u32 }
             );
+            frustum.finish();
             visible.finish_frame();
             culled.finish_frame();
         }

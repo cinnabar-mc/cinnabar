@@ -130,6 +130,7 @@ pub(in crate::chunk) fn upload_indirect_commands_if_changed(
     arena: &mut ChunkGpuArena,
     render_device: &RenderDevice,
     render_queue: &RenderQueue,
+    staging: Option<&crate::upload_staging::BufferUploadStaging>,
     commands: &[DrawIndexedIndirectArgs],
 ) -> Result<u64, crate::gpu_allocation::TerrainWriteError> {
     if !reserve_indirect_commands(arena, render_device, commands.len()) {
@@ -163,16 +164,25 @@ pub(in crate::chunk) fn upload_indirect_commands_if_changed(
         "terrain indirect upload",
         written,
         || {
-            render_queue.profiled_write_buffer(
-                &arena.indirect_buffer,
-                first * INDEXED_INDIRECT_BYTES,
-                bytemuck::cast_slice(&args),
-            );
-            render_queue.profiled_write_buffer(
-                &arena.indirect_offset_buffer,
-                first * INDIRECT_OFFSET_BYTES,
-                bytemuck::cast_slice(&offsets),
-            );
+            let writes: [crate::upload_staging::BufferWrite<'_>; 2] = [
+                (
+                    &arena.indirect_buffer,
+                    first * INDEXED_INDIRECT_BYTES,
+                    bytemuck::cast_slice(&args),
+                ),
+                (
+                    &arena.indirect_offset_buffer,
+                    first * INDIRECT_OFFSET_BYTES,
+                    bytemuck::cast_slice(&offsets),
+                ),
+            ];
+            if let Some(staging) = staging {
+                staging.write_batch(render_device, render_queue, &writes);
+            } else {
+                for (buffer, offset, bytes) in writes {
+                    render_queue.profiled_write_buffer(buffer, offset, bytes);
+                }
+            }
         },
     )?;
     #[cfg(feature = "tracy")]

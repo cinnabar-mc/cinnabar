@@ -118,7 +118,10 @@ pub(super) fn input_flags(sample: &PhysicsMovementSample, previous: HeldInput) -
         .with_mask(PlayerInputFlags::SNEAK_PRESSED_RAW, raw_sneak.pressed)
         .with_mask(PlayerInputFlags::SNEAK_RELEASED_RAW, raw_sneak.released)
         .with_mask(PlayerInputFlags::SPRINT_DOWN, sample.input.sprint_down)
-        .with_mask(PlayerInputFlags::SPRINTING, sample.input.sprint_down);
+        .with_mask(
+            PlayerInputFlags::SPRINTING,
+            sample.input.sprint_down || sample.input.kept_sprint,
+        );
     let previous_sneaking = sample.input.server_sneaking.unwrap_or(previous.sneaking);
     if sample.processed.sneaking != previous_sneaking {
         flags |= if sample.processed.sneaking {

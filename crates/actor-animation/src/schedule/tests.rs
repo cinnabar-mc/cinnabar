@@ -241,6 +241,77 @@ fn parallel_synthetic_crowd_matches_serial_through_world_budget_exhaustion() {
 
 mod refresh_tests;
 
+/// A combat-sized crowd crosses visibility and helper thresholds with the same job storage.
+#[test]
+fn recycled_crowd_jobs_match_fresh_serial_ticks_bit_for_bit() {
+    let assets = crate::test_support::counting_random_assets();
+    let mut serial = ActorAnimationStore::with_assets(Arc::clone(&assets));
+    serial.schedule.serial = true;
+    let mut crowd = ActorAnimationStore::with_assets(assets);
+    let mut actors = HashMap::new();
+    for id in 1..=30 {
+        let actor = TestActor {
+            runtime_id: id,
+            unique_id: id as i64,
+            ..Default::default()
+        };
+        serial.insert(1, 0, &actor);
+        crowd.insert(1, 0, &actor);
+        actors.insert(id, actor);
+    }
+    let near = near_view();
+    let mut storage = None;
+    for (tick, visible) in [30, 7, 7, 8, 30, 1, 1, 30].into_iter().enumerate() {
+        for (&id, actor) in &mut actors {
+            actor.previous_position = actor.position;
+            actor.position = [if id <= visible { 0.0 } else { 80.0 }, 0.0, 0.0];
+        }
+        serial.tick_scratch = Default::default();
+        for store in [&mut serial, &mut crowd] {
+            store.advance_tick(&actors, Some(&near), None, true, true, |actor| {
+                ActorTickContext {
+                    main_hand: (actor.runtime_id % 2 == tick as u64 % 2).then(|| Arc::from("test")),
+                    equipment_count: tick as u8,
+                    ..Default::default()
+                }
+            });
+        }
+        assert_eq!(fingerprint(&crowd), fingerprint(&serial));
+        for (lifetime, rig) in crowd.rigs.iter().filter(|(id, _)| id.runtime_id <= visible) {
+            assert_eq!(rig.query_context.equipment_count, tick as u8);
+            assert_eq!(
+                rig.query_context.main_hand.as_deref(),
+                (lifetime.runtime_id % 2 == tick as u64 % 2).then_some("test")
+            );
+        }
+        for &id in actors.keys() {
+            let bits = |store: &ActorAnimationStore| {
+                let rig = store.get(id).unwrap();
+                rig.previous
+                    .iter()
+                    .chain(rig.current)
+                    .map(|bone| {
+                        (
+                            bone.rotation.map(f32::to_bits),
+                            bone.translation_scale.map(f32::to_bits),
+                            bone.axis_scale.map(f32::to_bits),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(bits(&serial), bits(&crowd));
+        }
+        let scratch = &crowd.tick_scratch;
+        assert!(
+            scratch.visible.is_empty()
+                && scratch.offscreen.is_empty()
+                && scratch.ordered.is_empty()
+        );
+        let current = (scratch.ordered.as_ptr(), scratch.visible.as_ptr());
+        assert_eq!(*storage.get_or_insert(current), current);
+    }
+}
+
 /// A rig whose first bone's X translation is the negated keyframe value, after an optional
 /// pre-animation loop of `pre_animation` iterations.
 pub(super) fn rig_assets(

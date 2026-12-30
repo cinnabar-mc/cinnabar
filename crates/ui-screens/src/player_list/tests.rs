@@ -16,8 +16,7 @@ impl TextureSource for Measure {
 fn row(name: &str, badged: bool) -> RosterRow {
     RosterRow {
         name: Arc::from(name),
-        badged,
-        contributor_badge: false,
+        badge: badged.then_some(Badge::Gem),
         annotation: None,
         portrait: None,
     }
@@ -45,8 +44,7 @@ fn render(list: &mut PlayerList) -> Vec<json_ui::DrawNode> {
         .with_var("name_offset", serde_json::json!(2.0 + HEAD_WIDTH))
         .with_var("name_width", serde_json::json!("100% - 26px"))
         .with_var("panel_width", serde_json::json!(164))
-        .with_var("panel_height", serde_json::json!(122))
-        .with_var("cinnabar_badge_texture", serde_json::json!(CINNABAR_BADGE));
+        .with_var("panel_height", serde_json::json!(122));
     let env = LayoutEnv {
         text: &Measure,
         textures: &Measure,
@@ -112,7 +110,7 @@ fn cinnabar_players_alone_carry_the_badge() {
     list.refresh(&roster, MAX_ROWS);
     let before = Arc::clone(&list.data);
     assert_eq!(badges(&render(&mut list)), 0);
-    roster[1].badged = true;
+    roster[1].badge = Some(Badge::Gem);
     list.refresh(&roster, MAX_ROWS);
     assert!(!Arc::ptr_eq(&before, &list.data));
     assert_eq!(badges(&render(&mut list)), 1);
@@ -123,7 +121,7 @@ fn cinnabar_players_alone_carry_the_badge() {
 fn contributor_badges_take_the_gems_place() {
     let mut list = PlayerList::new();
     let mut roster = names(2);
-    roster[1].badged = true;
+    roster[1].badge = Some(Badge::Gem);
     list.refresh(&roster, MAX_ROWS);
     let plain: Vec<_> = render(&mut list)
         .iter()
@@ -132,7 +130,7 @@ fn contributor_badges_take_the_gems_place() {
         )
         .map(|node| node.dest)
         .collect();
-    roster[1].contributor_badge = true;
+    roster[1].badge = Some(Badge::Contributor);
     list.refresh(&roster, MAX_ROWS);
     let nodes = render(&mut list);
     let own: Vec<_> = nodes
@@ -145,6 +143,38 @@ fn contributor_badges_take_the_gems_place() {
     assert_eq!(badges(&nodes), 0);
     assert_eq!(own, plain);
     assert_eq!(own.len(), 1);
+}
+
+/// An unverified build's grey gem has the plain gem's place and outline.
+#[test]
+fn unverified_badges_take_the_gems_place() {
+    let mut list = PlayerList::new();
+    let [gem, grey] = [
+        (Badge::Gem, CINNABAR_BADGE),
+        (Badge::Unverified, UNVERIFIED_BADGE),
+    ]
+    .map(|(badge, path)| {
+        let mut roster = names(2);
+        roster[1].badge = Some(badge);
+        list.refresh(&roster, MAX_ROWS);
+        render(&mut list)
+            .iter()
+            .filter(|node| matches!(&node.draw, Draw::Sprite { texture, .. } if texture == path))
+            .map(|node| node.dest)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(gem.len(), 1);
+    assert_eq!(gem, grey);
+    let [gem, grey] = [CINNABAR_BADGE_PNG, UNVERIFIED_BADGE_PNG]
+        .map(|png| image::load_from_memory(png).unwrap().into_rgba8());
+    assert_eq!(gem.dimensions(), grey.dimensions());
+    for (gem, grey) in gem.pixels().zip(grey.pixels()) {
+        assert_eq!(gem[3], grey[3]);
+        assert!(
+            grey[0] == grey[1] && grey[1] == grey[2],
+            "a colour in the grey gem"
+        );
+    }
 }
 
 /// Two players sharing a display name draw only the badge their own row carries.

@@ -15,8 +15,11 @@ fn reservation_covers_queued_work_and_unconsumed_pixels() {
     let mut jobs = FittedDecodes::default();
     let (sender, receiver) = crossbeam_channel::bounded(1);
     let source = source();
+    assert!(!jobs.completion_waiting());
     jobs.request_to("first", &source, None, Some(&sender));
+    assert!(!jobs.completion_waiting());
     receiver.try_recv().unwrap().run();
+    assert!(jobs.completion_waiting());
     jobs.request_to("second", &source, None, Some(&sender));
     assert!(receiver.is_empty());
     assert_eq!(jobs.pending(), Some("first"));
@@ -24,6 +27,7 @@ fn reservation_covers_queued_work_and_unconsumed_pixels() {
     assert_eq!(key, "first");
     assert_eq!(decoded, Some(Decoded::Texels([17, 29, 41, 255].repeat(4))));
     assert!(jobs.pending().is_none());
+    assert!(!jobs.completion_waiting());
     jobs.request_to("second", &source, None, Some(&sender));
     assert_eq!(receiver.try_recv().unwrap().key, "second");
 }
@@ -36,6 +40,7 @@ fn a_full_queue_retains_only_one_input_and_cancellation_skips_decode() {
     occupying.request_to("occupied", &source, None, Some(&sender));
     let mut jobs = FittedDecodes::default();
     jobs.request_to("retry", &source, None, Some(&sender));
+    assert!(jobs.completion_waiting());
     assert!(jobs.retry.is_some());
     let references = Arc::strong_count(&source.bytes);
     for _ in 0..100 {

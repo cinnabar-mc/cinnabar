@@ -2,6 +2,33 @@
 use super::*;
 
 #[test]
+fn replacing_a_controller_with_an_empty_state_retires_the_old_effect() {
+    let mut bindings = ActorEffectBindings::default();
+    bindings.insert_entity(
+        &serde_json::json!({"minecraft:client_entity":{"description":{
+            "identifier":"test:actor", "particle_effects":{"wing":"test:wing"}
+        }}}),
+    );
+    for enabled in [false, true, false, true] {
+        let effects = if enabled {
+            serde_json::json!([{"effect":"wing"}])
+        } else {
+            serde_json::json!([])
+        };
+        bindings.insert_controllers(&serde_json::json!({"animation_controllers":{
+            "controller.test":{"states":{"idle":{"particle_effects":effects}}}
+        }}));
+        assert_eq!(bindings.has_controller_effects(), enabled);
+        let mut found = bindings.effects_for("test:actor", "controller.test", "idle");
+        assert_eq!(
+            found.next().map(|effect| effect.identifier),
+            enabled.then_some("test:wing")
+        );
+        assert!(found.next().is_none());
+    }
+}
+
+#[test]
 fn controller_locator_and_initialization_annotations_are_admitted() {
     let mut bindings = ActorEffectBindings::default();
     bindings.insert_entity(&serde_json::json!({"minecraft:client_entity":{"description":{"identifier":"test:actor","particle_effects":{"wing":"test:effect"}}}}));

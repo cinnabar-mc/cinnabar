@@ -45,7 +45,7 @@ pub use inventory_router::{
     EquipmentRoute, EquipmentRouteResult, InventoryEquipmentRouter, InventoryRouterError,
 };
 pub use matching::{ManualCraftCell, ManualCraftMatch, ManualCraftPreview, match_manual_grid};
-pub use screen_recipes::BookRecipe;
+pub use screen_recipes::{BookRecipe, CartographyMode, CartographyPlan};
 pub use selection::{SelectedStackSnapshot, SequencedLocalEquipment};
 pub use session::{InventorySession, MAX_PENDING_INVENTORY_EVENTS};
 

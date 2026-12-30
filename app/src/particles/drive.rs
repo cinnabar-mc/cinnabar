@@ -44,6 +44,7 @@ use {
 };
 
 mod brush_dust;
+mod idle;
 pub(crate) use brush_dust::LocalBrushDust;
 
 #[cfg(test)]
@@ -119,6 +120,11 @@ impl ParticleInbox {
 
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
         std::mem::take(&mut self.status_audio)
+    }
+
+    /// Whether audio has actor notices to drain, including after a disconnect.
+    pub(crate) fn status_audio_pending(&self) -> bool {
+        !self.status_audio.is_empty()
     }
 
     pub(crate) fn take_level_audio(&mut self) -> Vec<(i32, [f32; 3], i32)> {
@@ -898,8 +904,10 @@ fn drive_particles(
     queue_actor_particles(&mut actor_frame, &mut system, &mut inbox.actor_commands);
     route_actor_particles(&mut system, &mut inbox.actor_commands);
     play_clip_effects(&mut actor_frame, &mut system, inbox.clip_effects.drain(..));
-    follow_bound_emitters(&mut system, stream);
-    follow_actor_particles(&mut system, &mut actor_frame);
+    if system.emitter_count() != 0 {
+        follow_bound_emitters(&mut system, stream);
+        follow_actor_particles(&mut system, &mut actor_frame);
+    }
     cosmetics.sync(
         &mut system,
         cosmetic_placements
@@ -920,6 +928,13 @@ fn drive_particles(
         time.delta_secs(),
         actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0),
     );
+    if idle::already_empty(&mut system, &frame) {
+        idle::trim(&mut system, frame.bypass_change_detection());
+        system.set_camera(view.position.map(|value| value as f32));
+        system.tick(time.delta_secs(), &world);
+        *scratch = world.into_scratch();
+        return;
+    }
     let camera =
         session_world::camera_sub_chunk_key(stream.current_dimension(), transform.translation);
     let generation = stream.connectivity_generation();

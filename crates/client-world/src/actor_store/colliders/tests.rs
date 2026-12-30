@@ -490,6 +490,56 @@ fn late_constructor_bounds_presentation_reanchoring_and_resets_refresh_snapshots
     assert_eq!(positioned.len(), 1);
 }
 
+#[test]
+fn shrinking_a_boat_retires_its_support_without_changing_replay_snapshots() {
+    use crate::MIN_COLLISION_DIMENSION;
+
+    let mut store = ActorStore::new(1, 0);
+    apply(
+        &mut store,
+        entity_spawn(1, 10, "minecraft:chest_boat", [].into()),
+    );
+    let original = current(&store, 0, 0);
+    let original_bounds = original[0].bounds;
+    let scale = |store: &mut ActorStore, value| {
+        metadata(
+            store,
+            1,
+            ActorDataKey::Scale,
+            ActorMetadataValue::Float(value),
+        );
+    };
+    scale(&mut store, 0.000_001);
+    assert!(current(&store, 0, 0).is_empty());
+    assert_eq!(original[0].bounds, original_bounds);
+
+    scale(&mut store, 0.5);
+    for key in [ActorDataKey::Width, ActorDataKey::Height] {
+        metadata(
+            &mut store,
+            1,
+            key,
+            ActorMetadataValue::Float(2.0 * MIN_COLLISION_DIMENSION),
+        );
+    }
+    let at_minimum = current(&store, 0, 0);
+    assert_eq!(at_minimum.len(), 1);
+    assert_eq!(at_minimum[0].bounds.1[0], MIN_COLLISION_DIMENSION * 0.5);
+
+    // At this X the rounded faces are closer than the minimum, even though the width qualifies.
+    move_to(&mut store, 1, 4096.0, true);
+    metadata(
+        &mut store,
+        1,
+        ActorDataKey::Height,
+        ActorMetadataValue::Float(MIN_COLLISION_DIMENSION),
+    );
+    let (min, max) = current(&store, 0, 0)[0].bounds;
+    assert!(max[0] - min[0] < MIN_COLLISION_DIMENSION);
+    scale(&mut store, 0.0);
+    assert!(current(&store, 0, 0).is_empty());
+}
+
 /// Each size the server omits takes the falling block's own, never a generic actor's.
 #[test]
 fn a_falling_block_defaults_to_its_native_size() {

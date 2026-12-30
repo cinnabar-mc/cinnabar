@@ -66,7 +66,7 @@ fn turned_sneaking_labels_draw_shadows_before_any_glyph_writes_depth() {
         ("AB\n \nAB", None, true),
     ] {
         let mut tag = extract_nametag(&actor, camera, None, name.into(), &boards, 1.0).unwrap();
-        tag.cinnabar_badge = true;
+        tag.cinnabar_badge = Some(Badge::Gem);
         tag.set_annotation(counter, camera);
         assert!(tag.depth_tested);
         let plain = scene(&[tag]);

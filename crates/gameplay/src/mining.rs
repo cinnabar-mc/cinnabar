@@ -160,7 +160,8 @@ pub fn verified_selection(player: &player_state::PlayerState) -> Option<FrozenMi
         PlayerInventorySlot::Empty => protocol::NetworkItemStack::empty(),
         PlayerInventorySlot::Present(stack) => stack.clone(),
     };
-    let item = VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()?;
+    let digest = stack.nbt_digest;
+    let item = VerifiedNetworkItemStack::try_new(stack, digest).ok()?;
     Some(FrozenMiningSelection {
         slot: selected.slot,
         item,
@@ -192,7 +193,8 @@ pub fn hand_interaction_selection(
         }
         PlayerInventorySlot::Present(stack) => stack.clone(),
     };
-    let item = VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()?;
+    let digest = stack.nbt_digest;
+    let item = VerifiedNetworkItemStack::try_new(stack, digest).ok()?;
     Some(FrozenMiningSelection {
         slot: selected.slot,
         item,

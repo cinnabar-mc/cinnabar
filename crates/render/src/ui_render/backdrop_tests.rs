@@ -156,6 +156,22 @@ fn pyramid_halves_the_scene_and_stops_at_its_last_level_or_texel() {
 }
 
 #[test]
+fn effect_demand_tracks_replaced_batches_even_with_equal_lengths() {
+    let mut store = UiBackdropStore::default();
+    let batch = |blend| UiRenderBatch::new(0, UiScissor::new(0, 0, 16, 16), 0, 6, blend);
+    let mut batches: Arc<[UiRenderBatch]> = Arc::from([batch(UI_BLEND_ALPHA)]);
+    assert_eq!(store.effects(&batches), (false, false));
+    Arc::make_mut(&mut batches)[0] = batch(UI_BLEND_BACKDROP);
+    assert_eq!(store.effects(&batches), (true, false));
+    let allocations = test_alloc::thread_allocations();
+    assert_eq!(store.effects(&batches), (true, false));
+    assert_eq!(test_alloc::thread_allocations(), allocations);
+    Arc::make_mut(&mut batches)[0] = batch(render_model::UI_BLEND_FILTER);
+    assert_eq!(store.effects(&batches), (false, true));
+    assert_eq!(store.effects(&Arc::from([])), (false, false));
+}
+
+#[test]
 fn only_published_backdrops_allocate_a_pyramid_and_steady_frames_allocate_nothing() {
     let (mut world, view) = view_world();
     let mut prepare = IntoSystem::into_system(prepare_ui_backdrops);

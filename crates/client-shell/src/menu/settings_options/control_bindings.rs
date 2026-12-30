@@ -84,6 +84,9 @@ pub fn binding_pressed_unless_typing(
     }) {
         return true;
     }
+    if mouse.get_just_pressed().next().is_none() {
+        return false;
+    }
     match named_control(menu, name) {
         Some(PhysicalControl::MouseButton(code)) => mouse
             .get_just_pressed()
@@ -186,6 +189,9 @@ pub fn binding_gamepad(
     name: BindingId,
     pads: &bevy::prelude::Query<&bevy::input::gamepad::Gamepad>,
 ) -> bool {
+    if pads.is_empty() {
+        return false;
+    }
     let Some(row) = name.row(true) else {
         return false;
     };

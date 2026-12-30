@@ -402,3 +402,49 @@ fn piston_arm_collision_follows_owner_progress() {
         );
     }
 }
+
+/// One runtime ID covers a shut and an open box, so only the actor in the cell tells them apart.
+#[test]
+fn shulker_box_collision_follows_the_lid_of_each_cell() {
+    use world::{BlockEntityKey, BlockEntityNbt, NbtCompound, NbtValue};
+    let mut registry = registry();
+    assert!(registry.set_shulker_box(STONE));
+    let mut store = ChunkStore::new();
+    store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
+    let mut root = NbtCompound::default();
+    root.insert("id", NbtValue::String("ShulkerBox".into()));
+    root.insert("facing", NbtValue::Byte(1));
+    let actor = BlockEntityNbt::decode_prefix(&root.encode_root().unwrap())
+        .unwrap()
+        .0;
+    let [shut, open] = [[3, 4, 5], [4, 4, 5]];
+    for at in [shut, open] {
+        set(&mut store, at, 0, STONE);
+        store
+            .commit_block_entity_update(BlockEntityKey::new(0, at[0], at[1], at[2]), actor.clone())
+            .unwrap();
+    }
+    store
+        .turn_shulker_lid(BlockEntityKey::new(0, open[0], open[1], open[2]), true)
+        .unwrap();
+    store.set_simulation_tick(40).unwrap();
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let (min, size) = (shut, [2, 1, 1]);
+    let collision = TerrainGeometry {
+        collision: true,
+        selection: false,
+    };
+    let sample = TerrainSampler::default()
+        .sample(&world, min, size, collision, 64)
+        .unwrap();
+    assert_eq!(sample.palette.len(), 1);
+    assert_eq!(sample.palette[0].collision, TerrainShapeBinding::PerCell);
+    for (at, top) in [(shut, 1.0), (open, 1.5)] {
+        let slot = cell(&sample, min, size, at) as u32;
+        let found = sample.overrides.iter().find(|entry| entry.slot == slot);
+        let Some(TerrainShape::Known(index)) = found.unwrap().collision else {
+            panic!("shulker box collision is per cell");
+        };
+        assert_eq!(shape(&sample, index), [0.0, 0.0, 0.0, 1.0, top, 1.0]);
+    }
+}

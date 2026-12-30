@@ -23,7 +23,7 @@ fn oversized_styled_labels_keep_the_nearest_renderable_prefix() {
             };
             let mut near = anchor(&"A\n".repeat(MAX_NAMETAG_LINES));
             near.view_depth = 1.0;
-            near.cinnabar_badge = true;
+            near.cinnabar_badge = Some(Badge::Gem);
             near.set_annotation(
                 Some(spans(
                     &["Count: ", "2"],
@@ -136,7 +136,7 @@ fn full_cell_font() -> RuntimeFontCatalog {
 fn failed_name_rasters_keep_the_second_slot_badge_and_counter_positions() {
     let font = full_cell_font();
     let mut tag = anchor("A\nB");
-    tag.cinnabar_badge = true;
+    tag.cinnabar_badge = Some(Badge::Gem);
     tag.set_annotation(
         Some(spans(
             &["-2"],
@@ -322,7 +322,7 @@ fn enabling_badges_retries_a_previously_exhausted_text_order() {
         &mut atlas,
         &pages,
     );
-    tag.cinnabar_badge = true;
+    tag.cinnabar_badge = Some(Badge::Gem);
     let scene = build_nametag_scene(&[tag], None, &font, &mut layouts, &mut atlas, &pages);
     assert_eq!(
         scene

@@ -152,11 +152,13 @@ fn use_slot_1_on_a_block(world: &mut World) {
     let selection = gameplay::mining::verified_selection(player).unwrap();
     assert_eq!(selection.slot, 1);
     let tick = world.resource::<MovementTicker>().next_tick();
-    assert!(
-        world
-            .resource_mut::<ItemUseRuntime>()
-            .start_use_on(selection, 200, 1.0, tick)
-    );
+    assert!(world.resource_mut::<ItemUseRuntime>().start_use_on(
+        protocol::ItemUseHand::Mainhand,
+        selection,
+        200,
+        1.0,
+        tick
+    ));
     respawn::use_button(world, true);
 }
 

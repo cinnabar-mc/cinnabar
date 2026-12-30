@@ -325,6 +325,7 @@ struct RetainedLayer {
     held: Arc<Mutex<Option<HeldLayer>>>,
     bindings: Arc<Mutex<CompositeBindings>>,
     uploaded: UiTiles,
+    sparse_instances: Option<u32>,
 }
 
 #[path = "composite/bindings.rs"]
@@ -429,15 +430,7 @@ pub(crate) fn prepare_ui_layers(
                 });
             for layer in layers.iter_mut() {
                 if layer.uploaded != *tiles {
-                    let bindings = layer.bindings.lock().expect("UI composite bindings lock");
-                    uploads.write(bindings.tiles(), 0, tiles.bytes());
-                    layer.uploaded = *tiles;
-                    if let Some(profile) = profile.as_deref() {
-                        profile.record_upload(
-                            super::profile::UploadKind::Viewport,
-                            size_of::<UiTiles>() as u64,
-                        );
-                    }
+                    layer.upload_tiles(tiles, &uploads, profile.as_deref());
                 }
             }
         }
@@ -620,7 +613,7 @@ fn frame_layer(layer: &RetainedLayer, direct_output: bool) -> UiLayerTexture {
 /// memory.
 fn retained_layer(device: &RenderDevice, size: Extent3d) -> Option<RetainedLayer> {
     let bytes = u64::from(size.width) * u64::from(size.height) * UI_LAYER_BYTES_PER_TEXEL
-        + size_of::<UiTiles>() as u64;
+        + UiTiles::BUFFER_BYTES;
     let (texture, tiles) =
         crate::gpu_allocation::checked(device, "retained gamma-space UI layer", bytes, || {
             let texture = device.create_texture(&TextureDescriptor {
@@ -636,8 +629,8 @@ fn retained_layer(device: &RenderDevice, size: Extent3d) -> Option<RetainedLayer
             });
             let tiles = device.create_buffer(&BufferDescriptor {
                 label: Some("UI tile occupancy"),
-                size: size_of::<UiTiles>() as u64,
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                size: UiTiles::BUFFER_BYTES,
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST | BufferUsages::VERTEX,
                 mapped_at_creation: false,
             });
             (texture, tiles)
@@ -649,6 +642,9 @@ fn retained_layer(device: &RenderDevice, size: Extent3d) -> Option<RetainedLayer
         held: Arc::default(),
         bindings: Arc::new(Mutex::new(CompositeBindings::retained(tiles))),
         uploaded: UiTiles::EMPTY,
+        sparse_instances: UiTiles::EMPTY
+            .sparse_spans([size.width, size.height])
+            .map(|_| 0),
     })
 }
 
@@ -723,16 +719,10 @@ impl FromWorld for UiCompositePipeline {
             sparse: default(),
             sparse_layout: BindGroupLayoutDescriptor::new(
                 "sparse HUD",
-                &[
-                    BindGroupLayoutEntry {
-                        visibility: ShaderStages::VERTEX_FRAGMENT,
-                        ..texture(0)
-                    },
-                    BindGroupLayoutEntry {
-                        visibility: ShaderStages::VERTEX,
-                        ..TILE_LAYOUT
-                    },
-                ],
+                &[BindGroupLayoutEntry {
+                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    ..texture(0)
+                }],
             ),
         }
     }

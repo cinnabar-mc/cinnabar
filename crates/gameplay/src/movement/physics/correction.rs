@@ -101,6 +101,7 @@ impl LocalPhysicsController {
             modes,
             last_environment,
             dimension_waiting: _,
+            waited_flags: _,
             held_controls,
             prediction_sync,
             vehicle: _,
@@ -209,6 +210,7 @@ impl LocalPhysicsController {
             let jump_edge_pending = self.jump.jump_edge_pending;
             let input_edges = self.input_edges;
             let modes = self.modes;
+            let waited_flags = std::mem::take(&mut self.waited_flags);
             // The spin and its counter, including one a server clear saved, are
             // flag state a spatial snap leaves alone.
             let spin = self.state.as_ref().map(|state| {
@@ -224,6 +226,8 @@ impl LocalPhysicsController {
             self.jump.jump_edge_pending = jump_edge_pending;
             self.input_edges = input_edges;
             self.modes = modes;
+            // The server can still repeat flags from before the snap.
+            self.waited_flags = waited_flags;
             self.posture.live_climber = previous_climber;
             if let (Some(state), Some(previous)) = (self.state.as_mut(), previous_state.as_ref()) {
                 state.keep_climber_contact(previous);
@@ -269,7 +273,7 @@ impl LocalPhysicsController {
             .as_ref()
             .expect("active correction checked for local state")
             .tick;
-        if tick > current_tick {
+        if tick > current_tick || !self.corrections.writes.follows_ride(tick) {
             return Err(PhysicsCorrectionError::NotRetained { tick });
         }
         if !self
@@ -300,6 +304,7 @@ impl LocalPhysicsController {
     ///
     /// The first frame starts from what it recorded and later ones from the replayed player,
     /// which becomes their record. A `correction` also becomes the reported position of `tick`.
+    /// No replay starts from a tick of a predicted ride or from before one.
     fn replay(
         &mut self,
         tick: u64,
@@ -312,6 +317,7 @@ impl LocalPhysicsController {
             .ok_or(PhysicsCorrectionError::NotRetained { tick })?
             .tick;
         if tick > newest
+            || !self.corrections.writes.follows_ride(tick)
             || !self
                 .retained
                 .sample_history

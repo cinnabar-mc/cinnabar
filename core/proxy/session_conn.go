@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -34,9 +35,10 @@ type sessionConn struct {
 	transferWritten   func()      // when set, runs once a Transfer message reached the local transport
 	server            string      // address of the upstream server; empty makes every transfer ask for trust
 
-	writeMu sync.Mutex
-	pending []byte // the Batch frame being formed, kind byte included
-	ended   bool   // a terminal message was written
+	writeMu  sync.Mutex
+	pending  []byte // the Batch frame being formed, kind byte included
+	overflow []byte // remaining packets once the reusable prefix is full
+	ended    bool   // a terminal message was written
 
 	trace       *latencytrace.Trace // nil unless tracing; the rest are guarded by writeMu
 	traceConn   int64
@@ -163,12 +165,30 @@ func (session *sessionConn) WritePacketRaw(data []byte) error {
 	if len(session.pending) == 0 {
 		session.pending = append(session.pending, bridgecontract.SessionKindBatch)
 	}
-	session.pending = appendSessionBatchPacket(session.pending, data)
+	if session.needsOverflow(data) {
+		session.overflow = appendSessionBatchPacket(session.overflow, data)
+	} else {
+		session.pending = appendSessionBatchPacket(session.pending, data)
+	}
 	if session.trace != nil {
 		id, _ := sessionPacketID(data)
 		session.traceIDs = append(session.traceIDs, id)
 	}
 	return nil
+}
+
+// needsOverflow keeps the first packet in the main buffer and subsequent packets
+// in wire order without growing a full reusable buffer to copy its contents.
+func (session *sessionConn) needsOverflow(data []byte) bool {
+	if len(session.overflow) > 0 {
+		return true
+	}
+	remaining := bridgecontract.SessionPackChunkBytes - len(session.pending) - len(data)
+	if len(session.pending) == 1 || remaining >= binary.MaxVarintLen64 {
+		return false
+	}
+	var prefix [binary.MaxVarintLen64]byte
+	return remaining < binary.PutUvarint(prefix[:], uint64(len(data)))
 }
 
 // traceBatchRead stamps the forming batch with when its upstream batch was read and decoded.
@@ -245,7 +265,8 @@ func (session *sessionConn) flushLocked() error {
 	if session.trace != nil {
 		began = session.trace.Now()
 	}
-	_, err := session.conn.Write(session.pending)
+	_, err := session.conn.WriteParts(session.pending, session.overflow)
+	session.overflow = nil
 	if session.trace != nil {
 		if err == nil { // a failed write never reached the client
 			session.traceFrames++

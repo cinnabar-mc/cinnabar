@@ -29,7 +29,7 @@ fn default_state(name: &str) -> u32 {
 }
 
 /// Turns the fixture floor into farmland and holds 64 seeds that plant `crop` on its top.
-fn planting_fixture(crop: &str) -> (World, client_session::CapturedPackets) {
+fn planting_fixture(crop: &str, block: u32) -> (World, client_session::CapturedPackets) {
     let (mut world, captured) = floor_fixture(EYE, Quat::from_rotation_x(-0.9601));
     let farmland = default_state("minecraft:farmland");
     let identifier = "fixture:seeds";
@@ -85,7 +85,7 @@ fn planting_fixture(crop: &str) -> (World, client_session::CapturedPackets) {
         let mut player = world.resource_mut::<client_state::PlayerRuntime>();
         let mut stack = player.selected_stack().unwrap().clone();
         stack.network_id = SEEDS;
-        stack.block_runtime_id = 0;
+        stack.block_runtime_id = i32::from_ne_bytes(block.to_ne_bytes());
         let ledger = ui.inventory_ledger_mut(&mut player);
         ledger.apply_registry(&registry);
         ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
@@ -196,8 +196,14 @@ fn local_block_cues(world: &World) -> usize {
 /// the server sees one planting and the stack loses one item.
 #[test]
 fn a_double_press_before_the_block_update_plants_and_consumes_once() {
-    let (mut world, mut captured) = planting_fixture("minecraft:wheat");
     let wheat = default_state("minecraft:wheat");
+    for block in [0, wheat] {
+        assert_double_press_plants_once(block, wheat);
+    }
+}
+
+fn assert_double_press_plants_once(block: u32, wheat: u32) {
+    let (mut world, mut captured) = planting_fixture("minecraft:wheat", block);
     let mut router = crate::semantic_controls::SemanticInputRuntime::default();
     settle(&mut world, &mut router);
 
@@ -237,8 +243,14 @@ fn a_double_press_before_the_block_update_plants_and_consumes_once() {
 /// once that cell holds a crop.
 #[test]
 fn holding_use_plants_the_next_cell_on_a_simulation_tick() {
-    let (mut world, mut captured) = planting_fixture("minecraft:wheat");
     let wheat = default_state("minecraft:wheat");
+    for block in [0, wheat] {
+        assert_held_use_plants_next_cell(block, wheat);
+    }
+}
+
+fn assert_held_use_plants_next_cell(block: u32, wheat: u32) {
+    let (mut world, mut captured) = planting_fixture("minecraft:wheat", block);
     let mut router = crate::semantic_controls::SemanticInputRuntime::default();
     settle(&mut world, &mut router);
 
@@ -276,7 +288,7 @@ fn holding_use_plants_the_next_cell_on_a_simulation_tick() {
 /// A crop defined by the session's block palette plants its first state like a vanilla crop.
 #[test]
 fn a_session_defined_crop_plants_its_first_palette_state() {
-    let (mut world, mut captured) = planting_fixture("fixture:crop");
+    let (mut world, mut captured) = planting_fixture("fixture:crop", 0);
     let mut custom =
         protocol::CustomBlocks::from_definitions([("fixture:crop", [10, 0, 0].as_slice())]);
     custom.vanilla_blocks = assets::server_defined_blocks()

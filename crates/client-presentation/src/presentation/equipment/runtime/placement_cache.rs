@@ -400,17 +400,20 @@ impl PoseCaches {
             .zip([&body.input.previous_bones, &body.input.current_bones])
         {
             poses.clear();
-            poses.extend(remap_pose(&map, bones));
+            poses.extend(remap_pose(&map.body, bones));
             if let Some(selected) = selected {
                 for (index, pose) in poses.iter_mut().enumerate() {
                     if selected.layer.hidden_bones.contains(&(index as u32)) {
                         *pose = hidden_bone();
-                    } else if (map[index].is_none() || detached.contains(&(index as u32)))
+                    } else if (map.body[index].is_none() || detached.contains(&(index as u32)))
                         && let Some(authored) = selected.pose.get(index)
                     {
                         *pose = *authored;
                     }
                 }
+            }
+            for fold in &map.folds {
+                poses.push(fold.pose(bones, poses));
             }
         }
         let [previous, current] = &self.armor;

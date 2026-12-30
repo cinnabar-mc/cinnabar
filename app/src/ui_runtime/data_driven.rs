@@ -123,11 +123,17 @@ pub(crate) fn drive_data_driven_input(
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     let input_available = driven.is_some()
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
+    let owns_input = runtime.data_driven_ui().owns_input();
     // Keys and left-button edges in arrival order, so text typed after a click reaches the
     // field that click focused.
     let mut inputs: Vec<FormInput> = window_events
         .as_deref()
         .map(|events| {
+            if !owns_input {
+                // Advance past gameplay events without copying text or translating pointer moves.
+                event_cursor.clear(events);
+                return Vec::new();
+            }
             event_cursor
                 .read_with_id(events)
                 .filter_map(|(event, _id)| {
@@ -163,7 +169,7 @@ pub(crate) fn drive_data_driven_input(
         return;
     }
     let covered = frame.covers(Scene::DataDriven) && !matches!(frame.top(), Scene::Menu(_));
-    if covered || !runtime.data_driven_ui().owns_input() {
+    if covered || !owns_input {
         wheel.clear();
         if gesture.owned_last_frame {
             presentation.set_data_driven_pointer(None, None);
