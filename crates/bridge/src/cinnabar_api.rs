@@ -37,6 +37,9 @@ pub struct CinnabarLookup {
     /// The reported XUIDs and UUIDs that belong to contributors.
     #[serde(default)]
     pub contributors: Vec<String>,
+    /// The reported XUIDs and UUIDs connected with a build that did not prove release CI made it.
+    #[serde(default)]
+    pub unverified: Vec<String>,
     pub resolved: Vec<String>,
     #[serde(default)]
     pub resolved_uuids: Vec<String>,
