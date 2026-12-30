@@ -59,11 +59,12 @@ pub enum WheelLayout {
 }
 
 impl WheelLayout {
-    fn of(wheel: &SelectionWheelMeta) -> Self {
+    fn of(wheel: &ResolvedControl) -> Self {
         if layout::is_tiled(wheel) {
             Self::Tiles
         } else {
-            Self::Slices(wheel.slice_count.clamp(1, EMOTE_SLOT_COUNT))
+            let slices = SelectionWheelMeta::read(wheel).slice_count;
+            Self::Slices(slices.clamp(1, EMOTE_SLOT_COUNT))
         }
     }
 
@@ -137,7 +138,7 @@ impl EmoteScreen {
             ..Default::default()
         };
         let translate = frame.translate;
-        let mut data = emote_data(&input, self.input_mode, self.wheel, &|key| {
+        let mut data = emote_data(&input, self.input_mode, &|key| {
             translate(key).map(|text| text.to_string())
         });
         let context = context(engine.context());
@@ -210,7 +211,7 @@ impl EmoteScreen {
                     f64::from((point.y() - frame.origin[1]) / frame.scale),
                 ];
                 let rect = [region.rect.x, region.rect.y, region.rect.w, region.rect.h];
-                return match WheelLayout::of(wheel) {
+                return match self.wheel {
                     WheelLayout::Tiles => slot_at(rect, point),
                     WheelLayout::Slices(_) => wheel.slice_at_rect(rect, point),
                 }
@@ -258,9 +259,7 @@ impl EmoteScreen {
     pub fn pack_changed(&mut self, engine: &FormEngine) {
         let screen = json_ui::resolve(engine.catalog(), EMOTE_SCREEN, &context(engine.context()));
         let wheel = screen.control.as_ref().and_then(find_wheel);
-        self.wheel = wheel.map_or_else(WheelLayout::default, |wheel| {
-            WheelLayout::of(&SelectionWheelMeta::read(wheel))
-        });
+        self.wheel = wheel.map_or_else(WheelLayout::default, WheelLayout::of);
     }
 }
 
@@ -320,12 +319,10 @@ pub fn instructions(
 fn emote_data(
     state: &EmoteInput<'_>,
     input_mode: InputMode,
-    wheel: WheelLayout,
     translate: &impl Fn(&str) -> Option<String>,
 ) -> DataSource {
     let mut data = DataSource::new();
     data.set_strict(true);
-    let (tiled, mouse) = (wheel == WheelLayout::Tiles, input_mode == InputMode::Mouse);
     for (name, value) in [
         ("#is_using_mouse", input_mode == InputMode::Mouse),
         ("#is_using_keyboard", input_mode == InputMode::Mouse),
@@ -336,8 +333,7 @@ fn emote_data(
             input_mode == InputMode::Gamepad,
         ),
         ("#dressing_room_button_visible", !state.equipping),
-        ("#corner_slots_visible", tiled),
-        ("#slot_keys_visible", tiled && mouse),
+        ("#slot_keys_visible", input_mode == InputMode::Mouse),
     ] {
         data.set_global(name, Scalar::Bool(value));
     }

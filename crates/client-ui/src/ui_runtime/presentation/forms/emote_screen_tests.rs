@@ -33,6 +33,7 @@ fn wheel_and_equip_popup_render_every_slot_and_unique_catalog_label() {
     for equip in [false, true] {
         if equip {
             runtime.emotes_mut().change_emotes();
+            runtime.emotes_mut().activate_slot(0, 0);
         }
         let nodes = draw(&mut presentation, &runtime);
         assert!(!nodes.is_empty());
@@ -282,6 +283,23 @@ fn apply_pack(presentation: &mut UiPresentationRuntime, layers: &[serde_json::Va
     }
 }
 
+/// The wheel drawn last, and what its upper-right corner hits: a tile of Cinnabar's own wheel.
+fn drawn_wheel(
+    presentation: &UiPresentationRuntime,
+) -> (json_ui::SelectionWheelMeta, Option<EmoteHit>) {
+    let frame = presentation.emote_frame().unwrap();
+    let mut wheels = frame.hits.iter().filter_map(|hit| {
+        let wheel = hit.widget.selection_wheel.as_ref()?;
+        Some((hit.rect, wheel.clone()))
+    });
+    let (rect, wheel) = wheels.next().unwrap();
+    let point = UiPoint::new(
+        frame.origin[0] + (rect.x + rect.w * 0.78) as f32 * frame.scale,
+        frame.origin[1] + (rect.y + rect.h * 0.2) as f32 * frame.scale,
+    );
+    (wheel, presentation.hit_test_emote(point.unwrap()))
+}
+
 /// A server pack's own wheel keeps its slices, even as many as Cinnabar's has slots.
 #[test]
 fn a_server_packs_own_wheel_keeps_its_slices() {
@@ -308,20 +326,8 @@ fn a_server_packs_own_wheel_keeps_its_slices() {
         let layout = presentation.emote_wheel_layout();
         assert_eq!(layout, WheelLayout::Slices(slices), "known before drawing");
         assert!(!corner_drawn(&mut presentation));
-        // Halfway between up and right, near the rim: a corner tile of Cinnabar's own wheel.
-        let frame = presentation.emote_frame().unwrap();
-        let wheel = frame
-            .hits
-            .iter()
-            .find(|hit| hit.widget.selection_wheel.is_some())
-            .unwrap();
-        let point = UiPoint::new(
-            frame.origin[0] + (wheel.rect.x + wheel.rect.w * 0.78) as f32 * frame.scale,
-            frame.origin[1] + (wheel.rect.y + wheel.rect.h * 0.2) as f32 * frame.scale,
-        )
-        .unwrap();
         let expected = EmoteHit::Slot(if slices == 4 { 0 } else { 1 });
-        assert_eq!(presentation.hit_test_emote(point), Some(expected));
+        assert_eq!(drawn_wheel(&presentation).1, Some(expected));
         presentation.close_emote_screen();
         presentation.set_server_ui_pack(&Default::default());
         assert_eq!(presentation.emote_wheel_layout(), WheelLayout::Tiles);
@@ -370,23 +376,12 @@ fn a_pack_that_replaces_the_wheels_slots_inherits_vanillas_four_slices() {
         let layout = presentation.emote_wheel_layout();
         assert_eq!(layout, WheelLayout::Slices(4), "{layers:?}");
         draw(&mut presentation, &runtime);
-        let frame = presentation.emote_frame().unwrap();
-        let hit = frame
-            .hits
-            .iter()
-            .find(|hit| hit.widget.selection_wheel.is_some())
-            .unwrap();
-        let wheel = hit.widget.selection_wheel.as_ref().unwrap();
+        let (wheel, corner) = drawn_wheel(&presentation);
         assert_eq!(wheel.slice_count, 4, "{layers:?}");
         let inner_radius = if layers.len() == 2 { 0.5 } else { 0.35 };
         assert_eq!(wheel.inner_radius, inner_radius, "lower layers stay");
         // The blank upper-right corner belongs to the top slice, as on vanilla's own wheel.
-        let point = UiPoint::new(
-            frame.origin[0] + (hit.rect.x + hit.rect.w * 0.78) as f32 * frame.scale,
-            frame.origin[1] + (hit.rect.y + hit.rect.h * 0.2) as f32 * frame.scale,
-        )
-        .unwrap();
-        assert_eq!(presentation.hit_test_emote(point), Some(EmoteHit::Slot(0)));
+        assert_eq!(corner, Some(EmoteHit::Slot(0)));
     }
     // A pack that only restyles the wheel, or adds to it, keeps all eight slots.
     for layer in [

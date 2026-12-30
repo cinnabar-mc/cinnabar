@@ -85,15 +85,8 @@ pub fn replaced(catalog: &Catalog, files: &[(String, Vec<u8>)]) -> bool {
     [EMOTE_SCREEN, EMOTE_EQUIP_POPUP].iter().any(|reference| {
         let screen = json_ui::resolve(&layered, reference, &context).control;
         let wheel = screen.as_ref().and_then(find_wheel);
-        wheel.is_some_and(|wheel| !shows_corners(wheel))
+        wheel.is_some_and(|wheel| !is_tiled(wheel))
     })
-}
-
-/// Whether the resolved `wheel` still has every control [`install`] adds a state for.
-fn shows_corners(wheel: &ResolvedControl) -> bool {
-    is_tiled(&SelectionWheelMeta::read(wheel))
-        && (VANILLA_SLOTS..SLOT_CELLS.len())
-            .all(|slot| wheel.find(&|one| one.name == slot_state(slot)).is_some())
 }
 
 /// Takes the parts [`install`] adds back out of the wheel, so that a server layer inherits
@@ -116,12 +109,16 @@ pub fn uninstall(catalog: &mut Catalog, _: &Catalog) {
     wheel.props.insert("$slice_count".to_owned(), slices);
 }
 
-/// Whether `wheel` is the one [`install`] extends, and not a server pack's own.
-pub(super) fn is_tiled(wheel: &SelectionWheelMeta) -> bool {
-    wheel.slice_count == SLOT_CELLS.len()
-        && wheel.state_controls.len() == 1 + SLOT_CELLS.len()
-        && (VANILLA_SLOTS..SLOT_CELLS.len())
-            .all(|slot| wheel.state_controls[1 + slot] == slot_state(slot))
+/// Whether the resolved `wheel` is the one [`install`] extends, with every corner slot and its
+/// state, and not a server pack's own.
+pub(super) fn is_tiled(wheel: &ResolvedControl) -> bool {
+    let states = wheel.properties.get("state_controls");
+    SelectionWheelMeta::read(wheel).slice_count == SLOT_CELLS.len()
+        && (VANILLA_SLOTS..SLOT_CELLS.len()).all(|slot| {
+            let name = slot_state(slot);
+            let state = states.and_then(|states| states[1 + slot]["control_name"].as_str());
+            state == Some(&name) && wheel.find(&|one| one.name == name).is_some()
+        })
 }
 
 /// The control the wheel shows while it highlights the corner `slot`.

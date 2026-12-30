@@ -15,9 +15,6 @@ pub struct SelectionWheelMeta {
     pub inner_radius: f64,
     pub outer_radius: f64,
     pub hovered_slice: Option<usize>,
-    /// The control the wheel shows with nothing highlighted, then with each slice. A state without
-    /// a name keeps its place as an empty one.
-    pub state_controls: Vec<String>,
     pub select_button: Option<String>,
     pub hover_button: Option<String>,
     pub analog_button: Option<String>,
@@ -36,9 +33,6 @@ impl SelectionWheelMeta {
             inner_radius: bound_number(control, "inner_radius").unwrap_or(0.0),
             outer_radius: bound_number(control, "outer_radius").unwrap_or(1.0),
             hovered_slice,
-            state_controls: state_names(control)
-                .map(|name| name.unwrap_or_default().to_owned())
-                .collect(),
             select_button: text_of(control, "select_button_name"),
             hover_button: text_of(control, "hover_button_name"),
             analog_button: text_of(control, "analog_button_name"),
@@ -86,26 +80,24 @@ impl SelectionWheelMeta {
     }
 }
 
-/// The control each `state_controls` entry names, in order.
-fn state_names(control: &ResolvedControl) -> impl Iterator<Item = Option<&str>> {
-    control
-        .properties
-        .get("state_controls")
-        .and_then(|value| value.as_array())
-        .into_iter()
-        .flatten()
-        .map(|state| state.get("control_name").and_then(|name| name.as_str()))
-}
-
 /// Native shows only `state_controls[hover + 1]`: a missing slice selects
 /// entry zero, the default. The last visibility write wins for repeated targets.
 pub(crate) fn visibility(control: &ResolvedControl) -> Vec<(&ResolvedControl, bool)> {
     let selected = SelectionWheelMeta::read(control)
         .hovered_slice
         .map_or(0, |slice| slice + 1);
+    let Some(states) = control
+        .properties
+        .get("state_controls")
+        .and_then(|value| value.as_array())
+    else {
+        return Vec::new();
+    };
     let mut writes: Vec<(&ResolvedControl, bool)> = Vec::new();
-    for (index, name) in state_names(control).enumerate() {
-        let Some(name) = name else { continue };
+    for (index, state) in states.iter().enumerate() {
+        let Some(name) = state.get("control_name").and_then(|name| name.as_str()) else {
+            continue;
+        };
         let mut descendants: VecDeque<_> = control.children.iter().collect();
         let target = std::iter::from_fn(|| {
             let next = descendants.pop_front()?;
