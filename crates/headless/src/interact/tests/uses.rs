@@ -672,3 +672,64 @@ fn a_brush_is_used_until_its_button_comes_up() -> Result<()> {
     assert!(!rig.terrain.interactions.item_use.is_using());
     Ok(())
 }
+
+/// Over open water only the off-hand bucket reaches anything, so a block in the main hand clicks
+/// the air instead of being placed against the water.
+#[test]
+fn an_offhand_bucket_scoops_open_water_past_a_main_hand_block() -> Result<()> {
+    let mut rig = rig(
+        1,
+        vec![
+            entry(HELD, "minecraft:stone", None),
+            entry(LEFT, "minecraft:water_bucket", None),
+            entry(3, "minecraft:bucket", None),
+        ],
+    )?;
+    let stone = rig
+        .physics
+        .block_default_runtime_id(rig.terrain.authority.network_id_mode(), "minecraft:stone");
+    let stack = |network_id, block| protocol::NetworkItemStack {
+        network_id,
+        stack_network_id: 40 + network_id,
+        count: 1,
+        block_runtime_id: block,
+        ..protocol::NetworkItemStack::empty()
+    };
+    let mut slots =
+        vec![protocol::NetworkItemStack::empty(); usize::from(protocol::PLAYER_INVENTORY_SLOTS)];
+    slots[0] = stack(HELD, i32::try_from(stone.unwrap())?);
+    let empty = protocol::NetworkItemStack::empty();
+    let ledger = rig.terrain.items.player.inventory.ledger_mut();
+    ledger.set_offhand_parity(true);
+    for (window, slots) in [
+        (protocol::PLAYER_INVENTORY_WINDOW_ID, slots),
+        (
+            protocol::OFFHAND_WINDOW_ID,
+            vec![stack(3, empty.block_runtime_id)],
+        ),
+    ] {
+        ledger.apply(&protocol::InventoryEvent::Content(
+            protocol::InventoryContentEvent {
+                container: protocol::ContainerIdentity::window(window),
+                slots: slots.into(),
+                storage_item: protocol::NetworkItemStack::empty(),
+            },
+        ));
+    }
+    rig.place("minecraft:water", [0, 1, 2])?;
+    rig.face(0., 0.)?;
+    rig.press("key.use")?;
+    let uses: Vec<_> = rig
+        .step(1)?
+        .iter()
+        .filter_map(observe_transaction)
+        .filter_map(|sent| sent.item_use().cloned())
+        .map(|used| (used.action, used.item.network_id, used.predicted_success))
+        .collect();
+    assert_eq!(uses.len(), 2, "{uses:?}");
+    assert_eq!((uses[0].0, uses[0].1), (ItemUseAction::ClickAir, HELD));
+    assert_eq!(uses[1], (ItemUseAction::ClickBlock, 3, true));
+    assert_eq!(rig.block([0, 1, 2]), Some("minecraft:air"));
+    assert_eq!(rig.block([0, 1, 1]), Some("minecraft:air"));
+    Ok(())
+}

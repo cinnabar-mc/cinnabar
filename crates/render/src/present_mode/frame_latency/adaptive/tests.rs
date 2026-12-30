@@ -137,6 +137,38 @@ fn a_frame_is_discarded_only_while_configured_and_requested_latency_differ() {
 }
 
 #[test]
+fn immediate_drops_fifo_evidence_and_resumes_with_the_current_display() {
+    let (mut app, window) = fixture();
+    let world = app.world_mut();
+    world.resource_mut::<AdaptiveFrameLatency>().cpu[0] = Some(FrameWorkSample::default());
+    world
+        .resource_mut::<MainWorld>()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .present_mode = PresentMode::Immediate;
+    world.run_schedule(ExtractSchedule);
+    let adaptive = world.resource::<AdaptiveFrameLatency>();
+    assert!(adaptive.context.is_none());
+    assert!(adaptive.cpu.iter().all(Option::is_none));
+    let refresh = render_model::FrameRate::from_hz(120);
+    world
+        .resource::<PresentModePolicy>()
+        .publish_display_timing(DisplayTiming {
+            refresh,
+            vrr: VrrStatus::Inactive,
+        });
+    world.run_schedule(ExtractSchedule);
+    assert_eq!(world.resource::<AdaptiveFrameLatency>().refresh(), None);
+    world
+        .resource_mut::<MainWorld>()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .present_mode = PresentMode::Fifo;
+    world.run_schedule(ExtractSchedule);
+    assert_eq!(world.resource::<AdaptiveFrameLatency>().refresh(), refresh);
+}
+
+#[test]
 fn resize_and_focus_changes_discard_old_context_and_pending_readbacks() {
     let (mut app, window) = fixture();
     let policy = app.world().resource::<PresentModePolicy>().clone();

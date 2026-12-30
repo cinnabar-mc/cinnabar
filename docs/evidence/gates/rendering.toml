@@ -765,9 +765,9 @@ closes_when = "It fits in eight."
 [[gap]]
 id = "rendering-shader-pack-dx12"
 kind = "unverified"
-paths = ["crates/shaderpack/src/translate.rs"]
-summary = "DX12's integer-backed dot accumulation is unchecked for non-finite samples and only checked to flushing for subnormals."
-closes_when = "Hardware DX12 pack acceptance passes."
+paths = ["crates/render/src/shaderpack/loader.rs", "crates/shaderpack/src/transform/dot.rs"]
+summary = "Native dot products on DX12 GPUs have no frame-time or noise capture and may round twice, and WARP's integer-backed ones are unchecked for non-finite samples and only checked to flushing for subnormals."
+closes_when = "Hardware DX12 pack acceptance passes and WARP's integer-backed dots match on every sample."
 
 [[gap]]
 id = "rendering-shader-pack-transfers"

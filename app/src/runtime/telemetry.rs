@@ -189,9 +189,10 @@ pub(crate) fn send_player_auth_inputs(
                 })
         })
         .flatten();
-    let use_selection = sending
-        .then(|| gameplay::mining::verified_selection(&player_runtime))
-        .flatten();
+    let use_selection = item_use
+        .as_deref()
+        .filter(|_| sending)
+        .and_then(|runtime| runtime.progress_selection(&player_runtime));
     let use_animation =
         use_selection
             .as_ref()

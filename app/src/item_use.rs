@@ -6,7 +6,7 @@
 
 use client_interaction::item_use::ItemUseRuntime;
 use gameplay::item_use::selection::{
-    loading_projectile, needs_met, selected_air_use_with_projectile, selected_riptide_use,
+    hand_needs_met, hand_projectile, selected_air_use_with_projectile,
 };
 
 use bevy::{
@@ -476,6 +476,7 @@ fn admit_with_action_aim(
         ..frame.clone()
     };
     let first = runtime.observe_riptide_release(
+        action_frame.hand,
         action_frame.tick,
         action_frame.held,
         action_frame.riptide,

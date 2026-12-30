@@ -25,6 +25,12 @@ pub(crate) fn profiled<S, M>(
 where
     S: IntoSystem<(), (), M>,
 {
+    // Without node plots, an unlabelled system never needs a timing context. Metal uses
+    // timestamps on owned passes instead of graph markers, even with detailed timing.
+    #[cfg(not(feature = "tracy"))]
+    if stage.is_none() || cfg!(target_os = "macos") {
+        return system.into_configs();
+    }
     let marker = Arc::new(AtomicU32::new(NO_SPAN));
     let begin_marker = marker.clone();
     #[cfg(feature = "tracy")]
@@ -34,7 +40,7 @@ where
     #[cfg(not(feature = "tracy"))]
     let _ = name;
     let begin = move |world: &World, mut context: RenderContext| {
-        begin_marker.store(NO_SPAN, Ordering::Relaxed);
+        let mut closing = NO_SPAN;
         if let Some(stage) = stage
             && let Some((span, close)) = world
                 .get_resource::<GpuTimestamps>()
@@ -47,20 +53,25 @@ where
                 span.in_encoder,
             );
             if close {
-                begin_marker.store(span.begin, Ordering::Relaxed);
+                closing = span.begin;
             }
         }
+        // Each invocation runs begin, draw and end sequentially. Begin replaces the previous
+        // value even when the timing ring is full or detail was switched off.
+        begin_marker.store(closing, Ordering::Relaxed);
         #[cfg(feature = "tracy")]
         {
-            begin_node_marker.store(NO_SPAN, Ordering::Relaxed);
-            if let Some(span) = super::nodes::open_node(world, name) {
+            let node = if let Some(span) = super::nodes::open_node(world, name) {
                 span.begin(context.command_encoder());
-                begin_node_marker.store(span.begin, Ordering::Relaxed);
-            }
+                span.begin
+            } else {
+                NO_SPAN
+            };
+            begin_node_marker.store(node, Ordering::Relaxed);
         }
     };
     let end = move |world: &World, mut context: RenderContext| {
-        let begin = marker.swap(NO_SPAN, Ordering::Relaxed);
+        let begin = marker.load(Ordering::Relaxed);
         if begin != NO_SPAN
             && let Some(timestamps) = world.get_resource::<GpuTimestamps>()
         {
@@ -72,11 +83,7 @@ where
             );
         }
         #[cfg(feature = "tracy")]
-        super::nodes::close_node(
-            world,
-            &mut context,
-            node_marker.swap(NO_SPAN, Ordering::Relaxed),
-        );
+        super::nodes::close_node(world, &mut context, node_marker.load(Ordering::Relaxed));
     };
     let system = IntoSystem::into_system(system);
     let name = system.name();

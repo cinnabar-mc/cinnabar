@@ -10,12 +10,11 @@ use bevy::{
     asset::{load_internal_asset, uuid_handle},
     core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT,
     prelude::{
-        App, BevyError, Commands, FromWorld, Handle, IntoScheduleConfigs, Msaa, Plugin, Query, Res,
-        ResMut, Resource, Result, Shader, World, default,
+        App, BevyError, Commands, DetectChanges, FromWorld, Handle, IntoScheduleConfigs, Msaa,
+        Plugin, Query, Res, ResMut, Resource, Result, Shader, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
-        extract_resource::ExtractResourcePlugin,
         render_resource::{
             AddressMode, BindGroup, BindGroupEntry, BindGroupLayoutDescriptor,
             BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
@@ -89,16 +88,21 @@ pub(crate) fn install_atmosphere(app: &mut App) {
         return;
     }
 
-    app.add_plugins((
-        ExtractResourcePlugin::<AtmosphereFrame>::default(),
-        ExtractResourcePlugin::<render_scene::SkyboxSettings>::default(),
-        ExtractResourcePlugin::<render_scene::AtmosphereViewInputs>::default(),
-        ExtractResourcePlugin::<AtmosphereTextureAssets>::default(),
-        ExtractResourcePlugin::<PrecipitationScene>::default(),
-        ExtractResourcePlugin::<WeatherTextureAssets>::default(),
-        ExtractResourcePlugin::<render_scene::LightningScene>::default(),
-        ExtractResourcePlugin::<render_scene::MediaScreenScene>::default(),
-    ));
+    render_app.add_systems(
+        bevy::render::ExtractSchedule,
+        crate::extraction::resources!(
+            atmosphere: AtmosphereFrame,
+            skybox: render_scene::SkyboxSettings,
+            view: render_scene::AtmosphereViewInputs,
+            textures: AtmosphereTextureAssets,
+            clouds: render_scene::CloudVisibility,
+            cloud_distance: render_scene::CloudDistanceChunks,
+            precipitation: PrecipitationScene,
+            weather: WeatherTextureAssets,
+            lightning: render_scene::LightningScene,
+            media: render_scene::MediaScreenScene,
+        ),
+    );
     load_internal_asset!(
         app,
         ATMOSPHERE_SHADER_HANDLE,
@@ -211,9 +215,14 @@ fn prepare_atmosphere_uniform(
     mut gpu: ResMut<AtmosphereGpu>,
     uploads: crate::upload_staging::FrameUploads,
 ) {
-    let gpu = &mut *gpu;
+    if gpu.uploaded.is_some()
+        && !frame.is_changed()
+        && !settings.is_changed()
+        && !assets.is_changed()
+    {
+        return;
+    }
     let mask = crate::pack_skybox::face_mask(*frame, &assets);
-    gpu.skybox_active = mask != 0 && settings.visible;
     let skybox = crate::pack_skybox::SkyboxUniform::new(*frame, *settings, mask);
     let (frame_changed, skybox_changed) = gpu.uploaded.as_ref().map_or((true, true), |old| {
         (
@@ -221,6 +230,11 @@ fn prepare_atmosphere_uniform(
             bytemuck::bytes_of(&old.1) != bytemuck::bytes_of(&skybox),
         )
     });
+    let active = mask != 0 && settings.visible;
+    if !frame_changed && !skybox_changed && gpu.skybox_active == active {
+        return;
+    }
+    gpu.skybox_active = active;
     if frame_changed {
         uploads.write(
             &gpu.buffer,
@@ -575,6 +589,19 @@ fn queue_atmosphere(
     views: Query<(&bevy::render::view::ExtractedView, &Msaa)>,
     mut gpu: ResMut<AtmosphereGpu>,
 ) {
+    // A single view commonly keeps all four variants across frames, including resizes.
+    // Partial specialization must retry, and a new cache or pipeline owns different IDs.
+    if !pipeline.is_added()
+        && !pipeline_cache.is_added()
+        && let Ok((view, msaa)) = views.single()
+        && gpu.pipelines.len() == SKY_VARIANTS.len()
+        && gpu
+            .pipelines
+            .keys()
+            .all(|key| key.msaa == *msaa && key.format == view.target_format)
+    {
+        return;
+    }
     gpu.pipelines.clear();
     for (view, msaa) in &views {
         for (stars, skybox, opaque_alpha) in SKY_VARIANTS {

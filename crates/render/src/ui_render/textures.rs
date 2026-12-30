@@ -153,6 +153,8 @@ impl TextureUploadState {
 pub(super) struct UiGpuTextures {
     pub(super) fonts: render_model::FontAtlasFrame,
     pub(super) buckets: Vec<Option<GpuBucket>>,
+    /// Newly allocated buckets or a replaced model buffer need bindings before drawing.
+    bindings_dirty: bool,
     pub(super) state: TextureUploadState,
     pub(super) locations: Vec<UiTextureLocation>,
     pub(super) bytes: usize,
@@ -168,6 +170,14 @@ pub(super) struct UiGpuTextures {
 }
 
 impl UiGpuTextures {
+    /// Releases every reference to the previous model buffer before rebuilding the groups.
+    pub(super) fn invalidate_bindings(&mut self) {
+        for bucket in self.buckets.iter_mut().flatten() {
+            bucket.bind_group = None;
+        }
+        self.bindings_dirty = true;
+    }
+
     /// [`Self::resident`] for a shared catalog, answered without comparing plans while it is
     /// the catalog last found resident and nothing it reads has changed since.
     pub(super) fn shared_resident(&mut self, catalog: &std::sync::Arc<UiTextureCatalog>) -> bool {
@@ -391,6 +401,8 @@ impl UiGpuTextures {
             }
             if created.is_none() {
                 failed_bytes += bucket_bytes(bucket);
+            } else {
+                self.bindings_dirty = true;
             }
             self.buckets[index] = created;
         }
@@ -564,6 +576,9 @@ pub(super) fn prepare_ui_bind_group(
             .and_then(|resource| resource.0.as_deref()),
         profile.as_deref(),
     );
+    if !changed && !gpu.textures.bindings_dirty {
+        return;
+    }
     if changed {
         stats.update(|stats| {
             stats.retained_gpu_bytes = super::resources::retained_gpu_bytes(
@@ -628,6 +643,7 @@ pub(super) fn prepare_ui_bind_group(
             ],
         ));
     }
+    textures.bindings_dirty = false;
 }
 
 #[cfg(test)]

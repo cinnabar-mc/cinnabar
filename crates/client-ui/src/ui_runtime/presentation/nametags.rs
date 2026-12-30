@@ -15,7 +15,7 @@ use render_model::{
     NAMETAG_LINE_PITCH_PX, NametagRecord, NametagScene, nametag_background, nametag_line_left,
 };
 use ui::{FONT_DESIGN_PIXEL_TEXELS, TextLayoutCache};
-use ui_screens::text::bounded_text;
+use ui_screens::{player_list::Badge, text::bounded_text};
 
 use super::nametag_atlas::{self, GlyphPage, NametagAtlas};
 mod annotation;
@@ -80,9 +80,9 @@ pub struct NametagAnchor {
     pub(super) view_depth: f32,
     /// Camera depth gained by one block of world-Y lift.
     pub(super) camera_forward_y: f32,
-    pub(super) cinnabar_badge: bool,
-    /// The sparkle frame of a contributor's badge; none draws the plain gem.
-    pub(super) contributor_frame: Option<u32>,
+    pub(super) cinnabar_badge: Option<Badge>,
+    /// The sparkle frame a contributor's badge draws at.
+    pub(super) sparkle: u32,
     pub(super) annotation: Option<Arc<ui::mod_presentation::Spans>>,
 }
 
@@ -132,13 +132,10 @@ impl NametagAnchor {
     }
 
     /// Applies the shared roster's display decision after existing tag visibility selection.
-    pub fn set_cinnabar_badge(&mut self, visible: bool) {
-        self.cinnabar_badge = visible;
-    }
-
-    /// Shows the contributors' badge at this frame of its sparkle, or the plain gem for none.
-    pub fn set_contributor_frame(&mut self, frame: Option<u32>) {
-        self.contributor_frame = frame;
+    /// A contributor's badge draws at the `sparkle` frame.
+    pub fn set_badge(&mut self, badge: Option<Badge>, sparkle: u32) {
+        self.cinnabar_badge = badge;
+        self.sparkle = sparkle;
     }
 }
 
@@ -407,8 +404,8 @@ fn nametag_with_lines(
         text_alpha: if sneaking { DIM_TEXT_ALPHA } else { 1.0 },
         view_depth,
         camera_forward_y: view.camera_forward.y,
-        cinnabar_badge: false,
-        contributor_frame: None,
+        cinnabar_badge: None,
+        sparkle: 0,
         annotation: None,
     };
     anchor.face(view);
@@ -647,7 +644,7 @@ pub fn build_nametag_scene<'p>(
     let requested: Vec<_> = ordered
         .iter()
         .flat_map(|anchor| {
-            let (count, cost) = budget(anchor, available_records, anchor.cinnabar_badge);
+            let (count, cost) = budget(anchor, available_records, anchor.cinnabar_badge.is_some());
             available_records -= cost;
             anchor.lines.iter().take(count).chain(
                 anchor
@@ -662,14 +659,14 @@ pub fn build_nametag_scene<'p>(
         .collect();
     atlas.prepare_frame(
         &requested,
-        ordered.iter().any(|anchor| anchor.cinnabar_badge),
+        ordered.iter().any(|anchor| anchor.cinnabar_badge.is_some()),
         font,
         layouts,
         pages,
     );
     let badge = ordered
         .iter()
-        .any(|anchor| anchor.cinnabar_badge)
+        .any(|anchor| anchor.cinnabar_badge.is_some())
         .then(|| atlas.badge())
         .flatten();
     let side = NAMETAG_ATLAS_SIDE as f32;
@@ -680,7 +677,7 @@ pub fn build_nametag_scene<'p>(
     let mut placed = Vec::new();
     available_records = MAX_NAMETAG_RECORDS;
     for anchor in ordered {
-        let badge = badge.filter(|_| anchor.cinnabar_badge);
+        let badge = badge.zip(anchor.cinnabar_badge);
         let (remaining_lines, _) = budget(anchor, available_records, badge.is_some());
         placed.clear();
         placed.extend(
@@ -789,15 +786,15 @@ pub fn build_nametag_scene<'p>(
             };
             counter.append(&mut records, common, left, line, anchor.text_alpha);
         }
-        if let Some(badge) = badge {
+        if let Some((cell, badge)) = badge {
             let left = nametag_line_left(name_width + extra_width + inline_width)
                 + if before && !separate {
                     inline_width
                 } else {
                     0.
                 };
-            let [x, y, width, height] = nametag_atlas::badge_cell(badge, anchor.contributor_frame)
-                .map(|value| value as f32);
+            let [x, y, width, height] =
+                nametag_atlas::badge_cell(cell, badge, anchor.sparkle).map(|value| value as f32);
             records.push(NametagRecord {
                 text: 1,
                 rect: [

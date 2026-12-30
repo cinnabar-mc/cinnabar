@@ -6,6 +6,18 @@ use protocol::{ItemSeed, VerifiedNetworkItemStack};
 
 use crate::movement::PhysicsCollisionRegistries;
 
+/// The seed component of `item` in the negotiated registry.
+pub fn item_seed<'a>(
+    player: &'a player_state::PlayerState,
+    item: &VerifiedNetworkItemStack,
+) -> Option<&'a ItemSeed> {
+    let entry = player
+        .inventory
+        .ledger()
+        .negotiated_item_entry(item.network_id())?;
+    entry.components.as_ref()?.seed.as_deref()
+}
+
 /// The stack's planting rule when it has no block or carries a state of the crop itself.
 /// A stack carrying a different block uses its ordinary block and item rules.
 pub fn seed_for_stack<'a>(

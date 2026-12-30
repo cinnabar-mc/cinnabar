@@ -97,6 +97,7 @@ pub(super) fn apply(
         hud_rules,
         death_rules,
         crafting_rules,
+        offhand_parity,
         mut packs,
         terrain_before_spawn,
         level_identity,
@@ -172,6 +173,10 @@ pub(super) fn apply(
     ui_runtime.session.player_roster.set_level_name(level_name);
     movement_effects.begin_session(session_generation);
     movement_speed.begin_session(session_generation, bootstrap.dimension);
+    player_runtime
+        .inventory
+        .ledger_mut()
+        .set_offhand_parity(offhand_parity);
     client_runtime::item_diagnostics::session_registry(item_registry.as_ref());
     let world_item_registry = item_registry.clone();
     if !publish_bootstrap_inventory(&mut player_runtime, ui_runtime, item_registry, inventory) {

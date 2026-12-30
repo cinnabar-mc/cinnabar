@@ -54,7 +54,12 @@ impl Plugin for DepthSmaaPlugin {
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .add_systems(RenderStartup, pipelines::init)
-                .add_systems(Render, prepare.in_set(RenderSystems::PrepareBindGroups))
+                .add_systems(
+                    Render,
+                    prepare
+                        .in_set(RenderSystems::PrepareBindGroups)
+                        .run_if(smaa_prepare_due),
+                )
                 .add_systems(
                     Render,
                     sync_graph
@@ -69,6 +74,11 @@ impl Plugin for DepthSmaaPlugin {
             render.world_mut().run_system_once(sync_graph).unwrap();
         }
     }
+}
+
+/// Runs SMAA preparation only while a view has SMAA enabled or retains a view to retire.
+fn smaa_prepare_due(smaa: Query<(), With<Smaa>>, views: Query<(), With<DepthSmaaView>>) -> bool {
+    !smaa.is_empty() || !views.is_empty()
 }
 
 #[derive(Component)]

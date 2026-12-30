@@ -105,7 +105,7 @@ impl<'a> ActorRenderFrame<'a> {
             }
             return;
         }
-        let mut samples = Vec::with_capacity(items.len());
+        let mut samples = Vec::new();
         for item in items {
             let id = id(item);
             if self.sampled_layers.contains_key(&id) {
@@ -117,6 +117,10 @@ impl<'a> ActorRenderFrame<'a> {
                 self.sample_now(id, request);
                 continue;
             }
+            // A fully held crowd needs no worker list.
+            if samples.is_empty() {
+                samples.reserve_exact(items.len());
+            }
             samples.push(Sample {
                 id,
                 request,
@@ -125,12 +129,15 @@ impl<'a> ActorRenderFrame<'a> {
             });
             self.sampled_layers.insert(id, None);
         }
-        let parallel = if samples
-            .iter()
-            .filter(|s| self.needs_worker(s.id))
-            .take(MIN_PARALLEL_SAMPLES)
-            .count()
-            == MIN_PARALLEL_SAMPLES
+        // Only repeat the worker count if pacing or deduplication removed some actors.
+        let parallel = if samples.len() == items.len()
+            || (samples.len() >= MIN_PARALLEL_SAMPLES
+                && samples
+                    .iter()
+                    .filter(|s| self.needs_worker(s.id))
+                    .take(MIN_PARALLEL_SAMPLES)
+                    .count()
+                    == MIN_PARALLEL_SAMPLES)
         {
             workers::sample(&mut samples, self)
         } else {

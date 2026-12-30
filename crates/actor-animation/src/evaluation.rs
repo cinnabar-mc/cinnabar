@@ -1,3 +1,4 @@
+use crate::render_frame::cache::Inputs;
 use assets::entity::EngineVariable as V;
 use assets::{MAX_MOLANG_LOOP_DEPTH, MAX_MOLANG_LOOP_ITERATIONS, MolangSymbolKind, molang_call};
 
@@ -212,12 +213,18 @@ impl VariableLayout {
         layout
     }
 
+    /// Returns the base and count of a dense symbol kind in the sorted catalog.
+    pub(crate) fn symbol_range(
+        symbols: &[assets::MolangSymbol],
+        kind: MolangSymbolKind,
+    ) -> (usize, usize) {
+        let start = symbols.partition_point(|symbol| symbol.kind < kind);
+        let end = symbols.partition_point(|symbol| symbol.kind <= kind);
+        (start, end - start)
+    }
+
     pub(super) fn from_symbols(symbols: &[assets::MolangSymbol]) -> Self {
-        let range = |kind: MolangSymbolKind| {
-            let start = symbols.partition_point(|symbol| symbol.kind < kind);
-            let end = symbols.partition_point(|symbol| symbol.kind <= kind);
-            (start, end - start)
-        };
+        let range = |kind| Self::symbol_range(symbols, kind);
         let (variable_base, variable_count) = range(MolangSymbolKind::Variable);
         let (temp_base, temp_count) = range(MolangSymbolKind::Temporary);
         let (string_base, string_count) = range(MolangSymbolKind::String);
@@ -394,18 +401,6 @@ impl MolangEffects {
 }
 
 impl VariableLayout {
-    /// Reads an inherited persistent input; expression temporaries start unassigned.
-    pub(crate) fn input_variable(
-        &self,
-        variables: &MolangVariables,
-        symbol: u32,
-    ) -> Option<MolangValue> {
-        match self.place(symbol) {
-            Some(Place::Variable(slot)) => variables.variable(slot),
-            _ => None,
-        }
-    }
-
     /// The persistent variable slot `symbol` names, if it is a variable of this layout.
     pub(crate) fn variable_slot(&self, symbol: u32) -> Option<usize> {
         match self.place(symbol) {
@@ -543,11 +538,32 @@ impl Evaluator<'_> {
         budget: &mut EvalBudget<'_>,
         reads: Option<&mut ObservedInputs>,
     ) -> Result<MolangValue, EvalError> {
+        self.run_with_inputs(expression_index, variables, this, budget, reads, None)
+    }
+
+    /// A pure cache miss may borrow query values validated for this invocation only.
+    fn run_with_inputs(
+        &self,
+        expression_index: usize,
+        variables: &mut MolangVariables,
+        this: f32,
+        budget: &mut EvalBudget<'_>,
+        reads: Option<&mut ObservedInputs>,
+        validated: Option<&Inputs>,
+    ) -> Result<MolangValue, EvalError> {
         #[cfg(test)]
         record_expression_work(expression_index);
         let mut stack = std::mem::take(&mut budget.stack.0);
         stack.clear();
-        let result = self.run_on(&mut stack, expression_index, variables, this, budget, reads);
+        let result = self.run_on(
+            &mut stack,
+            expression_index,
+            variables,
+            this,
+            budget,
+            reads,
+            validated,
+        );
         budget.stack.0 = stack;
         result
     }
@@ -574,8 +590,20 @@ impl Evaluator<'_> {
         self.bound_query(symbol, binding, arguments)
     }
 
+    /// Retained bare reads override live queries only in the carrier program.
+    pub(crate) fn retained_query(&self, symbol: u32) -> Option<&MolangValue> {
+        if self.program.is_some() {
+            return None;
+        }
+        let history = self.query_history?;
+        let slot = history
+            .binary_search_by_key(&symbol, |(symbol, _)| *symbol)
+            .ok()?;
+        Some(&history[slot].1)
+    }
+
     /// Reads an already bound query with the same history and presentation overrides.
-    fn bound_query(
+    pub(crate) fn bound_query(
         &self,
         symbol: u32,
         binding: Option<assets::MolangQuery>,
@@ -588,12 +616,10 @@ impl Evaluator<'_> {
         {
             return MolangValue::Number(alpha);
         }
-        if self.program.is_none()
-            && arguments.is_empty()
-            && let Some(history) = self.query_history
-            && let Ok(slot) = history.binary_search_by_key(&symbol, |(symbol, _)| *symbol)
+        if arguments.is_empty()
+            && let Some(value) = self.retained_query(symbol)
         {
-            return history[slot].1.clone();
+            return value.clone();
         }
         let Some(binding) = binding else {
             return MolangValue::Number(0.0);

@@ -15,9 +15,8 @@ use crate::BridgeError;
 
 #[cfg(any(windows, test))]
 const MAX_WINDOWS_PUBLICATION_BYTES: usize = 128;
-/// Lets one large batch cross the local Unix socket in a single write; macOS defaults to 8 KiB,
-/// which splits it and delays the frames queued behind it.
-#[cfg(unix)]
+/// Room for a large local batch without blocking the frames queued behind it.
+#[cfg(any(windows, unix, test))]
 const LOCAL_SOCKET_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 /// Permissions an owner gives its socket after `listen`, which mark it as ready to dial.
 #[cfg(unix)]
@@ -267,7 +266,7 @@ fn tune_unix_stream(stream: &UnixStream) {
 }
 
 /// Applies the largest size from the target, halving down to `default`, that `set` accepts.
-#[cfg(unix)]
+#[cfg(any(windows, unix, test))]
 fn best_effort_buffer_size(
     mut set: impl FnMut(usize) -> io::Result<()>,
     default: usize,
@@ -304,7 +303,7 @@ async fn connect_windows(
         .await
         .map_err(|source| endpoint_read(&path, source))?;
     let address = parse_windows_publication(&path, &publication)?;
-    let stream = connect_loopback_tcp(address)
+    let stream = connect_loopback_tcp(address, kind)
         .await
         .map_err(BridgeError::Io)?;
     Ok(PlatformStream::Tcp(stream))
@@ -312,8 +311,23 @@ async fn connect_windows(
 
 /// Every frame is a whole batch, so Nagle would only hold a burst's second frame for an ACK.
 #[cfg(any(windows, test))]
-async fn connect_loopback_tcp(address: std::net::SocketAddrV4) -> io::Result<TcpStream> {
-    let stream = TcpStream::connect(address).await?;
+async fn connect_loopback_tcp(
+    address: std::net::SocketAddrV4,
+    kind: EndpointKind,
+) -> io::Result<TcpStream> {
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    if matches!(kind, EndpointKind::Session) {
+        // Only the long-lived session carries bulk traffic. Keep control RPCs at OS defaults.
+        best_effort_buffer_size(
+            |size| socket.set_recv_buffer_size(size as u32),
+            socket.recv_buffer_size().unwrap_or(0) as usize,
+        );
+        best_effort_buffer_size(
+            |size| socket.set_send_buffer_size(size as u32),
+            socket.send_buffer_size().unwrap_or(0) as usize,
+        );
+    }
+    let stream = socket.connect(address.into()).await?;
     stream.set_nodelay(true)?;
     Ok(stream)
 }
@@ -512,9 +526,11 @@ mod tests {
             unreachable!("bound to an IPv4 loopback address")
         };
 
-        let stream = super::connect_loopback_tcp(address).await.unwrap();
-
-        assert!(stream.nodelay().unwrap());
+        for kind in [super::EndpointKind::Control, super::EndpointKind::Session] {
+            let stream = super::connect_loopback_tcp(address, kind).await.unwrap();
+            assert!(stream.nodelay().unwrap());
+            let _peer = listener.accept().unwrap();
+        }
     }
 
     /// A socket path is visible before its owner listens on it, so existing is not enough.
@@ -568,7 +584,6 @@ mod tests {
 
     /// A kernel that rejects large buffers gets the largest size it accepts, or none at all,
     /// and never an error.
-    #[cfg(unix)]
     #[test]
     fn rejected_buffer_sizes_fall_back_without_failing() {
         let ceiling = 1024 * 1024;

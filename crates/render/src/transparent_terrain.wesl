@@ -11,9 +11,9 @@ import render::model::{VertexOutput as ModelOutput, model_vertex, shade_blend};
 struct VertexOutput {
     // Invariant like both families' outputs, so shared edges keep identical positions.
     @builtin(position) @invariant clip_position: vec4<f32>,
-    @location(0) @interpolate(flat) routing: vec4<u32>,
+    // Family tag followed by either liquid sidedness and depth route or model visibility and flags.
+    @location(0) @interpolate(flat) routing: vec3<u32>,
     @location(1) @interpolate(flat) textures: vec2<u32>,
-    @location(2) @interpolate(flat) material_biome: vec2<u32>,
     @location(3) @interpolate(flat) frame_face: vec2<f32>,
     // Shading reads neither family's biome lattice position, baked lightmap colour nor normal,
     // and distant water's many small triangles pay for every interpolant they carry.
@@ -56,7 +56,7 @@ fn terrain_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     }
     let model = model_vertex(vertex_index, instance_index);
     out.clip_position = model.clip_position;
-    out.routing.x = 0u;
+    out.routing = vec3(0u, model.visibility.x, model.material_flags);
     out.textures.x = model.textures.x;
     out.textures.y = model.textures.y;
     out.frame_face.x = model.frame_blend;
@@ -64,9 +64,6 @@ fn terrain_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     out.native_light_ao = vec3(model.native_light_levels, model.native_ao_face);
     out.tint_gamma = model.tint_gamma;
     out.model_uv = model.uv;
-    out.material_biome.x = model.material_flags;
-    out.material_biome.y = model.biome_record;
-    out.routing.w = model.visibility.x;
     return out;
 }
 
@@ -99,11 +96,10 @@ fn model_output(in: VertexOutput) -> ModelOutput {
     model.clip_position = in.clip_position;
     model.uv = in.model_uv;
     model.textures.x = in.textures.x;
-    model.material_flags = in.material_biome.x;
-    model.biome_record = in.material_biome.y;
+    model.material_flags = in.routing.z;
     model.textures.y = in.textures.y;
     model.frame_blend = in.frame_face.x;
-    model.visibility.x = in.routing.w;
+    model.visibility.x = in.routing.y;
     model.native_light_levels = in.native_light_ao.xy;
     model.native_ao_face = in.native_light_ao.z;
     model.tint_gamma = in.tint_gamma;

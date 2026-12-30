@@ -282,6 +282,8 @@ pub(super) fn render_plugin(
         &policy.into_inner(),
     );
     log(format_args!("{reason}"));
+    #[cfg(windows)]
+    super::direct_display::configure(app, &creation);
     let mut state = RendererState::new(chosen, video, graphics_api_revision, environment.is_some());
     probed
         .into_inner()
