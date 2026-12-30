@@ -1157,10 +1157,31 @@ fn material_instance_palette_fixture_keeps_every_packed_bit() {
 }
 
 #[test]
-fn empty_byte_definitions_decode_as_default_custom_blocks() {
-    let blocks = super::CustomBlocks::from_definitions([("test:empty_bytes", &[][..])]);
-    assert_eq!(blocks.skipped, 0);
-    assert_eq!(blocks.blocks.len(), 1);
-    assert_eq!(blocks.blocks[0].name.as_ref(), "test:empty_bytes");
-    assert_eq!(blocks.blocks[0].state_count, 1);
+fn lone_tag_end_definitions_decode_through_start_game_and_empty_slices_are_skipped() {
+    for hashed in [false, true] {
+        let game = crate::test_support::startup::with_block_definitions(
+            [
+                ("test:lone_tag_end", &[0_u8][..]),
+                ("minecraft:lone_tag_end", &[0_u8][..]),
+            ],
+            hashed,
+        );
+        let blocks = &game.custom_blocks;
+        assert_eq!(blocks.skipped, 0);
+        assert_eq!(
+            blocks.vanilla_blocks.as_ref(),
+            [std::sync::Arc::<str>::from("minecraft:lone_tag_end")]
+        );
+        let expected =
+            super::CustomBlocks::from_definitions([("test:lone_tag_end", &[10_u8, 0, 0][..])]);
+        assert_eq!(blocks.blocks.as_ref(), expected.blocks.as_ref());
+    }
+
+    let malformed = super::CustomBlocks::from_definitions([
+        ("test:empty_bytes", &[][..]),
+        ("test:trailing_after_end", &[0_u8, 1][..]),
+    ]);
+    assert!(malformed.blocks.is_empty());
+    assert!(malformed.vanilla_blocks.is_empty());
+    assert_eq!(malformed.skipped, 2);
 }

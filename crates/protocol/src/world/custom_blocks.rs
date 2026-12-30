@@ -509,8 +509,9 @@ impl CustomBlocks {
                 skipped += 1;
                 continue;
             }
-            // Some third-party servers omit the empty compound root `[10, 0, 0]` for component-free blocks.
-            let effective_bytes = if bytes.is_empty() {
+            // Some third-party servers encode component-free blocks as a lone TAG_End (`[0]`)
+            // rather than an empty root compound (`[10, 0, 0]`).
+            let effective_bytes = if bytes == [0] {
                 &[10_u8, 0, 0][..]
             } else {
                 bytes
