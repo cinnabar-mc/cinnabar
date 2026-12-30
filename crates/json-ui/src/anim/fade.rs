@@ -11,8 +11,14 @@ const STEP_SLACK: f64 = 1e-5;
 /// The `elapsed` seconds a held fade is drawn at when the clock reads `now`: those at the clock's
 /// last step, or none before the fade began. Every fade shares the steps, so overlapping ones move
 /// on the same frames.
-pub(super) fn stepped(elapsed: f64, now: f64) -> f64 {
-    let step = ((now + STEP_SLACK) / STEP).floor() * STEP;
+pub(super) fn stepped(elapsed: f64, now: f64, hud_step_millis: u64) -> f64 {
+    // The default fade already lands on every other motion sample.
+    let period = if hud_step_millis == super::Animator::HUD_STEP_MILLIS {
+        STEP
+    } else {
+        hud_step_millis as f64 / 1_000.0
+    };
+    let step = ((now + STEP_SLACK) / period).floor() * period;
     (elapsed - (now - step).max(0.0)).max(0.0)
 }
 
@@ -24,13 +30,13 @@ pub(super) struct Fade {
     /// Product of the draw's other alphas.
     alpha_static: f32,
     /// The alpha of the draw's own colour.
-    color: u8,
-    painted: Option<u8>,
+    color: Option<u8>,
+    opacity: f32,
 }
 
 impl Fade {
     /// `anim`'s draw of a colour with alpha `color`, painted at `opacity`.
-    pub(super) fn new(anim: &NodeAnim, color: u8, opacity: f32) -> Self {
+    pub(super) fn new(anim: &NodeAnim, color: Option<u8>, opacity: f32) -> Self {
         Self {
             controls: anim
                 .alpha
@@ -39,7 +45,7 @@ impl Fade {
                 .collect(),
             alpha_static: anim.alpha_static,
             color,
-            painted: painted(color, opacity),
+            opacity,
         }
     }
 
@@ -51,7 +57,10 @@ impl Fade {
             .try_fold(self.alpha_static, |opacity, (key, rest)| {
                 Some(opacity * written(key)?.unwrap_or(*rest))
             })
-            .is_some_and(|opacity| painted(self.color, opacity) == self.painted)
+            .is_some_and(|opacity| match self.color {
+                Some(color) => painted(color, opacity) == painted(color, self.opacity),
+                None => opacity == self.opacity,
+            })
     }
 }
 
@@ -63,7 +72,12 @@ fn painted(color: u8, opacity: f32) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::super::Animator;
+
+    /// Samples the default display grid.
+    fn stepped(elapsed: f64, now: f64) -> f64 {
+        super::stepped(elapsed, now, Animator::HUD_STEP_MILLIS)
+    }
 
     /// Fades that began at different times move on the same frames, by whole steps, and none is
     /// drawn from before it began.

@@ -20,6 +20,7 @@ use ui_screens::text::bounded_text;
 use super::nametag_atlas::{self, GlyphPage, NametagAtlas};
 mod annotation;
 pub(super) mod bounds;
+pub(super) mod retained;
 pub(super) mod style;
 
 #[cfg(test)]
@@ -163,7 +164,17 @@ struct CachedNametagText {
 #[derive(Default)]
 struct ProjectionScratch {
     mounts: HashSet<i64>,
-    candidates: Vec<(u64, Arc<str>, f32)>,
+    candidates: Vec<Candidate>,
+}
+
+/// Reuse the pose that passed visibility and distance checks through nearest-first admission.
+struct Candidate {
+    runtime_id: u64,
+    actor_index: usize,
+    name: Arc<str>,
+    position: Vec3,
+    distance_squared: f32,
+    distance: f32,
 }
 
 impl NametagTextCache {
@@ -188,14 +199,15 @@ impl NametagTextCache {
             {
                 self.retention_checks += 1;
             }
-            cached.queried
+            std::mem::take(&mut cached.queried)
         });
         if self.entries.capacity() > self.entries.len().saturating_mul(4) {
             self.entries.shrink_to(self.entries.len().saturating_mul(2));
         }
     }
 
-    /// Reuses unchanged text while recomputing visibility, pose and camera distance.
+    /// Samples one actor independently of the projection batch.
+    #[cfg(test)]
     fn extract(
         &mut self,
         actor: &ActorSnapshot,
@@ -205,33 +217,43 @@ impl NametagTextCache {
         scoreboards: Option<&ui::ScoreboardStore>,
         partial_tick: f32,
     ) -> Option<NametagAnchor> {
+        let (position, distance_squared) =
+            nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
+        self.extract_at(actor, view, name, scoreboards, position, distance_squared)
+    }
+
+    /// Reuses unchanged text while refreshing the pose and camera depth.
+    fn extract_at(
+        &mut self,
+        actor: &ActorSnapshot,
+        view: NametagView,
+        name: Arc<str>,
+        scoreboards: Option<&ui::ScoreboardStore>,
+        position: Vec3,
+        distance_squared: f32,
+    ) -> Option<NametagAnchor> {
         if name.is_empty() {
             return None;
         }
-        let (position, distance_squared) =
-            nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
         let near_score = scoreboards.is_some() && distance_squared < SCORE_DISTANCE_SQUARED;
-        let score = match actor.metadata.get(&METADATA_SCORE) {
-            Some(ActorMetadataValue::String(score)) if near_score => Some(Arc::clone(score)),
-            _ => None,
+        let score = if near_score
+            && let Some(ActorMetadataValue::String(score)) = actor.metadata.get(&METADATA_SCORE)
+        {
+            Some(score)
+        } else {
+            None
         };
         let below_name_revision = scoreboards
             .filter(|_| near_score && score.is_none())
             .map(ui::ScoreboardStore::below_name_revision);
         let key = (actor.runtime_id, actor.unique_id);
-        if let Some(cached) = self.entries.get_mut(&key) {
-            let same_score = match (&cached.score, &score) {
-                (Some(cached), Some(score)) => Arc::ptr_eq(cached, score),
-                (None, None) => true,
-                _ => false,
-            };
-            if Arc::ptr_eq(&cached.name, &name)
-                && same_score
-                && cached.below_name_revision == below_name_revision
-            {
-                cached.queried = true;
-                return nametag_with_lines(actor, position, view, Arc::clone(&cached.lines));
-            }
+        if let Some(cached) = self.entries.get_mut(&key)
+            && (Arc::ptr_eq(&cached.name, &name) || cached.name == name)
+            && cached.score.as_ref() == score
+            && cached.below_name_revision == below_name_revision
+        {
+            cached.queried = true;
+            return nametag_with_lines(actor, position, view, Arc::clone(&cached.lines));
         }
         let text = tag_text(actor, Arc::clone(&name), distance_squared, scoreboards);
         let lines = nametag_lines(&text);
@@ -239,7 +261,7 @@ impl NametagTextCache {
             key,
             CachedNametagText {
                 name,
-                score,
+                score: score.cloned(),
                 below_name_revision,
                 lines: Arc::clone(&lines),
                 queried: true,
@@ -260,19 +282,23 @@ fn actor_flag(actor: &ActorSnapshot, bit: u32) -> bool {
 /// so a zero-scale text carrier's label still clears its host position.
 fn tag_height(actor: &ActorSnapshot) -> f32 {
     let player = matches!(actor.kind, ActorKind::Player { .. });
-    let prone = player
-        && [ActorFlag::Swimming, ActorFlag::Crawling, ActorFlag::Gliding]
-            .into_iter()
-            .any(|flag| actor_flag(actor, flag.wire_value()));
-    let offset = if !player || prone {
+    let mut offset = if !player {
         0.0
-    } else if actor_flag(actor, ActorFlag::Sneaking.wire_value()) {
+    } else if actor.is_sneaking() {
         SNEAK_PLAYER_Y_OFFSET
     } else if actor.is_sleeping() {
         SLEEPING_LABEL_DROP
     } else {
         0.0
     };
+    // Prone flags can only cancel a drop. Standing players need none of these reads.
+    if offset != 0.0
+        && [ActorFlag::Swimming, ActorFlag::Crawling, ActorFlag::Gliding]
+            .into_iter()
+            .any(|flag| actor_flag(actor, flag.wire_value()))
+    {
+        offset = 0.0;
+    }
     let height = match actor.metadata.get(&METADATA_HEIGHT) {
         // The posed box has already shrunk; the Java drop applies to the standing height.
         _ if offset != 0.0 => DEFAULT_HEIGHT,
@@ -532,56 +558,72 @@ pub fn project_nametags(
     #[cfg(feature = "tracy")]
     let _zone = tracing::info_span!("nametag.select").entered();
     let authority = names;
-    for cached in cache.entries.values_mut() {
-        cached.queried = false;
-    }
     let mut scratch = std::mem::take(&mut cache.scratch);
     let ProjectionScratch { mounts, candidates } = &mut scratch;
-    // Passengers suppress the appended score, while the mount keeps its name.
     mounts.clear();
-    mounts.extend(
-        authority
-            .remote_actors()
-            .filter_map(|actor| authority.ridden_unique_id(actor.unique_id))
-            .chain(authority.ridden_unique_id(authority.local_player_unique_id())),
-    );
+    mounts.extend(authority.ridden_unique_id(authority.local_player_unique_id()));
     candidates.clear();
-    candidates.extend(
-        authority
-            .remote_actors()
-            .filter(|actor| show_players || !matches!(actor.kind, ActorKind::Player { .. }))
-            .filter_map(|actor| {
-                let name = authority.actor_name_tag(actor.unique_id)?;
-                let (_, distance_squared) =
-                    nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
-                has_nametag_lines(
-                    actor,
-                    &name,
-                    distance_squared,
-                    (!mounts.contains(&actor.unique_id)).then_some(scoreboards),
-                )
-                .then(|| {
-                    let name = displayed_name(actor, presentation, name);
-                    (actor.runtime_id, name, distance_squared.sqrt())
-                })
-            }),
-    );
-    candidates.sort_unstable_by(|(a, _, a_distance), (b, _, b_distance)| {
-        a_distance.total_cmp(b_distance).then(a.cmp(b))
+    // Keep borrows local to this projection. Larger crowds still admit in distance order,
+    // looking up any candidate beyond the inline slots by its runtime ID.
+    let mut actors = [None; MAX_PRESENTED_NAMETAGS];
+    for actor in authority.remote_actors() {
+        // Hidden passengers also suppress their mount's score.
+        if let Some(mount) = authority.ridden_unique_id(actor.unique_id) {
+            mounts.insert(mount);
+        }
+        if !show_players && matches!(actor.kind, ActorKind::Player { .. }) {
+            continue;
+        }
+        let Some(name) = authority.actor_name_tag(actor.unique_id) else {
+            continue;
+        };
+        let Some((position, distance_squared)) =
+            nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)
+        else {
+            continue;
+        };
+        let actor_index = candidates.len();
+        if let Some(slot) = actors.get_mut(actor_index) {
+            *slot = Some(actor);
+        }
+        candidates.push(Candidate {
+            runtime_id: actor.runtime_id,
+            actor_index,
+            name,
+            position,
+            distance_squared,
+            distance: distance_squared.sqrt(),
+        });
+    }
+    candidates.sort_unstable_by(|a, b| {
+        a.distance
+            .total_cmp(&b.distance)
+            .then(a.runtime_id.cmp(&b.runtime_id))
     });
     let mut anchors = std::mem::take(&mut cache.anchors);
     anchors.reserve(MAX_PRESENTED_NAMETAGS);
-    for (runtime_id, name, _) in candidates.drain(..) {
-        let Some(actor) = authority.actor(runtime_id) else {
+    for candidate in candidates.drain(..) {
+        let Some(actor) = actors
+            .get(candidate.actor_index)
+            .copied()
+            .flatten()
+            .or_else(|| authority.actor(candidate.runtime_id))
+        else {
             continue;
         };
-        let Some(mut anchor) = cache.extract(
+        let scores = (!mounts.contains(&actor.unique_id)).then_some(scoreboards);
+        // Visibility belongs to the server name, even when a mod replaces its text.
+        if !has_nametag_lines(actor, &candidate.name, candidate.distance_squared, scores) {
+            continue;
+        }
+        let name = displayed_name(actor, presentation, candidate.name);
+        let Some(mut anchor) = cache.extract_at(
             actor,
             view,
-            picked_actor,
             name,
-            (!mounts.contains(&actor.unique_id)).then_some(scoreboards),
-            partial_tick,
+            scores,
+            candidate.position,
+            candidate.distance_squared,
         ) else {
             continue;
         };

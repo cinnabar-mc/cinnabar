@@ -1,6 +1,7 @@
 //! Prepared texture frames for the menu character's shared depth pass.
 
 use super::{ActorVertex, Arc, ArmPose, PreparedModel, part, preview_vertex};
+use crate::ui_runtime::presentation::frame_clock::FrameClock;
 use crate::ui_runtime::presentation::menu_artwork::Artwork;
 use render_api::{SkinAnimation, SkinAnimationKind, SkinGeometrySource};
 use ui::IconRef;
@@ -102,20 +103,67 @@ impl Layer {
         })
     }
 
-    /// Uses the actor scroll rate and a short periodic blink for the off-world model.
+    /// Selects a cell using the actor's scroll rate or the preview's periodic blink.
     pub(in crate::ui_runtime::presentation) fn frame(
         &self,
         mut icon: IconRef,
-        seconds: f64,
+        clock: &FrameClock,
     ) -> IconRef {
-        let blink = f32::from(seconds.rem_euclid(4.0) >= 3.85);
-        let offset = self.image.uv_offset(seconds as f32, blink);
-        let index = (offset * self.image.frames as f32) as u32;
+        let index = if self.image.frames == 1 {
+            0
+        } else if self.image.kind == SkinAnimationKind::Face && self.image.blinking {
+            const PERIOD: u64 = 4_000;
+            const CLOSE: u64 = 3_850;
+            // The old seconds comparison can round the closing instant down by one ulp.
+            let closed = |ms: u64| {
+                (ms as f64 / 1_000.0).rem_euclid(PERIOD as f64 / 1_000.0) >= CLOSE as f64 / 1_000.0
+            };
+            let now = clock.steps_until(0, 1, |now| {
+                let start = now - now % PERIOD;
+                if closed(now) {
+                    return start.checked_add(PERIOD);
+                }
+                let close = start.checked_add(CLOSE)?;
+                close.checked_add(u64::from(!closed(close)))
+            });
+            let blink = f32::from(closed(now));
+            (self.image.uv_offset(0.0, blink) * self.image.frames as f32) as u32
+        } else {
+            let now = clock.steps_until(0, 1, |now| self.next_scroll(now));
+            self.scroll_index(now)
+        };
         let side = self.art.width / self.columns;
         let left = icon.uv[0] + (index % self.columns * side) as u16;
         let top = icon.uv[1] + (index / self.columns * side) as u16;
         icon.uv = [left, top, left + side as u16, top + side as u16];
         icon
+    }
+
+    /// Keep the actor's floating-point frame selection, including at long session times.
+    fn scroll_index(&self, millis: u64) -> u32 {
+        let offset = self.image.uv_offset((millis as f64 / 1_000.0) as f32, 0.0);
+        (offset * self.image.frames as f32) as u32
+    }
+
+    /// Bracket the next cell change, then find its first millisecond without copying the
+    /// actor's playback rate. A scrolling strip has at least two equally timed cells.
+    fn next_scroll(&self, now: u64) -> Option<u64> {
+        let current = self.scroll_index(now);
+        let mut span = 1;
+        while self.scroll_index(now.checked_add(span)?) == current {
+            span = span.checked_mul(2)?;
+        }
+        let mut low = now + span / 2;
+        let mut high = now + span;
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if self.scroll_index(mid) == current {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        Some(high)
     }
 }
 

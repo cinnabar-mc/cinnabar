@@ -16,6 +16,53 @@ fn builds(harness: &mut Harness, frames: usize, step: u64) -> usize {
         .count()
 }
 
+/// Compare every publication with an unconditional build, including duplicate milliseconds.
+#[test]
+fn display_paces_motion_and_glyphs_together_without_delaying_input() {
+    use render_model::FrameRate;
+
+    let hud = json!({"namespace":"hud",
+        "move":{"anim_type":"offset","from":[0,0],"to":[100,0],"duration":10},
+        "fade":{"anim_type":"alpha","from":1,"to":0.25,"duration":10},
+        "hud_screen":{"type":"screen","controls":[
+            {"secret":{"type":"label","text":"§kSecret","localize":false,
+                "anims":["@hud.move","@hud.fade"]}}]}});
+    let mut harness = Harness::new(|| showing(&hud), FrameReuse::Skip).unwrap();
+    for (hz, step) in [(0, 8), (30, 16), (60, 16), (120, 8), (240, 8), (75, 13)] {
+        harness.present(|p| p.set_hud_refresh(FrameRate::from_hz(hz)));
+        let clock = &harness.repeating.time.clock;
+        assert_eq!(clock.hud_step_millis, step);
+        assert_eq!(clock.glyph_step(), step.max(OBFUSCATION_STEP_MILLIS));
+    }
+    assert!(harness.frame());
+    harness.run(200, 10);
+    let start = harness.now;
+    let mut wakes = 0;
+    for frame in 1..=1_500 {
+        let previous = harness.now;
+        harness.now = start + frame * 1_000 / 1_500;
+        let due = previous / 13 != harness.now / 13;
+        let published = harness.frame();
+        assert_eq!(published, due, "at {} ms", harness.now);
+        wakes += usize::from(published);
+    }
+    assert!((76..=77).contains(&wakes), "{wakes} publications");
+    harness.now += 1;
+    assert!(!harness.now.is_multiple_of(13));
+    harness.change(|_, runtime| {
+        runtime.session.hud.set_experience(17, 0.25);
+        true
+    });
+    assert!(harness.frame(), "a discrete change between samples");
+    assert!(!harness.frame());
+    harness.present(|p| p.set_hud_refresh(None));
+    assert!(
+        harness.frame(),
+        "changing displays retires the old deadline"
+    );
+    assert_eq!(harness.repeating.time.clock.hud_step_millis, 8);
+}
+
 /// Glyphs that re-rolled with the raw clock would build every frame the text shows.
 #[test]
 fn obfuscated_text_builds_only_when_it_re_rolls() {
@@ -24,11 +71,19 @@ fn obfuscated_text_builds_only_when_it_re_rolls() {
     let mut harness = Harness::new(|| showing(&hud), FrameReuse::Skip).unwrap();
     assert!(harness.frame());
     harness.run(200, 10);
+    let builds = harness.repeating.frames_built();
+    let emitted = harness.repeating.publication.redrawn_nodes;
     for _ in 0..100 {
         harness.now += 1;
         let rolls = harness.now.is_multiple_of(OBFUSCATION_STEP_MILLIS);
         assert_eq!(harness.frame(), rolls, "at {} ms", harness.now);
     }
+    assert_eq!(
+        harness.repeating.frames_built(),
+        builds,
+        "glyphs skip assembly"
+    );
+    assert!(harness.repeating.publication.redrawn_nodes > emitted);
 }
 
 /// A still HUD under a toast screen whose popup runs `animations`.
@@ -95,9 +150,39 @@ fn a_toast_builds_while_it_slides_and_repeats_while_it_rests() {
     assert_eq!(builds(&mut harness, 100, 10), 0, "a gone toast");
 }
 
-/// Repeated frames do not advance a toast's own animations, so those must keep it building.
+/// A toast can be the only source of obfuscated glyphs when the gameplay HUD is hidden.
 #[test]
-fn a_toast_a_pack_animates_builds_every_frame() {
+fn obfuscated_toast_patches_without_a_painted_hud() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+
+    let mut harness = Harness::new(|| toasting(&json!([])), FrameReuse::Skip).unwrap();
+    let mut settings = SettingsOptions::default();
+    settings.set(SettingId::HideHud.index(), 1);
+    let settings = Arc::new(settings);
+    harness.present(|p| p.set_chat_settings_snapshot((Arc::clone(&settings), None)));
+    let at = harness.now;
+    harness.change(|_, runtime| {
+        runtime.push_client_toast(Arc::from("§kSecret"), Arc::from("Body"), at);
+        true
+    });
+    assert!(harness.frame());
+    harness.run(ui::TOAST_SLIDE_IN_MILLIS + 100, 10);
+    let before = harness.repeating.frames_built();
+    let emitted = harness.repeating.publication.redrawn_nodes;
+    assert_eq!(
+        builds(&mut harness, 100, 1),
+        (100 / OBFUSCATION_STEP_MILLIS) as usize
+    );
+    assert_eq!(harness.repeating.frames_built(), before);
+    assert!(harness.repeating.publication.redrawn_nodes > emitted);
+}
+
+/// A pack's fade advances during repeated frames, including while the toast stands still.
+#[test]
+fn a_toast_replays_a_pack_fade_between_slide_samples() {
     let mut harness = toasted(&json!(["@toast_screen.glow"]));
-    assert_eq!(builds(&mut harness, 150, 10), 150);
+    let sliding = builds(&mut harness, 500, 1);
+    assert!((60..=65).contains(&sliding), "{sliding}");
+    let resting = builds(&mut harness, 1000, 1);
+    assert!((1..=5).contains(&resting), "{resting}");
 }

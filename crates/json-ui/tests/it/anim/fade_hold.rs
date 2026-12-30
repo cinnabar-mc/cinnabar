@@ -109,9 +109,9 @@ fn a_held_fade_destroys_its_control_on_time() {
     assert_eq!(hidden_at(true), hidden_at(false));
 }
 
-/// Another running animation still paints every frame beside a held fade.
+/// Continuous motion uses the HUD cadence independently of a stationary fade.
 #[test]
-fn a_held_fade_does_not_hold_other_animations() {
+fn a_held_fade_and_a_slide_replay_between_motion_samples() {
     let nodes = image(r#""start": { "anim_type": "alpha", "from": 1, "to": 1, "duration": 1 }"#);
     assert_eq!(paints(node(&nodes, "image"), 100, true), [0]);
     let nodes = draws(
@@ -121,12 +121,12 @@ fn a_held_fade_does_not_hold_other_animations() {
             "anims": ["@audit.start", "@audit.slide"] }"#,
         "image",
     );
-    assert_eq!(paints(node(&nodes, "image"), 100, true).len(), 100);
+    assert_eq!(paints(node(&nodes, "image"), 100, true).len(), 62);
 }
 
-/// Custom renderers read the opacity itself, so their fades change every frame.
+/// Custom renderers read the opacity itself, even between changes of the rounded alpha.
 #[test]
-fn a_custom_draw_never_holds_its_fade() {
+fn a_custom_draw_repeats_only_until_its_raw_opacity_moves() {
     let nodes = draws(
         r#""start": { "anim_type": "alpha", "from": 1, "to": 0, "duration": 1 },
         "image": { "type": "custom", "renderer": "heart_renderer", "size": [10, 10],
@@ -137,5 +137,8 @@ fn a_custom_draw_never_holds_its_fade() {
     animator.hold_fades();
     animator.record();
     node(&nodes, "image").animate(&mut animator, 1.0, None, None);
-    assert!(animator.finish_record().playing());
+    let record = animator.finish_record();
+    assert!(animator.can_replay(&record));
+    assert!(animator.replay(&record, 1.007));
+    assert!(!animator.replay(&record, 1.008));
 }

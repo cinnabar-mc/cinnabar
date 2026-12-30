@@ -53,6 +53,36 @@ fn paints(harness: &Harness) -> usize {
     harness.repeating.hud_paints()[0]
 }
 
+/// A transparent parent masks a whole wait/fade chain without suspending it. An independent
+/// visible wait still ends on time, even across several glyph-only updates.
+#[test]
+fn masked_fades_and_glyph_updates_preserve_the_visible_deadline() {
+    let hud = json!({"namespace":"hud",
+    "short":{"anim_type":"wait","duration":0.25,"next":"@hud.dim"},
+    "dim":{"anim_type":"alpha","from":1,"to":0,"duration":0.125},
+    "visible":{"anim_type":"wait","duration":0.505,"destroy_at_end":"notice"},
+    "hud_screen":{"type":"screen","controls":[
+        {"mask":{"type":"panel","alpha":0,"propagate_alpha":true,"controls":[
+            {"hidden":{"type":"label","text":"Hidden","localize":false,"anims":["@hud.short"]}}
+        ]}},
+        {"secret":{"type":"label","text":"§kSecret","localize":false}},
+        {"notice":{"type":"label","text":"Notice","localize":false,"anims":["@hud.visible"]}}
+    ]}});
+    let mut harness = Harness::new(|| showing(&hud), FrameReuse::Skip).unwrap();
+    assert!(harness.frame());
+    harness.run(200, 10);
+    let before = harness.repeating.frames_built();
+    let shown = harness.published.as_ref().unwrap().vertices.len();
+    harness.run(300, 5);
+    assert_eq!(harness.repeating.frames_built(), before);
+    harness.now = 1_504;
+    assert!(!harness.frame());
+    harness.now = 1_505;
+    assert!(harness.frame());
+    assert!(harness.published.as_ref().unwrap().vertices.len() < shown);
+    assert_eq!(harness.repeating.frames_built(), before + 1);
+}
+
 /// Checks no frame before `end` paints the HUD and the one at `end` does.
 fn assert_waits_until(harness: &mut Harness, end: u64, repeats: bool) {
     let (before, repeated) = (paints(harness), harness.repeats);

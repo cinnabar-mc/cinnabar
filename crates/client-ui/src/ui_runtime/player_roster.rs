@@ -24,6 +24,7 @@ pub struct PlayerRoster {
     revision: u64,
     reported: Arc<HashSet<String>>,
     contributors: Arc<HashSet<String>>,
+    reported_uuids: HashSet<[u8; 16]>,
     hide_badges: bool,
     rows: Vec<RosterRow>,
     presentation: HashMap<[u8; 16], RowPresentation>,
@@ -104,6 +105,15 @@ impl PlayerRoster {
     /// Applies the XUIDs and UUIDs the API reported as Cinnabar players.
     pub fn set_cinnabar(&mut self, reported: Arc<HashSet<String>>) {
         if !Arc::ptr_eq(&self.reported, &reported) {
+            // Match only the canonical lowercase keys that lookup_ids emits.
+            self.reported_uuids = reported
+                .iter()
+                .filter_map(|key| {
+                    let uuid = uuid::Uuid::parse_str(key).ok()?;
+                    (uuid.hyphenated().encode_lower(&mut [0; 36]) == key.as_str())
+                        .then_some(uuid.into_bytes())
+                })
+                .collect();
             self.reported = reported;
             self.rebadge();
             tracing::debug!(
@@ -161,9 +171,16 @@ impl PlayerRoster {
         true
     }
 
+    /// Whether any visible name could need a roster identity lookup.
+    pub fn has_visible_badges(&self) -> bool {
+        !self.hide_badges && !self.reported.is_empty()
+    }
+
     /// Whether this roster identity has a visible, currently reported badge.
     pub fn has_badge(&self, xuid: &str, uuid: &[u8; 16]) -> bool {
-        !self.hide_badges && listed(&self.reported, xuid, uuid)
+        self.has_visible_badges()
+            && ((!xuid.is_empty() && self.reported.contains(xuid))
+                || self.reported_uuids.contains(uuid))
     }
 
     /// Whether this roster identity's visible badge is the contributors' one.
@@ -339,6 +356,12 @@ mod tests {
         roster.set_cinnabar(Arc::new(HashSet::from([uuid.to_string()])));
         assert_eq!(badges(&roster), [("Alex", false), ("Steve", true)]);
         assert!(roster.has_badge("", uuid.as_bytes()));
+        roster.set_cinnabar(Arc::new(HashSet::from([
+            uuid.simple().to_string(),
+            uuid.to_string().to_uppercase(),
+        ])));
+        assert!(!roster.has_badge("", uuid.as_bytes()));
+        assert_eq!(badges(&roster), [("Alex", false), ("Steve", false)]);
     }
 
     /// Spans follow each row's UUID, survive badge changes and clear when withdrawn.
