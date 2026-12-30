@@ -227,6 +227,46 @@ fn what_a_gated_button_state_shows_animates_only_at_paint() {
     assert!(painted[1].h > painted[0].h, "paint moves it: {painted:?}");
 }
 
+/// A locked button shows the same control in every state, so layout can follow what that animates.
+#[test]
+fn a_locked_button_grows_what_it_always_shows() {
+    let still = json!({"from":[10,10],"to":[10,10],"play_event":"fixture.play"});
+    let button = json!({"button":{"type":"button","size":[40,40],"enabled":false,
+        "locked_control":"locked","controls":[
+        {"locked":{"type":"panel","size":[10,10],"anims":["@fixture.widen"],"controls":[
+            {"face":{"type":"label","text":"face","size":[10,"100%"]}}]}}
+    ]}});
+    for gated in GATED {
+        let mut fixture = Fixture::beside(still.clone(), Some(button.clone()), gated);
+        let heights = [0.0, 0.5, 1.0].map(|now| {
+            let (nodes, _) = fixture.frame(now);
+            let face = nodes.iter().find(|node| node.name == "face").unwrap();
+            face.dest.h
+        });
+        assert_eq!(heights, [10.0, 20.0, 30.0], "gated {gated}");
+    }
+}
+
+/// Paint moves an anchored control, so it stays out of the layout until it is scrolled into view.
+#[test]
+fn an_anchored_slide_out_of_view_waits_for_the_scroll() {
+    let row = json!({"type":"label","text":"row","size":[30,10],"use_anchored_offset":true,
+        "property_bag":{"#anchored_offset_value_y":0.75}});
+    let content = listing(
+        "panel",
+        json!(200),
+        json!([{"row":animated(row, &["slide"], false)}]),
+    );
+    let mut fixture = scrolling(content, true);
+    let drawn = |fixture: &mut Fixture, now: f64| {
+        let (nodes, _) = fixture.frame(now);
+        nodes.iter().any(|node| node.key.ends_with("/row"))
+    };
+    assert!(!drawn(&mut fixture, 0.0));
+    fixture.view.scroll.insert("/root/view".into(), 150.0);
+    assert!(drawn(&mut fixture, 0.5));
+}
+
 /// A scroll view 40 px square over `content`, whose clock-free sibling box never moves.
 fn scrolling(content: Value, gated: bool) -> Fixture {
     let still = json!({"from":[10,10],"to":[10,10],"play_event":"fixture.play"});

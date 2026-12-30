@@ -610,18 +610,21 @@ impl Walk<'_, '_, '_> {
             }));
         }
         let shows = scope.filter(|_| node.visible);
-        // Hover, press and focus change no gated layout, so what they show animates at paint.
+        // Hover, press and focus change no gated layout, so what only some show animates at paint.
+        let always = gating.gates.iter().all(|gate| gate.mask == u8::MAX);
         geometry::record(
             &mut self.placements.programs,
             &self.trail,
             node.anim.as_deref(),
-            shows.is_some() && gating.gates.is_empty(),
+            shows.is_some() && always,
         );
-        geometry::hide_unplaced(&mut self.placements.programs, &self.trail, |address| {
+        geometry::hide_unplaced(
+            &mut self.placements.programs,
+            &self.trail,
             node.children
                 .iter()
-                .any(|child| std::ptr::from_ref(child.control).addr() == address)
-        });
+                .map(|child| std::ptr::from_ref(child.control).addr()),
+        );
         let mut cancel = None;
         let inner = shows.map(|scope| scope.inner(node.control, &node.key, node.rect));
         if let Some((inner, opened)) = &inner {

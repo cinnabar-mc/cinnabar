@@ -110,13 +110,19 @@ pub(super) fn record(
 pub(super) fn hide_unplaced(
     programs: &mut Programs,
     trail: &[usize],
-    placed: impl Fn(usize) -> bool,
+    placed: impl Iterator<Item = usize>,
 ) {
     let below = (Bound::Excluded(trail), Bound::Unbounded);
-    let unplaced: Vec<_> = programs
+    let mut below = programs
         .range::<[usize], _>(below)
         .take_while(|(key, _)| key.starts_with(trail))
-        .filter(|(key, _)| !placed(key[trail.len()]))
+        .peekable();
+    if below.peek().is_none() {
+        return;
+    }
+    let placed: Addresses = placed.collect();
+    let unplaced: Vec<_> = below
+        .filter(|(key, _)| !placed.contains(&key[trail.len()]))
         .map(|(key, _)| key.clone())
         .collect();
     for key in unplaced {

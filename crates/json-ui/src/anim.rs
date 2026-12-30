@@ -17,7 +17,7 @@ mod runtime;
 pub use def::{AnimGraph, AnimKind, AnimNode};
 pub use ease::Easing;
 pub use geometry::GeometryLayout;
-pub(crate) use geometry::{Track, moves};
+pub(crate) use geometry::Track;
 pub(crate) use layout::Inherited;
 pub use paint::{Animated, ControlAnims, Motion, NodeAnim};
 pub use runtime::{AnimEvent, AnimationRecord, Animator, FlipWrite, Written};

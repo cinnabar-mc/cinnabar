@@ -12,7 +12,7 @@ pub(super) struct Style {
     pub(super) allows: Option<bool>,
     /// Any descendant that can deliberately escape an ancestor clip.
     pub(super) unclipped_descendant: bool,
-    /// This control or a descendant animates its size or offset.
+    /// This control or a descendant has an animation that layout may place it by.
     pub(super) moves: bool,
     pub(super) enabled: bool,
     pub(super) alpha: f32,
@@ -35,7 +35,7 @@ impl Style {
                 let style = super::measure::style(child);
                 style.allows == Some(false) || style.unclipped_descendant
             }),
-            moves: crate::anim::moves(control)
+            moves: super::place::animates(control)
                 || control
                     .children
                     .iter()

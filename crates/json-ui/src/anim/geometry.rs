@@ -60,7 +60,7 @@ impl GeometryLayout {
         env: &LayoutEnv,
         view: &ViewState,
     ) -> Option<Self> {
-        if !subtree_moves(bound) {
+        if !moves(bound) {
             return None;
         }
         let mut paths = HashMap::new();
@@ -294,17 +294,13 @@ fn ends(node: &AnimNode) -> [(Length, Length); 2] {
 }
 
 /// Whether any control in this subtree animates its size or offset, wherever that applies.
-fn subtree_moves(control: &ResolvedControl) -> bool {
-    moves(control) || control.children.iter().any(subtree_moves)
-}
-
-/// Whether the control itself animates its size or offset, wherever that applies.
-pub(crate) fn moves(control: &ResolvedControl) -> bool {
+fn moves(control: &ResolvedControl) -> bool {
     control
         .properties
         .get(GRAPH_KEY)
         .and_then(|value| serde_json::from_value::<super::AnimGraph>(value.clone()).ok())
         .is_some_and(|graph| graph.moves())
+        || control.children.iter().any(moves)
 }
 
 /// Associates immutable control addresses with paths in the owned bound tree.
