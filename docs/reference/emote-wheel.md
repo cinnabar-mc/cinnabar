@@ -1,17 +1,26 @@
 # Emote wheel and catalog playback
 
 Cinnabar opens the native JSON-UI wheel with the remappable `key.emote` control.
-The defaults are keyboard B and controller D-pad Left. Digits 1–4 choose the top,
-right, bottom and left slots; the pointer uses the radial control's dead zone.
-Change Emotes lists supported owned clips in pages of four. Choose a clip, then
-its destination slot. Equipping an equipped clip moves or swaps it.
+The defaults are keyboard B and controller D-pad Left. The wheel holds eight
+emotes in the tiles around its empty centre. Digits 1–4 play the top, right,
+bottom and left slots, which are vanilla's four; digits 5–8 play the corners
+clockwise from the top right. The pointer uses the tiles themselves. A server
+pack that supplies its own wheel keeps its slices and its radial hit test, and
+keys and controllers reach only the slots it shows.
+
+Change Emotes lists supported owned clips on the wheel, one page at a time.
+Choose a clip, then its destination slot. Equipping an equipped clip moves or
+swaps it.
 
 C or controller Y opens Change Emotes. Controller shortcuts honor the configured
 X/Y and A/B swaps. Tab, controller RB, or Next page advances the catalog.
-Fresh profiles equip owned clips in catalog order, up to four slots. An empty
+Fresh profiles equip owned clips in catalog order, up to eight slots. An empty
 catalog leaves empty slots. Saved slot IDs resolve against the current catalog;
-removed or unowned clips cannot play. Catalog rollbacks activate the exact
-admitted revision, including its playback data and ownership metadata.
+removed or unowned clips cannot play. Settings keep the first four slots in
+`emote_slots` and the corners in `corner_emote_slots`, because older releases
+reject a settings file whose `emote_slots` is not four long. Catalog rollbacks
+activate the exact admitted revision, including its playback data and ownership
+metadata.
 
 ## Vanilla rules
 

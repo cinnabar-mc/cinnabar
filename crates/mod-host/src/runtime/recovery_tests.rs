@@ -114,6 +114,39 @@ fn fuel_recovery_reverts_native_edits_when_reinitializing_controls() {
 }
 
 #[test]
+fn fuel_recovery_restores_bundled_player_heads_only_in_the_world_that_admitted_them() {
+    let (engine, _ticker) = crate::execution::engine().unwrap();
+    let mut surface = crate::tests::panel_surface("faces");
+    surface["bindings"] = serde_json::json!({"#face":{"player_head":7}});
+    let bundle = serde_json::json!({"panel":{"surface":surface,"controls":[]},"surfaces":{}});
+    let bundle = Arc::new(ui::mod_panel::PanelBundle::parse(&bundle.to_string()).unwrap());
+    let mut instance = fuel_guest(
+        &engine,
+        ModGrants {
+            controls: true,
+            players: true,
+            ..Default::default()
+        },
+    );
+    let mut recovered_head = |new_world: bool, admit: bool| {
+        if new_world {
+            instance.clear_drawing_world();
+        }
+        if admit {
+            instance.set_panel_bundle(Arc::clone(&bundle)).unwrap();
+        }
+        instance.frame(CallbackOutcome::Executed).unwrap_err();
+        assert!(instance.recover_frame_fuel().unwrap());
+        instance.consecutive_frame_overruns = 0;
+        instance.panel().unwrap().surface.bindings["#face"].player_head()
+    };
+    assert_eq!(recovered_head(false, true), Some(7));
+    assert_eq!(recovered_head(true, false), None);
+    assert_eq!(recovered_head(false, false), None);
+    assert_eq!(recovered_head(false, true), Some(7));
+}
+
+#[test]
 fn fuel_recovery_keeps_screen_revision_epochs_and_discards_failed_screen_writes() {
     use cinnabar::extension::screen::Host as _;
     let (engine, _ticker) = crate::execution::engine().unwrap();

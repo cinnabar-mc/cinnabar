@@ -426,3 +426,36 @@ fn loading_gap_invalidates_world_projections_but_keeps_local_hud_and_panel_conte
     );
     assert!(host.is_active());
 }
+
+#[test]
+fn reloading_a_guest_does_not_readmit_a_departed_worlds_panel_heads() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("faces.wat");
+    std::fs::write(&path, QUIET_COMPONENT).unwrap();
+    let mut host = crate::ModHost::load_with_grants(
+        &path,
+        ModGrants {
+            controls: true,
+            players: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut surface = crate::tests::panel_surface("faces");
+    surface["bindings"] = serde_json::json!({"#face":{"player_head":7}});
+    let bundle = serde_json::json!({"panel":{"surface":surface,"controls":[]},"surfaces":{}});
+    let bundle = bundle.to_string();
+    let head =
+        |host: &crate::ModHost| host.panel().unwrap().surface.bindings["#face"].player_head();
+    host.set_panel_bundle(&bundle).unwrap();
+    for (revision, expected) in [(1, Some(7)), (2, None), (3, None)] {
+        if revision == 2 {
+            host.instance.clear_drawing_world();
+        }
+        std::fs::write(&path, format!("{QUIET_COMPONENT}\n;; reload {revision}\n")).unwrap();
+        assert!(host.reload_if_changed().unwrap());
+        assert_eq!(head(&host), expected);
+    }
+    host.set_panel_bundle(&bundle).unwrap();
+    assert_eq!(head(&host), Some(7));
+}

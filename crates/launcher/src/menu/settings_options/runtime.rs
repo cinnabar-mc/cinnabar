@@ -6,6 +6,7 @@ use super::{
     SMAA_OPTION, SettingsOptions,
 };
 use super::{SettingId, sliders::format_number};
+use crate::graphics_backend::Platform;
 use render_api::FrameRateLimit;
 use semantic_input::PerspectiveMode;
 
@@ -49,8 +50,11 @@ pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
 }
 
 impl SettingsOptions {
-    /// The player's choice before any launch override.
+    /// The player's choice before any launch override; iOS surfaces are always synchronized.
     pub fn vsync(&self) -> render_api::VsyncMode {
+        if self.platform() == Platform::Ios {
+            return render_api::VsyncMode::On;
+        }
         render_api::VsyncMode::from_value(self.value(SettingId::Vsync))
     }
 

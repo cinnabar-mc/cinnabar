@@ -73,9 +73,9 @@ fn slices_perform_the_listed_dances_and_restart_one_shot_clips() {
     let (stream, mut presentation) = (stream(), presentation());
     let mut runtime = UiRuntime::new(1);
     // The wheel equips only the second dance, while the picker lists both in catalog order.
-    runtime
-        .emotes_mut()
-        .apply_preferences(Some(&[Some(second.id().into()), None, None, None]));
+    let mut equipped = [const { None }; EMOTE_SLOT_COUNT];
+    equipped[0] = Some(second.id().to_owned());
+    runtime.emotes_mut().apply_preferences(Some(&equipped));
     runtime.emotes_mut().open();
     let halfway = [first, second].map(|emote| reference(&stream, emote, 1.0));
     assert_ne!(halfway[0], halfway[1]);
@@ -84,13 +84,10 @@ fn slices_perform_the_listed_dances_and_restart_one_shot_clips() {
         presentation.capture_emote_previews(Some(local), runtime.emotes(), now);
         std::array::from_fn(|slot| performed(presentation, slot))
     };
-    let wheel = [Some(halfway[1].clone()), None, None, None];
-    let picker = [
-        Some(halfway[0].clone()),
-        Some(halfway[1].clone()),
-        None,
-        None,
-    ];
+    let mut wheel = [const { None }; EMOTE_SLOT_COUNT];
+    wheel[0] = Some(halfway[1].clone());
+    let mut picker = wheel.clone();
+    picker[..2].clone_from_slice(&halfway.clone().map(Some));
     assert_eq!(capture(&mut presentation, &runtime, 1_000), wheel);
     // Two whole clips later the dance is halfway through again, not held on its last pose.
     assert_eq!(capture(&mut presentation, &runtime, 5_000), wheel);

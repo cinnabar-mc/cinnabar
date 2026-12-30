@@ -14,7 +14,7 @@ use std::{
 use assets::RuntimeUiAssets;
 use json_ui::{NineSlice, TextureMeta, TextureSource};
 
-use crate::atlas::{BuiltinImages, ServerAtlas, native_sheets::Quads};
+use crate::atlas::{BuiltinImages, SURFACE_HEADS, ServerAtlas, native_sheets::Quads};
 use crate::revision::{AtlasRevision, Revision};
 use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
 use ui::IconRef;
@@ -277,8 +277,12 @@ impl<'a> Textures<'a> {
     }
 
     /// Whether no source has `path`; a URL still loading, or a local file the artwork atlas has not
-    /// packed, is not missing, so it draws nothing instead of white.
+    /// packed, is not missing, so it draws nothing instead of white. Neither is a departed player's
+    /// portrait, whose path a conditional binding can keep.
     pub fn missing(&self, path: &str) -> bool {
+        if path.starts_with(SURFACE_HEADS) {
+            return false;
+        }
         if self.known_missing(path) {
             return true;
         }
@@ -585,5 +589,6 @@ mod review_tests {
         let local = std::env::temp_dir().join("store-images").join("a.jpg");
         assert!(!textures.missing(local.to_str().unwrap()));
         assert!(textures.missing("textures/ui/White"));
+        assert!(!textures.missing(&format!("{SURFACE_HEADS}departed")));
     }
 }

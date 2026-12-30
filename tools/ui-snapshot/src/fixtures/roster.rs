@@ -33,6 +33,34 @@ fn drawn(skin: render_api::StandardSkin) -> Option<PendingPortrait> {
     Some(portrait)
 }
 
+/// The roster and HUD share the same eyes and hat on a face of the requested colour.
+pub(super) fn head_skin(face: [u8; 4]) -> render_api::StandardSkin {
+    let side = assets::starter_skins::STARTER_SKIN_SIDE;
+    let mut pixels = vec![0; (side * side * 4) as usize];
+    for y in 8..16 {
+        for x in 8..16 {
+            let color = if (y == 11 || y == 12) && (x == 9 || x == 10 || x == 13 || x == 14) {
+                [240, 240, 255, 255]
+            } else {
+                face
+            };
+            let offset = ((y * side + x) * 4) as usize;
+            pixels[offset..offset + 4].copy_from_slice(&color);
+            if y < 10 {
+                let hat = ((y * side + x + 32) * 4) as usize;
+                pixels[hat..hat + 4].copy_from_slice(&[35, 60, 110, 255]);
+            }
+        }
+    }
+    render_api::StandardSkin {
+        width: side,
+        height: side,
+        rgba8: pixels.into(),
+        cape: None,
+        geometry: None,
+    }
+}
+
 /// Distinct original head texels alongside missing and invalid skins that must show Steve.
 pub(super) fn heads() -> Fixture {
     let Fixture::TabList(mut rows, _) = badges(true) else {
@@ -43,32 +71,12 @@ pub(super) fn heads() -> Fixture {
         .enumerate()
         .filter(|(i, _)| matches!(i, 0 | 2))
     {
-        let side = assets::starter_skins::STARTER_SKIN_SIDE;
-        let mut pixels = vec![0; (side * side * 4) as usize];
-        for y in 8..16 {
-            for x in 8..16 {
-                let color = if (y == 11 || y == 12) && (x == 9 || x == 10 || x == 13 || x == 14) {
-                    [240, 240, 255, 255]
-                } else if index == 0 {
-                    [60, 155, 100, 255]
-                } else {
-                    [110, 80, 180, 255]
-                };
-                let offset = ((y * side + x) * 4) as usize;
-                pixels[offset..offset + 4].copy_from_slice(&color);
-                if y < 10 {
-                    let hat = ((y * side + x + 32) * 4) as usize;
-                    pixels[hat..hat + 4].copy_from_slice(&[35, 60, 110, 255]);
-                }
-            }
-        }
-        row.portrait = drawn(render_api::StandardSkin {
-            width: side,
-            height: side,
-            rgba8: pixels.into(),
-            cape: None,
-            geometry: None,
-        });
+        let face = if index == 0 {
+            [60, 155, 100, 255]
+        } else {
+            [110, 80, 180, 255]
+        };
+        row.portrait = drawn(head_skin(face));
     }
     rows.last_mut().unwrap().portrait = drawn(render_api::StandardSkin {
         width: 1,

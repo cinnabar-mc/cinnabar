@@ -189,7 +189,6 @@ fn performance_notes() -> Fixture {
     options.set_render_resolution_default(Some(65));
     for (id, value) in [
         (SettingId::MaxFramerate, 20),
-        (SettingId::Vsync, render_api::VsyncMode::OffNoTearing as i32),
         (SettingId::Vrr, render_api::VrrPreference::On as i32),
         (SettingId::RenderDistance, 128),
         (SettingId::RenderResolution, 100),

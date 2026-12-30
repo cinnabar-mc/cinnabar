@@ -27,6 +27,10 @@ pub(super) fn slot_key(key: KeyCode) -> Option<usize> {
         KeyCode::Digit2 | KeyCode::Numpad2 => Some(1),
         KeyCode::Digit3 | KeyCode::Numpad3 => Some(2),
         KeyCode::Digit4 | KeyCode::Numpad4 => Some(3),
+        KeyCode::Digit5 | KeyCode::Numpad5 => Some(4),
+        KeyCode::Digit6 | KeyCode::Numpad6 => Some(5),
+        KeyCode::Digit7 | KeyCode::Numpad7 => Some(6),
+        KeyCode::Digit8 | KeyCode::Numpad8 => Some(7),
         _ => None,
     }
 }

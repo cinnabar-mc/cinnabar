@@ -122,9 +122,6 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Limite les IPS juste sous la fréquence de rafraîchissement. À utiliser uniquement avec un écran G-SYNC ou FreeSync."
         }
         notes::NEEDS_CLOUDS => "Sans effet tant que les nuages sont désactivés.",
-        notes::NO_TEARING_ON_WINDOWS => {
-            "Peut limiter les IPS sur certains PC. Non offre la latence la plus faible."
-        }
         presets::ULTRA_ADVICE => "Ultra peut être lent sur cet appareil.",
         notes::RECORDING_SESSION => {
             "Les nouvelles sessions sont enregistrées. Les enregistrements grossissent pendant que vous jouez : désactivez cette option une fois terminé."
@@ -298,9 +295,8 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         }
         "options.vsync" => "VSync",
         "options.vsync.description" => {
-            "Oui aligne les IPS sur votre écran et évite les déchirures. Non offre la latence la plus faible. Non (sans déchirure) évite les déchirures sans cette limite, si votre appareil le permet."
+            "Oui aligne les IPS sur votre écran et évite les déchirures. Non supprime cette limite pour une latence plus faible, mais peut causer des déchirures."
         }
-        "Off (no tearing)" => "Non (sans déchirure)",
         "Variable Refresh Rate" => "Fréquence de rafraîchissement variable",
         "Variable Refresh Rate.description" => {
             "Automatique détecte le VRR. Choisissez Oui si le VRR est activé sur votre écran et dans le système, ou Non pour désactiver la limite liée au VRR."
@@ -570,7 +566,7 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "options.vsync" => "VSync",
         "options.vsync.description" => {
-            "On matches FPS to your display and prevents tearing. Off has the lowest latency. Off (no tearing) avoids tearing without that limit where your device allows it."
+            "On matches FPS to your display and prevents tearing. Off removes that limit for lower latency, but may cause tearing."
         }
         "Variable Refresh Rate.description" => {
             "Automatic uses display detection. Choose On if variable refresh is enabled in your display and system settings, or Off to disable the VRR frame cap."

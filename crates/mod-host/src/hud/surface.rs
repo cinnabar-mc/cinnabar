@@ -77,6 +77,14 @@ pub(in super::super) fn update(state: &mut State, json: String) -> Result<Result
 /// Projections that follow an actor need actor observation authority, in HUD and panel
 /// surfaces alike.
 pub(in super::super) fn actor_authority(state: &State, surface: &Surface) -> Result<(), String> {
+    if surface
+        .bindings
+        .values()
+        .any(|value| value.player_head().is_some())
+        && (!state.grants.players || !state.world_output_available())
+    {
+        return Err("player heads require players authority in a world".into());
+    }
     let follows_actor = surface
         .bindings
         .values()

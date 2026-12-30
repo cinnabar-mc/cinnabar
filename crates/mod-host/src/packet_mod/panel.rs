@@ -254,11 +254,10 @@ fn payload(
 
 /// Surface-only authority does not expose actor observations to the retained panel.
 fn surface_only(panel: &Panel) -> bool {
-    panel
-        .surface
-        .bindings
-        .values()
-        .all(|value| value.projection().and_then(|p| p.actor()).is_none())
+    panel.surface.bindings.values().all(|value| {
+        !matches!(value, ui::mod_panel::SurfaceValue::PlayerHead(_))
+            && value.projection().and_then(|p| p.actor()).is_none()
+    })
 }
 
 /// Requires the reactor's exported linear memory for every bounded transfer.
@@ -374,9 +373,16 @@ mod tests {
     }
     #[test]
     fn denied_and_invalid_surface_calls_preserve_packet_processing() {
-        for (granted, panel, expected) in
-            [(false, surface(), (-1, -1)), (true, "{}".into(), (-2, -3))]
-        {
+        let mut portrait: serde_json::Value = serde_json::from_str(&surface()).unwrap();
+        portrait["surface"]["bindings"] = serde_json::json!({"#face": {"player_head": 7}});
+        let panel: ui::mod_panel::Panel = serde_json::from_value(portrait.clone()).unwrap();
+        panel.validate().unwrap();
+        assert!(!super::surface_only(&panel));
+        for (granted, panel, expected) in [
+            (false, surface(), (-1, -1)),
+            (true, "{}".into(), (-2, -3)),
+            (true, portrait.to_string(), (-2, -3)),
+        ] {
             let mut guest = reactor(granted, &panel, expected, &[]);
             guest
                 .start(

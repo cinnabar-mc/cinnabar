@@ -6,6 +6,9 @@
 
 mod document;
 pub(crate) mod embed;
+pub(crate) mod heads;
+#[cfg(test)]
+mod heads_tests;
 mod layer;
 mod part;
 #[cfg(test)]
@@ -51,6 +54,7 @@ pub struct PublishedHudSurface<'a> {
 #[derive(Default)]
 pub(crate) struct HudSurfaces {
     layers: Vec<Layer>,
+    pub(crate) heads: heads::Heads,
     catalog: Option<Arc<Catalog>>,
     screen: CachedScreen,
     /// The replay screen's empty data, shared so steady frames allocate nothing.
@@ -96,8 +100,9 @@ impl HudSurfaces {
 }
 
 impl ModUi {
-    /// Replaces the set of HUD layers, in load order. Unchanged revisions keep everything;
-    /// binding-only changes repaint only the controls that read them. Whether any layer changed.
+    /// Replaces the set of HUD layers, in load order. Unchanged revisions keep everything but
+    /// follow the published authority; binding-only changes repaint only the controls that read
+    /// them. Whether any layer changed.
     pub fn set_hud_surfaces<'a>(
         &mut self,
         surfaces: impl Iterator<Item = PublishedHudSurface<'a>>,
@@ -115,7 +120,10 @@ impl ModUi {
                 Some(offset) => {
                     layers[index..=index + offset].rotate_right(1);
                     let layer = &mut layers[index];
-                    changed |= offset != 0 || layer.revision != published.revision;
+                    changed |= offset != 0
+                        || layer.revision != published.revision
+                        || layer.authority != published.authority;
+                    layer.authority = published.authority;
                     if layer.revision != published.revision
                         && !layer.publish(
                             published.revision,
@@ -234,12 +242,18 @@ impl ModUi {
         let animate = !self.reduced_motion;
         for layer in &mut surfaces.layers {
             layer.advance(now, animate, size);
-            for (index, part) in layer.parts.iter_mut().enumerate() {
-                if part.spec.floating.is_some() && layer.moves[index].is_none() {
-                    continue;
-                }
+            for (part, _) in layer.parts.iter_mut().zip(&layer.moves).filter(shown) {
+                part.write_heads(&surfaces.heads, &layer.surface, layer.authority.players);
                 part.write_identity(&self.local_player_identity);
-                if let Err(error) = part.prepare(engine, frame, size, icon, false) {
+                part.layout(engine, frame, size, icon, false);
+            }
+        }
+        surfaces
+            .heads
+            .reserve(engine, drawn_paths(&surfaces.layers));
+        for layer in &mut surfaces.layers {
+            for (part, _) in layer.parts.iter_mut().zip(&layer.moves).filter(shown) {
+                if let Err(error) = part.paint(engine, frame) {
                     tracing::warn!(%error, "HUD surface control preparation failed");
                 }
             }
@@ -281,6 +295,23 @@ impl ModUi {
             tracing::warn!(%error, "HUD surface paint failed");
         }
     }
+}
+
+/// Whether a part draws this frame: its own place, or the one its projection found.
+fn shown<P: std::borrow::Borrow<part::Part>>((part, at): &(P, &Option<[f64; 2]>)) -> bool {
+    part.borrow().spec.floating.is_none() || at.is_some()
+}
+
+/// The same visible fragments supply both the portrait batch and the replay dependencies.
+fn drawn_paths(layers: &[Layer]) -> impl Iterator<Item = &str> {
+    layers.iter().flat_map(|layer| {
+        layer
+            .parts
+            .iter()
+            .zip(&layer.moves)
+            .filter(shown)
+            .flat_map(|(part, _)| part.textures.paths())
+    })
 }
 
 /// The static screen whose one custom control replays every layer.
@@ -338,12 +369,8 @@ impl CustomRenderer for Replay<'_> {
 
     /// Keeps every drawn part's textures resident before its artwork replays.
     fn textures<'s>(&'s self, _: &dyn Fn(&str) -> bool, texture: &mut dyn FnMut(&'s str)) {
-        for layer in self.layers.iter() {
-            for part in &layer.parts {
-                for path in part.textures.paths() {
-                    texture(path);
-                }
-            }
+        for path in drawn_paths(self.layers) {
+            texture(path);
         }
     }
 }

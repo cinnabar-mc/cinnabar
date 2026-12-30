@@ -63,6 +63,10 @@ impl SettingsOptions {
         if saved.schema < 3 {
             saved.keep_platform_render_resolution();
         }
+        if let Some(choice) = saved.values.get_mut(SettingId::Vsync.name()) {
+            // Clamping to the last choice would turn the retired Off (no tearing) into On.
+            *choice = render_api::VsyncMode::from_value(*choice) as i32;
+        }
         saved.favorites.retain_known();
         let mut validated = Self {
             favorites: std::mem::take(&mut saved.favorites),
@@ -107,6 +111,9 @@ impl SettingsOptions {
         for slot in 0..super::COMMAND_MACRO_COUNT {
             validated.set_macro_command(slot, saved.macro_command(slot));
         }
+        if let Some(slots) = saved.emote_slots() {
+            validated.set_emote_slots(slots.map(|id| id.map(str::to_owned)));
+        }
         validated.graphics_api_revision = saved.graphics_api_revision;
         validated.keys = saved.keys;
         // A refused control returns its row to the default and keeps the rest of the layout.
@@ -117,9 +124,6 @@ impl SettingsOptions {
         validated.set_touch_layout(saved.touch_layout);
         saved.touch_profiles.validate();
         validated.touch_profiles = saved.touch_profiles;
-        if let Some(slots) = saved.emote_slots {
-            validated.set_emote_slots(slots);
-        }
         if !validated.stored_bindings_valid() {
             validated.keys.clear();
         }

@@ -1,27 +1,97 @@
 //! Coalesces contiguous water references only after the complete transparent order is known.
 
+mod sheets;
+
+use crate::chunk::{
+    ActiveFrameProbe, ChunkGpuArena, DrawTransparentLiquidCommands,
+    DrawTransparentLiquidDirectCommands, GpuChunkAllocation, TransparentSortRuntime,
+    TransparentUploadBudget, transparent_ref_offset,
+};
+use crate::queue_writes::ProfiledQueue as _;
 use bevy::{
     core_pipeline::core_3d::{Transparent3d, TransparentSortingInfo3d},
-    prelude::{Res, ResMut},
-    render::render_phase::{
-        DrawFunctionId, DrawFunctions, PhaseItemExtraIndex, SortedRenderPhase,
-        ViewSortedRenderPhases,
+    prelude::{Query, Res, ResMut},
+    render::{
+        render_phase::{
+            DrawFunctionId, DrawFunctions, PhaseItemExtraIndex, SortedRenderPhase,
+            ViewSortedRenderPhases,
+        },
+        renderer::{RenderDevice, RenderQueue},
+        view::ExtractedView,
     },
 };
+use render_scene::TransparentSortMetrics;
+pub(in crate::chunk) use sheets::SheetBatches;
 
 /// Merges water runs without moving them across another draw, pipeline or native layer.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::chunk) fn batch_adjacent_water(
     mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     functions: Res<DrawFunctions<Transparent3d>>,
+    mut runtime: ResMut<TransparentSortRuntime>,
+    views: Query<&ExtractedView>,
+    allocations: Query<&GpuChunkAllocation>,
+    probe: Res<ActiveFrameProbe>,
+    arena: Res<ChunkGpuArena>,
+    mut budget: ResMut<TransparentUploadBudget>,
+    metrics: Res<TransparentSortMetrics>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
 ) {
-    let Some(draw) = functions
-        .read()
-        .get_id::<crate::chunk::DrawTransparentLiquidCommands>()
-    else {
+    let functions = functions.read();
+    let Some(draw) = functions.get_id::<DrawTransparentLiquidCommands>() else {
         return;
     };
     for phase in phases.values_mut() {
         coalesce(phase, draw);
+    }
+    if arena.allocations.is_empty() {
+        runtime.state.sheets = None;
+        return;
+    }
+    // Probes must accept and record each section separately.
+    if probe.is_active() {
+        return;
+    }
+    let Some(view) = runtime
+        .view_entity
+        .and_then(|entity| views.get(entity).ok())
+    else {
+        return;
+    };
+    let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
+        return;
+    };
+    let Some(snapshot) = runtime.state.committed() else {
+        return;
+    };
+    let (slot, sorted) = (snapshot.buffer_slot(), snapshot.refs().len());
+    let stride = arena.transparent_slot_refs;
+    let buffer = &arena.transparent_ref_buffer;
+    let mut bytes = 0;
+    runtime.state.sheets.get_or_insert_default().batch(
+        phase,
+        functions.id::<DrawTransparentLiquidDirectCommands>(),
+        |entity| allocations.get(entity).ok(),
+        buffer.id(),
+        stride,
+        sorted,
+        &mut budget,
+        |start, refs| {
+            let offset = transparent_ref_offset(slot, stride, start);
+            let data = bytemuck::cast_slice(refs);
+            let size = data.len() as u64;
+            let written = crate::gpu_allocation::checked(&device, "water sheet refs", size, || {
+                queue.profiled_write_buffer(buffer, offset, data);
+            });
+            if written.is_some() {
+                bytes += size;
+            }
+            written.is_some()
+        },
+    );
+    if bytes != 0 {
+        metrics.update(|m| m.upload_bytes = m.upload_bytes.saturating_add(bytes));
     }
 }
 
