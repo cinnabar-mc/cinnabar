@@ -65,7 +65,7 @@ impl BoundsCache {
             return false;
         }
         let cached = self.entries.get_mut(&anchor.runtime_id).filter(|cached| {
-            cached.lines == anchor.lines
+            (Arc::ptr_eq(&cached.lines, &anchor.lines) || cached.lines == anchor.lines)
                 && cached.badge == anchor.cinnabar_badge.is_some()
                 && cached.annotation == anchor.annotation
         });
@@ -241,6 +241,12 @@ impl MeasuredBounds {
         let Some(base) = record.world_corners(rotation) else {
             return true;
         };
+        if self.lift == 0.0 {
+            return render_model::visibility_bounds::points_intersect_view(
+                clip,
+                base.map(Vec3::from_array),
+            );
+        }
         let Some(lifted) = (NametagRecord {
             line_lift: self.lift,
             ..record

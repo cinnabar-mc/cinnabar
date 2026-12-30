@@ -137,6 +137,34 @@ fn contributor_badge_replaces_the_gem_and_sparkles() {
     assert_eq!(scene(&[tag]).records.len(), 2, "no badge, no sparkle");
 }
 
+/// A player whose build turns out unverified must lose the red gem at once, while a sparkle no
+/// tag draws must not republish the crowd.
+#[test]
+fn a_published_scene_follows_the_badge_but_no_unseen_sparkle() {
+    let mut runtime =
+        super::super::super::UiPresentationRuntime::new(ui_engine::test_support::fixture_font())
+            .unwrap();
+    let mut publish = |badge, sparkle, revision| {
+        let mut tag = anchor("ExamplePlayer");
+        tag.set_badge(badge, sparkle);
+        runtime.set_nametag_anchors(vec![tag]);
+        runtime.nametag_scene_if_changed(revision)
+    };
+    let gem = publish(Some(Badge::Gem), 0, None).unwrap();
+    let revision = Some(gem.atlas_revision);
+    assert!(publish(Some(Badge::Gem), 1, revision).is_none());
+    let grey = publish(Some(Badge::Unverified), 1, revision).unwrap();
+    assert_eq!(grey.records.len(), gem.records.len());
+    assert_ne!(grey.records, gem.records);
+    assert_eq!(grey.atlas_revision, gem.atlas_revision);
+    assert!(publish(Some(Badge::Unverified), 2, revision).is_none());
+    let resting = publish(Some(Badge::Contributor), 0, revision).unwrap();
+    let sparkling = publish(Some(Badge::Contributor), 1, revision).unwrap();
+    assert_ne!(resting.records, sparkling.records);
+    assert!(publish(Some(Badge::Contributor), 1, revision).is_none());
+    assert_eq!(publish(Some(Badge::Gem), 1, revision).unwrap(), gem);
+}
+
 /// Badged tags must still respect the shared GPU draw-record limit for either depth policy.
 #[test]
 fn badge_records_fit_the_scene_budget() {

@@ -142,6 +142,8 @@ impl UiPresentationRuntime {
         // Without an active preview nothing animates, so no time is read.
         let now = if active.is_empty() {
             0.0
+        } else if self.menu.menu_view.is_none() {
+            self.time.clock.hud_millis() as f64 / 1_000.0
         } else {
             self.time.clock.seconds()
         };
