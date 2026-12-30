@@ -22,27 +22,6 @@ const fn asset_free(name: &'static str, size: [u32; 2], fixture: fn() -> Fixture
 
 pub(super) const STATES: &[State] = &[
     State {
-        name: "cinnabar-social-hosting",
-        size: [1280, 720],
-        gui_scale: GUI_SCALE,
-        fixture: || {
-            let mut view = launcher::menu::MenuView::new(true, "Player".into());
-            view.screen = launcher::menu::MenuScreen::Friends;
-            view.auth_state = launcher::menu::auth::AuthState::Authenticated;
-            view.over_world = true;
-            view.hosting = true;
-            view.friends = vec![launcher::menu::MenuFriendCard {
-                gamertag: "RiverBuilder".into(),
-                world_name: "Cliffside survival".into(),
-                members: "3/8".into(),
-                xuid: "1".into(),
-                max_members: 8,
-            }]
-            .into();
-            Fixture::Menu(Box::new(view))
-        },
-    },
-    State {
         name: "profile-loaded",
         size: SIZE,
         gui_scale: GUI_SCALE,

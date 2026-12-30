@@ -176,9 +176,9 @@ and newer. The game world still fills the screen.
 Import buttons for resource packs, mods, skins and capes open Android's document picker.
 For custom geometry, select the skin PNG and its matching JSON together or choose one `.mcpack`.
 
-Launcher text fields, including server addresses and the People drawer, and the in-game chat
-request the on-screen keyboard; tap the chat draft to reopen it after dismissing it. People
-search filters friends currently playing; it does not search Xbox users. The Back gesture or
+Launcher text fields, including server addresses and the Social drawer, and the in-game chat
+request the on-screen keyboard; tap the chat draft to reopen it after dismissing it. Social
+search filters your friends and their worlds; it does not find other Xbox users. The Back gesture or
 button closes chat, inventories and other game screens and goes back in menus, like a mouse's
 Back button.
 

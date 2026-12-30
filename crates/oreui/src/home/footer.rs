@@ -4,7 +4,7 @@ use super::super::icons::{self, Icon};
 use super::super::motion::Kind;
 use super::super::theme::SECONDARY_BUTTON;
 use launcher::menu::auth::AuthState;
-use launcher::menu::view::matching_friend_worlds;
+use launcher::menu::social::matching_friend_worlds;
 use {
     super::*,
     launcher::menu::{MenuAction, MenuScreen, MenuView},

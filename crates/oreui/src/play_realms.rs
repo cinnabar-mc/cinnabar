@@ -10,7 +10,7 @@ use launcher::menu::{MenuAction, MenuRealmCard, MenuView};
 use ui_engine::engine::screen::PaintError;
 
 /// Owner and invited tag fill.
-const PRIMARY_TINT: [u8; 4] = [0x6c, 0xc3, 0x49, 255];
+pub(super) const PRIMARY_TINT: [u8; 4] = [0x6c, 0xc3, 0x49, 255];
 /// Closed and expired tag fill (needs the OreUI reference).
 const WARNING_TINT: [u8; 4] = [0xd0, 0x3c, 0x3c, 255];
 const PLAY_HEIGHT: f32 = 4.4;

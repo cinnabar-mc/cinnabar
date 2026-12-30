@@ -3,25 +3,17 @@
 use {
     super::*,
     launcher::menu::auth::AuthState,
-    launcher::menu::view::{MenuView, SettingsInteraction, matching_friend_worlds},
+    launcher::menu::view::{MenuView, SettingsInteraction},
 };
 
 impl MenuRuntime {
     /// The sign-in state screens show, which placeholder accounts present as signed in.
-    fn presented_auth(&self) -> std::borrow::Cow<'_, AuthState> {
+    pub(super) fn presented_auth(&self) -> std::borrow::Cow<'_, AuthState> {
         if self.account.presentation_accounts {
             std::borrow::Cow::Borrowed(&AuthState::Authenticated)
         } else {
             self.current_auth()
         }
-    }
-
-    /// The friend worlds matching `query` that the Social drawer shows, so focus and joins agree.
-    pub(super) fn social_friend_worlds(
-        &self,
-        query: &str,
-    ) -> impl Iterator<Item = (u64, &MenuFriendCard)> {
-        matching_friend_worlds(&self.catalog.friends, &self.presented_auth(), query)
     }
 
     /// Presents current interaction state while retaining each owner's published list storage.
@@ -99,6 +91,7 @@ impl MenuRuntime {
             featured: self.catalog.featured.clone(),
             realms: self.catalog.realms.clone(),
             friends: self.catalog.friends.clone(),
+            social: std::sync::Arc::clone(&self.catalog.social.state),
             lan_worlds: self.catalog.lan_worlds.clone(),
             featured_icon: None,
             realm_icon: None,

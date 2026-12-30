@@ -840,10 +840,7 @@ impl MenuRuntime {
                     actions.push(MenuAction::Invite(launcher::menu::invite::Action::Open));
                 }
                 actions.push(MenuAction::SearchFriends);
-                actions.extend(
-                    self.social_friend_worlds(self.text.friend_query.as_str())
-                        .map(|(xuid, _)| MenuAction::JoinSocialFriend(xuid)),
-                );
+                actions.extend(self.social_focus_actions());
                 actions
             }
             MenuScreen::Replays => self.replay_focus_actions(),

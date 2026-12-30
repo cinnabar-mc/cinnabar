@@ -25,8 +25,8 @@ use crate::{
     test_support::option_index,
 };
 
-struct Painted {
-    nodes: Vec<UiNode>,
+pub(super) struct Painted {
+    pub(super) nodes: Vec<UiNode>,
     hits: Vec<(MenuAction, UiRect)>,
 }
 
@@ -48,6 +48,9 @@ fn extra_large_friends_keeps_close_and_scrolled_friends_reachable_in_small_windo
                         max_members: 0,
                     })
                     .collect();
+                let social = Arc::make_mut(&mut view.social);
+                social.worlds_status = launcher::menu::social::FeedStatus::Ready;
+                social.set_people(Some(Vec::new()));
                 Arc::make_mut(&mut view.settings_options)
                     .set(option_index(EXTRA_LARGE_UI), enabled);
                 let metrics = TextMetrics::for_viewport(
@@ -356,7 +359,7 @@ fn paint(
 }
 
 /// Paints a route with the offsets produced by actual scrolling of its previous frame.
-fn paint_with_scrolls(
+pub(super) fn paint_with_scrolls(
     screen: &mut OreUiScreen,
     view: &MenuView,
     metrics: TextMetrics,
