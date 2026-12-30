@@ -1,5 +1,6 @@
 """Exercise Android Linux-runtime staging and an optional emulator execution probe."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,10 +21,43 @@ PIN = RUNTIME["bds_translation"]
 
 
 class AndroidBox64Tests(unittest.TestCase):
+    def test_network_sources_are_reused_only_while_their_hashes_match(self):
+        """The early fetch and Box64 configure can share verified files, including offline."""
+        cmake = shutil.which("cmake")
+        if not cmake:
+            self.skipTest("missing fixture: CMake for Android network source verification")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = root / "box64/network-sources.cmake"
+            script.parent.mkdir()
+            shutil.copyfile(ROOT / "packaging/android/box64" / script.name, script)
+            origin = root / "original.cpp"
+            payload = b"pinned adapter source"
+            pin = dict(name="adapter.cpp", url=origin.as_uri(), sha256=hashlib.sha256(payload).hexdigest())
+            runtime = {"bds_translation": {"network_adapter": {"files": [pin]}}}
+            (root / "runtime.json").write_text(json.dumps(runtime))
+            cached = root / "android-network/upstream" / pin["name"]
+
+            def fetch():
+                """Run the same download and checksum check used during configuration."""
+                return subprocess.run([cmake, "-P", str(script)], cwd=root, capture_output=True, text=True)
+
+            self.assertNotEqual(fetch().returncode, 0)
+            origin.write_bytes(payload)
+            result = fetch()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            origin.unlink()
+            self.assertEqual(fetch().returncode, 0)
+            cached.write_bytes(b"corrupt")
+            self.assertNotEqual(fetch().returncode, 0)
+            origin.write_bytes(b"corrupt download")
+            self.assertNotEqual(fetch().returncode, 0)
+            origin.write_bytes(payload)
+            self.assertEqual(fetch().returncode, 0)
+            self.assertEqual(cached.read_bytes(), payload)
+
     def test_guest_library_pin_is_verified_against_the_build_source(self):
         """Reject a stale size or digest before packaging the translated runtime."""
-        import hashlib
-
         cmake = shutil.which("cmake")
         if not cmake:
             self.skipTest("missing fixture: CMake for guest library pin verification")

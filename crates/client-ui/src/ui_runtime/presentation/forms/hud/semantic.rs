@@ -388,18 +388,13 @@ impl SemanticHud {
             mention_code,
             hidden,
         );
-        // A row shows until a second after its lifetime: the answer holds until a millisecond
-        // before that, against rounding in the seconds comparison, and from a millisecond after.
+        // Test the candidate expiry itself to preserve the seconds comparison's rounding
+        // without waking on each millisecond either side of it.
         let shown_millis = ((options.0 + 1.0) * 1_000.0).max(0.0) as u64;
         let shows = |received_millis: u64| {
             let leaves = received_millis.saturating_add(shown_millis);
-            if clock.before(leaves.saturating_sub(1)) {
-                true
-            } else if !clock.before(leaves.saturating_add(1)) {
-                false
-            } else {
-                seconds(received_millis) > clock.seconds() - options.0 - 1.0
-            }
+            let rounds_late = seconds(received_millis) > seconds(leaves) - options.0 - 1.0;
+            clock.before(leaves.saturating_add(u64::from(rounds_late)))
         };
         let rows = || {
             runtime
@@ -480,7 +475,7 @@ fn replace<T: PartialEq>(value: &mut T, next: T) -> bool {
 /// A chat row's clock: its arrival, or the time itself while that is still ahead.
 fn born(clock: &FrameClock, received_millis: u64) -> u64 {
     if clock.before(received_millis) {
-        clock.millis()
+        clock.motion_millis()
     } else {
         received_millis
     }

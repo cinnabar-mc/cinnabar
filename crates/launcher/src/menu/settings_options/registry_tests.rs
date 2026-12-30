@@ -15,7 +15,7 @@ fn fog_defaults_on_in_older_settings_and_resets_with_video() {
     settings.set(id.index(), 0);
     let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
     assert_eq!(saved.value(id), 0);
-    saved.reset_group(SettingsGroup::Video);
+    saved.reset_group(SettingsGroup::VIDEO);
     assert_eq!(saved.value(id), 1);
 }
 
@@ -29,7 +29,7 @@ fn nametag_background_percentage_persists_clamps_and_resets() {
         settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert_eq!(settings.value(id), expected);
     }
-    settings.reset_group(SettingsGroup::Video);
+    settings.reset_group(SettingsGroup::VIDEO);
     assert_eq!(settings.value(id), id.definition().default);
 }
 
@@ -196,11 +196,12 @@ fn resolution_controls_are_adjacent() {
 #[test]
 fn every_reset_changes_only_its_registered_members_and_keeps_bindings() {
     for group in [
-        SettingsGroup::Video,
-        SettingsGroup::Accessibility,
-        SettingsGroup::Audio,
-        SettingsGroup::Chat,
-        SettingsGroup::Discord,
+        SettingsGroup::VIDEO,
+        SettingsGroup::APPEARANCE,
+        SettingsGroup::ACCESSIBILITY,
+        SettingsGroup::AUDIO,
+        SettingsGroup::CHAT,
+        SettingsGroup::DISCORD,
     ] {
         let mut options = SettingsOptions::default();
         for row in SETTINGS_OPTIONS {
@@ -216,7 +217,7 @@ fn every_reset_changes_only_its_registered_members_and_keeps_bindings() {
         let before = options.clone();
         assert!(options.reset_group(group));
         for row in SETTINGS_OPTIONS {
-            let expected = if row.reset_group.contains(&group) {
+            let expected = if group.contains(row) {
                 SettingsOptions::default().value(row.id)
             } else {
                 before.value(row.id)
@@ -233,7 +234,7 @@ fn every_reset_changes_only_its_registered_members_and_keeps_bindings() {
 }
 
 #[test]
-fn shared_section_metadata_drives_titles_tabs_and_reset_routes() {
+fn shared_section_metadata_drives_titles_and_tabs() {
     let mut indices = BTreeSet::new();
     for section in SECTION_DEFINITIONS {
         assert!(indices.insert(section.index));
@@ -243,26 +244,6 @@ fn shared_section_metadata_drives_titles_tabs_and_reset_routes() {
             assert!(SETTINGS_TABS.contains(&(section.name, title)));
         }
     }
-    assert_eq!(
-        SettingSection::Video.definition().reset_group,
-        Some(SettingsGroup::Video)
-    );
-    assert_eq!(
-        SettingSection::Accessibility.definition().reset_group,
-        Some(SettingsGroup::Accessibility)
-    );
-    assert_eq!(
-        SettingSection::Sound.definition().reset_group,
-        Some(SettingsGroup::Audio)
-    );
-    assert_eq!(
-        SettingSection::Chat.definition().reset_group,
-        Some(SettingsGroup::Chat)
-    );
-    assert_eq!(
-        SettingSection::Discord.definition().reset_group,
-        Some(SettingsGroup::Discord)
-    );
 }
 
 #[test]
@@ -469,7 +450,7 @@ fn accessibility_keeps_chat_preferences_in_the_chat_panel() {
     }
     settings.set(SettingId::ToastNotificationDuration.index(), 1);
     let before = settings.clone();
-    assert!(settings.reset_group(SettingsGroup::Accessibility));
+    assert!(settings.reset_group(SettingsGroup::ACCESSIBILITY));
     for option in SettingPanel::Chat.options() {
         assert_eq!(settings.value(option.id), before.value(option.id));
     }
@@ -487,7 +468,7 @@ fn chat_panel_reset_restores_shared_values_and_persists_defaults() {
         .options()
         .map(|option| option.name)
         .collect();
-    let reset: BTreeSet<_> = SettingsGroup::Chat
+    let reset: BTreeSet<_> = SettingsGroup::CHAT
         .options()
         .map(|option| option.name)
         .collect();
@@ -506,7 +487,7 @@ fn chat_panel_reset_restores_shared_values_and_persists_defaults() {
     for option in SettingPanel::Chat.options() {
         assert_ne!(saved.value(option.id), option.default);
     }
-    assert!(settings.reset_group(SettingsGroup::Chat));
+    assert!(settings.reset_group(SettingsGroup::CHAT));
     let restored = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
     for option in SettingPanel::Chat.options() {
         assert_eq!(restored.value(option.id), option.default);
@@ -523,12 +504,12 @@ fn discord_panel_reset_restores_all_presence_preferences() {
         .chain(SettingPanel::DiscordDetails.options())
         .map(|option| option.name)
         .collect();
-    let reset: BTreeSet<_> = SettingsGroup::Discord
+    let reset: BTreeSet<_> = SettingsGroup::DISCORD
         .options()
         .map(|option| option.name)
         .collect();
     assert_eq!(displayed, reset);
-    for option in SettingsGroup::Discord.options() {
+    for option in SettingsGroup::DISCORD.options() {
         let changed = if option.default == option.min {
             option.max
         } else {
@@ -536,8 +517,8 @@ fn discord_panel_reset_restores_all_presence_preferences() {
         };
         assert!(settings.set(option.id.index(), changed));
     }
-    assert!(settings.reset_group(SettingsGroup::Discord));
-    for option in SettingsGroup::Discord.options() {
+    assert!(settings.reset_group(SettingsGroup::DISCORD));
+    for option in SettingsGroup::DISCORD.options() {
         assert_eq!(settings.value(option.id), option.default);
     }
 }
@@ -740,7 +721,7 @@ fn plain_inventory_defaults_off_persists_and_resets_with_the_accessibility_group
             .options()
             .any(|row| row.id == id)
     );
-    settings.reset_group(SettingsGroup::Accessibility);
+    settings.reset_group(SettingsGroup::ACCESSIBILITY);
     assert_eq!(settings.value(id), 0);
 }
 

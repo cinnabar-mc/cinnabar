@@ -3,22 +3,21 @@
 use super::Fixture;
 use render_model::actor::skin_portrait::PendingPortrait;
 use std::sync::Arc;
-use ui_screens::player_list::RosterRow;
+use ui_screens::player_list::{Badge, RosterRow};
 
-/// Badges two Cinnabar players, one of them sharing a name with an unbadged player.
+/// Shows each badge once, one of them beside an unbadged player of the same name.
 pub(super) fn badges(visible: bool) -> Fixture {
     Fixture::TabList(
         [
-            ("Alex", true),
-            ("Alex", false),
-            ("Riley", false),
-            ("Steve", visible),
-            ("Zoe", false),
+            ("Alex", Some(Badge::Gem)),
+            ("Alex", None),
+            ("Riley", visible.then_some(Badge::Unverified)),
+            ("Steve", visible.then_some(Badge::Contributor)),
+            ("Zoe", None),
         ]
-        .map(|(name, badged)| RosterRow {
+        .map(|(name, badge)| RosterRow {
             name: Arc::from(name),
-            badged,
-            contributor_badge: badged && name == "Steve",
+            badge,
             annotation: None,
             portrait: None,
         })

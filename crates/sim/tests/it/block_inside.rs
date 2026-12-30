@@ -370,6 +370,39 @@ fn stuck_blocks_slow_every_travel_mode_except_creative_flight() {
     );
 }
 
+/// Strict-server case: the tick that starts a creative flight still travels as a walk, so the web
+/// holds the next move too, but no later one. The tick that ends one has already shed it.
+#[test]
+fn a_web_holds_the_move_after_the_tick_that_starts_a_flight() {
+    let web = slowing(BlockPhysicsFlags::COBWEB, 0.25, 0.05);
+    let world = Cells::default().with([0, 4, 0], web);
+    let flying = MovementInput {
+        mode: MovementMode::Flying,
+        creative_flight: true,
+        ..MovementInput::default()
+    };
+    let walking = MovementInput {
+        mode: MovementMode::Walking,
+        ..flying
+    };
+    for (before, after, held) in [(walking, flying, true), (flying, walking, false)] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 4.2, 0.5));
+        let toggle = MovementInput {
+            travel_mode: Some(before.mode),
+            ..after
+        };
+        tick(&world, &mut state, toggle);
+        state.velocity = Vec3::new(0.4, 0.0, 0.0);
+        let moved = tick(&world, &mut state, after).movement.x;
+        assert_eq!(moved < 0.2, held, "{:?}: {moved}", before.mode);
+        if after.mode == MovementMode::Flying {
+            state.velocity = Vec3::new(0.4, 0.0, 0.0);
+            let steady = tick(&world, &mut state, after).movement.x;
+            assert!(steady >= 0.2, "steady flight: {steady}");
+        }
+    }
+}
+
 /// NoClip passes through cobwebs, berry bushes and powder snow without their
 /// move slowdown, as spectator travel does.
 #[test]

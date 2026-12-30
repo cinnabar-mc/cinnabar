@@ -110,7 +110,7 @@ fn search_offers_recording_only_where_replays_can_open() {
 fn whitespace_query_keeps_the_selected_category() {
     let actions = actions("  ", &|_| None);
     assert!(actions.contains(&MenuAction::SettingsResetGroup(
-        launcher::menu::settings_options::SettingsGroup::Accessibility
+        launcher::menu::settings_options::SettingsGroup::ACCESSIBILITY
     )));
 }
 
@@ -251,7 +251,6 @@ fn every_available_video_row_can_be_reached_from_its_tab() {
     use launcher::menu::settings_options::layout::VideoTab;
     let mut view = settings_view("video_forced_index");
     view.touch_input = true;
-    view.settings.advanced_graphics = true;
     for tab in VideoTab::ALL {
         view.settings.video_tab = tab;
         let rows = rendered_actions(&view, &|_| None);
@@ -635,10 +634,27 @@ fn hidden_choice_labels_do_not_match() {
     for &backend in Backend::ALL {
         assert_eq!(
             located(&mut view, backend.label(platform))
-                .contains(&(SettingPanel::VideoAdvanced, SettingId::GraphicsApi)),
+                .contains(&(SettingPanel::VideoRenderer, SettingId::GraphicsApi)),
             offered.len() > 1 && offered.contains(&backend),
             "{backend:?}"
         );
+    }
+}
+
+/// Android has several graphics APIs but no DirectX.
+#[test]
+fn directx_names_find_the_graphics_api_only_where_directx_is_offered() {
+    let mut view = settings_view("video_forced_index");
+    for (platform, offered) in [(Platform::Windows, true), (Platform::Android, false)] {
+        std::sync::Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        for (query, expected) in [("dx12", offered), ("d3d12", offered), ("vulkan", true)] {
+            assert_eq!(
+                located(&mut view, query)
+                    .contains(&(SettingPanel::VideoRenderer, SettingId::GraphicsApi)),
+                expected,
+                "{query} on {platform:?}"
+            );
+        }
     }
 }
 
@@ -659,13 +675,15 @@ fn panel_headings_find_their_settings() {
     let advanced = located(&mut view, "advanced");
     assert!(advanced.contains(&(SettingPanel::GeneralAdvanced, SettingId::VerboseLogging)));
     // Only platforms with several graphics APIs show the Video row.
-    assert_eq!(
-        advanced.contains(&(SettingPanel::VideoAdvanced, SettingId::GraphicsApi)),
-        launcher::graphics_backend::Platform::current()
-            .backends()
-            .len()
-            > 1
-    );
+    use launcher::graphics_backend::Platform;
+    for (platform, offered) in [(Platform::Windows, true), (Platform::Macos, false)] {
+        std::sync::Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        assert_eq!(
+            located(&mut view, "renderer")
+                .contains(&(SettingPanel::VideoRenderer, SettingId::GraphicsApi)),
+            offered
+        );
+    }
 }
 
 /// A row placed only in Overview would be unreachable because search skips that panel.
@@ -674,7 +692,6 @@ fn every_displayed_video_row_is_searchable_outside_overview() {
     use launcher::menu::settings_options::layout::VideoTab;
     let mut view = settings_view("video_forced_index");
     view.touch_input = true;
-    view.settings.advanced_graphics = true;
     for tab in VideoTab::ALL {
         view.settings.video_tab = tab;
         view.settings_query.clear();

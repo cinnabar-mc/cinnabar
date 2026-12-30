@@ -609,14 +609,15 @@ fn indirect_growth_without_memory_keeps_the_buffer() {
             commands.len()
         ));
         assert!(
-            upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).is_err()
+            upload_indirect_commands_if_changed(&mut arena, &device, &queue, None, &commands)
+                .is_err()
         );
     }
     assert_eq!(arena.indirect_buffer.id(), buffer);
     assert_eq!(arena.indirect_offset_buffer.id(), offsets);
     assert!(arena.uploaded_indirect_bytes.is_empty());
     assert_eq!(
-        upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).unwrap(),
+        upload_indirect_commands_if_changed(&mut arena, &device, &queue, None, &commands).unwrap(),
         commands.len() as u64
             * (INDEXED_INDIRECT_BYTES + crate::chunk::gpu::arena::buffers::INDIRECT_OFFSET_BYTES)
     );

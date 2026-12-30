@@ -266,6 +266,8 @@ impl Pyramid {
 /// Per-view pyramids, kept only while the accepted publication draws backdrops.
 #[derive(Default, Resource)]
 pub(crate) struct UiBackdropStore {
+    /// Immutable batch storage determines which effects need per-view targets.
+    effects: Option<(Weak<[UiRenderBatch]>, bool, bool)>,
     device: Option<wgpu::Device>,
     sampler: Option<Sampler>,
     views: HashMap<Entity, Pyramid>,
@@ -279,6 +281,19 @@ pub(crate) struct UiBackdropStore {
 }
 
 impl UiBackdropStore {
+    /// Classifies a new batch list once, independent of viewport and target changes.
+    fn effects(&mut self, batches: &Arc<[UiRenderBatch]>) -> (bool, bool) {
+        if let Some((previous, backdrops, filters)) = &self.effects
+            && std::ptr::addr_eq(previous.as_ptr(), Arc::as_ptr(batches))
+        {
+            return (*backdrops, *filters);
+        }
+        let backdrops = batches.iter().any(is_backdrop);
+        let filters = batches.iter().any(super::filter::is_filter_composite);
+        self.effects = Some((Arc::downgrade(batches), backdrops, filters));
+        (backdrops, filters)
+    }
+
     /// Whether any view holds a pyramid; false whenever no backdrop is published.
     #[cfg(test)]
     pub(crate) fn allocated(&self) -> bool {
@@ -312,14 +327,10 @@ pub(crate) fn prepare_ui_backdrops(
         store.sampler = None;
         store.device = Some(device.wgpu_device().clone());
     }
-    let published = |wanted: fn(&UiRenderBatch) -> bool| {
-        gpu.as_ref()
-            .is_some_and(|gpu| gpu.accepted_revision.is_some() && gpu.batches.iter().any(wanted))
-    };
-    let (backdrops, filters) = (
-        published(is_backdrop),
-        published(super::filter::is_filter_composite),
-    );
+    let (backdrops, filters) = gpu
+        .as_ref()
+        .filter(|gpu| gpu.accepted_revision.is_some())
+        .map_or((false, false), |gpu| store.effects(&gpu.batches));
     store.pipelines.clear();
     if !backdrops {
         store.views.clear();

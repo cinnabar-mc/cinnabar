@@ -89,10 +89,11 @@ fn settings_views_retain_interactions_without_including_live_pointer_capture() {
         Some(launcher::menu::settings_options::SettingId::Gamma.index() as u16);
     assert_eq!(original, menu.view());
 
-    menu.activate_from_navigation(MenuAction::SettingsAdvancedGraphics);
+    use launcher::menu::settings_options::layout::VideoTab;
+    menu.activate_from_navigation(MenuAction::SettingsTab(VideoTab::Display));
     let changed = menu.view();
-    assert!(!original.settings.advanced_graphics);
-    assert!(changed.settings.advanced_graphics);
+    assert_eq!(original.settings.video_tab, VideoTab::Overview);
+    assert_eq!(changed.settings.video_tab, VideoTab::Display);
     assert!(changed.settings.control_activation_navigation);
     assert_ne!(original, changed);
     assert_shared(&original, &changed);
@@ -102,7 +103,7 @@ fn settings_views_retain_interactions_without_including_live_pointer_capture() {
     ));
 
     let mut detached = changed.clone();
-    detached.settings.advanced_graphics = false;
+    detached.settings.video_tab = VideoTab::Overview;
     detached.settings.key_remap = Some(0);
     assert_eq!(changed, menu.view());
     assert_ne!(detached, menu.view());

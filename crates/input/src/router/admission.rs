@@ -26,7 +26,7 @@ impl SemanticInputRouter {
         // a released or consumed modifier cannot keep a chord held through its edge flags.
         let pressed = sample.pressed;
         let released = sample.released;
-        *sample = self.sample(&filtered, mode);
+        *sample = self.desktop_holds(&filtered, true);
         sample.pressed = pressed;
         sample.released = released;
         if self.context != InputContext::Gameplay {

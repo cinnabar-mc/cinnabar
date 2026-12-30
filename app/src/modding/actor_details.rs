@@ -158,15 +158,21 @@ pub(super) struct ActorObserver {
 pub(super) struct FrameActors<'a> {
     observer: &'a mut ActorObserver,
     world: Option<&'a WorldAuthority>,
+    bones: Option<Arc<super::actor_bones::Poses>>,
     rows: Option<ModuleObservations>,
 }
 
 impl<'a> FrameActors<'a> {
     /// Without a live `world` every read is absent.
-    pub fn new(observer: &'a mut ActorObserver, world: Option<&'a WorldAuthority>) -> Self {
+    pub fn new(
+        observer: &'a mut ActorObserver,
+        world: Option<&'a WorldAuthority>,
+        publication: Option<&mut super::actor_bones::Publication>,
+    ) -> Self {
         Self {
             observer,
             world,
+            bones: publication.and_then(|poses| poses.take(world)),
             rows: None,
         }
     }
@@ -200,6 +206,7 @@ impl<'a> FrameActors<'a> {
                 actor_lives: observer.lives.publish(Some(world), |id| {
                     readers.heads && world.actor_player_head(id).is_some()
                 }),
+                actor_bones: self.bones.take(),
                 actor_details: observer.details.capture(world, readers.details),
                 ..Default::default()
             })

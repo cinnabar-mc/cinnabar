@@ -108,14 +108,15 @@ fn native_wheel_and_equip_popup_render_four_hit_slices_and_unique_catalog_label(
 }
 
 #[test]
-fn occupied_native_image_routes_the_live_player_marker_without_fabricating_empty_slot_icons() {
+fn occupied_slices_bind_their_own_preview_without_fabricating_empty_slot_icons() {
+    let _catalog = cosmetics::test_support::catalog_lock();
+    let clips = ["fixture:first", "fixture:second"]
+        .map(|id| cosmetics::test_support::emote(id, "Bend", true));
+    cosmetics::emotes::activate(&clips);
     let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
         return;
     };
     presentation.set_player_preview_skin(None, Default::default());
-    let marker = presentation
-        .player_preview_icon()
-        .expect("player preview texture marker");
     let mut runtime = UiRuntime::new(1);
     runtime.emotes_mut().open();
     let nodes = draw(&mut presentation, &runtime);
@@ -123,7 +124,19 @@ fn occupied_native_image_routes_the_live_player_marker_without_fabricating_empty
         presentation.preview.player_preview_view,
         super::super::super::player_preview::PreviewView::Hud
     );
-    assert_eq!(nodes.iter().filter(|node| matches!(node.visual(), ui::UiVisual::Sprite { texture_page, uv, .. } if *texture_page == marker.page && *uv == marker.uv)).count(), runtime.emotes().slots().iter().flatten().count(), "only occupied native emote images use the live model marker");
+    let painted: [_; EMOTE_SLOT_COUNT] = std::array::from_fn(|slot| {
+        let marker = presentation
+            .emote_preview_icon(slot)
+            .expect("player preview texture marker");
+        nodes
+            .iter()
+            .filter(|node| {
+                matches!(node.visual(), ui::UiVisual::Sprite { texture_page, uv, .. }
+                if *texture_page == marker.page && *uv == marker.uv)
+            })
+            .count()
+    });
+    assert_eq!(painted, [1, 1, 0, 0]);
 }
 
 #[test]

@@ -523,7 +523,7 @@ fn item_at(
             } else {
                 0.0
             };
-            slider_face(canvas, track, fraction, 0, state, *enabled)?;
+            slider_face(canvas, track, fraction, &[], state, *enabled)?;
             (*enabled).then_some(track)
         }
         FormItem::Dropdown {

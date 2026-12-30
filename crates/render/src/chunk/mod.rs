@@ -36,14 +36,13 @@ use bevy::{
     mesh::Mesh,
     prelude::{
         App, BevyError, Camera3d, Changed, Color, Commands, Component, Entity, ExtractSchedule,
-        FromWorld, GlobalTransform, InheritedVisibility, Last, Local, Mat4, Msaa, ParamSet, Plugin,
-        Query, RemovedComponents, Res, ResMut, Resource, Result, Schedule, SubApp, SystemSet, Time,
+        FromWorld, GlobalTransform, Last, Local, Mat4, Msaa, ParamSet, Plugin, Query,
+        RemovedComponents, Res, ResMut, Resource, Result, Schedule, SubApp, SystemSet, Time,
         Update, Vec3, Visibility, With, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
         camera::ExtractedCamera,
-        extract_resource::ExtractResourcePlugin,
         render_phase::{
             AddRenderCommand, BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
             PhaseItemExtraIndex, RenderCommand, RenderCommandResult, SetItemPipeline,
@@ -123,6 +122,7 @@ pub(crate) use coverage::TerrainCoverage;
 use render_scene::chunk::texture_reload::ChunkTextureReload;
 pub(crate) mod transparent;
 mod visibility;
+mod water_sheet;
 
 use constants::{
     BIOME_TINT_SHADER_HANDLE, BIOME_WORD_BYTES, CHUNK_BINDINGS_SHADER_HANDLE, CHUNK_ORIGIN_BYTES,
@@ -248,7 +248,7 @@ use transparent::model::{
     TransparentModelStagedSort, TransparentModelWorkerResult,
     take_transparent_model_upload_batches, transparent_model_subchunk_center,
 };
-use transparent::planar::liquid_quads_are_order_independent;
+use transparent::planar::{classify_planar_water, direct_water_draw};
 use transparent::residents::{TransparentLiquidResidents, select_sorted_residents};
 #[cfg(test)]
 use transparent::retirement::transparent_retirement_can_arm;

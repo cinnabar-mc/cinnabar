@@ -25,10 +25,12 @@ impl PaletteWorld<'_> {
         let key = SubChunkKey::new(self.dimension, x >> 4, y >> 4, z >> 4);
         self.record_cell_read(key)?;
         if !self.store.is_sub_chunk_loaded(key) {
-            if self.unloaded_boundary_revision(key.chunk()).is_some() {
-                return Ok(self.registry.air_runtime_id);
-            }
-            return Err(WorldQueryError::UnloadedChunk(key.chunk()));
+            let block = self.unloaded_section_block(key)?;
+            return Ok(if layer == 0 {
+                block
+            } else {
+                self.registry.air_runtime_id
+            });
         }
         let Some(sub_chunk) = self.store.sub_chunk_ref(key) else {
             return Ok(self.registry.air_runtime_id);

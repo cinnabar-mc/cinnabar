@@ -25,6 +25,25 @@ fn player(window_type: i8) -> player_state::PlayerState {
     player
 }
 
+/// Has the server state `stack` as the open station's output.
+fn state_output(station: &mut player_state::PlayerState, stack: NetworkItemStack) {
+    station
+        .inventory
+        .ledger_mut()
+        .apply(&protocol::InventoryEvent::Slot(
+            protocol::InventorySlotEvent {
+                identity: protocol::SlotIdentity {
+                    container: protocol::ContainerIdentity::window(
+                        protocol::UI_INVENTORY_WINDOW_ID,
+                    ),
+                    slot: u16::from(protocol::CREATED_OUTPUT_SLOT),
+                },
+                stack,
+                storage_item: None,
+            },
+        ));
+}
+
 /// Supplies a frame with a resolved station result and no other item artwork.
 fn with_output_frame(check: impl FnOnce(ContainerFrame<'_>)) {
     let names = HashMap::new();
@@ -40,6 +59,7 @@ fn with_output_frame(check: impl FnOnce(ContainerFrame<'_>)) {
             glint: true,
         }),
         durability: Some(0.5),
+        default_name: None,
         stack: NetworkItemStack {
             network_id: 7,
             count: 1,
@@ -88,6 +108,24 @@ fn anvil_and_grindstone_output_cells_show_the_predicted_result() {
     });
 }
 
+/// The published result already carries the box's name over a stack the server states.
+#[test]
+fn cartography_result_cell_shows_the_published_result_over_a_stated_stack() {
+    with_output_frame(|frame| {
+        let mut station = player(protocol::WINDOW_TYPE_CARTOGRAPHY);
+        let stated = NetworkItemStack {
+            network_id: 8,
+            count: 1,
+            ..NetworkItemStack::empty()
+        };
+        state_output(&mut station, stated);
+        let (stack, icon, durability) = station_cell(&station, &frame, Cell::Output);
+        assert_eq!(stack.map(|stack| stack.network_id), Some(7));
+        assert_eq!(icon, frame.recipe_output.and_then(|output| output.icon));
+        assert_eq!(durability, Some(0.5));
+    });
+}
+
 #[test]
 fn smithing_result_cell_shows_prediction_until_the_server_states_an_output() {
     with_output_frame(|frame| {
@@ -116,21 +154,7 @@ fn smithing_result_cell_shows_prediction_until_the_server_states_an_output() {
             count: 2,
             ..NetworkItemStack::empty()
         };
-        station
-            .inventory
-            .ledger_mut()
-            .apply(&protocol::InventoryEvent::Slot(
-                protocol::InventorySlotEvent {
-                    identity: protocol::SlotIdentity {
-                        container: protocol::ContainerIdentity::window(
-                            protocol::UI_INVENTORY_WINDOW_ID,
-                        ),
-                        slot: u16::from(protocol::CREATED_OUTPUT_SLOT),
-                    },
-                    stack: server.clone(),
-                    storage_item: None,
-                },
-            ));
+        state_output(&mut station, server.clone());
         let server_icon = output.icon.map(|icon| icon.with_glint(false));
         let index = usize::from(protocol::CREATED_OUTPUT_SLOT);
         let mut icons = [None; protocol::CREATED_OUTPUT_SLOT as usize + 1];

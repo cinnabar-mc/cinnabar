@@ -1,6 +1,7 @@
 //! Fused dot accumulation through the translator and the active GPU backend.
 
 use super::*;
+use crate::shaderpack::loader::software_fused_dot;
 use wgpu::util::DeviceExt;
 
 /// Supplies dynamic binary32 operands and reads the translated dot result as raw bits.
@@ -58,6 +59,27 @@ fn samples() -> Vec<[u32; 4]> {
         }
     }
     samples
+}
+
+/// Integer dot steps on a GPU multiply every pack shader's cost, whatever its backend.
+#[test]
+fn only_cpu_adapters_use_software_fused_dot() {
+    use wgpu::{AdapterInfo, Backend, DeviceType};
+    for (backend, device_type, software) in [
+        (Backend::Dx12, DeviceType::DiscreteGpu, false),
+        (Backend::Dx12, DeviceType::IntegratedGpu, false),
+        (Backend::Dx12, DeviceType::VirtualGpu, false),
+        (Backend::Dx12, DeviceType::Cpu, true),
+        (Backend::Vulkan, DeviceType::Cpu, true),
+        (Backend::Vulkan, DeviceType::DiscreteGpu, false),
+        (Backend::Metal, DeviceType::IntegratedGpu, false),
+    ] {
+        assert_eq!(
+            software_fused_dot(&AdapterInfo::new(device_type, backend)),
+            software,
+            "{backend:?} {device_type:?}"
+        );
+    }
 }
 
 #[test]

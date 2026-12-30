@@ -2,6 +2,39 @@ use super::*;
 
 const SURVIVAL_MOUSE: TargetRange = TargetRange::new(5.7, 3.0, false);
 
+/// The broad phase must preserve float clipping, including parallel rays and rounded endpoints.
+#[test]
+fn segment_rejection_preserves_exact_intercepts() {
+    let vector = |[x, y, z]: [f32; 3]| sim::Vec3::new(x.into(), y.into(), z.into());
+    for x in [0.0_f32, -3.125, 16_777_216.0] {
+        let origin = [x, 0.25, -1.0];
+        for end in [
+            [x, 0.25, -6.0],
+            [x + 4.0, -2.0, -1.0],
+            [x - 4.0, 2.0, 0.0],
+            origin,
+        ] {
+            for dx in [-100.0, -4.0, 0.0, 4.0, 100.0] {
+                for z in [-6.0_f32, -1.0, 0.0, 10.0] {
+                    let min = [x + dx, -2.0, z];
+                    let max = [x + dx + 4.0, 2.0, z + 1.0];
+                    let exact = sim::Aabb::new(vector(min), vector(max))
+                        .clip_segment_point(vector(origin), vector(end), true)
+                        .map(|point| [point.x as f32, point.y as f32, point.z as f32]);
+                    let hit = pick_box_normalized(
+                        [(min, max)],
+                        0.0,
+                        origin,
+                        end,
+                        segment_bounds(origin, end),
+                    );
+                    assert_eq!(hit.map(|(point, _)| point), exact);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn actor_pick_trim_keeps_the_pick_range_boundary_and_uses_its_frame_position() {
     let range = crate::mining::survival_reach(protocol::PlayerInputMode::Mouse);

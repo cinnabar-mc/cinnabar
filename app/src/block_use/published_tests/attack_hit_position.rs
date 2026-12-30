@@ -137,6 +137,42 @@ pub(super) fn move_actor(world: &mut World, position: [Option<f32>; 3], ticks: u
 }
 
 #[test]
+fn repeated_actor_publication_refreshes_boxes_lifetimes_and_removals() {
+    let (mut world, _captured) = attack_fixture(7.5);
+    let publish = |world: &mut World| {
+        world
+            .run_system_cached(crate::melee::complete_melee_actor_frame)
+            .unwrap();
+        world
+            .run_system_cached(crate::melee::prepare_melee)
+            .unwrap();
+        world.resource::<crate::melee::MeleeTarget>().crosshair
+    };
+    for z in [7.6, 7.7, 7.8, 7.5] {
+        move_actor(&mut world, [None, None, Some(z)], 1);
+        let point = picked_point(&world);
+        assert!(
+            matches!(publish(&mut world), Some(gameplay::melee::Crosshair::Actor(hit))
+            if hit.runtime_id == 99 && hit.point == point)
+        );
+    }
+    let original = actor_pick_lifetime(&world);
+    actor_use_tests::remove(&mut world);
+    actor_use_tests::spawn(&mut world, 7.9);
+    assert_ne!(actor_pick_lifetime(&world), original);
+    let point = picked_point(&world);
+    assert!(
+        matches!(publish(&mut world), Some(gameplay::melee::Crosshair::Actor(hit))
+        if hit.runtime_id == 99 && hit.point == point)
+    );
+    actor_use_tests::remove(&mut world);
+    assert!(!matches!(
+        publish(&mut world),
+        Some(gameplay::melee::Crosshair::Actor(_))
+    ));
+}
+
+#[test]
 fn attack_hit_position_keeps_the_previous_frame_intercept_when_the_actor_moves() {
     let (mut world, mut captured) = attack_fixture(7.5);
     let previous = picked_point(&world);

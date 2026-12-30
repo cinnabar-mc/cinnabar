@@ -77,15 +77,22 @@ pub(super) fn queue_actor_particles(
     ) {
         return;
     }
-    for state in stream.authority().actor_particle_controllers() {
+    let controllers = system
+        .actor_bindings
+        .has_controller_effects()
+        .then(|| stream.authority().actor_particle_controllers());
+    for state in controllers.into_iter().flatten() {
+        let mut effects = system
+            .actor_bindings
+            .effects_for(state.entity, state.controller, state.state)
+            .peekable();
+        if effects.peek().is_none() {
+            continue;
+        }
         let Some(actor) = stream.authority().actor(state.actor.runtime_id) else {
             continue;
         };
-        for (index, effect) in system
-            .actor_bindings
-            .effects_for(state.entity, state.controller, state.state)
-            .enumerate()
-        {
+        for (index, effect) in effects.enumerate() {
             if !system.has_effect(effect.identifier) {
                 continue;
             }

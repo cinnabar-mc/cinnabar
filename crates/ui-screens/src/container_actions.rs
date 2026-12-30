@@ -65,6 +65,8 @@ pub enum Widget {
     /// One loom pattern by position in the whole list.
     LoomPatternAt(u8),
     AnvilName,
+    /// The cartography table's map-name text box.
+    CartographyName,
     /// Opens or closes the recipe book.
     BookToggle,
     /// Toggles the recipe book's ingredient filter.

@@ -73,6 +73,7 @@ copied! {
     "read-player-heads" => read_player_heads(runtime_ids: Vec<u64>),
     "read-actors" => read_actors(),
     "read-actors-limited" => read_actors_limited(limit: u32),
+    "read-actor-bones" => read_actor_bones(runtime_ids: Vec<u64>, names: Vec<String>),
     "read-actor-lives" => read_actor_lives(runtime_ids: Vec<u64>),
     "read-actor-equipment" => read_actor_equipment(runtime_ids: Vec<u64>),
     "read-actor-effects" => read_actor_effects(runtime_ids: Vec<u64>),

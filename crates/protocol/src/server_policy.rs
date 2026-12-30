@@ -12,8 +12,9 @@
 //! }
 //! ```
 //!
-//! `revision` is required and positive; an absent list disables nothing. Keys this client does
-//! not know are ignored, and `null` is not a value.
+//! `revision` is required and positive, but does not order snapshots: the last one received
+//! applies, because servers behind one proxy number theirs separately. An absent list
+//! disables nothing. Keys this client does not know are ignored, and `null` is not a value.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,7 +34,8 @@ const MAX_REASON_BYTES: usize = 256;
 /// client does not know have no effect. The default, revision 0, disables nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct ServerPolicy {
-    /// Orders snapshots within one connection; a server's first is at least 1.
+    /// The sender's own number, at least 1. The world authority replaces it with a count of the
+    /// snapshots received on the connection.
     pub revision: u64,
     #[serde(default)]
     pub disabled_features: BTreeSet<String>,

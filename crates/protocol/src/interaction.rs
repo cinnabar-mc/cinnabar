@@ -92,10 +92,6 @@ pub enum BlockUsePacketError {
     InvalidFace(u8),
     #[error("selected hotbar slot {0} is outside 0..=8")]
     InvalidSelectedSlot(u8),
-    #[error("predicted offhand slot changes are not implemented")]
-    UnsupportedOffhandPrediction,
-    #[error("offhand item release is not implemented")]
-    UnsupportedOffhandRelease,
     #[error("armor container slot {0} is outside the armor container")]
     InvalidArmorSlot(u8),
     #[error("legacy request ID {0} is not a negative even integer below -1")]
@@ -148,7 +144,6 @@ pub enum ItemUseTrigger {
 
 /// Builds a standalone click-block transaction carrying its trigger and whether the
 /// local use succeeded.
-/// Offhand requests require `change` to be absent until offhand prediction is implemented.
 pub fn click_block_transaction_packet(
     request: BlockUseRequest,
     trigger: ItemUseTrigger,
@@ -367,14 +362,20 @@ pub(crate) struct SlotChangeParts {
 }
 
 /// Records the inventory delta and the legacy request for a changed, nonempty result.
+/// The offhand delta names its own window's slot zero, whatever the hotbar `slot`.
 pub(crate) fn slot_change_parts(
     hand: ItemUseHand,
     slot: u8,
     change: Option<PredictedSlotChange>,
 ) -> Result<SlotChangeParts, BlockUsePacketError> {
-    if hand == ItemUseHand::Offhand && change.is_some() {
-        return Err(BlockUsePacketError::UnsupportedOffhandPrediction);
-    }
+    let (slot, window_id, container_enum) = match hand {
+        ItemUseHand::Mainhand => (slot, 0, ContainerEnumName::InventoryContainer),
+        ItemUseHand::Offhand => (
+            0,
+            crate::OFFHAND_WINDOW_ID as i8,
+            ContainerEnumName::OffhandContainer,
+        ),
+    };
     let mut legacy_request_id = 0;
     let mut legacy_set_item_slots = None;
     let mut actions = Vec::new();
@@ -383,14 +384,14 @@ pub(crate) fn slot_change_parts(
         if !change.to.is_empty() && change.legacy_request_id < 0 {
             legacy_request_id = change.legacy_request_id;
             legacy_set_item_slots = Some(vec![LegacySetSlot {
-                container_enum: ContainerEnumName::InventoryContainer,
+                container_enum,
                 slots: vec![slot].into(),
             }]);
         }
         actions.push(InventoryAction {
             source: InventorySource {
                 source_type: InventorySourceType::ContainerInventory,
-                container_id: Some(wire::I8(0)),
+                container_id: Some(wire::I8(window_id)),
                 bit_flags: None,
             },
             slot: wire::VarUInt(u32::from(slot)),
@@ -408,7 +409,6 @@ pub(crate) fn slot_change_parts(
 /// Builds the click-air transaction vanilla sends on an air use: zero block and
 /// click positions, face 255, unset trigger and a failure prediction. A `change` becomes the
 /// inventory action and legacy set-slot request vanilla records while the use runs.
-/// Offhand requests require `change` to be absent until offhand prediction is implemented.
 pub fn click_air_packet(
     request: HeldItemRequest,
     change: Option<PredictedSlotChange>,
@@ -546,11 +546,9 @@ pub fn is_aim_assist_rotation_action(packet: &crate::Packet) -> bool {
         return false;
     };
     match &packet.transaction {
-        InventoryTransactionPacketData::ItemReleaseInventoryTransaction {
-            hand: bedrock_protocol_1_26_70::enums::HandSlot::Mainhand,
-            action_type,
-            ..
-        } => *action_type == ItemReleaseInventoryTransactionActionType::Release,
+        InventoryTransactionPacketData::ItemReleaseInventoryTransaction { action_type, .. } => {
+            *action_type == ItemReleaseInventoryTransactionActionType::Release
+        }
         InventoryTransactionPacketData::ItemUseOnActorInventoryTransaction {
             action_type, ..
         } => *action_type == ItemUseOnActorInventoryTransactionActionType::Attack,
@@ -563,18 +561,14 @@ pub fn is_aim_assist_rotation_action(packet: &crate::Packet) -> bool {
 
 /// Builds the release-item transaction vanilla sends when the use button
 /// goes up; a use that runs out completes without a packet from the client.
-/// Only main-hand releases are currently supported.
 pub fn release_item_packet(request: HeldItemRequest) -> Result<crate::Packet, BlockUsePacketError> {
-    if request.hand == ItemUseHand::Offhand {
-        return Err(BlockUsePacketError::UnsupportedOffhandRelease);
-    }
     let (slot, from_position) = held_item_parts(&request)?;
     let item = request.selected_item.into_transaction_vendor_item()?;
     Ok(crate::Packet::new(InventoryTransaction {
         legacy_request_id: ItemStackLegacyRequestID(0),
         legacy_set_item_slots: None,
         transaction: InventoryTransactionPacketData::ItemReleaseInventoryTransaction {
-            hand: bedrock_protocol_1_26_70::enums::HandSlot::Mainhand,
+            hand: request.hand.vendor(),
             actions: InventoryTransactionData {
                 actions: Vec::new(),
             },
@@ -592,14 +586,24 @@ pub fn release_item_packet(request: HeldItemRequest) -> Result<crate::Packet, Bl
 /// required presence markers are set. Runtime IDs preserve the complete public `u64` varlong wire
 /// domain; zero is rejected because it cannot identify a target actor.
 pub fn use_actor_packet(request: ActorUseRequest) -> Result<crate::Packet, ActorUsePacketError> {
+    use_actor_packet_in_hand(request, ItemUseHand::Mainhand)
+}
+
+/// Encodes the chosen hand for interactions. Melee always uses the selected hotbar item.
+pub fn use_actor_packet_in_hand(
+    request: ActorUseRequest,
+    hand: ItemUseHand,
+) -> Result<crate::Packet, ActorUsePacketError> {
     if request.actor_runtime_id == 0 {
         return Err(ActorUsePacketError::InvalidActorRuntimeId);
     }
-    if request.selected_slot >= 9 {
-        return Err(ActorUsePacketError::InvalidSelectedSlot(
-            request.selected_slot,
-        ));
-    }
+    let hand = match request.action {
+        ActorUseAction::Interact => hand,
+        ActorUseAction::Attack => ItemUseHand::Mainhand,
+    };
+    let slot = hand
+        .transaction_slot(request.selected_slot)
+        .map_err(|_| ActorUsePacketError::InvalidSelectedSlot(request.selected_slot))?;
     if !request.player_position.into_iter().all(f32::is_finite) {
         return Err(ActorUsePacketError::NonFinitePlayerPosition);
     }
@@ -618,13 +622,13 @@ pub fn use_actor_packet(request: ActorUseRequest) -> Result<crate::Packet, Actor
         legacy_request_id: ItemStackLegacyRequestID(0),
         legacy_set_item_slots: None,
         transaction: InventoryTransactionPacketData::ItemUseOnActorInventoryTransaction {
-            hand: bedrock_protocol_1_26_70::enums::HandSlot::Mainhand,
+            hand: hand.vendor(),
             actions: InventoryTransactionData {
                 actions: Vec::new(),
             },
             runtime_id: ActorRuntimeID(actor_runtime_id),
             action_type,
-            slot: wire::ZigZag32(i32::from(request.selected_slot)),
+            slot: wire::ZigZag32(i32::from(slot)),
             item,
             from_position: request.player_position.into(),
             hit_position: request.hit_position.into(),

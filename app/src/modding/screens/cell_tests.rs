@@ -91,7 +91,7 @@ fn drive_reader(
 ) {
     drive(
         &mut runtime,
-        &mut FrameActors::new(&mut Default::default(), None),
+        &mut FrameActors::new(&mut Default::default(), None, None),
         &player,
         &ui,
         &mut presentation,
@@ -145,7 +145,7 @@ fn a_reader_keeps_its_slots_when_another_mod_takes_the_screens() {
     runtime.screens.owner = Some(0);
     set_owner(
         &mut runtime,
-        &mut FrameActors::new(&mut Default::default(), None),
+        &mut FrameActors::new(&mut Default::default(), None, None),
         None,
     );
     let host = runtime.hosts.host_mut(0);

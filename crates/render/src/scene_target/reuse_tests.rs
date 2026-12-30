@@ -93,6 +93,35 @@ fn copyable() -> TextureUsages {
     CameraMainTextureUsages::default().0 | TextureUsages::COPY_DST
 }
 
+/// Finishing an in-place frame is final even if another pass swaps the main texture.
+/// Resuming the scene re-enables exactly one copy to the new destination.
+#[test]
+fn in_place_finish_stays_latched_until_the_scene_resumes() {
+    use bevy::{ecs::system::RunSystemOnce, render::renderer::CurrentView};
+    let mut fixture = Fixture::reusing();
+    fixture.world.insert_resource(CurrentView(fixture.view));
+    let needs_finish =
+        |world: &mut World| world.run_system_once(super::nodes::needs_finish).unwrap();
+    let finish =
+        |world: &World, context: &mut RenderContext, scene: &SceneTarget, target: &ViewTarget| {
+            scene.finish_lazily(context, world, target, false);
+            scene.ensure_resolved(context, world, target);
+        };
+    assert!(needs_finish(&mut fixture.world));
+    assert_eq!(fixture.recorded(finish), 0);
+    assert!(!needs_finish(&mut fixture.world));
+    fixture.target().post_process_write();
+    assert_eq!(fixture.recorded(finish), 0);
+    fixture.scene().resume();
+    assert!(needs_finish(&mut fixture.world));
+    assert_eq!(fixture.recorded(finish), 1);
+    assert!(!needs_finish(&mut fixture.world));
+    assert_eq!(fixture.recorded(finish), 0);
+    fixture.frame();
+    assert!(needs_finish(&mut fixture.world));
+    assert_eq!(fixture.recorded(finish), 0);
+}
+
 /// The scene draws into the main texture through linear and encoded views, allocates nothing
 /// and copies nothing at either boundary.
 #[test]

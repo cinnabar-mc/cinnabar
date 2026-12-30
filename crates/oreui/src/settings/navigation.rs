@@ -11,17 +11,29 @@ pub(super) fn search_bar(
     translate: Translate<'_>,
 ) -> Result<(), PaintError> {
     let filters = [SettingsFilter::Favorites, SettingsFilter::Modified];
-    let labels = filters.map(|filter| {
-        localization::word(filter.label(), view.settings_options.language(), translate)
-    });
+    let modified = view.modified_total();
+    let labels = [
+        localization::word(
+            SettingsFilter::Favorites.label(),
+            view.settings_options.language(),
+            translate,
+        ),
+        super::reset::modified_label(modified, view, translate),
+    ];
     let mut widths = [
         canvas.measure(&labels[0], BODY)? + canvas.r(3.2),
         canvas.measure(&labels[1], BODY)? + canvas.r(3.2),
     ];
     let gap = canvas.r(0.6);
     let compact = bounds[2] - bounds[0] - widths.iter().sum::<f32>() - gap * 2.0 < canvas.r(26.0);
+    let count = if compact && modified > 0 {
+        modified.to_string()
+    } else {
+        String::new()
+    };
     if compact {
         widths = [canvas.r(4.8); 2];
+        widths[1] += canvas.measure(&count, BODY)?;
     }
     let mut x = bounds[2] - widths.iter().sum::<f32>() - gap * 2.0;
     super::search::field(
@@ -42,6 +54,13 @@ pub(super) fn search_bar(
         )?;
         x += width;
     }
+    // Beside the icon that stands for the filter's name.
+    canvas.text_line_vertically_centred(
+        &count,
+        [x - widths[1] + canvas.r(3.8), bounds[1], x, bounds[3]],
+        BODY,
+        TEXT,
+    )?;
     Ok(())
 }
 
@@ -81,6 +100,9 @@ pub(super) fn tabs(
                 MenuAction::SettingsTab(item),
                 view.settings.video_tab == item,
             )?;
+            if view.tab_awaits_restart(item) {
+                super::restart::dot(canvas, [next - canvas.r(1.0), y + canvas.r(1.0)])?;
+            }
             x = next;
         }
         y += height;
@@ -138,7 +160,8 @@ fn tab(
             MenuAction::SettingsFilter(SettingsFilter::Favorites) => Icon::StarFilled,
             _ => Icon::Reload,
         };
-        icons::draw_centred(canvas, icon, b, TEXT)?;
+        let square = canvas.r(4.8).min(b[2] - b[0]);
+        icons::draw_centred(canvas, icon, [b[0], b[1], b[0] + square, b[3]], TEXT)?;
     } else {
         let width = b[2] - b[0] - canvas.r(0.8);
         if canvas.measure(label, BODY)? <= width {

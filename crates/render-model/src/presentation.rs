@@ -164,11 +164,13 @@ const fn preference_order(intent: PresentationIntent) -> &'static [PresentModeKi
     }
 }
 
-/// The mode to request before the surface is probed; player-facing intents start on FIFO.
+/// On Windows the first surface can already request Immediate with a FIFO fallback.
+/// Avoid a second swap chain when the probe confirms the low-latency choice.
 #[must_use]
 pub const fn initial_present_mode(intent: PresentationIntent) -> PresentModeKind {
     match intent {
-        PresentationIntent::Unpaced => PresentModeKind::Immediate,
+        PresentationIntent::Unpaced => preference_order(intent)[0],
+        PresentationIntent::LowLatency if cfg!(windows) => preference_order(intent)[0],
         PresentationIntent::Synchronized
         | PresentationIntent::LowLatency
         | PresentationIntent::TearFree => PresentModeKind::Fifo,
@@ -263,6 +265,36 @@ pub fn configured_present_mode(
         .copied()
         .find(|mode| supported.contains(*mode))
         .unwrap_or(PresentModeKind::Fifo)
+}
+
+/// How a Metal layer presents.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MetalPresentation {
+    pub mode: PresentModeKind,
+    /// Whether rendering continues without waiting for a drawable.
+    pub asynchronous: bool,
+}
+
+impl MetalPresentation {
+    /// Mailbox and FIFO both set `display_sync`, so the configured mode tells them apart. wgpu
+    /// advertises Mailbox only while it presents asynchronously, which then covers Immediate too.
+    #[must_use]
+    pub fn observe(
+        requested: PresentModeKind,
+        supported: SurfacePresentModes,
+        display_sync: bool,
+    ) -> Self {
+        let mode = match configured_present_mode(requested, supported) {
+            _ if !display_sync => PresentModeKind::Immediate,
+            PresentModeKind::Mailbox => PresentModeKind::Mailbox,
+            _ => PresentModeKind::Fifo,
+        };
+        Self {
+            mode,
+            asynchronous: mode != PresentModeKind::Fifo
+                && supported.contains(PresentModeKind::Mailbox),
+        }
+    }
 }
 
 #[cfg(test)]

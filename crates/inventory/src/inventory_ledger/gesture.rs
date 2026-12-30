@@ -461,15 +461,17 @@ impl PlayerInventoryLedger {
             .ok_or(InventoryGestureError::InvalidRequest)
     }
 
-    /// Submits a request that also carries anvil text for its filter index.
+    /// Submits a request that also carries screen text for its filter index.
     pub(super) fn submit_filtered(
         &mut self,
         submission: Submission,
         filter_strings: Vec<String>,
+        filter_origin: protocol::FilterTextOrigin,
     ) -> Result<i32, InventoryGestureError> {
         let request_id = self.submit(submission)?;
         if let Some(pending) = self.queue.back_mut() {
             pending.filter_strings = filter_strings;
+            pending.filter_origin = filter_origin;
         }
         Ok(request_id)
     }
@@ -495,6 +497,7 @@ impl PlayerInventoryLedger {
             request_id,
             actions: submission.actions,
             filter_strings: Vec::new(),
+            filter_origin: protocol::FilterTextOrigin::AnvilText,
             groups: submission.groups,
             state: InventoryPendingState::AwaitingTransport,
             unsent: Default::default(),

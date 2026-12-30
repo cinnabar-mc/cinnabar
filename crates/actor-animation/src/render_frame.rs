@@ -459,6 +459,12 @@ impl<'a> ActorRenderFrame<'a> {
         layers
     }
 
+    /// Borrows a completed body sample without evaluating it or reserving more frame budget.
+    #[must_use]
+    pub fn sampled_layers(&self, runtime_id: u64) -> Option<&SharedRenderLayers<'a>> {
+        self.sampled_layers.get(&runtime_id)?.as_ref()
+    }
+
     /// Samples the native body and its persona skeletons once under the same frame budget; every
     /// caller shares that sample.
     pub fn layers_with_skin(&mut self, runtime_id: u64) -> Option<SharedRenderLayers<'a>> {
@@ -496,6 +502,8 @@ pub(crate) struct FrameSamplingCache {
     compositions: composition::Compositions,
     mask: Vec<[u8; 3]>,
     mapped: Vec<tick::WeightedClip>,
+    /// Whether completed layers read live frame inputs, indexed by idle or moving.
+    layer_dependencies: [Option<bool>; 2],
     retained: Option<retained::Sample>,
     visibility: Option<visibility::Plan>,
     /// Survives ticks, so a held actor still wakes when its state changes.
@@ -505,6 +513,7 @@ pub(crate) struct FrameSamplingCache {
 impl FrameSamplingCache {
     /// A tick replaces frozen inputs while preserving storage and immutable expression plans.
     fn rebase(&mut self, sampling: Option<&motion_sampling::MotionSampling>) {
+        self.layer_dependencies = [None; 2];
         self.variables.rebase();
         self.current.rebase();
         self.previous.rebase();

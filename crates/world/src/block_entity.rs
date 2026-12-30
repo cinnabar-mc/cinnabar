@@ -12,6 +12,7 @@ mod cell_overlays;
 mod nbt_tree;
 mod piston_motion;
 mod shape_actor;
+mod shulker_lid;
 pub use cell_overlays::{
     CELL_OVERLAYS_BLOCK_ENTITY_ID, CellOverlay, CellOverlays, OverlayItem, OverlayLook,
     ResolvedCellOverlays,
@@ -19,6 +20,7 @@ pub use cell_overlays::{
 pub use nbt_tree::{NbtCompound, NbtValue};
 pub use piston_motion::{PistonMotion, PistonStep};
 pub use shape_actor::ShapeActor;
+pub use shulker_lid::ShulkerLid;
 
 /// Maximum encoded size retained for one block entity.
 pub const MAX_BLOCK_ENTITY_NBT_BYTES: usize = 1024 * 1024;

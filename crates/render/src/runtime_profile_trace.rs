@@ -22,8 +22,15 @@ pub(crate) fn install_surface_trace(app: &mut bevy::app::SubApp) {
         render_scene::begin_stage_span::<SURFACE>,
         render_scene::end_stage_span::<SURFACE>,
     );
+    // Gameplay can still attribute slow frames with aggregate profiling disabled.
+    if app
+        .world()
+        .get_resource::<RuntimeStageProfiler>()
+        .is_some_and(RuntimeStageProfiler::active)
+    {
+        app.init_resource::<render_scene::RuntimeStageSpans>();
+    }
     app.add_systems(bevy::render::ExtractSchedule, extract_frame_identity)
-        .init_resource::<render_scene::RuntimeStageSpans>()
         .init_resource::<FrameTailStart>()
         // Spans all render-world work; the acquisition wait is subtracted at the end.
         .add_systems(
@@ -187,7 +194,14 @@ fn open_frame_tail(
     tail: Option<Res<RenderFrameTail>>,
     on_render_thread: Option<Res<FrameTailOnRenderThread>>,
     start: Res<FrameTailStart>,
+    profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
+    if !profiler
+        .as_deref()
+        .is_some_and(RuntimeStageProfiler::active)
+    {
+        return;
+    }
     if let Some(tail) = tail.filter(|_| on_render_thread.is_some()) {
         let start = Arc::clone(&start.0);
         tail.defer(move || {
@@ -203,8 +217,10 @@ fn close_frame_tail(
     start: Res<FrameTailStart>,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
-    let (Some(tail), Some(profiler)) = (tail.filter(|_| on_render_thread.is_some()), profiler)
-    else {
+    let (Some(tail), Some(profiler)) = (
+        tail.filter(|_| on_render_thread.is_some()),
+        profiler.filter(|profiler| profiler.active()),
+    ) else {
         return;
     };
     let (start, profiler) = (Arc::clone(&start.0), profiler.clone());
@@ -384,15 +400,93 @@ fn after_poll(
 /// Carries the input identity into the render world before its queued commands run.
 fn extract_frame_identity(
     mut commands: bevy::prelude::Commands,
-    profiler: bevy::render::Extract<bevy::prelude::Res<render_scene::RuntimeStageProfiler>>,
+    profiler: bevy::render::Extract<Option<Res<RuntimeStageProfiler>>>,
+    current: Option<ResMut<RuntimeStageProfiler>>,
 ) {
-    commands.insert_resource(profiler.for_frame());
+    let Some(profiler) = profiler.as_ref() else {
+        return;
+    };
+    if let Some(mut current) = current {
+        current.extract_frame_from(profiler);
+    } else {
+        commands.insert_resource(profiler.for_frame());
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use render_scene::{RuntimeStage, RuntimeStageProfiler, RuntimeStageSpans};
     use std::time::Duration;
+
+    #[test]
+    fn extraction_refreshes_the_identity_before_deferred_commands() {
+        use bevy::{
+            prelude::*,
+            render::{ExtractSchedule, MainWorld},
+        };
+        let mut world = World::new();
+        let mut main = MainWorld::default();
+        let profiler = RuntimeStageProfiler::new(true);
+        main.insert_resource(profiler.clone());
+        world.insert_resource(main);
+        let mut schedule = Schedule::new(ExtractSchedule);
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        schedule.set_apply_final_deferred(false);
+        schedule.add_systems(super::extract_frame_identity);
+        schedule.run(&mut world);
+        assert!(!world.contains_resource::<RuntimeStageProfiler>());
+        schedule.apply_deferred(&mut world);
+        profiler.begin_frame(true, false);
+        schedule.run(&mut world);
+        profiler.begin_frame(true, false);
+        assert_eq!(world.resource::<RuntimeStageProfiler>().frame_id(), 1);
+        schedule.apply_deferred(&mut world);
+        assert_eq!(world.resource::<RuntimeStageProfiler>().frame_id(), 1);
+
+        world
+            .resource_mut::<MainWorld>()
+            .insert_resource(RuntimeStageProfiler::default());
+        schedule.run(&mut world);
+        let refreshed = world.resource::<RuntimeStageProfiler>();
+        assert!(!refreshed.enabled());
+        assert_eq!(refreshed.frame_id(), 0);
+    }
+
+    #[test]
+    fn absent_and_disabled_profilers_defer_no_tail_markers() {
+        use bevy::{
+            prelude::*,
+            render::{
+                Render,
+                renderer::{FrameTailOnRenderThread, RenderFrameTail},
+            },
+        };
+        for (profiler, expected_refs) in [
+            (None, 1),
+            (Some(RuntimeStageProfiler::default()), 1),
+            // Gameplay keeps a rolling slow-frame recorder even with aggregate profiling off.
+            (Some(RuntimeStageProfiler::for_gameplay(false, None)), 3),
+        ] {
+            let mut app = App::new();
+            app.add_schedule(Render::base_schedule())
+                .init_resource::<RenderFrameTail>()
+                .insert_resource(FrameTailOnRenderThread);
+            let recording = profiler.as_ref().is_some_and(RuntimeStageProfiler::active);
+            if let Some(profiler) = profiler {
+                app.insert_resource(profiler);
+            }
+            super::install_surface_trace(app.main_mut());
+            assert_eq!(
+                app.world().contains_resource::<RuntimeStageSpans>(),
+                recording
+            );
+            app.world_mut().run_schedule(Render);
+            let start = app.world().resource::<super::FrameTailStart>();
+            assert_eq!(std::sync::Arc::strong_count(&start.0), expected_refs);
+            app.world().resource::<RenderFrameTail>().run();
+            assert!(start.0.lock().unwrap().is_none());
+        }
+    }
 
     /// The render-frame span is open from asset preparation through rendering, closed by Cleanup.
     #[test]

@@ -283,6 +283,52 @@ fn combat_life_grant_and_length_refusals_do_not_trap() {
     }
 }
 
+/// A kind grant alone does not make the renderer collect poses. A trap removes demand.
+#[test]
+fn actor_bones_require_the_exact_import_and_an_active_granted_guest() {
+    let directory = tempfile::tempdir().unwrap();
+    let load = |template, frame, players| {
+        let source = source_from(template, "", frame);
+        ModHost::load_snapshot_with_grants(
+            &directory.path().join("bones.wat"),
+            source.as_bytes(),
+            ModGrants {
+                players,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    assert!(!load(include_str!("actor_lives.wat"), "", true).reads_actor_bones(true));
+    let template = include_str!("actor_bones.wat");
+    assert!(!load(template, "", false).reads_actor_bones(true));
+    let mut host = load(template, "i32.const 512 i64.const 9 i64.store
+      i32.const 512 i32.const 1 i32.const 0 i32.const 0 i32.const 256 call $read
+      i32.const 256 i32.load8_u if unreachable end
+      i32.const 260 i32.load i32.load8_u i32.eqz if unreachable end
+      i32.const 260 i32.load i32.load offset=4 f64.load offset=24 f64.const 9.125 f64.ne if unreachable end", true);
+    assert!(host.reads_actor_bones(true));
+    assert!(!host.reads_actor_bones(false));
+    use crate::module_observations::{BodyPose, BonePose, ModuleObservations};
+    let body = BodyPose {
+        player: true,
+        bones: vec![BonePose {
+            name: "Joint".into(),
+            parent: None,
+            pivot: [9.125, 0., 0.],
+            axes: [[0.; 3]; 3],
+        }],
+    };
+    host.observe_modules(ModuleObservations {
+        actor_bones: Some(std::collections::HashMap::from([(9, body)]).into()),
+        ..Default::default()
+    })
+    .unwrap();
+    host.frame(false).unwrap();
+    assert!(host.frame(false).is_err());
+    assert!(!host.reads_actor_bones(true));
+}
+
 /// Polling an unchanged record copies its rows into the guest without host allocations, however
 /// often the guest reads it and however many rows it holds.
 #[test]

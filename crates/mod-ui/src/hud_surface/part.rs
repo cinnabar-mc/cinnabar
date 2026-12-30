@@ -461,10 +461,9 @@ mod tests {
         assert_eq!(part.screen.passes, 1);
         assert_eq!(part.paints, 1);
         // Texture invalidation keeps the layout. Only the screen should own its draw nodes.
-        let laid = part.laid.unwrap();
         part.screen.invalidate_textures();
-        assert!(laid.upgrade().is_some());
-        drop(part.screen);
-        assert!(laid.upgrade().is_none());
+        assert!(part.laid.as_ref().unwrap().upgrade().is_some());
+        part.screen = CachedScreen::default();
+        assert!(part.laid.unwrap().upgrade().is_none());
     }
 }

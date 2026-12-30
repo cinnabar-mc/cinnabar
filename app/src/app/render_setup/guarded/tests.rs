@@ -654,7 +654,7 @@ fn fallback_notice_waits_for_a_visible_menu_and_opens_once() {
         .view();
     assert_eq!(view.dialog, Some(launcher::menu::MenuDialog::Notice));
     assert_eq!(view.message.as_deref(), Some(message.as_str()));
-    for expected in ["DX12", "Vulkan", "device rejected"] {
+    for expected in ["DirectX 12", "Vulkan", "device rejected"] {
         assert!(message.contains(expected), "{message}");
     }
 }

@@ -15,7 +15,32 @@ use std::collections::BTreeMap;
 /// The item each unanswered request names, by the request's sequence. It is captured on arrival,
 /// so inventory events that overtake a waiting reply cannot change it.
 #[derive(Debug, Default)]
-pub struct RequestedItems(BTreeMap<u64, (TransactionRequestEvent, FrozenMiningSelection)>);
+pub struct RequestedItems(BTreeMap<u64, (TransactionRequestEvent, RequestedItem)>);
+
+/// The stacks a request found in each hand. Only a release can name the off hand.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequestedItem {
+    pub main: FrozenMiningSelection,
+    pub offhand: Option<FrozenMiningSelection>,
+}
+
+impl RequestedItem {
+    pub fn in_hand(&self, hand: ItemUseHand) -> Option<&FrozenMiningSelection> {
+        match hand {
+            ItemUseHand::Mainhand => Some(&self.main),
+            ItemUseHand::Offhand => self.offhand.as_ref(),
+        }
+    }
+}
+
+impl From<FrozenMiningSelection> for RequestedItem {
+    fn from(main: FrozenMiningSelection) -> Self {
+        Self {
+            main,
+            offhand: None,
+        }
+    }
+}
 
 impl RequestedItems {
     /// Captures the item `request` names from a `player` with every earlier inventory event applied.
@@ -30,18 +55,22 @@ impl RequestedItems {
             | TransactionRequestEvent::UseItemAsAttack { slot, .. } => Some(slot),
             TransactionRequestEvent::Actor { .. } | TransactionRequestEvent::ReleaseItem => None,
         };
-        if let Some(item) = held_selection(player, slot) {
-            self.0.insert(sequence, (request, item));
+        if let Some(main) = held_selection(player, slot) {
+            let offhand = (request == TransactionRequestEvent::ReleaseItem)
+                .then(|| crate::item_use::selection::confirmed_offhand(player, main.slot))
+                .flatten();
+            self.0
+                .insert(sequence, (request, RequestedItem { main, offhand }));
         }
     }
 
     /// Takes the item captured for the request at `sequence`.
-    pub fn take(&mut self, sequence: u64) -> Option<FrozenMiningSelection> {
+    pub fn take(&mut self, sequence: u64) -> Option<RequestedItem> {
         self.0.remove(&sequence).map(|(_, item)| item)
     }
 
     /// The releases still waiting for their turn, with the item each one names.
-    pub fn releases(&self) -> impl Iterator<Item = (u64, &FrozenMiningSelection)> {
+    pub fn releases(&self) -> impl Iterator<Item = (u64, &RequestedItem)> {
         self.0
             .iter()
             .filter(|(_, (request, _))| *request == TransactionRequestEvent::ReleaseItem)
@@ -74,7 +103,7 @@ impl RequestedItems {
 /// Local state a reply reads, and the use and cooldown its action changes.
 pub struct ReplyContext<'a> {
     pub sequence: u64,
-    pub held: FrozenMiningSelection,
+    pub held: RequestedItem,
     /// `None` while movement has no position to report.
     pub player_position: Option<[f32; 3]>,
     /// The last completed tick, which item cooldowns run on.
@@ -93,7 +122,7 @@ pub fn transaction_reply(
 ) -> Option<Packet> {
     let ReplyContext {
         sequence,
-        held: selection,
+        held: requested,
         player_position,
         tick,
         world,
@@ -101,16 +130,17 @@ pub fn transaction_reply(
         mut item_use,
         melee,
     } = context;
-    if request == TransactionRequestEvent::ReleaseItem
-        && !item_use
+    let hand = if request == TransactionRequestEvent::ReleaseItem {
+        item_use
             .as_deref_mut()?
-            .settle_server_release(sequence, physics)
-    {
-        return None;
-    }
+            .settle_server_release(sequence, physics)?
+    } else {
+        ItemUseHand::Mainhand
+    };
+    let selection = requested.in_hand(hand)?;
     let player_position = player_position?;
     let held = HeldItemRequest {
-        hand: ItemUseHand::Mainhand,
+        hand,
         selected_slot: selection.slot,
         selected_item: selection.item.clone(),
         player_position,

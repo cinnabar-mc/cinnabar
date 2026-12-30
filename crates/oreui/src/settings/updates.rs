@@ -3,14 +3,16 @@
 use super::{Content, services};
 use launcher::menu::{
     MenuAction,
-    settings_options::{SettingId, layout::SettingPanel},
+    settings_options::{SettingId, SettingsGroup, layout::SettingPanel},
+    settings_sections::SettingSection,
     updates::{Action, Ready, Status, build_title, installed_version},
 };
 use ui_engine::engine::screen::PaintError;
 
 /// Groups app update controls and independently available mod update preferences.
 pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
-    content.heading("Updates", "")?;
+    let group = SettingsGroup::Section(SettingSection::Updates);
+    content.counted_heading("Updates", "", content.view.modified_in(group))?;
     app(content)?;
     content.heading("Mods", "")?;
     for option in SettingPanel::ModUpdates.options() {

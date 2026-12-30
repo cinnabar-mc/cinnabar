@@ -81,9 +81,7 @@ pub(super) struct ControllerFrame {
     pub jump_repeated: bool,
     pub ride_delta: Option<[f32; 3]>,
     pub actor_position: Option<super::actor_move::ActorPositionUpdate>,
-    /// A server ground flag adopted after `actor_position` and before this tick.
-    pub server_ground: Option<bool>,
-    /// The Normal-mode `MovePlayer` ease this tick started with, which replay steps again.
+    /// The ease toward a server move this tick started with.
     pub movement_lerp: Option<super::movement_lerp::MovementLerp>,
     /// Native height used by this tick's interpolation and completed sample.
     pub network_height: Option<super::movement_lerp::NetworkHeight>,
@@ -122,8 +120,7 @@ impl ControllerFrame {
         self.eye_offset = *eye;
     }
 
-    /// Repeats the placement and ground flag the server wrote to the live player before this
-    /// tick.
+    /// Repeats the placement a dismount made before this tick.
     pub(super) fn apply_live_writes(
         &self,
         state: &mut PlayerState,
@@ -133,13 +130,11 @@ impl ControllerFrame {
             position.apply(state);
             *height = Some(position.height);
         }
-        if let Some(on_ground) = self.server_ground {
-            state.on_ground = on_ground;
-        }
     }
 
     /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state,
-    /// stepping the ease this frame retained or, without one, `movement_lerp`. `body` holds the
+    /// stepping the ease this frame retained or, without one, `movement_lerp`, the one the
+    /// ticks before it left. `body` holds the
     /// size the body starts the tick with. A tick without terrain keeps its input, apart from
     /// the replayed sprint flag, and steps nothing.
     pub(super) fn prepare(
@@ -169,11 +164,14 @@ impl ControllerFrame {
             self.record_entry(state, modes, input);
             return Ok(());
         }
-        let lerp = self.movement_lerp.or(*movement_lerp);
-        input.eased = lerp.is_some_and(|lerp| lerp.moves());
-        if let Some(lerp) = lerp {
-            *movement_lerp = lerp.step(state, &mut self.network_height);
-        }
+        let lerp = self
+            .movement_lerp
+            .filter(super::movement_lerp::MovementLerp::is_retained)
+            .or(*movement_lerp);
+        self.movement_lerp = lerp;
+        input.eased_from = lerp.filter(|lerp| lerp.moves()).map(|_| state.position);
+        *movement_lerp = lerp.and_then(|lerp| lerp.step(state, &mut self.network_height));
+        input.eased = movement_lerp.is_some();
         input.no_clip = self.intent.no_clip;
         let previous_sprinting = input.sprinting;
         self.grounded_before_tick = state.on_ground;

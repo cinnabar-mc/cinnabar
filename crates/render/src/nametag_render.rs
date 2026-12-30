@@ -191,6 +191,8 @@ struct NametagGpu {
     atlas_texture: bevy::render::render_resource::Texture,
     sampler: Sampler,
     atlas: Arc<[NametagAtlasRect]>,
+    /// Shares the last admitted publication for byte-exact comparisons without a record copy.
+    uploaded: Option<NametagSceneResource>,
     batches: Vec<NametagBatch>,
     total: u32,
     bind_group: Option<BindGroup>,
@@ -236,6 +238,7 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         atlas_texture,
         sampler,
         atlas: Arc::from([]),
+        uploaded: None,
         batches: Vec::new(),
         total: 0,
         bind_group: None,
@@ -243,8 +246,8 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
     });
 }
 
-/// Uploads records and batches only when the extracted scene was reassigned, the GPU
-/// resources were (re)created, or the queue changed; the atlas uploads its changed cells.
+/// Label priorities and atlas edits can republish identical records. Compare only the GPU
+/// prefix and keep cell updates independent of the record upload.
 fn prepare_nametags(
     scene: Res<NametagSceneResource>,
     uploads: crate::upload_staging::FrameUploads,
@@ -252,17 +255,25 @@ fn prepare_nametags(
 ) {
     #[cfg(feature = "tracy")]
     let _zone = bevy::log::info_span!("nametag.upload").entered();
-    if scene.is_changed() || gpu.is_added() || uploads.queue.is_changed() {
+    let reset = gpu.is_added() || uploads.queue.is_changed();
+    if scene.is_changed() || reset {
         let total = scene.records.len().min(MAX_NAMETAG_RECORDS);
-        gpu.total = total as u32;
-        record_batches(&scene.records[..total], &mut gpu.batches);
-        if total > 0 {
-            uploads.write(
-                &gpu.record_buffer,
-                0,
-                bytemuck::cast_slice::<NametagRecord, u8>(&scene.records[..total]),
-            );
+        let records = &scene.records[..total];
+        let bytes = bytemuck::cast_slice::<NametagRecord, u8>(records);
+        if reset
+            || gpu
+                .uploaded
+                .as_ref()
+                .is_none_or(|old| bytemuck::cast_slice::<NametagRecord, u8>(&old.records) != bytes)
+        {
+            gpu.total = total as u32;
+            record_batches(records, &mut gpu.batches);
+            if total > 0 {
+                uploads.write(&gpu.record_buffer, 0, bytes);
+            }
         }
+        gpu.uploaded = (total != 0 && scene.records.len() == total)
+            .then(|| NametagSceneResource::clone(&scene));
     }
     if Arc::ptr_eq(&scene.atlas, &gpu.atlas) {
         return;
@@ -488,7 +499,7 @@ fn queue_nametags(
     if gpu.total == 0 {
         return;
     }
-    let functions = draw_functions.read();
+    let draw_function = draw_functions.read().id::<DrawNametags>();
     // Preserve complete back-to-front labels and their individual passes after world alpha.
     // At this magnitude one float ULP is 64; 128 avoids losing the batch ordering.
     for (view_entity, main_entity, view, extracted_camera, msaa, pack) in &views {
@@ -496,24 +507,29 @@ fn queue_nametags(
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
+        let format = if overlay {
+            render_scene::SCENE_COLOR_FORMAT
+        } else {
+            view.target_format
+        };
+        let gamma_blend =
+            overlay || crate::chunk::transparent::gamma_pass::admitted(extracted_camera.hdr, *msaa);
+        let mut ids = [None; NametagDepth::ALL.len()];
         for (index, batch) in gpu.batches.iter().enumerate() {
-            let Ok(pipeline_id) = pipeline.variants.specialize(
-                &pipeline_cache,
-                NametagPipelineKey {
-                    msaa: *msaa,
-                    format: if overlay {
-                        render_scene::SCENE_COLOR_FORMAT
-                    } else {
-                        view.target_format
-                    },
-                    gamma_blend: overlay
-                        || crate::chunk::transparent::gamma_pass::admitted(
-                            extracted_camera.hdr,
-                            *msaa,
-                        ),
-                    depth: batch.depth,
-                },
-            ) else {
+            let Some(pipeline_id) = *ids[batch.depth as usize].get_or_insert_with(|| {
+                pipeline
+                    .variants
+                    .specialize(
+                        &pipeline_cache,
+                        NametagPipelineKey {
+                            msaa: *msaa,
+                            format,
+                            gamma_blend,
+                            depth: batch.depth,
+                        },
+                    )
+                    .ok()
+            }) else {
                 continue;
             };
             crate::transparent_phase::add(
@@ -523,7 +539,7 @@ fn queue_nametags(
                         bevy::core_pipeline::core_3d::TransparentSortingInfo3d::AlwaysOnTop,
                     entity: (view_entity, *main_entity),
                     pipeline: pipeline_id,
-                    draw_function: functions.id::<DrawNametags>(),
+                    draw_function,
                     distance: 1.0e9 + index as f32 * 128.0,
                     // One phase entry per material batch; its records live in NametagGpu.
                     batch_range: phase_batch_range(index),

@@ -494,12 +494,13 @@ mod tests {
             }
         }
         for (index, layer) in layers.iter().enumerate() {
+            use crate::ui_runtime::presentation::frame_clock::FrameClock;
             let icon = runtime.menu_artwork_icon(&layer.key).unwrap();
-            let first = layer.frame(icon, 0.0);
-            let later = layer.frame(icon, 0.15);
+            let first = layer.frame(icon, &FrameClock::new(0));
+            let later = layer.frame(icon, &FrameClock::new(150));
             let second = if index == 0 {
                 assert_eq!(first, later);
-                layer.frame(icon, 3.9)
+                layer.frame(icon, &FrameClock::new(3_900))
             } else {
                 later
             };
@@ -510,6 +511,21 @@ mod tests {
                 page.pixels()[(y * page.dimensions()[0] as usize + x) * 4]
             };
             assert_eq!((sample(first), sample(second)), (20, 70));
+            let mut clock = FrameClock::new(0);
+            let mut shown = layer.frame(icon, &clock);
+            for ms in 1..=8_000 {
+                let expected = layer.frame(icon, &FrameClock::new(ms));
+                assert_eq!(
+                    clock.holds_at(ms),
+                    shown == expected,
+                    "layer {index}, {ms} ms"
+                );
+                if expected != shown {
+                    clock.restart(ms);
+                    shown = layer.frame(icon, &clock);
+                    assert!(clock.holds_at(ms));
+                }
+            }
         }
         select(&mut runtime, &plain);
         assert!(runtime.preview.menu_preview_model.layers.is_empty());

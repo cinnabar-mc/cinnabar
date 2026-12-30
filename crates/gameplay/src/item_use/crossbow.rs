@@ -5,7 +5,7 @@
 //! and removes that compound. Keeping just that state here avoids inventing
 //! inventory identities or outgoing NBT.
 
-use protocol::{NetworkItemStack, VerifiedNetworkItemStack};
+use protocol::{ItemUseHand, NetworkItemStack, VerifiedNetworkItemStack};
 
 use super::{AirUse, Needs, UseFrame};
 use crate::mining::FrozenMiningSelection;
@@ -20,7 +20,16 @@ struct Prediction {
 
 #[derive(Debug, Default, Clone)]
 pub(super) struct CrossbowPredictions {
-    slots: [Option<Prediction>; protocol::HOTBAR_SLOT_COUNT as usize],
+    /// The hotbar slots, then the off-hand.
+    slots: [Option<Prediction>; protocol::HOTBAR_SLOT_COUNT as usize + 1],
+}
+
+/// Off-hand selections carry the selected hotbar index, so the hand decides the entry.
+fn entry(hand: ItemUseHand, slot: u8) -> Option<usize> {
+    match hand {
+        ItemUseHand::Mainhand => (slot < protocol::HOTBAR_SLOT_COUNT).then_some(usize::from(slot)),
+        ItemUseHand::Offhand => Some(usize::from(protocol::HOTBAR_SLOT_COUNT)),
+    }
 }
 
 impl CrossbowPredictions {
@@ -30,14 +39,13 @@ impl CrossbowPredictions {
 
     pub(super) fn predict(
         &mut self,
+        hand: ItemUseHand,
         selection: &FrozenMiningSelection,
         revision: Option<u64>,
         projectile: Option<assets::item_use::ItemProjectileRole>,
     ) {
-        if let (Some(slot), Some(revision)) =
-            (self.slots.get_mut(usize::from(selection.slot)), revision)
-        {
-            *slot = Some(Prediction {
+        if let (Some(entry), Some(revision)) = (entry(hand, selection.slot), revision) {
+            self.slots[entry] = Some(Prediction {
                 item: selection.item.clone(),
                 revision,
                 projectile,
@@ -48,30 +56,35 @@ impl CrossbowPredictions {
     /// Looks up the prediction without borrowing application inventory adapters.
     pub(super) fn projectile_for_stack(
         &self,
+        hand: ItemUseHand,
         slot: u8,
         revision: u64,
         stack: &NetworkItemStack,
     ) -> Option<Option<assets::item_use::ItemProjectileRole>> {
-        self.projectile(slot, revision, |item| matches_stack(item, stack))
+        self.projectile(hand, slot, revision, |item| matches_stack(item, stack))
     }
 
     fn projectile(
         &self,
+        hand: ItemUseHand,
         slot: u8,
         revision: u64,
         matches: impl FnOnce(&VerifiedNetworkItemStack) -> bool,
     ) -> Option<Option<assets::item_use::ItemProjectileRole>> {
-        let prediction = self.slots.get(usize::from(slot))?.as_ref()?;
+        let prediction = self.slots[entry(hand, slot)?].as_ref()?;
         (prediction.revision == revision && matches(&prediction.item))
             .then_some(prediction.projectile)
     }
 
     pub(super) fn verified_projectile(
         &self,
+        hand: ItemUseHand,
         selection: &FrozenMiningSelection,
         revision: Option<u64>,
     ) -> Option<Option<assets::item_use::ItemProjectileRole>> {
-        self.projectile(selection.slot, revision?, |item| item == &selection.item)
+        self.projectile(hand, selection.slot, revision?, |item| {
+            item == &selection.item
+        })
     }
 
     pub(super) fn air_use(&self, frame: &UseFrame) -> Option<AirUse> {
@@ -81,7 +94,9 @@ impl CrossbowPredictions {
         let Some(selection) = &frame.selection else {
             return frame.air_use;
         };
-        let Some(projectile) = self.verified_projectile(selection, frame.inventory_revision) else {
+        let Some(projectile) =
+            self.verified_projectile(frame.hand, selection, frame.inventory_revision)
+        else {
             return frame.air_use;
         };
         frame
@@ -119,7 +134,7 @@ impl super::ItemUseRuntime {
             return;
         };
         self.crossbows
-            .predict(selection, Some(revision), Some(projectile.role));
+            .predict(frame.hand, selection, Some(revision), Some(projectile.role));
         self.consume_ammunition(frame);
     }
 

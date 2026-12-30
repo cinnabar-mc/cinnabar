@@ -69,8 +69,9 @@ type helloMessage struct {
 }
 
 type proofMessage struct {
-	Type      string `json:"type"`
-	Signature string `json:"signature"`
+	Type         string `json:"type"`
+	Signature    string `json:"signature"`
+	ReleaseProof string `json:"release_proof,omitempty"`
 }
 
 type visibilityMessage struct {
@@ -117,6 +118,7 @@ type inbound struct {
 	Cinnabar      []string `json:"cinnabar"`
 	CinnabarUUIDs []string `json:"cinnabar_uuids"`
 	Contributors  []string `json:"contributors"`
+	Unverified    []string `json:"unverified"`
 	Channel       string   `json:"channel"`
 	Version       string   `json:"version"`
 	PublishedAt   string   `json:"published_at"`

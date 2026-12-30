@@ -1,6 +1,6 @@
 //! Translates one backend arrival stream without combining independently ordered readers.
 
-use std::{borrow::Cow, time::Duration};
+use std::time::Duration;
 
 use super::*;
 use bevy::{
@@ -18,6 +18,7 @@ pub(super) fn collect(
     messages: Option<&Messages<WindowEvent>>,
     cursor: &mut MessageCursor<WindowEvent>,
     wheel: &mut WheelSteps,
+    mut keys: Modifiers,
 ) -> Option<(DesktopEvents, bool)> {
     let messages = messages?;
     let window = inputs.window.0;
@@ -93,22 +94,17 @@ pub(super) fn collect(
             batch.push((event, platform_modifiers));
         }
     }
-    let mut keys = Cow::Borrowed(&*inputs.keys);
     for (event, _) in batch.iter().rev() {
         if let WindowEvent::KeyboardInput(event) = event {
-            change_key(
-                keys.to_mut(),
-                event.key_code,
-                event.state != ButtonState::Pressed,
-            );
+            keys.set(event.key_code, event.state != ButtonState::Pressed);
         }
     }
-    output.set_initial_modifiers(modifiers(&keys));
+    output.set_initial_modifiers(keys.chord());
     for (event, platform_modifiers) in batch {
         let button = match event {
             WindowEvent::KeyboardInput(event) => {
                 let pressed = event.state == ButtonState::Pressed;
-                change_key(keys.to_mut(), event.key_code, pressed);
+                keys.set(event.key_code, pressed);
                 keyboard_usage(event.key_code)
                     .map(|code| (PhysicalControl::KeyboardUsage(code), pressed))
             }
@@ -136,28 +132,55 @@ pub(super) fn collect(
             output.push(DesktopEvent::Button {
                 control,
                 pressed,
-                modifiers: platform_modifiers.unwrap_or_else(|| modifiers(&keys)),
+                modifiers: platform_modifiers.unwrap_or_else(|| keys.chord()),
             });
         }
     }
     Some((output, lost))
 }
 
-/// Updates physical keyboard state while reconstructing the batch's modifier timeline.
-fn change_key(keys: &mut ButtonInput<KeyCode>, key: KeyCode, pressed: bool) {
-    if pressed {
-        keys.press(key);
-    } else {
-        keys.release(key);
-    }
+/// Only eight held bits change an event's chord. Rewind them without cloning Bevy's key sets.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Modifiers {
+    shift: [bool; 2],
+    control: [bool; 2],
+    alt: [bool; 2],
+    super_key: [bool; 2],
 }
 
-/// Resolves both physical sides of each modifier from the event-time held state.
-fn modifiers(keys: &ButtonInput<KeyCode>) -> ModifierChord {
-    ModifierChord {
-        shift: keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight),
-        control: keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight),
-        alt: keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight),
-        super_key: keys.pressed(KeyCode::SuperLeft) || keys.pressed(KeyCode::SuperRight),
+impl Modifiers {
+    /// Takes a physical sample, including taps when the caller supplies just-pressed keys.
+    pub(super) fn from_keys<'a>(keys: impl Iterator<Item = &'a KeyCode>) -> Self {
+        let mut state = Self::default();
+        for key in keys {
+            state.set(*key, true);
+        }
+        state
+    }
+
+    /// Changes one physical side without releasing its still-held counterpart.
+    pub(super) fn set(&mut self, key: KeyCode, pressed: bool) {
+        let slot = match key {
+            KeyCode::ShiftLeft => &mut self.shift[0],
+            KeyCode::ShiftRight => &mut self.shift[1],
+            KeyCode::ControlLeft => &mut self.control[0],
+            KeyCode::ControlRight => &mut self.control[1],
+            KeyCode::AltLeft => &mut self.alt[0],
+            KeyCode::AltRight => &mut self.alt[1],
+            KeyCode::SuperLeft => &mut self.super_key[0],
+            KeyCode::SuperRight => &mut self.super_key[1],
+            _ => return,
+        };
+        *slot = pressed;
+    }
+
+    /// Combines the two sides only at the event or sample boundary.
+    pub(super) fn chord(&self) -> ModifierChord {
+        ModifierChord {
+            shift: self.shift.contains(&true),
+            control: self.control.contains(&true),
+            alt: self.alt.contains(&true),
+            super_key: self.super_key.contains(&true),
+        }
     }
 }

@@ -8,12 +8,18 @@
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+/// Seconds before a surface's own end at which the clock counts as on it, against rounding.
+const END_SLACK: f64 = 1e-6;
+
 /// One build's clock, in milliseconds.
 #[derive(Debug)]
 pub struct FrameClock {
     now: u64,
+    pub(super) hud_step_millis: u64,
     /// `now` in seconds; tests may set sub-millisecond times.
     now_seconds: f64,
+    /// Draw-only glyph changes can be patched while the other deadlines still hold.
+    pub(super) glyph_seed: Option<u64>,
     /// The frame repeats while the clock reads less than this; [`u64::MAX`] holds forever.
     /// Atomic only so the presentation stays `Sync`; one thread builds a frame.
     holds_until: AtomicU64,
@@ -26,7 +32,9 @@ impl Clone for FrameClock {
     fn clone(&self) -> Self {
         Self {
             now: self.now,
+            hud_step_millis: self.hud_step_millis,
             now_seconds: self.now_seconds,
+            glyph_seed: self.glyph_seed,
             holds_until: AtomicU64::new(self.holds_until.load(Relaxed)),
             #[cfg(debug_assertions)]
             changed_by: std::sync::Mutex::new(self.changed_by()),
@@ -40,23 +48,41 @@ impl Default for FrameClock {
     }
 }
 
+impl super::UiPresentationRuntime {
+    /// Changes only continuous motion deadlines. An unknown display retains the default cadence.
+    /// A known period rounds down, so every refresh of the display reaches a new sample.
+    pub fn set_hud_refresh(&mut self, refresh: Option<render_model::FrameRate>) -> bool {
+        let step = refresh.map_or(json_ui::Animator::HUD_STEP_MILLIS, |rate| {
+            (rate.period_nanos() / 1_000_000).clamp(1, 1_000 / 60)
+        });
+        if self.time.clock.hud_step_millis == step {
+            return false;
+        }
+        self.time.clock.hud_step_millis = step;
+        self.forget_built_frame();
+        true
+    }
+}
+
 impl FrameClock {
     /// A clock at `now_millis` that nothing has read yet.
     pub const fn new(now_millis: u64) -> Self {
         Self {
             now: now_millis,
+            hud_step_millis: json_ui::Animator::HUD_STEP_MILLIS,
             now_seconds: now_millis as f64 / 1_000.0,
+            glyph_seed: None,
             holds_until: AtomicU64::new(u64::MAX),
             #[cfg(debug_assertions)]
             changed_by: std::sync::Mutex::new(None),
         }
     }
 
-    /// Starts this clock over at `now_millis`, as [`Self::new`] would, keeping its allocations: a
-    /// clock restarted every build allocates nothing after the first.
+    /// Clears the previous build's deadlines while retaining the display cadence and allocations.
     pub fn restart(&mut self, now_millis: u64) {
         self.now = now_millis;
         self.now_seconds = now_millis as f64 / 1_000.0;
+        self.glyph_seed = None;
         *self.holds_until.get_mut() = u64::MAX;
         #[cfg(debug_assertions)]
         {
@@ -84,6 +110,32 @@ impl FrameClock {
     /// Menu motion and preview animation report their own bounds at publication.
     pub(super) fn menu_seconds(&self) -> f64 {
         self.now_seconds
+    }
+
+    /// Shared continuous HUD sample. Separate start, end and input deadlines still win.
+    #[track_caller]
+    pub(super) fn hud_millis(&self) -> u64 {
+        let sample = self.hud_sample(self.now);
+        self.holds_until(sample.saturating_add(self.hud_step_millis));
+        sample
+    }
+
+    /// Reads the exact build time for motion whose next sample is on the HUD grid.
+    #[track_caller]
+    pub(super) fn motion_millis(&self) -> u64 {
+        self.hud_millis();
+        self.now
+    }
+
+    /// The last continuous motion sample, without subscribing a settled surface to ticks.
+    pub(super) fn hud_sample(&self, now: u64) -> u64 {
+        now - now % self.hud_step_millis
+    }
+
+    /// Glyph rolls share slow displays' motion grid and keep their own ceiling otherwise.
+    pub(super) fn glyph_step(&self) -> u64 {
+        self.hud_step_millis
+            .max(super::frame::OBFUSCATION_STEP_MILLIS)
     }
 
     /// A clock at exactly `seconds`, for tests that step screens by fractions of a millisecond.
@@ -146,6 +198,11 @@ impl FrameClock {
     pub fn holds_until(&self, at: u64) {
         if at < self.holds_until.load(Relaxed) {
             self.holds_until.store(at, Relaxed);
+            tracing::trace!(
+                target: "ui_clock",
+                now = self.now, until = at, source = %std::panic::Location::caller(),
+                "earlier UI frame deadline"
+            );
             #[cfg(debug_assertions)]
             {
                 *self
@@ -196,6 +253,26 @@ pub struct EngineTime<'a> {
 }
 
 impl EngineTime<'_> {
+    /// The shared HUD sample, or the last of a surface's `ends` reached since it, so easing that
+    /// stops between samples settles on time.
+    pub(super) fn hud_seconds(&self, ends: impl Iterator<Item = f64>) -> f64 {
+        let reached = self.clock.now_seconds + END_SLACK;
+        let sample = self.clock.hud_sample(self.clock.now) as f64 / 1000.0;
+        ends.filter(|end| *end <= reached).fold(sample, f64::max)
+    }
+
+    /// Wakes an easing surface at the next HUD sample or the first of its `ends`. A settled
+    /// surface has none and waits for input.
+    #[track_caller]
+    pub(super) fn hud_transition(self, ends: impl Iterator<Item = f64>) {
+        self.reported.set(true);
+        if let Some(end) = ends.min_by(f64::total_cmp) {
+            self.clock.hud_millis();
+            self.clock
+                .holds_until(((end - END_SLACK) * 1_000.0).ceil() as u64);
+        }
+    }
+
     /// The paint's time in seconds.
     pub fn seconds(&self) -> f64 {
         self.clock.now_seconds
@@ -226,7 +303,8 @@ impl Drop for EngineTime<'_> {
 impl super::UiPresentationRuntime {
     /// Sets the clock screens paint at, for tests that drive screens without a build.
     pub fn set_menu_seconds(&mut self, seconds: f64) {
-        self.time.clock = FrameClock::at_seconds(seconds);
+        self.time.clock.restart((seconds * 1_000.0) as u64);
+        self.time.clock.now_seconds = seconds;
     }
 
     /// The clock screens paint at, in seconds.
@@ -285,6 +363,26 @@ mod tests {
         let clock = FrameClock::new(5);
         clock.engine().holds_until(None);
         assert!(!clock.holds_at(5));
+    }
+
+    /// An end between two samples is a deadline and then a sample of its own.
+    #[test]
+    fn easing_wakes_and_samples_at_an_end_between_hud_samples() {
+        let ends = [1.201, 1.3];
+        let clock = FrameClock::new(1_200);
+        let time = clock.engine();
+        assert_eq!(time.hud_seconds(ends.into_iter()), 1.2);
+        time.hud_transition(ends.into_iter());
+        assert!(clock.holds_at(1_200) && !clock.holds_at(1_201));
+        // The frame after the end may come late, but still before the next sample.
+        let clock = FrameClock::new(1_203);
+        let time = clock.engine();
+        assert_eq!(time.hud_seconds(ends.into_iter()), 1.201);
+        time.hud_transition(ends.into_iter().skip(1));
+        assert!(clock.holds_at(1_207) && !clock.holds_at(1_208));
+        let clock = FrameClock::new(1_203);
+        clock.engine().hud_transition(std::iter::empty());
+        assert!(clock.holds_at(u64::MAX - 1));
     }
 
     /// The frame that builds is the first whose own time in seconds reaches the paint's end.

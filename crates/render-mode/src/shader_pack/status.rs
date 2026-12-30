@@ -6,7 +6,9 @@ use std::path::Path;
 use bevy::prelude::*;
 use client_shell::ui_resources::UiRuntimeResource;
 use launcher::menu::shader_pack_status::PackLoad;
-use render_scene::shaderpack::{ShaderPackLoadProgress, ShaderPackRequest, ShaderPackStatus};
+use render_scene::shaderpack::{
+    ShaderPackFarTerrain, ShaderPackLoadProgress, ShaderPackRequest, ShaderPackStatus,
+};
 
 use super::super::{MenuRuntime, RenderModeConfig};
 
@@ -78,6 +80,7 @@ pub(in super::super) fn sync_shader_pack_status(
     status: Option<Res<ShaderPackStatus>>,
     progress: Option<Res<ShaderPackLoadProgress>>,
     warnings: Option<Res<render_scene::shaderpack::ShaderPackWarnings>>,
+    far_terrain: Option<Res<ShaderPackFarTerrain>>,
     menu: Option<ResMut<MenuRuntime>>,
     runtime: Option<ResMut<UiRuntimeResource>>,
     time: Res<Time<Real>>,
@@ -94,6 +97,7 @@ pub(in super::super) fn sync_shader_pack_status(
         *seen = Some(revision);
         return;
     }
+    menu.sync_pack_far_terrain(far_terrain.is_some_and(|drawn| drawn.0));
     let load = pack_load(&config, &status, progress.as_deref(), warnings.as_deref());
     if seen
         .replace(revision)

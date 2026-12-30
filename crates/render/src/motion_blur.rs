@@ -54,11 +54,20 @@ impl Plugin for CameraMotionBlurPlugin {
                 (
                     graph::sync_graph.in_set(RenderSystems::Prepare),
                     prepare::prepare_views
+                        .run_if(motion_blur_prepare_due)
                         .in_set(RenderSystems::PrepareBindGroups)
                         .after(crate::actor_render::bindings::prepare_actor_bind_group),
                 ),
             );
     }
+}
+
+/// Runs motion-blur view preparation only while enabled or retiring an existing blur view.
+fn motion_blur_prepare_due(
+    settings: Query<(), With<CameraMotionBlur>>,
+    views: Query<(), With<prepare::BlurView>>,
+) -> bool {
+    !settings.is_empty() || !views.is_empty()
 }
 
 /// All transparent passes use the same readiness decision, including stationary and reset frames.
@@ -92,8 +101,10 @@ pub(crate) fn applies(world: &World, entity: Entity) -> bool {
             .is_some()
 }
 
-type MainCameras<'w, 's> =
-    Query<'w, 's, (RenderEntity, Option<&'static CameraMotionBlur>), With<Camera3d>>;
+type MainCameras<'w, 's> = (
+    Query<'w, 's, (RenderEntity, &'static CameraMotionBlur), With<Camera3d>>,
+    Query<'w, 's, RenderEntity, (With<Camera3d>, Without<CameraMotionBlur>)>,
+);
 
 /// Camera entities are already synchronized; setting changes retain their scene and depth targets.
 fn extract_settings(
@@ -101,20 +112,19 @@ fn extract_settings(
     cameras: Extract<MainCameras>,
     mut settings: Query<&mut CameraMotionBlur>,
 ) {
-    for (entity, desired) in &cameras {
-        match (settings.get_mut(entity), desired) {
-            (Ok(mut current), Some(desired)) => {
-                if *current != *desired {
-                    *current = *desired;
-                }
-            }
-            (Ok(_), None) => {
+    let (enabled, disabled) = &*cameras;
+    if !settings.is_empty() {
+        for entity in disabled {
+            if settings.contains(entity) {
                 commands.entity(entity).remove::<CameraMotionBlur>();
             }
-            (Err(_), Some(desired)) => {
-                commands.entity(entity).insert(*desired);
-            }
-            (Err(_), None) => {}
+        }
+    }
+    for (entity, desired) in enabled {
+        if let Ok(mut current) = settings.get_mut(entity) {
+            current.set_if_neq(*desired);
+        } else {
+            commands.entity(entity).insert(*desired);
         }
     }
 }

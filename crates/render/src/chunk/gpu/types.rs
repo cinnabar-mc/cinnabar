@@ -25,6 +25,8 @@ pub(in crate::chunk) struct GpuChunkAllocation {
     /// Whether the transparent water blends the same in any face order and shares its
     /// sub-chunk with no transparent model; such water is drawn without a sort.
     pub(in crate::chunk) order_independent_liquid: bool,
+    /// Whether that water is one full, level, uniform surface, drawn as a single static sheet.
+    pub(in crate::chunk) eligible_water_sheet: bool,
     pub(in crate::chunk) metadata_index: u32,
 }
 

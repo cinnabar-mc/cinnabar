@@ -3,7 +3,7 @@
 
 use super::GpuTimestamps;
 use crate::{device_poll::FrameCompletion, input_pacing::InputPacer};
-use bevy::prelude::Res;
+use bevy::{prelude::Res, render::renderer::RenderAdapterInfo};
 use render_scene::gpu_times::ticks_to_duration;
 use std::{
     sync::atomic::Ordering,
@@ -145,9 +145,21 @@ fn feed(
     }
 }
 
+/// Only DX12 can anchor the GPU queue model to a CPU clock. When adapter metadata is
+/// unavailable, let the native clock probe decide.
+pub(crate) fn queue_clock_available(info: Option<&RenderAdapterInfo>) -> bool {
+    info.is_none_or(|info| info.backend == wgpu::Backend::Dx12)
+}
+
 /// Marks the frame queued right after its submission, which may run in the render frame tail.
-fn mark_submission(pacer: Option<Res<InputPacer>>, completion: FrameCompletion) {
-    if let Some(pacer) = pacer {
+fn mark_submission(
+    pacer: Option<Res<InputPacer>>,
+    info: Option<Res<RenderAdapterInfo>>,
+    completion: FrameCompletion,
+) {
+    if let Some(pacer) =
+        pacer.filter(|pacer| pacer.enabled() && queue_clock_available(info.as_deref()))
+    {
         let pacer = pacer.clone();
         completion.after_submit(move || {
             pacer.gpu_submitted();
@@ -177,6 +189,7 @@ pub(super) fn install(render_app: &mut bevy::app::SubApp) {
 fn feed_input_pacing(
     timestamps: Option<bevy::prelude::ResMut<GpuTimestamps>>,
     pacer: Option<Res<InputPacer>>,
+    info: Option<Res<RenderAdapterInfo>>,
     queue: Res<bevy::render::renderer::RenderQueue>,
     mut calibration: bevy::prelude::Local<ClockCalibration>,
 ) {
@@ -187,6 +200,9 @@ fn feed_input_pacing(
     // A replacement device counts from its own origin.
     if queue.is_changed() {
         *calibration = ClockCalibration::default();
+    }
+    if !pacer.enabled() || !queue_clock_available(info.as_deref()) {
+        return;
     }
     feed(
         &mut timestamps,

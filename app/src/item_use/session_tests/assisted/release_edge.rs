@@ -163,6 +163,7 @@ fn an_ordinary_riptide_edge_does_not_switch_to_a_later_assisted_target() {
         assisted: false,
     };
     assert!(runtime.observe_riptide_release(
+        protocol::ItemUseHand::Mainhand,
         edge.tick,
         edge.held,
         edge.riptide,

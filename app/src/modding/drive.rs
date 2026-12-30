@@ -17,6 +17,7 @@ pub(super) struct ModObservation<'w, 's> {
     presented_camera: Option<Res<'w, gameplay::PresentedCamera>>,
     frame_rate: Local<'s, presentation_facts::FrameRate>,
     snapshots: Local<'s, presentation_facts::Snapshots>,
+    bones: Option<ResMut<'w, actor_bones::Publication>>,
     module_observer: Local<'s, module_observations::ModuleObserver>,
     actor_observer: Local<'s, actor_details::ActorObserver>,
     terrain: Local<'s, terrain::TerrainSampling>,
@@ -66,6 +67,7 @@ pub(super) fn drive_mod(
         presented_camera,
         mut frame_rate,
         mut snapshots,
+        mut bones,
         mut module_observer,
         mut actor_observer,
         mut terrain,
@@ -296,7 +298,11 @@ pub(super) fn drive_mod(
             .hosts
             .set_invisible_effects(snapshots.invisible(&ui, &presentation));
     }
-    let mut actors = FrameActors::new(&mut actor_observer, gameplay.live_actors(&ui));
+    let mut actors = FrameActors::new(
+        &mut actor_observer,
+        gameplay.live_actors(&ui),
+        bones.as_deref_mut(),
+    );
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
             &mut extension,
@@ -321,12 +327,6 @@ pub(super) fn drive_mod(
         captured && !absorbed,
     );
     let chat_events = std::mem::take(&mut extension.chat_events);
-    let previous_cues = cues.as_ref().map_or_else(Vec::new, |feed| feed.0.clone());
-    let registrations: Vec<_> = extension
-        .metadata
-        .iter()
-        .map(|metadata| metadata.registration.clone())
-        .collect();
     let player_state = gameplay.player_state(readers.player, &player_runtime, &ui);
     extension.hosts.set_food_catalog(ui.food_catalog());
     let world_observation = gameplay.world_observation(&ui);
@@ -403,7 +403,7 @@ pub(super) fn drive_mod(
             pressed,
             controls: &controls,
             native_editing,
-            previous_cues: &previous_cues,
+            previous_cues: cues.as_ref().map_or(&[], |feed| feed.0.as_slice()),
             player_state: player_state.as_ref(),
             world_observation: world_observation.as_ref(),
             fps,
@@ -444,7 +444,7 @@ pub(super) fn drive_mod(
     let mut callback_failed = !callback_failures.is_empty();
     for (index, error) in callback_failures {
         if !extension.hosts.host(index).is_active()
-            && let Some(registered) = &registrations[index]
+            && let Some(registered) = &extension.metadata[index].registration
             && let Some(watcher) = watcher.as_ref()
         {
             watcher.quarantine(&registered.entry, error.clone());
@@ -536,7 +536,7 @@ pub(super) fn drive_mod(
     }
     if let Some((index, error)) = filter_error {
         callback_failed = true;
-        if let Some(registered) = &registrations[index]
+        if let Some(registered) = &extension.metadata[index].registration
             && let Some(watcher) = watcher.as_ref()
         {
             watcher.quarantine(&registered.entry, error.clone());

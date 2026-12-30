@@ -6,6 +6,9 @@ use launcher::install_layout::InstallLayout;
 
 use launcher::menu::settings_storage::*;
 
+#[cfg(windows)]
+#[path = "settings_storage_windows.rs"]
+mod windows;
 #[path = "settings_storage_worker.rs"]
 mod worker;
 pub use worker::StorageReader;
@@ -109,8 +112,15 @@ fn tree_bytes(path: &Path) -> io::Result<u64> {
     if !metadata.is_dir() {
         return Ok(metadata.len());
     }
+    #[cfg(windows)]
+    let mut sizes = windows::file_sizes(path);
     fs::read_dir(path)?.try_fold(0_u64, |total, entry| {
-        Ok(total.saturating_add(tree_bytes(&entry?.path())?))
+        let entry = entry?;
+        #[cfg(windows)]
+        if let Some(bytes) = sizes(&entry) {
+            return Ok(total.saturating_add(bytes));
+        }
+        Ok(total.saturating_add(tree_bytes(&entry.path())?))
     })
 }
 

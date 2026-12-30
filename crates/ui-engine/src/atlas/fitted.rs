@@ -116,7 +116,7 @@ impl FittedDecodes {
 
     /// Whether a finished decode or a retry waits for the next [`Self::collect`].
     pub(super) fn completion_waiting(&self) -> bool {
-        !self.receiver.is_empty() || self.retry.is_some()
+        self.pending.is_some() && (self.retry.is_some() || !self.receiver.is_empty())
     }
 
     /// Whether a submitted decode has not finished yet.
@@ -171,6 +171,7 @@ impl FittedDecodes {
 
     /// Retries a retained input and releases its reservation only on terminal consumption.
     pub(super) fn collect(&mut self) -> Option<Completed> {
+        self.pending.as_ref()?;
         if let Some(job) = self.retry.take() {
             self.submit(job, worker().map(super::jobs::Worker::sender));
         }

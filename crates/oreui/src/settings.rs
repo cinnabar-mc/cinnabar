@@ -1,24 +1,31 @@
 //! Settings use the OreUI registry's groups and native controls over the shared launcher state.
 
 mod account_icon;
+mod bar;
 mod button;
+mod callout;
 pub(super) mod controls;
+mod descriptions;
 mod gui_scale;
 mod labels;
 mod layout;
 mod localization;
 mod mods;
 mod navigation;
+mod notes;
 pub(super) mod picker;
 mod presets;
 mod renderer;
+mod reset;
 mod resources;
+mod restart;
 mod search;
 mod sections;
 mod services;
 mod shader_catalog;
 mod shader_options;
 mod sidebar;
+mod sliders;
 mod tools;
 mod updates;
 mod world;
@@ -38,7 +45,10 @@ use crate::images::CHEVRON_LEFT_IMAGE;
 use launcher::menu::settings_sections::SettingSection;
 use launcher::menu::{
     MenuAction, MenuView,
-    settings_options::{SETTINGS_OPTIONS, SettingId, SettingKind},
+    settings_options::{
+        SETTINGS_OPTIONS, SettingId, SettingKind,
+        sliders::{slider_fraction, slider_label, slider_marks},
+    },
     view::SettingsFocusAxis,
 };
 use ui::IconRef;
@@ -135,9 +145,10 @@ pub(super) fn draw(
     } else {
         37.6
     };
-    let scale = (size[0] / canvas.r(width))
-        .min(size[1] / canvas.r(24.0))
-        .min(1.0);
+    // The bars need their height on top. A smaller scale only unwraps their text, so the height
+    // measured here always covers them.
+    let height = canvas.r(24.0) + bar::Bars::measure(canvas, view, size[0], translate)?.height();
+    let scale = (size[0] / canvas.r(width)).min(size[1] / height).min(1.0);
     let rem = canvas.r(scale);
     if !(scale.is_finite() && scale > 0.0 && rem.is_finite() && rem > 0.0) {
         return Err(PaintError::Geometry(ui::GeometryError::OutOfRange));
@@ -179,6 +190,9 @@ fn draw_fitted(
             0.0
         });
     let bottom = size[1];
+    let bars = bar::Bars::measure(canvas, view, size[0], translate)?;
+    // The bars stay below every page, including the shader options' own footer.
+    let floor = bottom - bars.height();
     let content_focus =
         canvas.begin_focus_region(focus::CONTENT, [0.0, header, size[0], bottom], None, true)?;
     if view.shader_options.is_none() {
@@ -224,7 +238,7 @@ fn draw_fitted(
         panel[0] + canvas.r(EDGE),
         content_top + canvas.r(EDGE),
         body[1],
-        bottom - footer,
+        floor - footer,
     ];
     let selector = section.definition().name;
     let key = match options {
@@ -242,7 +256,7 @@ fn draw_fitted(
     };
     let entrance =
         canvas.begin_entrance(super::motion::Surface::Settings(section.definition().index));
-    let tab_focus = canvas.begin_focus_region(tab, [body[0], top, body[1], bottom], None, false)?;
+    let tab_focus = canvas.begin_focus_region(tab, [body[0], top, body[1], floor], None, false)?;
     let mut described = None;
     // A resize can shrink the scroll range. Redraw once with the new clamped offset.
     for attempt in 0..2 {
@@ -336,9 +350,9 @@ fn draw_fitted(
             options,
             [
                 panel[0] + canvas.r(EDGE),
-                bottom - footer,
+                floor - footer,
                 panel[2] - canvas.r(EDGE),
-                bottom,
+                floor,
             ],
             described,
         )?;
@@ -347,6 +361,7 @@ fn draw_fitted(
         description.index = None;
     }
     canvas.end_focus_region(tab_focus);
+    bars.draw(canvas, view, panel)?;
     canvas.end_focus_region(detail_focus);
     canvas.end_focus_region(content_focus);
     canvas.end_focus_region(screen_focus);
@@ -457,13 +472,30 @@ impl Content<'_, '_> {
     }
 
     pub(super) fn heading(&mut self, title: &str, description: &str) -> Result<(), PaintError> {
+        self.counted_heading(title, description, 0)
+    }
+
+    /// A heading that ends in how many settings below it are `modified`, unless none are.
+    pub(super) fn counted_heading(
+        &mut self,
+        title: &str,
+        description: &str,
+        modified: usize,
+    ) -> Result<(), PaintError> {
         let title = self.word(title).to_uppercase();
         let description = self.word(description);
         let [left, right] = self.inset();
         let width = (right - left).max(1.0);
+        let count = if modified > 0 {
+            reset::modified_label(modified, self.view, self.translate)
+        } else {
+            String::new()
+        };
+        let count_width = self.canvas.measure(&count, CAPTION)?;
+        let title_width = (width - count_width - self.canvas.r(1.6)).max(1.0);
         let title_height = self
             .canvas
-            .measure_height(&title, width, theme::HEADER5)?
+            .measure_height(&title, title_width, theme::HEADER5)?
             .max(self.canvas.r(theme::HEADER5.line));
         let start = self.y + self.canvas.r(1.2);
         let mut top = start + self.canvas.r(1.2);
@@ -481,8 +513,20 @@ impl Content<'_, '_> {
             ],
             theme::SUCCESS_TINT,
         )?;
-        self.canvas
-            .text(&title, [left, top], width, theme::HEADER5, TEXT, false)?;
+        self.canvas.text(
+            &title,
+            [left, top],
+            title_width,
+            theme::HEADER5,
+            TEXT,
+            false,
+        )?;
+        self.canvas.text_line_vertically_centred(
+            &count,
+            [right - count_width, start, right, bottom],
+            CAPTION,
+            theme::SUCCESS_TINT,
+        )?;
         top = bottom;
         if !description.is_empty() {
             top += self.canvas.r(0.8);
@@ -532,6 +576,16 @@ impl Content<'_, '_> {
         )
     }
 
+    fn caption_height(&mut self, text: &str, width: f32) -> Result<f32, PaintError> {
+        if text.is_empty() {
+            return Ok(0.0);
+        }
+        Ok(self
+            .canvas
+            .measure_height(text, width.max(1.0), CAPTION)?
+            .max(self.canvas.r(CAPTION.line)))
+    }
+
     fn title_height(&mut self, title: &str, width: f32) -> Result<f32, PaintError> {
         if title.is_empty() {
             return Ok(0.0);
@@ -551,13 +605,7 @@ impl Content<'_, '_> {
         extra: f32,
     ) -> Result<Bounds, PaintError> {
         let title_height = self.title_height(title, width)?;
-        let description_height = if description.is_empty() {
-            0.0
-        } else {
-            self.canvas
-                .measure_height(description, width.max(1.0), CAPTION)?
-                .max(self.canvas.r(CAPTION.line))
-        };
+        let description_height = self.caption_height(description, width)?;
         let stack = title_height + description_height;
         let height = self.canvas.r(2.4)
             + if extra == 0.0 {
@@ -621,13 +669,7 @@ impl Content<'_, '_> {
     ) -> Result<Option<Bounds>, PaintError> {
         let left = self.inset()[0];
         let title_height = self.title_height(title, width)?;
-        let description_height = if description.is_empty() {
-            0.0
-        } else {
-            self.canvas
-                .measure_height(description, width.max(1.0), CAPTION)?
-                .max(self.canvas.r(CAPTION.line))
-        };
+        let description_height = self.caption_height(description, width)?;
         let top = (b[1] + b[3] - extra - title_height - description_height) * 0.5;
         let height = if title.is_empty() {
             0.0
@@ -660,34 +702,8 @@ impl Content<'_, '_> {
         )
     }
 
-    /// Applies the same device and host availability to normal rows and search results.
-    pub(super) fn option_available(&self, id: SettingId) -> bool {
-        use launcher::graphics_backend::Platform;
-        use launcher::menu::settings_options::layout::SettingPanel;
-        let platform = Platform::current();
-        if id == SettingId::BorderlessFullscreen && platform != Platform::Macos {
-            return false;
-        }
-        if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
-            return false;
-        }
-        // The browser build has no pacing or GPU timing to drive it.
-        if id == SettingId::DynamicResolution && cfg!(target_arch = "wasm32") {
-            return false;
-        }
-        id.definition()
-            .section
-            .iter()
-            .all(|(panel, _)| match panel {
-                SettingPanel::Touch => self.view.touch_available,
-                SettingPanel::Replays => self.view.replays.available,
-                SettingPanel::Updates => self.view.updates.active && !self.view.updates.managed,
-                _ => true,
-            })
-    }
-
     pub(super) fn option(&mut self, id: SettingId) -> Result<(), PaintError> {
-        if !self.option_available(id) {
+        if !self.view.setting_available(id) {
             return Ok(());
         }
         self.option_with_tools(id)
@@ -717,6 +733,12 @@ impl Content<'_, '_> {
                 false,
             );
         }
+        if self.view.setting_locked(id)
+            && let Some(renderer) = self.view.settings.renderer.launch
+        {
+            let active = renderer.active.label(self.view.settings_options.platform());
+            return self.locked_choice(&title, &description, active);
+        }
         let star;
         match option.kind {
             SettingKind::Host => {
@@ -733,74 +755,22 @@ impl Content<'_, '_> {
                 )?;
             }
             SettingKind::Slider => {
-                let [left, right] = self.inset();
-                let shown = match id {
-                    SettingId::FieldOfView => format!("{value}°"),
-                    SettingId::RenderDistance | SettingId::CloudDistance => self
-                        .word("options.renderDistanceFormat")
-                        .replace("%s", &value.to_string()),
-                    SettingId::FullDetailDistance => {
-                        launcher::menu::settings_options::full_detail_label(value, &|chunks| {
-                            self.word("options.renderDistanceFormat")
-                                .replace("%s", &chunks.to_string())
-                        })
-                    }
-                    SettingId::MaxFramerate => launcher::menu::settings_options::frame_rate_label(
-                        value,
-                        self.view.vsync_enabled(),
-                        &|key| self.word(key),
-                    ),
-                    SettingId::Msaa => value.to_string(),
-                    SettingId::ChatFontSize => format!("{}%", value * 10),
-                    _ => format!("{value}%"),
-                };
-                let (title, shown) = if id == SettingId::ChatFontSize && title.contains("%s") {
-                    (title.replace("%s", &shown), String::new())
-                } else {
-                    (title, shown)
-                };
-                let amount = self.canvas.measure(&shown, BODY)?;
-                let width = (right - left - amount - self.canvas.r(1.6)).max(1.0);
-                let b = self.row(&title, &description, width, None, self.canvas.r(4.0))?;
-                star = self.texts(b, &title, &description, width, self.canvas.r(4.0))?;
-                self.canvas.text(
-                    &shown,
-                    [right - amount, b[1] + self.canvas.r(1.2)],
-                    amount + 1.0,
-                    BODY,
-                    TEXT,
-                    false,
-                )?;
-                let actions: Vec<_> = if id == SettingId::Msaa {
-                    self.view
-                        .settings_options
-                        .anti_aliasing_support()
-                        .counts()
-                        .map(|samples| MenuAction::SettingsOption(index as u16, samples as i32))
-                        .collect()
-                } else {
-                    (option.min..=option.max)
-                        .step_by(option.step as usize)
-                        .map(|value| MenuAction::SettingsOption(index as u16, value))
-                        .collect()
-                };
-                let selected = actions
-                    .iter()
-                    .position(|action| *action == MenuAction::SettingsOption(index as u16, value))
-                    .unwrap_or(0);
-                controls::slider(
-                    self.canvas,
-                    self.view,
-                    [
-                        left,
-                        b[3] - self.canvas.r(4.4),
-                        right,
-                        b[3] - self.canvas.r(1.2),
-                    ],
-                    &actions,
-                    selected,
-                    id == SettingId::RenderDistance,
-                )?;
+                let stops = self.view.settings_options.slider_stops(id);
+                let action = |value| MenuAction::SettingsOption(index as u16, value);
+                let vsync = self.view.vsync_enabled();
+                let label = |value| slider_label(id, value, vsync, &|key| self.word(key));
+                let ends = [stops.first(), stops.last()].map(|end| label(*end.unwrap_or(&value)));
+                star = self.slider_row(sliders::Slider {
+                    id,
+                    title: &title,
+                    description: &description,
+                    shown: label(value),
+                    ends,
+                    current: action(value),
+                    fraction: slider_fraction(&stops, value),
+                    marks: slider_marks(id, &stops),
+                    stops: stops.into_iter().map(action).collect(),
+                })?;
             }
             SettingKind::Dropdown(choices) => {
                 let [left, right] = self.inset();
@@ -809,7 +779,9 @@ impl Content<'_, '_> {
                     .collect();
                 let labels: Vec<_> = visible
                     .iter()
-                    .map(|choice| self.word(choices[*choice].label))
+                    .map(|&choice| {
+                        self.word(self.view.setting_choice_label(&option, choice, choices))
+                    })
                     .collect();
                 let picker = labels.len() > 5
                     || self.column_width < self.canvas.r(15.0 * labels.len() as f32)
@@ -837,7 +809,11 @@ impl Content<'_, '_> {
                 let extra = control_height + self.canvas.r(if picker { 0.8 } else { 0.4 });
                 let b = self.row(&title, &description, right - left, None, extra)?;
                 star = self.texts(b, &title, &description, right - left, extra)?;
-                let current = self.word(choices[value as usize].label);
+                let current = self.word(self.view.setting_choice_label(
+                    &option,
+                    value as usize,
+                    choices,
+                ));
                 let control = [
                     left,
                     b[3] - control_height - self.canvas.r(1.2),

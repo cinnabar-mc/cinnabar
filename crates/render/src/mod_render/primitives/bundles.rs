@@ -10,8 +10,7 @@ impl BundleGpu {
         &mut self,
         scene: &ModRenderScene,
         time: [f32; 2],
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        uploads: &FrameUploads,
     ) {
         let retired: Vec<_> = self
             .0
@@ -32,23 +31,15 @@ impl BundleGpu {
             }
             let gpu = &mut self.0[index].1;
             if gpu.is_none() && !vertices.is_empty() {
-                *gpu = PrimitiveGpu::new(device, Some(ledger));
+                *gpu = PrimitiveGpu::new(&uploads.device, Some(ledger));
             }
             if let Some(gpu) = gpu {
                 let empty = Arc::clone(&gpu.uploaded_blocks);
-                upload(
-                    gpu,
-                    vertices,
-                    [&empty, &empty],
-                    time,
-                    device,
-                    queue,
-                    Some(ledger),
-                );
+                upload(gpu, vertices, [&empty, &empty], time, uploads, Some(ledger));
             }
         }
         if !retired.is_empty() {
-            crate::device_poll::on_frame_complete(queue, move || drop(retired));
+            crate::device_poll::on_frame_complete(&uploads.queue, move || drop(retired));
         }
     }
 }
@@ -72,9 +63,10 @@ mod tests {
 
     #[test]
     fn primitive_growth_recovers_after_retiring_the_old_buffer() {
-        let (app, _) = crate::queue_review_support::app();
-        let device = app.world().resource::<RenderDevice>();
-        let queue = app.world().resource::<RenderQueue>();
+        let (mut app, _) = crate::queue_review_support::app();
+        let mut state = bevy::ecs::system::SystemState::<FrameUploads>::new(app.world_mut());
+        let uploads = state.get(app.world()).unwrap();
+        let (device, queue) = (&*uploads.device, &*uploads.queue);
         let vertices: Arc<[ModVertex]> = vec![ModVertex::default(); 48].into();
         let capacity = (vertices.len() as u64).next_power_of_two();
         let ledger = mod_render::GpuLedger::new(vertex_descriptor(capacity).size + FRAME_BYTES);
@@ -86,8 +78,7 @@ mod tests {
                 &vertices,
                 [&empty, &empty],
                 [0.; 2],
-                device,
-                queue,
+                &uploads,
                 Some(&ledger),
             );
             assert!(ledger.used() <= ledger.limit());
@@ -103,9 +94,10 @@ mod tests {
 
     #[test]
     fn primitive_capacity_stays_charged_when_output_shrinks_and_grows_only_when_it_fits() {
-        let (app, _) = crate::queue_review_support::app();
-        let device = app.world().resource::<RenderDevice>();
-        let queue = app.world().resource::<RenderQueue>();
+        let (mut app, _) = crate::queue_review_support::app();
+        let mut state = bevy::ecs::system::SystemState::<FrameUploads>::new(app.world_mut());
+        let uploads = state.get(app.world()).unwrap();
+        let (device, queue) = (&*uploads.device, &*uploads.queue);
         let ledger = mod_render::GpuLedger::new(16384);
         let mut gpu = PrimitiveGpu::new(device, Some(&ledger)).unwrap();
         let empty = Arc::from([]);
@@ -115,8 +107,7 @@ mod tests {
             &vertices,
             [&empty, &empty],
             [0.; 2],
-            device,
-            queue,
+            &uploads,
             Some(&ledger),
         );
         queue.submit([]);
@@ -131,8 +122,7 @@ mod tests {
             &empty,
             [&empty, &empty],
             [0.; 2],
-            device,
-            queue,
+            &uploads,
             Some(&ledger),
         );
         assert_eq!(gpu.vertex_count, 0);
@@ -147,8 +137,7 @@ mod tests {
             &too_large,
             [&empty, &empty],
             [0.; 2],
-            device,
-            queue,
+            &uploads,
             Some(&ledger),
         );
         assert_eq!(gpu.vertices.as_ref().unwrap().id(), buffer);

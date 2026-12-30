@@ -75,6 +75,8 @@ fn hotbar_publishes_food_and_projectile_cooldowns_for_every_matching_slot() {
         let mut item_use = ItemUseRuntime::default();
         item_use.observe_press(true);
         let outcome = item_use.step(&UseFrame {
+            main_miss: None,
+            hand: protocol::ItemUseHand::Mainhand,
             riptide_facing: Default::default(),
             riptide: None,
             tick,
@@ -91,12 +93,14 @@ fn hotbar_publishes_food_and_projectile_cooldowns_for_every_matching_slot() {
             target_takes_use: false,
         });
         assert!(outcome.started || outcome.swung.is_some());
+        let mut cache = HotbarCache::default();
         for (elapsed, expected) in [
             (0, 1.0),
             (u64::from(cooldown.ticks) / 2, 0.5),
             (u64::from(cooldown.ticks), 0.0),
         ] {
             let values = hotbar_cooldowns(
+                &mut cache,
                 &player,
                 &ui,
                 Some(&stream),
@@ -108,8 +112,24 @@ fn hotbar_publishes_food_and_projectile_cooldowns_for_every_matching_slot() {
             assert_eq!(values[1], expected, "another slot of {identifier}");
             assert!(values[2..].iter().all(|&value| value == 0.0));
         }
+        // Recompiling use profiles gives categories a new identity even for the same item.
+        stream.set_item_use_durations(Arc::new(std::collections::BTreeMap::from([(
+            Box::from(identifier),
+            32,
+        )])));
+        let refreshed = hotbar_cooldowns(
+            &mut cache,
+            &player,
+            &ui,
+            Some(&stream),
+            &item_use,
+            &MeleeRuntime::default(),
+            tick,
+        );
+        assert!(refreshed.iter().all(|&value| value == 0.0));
         assert!(
             hotbar_cooldowns(
+                &mut cache,
                 &player,
                 &ui,
                 None,
@@ -199,10 +219,52 @@ fn hotbar_publishes_shared_attack_cooldowns_and_expiry() {
     );
     assert!(!outcome.packets.is_empty());
     let item_use = ItemUseRuntime::default();
+    let mut cache = HotbarCache::default();
     for (tick, expected) in [(100, 1.0), (110, 0.5), (120, 0.0), (121, 0.0)] {
-        let actual = hotbar_cooldowns(&player, &ui, Some(&stream), &item_use, &melee, tick);
+        let actual = hotbar_cooldowns(
+            &mut cache,
+            &player,
+            &ui,
+            Some(&stream),
+            &item_use,
+            &melee,
+            tick,
+        );
         assert_eq!(actual[0], expected, "selected spear at {tick}");
         assert_eq!(actual[1], expected, "shared category at {tick}");
         assert!(actual[2..].iter().all(|&value| value == 0.0));
     }
+    stream.set_item_attack_timings(Arc::new(Default::default()));
+    let cleared = hotbar_cooldowns(
+        &mut cache,
+        &player,
+        &ui,
+        Some(&stream),
+        &item_use,
+        &melee,
+        110,
+    );
+    assert!(cleared.iter().all(|&value| value == 0.0));
+}
+
+#[test]
+fn stable_slots_reuse_even_missing_facts_until_item_or_generation_changes() {
+    let mut cache = HotbarCache::default();
+    let generation = Arc::new(());
+    let missing = |network_id| ItemFacts {
+        network_id,
+        cooldown: None,
+        identifier: None,
+    };
+    cache.observe(&generation);
+    cache.facts(0, 1, || missing(1));
+    cache.observe(&generation);
+    cache.facts(0, 1, || panic!("unchanged slot resolved again"));
+    assert_eq!(cache.facts(0, 2, || missing(2)).network_id, 2);
+    cache.observe(&Arc::new(()));
+    let refreshed = cache.facts(0, 2, || ItemFacts {
+        identifier: Some("fixture:replacement".into()),
+        ..missing(2)
+    });
+    assert_eq!(refreshed.identifier.as_deref(), Some("fixture:replacement"));
 }

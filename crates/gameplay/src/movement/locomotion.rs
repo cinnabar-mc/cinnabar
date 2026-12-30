@@ -177,6 +177,8 @@ pub(super) struct ModeTracker {
     /// `Jumping` sent on the previous tick; a flight press needs it clear, and
     /// a wet non-swimmer's sprint stops on it.
     previous_jumping: bool,
+    /// The previous tick started in flight, whose travel leaves no jump behind.
+    previous_flight: bool,
     sprinting: bool,
     sneaking: bool,
     /// Swift Sneak level the next move vector uses, sampled only while already sneaking or
@@ -384,9 +386,13 @@ impl ModeTracker {
             intent.mount_unique_id.is_some() && intent.mount_unique_id != self.mount_unique_id;
         self.mount_unique_id = intent.mount_unique_id;
         if intent.spectator {
-            let sprint =
-                self.sprint_trigger
-                    .select(self.sprinting, self.previous_feet, intent, observed);
+            let sprint = self.sprint_trigger.select(
+                self.sprinting,
+                self.previous_feet,
+                intent,
+                true,
+                observed,
+            );
             self.sprinting = sprint.sustained;
             if !self.sprinting {
                 self.sprint_trigger.clear_latch();
@@ -394,6 +400,7 @@ impl ModeTracker {
             self.mode = MovementMode::Flying;
             self.poses = Default::default();
             self.flying = true;
+            self.previous_flight = true;
             self.last_flight = intent.flight;
             self.last_ability_sequence = intent.ability_sequence;
             self.fly_countdown = 0;
@@ -426,6 +433,8 @@ impl ModeTracker {
         } else {
             self.flying
         };
+        let jumped = self.previous_jumping && !self.previous_flight;
+        self.previous_flight = held_flight;
         let fly_toggle = self.fly_trigger(intent, held_flight, observed.jump_down);
         let flight_request = fly_toggle.then_some(!held_flight);
         self.flying = match intent.flight {
@@ -435,9 +444,13 @@ impl ModeTracker {
             }
         };
         if intent.ride.is_some() {
-            let sprint =
-                self.sprint_trigger
-                    .select(self.sprinting, self.previous_feet, intent, observed);
+            let sprint = self.sprint_trigger.select(
+                self.sprinting,
+                self.previous_feet,
+                intent,
+                held_flight,
+                observed,
+            );
             self.last_flight = intent.flight;
             self.last_ability_sequence = intent.ability_sequence;
             self.mode = MovementMode::Riding;
@@ -492,12 +505,16 @@ impl ModeTracker {
         // The sprint trigger runs before the swim trigger and keeps the previous actor
         // sprint flag while its previous swimming pose still contacts water; once that
         // pose leaves the water, the same intent stops the sprint.
-        let sprint =
-            self.sprint_trigger
-                .select(self.sprinting, self.previous_feet, intent, observed);
+        let sprint = self.sprint_trigger.select(
+            self.sprinting,
+            self.previous_feet,
+            intent,
+            held_flight,
+            observed,
+        );
         let swim_retains = self.poses.swimming && observed.in_water;
         let sprinting = sprint.sustained || (swim_retains && (self.sprinting || sprint.started));
-        let liquid_stop = self.liquid_sprint_stop(observed.in_water);
+        let liquid_stop = self.liquid_sprint_stop(observed.in_water, jumped);
         let stopped = liquid_stop || !sprinting;
         if stopped {
             self.sprint_trigger.clear_latch();
@@ -535,7 +552,8 @@ impl ModeTracker {
         let pose = self.select_pose(
             PoseRequest {
                 swimming,
-                sneak: observed.sneaking && !held_flight,
+                // Unlike the travel, the sneak reads the flight the tick asks for.
+                sneak: observed.sneaking && held_flight == fly_toggle,
                 unconfined: observed.spinning || intent.no_clip || (self.poses.gliding && gliding),
             },
             observed,
@@ -673,13 +691,13 @@ impl ModeTracker {
     /// Native sprint intent's liquid stop request, applied after any start on the
     /// same tick. It reads the preceding swimming flag and jump state with this
     /// tick's body-water contact: a swimmer whose body left the water stops, and so
-    /// does a wet non-swimmer whose jump was held on the previous tick. Flight
-    /// clears the jumping state, so a flyer never takes the second stop.
-    fn liquid_sprint_stop(&self, in_water: bool) -> bool {
+    /// does a wet non-swimmer who `jumped` on the previous tick. A tick that starts
+    /// in flight clears the jumping state, also when it ends the flight.
+    fn liquid_sprint_stop(&self, in_water: bool, jumped: bool) -> bool {
         if self.poses.swimming {
             !in_water
         } else {
-            in_water && self.previous_jumping && self.mode != MovementMode::Flying
+            in_water && jumped
         }
     }
 

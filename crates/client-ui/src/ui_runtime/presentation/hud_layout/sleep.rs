@@ -77,7 +77,7 @@ impl SleepTimeline {
             (None, None) => return 0.0,
         };
         if clock.before(fading_until) {
-            self.strength(clock.millis())
+            self.strength(clock.hud_millis())
         } else {
             // Settled: fully faded in, or out.
             self.strength(fading_until)

@@ -31,7 +31,7 @@ impl BeforeRewrite {
             cells: ledger.confirmed.clone(),
             known: ledger.known,
             armor_known: ledger.armor_known,
-            offhand_known: ledger.offhand_revision.is_some(),
+            offhand_known: ledger.offhand.is_known(),
             skipped_unknown_containers: ledger.skipped_unknown_containers,
         })
     }
@@ -42,7 +42,7 @@ impl BeforeRewrite {
         let restated = uncovered(ledger)
             && ledger.known == self.known
             && ledger.armor_known == self.armor_known
-            && ledger.offhand_revision.is_some() == self.offhand_known
+            && ledger.offhand.is_known() == self.offhand_known
             && ledger.skipped_unknown_containers == self.skipped_unknown_containers
             && ledger.confirmed == self.cells;
         restated.then_some(self.cells)
