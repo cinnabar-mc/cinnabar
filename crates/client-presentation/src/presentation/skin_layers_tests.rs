@@ -209,8 +209,51 @@ fn new_pixels_in_a_replacement_skin_receive_their_own_slot() {
     );
 }
 
-#[test]
-fn bodies_without_persona_layers_do_not_require_a_second_rig_lookup() {
+/// A posed rig whose persona draws no animated layers.
+fn rig_without_layers() -> ActorRigSnapshot<'static> {
+    ActorRigSnapshot {
+        placement_frame: Default::default(),
+        actor: actor_animation::ActorLifetimeId {
+            session_id: 7,
+            dimension: 0,
+            runtime_id: 2,
+            spawn_revision: 7,
+        },
+        rig: actor_animation::EntityRigId(0),
+        previous: &[],
+        current: &[],
+        rest: &[],
+        rest_completed_tick: 1,
+        rest_reset_generation: 1,
+        completed_tick: 1,
+        reset_generation: 1,
+        pose_evaluated: true,
+        fallback: assets::EntityRigFallback::Skip,
+        scale: 1.0,
+        axis_scale: [1.0; 3],
+        held_item_scale: None,
+        previous_body_yaw: 0.0,
+        body_yaw: 0.0,
+        render: &[],
+        visibility: Default::default(),
+        attachments: None,
+        bone_names: &[],
+        skin_geometry: None,
+        skin_mesh: None,
+        skin_layers: &[],
+        hand: Default::default(),
+        main_hand_equipped: None,
+        item_animation: Default::default(),
+        off_hand_animation: Default::default(),
+        animation_variables: Default::default(),
+        java: Default::default(),
+        java_equipped: None,
+        presentation_revision: Default::default(),
+    }
+}
+
+/// Draws one body for two frames and checks that each frame asks for `rig` once.
+fn assert_one_lookup_per_frame(rig: Option<ActorRigSnapshot<'static>>) {
     let mut cache = ActorLayerCache::default();
     let mut batch = ActorPresentationBatch::default();
     let body = crate::presentation::actors::local_diagnostic_presentation(
@@ -235,7 +278,7 @@ fn bodies_without_persona_layers_do_not_require_a_second_rig_lookup() {
                     |id| {
                         assert_eq!(id, 2);
                         calls.set(calls.get() + 1);
-                        None
+                        rig
                     },
                     &mut SkinRigCache::default(),
                     |_| panic!("no geometry to register"),
@@ -244,7 +287,19 @@ fn bodies_without_persona_layers_do_not_require_a_second_rig_lookup() {
                 .is_none()
         );
         assert_eq!(calls.get(), expected);
+        assert!(cache.animated_bodies.is_empty());
+        assert_eq!(batch.submissions.len(), 1);
     }
+}
+
+#[test]
+fn bodies_without_persona_layers_do_not_require_a_second_rig_lookup() {
+    assert_one_lookup_per_frame(Some(rig_without_layers()));
+}
+
+#[test]
+fn bodies_without_a_rig_are_skipped_after_one_lookup() {
+    assert_one_lookup_per_frame(None);
 }
 
 #[test]

@@ -266,6 +266,19 @@ impl<'a> RemoteSkinLayers<'a> {
         (false, None)
     }
 
+    /// Points a replayed body at the slot its skin model was just readmitted to.
+    pub(super) fn readmit(&mut self, body: &ActorRigPresentation) {
+        let submission = &body.submission;
+        if submission.route != render_model::ActorRigRoute::NoDraw
+            && let Some(retained) = self
+                .players
+                .get_mut(&submission.input.identity.runtime_id)
+                .and_then(|entry| entry.body.as_mut())
+        {
+            retained.presentation.submission.input.rig = submission.input.rig;
+        }
+    }
+
     /// Captures the skin slot and posed submission before lighting, style and visibility masks.
     pub(super) fn remember(
         &mut self,

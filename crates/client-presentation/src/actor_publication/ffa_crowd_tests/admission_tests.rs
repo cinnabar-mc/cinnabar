@@ -59,6 +59,41 @@ fn custom_skin_slots_are_pinned_until_the_geometry_cache_resets() {
     }
 }
 
+/// A reassigned slot costs a still body one registration, not one on every later frame.
+#[test]
+fn a_replayed_body_keeps_the_slot_its_model_was_readmitted_to() {
+    let (assets, artwork) = catalog(None, true, "Geometry.default");
+    let stream = crowd_world(&assets, PLAYERS, |id| skin(id, true), |id| feet(id, 0));
+    let mut caches = Caches::default();
+    let mut registrations = Vec::new();
+    for pass in 0..4 {
+        if pass == 2 {
+            // A far player's model takes the first slot, which moves every nearer one along.
+            caches.skin_rigs = Default::default();
+            let far = stream.authority().actor_rig(PLAYERS).unwrap();
+            let geometry = far.skin_geometry.unwrap();
+            assert!(
+                caches
+                    .skin_rigs
+                    .rig(geometry, far.skin_mesh, |_| {})
+                    .is_some()
+            );
+        }
+        let before = SkinRigCache::registration_probes();
+        let (sampled, _) = caches.sample(&stream, &artwork, 0.5);
+        registrations.push(SkinRigCache::registration_probes() - before);
+        assert_eq!(sampled.remotes.len(), PLAYERS as usize);
+        caches.scratch.recycle(
+            sampled.java_posed,
+            sampled.remote_skin_layers,
+            sampled.remote_equipment,
+            sampled.remotes,
+        );
+    }
+    let everyone = PLAYERS as usize;
+    assert_eq!(registrations, [everyone, 0, everyone, 0]);
+}
+
 /// Samples with a fresh terrain proof each time while retaining the actors and their equipment.
 fn visible(caches: &mut Caches, stream: &WorldStream, artwork: &ActorArtworkPages) -> Vec<u64> {
     caches.scratch.clear_sights();

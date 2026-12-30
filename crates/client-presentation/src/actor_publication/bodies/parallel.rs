@@ -179,6 +179,9 @@ pub(super) fn publish<'a>(
                 equipment.as_deref_mut(),
                 new_geometries,
             );
+            if tick.is_none() {
+                remote_skin_layers.readmit(&presentation);
+            }
         }
         if let Some(tick) = tick {
             remote_skin_layers.remember(sampled.as_ref(), &presentation, tick);

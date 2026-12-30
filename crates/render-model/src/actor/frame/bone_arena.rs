@@ -160,15 +160,20 @@ pub(super) struct PoseMatrixCache {
     /// Matrix buffers of released entries, reused by the next poses computed.
     spare: Vec<Vec<Matrix>>,
     frame: u64,
+    /// Entries the last rebuild left undrawn may remain.
+    unswept: bool,
     #[cfg(test)]
     converted_bones: usize,
 }
 
 impl PoseMatrixCache {
-    /// An unchanged manifest needs no cache walk. Release leftovers after the last draw departs.
-    pub(super) fn reuse_frame(&mut self, empty: bool) {
-        if empty && !self.entries.is_empty() {
-            self.begin_frame();
+    /// An unchanged manifest draws only what the last rebuild drew. The first such frame releases
+    /// everything else, and later ones do no cache work.
+    pub(super) fn reuse_frame(&mut self) {
+        if std::mem::take(&mut self.unswept) {
+            let drawn = self.frame;
+            self.entries.retain(|_, entry| entry.frame == drawn);
+            self.spare.clear();
         }
         #[cfg(test)]
         {
@@ -179,6 +184,7 @@ impl PoseMatrixCache {
     /// Releases poses no frame drew since the previous one, keeping their buffers for reuse.
     pub(super) fn begin_frame(&mut self) {
         self.frame += 1;
+        self.unswept = true;
         #[cfg(test)]
         {
             self.converted_bones = 0;

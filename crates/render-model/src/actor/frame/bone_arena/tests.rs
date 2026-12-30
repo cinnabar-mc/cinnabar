@@ -245,6 +245,44 @@ fn a_shared_pose_is_converted_once_then_released_after_departure() {
     assert!(builder.matrices.entries.is_empty());
 }
 
+/// A still survivor must not keep the poses of everyone who left alive.
+#[test]
+fn a_still_survivor_releases_departed_poses_and_keeps_its_own() {
+    let geometry =
+        ActorRigGeometry::synthetic_cuboid(EntityRigId(3), [0.0; 3], [1.0; 3], 3).unwrap();
+    let mut builder = ActorRigFrameBuilder::new([geometry]).unwrap();
+    let mut crowd: Vec<_> = (1..=8).map(|id| submission(id, 3)).collect();
+    let full = builder.build(0.0, None, crowd.iter().cloned());
+    assert_eq!(full.instances.len(), 8);
+    let departed: Vec<_> = crowd
+        .drain(1..)
+        .flat_map(|actor| [actor.input.previous_bones, actor.input.current_bones])
+        .map(|pose| Arc::downgrade(&pose))
+        .collect();
+    let shrunk = builder.build(0.0, None, crowd.iter().cloned());
+    assert_eq!(shrunk.instances.len(), 1);
+    for step in 1..=3 {
+        crowd[0].world_from_actor[0][3] += 0.5;
+        let still = builder.build(step as f32 * 0.25, None, crowd.iter().cloned());
+        assert!(Arc::ptr_eq(&shrunk.manifest, &still.manifest));
+        assert!(departed.iter().all(|pose| pose.upgrade().is_none()));
+        assert_eq!(builder.matrices.entries.len(), 2);
+        assert!(builder.matrices.spare.is_empty());
+        assert!(
+            !builder.matrices.unswept,
+            "a settled manifest is not walked"
+        );
+    }
+
+    crowd.push(submission(9, 3));
+    let joined = builder.build(1.0, None, crowd.iter().cloned());
+    assert_eq!(joined.instances.len(), 2);
+    assert_eq!(
+        builder.matrices.converted_bones, 6,
+        "only the arrival's two poses convert"
+    );
+}
+
 #[test]
 fn rejected_draws_do_not_dirty_the_admitted_sequence_and_removals_compact_it() {
     let geometry =

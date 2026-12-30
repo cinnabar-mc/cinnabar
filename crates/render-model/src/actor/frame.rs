@@ -577,7 +577,7 @@ impl ActorRigFrameBuilder {
             && scratch.reuses_pose(&self.catalog, &self.published)
         {
             if !staged {
-                self.matrices.reuse_frame(scratch.draw_order.is_empty());
+                self.matrices.reuse_frame();
             }
             scratch.refresh_instances(&mut self.published, partial_tick);
         } else {
