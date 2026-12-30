@@ -21,6 +21,35 @@ PIN = RUNTIME["bds_translation"]
 
 
 class AndroidBox64Tests(unittest.TestCase):
+    def test_box64_build_respects_toolchain_pools(self):
+        """A toolchain-defined link pool must survive the four-job compile setup."""
+        cmake = shutil.which("cmake")
+        if not (cmake and shutil.which("ninja") and shutil.which("cc")):
+            self.skipTest("missing fixture: CMake, Ninja and C compiler")
+        policy = ROOT / "packaging/android/box64/compile-pool.cmake"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.24)\n"
+                "project(box64 C)\n"
+                "add_library(mainobj OBJECT helper.c)\n"
+                "add_executable(box64 main.c $<TARGET_OBJECTS:mainobj>)\n"
+            )
+            (root / "helper.c").write_text("int helper(void) { return 0; }\n")
+            (root / "main.c").write_text("int helper(void); int main(void) { return helper(); }\n")
+            custom = ["-DCMAKE_JOB_POOLS=link=1", "-DCMAKE_JOB_POOL_LINK=link"]
+            for case, options in (("default", []), ("custom", custom)):
+                with self.subTest(case=case):
+                    build = root / case
+                    subprocess.run(
+                        [
+                            cmake, "-S", root, "-B", build, "-G", "Ninja", "-DCINNABAR_BUILD_JOBS=4",
+                            f"-DCMAKE_PROJECT_box64_INCLUDE={policy}", *options,
+                        ],
+                        check=True,
+                    )
+                    subprocess.run([cmake, "--build", build, "--parallel", "4"], check=True)
+
     def test_network_sources_are_reused_only_while_their_hashes_match(self):
         """The early fetch and Box64 configure can share verified files, including offline."""
         cmake = shutil.which("cmake")
