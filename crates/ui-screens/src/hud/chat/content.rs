@@ -16,6 +16,12 @@ pub(super) fn factory_row(
 ) -> Option<MessageFactory> {
     let context = crate::menu_screens::retail_context();
     let default = ControlRef::new("hud", "chat_grid_item");
+    let hud = json_ui::resolve(catalog, "hud.hud_screen", &context).control?;
+    // An ordinary factory placed by the pack takes priority over notification feeds
+    // that also subscribe to chat items. Skip the application's own chat placements.
+    if find_pack_factory(&hud, &|target, _| target == &default).is_some() {
+        return None;
+    }
     let panel = json_ui::resolve(catalog, "hud.chat_panel", &context).control;
     let mapped = |template: &ControlRef, factory: &Factory| {
         factory.control_name.is_none()
@@ -25,24 +31,11 @@ pub(super) fn factory_row(
                 .is_some()
     };
     if let Some(panel) = &panel
-        && let Some((template, factory)) = panel
-            .find(&|control| {
-                message_factory(control).is_some_and(|(target, factory)| mapped(target, factory))
-            })
-            .and_then(message_factory)
+        && let Some((template, factory)) = find_pack_factory(panel, &mapped)
     {
-        let has_ordinary = panel.find(&|control| {
-            message_factory(control).is_some_and(|(target, _)| target == &default)
-        });
-        return has_ordinary
+        return find_pack_factory(panel, &|target, _| target == &default)
             .is_none()
             .then(|| (template.clone(), factory.variables.clone()));
-    }
-    let hud = json_ui::resolve(catalog, "hud.hud_screen", &context).control?;
-    // An ordinary factory placed by the pack takes priority over notification feeds
-    // that also subscribe to chat items. Skip the application's own chat placements.
-    if find_pack_factory(&hud, &|target, _| target == &default).is_some() {
-        return None;
     }
     // Outside the chat panel, require an inherited chat template. The same collection
     // also drives independent notification feeds, so reading it does not imply ownership.
@@ -159,40 +152,38 @@ pub(super) fn preserve_mapped_settings(
     scope: &ControlScope,
     template: &ControlRef,
 ) {
-    let mut pending = vec![(template.clone(), None)];
+    let mut pending = vec![template.clone()];
     let mut seen = BTreeSet::new();
-    while let Some((reference, role)) = pending.pop() {
+    while let Some(reference) = pending.pop() {
         let reference = scope.reference(&reference);
         if scope.contains_namespace(&reference.namespace)
-            && seen.insert((reference.clone(), role))
-            && let Some(control) = catalog.lookup_mut(&reference.namespace, &reference.name)
+            && seen.insert(reference.clone())
+            && let Some(mut control) = catalog
+                .lookup(&reference.namespace, &reference.name)
+                .cloned()
         {
-            preserve_scoped_settings(control, role, &mut pending);
+            preserve_scoped_settings(catalog, &mut control, &mut pending);
+            catalog.insert(control);
         }
     }
 }
 
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-enum ChatSettingRole {
-    Text,
-    Background,
-}
-
 fn preserve_scoped_settings(
+    catalog: &Catalog,
     control: &mut RawControl,
-    role: Option<ChatSettingRole>,
-    pending: &mut Vec<(ControlRef, Option<ChatSettingRole>)>,
+    pending: &mut Vec<ControlRef>,
 ) {
-    let role = role.or_else(|| settings_role(control));
-    if let Some(base) = &control.base {
-        pending.push((ControlRef::parse(base, &control.owner_ns), role));
-    }
-    if let Some(grid) = control
-        .props
-        .get("grid_item_template")
-        .and_then(Value::as_str)
+    for reference in [
+        control.base.as_deref(),
+        control
+            .props
+            .get("grid_item_template")
+            .and_then(Value::as_str),
+    ]
+    .into_iter()
+    .flatten()
     {
-        pending.push((ControlRef::parse(grid, &control.owner_ns), None));
+        pending.push(ControlRef::parse(reference, &control.owner_ns));
     }
     keep_host_settings(&mut control.props);
     if let Some(rules) = control
@@ -204,55 +195,62 @@ fn preserve_scoped_settings(
             keep_host_settings(rule);
         }
     }
-    apply_settings_vars(control, role, true);
+    apply_settings_vars(control, Some(catalog));
     for child in &mut control.children {
-        preserve_scoped_settings(child, None, pending);
+        preserve_scoped_settings(catalog, child, pending);
     }
 }
 
 /// Keeps saved font, spacing and background settings on overridden HUD chat rows.
 pub(super) fn preserve_chat_settings_vars(control: &mut RawControl) {
-    apply_settings_vars(control, settings_role(control), false);
+    apply_settings_vars(control, None);
     for child in &mut control.children {
         preserve_chat_settings_vars(child);
     }
 }
 
-fn settings_role(control: &RawControl) -> Option<ChatSettingRole> {
+fn apply_settings_vars(control: &mut RawControl, catalog: Option<&Catalog>) {
+    let set = |control: &mut RawControl, name: &str, value: &str| {
+        if catalog.is_none_or(|catalog| {
+            inherited_property(catalog, control, name).is_some_and(Value::is_number)
+        }) {
+            control
+                .props
+                .insert(name.to_owned(), Value::String(value.to_owned()));
+        }
+    };
     if control.name == "chat_background" {
-        Some(ChatSettingRole::Background)
-    } else if control.name == "chat_text"
+        set(control, "alpha", "$chat_background_opacity");
+    }
+    if control.name == "chat_text"
         || control.name == "chat_label"
         || control
             .base
             .as_deref()
             .is_some_and(|base| base.ends_with("chat_label"))
     {
-        Some(ChatSettingRole::Text)
-    } else {
-        None
+        set(control, "font_scale_factor", "$chat_font_scale_factor");
+        set(control, "line_padding", "(($chat_line_spacing - 1) - .001)");
     }
 }
 
-fn apply_settings_vars(
-    control: &mut RawControl,
-    role: Option<ChatSettingRole>,
-    literals_only: bool,
-) {
-    let set = |control: &mut RawControl, name: &str, value: &str| {
-        if !literals_only || control.props.get(name).is_some_and(Value::is_number) {
-            control
-                .props
-                .insert(name.to_owned(), Value::String(value.to_owned()));
+/// Reads the current literal without editing the definition other consumers inherit.
+fn inherited_property<'a>(
+    catalog: &'a Catalog,
+    mut control: &'a RawControl,
+    name: &str,
+) -> Option<&'a Value> {
+    let mut seen = BTreeSet::new();
+    loop {
+        if let Some(value) = control.props.get(name) {
+            return Some(value);
         }
-    };
-    match role {
-        Some(ChatSettingRole::Background) => set(control, "alpha", "$chat_background_opacity"),
-        Some(ChatSettingRole::Text) => {
-            set(control, "font_scale_factor", "$chat_font_scale_factor");
-            set(control, "line_padding", "(($chat_line_spacing - 1) - .001)");
+        let reference = ControlRef::parse(control.base.as_deref()?, &control.owner_ns);
+        let reference = control.definition_scope.as_ref()?.reference(&reference);
+        if !seen.insert(reference.clone()) {
+            return None;
         }
-        None => {}
+        control = catalog.lookup(&reference.namespace, &reference.name)?;
     }
 }
 

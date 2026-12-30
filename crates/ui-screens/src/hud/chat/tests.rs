@@ -392,29 +392,34 @@ fn auxiliary_chat_rows_leave_ordinary_hud_chat_in_place() {
 #[test]
 fn auxiliary_factories_in_the_pack_chat_panel_keep_the_ordinary_row() {
     let builtin = builtin();
-    let mut pack = layered(
-        &builtin,
-        "ui/hud_screen.json",
-        json!({"namespace":"hud",
+    let local = json!({"namespace":"hud",
             "chat_panel":{"controls":[{"notice_feed":{"type":"stack_panel","factory":{
                 "name":"chat_item_factory","control_ids":{"chat_item":"@hud.notice"}
             }}}]},
             "notice":{"type":"label","text":"Notice"}
-        }),
-    );
-    prefer_builtin(&mut pack, &builtin);
-    let root = json_ui::resolve(&pack, "hud.java_chat", &json_ui::Context::empty())
-        .control
-        .unwrap();
-    assert_eq!(
-        root.child("panel")
-            .unwrap()
-            .factory
-            .as_ref()
-            .unwrap()
-            .control_ids["chat_item"],
-        ControlRef::new("hud", "chat_grid_item")
-    );
+    });
+    let mut external = local.clone();
+    external["chat_panel"]["factory"] =
+        json!({"name":"chat_item_factory","control_ids":{"chat_item":"@hud.notice"}});
+    external["root_panel"]["controls"] = json!([{"ordinary":{"type":"stack_panel","factory":{
+        "name":"chat_item_factory","control_ids":{"chat_item":"@hud.chat_grid_item"}
+    }}}]);
+    for document in [local, external] {
+        let mut pack = layered(&builtin, "ui/hud_screen.json", document);
+        prefer_builtin(&mut pack, &builtin);
+        let root = json_ui::resolve(&pack, "hud.java_chat", &json_ui::Context::empty())
+            .control
+            .unwrap();
+        assert_eq!(
+            root.child("panel")
+                .unwrap()
+                .factory
+                .as_ref()
+                .unwrap()
+                .control_ids["chat_item"],
+            ControlRef::new("hud", "chat_grid_item")
+        );
+    }
 }
 
 fn assert_ordinary_hud_chat_keeps_its_row(builtin: &Catalog, ordinary: Value) {
@@ -479,8 +484,9 @@ fn mapped_hud_chat_rows_keep_saved_settings() {
             },
             "mapped@hud.base_row":{"$chat_font_scale_factor":0.8,
                 "variables":[{"requires":true,"$chat_line_spacing":2.0}]},
-            "base_row":{"type":"panel","controls":[
-                {"chat_background":{"type":"panel","alpha":0.5,"$chat_background_opacity":0.9}},
+            "shared":{"type":"panel","alpha":0.5,"propagate_alpha":true},
+            "base_row@hud.shared":{"controls":[
+                {"chat_background@hud.shared":{"$chat_background_opacity":0.9}},
                 {"chat_text@hud.message_label":{}}
             ]},
             "message_label":{"type":"label","text":"$message",
@@ -497,6 +503,7 @@ fn mapped_hud_chat_rows_keep_saved_settings() {
         "chat_item_factory",
         vec![
             json_ui::FactoryItem::new("chat_item", 0.0)
+                .named("mapped")
                 .var("chat_font_scale_factor", json!(1.5))
                 .var("chat_line_spacing", json!(1.75))
                 .var("chat_background_opacity", json!(0.25)),
@@ -513,6 +520,8 @@ fn mapped_hud_chat_rows_keep_saved_settings() {
         .find(&|control| control.name == "chat_background")
         .unwrap();
     let text = bound.find(&|control| control.name == "chat_text").unwrap();
+    let row = bound.find(&|control| control.name == "mapped").unwrap();
+    assert_eq!(row.properties["alpha"], 0.5);
     assert_eq!(background.properties["alpha"], 0.25);
     assert_eq!(text.properties["font_scale_factor"], 1.5);
     assert_eq!(text.properties["text"], "Message");
