@@ -311,7 +311,9 @@ fn compacted_draws_match_across_scan_boundaries() {
             u64::from(slots * ARGS_WORDS) * 4,
         );
         for (command, slot) in bytemuck::cast_slice::<u8, u32>(&args)
-            .chunks_exact(ARGS_WORDS as usize)
+            .as_chunks::<{ ARGS_WORDS as usize }>()
+            .0
+            .iter()
             .zip(order)
         {
             assert_eq!(command[1], slot + 1, "{slots} slots, rank of {slot}");
