@@ -43,6 +43,7 @@ use {
     session_world::ClientWorld,
 };
 
+mod actor_sources;
 mod brush_dust;
 mod idle;
 pub(crate) use brush_dust::LocalBrushDust;
@@ -88,6 +89,7 @@ mod wither_tests;
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ParticleInbox {
     actor_commands: Vec<ActorParticleCommand>,
+    checked_sources: Option<(u64, u64)>,
     /// Sounds and particles actor animations passed since the last drive.
     clip_effects: Vec<ActorClipEffects>,
     events: ParticleQueue,
@@ -112,6 +114,7 @@ impl ParticleInbox {
 
     /// Drops the actor effects and particle events queued for any other session or dimension.
     fn retain_identity(&mut self, identity: (u64, i32)) {
+        self.checked_sources = None;
         self.actor_commands.clear();
         self.clip_effects
             .retain(|span| (span.actor.session_id, span.actor.dimension) == identity);
@@ -780,15 +783,7 @@ fn drive_particles(
         ambient.reset();
         cosmetics.reset();
     }
-    inbox.events.retain_live_sources(|lifetime| {
-        stream.authority().actor_lifetime(lifetime.runtime_id) == Some(lifetime)
-    });
-    system.stop_retired_actor_ticks(|runtime_id, revision| {
-        stream
-            .authority()
-            .actor(runtime_id)
-            .is_some_and(|actor| actor.spawn_revision == revision)
-    });
+    inbox.retire_sources(stream, &mut system);
     let mode = stream.network_id_mode();
     let world = StreamParticleWorld::with_scratch(
         stream,
@@ -945,15 +940,9 @@ fn drive_particles(
         time.delta_secs(),
         &view,
         &world,
-        |low, high| {
-            cave.hides_box(
-                camera,
-                generation,
-                |key| stream.has_sub_chunk_connectivity(key),
-                low,
-                high,
-            )
-        },
+        super::world_adapter::particle_visibility(&cave, camera, generation, |key| {
+            stream.has_sub_chunk_connectivity(key)
+        }),
     );
     cosmetics.retire_hidden(
         &mut system,
@@ -962,11 +951,7 @@ fn drive_particles(
             .map_or(&[], |placements| &placements.0),
         &view,
     );
-    ground.retire_hidden(
-        &mut system,
-        ground_wearers.as_deref().map_or(&[], |wearers| &wearers.0),
-        &view,
-    );
+    ground.retire_hidden(&mut system, &view);
     *scratch = world.into_scratch();
     if changed {
         frame.set_changed();

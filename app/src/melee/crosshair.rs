@@ -52,6 +52,7 @@ pub(super) fn capture_identity(context: &MeleeContext) -> [u64; 2] {
 #[derive(Clone)]
 struct FrameActor {
     identity: ActorLifetimeId,
+    pick_radius: f32,
     boxes: Range<usize>,
 }
 
@@ -162,7 +163,13 @@ impl Frame {
             let start = self.boxes.len();
             self.boxes.extend(world.pick_hit_boxes(actor));
             let retained = FrameActor {
-                identity: world.actor_lifetime(actor.runtime_id).unwrap(),
+                identity: ActorLifetimeId {
+                    session_id: key.session,
+                    dimension: key.dimension,
+                    runtime_id: actor.runtime_id,
+                    spawn_revision: actor.spawn_revision,
+                },
+                pick_radius: actor.entity_fact.pick_radius,
                 boxes: start..self.boxes.len(),
             };
             // Only the runtime ID order determines the index. Refresh even a reused ID's
@@ -447,12 +454,36 @@ fn resolve_frame(
             && world.ride_allows_pick(actor)
     };
     let normal = || {
+        let admit = |actor: &client_world::ActorSnapshot| {
+            eligible(actor, frame.actors[frame.index[&actor.runtime_id]].identity)
+        };
+        // Boxes belong to the published frame. Inflation belongs to the live actor,
+        // so only an unchanged store can supply it without a lookup.
+        if frame
+            .geometry
+            .is_some_and(|key| key.revision == world.actor_store_revision())
+        {
+            return gameplay::melee::pick_observed_geometry(
+                frame.actors.iter().map(|saved| {
+                    (
+                        saved.identity.runtime_id,
+                        saved.pick_radius,
+                        frame.boxes[saved.boxes.clone()].iter().copied(),
+                    )
+                }),
+                |id| world.actor(id),
+                admit,
+                origin,
+                ray.direction().to_array(),
+                actor_reach,
+            );
+        }
         pick_observed_actors(
             frame.actors.iter().filter_map(|saved| {
                 let actor = world.actor(saved.identity.runtime_id)?;
                 Some((actor, frame.boxes[saved.boxes.clone()].iter().copied()))
             }),
-            |actor| eligible(actor, frame.actors[frame.index[&actor.runtime_id]].identity),
+            admit,
             origin,
             ray.direction().to_array(),
             actor_reach,

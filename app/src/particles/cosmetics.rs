@@ -68,8 +68,10 @@ impl CosmeticEmitters {
         self.draining.retain(|(_, id)| system.contains_emitter(*id));
         self.pass = self.pass.wrapping_add(1);
         let pass = self.pass;
+        let mut needs_start = false;
         for placement in placements {
             let Some(live) = self.live.get_mut(&placement.key) else {
+                needs_start = true;
                 continue;
             };
             if system.is_emitting(live.id) {
@@ -81,6 +83,8 @@ impl CosmeticEmitters {
                     placement.position_remainder,
                     transform.basis,
                 );
+            } else {
+                needs_start = true;
             }
         }
         let draining = &mut self.draining;
@@ -94,6 +98,9 @@ impl CosmeticEmitters {
             }
             false
         });
+        if !needs_start {
+            return;
+        }
         for placement in placements {
             if self.occupied() >= MAX_COSMETIC_EMITTERS || system.ordinary_emitters_full() {
                 break;

@@ -114,6 +114,67 @@ fn a_column_scan_stays_current_until_its_blocks_or_block_entities_change() {
 }
 
 #[test]
+fn static_slots_require_the_same_visible_block_model_and_light() {
+    let block = key(1);
+    let store = store_with(&[(block, "Sign", "first")]);
+    let kind = BlockEntityKind::Lectern {
+        facing_yaw_degrees: 90.0,
+    };
+    let mut entities = routed_entities(
+        store.chunk(block.chunk()).unwrap(),
+        Vec::new(),
+        |_, _, _, _| Some(Template::Static(kind.clone())),
+    );
+    let entity = &mut entities[0];
+    entity.center_light(Some(7), || (3, 9));
+    let mut slot = render_model::BlockEntitySubmission {
+        block: block.position(),
+        light: super::super::model_light(&kind, 3, 9),
+        kind,
+    };
+    assert!(entity.retains(Some(&slot), Some(7)));
+    assert!(!entity.retains(None, Some(7)));
+    assert!(!entity.retains(Some(&slot), Some(8)));
+    slot.block = key(2).position();
+    assert!(!entity.retains(Some(&slot), Some(7)));
+    slot.block = block.position();
+    slot.kind = BlockEntityKind::Lectern {
+        facing_yaw_degrees: 0.0,
+    };
+    assert!(!entity.retains(Some(&slot), Some(7)));
+}
+
+#[test]
+fn retained_center_samples_follow_light_publication_and_sign_replacement() {
+    let sign = key(1);
+    let mut store = store_with(&[(sign, "Sign", "first")]);
+    let calls = Cell::new(0);
+    let mut entities = routed_entities(
+        store.chunk(sign.chunk()).unwrap(),
+        Vec::new(),
+        counting(&calls),
+    );
+    assert_eq!(entities[0].center_light(Some(1), || (5, 12)), (5, 12));
+    assert_eq!(
+        entities[0].center_light(Some(1), || panic!("repeated sample")),
+        (5, 12)
+    );
+    assert_eq!(entities[0].center_light(Some(2), || (7, 9)), (7, 9));
+    store
+        .commit_block_entity_update(sign, entity_nbt("Sign", sign.position(), "second"))
+        .unwrap();
+    let mut entities = routed_entities(
+        store.chunk(sign.chunk()).unwrap(),
+        entities,
+        counting(&calls),
+    );
+    assert_eq!(calls.get(), 2);
+    assert_eq!(entities[0].center_light(Some(2), || (3, 4)), (3, 4));
+    assert_eq!(entities[0].center_light(None, || (0, 0)), (0, 0));
+    assert_eq!(entities[0].center_light(Some(2), || (8, 11)), (8, 11));
+}
+
+#[test]
 fn rebuilding_a_column_describes_only_the_entities_that_changed() {
     let (first, second, banner) = (key(1), key(2), key(3));
     let mut store = store_with(&[

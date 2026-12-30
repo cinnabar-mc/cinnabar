@@ -63,8 +63,16 @@ pub const MAX_DRAW_DISTANCE: f32 = 128.0;
 /// `relative` is the way from the eye to the particle.
 pub(super) fn particle_may_draw(view: &ParticleView, cos_limit: f32, relative: [f32; 3]) -> bool {
     let distance_sq = dot(relative, relative);
-    !(distance_sq > MAX_DRAW_DISTANCE * MAX_DRAW_DISTANCE
-        || (distance_sq > 4.0 && dot(relative, view.forward) < cos_limit * distance_sq.sqrt()))
+    if distance_sq > MAX_DRAW_DISTANCE * MAX_DRAW_DISTANCE {
+        return false;
+    }
+    if distance_sq > 4.0 {
+        let depth = dot(relative, view.forward);
+        if (depth < 0.0 && cos_limit >= 0.0) || depth < cos_limit * distance_sq.sqrt() {
+            return false;
+        }
+    }
+    true
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -293,8 +301,15 @@ fn emit_emitter(
     hides_box: &mut impl FnMut([f32; 3], [f32; 3]) -> bool,
     cave_hidden: &mut usize,
 ) {
+    if emitter.particles.is_empty() {
+        return;
+    }
     let def = emitter.def.as_ref();
     let local = def.emitter.local_position;
+    let needs_direction = matches!(
+        def.particle.billboard.facing,
+        Facing::DirectionX | Facing::DirectionY | Facing::DirectionZ | Facing::LookatDirection
+    );
     let placement = emitter.texture.normalized();
     let (origin, basis, queries) = (emitter.pos, emitter.basis, &emitter.queries);
     let alpha_test = def.material == Material::Alpha;
@@ -324,6 +339,8 @@ fn emit_emitter(
             continue;
         }
         let direction = match &def.particle.billboard.direction {
+            // Custom expressions still run in order for their variable and RNG effects.
+            DirectionMode::DeriveFromVelocity if !needs_direction => None,
             DirectionMode::DeriveFromVelocity => {
                 let velocity = def.emitter.world_velocity(&basis, p.vel);
                 let speed_sq = dot(velocity, velocity);

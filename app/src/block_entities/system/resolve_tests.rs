@@ -151,6 +151,57 @@ fn chest_template() -> Template {
 }
 
 #[test]
+fn repeated_visible_bounds_still_resolve_lid_motion_and_edited_sign_canvases() {
+    let mut fixture = Fixture::new();
+    let mut frustum = culling::Frustum::default();
+    let (chest, sign) = ([0, 64, 20], [2, 64, 20]);
+    let mut previous = None;
+    for (tick, text) in ["first", "second"].into_iter().enumerate() {
+        let panel = Template::Sign {
+            mount: render_model::SignMount::Wall(Facing::North),
+            front: Some(sign_text::SignTextSpec::new(
+                text.to_owned(),
+                0xFF00_0000_u32 as i32,
+                false,
+                false,
+                client_ui::ui_runtime::sign_editor::STANDING_WRAP_PIXELS,
+            )),
+            back: None,
+        };
+        let lid = chest_template();
+        fixture.begin_frame(tick as f64);
+        if tick == 1 {
+            fixture.cue(1, chest, 1);
+        }
+        frustum.begin(Some(clip_from_world(true)));
+        for (template, position) in [(&lid, chest), (&panel, sign)] {
+            assert!(culling::BlockEntityWork::default().admit(
+                None::<&culling::CaveCulling<'_, fn(SubChunkKey) -> bool>>,
+                &mut frustum,
+                culling::bounds(&fixture.scene, template, position)
+            ));
+        }
+        let frame = (tick as f64 * 0.05, 0.05);
+        let Some(BlockEntityKind::Chest(model)) = fixture.resolve(&lid, chest, frame, false) else {
+            panic!("visible chest")
+        };
+        let Some(BlockEntityKind::Sign(model_sign)) = fixture.resolve(&panel, sign, frame, false)
+        else {
+            panic!("visible sign")
+        };
+        let rect = model_sign.front.unwrap().rect;
+        if let Some((old_lid, old_rect)) = previous {
+            assert!(model.lid > old_lid);
+            assert_ne!(rect, old_rect);
+        }
+        previous = Some((model.lid, rect));
+        fixture.scene.update(SceneClock::default(), &[], &[]);
+        frustum.finish();
+        fixture.finish_frame();
+    }
+}
+
+#[test]
 fn frustum_hidden_cue_and_reader_changes_match_uninterrupted_animation_on_reentry() {
     let positions = [[0, 64, 20], [4, 64, 20], [-4, 64, 20], [0, 64, 24]];
     let templates = [

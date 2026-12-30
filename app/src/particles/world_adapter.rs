@@ -12,6 +12,29 @@ use sim::{
 };
 use world::SubChunkKey;
 
+/// Nearby particles commonly cover the same sections. Reuse their cave result only
+/// within one immutable draw, after the renderer rounded each finite quad outward.
+pub(super) fn particle_visibility<'a>(
+    cave: &'a session_world::visibility::CaveVisibilityCache,
+    camera: SubChunkKey,
+    generation: u64,
+    known: impl Fn(SubChunkKey) -> bool + 'a,
+) -> impl FnMut([f32; 3], [f32; 3]) -> bool + 'a {
+    let mut last = None;
+    move |low: [f32; 3], high: [f32; 3]| {
+        let section = |v: f32| (v.floor() as i32).div_euclid(world::SUB_CHUNK_SIDE as i32);
+        let range = [low.map(section), high.map(section)];
+        if let Some((saved, hidden)) = last
+            && saved == range
+        {
+            return hidden;
+        }
+        let hidden = cave.hides_sections(camera, generation, &known, range[0], range[1]);
+        last = Some((range, hidden));
+        hidden
+    }
+}
+
 const LIGHT_COLUMNS_SIDE: usize = 4;
 
 #[derive(Clone, Copy)]

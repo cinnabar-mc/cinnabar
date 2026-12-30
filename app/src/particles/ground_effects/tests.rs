@@ -19,6 +19,7 @@ fn descent(system: &mut ParticleSystem, hz: u32) {
     let mut track = Track::default();
     let mut draining = Vec::new();
     let mut rejected = HashSet::new();
+    let mut surface = surface::Surface::default();
     let wearer = GroundEffectWearer {
         runtime_id: 1,
         spawn_revision: 1,
@@ -27,7 +28,7 @@ fn descent(system: &mut ParticleSystem, hz: u32) {
     for tick in 0..=hz {
         let feet = [0.0, (0.6 - tick as f32 * 1.2 / hz as f32).max(0.0), 0.0];
         // Server's landing target arrives while the body still visibly falls.
-        let grounded = remote_grounded(&Floor, feet, tick as f32 / hz as f32 >= 0.15);
+        let grounded = remote_grounded(&mut surface, &Floor, feet, tick as f32 / hz as f32 >= 0.15);
         contact(
             system,
             &Floor,
@@ -40,6 +41,7 @@ fn descent(system: &mut ParticleSystem, hz: u32) {
             tick as u64,
             &mut draining,
             &mut rejected,
+            &mut surface,
         );
     }
 }
@@ -91,6 +93,7 @@ fn a_step_decal_leads_with_its_top_edge_and_reads_unmirrored_from_above() {
                 u64::from(tick),
                 &mut Vec::new(),
                 &mut HashSet::new(),
+                &mut surface::Surface::default(),
             );
         }
         system.tick(0.05, &Floor);

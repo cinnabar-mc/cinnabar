@@ -31,6 +31,9 @@ struct Track {
 pub(super) struct GroundEffects {
     instance: Option<(u64, u64, i32)>,
     tracks: HashMap<GroundEffectWearer, Track>,
+    equipped: HashSet<GroundEffectWearer>,
+    previous_wearers: Vec<GroundEffectWearer>,
+    surface: surface::Surface,
     draining: Vec<(GroundEffectWearer, u64)>,
     rejected: HashSet<Arc<str>>,
 }
@@ -61,7 +64,13 @@ impl GroundEffects {
             };
         }
         self.draining.retain(|(_, id)| system.contains_emitter(*id));
-        self.tracks.retain(|key, _| wearers.contains(key));
+        if self.previous_wearers != wearers {
+            self.previous_wearers.clear();
+            self.previous_wearers.extend_from_slice(wearers);
+            self.equipped.clear();
+            self.equipped.extend(wearers.iter().copied());
+            self.tracks.retain(|key, _| self.equipped.contains(key));
+        }
         for &wearer in wearers {
             let Some(actor) = stream
                 .authority()
@@ -147,6 +156,7 @@ impl GroundEffects {
                         sample.tick,
                         &mut self.draining,
                         &mut self.rejected,
+                        &mut self.surface,
                     );
                 });
             } else if let Some(feet) = actor.interpolated_position(alpha) {
@@ -157,12 +167,18 @@ impl GroundEffects {
                     wearer,
                     track,
                     feet,
-                    remote_grounded(world, feet, actor.on_ground == Some(true)),
+                    remote_grounded(
+                        &mut self.surface,
+                        world,
+                        feet,
+                        actor.on_ground == Some(true),
+                    ),
                     !actor.is_sneaking(),
                     dt,
                     actor.movement_revision,
                     &mut self.draining,
                     &mut self.rejected,
+                    &mut self.surface,
                 );
             }
         }
@@ -171,11 +187,10 @@ impl GroundEffects {
     pub(super) fn retire_hidden(
         &mut self,
         system: &mut ParticleSystem,
-        wearers: &[GroundEffectWearer],
         view: &particles::ParticleView,
     ) {
         self.draining.retain(|(wearer, id)| {
-            if !wearers.contains(wearer) {
+            if !self.equipped.contains(wearer) {
                 system.discard_hidden(*id, Some(view));
             }
             system.contains_emitter(*id)
@@ -197,6 +212,7 @@ fn contact(
     seed: u64,
     draining: &mut Vec<(GroundEffectWearer, u64)>,
     rejected: &mut HashSet<Arc<str>>,
+    surface: &mut surface::Surface,
 ) {
     if dt > 0.25 || !dt.is_finite() {
         track.cadence = Cadence::default();
@@ -230,7 +246,7 @@ fn contact(
     ];
     // A rotated square's AABB is conservative; suppress marks at ledges or uneven steps.
     let extent = radius * (forward[0].abs() + forward[1].abs());
-    let Some(top) = surface::height(world, point, extent) else {
+    let Some(top) = surface.height(world, point, extent) else {
         return;
     };
     point[1] = top + 0.004;
@@ -275,6 +291,11 @@ fn contact(
 }
 
 /// A packet's grounded target does not ground interpolated feet before they reach support.
-fn remote_grounded(world: &dyn ParticleWorld, feet: [f32; 3], packet_grounded: bool) -> bool {
-    packet_grounded && surface::height(world, feet, 0.01).is_some()
+fn remote_grounded(
+    surface: &mut surface::Surface,
+    world: &dyn ParticleWorld,
+    feet: [f32; 3],
+    packet_grounded: bool,
+) -> bool {
+    packet_grounded && surface.height(world, feet, 0.01).is_some()
 }

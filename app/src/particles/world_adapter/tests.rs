@@ -33,6 +33,34 @@ fn set(store: &mut ChunkStore, x: u8, layer: u32, runtime_id: u32) {
 }
 
 #[test]
+fn repeated_particle_bounds_follow_exact_cave_sections_and_graph_changes() {
+    let camera = SubChunkKey::new(0, 0, 0, 0);
+    let mut cave = session_world::visibility::CaveVisibilityCache::default();
+    cave.camera = Some(camera);
+    cave.graph_generation = Some(1);
+    cave.initialized = true;
+    cave.visible = [camera].into_iter().collect();
+    for generation in [1, 2] {
+        let visits = Cell::new(0);
+        let mut hides = particle_visibility(&cave, camera, generation, |_| {
+            visits.set(visits.get() + 1);
+            true
+        });
+        for (low, high) in [
+            ([-16.0, 1.0, 1.0], [-0.001, 2.0, 2.0]),
+            ([-16.0, 1.0, 1.0], [0.0, 2.0, 2.0]),
+            ([16.0; 3], [17.0; 3]),
+        ] {
+            let expected = cave.hides_box(camera, generation, |_| true, low, high);
+            assert_eq!(hides(low, high), expected);
+            let first = visits.get();
+            assert_eq!(hides(low, high), expected);
+            assert_eq!(visits.get(), first);
+        }
+    }
+}
+
+#[test]
 fn recurring_particle_fluid_reads_allocate_nothing() {
     let (mut store, registry) = fixture();
     set(&mut store, 1, 0, 1);

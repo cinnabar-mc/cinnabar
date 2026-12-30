@@ -19,7 +19,7 @@ pub(super) struct ColumnScan {
     sub_chunks: Weak<BTreeMap<i32, Arc<SubChunk>>>,
     block_entities: Weak<BTreeMap<BlockEntityKey, Arc<BlockEntityNbt>>>,
     sections: BTreeMap<i32, portals::SectionScan>,
-    has_portals: bool,
+    pub(super) has_portals: bool,
     /// Block entities routed to a model or text overlay, in key order.
     pub(super) entities: Vec<ColumnEntity>,
     /// Beam sections filled only after distance and submission admission.
@@ -34,6 +34,79 @@ pub(super) struct ColumnEntity {
     nbt: Arc<BlockEntityNbt>,
     runtime_id: u32,
     pub(super) template: Option<Template>,
+    center_light: Option<(u64, (u8, u8))>,
+}
+
+impl ColumnEntity {
+    /// Reuses only a fixed, center-lit model in the same submission slot. A changed
+    /// visibility prefix can put a different block here even in a settled window.
+    pub(super) fn retains(
+        &self,
+        previous: Option<&render_model::BlockEntitySubmission>,
+        revision: Option<u64>,
+    ) -> bool {
+        let Some(Template::Static(kind)) = &self.template else {
+            return false;
+        };
+        let Some((stamp, (block, sky))) = self.center_light else {
+            return false;
+        };
+        revision == Some(stamp)
+            && previous.is_some_and(|slot| {
+                slot.block == self.key.position()
+                    && slot.kind == *kind
+                    && slot.light == super::model_light(kind, block, sky)
+            })
+    }
+
+    /// Retains the fixed center sample across animation and camera changes. Beds and
+    /// moving piston plates use their own sampling paths.
+    pub(super) fn center_light(
+        &mut self,
+        revision: Option<u64>,
+        sample: impl FnOnce() -> (u8, u8),
+    ) -> (u8, u8) {
+        if let Some((old, light)) = self.center_light
+            && revision == Some(old)
+        {
+            return light;
+        }
+        let light = sample();
+        self.center_light = revision.map(|revision| (revision, light));
+        light
+    }
+}
+
+/// Replaces the next visible slot without disturbing later candidates for reuse.
+pub(super) fn write_submission(
+    slots: &mut Vec<render_model::BlockEntitySubmission>,
+    submitted: &mut usize,
+    submission: render_model::BlockEntitySubmission,
+) {
+    if let Some(slot) = slots.get_mut(*submitted) {
+        *slot = submission;
+    } else {
+        slots.push(submission);
+    }
+    *submitted += 1;
+}
+
+/// Rounding a distant block center to f32 can put the actual light sample in
+/// another column. In that case there is no reusable local revision.
+pub(super) fn center_revision(
+    center: bevy::math::Vec3,
+    key: world::ChunkKey,
+    revision: &mut Option<Option<u64>>,
+    stream: &chunk_pipeline::WorldStream,
+) -> Option<u64> {
+    let side = world::SUB_CHUNK_SIDE as i32;
+    if (center.x.floor() as i32).div_euclid(side) == key.x
+        && (center.z.floor() as i32).div_euclid(side) == key.z
+    {
+        *revision.get_or_insert_with(|| stream.column_light_revision(key))
+    } else {
+        None
+    }
 }
 
 impl ColumnScan {
@@ -279,6 +352,7 @@ pub(super) fn routed_entities(
             nbt: Arc::clone(nbt),
             runtime_id,
             template,
+            center_light: None,
         });
     }
     entities
