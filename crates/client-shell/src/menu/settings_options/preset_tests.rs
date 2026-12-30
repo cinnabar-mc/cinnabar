@@ -6,6 +6,30 @@ use launcher::menu::{
 };
 
 #[test]
+fn gyro_calibration_saves_to_profile_and_reset_cancels_sampling() {
+    let layout = launcher::test_support::scratch("gyro-calibration");
+    let path = layout.server_file().with_file_name(SETTINGS_FILE);
+    let skin = crate::player_skin::LocalPlayerSkin::generated_default("Gyro");
+    let mut menu = MenuRuntime::new_with_layout(true, Some(2), "Gyro".into(), layout, skin);
+    menu.activate(MenuAction::GyroCalibrate);
+    assert!(menu.gyro_view().calibrating);
+    menu.save_gyro_bias([0.01, 0., 0.]);
+    assert!(menu.preferences.settings_apply);
+    menu.sync_user_settings(None);
+    menu.flush_user_settings().unwrap();
+    assert_eq!(
+        SettingsOptions::load(&path).gyro().bias_rad_s,
+        [0.01, 0., 0.]
+    );
+    menu.activate(MenuAction::GyroReset);
+    assert!(!menu.gyro_view().calibrating);
+    menu.sync_user_settings(None);
+    menu.flush_user_settings().unwrap();
+    assert_eq!(SettingsOptions::load(&path).gyro().bias_rad_s, [0.; 3]);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn preset_action_replaces_controlled_session_overrides_and_saves_the_applied_values() {
     let layout = launcher::test_support::scratch("preset-action");
     let path = layout.server_file().with_file_name(SETTINGS_FILE);

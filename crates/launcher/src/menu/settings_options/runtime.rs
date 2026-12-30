@@ -65,6 +65,7 @@ impl SettingsOptions {
     pub fn user_settings(&self) -> ui::UserSettings {
         let mut settings = ui::UserSettings {
             controls: self.controls().unwrap_or_default(),
+            gyro: self.gyro(),
             ..Default::default()
         };
         settings.video.horizontal_fov_degrees = self.value(SettingId::FieldOfView) as f32;

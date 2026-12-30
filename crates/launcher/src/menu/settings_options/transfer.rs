@@ -30,6 +30,7 @@ const LOCAL_OPTIONS: &[SettingId] = &[
 
 /// Apply the same exclusions to outgoing files and untrusted input before validation.
 fn strip_local_fields(fields: &mut Map<String, Value>) {
+    fields.remove("gyro_bias");
     fields.remove("favorites");
     fields.remove("command_macros");
     if let Some(list) = fields.get_mut("server_list").and_then(Value::as_object_mut) {
@@ -69,6 +70,7 @@ impl SettingsOptions {
         let Self {
             schema: _,
             values: _,
+            gyro_bias,
             favorites: _,
             graphics_api_revision,
             anti_aliasing_support,
@@ -85,6 +87,7 @@ impl SettingsOptions {
             detected_hardware,
             platform,
         } = current;
+        self.gyro_bias = *gyro_bias;
         self.retain_favorites_from(current);
         self.graphics_api_revision = graphics_api_revision.wrapping_add(u64::from(api_changed));
         self.anti_aliasing_support.clone_from(anti_aliasing_support);
@@ -191,6 +194,21 @@ mod tests {
             .keys
             .insert(BindingId::Chat.name().into(), UNBOUND_CONTROL);
         options
+    }
+
+    #[test]
+    fn gyro_tuning_travels_but_calibration_belongs_to_the_device() {
+        let mut source = SettingsOptions::default();
+        source.set(SettingId::GyroSensitivity.index(), 350);
+        source.set_gyro_bias([0.02; 3]);
+        let mut local = SettingsOptions::default();
+        local.set_gyro_bias([0.01; 3]);
+        let value = source.encode_transfer().unwrap();
+        assert!(value.get("gyro_bias").is_none());
+        let mut imported = SettingsOptions::decode_transfer(&value).unwrap();
+        imported.prepare_import(&local).unwrap();
+        assert_eq!(imported.gyro().bias_rad_s, local.gyro().bias_rad_s);
+        assert_eq!(imported.gyro().sensitivity, source.gyro().sensitivity);
     }
 
     #[test]

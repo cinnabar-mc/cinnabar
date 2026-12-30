@@ -154,6 +154,8 @@ bindings! {
         None, false, None;
     CycleItemRight => "key.cycleItemRight", Some(Action::HotbarNext), None, Some(DeviceRow::Action(7)),
         None, false, None;
+    GyroPause => "key.gyroPause", Some(Action::GyroPause), Some(DeviceRow::Action(22)), Some(DeviceRow::Extra(8, None)),
+        None, false, Some("Gyro Pause / Hold");
     FlyDownSlow => "key.flyDownSlow", Some(Action::FlyDownSlow), None, Some(DeviceRow::Extra(5, Some(PhysicalControl::GamepadButton(9)))),
         None, false, None;
     FlyUpSlow => "key.flyUpSlow", Some(Action::FlyUpSlow), None, Some(DeviceRow::Extra(6, None)),

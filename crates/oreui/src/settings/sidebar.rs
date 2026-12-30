@@ -66,6 +66,7 @@ const fn tab(section: launcher::menu::settings_sections::SettingSection) -> Tab 
             Glyph::Gamepad,
             None,
         ),
+        Gyro => (None, [65, 99, 216], Glyph::Gamepad, None),
         Touch => (Some(SETTINGS_ICONS[3]), [147, 145, 132], Glyph::Grid, None),
         Chat => (None, [74, 144, 226], Glyph::Chat, Some("options.social")),
         Discord => (None, [88, 101, 242], Glyph::Discord, None),

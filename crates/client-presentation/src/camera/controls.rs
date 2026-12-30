@@ -172,6 +172,8 @@ pub fn input_is_active(window: &Window, cursor: &CursorOptions) -> bool {
 /// `window_width` is the primary window's width in physical pixels, which scales mouse look.
 #[allow(clippy::too_many_arguments)]
 pub fn update_look(
+    gyro: Vec2,
+    gyro_damping: f32,
     spyglass: (f32, Option<Res<fov::CameraFovInputs>>),
     window_width: u32,
     input: crate::observations::InputObservation<'_>,
@@ -226,18 +228,16 @@ pub fn update_look(
         smoother.reset();
         turned
     };
-    if degrees == Vec2::ZERO {
+    if degrees == Vec2::ZERO && gyro == Vec2::ZERO {
         return;
     }
 
     let (yaw, pitch, roll) = view.look_rotation().to_euler(EulerRot::YXZ);
     let degrees = degrees * settings.look_scale();
     let (damping, facts) = spyglass;
-    let degrees = look::spyglass_turn_delta(
-        degrees,
-        facts.as_ref().is_some_and(|facts| facts.spyglass_scoping),
-        damping,
-    );
+    let scoped = facts.as_ref().is_some_and(|facts| facts.spyglass_scoping);
+    let degrees = look::spyglass_turn_delta(degrees, scoped, damping)
+        + look::spyglass_turn_delta(gyro * settings.look_scale(), scoped, gyro_damping);
     let turn = Vec2::new(degrees.x.to_radians(), degrees.y.to_radians());
     // Front-camera polar inversion and reversed forward cancel in actor space;
     // LocalViewPose retains actor yaw.

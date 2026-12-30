@@ -7,6 +7,11 @@ mod binding;
 mod button_events;
 mod desktop;
 mod device;
+mod gyro;
+pub use gyro::{
+    DisplayOrientation, GyroActivation, GyroCalibration, GyroCalibrator, GyroOutput, GyroPreset,
+    GyroProcessor, GyroSample, GyroSettings, GyroSpace, GyroTouchConflict,
+};
 pub mod finalized;
 pub mod identity;
 mod ordered;
@@ -82,6 +87,7 @@ pub mod touch {
     /// A HUD area whose pack keeps fingers from steering or reaching the world. Its finger never
     /// enters the gameplay router's layout.
     pub const HUD_AREA: u16 = 42;
+    pub const GYRO_PAUSE: u16 = 43;
     /// Mod-registered buttons, one per presented slot. They complete as taps in the app and
     /// never enter the gameplay router's layout.
     pub const MOD_BUTTONS: std::ops::Range<u16> = 64..80;

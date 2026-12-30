@@ -43,6 +43,22 @@ impl MenuRuntime {
     /// Applies settings navigation and edits without starting a game session.
     pub(in crate::menu) fn activate_settings(&mut self, action: MenuAction) {
         match action {
+            MenuAction::GyroRecenter => self.preferences.settings.gyro.recenter = true,
+            MenuAction::GyroCalibrate | MenuAction::GyroReset => {
+                let gyro = &mut self.preferences.settings.gyro;
+                gyro.revision = gyro.revision.wrapping_add(1);
+                gyro.progress = 0.;
+                gyro.recommended = None;
+                gyro.calibrating = action == MenuAction::GyroCalibrate;
+                gyro.status = if gyro.calibrating {
+                    "Hold still for 2 seconds"
+                } else {
+                    "Calibration reset"
+                };
+                if action == MenuAction::GyroReset {
+                    self.save_gyro_bias([0.; 3]);
+                }
+            }
             MenuAction::TouchLayout(action) => self.activate_touch_layout(action),
             MenuAction::EditTouchControls
                 if self.nav.touch_available

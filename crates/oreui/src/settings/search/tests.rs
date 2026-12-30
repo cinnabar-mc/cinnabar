@@ -5,6 +5,19 @@ use crate::test_support::settings_view;
 use launcher::menu::settings_options::{KEY_BINDINGS, SettingId, SettingsOptions};
 use std::collections::HashMap;
 
+#[test]
+fn gyro_aliases_reach_the_motion_controls() {
+    for query in ["gyro", "motion", "aim", "calibrate", "ratchet", "tilt"] {
+        assert!(
+            actions(query, &|_| None).contains(&MenuAction::SettingsLocate(
+                SettingPanel::Gyro,
+                SettingId::GyroActivation
+            )),
+            "{query}"
+        );
+    }
+}
+
 /// Paints a full settings screen with translated labels, retaining all published controls.
 fn actions(query: &str, translate: Translate<'_>) -> Vec<MenuAction> {
     let mut view = settings_view("accessibility_forced_index");

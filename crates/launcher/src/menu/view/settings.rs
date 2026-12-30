@@ -12,6 +12,7 @@ use crate::menu::{settings_sections::SettingSection, shader_pack_status::PackIss
 /// Transient settings controls shared by the live menu and its presented views.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SettingsInteraction {
+    pub gyro: crate::menu::settings_options::gyro::GyroView,
     pub section: u8,
     pub video_tab: crate::menu::settings_options::layout::VideoTab,
     pub filter: crate::menu::settings_options::layout::SettingsFilter,

@@ -87,6 +87,7 @@ fn run_client() -> Result<()> {
 
 fn start_game() -> Result<()> {
     if cinnabar::lifecycle::before_run(false, false)? {
+        crate::motion::install();
         cinnabar::run(cinnabar::args::ClientArgs {
             force_vsync: true,
             ..Default::default()

@@ -110,6 +110,7 @@ fn run_client() -> Result<()> {
     configure_android(layout(&files_dir, &native_library_dir(app)?))?;
     cinnabar::startup_feedback::observe(startup_progress, startup_generation);
     cinnabar::platform_devices::ingress::set_capture_driver(set_pointer_capture_enabled);
+    cinnabar::platform_devices::ingress::set_gyro_driver(refresh_gyro);
     cinnabar::platform_display::set_frame_rate_limit_driver(set_frame_rate_limit);
     if cinnabar::lifecycle::before_run(false, false)? {
         cinnabar::run(cinnabar::args::ClientArgs::default())?;
@@ -207,6 +208,27 @@ fn set_frame_rate_limit(hertz: f32) {
     })();
     if let Err(error) = call {
         bevy::log::warn!("failed to update the display refresh request: {error:#}");
+    }
+}
+
+/// Wakes the activity only when sensor demand changes.
+fn refresh_gyro() {
+    let Some(app) = ANDROID_APP.get() else { return };
+    // SAFETY: the running NativeActivity owns both the VM and the global activity reference.
+    let Ok(vm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    // SAFETY: this borrowed global reference stays valid throughout the call.
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+    if env
+        .call_method(&activity, "refreshGyro", "()V", &[])
+        .is_err()
+    {
+        let _ = env.exception_clear();
+        cinnabar::platform_devices::ingress::set_platform_gyro_available(false);
     }
 }
 

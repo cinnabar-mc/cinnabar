@@ -45,6 +45,11 @@ pub use devices::{
     ConnectedPhysicalDevices, DetectedGameplayInputMode, EffectiveGameplayInputMode,
 };
 
+/// Additional physical camera turn, in degrees, replaced after semantic input each frame.
+#[derive(Resource, Default)]
+pub struct GyroTurn(pub [f32; 2]);
+impl session_scope::ProcessScoped for GyroTurn {}
+
 /// Screen ownership published by the shell for the current gameplay frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Resource)]
 pub struct ScreenFocus {

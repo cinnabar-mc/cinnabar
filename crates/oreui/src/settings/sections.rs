@@ -33,6 +33,7 @@ pub(super) fn draw(
         SettingSection::Shaders => super::renderer::shaders(content),
         SettingSection::Sound => audio(content),
         SettingSection::KeyboardAndMouse => keyboard(content),
+        SettingSection::Gyro => super::gyro::draw(content),
         SettingSection::ControllerAndSwitch => controller(content),
         SettingSection::General => general(content),
         SettingSection::Updates => super::updates::draw(content),
@@ -64,6 +65,7 @@ fn options(content: &mut Content<'_, '_>, panel: SettingPanel) -> Result<(), Pai
 /// Panels found by their category title alone return an empty string.
 pub(super) const fn panel_heading(panel: SettingPanel) -> &'static str {
     match panel {
+        SettingPanel::Gyro => "Gyro Aim",
         SettingPanel::AccessibilityGameplay => "menu.accessibility.tab.gameplay.title",
         SettingPanel::AccessibilityUi => "menu.accessibility.tab.ui.title",
         SettingPanel::VideoOverview => "Quick settings",

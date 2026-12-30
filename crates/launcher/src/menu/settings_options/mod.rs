@@ -9,6 +9,7 @@ pub mod definitions;
 pub mod emotes;
 mod favorites;
 pub mod graphics_api;
+pub mod gyro;
 mod input_placeholders;
 pub mod keybindings;
 pub mod language;
@@ -91,6 +92,8 @@ pub struct SettingsOptions {
     #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
+    /// Natural device axes in nanoradians per second.
+    gyro_bias: [i32; 3],
     #[serde(skip_serializing_if = "favorites::Favorites::is_empty")]
     favorites: favorites::Favorites,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
@@ -125,6 +128,7 @@ impl Default for SettingsOptions {
         Self {
             schema: SETTINGS_SCHEMA,
             values: BTreeMap::new(),
+            gyro_bias: [0; 3],
             favorites: Default::default(),
             graphics_api_revision: 0,
             anti_aliasing_support: ui::AntiAliasingSupport::default(),
@@ -255,33 +259,6 @@ impl SettingsOptions {
     /// ```
     pub fn value(&self, id: SettingId) -> i32 {
         self.get(id.index())
-    }
-
-    /// Saves a choice snapped to its declared range and returns whether the saved choice changed.
-    /// A choice equal to the current default is saved too, so it outlives a change of default.
-    pub fn set(&mut self, index: usize, value: i32) -> bool {
-        let Some(definition) = SETTINGS_OPTIONS.get(index) else {
-            return false;
-        };
-        if matches!(definition.kind, SettingKind::Host) {
-            return false;
-        }
-        let value = value.clamp(definition.min, definition.max);
-        let value = definition.min + ((value - definition.min) / definition.step) * definition.step;
-        let value = if definition.id == SettingId::Msaa {
-            self.anti_aliasing_support
-                .counts()
-                .min_by_key(|samples| samples.abs_diff(value as u32))
-                .unwrap_or(1) as i32
-        } else {
-            value
-        };
-        let changed = self.values.insert(definition.name.to_owned(), value) != Some(value);
-        if definition.id == SettingId::GraphicsApi {
-            self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
-            return true;
-        }
-        changed
     }
 }
 

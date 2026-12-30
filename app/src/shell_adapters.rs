@@ -1,4 +1,5 @@
 //! Drives account, world and settings services from the menu.
+pub(crate) mod gyro;
 use bevy::prelude::*;
 use client_packs::resource_packs::PackApplication;
 use client_runtime::{blob_cache::ClientBlobCacheOwner, network::NetworkHandle};

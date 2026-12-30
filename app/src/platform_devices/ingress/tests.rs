@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn gyro_ingress_keeps_newest_valid_samples_in_order() {
+    let _guard = lock_test_globals();
+    let mut batch = Vec::new();
+    drain_platform_gyro_samples(&mut batch);
+    for i in 0..=MAX_GYRO_SAMPLES {
+        push_platform_gyro_reading([i as f32, 0., 0.], None, 0.01, 1);
+    }
+    push_platform_gyro_reading([f32::NAN; 3], None, 0.01, 1);
+    push_platform_gyro_reading([0.; 3], None, 0.01, 4);
+    drain_platform_gyro_samples(&mut batch);
+    assert_eq!(batch.len(), MAX_GYRO_SAMPLES);
+    for (i, sample) in batch.iter().enumerate() {
+        assert_eq!(sample.gyro_rad_s[0], (i + 1) as f32);
+        assert_eq!(sample.orientation, DisplayOrientation::LandscapeLeft);
+    }
+    drain_platform_gyro_samples(&mut batch);
+    assert!(batch.is_empty());
+}
+
+#[test]
 fn atomic_roundtrip() {
     let _globals = lock_test_globals();
     set_platform_physical_devices(3, 7);

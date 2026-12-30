@@ -201,6 +201,9 @@ pub enum MenuAction {
     AddSave,
     AddSaveConnect,
     AddBack,
+    GyroCalibrate,
+    GyroRecenter,
+    GyroReset,
     /// Opens the native touch-control layout draft.
     EditTouchControls,
     TouchLayout(settings_options::touch_layout::TouchLayoutAction),

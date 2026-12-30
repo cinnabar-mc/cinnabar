@@ -4,6 +4,7 @@ use super::{SETTINGS_OPTIONS, SettingId, SettingsOptions};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SettingsGroup {
+    Controls,
     Video,
     Accessibility,
     Audio,
@@ -23,15 +24,24 @@ impl SettingsGroup {
 impl SettingsOptions {
     /// Restores one group's defaults without changing bindings or unrelated settings.
     pub fn reset_group(&mut self, group: SettingsGroup) -> bool {
-        let mut changed = false;
+        let mut changed = group == SettingsGroup::Controls && self.set_gyro_bias([0.; 3]);
         for option in group.options() {
-            changed |= self.reset_one(option.id);
+            changed |= self.clear_option(option.id);
         }
         changed
     }
 
     /// Removes the saved choice so the option follows its live default again.
     pub fn reset_one(&mut self, id: SettingId) -> bool {
+        let changed = self.clear_option(id);
+        if changed && id != SettingId::GyroPreset {
+            self.update_gyro_preset(id.index(), true);
+        }
+        changed
+    }
+
+    /// A group reset clears all stored choices without treating each one as a manual edit.
+    fn clear_option(&mut self, id: SettingId) -> bool {
         let cleared = self.values.remove(id.name()).is_some();
         if id == SettingId::GraphicsApi {
             // Returning to Auto also restarts crash recovery.
@@ -113,6 +123,7 @@ mod tests {
     #[test]
     fn every_group_reset_removes_its_saved_keys() {
         for group in [
+            SettingsGroup::Controls,
             SettingsGroup::Video,
             SettingsGroup::Accessibility,
             SettingsGroup::Audio,

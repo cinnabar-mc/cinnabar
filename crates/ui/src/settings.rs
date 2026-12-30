@@ -221,6 +221,7 @@ impl AntiAliasingSupport {
 pub struct UserSettings {
     pub schema_version: u32,
     pub controls: ControlSettings,
+    pub gyro: semantic_input::GyroSettings,
     pub video: VideoSettings,
     pub gameplay: GameplaySettings,
 }
@@ -230,6 +231,7 @@ impl Default for UserSettings {
         Self {
             schema_version: CURRENT_SETTINGS_SCHEMA,
             controls: ControlSettings::default(),
+            gyro: Default::default(),
             video: VideoSettings::default(),
             gameplay: GameplaySettings::default(),
         }

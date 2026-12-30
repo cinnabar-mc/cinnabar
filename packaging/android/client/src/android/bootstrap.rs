@@ -65,6 +65,29 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut jni::sys::JavaVM, _: *mut c_vo
             "{}/CinnabarActivity",
             super::runtime().application_id.replace('.', "/")
         );
+        if let Err(error) = env.register_native_methods(
+            game_class.as_str(),
+            &[
+                NativeMethod {
+                    name: "nativeSetGyroAvailable".into(),
+                    sig: "(Z)V".into(),
+                    fn_ptr: gyro_available as *mut c_void,
+                },
+                NativeMethod {
+                    name: "nativeIsGyroActive".into(),
+                    sig: "()Z".into(),
+                    fn_ptr: gyro_active as *mut c_void,
+                },
+                NativeMethod {
+                    name: "nativeOnGyroSample".into(),
+                    sig: "(FFFZFFFJI)V".into(),
+                    fn_ptr: gyro_sample as *mut c_void,
+                },
+            ],
+        ) {
+            eprintln!("Cinnabar could not register optional motion natives: {error}");
+            let _ = env.exception_clear();
+        }
         // Physical keyboard and mouse ingress is optional: without it the game keeps touch input.
         if let Err(error) = env.register_native_methods(
             game_class,
@@ -113,6 +136,36 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut jni::sys::JavaVM, _: *mut c_vo
             JNI_ERR
         }
     }
+}
+
+/// Publishes capability separately from foreground subscription.
+extern "system" fn gyro_available(_: JNIEnv<'_>, _: JObject<'_>, available: jboolean) {
+    cinnabar::platform_devices::ingress::set_platform_gyro_available(available != 0);
+}
+/// Reads the game loop's latest sensor demand.
+extern "system" fn gyro_active(_: JNIEnv<'_>, _: JObject<'_>) -> jboolean {
+    u8::from(cinnabar::platform_devices::ingress::platform_gyro_active())
+}
+/// Converts Android's monotonic interval to seconds without changing device axes.
+extern "system" fn gyro_sample(
+    _: JNIEnv<'_>,
+    _: JObject<'_>,
+    rx: jfloat,
+    ry: jfloat,
+    rz: jfloat,
+    has_gravity: jboolean,
+    gx: jfloat,
+    gy: jfloat,
+    gz: jfloat,
+    dt: jlong,
+    rotation: jint,
+) {
+    cinnabar::platform_devices::ingress::push_platform_gyro_reading(
+        [rx, ry, rz],
+        (has_gravity != 0).then_some([gx, gy, gz]),
+        dt as f32 * 1e-9,
+        rotation,
+    );
 }
 
 /// Receives the activity's counts of connected physical mice and alphabetic keyboards.

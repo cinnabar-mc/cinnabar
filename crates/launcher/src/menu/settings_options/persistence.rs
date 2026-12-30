@@ -92,7 +92,7 @@ impl SettingsOptions {
                     validated.values.insert(option.name.to_owned(), *value);
                     continue;
                 }
-                validated.set(index, *value);
+                validated.store_value(index, *value);
                 validated
                     .values
                     .insert(option.name.to_owned(), validated.get(index));
@@ -105,6 +105,7 @@ impl SettingsOptions {
             validated.set_macro_command(slot, saved.macro_command(slot));
         }
         validated.graphics_api_revision = saved.graphics_api_revision;
+        validated.set_gyro_bias(saved.gyro_bias_rad_s());
         validated.keys = saved.keys;
         // A refused control returns its row to the default and keeps the rest of the layout.
         validated.keys.retain(|name, code| {

@@ -590,6 +590,24 @@
         }
       },
       {
+        "gyro_pause@cinnabar_touch.mod_button": {
+          "anchor_from": "right_middle",
+          "anchor_to": "right_middle",
+          "offset": [-8, -36],
+          "size": [42, 22],
+          "$control": "cinnabar.touch.gyro_pause",
+          "$label_binding": "#touch_gyro_label",
+          "$held_binding": "#touch_gyro_pause_pressed",
+          "visible": false,
+          "bindings": [
+            {
+              "binding_name": "#touch_gyro_shown",
+              "binding_name_override": "#visible"
+            }
+          ]
+        }
+      },
+      {
         "utilities": {
           "type": "stack_panel",
           "orientation": "horizontal",

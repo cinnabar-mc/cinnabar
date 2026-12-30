@@ -26,6 +26,36 @@ fn paint(
     nodes
 }
 
+#[test]
+fn gyro_pause_hit_follows_activation_and_hud_visibility() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    let mut presentation = crate::test_support::mini_engine_presentation();
+    presentation.enable_touch_controls(true);
+    for (enabled, shown) in [(false, true), (true, true), (true, false)] {
+        let mut options = SettingsOptions::default();
+        options.set(SettingId::GyroActivation.index(), i32::from(enabled));
+        options.set(SettingId::GyroPause.index(), i32::from(shown));
+        presentation.set_chat_settings_snapshot((Arc::new(options), None));
+        presentation
+            .append_touch_controls(
+                &UiRuntime::new(1),
+                &mut Vec::new(),
+                &mut 0,
+                TextMetrics::for_viewport([854, 480], ui::DpiScale::new(1.).unwrap(), None),
+                [854., 480.],
+            )
+            .unwrap();
+        let frame = presentation.screens.touch.frame.as_ref().unwrap();
+        assert_eq!(
+            frame
+                .hits
+                .iter()
+                .any(|hit| control_id(hit.pressed.as_deref()) == Some(touch::GYRO_PAUSE)),
+            enabled && shown
+        );
+    }
+}
+
 /// Utility buttons keep one centered row and use their painted bounds for input at both scales.
 #[test]
 fn utility_row_keeps_chat_between_utilities_and_pause() {

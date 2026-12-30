@@ -35,6 +35,9 @@ impl MenuRuntime {
 
     /// Clears a group's saved choices and session overrides, saving when either changed.
     pub(super) fn clear_settings_group(&mut self, group: SettingsGroup) {
+        if group == SettingsGroup::Controls {
+            self.preferences.settings.gyro = Default::default();
+        }
         let overrides = self.preferences.session_overrides.len();
         self.preferences.session_overrides.retain(|preference| {
             !SETTINGS_OPTIONS[preference.index()]

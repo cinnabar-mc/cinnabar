@@ -151,6 +151,7 @@ impl Default for TouchControlLayout {
                 crate::touch::LOOK_SURFACE,
                 crate::touch::JOYSTICK,
                 crate::touch::DPAD,
+                crate::touch::GYRO_PAUSE,
                 crate::touch::INVENTORY,
                 crate::touch::CHAT,
                 crate::touch::EMOTE,

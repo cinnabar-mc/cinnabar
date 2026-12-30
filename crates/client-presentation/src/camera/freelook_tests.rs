@@ -21,6 +21,8 @@ fn drive(
     server: Option<ResMut<ServerCameraView>>,
 ) {
     update_look(
+        Vec2::ZERO,
+        0.,
         (0.0, None),
         width.map_or(1280, |width| width.0),
         crate::observations::InputObservation(Some(&routed.0)),

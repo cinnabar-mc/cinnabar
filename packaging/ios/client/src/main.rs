@@ -3,6 +3,8 @@
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(target_os = "ios")]
+mod motion;
+#[cfg(target_os = "ios")]
 mod setup;
 #[cfg(any(target_os = "ios", test))]
 mod setup_flow;
