@@ -169,6 +169,49 @@ fn mention_target_fallbacks_use_current_chat_labels() {
     }
 }
 
+/// The chat width row uses the stock catalog title and built-in French help.
+#[test]
+fn chat_width_row_localizes_title_and_help() {
+    let locales = ["en_US", "fr_FR", "fr_CA", "de_DE"];
+    let resolved = locales.map(|locale| {
+        let mut view = MenuView::new(true, "Player".into());
+        assert!(Arc::make_mut(&mut view.settings_options).set_language(locale));
+        let translate = |key: &str| match (locale, key) {
+            ("de_DE", "options.chat.width") => Some("Breite".into()),
+            ("fr_FR" | "fr_CA", "options.chat.width") => Some("Width".into()),
+            _ => None,
+        };
+        let mut text = (String::new(), String::new());
+        paint(HashMap::new(), |canvas| {
+            let content = Content {
+                canvas,
+                view: &view,
+                span: [0.0, 1000.0],
+                column_width: 1000.0,
+                y: 0.0,
+                translate: &translate,
+                nested: false,
+            };
+            text = content.option_text(SettingId::ChatMessageMaxWidth);
+        });
+        text
+    });
+    let english_help = "Adjust the maximum width of chat messages";
+    let french_help = "Ajuster la largeur maximale des messages du chat";
+    assert_eq!(
+        resolved
+            .each_ref()
+            .map(|(title, help)| (title.as_str(), help.as_str())),
+        [
+            ("Width", english_help),
+            ("Largeur", french_help),
+            ("Largeur", french_help),
+            ("Breite", english_help),
+        ],
+        "locales in order: {locales:?}"
+    );
+}
+
 /// The wheel toggle has built-in English and French text without a resource-pack catalog.
 #[test]
 fn wheel_hotbar_labels_use_builtin_english_and_french() {

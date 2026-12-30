@@ -326,8 +326,10 @@ mod persistence_tests {
     #[test]
     fn old_chat_font_size_is_migrated_and_preserved_after_reload() {
         for legacy_value in [5, 10, 15, 20] {
-            let mut saved = SettingsOptions::default();
-            saved.schema = 4;
+            let mut saved = SettingsOptions {
+                schema: 4,
+                ..SettingsOptions::default()
+            };
             saved
                 .values
                 .insert("chat_font_size".to_owned(), legacy_value);

@@ -621,7 +621,7 @@ settings! {
         [(SettingPanel::Chat, 9)], None, None;
     ChatFontSize => "chat_font_size", slider("chat.settings.fontSize", 25, 200, 100),
         [(SettingPanel::Chat, 2)], None, None;
-    ChatMessageMaxWidth => "chat_message_max_width", slider("chat.settings.chatWidth", 25, 200, 100),
+    ChatMessageMaxWidth => "chat_message_max_width", slider("options.chat.width", 25, 200, 100),
         [(SettingPanel::Chat, 3)], None, None;
     ChatLineSpacing => "chat_line_spacing", slider("chat.settings.lineSpacing", 0, 100, 0),
         [(SettingPanel::Chat, 4)], None, None;
