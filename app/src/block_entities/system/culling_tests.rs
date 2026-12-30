@@ -48,9 +48,11 @@ fn admit_all(
     block: [i32; 3],
 ) -> BlockEntityWork {
     let mut work = BlockEntityWork::default();
+    let mut frustum = Frustum::default();
+    frustum.begin(clip_from_world);
     for template in templates() {
         let bounds = bounds(&BlockEntityScene::default(), &template, block);
-        work.admit(culling, clip_from_world, bounds);
+        work.admit(culling, &mut frustum, bounds);
     }
     work
 }
@@ -178,8 +180,10 @@ fn admitted(
 ) -> BlockEntityWork {
     let scene = BlockEntityScene::default();
     let mut work = BlockEntityWork::default();
+    let mut frustum = Frustum::default();
+    frustum.begin(clip_from_world);
     for template in templates {
-        work.admit(culling, clip_from_world, bounds(&scene, template, block));
+        work.admit(culling, &mut frustum, bounds(&scene, template, block));
     }
     work
 }
@@ -352,4 +356,58 @@ fn extended_effects_and_overlay_items_fail_open_behind_the_camera() {
         admitted(None, Some(projection()), &templates, [0, 0, 20]).prepared,
         templates.len() as u32
     );
+}
+
+#[test]
+fn frustum_reuses_only_matching_boxes_and_rechecks_live_cave_visibility() {
+    let mut frustum = Frustum::default();
+    let front = DrawBounds::local(block_reach_box([0, 0, -20], 1));
+    let back = DrawBounds::local(block_reach_box([0, 0, 20], 1));
+    let matrix = projection();
+    let mut check = |matrix, candidates: &[DrawBounds], expected: &[bool], evaluations| {
+        frustum.begin(matrix);
+        let results: Vec<_> = candidates.iter().map(|&b| frustum.intersects(b)).collect();
+        frustum.finish();
+        assert_eq!(results, expected);
+        assert_eq!(frustum.evaluated, evaluations);
+    };
+    check(Some(matrix), &[front, back], &[true, false], 2);
+    check(Some(matrix), &[front, back], &[true, false], 2);
+    check(Some(matrix), &[back], &[false], 3);
+    check(Some(matrix), &[], &[], 3);
+    check(Some(matrix), &[front], &[true], 4);
+    let turned = matrix * Mat4::from_rotation_y(std::f32::consts::PI);
+    check(Some(turned), &[front], &[false], 5);
+    check(None, &[front], &[true], 5);
+
+    let cave = cave();
+    let known: fn(SubChunkKey) -> bool = |_| true;
+    let hidden = CaveCulling::new(&cave, key(0, 4, 0), GENERATION, known);
+    let stale = CaveCulling::new(&cave, key(0, 4, 0), GENERATION + 1, known);
+    let mut work = BlockEntityWork::default();
+    for (culling, expected) in [(&hidden, false), (&stale, true)] {
+        frustum.begin(Some(matrix));
+        assert_eq!(
+            work.admit(Some(culling), &mut frustum, Some(front)),
+            expected
+        );
+        frustum.finish();
+        assert_eq!(frustum.evaluated, 6);
+    }
+}
+
+#[test]
+fn hidden_candidates_cannot_exhaust_storage_or_suppress_a_later_visible_box() {
+    let mut frustum = Frustum::default();
+    let behind = DrawBounds::local(block_reach_box([0, 0, 20], 1));
+    let front = DrawBounds::local(block_reach_box([0, 0, -20], 1));
+    for _ in 0..2 {
+        frustum.begin(Some(projection()));
+        for _ in 0..=super::super::MAX_SUBMISSIONS {
+            assert!(!frustum.intersects(behind));
+        }
+        assert!(frustum.intersects(front));
+        frustum.finish();
+        assert_eq!(frustum.tests.len(), super::super::MAX_SUBMISSIONS);
+    }
 }

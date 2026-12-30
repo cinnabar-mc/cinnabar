@@ -8,8 +8,8 @@ use assets::{NetworkIdMode, RuntimeAssets};
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput},
     prelude::{
-        App, DetectChangesMut, IVec3, KeyCode, Last, MessageReader, Projection, Query, Res, ResMut,
-        Resource, Time, Transform, With,
+        App, DetectChangesMut, IVec3, IntoScheduleConfigs, KeyCode, Last, MessageReader,
+        Projection, Query, Res, ResMut, Resource, Time, Transform, With,
     },
     time::Real,
 };
@@ -57,7 +57,21 @@ pub(super) fn install(app: &mut App, directory: PathBuf) {
         save: None,
     })
     .init_resource::<SaveRequest>()
-    .add_systems(Last, record);
+    .add_systems(Last, record.run_if(recording_due));
+}
+
+/// Disabled recording still consumes save requests and keystrokes and retires old samples.
+fn recording_due(
+    background: Res<BackgroundRecording>,
+    request: Res<SaveRequest>,
+    keys: Res<bevy::ecs::message::Messages<KeyboardInput>>,
+    menu: Res<MenuRuntime>,
+) -> bool {
+    !background.poses.samples.is_empty()
+        || background.save.is_some()
+        || request.0
+        || !keys.is_empty()
+        || menu.settings_snapshot().0.value(SettingId::RecordReplays) != 0
 }
 
 fn record(

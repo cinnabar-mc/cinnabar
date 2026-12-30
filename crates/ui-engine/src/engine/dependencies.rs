@@ -282,11 +282,9 @@ pub(super) fn paths_with_rendered<'a>(
     paths
 }
 
-/// What a set of required keys was resolved from: the layout's and carrier's addresses and the
-/// texture-set revision.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A weak layout identity prevents address reuse even while animation discards the whole paint.
 pub(super) struct KeySources {
-    pub(super) layout: usize,
+    pub(super) layout: Weak<[DrawNode]>,
     pub(super) carrier: usize,
     pub(super) revision: TextureRevision,
 }
@@ -294,10 +292,6 @@ pub(super) struct KeySources {
 /// The atlas keys one retained screen last resolved, reused while its layout, carrier, its
 /// renderers' reported paths and the texture sources the keys were resolved against are
 /// unchanged. The keys are still required every frame; only their resolution is skipped.
-///
-/// Nothing here owns the layout: the owning [`super::RetainedPaint`] clears these keys whenever
-/// it forgets its paint, so they only outlive a frame beside a retained paint that holds the
-/// same layout, whose address therefore cannot be reused.
 #[derive(Default)]
 pub(super) struct RequiredKeys {
     sources: Option<KeySources>,
@@ -310,9 +304,12 @@ pub(super) struct RequiredKeys {
 
 impl RequiredKeys {
     /// Whether the keys were resolved from `sources` and `rendered`.
-    pub(super) fn current(&self, sources: KeySources, rendered: &[&str]) -> bool {
-        self.sources == Some(sources)
-            && self.rendered.len() == rendered.len()
+    pub(super) fn current(&self, sources: &KeySources, rendered: &[&str]) -> bool {
+        self.sources.as_ref().is_some_and(|old| {
+            old.layout.ptr_eq(&sources.layout)
+                && old.carrier == sources.carrier
+                && old.revision == sources.revision
+        }) && self.rendered.len() == rendered.len()
             && self
                 .rendered
                 .iter()

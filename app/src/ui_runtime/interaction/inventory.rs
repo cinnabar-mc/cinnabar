@@ -110,13 +110,23 @@ pub(crate) fn drive_world_inventory_keys(
     if emote_input.is_some_and(|consumed| consumed.0) {
         return;
     }
+    // A delayed touch Use can arrive with no new physical press.
+    let touch_use = touch.is_some_and(|touch| touch.pressed(semantic_input::touch::USE));
+    if !touch_use
+        && keys.get_just_pressed().next().is_none()
+        && mouse.get_just_pressed().next().is_none()
+        && !gamepads
+            .iter()
+            .any(|pad| pad.get_just_pressed().next().is_some())
+    {
+        return;
+    }
     let swap = swap_key
         || binding_mouse(menu.as_deref(), BindingId::SwapOffhand, &mouse)
         || binding_gamepad(menu.as_deref(), BindingId::SwapOffhand, &gamepads);
     let drop = binding_pressed(menu.as_deref(), BindingId::Drop, &keys, &mouse)
         || binding_gamepad(menu.as_deref(), BindingId::Drop, &gamepads);
-    let use_book = binding_pressed(menu.as_deref(), BindingId::Use, &keys, &mouse)
-        || touch.is_some_and(|touch| touch.pressed(semantic_input::touch::USE));
+    let use_book = binding_pressed(menu.as_deref(), BindingId::Use, &keys, &mouse) || touch_use;
     if !(swap || drop || use_book)
         || !accepts_world_keys(
             &window,
@@ -212,6 +222,32 @@ pub(crate) fn drive_inventory_ui_actions(
     let input_available = !consent.is_some_and(|consent| consent.0)
         && (driven.is_some()
             || (window.focused && focus.as_ref().is_none_or(|focus| focus.available())));
+    // Presses are this frame's only; modifiers stay held across frames.
+    let (presses, shift, control) = if runtime.inventory_keys().has_presses() {
+        runtime.inventory_keys_mut().take_frame()
+    } else {
+        let (shift, control) = runtime.inventory_keys().modifiers();
+        (Vec::new(), shift, control)
+    };
+    if menu.as_ref().is_some_and(|menu| menu.is_visible())
+        || !runtime.inventory_open()
+        || !input_available
+        || !owner
+            .frame(&runtime, &player_runtime, menu.as_deref())
+            .reads(|scene| scene == Scene::Container)
+    {
+        // Discard this frame's edges without replaying them when the container takes input.
+        if let Some(messages) = wheel_messages.as_deref() {
+            wheel_cursor.clear(messages);
+        }
+        if let Some(messages) = mouse_messages.as_deref() {
+            release_cursor.clear(messages);
+        }
+        client_shell::ui_resources::update(&mut runtime, |runtime| {
+            runtime.release_container_pointer()
+        });
+        return;
+    }
     let notches: Vec<(f32, MouseScrollUnit)> = wheel_messages
         .as_deref()
         .map(|messages| {
@@ -232,24 +268,6 @@ pub(crate) fn drive_inventory_ui_actions(
                 _ => {}
             }
         }
-    }
-    // Presses are this frame's only; modifiers stay held across frames.
-    let (presses, shift, control) = if runtime.inventory_keys().has_presses() {
-        runtime.inventory_keys_mut().take_frame()
-    } else {
-        let (shift, control) = runtime.inventory_keys().modifiers();
-        (Vec::new(), shift, control)
-    };
-    let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
-    if menu.as_ref().is_some_and(|menu| menu.is_visible())
-        || !runtime.inventory_open()
-        || !input_available
-        || !frame.reads(|scene| scene == Scene::Container)
-    {
-        client_shell::ui_resources::update(&mut runtime, |runtime| {
-            runtime.release_container_pointer()
-        });
-        return;
     }
     // ButtonInput retains both edge flags for a release followed by a press.
     // The last raw edge decides whether that new inventory gesture remains held.

@@ -124,6 +124,21 @@ pub struct ActorEquipmentInput {
     pub java: Option<JavaGrip>,
 }
 
+impl ActorEquipmentInput {
+    /// Returns only stacks that need a composed image on this draw.
+    pub(crate) fn decorated_item(&self, layer: u8) -> Option<&WornItem> {
+        match layer {
+            super::LAYER_MAIN_HAND => self.main.as_ref(),
+            super::LAYER_OFF_HAND => self.off.as_ref(),
+            _ => self
+                .armor
+                .get(super::super::armor_slot_index(layer)?)?
+                .as_ref(),
+        }
+        .filter(|item| item.trim.is_some() || item.shield_pattern.is_some())
+    }
+}
+
 /// How Java's third-person hand holds the main-hand item.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct JavaGrip {
@@ -202,6 +217,8 @@ pub struct EquipmentAnimation<'a> {
 #[derive(Clone, Eq, PartialEq)]
 pub(super) struct BodyBones {
     pub(super) names: Vec<Box<str>>,
+    /// The body is in a dance that bends its limbs.
+    pub(super) bends: bool,
     pub(super) right_arm: Option<usize>,
     pub(super) right_item: Option<usize>,
     pub(super) left_item: Option<usize>,
@@ -210,9 +227,13 @@ pub(super) struct BodyBones {
 
 pub(in crate::presentation::equipment) struct ArmorGeometry {
     pub(super) rig: EntityRigId,
+    /// Its geometry in the catalog `rig` belongs to.
+    pub(super) index: u32,
     pub(super) names: Vec<Box<str>>,
     pub(super) pivots: Vec<[f32; 3]>,
     pub(super) binding_expressions: Vec<bool>,
+    /// The generated pieces at the end of `names`; empty for an authored model.
+    pub(super) folded: Vec<actor_animation::custom_emotes::worn::FoldedBone>,
 }
 
 /// A controller's armour draw, including poses for bones absent from the owner's model.

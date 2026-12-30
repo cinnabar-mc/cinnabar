@@ -522,11 +522,18 @@ fn replayed_frames_require_resolved_keys_and_resolve_again_after_changes() {
     let mut fixture = Fixture::new();
     fixture.engine.textures.set_atlas(atlas(), 8);
     fixture.reporter.textures = vec!["textures/ui/a"];
-    // A paint forgets the previous keys, so the first replay resolves them again.
+    // Placing the requested image changes the atlas once before the keys settle.
     for now in [0.0, 0.5, 1.5, 1.75] {
         fixture.frame(now, true, true);
     }
     assert!(resident(&fixture, "textures/ui/a"));
+    let resolutions = fixture.retained.required.resolutions;
+    let painted = fixture.frame(1.8, false, true);
+    assert_eq!(fixture.frame(1.9, false, true), painted);
+    assert_eq!(
+        fixture.retained.required.resolutions, resolutions,
+        "forced paints of the same layout retain their atlas keys"
+    );
     let (paints, resolutions) = (
         fixture.retained.paints,
         fixture.retained.required.resolutions,

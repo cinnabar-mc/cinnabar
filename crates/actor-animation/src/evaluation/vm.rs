@@ -12,6 +12,7 @@ impl Evaluator<'_> {
         this: f32,
         budget: &mut EvalBudget<'_>,
         mut reads: Option<&mut ObservedInputs>,
+        validated: Option<&Inputs>,
     ) -> Result<MolangValue, EvalError> {
         let expression = self
             .expressions()
@@ -38,11 +39,16 @@ impl Evaluator<'_> {
             && let Some(Some(program)) = self.layout.numeric.get(expression_index)
             && program.accepts(self, variables)
         {
-            match program.run(self, variables, this, budget, stack)? {
+            match program.run(self, variables, this, budget, stack, validated)? {
                 numeric::Outcome::Complete(value) => return Ok(MolangValue::Number(value)),
                 numeric::Outcome::Resume(offset) => pc = offset,
             }
         }
+        let load = |symbol| {
+            validated
+                .and_then(|inputs| inputs.validated_query(self, symbol))
+                .unwrap_or_else(|| self.query(symbol, &[]))
+        };
         stack.reserve(expression.max_stack as usize);
         while let Some(op) = ops.get(pc) {
             budget.charge()?;
@@ -60,7 +66,7 @@ impl Evaluator<'_> {
                 }
                 MolangOp::LoadThis => stack.push(MolangValue::Number(this)),
                 MolangOp::LoadQuery(symbol) => {
-                    let value = self.query(symbol, &[]);
+                    let value = load(symbol);
                     if let Some(reads) = reads.as_mut() {
                         reads.query(symbol, &[], &value);
                     }
@@ -71,7 +77,11 @@ impl Evaluator<'_> {
                         .len()
                         .checked_sub(call.arguments as usize)
                         .ok_or(EvalError::Invalid)?;
-                    let value = self.query(call.symbol, &stack[start..]);
+                    let value = if call.arguments == 0 {
+                        load(call.symbol)
+                    } else {
+                        self.query(call.symbol, &stack[start..])
+                    };
                     if let Some(reads) = reads.as_mut() {
                         reads.query(call.symbol, &stack[start..], &value);
                     }

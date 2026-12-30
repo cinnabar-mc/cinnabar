@@ -95,6 +95,7 @@ impl Drop for SourceReads {
 impl SourceReads {
     #[cfg(test)]
     pub(super) fn completion(&self, key: String, source: Source) -> impl FnOnce() + use<> {
+        self.state.borrow_mut().pending = Some(key.clone());
         let sender = self.state.borrow().sender.clone();
         move || sender.try_send((key, Some(source))).unwrap()
     }
@@ -160,6 +161,7 @@ impl SourceReads {
         if let Some(job) = state.retry.take() {
             Self::submit(&mut state, job);
         }
+        state.pending.as_ref()?;
         let result = state.receiver.try_recv().ok()?;
         state.pending = None;
         Some(result)

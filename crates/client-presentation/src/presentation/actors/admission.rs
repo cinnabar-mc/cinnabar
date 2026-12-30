@@ -96,6 +96,14 @@ pub(crate) fn sample_candidate_scale<'a>(
     actor_is_render_candidate(actor, partial_tick, view).then(|| sample(rig))
 }
 
+/// The current admission box and the actor-space origin and scale used to expand it.
+pub(crate) struct PlacedBounds {
+    pub feet: [f32; 3],
+    pub scale: f32,
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+}
+
 /// Checks the body and its controller models before sampling a pose.
 pub fn rig_may_be_visible(
     rig: &actor_animation::ActorRigSnapshot<'_>,
@@ -103,9 +111,21 @@ pub fn rig_may_be_visible(
     partial_tick: f32,
     view: Option<render_model::ActorCullView>,
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
-    occluded: impl FnMut([f32; 3], [f32; 3]) -> bool,
+    mut occluded: impl FnMut([f32; 3], [f32; 3]) -> bool,
 ) -> bool {
-    super::rig_with_equipment_may_be_visible(rig, actor, partial_tick, view, frame, false, occluded)
+    if !actor_is_render_candidate(actor, partial_tick, view) {
+        return false;
+    }
+    let replaces = rig_may_replace_geometry(rig, frame.as_deref());
+    super::rig_with_equipment_may_be_visible(
+        rig,
+        actor,
+        partial_tick,
+        view,
+        frame,
+        (false, replaces),
+        |bounds| occluded(bounds.low, bounds.high),
+    )
 }
 
 /// A default frustum box cannot prove terrain coverage. A known union can, even for an empty base.
@@ -113,8 +133,9 @@ pub(super) fn layered_culling_bounds(
     rig: &actor_animation::ActorRigSnapshot<'_>,
     actor: &client_world::ActorSnapshot,
     frame: Option<&actor_animation::ActorRenderFrame<'_>>,
+    replaces_geometry: bool,
 ) -> Option<(assets::SkinGeometryBounds, bool)> {
-    let (bounds, measured) = if rig_may_replace_geometry(rig, frame) {
+    let (bounds, measured) = if replaces_geometry {
         let mut union = frame?.body_geometry_bounds(rig.actor.runtime_id)?;
         // A runtime skin can draw beside every controller model, including the base.
         if matches!(actor.kind, protocol::ActorKind::Player { .. }) || rig.skin_geometry.is_some() {
@@ -151,8 +172,43 @@ pub(crate) fn admit_frame_bounds(
     view: Option<render_model::ActorCullView>,
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
 ) -> bool {
+    admit_bounds(presentation, rig, actor, view, Frame::Admission(frame))
+}
+
+/// All controller draws were already sampled in budget order, so workers only read the frame.
+pub(crate) fn admit_sampled_bounds(
+    presentation: &mut super::ActorRigPresentation,
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
+    view: Option<render_model::ActorCullView>,
+    replaces_geometry: bool,
+    layers: Option<&[actor_animation::RenderTextureLayer]>,
+) -> bool {
+    admit_bounds(
+        presentation,
+        rig,
+        actor,
+        view,
+        Frame::Sampled(replaces_geometry, layers),
+    )
+}
+
+/// Admission can still request controllers. Workers only inspect completed requests.
+enum Frame<'f, 'a> {
+    Admission(Option<&'f mut actor_animation::ActorRenderFrame<'a>>),
+    Sampled(bool, Option<&'f [actor_animation::RenderTextureLayer]>),
+}
+
+/// Selects the same placed bounds before and after the sampling barrier.
+fn admit_bounds(
+    presentation: &mut super::ActorRigPresentation,
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
+    view: Option<render_model::ActorCullView>,
+    source: Frame<'_, '_>,
+) -> bool {
     use actor_animation::actor_culling_bounds;
-    use render_model::actor_rig_submission_is_visible;
+    use render_model::actor_bounds_are_visible;
 
     if view.is_none() {
         return true;
@@ -162,8 +218,8 @@ pub(crate) fn admit_frame_bounds(
         return false;
     }
     let scale = presentation.submission.culling_scale();
-    let mut visible = actor_rig_submission_is_visible(&presentation.submission, view);
     let mut bounds = presentation.submission.culling_bounds;
+    let mut visible = actor_bounds_are_visible(feet, scale, bounds, view);
     for layer in rig.skin_layers {
         let Some(selected) = layer.geometry.visible_bounds else {
             presentation.submission.culling_bounds = bounds;
@@ -172,30 +228,38 @@ pub(crate) fn admit_frame_bounds(
         let selected = presentation
             .model_frame
             .culling_bounds(actor_culling_bounds(selected, actor, scale));
-        presentation.submission.culling_bounds = selected;
-        visible |= actor_rig_submission_is_visible(&presentation.submission, view);
+        visible |= actor_bounds_are_visible(feet, scale, selected, view);
         bounds = bounds.union(selected);
     }
     presentation.submission.culling_bounds = bounds;
     // A runtime player skin also draws its controllers' own models beside the body.
-    if (presentation.artwork.is_none() && presentation.skin_rgba8.is_none())
-        || !rig_may_replace_geometry(rig, frame.as_deref())
-    {
+    if presentation.artwork.is_none() && presentation.skin_rgba8.is_none() {
+        return visible;
+    }
+    let replaces_geometry = match &source {
+        Frame::Admission(frame) => rig_may_replace_geometry(rig, frame.as_deref()),
+        Frame::Sampled(replaces, _) => *replaces,
+    };
+    if !replaces_geometry {
         return visible;
     }
     let Some((assets, _)) = rig.geometry_source() else {
         return true;
     };
-    let sampled = match frame {
-        Some(frame) => match frame.layers_with_skin(rig.actor.runtime_id) {
-            Some(layers) => Some(layers),
-            None => return true,
-        },
-        None => None,
+    let sampled;
+    let id = rig.actor.runtime_id;
+    let layers: &[actor_animation::RenderTextureLayer] = match source {
+        Frame::Admission(None) => rig.render,
+        Frame::Admission(Some(frame)) => {
+            let Some(layers) = frame.layers_with_skin(id) else {
+                return true;
+            };
+            sampled = layers;
+            &sampled.render
+        }
+        Frame::Sampled(_, Some(layers)) => layers,
+        Frame::Sampled(_, None) => return true,
     };
-    let layers = sampled
-        .as_ref()
-        .map_or(rig.render, |sampled| &*sampled.render);
     for layer in layers {
         let Some(geometry) = layer.geometry else {
             continue;
@@ -207,8 +271,7 @@ pub(crate) fn admit_frame_bounds(
         let selected = presentation
             .model_frame
             .culling_bounds(actor_culling_bounds(selected, actor, scale));
-        presentation.submission.culling_bounds = selected;
-        visible |= actor_rig_submission_is_visible(&presentation.submission, view);
+        visible |= actor_bounds_are_visible(feet, scale, selected, view);
         bounds = bounds.union(selected);
     }
     presentation.submission.culling_bounds = bounds;

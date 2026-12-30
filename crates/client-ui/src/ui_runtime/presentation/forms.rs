@@ -522,7 +522,8 @@ impl UiPresentationRuntime {
             && (!self.projections.chat_painted || repeat(self.screens.chat.retained_paint()))
             && (self.projections.container.is_none()
                 || repeat(self.screens.containers.retained_paint()))
-            && (!self.screens.mod_ui.mod_panel_painting()
+            // Closed panel exits report their own deadline or require the next paint.
+            && (!self.screens.mod_ui.mod_panel_open()
                 || repeat(self.screens.mod_ui.retained_panel()))
     }
 

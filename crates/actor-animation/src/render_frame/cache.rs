@@ -23,13 +23,13 @@ impl Value {
 
 /// Literal arguments live in the same immutable bytecode as their call.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Read {
+struct ReadKey {
     symbol: u32,
     first: u32,
     arguments: u8,
 }
 
-impl Read {
+impl ReadKey {
     /// Names an ordinary variable or argument-free query.
     fn bare(symbol: u32) -> Self {
         Self {
@@ -37,6 +37,34 @@ impl Read {
             first: 0,
             arguments: 0,
         }
+    }
+
+    /// Resolves each distinct operand once, sharing the variable base across this plan.
+    fn bind(self, assets: &RuntimeEntityAssets, variable_base: &mut Option<u32>) -> Option<Read> {
+        let table = assets.molang_symbols();
+        let symbol = self.symbol;
+        let source = match table.get(symbol as usize)?.kind {
+            assets::MolangSymbolKind::Query => {
+                let binding = assets.molang_query_binding(symbol);
+                let camera = binding.is_some_and(|query| {
+                    query.descriptor().sampling == assets::MolangQuerySampling::Camera
+                });
+                Source::Query {
+                    binding,
+                    camera,
+                    first: self.first,
+                    arguments: self.arguments,
+                }
+            }
+            assets::MolangSymbolKind::Variable => {
+                let base = variable_base.get_or_insert_with(|| {
+                    VariableLayout::symbol_range(table, assets::MolangSymbolKind::Variable).0 as u32
+                });
+                Source::Variable(symbol.checked_sub(*base)?)
+            }
+            _ => Source::Unset,
+        };
+        Some(Read { symbol, source })
     }
 
     /// A jump into the argument list can supply a different operand from another branch.
@@ -84,6 +112,25 @@ impl Read {
             arguments: call.arguments,
         })
     }
+}
+
+/// A catalog operand with its dense slot or query handler bound once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Read {
+    symbol: u32,
+    source: Source,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Source {
+    Variable(u32),
+    Unset,
+    Query {
+        binding: Option<assets::MolangQuery>,
+        camera: bool,
+        first: u32,
+        arguments: u8,
+    },
 }
 
 enum Scope {
@@ -171,10 +218,10 @@ impl Inputs {
             for (pc, op) in ops.iter().enumerate() {
                 match op {
                     MolangOp::LoadQuery(symbol) => {
-                        symbols.insert(Read::bare(*symbol));
+                        symbols.insert(ReadKey::bare(*symbol));
                     }
                     MolangOp::CallQuery(call) if call.arguments == 0 => {
-                        symbols.insert(Read::bare(call.symbol));
+                        symbols.insert(ReadKey::bare(call.symbol));
                     }
                     MolangOp::CallQuery(call) if !matches!(scope, Scope::Expression) => {
                         // These predicates depend only on their operands, already visited above.
@@ -192,7 +239,7 @@ impl Inputs {
                             continue;
                         }
                         if let Some(read) =
-                            Read::literal_call(ops, expression.first_op, pc, *call, &mut targets)
+                            ReadKey::literal_call(ops, expression.first_op, pc, *call, &mut targets)
                         {
                             symbols.insert(read);
                         } else {
@@ -200,7 +247,7 @@ impl Inputs {
                         }
                     }
                     MolangOp::LoadVariable(symbol) if !frame => {
-                        symbols.insert(Read::bare(*symbol));
+                        symbols.insert(ReadKey::bare(*symbol));
                     }
                     MolangOp::Call(function) if !frame && function.is_random() => pure = false,
                     MolangOp::CallQuery(_) | MolangOp::Arrow(_) => pure = false,
@@ -216,11 +263,14 @@ impl Inputs {
                 }
             }
         }
-        pure &= symbols
-            .iter()
-            .all(|read| assets.molang_symbols().get(read.symbol as usize).is_some());
+        let mut variable_base = None;
+        let symbols = symbols
+            .into_iter()
+            .map(|key| key.bind(assets, &mut variable_base))
+            .collect::<Option<Vec<_>>>();
+        pure &= symbols.is_some();
         Self {
-            symbols: symbols.into_iter().collect::<Vec<_>>().into(),
+            symbols: symbols.unwrap_or_default().into(),
             values: Vec::new(),
             pure,
             valid: false,
@@ -235,12 +285,41 @@ impl Inputs {
         let [value] = self.values.as_slice() else {
             return None;
         };
-        Some(match value {
+        Some(Self::materialize(value))
+    }
+
+    /// Returns a bare query from this invocation's completed validation.
+    pub(crate) fn validated_query(
+        &self,
+        evaluator: &Evaluator<'_>,
+        symbol: u32,
+    ) -> Option<MolangValue> {
+        if !self.valid {
+            return None;
+        }
+        // Pure expression plans contain only bare reads, sorted and deduplicated by symbol.
+        let index = self
+            .symbols
+            .binary_search_by_key(&symbol, |read| read.symbol)
+            .ok()?;
+        // Speculative validation has a private flag. Only executed live reads count.
+        if let Source::Query { camera: true, .. } = self.symbols[index].source
+            && let Some(read) = evaluator.camera_read
+            && evaluator.retained_query(symbol).is_none()
+        {
+            read.set(true);
+        }
+        Some(Self::materialize(&self.values[index]))
+    }
+
+    /// Restores the exact VM value, including a missing variable's numeric default.
+    fn materialize(value: &Value) -> MolangValue {
+        match value {
             Value::Unset => evaluation::MolangValue::Number(0.0),
             Value::Number(bits) => evaluation::MolangValue::Number(f32::from_bits(*bits)),
             Value::String(value) => evaluation::MolangValue::String(Arc::clone(value)),
             Value::Actor(value) => evaluation::MolangValue::ActorReference(*value),
-        })
+        }
     }
 
     /// A snapshot stamp covers tick inputs but cannot freeze a frame clock.
@@ -319,52 +398,52 @@ impl Inputs {
         }
         let mut unchanged =
             std::mem::replace(&mut self.valid, false) && self.values.len() == self.symbols.len();
-        for (
-            index,
-            &Read {
-                symbol,
-                first,
-                arguments,
-            },
-        ) in self.symbols.iter().enumerate()
-        {
-            let value = Value::new(
-                match evaluator.assets.molang_symbols()[symbol as usize].kind {
-                    assets::MolangSymbolKind::Query if arguments == 0 => {
-                        Some(evaluator.query(symbol, &[]))
+        for (index, &Read { symbol, source }) in self.symbols.iter().enumerate() {
+            let value = Value::new(match source {
+                Source::Variable(slot) => variables.variable(slot as usize),
+                Source::Unset => None,
+                Source::Query {
+                    binding,
+                    arguments: 0,
+                    ..
+                } => Some(evaluator.bound_query(symbol, binding, &[])),
+                Source::Query {
+                    binding,
+                    first,
+                    arguments,
+                    ..
+                } => {
+                    let count = usize::from(arguments);
+                    // Leave one unit for each outstanding read, including this call.
+                    if self.symbols.len() - index + count > budget.work_left {
+                        return false;
                     }
-                    assets::MolangSymbolKind::Query => {
-                        let count = usize::from(arguments);
-                        // Leave one unit for each outstanding read, including this call.
-                        if self.symbols.len() - index + count > budget.work_left {
-                            return false;
-                        }
-                        let stack = &mut budget.stack.0;
-                        stack.clear();
-                        for op in &evaluator.assets.molang_ops()[first as usize..][..count] {
-                            stack.push(match *op {
-                                MolangOp::Push(value) => MolangValue::Number(value.get()),
-                                MolangOp::PushString(id) => {
-                                    let Ok(text) = evaluator.string(id) else {
-                                        return false;
-                                    };
-                                    MolangValue::String(text)
-                                }
-                                _ => return false,
-                            });
-                            budget.work_left -= 1;
-                        }
-                        let result = evaluator.query(symbol, stack);
-                        stack.clear();
-                        Some(result)
+                    let stack = &mut budget.stack.0;
+                    stack.clear();
+                    for op in &evaluator.assets.molang_ops()[first as usize..][..count] {
+                        stack.push(match *op {
+                            MolangOp::Push(value) => MolangValue::Number(value.get()),
+                            MolangOp::PushString(id) => {
+                                let Ok(text) = evaluator.string(id) else {
+                                    return false;
+                                };
+                                MolangValue::String(text)
+                            }
+                            _ => return false,
+                        });
+                        budget.work_left -= 1;
                     }
-                    _ => evaluator.layout.input_variable(variables, symbol),
-                },
-            );
+                    let result = evaluator.bound_query(symbol, binding, stack);
+                    stack.clear();
+                    Some(result)
+                }
+            });
             budget.work_left -= 1;
             if let Some(previous) = self.values.get_mut(index) {
-                unchanged &= *previous == value;
-                *previous = value;
+                if *previous != value {
+                    unchanged = false;
+                    *previous = value;
+                }
             } else {
                 self.values.push(value);
             }
@@ -388,8 +467,8 @@ fn literal_arguments_must_be_reached_through_every_branch() {
         MolangOp::PushString(3),
         MolangOp::CallQuery(call),
     ];
-    assert!(Read::literal_call(&ops, 0, 5, call, &mut None).is_none());
-    assert!(Read::literal_call(&ops[4..], 4, 1, call, &mut None).is_some());
+    assert!(ReadKey::literal_call(&ops, 0, 5, call, &mut None).is_none());
+    assert!(ReadKey::literal_call(&ops[4..], 4, 1, call, &mut None).is_some());
 }
 
 #[cfg(test)]

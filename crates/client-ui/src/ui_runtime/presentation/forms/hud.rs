@@ -265,9 +265,18 @@ impl UiPresentationRuntime {
             },
             &mut paint_frame,
         )?;
-        let holds_until = self.screens.hud.holds_until(renderer, crosshair);
-        time.holds_until(holds_until);
-        self.hud.hud_painted[usize::from(crosshair)] = true;
+        let screen = if crosshair {
+            &self.screens.hud.crosshair
+        } else {
+            &self.screens.hud.hud
+        };
+        if drawn.is_none() && screen.missing_root() {
+            // Only a catalog or context change can supply the missing screen.
+            time.holds_until(Some(f64::INFINITY));
+        } else {
+            time.holds_until(self.screens.hud.holds_until(renderer, crosshair));
+            self.hud.hud_painted[usize::from(crosshair)] = true;
+        }
         if hide_crosshair {
             nodes.truncate(rollback.0);
             *next = rollback.1;
@@ -358,6 +367,20 @@ impl UiPresentationRuntime {
                     .screens
                     .hud
                     .repeat_settled_animations(engine, crosshair, seconds)
+            {
+                return false;
+            }
+        }
+        for (record, fired) in [&self.hud.modal_animation, &self.hud.toast_animation]
+            .into_iter()
+            .flatten()
+        {
+            let mut animator = engine.animator();
+            let events = animator.pending_events();
+            if animator.events_fired() != *fired
+                || !animator.can_replay(record)
+                || !animator.replay(record, seconds)
+                || animator.pending_events() != events
             {
                 return false;
             }

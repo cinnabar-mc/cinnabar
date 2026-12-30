@@ -40,6 +40,16 @@ pub const CHOICES: &[SettingChoice] = &choices();
 pub const OPTION: SettingDefinition = SettingId::GraphicsApi.definition();
 
 impl SettingsOptions {
+    /// The platform whose graphics APIs and notes these options describe.
+    pub fn platform(&self) -> Platform {
+        self.platform
+    }
+
+    /// Describes another platform's settings, for tests and captures.
+    pub fn set_platform(&mut self, platform: Platform) {
+        self.platform = platform;
+    }
+
     /// Identifies explicit API selections, including choosing the current Auto value again.
     pub fn graphics_api_revision(&self) -> u64 {
         self.graphics_api_revision
@@ -48,7 +58,7 @@ impl SettingsOptions {
     /// Reads the saved startup override; unsupported transferred preferences become Auto.
     pub fn graphics_api(&self) -> Option<Backend> {
         backend(self.value(OPTION.id) as usize)
-            .filter(|backend| Platform::current().backends().contains(backend))
+            .filter(|backend| self.platform.backends().contains(backend))
     }
 }
 

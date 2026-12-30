@@ -10,6 +10,8 @@ mod commit;
 mod companions;
 pub(crate) mod fishing_line;
 mod flames;
+#[cfg(test)]
+mod folded_armour_tests;
 pub(crate) mod geometry;
 mod ground_effects;
 mod hand_frame;
@@ -54,7 +56,7 @@ use crate::local_player::{LocalAvatarPresentation, LocalAvatarVisibilityCarrier,
 use crate::{
     actor_clock::authoritative_local_actor_eye,
     dropped_items::DroppedItemPublisher,
-    presentation::{actors::select_actor_presentations, equipment::EquipmentRuntime},
+    presentation::{actors::assemble_bodies, equipment::EquipmentRuntime},
 };
 use bevy::prelude::{Query, Transform, With};
 
@@ -78,6 +80,8 @@ pub struct ActorFrameInput {
     pub predicted_eye: Option<[f32; 3]>,
     pub predicted_feet: Option<[f32; 3]>,
     pub local_equipment: std::sync::Arc<crate::presentation::equipment::ActorEquipmentInput>,
+    /// The local use belongs to the off hand, so the main item stays idle.
+    pub uses_offhand: bool,
     /// Applied after the actor tick, so readiness poses the hand final preparation draws.
     /// Supplied only while that hand shows; see [`ActorFramePublication::shows_local_hand`].
     pub swing_progress: Option<LocalSwingFrame>,
@@ -319,11 +323,12 @@ pub fn prepare_actor_render_frame(
             native_pose: &mut state.java_hand.native_pose,
             skin_rigs: &mut state.skin_rigs,
             equipment: params.equipment.as_deref_mut(),
+            terrain_occlusion: !pack_shadows,
             cape_reach: state.cape_state.reach(client_world.entity_assets),
             scratch: &mut state.body_scratch,
             profiler,
         },
-        |stream, view, low, high| !pack_shadows && hides_box(stream, view, low, high),
+        hides_box,
         &mut new_geometries,
     );
     drop(sampling);
@@ -384,11 +389,20 @@ pub fn prepare_actor_render_frame(
     // anchors no fishing line.
     let shadow_only_local =
         !local_visible && shadow_local && !coverage.contains(&bodies.local_runtime_id);
-    let mut batch = select_actor_presentations(
-        bodies.local_runtime_id,
-        local_visible || coverage_local,
+    let mut batch = std::mem::take(&mut params.prepared.1);
+    let local = local.filter(|body| {
+        (local_visible || coverage_local)
+            && body.submission.input.identity.runtime_id == bodies.local_runtime_id
+    });
+    debug_assert!(bodies.remotes.iter().all(|body| {
+        let id = body.submission.input.identity.runtime_id;
+        id != 0 && id != bodies.local_runtime_id
+    }));
+    assemble_bodies(
+        &mut batch,
+        &mut state.body_scratch.skins,
         local,
-        bodies.remotes.drain(..),
+        &mut bodies.remotes,
     );
     if let Some(stream) = stream {
         state.paintings.append(
@@ -479,6 +493,8 @@ pub fn prepare_actor_render_frame(
         bodies.remote_equipment,
         bodies.remotes,
     );
+    bodies.remote_emote_poses.clear();
+    state.body_scratch.remote_emote_poses = bodies.remote_emote_poses;
     // Flame playback only advances on burning actors, and resets with the stream.
     if (needs.burning || stream.is_none())
         && let Some(flames) = params.flames.as_deref_mut()

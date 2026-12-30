@@ -169,9 +169,9 @@ fn badges_counters_and_cosmetic_extensions_keep_painted_edge_fragments_admitted(
     let mut tag = anchor("A");
     tag.position.x = (std::f32::consts::FRAC_PI_6).tan() * 5.0 + 0.15;
     assert!(!cache.intersects_view(&tag, clip, Quat::IDENTITY, &font, &mut layouts, None));
-    tag.cinnabar_badge = true;
+    tag.cinnabar_badge = Some(Badge::Gem);
     assert!(cache.intersects_view(&tag, clip, Quat::IDENTITY, &font, &mut layouts, None));
-    tag.cinnabar_badge = false;
+    tag.cinnabar_badge = None;
     tag.set_annotation(
         Some(spans(
             &["-200"],
@@ -303,7 +303,7 @@ fn admission_bounds_cover_the_production_quads_for_every_label_extension() {
                 tag.sneaking = sneaking;
                 tag.depth_tested = depth_tested;
                 tag.camera_forward_y = forward.y;
-                tag.cinnabar_badge = true;
+                tag.cinnabar_badge = Some(Badge::Gem);
                 tag.set_annotation(
                     Some(spans(&["Count: ", "123"], [1.; 4], position)),
                     view(Vec3::ZERO),

@@ -94,7 +94,9 @@ fn physical_attack_submits_bytes_in_its_input_frame_without_a_physics_tick() {
         .add_systems(Update, admit_attack.in_set(ClientFrameSet::Interaction))
         .add_systems(render::FrameEnd, capture_submission);
     client_runtime::network::configure_network_frame_flush::<()>(&mut app);
-    app.update();
+    for _ in 0..4 {
+        app.update();
+    }
     let at = std::time::Duration::from_millis(1_007);
     app.world_mut().resource_mut::<Time<Real>>().advance_by(at);
     app.world_mut()

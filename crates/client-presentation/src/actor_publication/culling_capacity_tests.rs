@@ -283,6 +283,7 @@ fn input() -> ActorFrameInput {
         predicted_eye: None,
         predicted_feet: None,
         local_equipment: Default::default(),
+        uses_offhand: false,
         swing_progress: None,
         renders_game: true,
         hide_hand: true,
@@ -380,6 +381,7 @@ impl Caches {
                 native_pose: &mut self.native_pose,
                 skin_rigs: &mut self.skin_rigs,
                 equipment: self.equipment.as_mut(),
+                terrain_occlusion: true,
                 cape_reach: self.cape_reach,
                 scratch: &mut self.scratch,
                 profiler: None,
@@ -775,6 +777,9 @@ fn a_remote_player_containing_the_camera_reaches_the_draw_frame() {
 
 #[test]
 fn remote_body_batches_keep_serial_order_layers_and_budget() {
+    bevy::tasks::ComputeTaskPool::get_or_init(|| {
+        bevy::tasks::TaskPoolBuilder::new().num_threads(2).build()
+    });
     let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
     let serial = player_world(&assets, 127, |id| skin(id, false), [0.0, 0.0, -5.0]);
     let parallel = player_world(&assets, 127, |id| skin(id, false), [0.0, 0.0, -5.0]);

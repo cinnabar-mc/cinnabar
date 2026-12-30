@@ -740,3 +740,57 @@ fn deferred_liquid_hit_matches_eager_geometry_across_item_and_world_changes() {
     assert_eq!(picked(&world).liquid_hit(), liquid);
     assert_eq!(LIQUID_RAYS.with(std::cell::Cell::get), 1);
 }
+
+/// Over open water only the off-hand bucket reaches anything, so a block in the main hand clicks
+/// the air instead of being placed against the water.
+#[test]
+fn an_offhand_bucket_scoops_open_water_past_a_main_hand_block() {
+    let (mut world, mut captured) = liquid_fixture_before(
+        EMPTY_BUCKET_IDENTIFIER,
+        0,
+        "minecraft:water",
+        0,
+        false,
+        "minecraft:air",
+    );
+    hold_bucket(&mut world, "minecraft:powder_snow_bucket");
+    let records = assets::read_registry_for_protocol(
+        assets::pinned_block_registry_bytes(),
+        assets::active_content_registry_protocol(),
+    )
+    .unwrap();
+    let stone = records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:stone")
+        .unwrap();
+    set_held_block_runtime_id(&mut world, stone.sequential_id);
+    let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+    let ledger = player.inventory.ledger_mut();
+    ledger.set_offhand_parity(true);
+    ledger.apply(&protocol::InventoryEvent::Content(
+        protocol::InventoryContentEvent {
+            container: protocol::ContainerIdentity::window(protocol::OFFHAND_WINDOW_ID),
+            slots: [protocol::NetworkItemStack {
+                network_id: 300,
+                stack_network_id: 9,
+                count: 1,
+                ..protocol::NetworkItemStack::empty()
+            }]
+            .into(),
+            storage_item: protocol::NetworkItemStack::empty(),
+        },
+    ));
+    world.run_system_cached(produce_block_use).unwrap();
+    use protocol::test_support::transactions::ItemUseAction;
+    let uses: Vec<_> = captured
+        .drain()
+        .iter()
+        .filter_map(item_use)
+        .map(|used| (used.action, used.item.network_id, used.predicted_success))
+        .collect();
+    assert_eq!(uses.len(), 2, "{uses:?}");
+    assert_eq!((uses[0].0, uses[0].1), (ItemUseAction::ClickAir, 303));
+    assert_eq!(uses[1], (ItemUseAction::ClickBlock, 300, true));
+    let client = world.resource::<session_world::ClientWorld>();
+    assert_eq!(water_cell(&world), client.stream().unwrap().air_block_id());
+}

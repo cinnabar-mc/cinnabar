@@ -316,7 +316,8 @@ fn record_decision(slot: u32) -> u32 {
         if (view.depth.w >= OCCLUSION_RASTER) {
             tested = view.depth.w == OCCLUSION_ORDERED_FALLBACK || (history[slot] & HISTORY_RASTER_VISIBLE) != 0u;
         } else {
-            tested = hiz_visible(record);
+            // Rejected slots still clear their history, but need no box projection or depth reads.
+            tested = visible && hiz_visible(record);
         }
         let kept = visible && tested;
         if (view.depth.w >= OCCLUSION_RASTER) {
@@ -343,8 +344,9 @@ fn record_decision(slot: u32) -> u32 {
         | (model << DECISION_MODEL_SHIFT) | (liquid << DECISION_LIQUID_SHIFT) | feedback;
 }
 
-fn inclusive_scan(lid: u32) {
-    for (var step = 1u; step < WORKGROUP; step <<= 1u) {
+// All lanes reach every barrier. Only the first `width` prefixes are consumed.
+fn inclusive_scan(lid: u32, width: u32) {
+    for (var step = 1u; step < width; step <<= 1u) {
         var value = sums[lid];
         if (lid >= step) {
             value += sums[lid - step];
@@ -353,6 +355,16 @@ fn inclusive_scan(lid: u32) {
         sums[lid] = value;
         workgroupBarrier();
     }
+}
+
+// Publish the same bounded counts whether one or many groups supplied the totals.
+fn publish_counts(counts: vec4<u32>) {
+    let total = min(counts, view.region_draws);
+    let first = view.params.w;
+    draw_counts[first] = total.x;
+    draw_counts[first + 1u] = total.y;
+    draw_counts[first + 2u] = total.z;
+    draw_counts[first + 3u] = total.w;
 }
 
 @compute @workgroup_size(WORKGROUP)
@@ -386,7 +398,13 @@ fn cull_count(
         workgroupBarrier();
     }
     if (lid == 0u) {
-        group_sums[wid.x] = sums[0];
+        if (view.params.y == 1u) {
+            // A single group's exclusive offset is zero. It needs no scan dispatch.
+            group_sums[0] = vec4(0u);
+            publish_counts(sums[0]);
+        } else {
+            group_sums[wid.x] = sums[0];
+        }
     }
 }
 
@@ -403,20 +421,17 @@ fn cull_scan(@builtin(local_invocation_index) lid: u32) {
     }
     sums[lid] = local;
     workgroupBarrier();
-    inclusive_scan(lid);
+    // Keep one zero lane for empty views so stale draw counts are reset.
+    let width = clamp(groups, 1u, WORKGROUP);
+    inclusive_scan(lid, width);
     var running = sums[lid] - local;
     for (var group = begin; group < end; group++) {
         let total = group_sums[group];
         group_sums[group] = running;
         running += total;
     }
-    if (lid == WORKGROUP - 1u) {
-        let total = min(sums[lid], view.region_draws);
-        let first = view.params.w;
-        draw_counts[first] = total.x;
-        draw_counts[first + 1u] = total.y;
-        draw_counts[first + 2u] = total.z;
-        draw_counts[first + 3u] = total.w;
+    if (lid == width - 1u) {
+        publish_counts(sums[lid]);
     }
 }
 
@@ -433,7 +448,7 @@ fn cull_emit(
     let mine = unpack_draws(draws);
     sums[lid] = mine;
     workgroupBarrier();
-    inclusive_scan(lid);
+    inclusive_scan(lid, WORKGROUP);
     if ((draws & DECISION_DRAWS) == 0u) {
         return;
     }

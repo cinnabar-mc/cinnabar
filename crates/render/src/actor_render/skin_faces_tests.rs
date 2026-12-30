@@ -399,16 +399,16 @@ fn armor_indices_require_the_current_full_size_gpu_page() {
     };
     assert_eq!(fixture.prepare(&plain)[0], [(Some(0..18), 0..1)]);
     assert!(
-        !fixture.faces.splits(&span, &gpu),
+        !fixture.faces.splits(&span, &gpu, &mut None),
         "still drawing chainmail"
     );
     assert!(gpu.prepare(&plain.artwork, &fixture.device, &fixture.queue));
-    assert!(fixture.faces.splits(&span, &gpu));
+    assert!(fixture.faces.splits(&span, &gpu, &mut None));
     let mut reduced = GpuArtwork::default();
     let _shrink =
         gpu_allocation::inject(|label, bytes| label == "immutable actor page" && bytes > 4);
     assert!(reduced.prepare(&plain.artwork, &fixture.device, &fixture.queue));
-    assert!(!fixture.faces.splits(&span, &reduced));
+    assert!(!fixture.faces.splits(&span, &reduced, &mut None));
     assert!(
         fixture.prepare(&chain)[0].is_empty(),
         "replacing the opaque layer restores holes"
@@ -742,6 +742,42 @@ fn queued_draws_put_opaque_faces_before_cutout_ones() {
             (false, (Some(6..12), 2..3)),
         ]
     );
+}
+
+/// Whole-page models between two skin runs must restore the regular pipeline even when
+/// all opaque spans have the same material and raster.
+#[test]
+fn opaque_commands_cross_pages_and_skip_sorted_layers_between_skin_runs() {
+    let mut app = fixture();
+    let skins = [0; 5].map(|marker| skin([255; 3], marker));
+    let mut frame = players(1, &skins, quads(1));
+    frame.instance_pages = Arc::from([0, 0, 1, 2, 0]);
+    let mut blended = player_material().raster();
+    blended.blend = Some(render_api::render_state::BlendState::ALPHA);
+    blended.depth.compare = Some(render_api::render_state::CompareFunction::Equal);
+    frame.rig.rasters = Arc::from([player_material().raster(), blended]);
+    let instances = Arc::make_mut(&mut frame.rig.instances);
+    instances[1].raster = 1;
+    instances[2].texture_layer = 0;
+    instances[3].texture_layer = 0;
+    draw_frame(&mut app, &frame);
+    compile(&mut app, player_material());
+    drawn(&app);
+    let spans = draw_frame(&mut app, &next(&frame));
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| (span.first, span.page))
+            .collect::<Vec<_>>(),
+        [(0, 0), (2, 1), (3, 2), (4, 0)]
+    );
+    assert_eq!(
+        drawn(&app),
+        [(true, (Some(0..18), 0..1)), (true, (Some(0..18), 4..5))]
+    );
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.sorted.indices, [1]);
+    assert!(gpu.pack_depth_dependency);
 }
 
 /// A later piece's solid faces cannot jump ahead of earlier chainmail at the same depth.

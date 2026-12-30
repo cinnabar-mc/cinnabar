@@ -60,10 +60,27 @@ impl WorldAuthority {
     }
 
     /// Publishes only seasonal palette colours, preserving mesh identities and revision.
+    /// Rejects any other colour change: sections keep what they derived from the table, such as
+    /// evenly tinted water, until the revision moves.
     pub fn replace_seasonal_biome_tints(&mut self, resolved: ResolvedBiomeTints) -> bool {
-        if resolved.raw_id_to_dense != self.biomes.resolved_biome_tints.raw_id_to_dense
-            || resolved.biomes != self.biomes.resolved_biome_tints.biomes
-            || resolved == *self.biomes.resolved_biome_tints
+        let current = &*self.biomes.resolved_biome_tints;
+        let only_seasons_differ = resolved.swamp_grass_palette == current.swamp_grass_palette
+            && resolved.records.len() == current.records.len()
+            && resolved
+                .records
+                .iter()
+                .zip(current.records.iter())
+                .all(|(next, previous)| {
+                    let unseasonal = assets::LinearBiomeTints {
+                        seasonal_foliage: previous.seasonal_foliage,
+                        ..*next
+                    };
+                    unseasonal == *previous
+                });
+        if !only_seasons_differ
+            || resolved.raw_id_to_dense != current.raw_id_to_dense
+            || resolved.biomes != current.biomes
+            || resolved == *current
         {
             return false;
         }

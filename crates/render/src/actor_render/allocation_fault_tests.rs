@@ -659,6 +659,7 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
                 world.insert_resource(gpu);
             }
             let mut next = publication(2, &[60], 1);
+            Arc::make_mut(&mut next.rig.instances)[0].tint ^= 1;
             let previous = app
                 .sub_app(RenderApp)
                 .world()

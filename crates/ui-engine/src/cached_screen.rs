@@ -148,6 +148,14 @@ impl CachedScreen {
         }
     }
 
+    /// Whether the last resolution found no root for this catalog and context.
+    /// A layout still binding its grid is not a missing root.
+    pub fn missing_root(&self) -> bool {
+        self.resolved
+            .as_ref()
+            .is_some_and(|screen| screen.tree.is_none())
+    }
+
     /// Whether the bound HUD has content for an extension to accompany.
     pub fn has_visible_content(&self) -> bool {
         self.laid.as_ref().is_some_and(|laid| {

@@ -143,9 +143,14 @@ fn frame_dispatching(
         .run_system_cached(crate::camera::aim_assist::apply_aim_policy)
         .unwrap();
     world.run_system_cached(produce_block_use).unwrap();
-    world
-        .run_system_cached(crate::melee::held_break::predict_held_break)
-        .unwrap();
+    if world
+        .run_system_cached(crate::melee::held_break::prediction_due)
+        .unwrap()
+    {
+        world
+            .run_system_cached(crate::melee::held_break::predict_held_break)
+            .unwrap();
+    }
     world
         .run_system_cached(crate::movement::advance_local_physics)
         .unwrap();

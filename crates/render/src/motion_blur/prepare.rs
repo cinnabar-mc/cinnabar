@@ -4,14 +4,12 @@ use super::{
     pipeline::BlurPipeline,
 };
 use crate::gpu_allocation::FailedRequests;
-use crate::queue_writes::ProfiledQueue as _;
 use bevy::ecs::system::SystemParam;
 use bevy::{
     camera::MainPassResolutionOverride,
     prelude::*,
     render::{
         render_resource::*,
-        renderer::{RenderDevice, RenderQueue},
         view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
     },
 };
@@ -91,8 +89,7 @@ type RemovedViews<'w, 's> = Query<
 )]
 pub(super) fn prepare_views(
     mut commands: Commands,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
     mut pipeline: ResMut<BlurPipeline>,
     actors: ActorResources,
@@ -100,6 +97,7 @@ pub(super) fn prepare_views(
     removed: RemovedViews,
     mut failed: Local<FailedRequests<Extent3d>>,
 ) {
+    let device = &uploads.device;
     for entity in &removed {
         commands.entity(entity).remove::<BlurView>();
     }
@@ -120,7 +118,7 @@ pub(super) fn prepare_views(
         let resolve_pipeline = pipeline
             .resolve(&cache, msaa.samples())
             .unwrap_or(dilate_pipeline);
-        let neutral_motion = pipeline.neutral_motion(&device, msaa.samples());
+        let neutral_motion = pipeline.neutral_motion(device, msaa.samples());
         let mut new_view;
         let state = if let Some(state) = previous {
             state.into_inner()
@@ -152,8 +150,7 @@ pub(super) fn prepare_views(
                 target,
                 depth,
                 msaa.samples(),
-                &device,
-                &queue,
+                &uploads,
                 &pipeline,
                 &cache,
                 &actors,
@@ -174,8 +171,7 @@ pub(super) fn prepare_views(
             target,
             depth,
             msaa.samples(),
-            &device,
-            &queue,
+            &uploads,
             &pipeline,
             &cache,
             &actors,
@@ -195,13 +191,13 @@ fn update(
     target: &ViewTarget,
     depth: &ViewDepthStencilTexture,
     samples: u32,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    uploads: &crate::upload_staging::FrameUploads,
     pipeline: &BlurPipeline,
     cache: &PipelineCache,
     actors: &ActorResources,
     neutral_motion: &TextureView,
 ) {
+    let device = &*uploads.device;
     crate::actor_render::motion::prepare(
         &mut state.actors,
         actors.frame.as_deref(),
@@ -213,7 +209,7 @@ fn update(
         depth,
         target.main_texture_format(),
         device,
-        queue,
+        |buffer, bytes| uploads.write(buffer, 0, bytes),
         cache,
     );
     let actor_moved = state.actors.as_ref().is_some_and(|actors| actors.moved);
@@ -232,7 +228,7 @@ fn update(
     state.active =
         uniform.strength.x > 0.0 && cache.get_render_pipeline(state.dilate_pipeline).is_some();
     if state.last_uniform != Some(uniform) {
-        queue.profiled_write_buffer(&state.uniform, 0, bytemuck::bytes_of(&uniform));
+        uploads.write(&state.uniform, 0, bytemuck::bytes_of(&uniform));
         state.last_uniform = Some(uniform);
     }
     let motion = state

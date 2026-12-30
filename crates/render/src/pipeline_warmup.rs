@@ -1,6 +1,6 @@
 //! Queues first-use pipeline variants as soon as a view exists, so loading absorbs compilation.
 
-use bevy::prelude::IntoScheduleConfigs;
+use bevy::prelude::{DetectChanges, IntoScheduleConfigs};
 use render_scene::{PipelineWarmupReadiness, SampleCountPreflight, SampleCountRequest};
 
 use bevy::ecs::{component::ComponentId, system::SystemState};
@@ -386,7 +386,10 @@ fn publish_readiness(
     shared.set_ready(ready);
     // Owners only queue variants once world work is admitted; before that, an empty set proves nothing.
     let admitted = render_scene::startup_work::world_work_allowed(admission);
-    preflight.publish_ready(registry.requested.filter(|_| ready && admitted));
+    // Withdrawal must clear the shared result once. Idle frames have no sample request to settle.
+    if preflight.is_changed() || preflight.requested().is_some() {
+        preflight.publish_ready(registry.requested.filter(|_| ready && admitted));
+    }
     if progress.wants_counts(ready) {
         let counts = WarmupCounts::read(&cache, &registry.ids, registry.pending);
         let workers =

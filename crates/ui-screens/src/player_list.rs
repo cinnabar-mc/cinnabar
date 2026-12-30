@@ -24,18 +24,30 @@ pub const CINNABAR_BADGE: &str = "textures/ui/cinnabar_badge";
 /// Original gem pixels shared by tab-list and world-space name-tag atlases.
 pub const CINNABAR_BADGE_PNG: &[u8] =
     include_bytes!("../../../assets/java-hud/textures/ui/cinnabar_badge.png");
+/// The unverified badge's built-in texture path.
+pub const UNVERIFIED_BADGE: &str = "textures/ui/cinnabar_unverified_badge";
+/// The gem drawn in grey, for a build that did not prove release CI made it.
+pub const UNVERIFIED_BADGE_PNG: &[u8] =
+    include_bytes!("../../../assets/java-hud/textures/ui/cinnabar_unverified_badge.png");
 /// Width a badged cell reserves beside its name.
 const BADGE_WIDTH: f64 = 9.0;
 /// Eight GUI pixels of face plus the gap before the name.
 const HEAD_WIDTH: f64 = 9.0;
 
+/// Which badge marks a player reported as using Cinnabar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    Gem,
+    Contributor,
+    /// The build did not prove release CI made it, which includes every build from source.
+    Unverified,
+}
+
 /// One roster entry as the tab list draws it; the badge belongs to this entry, not its name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RosterRow {
     pub name: Arc<str>,
-    pub badged: bool,
-    /// Whether that badge is the contributors' one.
-    pub contributor_badge: bool,
+    pub badge: Option<Badge>,
     /// Mod spans beside the name; spans placed above follow it, as a row has no line above.
     pub annotation: Option<Arc<ui::mod_presentation::Spans>>,
     /// The head for this UUID; Steve shows while it is absent, unusable or still drawing.
@@ -199,12 +211,18 @@ impl PlayerList {
         let entries = cells
             .map(|index| {
                 let row = self.rows.get(index);
+                let badge = row.and_then(|row| row.badge);
+                let still = match badge {
+                    Some(Badge::Gem) => CINNABAR_BADGE,
+                    Some(Badge::Unverified) => UNVERIFIED_BADGE,
+                    Some(Badge::Contributor) | None => "",
+                };
                 let annotation = row.and_then(|row| row.annotation.as_deref());
                 let widths = row.map(|row| row_widths(row, text)).unwrap_or_default();
                 let mut remaining = (width
                     - 8.
                     - HEAD_WIDTH
-                    - if row.is_some_and(|row| row.badged) {
+                    - if row.is_some_and(|row| row.badge.is_some()) {
                         BADGE_WIDTH
                     } else {
                         0.
@@ -233,13 +251,11 @@ impl PlayerList {
                         "#player_head",
                         Scalar::Text(self.heads.get(index).cloned().unwrap_or_default()),
                     )
-                    .with(
-                        "#cinnabar_badge",
-                        Scalar::Bool(row.is_some_and(|row| row.badged && !row.contributor_badge)),
-                    )
+                    .with("#cinnabar_badge", Scalar::Bool(!still.is_empty()))
+                    .with("#cinnabar_badge_texture", Scalar::Text(still.to_owned()))
                     .with(
                         "#cinnabar_contributor_badge",
-                        Scalar::Bool(row.is_some_and(|row| row.badged && row.contributor_badge)),
+                        Scalar::Bool(badge == Some(Badge::Contributor)),
                     )
                     .with(
                         "#name_offset",
@@ -361,7 +377,7 @@ impl PlayerList {
             .set_client_rasters(PORTRAIT_RASTER_NAMESPACE, &self.portraits);
         let frame = &mut frame.with_renderers(renderers);
         engine.draw(ScreenArt::default(), frame, |env, root| {
-            let badge = self.rows.iter().any(|row| row.badged);
+            let badge = self.rows.iter().any(|row| row.badge.is_some());
             let geometry = Geometry {
                 root,
                 px,
@@ -400,7 +416,6 @@ impl PlayerList {
                         "name_width",
                         serde_json::json!(format!("100% - {}px", 8.0 + HEAD_WIDTH + badge_width)),
                     )
-                    .with_var("cinnabar_badge_texture", serde_json::json!(CINNABAR_BADGE))
                     .with_var("panel_width", serde_json::json!(panel_width))
                     .with_var(
                         "panel_height",

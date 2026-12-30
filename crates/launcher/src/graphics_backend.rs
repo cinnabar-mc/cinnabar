@@ -68,7 +68,7 @@ macro_rules! backends {
         }
     };
 }
-backends!(Vulkan => ("vulkan", "Vulkan"), Dx12 => ("dx12", "DX12"), Metal => ("metal", "Metal"), Gl => ("gl", "OpenGL"));
+backends!(Vulkan => ("vulkan", "Vulkan"), Dx12 => ("dx12", "DirectX 12"), Metal => ("metal", "Metal"), Gl => ("gl", "OpenGL"));
 
 impl Backend {
     /// Parses a single backend, rejecting lists and unsupported spellings.

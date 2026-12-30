@@ -517,11 +517,12 @@ fn packed_liquid_vertices_mask_route_flags_and_use_the_records_section_tint() {
     let storage = wgpu::BufferUsages::STORAGE;
     let uniform = wgpu::BufferUsages::UNIFORM;
     let record = liquid_biome_record();
-    let expected_tint = liquid_expected_tint(&record);
+    let [red, green, blue, opacity] = liquid_expected_tint(&record);
     assert!(
-        expected_tint[0] > 0.0 && expected_tint[2] > 0.0,
+        red > 0.0 && blue > 0.0,
         "fixture must blend the edge biomes"
     );
+    let expected_gamma = render_model::celestial::rgb_to_gamma([red, green, blue]);
     let biome_offset = 17;
     let mut biome_words = vec![0; biome_offset];
     biome_words.extend(record.words());
@@ -624,13 +625,22 @@ fn packed_liquid_vertices_mask_route_flags_and_use_the_records_section_tint() {
                     0
                 ]
             );
-            let actual = data[3].map(f32::from_bits);
+            let [actual_tint @ .., actual_opacity] = data[3].map(f32::from_bits);
             assert!(
-                actual
+                (actual_opacity - opacity).abs() < 1.0e-5,
+                "vertex opacity uses the record's section and owning block for every corner: {actual_opacity} != {opacity}"
+            );
+            // The vertex rounds an unshaded top's gamma tint down to a whole byte.
+            assert!(
+                actual_tint
                     .into_iter()
-                    .zip(expected_tint)
-                    .all(|(actual, expected)| (actual - expected).abs() < 1.0e-5),
-                "vertex tint uses the record's section and owning block for every corner: {actual:?} != {expected_tint:?}"
+                    .zip(expected_gamma)
+                    .all(|(actual, expected)| {
+                        let byte = actual * 255.0;
+                        (byte - byte.round()).abs() < 0.01
+                            && (-0.01..1.01).contains(&(expected * 255.0 - byte))
+                    }),
+                "vertex tint uses the record's section and owning block for every corner: {actual_tint:?} != {expected_gamma:?}"
             );
         }
     }
@@ -756,6 +766,6 @@ const LIQUID_WITNESS: &str = r#"
     results[base] = vec4(decoded.block_coordinate, decoded.selected_material_id);
     results[base + 1u] = bitcast<vec4<u32>>(decoded.chunk_origin);
     results[base + 2u] = vec4(decoded.light_sample, vertex.depth_write_route, vertex.two_sided, 0u);
-    results[base + 3u] = bitcast<vec4<u32>>(vertex.water_tint);
+    results[base + 3u] = bitcast<vec4<u32>>(vec4(vertex.face_tint, vertex.water_alpha));
 }
 "#;

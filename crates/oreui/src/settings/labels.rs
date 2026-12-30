@@ -4,16 +4,15 @@ use super::Content;
 use launcher::graphics_backend::Platform;
 use launcher::menu::settings_options::SettingId;
 
-/// Follows the VSync help while frames are held at the refresh rate with VSync off.
-pub(super) const REFRESH_CAP_HINT: &str =
-    "Your display or graphics driver appears to limit FPS to the refresh rate even with VSync off.";
-
 impl Content<'_, '_> {
     /// Resolves the same translated labels and client help text used by editable rows.
     pub(super) fn option_text(&self, id: SettingId) -> (String, String) {
         if id == SettingId::FullScreen {
             if !cfg!(target_arch = "wasm32")
-                && matches!(Platform::current(), Platform::Linux | Platform::Windows)
+                && matches!(
+                    self.view.settings_options.platform(),
+                    Platform::Linux | Platform::Windows
+                )
             {
                 return (
                     self.word(SettingId::BorderlessFullscreen.definition().label),
@@ -76,7 +75,8 @@ impl Content<'_, '_> {
         } else if id == SettingId::RenderResolution {
             launcher::menu::settings_options::render_resolution::DESCRIPTION.to_owned()
         } else if id == SettingId::GraphicsApi {
-            "Restart required. Auto checks driver stability before choosing an API. WGPU_BACKEND takes priority over this setting.".to_owned()
+            "Auto checks driver stability before choosing an API. Changes apply after a restart."
+                .to_owned()
         } else if id == SettingId::ViewBobbing {
             "Minimal bobs only the hand; Full also bobs the camera.".to_owned()
         } else if id == SettingId::CinnabarVisible {
@@ -106,16 +106,6 @@ impl Content<'_, '_> {
                 String::new()
             } else {
                 fallback.to_owned()
-            }
-        } else {
-            description
-        };
-        let description = if id == SettingId::Vsync && self.view.refresh_cap_hint_shown() {
-            let hint = self.word(REFRESH_CAP_HINT);
-            if description.is_empty() {
-                hint
-            } else {
-                format!("{description}\n{hint}")
             }
         } else {
             description

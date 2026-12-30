@@ -1,6 +1,5 @@
 //! Shared UI GPU resource creation, publication admission and arena accounting.
 
-use crate::queue_writes::ProfiledQueue as _;
 use render_scene::{UiGlintSettings, UiRenderSceneResource, UiRenderStatsResource};
 
 use super::*;
@@ -85,6 +84,17 @@ type UiPreparationOptions<'w> = (
     Option<Res<'w, profile::UiProfile>>,
 );
 
+/// Stops drawing a publication and preserves the empty slices across idle frames.
+fn clear_publication(gpu: &mut UiGpu) {
+    gpu.accepted_revision = None;
+    if !gpu.batches.is_empty() {
+        gpu.batches = Arc::from([]);
+    }
+    if !gpu.animation_damage.is_empty() {
+        gpu.animation_damage = Arc::from([]);
+    }
+}
+
 /// Admits a publication and updates its shared GPU storage without waiting for readback.
 pub(crate) fn prepare_ui_resources(
     scene: Res<UiRenderSceneResource>,
@@ -102,9 +112,7 @@ pub(crate) fn prepare_ui_resources(
         coverage.clear();
     }
     let Some(input) = scene.input.as_ref() else {
-        gpu.accepted_revision = None;
-        gpu.batches = Arc::from([]);
-        gpu.animation_damage = Arc::from([]);
+        clear_publication(&mut gpu);
         stats.update(|s| {
             s.accepted_revision = None;
             s.draw_calls = 0;
@@ -113,9 +121,7 @@ pub(crate) fn prepare_ui_resources(
         return;
     };
     if !device_valid {
-        gpu.accepted_revision = None;
-        gpu.batches = Arc::from([]);
-        gpu.animation_damage = Arc::from([]);
+        clear_publication(&mut gpu);
         record_render_rejection(
             &stats,
             input.revision,
@@ -123,7 +129,12 @@ pub(crate) fn prepare_ui_resources(
         );
         return;
     }
-    let previous = gpu.last_admitted_publication.upgrade();
+    // The same revision only needs the viewport, publication identity and residency checks.
+    let previous = if gpu.accepted_revision == Some(input.revision) {
+        None
+    } else {
+        gpu.last_admitted_publication.upgrade()
+    };
     let resident = gpu.accepted_revision.is_some()
         && previous
             .as_ref()
@@ -187,7 +198,7 @@ pub(crate) fn prepare_ui_resources(
                 rejected: input.revision,
             })
         } else if input.revision == previous
-            && !gpu.last_admitted_publication.ptr_eq(&Arc::downgrade(input))
+            && !std::ptr::eq(gpu.last_admitted_publication.as_ptr(), Arc::as_ptr(input))
         {
             Some(UiRenderRejectReason::RevisionConflict {
                 revision: input.revision,
@@ -196,9 +207,7 @@ pub(crate) fn prepare_ui_resources(
             None
         };
         if let Some(reason) = reason {
-            gpu.accepted_revision = None;
-            gpu.batches = Arc::from([]);
-            gpu.animation_damage = Arc::from([]);
+            clear_publication(&mut gpu);
             record_render_rejection(&stats, input.revision, reason);
             return;
         }
@@ -207,9 +216,7 @@ pub(crate) fn prepare_ui_resources(
         if (!input.vertices.is_empty() && gpu.vertex_buffer.is_none())
             || (!input.indices.is_empty() && gpu.index_buffer.is_none())
         {
-            gpu.accepted_revision = None;
-            gpu.batches = Arc::from([]);
-            gpu.animation_damage = Arc::from([]);
+            clear_publication(&mut gpu);
             record_render_rejection(
                 &stats,
                 input.revision,
@@ -231,9 +238,7 @@ pub(crate) fn prepare_ui_resources(
         match prepared {
             Ok(replaced) => {
                 if replaced {
-                    for bucket in gpu.textures.buckets.iter_mut().flatten() {
-                        bucket.bind_group = None;
-                    }
+                    gpu.textures.invalidate_bindings();
                 }
                 if gpu.animated && !input.models.is_empty() {
                     super::damage::update_model_animation_damage(
@@ -253,9 +258,7 @@ pub(crate) fn prepare_ui_resources(
                 });
             }
             Err(reason) => {
-                gpu.accepted_revision = None;
-                gpu.batches = Arc::from([]);
-                gpu.animation_damage = Arc::from([]);
+                clear_publication(&mut gpu);
                 record_render_rejection(&stats, input.revision, reason);
             }
         }
@@ -264,9 +267,7 @@ pub(crate) fn prepare_ui_resources(
     if dirty.is_none()
         && let Err(reason) = input.validate()
     {
-        gpu.accepted_revision = None;
-        gpu.batches = Arc::from([]);
-        gpu.animation_damage = Arc::from([]);
+        clear_publication(&mut gpu);
         record_render_rejection(&stats, input.revision, reason);
         return;
     }
@@ -280,9 +281,7 @@ pub(crate) fn prepare_ui_resources(
         )
         && !matches!(reason, UiRenderRejectReason::TextureAllocationFailed { .. })
     {
-        gpu.accepted_revision = None;
-        gpu.batches = Arc::from([]);
-        gpu.animation_damage = Arc::from([]);
+        clear_publication(&mut gpu);
         record_render_rejection(&stats, input.revision, reason);
         return;
     }
@@ -305,9 +304,7 @@ pub(crate) fn prepare_ui_resources(
         )
         && !matches!(reason, UiRenderRejectReason::TextureAllocationFailed { .. })
     {
-        gpu.accepted_revision = None;
-        gpu.batches = Arc::from([]);
-        gpu.animation_damage = Arc::from([]);
+        clear_publication(&mut gpu);
         record_render_rejection(&stats, input.revision, reason);
         return;
     }
@@ -317,9 +314,7 @@ pub(crate) fn prepare_ui_resources(
         Err(reason) => {
             // A replacement or queued write may have changed either arena before failure.
             gpu.uploads.invalidate();
-            gpu.accepted_revision = None;
-            gpu.batches = Arc::from([]);
-            gpu.animation_damage = Arc::from([]);
+            clear_publication(&mut gpu);
             record_render_rejection(&stats, input.revision, reason);
             return;
         }
@@ -328,16 +323,10 @@ pub(crate) fn prepare_ui_resources(
         .models
         .prepare(&input.models, &uploads, profile.as_deref())
     {
-        Ok(true) => {
-            for bucket in gpu.textures.buckets.iter_mut().flatten() {
-                bucket.bind_group = None;
-            }
-        }
+        Ok(true) => gpu.textures.invalidate_bindings(),
         Ok(false) => {}
         Err(reason) => {
-            gpu.accepted_revision = None;
-            gpu.batches = Arc::from([]);
-            gpu.animation_damage = Arc::from([]);
+            clear_publication(&mut gpu);
             record_render_rejection(&stats, input.revision, reason);
             return;
         }
@@ -502,12 +491,11 @@ fn prepare_geometry(
         }
         .entered();
         crate::gpu_allocation::checked(&uploads.device, label, bytes, || {
-            for span in spans {
+            uploads.write_generated(spans.len(), |index| {
+                let span = &spans[index];
                 let range = span.start * stride..span.end * stride;
-                uploads
-                    .queue
-                    .profiled_write_buffer(buffer, range.start as u64, &data[range]);
-            }
+                (buffer, range.start as u64, &data[range])
+            });
         })
         .ok_or(UiRenderRejectReason::GeometryAllocationFailed { bytes })?;
         if let Some(profile) = profile {

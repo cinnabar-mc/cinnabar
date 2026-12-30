@@ -345,12 +345,17 @@ mod tests {
                     slots: slots.into(),
                     storage_item: Default::default(),
                 }));
-            for (step, (frame, changed)) in
-                [(1, true), (1, false), (2, redraw)].into_iter().enumerate()
-            {
+            // Publish twice per millisecond, then change the visible cell without advancing time.
+            let hotbar =
+                window == PLAYER_INVENTORY_WINDOW_ID && slot < protocol::HOTBAR_SLOT_COUNT as usize;
+            let end = if hotbar { 101 } else { 2 };
+            for step in 0..=end {
+                let now_millis = 1_000 + step / 2;
+                let frame = if step == end { 2 } else { 1 };
+                let changed = step == 0 || (step == end && redraw);
                 presentation.set_dial_frames(inventory::DialFrames {
                     compass: Some(frame),
-                    clock: Some(step as u32),
+                    clock: Some((step % 3) as u32),
                     recovery_compass: None,
                 });
                 let capture = capture_hud_frame_if_changed(
@@ -359,7 +364,7 @@ mod tests {
                     &mut presentation,
                     Some(stream.authority().inventory_ui()),
                     true,
-                    1_000,
+                    now_millis,
                     ItemIconFrames::default(),
                     step != 0,
                 );
@@ -377,7 +382,7 @@ mod tests {
                         hands: false,
                     },
                     item_icons: capture.icons,
-                    now_millis: 1_000,
+                    now_millis,
                     physical_size: [1280, 720],
                     dpi_scale: ui::DpiScale::new(1.0).unwrap(),
                 };
@@ -394,6 +399,12 @@ mod tests {
                     assert_eq!(
                         presentation.last_publication(),
                         Some(UiPublication::Built(causes))
+                    );
+                } else if hotbar {
+                    assert!(published.is_none(), "unchanged compass at step {step}");
+                    assert_eq!(
+                        presentation.last_publication(),
+                        Some(UiPublication::Repeated)
                     );
                 }
                 let expected = presentation

@@ -15,11 +15,12 @@ use render_model::{
     NAMETAG_LINE_PITCH_PX, NametagRecord, NametagScene, nametag_background, nametag_line_left,
 };
 use ui::{FONT_DESIGN_PIXEL_TEXELS, TextLayoutCache};
-use ui_screens::text::bounded_text;
+use ui_screens::{player_list::Badge, text::bounded_text};
 
 use super::nametag_atlas::{self, GlyphPage, NametagAtlas};
 mod annotation;
 pub(super) mod bounds;
+pub(super) mod retained;
 pub(super) mod style;
 
 #[cfg(test)]
@@ -80,9 +81,9 @@ pub struct NametagAnchor {
     pub(super) view_depth: f32,
     /// Camera depth gained by one block of world-Y lift.
     pub(super) camera_forward_y: f32,
-    pub(super) cinnabar_badge: bool,
-    /// The sparkle frame of a contributor's badge; none draws the plain gem.
-    pub(super) contributor_frame: Option<u32>,
+    pub(super) cinnabar_badge: Option<Badge>,
+    /// The sparkle frame a contributor's badge draws at; zero for any other tag.
+    pub(super) sparkle: u32,
     pub(super) annotation: Option<Arc<ui::mod_presentation::Spans>>,
 }
 
@@ -132,13 +133,14 @@ impl NametagAnchor {
     }
 
     /// Applies the shared roster's display decision after existing tag visibility selection.
-    pub fn set_cinnabar_badge(&mut self, visible: bool) {
-        self.cinnabar_badge = visible;
-    }
-
-    /// Shows the contributors' badge at this frame of its sparkle, or the plain gem for none.
-    pub fn set_contributor_frame(&mut self, frame: Option<u32>) {
-        self.contributor_frame = frame;
+    /// A contributor's badge draws at the `sparkle` frame, which leaves other tags unchanged.
+    pub fn set_badge(&mut self, badge: Option<Badge>, sparkle: u32) {
+        self.cinnabar_badge = badge;
+        self.sparkle = if badge == Some(Badge::Contributor) {
+            sparkle
+        } else {
+            0
+        };
     }
 }
 
@@ -163,7 +165,17 @@ struct CachedNametagText {
 #[derive(Default)]
 struct ProjectionScratch {
     mounts: HashSet<i64>,
-    candidates: Vec<(u64, Arc<str>, f32)>,
+    candidates: Vec<Candidate>,
+}
+
+/// Reuse the pose that passed visibility and distance checks through nearest-first admission.
+struct Candidate {
+    runtime_id: u64,
+    actor_index: usize,
+    name: Arc<str>,
+    position: Vec3,
+    distance_squared: f32,
+    distance: f32,
 }
 
 impl NametagTextCache {
@@ -188,14 +200,15 @@ impl NametagTextCache {
             {
                 self.retention_checks += 1;
             }
-            cached.queried
+            std::mem::take(&mut cached.queried)
         });
         if self.entries.capacity() > self.entries.len().saturating_mul(4) {
             self.entries.shrink_to(self.entries.len().saturating_mul(2));
         }
     }
 
-    /// Reuses unchanged text while recomputing visibility, pose and camera distance.
+    /// Samples one actor independently of the projection batch.
+    #[cfg(test)]
     fn extract(
         &mut self,
         actor: &ActorSnapshot,
@@ -205,33 +218,43 @@ impl NametagTextCache {
         scoreboards: Option<&ui::ScoreboardStore>,
         partial_tick: f32,
     ) -> Option<NametagAnchor> {
+        let (position, distance_squared) =
+            nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
+        self.extract_at(actor, view, name, scoreboards, position, distance_squared)
+    }
+
+    /// Reuses unchanged text while refreshing the pose and camera depth.
+    fn extract_at(
+        &mut self,
+        actor: &ActorSnapshot,
+        view: NametagView,
+        name: Arc<str>,
+        scoreboards: Option<&ui::ScoreboardStore>,
+        position: Vec3,
+        distance_squared: f32,
+    ) -> Option<NametagAnchor> {
         if name.is_empty() {
             return None;
         }
-        let (position, distance_squared) =
-            nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
         let near_score = scoreboards.is_some() && distance_squared < SCORE_DISTANCE_SQUARED;
-        let score = match actor.metadata.get(&METADATA_SCORE) {
-            Some(ActorMetadataValue::String(score)) if near_score => Some(Arc::clone(score)),
-            _ => None,
+        let score = if near_score
+            && let Some(ActorMetadataValue::String(score)) = actor.metadata.get(&METADATA_SCORE)
+        {
+            Some(score)
+        } else {
+            None
         };
         let below_name_revision = scoreboards
             .filter(|_| near_score && score.is_none())
             .map(ui::ScoreboardStore::below_name_revision);
         let key = (actor.runtime_id, actor.unique_id);
-        if let Some(cached) = self.entries.get_mut(&key) {
-            let same_score = match (&cached.score, &score) {
-                (Some(cached), Some(score)) => Arc::ptr_eq(cached, score),
-                (None, None) => true,
-                _ => false,
-            };
-            if Arc::ptr_eq(&cached.name, &name)
-                && same_score
-                && cached.below_name_revision == below_name_revision
-            {
-                cached.queried = true;
-                return nametag_with_lines(actor, position, view, Arc::clone(&cached.lines));
-            }
+        if let Some(cached) = self.entries.get_mut(&key)
+            && (Arc::ptr_eq(&cached.name, &name) || cached.name == name)
+            && cached.score.as_ref() == score
+            && cached.below_name_revision == below_name_revision
+        {
+            cached.queried = true;
+            return nametag_with_lines(actor, position, view, Arc::clone(&cached.lines));
         }
         let text = tag_text(actor, Arc::clone(&name), distance_squared, scoreboards);
         let lines = nametag_lines(&text);
@@ -239,7 +262,7 @@ impl NametagTextCache {
             key,
             CachedNametagText {
                 name,
-                score,
+                score: score.cloned(),
                 below_name_revision,
                 lines: Arc::clone(&lines),
                 queried: true,
@@ -260,19 +283,23 @@ fn actor_flag(actor: &ActorSnapshot, bit: u32) -> bool {
 /// so a zero-scale text carrier's label still clears its host position.
 fn tag_height(actor: &ActorSnapshot) -> f32 {
     let player = matches!(actor.kind, ActorKind::Player { .. });
-    let prone = player
-        && [ActorFlag::Swimming, ActorFlag::Crawling, ActorFlag::Gliding]
-            .into_iter()
-            .any(|flag| actor_flag(actor, flag.wire_value()));
-    let offset = if !player || prone {
+    let mut offset = if !player {
         0.0
-    } else if actor_flag(actor, ActorFlag::Sneaking.wire_value()) {
+    } else if actor.is_sneaking() {
         SNEAK_PLAYER_Y_OFFSET
     } else if actor.is_sleeping() {
         SLEEPING_LABEL_DROP
     } else {
         0.0
     };
+    // Prone flags can only cancel a drop. Standing players need none of these reads.
+    if offset != 0.0
+        && [ActorFlag::Swimming, ActorFlag::Crawling, ActorFlag::Gliding]
+            .into_iter()
+            .any(|flag| actor_flag(actor, flag.wire_value()))
+    {
+        offset = 0.0;
+    }
     let height = match actor.metadata.get(&METADATA_HEIGHT) {
         // The posed box has already shrunk; the Java drop applies to the standing height.
         _ if offset != 0.0 => DEFAULT_HEIGHT,
@@ -407,8 +434,8 @@ fn nametag_with_lines(
         text_alpha: if sneaking { DIM_TEXT_ALPHA } else { 1.0 },
         view_depth,
         camera_forward_y: view.camera_forward.y,
-        cinnabar_badge: false,
-        contributor_frame: None,
+        cinnabar_badge: None,
+        sparkle: 0,
         annotation: None,
     };
     anchor.face(view);
@@ -532,56 +559,72 @@ pub fn project_nametags(
     #[cfg(feature = "tracy")]
     let _zone = tracing::info_span!("nametag.select").entered();
     let authority = names;
-    for cached in cache.entries.values_mut() {
-        cached.queried = false;
-    }
     let mut scratch = std::mem::take(&mut cache.scratch);
     let ProjectionScratch { mounts, candidates } = &mut scratch;
-    // Passengers suppress the appended score, while the mount keeps its name.
     mounts.clear();
-    mounts.extend(
-        authority
-            .remote_actors()
-            .filter_map(|actor| authority.ridden_unique_id(actor.unique_id))
-            .chain(authority.ridden_unique_id(authority.local_player_unique_id())),
-    );
+    mounts.extend(authority.ridden_unique_id(authority.local_player_unique_id()));
     candidates.clear();
-    candidates.extend(
-        authority
-            .remote_actors()
-            .filter(|actor| show_players || !matches!(actor.kind, ActorKind::Player { .. }))
-            .filter_map(|actor| {
-                let name = authority.actor_name_tag(actor.unique_id)?;
-                let (_, distance_squared) =
-                    nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
-                has_nametag_lines(
-                    actor,
-                    &name,
-                    distance_squared,
-                    (!mounts.contains(&actor.unique_id)).then_some(scoreboards),
-                )
-                .then(|| {
-                    let name = displayed_name(actor, presentation, name);
-                    (actor.runtime_id, name, distance_squared.sqrt())
-                })
-            }),
-    );
-    candidates.sort_unstable_by(|(a, _, a_distance), (b, _, b_distance)| {
-        a_distance.total_cmp(b_distance).then(a.cmp(b))
+    // Keep borrows local to this projection. Larger crowds still admit in distance order,
+    // looking up any candidate beyond the inline slots by its runtime ID.
+    let mut actors = [None; MAX_PRESENTED_NAMETAGS];
+    for actor in authority.remote_actors() {
+        // Hidden passengers also suppress their mount's score.
+        if let Some(mount) = authority.ridden_unique_id(actor.unique_id) {
+            mounts.insert(mount);
+        }
+        if !show_players && matches!(actor.kind, ActorKind::Player { .. }) {
+            continue;
+        }
+        let Some(name) = authority.actor_name_tag(actor.unique_id) else {
+            continue;
+        };
+        let Some((position, distance_squared)) =
+            nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)
+        else {
+            continue;
+        };
+        let actor_index = candidates.len();
+        if let Some(slot) = actors.get_mut(actor_index) {
+            *slot = Some(actor);
+        }
+        candidates.push(Candidate {
+            runtime_id: actor.runtime_id,
+            actor_index,
+            name,
+            position,
+            distance_squared,
+            distance: distance_squared.sqrt(),
+        });
+    }
+    candidates.sort_unstable_by(|a, b| {
+        a.distance
+            .total_cmp(&b.distance)
+            .then(a.runtime_id.cmp(&b.runtime_id))
     });
     let mut anchors = std::mem::take(&mut cache.anchors);
     anchors.reserve(MAX_PRESENTED_NAMETAGS);
-    for (runtime_id, name, _) in candidates.drain(..) {
-        let Some(actor) = authority.actor(runtime_id) else {
+    for candidate in candidates.drain(..) {
+        let Some(actor) = actors
+            .get(candidate.actor_index)
+            .copied()
+            .flatten()
+            .or_else(|| authority.actor(candidate.runtime_id))
+        else {
             continue;
         };
-        let Some(mut anchor) = cache.extract(
+        let scores = (!mounts.contains(&actor.unique_id)).then_some(scoreboards);
+        // Visibility belongs to the server name, even when a mod replaces its text.
+        if !has_nametag_lines(actor, &candidate.name, candidate.distance_squared, scores) {
+            continue;
+        }
+        let name = displayed_name(actor, presentation, candidate.name);
+        let Some(mut anchor) = cache.extract_at(
             actor,
             view,
-            picked_actor,
             name,
-            (!mounts.contains(&actor.unique_id)).then_some(scoreboards),
-            partial_tick,
+            scores,
+            candidate.position,
+            candidate.distance_squared,
         ) else {
             continue;
         };
@@ -647,7 +690,7 @@ pub fn build_nametag_scene<'p>(
     let requested: Vec<_> = ordered
         .iter()
         .flat_map(|anchor| {
-            let (count, cost) = budget(anchor, available_records, anchor.cinnabar_badge);
+            let (count, cost) = budget(anchor, available_records, anchor.cinnabar_badge.is_some());
             available_records -= cost;
             anchor.lines.iter().take(count).chain(
                 anchor
@@ -662,14 +705,14 @@ pub fn build_nametag_scene<'p>(
         .collect();
     atlas.prepare_frame(
         &requested,
-        ordered.iter().any(|anchor| anchor.cinnabar_badge),
+        ordered.iter().any(|anchor| anchor.cinnabar_badge.is_some()),
         font,
         layouts,
         pages,
     );
     let badge = ordered
         .iter()
-        .any(|anchor| anchor.cinnabar_badge)
+        .any(|anchor| anchor.cinnabar_badge.is_some())
         .then(|| atlas.badge())
         .flatten();
     let side = NAMETAG_ATLAS_SIDE as f32;
@@ -680,7 +723,7 @@ pub fn build_nametag_scene<'p>(
     let mut placed = Vec::new();
     available_records = MAX_NAMETAG_RECORDS;
     for anchor in ordered {
-        let badge = badge.filter(|_| anchor.cinnabar_badge);
+        let badge = badge.zip(anchor.cinnabar_badge);
         let (remaining_lines, _) = budget(anchor, available_records, badge.is_some());
         placed.clear();
         placed.extend(
@@ -789,15 +832,15 @@ pub fn build_nametag_scene<'p>(
             };
             counter.append(&mut records, common, left, line, anchor.text_alpha);
         }
-        if let Some(badge) = badge {
+        if let Some((cell, badge)) = badge {
             let left = nametag_line_left(name_width + extra_width + inline_width)
                 + if before && !separate {
                     inline_width
                 } else {
                     0.
                 };
-            let [x, y, width, height] = nametag_atlas::badge_cell(badge, anchor.contributor_frame)
-                .map(|value| value as f32);
+            let [x, y, width, height] =
+                nametag_atlas::badge_cell(cell, badge, anchor.sparkle).map(|value| value as f32);
             records.push(NametagRecord {
                 text: 1,
                 rect: [

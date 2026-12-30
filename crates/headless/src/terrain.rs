@@ -760,6 +760,7 @@ impl Terrain {
         if frozen {
             interactions.suspend();
             self.motion.controls.take_drops();
+            self.motion.controls.take_offhand_swap();
         }
         let mut scene = Scene {
             world: &mut self.authority,

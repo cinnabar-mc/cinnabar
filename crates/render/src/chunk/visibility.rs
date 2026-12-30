@@ -474,16 +474,20 @@ fn forget_removed_chunk(
 }
 
 /// Every chunk entity's `InheritedVisibility` and when it changed.
-type ShownChunks<'w, 's> =
+pub(in crate::chunk) type ShownChunks<'w, 's> =
     Query<'w, 's, (Entity, Ref<'static, InheritedVisibility>), With<ChunkRenderInstance>>;
 
-/// Applies the `InheritedVisibility` changes since the calling system last ran.
-fn track_shown_chunks(set: &mut ChunkVisibilitySet, shown: &ShownChunks) {
+/// Visits changes since the calling system last ran, so extraction can skip inactive pack frames
+/// independently of main-world culling.
+pub(in crate::chunk) fn for_each_visibility_change(
+    shown: &ShownChunks,
+    mut visit: impl FnMut(Entity, bool),
+) {
     // A host's sparse disabling component leaves the query without contiguous tables.
     let Ok(tables) = shown.contiguous_iter() else {
         for (entity, inherited) in shown {
             if inherited.is_changed() {
-                set.set_shown(entity, inherited.get());
+                visit(entity, inherited.get());
             }
         }
         return;
@@ -505,7 +509,7 @@ fn track_shown_chunks(set: &mut ChunkVisibilitySet, shown: &ShownChunks) {
             }
             for ((&entity, inherited), tick) in entities.iter().zip(inherited).zip(ticks) {
                 if tick.is_newer_than(last_run, this_run) {
-                    set.set_shown(entity, inherited.get());
+                    visit(entity, inherited.get());
                 }
             }
         }
@@ -531,7 +535,7 @@ fn publish_chunk_visibility(
     fog: Option<Res<FogCulledViews>>,
     mut culled: Local<CulledList>,
 ) {
-    track_shown_chunks(&mut set, &shown);
+    for_each_visibility_change(&shown, |entity, shown| set.set_shown(entity, shown));
     let set = &*set;
     let class = TypeId::of::<ChunkRenderInstance>();
     for (view, mut visible, frustum, layers, camera, no_cpu_culling) in &mut views {

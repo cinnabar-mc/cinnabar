@@ -133,3 +133,40 @@ fn panorama_respects_capacity_reserved_for_other_ui_artwork() {
     assert!(images.sprites.contains_key(CREATE_WORLD_KEY));
     assert!(images.sprites.contains_key("existing"));
 }
+
+#[test]
+fn packed_panorama_matches_each_camera_and_keeps_transparent_gutters() {
+    let bright = PanoramaFaces::new(
+        2,
+        std::array::from_fn(|i| {
+            (0..4)
+                .flat_map(|j| [i as u8 * 40, j * 60, 100, 255])
+                .collect()
+        }),
+    )
+    .unwrap();
+    let dungeon = faces([20, 31, 42, 255]);
+    let mut images = OreUiImages::default();
+    append(
+        &mut images,
+        Some(&bright),
+        Some(&dungeon),
+        render_model::MAX_UI_FIXED_TEXTURE_BYTES,
+    );
+    let page = &images.pages[0];
+    let stride = page.dimensions[0] as usize * 4;
+    let mut expected = vec![0_u8; page.pixels.len()];
+    for view in &VIEWS {
+        let [x, y, _, _] = images.sprites[view.key].bounds.map(usize::from);
+        let pixels = view.render(match view.set {
+            PanoramaSet::Primary => &bright,
+            PanoramaSet::Alternate => &dungeon,
+        });
+        let rows = pixels.as_chunks::<{ VIEW_SIZE[0] as usize * 4 }>().0;
+        for (row, src) in rows.iter().enumerate() {
+            let start = (y + row) * stride + x * 4;
+            expected[start..start + src.len()].copy_from_slice(src);
+        }
+    }
+    assert!(page.pixels.as_ref() == expected);
+}

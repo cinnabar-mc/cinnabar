@@ -8,6 +8,19 @@ const MAX_UPLOAD_RANGES: usize = 16;
 /// Whole vertices compared together before refining each dirty page's endpoints.
 const COMPARE_VERTICES: usize = COMPARE_BLOCK_BYTES / VERTEX_BYTES as usize;
 
+/// The blended queue reads retained lists before the current upload.
+pub(super) fn has_blended_lists(gpu: Res<BlockEntityGpu>) -> bool {
+    gpu.overlay.count != 0
+        || gpu.outline.count != 0
+        || gpu.crack.count != 0
+        || gpu.additive.count != 0
+}
+
+/// Bindings are needed only for nonempty lists after upload.
+pub(super) fn has_draws(gpu: Res<BlockEntityGpu>) -> bool {
+    gpu.solid.count != 0 || gpu.decal.count != 0 || gpu.portal.count != 0 || has_blended_lists(gpu)
+}
+
 /// One storage buffer of vertices with its live count and bind group.
 pub(super) struct VertexList {
     pub(super) buffer: Option<Buffer>,

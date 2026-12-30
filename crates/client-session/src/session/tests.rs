@@ -805,6 +805,7 @@ async fn control_kinds_and_sequenced_world_data_use_only_their_own_channels() {
             hud_rules: protocol::HudRules::default(),
             death_rules: protocol::DeathRules::default(),
             crafting_rules: Default::default(),
+            offhand_parity: false,
             packs: (),
             terrain_before_spawn: true,
             level_identity: None,

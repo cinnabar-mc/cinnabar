@@ -1,6 +1,7 @@
 //! Built-in settings text shared by rows, sidebar categories and choice pickers.
 
-use launcher::menu::settings_options::custom_key_label;
+use super::presets;
+use launcher::menu::settings_options::{custom_key_label, language::is_french, notes, restart};
 use ui_engine::engine::screen::Translate;
 
 /// Resolves settings text with the French additions, active catalog and English fallback.
@@ -16,9 +17,11 @@ pub(super) fn word(key: &str, language: Option<&str>, translate: Translate<'_>) 
 
 /// Returns built-in text only when the selected locale belongs to its language.
 pub(super) fn locale_text(key: &str, language: Option<&str>) -> Option<&'static str> {
-    language
-        .filter(|language| language.starts_with("fr"))
-        .and_then(|_| french_text(key))
+    if is_french(language) {
+        french_text(key)
+    } else {
+        None
+    }
 }
 
 /// Returns built-in French settings text for supported localization keys.
@@ -59,15 +62,81 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Sélectionnez l’étoile à côté d’un réglage pour le retrouver ici."
         }
         "No modified settings" => "Aucun réglage modifié",
-        "Show" => "Afficher",
-        "Hide" => "Masquer",
         "Search results" => "Résultats de recherche",
         "Controlled by the launch options. Remove the VSync override to change it here." => {
             "Désactivez le réglage VSync dans les options de lancement pour le modifier ici."
         }
-        super::labels::REFRESH_CAP_HINT => {
+        notes::REFRESH_CAP => {
             "Votre écran ou votre pilote graphique semble limiter les IPS à la fréquence de rafraîchissement même sans VSync."
         }
+        notes::REFRESH_CAP_ON_VULKAN => {
+            "Votre écran ou votre pilote graphique semble limiter les IPS à la fréquence de rafraîchissement même sans VSync. Essayez API graphique : Auto."
+        }
+        notes::RESTART => "Redémarrez pour passer à %1$s. %2$s est utilisé actuellement.",
+        notes::LOCKED_BY_ENVIRONMENT => {
+            "Défini par la variable d’environnement WGPU_BACKEND. %1$s est utilisé actuellement."
+        }
+        notes::OPENGL_ON_WINDOWS => {
+            "Attention : OpenGL sous Windows est expérimental et peut réduire les IPS ou causer des instabilités. Utilisez Auto sauf en cas de dépannage."
+        }
+        notes::GLES_ON_ANDROID => {
+            "Attention : OpenGL ES est plus lent et n’a pas le cache de shaders de Vulkan. Utilisez Auto sauf en cas de dépannage."
+        }
+        notes::VULKAN_ON_WINDOWS => {
+            "Attention : DirectX 12 (Auto) est recommandé sous Windows. Vulkan ne synchronise pas les images avec la carte graphique et peut réduire les IPS."
+        }
+        notes::DRIVER_RULE => {
+            "Attention : %1$s Mettez à jour votre pilote graphique ou utilisez Auto sauf en cas de dépannage."
+        }
+        notes::FAR_RENDER_DISTANCE => {
+            "Attention : garder autant de terrain en mémoire peut réduire les IPS ou causer des saccades."
+        }
+        notes::MSAA_8X => {
+            "Attention : le MSAA 8x utilise beaucoup plus de mémoire graphique pour un gain visuel minime par rapport à 4x."
+        }
+        notes::HIGH_RESOLUTION => {
+            "Attention : au-dessus des %1$s % recommandés pour votre matériel. Réduisez cette valeur pour plus d’IPS."
+        }
+        notes::CULLING_OFF => {
+            "Attention : désactiver cette option affiche le terrain et les grottes cachés, ce qui réduit les IPS."
+        }
+        notes::LOW_FRAME_RATE => {
+            "Attention : une limite inférieure à 30 IPS ralentit les menus et retarde les commandes."
+        }
+        notes::SHADER_PACK_DISABLES => "Désactivé tant qu’un pack de shaders est actif.",
+        notes::SHADER_PACK_BLOCKS_FAR_TERRAIN => "Désactivé par le pack de shaders actif.",
+        notes::NEEDS_FAR_TERRAIN => "Sans effet tant que le terrain lointain est désactivé.",
+        notes::FAR_TERRAIN_BLOCKED => {
+            "Sans effet : le pack de shaders actif désactive le terrain lointain."
+        }
+        notes::FAR_TERRAIN_NOT_REACHED => {
+            "Sans effet jusqu’à %1$s tronçons de distance d’affichage, où Auto n’active pas le terrain lointain."
+        }
+        notes::SHADER_PACK_STOPS_UPSCALING => {
+            "Sans effet à 100 % de résolution de rendu : le pack de shaders actif désactive la résolution dynamique."
+        }
+        notes::NEEDS_LOWER_RESOLUTION => {
+            "Sans effet à 100 % de résolution de rendu tant que la résolution dynamique est désactivée."
+        }
+        notes::VSYNC_REPLACES_VRR => "Sans effet tant que la VSync est activée.",
+        notes::VRR_CAP => {
+            "Limite les IPS juste sous la fréquence de rafraîchissement. À utiliser uniquement avec un écran G-SYNC ou FreeSync."
+        }
+        notes::NEEDS_CLOUDS => "Sans effet tant que les nuages sont désactivés.",
+        notes::NO_TEARING_ON_WINDOWS => {
+            "Peut limiter les IPS sur certains PC. Non offre la latence la plus faible."
+        }
+        presets::ULTRA_ADVICE => "Ultra peut être lent sur cet appareil.",
+        notes::RECORDING_SESSION => {
+            "Les nouvelles sessions sont enregistrées. Les enregistrements grossissent pendant que vous jouez : désactivez cette option une fois terminé."
+        }
+        notes::HIGH_SIMULATION_DISTANCE => {
+            "Les valeurs élevées utilisent plus de processeur et de mémoire quand le monde tourne."
+        }
+        notes::SHADER_PACKS => {
+            "Les packs de shaders sont expérimentaux, réduisent les IPS et utilisent plus de mémoire graphique. Si un pack ne se charge pas, %1$s revient au rendu Vanilla."
+        }
+        "Renderer" => "Moteur de rendu",
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
         "options.cloudDistance.description" => {
@@ -453,7 +522,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.partyPrivacy" => "Confidentialité par défaut",
         "options.partyInviteSendPrivileges" => "Qui peut inviter dans votre groupe",
 
-        _ => return None,
+        _ => return restart::french(key),
     })
 }
 

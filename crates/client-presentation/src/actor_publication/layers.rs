@@ -21,7 +21,7 @@ pub(super) struct LayerPoses<'a> {
         &'a bevy::platform::collections::HashMap<u64, actor_animation::CustomEmotePose>,
     pub native_body_sampled: bool,
     pub local_coverage: bool,
-    pub remote_skin_layers: &'a super::bodies::RemoteSkinLayers,
+    pub remote_skin_layers: &'a super::bodies::RemoteSkinLayers<'a>,
     pub native_pose: &'a hand::NativePoseCache,
 }
 
@@ -50,10 +50,16 @@ impl<'a> LayerPoses<'a> {
                 continue;
             }
             let mut java = self.java_posed.contains_key(&id);
+            // Completed native bodies have already paid for all controller properties.
+            if !java && self.remote_skin_layers.owner(id).is_some() {
+                continue;
+            }
             if let Some(stream) = stream.filter(|_| has_equipment) {
                 let skin = batch.body_render_skin(index);
                 java &= skin == Some(true);
-                if !self.reads_equipment_layers(frame, id, skin) {
+                if !Self::reads_equipment_layers(skin, self.emote(id).is_some(), || {
+                    frame.may_replace_body_geometry(id)
+                }) {
                     // A body without style can still sample its item scale or visibility here.
                     if let Some(rig) = stream.authority().actor_rig(id)
                         && (rig.held_item_scale.is_some()
@@ -93,12 +99,11 @@ impl<'a> LayerPoses<'a> {
 
     /// Equipment reads the controller's root models or inherits its body style.
     pub(super) fn reads_equipment_layers(
-        &self,
-        frame: &actor_animation::ActorRenderFrame<'_>,
-        id: u64,
         skin: Option<bool>,
+        emote: bool,
+        follows_frame: impl FnOnce() -> bool,
     ) -> bool {
-        (skin.is_some() && self.emote(id).is_none()) || frame.may_replace_body_geometry(id)
+        (skin.is_some() && !emote) || follows_frame()
     }
 
     /// Selects one render-only overlay for body-dependent clothing, cape and equipment layers.
@@ -148,7 +153,9 @@ pub(super) fn attach(
         profiler,
     } = caches;
     let (partial_tick, delta_seconds, glint_settings) = frame;
-    if let Some(frame) = render_frame.as_deref_mut() {
+    let body_count = batch.submissions.len();
+    let has_bodies = body_count != 0;
+    if has_bodies && let Some(frame) = render_frame.as_deref_mut() {
         let _sampling = profiler.map(|profiler| profiler.time(RuntimeStage::ActorPoseSampling));
         poses.sample_draws(
             frame,
@@ -173,9 +180,9 @@ pub(super) fn attach(
         native_pose,
     } = poses;
     let java_posed = &*poses.java_posed;
-    let equipping = profiler.map(|profiler| profiler.time(RuntimeStage::ActorEquipment));
-    let wearing_elytra = if let (Some(equipment), Some(stream)) = (equipment.as_deref_mut(), stream)
-    {
+    layer_poses.decoration_indices.clear();
+    if has_bodies && let (Some(equipment), Some(stream)) = (equipment.as_deref_mut(), stream) {
+        let _equipping = profiler.map(|profiler| profiler.time(RuntimeStage::ActorEquipment));
         equipment_layers::attach(
             batch,
             (equipment, &mut *remote_equipment),
@@ -183,6 +190,7 @@ pub(super) fn attach(
             render_frame.as_deref_mut(),
             &poses,
             (partial_tick, delta_seconds, glint_settings, local_coverage),
+            &mut layer_poses.decoration_indices,
             |body, runtime_skin, layers| {
                 crate::presentation::entity_layers::controller_style(
                     body,
@@ -191,11 +199,10 @@ pub(super) fn attach(
                     runtime_skin,
                 )
             },
-        )
+        );
     } else {
-        Default::default()
-    };
-    drop(equipping);
+        remote_equipment.wearing_elytra.clear();
+    }
     let _layering = profiler.map(|profiler| profiler.time(RuntimeStage::ActorLayers));
     let mut layers_of = |runtime_id| {
         let render_frame = render_frame.as_mut()?;
@@ -219,13 +226,19 @@ pub(super) fn attach(
         }))
     };
     // Equipment inherits animation poses before body-only visibility masks are applied.
-    crate::presentation::entity_layers::apply_render_layers_cached(
-        batch,
-        &mut layers_of,
-        artwork,
-        layer_poses,
-    );
-    for submission in &mut batch.submissions {
+    let dressed = batch.submissions.len();
+    if has_bodies {
+        crate::presentation::entity_layers::apply_body_layers(
+            batch,
+            body_count,
+            &mut layers_of,
+            artwork,
+            layer_poses,
+        );
+    }
+    // Equipment already received its clocks as it moved out of the dressing scratch.
+    let (original, extra) = batch.submissions.split_at_mut(dressed);
+    for submission in original[..body_count].iter_mut().chain(extra) {
         submission.material.glint.select_profile(combat_visuals);
         if submission.material.state.is_some_and(|state| state.glint) {
             equipment_layers::animate_material_glint(submission, partial_tick, glint_settings);
@@ -244,32 +257,54 @@ pub(super) fn attach(
             cape,
             (preparation, memo),
             |runtime_id| {
-                stream.authority().actor_rig(runtime_id).map(|mut rig| {
-                    if local_coverage
-                        && runtime_id == local_runtime_id
-                        && let Some(pose) = stream.authority().actor_ui_pose(runtime_id)
-                    {
-                        rig.previous = pose;
-                        rig.current = pose;
-                    }
-                    if let Some(pose) = poses.emote(runtime_id) {
-                        pose.snapshot(rig)
-                    } else {
-                        rig
-                    }
-                })
+                remote_skin_layers
+                    .owner(runtime_id)
+                    .map(|owner| *owner.rig)
+                    .or_else(|| stream.authority().actor_rig(runtime_id))
+                    .map(|mut rig| {
+                        if local_coverage
+                            && runtime_id == local_runtime_id
+                            && let Some(pose) = stream.authority().actor_ui_pose(runtime_id)
+                        {
+                            rig.previous = pose;
+                            rig.current = pose;
+                        }
+                        if let Some(pose) = poses.emote(runtime_id) {
+                            pose.snapshot(rig)
+                        } else {
+                            rig
+                        }
+                    })
             },
-            |runtime_id| stream.authority().actor_player_profile(runtime_id),
+            |runtime_id| match remote_skin_layers.owner(runtime_id) {
+                Some(owner) => owner.profile,
+                None => stream.authority().actor_player_profile(runtime_id),
+            },
             |runtime_id| java_posed.get(&runtime_id).map(|posed| posed.cape),
-            |runtime_id| wearing_elytra.contains(&runtime_id),
+            |runtime_id| remote_equipment.wearing_elytra.contains(&runtime_id),
         );
     }
 
-    if let Some(stream) = stream
-        && let Some(pages) = skin_layers.apply(
+    if let Some(stream) = stream {
+        let pages = skin_layers.apply_indexed(
             batch,
             artwork,
+            (body_count, layer_poses.decoration_indices.iter().copied()),
             |runtime_id| {
+                if let Some(owner) = remote_skin_layers.owner(runtime_id) {
+                    // These are native players without emotes or local UI overrides.
+                    let skin_layers = remote_skin_layers
+                        .get(&runtime_id)
+                        .map(AsRef::as_ref)
+                        .unwrap_or(owner.rig.skin_layers);
+                    if skin_layers.is_empty() {
+                        return None;
+                    }
+                    return Some(actor_animation::ActorRigSnapshot {
+                        skin_layers,
+                        ..*owner.rig
+                    });
+                }
                 let mut rig = stream.authority().actor_rig(runtime_id)?;
                 if local_coverage && runtime_id == local_runtime_id {
                     let pose = stream.authority().actor_ui_pose(runtime_id)?;
@@ -302,39 +337,40 @@ pub(super) fn attach(
             skin_rigs,
             |geometry| new_geometries.push(geometry),
             |draw, location| {
-                use crate::presentation::equipment::{
-                    LAYER_MAIN_HAND, LAYER_OFF_HAND, armor_slot_index, is_armor_layer,
-                };
+                use crate::presentation::equipment::is_armor_layer;
                 let layer = draw.input.identity.layer;
-                if layer != LAYER_MAIN_HAND && layer != LAYER_OFF_HAND && !is_armor_layer(layer) {
-                    return None;
-                }
                 let equipment = equipment.as_deref_mut()?;
-                let location = location?;
                 let runtime_id = draw.input.identity.runtime_id;
-                let input = if runtime_id == local_runtime_id {
-                    poses.local_equipment
+                let (item, retained) = if runtime_id == local_runtime_id {
+                    (poses.local_equipment.decorated_item(layer)?, None)
                 } else {
-                    &*remote_equipment.resolve(stream, runtime_id)
+                    let (item, layers) = remote_equipment.decoration(runtime_id, layer)?;
+                    (item, Some(layers))
                 };
-                let item = match layer {
-                    LAYER_MAIN_HAND => input.main.as_ref(),
-                    LAYER_OFF_HAND => input.off.as_ref(),
-                    _ => input
-                        .armor
-                        .get(armor_slot_index(layer)?)
-                        .and_then(Option::as_ref),
-                }?;
-                if let Some(raster) =
-                    equipment.trim_draw(item, artwork, location, draw, is_armor_layer(layer))
+                let raster = location.and_then(|location| {
+                    equipment
+                        .trim_draw(item, artwork, location, draw, is_armor_layer(layer))
+                        .or_else(|| {
+                            equipment.shield_raster(item, artwork, location, draw.input.rig)
+                        })
+                });
+                if raster.is_none()
+                    && let Some(retained) = retained
                 {
-                    return Some(raster);
+                    retained.invalidate();
                 }
-                equipment.shield_raster(item, artwork, location, draw.input.rig)
+                raster
             },
-        )
-    {
-        scene.configure_artwork(pages);
+        );
+        if let Some(pages) = pages {
+            scene.configure_artwork(pages);
+        }
+        for index in skin_layers.unplaced_decorations() {
+            let id = batch.submissions[index].input.identity;
+            if let Some((_, layers)) = remote_equipment.decoration(id.runtime_id, id.layer) {
+                layers.invalidate();
+            }
+        }
     }
 }
 

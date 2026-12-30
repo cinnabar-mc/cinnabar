@@ -51,7 +51,7 @@ fn actor() -> ActorSnapshot {
 }
 
 /// Spawns nearby players in reverse distance order, optionally sharing synced score text.
-fn actor_stream(
+pub(in crate::ui_runtime::presentation) fn actor_stream(
     count: usize,
     score: Option<Arc<str>>,
     local_runtime_id: u64,
@@ -132,8 +132,8 @@ pub(in crate::ui_runtime::presentation) fn anchor(name: &str) -> NametagAnchor {
         view_depth: 5.0,
         camera_forward_y: 0.0,
         facing: 0,
-        cinnabar_badge: false,
-        contributor_frame: None,
+        cinnabar_badge: None,
+        sparkle: 0,
         annotation: None,
     }
 }
@@ -1128,7 +1128,7 @@ fn overlapping_cosmetic_keeps_ordinary_names_readable_but_hides_sneaking_names()
         tag.depth_tested = sneaking;
         tag.sneaking = sneaking;
         tag.text_alpha = if sneaking { DIM_TEXT_ALPHA } else { 1.0 };
-        tag.set_cinnabar_badge(true);
+        tag.set_badge(Some(Badge::Gem), 0);
         let scene = scene(&[tag]);
         // Sample opaque ink on each run with an opaque hat closer than the label plane.
         let hat = [0.2, 0.4, 0.6];

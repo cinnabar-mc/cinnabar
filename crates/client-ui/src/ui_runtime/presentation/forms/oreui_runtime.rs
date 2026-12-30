@@ -343,12 +343,24 @@ impl UiPresentationRuntime {
         nodes: &mut Vec<UiNode>,
         next: &mut u32,
         size: [f32; 2],
+        inputs_changed: bool,
     ) -> Result<(), UiPresentationError> {
         let clock = &self.time.clock;
         Ok(self.screens.oreui.finish_motion(
             nodes,
             next,
-            &|| clock.seconds(),
+            &|| {
+                if self.menu.menu_view.is_none() {
+                    let millis = if inputs_changed {
+                        clock.motion_millis()
+                    } else {
+                        clock.hud_millis()
+                    };
+                    millis as f64 / 1_000.0
+                } else {
+                    clock.seconds()
+                }
+            },
             size,
             self.safe_area,
         )?)
