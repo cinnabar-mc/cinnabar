@@ -85,6 +85,9 @@ const LIMBS: [Limb; 5] = [
 /// Worn bones that hang from a limb without bending along it.
 const UNBENT: [&str; 3] = ["head", "leftitem", "rightitem"];
 
+/// A body bone, and the joint and offset a piece bends with on bodies that have it.
+pub type Copied = (Box<str>, Box<str>, f32);
+
 /// Where a generated bone takes its pose from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FoldedBone {
@@ -99,7 +102,7 @@ pub struct FoldedBone {
     /// The joint and offset to use instead on a body with one of these bones; the first it has
     /// decides. An armor bone named after a body bone copies its pose, so no angle authored from
     /// there up to the limb moves the piece.
-    pub copied: Box<[(Box<str>, Box<str>, f32)]>,
+    pub copied: Box<[Copied]>,
 }
 
 impl FoldedBone {
