@@ -10,20 +10,24 @@ pub(super) struct Inputs {
     rasters: Arc<[render_api::render_state::RenderState]>,
     hidden: Arc<[u64]>,
     prefix: Option<u32>,
+    coupled: bool,
 }
 
-impl From<&ActorRenderFrame> for Inputs {
-    fn from(frame: &ActorRenderFrame) -> Self {
+impl Inputs {
+    /// Only routed dissolve groups depend on pose stamps beyond the validated slot keys.
+    pub(super) fn new(frame: &ActorRenderFrame, prepared: &BoneFrame) -> Self {
         Self {
             pages: frame.instance_pages.clone(),
             rasters: frame.rig.rasters.clone(),
             hidden: frame.mask_only_runtime_ids.clone(),
             prefix: frame.main_pass_instance_count,
+            coupled: prepared
+                .instances
+                .iter()
+                .any(|instance| super::dissolve::coupled(instance.material)),
         }
     }
-}
 
-impl Inputs {
     /// The caller checks geometry revision. Coupled dissolve layers additionally group by pose.
     pub(super) fn matches(
         &self,
@@ -38,7 +42,7 @@ impl Inputs {
             && self.hidden == frame.mask_only_runtime_ids
             && self.rasters == frame.rig.rasters
             && instances.len() == next.instances.len()
-            && if Arc::ptr_eq(manifest, &next.manifest) {
+            && if (next.stable_owners && !self.coupled) || Arc::ptr_eq(manifest, &next.manifest) {
                 // A skipped record can differ only in its interpolation fraction.
                 writes.iter().all(|run| {
                     run.clone().all(|i| {

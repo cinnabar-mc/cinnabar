@@ -44,8 +44,20 @@ fn identical_crowd_records_survive_atlas_changes_and_reupload_after_invalidation
         &world.resource::<NametagGpu>().atlas,
         &scene.atlas
     ));
+    for offset in [1.0, 2.0] {
+        for record in &mut scene.records {
+            record.anchor[2] = offset;
+            record.anchor_remainder[0] = offset * 1e-7;
+            record.facing = 123;
+        }
+        assert_eq!(prepare(&mut world, &scene), RECORD_BYTES as u64);
+        assert!(world.resource::<NametagGpu>().shared_transform);
+        assert_eq!(prepare(&mut world, &scene), 0);
+        assert!(world.resource::<NametagGpu>().shared_transform);
+    }
     scene.records[9].anchor[0] = -0.0;
     assert_eq!(prepare(&mut world, &scene), bytes);
+    assert!(!world.resource::<NametagGpu>().shared_transform);
     scene.records[9].depth_tested = 1;
     assert_eq!(prepare(&mut world, &scene), bytes);
     assert_eq!(world.resource::<NametagGpu>().batches.len(), 3);
@@ -56,6 +68,53 @@ fn identical_crowd_records_survive_atlas_changes_and_reupload_after_invalidation
     assert_eq!(prepare(&mut world, &default()), 0);
     assert!(world.resource::<NametagGpu>().batches.is_empty());
     assert_eq!(prepare(&mut world, &scene), bytes);
+}
+
+#[test]
+fn shared_motion_requires_exact_glyphs_and_one_transform() {
+    let plate = NametagRecord::default();
+    let glyph = NametagRecord {
+        text: 1,
+        depth_tested: 1,
+        ..plate
+    };
+    let old = [plate, glyph];
+    let moved = old.map(|record| NametagRecord {
+        anchor: [8., 2., 3.],
+        anchor_remainder: [0., 0., 1e-7],
+        facing: 1234,
+        ..record
+    });
+    assert!(transform_only(&old, &moved));
+    assert!(!transform_only(&old, &moved[..1]));
+    for changed in [
+        NametagRecord {
+            facing: 4321,
+            ..moved[1]
+        },
+        NametagRecord {
+            anchor_remainder: [0.; 3],
+            ..moved[1]
+        },
+        NametagRecord {
+            color: [1.; 4],
+            ..moved[1]
+        },
+        NametagRecord {
+            depth_tested: 0,
+            ..moved[1]
+        },
+        NametagRecord {
+            uv: [1.; 4],
+            ..moved[1]
+        },
+        NametagRecord {
+            line_lift: 1.,
+            ..moved[1]
+        },
+    ] {
+        assert!(!transform_only(&old, &[moved[0], changed]));
+    }
 }
 
 /// Preparation clears the uploaded labels once after the last one leaves, then idles.

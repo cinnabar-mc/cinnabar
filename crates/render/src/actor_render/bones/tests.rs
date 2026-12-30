@@ -329,6 +329,67 @@ fn mixed_crowd_only_rewrites_clock_exceptions_and_the_reset_owners_bones() {
 }
 
 #[test]
+fn moving_layers_keep_the_plan_but_replacement_owners_and_dissolve_poses_do_not() {
+    use super::super::plan::{Inputs, instance_writes};
+    let mut frame = render_scene::ActorRenderFrame {
+        rig: frame(&[(11, 2), (12, 2), (13, 2)]),
+        instance_pages: Arc::from([1; 3]),
+        ..Default::default()
+    };
+    let mut cache = BoneResidency::default();
+    let first = prepare(&mut cache, &frame.rig);
+    let plan = Inputs::new(&frame, &first);
+    let actor = &mut Arc::make_mut(&mut frame.rig.instances)[1];
+    actor.world_from_actor[0][3] = 2.;
+    actor.overlay_rgba8 = 0xff0000ff;
+    actor.light = 3;
+    actor.glint[0] = 1.;
+    Arc::make_mut(&mut frame.rig.manifest)[1]
+        .identity
+        .movement_revision += 1;
+    let moved = prepare(&mut cache, &frame.rig);
+    let mut writes = Vec::new();
+    instance_writes(
+        &mut writes,
+        &first.instances,
+        &moved.instances,
+        false,
+        None,
+        None,
+    );
+    assert_eq!(writes.as_slice(), std::slice::from_ref(&(1..2)));
+    assert!(moved.stable_owners);
+    assert!(!Arc::ptr_eq(&first.manifest, &moved.manifest));
+    assert!(plan.matches(&frame, &first.instances, &first.manifest, &moved, &writes));
+
+    Arc::make_mut(&mut frame.rig.manifest)[1]
+        .identity
+        .runtime_id = 14;
+    let replaced = prepare(&mut cache, &frame.rig);
+    assert!(!replaced.stable_owners);
+    assert!(!plan.matches(&frame, &moved.instances, &moved.manifest, &replaced, &[]));
+
+    Arc::make_mut(&mut frame.rig.instances)[1].material =
+        assets::EntityRenderMaterial::DissolveDepth as u32;
+    let mask = prepare(&mut cache, &frame.rig);
+    assert!(mask.stable_owners);
+    assert!(!plan.matches(
+        &frame,
+        &replaced.instances,
+        &replaced.manifest,
+        &mask,
+        &writes
+    ));
+    let mask_plan = Inputs::new(&frame, &mask);
+    Arc::make_mut(&mut frame.rig.manifest)[1]
+        .identity
+        .pose_generation = PoseGeneration::new(2);
+    let changed = prepare(&mut cache, &frame.rig);
+    assert!(changed.stable_owners);
+    assert!(!mask_plan.matches(&frame, &mask.instances, &mask.manifest, &changed, &[]));
+}
+
+#[test]
 fn stable_crowd_shares_projections_and_skips_each_unchanged_endpoint() {
     let mut source = frame(&(1..=150).map(|id| (id, 3)).collect::<Vec<_>>());
     let mut cache = BoneResidency::default();

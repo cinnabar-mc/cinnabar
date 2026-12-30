@@ -44,8 +44,13 @@ fn corner(index: u32) -> vec2<f32> {
 }
 
 @vertex
-fn nametag_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
-    let record = records[vertex_index / 6u];
+fn nametag_vertex(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) shared_transform: u32) -> VertexOutput {
+    var record = records[vertex_index / 6u];
+    if (shared_transform != 0u) {
+        record.anchor = records[0].anchor;
+        record.anchor_remainder = records[0].anchor_remainder;
+        record.facing = records[0].facing;
+    }
     let at = corner(vertex_index % 6u);
     var right = normalize(view.world_from_view[0].xyz);
     var up = normalize(view.world_from_view[1].xyz);

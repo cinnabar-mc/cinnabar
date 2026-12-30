@@ -60,27 +60,42 @@ fn changed_ranges<T: bytemuck::Pod>(old: &[T], new: &[T], fresh: bool) -> Vec<Ra
     if new.is_empty() || (!fresh && std::ptr::eq(old, new)) {
         return spans;
     }
-    if fresh || old.len() != new.len() {
+    if fresh {
         spans.push(0..new.len());
         return spans;
     }
+    // A retained arena keeps its live prefix across size changes. Retired tails
+    // need no write, but growth must initialize even a previously used tail.
+    let common = old.len().min(new.len());
     let block = (1024 / size_of::<T>()).max(1);
-    for (i, (a, b)) in old.chunks(block).zip(new.chunks(block)).enumerate() {
+    for (i, (a, b)) in old[..common]
+        .chunks(block)
+        .zip(new[..common].chunks(block))
+        .enumerate()
+    {
         if bytemuck::cast_slice::<_, u8>(a) == bytemuck::cast_slice::<_, u8>(b) {
             continue;
         }
         let span = changed_range(a, b, false);
         let lo = i * block + span.start;
         let hi = i * block + span.end;
-        if let Some(last) = spans.last_mut()
-            && lo - last.end < block
-        {
-            last.end = hi;
-        } else {
-            spans.push(lo..hi);
-        }
+        append_span(&mut spans, lo..hi, block);
+    }
+    if new.len() > common {
+        append_span(&mut spans, common..new.len(), block);
     }
     spans
+}
+
+/// Nearby edits share a staging copy, including an appended suffix.
+fn append_span(spans: &mut Vec<Range<usize>>, range: Range<usize>, block: usize) {
+    if let Some(last) = spans.last_mut()
+        && range.start - last.end < block
+    {
+        last.end = range.end;
+    } else {
+        spans.push(range);
+    }
 }
 
 /// Return the first through last changed element; every byte outside it is identical.
@@ -132,6 +147,26 @@ mod tests {
         new[8191] = 9;
         assert_eq!(changed_ranges(&[0; 8192], &new, false), [0..1, 8191..8192]);
         assert!(changed_ranges(&new, &new, false).is_empty());
+    }
+
+    #[test]
+    fn retained_hud_resize_only_stages_live_edits_and_the_new_suffix() {
+        let original = vec![0u32; 1027];
+        let mut next = original.clone();
+        next.extend([0, 1, 2]);
+        assert_eq!(
+            changed_ranges(&original, &next, false).as_slice(),
+            std::slice::from_ref(&(1027..1030))
+        );
+        assert!(changed_ranges(&next, &original, false).is_empty());
+        next[1] = 3;
+        next[1026] = 4;
+        assert_eq!(changed_ranges(&original, &next, false), [1..2, 1026..1030]);
+        assert_eq!(changed_ranges(&next, &original, false), [1..2, 1026..1027]);
+        assert_eq!(
+            changed_ranges(&next, &original, true).as_slice(),
+            std::slice::from_ref(&(0..1027))
+        );
     }
 
     #[test]

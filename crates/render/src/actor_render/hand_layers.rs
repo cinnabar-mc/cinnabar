@@ -113,14 +113,7 @@ pub(super) fn prepare(
     let classes = [MaterialClass::NEUTRAL, MaterialClass::MULTITEXTURE]
         .map(|class| class.in_hand(world_from_hand, scale));
     let layers = &mut *layers;
-    if let Some((materials, uploaded)) = &mut layers.materials {
-        if bytemuck::bytes_of(uploaded) != bytemuck::bytes_of(&classes) {
-            uploads.write_generated(classes.len(), |index| {
-                (&materials[index], 0, bytemuck::bytes_of(&classes[index]))
-            });
-            *uploaded = classes;
-        }
-    } else {
+    if layers.materials.is_none() {
         let [Some(neutral), Some(multitexture)] = classes.map(|class| {
             gpu_allocation::buffer_with_data(
                 &uploads.device,
@@ -134,11 +127,12 @@ pub(super) fn prepare(
         };
         layers.materials = Some(([neutral, multitexture], classes));
     }
-    let Some((materials, _)) = &layers.materials else {
+    let Some((materials, uploaded)) = &mut layers.materials else {
         return;
     };
     let layout = cache.get_bind_group_layout(&pipeline.artwork_layout).id();
     let mut used = 0;
+    let mut active = [false; 2];
     for span in &gpu.hand_spans {
         if layers.pages[..used]
             .iter()
@@ -152,7 +146,9 @@ pub(super) fn prepare(
         else {
             continue;
         };
-        let material = &materials[usize::from(page.multitexture)];
+        let class = usize::from(page.multitexture);
+        active[class] = true;
+        let material = &materials[class];
         let key = PageBinding {
             layout,
             page: page.view.id(),
@@ -169,6 +165,27 @@ pub(super) fn prepare(
         used += 1;
     }
     layers.pages.truncate(used);
+    let [plain, multi] = material_writes(uploaded, &classes, active);
+    if !plain.is_empty() || !multi.is_empty() {
+        uploads.write_batch(&[(&materials[0], 0, plain), (&materials[1], 0, multi)]);
+    }
+}
+
+/// Keep the last uploaded placement of an unused class until a bound page needs it.
+fn material_writes<'a>(
+    uploaded: &mut [MaterialClass; 2],
+    classes: &'a [MaterialClass; 2],
+    active: [bool; 2],
+) -> [&'a [u8]; 2] {
+    std::array::from_fn(|i| {
+        let bytes = bytemuck::bytes_of(&classes[i]);
+        if active[i] && bytes != bytemuck::bytes_of(&uploaded[i]) {
+            uploaded[i] = classes[i];
+            bytes
+        } else {
+            &[]
+        }
+    })
 }
 
 /// Move a matching binding into this frame's prefix, even when the spans changed order.
@@ -312,6 +329,29 @@ impl HandLayers {
             }
         }
     }
+}
+
+#[test]
+fn hand_motion_uploads_only_bound_classes_and_restores_newly_visible_ones() {
+    let mut uploaded = [MaterialClass::NEUTRAL, MaterialClass::MULTITEXTURE];
+    let moved = uploaded.map(|class| class.in_hand([[1.; 4]; 3], [1., 2.]));
+    let [plain, multi] = material_writes(&mut uploaded, &moved, [true, false]);
+    assert_eq!(plain, bytemuck::bytes_of(&moved[0]));
+    assert!(multi.is_empty());
+    let [plain, multi] = material_writes(&mut uploaded, &moved, [true, true]);
+    assert!(plain.is_empty());
+    assert_eq!(multi, bytemuck::bytes_of(&moved[1]));
+    assert!(
+        material_writes(&mut uploaded, &moved, [true, true])
+            .iter()
+            .all(|bytes| bytes.is_empty())
+    );
+    let next = moved.map(|class| class.in_hand([[2.; 4]; 3], [2., 1.]));
+    assert!(
+        material_writes(&mut uploaded, &next, [true, true])
+            .iter()
+            .all(|bytes| !bytes.is_empty())
+    );
 }
 
 #[test]

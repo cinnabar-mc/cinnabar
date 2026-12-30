@@ -46,9 +46,9 @@ use bevy::{
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
         render_phase::{
-            BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
-            PhaseItemExtraIndex, RenderCommand, RenderCommandResult, SetItemPipeline,
-            TrackedRenderPass, ViewBinnedRenderPhases, ViewSortedRenderPhases,
+            BinnedRenderPhaseType, CachedRenderPipelinePhaseItem, DrawFunctions, InputUniformIndex,
+            PhaseItemExtraIndex, RenderCommand, RenderCommandResult, TrackedRenderPass,
+            ViewBinnedRenderPhases, ViewSortedRenderPhases,
         },
         render_resource::{
             AddressMode, BindGroup, BindGroupEntry, BindGroupLayoutDescriptor,
@@ -594,7 +594,7 @@ fn prepare_actor_resources(
                 );
             gpu.instance_count = rig.instances.len() as u32;
             if !reuse {
-                gpu.plan = plan::Inputs::from(&*frame);
+                gpu.plan = plan::Inputs::new(&frame, &prepared);
                 gpu.pack_depth_dependency = draw_spans(
                     &mut gpu.spans,
                     &frame.instance_pages,

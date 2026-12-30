@@ -178,20 +178,12 @@ pub(super) fn queue_actors(mut params: QueueActorParams<'_, '_>) {
 
 pub(super) type DrawActorCommands = crate::gpu_timing::GpuDrawSpan<
     { render_scene::RuntimeStage::GpuActors as usize },
-    (
-        SetItemPipeline,
-        crate::lighting::SetWorldLightmap,
-        DrawActors<false>,
-    ),
+    DrawActors<false>,
 >;
 
 pub(crate) type DrawTransparentActorCommands = crate::gpu_timing::GpuDrawSpan<
     { render_scene::RuntimeStage::GpuActors as usize },
-    (
-        SetItemPipeline,
-        crate::lighting::SetWorldLightmap,
-        DrawActors<true>,
-    ),
+    DrawActors<true>,
 >;
 
 /// Draws blending, always-depth spans and their companion color layers after terrain.
@@ -356,11 +348,23 @@ fn whole_layers(
 
 pub(crate) struct DrawActors<const SORTED: bool>;
 
-impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
+/// Sorted items name their first span's actual variant. Opaque items name a
+/// readiness gate, so only the individual span can choose the first pipeline.
+fn queued_variant<'a, T: Copy>(
+    spans: &'a [ActorDrawSpan],
+    indices: Option<&[usize]>,
+    queued: T,
+) -> Option<(&'a ActorDrawSpan, Option<T>)> {
+    let first = *indices?.first()?;
+    Some((&spans[first], Some(queued)))
+}
+
+impl<P: CachedRenderPipelinePhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
     type Param = (
         SRes<ActorGpu>,
         SRes<ActorPipeline>,
         SRes<PipelineCache>,
+        SRes<crate::lighting::LightmapGpu>,
         crate::shaderpack::native_actors::NativeActorCoverage<'static>,
     );
     type ViewQuery = (
@@ -378,18 +382,22 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         params: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let (gpu, pipeline, cache, coverage) = params;
+        let (gpu, pipeline, cache, lightmap, coverage) = params;
         let gpu = gpu.into_inner();
         if gpu.instance_count == 0 {
             return RenderCommandResult::Skip;
         }
         let pipeline = pipeline.into_inner();
         let cache = cache.into_inner();
+        let id = item.cached_pipeline();
+        let Some(queued) = cache.get_render_pipeline(id) else {
+            return RenderCommandResult::Skip;
+        };
+        let lightmap = lightmap.into_inner();
         let pack_actors = coverage.actors(view.0);
         let mut bound_page = None;
         let mut page_matches = None;
         let mut bound_pipeline = None;
-        let mut regular = None;
         let mut solids = None;
         let resolve = |material, raster| {
             let id = pipeline.draw_variant(*view.2, view.3.target_format, material, raster)?;
@@ -417,6 +425,7 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             None
         };
         let span_count = span_indices.map_or(gpu.spans.len(), |indices| indices.len());
+        let mut regular = queued_variant(&gpu.spans, span_indices, (id, queued));
         let mut ordinal = 0;
         while ordinal < span_count {
             let index = span_indices.map_or(ordinal, |indices| indices[ordinal]);
@@ -440,6 +449,7 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
                 };
                 if first {
                     pass.set_bind_group(0, frame, &[view.1.offset]);
+                    pass.set_bind_group(1, &lightmap.bind_group, &[]);
                 }
                 pass.set_bind_group(2, artwork, &[]);
                 page_matches = None;
@@ -490,6 +500,33 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
 mod state_tests {
     use super::*;
     use render_api::render_state::{BlendState, RenderState};
+
+    #[test]
+    fn only_sorted_ranges_reuse_the_queued_pipeline_for_their_first_material() {
+        let base = ActorDrawSpan {
+            material: 0,
+            raster: RenderState::default(),
+            page: 0,
+            first: 0,
+            count: 1,
+            vertex_count: 36,
+        };
+        let spans = [
+            base,
+            ActorDrawSpan {
+                material: 1,
+                ..base
+            },
+        ];
+        let mut opaque = queued_variant(&spans, None, 7);
+        assert_eq!(variant(&mut opaque, &spans[1], || Some(9)), Some(9));
+        let mut sorted = queued_variant(&spans, Some(&[1, 0]), 7);
+        assert_eq!(
+            variant(&mut sorted, &spans[1], || panic!("duplicate lookup")),
+            Some(7)
+        );
+        assert_eq!(variant(&mut sorted, &spans[0], || Some(11)), Some(11));
+    }
 
     #[test]
     fn whole_layers_join_only_touching_draws_with_the_same_state() {

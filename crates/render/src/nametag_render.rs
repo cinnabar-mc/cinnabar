@@ -199,6 +199,8 @@ struct NametagGpu {
     atlas: Arc<[NametagAtlasRect]>,
     /// Shares the last admitted publication for byte-exact comparisons without a record copy.
     uploaded: Option<NametagSceneResource>,
+    /// Instance one reads a shared billboard transform from the first record.
+    shared_transform: bool,
     batches: Vec<NametagBatch>,
     total: u32,
     bind_group: Option<BindGroup>,
@@ -245,11 +247,33 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         sampler,
         atlas: Arc::from([]),
         uploaded: None,
+        shared_transform: false,
         batches: Vec::new(),
         total: 0,
         bind_group: None,
         view_buffer_id: None,
     });
+}
+
+/// A moving label can keep its plate and glyphs resident when they share the new
+/// transform. The old transforms may already be stale outside the first record.
+fn transform_only(old: &[NametagRecord], new: &[NametagRecord]) -> bool {
+    use std::mem::offset_of;
+    const START: usize = offset_of!(NametagRecord, text);
+    const END: usize = offset_of!(NametagRecord, anchor_remainder);
+    let Some(first) = new
+        .first()
+        .filter(|_| new.len() > 1 && old.len() == new.len())
+    else {
+        return false;
+    };
+    let first = bytemuck::bytes_of(first);
+    old.iter().zip(new).all(|(old, new)| {
+        let bytes = bytemuck::bytes_of(new);
+        bytes[..START] == first[..START]
+            && bytes[END..] == first[END..]
+            && bytes[START..END] == bytemuck::bytes_of(old)[START..END]
+    })
 }
 
 /// Label priorities and atlas edits can republish identical records. Compare only the GPU
@@ -266,16 +290,21 @@ fn prepare_nametags(
         let total = scene.records.len().min(MAX_NAMETAG_RECORDS);
         let records = &scene.records[..total];
         let bytes = bytemuck::cast_slice::<NametagRecord, u8>(records);
-        if reset
-            || gpu
-                .uploaded
-                .as_ref()
-                .is_none_or(|old| bytemuck::cast_slice::<NametagRecord, u8>(&old.records) != bytes)
-        {
+        let old = gpu.uploaded.as_ref().filter(|_| !reset);
+        if old.is_none_or(|old| bytemuck::cast_slice::<NametagRecord, u8>(&old.records) != bytes) {
+            let shared = old.is_some_and(|old| transform_only(&old.records, records));
+            gpu.shared_transform = shared;
             gpu.total = total as u32;
-            record_batches(records, &mut gpu.batches);
+            if !shared {
+                record_batches(records, &mut gpu.batches);
+            }
             if total > 0 {
-                uploads.write(&gpu.record_buffer, 0, bytes);
+                let upload = if shared {
+                    &bytes[..RECORD_BYTES]
+                } else {
+                    bytes
+                };
+                uploads.write(&gpu.record_buffer, 0, upload);
             }
         }
         gpu.uploaded = (total != 0 && scene.records.len() == total)
@@ -611,15 +640,13 @@ impl<P: PhaseItem> RenderCommand<P> for DrawNametagRange {
         gpu: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let Some(batch) = gpu
-            .into_inner()
-            .batches
-            .get(item.batch_range().start as usize)
-        else {
+        let gpu = gpu.into_inner();
+        let Some(batch) = gpu.batches.get(item.batch_range().start as usize) else {
             return RenderCommandResult::Skip;
         };
         let records = &batch.records;
-        pass.draw(records.start * 6..records.end * 6, 0..1);
+        let first = u32::from(gpu.shared_transform);
+        pass.draw(records.start * 6..records.end * 6, first..first + 1);
         RenderCommandResult::Success
     }
 }

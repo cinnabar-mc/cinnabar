@@ -8,7 +8,9 @@ use bevy::{
     prelude::*,
     render::{
         batching::gpu_preprocessing::GpuPreprocessingMode,
-        render_phase::{BinnedPhaseItem, ViewBinnedRenderPhases, ViewSortedRenderPhases},
+        render_phase::{
+            BinnedPhaseItem, PhaseItem, ViewBinnedRenderPhases, ViewSortedRenderPhases,
+        },
         view::{ExtractedView, ViewUniforms, prepare_view_uniforms},
     },
 };

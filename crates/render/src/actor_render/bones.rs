@@ -125,6 +125,8 @@ pub(super) struct BoneResidency {
 
 /// Exact GPU instance/receipt projection and the endpoint ranges this preparation changed.
 pub(super) struct BoneFrame {
+    /// Validation matched each layer's lifetime and rig to the preceding slot in draw order.
+    pub stable_owners: bool,
     /// A majority clock survives cancellation of unequal pairs.
     pub shared_tick: Option<f32>,
     pub mixed: bool,
@@ -316,6 +318,7 @@ impl BoneResidency {
         };
         self.scratch.finish_frame();
         Some(BoneFrame {
+            stable_owners: layout.stable,
             shared_tick: layout.shared_tick,
             mixed: layout.mixed,
             instances,

@@ -101,27 +101,30 @@ fn batched_labels_match_one_draw_per_record() {
             [plate, glyph]
         })
         .collect::<Vec<_>>();
-    let buffer = gpu.buffer(bytemuck::cast_slice(&records), BufferUsages::STORAGE);
-    let bindings = [
-        wgpu::BindGroupEntry {
-            binding: 0,
-            resource: uniform.as_entire_binding(),
-        },
-        wgpu::BindGroupEntry {
-            binding: 1,
-            resource: buffer.as_entire_binding(),
-        },
-        wgpu::BindGroupEntry {
-            binding: 2,
-            resource: wgpu::BindingResource::TextureView(&atlas),
-        },
-        wgpu::BindGroupEntry {
-            binding: 3,
-            resource: wgpu::BindingResource::Sampler(&sampler),
-        },
-    ];
-    let render = |ranges: Vec<Range<u32>>| {
+    let render = |records: &[NametagRecord], ranges: Vec<Range<u32>>, instance: u32| {
+        let buffer = gpu.buffer(bytemuck::cast_slice(records), BufferUsages::STORAGE);
+        let bindings = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&atlas),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ];
         let mut state = RasterState::default();
+        state
+            .instance_ranges
+            .resize(ranges.len(), instance..instance + 1);
         let draws = ranges
             .into_iter()
             .map(|range| {
@@ -145,11 +148,17 @@ fn batched_labels_match_one_draw_per_record() {
     };
     let batches = batches_of(&records);
     assert!(batches.len() < records.len());
-    let batched = render(batches.into_iter().map(|batch| batch.records).collect());
+    let batched = render(
+        &records,
+        batches.into_iter().map(|batch| batch.records).collect(),
+        0,
+    );
     let separate = render(
+        &records,
         (0..records.len() as u32)
             .map(|index| index..index + 1)
             .collect(),
+        0,
     );
     assert!(
         separate
@@ -160,6 +169,19 @@ fn batched_labels_match_one_draw_per_record() {
         "the labels are visible"
     );
     assert!(batched == separate, "batching changed label pixels");
+
+    // A stale glyph in the second depth batch must use the plate's precise moving transform.
+    let moved = [records[4], records[5]].map(|record| NametagRecord {
+        anchor: [0.4, -0.3, 0.7],
+        anchor_remainder: [0.0625, 0.03125, 0.],
+        facing: NametagRecord::billboard_facing(Vec3::new(0.2, 0.1, -1.)),
+        ..record
+    });
+    let resident = [moved[0], records[5]];
+    assert!(transform_only(&resident, &moved));
+    let reference = render(&moved, vec![0..1, 1..2], 0);
+    assert!(render(&resident, vec![0..1, 1..2], 0) != reference);
+    assert!(render(&resident, vec![0..1, 1..2], 1) == reference);
 }
 
 #[test]
