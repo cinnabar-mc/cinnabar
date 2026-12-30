@@ -154,14 +154,15 @@ fn the_total_matches_the_rows_the_filter_lists() {
 #[test]
 fn the_undo_bar_stays_above_a_waiting_restart_and_below_the_page() {
     let mut view = settings_view("video_forced_index");
-    view.settings.renderer.launch = Some(RendererState::new(
-        Backend::Vulkan,
-        Some(Backend::Vulkan),
-        0,
-        false,
-    ));
     let options = Arc::make_mut(&mut view.settings_options);
     options.set_platform(Platform::Windows);
+    options.set(SettingId::GraphicsApi.index(), Backend::Vulkan as i32 + 1);
+    view.settings.renderer.launch = Some(RendererState::new(
+        Backend::Vulkan,
+        options.graphics_api(),
+        options.graphics_api_revision(),
+        false,
+    ));
     assert!(!offers(&view, UNDO));
     let reset = Reset::Settings(SettingsGroup::VIDEO);
     Arc::make_mut(&mut view.settings_options).reset(reset);

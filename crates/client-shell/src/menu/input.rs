@@ -63,7 +63,8 @@ pub struct GuiScaleDrag {
     gui_scale_track: Option<ui::UiRect>,
     previous_pointer: Option<bevy::prelude::Vec2>,
     pointer_anchor: Option<bevy::prelude::Vec2>,
-    touch_slider: Option<(u64, u16)>,
+    /// A finger, the slider it holds, and the stop it grabbed that on until it reaches another.
+    touch_slider: Option<(u64, u16, Option<launcher::menu::MenuAction>)>,
     pending_press: Option<launcher::menu::MenuAction>,
     touch_press: Option<(u64, launcher::menu::MenuAction, UiPoint)>,
     touch_press_sound: touch::TouchPressSound,

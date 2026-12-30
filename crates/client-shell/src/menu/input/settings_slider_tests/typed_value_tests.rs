@@ -24,21 +24,30 @@ fn performance_fixture() -> (App, Entity) {
     (app, window)
 }
 
-fn frame_rate(app: &App) -> i32 {
+fn value(app: &App, id: SettingId) -> i32 {
     app.world()
         .resource::<MenuRuntime>()
         .preferences
         .settings_options
-        .value(FRAME_RATE)
+        .value(id)
 }
 
-/// The middle of the rail's stop at `cap`.
+fn frame_rate(app: &App) -> i32 {
+    value(app, FRAME_RATE)
+}
+
+/// The middle of the frame-rate rail's stop at `cap`.
 fn stop(app: &App, cap: i32) -> Vec2 {
+    stop_on(app, FRAME_RATE, cap)
+}
+
+/// The middle of the stop at `value` on the rail of `id`.
+fn stop_on(app: &App, id: SettingId, value: i32) -> Vec2 {
     let bounds = app
         .world()
         .resource::<UiPresentationResource>()
-        .menu_action_bounds(MenuAction::SettingsOption(FRAME_RATE.index() as u16, cap))
-        .expect("the frame-rate slider is on screen");
+        .menu_action_bounds(MenuAction::SettingsOption(id.index() as u16, value))
+        .expect("the slider is on screen");
     Vec2::new(
         (bounds.min().x() + bounds.max().x()) * 0.5,
         (bounds.min().y() + bounds.max().y()) * 0.5,
@@ -122,6 +131,36 @@ fn tapping_a_typed_values_thumb_keeps_it_and_dragging_changes_it() {
     touch(&mut app, window, far, TouchPhase::Moved);
     touch(&mut app, window, far, TouchPhase::Ended);
     assert_eq!(frame_rate(&app), 240);
+}
+
+/// Grabbing a second slider once moved a typed value that another pointer still held.
+#[test]
+fn a_held_typed_value_stays_while_another_pointer_drags_a_second_slider() {
+    const DISTANCE: SettingId = SettingId::RenderDistance;
+    for finger_first in [false, true] {
+        let (mut app, window) = performance_fixture();
+        let held = thumb(&app);
+        let distance = value(&app, DISTANCE);
+        let second = stop_on(&app, DISTANCE, distance);
+        let far = stop_on(&app, DISTANCE, DISTANCE.definition().max);
+        if finger_first {
+            touch(&mut app, window, held, TouchPhase::Started);
+            mouse(&mut app, window, second, Some(ButtonState::Pressed));
+        } else {
+            mouse(&mut app, window, held, Some(ButtonState::Pressed));
+            touch(&mut app, window, second, TouchPhase::Started);
+        }
+        app.update();
+        assert_eq!(frame_rate(&app), 100, "finger first: {finger_first}");
+        assert_eq!(value(&app, DISTANCE), distance);
+        if finger_first {
+            mouse(&mut app, window, far, None);
+        } else {
+            touch(&mut app, window, far, TouchPhase::Moved);
+        }
+        assert_ne!(value(&app, DISTANCE), distance, "the second one moves");
+        assert_eq!(frame_rate(&app), 100, "finger first: {finger_first}");
+    }
 }
 
 #[test]

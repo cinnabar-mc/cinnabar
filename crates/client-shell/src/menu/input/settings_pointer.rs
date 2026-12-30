@@ -15,29 +15,32 @@ pub(super) fn slider_thumb_action(menu: &MenuRuntime, row: u16) -> MenuAction {
     }
 }
 
-/// Starts dragging slider `index` from `point`. The value stays, even between two stops, until the
-/// pointer reaches a stop other than the one under it now.
+/// Starts dragging slider `index` from `point` and returns the stop it rests on. The value stays,
+/// even between two stops, until the pointer reaches another one.
 pub(super) fn grab_slider(
     menu: &mut MenuRuntime,
     presentation: &UiPresentationRuntime,
     index: u16,
     point: Option<UiPoint>,
-) {
+) -> Option<MenuAction> {
     menu.capture_settings_slider(index);
-    menu.preferences.settings_input.slider_rest =
-        point.and_then(|point| presentation.settings_slider_drag_action(index, point));
+    point.and_then(|point| presentation.settings_slider_drag_action(index, point))
 }
 
-/// Applies `stop`, which a held slider's pointer is on.
-pub(super) fn drag_slider(menu: &mut MenuRuntime, stop: MenuAction) {
-    let rest = &mut menu.preferences.settings_input.slider_rest;
-    if *rest == Some(stop) {
-        return;
+/// Applies `stop`, which a held slider's pointer is on, unless the slider still rests there.
+/// Returns where it rests now. The mouse and a finger can each hold a slider, so each keeps its own.
+pub(super) fn drag_slider(
+    menu: &mut MenuRuntime,
+    rest: Option<MenuAction>,
+    stop: MenuAction,
+) -> Option<MenuAction> {
+    if rest == Some(stop) {
+        return rest;
     }
-    *rest = None;
     if let MenuAction::SettingsOption(index, value) = stop {
         menu.set_option(index, value);
     }
+    None
 }
 
 /// Updates native slider capture and applies movement until the pointer releases. `touch_held`
@@ -85,7 +88,8 @@ pub(super) fn update_slider(
             _ => None,
         };
         if let Some(index) = menu.preferences.settings_input.slider_drag {
-            grab_slider(menu, presentation, index, pointer);
+            let rest = grab_slider(menu, presentation, index, pointer);
+            menu.preferences.settings_input.slider_rest = rest;
         }
     }
     if pointer_pressed
@@ -96,7 +100,9 @@ pub(super) fn update_slider(
         menu.nav.hovered = Some(action);
         menu.nav.pressed = Some(action);
         if !pointer_just_pressed {
-            drag_slider(menu, action);
+            let rest = menu.preferences.settings_input.slider_rest;
+            let rest = drag_slider(menu, rest, action);
+            menu.preferences.settings_input.slider_rest = rest;
         }
         menu.preferences.settings.slider_pointer = pointer.and_then(|point| {
             presentation

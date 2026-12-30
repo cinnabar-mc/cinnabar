@@ -361,7 +361,7 @@ mod tests {
             let mut drag = GuiScaleDrag {
                 left_held: true,
                 captured: true,
-                touch_slider: Some((7, 0)),
+                touch_slider: Some((7, 0, None)),
                 pending_press: Some(MenuAction::AddBack),
                 touch_press: Some((7, MenuAction::AddBack, UiPoint::new(0.0, 0.0).unwrap())),
                 preview_touch: finger,

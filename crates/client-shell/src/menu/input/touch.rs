@@ -136,8 +136,9 @@ pub(super) fn drive(
                         })
                     && (!native_settings || thumb == Some(index))
                 {
-                    settings_pointer::grab_slider(menu, presentation, index, Some(position));
-                    capture.touch_slider = Some((touch.id(), index));
+                    let rest =
+                        settings_pointer::grab_slider(menu, presentation, index, Some(position));
+                    capture.touch_slider = Some((touch.id(), index, rest));
                     capture.touch_press = None;
                 } else {
                     capture.touch_press = Some((touch.id(), action, position));
@@ -146,14 +147,15 @@ pub(super) fn drive(
             }
         }
     }
-    if let Some((id, index)) = capture.touch_slider {
+    if let Some((id, index, rest)) = capture.touch_slider {
         if let Some(touch) = touches.get_pressed(id).or_else(|| touches.get_released(id)) {
             let position = touch.position();
             if let Ok(point) = UiPoint::new(position.x, position.y)
                 && let Some(action) = presentation.settings_slider_drag_action(index, point)
             {
                 menu.nav.input_mode = MenuInputMode::Touch;
-                settings_pointer::drag_slider(menu, action);
+                let rest = settings_pointer::drag_slider(menu, rest, action);
+                capture.touch_slider = Some((id, index, rest));
                 menu.preferences.settings.slider_pointer = presentation
                     .settings_slider_drag_fraction(index, point)
                     .map(|fraction| launcher::menu::view::SettingsSliderPointer {
