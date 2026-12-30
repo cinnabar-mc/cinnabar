@@ -41,7 +41,7 @@ pub use actor_lighting::{
     ACTOR_LIGHT_DIRECTIONAL, ACTOR_LIGHT_WORLD, ACTOR_SHADE_COEFFICIENTS, fancy_actor_shade,
 };
 pub use entity_distance::EntityDistance;
-pub use frame_rate_limit::FrameRateLimit;
+pub use frame_rate_limit::{FrameRateLimit, ReflexMode};
 pub use hardware_tier::{DevicePlatform, GpuKind, HardwareFacts, HardwareTier, apple_gpu_identity};
 pub use invalidation::{Memo, MemoMode, MemoStats, Stamp};
 pub use legacy_combat::{BEDROCK_112, Bedrock112Rules, CombatVisuals, DEFAULT_COMBAT_VISUALS};

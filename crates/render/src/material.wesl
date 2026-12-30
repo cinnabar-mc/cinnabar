@@ -148,7 +148,7 @@ struct TextureAddress {
 }
 
 // Page-filling textures use their original gradients without a texture size query.
-// Only greedy cubes repeat the exposed rectangle within each block.
+// Only greedy cubes and water sheets repeat the exposed rectangle within each block.
 fn terrain_texture_address(
     page: texture_2d_array<f32>,
     reference: u32,

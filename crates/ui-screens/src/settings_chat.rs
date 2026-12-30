@@ -3,7 +3,7 @@
 use launcher::menu::settings_options::SettingId;
 use std::sync::Arc;
 
-use json_ui::{ChatText, CollectionItem, DataSource, HitRegion, HudModel, Scalar};
+use json_ui::{ChatText, CollectionItem, Context, DataSource, HitRegion, HudModel, Scalar};
 
 use launcher::menu::{MenuAction, settings_options::SettingsOptions};
 
@@ -42,6 +42,14 @@ impl ChatSettings {
     }
 }
 
+/// Applies the saved width ratio to the built-in pack's 320-pixel chat history.
+pub fn with_message_width(context: Context, width_ratio: f64) -> Context {
+    context.with_var(
+        "cinnabar_chat_width",
+        serde_json::Value::from(320.0 * width_ratio),
+    )
+}
+
 /// Keeps font sizing visible when the carrier ties it to the removed typeface selector.
 pub(crate) fn keep_font_size_visible(catalog: &mut json_ui::Catalog) {
     let Some(control) = catalog.lookup_mut("chat_settings", "font_size_slider") else {
@@ -75,8 +83,10 @@ pub(crate) fn bind(
     data.set_global("#chat_typeface_visible", Scalar::Bool(false));
     data.set_global("#chat_font_type", Scalar::Text("default".into()));
     data.set_global("#chat_font_size_enabled", Scalar::Bool(true));
-    let size_label = translate("chat.settings.fontSize")
-        .replace("%s", &options.value(SettingId::ChatFontSize).to_string());
+    let size_label = translate("chat.settings.fontSize").replace(
+        "%s",
+        &format!("{}%", options.value(SettingId::ChatFontSize)),
+    );
     data.set_global("#chat_font_size_custom_label", Scalar::Text(size_label));
     data.set_global(
         "#chat_line_spacing_slider_label",
@@ -228,7 +238,7 @@ mod tests {
         for locale in ["en_US", "ja_JP"] {
             let mut options = SettingsOptions::default();
             options.set_language(locale);
-            options.set(SettingId::ChatFontSize.index(), 15);
+            options.set(SettingId::ChatFontSize.index(), 150);
             let mut settings = ChatSettings::default();
             settings.set_snapshot((Arc::new(options), None));
             settings.set_open(true);
@@ -246,7 +256,7 @@ mod tests {
             expected.set_global("#chat_font_size_enabled", Scalar::Bool(true));
             expected.set_global(
                 "#chat_font_size_custom_label",
-                Scalar::Text("Size: 15".into()),
+                Scalar::Text("Size: 150%".into()),
             );
             assert_eq!(data, expected);
         }

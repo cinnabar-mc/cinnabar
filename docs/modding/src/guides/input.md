@@ -86,6 +86,14 @@ Two further reads serve mods with text fields:
 - `read_text_events` returns committed single-line text edits (`id`, `value`). Repeated reads in one frame callback see the same batch.
 - `read_field_events` returns `field-event` values — `change` and `submit` text events, and `key` events carrying the field id, key name and modifier flags. Live values coalesce per field between frame callbacks; submit and navigation events keep their order. Preedit text stays host-local and is never delivered.
 
+## Copying text
+
+With `controls`, call `input::write_clipboard(text)` once in a `frame` that receives either a new primary pointer press on a declared control of your open panel surface (the hit reported by `panel.read-press`) or a `submit` from `read-field-events`. A held or previous press, a drag, a chat click, a raw key, a field change or a navigation event alone gives no permission. A suspended callback keeps the input it started with. A later press cannot authorize it.
+
+The first attempt uses the callback's allowance even if refused. Send at most `MAX_CLIPBOARD_BYTES` (16 KiB) of UTF-8 plain text. Tabs and line breaks (CR and LF) pass through unchanged for tables and multiline text. Other Unicode control characters are rejected to avoid truncation at NUL and hidden control sequences.
+
+Success means the client stages a replacement until the callback completes successfully. If several writes finish together, the first in load order wins. The client silently drops a write if the writer is busy or the platform refuses it. Mods cannot read the clipboard or learn its previous contents. Players can already paste into native panel fields, which deliver the resulting edits through the normal field events.
+
 ## Reserving keys
 
 `input::reserve_keys` takes a list of physical key names to reserve before the ordinary gameplay router samples them. The reservation is retained after a successful callback. Reserve the keys your mod consumes so the game does not also act on them, and replace the reservation when your key set changes; an empty list releases it.

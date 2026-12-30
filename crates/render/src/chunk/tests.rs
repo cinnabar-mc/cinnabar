@@ -168,6 +168,7 @@ pub(in crate::chunk) fn retirement_test_allocation() -> ArenaAllocation {
             has_transparent_liquid: true,
             depth_liquid_range: None,
             order_independent_liquid: false,
+            water_sheet: None,
             metadata_index: 3,
         },
     }

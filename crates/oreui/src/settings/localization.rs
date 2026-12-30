@@ -1,7 +1,9 @@
 //! Built-in settings text shared by rows, sidebar categories and choice pickers.
 
 use super::presets;
-use launcher::menu::settings_options::{custom_key_label, language::is_french, notes, restart};
+use launcher::menu::settings_options::{
+    custom_key_label, language::is_french, notes, reset, restart, sliders,
+};
 use ui_engine::engine::screen::Translate;
 
 /// Resolves settings text with the French additions, active catalog and English fallback.
@@ -27,9 +29,6 @@ pub(super) fn locale_text(key: &str, language: Option<&str>) -> Option<&'static 
 /// Returns built-in French settings text for supported localization keys.
 pub(super) fn french_text(key: &str) -> Option<&'static str> {
     Some(match key {
-        "Restore Video and Appearance settings to their defaults." => {
-            "Rétablir les paramètres par défaut de Vidéo et Apparence."
-        }
         "Gameplay" => "Jeu",
         "Controls" => "Commandes",
         "Audio & Video" => "Audio et vidéo",
@@ -123,9 +122,6 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Limite les IPS juste sous la fréquence de rafraîchissement. À utiliser uniquement avec un écran G-SYNC ou FreeSync."
         }
         notes::NEEDS_CLOUDS => "Sans effet tant que les nuages sont désactivés.",
-        notes::NO_TEARING_ON_WINDOWS => {
-            "Peut limiter les IPS sur certains PC. Non offre la latence la plus faible."
-        }
         presets::ULTRA_ADVICE => "Ultra peut être lent sur cet appareil.",
         notes::RECORDING_SESSION => {
             "Les nouvelles sessions sont enregistrées. Les enregistrements grossissent pendant que vous jouez : désactivez cette option une fois terminé."
@@ -161,6 +157,8 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         }
         "chat.settings.fontSize" => "Taille de la police",
         "chat.settings.fontSize.description" => "Ajuster l'échelle et la taille du texte du chat",
+        "options.chat.width" => "Largeur",
+        "options.chat.width.description" => "Ajuster la largeur maximale des messages du chat",
         "chat.settings.lineSpacing" => "Espacement des lignes",
         "chat.settings.lineSpacing.description" => "Définir l'espacement entre les lignes du chat",
         "chat.settings.chatColor" => "Couleur du chat",
@@ -195,6 +193,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "FSR1 + Sharpness" => "FSR1 + netteté",
         "Chat Position" => "Position du chat",
         "Chat Position.description" => "Positionner le chat en bas ou en haut de l'écran",
+        "Chat Input.description" => {
+            "Écrivez dans la ligne de saisie de Java par-dessus le jeu, ou dans l’écran de chat complet de Bedrock"
+        }
+        "options.nametagBackgroundOpacity" => "Opacité de l’arrière-plan des noms",
+        "options.nametagBackgroundOpacity.description" => {
+            "Ajuste l’opacité de l’arrière-plan des noms. À 0 %, il est masqué."
+        }
         "Bottom" => "Bas",
         "Top" => "Haut",
         "hbui.Settings.category.controls" | "options.controls" | "options.group.input" => {
@@ -258,6 +263,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.on" | "On" | "gui.yes" | "True" | "true" => "Oui",
         "options.off" | "Off" | "gui.no" | "False" | "false" => "Non",
         "Automatic" => "Automatique",
+        "On + Boost" => "Oui + Boost",
         "Latest Bedrock" => "Dernière version de Bedrock",
         "Low" => "Faible",
         "Medium" => "Moyen",
@@ -290,7 +296,9 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Même en mode Illimité, la VSync limite les IPS à la fréquence de l’écran. Cette limite s’applique aussi aux menus. Le VRR peut la réduire."
         }
         "options.vsync" => "VSync",
-        "Off (no tearing)" => "Non (sans déchirure)",
+        "options.vsync.description" => {
+            "Oui aligne les IPS sur votre écran et évite les déchirures. Non supprime cette limite pour une latence plus faible, mais peut causer des déchirures."
+        }
         "Variable Refresh Rate" => "Fréquence de rafraîchissement variable",
         "Variable Refresh Rate.description" => {
             "Automatique détecte le VRR. Choisissez Oui si le VRR est activé sur votre écran et dans le système, ou Non pour désactiver la limite liée au VRR."
@@ -522,7 +530,11 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.partyPrivacy" => "Confidentialité par défaut",
         "options.partyInviteSendPrivileges" => "Qui peut inviter dans votre groupe",
 
-        _ => return restart::french(key),
+        _ => {
+            return restart::french(key)
+                .or_else(|| reset::french(key))
+                .or_else(|| sliders::french(key));
+        }
     })
 }
 
@@ -555,6 +567,9 @@ pub(super) fn fallback(key: &str) -> &str {
             "VSync caps FPS at your display’s refresh rate, even on Unlimited. Menus also use this cap. VRR can lower it further."
         }
         "options.vsync" => "VSync",
+        "options.vsync.description" => {
+            "On matches FPS to your display and prevents tearing. Off removes that limit for lower latency, but may cause tearing."
+        }
         "Variable Refresh Rate.description" => {
             "Automatic uses display detection. Choose On if variable refresh is enabled in your display and system settings, or Off to disable the VRR frame cap."
         }
@@ -587,8 +602,10 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "chat.settings.tts" => "Text to Speech for Chat",
         "chat.settings.tts.description" => "Saved preference; chat narration is not available yet",
-        "chat.settings.fontSize" => "Font Size",
+        "chat.settings.fontSize" => "Scale",
         "chat.settings.fontSize.description" => "Adjust the scale of chat text",
+        "options.chat.width" => "Width",
+        "options.chat.width.description" => "Adjust the maximum width of chat messages",
         "chat.settings.lineSpacing" => "Line Spacing",
         "chat.settings.lineSpacing.description" => "Set the spacing between lines in chat",
         "chat.settings.chatColor" => "Chat Color",
@@ -603,7 +620,7 @@ pub(super) fn fallback(key: &str) -> &str {
         "options.nametagBackgroundOpacity.description" => {
             "Adjust the opacity of nametag backgrounds. 0% hides the background."
         }
-        "options.chatBackgroundOpacity" => "Chat Background Opacity",
+        "options.chatBackgroundOpacity" => "Background Opacity",
         "options.chatBackgroundOpacity.description" => {
             "Adjust the opacity of the chat background box"
         }
@@ -837,6 +854,7 @@ pub(super) fn fallback(key: &str) -> &str {
         "options.font_license.buttonLabel" => "View",
         "options.guiScale.optionName.name" => "UI scale modifier",
         "options.renderDistanceFormat" => "%s chunks",
+        "options.percent.format" => "%s%%",
         "options.framerateLimit.max" => "Unlimited",
         "options.guiScale.optionName.description" => {
             "Select the size of the HUD and other UI elements to make them easier to use on different devices"

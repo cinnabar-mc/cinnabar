@@ -814,9 +814,10 @@ pub(crate) fn prepare_ui_runtime(
     let hud_camera = camera.map(|(_, clip)| clip.to_cols_array());
     let actor_stream = client_world.stream();
     client_shell::ui_resources::update(&mut presentation, |presentation| {
-        presentation
-            .mod_ui_mut()
-            .set_hud_projection(hud_camera, &|runtime_id| {
+        let ui = presentation.mod_ui_mut();
+        let changed = ui.set_player_heads(|id| actor_stream?.authority().actor_player_head(id));
+        changed
+            | ui.set_hud_projection(hud_camera, &|runtime_id| {
                 let actor = actor_stream?.authority().actor(runtime_id)?;
                 Some(mod_ui::ProjectedActor {
                     feet: actor

@@ -34,6 +34,7 @@ fn packed_decoder_witnesses_validate() {
     for (shader, witness) in [
         (CUBE_SHADER, CUBE_WITNESS),
         (MODEL_SHADER, MODEL_WITNESS),
+        (MODEL_SHADER, MODEL_POSITION_WITNESS),
         (MODEL_SHADER, MODEL_SHADE_WITNESS),
         (MODEL_SHADER, MODEL_PATCH_SHADE_WITNESS),
         (LIQUID_SHADER, LIQUID_WITNESS),
@@ -245,6 +246,46 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
 /// Detail quads native tessellation draws straight after a cuboid without a new vertex colour,
 /// such as bamboo leaves, keep the face coefficient their light samples carry instead of an
 /// unshaded faceless quad's.
+/// Every coordinate differs, so a corner read from another word or half shows.
+#[test]
+fn model_corners_read_their_own_packed_coordinates() {
+    let Some(gpu) = Gpu::for_fixture("model corner positions") else {
+        return;
+    };
+    let positions: [[i16; 3]; 4] = [
+        [-1, 2, -3],
+        [16, 32, 48],
+        [-256, 128, 240],
+        [300, -400, 500],
+    ];
+    let mut template = vec![1, 0, 1, 0];
+    template.extend(
+        positions
+            .as_flattened()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u32::from(pair[0] as u16) | (u32::from(pair[1] as u16) << 16)),
+    );
+    template.extend([0; 6]);
+    let templates = gpu.words(&template, wgpu::BufferUsages::STORAGE);
+    let values = gpu.compute_readback(
+        &source(MODEL_SHADER, MODEL_POSITION_WITNESS),
+        &[wgpu::BindGroupEntry {
+            binding: 12,
+            resource: templates.as_entire_binding(),
+        }],
+        OUTPUT_BINDING,
+        4,
+        1,
+    );
+    for (corner, expected) in positions.into_iter().enumerate() {
+        let expected = expected.map(|value| f32::from(value) / 256.0);
+        let actual = values[corner].map(f32::from_bits);
+        assert_eq!(actual[..3], expected, "corner {corner}");
+    }
+}
+
 #[test]
 fn detail_quads_take_the_shade_face_their_light_carries() {
     // Native coefficients of ordinary, non-emitting east (or west) and down faces.
@@ -517,11 +558,12 @@ fn packed_liquid_vertices_mask_route_flags_and_use_the_records_section_tint() {
     let storage = wgpu::BufferUsages::STORAGE;
     let uniform = wgpu::BufferUsages::UNIFORM;
     let record = liquid_biome_record();
-    let expected_tint = liquid_expected_tint(&record);
+    let [red, green, blue, opacity] = liquid_expected_tint(&record);
     assert!(
-        expected_tint[0] > 0.0 && expected_tint[2] > 0.0,
+        red > 0.0 && blue > 0.0,
         "fixture must blend the edge biomes"
     );
+    let expected_gamma = render_model::celestial::rgb_to_gamma([red, green, blue]);
     let biome_offset = 17;
     let mut biome_words = vec![0; biome_offset];
     biome_words.extend(record.words());
@@ -624,13 +666,22 @@ fn packed_liquid_vertices_mask_route_flags_and_use_the_records_section_tint() {
                     0
                 ]
             );
-            let actual = data[3].map(f32::from_bits);
+            let [actual_tint @ .., actual_opacity] = data[3].map(f32::from_bits);
             assert!(
-                actual
+                (actual_opacity - opacity).abs() < 1.0e-5,
+                "vertex opacity uses the record's section and owning block for every corner: {actual_opacity} != {opacity}"
+            );
+            // The vertex rounds an unshaded top's gamma tint down to a whole byte.
+            assert!(
+                actual_tint
                     .into_iter()
-                    .zip(expected_tint)
-                    .all(|(actual, expected)| (actual - expected).abs() < 1.0e-5),
-                "vertex tint uses the record's section and owning block for every corner: {actual:?} != {expected_tint:?}"
+                    .zip(expected_gamma)
+                    .all(|(actual, expected)| {
+                        let byte = actual * 255.0;
+                        (byte - byte.round()).abs() < 0.01
+                            && (-0.01..1.01).contains(&(expected * 255.0 - byte))
+                    }),
+                "vertex tint uses the record's section and owning block for every corner: {actual_tint:?} != {expected_gamma:?}"
             );
         }
     }
@@ -731,6 +782,16 @@ const MODEL_WITNESS: &str = r#"
 }
 "#;
 
+const MODEL_POSITION_WITNESS: &str = r#"
+@compute @workgroup_size(1) fn witness() {
+    var quad: ModelQuad;
+    quad.template_quad_base = 4u;
+    for (var corner = 0u; corner < 4u; corner++) {
+        results[corner] = bitcast<vec4<u32>>(vec4(raw_model_position(quad, corner), 0.0));
+    }
+}
+"#;
+
 const MODEL_SHADE_WITNESS: &str = r#"
 @compute @workgroup_size(1) fn witness(@builtin(global_invocation_id) id: vec3<u32>) {
     let vertex = model_vertex(0u, id.x);
@@ -756,6 +817,6 @@ const LIQUID_WITNESS: &str = r#"
     results[base] = vec4(decoded.block_coordinate, decoded.selected_material_id);
     results[base + 1u] = bitcast<vec4<u32>>(decoded.chunk_origin);
     results[base + 2u] = vec4(decoded.light_sample, vertex.depth_write_route, vertex.two_sided, 0u);
-    results[base + 3u] = bitcast<vec4<u32>>(vertex.water_tint);
+    results[base + 3u] = bitcast<vec4<u32>>(vec4(vertex.face_tint, vertex.water_alpha));
 }
 "#;

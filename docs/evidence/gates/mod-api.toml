@@ -25,6 +25,13 @@ summary = "Live acceptance of side and numbered mouse buttons through mod contro
 closes_when = "Buttons 4 through 8 pass live observation, rebinding, key and scroll reservation, and attack and use gate checks."
 
 [[gap]]
+id = "mod-api-clipboard"
+kind = "unverified"
+paths = ["app/src/modding/clipboard.rs", "crates/mod-host/src/runtime/input_host.rs"]
+summary = "Live clipboard writes after a panel press or field submission and platform refusal remain unverified."
+closes_when = "Desktop and mobile devices confirm copy, paste and refusal across callback suspension."
+
+[[gap]]
 id = "mod-api-extension-isolation"
 kind = "defect"
 paths = ["crates/mod-host/src/runtime.rs", "crates/client-extensions/src/modding.rs"]
@@ -347,3 +354,17 @@ kind = "unverified"
 paths = ["app/src/modding/actor_bones.rs", "crates/mod-host/src/player_state/bones.rs"]
 summary = "Live acceptance of named body poses against the rendered frame is missing."
 closes_when = "Compare pivots and axes with animated, scaled, baby, mounted, swimming and sneaking bodies, third-person skins and pack models far from the origin. Check culling, mask-only actors and life changes."
+
+[[gap]]
+id = "mod-api-display-observations"
+kind = "unverified"
+paths = ["crates/mod-host/src/display.rs", "app/src/modding/drive.rs"]
+summary = "Live acceptance of resolved HUD text, boss bars and active form reads across menus and world transitions is missing."
+closes_when = "A live component observes updates, expiry and dismissal, reads through a non-form menu and checks dimension and session changes without sending a response."
+
+[[gap]]
+id = "mod-api-player-heads"
+kind = "unverified"
+paths = ["crates/mod-ui/src/hud_surface/heads.rs", "crates/client-ui/src/ui_runtime/player_roster.rs"]
+summary = "Player-head images on mod HUDs and panels lack live acceptance."
+closes_when = "A live capture confirms hat layers, skin updates, departures, world changes and grant revocation alongside the player list."

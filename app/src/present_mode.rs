@@ -5,7 +5,8 @@ use bevy::{
 use render::{PresentModePolicy, PresentModePreference, PresentModeRemedy, window_present_mode};
 use render_api::FrameRateLimit;
 use render_model::{
-    DisplayTiming, PresentModeKind, PresentationIntent, initial_present_mode, select_present_mode,
+    DisplayTiming, PresentModeKind, PresentationIntent, initial_present_mode,
+    preferred_present_mode, select_present_mode,
 };
 
 use client_state::RuntimeSettings;
@@ -80,21 +81,17 @@ impl PresentModeRuntime {
     }
 
     /// Returns the session VSync state a launch flag or evidence run pins, if any; `--no-vsync`
-    /// pins the same Immediate-first presentation as the VSync Off setting.
+    /// pins the same presentation as the VSync Off setting.
     #[must_use]
     pub(crate) fn vsync_override(&self) -> Option<bool> {
         self.locked
             .then(|| self.policy.preference().intent() == PresentationIntent::Synchronized)
     }
 
-    /// What presentation currently optimises for; hidden surfaces never wait for a display.
+    /// What presentation currently optimises for.
     #[must_use]
     pub(crate) fn intent(&self) -> PresentationIntent {
-        if self.hidden_surface {
-            PresentationIntent::Unpaced
-        } else {
-            self.policy.preference().intent()
-        }
+        presentation_intent(self.policy.preference(), self.hidden_surface)
     }
 
     /// The window's present mode now: the probed surface's best mode for the intent, the driver
@@ -207,13 +204,25 @@ pub(crate) const fn startup_preference(
     }
 }
 
+/// What `preference` optimises for; hidden surfaces never wait for a display.
+pub(crate) const fn presentation_intent(
+    preference: PresentModePreference,
+    hidden_surface: bool,
+) -> PresentationIntent {
+    if hidden_surface {
+        PresentationIntent::Unpaced
+    } else {
+        preference.intent()
+    }
+}
+
 /// The request for a window whose surface is never probed. Bevy falls back from each in the
 /// order [`select_present_mode`] prefers.
 pub(crate) const fn unprobed_present_mode(intent: PresentationIntent) -> PresentMode {
-    match intent {
-        PresentationIntent::Synchronized => PresentMode::Fifo,
-        PresentationIntent::TearFree => PresentMode::Mailbox,
-        PresentationIntent::LowLatency | PresentationIntent::Unpaced => PresentMode::AutoNoVsync,
+    match preferred_present_mode(intent) {
+        // A plain Immediate request would skip Mailbox and fall back to FIFO.
+        PresentModeKind::Immediate => PresentMode::AutoNoVsync,
+        mode => window_present_mode(mode),
     }
 }
 
@@ -222,7 +231,6 @@ const fn vsync_preference(mode: render_api::VsyncMode) -> PresentModePreference 
     match mode {
         render_api::VsyncMode::On => PresentModePreference::Auto,
         render_api::VsyncMode::Off => PresentModePreference::NoVsync,
-        render_api::VsyncMode::OffNoTearing => PresentModePreference::TearFree,
     }
 }
 

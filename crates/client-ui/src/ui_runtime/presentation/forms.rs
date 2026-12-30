@@ -373,6 +373,7 @@ impl UiPresentationRuntime {
         // dimensions, UV metadata, or nine-slice borders used during layout.
         self.screens.hud.invalidate_textures();
         self.screens.containers.pack_changed();
+        self.screens.emote.pack_changed(engine);
         if let Some(settings) = pack
             .screen_settings
             .as_ref()
@@ -885,7 +886,7 @@ pub fn host_screen_references() -> impl Iterator<Item = &'static str> {
     [
         ui_screens::sign_editor::SIGN_SCREEN,
         ui_screens::emote_screen::EMOTE_SCREEN,
-        ui_screens::emote_screen::EMOTE_EQUIP_POPUP,
+        ui_screens::emote_screen::EMOTE_PICKER_SCREEN,
         ui_screens::mob_effect_screen::MOB_EFFECT_SCREEN,
         ui_screens::npc::NPC_SCREEN,
         ui_screens::toast_screen::TOAST_SCREEN,

@@ -286,6 +286,30 @@ paths = ["crates/render/src/chunk/transparent"]
 summary = "Coalesced sorted water draws have no matched encoding-time or target-GPU measurement."
 closes_when = "A matched scene records both."
 
+[[gap]]
+id = "rendering-water-sheet"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/chunk/transparent/planar.rs"]
+summary = "Drawing a uniform ocean section as one sheet has no A/B frame timing on an RX 570."
+closes_when = "A matched ocean scene records the saving."
+
+[[gap]]
+id = "rendering-water-sheet-batches"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Instanced ocean tiles lack RX 570 frame and submission timings during steady views, turns and streaming."
+closes_when = "Matched runs compare draw counts, uploads and frame times against separate sheet draws."
+
+[[gap]]
+id = "rendering-water-sheet-comparison"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/liquid.wesl", "crates/render/src/chunk/transparent/batching/sheets.rs"]
+summary = "Single and batched ocean sheets have no version-matched retail comparison."
+closes_when = "Matched views above, below and across the surface agree with retail."
+
 # Far-from-spawn drawing and debug shapes
 [[gap]]
 id = "rendering-far-from-spawn"
@@ -497,6 +521,14 @@ summary = "Displayed cadence, input latency, reconfiguration stalls, macOS autom
 closes_when = "Displayed-frame captures on reference hardware pass."
 
 [[gap]]
+id = "rendering-reflex"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/input_pacing/reflex.rs", "app/src/frame_pacing.rs"]
+summary = "NVIDIA Reflex pacing, marker timing and recovery after surface replacement lack DX12 and Vulkan hardware captures."
+closes_when = "Displayed runs compare input latency, frame intervals and driver markers with Reflex off, on and boosted, including FPS caps, VRR and resize."
+
+[[gap]]
 id = "rendering-refresh-hold-detection"
 kind = "unverified"
 gate = "P5.7-PARITY-PERF"
@@ -683,6 +715,13 @@ kind = "unverified"
 paths = ["docs/android.md", "crates/render/src/shader_safety.rs"]
 summary = "Proprietary Adreno 619, 735 and 740 drivers still stop shortly after the first menu frame; neither the device lock nor SPIR-V 1.3 without OpCopyLogical is confirmed on a phone."
 closes_when = "An affected phone starts, or a reduced failing shader is filed."
+
+[[gap]]
+id = "rendering-adreno-model-corners"
+kind = "unverified"
+paths = ["crates/render/src/model.wesl"]
+summary = "That Adreno 825 compiles `corner * 3 / 2` as `corner` is inferred from two phone captures, and the replacement address has not run on that phone."
+closes_when = "The reporting Adreno 825 draws stairs, slabs and cacti whole on Vulkan and GLES."
 
 [[gap]]
 id = "rendering-adreno-biome-buffer"

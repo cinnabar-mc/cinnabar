@@ -116,9 +116,9 @@ impl Component {
                     if let Some(end) = chain.reported_end(node) {
                         events.push(AnimEvent::End(end));
                     }
-                    events.push(AnimEvent::Destroy(key.clone()));
+                    events.push(AnimEvent::Destroy(key.to_owned()));
                     destroyed.insert(
-                        key,
+                        key.to_owned(),
                         DestroyedRoot {
                             met: true,
                             clock: self.anims.clock.clone(),

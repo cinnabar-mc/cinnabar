@@ -1,5 +1,9 @@
 //! Shared bounds and validation for physical input observations.
 
+/// Maximum UTF-8 bytes in one plain-text clipboard request.
+pub const MAX_CLIPBOARD_BYTES: usize = 16 * 1024;
+/// Attempts per callback, including refused requests.
+pub const MAX_CLIPBOARD_WRITES: usize = 1;
 /// Maximum physical chords in one player binding snapshot.
 pub const MAX_INPUT_BINDINGS: usize = 128;
 /// Maximum physical chords copied by one binding read.

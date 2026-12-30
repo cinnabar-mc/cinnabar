@@ -13,7 +13,7 @@ use crate::{
 };
 use assets::{
     NetworkIdMode,
-    facts::{BRUSH_IDENTIFIER, ItemTraits, VesselKind, has_bucket_name},
+    facts::{BRUSH_IDENTIFIER, ItemTraits, VesselKind, has_bucket_name, may_use_on_block},
 };
 use client_world::{
     WorldAuthority,
@@ -77,6 +77,8 @@ pub struct UsePlan {
     pub outcome: LocalUse,
     /// The clicked block's own use owns the press, so the held item's use skips it.
     pub takes_press: bool,
+    /// The held item may act on the block in a way only the server resolves.
+    pub server_decides: bool,
     pub destination: [i32; 3],
     /// The `(position, layer, store id)` cells to show at once; `None` leaves them to the server.
     pub cells: Option<Vec<([i32; 3], u32, u32)>>,
@@ -112,14 +114,15 @@ impl UsePlan {
     }
 
     /// Only a main-hand miss can fall through. Interactive blocks and a usable held item
-    /// retain priority, including when a block was targeted with a bow or food.
+    /// retain priority, including when a block was targeted with a bow or food, or when only
+    /// the server knows what the item does to it.
     pub fn fallback_hand(
         &self,
         player: &PlayerState,
         world: &WorldAuthority,
         main: &FrozenMiningSelection,
     ) -> Option<(FrozenMiningSelection, u64)> {
-        if self.handles_press() {
+        if self.handles_press() || self.server_decides {
             return None;
         }
         crate::item_use::selection::fallback_selection(player, world, main)
@@ -320,9 +323,15 @@ impl UseScene<'_, '_> {
             palette.primary_runtime_id(*position).ok()?;
         }
         let bucket = identifier.is_some_and(has_bucket_name);
+        // Without the build ability the item cannot change the block either.
+        let server_decides = item_caps.can_build
+            && identifier
+                .zip(collisions.block_identifier(mode, target.runtime_id))
+                .is_some_and(|(item, block)| may_use_on_block(facts.traits, item, block));
         Some(UsePlan {
             outcome,
             takes_press,
+            server_decides,
             destination,
             cells,
             repeats_while_held: if seed.is_some() {

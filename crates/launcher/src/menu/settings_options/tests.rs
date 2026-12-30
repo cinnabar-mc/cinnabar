@@ -1,4 +1,5 @@
 use super::*;
+use crate::graphics_backend::Platform;
 use semantic_input::{InputContext, PhysicalControl};
 
 mod far_terrain;
@@ -121,7 +122,7 @@ fn untouched_and_reset_chat_use_the_platform_defaults() {
     settings.set(CHAT_INPUT_OPTION.id.index(), i32::from(!mobile));
     assert_eq!(chat(&settings), (!mobile, !mobile));
 
-    assert!(settings.reset_group(SettingsGroup::Chat));
+    assert!(settings.reset_group(SettingsGroup::CHAT));
     let reloaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
     assert_eq!(chat(&reloaded), (mobile, mobile));
 }
@@ -135,7 +136,7 @@ fn saved_chat_choices_survive_reload_and_other_resets() {
             "cinnabar_chat_input": i32::from(bedrock),
         }});
         let mut settings = SettingsOptions::decode(&serde_json::to_vec(&stored).unwrap()).unwrap();
-        settings.reset_group(SettingsGroup::Video);
+        settings.reset_group(SettingsGroup::VIDEO);
         let saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert_eq!(saved.chat_at_top(), top);
         assert_eq!(saved.bedrock_chat_input(), bedrock);
@@ -371,7 +372,7 @@ fn chat_settings_survive_reload_and_feed_the_chat_renderer() {
     let mut settings = SettingsOptions::default();
     assert!(settings.mentions_only_self());
     for (name, value) in [
-        ("chat_font_size", 15),
+        ("chat_font_size", 150),
         ("chat_line_spacing", 25),
         ("chat_color", 3),
         ("mentions_color", 2),
@@ -576,7 +577,6 @@ fn always_sprint_defaults_off_and_persists_into_runtime_settings() {
 fn mouse_wheel_hotbar_scrolling_defaults_on_and_survives_opt_out() {
     let id = SettingId::MouseWheelHotbarScrolling;
     assert_eq!(id.name(), "mouse_wheel_hotbar_scrolling");
-    assert!(id.definition().reset_group.is_empty());
     let mut settings = SettingsOptions::default();
     assert!(
         settings
@@ -593,7 +593,7 @@ fn mouse_wheel_hotbar_scrolling_defaults_on_and_survives_opt_out() {
             .mouse_wheel_hotbar_scrolling
     );
     let mut reset = restored;
-    reset.reset_group(SettingsGroup::Video);
+    reset.reset_group(SettingsGroup::VIDEO);
     assert!(!reset.user_settings().gameplay.mouse_wheel_hotbar_scrolling);
 }
 
@@ -681,6 +681,42 @@ fn vsync_defaults_and_saved_toggle_values_survive_loading() {
     }
 }
 
+/// Clamping to the last choice would turn a saved Off (no tearing) into On.
+#[test]
+fn a_saved_no_tearing_choice_becomes_an_ordinary_off() {
+    use render_api::VsyncMode;
+    let load = |value: i32| {
+        let bytes = serde_json::to_vec(&serde_json::json!({"values":{"vsync": value}})).unwrap();
+        SettingsOptions::decode(&bytes).unwrap()
+    };
+    let mut migrated = load(2);
+    assert_eq!(migrated, load(VsyncMode::Off as i32));
+    // Off counts as modified only where the default is On.
+    assert_eq!(
+        migrated.modified(SettingId::Vsync),
+        VsyncMode::DEFAULT.enabled()
+    );
+    for platform in [Platform::Windows, Platform::Android] {
+        migrated.set_platform(platform);
+        assert_eq!(migrated.user_settings().video.vsync, VsyncMode::Off);
+    }
+}
+
+/// iOS surfaces offer only FIFO, but an export must still carry the choice to other devices.
+#[test]
+fn ios_is_always_synchronized_and_exports_the_saved_choice() {
+    use render_api::VsyncMode;
+    for saved in [0, 2] {
+        let bytes = serde_json::to_vec(&serde_json::json!({"values":{"vsync": saved}})).unwrap();
+        let mut settings = SettingsOptions::decode(&bytes).unwrap();
+        settings.set_platform(Platform::Ios);
+        assert_eq!(settings.vsync(), VsyncMode::On);
+        assert_eq!(settings.user_settings().video.vsync, VsyncMode::On);
+        let exported = settings.encode_transfer().unwrap();
+        assert_eq!(exported["values"]["vsync"], VsyncMode::Off as i32);
+    }
+}
+
 #[test]
 fn motion_blur_defaults_off_persists_every_preset_and_resets_with_video() {
     let mut settings = SettingsOptions::default();
@@ -698,12 +734,12 @@ fn motion_blur_defaults_off_persists_every_preset_and_resets_with_video() {
             preset.label()
         );
     }
-    settings.reset_group(SettingsGroup::Audio);
+    settings.reset_group(SettingsGroup::AUDIO);
     assert_eq!(
         settings.user_settings().video.motion_blur,
         ui::MotionBlurQuality::High
     );
-    settings.reset_group(SettingsGroup::Video);
+    settings.reset_group(SettingsGroup::VIDEO);
     assert_eq!(
         settings.user_settings().video.motion_blur,
         ui::MotionBlurQuality::Off
@@ -727,15 +763,15 @@ fn exact_server_ping_is_optional_and_persists_with_settings() {
 }
 
 #[test]
-fn dark_mode_defaults_off_persists_and_resets_with_video_settings() {
+fn dark_mode_defaults_off_persists_and_resets_with_appearance_settings() {
     let mut settings = SettingsOptions::default();
     assert!(!settings.oreui_dark_mode());
     settings.set(index(OREUI_DARK_MODE), 1);
     let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
     assert!(loaded.oreui_dark_mode());
-    loaded.reset_group(SettingsGroup::Audio);
+    loaded.reset_group(SettingsGroup::VIDEO);
     assert!(loaded.oreui_dark_mode());
-    loaded.reset_group(SettingsGroup::Video);
+    loaded.reset_group(SettingsGroup::APPEARANCE);
     assert!(!loaded.oreui_dark_mode());
     let legacy = SettingsOptions::decode(br#"{"values":{"gamma":40}}"#).unwrap();
     assert!(!legacy.oreui_dark_mode());
@@ -755,10 +791,10 @@ fn diagnostics_settings_default_off_persist_and_survive_group_resets() {
     assert!(loaded.verbose_logging());
     assert!(loaded.record_network_session());
     for group in [
-        SettingsGroup::Video,
-        SettingsGroup::Audio,
-        SettingsGroup::Accessibility,
-        SettingsGroup::Chat,
+        SettingsGroup::VIDEO,
+        SettingsGroup::AUDIO,
+        SettingsGroup::ACCESSIBILITY,
+        SettingsGroup::CHAT,
     ] {
         loaded.reset_group(group);
     }
@@ -776,9 +812,9 @@ fn extra_large_ui_persists_and_resets() {
     assert!(settings.set(index(EXTRA_LARGE_UI), 1));
     let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
     assert!(loaded.extra_large_ui());
-    loaded.reset_group(SettingsGroup::Audio);
+    loaded.reset_group(SettingsGroup::AUDIO);
     assert!(loaded.extra_large_ui());
-    loaded.reset_group(SettingsGroup::Video);
+    loaded.reset_group(SettingsGroup::VIDEO);
     assert!(!loaded.extra_large_ui());
     assert!(
         !SettingsOptions::decode(br#"{"values":{}}"#)
@@ -814,7 +850,7 @@ fn animations_default_to_bedrock_112_and_persist_every_choice() {
     }
     let untouched = SettingsOptions::decode(br#"{"values":{"gamma":40}}"#).unwrap();
     assert_eq!(resolved(&untouched), default);
-    settings.reset_group(super::SettingsGroup::Video);
+    settings.reset_group(super::SettingsGroup::VIDEO);
     assert_eq!(resolved(&settings), default);
 }
 
@@ -841,7 +877,7 @@ fn view_bobbing_preserves_toggle_values_and_persists_minimal() {
         let loaded = SettingsOptions::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
         assert_eq!(loaded.user_settings().video.view_bobbing, expected);
     }
-    settings.reset_group(SettingsGroup::Video);
+    settings.reset_group(SettingsGroup::VIDEO);
     assert_eq!(
         settings.user_settings().video.view_bobbing,
         ui::ViewBobbing::Full
@@ -860,7 +896,7 @@ fn crosshair_preferences_persist_and_reset_without_changing_legacy_defaults() {
     for option in [THIRD_PERSON_CROSSHAIR_OPTION, INVERT_CROSSHAIR_OPTION] {
         assert_eq!(loaded.value(option.id), 1 - option.default);
     }
-    loaded.reset_group(SettingsGroup::Video);
+    loaded.reset_group(SettingsGroup::VIDEO);
     for option in [THIRD_PERSON_CROSSHAIR_OPTION, INVERT_CROSSHAIR_OPTION] {
         assert_eq!(loaded.value(option.id), option.default);
     }
@@ -904,7 +940,7 @@ fn vrr_preference_persists_and_old_settings_remain_automatic() {
         assert_eq!(settings.user_settings().video.vrr, preference);
         let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert_eq!(loaded.user_settings().video.vrr, preference);
-        loaded.reset_group(super::SettingsGroup::Video);
+        loaded.reset_group(super::SettingsGroup::VIDEO);
         assert_eq!(loaded.user_settings().video.vrr, VrrPreference::Automatic);
     }
 }
@@ -934,7 +970,7 @@ fn native_skybox_offset_defaults_on_and_persists_both_states() {
             loaded.user_settings().video.native_skybox_offset,
             enabled != 0
         );
-        loaded.reset_group(super::SettingsGroup::Video);
+        loaded.reset_group(super::SettingsGroup::VIDEO);
         assert!(loaded.user_settings().video.native_skybox_offset);
     }
 }
@@ -962,7 +998,7 @@ fn custom_item_models_default_on_and_persist_both_states() {
         );
     }
     settings.set(id.index(), 0);
-    settings.reset_group(SettingsGroup::Video);
+    settings.reset_group(SettingsGroup::APPEARANCE);
     assert_eq!(
         settings.user_settings().video.show_custom_item_models,
         ui::DEFAULT_SHOW_CUSTOM_ITEM_MODELS

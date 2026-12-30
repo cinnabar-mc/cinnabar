@@ -243,6 +243,7 @@ pub struct VideoSettings {
     pub frame_rate_limit: FrameRateLimit,
     pub vsync: render_api::VsyncMode,
     pub vrr: VrrPreference,
+    pub reflex: render_api::ReflexMode,
     pub anti_aliasing_samples: u32,
     /// World resolution relative to the output; menus and the HUD stay at output resolution.
     pub render_scale_percent: u8,
@@ -298,6 +299,7 @@ impl Default for VideoSettings {
             frame_rate_limit: FrameRateLimit::default(),
             vsync: render_api::VsyncMode::DEFAULT,
             vrr: VrrPreference::Automatic,
+            reflex: render_api::ReflexMode::Off,
             anti_aliasing_samples: DEFAULT_ANTI_ALIASING_SAMPLES,
             render_scale_percent: DEFAULT_RENDER_SCALE_PERCENT,
             upscaling: render_api::UpscalingMode::DEFAULT,

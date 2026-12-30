@@ -56,7 +56,7 @@ fn run_in_child(test: &str, variables: [(&str, Option<&str>); 2]) {
     );
 }
 
-/// Without Mailbox, the no-tearing VSync choice falls back to Immediate and tears.
+/// Without Mailbox, VSync Off falls back to Immediate and can tear.
 #[cfg(target_os = "macos")]
 #[test]
 fn metal_offers_mailbox_unless_asynchronous_presentation_is_disabled() {

@@ -1,11 +1,12 @@
 //! Converts stored values into the existing subsystem settings.
 use std::num::NonZeroU16;
 
-use super::SettingId;
 use super::{
     ANIMATIONS_OPTION, FRAME_RATE_UNLIMITED, MOTION_BLUR_OPTION, MOUSE_SENSITIVITY_OPTION,
     SMAA_OPTION, SettingsOptions,
 };
+use super::{SettingId, sliders::format_number};
+use crate::graphics_backend::Platform;
 use render_api::FrameRateLimit;
 use semantic_input::PerspectiveMode;
 
@@ -21,7 +22,7 @@ pub fn frame_rate_limit(value: i32) -> FrameRateLimit {
     }
 }
 
-/// A numeric cap or localized Unlimited with the active VSync constraint.
+/// A cap in frames per second or localized Unlimited with the active VSync constraint.
 pub fn frame_rate_label(value: i32, vsync: bool, translate: &dyn Fn(&str) -> String) -> String {
     match frame_rate_limit(value) {
         FrameRateLimit::Unlimited => {
@@ -32,7 +33,10 @@ pub fn frame_rate_label(value: i32, vsync: bool, translate: &dyn Fn(&str) -> Str
                 label
             }
         }
-        FrameRateLimit::Fixed(fps) => fps.to_string(),
+        FrameRateLimit::Fixed(fps) => format_number(
+            &translate(super::sliders::FRAME_RATE_FORMAT),
+            i32::from(fps.get()),
+        ),
     }
 }
 
@@ -46,8 +50,11 @@ pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
 }
 
 impl SettingsOptions {
-    /// The player's choice before any launch override.
+    /// The player's choice before any launch override; iOS surfaces are always synchronized.
     pub fn vsync(&self) -> render_api::VsyncMode {
+        if self.platform() == Platform::Ios {
+            return render_api::VsyncMode::On;
+        }
         render_api::VsyncMode::from_value(self.value(SettingId::Vsync))
     }
 
@@ -82,6 +89,7 @@ impl SettingsOptions {
         settings.video.vsync = self.vsync();
         settings.video.vrr =
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));
+        settings.video.reflex = render_api::ReflexMode::from_value(self.value(SettingId::Reflex));
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;
         settings.video.render_scale_percent = self.value(SettingId::RenderResolution) as u8;
         settings.video.upscaling =
@@ -153,7 +161,7 @@ mod tests {
         assert!(options.set(SettingId::ShowOtherPlayerCosmetics.index(), 0));
         let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
         assert!(!restored.user_settings().video.show_other_player_cosmetics);
-        restored.reset_group(super::super::SettingsGroup::Video);
+        restored.reset_group(super::super::SettingsGroup::APPEARANCE);
         assert!(restored.user_settings().video.show_other_player_cosmetics);
     }
 
@@ -164,7 +172,7 @@ mod tests {
         assert!(options.set(SettingId::ChunkOcclusionCulling.index(), 0));
         let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
         assert!(!restored.user_settings().video.chunk_occlusion_culling);
-        restored.reset_group(super::super::SettingsGroup::Video);
+        restored.reset_group(super::super::SettingsGroup::VIDEO);
         assert!(restored.user_settings().video.chunk_occlusion_culling);
     }
 
@@ -180,7 +188,7 @@ mod tests {
             restored.apply_video_preset(preset);
             assert!(enabled(&restored), "{preset:?}");
         }
-        restored.reset_group(super::super::SettingsGroup::Video);
+        restored.reset_group(super::super::SettingsGroup::VIDEO);
         assert!(!enabled(&restored));
     }
 
@@ -197,7 +205,7 @@ mod tests {
             restored.apply_video_preset(preset);
             assert_eq!(distance(&restored), EntityDistance::from_percent(50));
         }
-        restored.reset_group(super::super::SettingsGroup::Video);
+        restored.reset_group(super::super::SettingsGroup::VIDEO);
         assert_eq!(distance(&restored), EntityDistance::FULL);
     }
 

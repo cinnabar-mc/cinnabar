@@ -1,9 +1,10 @@
-//! Each wheel slice performs its own dance.
+//! Each shown emote is performed by its own player.
 
 use std::sync::Arc;
 
 use cosmetics::emotes::Item;
 use glam::Affine3A;
+use launcher::menu::settings_options::EMOTE_SLOT_COUNT;
 use ui::{UiNode, UiNodeId, UiVisual};
 
 use super::super::live_player::tests::{player_catalog_geometry, player_stream};
@@ -47,8 +48,8 @@ fn presentation() -> UiPresentationRuntime {
     presentation
 }
 
-fn performed(presentation: &UiPresentationRuntime, slot: usize) -> Option<Vec<Affine3A>> {
-    let body = &presentation.gui_models.emote_previews.performers[slot]
+fn performed(presentation: &UiPresentationRuntime, index: usize) -> Option<Vec<Affine3A>> {
+    let body = &presentation.gui_models.emote_previews.performers[index]
         .player
         .body;
     body.geometry.as_ref().map(|_| body.transforms.clone())
@@ -73,24 +74,21 @@ fn slices_perform_the_listed_dances_and_restart_one_shot_clips() {
     let (stream, mut presentation) = (stream(), presentation());
     let mut runtime = UiRuntime::new(1);
     // The wheel equips only the second dance, while the picker lists both in catalog order.
-    runtime
-        .emotes_mut()
-        .apply_preferences(Some(&[Some(second.id().into()), None, None, None]));
+    let mut equipped = [const { None }; EMOTE_SLOT_COUNT];
+    equipped[0] = Some(second.id().to_owned());
+    runtime.emotes_mut().apply_preferences(Some(&equipped));
     runtime.emotes_mut().open();
     let halfway = [first, second].map(|emote| reference(&stream, emote, 1.0));
     assert_ne!(halfway[0], halfway[1]);
     let capture = |presentation: &mut UiPresentationRuntime, runtime: &UiRuntime, now| {
         let local = stream.authority().local_player_ui();
         presentation.capture_emote_previews(Some(local), runtime.emotes(), now);
-        std::array::from_fn(|slot| performed(presentation, slot))
+        std::array::from_fn(|index| performed(presentation, index))
     };
-    let wheel = [Some(halfway[1].clone()), None, None, None];
-    let picker = [
-        Some(halfway[0].clone()),
-        Some(halfway[1].clone()),
-        None,
-        None,
-    ];
+    let mut wheel = [const { None }; EMOTE_PREVIEW_COUNT];
+    wheel[0] = Some(halfway[1].clone());
+    let mut picker = wheel.clone();
+    picker[EMOTE_SLOT_COUNT..][..2].clone_from_slice(&halfway.clone().map(Some));
     assert_eq!(capture(&mut presentation, &runtime, 1_000), wheel);
     // Two whole clips later the dance is halfway through again, not held on its last pose.
     assert_eq!(capture(&mut presentation, &runtime, 5_000), wheel);
@@ -99,7 +97,7 @@ fn slices_perform_the_listed_dances_and_restart_one_shot_clips() {
     runtime.emotes_mut().close();
     assert_eq!(
         capture(&mut presentation, &runtime, 1_000),
-        [const { None }; EMOTE_SLOT_COUNT]
+        [const { None }; EMOTE_PREVIEW_COUNT]
     );
 }
 

@@ -5,7 +5,7 @@ use super::State;
 /// Makes world and actor anchors unavailable while preserving projected control semantics.
 pub(super) fn clear_surface_world(surface: &mut ui::mod_panel::Surface) {
     for value in surface.bindings.values_mut() {
-        value.invalidate_projection();
+        value.invalidate_world();
     }
 }
 

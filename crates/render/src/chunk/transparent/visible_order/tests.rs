@@ -126,6 +126,7 @@ fn allocation(
         has_transparent_liquid: water,
         depth_liquid_range: None,
         order_independent_liquid: generation.is_multiple_of(2),
+        water_sheet: None,
         metadata_index: 1,
     }
 }

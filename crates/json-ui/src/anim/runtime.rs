@@ -98,6 +98,7 @@ struct Instance {
     reversed: bool,
 }
 
+#[derive(Clone)]
 struct Component {
     anims: Arc<ControlAnims>,
     instances: Vec<Instance>,
@@ -120,6 +121,7 @@ struct Component {
 }
 
 /// A removed root belongs to one creation clock; a replacement using that root is live again.
+#[derive(Clone)]
 struct DestroyedRoot {
     met: bool,
     clock: Option<String>,
@@ -885,6 +887,7 @@ impl Component {
     }
 }
 
+mod preview;
 #[cfg(test)]
 mod tests;
 mod tick;

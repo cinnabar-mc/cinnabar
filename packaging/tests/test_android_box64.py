@@ -1,5 +1,6 @@
 """Exercise Android Linux-runtime staging and an optional emulator execution probe."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,10 +21,83 @@ PIN = RUNTIME["bds_translation"]
 
 
 class AndroidBox64Tests(unittest.TestCase):
+    def test_box64_build_respects_toolchain_pools(self):
+        """Reserve capacity for mainobj without displacing a toolchain-defined pool."""
+        cmake = shutil.which("cmake")
+        if not (cmake and shutil.which("ninja") and shutil.which("cc")):
+            self.skipTest("missing fixture: CMake, Ninja and C compiler")
+        policy = ROOT / "packaging/android/box64/compile-pool.cmake"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.24)\n"
+                "project(box64 C)\n"
+                "add_library(mainobj OBJECT helper.c)\n"
+                "add_executable(box64 main.c $<TARGET_OBJECTS:mainobj>)\n"
+                'file(GENERATE OUTPUT pools.txt CONTENT "'
+                '$<TARGET_PROPERTY:mainobj,JOB_POOL_COMPILE>|$<TARGET_PROPERTY:box64,JOB_POOL_COMPILE>|'
+                '$<TARGET_PROPERTY:box64,JOB_POOL_LINK>")\n'
+            )
+            (root / "helper.c").write_text("int helper(void) { return 0; }\n")
+            (root / "main.c").write_text("int helper(void); int main(void) { return helper(); }\n")
+            custom = ["-DCMAKE_JOB_POOLS=link=1", "-DCMAKE_JOB_POOL_LINK=link"]
+            for case, options in (("default", []), ("custom", custom)):
+                with self.subTest(case=case):
+                    build = root / case
+                    subprocess.run(
+                        [
+                            cmake, "-S", root, "-B", build, "-G", "Ninja", "-DCINNABAR_BUILD_JOBS=4",
+                            f"-DCMAKE_PROJECT_box64_INCLUDE={policy}", *options,
+                        ],
+                        check=True,
+                    )
+                    subprocess.run([cmake, "--build", build, "--parallel", "4"], check=True)
+                    main_pool, pass_pool, link_pool = (build / "pools.txt").read_text().split("|")
+                    self.assertEqual(main_pool, "")
+                    if case == "default":
+                        self.assertTrue(pass_pool)
+                        self.assertEqual(link_pool, "")
+                    else:
+                        self.assertEqual(pass_pool, "")
+                        self.assertEqual(link_pool, "link")
+
+    def test_network_sources_are_reused_only_while_their_hashes_match(self):
+        """The early fetch and Box64 configure can share verified files, including offline."""
+        cmake = shutil.which("cmake")
+        if not cmake:
+            self.skipTest("missing fixture: CMake for Android network source verification")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = root / "box64/network-sources.cmake"
+            script.parent.mkdir()
+            shutil.copyfile(ROOT / "packaging/android/box64" / script.name, script)
+            origin = root / "original.cpp"
+            payload = b"pinned adapter source"
+            pin = dict(name="adapter.cpp", url=origin.as_uri(), sha256=hashlib.sha256(payload).hexdigest())
+            runtime = {"bds_translation": {"network_adapter": {"files": [pin]}}}
+            (root / "runtime.json").write_text(json.dumps(runtime))
+            cached = root / "android-network/upstream" / pin["name"]
+
+            def fetch():
+                """Run the same download and checksum check used during configuration."""
+                return subprocess.run([cmake, "-P", str(script)], cwd=root, capture_output=True, text=True)
+
+            self.assertNotEqual(fetch().returncode, 0)
+            origin.write_bytes(payload)
+            result = fetch()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            origin.unlink()
+            self.assertEqual(fetch().returncode, 0)
+            cached.write_bytes(b"corrupt")
+            self.assertNotEqual(fetch().returncode, 0)
+            origin.write_bytes(b"corrupt download")
+            self.assertNotEqual(fetch().returncode, 0)
+            origin.write_bytes(payload)
+            self.assertEqual(fetch().returncode, 0)
+            self.assertEqual(cached.read_bytes(), payload)
+
     def test_guest_library_pin_is_verified_against_the_build_source(self):
         """Reject a stale size or digest before packaging the translated runtime."""
-        import hashlib
-
         cmake = shutil.which("cmake")
         if not cmake:
             self.skipTest("missing fixture: CMake for guest library pin verification")

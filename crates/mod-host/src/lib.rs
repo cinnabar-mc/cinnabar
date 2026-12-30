@@ -41,6 +41,7 @@ mod exclusive;
 mod execution;
 mod file_output;
 pub use file_output::FileLane;
+pub mod display;
 mod load;
 pub mod local_files;
 pub mod module_observations;
@@ -82,12 +83,13 @@ pub use runtime::cinnabar::extension::gameplay::{
 };
 pub use runtime::cinnabar::extension::player_state::{
     Abilities, Actor as ActorObservation, ActorEffect, ActorEquipment, ActorLife, Attribute,
-    Attributes, Bounds as ActorObservationBounds, ChatMessage as ObservedChatMessage,
-    CombatEvent as CombatObservation, CombatKind, DroppedItem as DroppedItemObservation,
-    Effect as PlayerStateEffect, Food as FoodObservation, Item as PlayerStateItem,
-    Motion as MotionObservation, MovementStates, ObservedActor, Sidebar as SidebarSnapshot,
-    SidebarRow, Slot as PlayerStateSlot, Snapshot as PlayerStateSnapshot,
-    Vitals as VitalsObservation, WorldObservation, WorldTime as WorldTimeObservation,
+    Attributes, BossBar, Bounds as ActorObservationBounds, ChatMessage as ObservedChatMessage,
+    CombatEvent as CombatObservation, CombatKind, DisplayText,
+    DroppedItem as DroppedItemObservation, Effect as PlayerStateEffect, Food as FoodObservation,
+    Item as PlayerStateItem, Motion as MotionObservation, MovementStates, ObservedActor, OpenForm,
+    Sidebar as SidebarSnapshot, SidebarRow, Slot as PlayerStateSlot,
+    Snapshot as PlayerStateSnapshot, Vitals as VitalsObservation, WorldObservation,
+    WorldTime as WorldTimeObservation,
 };
 pub use runtime::cinnabar::extension::{
     camera::DamageShake, events::Cue as ModCue, input::Controls as ControlFrame,

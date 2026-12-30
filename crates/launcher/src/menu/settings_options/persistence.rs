@@ -3,11 +3,14 @@
 pub mod writer;
 
 use super::{
-    SettingId,
+    COMMAND_MACRO_COUNT, SettingId,
     control_bindings::decode_control,
+    emotes,
     favorites::{Favorite, Favorites},
     keybindings::row_accepts,
+    touch_layout, video_presets,
 };
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -20,11 +23,62 @@ use super::{SETTINGS_OPTIONS, SettingsOptions};
 pub(super) const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 pub const SETTINGS_FILE: &str = "settings.json";
 /// Version written with the current settings format.
-pub const SETTINGS_SCHEMA: u32 = 4;
+pub const SETTINGS_SCHEMA: u32 = 5;
 
 /// Files without a version predate the removal of the saved GL choice.
-pub(super) fn legacy_schema() -> u32 {
+fn legacy_schema() -> u32 {
     1
+}
+
+/// Defines the wire format for both Serde directions; the remote derive checks the fields against
+/// `SettingsOptions` and lets its public deserializer migrate them before returning.
+#[derive(Deserialize, Serialize)]
+#[serde(
+    default = "SettingsOptions::default",
+    remote = "SettingsOptions",
+    rename = "SettingsOptions"
+)]
+struct SettingsDocument {
+    #[serde(default = "legacy_schema")]
+    schema: u32,
+    values: BTreeMap<String, i32>,
+    #[serde(skip_serializing_if = "Favorites::is_empty")]
+    favorites: Favorites,
+    graphics_api_revision: u64,
+    #[serde(skip)]
+    anti_aliasing_support: ui::AntiAliasingSupport,
+    #[serde(skip)]
+    render_distance_defaults: ui::RenderDistanceDefaults,
+    #[serde(skip)]
+    render_resolution_default: Option<u8>,
+    keys: BTreeMap<String, u16>,
+    #[serde(skip)]
+    key_labels: BTreeMap<u16, String>,
+    language: Option<String>,
+    command_macros: Option<[Option<String>; COMMAND_MACRO_COUNT]>,
+    emote_slots: Option<[Option<String>; emotes::VANILLA_EMOTE_SLOTS]>,
+    corner_emote_slots: [Option<String>; emotes::CORNER_EMOTE_SLOTS],
+    server_list: crate::menu::server_list::ServerListPreferences,
+    touch_layout: touch_layout::TouchLayout,
+    touch_profiles: touch_layout::TouchProfiles,
+    #[serde(skip)]
+    detected_hardware: video_presets::DetectedHardware,
+    #[serde(skip)]
+    platform: crate::graphics_backend::Platform,
+}
+
+impl Serialize for SettingsOptions {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        SettingsDocument::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SettingsOptions {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut saved = SettingsDocument::deserialize(deserializer)?;
+        saved.migrate_schema();
+        Ok(saved)
+    }
 }
 
 impl SettingsOptions {
@@ -46,9 +100,15 @@ impl SettingsOptions {
 
     /// Parses and validates stored values against the current option registry.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let mut saved: Self = serde_json::from_slice(bytes).ok()?;
-        if saved.schema < 2
-            && let Some(choice) = saved.values.get_mut(SettingId::GraphicsApi.name())
+        serde_json::from_slice(bytes)
+            .ok()
+            .map(Self::validate_profile)
+    }
+
+    /// Upgrades stored units and choices before the settings can be read or edited.
+    fn migrate_schema(&mut self) {
+        if self.schema < 2
+            && let Some(choice) = self.values.get_mut(SettingId::GraphicsApi.name())
         {
             // The old GL slot is Auto; Metal moves down after removing that slot.
             *choice = match *choice {
@@ -57,11 +117,25 @@ impl SettingsOptions {
                 choice => choice,
             };
         }
-        if saved.schema < 4 {
-            saved.keep_unlimited_frame_rate();
+        if self.schema < 3 {
+            self.keep_platform_render_resolution();
         }
-        if saved.schema < 3 {
-            saved.keep_platform_render_resolution();
+        if self.schema < 4 {
+            self.keep_unlimited_frame_rate();
+        }
+        if self.schema < 5
+            && let Some(value) = self.values.get_mut(SettingId::ChatFontSize.name())
+        {
+            *value = value.saturating_mul(10);
+        }
+        self.schema = self.schema.max(SETTINGS_SCHEMA);
+    }
+
+    /// Applies the option registry and repairs invalid fields in a migrated profile.
+    pub(super) fn validate_profile(mut saved: Self) -> Self {
+        if let Some(choice) = saved.values.get_mut(SettingId::Vsync.name()) {
+            // Clamping to the last choice would turn the retired Off (no tearing) into On.
+            *choice = render_api::VsyncMode::from_value(*choice) as i32;
         }
         saved.favorites.retain_known();
         let mut validated = Self {
@@ -75,10 +149,13 @@ impl SettingsOptions {
             if let Some(value) = saved.values.get(option.name) {
                 if matches!(
                     option.id,
-                    SettingId::MaxFramerate | SettingId::GraphicsApi | SettingId::FarTerrain
+                    SettingId::MaxFramerate
+                        | SettingId::GraphicsApi
+                        | SettingId::FarTerrain
+                        | SettingId::Reflex
                 ) && !(option.min..=option.max).contains(value)
                 {
-                    // Clamping would pick one FPS, a graphics API or a far mode the user never chose.
+                    // Clamping could enable a mode the player never chose.
                     continue;
                 }
                 // Only slider input snaps to the nearest stop.
@@ -104,6 +181,9 @@ impl SettingsOptions {
         for slot in 0..super::COMMAND_MACRO_COUNT {
             validated.set_macro_command(slot, saved.macro_command(slot));
         }
+        if let Some(slots) = saved.emote_slots() {
+            validated.set_emote_slots(slots.map(|id| id.map(str::to_owned)));
+        }
         validated.graphics_api_revision = saved.graphics_api_revision;
         validated.keys = saved.keys;
         // A refused control returns its row to the default and keeps the rest of the layout.
@@ -114,13 +194,10 @@ impl SettingsOptions {
         validated.set_touch_layout(saved.touch_layout);
         saved.touch_profiles.validate();
         validated.touch_profiles = saved.touch_profiles;
-        if let Some(slots) = saved.emote_slots {
-            validated.set_emote_slots(slots);
-        }
         if !validated.stored_bindings_valid() {
             validated.keys.clear();
         }
-        Some(validated)
+        validated
     }
 
     /// Saves edits to the open profile. To back it up, copy the profile and Favorites directories.
@@ -312,12 +389,68 @@ mod persistence_tests {
     use std::fs;
 
     #[test]
+    fn old_chat_font_size_is_migrated_and_preserved_after_reload() {
+        for legacy_value in [5, 10, 15, 20] {
+            let mut saved = SettingsOptions {
+                schema: 4,
+                ..SettingsOptions::default()
+            };
+            saved
+                .values
+                .insert("chat_font_size".to_owned(), legacy_value);
+
+            let bytes = serde_json::to_vec(&saved).unwrap();
+            let restored = SettingsOptions::decode(&bytes).unwrap();
+
+            let expected = legacy_value * 10;
+            assert_eq!(restored.value(SettingId::ChatFontSize), expected);
+
+            let saved_again = serde_json::to_vec(&restored).unwrap();
+            let reloaded = SettingsOptions::decode(&saved_again).unwrap();
+
+            assert_eq!(reloaded.value(SettingId::ChatFontSize), expected);
+            assert_eq!(reloaded.chat_font_scale(), f64::from(expected) / 100.0);
+        }
+    }
+
+    #[test]
+    fn current_chat_font_size_is_not_migrated_again() {
+        let mut saved = SettingsOptions::default();
+        saved.values.insert("chat_font_size".to_owned(), 124);
+
+        let bytes = serde_json::to_vec(&saved).unwrap();
+        let restored = SettingsOptions::decode(&bytes).unwrap();
+
+        assert_eq!(restored.value(SettingId::ChatFontSize), 124);
+        assert_eq!(restored.chat_font_scale(), 1.24);
+    }
+
+    #[test]
+    fn direct_deserialization_preserves_legacy_chat_font_size_and_later_edits() {
+        let legacy = br#"{"schema":4,"values":{"chat_font_size":15}}"#;
+        let mut settings: SettingsOptions = serde_json::from_slice(legacy).unwrap();
+        assert_eq!(settings.chat_font_scale(), 1.5);
+
+        let saved = profile_bytes(&settings).unwrap();
+        assert_eq!(
+            SettingsOptions::decode(&saved).unwrap().chat_font_scale(),
+            1.5
+        );
+
+        assert!(settings.set(SettingId::ChatFontSize.index(), 124));
+        let saved = profile_bytes(&settings).unwrap();
+        let reloaded = SettingsOptions::decode(&saved).unwrap();
+        assert_eq!(reloaded.value(SettingId::ChatFontSize), 124);
+        assert_eq!(reloaded.chat_font_scale(), 1.24);
+    }
+
+    #[test]
     fn favorites_survive_an_older_settings_save_and_removing_the_last_star() {
         let root = crate::test_support::scratch("favorite-downgrade").user_config_root;
         let path = root.join(SETTINGS_FILE);
         let mut options = SettingsOptions::default();
         options.toggle_favorite(SettingId::GuiScale);
-        options.reset_group(SettingsGroup::Video);
+        options.reset_group(SettingsGroup::VIDEO);
         options.save(&path).unwrap();
         let mut legacy = serde_json::to_value(SettingsOptions::default()).unwrap();
         legacy["values"][SettingId::Gamma.name()] = 80.into();

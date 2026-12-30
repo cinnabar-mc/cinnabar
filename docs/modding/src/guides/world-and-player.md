@@ -18,6 +18,7 @@ Most `player-state` reads need the `player_state` grant; actor reads need `playe
 | `read_movement_states` | Current physics mode and independent sneak, sprint, water and fire states |
 | `read_actors`, `read_actors_limited` | The nearest 16 (`MAX_READ_ACTORS`) actors within 128 blocks; the limited form reads the nearest 1 to 64 (`MAX_OBSERVED_ACTORS`) and adds each actor's maximum health and unique ID |
 | `read_actor_bones` | Each requested body’s named bone pivots and axes in the last presented frame |
+| `read_player_heads` | One boolean per runtime ID indicating whether a [surface image](../appendix/personal-mods.md#player-heads) is available. Requires `players` and either `hud` or `controls`. |
 | `read_actor_lives` | Per runtime id, the actor's current `life` and whether it is dead; at most `MAX_ACTOR_LIFE_READS` (64) ids |
 | `read_dropped_items` | The nearest 64 (`MAX_OBSERVED_ACTORS`) dropped item stacks within 128 blocks, nearest first: identifier, metadata, count, draw position, velocity in blocks per second and last-reported ground contact; needs `entities` |
 | `read_actor_equipment` | Main hand, offhand, helmet, chestplate, leggings, boots and body per ID. Each slot distinguishes unknown from known empty. |

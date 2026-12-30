@@ -462,7 +462,7 @@ impl RenderCommand<Transparent3d> for DrawTransparentLiquid {
     }
 }
 
-/// Draws one sub-chunk directly when water needs no ordering or awaits a committed sort.
+/// Draws direct water or a visible group of static sheets.
 /// Visible water remains drawn when sorting or the ref ceiling leaves it out.
 pub(in crate::chunk) struct DrawTransparentLiquidDirect;
 
@@ -497,7 +497,13 @@ impl RenderCommand<Transparent3d> for DrawTransparentLiquidDirect {
         if !frame_probe.accepts(item.entity(), identity) {
             return RenderCommandResult::Skip;
         }
-        let Some(command) = transparent_liquid_direct_draw_command(allocation) else {
+        let runtime = runtime.into_inner();
+        let Some(command) = direct_water_draw(
+            allocation,
+            &item.extra_index,
+            runtime.state.committed(),
+            arena.transparent_slot_refs,
+        ) else {
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(0, bind_group, &[view_offset.offset]);
@@ -509,7 +515,7 @@ impl RenderCommand<Transparent3d> for DrawTransparentLiquidDirect {
         );
         frame_probe.record_direct_streams(item.entity(), identity, ChunkStreamMask::LIQUID);
         // Direct water is part of the committed transparent frame state.
-        if let Some(snapshot) = runtime.into_inner().state.committed() {
+        if let Some(snapshot) = runtime.state.committed() {
             record_encoded_transparent_generation(metrics.into_inner(), snapshot.generation());
         }
         RenderCommandResult::Success

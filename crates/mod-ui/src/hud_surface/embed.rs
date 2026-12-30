@@ -127,12 +127,19 @@ impl Embeds {
             let Some(control) = selected(data) else {
                 continue;
             };
-            let Some(part) = surfaces
-                .layer_mut(owner)
-                .and_then(|layer| layer.embedded(control))
+            let Some(layer) = surfaces
+                .layers
+                .iter_mut()
+                .find(|layer| layer.owner == owner)
             else {
                 continue;
             };
+            let surface = std::sync::Arc::clone(&layer.surface);
+            let granted = layer.authority.players;
+            let Some(part) = layer.embedded(control) else {
+                continue;
+            };
+            part.write_heads(&surfaces.heads, &surface, granted);
             part.write_identity(identity);
             if let Err(error) = part.prepare(engine, frame, canvas, icon, true) {
                 tracing::warn!(%error, control, "embedded HUD control preparation failed");

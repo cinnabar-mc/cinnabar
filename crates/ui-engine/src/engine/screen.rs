@@ -245,7 +245,7 @@ impl ControlLibrary for HookedLibrary<'_> {
         &self,
         reference: &ControlRef,
         key: &str,
-        vars: &dyn Fn() -> BTreeMap<String, Value>,
+        vars: &dyn Fn() -> json_ui::FactoryVars,
     ) -> Option<ResolvedControl> {
         self.registry
             .hooked(self.library.resolve_with(reference, key, vars))

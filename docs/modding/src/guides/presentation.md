@@ -41,6 +41,14 @@ artwork outside the named element. Hidden gameplay touch controls lose their tou
 including the look surface, and let go of fingers already on them. Mod buttons and the layout editor stay available. Hiding the
 hotbar alone leaves slot selection active.
 
+## Reading the server display
+
+With `player_state`, call `player-state.read-display-revision` once per callback and skip the following reads while the token is unchanged. Discard cached rows when it returns none. The token covers all three reads and changes across sessions and dimensions. Menus leave these reads available in a live world, and screen event callbacks can make them too. The four functions share `MAX_DISPLAY_READS` calls per callback. Exceeding the limit traps the callback.
+
+- `read-display-texts` returns resolved, nonempty rows while the HUD shows them. A pack can keep a text past its default timer or fade it sooner, and the row follows. A replaced text stays while the pack still draws it, until the HUD draws the new one. Popups end when the selected hotbar item changes, and spectators have none. The kinds are `title`, `subtitle`, `actionbar`, `tip`, `popup` and `jukebox-popup`. Text over `MAX_DISPLAY_TEXT_BYTES` is cut to a UTF-8 prefix.
+- `read-boss-bars` returns the bars the HUD draws, at most `MAX_DISPLAY_BARS`, in first-show order. Each has a signed target entity ID, title, progress, color and overlay. Colors are `pink`, `blue`, `red`, `green`, `yellow`, `purple`, `rebecca-purple` and `white`. Overlays are `progress`, `notched-6`, `notched-10`, `notched-12` and `notched-20`.
+- `read-open-form` returns none or the active form's session, ID, revision and original request JSON. For NPC dialogue this is the action JSON. Check `truncated` before parsing. The UTF-8 prefix fits `MAX_OPEN_FORM_BYTES`. A form can remain visible briefly after submission. This read exposes no edited answers and sends no response.
+
 ## Nametag style
 
 `set_nametag_style` takes an optional `nametag-style`; none releases your mod's style so the next mod's style, or native nametags, can apply. The style covers how every tag looks: `opacity` from 0 to 1, `scale` from 0.5 to 3, `border_width` from 0 to 8, `shadow`, and optional `rgba` colours for text, your own text, border and background. Present text colours replace the native ones; annotation spans keep their own colours.

@@ -95,6 +95,14 @@ pub fn verified_offhand(player: &PlayerState, slot: u8) -> Option<(FrozenMiningS
     Some((FrozenMiningSelection { slot, item }, revision))
 }
 
+/// The off hand a server request finds, which a screen move still waiting for its answer does
+/// not hide.
+pub fn confirmed_offhand(player: &PlayerState, slot: u8) -> Option<FrozenMiningSelection> {
+    let stack = backing_offhand(player)?;
+    let item = protocol::VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).ok()?;
+    Some(FrozenMiningSelection { slot, item })
+}
+
 /// Block and actor interactions share the same priority for the selected item.
 pub fn fallback_selection(
     player: &PlayerState,
@@ -439,6 +447,7 @@ impl ItemUseRuntime {
     }
 
     /// Keeps the active hand across a pending gesture without starting from a speculative stack.
+    /// `offhand_waits` leaves a new use to the main hand.
     pub fn air_selection(
         &self,
         player: &PlayerState,
@@ -446,6 +455,7 @@ impl ItemUseRuntime {
         selection: Option<FrozenMiningSelection>,
         revision: Option<u64>,
         primary: Option<AirUse>,
+        offhand_waits: bool,
     ) -> (
         ItemUseHand,
         Option<FrozenMiningSelection>,
@@ -456,7 +466,9 @@ impl ItemUseRuntime {
         if self.using_offhand() && player.inventory.ledger().offhand_pending() {
             return (ItemUseHand::Offhand, None, None, None, None);
         }
-        match self.secondary_air_use(player, world, selection.as_ref(), primary) {
+        let secondary = (self.using_offhand() || !offhand_waits)
+            .then(|| self.secondary_air_use(player, world, selection.as_ref(), primary));
+        match secondary.flatten() {
             Some((stack, epoch, action)) => {
                 // Server-owned menu items can consume a click even without a local action.
                 let main_miss =

@@ -280,6 +280,7 @@ fn presets_never_control_frame_pacing_or_render_resolution() {
         SettingId::MaxFramerate,
         SettingId::Vsync,
         SettingId::Vrr,
+        SettingId::Reflex,
         SettingId::RenderResolution,
     ] {
         assert!(!VideoPreset::controls(id), "{id:?}");
@@ -417,7 +418,7 @@ fn persistence_round_trips_presets_and_custom_without_a_preset_field() {
         settings.set(smooth_lighting, 1 - settings.get(smooth_lighting));
         settings.save(&path).unwrap();
         assert_eq!(SettingsOptions::load(&path).video_preset(), None);
-        assert!(settings.reset_group(SettingsGroup::Video));
+        assert!(settings.reset_group(SettingsGroup::VIDEO));
         assert_eq!(settings.video_preset(), Some(VideoPreset::Balanced));
     }
     std::fs::remove_file(path).unwrap();

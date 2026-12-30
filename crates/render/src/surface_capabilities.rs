@@ -174,17 +174,21 @@ mod tests {
     use render_model::{PresentationIntent, select_present_mode};
     use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
 
-    /// Each VSync choice gets its own Metal presenter only if Mailbox survives the probe.
+    /// VSync Off reaches Metal's Mailbox presenter only if that mode survives the probe.
     #[test]
     fn advertised_metal_modes_decide_what_each_vsync_choice_selects() {
-        use PresentationIntent::{LowLatency, Synchronized, TearFree};
+        use PresentationIntent::{LowLatency, Synchronized};
+        let uncapped = if cfg!(target_os = "macos") {
+            PresentModeKind::Mailbox
+        } else {
+            PresentModeKind::Immediate
+        };
         let asynchronous = vec![Fifo, Immediate, Mailbox];
         let direct = vec![Fifo, Immediate];
         for (modes, intent, expected) in [
             (&asynchronous, Synchronized, PresentModeKind::Fifo),
-            (&asynchronous, LowLatency, PresentModeKind::Immediate),
-            (&asynchronous, TearFree, PresentModeKind::Mailbox),
-            (&direct, TearFree, PresentModeKind::Immediate),
+            (&asynchronous, LowLatency, uncapped),
+            (&direct, LowLatency, PresentModeKind::Immediate),
             (&vec![Fifo], LowLatency, PresentModeKind::Fifo),
         ] {
             let supported = advertised_modes(modes.clone());

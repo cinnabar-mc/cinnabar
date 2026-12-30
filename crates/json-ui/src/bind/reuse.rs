@@ -319,6 +319,8 @@ impl Scope {
             && (Arc::ptr_eq(&self.values, &other.values) || self.values == other.values)
             && (Arc::ptr_eq(&self.for_children, &other.for_children)
                 || self.for_children == other.for_children)
+            && self.child_inputs == other.child_inputs
+            && self.factory_text == other.factory_text
             && self.parent_key == other.parent_key
             && self.retained_parent == other.retained_parent
             && self.retained_incarnation == other.retained_incarnation
@@ -633,6 +635,7 @@ fn settled(node: &Node, binder: &Binder<'_>) -> bool {
         && node.native == prior.native
         && node.memory.once == prior.memory.once
         && node.memory.seen == prior.memory.seen
+        && node.memory.hud_inputs == prior.memory.hud_inputs
         && node.memory.views == prior.memory.views
         && node.deferred.is_some() == prior.deferred
 }
@@ -674,6 +677,7 @@ impl Binder<'_> {
             && native == node.native
             && memory.once == node.memory.once
             && memory.seen == node.memory.seen
+            && memory.hud_inputs == node.memory.hud_inputs
     }
 }
 

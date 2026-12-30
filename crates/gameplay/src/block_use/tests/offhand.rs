@@ -99,3 +99,34 @@ fn an_air_miss_clicks_once_per_press_and_only_with_an_item() {
         [offhand]
     );
 }
+
+/// One hold cannot both build with the main hand and keep throwing from the off hand.
+#[test]
+fn a_held_placement_stops_only_the_off_hand_air_use() {
+    let mut runtime = BlockUseRuntime::default();
+    assert!(!runtime.holds_off_offhand());
+    runtime.intention.record(
+        false,
+        [0, 63, 1],
+        LocalUse::Place,
+        true,
+        false,
+        [0.5, 64.0, 1.5],
+    );
+    runtime.record(
+        ItemUseTrigger::SimulationTick,
+        Duration::ZERO,
+        1,
+        LocalUse::Place,
+        false,
+        clock(0, 4.4),
+    );
+    assert!(runtime.holds_off_offhand());
+    assert!(!runtime.press_consumed());
+
+    // A full queue may still owe the hold's stop when the next press arrives.
+    assert!(!runtime.stop_packets(42, true).is_empty());
+    assert!(!runtime.admit_stop(false));
+    runtime.forget_press_resolution();
+    assert!(!runtime.holds_off_offhand());
+}

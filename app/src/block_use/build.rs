@@ -62,7 +62,11 @@ fn prepare(
     movement: &MovementTicker,
     attempt: &BuildInput,
 ) -> Option<sim::CollisionQuery<BuildPlan>> {
+    let offhand_waits = runtime.server_decides_press();
     if attempt.targets.primary.is_none() {
+        if offhand_waits {
+            return None;
+        }
         let server = &attempt.targets.for_offhand()?.selection;
         let secondary = gameplay::item_use::selection::fallback_selection(
             player_runtime,
@@ -96,6 +100,9 @@ fn prepare(
         attempt,
         None,
     )?;
+    if offhand_waits {
+        return Some(main);
+    }
     let Some(secondary) = main.value.resolved.fallback_hand(
         player_runtime,
         context.client_world.stream()?.authority(),
@@ -374,6 +381,9 @@ pub(crate) fn advance(
         before_swing.defer_unadmitted_attempt(swings);
         *swings = before_swing;
         return false;
+    }
+    if trigger == ItemUseTrigger::PlayerInput && resolved.server_decides {
+        runtime.leave_press_to_server();
     }
     if trigger == ItemUseTrigger::SimulationTick && resolved.outcome == LocalUse::Nothing {
         runtime.record_failed_repeat(tick, target);

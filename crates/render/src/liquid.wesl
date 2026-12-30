@@ -26,6 +26,10 @@ const SIDE_HEIGHT_SCALE: f32 = -1.0;
 const FLOW_FACE: u32 = 3u;
 const SIDE_FACE_MASK: u32 = 51u;
 const LIQUID_MATERIAL_MASK: u32 = ~(LIQUID_DEPTH_WRITE_BIT | LIQUID_TOP_INSET_BIT | LIQUID_TWO_SIDED_BIT);
+// Transparent vertices from this index on belong to a section's water sheet, in the order
+// `chunk/water_sheet.rs` indexes them; ordinary faces only name corners 0 to 3.
+const SHEET_FIRST_VERTEX: u32 = 4u;
+const SHEET_SIDE: u32 = 16u;
 
 struct VertexOutput {
     @builtin(position) @invariant clip_position: vec4<f32>,
@@ -34,7 +38,12 @@ struct VertexOutput {
     @location(1) @interpolate(flat) textures: vec2<u32>,
     @location(3) @interpolate(flat) frame_blend: f32,
     @if(!DEPTH_WRITING_LIQUID)
-    @location(4) water_tint: vec4<f32>,
+    @location(4) @interpolate(flat) face_tint: vec3<f32>,
+    // Faded by distance already, except on a sheet, whose fragments fade it themselves.
+    @if(!DEPTH_WRITING_LIQUID)
+    @location(5) water_alpha: f32,
+    @if(!DEPTH_WRITING_LIQUID)
+    @location(6) @interpolate(flat) sheet: u32,
     @location(8) @interpolate(flat) depth_write_route: u32,
     @location(9) world_position: vec3<f32>,
     @location(12) native_light_levels: vec2<f32>,
@@ -145,6 +154,21 @@ fn liquid_vertex_alpha(alpha: f32, camera_distance: f32, fade_distance: f32) -> 
     return alpha;
 }
 
+/// Section-local `xz` of a water sheet vertex: one per block edge around the section, clockwise
+/// from its north-west corner, then the four vertices one block inside the corners. Whole numbers
+/// keep the border bit-identical to the corners of ordinary faces.
+@if(!DEPTH_WRITING_LIQUID)
+fn sheet_position(vertex: u32) -> vec2<f32> {
+    let inner = vertex >= 4u * SHEET_SIDE;
+    let side = select(vertex / SHEET_SIDE, vertex - 4u * SHEET_SIDE, inner);
+    let start = liquid_corner_bits(LIQUID_FACE_XZ, FLOW_FACE, side);
+    if (inner) {
+        return start * f32(SHEET_SIDE - 2u) + vec2(1.0);
+    }
+    let end = liquid_corner_bits(LIQUID_FACE_XZ, FLOW_FACE, (side + 1u) & 3u);
+    return start * f32(SHEET_SIDE) + (end - start) * f32(vertex % SHEET_SIDE);
+}
+
 /// The liquid record a transparent water instance draws: the record itself when the draw carries
 /// `TRANSPARENT_WATER_RECORD_FLAG`, else the record its sorted ref slot names. Both routes draw at
 /// base vertex zero, since some drivers misreport the builtin vertex index under other base
@@ -197,7 +221,8 @@ fn vertex_depth(
 }
 
 fn depth_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
-    return vertex_for_record(instance_index, vertex_index);
+    // The base vertex offsets this index by the metadata slot, so only its corner is meaningful.
+    return vertex_for_record(instance_index, vertex_index & 3u);
 }
 
 /// One corner of a liquid record, decoded as every liquid program reads it.
@@ -252,15 +277,23 @@ fn liquid_record_corner(record_index: u32, corner: u32) -> LiquidCorner {
     return LiquidCorner(face, local_position, block_coordinate, uv, chunk_origin.value, light_sample, packed_material, selected_material_id);
 }
 
-/// Projects corner `vertex_index & 3` of liquid record `record_index`.
+/// Projects corner `vertex_index` of liquid record `record_index`. Transparent indices past the
+/// corners project the water sheet that stands for every record of the section instead.
 fn vertex_for_record(record_index: u32, vertex_index: u32) -> VertexOutput {
-    let decoded = liquid_record_corner(record_index, vertex_index & 3u);
+    var decoded = liquid_record_corner(record_index, vertex_index & 3u);
+    @if(!DEPTH_WRITING_LIQUID)
+    let sheet = vertex_index >= SHEET_FIRST_VERTEX;
+    @if(!DEPTH_WRITING_LIQUID) {
+        if (sheet) {
+            // A still top's UV is its block position, so the texture repeats once per block.
+            decoded.uv = sheet_position(vertex_index - SHEET_FIRST_VERTEX);
+            decoded.local_position = vec3(decoded.uv.x, decoded.local_position.y, decoded.uv.y);
+        }
+    }
     let light_sample = decoded.light_sample;
     let packed_material = decoded.packed_material;
     let face = decoded.face;
     let local_position = decoded.local_position;
-    @if(!DEPTH_WRITING_LIQUID)
-    let block_coordinate = decoded.block_coordinate;
     let world_position = vec3<f32>(decoded.chunk_origin.xyz) + local_position;
     let camera_offset = section_camera_offset(decoded.chunk_origin.xyz, local_position, view.world_position);
     let material = materials(decoded.selected_material_id);
@@ -272,54 +305,63 @@ fn vertex_for_record(record_index: u32, vertex_index: u32) -> VertexOutput {
     out.textures.x = frame.current;
     out.textures.y = frame.next;
     out.frame_blend = frame.blend;
-    // Depth-writing liquids use white tint, full opacity and fragment lighting.
-    @if(!DEPTH_WRITING_LIQUID)
-    out.water_tint = blended_biome_tint(
-        0x30u,
-        0u,
-        u32(decoded.chunk_origin.w),
-        vec3<f32>(block_coordinate),
-        vec3<f32>(decoded.chunk_origin.xyz),
-    );
-    @if(!DEPTH_WRITING_LIQUID)
-    out.water_tint.a = liquid_vertex_alpha(out.water_tint.a, distance(world_position, view.world_position), atmosphere.liquid_distance.x);
     out.native_light_levels = terrain_light_levels(light_sample);
     out.native_face_shade = face_shade(face_normal(face), (light_sample & 2048u) != 0u);
+    // Depth-writing liquids use white tint, full opacity and fragment lighting.
+    @if(!DEPTH_WRITING_LIQUID) {
+        let tint = blended_biome_tint(
+            0x30u,
+            0u,
+            u32(decoded.chunk_origin.w),
+            vec3<f32>(decoded.block_coordinate),
+            vec3<f32>(decoded.chunk_origin.xyz),
+        );
+        out.face_tint = liquid_face_tint(tint.rgb, out.native_face_shade);
+        out.water_alpha = tint.a;
+        if (!sheet) {
+            out.water_alpha = liquid_vertex_alpha(tint.a, distance(world_position, view.world_position), atmosphere.liquid_distance.x);
+        }
+        out.sheet = u32(sheet);
+    }
     out.depth_write_route = packed_material >> 31u;
     out.two_sided = u32((packed_material & LIQUID_TWO_SIDED_BIT) != 0u);
     out.world_position = world_position;
     return out;
 }
 
-fn sample_texture_ref(texture_ref: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+/// Samples a liquid texture; `tiled` repeats it once per whole UV unit.
+fn sample_texture_ref(texture_ref: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, tiled: bool) -> vec4<f32> {
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
     if (page == 0u) {
-        let address = terrain_texture_address(terrain_gamma_page_0, texture_ref, uv, dx, dy, false);
+        let address = terrain_texture_address(terrain_gamma_page_0, texture_ref, uv, dx, dy, tiled);
         return textureSampleGrad(terrain_gamma_page_0, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 1u) {
-        let address = terrain_texture_address(terrain_gamma_page_1, texture_ref, uv, dx, dy, false);
+        let address = terrain_texture_address(terrain_gamma_page_1, texture_ref, uv, dx, dy, tiled);
         return textureSampleGrad(terrain_gamma_page_1, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 2u) {
-        let address = terrain_texture_address(terrain_gamma_page_2, texture_ref, uv, dx, dy, false);
+        let address = terrain_texture_address(terrain_gamma_page_2, texture_ref, uv, dx, dy, tiled);
         return textureSampleGrad(terrain_gamma_page_2, block_sampler, address.uv, layer, address.dx, address.dy);
     }
     if (page == 3u) {
-        let address = terrain_texture_address(terrain_gamma_page_3, texture_ref, uv, dx, dy, false);
+        let address = terrain_texture_address(terrain_gamma_page_3, texture_ref, uv, dx, dy, tiled);
         return textureSampleGrad(terrain_gamma_page_3, block_sampler, address.uv, layer, address.dx, address.dy);
     }
-    let address = terrain_texture_address(terrain_gamma_page_4, texture_ref, uv, dx, dy, false);
+    let address = terrain_texture_address(terrain_gamma_page_4, texture_ref, uv, dx, dy, tiled);
     return textureSampleGrad(terrain_gamma_page_4, block_sampler, address.uv, layer, address.dx, address.dy);
 }
 
 // Native liquid vertex colours are byte-quantized tint * face shade, without AO.
+fn liquid_face_tint(tint_linear: vec3<f32>, shade: f32) -> vec3<f32> {
+    let tint_gamma = tint_to_gamma(vec4(tint_linear, 1.0)).rgb;
+    return floor(clamp(tint_gamma * shade, vec3(0.0), vec3(1.0)) * 255.0 + vec3(0.0001)) / 255.0;
+}
+
 // Ordinary RenderChunk composes texture, tint, lightmap and fog in gamma, then
 // Native ordinary terrain blends these gamma values into an UNORM framebuffer.
-fn native_liquid_colour(sampled_gamma: vec3<f32>, tint_linear: vec3<f32>, in: VertexOutput) -> vec3<f32> {
-    let tint_gamma = tint_to_gamma(vec4(tint_linear, 1.0)).rgb;
-    let face_tint = floor(clamp(tint_gamma * in.native_face_shade, vec3(0.0), vec3(1.0)) * 255.0 + vec3(0.0001)) / 255.0;
+fn native_liquid_colour(sampled_gamma: vec3<f32>, face_tint: vec3<f32>, in: VertexOutput) -> vec3<f32> {
     let base_gamma = sampled_gamma * face_tint * point_lit_terrain_light_colour(in.native_light_levels, in.world_position);
     let distance_to_camera = distance(in.world_position, view.world_position);
     let fog = clamp((distance_to_camera - atmosphere.fog_color_start.w) / max(atmosphere.fog_end_time.x - atmosphere.fog_color_start.w, 0.0001), 0.0, 1.0);
@@ -340,18 +382,24 @@ fn shade_liquid(in: VertexOutput, front_facing: bool, dx: vec2<f32>, dy: vec2<f3
     // Vanilla duplicates only faces marked by the liquid tessellator.
     // In particular, the bottom never has a reverse face at the ice surface.
     if (!front_facing && in.two_sided == 0u) { discard; }
-    let current_sample = sample_texture_ref(in.textures.x, in.uv, dx, dy);
+    let sheet = in.sheet != 0u;
+    let current_sample = sample_texture_ref(in.textures.x, in.uv, dx, dy, sheet);
     var sampled = current_sample;
     if (in.frame_blend > 0.0) {
-        let next_sample = sample_texture_ref(in.textures.y, in.uv, dx, dy);
+        let next_sample = sample_texture_ref(in.textures.y, in.uv, dx, dy, sheet);
         sampled = mix(current_sample, next_sample, in.frame_blend);
+    }
+    var alpha = in.water_alpha;
+    if (sheet) {
+        // Distance bends too much between a sheet's far-apart vertices to interpolate the fade.
+        alpha = liquid_vertex_alpha(alpha, distance(in.world_position, view.world_position), atmosphere.liquid_distance.x);
     }
     // The background is fogged by the same transfer, so preserving source
     // alpha composes to one fog application instead of double-counting it.
     @if(NATIVE_GAMMA_BLEND)
-    return vec4(native_liquid_colour(sampled.rgb, in.water_tint.rgb, in), sampled.a * in.water_tint.a);
+    return vec4(native_liquid_colour(sampled.rgb, in.face_tint, in), sampled.a * alpha);
     @if(!NATIVE_GAMMA_BLEND)
-    return tint_to_linear(vec4(native_liquid_colour(sampled.rgb, in.water_tint.rgb, in), sampled.a * in.water_tint.a));
+    return tint_to_linear(vec4(native_liquid_colour(sampled.rgb, in.face_tint, in), sampled.a * alpha));
 }
 
 @fragment
@@ -361,11 +409,12 @@ fn fragment_depth(in: VertexOutput, @builtin(front_facing) front_facing: bool) -
     let dy = dpdy(in.uv);
     if (in.depth_write_route == 0u) { discard; }
     if (!front_facing && in.two_sided == 0u) { discard; }
-    let current_sample = sample_texture_ref(in.textures.x, in.uv, dx, dy);
+    let current_sample = sample_texture_ref(in.textures.x, in.uv, dx, dy, false);
     var sampled = current_sample;
     if (in.frame_blend > 0.0) {
-        let next_sample = sample_texture_ref(in.textures.y, in.uv, dx, dy);
+        let next_sample = sample_texture_ref(in.textures.y, in.uv, dx, dy, false);
         sampled = mix(current_sample, next_sample, in.frame_blend);
     }
-    return tint_to_linear(vec4(native_liquid_colour(sampled.rgb, vec3(1.0), in), 1.0));
+    let face_tint = liquid_face_tint(vec3(1.0), in.native_face_shade);
+    return tint_to_linear(vec4(native_liquid_colour(sampled.rgb, face_tint, in), 1.0));
 }

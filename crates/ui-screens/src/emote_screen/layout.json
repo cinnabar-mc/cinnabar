@@ -1,0 +1,413 @@
+// The emote picker, and the parts Cinnabar adds to the vanilla emote wheel.
+{
+  "namespace": "cinnabar_emotes",
+
+  // One square cut from the vanilla wheel art, so packs that restyle the wheel restyle it too.
+  // Each arm of the 143 pixel cross is 49 pixels wide; the top one starts 47 pixels in.
+  "tile": {
+    "type": "panel",
+    "clips_children": true,
+    "controls": [
+      {
+        "art": {
+          "type": "image",
+          "texture": "$tile_texture",
+          "size": ["291.8367%", "291.8367%"],
+          "anchor_from": "top_left",
+          "anchor_to": "top_left",
+          "offset": ["-95.9184%", 0]
+        }
+      }
+    ]
+  },
+
+  "corner_slot": {
+    "type": "panel",
+    "size": ["100%", "100%"],
+    "controls": [
+      {
+        "tile@cinnabar_emotes.tile": {
+          "layer": 1,
+          "size": "$corner_size",
+          "offset": "$corner_offset",
+          "$tile_texture": "textures/ui/emote_wheel_updated_base"
+        }
+      },
+      {
+        "$emote_slot_name": {
+          "type": "panel",
+          "size": ["100%", "100%"],
+          "controls": [
+            {
+              "wheel@persona_common.wheel_state": {
+                "texture": "textures/ui/emote_wheel_updated_base"
+              }
+            },
+            {
+              "tile@cinnabar_emotes.tile": {
+                "layer": 1,
+                "size": "$corner_size",
+                "offset": "$corner_offset",
+                "$tile_texture": "textures/ui/emote_wheel_updated_select_0"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "image_0@persona_common.emote_image": {
+          "size": ["30%", "30%"],
+          "offset": "$corner_offset",
+          "$property_bag": { "#index": "$emote_slot_index" }
+        }
+      }
+    ]
+  },
+
+  "slot_key": {
+    "type": "panel",
+    "layer": 6,
+    "bindings": [
+      { "binding_name": "#slot_keys_visible", "binding_name_override": "#visible" }
+    ],
+    "controls": [
+      {
+        "key": {
+          "type": "label",
+          "text": "$slot_key",
+          "anchor_from": "top_left",
+          "anchor_to": "top_left",
+          "offset": [4, 3],
+          "font_scale_factor": 0.8,
+          "shadow": true,
+          "color": "$dark_button_default_text_color"
+        }
+      }
+    ]
+  },
+
+  "picker_screen@common.base_screen": {
+    "$screen_animations": [
+      "@common.screen_exit_animation_push_fade",
+      "@common.screen_exit_animation_pop_fade",
+      "@common.screen_entrance_animation_push_fade",
+      "@common.screen_entrance_animation_pop_fade"
+    ],
+    "$screen_bg_content": "common.screen_background",
+    "$screen_content": "cinnabar_emotes.picker_dialog"
+  },
+
+  "picker_dialog": {
+    "type": "panel",
+    "size": ["92%", "92%"],
+    "max_size": [440, 250],
+    "controls": [
+      {
+        "background@persona_popups.popup_dialog_bg": {
+          "$persona_popup_title_text": "Choose emotes",
+          "$persona_popup_title_size": ["100% - 20px", "default"],
+          "$persona_popup_title_font_type": "default",
+          "$section_content_size": ["100%", "100% - 16px"],
+          "$dialog_content": "cinnabar_emotes.picker_body"
+        }
+      }
+    ]
+  },
+
+  "picker_body": {
+    "type": "panel",
+    "size": ["100%", "100%"],
+    "controls": [
+      { "close@common.close_button": {} },
+      {
+        "sides": {
+          "type": "panel",
+          "layer": 2,
+          "size": ["100% - 20px", "100% - 34px"],
+          "offset": [0, 8],
+          "controls": [
+            { "wheel_side@cinnabar_emotes.wheel_side": {} },
+            { "choice_side@cinnabar_emotes.choice_side": {} }
+          ]
+        }
+      }
+    ]
+  },
+
+  "wheel_side": {
+    "type": "panel",
+    "size": ["50% - 5px", "100%"],
+    "anchor_from": "left_middle",
+    "anchor_to": "left_middle",
+    "controls": [
+      {
+        "wheel_area": {
+          "type": "panel",
+          "size": ["100%", "100% - 24px"],
+          "anchor_from": "top_middle",
+          "anchor_to": "top_middle",
+          "controls": [
+            {
+              "square@common.squaring_panel": {
+                "$squaring_panel_content": "cinnabar_emotes.picker_wheel"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "instructions": {
+          "type": "label",
+          "size": ["100%", 20],
+          "anchor_from": "bottom_middle",
+          "anchor_to": "bottom_middle",
+          "text": "#emote_screen_instructions",
+          "text_alignment": "center",
+          "color": "$dark_button_default_text_color",
+          "bindings": [{ "binding_name": "#emote_screen_instructions" }]
+        }
+      }
+    ]
+  },
+
+  "picker_wheel": {
+    "type": "panel",
+    "size": ["100%", "100%"],
+    "controls": [
+      {
+        "emote_name@persona_common.emote_label": {
+          "size": ["28%", "default"],
+          "max_size": ["28%", "28%"],
+          "text": "#emote_name",
+          "layer": 10,
+          "font_type": "smooth",
+          "shadow": true,
+          "bindings": [{ "binding_name": "#emote_name" }]
+        }
+      },
+      {
+        "emote_wheel@persona_common.emote_selection_wheel": {
+          "$gamepad_top_emote_name": "emote_slot_0",
+          "$gamepad_right_emote_name": "emote_slot_1",
+          "$gamepad_bottom_emote_name": "emote_slot_2",
+          "$gamepad_left_emote_name": "emote_slot_3",
+          "$ignore_touch_labels": true
+        }
+      }
+    ]
+  },
+
+  "choice_side": {
+    "type": "panel",
+    "size": ["50% - 5px", "100%"],
+    "anchor_from": "right_middle",
+    "anchor_to": "right_middle",
+    "controls": [
+      {
+        "choice_area": {
+          "type": "panel",
+          "size": ["100%", "100% - 24px"],
+          "anchor_from": "top_middle",
+          "anchor_to": "top_middle",
+          "controls": [
+            {
+              "square@common.squaring_panel": {
+                "$squaring_panel_content": "cinnabar_emotes.choices"
+              }
+            },
+            {
+              "empty": {
+                "type": "label",
+                "text": "No emotes available",
+                "color": "$dark_button_default_text_color",
+                "bindings": [
+                  { "binding_name": "#no_emotes", "binding_name_override": "#visible" }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "pages": {
+          "type": "stack_panel",
+          "orientation": "horizontal",
+          "size": ["100%c", 20],
+          "anchor_from": "bottom_middle",
+          "anchor_to": "bottom_middle",
+          "bindings": [
+            { "binding_name": "#emote_pages_visible", "binding_name_override": "#visible" }
+          ],
+          "controls": [
+            {
+              "previous@cinnabar_emotes.page_button": {
+                "$button_text": "<",
+                "$pressed_button_name": "button.cinnabar_emotes_previous"
+              }
+            },
+            {
+              "page": {
+                "type": "panel",
+                "size": [40, "100%"],
+                "controls": [
+                  {
+                    "number": {
+                      "type": "label",
+                      "text": "#emote_page",
+                      "color": "$dark_button_default_text_color",
+                      "bindings": [{ "binding_name": "#emote_page" }]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "next@cinnabar_emotes.page_button": {
+                "$button_text": ">",
+                "$pressed_button_name": "button.cinnabar_emotes_next"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+
+  "page_button@common_buttons.light_text_button": {
+    "size": [24, 20],
+    "$button_text_binding_type": "none"
+  },
+
+  "choices": {
+    "type": "grid",
+    "size": ["100%", "100%"],
+    "grid_dimensions": "$cinnabar_emote_grid",
+    "collection_name": "cinnabar_emotes",
+    "grid_item_template": "cinnabar_emotes.choice"
+  },
+
+  "choice@common.button": {
+    "size": ["default", "default"],
+    "$pressed_button_name": "button.cinnabar_emotes_choice",
+    "bindings": [
+      {
+        "binding_type": "collection",
+        "binding_collection_name": "cinnabar_emotes",
+        "binding_name": "#emote_listed",
+        "binding_name_override": "#visible"
+      }
+    ],
+    "controls": [
+      { "default@common.empty_panel": {} },
+      { "hover@common.empty_panel": {} },
+      { "pressed@common.empty_panel": {} },
+      {
+        "tile@cinnabar_emotes.tile": {
+          "layer": 1,
+          "size": ["100%", "100%"],
+          "$tile_texture": "textures/ui/emote_wheel_updated_base"
+        }
+      },
+      {
+        "current@cinnabar_emotes.tile": {
+          "layer": 1,
+          "size": ["100%", "100%"],
+          "$tile_texture": "textures/ui/emote_wheel_updated_select_0",
+          "bindings": [
+            {
+              "binding_type": "collection",
+              "binding_collection_name": "cinnabar_emotes",
+              "binding_name": "#emote_is_current",
+              "binding_name_override": "#visible"
+            }
+          ]
+        }
+      },
+      {
+        "preview_area": {
+          "type": "panel",
+          "layer": 2,
+          "size": ["100%", "100% - 16px"],
+          "anchor_from": "top_middle",
+          "anchor_to": "top_middle",
+          "offset": [0, 3],
+          "controls": [
+            {
+              "preview": {
+                "type": "image",
+                "size": ["100%y", "100%"],
+                "texture": "#texture",
+                "bindings": [
+                  {
+                    "binding_type": "collection",
+                    "binding_collection_name": "cinnabar_emotes",
+                    "binding_name": "#emote_image",
+                    "binding_name_override": "#texture"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": {
+          "type": "label",
+          "layer": 6,
+          "size": ["100% - 8px", 10],
+          "anchor_from": "bottom_middle",
+          "anchor_to": "bottom_middle",
+          "offset": [0, -4],
+          "text": "#emote_choice_name",
+          "text_alignment": "center",
+          "font_type": "smooth",
+          "shadow": true,
+          "color": "$dark_button_default_text_color",
+          "bindings": [
+            {
+              "binding_type": "collection",
+              "binding_collection_name": "cinnabar_emotes",
+              "binding_name": "#emote_choice_name"
+            }
+          ]
+        }
+      },
+      {
+        "slot": {
+          "type": "label",
+          "layer": 6,
+          "anchor_from": "top_left",
+          "anchor_to": "top_left",
+          "offset": [4, 3],
+          "text": "#emote_choice_slot",
+          "font_scale_factor": 0.8,
+          "shadow": true,
+          "color": [1.0, 1.0, 0.33],
+          "bindings": [
+            {
+              "binding_type": "collection",
+              "binding_collection_name": "cinnabar_emotes",
+              "binding_name": "#emote_choice_slot"
+            }
+          ]
+        }
+      },
+      {
+        "focus": {
+          "type": "image",
+          "layer": 8,
+          "size": ["100%", "100%"],
+          "texture": "textures/ui/focus_border_white",
+          "bindings": [
+            {
+              "binding_type": "collection",
+              "binding_collection_name": "cinnabar_emotes",
+              "binding_name": "#emote_is_focused",
+              "binding_name_override": "#visible"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

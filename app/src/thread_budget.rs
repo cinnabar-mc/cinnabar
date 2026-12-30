@@ -17,6 +17,10 @@ use macos as frame_priority;
 #[cfg(windows)]
 use windows as frame_priority;
 
+/// Pipeline compile workers for a software-rendered client, whose shaders compile on the CPU at every
+/// launch.
+const COMPILE_WORKERS_ENV: &str = "CINNABAR_COMPILE_WORKERS";
+
 /// Thread counts for each shared pool on a machine with `cores` logical processors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ThreadBudget {
@@ -42,7 +46,18 @@ impl ThreadBudget {
     }
 
     fn current() -> Self {
-        Self::for_cores(chunk_pipeline::logical_cores())
+        let cores = chunk_pipeline::logical_cores();
+        let workers = std::env::var(COMPILE_WORKERS_ENV).ok();
+        Self::for_cores(cores).with_compile_workers(workers.as_deref(), cores)
+    }
+
+    /// Takes a positive compile worker count, at most `cores`; anything else keeps the budget's.
+    fn with_compile_workers(mut self, requested: Option<&str>, cores: usize) -> Self {
+        let requested = requested.and_then(|value| value.trim().parse::<usize>().ok());
+        if let Some(workers) = requested.filter(|&workers| workers > 0) {
+            self.async_compute = workers.min(cores);
+        }
+        self
     }
 
     pub(crate) fn task_pool_plugin() -> TaskPoolPlugin {
@@ -140,6 +155,30 @@ mod tests {
         }
         for cores in [12, 15, 16, 24, 32] {
             assert_eq!(ThreadBudget::for_cores(cores), budget(4, 4, 2), "{cores}");
+        }
+    }
+
+    /// A requested count changes only the compile workers; malformed or zero ones change nothing.
+    #[test]
+    fn compile_workers_follow_a_valid_request_up_to_the_core_count() {
+        let budget = ThreadBudget::for_cores(12);
+        for (requested, async_compute) in [
+            (None, 2),
+            (Some("6"), 6),
+            (Some("1"), 1),
+            (Some("64"), 12),
+            (Some("0"), 2),
+            (Some("six"), 2),
+        ] {
+            let expected = ThreadBudget {
+                async_compute,
+                ..budget
+            };
+            assert_eq!(
+                budget.with_compile_workers(requested, 12),
+                expected,
+                "{requested:?}"
+            );
         }
     }
 

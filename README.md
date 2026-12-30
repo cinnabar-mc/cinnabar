@@ -146,6 +146,9 @@ your change affects:
 cargo run -p devtool --locked -- verify-affected --base origin/main
 ```
 
+The `Review record` check stays red until a maintainer reviews your latest commit. That is expected,
+and you don't need to do anything about it.
+
 Contributor rules are in [AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/).
 
 ## Sponsors

@@ -10,3 +10,24 @@ pub enum FrameRateLimit {
     #[default]
     Unlimited,
 }
+
+/// The player's low-latency preference, independent of the current display.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[repr(i32)]
+pub enum ReflexMode {
+    #[default]
+    Off = 0,
+    On = 1,
+    OnBoost = 2,
+}
+
+impl ReflexMode {
+    /// Decodes a saved choice without enabling higher clocks for unknown values.
+    pub const fn from_value(value: i32) -> Self {
+        match value {
+            1 => Self::On,
+            2 => Self::OnBoost,
+            _ => Self::Off,
+        }
+    }
+}

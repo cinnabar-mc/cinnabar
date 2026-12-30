@@ -709,9 +709,7 @@ fn settings_sliders_reach_both_limits_and_choose_the_nearest_stop() {
             })
             .collect::<Vec<_>>();
         stops.sort_by_key(|(value, _)| *value);
-        let expected = (option.min..=option.max)
-            .step_by(option.step as usize)
-            .collect::<Vec<_>>();
+        let expected = view.settings_options.slider_stops(option.id);
         assert_eq!(
             stops.iter().map(|(value, _)| *value).collect::<Vec<_>>(),
             expected,
@@ -729,11 +727,12 @@ fn settings_sliders_reach_both_limits_and_choose_the_nearest_stop() {
         let left = centre(stops[1].1).x() - interval;
         let right = centre(stops[stops.len() - 2].1).x() + interval;
         let y = centre(first.1).y();
+        let last = expected.len() - 1;
         for (x, value) in [
-            (left + interval * 0.25, option.min),
-            (left + interval * 0.75, option.min + option.step),
-            (right - interval * 0.75, option.max - option.step),
-            (right - interval * 0.25, option.max),
+            (left + interval * 0.25, expected[0]),
+            (left + interval * 0.75, expected[1]),
+            (right - interval * 0.75, expected[last - 1]),
+            (right - interval * 0.25, expected[last]),
         ] {
             assert_eq!(
                 hit(&frame.hits, UiPoint::new(x, y).unwrap()),
@@ -1066,20 +1065,22 @@ fn video_render_resolution_slider_edits_every_integer_percentage() {
 #[test]
 fn max_framerate_slider_marks_unlimited_when_vsync_is_active() {
     use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE, SettingId};
-    use render_api::VsyncMode::{Off, OffNoTearing, On};
+    use render_api::VsyncMode::{Off, On};
     let index = SettingId::MaxFramerate.index();
     let size = [1280.0, 720.0];
     let mut view = settings_view("video_forced_index");
+    // iOS ignores the saved choice.
+    Arc::make_mut(&mut view.settings_options)
+        .set_platform(launcher::graphics_backend::Platform::Linux);
     let offsets = centered_option(&view, index, size);
     for (value, saved, forced, caption) in [
         (
             MAX_FIXED_FRAME_RATE,
             On,
             None,
-            MAX_FIXED_FRAME_RATE.to_string(),
+            format!("{MAX_FIXED_FRAME_RATE} FPS"),
         ),
         (FRAME_RATE_UNLIMITED, Off, None, "Unlimited".into()),
-        (FRAME_RATE_UNLIMITED, OffNoTearing, None, "Unlimited".into()),
         (FRAME_RATE_UNLIMITED, On, None, "Unlimited (VSync)".into()),
         (FRAME_RATE_UNLIMITED, On, Some(false), "Unlimited".into()),
         (

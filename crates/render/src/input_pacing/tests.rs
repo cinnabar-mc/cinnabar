@@ -86,14 +86,14 @@ fn handoff_splits_at_render_world_return_only_when_profiling() {
 
 /// Advances only when the simulated frame works or waits, firing scheduled events on the way in
 /// the order they were scheduled.
-struct FakeClock {
+pub(super) struct FakeClock {
     base: Instant,
     nanos: AtomicU64,
     events: Mutex<Vec<(Instant, Event)>>,
 }
 
 impl FakeClock {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             base: Instant::now(),
             nanos: AtomicU64::new(0),
@@ -119,7 +119,7 @@ impl FakeClock {
         self.nanos.fetch_max(target, Ordering::SeqCst);
     }
 
-    fn advance(&self, by: Duration) {
+    pub(super) fn advance(&self, by: Duration) {
         self.advance_to(self.now() + by);
     }
 

@@ -268,6 +268,7 @@ mod tests {
             has_transparent_liquid: false,
             depth_liquid_range: None,
             order_independent_liquid: false,
+            water_sheet: None,
             metadata_index: 3,
         }
     }

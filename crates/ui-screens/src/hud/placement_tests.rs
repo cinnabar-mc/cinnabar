@@ -46,7 +46,7 @@ fn texts(
         title_text: Some(title.to_owned()),
         ..Default::default()
     };
-    let context = screens.context(&Context::desktop(), placement);
+    let context = screens.context(&Context::desktop(), placement, 1.0);
     let data = screens.begin(
         Some((&model, HudChanges::ALL, 100)),
         &BTreeMap::new(),
@@ -93,6 +93,24 @@ fn texts(
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn changing_chat_width_updates_the_hud_context_without_moving_it() {
+    let mut screens = HudScreens::default();
+    let base = Context::desktop();
+    let placement = HudPlacement::ALL[0];
+    for (ratio, pixels) in [(1.0, 320.0), (0.25, 80.0), (2.0, 640.0), (1.0, 320.0)] {
+        let context = screens.context(&base, placement, ratio);
+        assert_eq!(
+            context.vars()["cinnabar_chat_width"],
+            serde_json::json!(pixels)
+        );
+        assert_eq!(
+            context.vars()["cinnabar_chat_top"],
+            serde_json::json!(false)
+        );
+    }
 }
 
 #[test]
