@@ -3,9 +3,7 @@
 use json_ui::{Catalog, ResolvedControl, SelectionWheelMeta};
 use serde_json::{Value, json};
 
-use super::{
-    EMOTE_EQUIP_POPUP, EMOTE_PICKER_SCREEN, EMOTE_SCREEN, SLOT_CELLS, context, find_wheel,
-};
+use super::{EMOTE_PICKER_SCREEN, EMOTE_SCREEN, SLOT_CELLS, context, find_wheel};
 use crate::menu_screens::retail_context;
 
 /// The vanilla wheel [`install`] extends.
@@ -84,13 +82,11 @@ pub fn replaced(catalog: &Catalog, files: &[(String, Vec<u8>)]) -> bool {
     let mut layered = catalog.clone();
     layered.apply_pack(files());
     let context = context(&retail_context());
-    [EMOTE_SCREEN, EMOTE_EQUIP_POPUP, EMOTE_PICKER_SCREEN]
-        .iter()
-        .any(|reference| {
-            let screen = json_ui::resolve(&layered, reference, &context).control;
-            let wheel = screen.as_ref().and_then(find_wheel);
-            wheel.is_some_and(|wheel| !is_tiled(wheel))
-        })
+    [EMOTE_SCREEN, EMOTE_PICKER_SCREEN].iter().any(|reference| {
+        let screen = json_ui::resolve(&layered, reference, &context).control;
+        let wheel = screen.as_ref().and_then(find_wheel);
+        wheel.is_some_and(|wheel| !is_tiled(wheel))
+    })
 }
 
 /// Takes the parts [`install`] adds back out of the wheel, so that a server layer inherits

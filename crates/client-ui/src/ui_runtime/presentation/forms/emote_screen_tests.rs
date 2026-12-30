@@ -1,15 +1,11 @@
-//! The native emote wheel renders its slices, labels and device instructions.
+//! The emote wheel and picker render their slots, choices, labels and device instructions.
 
 use json_ui::InputMode;
 use launcher::menu::settings_options::EMOTE_SLOT_COUNT;
 use serde_json::json;
 use ui::{UiNode, UiPoint};
-use ui_engine::engine::screen::PaintFrame;
 use ui_engine::text_metrics::TextMetrics;
-use ui_screens::emote_screen::{
-    EMOTE_PREVIEW_COUNT, EmoteHit, EmoteInput, EmotePicker, PICKER_PAGE_SIZE, SLOT_CELLS,
-    WheelLayout,
-};
+use ui_screens::emote_screen::{EMOTE_PREVIEW_COUNT, EmoteHit, PICKER_PAGE_SIZE, WheelLayout};
 
 use crate::ui_runtime::UiRuntime;
 use crate::ui_runtime::presentation::UiPresentationRuntime;
@@ -24,92 +20,110 @@ fn draw(presentation: &mut UiPresentationRuntime, runtime: &UiRuntime) -> Vec<Ui
     nodes
 }
 
+/// Whether pressing somewhere on the open screen gives `hit`.
+fn presses(presentation: &UiPresentationRuntime, hit: EmoteHit) -> bool {
+    (0..1280).step_by(8).any(|x| {
+        (0..720).step_by(8).any(|y| {
+            let point = UiPoint::new(x as f32, y as f32).unwrap();
+            presentation.hit_test_emote(point) == Some(hit)
+        })
+    })
+}
+
 #[test]
-fn wheel_and_equip_popup_render_every_slot_and_unique_catalog_label() {
+fn wheel_and_picker_show_every_slot_and_the_picker_every_choice() {
     let _catalog = cosmetics::test_support::catalog_lock();
-    let clip = cosmetics::test_support::emote("fixture:picker", "Bend", true);
-    cosmetics::emotes::activate(&[clip]);
+    let clips: Vec<_> = (0..PICKER_PAGE_SIZE + 1)
+        .map(|index| {
+            let name = format!("Dance {index}");
+            cosmetics::test_support::emote(&format!("fixture:picker_{index}"), &name, true)
+        })
+        .collect();
+    cosmetics::emotes::activate(&clips);
     let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
         return;
     };
+    presentation.set_player_preview_skin(None, Default::default());
     let mut runtime = super::super::pack_harness::menu_runtime();
+    runtime.emotes_mut().apply_preferences(None);
     runtime.emotes_mut().open();
-    for equip in [false, true] {
-        if equip {
+    for picking in [false, true] {
+        if picking {
             runtime.emotes_mut().change_emotes();
-            runtime.emotes_mut().activate_slot(0, 0);
+            runtime.emotes_mut().hover(Some(EmoteHit::Choice(4)));
+        } else {
+            runtime.emotes_mut().hover(Some(EmoteHit::Slot(4)));
         }
         let nodes = draw(&mut presentation, &runtime);
-        assert!(!nodes.is_empty());
-        let frame = presentation
-            .emote_frame()
-            .expect("native screen produced an engine frame");
-        let hit = frame
+        let frame = presentation.emote_frame().unwrap();
+        let wheel = frame
             .hits
             .iter()
-            .find(|hit| hit.widget.selection_wheel.is_some())
+            .find_map(|hit| {
+                let wheel = hit.widget.selection_wheel.as_ref()?;
+                Some((wheel.slice_count, wheel.hovered_slice))
+            })
             .expect("authored native selection wheel");
-        assert_eq!(
-            hit.widget.selection_wheel.as_ref().unwrap().slice_count,
-            EMOTE_SLOT_COUNT
-        );
-        let center = [hit.rect.x + hit.rect.w / 2.0, hit.rect.y + hit.rect.h / 2.0];
+        assert_eq!(wheel, (EMOTE_SLOT_COUNT, Some(4)));
         assert_eq!(presentation.emote_wheel_layout(), [WheelLayout::Tiles; 2]);
-        let radius = hit.rect.w.min(hit.rect.h) * 0.35;
-        let origin = frame.origin;
-        let scale = frame.scale;
-        for (slot, delta) in SLOT_CELLS.into_iter().enumerate() {
-            let delta = delta.map(|cell| cell as f64 - 1.0);
-            let point = UiPoint::new(
-                origin[0] + (center[0] + delta[0] * radius) as f32 * scale,
-                origin[1] + (center[1] + delta[1] * radius) as f32 * scale,
-            )
-            .unwrap();
-            assert_eq!(
-                presentation.hit_test_emote(point),
-                Some(EmoteHit::Slot(slot)),
-                "slot {slot}, equip={equip}"
-            );
+        for slot in 0..EMOTE_SLOT_COUNT {
+            assert!(presses(&presentation, EmoteHit::Slot(slot)), "slot {slot}");
         }
-        let center = UiPoint::new(
-            origin[0] + center[0] as f32 * scale,
-            origin[1] + center[1] as f32 * scale,
-        )
-        .unwrap();
-        assert_eq!(
-            presentation.hit_test_emote(center),
-            None,
-            "the empty centre"
-        );
-        let catalog_label = clip.label();
-        assert!(
-            super::super::pack_harness::drawn_texts(&nodes)
-                .iter()
-                .any(|text| text == catalog_label)
-        );
-        if !equip {
-            assert!(
-                presentation
-                    .emote_frame()
-                    .unwrap()
-                    .hits
-                    .iter()
-                    .any(|hit| hit.pressed.as_deref() == Some("button.dressing_room")),
-                "native Change Emotes control"
-            );
+        for index in 0..PICKER_PAGE_SIZE {
+            assert_eq!(presses(&presentation, EmoteHit::Choice(index)), picking);
         }
-        let player = player_state::PlayerState::new(1);
+        assert_eq!(presses(&presentation, EmoteHit::NextPage), picking);
+        assert_eq!(presses(&presentation, EmoteHit::PreviousPage), picking);
+        assert_eq!(presses(&presentation, EmoteHit::ChangeEmotes), !picking);
+        let shown = if picking {
+            EMOTE_PREVIEW_COUNT
+        } else {
+            EMOTE_SLOT_COUNT
+        };
+        assert_eq!(painted_previews(&presentation, &nodes), {
+            let mut painted = [0; EMOTE_PREVIEW_COUNT];
+            painted[..shown].fill(1);
+            painted
+        });
+        let texts = super::super::pack_harness::drawn_texts(&nodes);
+        assert!(texts.iter().any(|text| text == clips[4].label()));
         let input = presentation
             .build(
-                &player,
+                &player_state::PlayerState::new(1),
                 &runtime,
                 0,
                 [1280, 720],
                 ui::DpiScale::new(1.0).unwrap(),
             )
             .unwrap();
-        super::super::snapshot::write(&input, if equip { "emote_equip" } else { "emote_wheel" });
+        super::super::snapshot::write(
+            &input,
+            if picking {
+                "emote_picker"
+            } else {
+                "emote_wheel"
+            },
+        );
     }
+}
+
+/// How often each emote's preview marker is painted.
+fn painted_previews(
+    presentation: &UiPresentationRuntime,
+    nodes: &[UiNode],
+) -> [usize; EMOTE_PREVIEW_COUNT] {
+    std::array::from_fn(|index| {
+        let marker = presentation
+            .emote_preview_icon(index)
+            .expect("player preview texture marker");
+        nodes
+            .iter()
+            .filter(|node| {
+                matches!(node.visual(), ui::UiVisual::Sprite { texture_page, uv, .. }
+                if *texture_page == marker.page && *uv == marker.uv)
+            })
+            .count()
+    })
 }
 
 #[test]
@@ -129,19 +143,9 @@ fn occupied_slices_bind_their_own_preview_without_fabricating_empty_slot_icons()
         presentation.preview.player_preview_view,
         super::super::super::player_preview::PreviewView::Hud
     );
-    let painted: [_; EMOTE_SLOT_COUNT] = std::array::from_fn(|slot| {
-        let marker = presentation
-            .emote_preview_icon(slot)
-            .expect("player preview texture marker");
-        nodes
-            .iter()
-            .filter(|node| {
-                matches!(node.visual(), ui::UiVisual::Sprite { texture_page, uv, .. }
-                if *texture_page == marker.page && *uv == marker.uv)
-            })
-            .count()
-    });
-    assert_eq!(painted, [1, 1, 0, 0, 0, 0, 0, 0]);
+    let mut expected = [0; EMOTE_PREVIEW_COUNT];
+    expected[..2].fill(1);
+    assert_eq!(painted_previews(&presentation, &nodes), expected);
 }
 
 #[test]
@@ -172,20 +176,10 @@ fn native_wheel_instruction_controls_follow_the_last_active_device() {
     let mut runtime = super::super::pack_harness::menu_runtime();
     runtime.emotes_mut().open();
     let settings = launcher::menu::settings_options::SettingsOptions::default();
-    let keyboard = ui_screens::emote_screen::instructions(
-        InputMode::Mouse,
-        EMOTE_SLOT_COUNT,
-        None,
-        false,
-        &settings,
-    );
-    let gamepad = ui_screens::emote_screen::instructions(
-        InputMode::Gamepad,
-        EMOTE_SLOT_COUNT,
-        None,
-        false,
-        &settings,
-    );
+    let keyboard =
+        ui_screens::emote_screen::instructions(InputMode::Mouse, EMOTE_SLOT_COUNT, &settings);
+    let gamepad =
+        ui_screens::emote_screen::instructions(InputMode::Gamepad, EMOTE_SLOT_COUNT, &settings);
     assert_ne!(keyboard, gamepad);
     presentation.set_emote_input_mode(InputMode::Mouse);
     let mouse_nodes = draw(&mut presentation, &runtime);
@@ -211,10 +205,10 @@ fn native_wheel_controller_instructions_follow_saved_button_swaps() {
     runtime.emotes_mut().open();
     presentation.set_emote_input_mode(InputMode::Gamepad);
     for (swap_ab, swap_xy, expected) in [
-        (0, 0, "D-pad/A: play. Y: catalog"),
-        (1, 0, "D-pad/B: play. Y: catalog"),
-        (0, 1, "D-pad/A: play. X: catalog"),
-        (1, 1, "D-pad/B: play. X: catalog"),
+        (0, 0, "D-pad/A: play. Y: change"),
+        (1, 0, "D-pad/B: play. Y: change"),
+        (0, 1, "D-pad/A: play. X: change"),
+        (1, 1, "D-pad/B: play. X: change"),
     ] {
         let mut settings = SettingsOptions::default();
         settings.set(SettingId::SwapGamepadAbButtons.index(), swap_ab);
@@ -266,87 +260,6 @@ fn catalog_button_is_clickable_without_the_marketplace() {
         presentation.hit_test_emote(point),
         Some(EmoteHit::ChangeEmotes)
     );
-}
-
-/// Whether pressing somewhere on the open screen gives `hit`.
-fn presses(presentation: &UiPresentationRuntime, hit: EmoteHit) -> bool {
-    (0..1280).step_by(8).any(|x| {
-        (0..720).step_by(8).any(|y| {
-            let point = UiPoint::new(x as f32, y as f32).unwrap();
-            presentation.hit_test_emote(point) == Some(hit)
-        })
-    })
-}
-
-#[test]
-fn the_picker_shows_every_slot_and_the_emotes_listed_on_its_page() {
-    let _catalog = cosmetics::test_support::catalog_lock();
-    let clips: [_; PICKER_PAGE_SIZE] = std::array::from_fn(|index| {
-        let name = format!("Dance {index}");
-        cosmetics::test_support::emote(&format!("fixture:picker_{index}"), &name, true)
-    });
-    let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
-        return;
-    };
-    let mut choices = clips.map(Some);
-    choices[PICKER_PAGE_SIZE - 1] = None;
-    for page_count in [1, 2] {
-        let picker = EmotePicker {
-            choices,
-            page: page_count - 1,
-            page_count,
-            focused: Some(4),
-        };
-        let mut nodes = Vec::new();
-        let metrics = TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.0).unwrap(), None);
-        presentation
-            .screens
-            .emote
-            .paint(
-                presentation.engine.as_deref().unwrap(),
-                EmoteInput {
-                    settings: &Default::default(),
-                    equipping: false,
-                    equipping_emote: None,
-                    selected_slot: Some(2),
-                    slots: &std::array::from_fn::<_, EMOTE_SLOT_COUNT, _>(|slot| Some(clips[slot])),
-                    catalog_page: None,
-                    picker: Some(picker),
-                    previews: [None; EMOTE_PREVIEW_COUNT],
-                },
-                &mut PaintFrame {
-                    layouts: &mut presentation.text.layouts,
-                    font: &presentation.text.font,
-                    metrics,
-                    solid_page: presentation.images.solid_texture_page,
-                    safe_area: presentation.safe_area,
-                    content: [1280.0, 720.0],
-                    translate: &|_| None,
-                    language: [0; 3],
-                    now: 0.0,
-                    nodes: &mut nodes,
-                    next: &mut 0,
-                    renderers: &mut [],
-                },
-            )
-            .unwrap();
-        for slot in 0..EMOTE_SLOT_COUNT {
-            assert!(presses(&presentation, EmoteHit::Slot(slot)), "slot {slot}");
-        }
-        for (index, choice) in choices.iter().enumerate() {
-            let listed = presses(&presentation, EmoteHit::Choice(index));
-            assert_eq!(listed, choice.is_some(), "choice {index}");
-        }
-        for arrow in [EmoteHit::PreviousPage, EmoteHit::NextPage] {
-            assert_eq!(presses(&presentation, arrow), page_count > 1);
-        }
-        assert!(presses(&presentation, EmoteHit::Close));
-        let texts = super::super::pack_harness::drawn_texts(&nodes);
-        for clip in clips.iter().take(PICKER_PAGE_SIZE - 1) {
-            assert!(texts.iter().any(|text| text == clip.label()), "{texts:?}");
-        }
-        assert_eq!(texts.contains(&"2/2".to_owned()), page_count > 1);
-    }
 }
 
 /// Applies a stack of server packs, lowest first, that each patch the vanilla emote controls.
@@ -448,13 +361,6 @@ fn a_pack_that_replaces_the_wheels_slots_inherits_vanillas_four_slices() {
                 { "wheel@persona_common.emote_selection_wheel": { "controls": slots } },
             ] },
         })],
-        // Only the slot picker's wheel is replaced; both share the slots.
-        vec![json!({
-            "namespace": "persona_popups",
-            "emote_wheel_content": { "controls": [
-                { "wheel@persona_common.emote_selection_wheel": { "controls": slots } },
-            ] },
-        })],
         vec![restyle.clone(), wheel(json!({ "controls": slots }))],
     ];
     for layers in packs {
@@ -489,11 +395,11 @@ fn a_pack_that_replaces_the_wheels_slots_inherits_vanillas_four_slices() {
     }
 }
 
-/// A pack may give its slot picker other slices than its wheel; each takes only the ones it shows.
+/// A pack may replace only the wheel on the play screen; the picker then shows vanilla's four slots.
 #[test]
-fn a_packs_own_slot_picker_equips_only_the_slots_it_shows() {
+fn a_pack_with_its_own_play_wheel_leaves_the_picker_vanillas_slots() {
     let _catalog = cosmetics::test_support::playback_catalog();
-    for (slices, corner) in [(1, 0), (EMOTE_SLOT_COUNT, 1)] {
+    for slices in [1, EMOTE_SLOT_COUNT] {
         let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
             return;
         };
@@ -501,34 +407,29 @@ fn a_packs_own_slot_picker_equips_only_the_slots_it_shows() {
             .chain((0..slices).map(|slice| format!("emote_slot_{slice}")))
             .map(|name| json!({ "control_name": name }))
             .collect();
-        let picker = json!({ "wheel@persona_common.emote_selection_wheel": {
+        let wheel = json!({ "wheel@persona_common.emote_selection_wheel": {
             "$slice_count": slices,
             "state_controls": states,
         } });
         let layer = json!({
-            "namespace": "persona_popups",
-            "emote_wheel_content": { "controls": [picker] },
+            "namespace": "persona_common",
+            "emote_wheel_panel": { "controls": [wheel] },
         });
         apply_pack(&mut presentation, &[layer]);
+        let layouts = [WheelLayout::Slices(slices), WheelLayout::Slices(4)];
+        assert_eq!(presentation.emote_wheel_layout(), layouts);
         let mut runtime = super::super::pack_harness::menu_runtime();
-        let emotes = runtime.emotes_mut();
-        emotes.set_wheel_layout(presentation.emote_wheel_layout());
-        emotes.open();
-        draw(&mut presentation, &runtime);
-        let (wheel, hit) = drawn_wheel(&presentation);
-        assert_eq!((wheel.slice_count, hit), (4, Some(EmoteHit::Slot(0))));
-        runtime.emotes_mut().change_emotes();
-        runtime.emotes_mut().activate_slot(0, 0);
-        draw(&mut presentation, &runtime);
-        let (wheel, hit) = drawn_wheel(&presentation);
-        assert_eq!(wheel.slice_count, slices);
-        assert_eq!(hit, Some(EmoteHit::Slot(corner)));
-        for slot in slices..EMOTE_SLOT_COUNT {
-            runtime.emotes_mut().activate_slot(slot, 0);
-            assert!(runtime.emotes().is_equipping(), "hidden slot {slot}");
+        runtime.emotes_mut().set_wheel_layout(layouts);
+        runtime.emotes_mut().open();
+        for layout in layouts {
+            draw(&mut presentation, &runtime);
+            let (wheel, _) = drawn_wheel(&presentation);
+            assert_eq!(wheel.slice_count, layout.slot_count());
+            for slot in 0..EMOTE_SLOT_COUNT {
+                let shown = slot < layout.slot_count();
+                assert_eq!(presses(&presentation, EmoteHit::Slot(slot)), shown);
+            }
+            runtime.emotes_mut().change_emotes();
         }
-        runtime.emotes_mut().activate_slot(slices - 1, 0);
-        assert!(!runtime.emotes().is_equipping(), "shown slot {slices}");
-        assert!(runtime.emotes().slots()[slices - 1].is_some());
     }
 }

@@ -886,7 +886,6 @@ pub fn host_screen_references() -> impl Iterator<Item = &'static str> {
     [
         ui_screens::sign_editor::SIGN_SCREEN,
         ui_screens::emote_screen::EMOTE_SCREEN,
-        ui_screens::emote_screen::EMOTE_EQUIP_POPUP,
         ui_screens::emote_screen::EMOTE_PICKER_SCREEN,
         ui_screens::mob_effect_screen::MOB_EFFECT_SCREEN,
         ui_screens::npc::NPC_SCREEN,

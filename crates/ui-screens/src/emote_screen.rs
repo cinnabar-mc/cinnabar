@@ -1,4 +1,4 @@
-//! The emote wheel, its equip-slot popup, and the picker that chooses which emote each slot plays.
+//! The emote wheel, and the picker that chooses which emote each of its slots plays.
 mod layout;
 
 use std::{collections::HashMap, sync::Arc};
@@ -23,7 +23,6 @@ use crate::regions::window_rect;
 pub use layout::{install, replaced, uninstall};
 
 pub const EMOTE_SCREEN: &str = "persona_emote.emote_wheel_screen";
-pub const EMOTE_EQUIP_POPUP: &str = "persona_popups.popup_dialog__emote_equip_slot_editor";
 pub const EMOTE_PICKER_SCREEN: &str = "cinnabar_emotes.picker_screen";
 
 pub const PICKER_COLUMNS: usize = 3;
@@ -98,24 +97,20 @@ impl WheelLayout {
 #[derive(Default)]
 pub struct EmoteScreen {
     screen: CachedScreen,
-    /// The layouts of the wheel and of the equip popup.
+    /// The layouts of the wheel and of the picker's.
     wheels: [WheelLayout; 2],
-    /// Whether the last frame drew the equip popup.
-    equipping: bool,
+    /// Whether the last frame drew the picker.
+    picking: bool,
     frame: Option<EngineFrame>,
     pointer: Option<UiPoint>,
     input_mode: InputMode,
 }
 
-/// The emote wheel or equip popup, as the client's emote state shows it.
+/// The emote wheel, or the picker over it, as the client's emote state shows it.
 pub struct EmoteInput<'a> {
     pub settings: &'a SettingsOptions,
-    pub equipping: bool,
-    pub catalog_page: Option<(usize, usize)>,
-    pub equipping_emote: Option<Item>,
     pub selected_slot: Option<usize>,
-    pub slots: &'a [Option<Item>],
-    /// The picker, while it is open over the wheel.
+    pub slots: &'a [Option<Item>; EMOTE_SLOT_COUNT],
     pub picker: Option<EmotePicker>,
     /// The live preview of each slot's emote, then of each of the picker's choices.
     pub previews: [Option<IconRef>; EMOTE_PREVIEW_COUNT],
@@ -132,7 +127,7 @@ pub struct EmotePicker {
 }
 
 impl EmoteScreen {
-    /// Paints the wheel, the equip popup while equipping, or the picker while it is open.
+    /// Paints the wheel, or the picker while it is open.
     pub fn paint(
         &mut self,
         engine: &FormEngine,
@@ -170,7 +165,12 @@ impl EmoteScreen {
             ..Default::default()
         };
         let translate = frame.translate;
-        let mut data = emote_data(&input, self.input_mode, &|key| {
+        let instructions = if input.picker.is_some() {
+            picker_instructions(self.input_mode, input.settings)
+        } else {
+            instructions(self.input_mode, self.wheels[0].slot_count(), input.settings)
+        };
+        let data = emote_data(&input, self.input_mode, &instructions, &|key| {
             translate(key).map(|text| text.to_string())
         });
         let context = context(engine.context());
@@ -184,34 +184,15 @@ impl EmoteScreen {
         };
         let reference = if input.picker.is_some() {
             EMOTE_PICKER_SCREEN
-        } else if input.equipping {
-            EMOTE_EQUIP_POPUP
         } else {
             EMOTE_SCREEN
         };
-        let instructions = if input.picker.is_some() {
-            picker_instructions(self.input_mode, input.settings)
-        } else {
-            instructions(
-                self.input_mode,
-                self.wheels[0].slot_count(),
-                input.catalog_page,
-                input.equipping,
-                input.settings,
-            )
-        };
-        data.set_global(
-            "#emote_screen_instructions",
-            Scalar::Text(instructions.clone()),
-        );
         let translate = |key: &str| {
             if matches!(
                 key,
                 "emotes.instructions_keyboard" | "emotes.instructions_touch"
             ) {
                 Some(Arc::<str>::from(instructions.as_str()))
-            } else if key == "emotes.change_emotes" && input.catalog_page.is_some() {
-                Some(Arc::<str>::from("Next page"))
             } else {
                 translate(key)
             }
@@ -219,7 +200,7 @@ impl EmoteScreen {
         let mut renderers = [];
         let mut translated_frame = frame.with_renderers(&mut renderers);
         translated_frame.translate = &translate;
-        self.equipping = input.equipping;
+        self.picking = input.picker.is_some();
         let screen = &mut self.screen;
         self.frame = engine.draw(art, &mut translated_frame, |env, root| {
             screen.render_with(
@@ -235,7 +216,7 @@ impl EmoteScreen {
         Ok(())
     }
 
-    /// What a press at `point` hits on the last painted wheel.
+    /// What a press at `point` hits on the last painted wheel or picker.
     pub fn hit_test(&self, point: UiPoint) -> Option<EmoteHit> {
         let frame = self.frame.as_ref()?;
         for region in frame.hits.iter().rev().filter(|region| region.enabled) {
@@ -250,7 +231,7 @@ impl EmoteScreen {
                     f64::from((point.y() - frame.origin[1]) / frame.scale),
                 ];
                 let rect = [region.rect.x, region.rect.y, region.rect.w, region.rect.h];
-                return match self.wheels[usize::from(self.equipping)] {
+                return match self.wheels[usize::from(self.picking)] {
                     WheelLayout::Tiles => slot_at(rect, point),
                     WheelLayout::Slices(_) => wheel.slice_at_rect(rect, point),
                 }
@@ -261,12 +242,9 @@ impl EmoteScreen {
                 Some(PREVIOUS_PAGE_BUTTON) => return Some(EmoteHit::PreviousPage),
                 Some(NEXT_PAGE_BUTTON) => return Some(EmoteHit::NextPage),
                 Some("button.dressing_room") => return Some(EmoteHit::ChangeEmotes),
-                Some(
-                    "button.menu_exit"
-                    | "button.emote_wheel_exit_non_gamepad"
-                    | "button.close_dialog"
-                    | "button.close_emote_popup",
-                ) => return Some(EmoteHit::Close),
+                Some("button.menu_exit" | "button.emote_wheel_exit_non_gamepad") => {
+                    return Some(EmoteHit::Close);
+                }
                 _ => {}
             }
         }
@@ -283,7 +261,7 @@ impl EmoteScreen {
         self.input_mode = mode;
     }
 
-    /// The layouts of the current packs' wheel and of their equip popup, in that order.
+    /// The layouts of the current packs' wheel and of the picker's, in that order.
     pub fn wheel_layout(&self) -> [WheelLayout; 2] {
         self.wheels
     }
@@ -305,11 +283,12 @@ impl EmoteScreen {
             screen.as_ref().and_then(find_wheel).map(WheelLayout::of)
         };
         let wheel = layout(EMOTE_SCREEN).unwrap_or_default();
-        self.wheels = [wheel, layout(EMOTE_EQUIP_POPUP).unwrap_or(wheel)];
+        self.wheels = [wheel, layout(EMOTE_PICKER_SCREEN).unwrap_or(wheel)];
     }
 }
 
-/// The variables every emote screen resolves with. Changing emotes works without the Marketplace.
+/// The variables the wheel and the picker resolve with. Changing emotes works without the
+/// Marketplace.
 fn context(base: &json_ui::Context) -> json_ui::Context {
     let store_disabled = json_ui::vanilla::Variable::StoreDisabled.key();
     let grid = serde_json::json!([PICKER_COLUMNS, PICKER_ROWS]);
@@ -333,33 +312,15 @@ fn slot_at([x, y, width, height]: [f64; 4], point: [f64; 2]) -> Option<usize> {
     SLOT_CELLS.iter().position(|slot| *slot == cell)
 }
 
-/// Names the controls available in the current wheel stage and input device.
-pub fn instructions(
-    mode: InputMode,
-    slot_count: usize,
-    page: Option<(usize, usize)>,
-    equipping: bool,
-    settings: &SettingsOptions,
-) -> String {
-    if let Some((page, count)) = page {
-        let next = match mode {
-            InputMode::Mouse => "Tab: more",
-            InputMode::Gamepad => "RB: more",
-            InputMode::Touch => "Next page",
-        };
-        format!("Choose ({}/{}). {next}", page + 1, count)
-    } else if equipping {
-        "Choose a wheel slot".to_owned()
-    } else {
-        match mode {
-            InputMode::Mouse => return format!("1–{slot_count}: play. C: catalog"),
-            InputMode::Gamepad => {
-                let [play, catalog] = [0, 2].map(|code| gamepad_button(settings, code));
-                return format!("D-pad/{play}: play. {catalog}: catalog");
-            }
-            InputMode::Touch => "Tap an emote or Change Emotes",
+/// Names the wheel's controls on the current input device.
+pub fn instructions(mode: InputMode, slot_count: usize, settings: &SettingsOptions) -> String {
+    match mode {
+        InputMode::Mouse => format!("1–{slot_count}: play. C: change"),
+        InputMode::Gamepad => {
+            let [play, change] = [0, 2].map(|code| gamepad_button(settings, code));
+            format!("D-pad/{play}: play. {change}: change")
         }
-        .to_owned()
+        InputMode::Touch => "Tap an emote or Change Emotes".to_owned(),
     }
 }
 
@@ -386,6 +347,7 @@ fn gamepad_button(settings: &SettingsOptions, code: u8) -> String {
 fn emote_data(
     state: &EmoteInput<'_>,
     input_mode: InputMode,
+    instructions: &str,
     translate: &impl Fn(&str) -> Option<String>,
 ) -> DataSource {
     let mut data = DataSource::new();
@@ -400,7 +362,7 @@ fn emote_data(
             "#is_using_gamepad_override",
             input_mode == InputMode::Gamepad,
         ),
-        ("#dressing_room_button_visible", !state.equipping),
+        ("#dressing_room_button_visible", state.picker.is_none()),
         (
             "#slot_keys_visible",
             state.picker.is_some() || input_mode == InputMode::Mouse,
@@ -413,37 +375,23 @@ fn emote_data(
     let selected = state
         .selected_slot
         .and_then(|slot| state.slots.get(slot).copied().flatten());
-    data.set_global(
-        "#emote_name",
-        Scalar::Text(selected.map_or(String::new(), |emote| emote.label().to_owned())),
-    );
-    let chosen = state.equipping_emote.map_or("", |emote| emote.label());
-    data.set_global("#emote_popup_title", Scalar::Text(chosen.to_owned()));
-    for (name, key) in [
+    for (name, text) in [
         (
-            "#emote_screen_instructions",
-            if input_mode == InputMode::Gamepad {
-                "emote_wheel.gamepad_helper.select"
-            } else {
-                "emotes.instructions_keyboard"
-            },
+            "#emote_name",
+            selected.map_or("", |emote| emote.label()).to_owned(),
         ),
-        ("#emote_screen_exit", "controller.buttonTip.back"),
+        ("#emote_screen_instructions", instructions.to_owned()),
+        (
+            "#emote_screen_exit",
+            translate("controller.buttonTip.back").unwrap_or_default(),
+        ),
+        (
+            "#emote_page",
+            format!("{}/{}", picker.page + 1, picker.page_count),
+        ),
     ] {
-        data.set_global(name, Scalar::Text(translate(key).unwrap_or_default()));
+        data.set_global(name, Scalar::Text(text));
     }
-    if let Some((page, count)) = state.catalog_page {
-        data.set_global(
-            "#emote_screen_instructions",
-            Scalar::Text(format!(
-                "Choose an emote ({}/{}). Tab / RB: next page",
-                page + 1,
-                count
-            )),
-        );
-    }
-    let page = format!("{}/{}", picker.page + 1, picker.page_count);
-    data.set_global("#emote_page", Scalar::Text(page));
     data.set_control_values(
         "emote_wheel",
         [(
@@ -458,7 +406,7 @@ fn emote_data(
         data.set_indexed_global(
             index,
             "#image_is_valid",
-            Scalar::Bool(emote.is_some() && state.previews.get(index).is_some_and(Option::is_some)),
+            Scalar::Bool(emote.is_some() && state.previews[index].is_some()),
         );
         data.set_indexed_global(index, "#emote_image", Scalar::Text(preview_texture(index)));
         data.set_indexed_global(
@@ -522,7 +470,7 @@ mod tests {
 
     #[test]
     fn controller_instructions_follow_both_button_swaps() {
-        for (swap_ab, swap_xy, accept, catalog) in [
+        for (swap_ab, swap_xy, accept, change) in [
             (false, false, "A", "Y"),
             (true, false, "B", "Y"),
             (false, true, "A", "X"),
@@ -532,57 +480,19 @@ mod tests {
             settings.set(SettingId::SwapGamepadAbButtons.index(), i32::from(swap_ab));
             settings.set(SettingId::SwapGamepadXyButtons.index(), i32::from(swap_xy));
             assert_eq!(
-                instructions(InputMode::Gamepad, EMOTE_SLOT_COUNT, None, false, &settings),
-                format!("D-pad/{accept}: play. {catalog}: catalog"),
+                instructions(InputMode::Gamepad, EMOTE_SLOT_COUNT, &settings),
+                format!("D-pad/{accept}: play. {change}: change"),
                 "swap_ab={swap_ab}, swap_xy={swap_xy}"
             );
             assert_eq!(
                 picker_instructions(InputMode::Gamepad, &settings),
                 format!("LB/RB: choose a slot.\n{accept}: set or remove its emote."),
             );
-        }
-    }
-
-    #[test]
-    fn button_swaps_preserve_other_device_and_wheel_stage_instructions() {
-        for swap_ab in [0, 1] {
-            for swap_xy in [0, 1] {
-                let mut settings = SettingsOptions::default();
-                settings.set(SettingId::SwapGamepadAbButtons.index(), swap_ab);
-                settings.set(SettingId::SwapGamepadXyButtons.index(), swap_xy);
-                for (mode, page, equipping, expected) in [
-                    (InputMode::Mouse, None, false, "1–8: play. C: catalog"),
-                    (
-                        InputMode::Touch,
-                        None,
-                        false,
-                        "Tap an emote or Change Emotes",
-                    ),
-                    (
-                        InputMode::Gamepad,
-                        Some((1, 3)),
-                        false,
-                        "Choose (2/3). RB: more",
-                    ),
-                    (
-                        InputMode::Mouse,
-                        Some((0, 2)),
-                        false,
-                        "Choose (1/2). Tab: more",
-                    ),
-                    (
-                        InputMode::Touch,
-                        Some((0, 1)),
-                        false,
-                        "Choose (1/1). Next page",
-                    ),
-                    (InputMode::Gamepad, None, true, "Choose a wheel slot"),
-                ] {
-                    assert_eq!(
-                        instructions(mode, EMOTE_SLOT_COUNT, page, equipping, &settings),
-                        expected
-                    );
-                }
+            for (mode, expected) in [
+                (InputMode::Mouse, "1–8: play. C: change"),
+                (InputMode::Touch, "Tap an emote or Change Emotes"),
+            ] {
+                assert_eq!(instructions(mode, EMOTE_SLOT_COUNT, &settings), expected);
             }
         }
     }

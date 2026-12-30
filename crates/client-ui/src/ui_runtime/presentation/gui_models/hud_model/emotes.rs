@@ -1,4 +1,4 @@
-//! Draws an emote wheel slice's performer.
+//! Draws one shown emote's performer.
 
 use super::super::live_player::ModelGeometry;
 use super::*;
@@ -6,13 +6,13 @@ use super::*;
 const SLOT_INSET: f32 = 0.08;
 
 impl UiPresentationRuntime {
-    /// Fits the performer's current pose inside its wheel slot after mesh admission.
+    /// Fits the performer's current pose inside its tile after mesh admission.
     pub(in super::super) fn emote_preview_mesh(
         &self,
-        slot: usize,
+        index: usize,
         admit: impl Fn(usize, usize) -> bool,
     ) -> Option<Arc<UiMesh>> {
-        let performer = &self.gui_models.emote_previews.performers[slot];
+        let performer = &self.gui_models.emote_previews.performers[index];
         let player = &performer.player;
         player.body.geometry.as_ref()?;
         let menu = &self.preview.menu_preview_model;
