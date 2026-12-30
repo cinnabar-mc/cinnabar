@@ -286,6 +286,14 @@ paths = ["crates/render/src/chunk/transparent"]
 summary = "Coalesced sorted water draws have no matched encoding-time or target-GPU measurement."
 closes_when = "A matched scene records both."
 
+[[gap]]
+id = "rendering-water-sheet"
+kind = "unmeasured"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/render/src/chunk/water_sheet.rs", "crates/render/src/chunk/transparent/planar.rs"]
+summary = "Drawing a uniform ocean section as one sheet has no target-GPU measurement or matched retail view."
+closes_when = "A matched ocean scene shows the saving and retail's pixels."
+
 # Far-from-spawn drawing and debug shapes
 [[gap]]
 id = "rendering-far-from-spawn"
