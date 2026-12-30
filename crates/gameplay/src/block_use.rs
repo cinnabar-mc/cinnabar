@@ -603,15 +603,19 @@ impl BlockUseRuntime {
         self.held_pose_suppressed = true;
     }
 
-    /// Retires the previous hold's pose suppression without changing item-use admission.
-    pub fn forget_held_pose_suppression(&mut self) {
+    /// A new press expired unsent: its hold keeps neither the previous pose suppression nor an
+    /// idle off hand. A consumed press still skips item use.
+    pub fn expire_press(&mut self) {
         self.held_pose_suppressed = false;
+        if !self.press_consumed() {
+            self.press_result = PressResult::Nothing;
+        }
     }
 
     /// A new press edge starts without the previous press's resolution.
     pub fn forget_press_resolution(&mut self) {
         self.press_result = PressResult::Nothing;
-        self.forget_held_pose_suppression();
+        self.held_pose_suppressed = false;
     }
 
     /// Records an attempt. As in vanilla, a failed repeat keeps its schedule, so it
