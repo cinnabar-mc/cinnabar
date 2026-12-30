@@ -10,7 +10,7 @@ fn fixed_labels() -> Vec<serde_json::Value> {
     (0..FIXED_LABELS)
         .map(|index| {
             json!({format!("fixed_{index}"): {
-                "type":"label", "size":[12,12], "text":"200"
+                "type":"label", "size":[40,12], "text":"200"
             }})
         })
         .collect()
