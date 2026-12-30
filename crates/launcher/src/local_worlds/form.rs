@@ -11,7 +11,10 @@ pub const MAX_SEED_CHARS: usize = 32;
 const DEFAULT_WORLD_NAME: &str = "My World";
 
 /// Servers offered when creating a world, in display order.
+#[cfg(not(target_os = "android"))]
 pub const CREATE_BACKENDS: [Backend; 2] = [Backend::Bds, Backend::Unastar];
+#[cfg(target_os = "android")]
+pub const CREATE_BACKENDS: [Backend; 1] = [Backend::Bds];
 
 /// Editable settings of the create-world screen.
 #[derive(Clone, Debug, Eq, PartialEq)]
