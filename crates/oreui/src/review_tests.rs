@@ -91,7 +91,8 @@ fn touch_hosts_keep_picker_actions_for_resources_mods_skins_and_worlds() {
 
 #[test]
 fn review_friend_list_registers_its_full_scroll_extent() {
-    let view = friends_view();
+    let mut view = friends_view();
+    view.auth_state = launcher::menu::auth::AuthState::Authenticated;
     let (scrolls, _, _) = paint(HashMap::new(), |c| {
         friends::draw(c, &view, [1280.0, 720.0]).unwrap()
     });

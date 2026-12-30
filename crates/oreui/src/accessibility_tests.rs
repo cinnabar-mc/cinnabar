@@ -37,6 +37,7 @@ fn extra_large_friends_keeps_close_and_scrolled_friends_reachable_in_small_windo
             for enabled in [0, 1] {
                 let mut view = MenuView::new(true, "Fixture".into());
                 view.screen = MenuScreen::Friends;
+                view.auth_state = launcher::menu::auth::AuthState::Authenticated;
                 view.hosting = true;
                 view.friends = (0..32)
                     .map(|index| launcher::menu::MenuFriendCard {

@@ -694,18 +694,16 @@ impl MenuRuntime {
                 }
             }
             MenuAction::JoinSocialFriend(xuid) => {
+                let address = self
+                    .social_friend_worlds("")
+                    .find(|(listed, _)| *listed == xuid)
+                    .map(|(_, friend)| {
+                        format!("{}{}", launcher::menu::FRIEND_ADDRESS_PREFIX, friend.xuid)
+                    });
                 if self.nav.screen == MenuScreen::Friends
-                    && let Some(friend) = self
-                        .catalog
-                        .friends
-                        .iter()
-                        .find(|friend| friend.social_xuid() == Some(xuid))
+                    && let Some(address) = address
                 {
-                    self.request_connect(format!(
-                        "{}{}",
-                        launcher::menu::FRIEND_ADDRESS_PREFIX,
-                        friend.xuid
-                    ));
+                    self.request_connect(address);
                 }
             }
             MenuAction::AddName

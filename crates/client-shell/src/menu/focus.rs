@@ -841,11 +841,8 @@ impl MenuRuntime {
                 }
                 actions.push(MenuAction::SearchFriends);
                 actions.extend(
-                    launcher::menu::view::matching_friend_worlds(
-                        &self.catalog.friends,
-                        self.text.friend_query.as_str(),
-                    )
-                    .map(|(xuid, _)| MenuAction::JoinSocialFriend(xuid)),
+                    self.social_friend_worlds(self.text.friend_query.as_str())
+                        .map(|(xuid, _)| MenuAction::JoinSocialFriend(xuid)),
                 );
                 actions
             }

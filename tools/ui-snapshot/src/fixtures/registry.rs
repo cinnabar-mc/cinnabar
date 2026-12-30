@@ -28,6 +28,7 @@ pub(super) const STATES: &[State] = &[
         fixture: || {
             let mut view = launcher::menu::MenuView::new(true, "Player".into());
             view.screen = launcher::menu::MenuScreen::Friends;
+            view.auth_state = launcher::menu::auth::AuthState::Authenticated;
             view.over_world = true;
             view.hosting = true;
             view.friends = vec![launcher::menu::MenuFriendCard {
