@@ -8242,6 +8242,7 @@ dependencies = [
 name = "rich-presence"
 version = "0.4.6"
 dependencies = [
+ "bridge",
  "crossbeam-channel",
  "discord-presence",
  "launcher",

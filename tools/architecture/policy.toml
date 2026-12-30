@@ -1144,7 +1144,7 @@ forbidden_modules = ["bevy", "wgpu"]
 [[crates]]
 name = "rich-presence"
 path = "crates/rich-presence"
-allowed_dependencies = ["launcher"]
+allowed_dependencies = ["bridge", "launcher"]
 
 # Coordinate-derived block component data stays independent of palette and render state.
 [[crates]]

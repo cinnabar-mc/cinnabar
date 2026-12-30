@@ -86,8 +86,6 @@ pub struct Badge {
 /// Discord rejects longer image keys and URLs.
 const MAX_IMAGE_BYTES: usize = 256;
 
-pub const MINECRAFT_VERSION: &str = "Minecraft 26.52";
-
 /// Classic Minecraft 3D grass block icon for unknown servers and singleplayer worlds.
 pub const GRASS_BLOCK_ICON_URL: &str = "https://minecraft.wiki/images/Invicon_Grass_Block.png";
 
