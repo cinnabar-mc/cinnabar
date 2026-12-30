@@ -311,12 +311,19 @@ fn focusing_a_friend_below_the_fold_scrolls_their_row_into_view() {
         let areas = screen.take_paint().unwrap().scrolls;
         let list = areas.iter().find(|area| area.key == "friends_list");
         let list = list.unwrap();
-        (list.offset, label(&frame.nodes, list.viewport))
+        // Scrolled rows are placed relative to their viewport.
+        let point = |x, y| ui::UiPoint::new(x, y).unwrap();
+        let shown = point(list.viewport.width(), list.viewport.height());
+        let shown = ui::UiRect::new(point(0.0, 0.0), shown).unwrap();
+        (list.offset, label(&frame.nodes, shown))
     };
     view.focused_action = Some(MenuAction::SearchFriends);
     let (offset, text) = painted(&view);
     assert_eq!(offset, 0.0);
-    assert!(!text.contains("Player49"), "{text}");
+    assert!(
+        text.contains("PlayerOne") && !text.contains("Player49"),
+        "{text}"
+    );
     view.focused_action = Some(MenuAction::SocialFriend(49));
     let (offset, text) = painted(&view);
     assert!(offset > 0.0);
