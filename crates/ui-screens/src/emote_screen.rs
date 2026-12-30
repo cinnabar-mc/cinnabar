@@ -1,8 +1,10 @@
 //! Native wheel and native equip-slot popup, backed by the original local catalog.
+mod layout;
+
 use std::{collections::HashMap, sync::Arc};
 
 use cosmetics::emotes::Item;
-use json_ui::{DataSource, HitKind, InputMode, Scalar, ViewState};
+use json_ui::{DataSource, HitKind, InputMode, Scalar, SelectionWheelMeta, ViewState};
 use launcher::menu::settings_options::{EMOTE_SLOT_COUNT, SettingsOptions, key_name};
 use semantic_input::PhysicalControl;
 use ui::{FONT_DESIGN_PIXEL_TEXELS, IconRef, UiPoint};
@@ -15,8 +17,22 @@ use ui_engine::frame::EngineFrame;
 
 use crate::regions::window_rect;
 
+pub use layout::install;
+
 pub const EMOTE_SCREEN: &str = "persona_emote.emote_wheel_screen";
 pub const EMOTE_EQUIP_POPUP: &str = "persona_popups.popup_dialog__emote_equip_slot_editor";
+
+/// Each slot's column and row in the wheel's three-by-three grid, whose centre is empty.
+pub const SLOT_CELLS: [[usize; 2]; EMOTE_SLOT_COUNT] = [
+    [1, 0],
+    [2, 1],
+    [1, 2],
+    [0, 1],
+    [2, 0],
+    [2, 2],
+    [0, 2],
+    [0, 0],
+];
 
 /// The texture name the slice at `slot` binds, which resolves to that slice's own preview.
 fn preview_texture(slot: usize) -> String {
@@ -30,10 +46,39 @@ pub enum EmoteHit {
     Close,
 }
 
+/// How the wheel on screen arranges the slots it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WheelLayout {
+    /// Every slot, in the tiles of [`SLOT_CELLS`].
+    #[default]
+    Tiles,
+    /// A server pack's own wheel: this many slices, clockwise from the top.
+    Slices(usize),
+}
+
+impl WheelLayout {
+    fn of(wheel: &SelectionWheelMeta) -> Self {
+        if layout::is_tiled(wheel) {
+            Self::Tiles
+        } else {
+            Self::Slices(wheel.slice_count.clamp(1, EMOTE_SLOT_COUNT))
+        }
+    }
+
+    /// How many slots the wheel shows, counted from the first.
+    pub fn slot_count(self) -> usize {
+        match self {
+            Self::Tiles => EMOTE_SLOT_COUNT,
+            Self::Slices(count) => count,
+        }
+    }
+}
+
 /// The wheel's cached layout, last frame, pointer and input device.
 #[derive(Default)]
 pub struct EmoteScreen {
     screen: CachedScreen,
+    wheel: WheelLayout,
     frame: Option<EngineFrame>,
     pointer: Option<UiPoint>,
     input_mode: InputMode,
@@ -112,6 +157,7 @@ impl EmoteScreen {
         };
         let instructions = instructions(
             self.input_mode,
+            self.wheel.slot_count(),
             input.catalog_page,
             input.equipping,
             input.settings,
@@ -147,6 +193,14 @@ impl EmoteScreen {
                 &view,
             )
         })?;
+        if let Some(wheel) = self.frame.as_ref().and_then(|frame| {
+            frame
+                .hits
+                .iter()
+                .find_map(|hit| hit.widget.selection_wheel.as_ref())
+        }) {
+            self.wheel = WheelLayout::of(wheel);
+        }
         Ok(())
     }
 
@@ -164,12 +218,12 @@ impl EmoteScreen {
                     f64::from((point.x() - frame.origin[0]) / frame.scale),
                     f64::from((point.y() - frame.origin[1]) / frame.scale),
                 ];
-                return wheel
-                    .slice_at_rect(
-                        [region.rect.x, region.rect.y, region.rect.w, region.rect.h],
-                        point,
-                    )
-                    .map(EmoteHit::Slot);
+                let rect = [region.rect.x, region.rect.y, region.rect.w, region.rect.h];
+                return match WheelLayout::of(wheel) {
+                    WheelLayout::Tiles => slot_at(rect, point),
+                    WheelLayout::Slices(_) => wheel.slice_at_rect(rect, point),
+                }
+                .map(EmoteHit::Slot);
             }
             match region.pressed.as_deref() {
                 Some("button.dressing_room") => return Some(EmoteHit::ChangeEmotes),
@@ -195,6 +249,11 @@ impl EmoteScreen {
         self.input_mode = mode;
     }
 
+    /// The layout of the wheel last painted.
+    pub fn wheel_layout(&self) -> WheelLayout {
+        self.wheel
+    }
+
     pub fn frame(&self) -> Option<&EngineFrame> {
         self.frame.as_ref()
     }
@@ -203,11 +262,27 @@ impl EmoteScreen {
         self.frame = None;
         self.pointer = None;
     }
+
+    /// Forgets the last wheel's layout, which a new pack may have replaced.
+    pub fn pack_changed(&mut self) {
+        self.wheel = WheelLayout::default();
+    }
+}
+
+/// The slot whose square tile covers `point` in the wheel at `[x, y, width, height]`.
+fn slot_at([x, y, width, height]: [f64; 4], point: [f64; 2]) -> Option<usize> {
+    let cell = |offset: f64, side: f64| {
+        let cell = (offset / side * 3.0).floor();
+        (0.0..3.0).contains(&cell).then_some(cell as usize)
+    };
+    let cell = [cell(point[0] - x, width)?, cell(point[1] - y, height)?];
+    SLOT_CELLS.iter().position(|slot| *slot == cell)
 }
 
 /// Names the controls available in the current wheel stage and input device.
 pub fn instructions(
     mode: InputMode,
+    slot_count: usize,
     page: Option<(usize, usize)>,
     equipping: bool,
     settings: &SettingsOptions,
@@ -223,7 +298,7 @@ pub fn instructions(
         "Choose a wheel slot".to_owned()
     } else {
         match mode {
-            InputMode::Mouse => "1–4: play. C: catalog",
+            InputMode::Mouse => return format!("1–{slot_count}: play. C: catalog"),
             InputMode::Gamepad => {
                 let button = |code| {
                     key_name(settings.swap_gamepad_control(PhysicalControl::GamepadButton(code)))
@@ -253,6 +328,7 @@ fn emote_data(
             input_mode == InputMode::Gamepad,
         ),
         ("#dressing_room_button_visible", !state.equipping),
+        ("#slot_keys_visible", input_mode == InputMode::Mouse),
     ] {
         data.set_global(name, Scalar::Bool(value));
     }
@@ -336,7 +412,7 @@ mod tests {
             settings.set(SettingId::SwapGamepadAbButtons.index(), i32::from(swap_ab));
             settings.set(SettingId::SwapGamepadXyButtons.index(), i32::from(swap_xy));
             assert_eq!(
-                instructions(InputMode::Gamepad, None, false, &settings),
+                instructions(InputMode::Gamepad, EMOTE_SLOT_COUNT, None, false, &settings),
                 format!("D-pad/{accept}: play. {catalog}: catalog"),
                 "swap_ab={swap_ab}, swap_xy={swap_xy}"
             );
@@ -351,7 +427,7 @@ mod tests {
                 settings.set(SettingId::SwapGamepadAbButtons.index(), swap_ab);
                 settings.set(SettingId::SwapGamepadXyButtons.index(), swap_xy);
                 for (mode, page, equipping, expected) in [
-                    (InputMode::Mouse, None, false, "1–4: play. C: catalog"),
+                    (InputMode::Mouse, None, false, "1–8: play. C: catalog"),
                     (
                         InputMode::Touch,
                         None,
@@ -378,9 +454,37 @@ mod tests {
                     ),
                     (InputMode::Gamepad, None, true, "Choose a wheel slot"),
                 ] {
-                    assert_eq!(instructions(mode, page, equipping, &settings), expected);
+                    assert_eq!(
+                        instructions(mode, EMOTE_SLOT_COUNT, page, equipping, &settings),
+                        expected
+                    );
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_tile_around_the_empty_centre_is_one_slot() {
+        let wheel = [100.0, 50.0, 300.0, 300.0];
+        let mut hit = Vec::new();
+        for row in 0..3 {
+            for column in 0..3 {
+                // Points near a tile's corners belong to it as much as its middle does.
+                let slots = [[1.0, 1.0], [50.0, 50.0], [99.0, 99.0]].map(|[x, y]| {
+                    let point = [
+                        wheel[0] + f64::from(column) * 100.0 + x,
+                        wheel[1] + f64::from(row) * 100.0 + y,
+                    ];
+                    slot_at(wheel, point)
+                });
+                assert!(slots.iter().all(|slot| *slot == slots[0]));
+                hit.push(slots[0]);
+            }
+        }
+        let slots =
+            [7, 0, 4, 3, 8, 1, 6, 2, 5].map(|slot| (slot < EMOTE_SLOT_COUNT).then_some(slot));
+        assert_eq!(hit, slots);
+        assert_eq!(slot_at(wheel, [99.0, 200.0]), None);
+        assert_eq!(slot_at(wheel, [250.0, 351.0]), None);
     }
 }

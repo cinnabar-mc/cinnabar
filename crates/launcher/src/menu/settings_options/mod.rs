@@ -110,7 +110,9 @@ pub struct SettingsOptions {
     /// None means no macro command has been stored yet.
     command_macros: Option<[Option<String>; COMMAND_MACRO_COUNT]>,
     /// None means the original custom catalog supplies first-run defaults.
-    emote_slots: Option<[Option<String>; EMOTE_SLOT_COUNT]>,
+    emote_slots: Option<[Option<String>; emotes::VANILLA_EMOTE_SLOTS]>,
+    /// Stored apart because older clients accept only four `emote_slots`.
+    corner_emote_slots: [Option<String>; emotes::CORNER_EMOTE_SLOTS],
     server_list: super::server_list::ServerListPreferences,
     touch_layout: touch_layout::TouchLayout,
     touch_profiles: touch_layout::TouchProfiles,
@@ -135,6 +137,7 @@ impl Default for SettingsOptions {
             language: None,
             command_macros: None,
             emote_slots: None,
+            corner_emote_slots: Default::default(),
             server_list: super::server_list::ServerListPreferences::default(),
             touch_layout: Default::default(),
             touch_profiles: Default::default(),

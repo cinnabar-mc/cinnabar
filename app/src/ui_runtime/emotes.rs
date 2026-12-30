@@ -114,11 +114,16 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
         input.observed.pointer = None;
     }
     if let Some(menu) = input.menu.as_deref() {
-        let preferences = menu.settings_snapshot().0.emote_slots().cloned();
+        let settings = menu.settings_snapshot().0;
+        let preferences = settings.emote_slots();
         let generation = cosmetics::emotes::Item::generation();
-        if input.observed.preferences.as_ref() != Some(&preferences)
-            || input.observed.catalog_generation != generation
-        {
+        let observed = input.observed.preferences.as_ref().map(|preferences| {
+            preferences
+                .as_ref()
+                .map(|slots| slots.each_ref().map(Option::as_deref))
+        });
+        if observed != Some(preferences) || input.observed.catalog_generation != generation {
+            let preferences = preferences.map(|slots| slots.map(|id| id.map(str::to_owned)));
             input.observed.catalog_generation = generation;
             input
                 .runtime
@@ -186,6 +191,14 @@ pub(crate) fn drive_emote_input(mut input: EmoteInput) {
         .0
         .cursor_position()
         .and_then(|position| UiPoint::new(position.x, position.y).ok());
+    if let Some(wheel) = input
+        .presentation
+        .as_deref()
+        .map(|presentation| presentation.emote_wheel_layout())
+        .filter(|wheel| *wheel != input.runtime.emotes().wheel_layout())
+    {
+        input.runtime.emotes_mut().set_wheel_layout(wheel);
+    }
     let keyboard: Vec<_> = input.keyboard.read().cloned().collect();
     chat_modifiers::capture_before_events(&mut input.observed.modifiers, &input.keys, &keyboard);
     let mouse_toggled = input.mouse.get_just_pressed().any(|button| {

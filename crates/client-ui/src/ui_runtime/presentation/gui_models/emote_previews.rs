@@ -22,7 +22,8 @@ pub(super) struct Performer {
 
 #[derive(Default)]
 pub(super) struct EmotePreviews {
-    pub(super) performers: [Performer; EMOTE_SLOT_COUNT],
+    /// Boxed, because together they would overflow the stack of the thread that builds them.
+    pub(super) performers: [Box<Performer>; EMOTE_SLOT_COUNT],
     captured: bool,
 }
 

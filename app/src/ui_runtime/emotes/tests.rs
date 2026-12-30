@@ -400,6 +400,21 @@ fn stationary_pointer_preserves_keyboard_selection_until_accept() {
 }
 
 #[test]
+fn keyboard_equips_and_plays_a_corner_slot() {
+    let _catalog = cosmetics::test_support::playback_catalog();
+    let mut h = Harness::new();
+    h.press(KeyCode::KeyB);
+    h.press(KeyCode::KeyC);
+    h.press(KeyCode::Digit1);
+    assert!(h.runtime().emotes().is_equipping());
+    h.press(KeyCode::Digit8);
+    assert!(h.runtime().emotes().slots()[7].is_some());
+    h.press(KeyCode::Digit8);
+    assert!(h.runtime().emotes().playback().is_some());
+    assert!(!h.runtime().emotes().is_open());
+}
+
+#[test]
 fn native_controller_binding_opens_without_selecting_the_opening_direction() {
     let _catalog = cosmetics::test_support::playback_catalog();
     let mut h = Harness::new();

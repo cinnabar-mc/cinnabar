@@ -1,5 +1,11 @@
 use super::*;
 
+/// Preferences that equip `ids` from the top slot on.
+fn preferences<const N: usize>(ids: [Option<&str>; N]) -> [Option<String>; EMOTE_SLOT_COUNT] {
+    let mut ids = ids.into_iter();
+    std::array::from_fn(|_| ids.next().flatten().map(str::to_owned))
+}
+
 #[test]
 fn change_emotes_lists_owned_catalog_clips_and_equips_the_chosen_entry() {
     let _catalog = cosmetics::test_support::catalog_lock();
@@ -18,11 +24,11 @@ fn change_emotes_lists_owned_catalog_clips_and_equips_the_chosen_entry() {
         .unwrap();
     state.activate_slot(index, 0);
     assert!(state.is_equipping());
-    state.activate_slot(3, 0);
+    state.activate_slot(7, 0);
     let saved = state.take_preferences().unwrap();
-    assert_eq!(saved[3].as_deref(), Some(free.descriptor().id.as_str()));
+    assert_eq!(saved[7].as_deref(), Some(free.descriptor().id.as_str()));
     state.open();
-    assert_eq!(state.activate_slot(3, 250), Some(free));
+    assert_eq!(state.activate_slot(7, 250), Some(free));
     assert_eq!(state.playback().unwrap().elapsed(750), 0.5);
 }
 
@@ -69,12 +75,7 @@ fn change_emotes_moves_a_piece_instead_of_equipping_duplicates_and_persists() {
 fn preferences_reject_missing_catalog_entries_and_duplicate_pieces() {
     let _catalog = cosmetics::test_support::playback_catalog();
     let id = cosmetics::test_support::playback_emote().id().to_owned();
-    let saved = [
-        Some(id.clone()),
-        Some("missing:fixture".into()),
-        Some(id),
-        None,
-    ];
+    let saved = preferences([Some(&id), Some("missing:fixture"), Some(&id)]);
     let mut state = EmoteState::default();
     state.apply_preferences(Some(&saved));
     assert!(state.slots()[0].is_some());
@@ -92,8 +93,18 @@ fn preferences_reject_missing_catalog_entries_and_duplicate_pieces() {
 fn native_navigation_cancel_and_session_reset_preserve_equipped_preferences() {
     let _catalog = cosmetics::test_support::playback_catalog();
     let mut state = EmoteState::default();
-    state.open();
     for (action, slot) in [([0, -1], 0), ([1, 0], 1), ([0, 1], 2), ([-1, 0], 3)] {
+        state.open();
+        state.handle_action(UiAction::Navigate(action), 0);
+        assert_eq!(state.selected_slot(), Some(slot));
+    }
+    for (action, slot) in [
+        ([0, -1], 7),
+        ([1, 0], 0),
+        ([0, 1], 2),
+        ([1, 0], 5),
+        ([1, 0], 5),
+    ] {
         state.handle_action(UiAction::Navigate(action), 0);
         assert_eq!(state.selected_slot(), Some(slot));
     }
@@ -130,7 +141,7 @@ fn restarting_at_the_same_clock_value_has_a_new_broadcast_identity() {
 #[test]
 fn catalog_pages_cover_owned_clips_and_retire_removed_choices_and_playback() {
     let _catalog = cosmetics::test_support::catalog_lock();
-    let clips: Vec<_> = (0..9)
+    let clips: Vec<_> = (0..EMOTE_SLOT_COUNT + 1)
         .map(|index| {
             cosmetics::test_support::emote(&format!("fixture:page_{index}"), "Page fixture", true)
         })
@@ -179,7 +190,8 @@ fn fresh_defaults_follow_the_owned_catalog_and_refresh_without_fabricating_emote
     let paid = cosmetics::test_support::emote("fixture:default_unowned", "Unowned", false);
     cosmetics::emotes::activate(&[paid, free]);
     state.apply_preferences(None);
-    assert_eq!(state.slots(), &[Some(free), None, None, None]);
+    assert_eq!(state.slots()[0], Some(free));
+    assert!(state.slots()[1..].iter().all(Option::is_none));
     assert_eq!(EmoteState::default().slots(), state.slots());
     state.open();
     state.activate_slot(0, 0);
@@ -190,4 +202,59 @@ fn fresh_defaults_follow_the_owned_catalog_and_refresh_without_fabricating_emote
     state.open();
     state.change_emotes();
     assert!(state.display_slots().iter().all(Option::is_none));
+}
+
+#[test]
+fn a_four_slot_wheel_never_reaches_the_slots_it_hides() {
+    let _catalog = cosmetics::test_support::catalog_lock();
+    let clips: Vec<_> = (0..EMOTE_SLOT_COUNT)
+        .map(|index| {
+            cosmetics::test_support::emote(&format!("fixture:wheel_{index}"), "Clip", true)
+        })
+        .collect();
+    cosmetics::emotes::activate(&clips);
+    let mut state = EmoteState::default();
+    state.open();
+    state.hover_slot(Some(6));
+    state.set_wheel_layout(WheelLayout::Slices(4));
+    assert_eq!(state.selected_slot(), None);
+    let clockwise = [([0, -1], 0), ([1, 0], 1), ([0, 1], 2), ([-1, 0], 3)];
+    let straight_across = [([1, 0], 1), ([0, -1], 0), ([0, 1], 2), ([-1, 0], 3)];
+    for (step, slot) in clockwise.into_iter().chain(straight_across) {
+        state.handle_action(UiAction::Navigate(step), 0);
+        assert_eq!(state.selected_slot(), Some(slot));
+    }
+    assert_eq!(state.activate_slot(4, 0), None);
+    assert!(state.is_open() && state.playback().is_none());
+    state.change_emotes();
+    assert_eq!(state.catalog_page(), Some((0, 2)));
+    state.next_catalog_page();
+    assert_eq!(
+        state.display_slots()[..4],
+        clips[4..].iter().copied().map(Some).collect::<Vec<_>>()
+    );
+    assert!(state.display_slots()[4..].iter().all(Option::is_none));
+    state.set_wheel_layout(WheelLayout::Tiles);
+    state.open();
+    assert_eq!(state.activate_slot(4, 0), Some(clips[4]));
+}
+
+#[test]
+fn directions_reach_every_slice_of_a_server_packs_wheel() {
+    for count in 1..=EMOTE_SLOT_COUNT {
+        let wheel = WheelLayout::Slices(count);
+        let mut reached = vec![next_slot(wheel, None, [0, -1])];
+        let mut next = 0;
+        while let Some(from) = reached.get(next).copied() {
+            next += 1;
+            for step in [[0, -1], [1, 0], [0, 1], [-1, 0]] {
+                let slot = next_slot(wheel, Some(from), step);
+                if !reached.contains(&slot) {
+                    reached.push(slot);
+                }
+            }
+        }
+        reached.sort_unstable();
+        assert_eq!(reached, (0..count).collect::<Vec<_>>());
+    }
 }

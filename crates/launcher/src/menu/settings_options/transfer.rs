@@ -79,6 +79,7 @@ impl SettingsOptions {
             language: _,
             command_macros: _,
             emote_slots: _,
+            corner_emote_slots: _,
             server_list: _,
             touch_layout: _,
             touch_profiles: _,

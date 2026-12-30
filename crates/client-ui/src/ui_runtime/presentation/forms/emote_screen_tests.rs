@@ -4,7 +4,7 @@ use json_ui::InputMode;
 use launcher::menu::settings_options::EMOTE_SLOT_COUNT;
 use ui::{UiNode, UiPoint};
 use ui_engine::text_metrics::TextMetrics;
-use ui_screens::emote_screen::EmoteHit;
+use ui_screens::emote_screen::{EmoteHit, SLOT_CELLS, WheelLayout};
 
 use crate::ui_runtime::UiRuntime;
 use crate::ui_runtime::presentation::UiPresentationRuntime;
@@ -20,7 +20,7 @@ fn draw(presentation: &mut UiPresentationRuntime, runtime: &UiRuntime) -> Vec<Ui
 }
 
 #[test]
-fn native_wheel_and_equip_popup_render_four_hit_slices_and_unique_catalog_label() {
+fn wheel_and_equip_popup_render_every_slot_and_unique_catalog_label() {
     let _catalog = cosmetics::test_support::catalog_lock();
     let clip = cosmetics::test_support::emote("fixture:picker", "Bend", true);
     cosmetics::emotes::activate(&[clip]);
@@ -48,13 +48,12 @@ fn native_wheel_and_equip_popup_render_four_hit_slices_and_unique_catalog_label(
             EMOTE_SLOT_COUNT
         );
         let center = [hit.rect.x + hit.rect.w / 2.0, hit.rect.y + hit.rect.h / 2.0];
+        assert_eq!(presentation.emote_wheel_layout(), WheelLayout::Tiles);
         let radius = hit.rect.w.min(hit.rect.h) * 0.35;
         let origin = frame.origin;
         let scale = frame.scale;
-        for (slot, delta) in [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]]
-            .into_iter()
-            .enumerate()
-        {
+        for (slot, delta) in SLOT_CELLS.into_iter().enumerate() {
+            let delta = delta.map(|cell| cell as f64 - 1.0);
             let point = UiPoint::new(
                 origin[0] + (center[0] + delta[0] * radius) as f32 * scale,
                 origin[1] + (center[1] + delta[1] * radius) as f32 * scale,
@@ -63,7 +62,7 @@ fn native_wheel_and_equip_popup_render_four_hit_slices_and_unique_catalog_label(
             assert_eq!(
                 presentation.hit_test_emote(point),
                 Some(EmoteHit::Slot(slot)),
-                "native cardinal slice {slot}, equip={equip}"
+                "slot {slot}, equip={equip}"
             );
         }
         let center = UiPoint::new(
@@ -74,7 +73,7 @@ fn native_wheel_and_equip_popup_render_four_hit_slices_and_unique_catalog_label(
         assert_eq!(
             presentation.hit_test_emote(center),
             None,
-            "native inner dead zone"
+            "the empty centre"
         );
         let catalog_label = clip.label();
         assert!(
@@ -136,7 +135,7 @@ fn occupied_slices_bind_their_own_preview_without_fabricating_empty_slot_icons()
             })
             .count()
     });
-    assert_eq!(painted, [1, 1, 0, 0]);
+    assert_eq!(painted, [1, 1, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -146,12 +145,9 @@ fn catalog_wheel_names_owned_clips_from_saved_preferences() {
         return;
     };
     let mut runtime = super::super::pack_harness::menu_runtime();
-    runtime.emotes_mut().apply_preferences(Some(&[
-        Some(cosmetics::test_support::playback_emote().id().to_owned()),
-        None,
-        None,
-        None,
-    ]));
+    let mut equipped = [const { None }; EMOTE_SLOT_COUNT];
+    equipped[0] = Some(cosmetics::test_support::playback_emote().id().to_owned());
+    runtime.emotes_mut().apply_preferences(Some(&equipped));
     runtime.emotes_mut().open();
     runtime.emotes_mut().change_emotes();
     let nodes = draw(&mut presentation, &runtime);
@@ -170,9 +166,20 @@ fn native_wheel_instruction_controls_follow_the_last_active_device() {
     let mut runtime = super::super::pack_harness::menu_runtime();
     runtime.emotes_mut().open();
     let settings = launcher::menu::settings_options::SettingsOptions::default();
-    let keyboard = ui_screens::emote_screen::instructions(InputMode::Mouse, None, false, &settings);
-    let gamepad =
-        ui_screens::emote_screen::instructions(InputMode::Gamepad, None, false, &settings);
+    let keyboard = ui_screens::emote_screen::instructions(
+        InputMode::Mouse,
+        EMOTE_SLOT_COUNT,
+        None,
+        false,
+        &settings,
+    );
+    let gamepad = ui_screens::emote_screen::instructions(
+        InputMode::Gamepad,
+        EMOTE_SLOT_COUNT,
+        None,
+        false,
+        &settings,
+    );
     assert_ne!(keyboard, gamepad);
     presentation.set_emote_input_mode(InputMode::Mouse);
     let mouse_nodes = draw(&mut presentation, &runtime);
@@ -253,4 +260,60 @@ fn catalog_button_is_clickable_without_the_marketplace() {
         presentation.hit_test_emote(point),
         Some(EmoteHit::ChangeEmotes)
     );
+}
+
+/// A server pack's own wheel keeps its slices, even as many as Cinnabar's has slots.
+#[test]
+fn a_server_packs_own_wheel_keeps_its_slices() {
+    let _catalog = cosmetics::test_support::catalog_lock();
+    for slices in [4, EMOTE_SLOT_COUNT] {
+        let Some(mut presentation) = super::super::pack_harness::engine_presentation() else {
+            return;
+        };
+        let states: Vec<_> = std::iter::once("default_state".to_owned())
+            .chain((0..slices).map(|slice| format!("emote_slot_{slice}")))
+            .map(|name| serde_json::json!({ "control_name": name }))
+            .collect();
+        let layout = serde_json::json!({
+            "namespace": "persona_common",
+            "emote_selection_wheel": { "$slice_count": slices, "state_controls": states },
+        });
+        let dir = super::super::pack_harness::scratch_dir("emote-wheel-pack");
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::write(dir.join("ui/persona_common.json"), layout.to_string()).unwrap();
+        presentation.set_server_ui_pack(&super::super::pack_harness::dir_pack([&dir]));
+        std::fs::remove_dir_all(dir).unwrap();
+        let mut runtime = super::super::pack_harness::menu_runtime();
+        runtime.emotes_mut().open();
+        draw(&mut presentation, &runtime);
+        assert_eq!(
+            presentation.emote_wheel_layout(),
+            WheelLayout::Slices(slices)
+        );
+        // Halfway between up and right, near the rim: a corner tile of Cinnabar's own wheel.
+        let frame = presentation.emote_frame().unwrap();
+        let wheel = frame
+            .hits
+            .iter()
+            .find(|hit| hit.widget.selection_wheel.is_some())
+            .unwrap();
+        let point = UiPoint::new(
+            frame.origin[0] + (wheel.rect.x + wheel.rect.w * 0.78) as f32 * frame.scale,
+            frame.origin[1] + (wheel.rect.y + wheel.rect.h * 0.2) as f32 * frame.scale,
+        )
+        .unwrap();
+        let expected = if slices == 4 { 0 } else { 1 };
+        assert_eq!(
+            presentation.hit_test_emote(point),
+            Some(EmoteHit::Slot(expected)),
+            "{slices} slices"
+        );
+        presentation.close_emote_screen();
+        presentation.set_server_ui_pack(&Default::default());
+        assert_eq!(
+            presentation.emote_wheel_layout(),
+            WheelLayout::Tiles,
+            "the old pack's wheel no longer limits the slots"
+        );
+    }
 }
