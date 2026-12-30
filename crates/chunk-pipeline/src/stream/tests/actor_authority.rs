@@ -894,10 +894,9 @@ fn remote_projectile_motion_replaces_the_retained_velocity() {
             }),
         )
         .unwrap();
-    assert_eq!(
-        stream.authority().actor(77).unwrap().velocity,
-        [0.5, 0.2, -0.75]
-    );
+    let actor = stream.authority().actor(77).unwrap();
+    assert_eq!(actor.velocity, [10.0, 4.0, -15.0]);
+    assert_eq!(actor.native_velocity(), [0.5, 0.2, -0.75]);
     assert!(stream.take_committed_controls().is_empty());
 }
 
