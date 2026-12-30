@@ -259,8 +259,11 @@ fn produce_use(
         movement.interaction_authority_identity(),
         movement.completed_tick(),
         &context.effects,
-        crate::melee::selected_attack_timing(&player_runtime, &context.client_world)
-            .and_then(|timing| timing.swing_duration_ticks),
+        crate::melee::history_swing_duration(
+            &context.effects,
+            &player_runtime,
+            &context.client_world,
+        ),
     );
 
     let use_phase = context.input.phase(Action::Use);
@@ -284,26 +287,34 @@ fn produce_use(
         // the pulse.
         runtime.mark_pulse();
     }
-    // Accepted uses may end while new starts wait for the ordered cursor.
-    let waiting = context
-        .ordered
-        .as_deref()
-        .is_some_and(|ordered| ordered.maintenance_pending(&context.input));
-    #[cfg(not(target_arch = "wasm32"))]
-    let waiting = waiting
-        || context
-            .deferred
+    // Only a release can run before the flush. Avoid computing its facing on quiet frames,
+    // but still cancel rejected inputs after the flush and finish accepted releases.
+    let releasing = runtime.is_releasing(held);
+    if !releasing {
+        if before_flush {
+            return;
+        }
+        // Accepted uses may end while new starts wait for the ordered cursor.
+        let waiting = context
+            .ordered
             .as_deref()
-            .is_some_and(crate::modding::inventory::DeferredSelection::pending);
-    if admitted && waiting && !runtime.is_releasing(held) {
-        return;
+            .is_some_and(|ordered| ordered.maintenance_pending(&context.input));
+        #[cfg(not(target_arch = "wasm32"))]
+        let waiting = waiting
+            || context
+                .deferred
+                .as_deref()
+                .is_some_and(crate::modding::inventory::DeferredSelection::pending);
+        if admitted && (!runtime.has_work(held) || waiting) {
+            return;
+        }
     }
     let aim_rotation =
         client_interaction::camera::aim_assist::action_rotation(&context.aim, &context.camera);
     let release_facing = runtime
         .riptide_release_facing()
         .unwrap_or_else(|| riptide::release_facing(aim_rotation, &view));
-    let assisted_release = release_facing.assisted && runtime.is_releasing(held);
+    let assisted_release = release_facing.assisted && releasing;
     if before_flush != assisted_release {
         return;
     }

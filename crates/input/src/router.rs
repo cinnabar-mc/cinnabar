@@ -4,6 +4,7 @@ use crate::button_events::{button_edges, discard_button_edges};
 use crate::identity::{InputAuthorityGeneration, InputSequence};
 
 mod admission;
+mod desktop_holds;
 mod ordered;
 mod quarantine;
 
@@ -47,6 +48,7 @@ pub struct SemanticInputRouter {
     settings: ControlSettings,
     /// [`ControlSettings::more_specific_chords`] of `settings`, rebuilt when they are replaced.
     more_specific: Box<[Box<[usize]>]>,
+    desktop: desktop_holds::DesktopBindings,
     context: InputContext,
     authority_generation: InputAuthorityGeneration,
     pending_authority: Option<InputAuthorityGeneration>,
@@ -75,6 +77,7 @@ impl Default for SemanticInputRouter {
         let settings = ControlSettings::default();
         Self {
             more_specific: settings.more_specific_chords(),
+            desktop: desktop_holds::DesktopBindings::new(&settings),
             settings,
             context: InputContext::Gameplay,
             authority_generation: InputAuthorityGeneration::INITIAL,
@@ -108,6 +111,7 @@ impl SemanticInputRouter {
         settings.validate(&touch_layout)?;
         Ok(Self {
             more_specific: settings.more_specific_chords(),
+            desktop: desktop_holds::DesktopBindings::new(&settings),
             settings,
             touch_layout,
             ..Self::default()
@@ -205,6 +209,7 @@ impl SemanticInputRouter {
     pub fn replace_bindings(&mut self, settings: ControlSettings) -> Result<(), BindingError> {
         settings.validate(&self.touch_layout)?;
         self.more_specific = settings.more_specific_chords();
+        self.desktop = desktop_holds::DesktopBindings::new(&settings);
         self.settings = settings;
         self.queue_held_releases(ReleaseReason::BindingChanged);
         Ok(())
@@ -608,6 +613,22 @@ impl SemanticInputRouter {
         input_mode: InputMode,
         previous: &DeviceFrame,
     ) -> Sample {
+        self.sample_bindings(
+            frame,
+            input_mode,
+            Some(previous),
+            0..self.settings.bindings().len(),
+        )
+    }
+
+    /// Projects binding strengths and, only when requested, transitions from the preceding state.
+    fn sample_bindings(
+        &self,
+        frame: &DeviceFrame,
+        input_mode: InputMode,
+        previous: Option<&DeviceFrame>,
+        indices: impl Iterator<Item = usize>,
+    ) -> Sample {
         #[cfg(test)]
         BINDING_PASSES.set(BINDING_PASSES.get() + 1);
         let axes = |frame: &DeviceFrame| {
@@ -618,13 +639,14 @@ impl SemanticInputRouter {
             }
         };
         let controller_axes = axes(frame);
-        let previous_controller_axes = axes(previous);
+        let previous_controller_axes = previous.map_or([0.0; CONTROLLER_AXES], axes);
         let mut strengths = [0.0_f32; Action::COUNT];
         let mut axis_strengths = [0.0_f32; Action::COUNT];
         let mut pressed = [false; Action::COUNT];
         let mut released = [false; Action::COUNT];
         let mut movement_buttons = MovementButtons::default();
-        for (index, binding) in self.settings.bindings().iter().enumerate() {
+        for index in indices {
+            let binding = &self.settings.bindings()[index];
             if binding.context != self.context
                 || !control_matches_mode(binding.chord.control, input_mode)
             {
@@ -645,6 +667,9 @@ impl SemanticInputRouter {
             {
                 movement_buttons.set(binding.action);
             }
+            let Some(previous) = previous else {
+                continue;
+            };
             let previous_strength = physical_strength(
                 binding.chord,
                 previous,

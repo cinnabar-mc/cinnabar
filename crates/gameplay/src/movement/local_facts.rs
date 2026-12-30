@@ -1,6 +1,7 @@
 //! Local ability, hunger and equipment facts that gate movement modes.
 
 use client_world::game_mode_capabilities::{FlightAuthority, ability_bit, resolved_layer};
+use inventory::inventory_ledger::InventoryTarget;
 use protocol::AbilitiesUpdate;
 use protocol_ids::Enchantment;
 
@@ -107,23 +108,41 @@ pub fn read(
     let Some(player) = player else {
         return LocalMovementFacts::default();
     };
-    let [_, chestplate, leggings, boots] = player.inventory.local_armor();
-    let chestplate_damage = player.inventory.local_armor_damage_corrections()[1];
-    let chestplate_traits = (player.inventory.item_facts())
-        .get(chestplate.network_id)
-        .traits;
-    let elytra_ready = !chestplate.is_empty()
-        && chestplate_traits.contains(assets::facts::ItemTraits::GLIDER)
-        && stream
-            .canonical_item_stack(&chestplate)
-            .is_some_and(|stack| elytra_flies(&stack, chestplate_traits, chestplate_damage));
-    let can_stand_on_snow = !boots.is_empty()
-        && player
+    let armor = |slot| {
+        player
             .inventory
-            .item_facts()
-            .get(boots.network_id)
-            .traits
-            .contains(assets::facts::ItemTraits::POWDER_SNOW_WALKER);
+            .ledger()
+            .target_stack(InventoryTarget::Armor(slot))
+    };
+    let boots = armor(3);
+    let elytra_ready = armor(1)
+        .filter(|item| !item.is_empty())
+        .is_some_and(|chestplate| {
+            let traits = player
+                .inventory
+                .item_facts()
+                .get(chestplate.network_id)
+                .traits;
+            traits.contains(assets::facts::ItemTraits::GLIDER)
+                && stream
+                    .canonical_item_stack(chestplate)
+                    .is_some_and(|stack| {
+                        elytra_flies(
+                            &stack,
+                            traits,
+                            player.inventory.local_armor_damage_corrections()[1],
+                        )
+                    })
+        });
+    let can_stand_on_snow = boots.is_some_and(|boots| {
+        !boots.is_empty()
+            && player
+                .inventory
+                .item_facts()
+                .get(boots.network_id)
+                .traits
+                .contains(assets::facts::ItemTraits::POWDER_SNOW_WALKER)
+    });
     let capabilities = player.facts.game_mode_capabilities();
     let can_fly = capabilities.is_some_and(|capabilities| capabilities.can_fly);
     let spectator = player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator);
@@ -131,15 +150,20 @@ pub fn read(
     let hunger_below_floor = player.facts.hunger().map(|hunger| {
         u32::from(hunger.current()) <= u32::from(SPRINT_HUNGER_FLOOR) * u32::from(hunger.scale())
     });
-    let boots_level = |id| protocol::item_enchantment_level(&boots.extra_data, id).unwrap_or(0);
+    let level = |item: Option<&protocol::NetworkItemStack>, enchantment: Enchantment| {
+        item.and_then(|item| {
+            protocol::item_enchantment_level(&item.extra_data, i16::from(enchantment.wire_value()))
+        })
+        .unwrap_or(0)
+    };
     // A mount the player got off on the client is left until the server's links change.
     let mount_unique_id = player
         .facts
         .mount_unique_id()
         .filter(|_| !stream.local_player_left_mount());
-    let ride = mount_unique_id.map(|unique| {
-        stream
-            .actor_by_unique_id(unique)
+    let mount = mount_unique_id.and_then(|unique| stream.actor_by_unique_id(unique));
+    let ride = mount_unique_id.map(|_| {
+        mount
             .map(|actor| super::RideKind::from_native_class(actor.entity_fact.native_class))
             .unwrap_or(super::RideKind::Other)
     });
@@ -160,26 +184,22 @@ pub fn read(
         push_towards_closest_space: player.facts.pushes_towards_closest_space(),
         ride,
         mount_unique_id,
-        mount_runtime_id: mount_unique_id
-            .and_then(|unique| stream.actor_by_unique_id(unique))
-            .map(|actor| actor.runtime_id),
+        mount_runtime_id: mount.map(|actor| actor.runtime_id),
         ride_seat: ride
-            .and(stream.local_rider_seat_pose())
+            .and_then(|_| stream.local_rider_seat_pose())
             .map(|(position, _)| position),
-        ride_seats: ride.and(stream.local_rider_seats()),
-        mount: mount_unique_id
-            .and_then(|unique| stream.actor_by_unique_id(unique))
-            .map(|mount| MountFacts {
-                position: mount.exit_origin(),
-                motion: mount.exit_motion(),
-                seat: stream.local_rider_exit_seat(),
-                rider_scale: stream
-                    .actor(stream.local_player_runtime_id())
-                    .map_or(1.0, |rider| {
-                        super::prediction_sync::box_scale(&rider.metadata)
-                    }),
-                server_owns_dismount: mount.server_owns_dismount(),
-            }),
+        ride_seats: ride.and_then(|_| stream.local_rider_seats()),
+        mount: mount.map(|mount| MountFacts {
+            position: mount.exit_origin(),
+            motion: mount.exit_motion(),
+            seat: stream.local_rider_exit_seat(),
+            rider_scale: stream
+                .actor(stream.local_player_runtime_id())
+                .map_or(1.0, |rider| {
+                    super::prediction_sync::box_scale(&rider.metadata)
+                }),
+            server_owns_dismount: mount.server_owns_dismount(),
+        }),
         vehicle: ride.and_then(|_| steered_vehicle(stream)),
         vehicle_controlled_locally: stream.local_vehicle_controlled(),
         jump_leaves_mount: ride.is_some() && stream.local_jump_leaves_mount(),
@@ -198,13 +218,9 @@ pub fn read(
         elytra_ready,
         instabuild: player.facts.instabuild().unwrap_or(false),
         can_stand_on_snow,
-        depth_strider: boots_level(i16::from(Enchantment::DepthStrider.wire_value())),
-        soul_speed: boots_level(i16::from(Enchantment::SoulSpeed.wire_value())),
-        swift_sneak: protocol::item_enchantment_level(
-            &leggings.extra_data,
-            i16::from(Enchantment::SwiftSneak.wire_value()),
-        )
-        .unwrap_or(0),
+        depth_strider: level(boots, Enchantment::DepthStrider),
+        soul_speed: level(boots, Enchantment::SoulSpeed),
+        swift_sneak: level(armor(2), Enchantment::SwiftSneak),
         swim_hunger_blocked: !can_fly && hunger_below_floor.unwrap_or(true),
         sprint_blocked: if ride.is_some() {
             !stream.local_rider_can_sprint()

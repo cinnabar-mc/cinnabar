@@ -709,6 +709,27 @@ fn a_press_between_ticks_gets_off_on_the_next_tick() {
     assert_eq!(rider.sent.len(), 1);
 }
 
+/// A cancelled request can leave a tick hold to release even after the rider is no longer linked.
+#[test]
+fn a_retired_dismount_releases_the_next_frames_ticks() {
+    let mut rider = Rider::new();
+    assert!(!rider.locals.needs_tick_decision());
+    rider.advance(boat_frame(false));
+    rider.advance(sneak_press(Duration::ZERO));
+    assert!(rider.locals.needs_tick_decision());
+    rider.locals.decide_frame_ticks(&rider.ticker);
+    assert!(rider.locals.holds_ticks());
+    let mut off = boat_frame(false);
+    off.facts = off.facts.off_mount();
+    rider
+        .locals
+        .observe_dismount(&off, rider.ticker.session_generation());
+    assert!(rider.locals.needs_tick_decision());
+    rider.locals.decide_frame_ticks(&rider.ticker);
+    assert!(!rider.locals.holds_ticks());
+    assert!(!rider.locals.needs_tick_decision());
+}
+
 /// A mount whose dismounts only the server performs keeps its rider until the server moves it.
 #[test]
 fn a_server_owned_dismount_waits_for_the_server() {

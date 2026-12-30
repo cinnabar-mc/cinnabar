@@ -142,9 +142,7 @@ fn local_swing_progress(
             movement.interaction_authority_identity(),
             movement.completed_tick(),
             effects,
-            player
-                .and_then(|player| crate::melee::selected_attack_timing(player, world))
-                .and_then(|timing| timing.swing_duration_ticks),
+            player.and_then(|player| crate::melee::history_swing_duration(effects, player, world)),
         );
     }
     swings.published_progress(movement.completed_tick());

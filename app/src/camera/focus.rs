@@ -34,7 +34,6 @@ pub(super) fn install(app: &mut App) {
     #[cfg(all(windows, not(test)))]
     {
         native::install(app);
-        native::install_pointer_paint(app);
         raw_mouse::install(app, native::WindowsRawMouse::default());
     }
     app.init_resource::<CursorFocus>()
