@@ -250,6 +250,28 @@ fn occupied_primary_moves_only_free_capacity_and_stamps_sparse_identities() {
     );
 }
 
+/// Identical stacks may share one server ID, and the request still tells them apart by slot.
+#[test]
+fn a_click_merges_stacks_sharing_a_server_id() {
+    let mut ledger = player_ledger(Some(apple_registry()), stack(6, 60, 2), stack(6, 60, 1));
+    assert_eq!(ledger.begin_click(0), Ok(-3));
+    let Some(StackRequestAction::Place {
+        amount: 1,
+        source,
+        destination,
+    }) = ledger.newest_action()
+    else {
+        panic!("expected one item placed");
+    };
+    assert_ne!(source.container, destination.container);
+    assert_eq!(
+        (source.stack_network_id, destination.stack_network_id),
+        (60, 60)
+    );
+    assert_eq!(ledger.displayed_stack(0).unwrap().count, 3);
+    assert!(ledger.cursor_stack().is_none());
+}
+
 #[test]
 fn explicit_occupied_counts_reject_zero_overflow_and_full_targets_atomically() {
     let mut place = player_ledger(Some(apple_registry()), stack(6, 60, 60), stack(6, 33, 33));

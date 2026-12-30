@@ -390,6 +390,20 @@ fn chest_return_merges_across_both_sections_before_using_empty_hotbar() {
     assert_eq!(ledger.displayed_stack(0).unwrap().count, 5);
 }
 
+/// Identical stacks may share one server ID. Taking one from a chest must still fill the stack the
+/// player holds, not a new slot.
+#[test]
+fn chest_return_merges_stacks_sharing_a_server_id() {
+    let mut ledger = chest(&[(4, stack(6, 100, 2))], stack(6, 100, 1));
+    ledger
+        .begin_quick_move(InventoryTarget::Storage(2))
+        .unwrap();
+    assert_eq!(placements(&ledger), [(1, 4)]);
+    assert_eq!(ledger.displayed_stack(4).unwrap().count, 3);
+    assert!(ledger.displayed_stack(0).is_none());
+    assert!(ledger.storage_stack(2).is_none());
+}
+
 /// Differently facing blocks of one item must fill the partial stack, not a new slot.
 #[test]
 fn chest_return_merges_blocks_with_different_runtime_ids() {
