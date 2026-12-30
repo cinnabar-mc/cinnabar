@@ -56,7 +56,13 @@ impl ModHost {
         player_state: Option<PlayerStateSnapshot>,
         controls: ControlFrame,
     ) -> Result<()> {
-        self.frame_with_movement(pressed, snapshot, player_state, None, controls)
+        self.frame_with_movement(
+            pressed,
+            snapshot,
+            player_state.map(std::sync::Arc::new),
+            None,
+            controls,
+        )
     }
 
     /// Shares frame fuel; the booleans say whether a higher mod owns camera or time output.
@@ -80,7 +86,7 @@ impl ModHost {
         &mut self,
         pressed: bool,
         snapshot: Option<GameplaySnapshot>,
-        player_state: Option<PlayerStateSnapshot>,
+        player_state: Option<std::sync::Arc<PlayerStateSnapshot>>,
         movement: Option<GameplayMovementSnapshot>,
         controls: ControlFrame,
     ) -> Result<()> {

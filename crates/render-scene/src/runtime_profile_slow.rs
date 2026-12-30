@@ -264,7 +264,10 @@ impl SlowFrameRecorder {
         self.totals[stage as usize].fetch_add(nanos, Ordering::Relaxed);
         if matches!(
             stage,
-            RuntimeStage::MainFrame | RuntimeStage::RenderFrame | RuntimeStage::GpuFrame
+            RuntimeStage::MainFrame
+                | RuntimeStage::RenderFrame
+                | RuntimeStage::RenderTail
+                | RuntimeStage::GpuFrame
         ) {
             self.history().record(stage, elapsed);
         }

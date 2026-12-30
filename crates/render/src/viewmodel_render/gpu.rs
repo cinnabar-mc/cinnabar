@@ -28,6 +28,8 @@ pub(crate) struct HandGpu {
     pub(super) device: wgpu::Device,
     pub(super) device_observation: DeviceObservation,
     pub(super) projection: Buffer,
+    #[cfg(test)]
+    pub(super) projection_writes: usize,
     pub(super) sampler: Sampler,
     pub(super) layout: BindGroupLayoutDescriptor,
     pub(super) vertices: Option<Buffer>,
@@ -59,6 +61,8 @@ pub(super) fn init_gpu(
     commands.insert_resource(HandGpu {
         device: device.wgpu_device().clone(),
         device_observation: DeviceObservation::new(tick.this_run()),
+        #[cfg(test)]
+        projection_writes: 0,
         projection: device.create_buffer(&BufferDescriptor {
             label: Some("neutral hand projection"),
             size: 64,
@@ -193,10 +197,22 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         gpu.depth = None;
         return;
     };
+    // The admitted token already passed these device and adapter checks.
+    if gpu.token == Some(token)
+        && !adapter.is_changed()
+        && !device.is_changed()
+        && crate::scene_target::hand_slot(token.samples, format)
+            .is_some_and(|slot| gpu.pipeline_variants[slot] == gpu.pipeline)
+        && gpu
+            .depth
+            .as_ref()
+            .is_some_and(|depth| depth.size == render_size && depth.samples == token.samples)
+    {
+        return;
+    }
     let features = adapter.get_texture_format_features(TextureFormat::Depth32Float);
-    if render_size
-        .iter()
-        .any(|v| *v > device.limits().max_texture_dimension_2d)
+    let max_size = device.limits().max_texture_dimension_2d;
+    if render_size.iter().any(|v| *v > max_size)
         || !features.flags.sample_count_supported(token.samples)
         || !features
             .allowed_usages
@@ -205,16 +221,6 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         gate.reject(token);
         gpu.token = None;
         gpu.depth = None;
-        return;
-    }
-    if gpu.token == Some(token)
-        && crate::scene_target::hand_slot(token.samples, format)
-            .is_some_and(|slot| gpu.pipeline_variants[slot] == gpu.pipeline)
-        && gpu
-            .depth
-            .as_ref()
-            .is_some_and(|depth| depth.size == render_size && depth.samples == token.samples)
-    {
         return;
     }
     if !ensure_skin(&mut gpu, &device, &queue, token, &frame.skin)
@@ -234,11 +240,18 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         gpu.geometry = Some(token.geometry);
         gpu.vertex_count = frame.geometry.vertices.len() as u32;
     }
-    queue.profiled_write_buffer(
-        &gpu.projection,
-        0,
-        bytemuck::cast_slice(&hand_projection(token.viewport).to_cols_array()),
-    );
+    // Projection depends on output size, even when internal render scale changes.
+    if gpu.token.is_none_or(|old| old.viewport != token.viewport) {
+        queue.profiled_write_buffer(
+            &gpu.projection,
+            0,
+            bytemuck::cast_slice(&hand_projection(token.viewport).to_cols_array()),
+        );
+        #[cfg(test)]
+        {
+            gpu.projection_writes += 1;
+        }
+    }
     if gpu.bind_group.is_none() {
         gpu.bind_group = Some(device.create_bind_group(
             "neutral hand binding",

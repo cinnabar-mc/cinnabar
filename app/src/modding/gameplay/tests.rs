@@ -167,20 +167,18 @@ fn finalized_input(attack_held: bool) -> SemanticInputSnapshot {
 
 #[test]
 fn player_state_effects_follow_real_time_while_gameplay_keeps_virtual_delta() {
-    #[derive(Resource)]
-    struct PlayerFacts {
-        player: player_state::PlayerState,
-        ui: client_ui::ui_runtime::UiRuntime,
-    }
+    use super::super::{UiRuntimeResource, presentation_facts::Snapshots};
     #[derive(Resource, Default)]
-    struct PlayerSnapshot(Option<mod_host::PlayerStateSnapshot>);
+    struct PlayerSnapshot(Option<Arc<mod_host::PlayerStateSnapshot>>);
 
     fn capture_player_state(
         context: GameplayContext,
-        facts: Res<PlayerFacts>,
+        player: Res<client_state::PlayerRuntime>,
+        ui: ResMut<UiRuntimeResource>,
+        mut snapshots: Local<Snapshots>,
         mut result: ResMut<PlayerSnapshot>,
     ) {
-        result.0 = context.player_state(true, &facts.player, &facts.ui);
+        result.0 = snapshots.player_state(true, &context, &player, &ui);
     }
 
     let session = 7;
@@ -218,10 +216,10 @@ fn player_state_effects_follow_real_time_while_gameplay_keeps_virtual_delta() {
     app.insert_resource(clock)
         .insert_resource(real_time)
         .insert_resource(virtual_time)
-        .insert_resource(PlayerFacts {
-            player: player_state::PlayerState::new(session),
-            ui,
-        })
+        .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
+            session,
+        )))
+        .insert_resource(UiRuntimeResource(ui))
         .init_resource::<PlayerSnapshot>()
         .add_systems(Update, capture_player_state);
 
@@ -257,6 +255,25 @@ fn player_state_effects_follow_real_time_while_gameplay_keeps_virtual_delta() {
             0.25
         );
     }
+    let previous = app.world().resource::<PlayerSnapshot>().0.clone().unwrap();
+    app.update();
+    let reused = app.world().resource::<PlayerSnapshot>().0.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&previous, reused));
+
+    app.world_mut()
+        .resource_mut::<client_state::PlayerRuntime>()
+        .inventory
+        .set_local_selected_slot(4);
+    app.update();
+    let changed = app.world().resource::<PlayerSnapshot>().0.as_ref().unwrap();
+    assert_eq!(changed.selected_slot, Some(4));
+    assert!(!Arc::ptr_eq(&previous, changed));
+
+    app.insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(
+        session + 1,
+    )));
+    app.update();
+    assert!(app.world().resource::<PlayerSnapshot>().0.is_none());
 }
 
 #[test]

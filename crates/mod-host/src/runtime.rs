@@ -377,7 +377,7 @@ impl Instance {
         &mut self,
         pressed: bool,
         snapshot: Option<GameplaySnapshot>,
-        player_state: Option<PlayerStateSnapshot>,
+        player_state: Option<Arc<PlayerStateSnapshot>>,
         movement: Option<GameplayMovementSnapshot>,
         controls: crate::ControlFrame,
     ) -> Result<()> {
@@ -391,7 +391,12 @@ impl Instance {
         }
         let validation = gameplay::validate_snapshot(snapshot.as_ref())
             .and_then(|()| gameplay::validate_movement(snapshot.as_ref(), movement.as_ref()))
-            .and_then(|()| player_state::validate(player_state.as_ref()))
+            .and_then(|()| {
+                self.store
+                    .data_mut()
+                    .player_state
+                    .validate_shared(player_state.as_ref())
+            })
             .and_then(|()| controls::validate_frame(&controls));
         if let Err(error) = validation {
             let state = self.store.data_mut();
@@ -411,7 +416,7 @@ impl Instance {
         state.snapshot = snapshot;
         state.motion.snapshot = movement;
         state.world.advance_command_window(snapshot_seconds);
-        state.player_state.set_snapshot(player_state)?;
+        state.player_state.set_shared_snapshot(player_state)?;
         state.controls.frame = controls;
         state.controls.native_editing = std::mem::take(&mut state.controls.native_editing_next);
         Ok(())

@@ -4,22 +4,63 @@ use super::*;
 
 use crate::module_observations::ModuleObservations;
 
+/// Validated sidebar and chat slices retained across frames when neither changes.
+#[derive(Clone, Default)]
+pub struct ValidatedHudPresentation {
+    sidebar: Option<Sidebar>,
+    chat: Arc<[crate::ObservedChatMessage]>,
+}
+
+impl ValidatedHudPresentation {
+    /// Bounds all sidebar and chat text and verifies chat ordering once before sharing.
+    pub fn new(
+        sidebar: Option<&crate::SidebarSnapshot>,
+        chat: &[crate::ObservedChatMessage],
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            sidebar.is_none_or(|s| s.rows.len() <= 15
+                && s.title.len() <= ui::mod_hud::MAX_OBSERVED_TEXT_BYTES
+                && s.rows
+                    .iter()
+                    .all(|r| r.label.len() <= ui::mod_hud::MAX_OBSERVED_TEXT_BYTES)),
+            "invalid sidebar observation"
+        );
+        anyhow::ensure!(
+            chat.len() <= ui::mod_hud::MAX_OBSERVED_CHAT_MESSAGES
+                && chat
+                    .iter()
+                    .all(|m| m.text.len() <= ui::mod_hud::MAX_OBSERVED_TEXT_BYTES)
+                && chat
+                    .windows(2)
+                    .all(|pair| pair[0].sequence < pair[1].sequence),
+            "invalid chat observation"
+        );
+        Ok(Self {
+            sidebar: sidebar.map(|sidebar| Sidebar {
+                title: sidebar.title.as_str().into(),
+                rows: sidebar.rows.as_slice().into(),
+            }),
+            chat: chat.into(),
+        })
+    }
+}
+
 /// Validated once, then borrowed by each host before its callback.
+#[derive(Default)]
 pub struct FrameObservations {
     presentation: Presentation,
     modules: ModuleObservations,
 }
 
 impl FrameObservations {
-    /// Freezes one set of native facts before distributing it to active hosts.
+    /// Validates changing native facts and shares the prevalidated HUD rows.
     pub fn new(
         world: Option<crate::WorldObservation>,
         fps: Option<f32>,
-        sidebar: Option<&crate::SidebarSnapshot>,
-        chat: &[crate::ObservedChatMessage],
+        hud: ValidatedHudPresentation,
         modules: ModuleObservations,
     ) -> Result<Self> {
-        let presentation = Presentation::new(world, fps, sidebar, chat)?;
+        let presentation = Presentation::new(world, fps, hud)?;
         crate::module_observations::validate(&modules)?;
         Ok(Self {
             presentation,
@@ -73,6 +114,7 @@ impl crate::ModHost {
     }
 }
 
+#[derive(Default)]
 struct Presentation {
     world: Option<crate::WorldObservation>,
     fps: Option<f32>,
@@ -87,12 +129,11 @@ pub(super) struct Sidebar {
 }
 
 impl Presentation {
-    /// Bounds all text and checks chat order before copying the slices.
+    /// Validates world and frame-rate facts before publishing them alongside the HUD.
     fn new(
         world: Option<crate::WorldObservation>,
         fps: Option<f32>,
-        sidebar: Option<&crate::SidebarSnapshot>,
-        chat: &[crate::ObservedChatMessage],
+        hud: ValidatedHudPresentation,
     ) -> Result<Self> {
         anyhow::ensure!(
             world.as_ref().is_none_or(|w| w.session != 0
@@ -108,32 +149,11 @@ impl Presentation {
             fps.is_none_or(|value| value.is_finite() && (0.0..=100000.0).contains(&value)),
             "invalid frame observation"
         );
-        anyhow::ensure!(
-            sidebar.is_none_or(|s| s.rows.len() <= 15
-                && s.title.len() <= ui::mod_hud::MAX_OBSERVED_TEXT_BYTES
-                && s.rows
-                    .iter()
-                    .all(|r| r.label.len() <= ui::mod_hud::MAX_OBSERVED_TEXT_BYTES)),
-            "invalid sidebar observation"
-        );
-        anyhow::ensure!(
-            chat.len() <= ui::mod_hud::MAX_OBSERVED_CHAT_MESSAGES
-                && chat
-                    .iter()
-                    .all(|m| m.text.len() <= ui::mod_hud::MAX_OBSERVED_TEXT_BYTES)
-                && chat
-                    .windows(2)
-                    .all(|pair| pair[0].sequence < pair[1].sequence),
-            "invalid chat observation"
-        );
         Ok(Self {
             world,
             fps,
-            sidebar: sidebar.map(|sidebar| Sidebar {
-                title: sidebar.title.as_str().into(),
-                rows: sidebar.rows.as_slice().into(),
-            }),
-            chat: chat.into(),
+            sidebar: hud.sidebar,
+            chat: hud.chat,
         })
     }
 }
@@ -147,7 +167,8 @@ impl Instance {
         sidebar: Option<crate::SidebarSnapshot>,
         chat: Vec<crate::ObservedChatMessage>,
     ) -> Result<()> {
-        let presentation = Presentation::new(world, fps, sidebar.as_ref(), &chat)?;
+        let hud = ValidatedHudPresentation::new(sidebar.as_ref(), &chat)?;
+        let presentation = Presentation::new(world, fps, hud)?;
         self.publish_presentation(&presentation);
         Ok(())
     }
@@ -255,11 +276,14 @@ mod tests {
         let frame = FrameObservations::new(
             None,
             None,
-            Some(&sidebar),
-            &[crate::ObservedChatMessage {
-                sequence: 1,
-                text: "line".into(),
-            }],
+            ValidatedHudPresentation::new(
+                Some(&sidebar),
+                &[crate::ObservedChatMessage {
+                    sequence: 1,
+                    text: "line".into(),
+                }],
+            )
+            .unwrap(),
             crate::module_observations::tests::facts(),
         )
         .unwrap();
@@ -359,7 +383,8 @@ mod tests {
                     })),
                     ..Default::default()
                 };
-                let frame = FrameObservations::new(world.clone(), None, None, &[], facts).unwrap();
+                let frame =
+                    FrameObservations::new(world.clone(), None, Default::default(), facts).unwrap();
                 host.begin_frame();
                 host.observe_shared(&frame);
                 let state = host.instance.store.data_mut();

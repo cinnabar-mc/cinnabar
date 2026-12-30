@@ -274,7 +274,11 @@ pub(crate) struct FrameHistory {
     frames: Series,
     main: Series,
     between_updates: Series,
+    /// Schedule time alone feeds dynamic resolution and refresh-cap detection.
     render: Series,
+    /// The report also counts deferred submission, present and poll on the render thread.
+    render_thread: Series,
+    awaiting_tail: bool,
     gpu: Series,
     checkpoints: VecDeque<Checkpoint>,
     current: Option<Boundary>,
@@ -290,6 +294,8 @@ impl Default for FrameHistory {
             main: Series::default(),
             between_updates: Series::default(),
             render: Series::default(),
+            render_thread: Series::default(),
+            awaiting_tail: false,
             gpu: Series::default(),
             checkpoints: VecDeque::with_capacity(CHECKPOINTS),
             current: None,
@@ -308,6 +314,20 @@ impl Default for FrameHistory {
 impl FrameHistory {
     /// Keeps whole-frame measurements of focused frames; other stages only have totals.
     pub(crate) fn record(&mut self, stage: RuntimeStage, elapsed: Duration) {
+        // The render thread closes its tail before its next frame, but the main thread may
+        // already have opened a new frame with a different focus or menu state.
+        if stage == RuntimeStage::RenderTail {
+            if std::mem::take(&mut self.awaiting_tail)
+                && let Some(sample) = self.render_thread.0.back_mut()
+            {
+                let micros = u32::try_from(elapsed.as_micros()).unwrap_or(u32::MAX);
+                sample.micros = sample.micros.saturating_add(micros);
+            }
+            return;
+        }
+        if stage == RuntimeStage::RenderFrame {
+            self.awaiting_tail = self.current.as_ref().is_some_and(|frame| frame.foreground);
+        }
         let Some(frame) = self.current.as_mut().filter(|frame| frame.foreground) else {
             return;
         };
@@ -316,7 +336,10 @@ impl FrameHistory {
                 frame.main = Some(elapsed);
                 &mut self.main
             }
-            RuntimeStage::RenderFrame => &mut self.render,
+            RuntimeStage::RenderFrame => {
+                self.render_thread.push(frame.at, elapsed, frame);
+                &mut self.render
+            }
             RuntimeStage::GpuFrame => &mut self.gpu,
             _ => return,
         };
@@ -396,15 +419,15 @@ impl FrameHistory {
             &mut self.main,
             &mut self.between_updates,
             &mut self.render,
+            &mut self.render_thread,
             &mut self.gpu,
         ] {
             series.expire(now);
         }
-        if self
-            .checkpoints
-            .back()
-            .is_none_or(|last| now.saturating_duration_since(last.at) >= CHECKPOINT_INTERVAL)
-        {
+        if self.checkpoints.back().is_none_or(|last| {
+            now.saturating_duration_since(last.at) >= CHECKPOINT_INTERVAL
+                || self.frames_since(last) >= (SAMPLES / 2) as u64
+        }) {
             if self.checkpoints.len() == CHECKPOINTS {
                 self.checkpoints.pop_front();
             }
@@ -452,32 +475,50 @@ impl FrameHistory {
         })
     }
 
+    /// Both contexts consume space in the same interval ring.
+    fn frames_since(&self, checkpoint: &Checkpoint) -> u64 {
+        self.focused
+            .iter()
+            .zip(&checkpoint.focused)
+            .map(|(now, before)| now.frames - before.frames)
+            .sum()
+    }
+
     /// Summarises the closed focused frames in the retained window, gameplay before menus.
     pub(crate) fn summary(&self) -> Option<RecentPerformance> {
         let now = self.current.as_ref()?.at;
-        let base = &self
-            .checkpoints
-            .iter()
-            .find(|checkpoint| now.saturating_duration_since(checkpoint.at) <= HISTORY_WINDOW)?
-            .focused;
-        let sorted_in = |series: &Series, context| {
-            series.sorted_where(|sample: &Sample| sample.context == context)
+        // Start at the first checkpoint whose complete interval still fits in the ring.
+        // Intervals are stamped at their end, individual stage samples at their start.
+        let base = self.checkpoints.iter().find(|checkpoint| {
+            now.saturating_duration_since(checkpoint.at) <= HISTORY_WINDOW
+                && self.frames_since(checkpoint) <= self.frames.0.len() as u64
+        })?;
+        let intervals_in = |series: &Series, context| {
+            series.sorted_where(|sample| sample.context == context && sample.at > base.at)
         };
-        let menus = sorted_in(&self.frames, FrameRateContext::Menus);
-        let gameplay = sorted_in(&self.frames, FrameRateContext::Gameplay);
+        let menus = intervals_in(&self.frames, FrameRateContext::Menus);
+        let gameplay = intervals_in(&self.frames, FrameRateContext::Gameplay);
         let (context, intervals, menus) = if gameplay.is_empty() && !menus.is_empty() {
             (FrameRateContext::Menus, menus, Vec::new())
         } else {
             (FrameRateContext::Gameplay, gameplay, menus)
         };
-        let (focused, base) = (&self.focused[context as usize], &base[context as usize]);
-        let sorted = |series: &Series| sorted_in(series, context);
-        let frames = (focused.frames - base.frames).max(1);
-        let between_updates = frame_times(&sorted(&self.between_updates));
+        let in_window =
+            |sample: &Sample| sample.context == context && sample.at >= base.at && sample.at < now;
+        let sorted = |series: &Series| series.sorted_where(in_window);
+        let between_updates = frame_times(&intervals_in(&self.between_updates, context));
         let main_split = |tick| {
-            let samples = |sample: &Sample| sample.context == context && sample.tick == tick;
-            frame_times(&self.main.sorted_where(samples))
+            frame_times(
+                &self
+                    .main
+                    .sorted_where(|sample| in_window(sample) && sample.tick == tick),
+            )
         };
+        let (focused, base) = (
+            &self.focused[context as usize],
+            &base.focused[context as usize],
+        );
+        let frames = (focused.frames - base.frames).max(1);
         Some(RecentPerformance {
             context,
             menus: frame_intervals(&menus).map(|intervals| MenuFrames {
@@ -490,7 +531,7 @@ impl FrameHistory {
             main_non_tick: main_split(false),
             main_tick: main_split(true),
             between_updates,
-            render: percentiles(&sorted(&self.render)),
+            render: percentiles(&sorted(&self.render_thread)),
             gpu: percentiles(&sorted(&self.gpu)),
             stage_means: StageMeans::new(
                 std::array::from_fn(|stage| {

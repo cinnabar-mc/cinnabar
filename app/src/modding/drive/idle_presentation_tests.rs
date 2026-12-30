@@ -494,7 +494,7 @@ fn local_facts_reach_a_granted_mod_without_a_destination_identity() {
     for granted in [true, false] {
         let observe =
             move |gameplay: GameplayContext,
-                  ui: Res<UiRuntimeResource>,
+                  ui: ResMut<UiRuntimeResource>,
                   player: Res<client_state::PlayerRuntime>,
                   mut presentation: ResMut<UiPresentationResource>| {
                 let world = gameplay.world_observation(&ui);
@@ -512,12 +512,22 @@ fn local_facts_reach_a_granted_mod_without_a_destination_identity() {
                     &readers,
                     mod_host::module_observations::ModuleObservations::default(),
                 );
-                let snapshot = gameplay.player_state(granted, &player, &ui);
+                let mut snapshots = super::super::presentation_facts::Snapshots::default();
+                let (snapshot, cold) =
+                    test_alloc::count(|| snapshots.player_state(granted, &gameplay, &player, &ui));
+                if let Some(first) = &snapshot {
+                    let (reused, warm) = test_alloc::count(|| {
+                        snapshots.player_state(granted, &gameplay, &player, &ui)
+                    });
+                    assert!(std::sync::Arc::ptr_eq(first, &reused.unwrap()));
+                    assert_eq!(warm, 0);
+                    assert!(cold > warm);
+                }
                 let live = snapshot.map(|snapshot| (snapshot.session, snapshot.dimension));
                 assert_eq!(live.is_some(), granted);
                 let scope = gameplay.action_scope(&ui).filter(|_| readers.player);
                 assert_eq!(scope, live);
-                let display = super::super::presentation_facts::Snapshots::default().display(
+                let display = snapshots.display(
                     0,
                     scope,
                     &player,

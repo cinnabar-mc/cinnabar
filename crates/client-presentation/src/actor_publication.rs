@@ -451,6 +451,7 @@ pub fn prepare_actor_render_frame(
         equipment.finish_shield_frame();
         new_geometries.extend(equipment.take_pending_geometries());
     }
+    let attachments = time(RuntimeStage::ActorAttachments);
     state.hat_state.attach(
         &mut batch,
         stream,
@@ -467,6 +468,7 @@ pub fn prepare_actor_render_frame(
             remote_emotes: Some(&bodies.remote_emote_poses),
         },
     );
+    drop(attachments);
     let needs =
         layers::apply_style_and_visibility(&mut batch, stream, params.actor_style.as_deref());
     if let Some(wearers) = params.ground_effects.as_deref_mut() {

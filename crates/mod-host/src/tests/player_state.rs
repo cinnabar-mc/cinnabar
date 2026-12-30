@@ -84,6 +84,21 @@ fn player_state_crosses_the_component_boundary_without_gameplay_and_clears_betwe
 }
 
 #[test]
+fn player_state_revalidates_replaced_shared_facts() {
+    let (_dir, mut host) = load("", &call(false, true), true);
+    let mut facts = std::sync::Arc::new(snapshot());
+    for _ in 0..2 {
+        host.frame_with_movement(false, None, Some(facts.clone()), None, empty_controls())
+            .unwrap();
+    }
+    std::sync::Arc::make_mut(&mut facts).inventory.clear();
+    assert!(
+        host.frame_with_movement(false, None, Some(facts), None, empty_controls())
+            .is_err()
+    );
+}
+
+#[test]
 fn player_state_read_budget_traps_and_reload_starts_without_previous_facts() {
     let frame = std::iter::repeat_n(call(false, true), 9)
         .collect::<Vec<_>>()

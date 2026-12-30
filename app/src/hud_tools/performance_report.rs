@@ -698,6 +698,8 @@ mod tests {
             (RuntimeStage::ActorPoseSampling, 1),
             (RuntimeStage::ActorBodySampling, 2),
             (RuntimeStage::ActorEquipment, 3),
+            (RuntimeStage::ActorEffects, 1),
+            (RuntimeStage::ActorAttachments, 1),
             (RuntimeStage::ActorPreparation, 6),
             (RuntimeStage::UpdateGameplay, 1),
             (RuntimeStage::MainUpdate, 10),
@@ -720,6 +722,7 @@ mod tests {
         world.insert_resource(profiler);
         let text = sample(&mut world).text(None);
         for expected in [
+            "Render thread: 9.00 ms median | 9.00 ms p99",
             "Main (non-tick): none | Main (tick): 12.00 ms median / 12.00 ms p99 / 12.00 ms mean (1 frames)\n",
             "Main stages (mean per frame)\n\
              - main_update 10.00 ms\n\
@@ -727,6 +730,8 @@ mod tests {
              \x20   - actor_equipment 3.00 ms\n\
              \x20   - actor_body_sampling 2.00 ms\n\
              \x20     - actor_pose_sampling 1.00 ms\n\
+             \x20   - actor_effects 1.00 ms\n\
+             \x20     - actor_attachments 1.00 ms\n\
              \x20 - actor_publication 3.00 ms\n\
              \x20   - actor_animation 2.00 ms\n\
              \x20 - update_gameplay 1.00 ms\n\

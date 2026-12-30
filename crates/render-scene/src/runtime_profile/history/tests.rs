@@ -457,3 +457,74 @@ fn menu_and_loading_frames_are_summarised_apart_from_gameplay() {
     assert_eq!(menus.covered, Duration::from_millis(1_802));
     assert_eq!(menus.intervals.times.median, Duration::from_millis(6));
 }
+
+#[test]
+fn render_tail_adds_to_render_frame_percentiles() {
+    let start = Instant::now();
+    let mut history = started(start);
+    let mut now = start;
+    // RenderFrame followed by RenderTail after the next frame opens still sums onto that sample.
+    history.record(RuntimeStage::RenderFrame, Duration::from_micros(150));
+    now += Duration::from_millis(1);
+    history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
+    history.record(RuntimeStage::RenderTail, Duration::from_micros(260));
+    // An unfocused RenderFrame clears awaiting tail so its tail does not corrupt the previous sample.
+    now += Duration::from_millis(1);
+    history.begin_frame(now, false, &NO_STAGES, SlowFrameCounts::default(), None);
+    history.record(RuntimeStage::RenderFrame, Duration::from_micros(500));
+    history.record(RuntimeStage::RenderTail, Duration::from_micros(900));
+
+    let render = history.summary().unwrap().render.unwrap();
+    assert_eq!(render.median, Duration::from_micros(410));
+    assert_eq!(render.p99, Duration::from_micros(410));
+    assert_eq!(
+        history.frame_means(start).unwrap().render,
+        Some(Duration::from_micros(150))
+    );
+    assert_eq!(
+        history.refresh_cap_frames(start).unwrap().render,
+        Some(Duration::from_micros(150))
+    );
+}
+
+#[test]
+fn checkpoint_window_tracks_sample_ring_when_capped() {
+    let start = Instant::now();
+    let mut history = started(start);
+    let mut now = start;
+    let mut counts = SlowFrameCounts::default();
+    let mut stages = NO_STAGES;
+    // A hitch inside the first checkpoint interval falls just outside the retained samples.
+    counts.slow += 1;
+    counts.hard_hitches += 1;
+    stages[RuntimeStage::PackReload as usize] += 20_000_000;
+    let hitch = HardHitch {
+        main: Duration::from_millis(20),
+        between_updates: Duration::ZERO,
+        surface_wait: Duration::ZERO,
+        stages,
+        stages_after_main: NO_STAGES,
+    };
+    history.record_ui_publication(UiPublication::PoseOnly);
+    now += Duration::from_millis(20);
+    history.begin_frame(now, true, &stages, counts, Some(&hitch));
+    for _ in 0..(SAMPLES + 100) {
+        history.record_ui_publication(UiPublication::Repeated);
+        history.record(RuntimeStage::MainFrame, Duration::from_micros(300));
+        now += Duration::from_micros(500);
+        history.begin_frame(now, true, &stages, counts, None);
+    }
+    let recent = history.summary().unwrap();
+    assert_eq!(recent.slow_frames.hard_hitches, 0);
+    assert_eq!(recent.hard_hitch_means, None);
+    assert_eq!(
+        recent.stage_means.get(RuntimeStage::PackReload),
+        Duration::ZERO
+    );
+    assert_eq!(recent.ui_publications.pose_only, 0);
+    let measured = recent.main_non_tick.unwrap().frames;
+    assert!(measured > SAMPLES - 2_000 && measured <= SAMPLES);
+    assert_eq!(recent.ui_publications.repeated as usize, measured);
+    assert_eq!(recent.between_updates.unwrap().frames, measured);
+    assert_eq!(recent.covered, Duration::from_micros(500 * measured as u64));
+}
