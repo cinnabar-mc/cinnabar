@@ -51,6 +51,7 @@ fn overlapping_cosmetic_preserves_ordinary_ink_and_occludes_sneaking_ink() {
     );
     let atlas = texture.create_view(&default());
     let sampler = gpu.device.create_sampler(&default());
+    let clock = gpu.buffer(&[0.0; 2], BufferUsages::UNIFORM);
     let hat = NametagRecord {
         anchor: [0., 0., 0.8],
         rect: [-24., -24., 24., 24.],
@@ -125,6 +126,10 @@ fn overlapping_cosmetic_preserves_ordinary_ink_and_occludes_sneaking_ink() {
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: clock.as_entire_binding(),
             },
         ];
         let mut state = RasterState::default();

@@ -32,7 +32,7 @@ fn identical_crowd_records_survive_atlas_changes_and_reupload_after_invalidation
         ..default()
     };
     let bytes = (scene.records.len() * RECORD_BYTES) as u64;
-    assert_eq!(prepare(&mut world, &scene), bytes);
+    assert_eq!(prepare(&mut world, &scene), bytes + 8);
     assert_eq!(prepare(&mut world, &scene), 0);
     scene.atlas = Arc::from([NametagAtlasRect {
         cell: [0, 0, 1, 1],
@@ -62,9 +62,10 @@ fn identical_crowd_records_survive_atlas_changes_and_reupload_after_invalidation
     assert_eq!(prepare(&mut world, &scene), bytes);
     assert_eq!(world.resource::<NametagGpu>().batches.len(), 3);
     world.resource_mut::<RenderQueue>().set_changed();
-    assert_eq!(prepare(&mut world, &scene), bytes);
+    assert_eq!(prepare(&mut world, &scene), bytes + 8);
+    world.remove_resource::<NametagGpu>();
     world.run_system_once(init_nametag_gpu).unwrap();
-    assert_eq!(prepare(&mut world, &scene), bytes);
+    assert_eq!(prepare(&mut world, &scene), bytes + 8);
     assert_eq!(prepare(&mut world, &default()), 0);
     assert!(world.resource::<NametagGpu>().batches.is_empty());
     assert_eq!(prepare(&mut world, &scene), bytes);
@@ -82,12 +83,17 @@ fn shared_motion_requires_exact_glyphs_and_one_transform() {
     let moved = old.map(|record| NametagRecord {
         anchor: [8., 2., 3.],
         anchor_remainder: [0., 0., 1e-7],
+        anchor_motion: [0.5, 0., 0., 0.25],
         facing: 1234,
         ..record
     });
     assert!(transform_only(&old, &moved));
     assert!(!transform_only(&old, &moved[..1]));
     for changed in [
+        NametagRecord {
+            anchor_motion: [0.; 4],
+            ..moved[1]
+        },
         NametagRecord {
             facing: 4321,
             ..moved[1]
@@ -155,4 +161,97 @@ fn empty_scenes_skip_label_preparation_after_clearing_the_last_records() {
     assert_eq!(world.resource::<NametagGpu>().total, 0);
     assert!(!world.run_system_once(nametags_due).unwrap());
     assert!(!world.run_system_once(nametags_uploaded).unwrap());
+}
+
+#[test]
+fn replay_stages_only_changed_clocks_and_resets_once_on_full_frames() {
+    use crate::upload_staging::BufferUploadStaging;
+    use bevy::render::pipelined_rendering::FastRenderFrame;
+    use render_scene::FastReplayPatch;
+
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let mut world = World::new();
+    let device = RenderDevice::from(device);
+    let layout = device.create_bind_group_layout("test nametag layout", &[]);
+    let group = device.create_bind_group("test nametag bindings", &layout, &[]);
+    world.insert_resource(BufferUploadStaging::new(&device));
+    world.insert_resource(device);
+    world.insert_resource(RenderQueue::new(queue));
+    world.run_system_once(init_nametag_gpu).unwrap();
+    world.resource_mut::<NametagGpu>().bind_group = Some(group);
+    world.insert_resource(NametagSceneResource::from(render_model::NametagScene {
+        records: vec![NametagRecord::default(); 2],
+        ..default()
+    }));
+    let mut schedule = bevy::ecs::schedule::Schedule::default();
+    schedule.add_systems(prepare_nametags);
+    schedule.run(&mut world);
+    let atlas = world.resource::<NametagGpu>().atlas.clone();
+    for (fast, tick, bytes, retained) in [
+        (true, 0.25, 8, Some(0.25)),
+        (true, 0.25, 0, Some(0.25)),
+        (true, f32::NAN, 0, Some(0.25)),
+        (true, 0.75, 8, Some(0.75)),
+        (false, 0.75, 8, None),
+        (false, 0.75, 0, None),
+    ] {
+        world.insert_resource(FastRenderFrame(fast));
+        world.insert_resource(FastReplayPatch {
+            camera_translation: default(),
+            camera_rotation: default(),
+            camera_remainder: default(),
+            partial_tick: tick,
+            frame_nanos: 0,
+        });
+        let before = world.resource::<BufferUploadStaging>().stats();
+        schedule.run(&mut world);
+        let after = world.resource::<BufferUploadStaging>().stats();
+        assert_eq!(after.staged_bytes - before.staged_bytes, bytes);
+        assert_eq!(after.fallback_writes, before.fallback_writes);
+        let gpu = world.resource::<NametagGpu>();
+        assert_eq!(gpu.retained_clock, retained);
+        assert_eq!(gpu.total, 2);
+        assert!(Arc::ptr_eq(&gpu.atlas, &atlas));
+    }
+}
+
+#[test]
+fn records_reupload_on_the_first_frame_and_each_scene_change_only() {
+    use bevy::prelude::{IntoSystem, System};
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let mut world = World::new();
+    world.insert_resource(RenderDevice::from(device));
+    world.insert_resource(RenderQueue::new(queue));
+    let plate = NametagRecord::default();
+    let glyph = NametagRecord { text: 1, ..plate };
+    let scene = |records| {
+        NametagSceneResource::from(render_model::NametagScene {
+            records,
+            ..default()
+        })
+    };
+    world.insert_resource(scene(vec![plate, glyph]));
+    world.run_system_once(init_nametag_gpu).unwrap();
+    let mut system = IntoSystem::into_system(prepare_nametags);
+    system.initialize(&mut world);
+    system.run((), &mut world).unwrap();
+    assert_eq!(world.resource::<NametagGpu>().total, 2);
+    assert_eq!(world.resource::<NametagGpu>().batches.len(), 1);
+
+    // An unchanged scene leaves the uploaded state alone.
+    world.resource_mut::<NametagGpu>().total = 0;
+    system.run((), &mut world).unwrap();
+    assert_eq!(world.resource::<NametagGpu>().total, 0);
+
+    world.insert_resource(scene(vec![glyph]));
+    system.run((), &mut world).unwrap();
+    let gpu = world.resource::<NametagGpu>();
+    assert_eq!(gpu.total, 1);
+    assert_eq!(
+        gpu.batches,
+        [NametagBatch {
+            records: 0..1,
+            depth: NametagDepth::Through
+        }]
+    );
 }

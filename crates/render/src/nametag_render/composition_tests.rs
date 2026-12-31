@@ -121,6 +121,7 @@ fn coplanar_sneaking_shadow_never_rejects_the_following_glyph() {
     });
     let atlas = texture.create_view(&default());
     let sampler = gpu.device.create_sampler(&default());
+    let clock = gpu.buffer(&[0.0; 2], BufferUsages::UNIFORM);
     for (yaw, tilted) in [0.0, 0.4, 1.1]
         .map(|yaw| [(yaw, false), (yaw, true)])
         .concat()
@@ -176,6 +177,10 @@ fn coplanar_sneaking_shadow_never_rejects_the_following_glyph() {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: clock.as_entire_binding(),
                 },
             ];
             let draw = |vertices, write_depth| Draw {

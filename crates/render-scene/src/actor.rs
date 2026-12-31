@@ -25,6 +25,8 @@ pub struct PlacementBasis {
 #[derive(Debug, Clone, Resource, ExtractResource)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct ActorRenderFrame {
+    /// Simulation fraction for placement, independent of per-draw bone sampling.
+    pub frame_partial_tick: Option<f32>,
     /// A retained publication advances the native shared clock without changing rig generation.
     pub retained_clock: Option<f32>,
     pub placement_bases:
@@ -74,6 +76,7 @@ impl ActorRenderFrame {
     #[must_use]
     pub fn same_empty_frame(&self, other: &Self) -> bool {
         let Self {
+            frame_partial_tick: _,
             retained_clock: _,
             placement_bases: _,
             mask_only_runtime_ids,
@@ -139,6 +142,7 @@ impl ActorRenderFrame {
 impl Default for ActorRenderFrame {
     fn default() -> Self {
         Self {
+            frame_partial_tick: None,
             retained_clock: None,
             placement_bases: None,
             mask_only_runtime_ids: Arc::from([]),
@@ -250,6 +254,7 @@ impl ActorRenderScene {
 
     /// Associates upright placement rates with validated draws in submission order.
     pub fn set_placement_motion(&mut self, rates: &[[f32; 4]]) {
+        let anchor = self.frame.frame_partial_tick;
         let rig = &mut self.frame.rig;
         let order = self.rig_builder.draw_indices();
         rig.instances = self
@@ -257,7 +262,8 @@ impl ActorRenderScene {
             .publish_with(&rig.instances, |instances| {
                 for (instance, index) in instances.iter_mut().zip(order) {
                     let [x, y, z, yaw] = rates[index];
-                    instance.placement_motion = [x, y, z, yaw, instance.partial_tick];
+                    instance.placement_motion =
+                        [x, y, z, yaw, anchor.unwrap_or(instance.partial_tick)];
                 }
             });
     }
@@ -292,6 +298,8 @@ impl ActorRenderScene {
                     }
                 });
         frame.retained_clock = Some(partial_tick);
+        frame.frame_partial_tick = frame.retained_clock;
+        published.frame_partial_tick = frame.frame_partial_tick;
         published.rig.instances = frame.rig.instances.clone();
         published.retained_clock = frame.retained_clock;
     }
@@ -369,6 +377,7 @@ impl ActorRenderScene {
 
     pub fn reset(&mut self) {
         self.frame.retained_clock = None;
+        self.frame.frame_partial_tick = None;
         self.clock_instances = Default::default();
         republish_if_changed(&mut self.frame.instance_pages, std::iter::empty());
         self.frame.rig = self.rig_builder.build(0.0, None, []);
@@ -399,6 +408,9 @@ impl ActorRenderScene {
         assignments: &std::collections::HashMap<ActorRenderIdentity, ActorArtworkLocation>,
     ) -> &ActorRenderFrame {
         self.frame.retained_clock = None;
+        self.frame.frame_partial_tick = partial_tick
+            .is_finite()
+            .then(|| partial_tick.clamp(0.0, 1.0));
         let skins_are_valid =
             render_model::player_skins_fit(skins.len(), skins.iter().map(|skin| skin.len()).sum())
                 && skins

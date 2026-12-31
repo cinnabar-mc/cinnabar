@@ -78,7 +78,15 @@ reasons!(RawHalMiss {
     UiSpanExtent => "ui_span_extent",
     UiTextureUsage => "ui_texture_usage",
     DepthStoreRetained => "depth_store_retained",
-    SkyUncaptured => "sky_uncaptured",
+    SkyHostNotOpaque => "sky_host_not_opaque",
+    SkyActorFirst => "sky_actor_first",
+    SkyNotUploaded => "sky_not_uploaded",
+    SkyHidden => "sky_hidden",
+    SkyBindingMissing => "sky_binding_missing",
+    SkyPipelineMissing => "sky_pipeline_missing",
+    SkyStarsMissing => "sky_stars_missing",
+    SkyboxMissing => "skybox_missing",
+    SkyClearAlpha => "sky_clear_alpha",
     UnsupportedTarget => "unsupported_target",
     UnsupportedDepth => "unsupported_depth",
     UnsupportedPhase => "unsupported_phase",
@@ -191,7 +199,7 @@ fn raw_report_separates_output_depth_and_sky_fallbacks() {
         RawHalMiss::DirectHand,
         RawHalMiss::UiScreenOrder,
         RawHalMiss::DepthStoreRetained,
-        RawHalMiss::SkyUncaptured,
+        RawHalMiss::SkyHostNotOpaque,
     ] {
         counters.raw[1 + reason as usize].fetch_add(1, Ordering::Relaxed);
     }
@@ -203,7 +211,7 @@ fn raw_report_separates_output_depth_and_sky_fallbacks() {
             ("direct_hand", 1),
             ("ui_screen_order", 1),
             ("depth_store_retained", 1),
-            ("sky_uncaptured", 1),
+            ("sky_host_not_opaque", 1),
         ]
     );
 }

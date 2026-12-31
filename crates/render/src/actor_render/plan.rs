@@ -146,13 +146,34 @@ pub(super) fn encode_mixed<'a>(
         let output = &mut scratch[run.clone()];
         output.copy_from_slice(&instances[run.clone()]);
         for instance in output {
-            if instance.partial_tick.to_bits() != tick.to_bits() {
-                debug_assert_eq!(instance.previous_bone_base, instance.current_bone_base);
+            if instance.previous_bone_base == instance.current_bone_base
+                && instance.partial_tick.to_bits() != tick.to_bits()
+            {
                 instance.previous_bone_base = u32::MAX;
             }
         }
     }
     scratch
+}
+
+#[test]
+fn mixed_encoding_preserves_distinct_endpoint_offsets() {
+    let instance = ActorGpuInstance {
+        previous_bone_base: 3,
+        current_bone_base: 7,
+        partial_tick: 0.25,
+        ..Default::default()
+    };
+    let mut scratch = Vec::new();
+    let writes = 0..1;
+    let encoded = encode_mixed(
+        &mut scratch,
+        &[instance],
+        std::slice::from_ref(&writes),
+        1.0,
+    );
+    assert_eq!(encoded[0].previous_bone_base, 3);
+    assert_eq!(encoded[0].current_bone_base, 7);
 }
 
 #[test]

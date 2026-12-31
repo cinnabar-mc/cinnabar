@@ -76,6 +76,7 @@ fn batched_labels_match_one_draw_per_record() {
     });
     let atlas = texture.create_view(&default());
     let sampler = gpu.device.create_sampler(&default());
+    let clock = gpu.buffer(&[0.75, 1.0], BufferUsages::UNIFORM);
     let uniform = gpu.buffer(
         &crate::gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO),
         BufferUsages::UNIFORM,
@@ -119,6 +120,10 @@ fn batched_labels_match_one_draw_per_record() {
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: clock.as_entire_binding(),
             },
         ];
         let mut state = RasterState::default();
@@ -172,7 +177,8 @@ fn batched_labels_match_one_draw_per_record() {
 
     // A stale glyph in the second depth batch must use the plate's precise moving transform.
     let moved = [records[4], records[5]].map(|record| NametagRecord {
-        anchor: [0.4, -0.3, 0.7],
+        anchor: [0.25, -0.25, 0.7],
+        anchor_motion: [0.25, -0.125, 0., 0.25],
         anchor_remainder: [0.0625, 0.03125, 0.],
         facing: NametagRecord::billboard_facing(Vec3::new(0.2, 0.1, -1.)),
         ..record
@@ -180,6 +186,12 @@ fn batched_labels_match_one_draw_per_record() {
     let resident = [moved[0], records[5]];
     assert!(transform_only(&resident, &moved));
     let reference = render(&moved, vec![0..1, 1..2], 0);
+    let sampled = moved.map(|record| NametagRecord {
+        anchor: [0.375, -0.3125, 0.7],
+        anchor_motion: [0.; 4],
+        ..record
+    });
+    assert!(render(&sampled, vec![0..1, 1..2], 0) == reference);
     assert!(render(&resident, vec![0..1, 1..2], 0) != reference);
     assert!(render(&resident, vec![0..1, 1..2], 1) == reference);
 }

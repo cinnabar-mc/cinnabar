@@ -127,7 +127,7 @@ pub(super) struct BoneResidency {
 pub(super) struct BoneFrame {
     /// Validation matched each layer's lifetime and rig to the preceding slot in draw order.
     pub stable_owners: bool,
-    /// A majority clock survives cancellation of unequal pairs.
+    /// Placement clock, or a common bone fraction for standalone rigs.
     pub shared_tick: Option<f32>,
     pub mixed: bool,
     pub instances: Arc<[ActorGpuInstance]>,
@@ -192,15 +192,26 @@ impl BoneResidency {
         self.sources = [None, None];
     }
 
-    /// Validates and prepares one complete publication; skipped frames need no delta replay.
-    /// The caller must enqueue every returned write before installing or drawing this frame.
+    /// Standalone rig fixtures have no scene clock.
+    #[cfg(test)]
     pub fn prepare(
         &mut self,
         frame: &ActorRigRenderFrame,
         closing_mask_riders: &[u64],
     ) -> Option<BoneFrame> {
+        self.prepare_at(frame, closing_mask_riders, None)
+    }
+
+    /// Validates and prepares one complete publication; skipped frames need no delta replay.
+    /// The caller must enqueue every returned write before installing or drawing this frame.
+    pub fn prepare_at(
+        &mut self,
+        frame: &ActorRigRenderFrame,
+        closing_mask_riders: &[u64],
+        frame_tick: Option<f32>,
+    ) -> Option<BoneFrame> {
         self.prepared = true;
-        let Some(layout) = validate(frame, &self.slots) else {
+        let Some(layout) = validate(frame, &self.slots, frame_tick) else {
             self.clear();
             self.scratch.discard_frame();
             return None;
@@ -516,7 +527,11 @@ struct Layout {
 }
 
 /// Checks all source ranges even when both immutable bone arrays were reused.
-fn validate(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<Layout> {
+fn validate(
+    frame: &ActorRigRenderFrame,
+    slots: &[Slot],
+    frame_tick: Option<f32>,
+) -> Option<Layout> {
     if frame.instances.is_empty()
         || frame.instances.len() > MAX_ACTOR_RENDER_INSTANCES
         || frame.manifest.len() != frame.instances.len()
@@ -533,8 +548,7 @@ fn validate(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<Layout> {
         direct: true,
         routing: false,
     };
-    // Cancel unequal pairs while validating. A strict majority survives regardless of order.
-    // Without a majority the candidate is still safe: each exception uses its own word.
+    // Only standalone rigs infer a clock. Scene placement follows the simulation fraction.
     let mut votes = 0usize;
     let mut candidate = frame.instances[0].partial_tick;
     let mut total = 0usize;
@@ -559,10 +573,12 @@ fn validate(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<Layout> {
         {
             return None;
         }
-        if votes == 0 {
+        if let Some(tick) = frame_tick {
+            layout.mixed |= instance.partial_tick.to_bits() != tick.to_bits();
+        } else if votes == 0 {
             candidate = instance.partial_tick;
-        }
-        if candidate.to_bits() == instance.partial_tick.to_bits() {
+            votes = 1;
+        } else if candidate.to_bits() == instance.partial_tick.to_bits() {
             votes += 1;
         } else {
             layout.mixed = true;
@@ -578,7 +594,7 @@ fn validate(frame: &ActorRigRenderFrame, slots: &[Slot]) -> Option<Layout> {
             layout.direct &= slot.sources == [slot.range.start as u32; 2];
         }
     }
-    layout.shared_tick = (votes != 0).then_some(candidate);
+    layout.shared_tick = frame_tick.or((votes != 0).then_some(candidate));
     Some(layout)
 }
 

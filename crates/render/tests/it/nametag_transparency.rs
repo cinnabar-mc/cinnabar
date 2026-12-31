@@ -78,6 +78,10 @@ fn transparent_nametag_plate_preserves_world_color_and_alpha() {
     );
     let atlas = texture.create_view(&Default::default());
     let sampler = gpu.device.create_sampler(&Default::default());
+    let clock = gpu.buffer(
+        bytemuck::bytes_of(&[0.0_f32; 2]),
+        wgpu::BufferUsages::UNIFORM,
+    );
     let bindings = [
         wgpu::BindGroupEntry {
             binding: 0,
@@ -94,6 +98,10 @@ fn transparent_nametag_plate_preserves_world_color_and_alpha() {
         wgpu::BindGroupEntry {
             binding: 3,
             resource: wgpu::BindingResource::Sampler(&sampler),
+        },
+        wgpu::BindGroupEntry {
+            binding: 4,
+            resource: clock.as_entire_binding(),
         },
     ];
     let pixels = gpu.render(

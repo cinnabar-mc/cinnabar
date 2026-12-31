@@ -69,7 +69,7 @@ fn eligible<T>(
     samples: u32,
     shaderpack: bool,
     direct: std::result::Result<T, render_scene::RawHalMiss>,
-    uncaptured: bool,
+    non_opaque_host: bool,
 ) -> std::result::Result<T, render_scene::RawHalMiss> {
     use render_scene::RawHalMiss as Miss;
     let output = direct?;
@@ -77,8 +77,8 @@ fn eligible<T>(
     {
         return Err(Miss::UnsupportedTarget);
     }
-    if uncaptured {
-        return Err(Miss::SkyUncaptured);
+    if non_opaque_host {
+        return Err(Miss::SkyHostNotOpaque);
     }
     Ok(output)
 }

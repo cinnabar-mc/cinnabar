@@ -405,12 +405,14 @@ fn preview(physics: &LocalPhysicsController, dt: Duration) -> Option<(Vec3, DVec
     ))
 }
 
-/// Bound presentation work on very fast displays and use 60 Hz before monitor discovery.
+/// Sample motion twice per refresh to reduce repeated poses on unsynchronized presents.
 fn display_period(world: &World) -> Duration {
     let millihertz = world
         .get_resource::<crate::present_mode::DisplayRefresh>()
         .and_then(|display| display.0.refresh)
-        .map_or(60_000, |rate| rate.millihertz().clamp(60_000, 240_000));
+        .map_or(120_000, |rate| {
+            rate.millihertz().saturating_mul(2).clamp(120_000, 240_000)
+        });
     Duration::from_secs_f64(1000.0 / f64::from(millihertz))
 }
 

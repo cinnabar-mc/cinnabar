@@ -86,9 +86,14 @@ pub(crate) fn precedes_geometry(world: &World) -> bool {
     world
         .get_resource::<AtmosphereGpu>()
         .is_none_or(|gpu| gpu.skybox_active)
-        || world
-            .get_resource::<crate::actor_render::ActorGpu>()
-            .is_some_and(crate::actor_render::ActorGpu::opaque_draw_needs_sky_first)
+        || actor_first(world)
+}
+
+/// Actor materials that require a backdrop remain on the tracked path.
+fn actor_first(world: &World) -> bool {
+    world
+        .get_resource::<crate::actor_render::ActorGpu>()
+        .is_some_and(crate::actor_render::ActorGpu::opaque_draw_needs_sky_first)
 }
 
 /// Opens the sky's own pass only for views whose sky no scene pass hosts.
@@ -191,21 +196,90 @@ fn stock(
     Some((pipeline, bind_group, offset.offset, key))
 }
 
-/// Return the exact single-draw sky, declining additional layers and unfinished pipelines.
+/// The variants share a single view binding and dynamic offset.
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[derive(PartialEq)]
+pub(crate) struct ReplaySky<P> {
+    pub(crate) stock: P,
+    pub(crate) stars: Option<(P, u32)>,
+    pub(crate) skybox: Option<P>,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+impl<P> ReplaySky<P> {
+    /// A finite skybox precedes early terrain. Otherwise sky fills holes before late terrain.
+    pub(crate) fn before_phase(&self, late: bool) -> bool {
+        self.skybox.is_some() != late
+    }
+
+    /// Emit the tracked vertex ranges in layer order.
+    pub(crate) fn draws(&self) -> impl Iterator<Item = (&P, u32, u32)> {
+        std::iter::once((&self.stock, 0, 3))
+            .chain(self.stars.as_ref().map(|(pipeline, n)| (pipeline, 3, *n)))
+            .chain(self.skybox.as_ref().map(|pipeline| (pipeline, 0, 3)))
+    }
+}
+
+/// Resolve the last tracked alpha mode and require each active overlay to be ready.
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 pub(crate) fn replay_sky(
     world: &World,
     view: Entity,
-) -> Option<(&wgpu::RenderPipeline, &wgpu::BindGroup, u32)> {
-    let gpu = world.get_resource::<AtmosphereGpu>()?;
-    if sky_overlays(Some(&gpu.uploaded.as_ref()?.0), gpu.skybox_active)
-        .next()
-        .is_some()
-    {
-        return None;
+    opaque_alpha: bool,
+) -> Result<(ReplaySky<wgpu::RenderPipeline>, &wgpu::BindGroup, u32), render_scene::RawHalMiss> {
+    use render_scene::RawHalMiss as Miss;
+    if actor_first(world) {
+        return Err(Miss::SkyActorFirst);
     }
-    let (pipeline, group, offset, _) = stock(world, view, true)?;
-    Some((pipeline, group, offset))
+    let gpu = world
+        .get_resource::<AtmosphereGpu>()
+        .ok_or(Miss::SkyNotUploaded)?;
+    let (frame, _) = gpu.uploaded.as_ref().ok_or(Miss::SkyNotUploaded)?;
+    if !drawn(world, view) {
+        return Err(Miss::SkyHidden);
+    }
+    if gpu.bind_group.is_none() || world.get::<ViewUniformOffset>(view).is_none() {
+        return Err(Miss::SkyBindingMissing);
+    }
+    let (pipeline, group, offset, key) = stock(world, view, opaque_alpha)
+        .or_else(|| stock(world, view, !opaque_alpha))
+        .ok_or(Miss::SkyPipelineMissing)?;
+    let mut layers = ReplaySky {
+        stock: (**pipeline).clone(),
+        stars: None,
+        skybox: None,
+    };
+    let cache = world.resource::<PipelineCache>();
+    for (stars, skybox) in sky_overlays(Some(frame), gpu.skybox_active) {
+        let pipeline = overlay_pipeline(gpu, cache, key, stars, skybox).ok_or(if stars {
+            Miss::SkyStarsMissing
+        } else {
+            Miss::SkyboxMissing
+        })?;
+        if stars {
+            layers.stars = Some(((**pipeline).clone(), gpu.star_vertex_count));
+        } else {
+            layers.skybox = Some((**pipeline).clone());
+        }
+    }
+    Ok((layers, group, offset))
+}
+
+/// Both paths select RGB-only overlay variants from the stock target key.
+fn overlay_pipeline<'a>(
+    gpu: &AtmosphereGpu,
+    cache: &'a PipelineCache,
+    key: AtmospherePipelineKey,
+    stars: bool,
+    skybox: bool,
+) -> Option<&'a bevy::render::render_resource::RenderPipeline> {
+    let key = AtmospherePipelineKey {
+        stars,
+        skybox,
+        opaque_alpha: false,
+        ..key
+    };
+    cache.get_render_pipeline(*gpu.pipelines.get(&key)?)
 }
 
 /// Draws the stock sky, then the stars and finite pack cube when they are ready.
@@ -224,22 +298,10 @@ fn draw_layers<'w>(
     pass.set_bind_group(0, bind_group, &[offset]);
     pass.draw(0..3, 0..1);
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
-    if opaque_alpha {
-        crate::fast_replay::native::sky_drawn(world, view);
-    }
+    crate::fast_replay::native::sky_drawn(world, view, stock, opaque_alpha);
     let frame = gpu.uploaded.as_ref().map(|(frame, _)| frame);
     for (stars, skybox) in sky_overlays(frame, gpu.skybox_active) {
-        let key = AtmospherePipelineKey {
-            stars,
-            skybox,
-            opaque_alpha: false,
-            ..key
-        };
-        if let Some(pipeline) = gpu
-            .pipelines
-            .get(&key)
-            .and_then(|id| cache.get_render_pipeline(*id))
-        {
+        if let Some(pipeline) = overlay_pipeline(gpu, cache, key, stars, skybox) {
             pass.set_render_pipeline(pipeline);
             if stars {
                 pass.draw(3..3 + gpu.star_vertex_count, 0..1);

@@ -178,11 +178,13 @@ pub(super) fn record_raw<A: hal::Api>(
         begin!(color, Some(&sky.depth), AttachmentOps::LOAD_CLEAR);
         // Preserve the tracked order. The late phase only consumes already compacted arguments.
         for late in [false, true] {
-            if late {
-                bind!(sky.pipeline, sky.layout, sky.group, &[sky.offset]);
-                encode!(raw, {
-                    raw.draw(0, 3, 0, 1);
-                });
+            if sky.layers.before_phase(late) {
+                for (pipeline, first, count) in sky.layers.draws() {
+                    bind!(pipeline, sky.layout, sky.group, &[sky.offset]);
+                    encode!(raw, {
+                        raw.draw(first, count, 0, 1);
+                    });
+                }
             }
             let Some(terrain) = &sky.terrain else {
                 continue;

@@ -120,6 +120,7 @@ pub(in crate::ui_runtime::presentation) fn anchor(name: &str) -> NametagAnchor {
         runtime_id: 1,
         position: Vec3::new(0.0, 2.5, -5.0),
         position_remainder: Vec3::ZERO,
+        anchor_motion: [0.0; 4],
         lines: name
             .split('\n')
             .filter(|line| !line.is_empty())
@@ -419,6 +420,30 @@ fn projected_tags_keep_mount_names_and_hide_only_their_score() {
     let tags = project(&mut cache, &stream);
     assert_eq!(tags.len(), 1);
     assert_eq!(tags[0].lines.as_ref(), [Arc::from("p")]);
+}
+
+#[test]
+fn replay_motion_tracks_interpolated_feet_from_the_sampled_tick() {
+    let mut actor = actor();
+    actor.previous_pose.position = [2.0, 1.0, -6.0];
+    actor.position = [4.0, 2.0, -5.0];
+    let camera = view(Vec3::ZERO);
+    let position = |t| nametag_geometry(&actor, Vec3::ZERO, None, t).unwrap().0;
+    let alpha = 0.25;
+    let tag =
+        extract_nametag(&actor, camera, None, "p".into(), &Default::default(), alpha).unwrap();
+    let feet = |t| Vec3::from_array(actor.interpolated_position(t).unwrap().into_inner());
+    let motion = feet(1.0) - feet(0.0);
+    assert_eq!(tag.anchor_motion, motion.extend(alpha).to_array());
+    let scene = scene(&[tag]);
+    assert!(!scene.records.is_empty());
+    for record in scene.records {
+        let [x, y, z, base] = record.anchor_motion;
+        for t in [0.0, alpha, 0.625, 1.0] {
+            let replay = Vec3::from_array(record.anchor) + Vec3::new(x, y, z) * (t - base);
+            assert!(replay.abs_diff_eq(position(t), 1e-6));
+        }
+    }
 }
 
 #[test]

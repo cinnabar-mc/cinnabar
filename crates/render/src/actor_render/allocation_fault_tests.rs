@@ -828,12 +828,48 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
 }
 
 #[test]
+fn frame_clock_preserves_the_blended_draw_in_a_cpu_sampled_majority() {
+    let mut app = fixture();
+    let mut frame = publication(1, &[20, 30, 40], 1);
+    frame.frame_partial_tick = Some(0.25);
+    let mut previous = frame.rig.previous_bones.to_vec();
+    previous.push([[1.0; 4]; 3]);
+    frame.rig.previous_bones = previous.into();
+    frame.rig.current_bones = vec![[[0.0; 4]; 3]; 2].into();
+    Arc::make_mut(&mut frame.rig.instances)[1].previous_bone_base = 1;
+    Arc::make_mut(&mut frame.rig.manifest)[1].previous_bone_base = 1;
+    for (draw, tick) in Arc::make_mut(&mut frame.rig.instances)
+        .iter_mut()
+        .zip([1.0, 0.25, 1.0])
+    {
+        draw.partial_tick = tick;
+    }
+    assert_eq!(draw_frame(&mut app, &frame).len(), 3);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.shared_tick, Some(0.25));
+    assert_eq!(gpu.mixed_instances[0].previous_bone_base, u32::MAX);
+    assert_eq!(gpu.mixed_instances[2].previous_bone_base, u32::MAX);
+    assert_eq!(
+        gpu.mixed_instances[1].previous_bone_base,
+        gpu.manifest[1].previous_bone_base
+    );
+}
+
+#[test]
 fn fast_replay_keeps_draw_plan_and_buffers_and_restores_the_extracted_clock() {
+    for cpu_sampled in [false, true] {
+        check_replay_placement(cpu_sampled);
+    }
+}
+
+/// Exercise the same trajectory with clock-blended bones and fixed CPU samples.
+fn check_replay_placement(cpu_sampled: bool) {
     use bevy::render::pipelined_rendering::FastRenderFrame;
     let mut app = fixture();
     let mut frame = publication(1, &[20, 30], 1);
+    frame.frame_partial_tick = Some(0.25);
     for draw in Arc::make_mut(&mut frame.rig.instances) {
-        draw.partial_tick = 0.25;
+        draw.partial_tick = if cpu_sampled { 1.0 } else { 0.25 };
     }
     let mut rows = frame.rig.instances[0].world_from_actor;
     rows[0][3] = 2.0;
@@ -873,6 +909,10 @@ fn fast_replay_keeps_draw_plan_and_buffers_and_restores_the_extracted_clock() {
     assert_eq!(gpu.instances[0].world_from_actor, base.rows);
     assert_eq!(gpu.instances[0].position_remainder, base.remainder);
     assert_eq!(gpu.instances[0].placement_motion, base.motion);
+    if cpu_sampled {
+        assert_eq!(gpu.mixed_instances[0].previous_bone_base, u32::MAX);
+        assert_eq!(gpu.mixed_instances[0].placement_motion, base.motion);
+    }
     assert_eq!(gpu.instances[1].placement_motion, [0.0; 5]);
     let ids = buffers(gpu);
     let manifest = gpu.manifest.clone();
@@ -900,8 +940,9 @@ fn fast_replay_keeps_draw_plan_and_buffers_and_restores_the_extracted_clock() {
     app.sub_app_mut(RenderApp)
         .insert_resource(FastRenderFrame(false));
     frame.rig.frame_generation += 1;
+    frame.frame_partial_tick = Some(0.875);
     for draw in Arc::make_mut(&mut frame.rig.instances) {
-        draw.partial_tick = 0.875;
+        draw.partial_tick = if cpu_sampled { 1.0 } else { 0.875 };
     }
     Arc::make_mut(&mut frame.rig.instances)[0].world_from_actor[0][3] = 2.4375;
     assert_eq!(draw_frame(&mut app, &frame), spans);

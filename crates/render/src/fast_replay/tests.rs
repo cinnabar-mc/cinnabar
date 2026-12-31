@@ -37,7 +37,7 @@ fn unrecorded_passes_and_unsupported_targets_preserve_the_graph() {
         }
         assert_eq!(
             eligible(backend, 1, false, Ok(()), true),
-            Err(SkyUncaptured)
+            Err(SkyHostNotOpaque)
         );
     }
     for backend in [Noop, Metal, BrowserWebGpu, Gl] {
@@ -94,4 +94,41 @@ fn extracted_preparation_resumes_after_replay_and_requires_a_patch_to_skip() {
     world.insert_resource(FastRenderFrame(false));
     schedule.run(&mut world);
     assert_eq!(world.resource::<Publications>().0, 3);
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn sky_replay_preserves_layer_ranges_and_terrain_order() {
+    use crate::atmosphere_render::sky_pass::ReplaySky;
+    let mut sky = ReplaySky {
+        stock: 1,
+        stars: Some((2, 96)),
+        skybox: None,
+    };
+    assert!(!sky.before_phase(false));
+    assert!(sky.before_phase(true));
+    assert!(sky.draws().eq([(&1, 0, 3), (&2, 3, 96)]));
+    sky.skybox = Some(3);
+    assert!(sky.before_phase(false));
+    assert!(!sky.before_phase(true));
+    assert!(sky.draws().eq([(&1, 0, 3), (&2, 3, 96), (&3, 0, 3)]));
+    sky.stars = None;
+    assert!(sky.draws().eq([(&1, 0, 3), (&3, 0, 3)]));
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn empty_cull_streams_require_known_bins_and_zero_late_bounds() {
+    use crate::chunk::pipeline::replay::empty_streams;
+    let known = &[1, 2, 3, 4];
+    assert_eq!(empty_streams(&[0; 4], [].into_iter(), known), Some(true));
+    assert_eq!(
+        empty_streams(&[0; 4], [2, 4].into_iter(), known),
+        Some(true)
+    );
+    assert_eq!(empty_streams(&[0; 4], [2, 5].into_iter(), known), None);
+    assert_eq!(
+        empty_streams(&[0, 0, 1, 0], [].into_iter(), known),
+        Some(false)
+    );
 }

@@ -21,6 +21,8 @@ const CENTRE_COSINE: f32 = 0.866;
 const AIM_BLOCKS: f32 = 1.5;
 /// Minimum combat cadence, also used when the display refresh is unknown.
 const FAST_HZ: u32 = 240;
+/// Allow jitter around a half-refresh draw without repeating its predecessor's pose.
+const HIGH_HOLD_FRACTION: f64 = 0.45;
 /// Actors per tier before the rest, sampled later and so farther away, drop a tier.
 const HIGH_BUDGET: usize = 20;
 const MEDIUM_BUDGET: usize = 32;
@@ -52,7 +54,7 @@ impl AnimationTier {
     /// Whether a draw this soon after the last may hold its pose. Near the refresh rate, jitter
     /// puts two draws in one high slot, and holding the second would repeat a refresh.
     fn may_hold(self, elapsed: Duration, lod: &AnimationLod) -> bool {
-        self != Self::High || elapsed.as_secs_f64() * self.hertz(lod) < 0.5
+        self != Self::High || elapsed.as_secs_f64() * self.hertz(lod) < HIGH_HOLD_FRACTION
     }
 
     /// Absolute slots avoid drift from late frames. Each id keeps its phase across ticks.
@@ -72,7 +74,7 @@ impl AnimationTier {
         let hz = self.hertz(lod);
         let boundary = (slot as f64 + 1.0 - Self::phase(id)) / hz;
         let end = if !live && self == Self::High {
-            boundary.min(lod.now.as_secs_f64() + 0.5 / hz)
+            boundary.min(lod.now.as_secs_f64() + HIGH_HOLD_FRACTION / hz)
         } else {
             boundary
         };
@@ -508,6 +510,18 @@ fn pose_state(actor: &dyn AnimatedActor, state: &ActorRigState, context: &ActorT
         worn.as_ref().map(|worn| &worn.item).hash(&mut hasher);
     }
     hasher.finish()
+}
+
+#[test]
+fn high_tier_samples_just_before_half_refresh() {
+    for hz in [60, 75, 120] {
+        let lod = AnimationLod {
+            refresh: FrameRate::from_hz(hz),
+            ..AnimationLod::at_fps(1, 1, hz * 2)
+        };
+        let elapsed = Duration::from_secs_f64(0.5 / f64::from(hz)) - Duration::from_nanos(1);
+        assert!(!AnimationTier::High.may_hold(elapsed, &lod));
+    }
 }
 
 #[cfg(test)]

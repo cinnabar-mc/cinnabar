@@ -14,12 +14,14 @@ struct Record {
     padding2: u32,
     anchor_remainder: vec3<f32>,
     facing: u32,
+    anchor_motion: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> records: array<Record>;
 @group(0) @binding(2) var atlas: texture_2d<f32>;
 @group(0) @binding(3) var atlas_sampler: sampler;
+@group(0) @binding(4) var<uniform> nametag_clock: vec2<f32>;
 
 // Injected from nametag.rs: font-pixel scale has one shared value.
 const BLOCKS_PER_FONT_PIXEL: f32 = NAMETAG_SCALE_VALUE;
@@ -50,6 +52,7 @@ fn nametag_vertex(@builtin(vertex_index) vertex_index: u32, @builtin(instance_in
         record.anchor = records[0].anchor;
         record.anchor_remainder = records[0].anchor_remainder;
         record.facing = records[0].facing;
+        record.anchor_motion = records[0].anchor_motion;
     }
     let at = corner(vertex_index % 6u);
     var right = normalize(view.world_from_view[0].xyz);
@@ -62,8 +65,12 @@ fn nametag_vertex(@builtin(vertex_index) vertex_index: u32, @builtin(instance_in
         up = vec3(s.x * s.y, c.y, c.x * s.y);
     }
     let local = mix(record.rect.xy, record.rect.zw, at);
-    let anchor = record.anchor - view.world_position + record.anchor_remainder
+    var anchor = record.anchor - view.world_position + record.anchor_remainder
         + vec3(0.0, record.line_lift, 0.0);
+    if (nametag_clock.y != 0.0) {
+        let elapsed = clamp(nametag_clock.x, 0.0, 1.0) - record.anchor_motion.w;
+        anchor += record.anchor_motion.xyz * elapsed;
+    }
     let offset = anchor + (right * local.x - up * local.y) * BLOCKS_PER_FONT_PIXEL;
     var out: VertexOutput;
     out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);

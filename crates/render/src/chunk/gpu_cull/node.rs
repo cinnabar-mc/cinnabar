@@ -433,8 +433,8 @@ pub(in crate::chunk) fn replay(
     world: &World,
     entity: Entity,
     phase: &bevy::render::render_phase::BinnedRenderPhase<Opaque3d>,
-    terrain: &mut pipeline::replay::Terrain,
-) -> Option<()> {
+    bindings: impl FnOnce() -> Option<pipeline::replay::Terrain>,
+) -> Option<Option<pipeline::replay::Terrain>> {
     let cull = world.get_resource::<GpuCull>()?;
     if world
         .get_resource::<super::feedback::GpuCullFeedback>()?
@@ -442,14 +442,25 @@ pub(in crate::chunk) fn replay(
     {
         return None;
     }
+    let functions = world.get_resource::<DrawFunctions<Opaque3d>>()?.read();
+    let ids = draw_function_ids(&functions, false);
+    if pipeline::replay::empty_streams(
+        &cull.table.draw_bounds(),
+        phase
+            .non_mesh_items
+            .keys()
+            .map(|(key, _)| key.draw_function),
+        &ids,
+    )? {
+        return Some(None);
+    }
     let prepared = cull.prepared_draws(entity)?;
     let view = world.get_resource::<GpuCullFrame>()?.view?;
     if view.entity != entity || cull.raster_enabled || cull.bind_groups.is_none() {
         return None;
     }
     let cache = world.get_resource::<PipelineCache>()?;
-    let functions = world.get_resource::<DrawFunctions<Opaque3d>>()?.read();
-    let ids = draw_function_ids(&functions, false);
+    let mut terrain = bindings()?;
     let mut add = |phase, i: usize, id| -> Option<()> {
         let stream = CullStream::ALL[i];
         let count = culled_max_draw_count(prepared.draw_bounds, prepared.capacity, stream);
@@ -475,11 +486,14 @@ pub(in crate::chunk) fn replay(
     for (i, id) in view.pipelines.into_iter().enumerate() {
         add(CullPhase::Late, i, id)?;
     }
+    if terrain.draws.is_empty() {
+        return Some(None);
+    }
     let [early, late] = cull.uploaded_uniforms;
     terrain.uniforms = Some([early?, late?]);
     terrain.args = (**prepared.args).clone();
     terrain.offsets = (**prepared.offsets).clone();
     terrain.counts =
         (prepared.submission == GpuCullSubmission::Count).then(|| (**prepared.counts).clone());
-    Some(())
+    Some(Some(terrain))
 }

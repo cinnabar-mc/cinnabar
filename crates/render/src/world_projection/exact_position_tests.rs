@@ -156,11 +156,16 @@ fn nametag(gpu: &Gpu, scene: Scene) -> Vec<u8> {
     let records = gpu.buffer(bytemuck::cast_slice(&[plate]), wgpu::BufferUsages::STORAGE);
     let atlas = white(gpu, wgpu::TextureViewDimension::D2);
     let sampler = gpu.device.create_sampler(&Default::default());
+    let clock = gpu.buffer(
+        bytemuck::bytes_of(&[0.0_f32; 2]),
+        wgpu::BufferUsages::UNIFORM,
+    );
     let bindings = [
         (0, view.as_entire_binding()),
         (1, records.as_entire_binding()),
         (2, wgpu::BindingResource::TextureView(&atlas)),
         (3, wgpu::BindingResource::Sampler(&sampler)),
+        (4, clock.as_entire_binding()),
     ];
     draw(
         gpu,

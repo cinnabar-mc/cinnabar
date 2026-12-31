@@ -127,7 +127,7 @@ fn held_movement_and_raw_mouse_match_full_look_and_keep_tick_debt() {
     .into_iter()
     .enumerate()
     {
-        let now = start + Duration::from_millis((index as u64 + 1) * 5);
+        let now = start + Duration::from_millis((index as u64 + 1) * 2);
         let world = fast.world_mut();
         let window = world.resource::<Replay>().source.unwrap().window;
         world.write_message(WindowEvent::CursorMoved(bevy::window::RawCursorMoved {
@@ -494,7 +494,24 @@ fn walking_subject(world: &mut World) {
     remember_full_frame(world);
 }
 
-/// Exercise both sides of the first 75 Hz deadline relative to the full frame.
+#[test]
+fn motion_period_doubles_refresh_within_sampling_bounds() {
+    let mut world = World::new();
+    for (refresh, samples) in [(30, 120), (75, 150), (144, 240)] {
+        world.insert_resource(crate::present_mode::DisplayRefresh(
+            render_model::DisplayTiming {
+                refresh: render_model::FrameRate::from_hz(refresh),
+                ..default()
+            },
+        ));
+        assert_eq!(
+            display_period(&world),
+            Duration::from_secs_f64(1.0 / f64::from(samples))
+        );
+    }
+}
+
+/// Exercise both sides of the first half-refresh deadline on a 75 Hz display.
 fn check_display_wake(world: &mut World, start: Instant) {
     world.insert_resource(crate::present_mode::DisplayRefresh(
         render_model::DisplayTiming {
@@ -502,7 +519,7 @@ fn check_display_wake(world: &mut World, start: Instant) {
             ..default()
         },
     ));
-    let deadline = start + Duration::from_secs_f64(1.0 / 75.0);
+    let deadline = start + Duration::from_secs_f64(1.0 / 150.0);
     assert!(replay(world, deadline - Duration::from_nanos(1), true));
     assert!(!replay(world, deadline, true));
 }
@@ -528,7 +545,7 @@ fn completed_remote_batch_wakes_before_display_deadline() {
 }
 
 #[test]
-fn strafe_jump_and_decaying_bob_refresh_at_display_rate() {
+fn strafe_jump_and_decaying_bob_refresh_twice_per_display_interval() {
     for input in [
         sim::MovementInput {
             strafe: 1.0,
@@ -563,7 +580,7 @@ fn strafe_jump_and_decaying_bob_refresh_at_display_rate() {
 }
 
 #[test]
-fn remote_player_refreshes_at_display_rate() {
+fn remote_player_refreshes_twice_per_display_interval() {
     let start = Instant::now();
     let mut app = fixture(start);
     let world = app.world_mut();
@@ -620,7 +637,7 @@ fn stationary_sky_with_or_without_local_actor_replays_until_tick() {
             spawn_player(world, 1);
             remember_full_frame(world);
         }
-        assert_eq!(display_period(world), Duration::from_secs_f64(1.0 / 60.0));
+        assert_eq!(display_period(world), Duration::from_secs_f64(1.0 / 120.0));
         let tick = start + simulation_clock::TICK_DURATION;
         assert!(replay(world, tick - Duration::from_micros(1), true));
         assert!(!replay(world, tick, true));
@@ -647,7 +664,7 @@ fn walking_replays_match_the_full_camera_without_spending_bob_state() {
         let mut saved = WalkBobState::default();
         saved.advance(Vec3::splat(8.5) - Vec3::X * 0.1, true, true, 0.05);
         world.insert_resource(saved);
-        for millis in [8, 24, 41] {
+        for millis in [2, 5, 8] {
             let dt = Duration::from_millis(millis);
             let (translation, exact, alpha) =
                 preview(world.resource::<LocalPhysicsController>(), dt).unwrap();

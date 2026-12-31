@@ -27,12 +27,24 @@ pub(crate) struct Draw {
     pub(crate) model: bool,
 }
 
+/// Empty bounds can omit terrain only when the bins contain no unrelated draws.
+pub(crate) fn empty_streams<T: PartialEq>(
+    counts: &[u32],
+    mut functions: impl Iterator<Item = T>,
+    known: &[T],
+) -> Option<bool> {
+    if counts.iter().any(|&count| count != 0) {
+        return Some(false);
+    }
+    functions.all(|id| known.contains(&id)).then_some(true)
+}
+
 /// Accept only known solid and cutout MDI commands, in the binned phase's render order.
 pub(crate) fn terrain(
     world: &World,
     entity: Entity,
     phase: &BinnedRenderPhase<Opaque3d>,
-) -> Option<Terrain> {
+) -> Option<Option<Terrain>> {
     if !phase.multidrawable_meshes.is_empty()
         || !phase.batchable_meshes.is_empty()
         || !phase.unbatchable_meshes.is_empty()
@@ -43,29 +55,12 @@ pub(crate) fn terrain(
     {
         return None;
     }
-    let arena = world.get_resource::<ChunkGpuArena>()?;
-    let mut terrain = Terrain {
-        group: (**arena.bind_group.as_ref()?).clone(),
-        light: (*world
-            .get_resource::<crate::lighting::LightmapGpu>()?
-            .bind_group)
-            .clone(),
-        indices: (*arena.index_buffer).clone(),
-        offsets: (*arena.indirect_offset_buffer).clone(),
-        args: (*arena.indirect_buffer).clone(),
-        draws: Vec::with_capacity(phase.non_mesh_items.len()),
-        counts: None,
-        uniforms: None,
-        model_indices: (*arena.model_index_buffer).clone(),
-        rebuilt: world
-            .get_resource::<batches::RetainedTerrainBatches>()?
-            .stats
-            .batches_rebuilt,
-    };
     if gpu_cull::late_depth(world, entity) {
-        gpu_cull::replay(world, entity, phase, &mut terrain)?;
-        return (!terrain.draws.is_empty()).then_some(terrain);
+        return gpu_cull::replay(world, entity, phase, || {
+            bindings(world, phase.non_mesh_items.len())
+        });
     }
+    let mut terrain = bindings(world, phase.non_mesh_items.len())?;
     let functions = world.get_resource::<DrawFunctions<Opaque3d>>()?.read();
     let solid = functions.get_id::<solid::DrawSolidChunkIndirectCommands>();
     let cutout = functions.get_id::<DrawChunkIndirectCommands>();
@@ -104,8 +99,28 @@ pub(crate) fn terrain(
             }
         }
     }
-    if draws.is_empty() {
-        return None;
-    }
-    Some(terrain)
+    Some((!draws.is_empty()).then_some(terrain))
+}
+
+/// Retain GPU bindings only for a frame with terrain commands.
+fn bindings(world: &World, capacity: usize) -> Option<Terrain> {
+    let arena = world.get_resource::<ChunkGpuArena>()?;
+    Some(Terrain {
+        group: (**arena.bind_group.as_ref()?).clone(),
+        light: (*world
+            .get_resource::<crate::lighting::LightmapGpu>()?
+            .bind_group)
+            .clone(),
+        indices: (*arena.index_buffer).clone(),
+        offsets: (*arena.indirect_offset_buffer).clone(),
+        args: (*arena.indirect_buffer).clone(),
+        draws: Vec::with_capacity(capacity),
+        counts: None,
+        uniforms: None,
+        model_indices: (*arena.model_index_buffer).clone(),
+        rebuilt: world
+            .get_resource::<batches::RetainedTerrainBatches>()?
+            .stats
+            .batches_rebuilt,
+    })
 }

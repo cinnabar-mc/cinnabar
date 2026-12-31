@@ -188,7 +188,7 @@ fn actor_vertex(
     let previous_bone_base = select(previous, current_bone_base, local_clock);
     let geometry_id = instance_words[instance_base + 14u];
     let texture_layer = instance_words[instance_base + 15u];
-    let partial_tick = clamp(select(word_f32(instance_base + 16u), actor_clock.x, actor_clock.y != 0.0 && !local_clock), 0.0, 1.0);
+    let bone_tick = clamp(select(word_f32(instance_base + 16u), actor_clock.x, actor_clock.y != 0.0 && !local_clock), 0.0, 1.0);
     let span = geometry_spans[geometry_id];
 
     var out: VertexOutput;
@@ -251,8 +251,8 @@ fn actor_vertex(
     let current_bone = current_bones[current_bone_base + bone_index];
     @if(COMPACT_BONES)
     let current_bone = previous_bones[ACTOR_COMPACT_CURRENT_BONE_BASE + current_bone_base + bone_index];
-    let posed = posed_point(previous_bone, current_bone, local, partial_tick);
-    let bone_normal = posed_normal(previous_bone, current_bone, local_normal, partial_tick);
+    let posed = posed_point(previous_bone, current_bone, local, bone_tick);
+    let bone_normal = posed_normal(previous_bone, current_bone, local_normal, bone_tick);
     var placement = BoneMatrix(
         instance_row(instance_base, 0u),
         instance_row(instance_base, 1u),
@@ -266,8 +266,9 @@ fn actor_vertex(
         word_f32(instance_base + 42u),
     );
     var relative = origin + remainder;
-    if (actor_clock.y != 0.0 && !local_clock) {
-        let elapsed = partial_tick - word_f32(instance_base + 47u);
+    if (actor_clock.y != 0.0) {
+        let placement_tick = clamp(actor_clock.x, 0.0, 1.0);
+        let elapsed = placement_tick - word_f32(instance_base + 47u);
         let angle = word_f32(instance_base + 46u) * elapsed;
         if (angle != 0.0) {
             placement = turn_placement(placement, angle);

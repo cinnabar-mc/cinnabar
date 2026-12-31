@@ -8,8 +8,6 @@ use bevy::render::render_phase::AddRenderCommand;
 #[cfg(test)]
 use bevy::render::render_resource::BlendState;
 use bevy::render::render_resource::ShaderType;
-#[cfg(test)]
-use bevy::render::renderer::RenderQueue;
 use render_scene::NametagSceneResource;
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
@@ -164,9 +162,7 @@ pub(crate) fn install_nametag_render(app: &mut App) {
                     .in_set(RenderSystems::Prepare),
                 overlay::release_disabled.in_set(RenderSystems::PrepareResources),
                 (
-                    prepare_nametags
-                        .run_if(crate::fast_replay::full_frame)
-                        .in_set(RenderSystems::PrepareResources),
+                    prepare_nametags.in_set(RenderSystems::PrepareResources),
                     overlay::prepare
                         .in_set(RenderSystems::PrepareResources)
                         .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
@@ -194,6 +190,8 @@ fn nametags_uploaded(gpu: Option<Res<NametagGpu>>) -> bool {
 
 #[derive(Resource)]
 struct NametagGpu {
+    clock_buffer: Buffer,
+    retained_clock: Option<f32>,
     record_buffer: Buffer,
     atlas_view: TextureView,
     atlas_texture: bevy::render::render_resource::Texture,
@@ -243,6 +241,12 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
         ..default()
     });
     commands.insert_resource(NametagGpu {
+        clock_buffer: render_device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("nametag clock"),
+            contents: bytemuck::bytes_of(&[0.0_f32; 2]),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        }),
+        retained_clock: None,
         record_buffer,
         atlas_view,
         atlas_texture,
@@ -258,7 +262,8 @@ fn init_nametag_gpu(mut commands: Commands, render_device: Res<RenderDevice>) {
 }
 
 /// A moving label can keep its plate and glyphs resident when they share the new
-/// transform. The old transforms may already be stale outside the first record.
+/// transform, including motion in the suffix starting at `anchor_remainder`.
+/// The old transforms may already be stale outside the first record.
 fn transform_only(old: &[NametagRecord], new: &[NametagRecord]) -> bool {
     use std::mem::offset_of;
     const START: usize = offset_of!(NametagRecord, text);
@@ -281,13 +286,32 @@ fn transform_only(old: &[NametagRecord], new: &[NametagRecord]) -> bool {
 /// Label priorities and atlas edits can republish identical records. Compare only the GPU
 /// prefix and keep cell updates independent of the record upload.
 fn prepare_nametags(
+    fast: Option<Res<bevy::render::pipelined_rendering::FastRenderFrame>>,
+    patch: Option<Res<render_scene::FastReplayPatch>>,
     scene: Res<NametagSceneResource>,
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<NametagGpu>,
 ) {
+    if fast.is_some_and(|frame| frame.0)
+        && let Some(patch) = patch
+    {
+        let tick = patch.partial_tick;
+        if gpu.total != 0
+            && gpu.bind_group.is_some()
+            && (0.0..=1.0).contains(&tick)
+            && gpu.retained_clock != Some(tick)
+        {
+            uploads.write(&gpu.clock_buffer, 0, bytemuck::bytes_of(&[tick, 1.0]));
+            gpu.retained_clock = Some(tick);
+        }
+        return;
+    }
     #[cfg(feature = "tracy")]
     let _zone = bevy::log::info_span!("nametag.upload").entered();
     let reset = gpu.is_added() || uploads.queue.is_changed();
+    if gpu.retained_clock.take().is_some() || reset {
+        uploads.write(&gpu.clock_buffer, 0, bytemuck::bytes_of(&[0.0_f32; 2]));
+    }
     if scene.is_changed() || reset {
         let total = scene.records.len().min(MAX_NAMETAG_RECORDS);
         let records = &scene.records[..total];
@@ -388,6 +412,16 @@ impl FromWorld for NametagPipeline {
                     binding: 3,
                     visibility: ShaderStages::FRAGMENT,
                     ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::VERTEX,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: BufferSize::new(8),
+                    },
                     count: None,
                 },
             ],
@@ -508,6 +542,10 @@ fn prepare_nametag_bind_group(
             BindGroupEntry {
                 binding: 3,
                 resource: BindingResource::Sampler(&gpu.sampler),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: gpu.clock_buffer.as_entire_binding(),
             },
         ],
     );
@@ -697,53 +735,12 @@ mod tests {
     use super::*;
     use render_model::NAMETAG_BLOCKS_PER_FONT_PIXEL;
 
-    #[test]
-    fn records_reupload_on_the_first_frame_and_each_scene_change_only() {
-        use bevy::ecs::system::RunSystemOnce;
-        use bevy::prelude::{IntoSystem, System};
-        let (device, queue) = wgpu::Device::noop(&Default::default());
-        let mut world = World::new();
-        world.insert_resource(RenderDevice::from(device));
-        world.insert_resource(RenderQueue::new(queue));
-        let plate = NametagRecord::default();
-        let glyph = NametagRecord { text: 1, ..plate };
-        let scene = |records| {
-            NametagSceneResource::from(render_model::NametagScene {
-                records,
-                ..default()
-            })
-        };
-        world.insert_resource(scene(vec![plate, glyph]));
-        world.run_system_once(init_nametag_gpu).unwrap();
-        let mut system = IntoSystem::into_system(prepare_nametags);
-        system.initialize(&mut world);
-        system.run((), &mut world).unwrap();
-        assert_eq!(world.resource::<NametagGpu>().total, 2);
-        assert_eq!(world.resource::<NametagGpu>().batches.len(), 1);
-
-        // An unchanged scene leaves the uploaded state alone.
-        world.resource_mut::<NametagGpu>().total = 0;
-        system.run((), &mut world).unwrap();
-        assert_eq!(world.resource::<NametagGpu>().total, 0);
-
-        world.insert_resource(scene(vec![glyph]));
-        system.run((), &mut world).unwrap();
-        let gpu = world.resource::<NametagGpu>();
-        assert_eq!(gpu.total, 1);
-        assert_eq!(
-            gpu.batches,
-            [NametagBatch {
-                records: 0..1,
-                depth: NametagDepth::Through
-            }]
-        );
-    }
-
     // Storage layout and shared geometry, with no glyph-to-plate separation.
     #[test]
     fn shader_mirrors_the_record_layout_scale_and_lift() {
         let source = include_str!("nametag.wesl");
-        assert_eq!(std::mem::size_of::<NametagRecord>(), 96);
+        assert_eq!(std::mem::offset_of!(NametagRecord, anchor_motion), 96);
+        assert_eq!(std::mem::size_of::<NametagRecord>(), 112);
         assert!(source.contains("BLOCKS_PER_FONT_PIXEL: f32 = NAMETAG_SCALE_VALUE;"));
         assert!(source.contains("record.line_lift"));
         assert!(!source.contains("TEXT_LIFT_BLOCKS"));

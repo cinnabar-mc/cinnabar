@@ -625,21 +625,22 @@ fn prepare_actor_resources(
     structurally_valid &= gpu.geometry_ready;
     if gpu.frame_generation != rig.frame_generation {
         let prepared = structurally_valid
-            .then(|| gpu.bones.prepare(rig, &frame.closing_mask_riders))
+            .then(|| {
+                gpu.bones
+                    .prepare_at(rig, &frame.closing_mask_riders, frame.frame_partial_tick)
+            })
             .flatten();
         if let Some(mut prepared) = prepared {
             if !raw_views.0
                 && let Some(bases) = &frame.placement_bases
-                && let Some(tick) = prepared.shared_tick
+                && prepared.shared_tick.is_some()
             {
                 for (entry, draw) in prepared
                     .manifest
                     .iter()
                     .zip(std::sync::Arc::make_mut(&mut prepared.instances))
                 {
-                    if draw.partial_tick.to_bits() == tick.to_bits()
-                        && let Some(base) = bases.get(&entry.identity)
-                    {
+                    if let Some(base) = bases.get(&entry.identity) {
                         draw.world_from_actor = base.rows;
                         draw.position_remainder = base.remainder;
                         draw.placement_motion = base.motion;

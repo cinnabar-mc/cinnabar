@@ -38,13 +38,14 @@ struct Replay {
     hand_drawn: AtomicBool,
     late_drawn: AtomicBool,
     witnessed: AtomicBool,
+    rgb_only: AtomicBool,
     sky: Option<std::sync::Arc<Sky>>,
 }
 
 struct Sky {
     light_revision: Option<u32>,
     entity: Entity,
-    pipeline: wgpu::RenderPipeline,
+    layers: sky_pass::ReplaySky<wgpu::RenderPipeline>,
     layout: wgpu::PipelineLayout,
     group: wgpu::BindGroup,
     uniform: wgpu::Buffer,
@@ -143,11 +144,20 @@ fn needs_graph(replay: Res<Replay>) -> bool {
 }
 
 /// Only the real stock draw establishes sampled asset and depth states for replay.
-pub(crate) fn sky_drawn(world: &World, view: Entity) {
+pub(crate) fn sky_drawn(
+    world: &World,
+    view: Entity,
+    pipeline: &wgpu::RenderPipeline,
+    opaque_alpha: bool,
+) {
     if let Some(replay) = world.get_resource::<Replay>()
-        && replay.sky.as_ref().is_some_and(|sky| sky.entity == view)
+        && let Some(sky) = &replay.sky
+        && sky.entity == view
     {
-        replay.witnessed.store(true, Ordering::Relaxed);
+        replay.rgb_only.store(!opaque_alpha, Ordering::Relaxed);
+        replay
+            .witnessed
+            .store(&sky.layers.stock == pipeline, Ordering::Relaxed);
     }
 }
 
@@ -206,7 +216,7 @@ fn layout(
         let hud = old.hud.as_ref();
         let invert = hud.and_then(|h| h.invert.as_ref()).map(|i| &i.pipeline);
         for (prior, layout) in [
-            (Some(&old.pipeline), Some(&old.layout)),
+            (Some(&old.layers.stock), Some(&old.layout)),
             (terrain, old.terrain_layout.as_ref()),
             (hand, old.hand_layout.as_ref()),
             (hud.map(|h| &h.pipeline), old.hud_layout.as_ref()),
@@ -267,8 +277,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
             .get::<render_scene::shaderpack::ShaderPackRendering>(entity)
             .is_some(),
         scene.planned_output(),
-        sky_pass::host(world, entity) != sky_pass::SkyHost::Opaque
-            || sky_pass::precedes_geometry(world),
+        sky_pass::host(world, entity) != sky_pass::SkyHost::Opaque,
     ) {
         Ok(output) => output,
         Err(reason) => {
@@ -317,18 +326,18 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     replay.reason = fast.then_some(Skip::UiUnsupported);
     let hud = direct.replay(world, entity)?;
     replay.reason = fast.then_some(Skip::TerrainUnsupported);
-    let camera = culled.then(|| {
+    let terrain = if opaque.is_empty() && !culled {
+        None
+    } else {
+        terrain(world, entity, opaque)?
+    };
+    let camera = (culled && terrain.is_some()).then(|| {
         (
             view.world_from_view.to_matrix(),
             view.clip_from_view,
             view.clip_from_world,
         )
     });
-    let terrain = if opaque.is_empty() && !culled {
-        None
-    } else {
-        Some(terrain(world, entity, opaque)?)
-    };
     replay.reason = fast.then_some(Skip::SurfaceUnavailable);
     let color: &wgpu::TextureView = scene.color_view(false);
     if color.texture() != &surface.texture {
@@ -336,8 +345,27 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     }
     let depth: &wgpu::TextureView = crate::scene_sampling::view_depth(depth);
     let uniform: &wgpu::Buffer = world.get_resource::<ViewUniforms>()?.uniforms.buffer()?;
-    replay.reason = fast.then_some(Skip::SkyUncaptured);
-    let (pipeline, group, offset) = sky_pass::replay_sky(world, entity)?;
+    replay.reason = fast.then_some(Skip::SkyClearAlpha);
+    let camera_clear = world.get::<bevy::render::camera::ExtractedCamera>(entity)?;
+    let clear = match camera_clear.clear_color {
+        bevy::camera::ClearColorConfig::Default => {
+            world.get_resource::<bevy::camera::ClearColor>()?.0
+        }
+        bevy::camera::ClearColorConfig::Custom(color) => color,
+        bevy::camera::ClearColorConfig::None => return None,
+    };
+    if clear.to_linear().alpha != 1.0 {
+        return None;
+    }
+    let (layers, group, offset) =
+        match sky_pass::replay_sky(world, entity, !replay.rgb_only.load(Ordering::Relaxed)) {
+            Ok(sky) => sky,
+            Err(reason) => {
+                replay.reason = fast.then_some(reason);
+                return None;
+            }
+        };
+    replay.reason = fast.then_some(Skip::SurfaceUnavailable);
     let device = world.get_resource::<RenderDevice>()?.wgpu_device();
     // Queue texture writes can change lighting in place without replacing its bind group.
     let light_revision = world
@@ -347,7 +375,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     let matches = replay.sky.as_ref().is_some_and(|sky| {
         sky.entity == entity
             && sky.light_revision == light_revision
-            && &sky.pipeline == pipeline
+            && sky.layers == layers
             && &sky.group == group
             && &sky.depth == depth
             && &sky.uniform == uniform
@@ -389,7 +417,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
             let terrain_layout = terrain
                 .as_ref()
                 .map(|t| layout(device, &t.draws[0].pipeline, true, old));
-            let layout = layout(device, pipeline, false, old);
+            let layout = layout(device, &layers.stock, false, old);
             replay.sky = Some(std::sync::Arc::new(Sky {
                 light_revision,
                 terrain,
@@ -401,7 +429,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
                 hud_layout,
                 invert_layout,
                 entity,
-                pipeline: pipeline.clone(),
+                layers,
                 layout,
                 group: group.clone(),
                 uniform: uniform.clone(),
