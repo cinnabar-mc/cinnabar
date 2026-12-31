@@ -90,6 +90,8 @@ pub(super) struct ProcessPerformanceBoost<S: Scheduling = CurrentProcess> {
     active: bool,
 }
 
+impl<S: Scheduling> session_scope::ProcessScoped for ProcessPerformanceBoost<S> {}
+
 impl<S: Scheduling> ProcessPerformanceBoost<S> {
     fn apply(&mut self, focused: bool) {
         if self.active == focused {
