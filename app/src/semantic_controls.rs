@@ -640,8 +640,8 @@ mod tests {
             let pad = &mut frame.controllers[0];
             pad.buttons.clear();
             pad.button_edges.released.push(1);
-            pad.axes[4] = 0.0;
-            for _ in 0..2 {
+            for trigger in [0.5, 0.0, 0.0] {
+                frame.controllers[0].axes[4] = trigger;
                 let walking = runtime.route_and_finalize(frame.clone()).unwrap();
                 assert_eq!(walking.input_mode, InputMode::KeyboardMouse);
                 assert_eq!(walking.movement, [0.0, 1.0]);

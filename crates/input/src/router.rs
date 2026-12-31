@@ -122,7 +122,8 @@ impl SemanticInputRouter {
     }
 
     /// Reports whether the merged, deadzone-adjusted controller state has new input. Letting go
-    /// of a button, trigger or stick is not input, so it cannot take over from another device.
+    /// of a button, easing off a trigger and centering a stick are not, so none of them takes
+    /// over from another device.
     pub fn controller_activity_changed<'a, 'b>(
         &self,
         previous: impl IntoIterator<Item = &'a ControllerFrame>,
@@ -132,7 +133,11 @@ impl SemanticInputRouter {
         let current = evaluate_controller_state(current, &self.settings);
         current.buttons & !previous.buttons != 0
             || (0..CONTROLLER_AXES).any(|axis| {
-                current.axes[axis] != previous.axes[axis] && current.axis_family_is_active(axis)
+                let (now, before) = (current.axes[axis], previous.axes[axis]);
+                match axis {
+                    0..=3 => now != before && current.axis_family_is_active(axis),
+                    _ => now.abs() > before.abs(),
+                }
             })
     }
 
