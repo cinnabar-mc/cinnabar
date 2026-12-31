@@ -103,6 +103,14 @@ summary = "Direction, face and intercept retention, repeat timing and reset acro
 closes_when = "A retail comparison settles each."
 
 [[gap]]
+id = "gameplay-held-block-mismatch"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use.rs", "crates/gameplay/src/block_use/plan.rs"]
+summary = "Placement and bridging with a held item's mismatched block state lack a matched retail comparison of predicted collision, transaction bytes, order and timing."
+closes_when = "A matched retail run verifies those predictions and transactions."
+
+[[gap]]
 id = "gameplay-held-liquid-uses"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
