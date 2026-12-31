@@ -28,6 +28,8 @@ pub(super) struct Plan {
     gate_reads: Option<cache::Inputs>,
     /// The most ops the gates can charge together; `None` when that cannot be bounded.
     gate_ops: Option<usize>,
+    /// Worn scripts cannot change unconditional activation. A failed setup must agree too.
+    unconditional: Option<RenderVisibility>,
     /// Each distinct gate expression once, however many layers share it.
     gate_expressions: Vec<usize>,
     /// Whether no gate reads a frame, camera or swing input, directly or through a variable.
@@ -341,11 +343,16 @@ pub(super) fn reads_frame(state: &ActorRigState, actor: &dyn AnimatedActor, budg
     {
         return false;
     }
-    if frame.motion.has_script_writes() || state.has_worn_setup(&frame.motion.context) {
+    if frame.motion.has_script_writes() {
         return true;
     }
     let scratch = frame.cache.lock().unwrap();
     scratch.visibility.as_ref().is_none_or(|plan| {
+        if state.has_worn_setup(&frame.motion.context)
+            && plan.unconditional != Some(state.visibility)
+        {
+            return true;
+        }
         let affordable = match plan.mode {
             Mode::Queries => plan.gate_ops.is_some_and(|ops| ops <= budget),
             Mode::Gates { reserve } => reserve <= budget,
@@ -366,9 +373,6 @@ pub(super) fn sample(
     let rig = assets.rig_bindings().get(state.rig_binding)?;
     let layers = assets.render_layers(state.rig_binding);
     let frame = state.render_frame.as_ref()?;
-    if state.has_worn_setup(evaluator.context) {
-        return None;
-    }
     let mut scratch = frame.cache.lock().unwrap();
     if scratch
         .visibility
@@ -401,6 +405,14 @@ pub(super) fn sample(
                     evaluator.layout.expression_inputs(gate as usize)
                         == evaluation::PresentationReads::default()
                 }),
+            unconditional: gates.is_empty().then_some(RenderVisibility {
+                controllers: if layers.is_empty() {
+                    ControllerActivity::NoControllers
+                } else {
+                    ControllerActivity::Active
+                },
+                hide_held_items: None,
+            }),
             gate_expressions: {
                 let mut unique: Vec<usize> = gates.iter().map(|&gate| gate as usize).collect();
                 unique.sort_unstable();
@@ -411,6 +423,13 @@ pub(super) fn sample(
         });
     }
     let plan = scratch.visibility.as_mut()?;
+    // With unconditional controllers and no hide expression, even a failed setup must
+    // produce the same visibility as a successful sample. Other gates keep full ordering.
+    if state.has_worn_setup(evaluator.context) {
+        return plan
+            .unconditional
+            .filter(|expected| plan.mode == Mode::Queries && state.visibility == *expected);
+    }
     let mode = match plan.mode {
         Mode::Gates { reserve } if budget.actor_left < reserve || *budget.world_left < reserve => {
             Mode::Variables

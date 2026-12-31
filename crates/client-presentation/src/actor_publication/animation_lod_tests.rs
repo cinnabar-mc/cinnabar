@@ -36,7 +36,7 @@ pub(super) fn observed(
         .collect()
 }
 
-/// Walks a crowd away from the camera for four ticks of three frames, returning every frame's
+/// Walks a crowd away from the camera for four ticks at 600 FPS, returning every frame's
 /// observations and the expression work spent on poses.
 fn walk(paced: bool) -> (Vec<Vec<String>>, usize) {
     let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
@@ -49,8 +49,10 @@ fn walk(paced: bool) -> (Vec<Vec<String>>, usize) {
     let mut caches = Caches::default();
     let mut frames = Vec::new();
     let mut spent = 0;
-    for frame in 0..12_u32 {
-        let (tick, step) = (frame / 3, frame % 3);
+    const FPS: u32 = 600;
+    const STEPS: u32 = FPS / simulation_clock::TICKS_PER_SECOND;
+    for frame in 0..4 * STEPS {
+        let (tick, step) = (frame / STEPS, frame % STEPS);
         if step == 0 && tick > 0 {
             for id in 1..=PLAYERS {
                 let movement = protocol::ActorMoveEvent {
@@ -78,11 +80,11 @@ fn walk(paced: bool) -> (Vec<Vec<String>>, usize) {
             }
             stream.advance_actor_interpolation_ticks(1);
         }
-        let alpha = 0.1 + step as f32 * 0.3;
+        let alpha = (step as f32 + 0.5) / STEPS as f32;
         caches.animation_lod = paced.then_some(actor_animation::AnimationLod::at_fps(
             u64::from(frame),
             PLAYERS as usize,
-            60,
+            FPS,
         ));
         let (sampled, _) = caches.sample(&stream, &artwork, alpha);
         assert_eq!(sampled.remotes.len(), PLAYERS as usize, "frame {frame}");
@@ -102,7 +104,7 @@ fn paced_poses_leave_roots_picks_and_hit_boxes_byte_identical() {
         paced_ops * 4 < exact_ops * 3,
         "pacing must hold poses here: {paced_ops} of {exact_ops} ops"
     );
-    for (first, last) in paced[0].iter().zip(&paced[11]) {
+    for (first, last) in paced[0].iter().zip(paced.last().unwrap()) {
         assert_ne!(first, last, "held bodies keep moving");
     }
 }
@@ -111,10 +113,10 @@ fn paced_poses_leave_roots_picks_and_hit_boxes_byte_identical() {
 #[test]
 fn a_farther_covered_player_never_lowers_a_nearer_players_tier() {
     /// Players the high tier holds before the next drops to medium.
-    const HIGH: u64 = 20;
+    const HIGH: u64 = actor_animation::AnimationLod::HIGH_CAPACITY as u64;
     const FAR: u64 = HIGH + 1;
     let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
-    // Beside the view ray and 8 to 16 blocks away, where only the tier's size decides.
+    // Beside the view ray and 8 to 31 blocks away, where only the tier's size decides.
     let mut stream = crowd_world(
         &assets,
         FAR,
@@ -134,7 +136,7 @@ fn a_farther_covered_player_never_lowers_a_nearer_players_tier() {
         caches.animation_lod = Some(actor_animation::AnimationLod::at_fps(
             index,
             FAR as usize,
-            60,
+            120,
         ));
         let (mut sampled, _) = caches.sample(&stream, &artwork, alpha);
         let frame = sampled.render_frame.as_mut().unwrap();

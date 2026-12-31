@@ -218,7 +218,7 @@ fn crowds_match_serial_bytes_with_one_two_and_four_workers() {
             .build()
             .unwrap();
         pool.install(|| {
-            for count in [1, 128, 512] {
+            for count in [1, 4, 5, 8, 128, 512] {
                 let (serial, actors) = crowd(count, 0);
                 let (parallel, _) = crowd(count, 0);
                 let committed = authored_state(&serial);

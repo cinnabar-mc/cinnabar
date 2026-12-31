@@ -250,7 +250,11 @@ impl WorldStream {
             let mut batch_keys = HashSet::from([key]);
             let mut batch_inputs = vec![(key, pending, block_generation, bounds)];
             let mut lower = key;
-            while batch_inputs.len() < MAX_LIGHT_COLUMN_BATCH_SUB_CHUNKS {
+            // A lower section is still pending until preparation takes it. Stop extending
+            // the column at the deadline, leaving the top job to make progress.
+            while batch_inputs.len() < MAX_LIGHT_COLUMN_BATCH_SUB_CHUNKS
+                && !self.poll_budget_exhausted()
+            {
                 let Some(next) = offset_sub_chunk_key(lower, [0, -1, 0]) else {
                     break;
                 };

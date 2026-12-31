@@ -7,6 +7,8 @@ pub(super) struct Revision {
     pub stamp: u64,
     pub presentation: PresentationRevision,
     pub due: bool,
+    /// A due camera-capable pose can switch between full and masked endpoint replay.
+    pub camera_replay: Option<bool>,
 }
 
 /// Tick and controller identities are implicit in the owning completed frame.
@@ -27,12 +29,45 @@ pub(super) struct Key {
     skin: bool,
     java: bool,
     skin_tick: Option<u64>,
+    /// Set only after the frame query plan proves this due sample independent of the clock.
+    idle_life_tick: Option<u64>,
 }
 
 impl Key {
+    /// At the tick's camera endpoint a sampled model may use its completed pose.
+    pub(super) fn at_camera_tick(
+        state: &ActorRigState,
+        context: &ActorTickContext,
+        alpha: f32,
+    ) -> bool {
+        alpha == context.frame_alpha
+            && (state
+                .render_frame
+                .as_ref()
+                .is_some_and(FrameState::samples_camera_poses)
+                || (state.may_sample_camera && !state.layer_models.skeletons.is_empty()))
+    }
+
+    /// The camera fields that live queries can read between ticks.
+    fn camera_bits(frame: query::FrameInputs) -> [u32; 5] {
+        let [pitch, yaw] = frame.camera_rotation;
+        let [x, y, z] = frame.camera_position;
+        [pitch, yaw, x, y, z].map(f32::to_bits)
+    }
+
     /// Within the remote sampling interval, only camera readers distinguish the tick endpoint.
     fn accepts(&self, previous: &Self, camera_read: bool, evaluator: &Evaluator<'_>) -> bool {
-        if self == previous {
+        // Due draws still sample a changing clock. A turn alone cannot change
+        // a result whose executed expressions did not read the view.
+        let exact = Self {
+            camera: if camera_read {
+                self.camera
+            } else {
+                previous.camera
+            },
+            ..*self
+        };
+        if exact == *previous {
             return true;
         }
         if self.revision.is_some_and(|revision| revision.due) {
@@ -64,13 +99,15 @@ impl Key {
             0.0035
         };
         let elapsed = (alpha - previous_alpha) * ANIMATION_TICK_SECONDS;
-        let camera_key = if camera_read { self } else { previous };
         elapsed < interval
             && Self {
                 alpha: previous.alpha,
-                at_camera_tick: camera_key.at_camera_tick,
-                camera: camera_key.camera,
-                ..*self
+                at_camera_tick: if camera_read {
+                    self.at_camera_tick
+                } else {
+                    previous.at_camera_tick
+                },
+                ..exact
             } == *previous
     }
 
@@ -94,21 +131,9 @@ impl Key {
                 || (spear && context.main_hand_is_spear)
                 || revision.is_some_and(|revision| !revision.due && state.samples_render_frames))
             .then_some(frame.alpha.to_bits()),
-            at_camera_tick: frame.alpha == context.frame_alpha
-                && (state
-                    .render_frame
-                    .as_ref()
-                    .is_some_and(FrameState::samples_camera_poses)
-                    || (state.may_sample_camera && !state.layer_models.skeletons.is_empty())),
+            at_camera_tick: Self::at_camera_tick(state, context, frame.alpha),
             camera: if revision.is_some() || state.may_sample_camera {
-                [
-                    frame.camera_rotation[0],
-                    frame.camera_rotation[1],
-                    frame.camera_position[0],
-                    frame.camera_position[1],
-                    frame.camera_position[2],
-                ]
-                .map(f32::to_bits)
+                Self::camera_bits(frame)
             } else {
                 [0; 5]
             },
@@ -128,6 +153,7 @@ impl Key {
                 .then(|| (evaluator.actor.is_on_fire(), evaluator.actor.on_fire_time())),
             skin,
             java,
+            idle_life_tick: None,
             skin_tick: (skin && !state.skin.layers.is_empty()).then_some(evaluator.life_tick),
         }
     }
@@ -203,13 +229,15 @@ impl Sample {
         variables: &MolangVariables,
         budget: &mut EvalBudget<'_>,
     ) -> Option<Arc<ActorRenderLayers<'static>>> {
-        if key.revision.is_some_and(|revision| revision.due)
-            && key.alpha.is_none()
-            && *self
+        if key.revision.is_some_and(|revision| revision.due) && key.alpha.is_none() {
+            if *self
                 .reads_clock
                 .get_or_insert_with(|| self.inputs.reads_clock(evaluator.layout))
-        {
-            key.alpha = Some(evaluator.frame_inputs().alpha.to_bits());
+            {
+                key.alpha = Some(evaluator.frame_inputs().alpha.to_bits());
+            } else {
+                key.idle_life_tick = Some(evaluator.life_tick);
+            }
         }
         let unchanged = if key.revision.is_some() {
             self.key
@@ -239,6 +267,40 @@ impl Sample {
     pub(super) fn begin(&mut self, key: Key) {
         self.key = Some(key);
         self.valid = false;
+    }
+
+    /// A scheduling hint only. Inline sampling still checks the complete key and the budget.
+    pub(super) fn likely_idle_hit(&self, stamp: u64) -> bool {
+        self.valid
+            && self.key.is_some_and(|key| {
+                key.idle_life_tick.is_some()
+                    && key.revision.is_some_and(|revision| {
+                        revision.stamp == stamp && revision.camera_replay.is_none()
+                    })
+            })
+    }
+
+    /// A due native player's snapshot and rig name its tick inputs. The remaining live
+    /// inputs are the view, the world clock for a held rig, and interpolated swell.
+    pub(super) fn idle(
+        &self,
+        revision: Revision,
+        life_tick: u64,
+        actor: &dyn AnimatedActor,
+        view: query::FrameInputs,
+        at_camera_tick: bool,
+    ) -> Option<Arc<ActorRenderLayers<'static>>> {
+        let key = self.key.as_ref()?;
+        let output = self.output.as_ref()?;
+        (self.valid
+            && key.idle_life_tick == Some(life_tick)
+            && key.revision == Some(revision)
+            && key.skin
+            && !key.java
+            && key.at_camera_tick == at_camera_tick
+            && (!output.camera_read || key.camera == Key::camera_bits(view))
+            && key.swell == actor.creeper_swell_amount(view.alpha).to_bits())
+        .then(|| Arc::clone(&output.layers))
     }
 
     /// A Java controller sample cannot supply a native pose, even on a held frame.

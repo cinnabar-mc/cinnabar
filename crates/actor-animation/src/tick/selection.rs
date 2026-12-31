@@ -20,6 +20,7 @@ pub(crate) fn select(
     variables: &mut MolangVariables,
     controllers: &mut [ControllerState],
     input: Input<'_>,
+    clips: Vec<WeightedClip>,
     budget: &mut EvalBudget<'_>,
 ) -> Result<Vec<WeightedClip>, EvalError> {
     select_with(
@@ -27,6 +28,7 @@ pub(crate) fn select(
         variables,
         controller::Controllers::tick(controllers),
         input,
+        clips,
         budget,
     )
 }
@@ -37,6 +39,7 @@ pub(crate) fn replay(
     variables: &mut MolangVariables,
     controllers: &[ControllerState],
     input: Input<'_>,
+    clips: Vec<WeightedClip>,
     budget: &mut EvalBudget<'_>,
 ) -> Result<Vec<WeightedClip>, EvalError> {
     select_with(
@@ -44,6 +47,7 @@ pub(crate) fn replay(
         variables,
         controller::Controllers::replay(controllers),
         input,
+        clips,
         budget,
     )
 }
@@ -54,6 +58,7 @@ fn select_with(
     variables: &mut MolangVariables,
     mut controllers: controller::Controllers<'_>,
     input: Input<'_>,
+    mut weighted_clips: Vec<WeightedClip>,
     budget: &mut EvalBudget<'_>,
 ) -> Result<Vec<WeightedClip>, EvalError> {
     let Input {
@@ -67,7 +72,8 @@ fn select_with(
         expected,
     } = input;
     let assets = evaluator.assets;
-    let mut weighted_clips = Vec::with_capacity(expected);
+    weighted_clips.clear();
+    weighted_clips.reserve(expected);
     let candidate = assets
         .rig_geometries()
         .get(geometry_binding)

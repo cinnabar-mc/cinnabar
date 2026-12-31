@@ -1,8 +1,6 @@
 //! Per-actor Molang variable storage. Slots are plain data, with strings kept in a side table,
 //! so independent copies reuse arrays and visit only assigned slots.
 
-use std::cell::RefCell;
-
 use super::*;
 
 pub(crate) mod frame;
@@ -32,6 +30,7 @@ pub(crate) struct MolangVariables {
     pub(super) frame: Option<Box<frame::ScratchState>>,
     buffers: storage::Storage,
     spares: storage::Spares,
+    capture_masks: Vec<Vec<u64>>,
     random: u64,
     random_draws: u64,
     publication_random: Option<(u64, u64)>,
@@ -71,6 +70,16 @@ impl Drop for MolangVariables {
 }
 
 impl MolangVariables {
+    /// Starts a fresh transaction from the source, bypassing the shared spare pool on reuse.
+    pub(crate) fn snapshot(&self, retired: &mut Option<Self>) -> Self {
+        let Some(mut copy) = retired.take() else {
+            return self.clone();
+        };
+        copy.clone_from(self);
+        copy.revision = 0;
+        copy
+    }
+
     /// Clears scratch values and string ownership while retaining their allocated buffers.
     pub(crate) fn reset(&mut self, seed: u64) {
         self.buffers.clear();
@@ -267,7 +276,8 @@ impl MolangVariables {
 
     /// Nested recording preserves the enclosing authored-write bitmap.
     pub(crate) fn begin_effects(&mut self) -> EffectsCapture {
-        self.begin_effects_in(Vec::new())
+        let spare = self.capture_masks.pop().unwrap_or_default();
+        self.begin_effects_in(spare)
     }
 
     /// Swaps in a recycled bitmap while the enclosing capture is suspended.
@@ -286,8 +296,16 @@ impl MolangVariables {
     /// Completed events restore their enclosing capture after retaining their effects.
     pub(crate) fn finish_effects(&mut self, capture: EffectsCapture) -> MolangEffects {
         let mut effects = MolangEffects::default();
-        self.finish_effects_in(capture, &mut effects);
+        self.finish_into(capture, &mut effects);
         effects
+    }
+
+    /// Replaces the journal while recycling its mask for the next capture on this actor.
+    pub(crate) fn finish_into(&mut self, capture: EffectsCapture, effects: &mut MolangEffects) {
+        let mask = self.finish_effects_in(capture, effects);
+        if mask.capacity() != 0 {
+            self.capture_masks.push(mask);
+        }
     }
 
     /// Replaces the previous effects and returns the inner capture's bitmap for reuse.
@@ -330,6 +348,13 @@ impl MolangVariables {
         self.capture_writes = true;
         self.buffers.writes.clear();
         self.publication_random = Some((self.random, self.random_draws));
+    }
+
+    /// Discards any write mask left over from an earlier tick before snapshotting a frame baseline.
+    pub(crate) fn clear_captured_writes(&mut self) {
+        self.capture_writes = false;
+        self.buffers.writes.clear();
+        self.publication_random = None;
     }
 
     /// Publishes authored side effects to matching slots without replacing untouched values; random draws continue on the same stream.

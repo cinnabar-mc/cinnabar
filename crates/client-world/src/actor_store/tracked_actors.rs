@@ -4,12 +4,24 @@ use super::{ActorSnapshot, HashMap};
 /// Actors by runtime id. Reads go through `Deref`; every mutable access gives the actor a new
 /// presentation revision, so a reader holding an older revision knows the actor may differ.
 /// Setters that run every frame use [`Self::update`] and stamp only real changes.
-#[derive(Default)]
 pub(super) struct TrackedActors {
     actors: HashMap<u64, ActorSnapshot>,
     revisions: HashMap<u64, u64>,
     /// A whole-store mutation supersedes every older per-actor stamp in one write.
     bulk_revision: u64,
+    /// Process-unique aggregate revision stamped on every mutation to `actors`.
+    store_revision: u64,
+}
+
+impl Default for TrackedActors {
+    fn default() -> Self {
+        Self {
+            actors: HashMap::default(),
+            revisions: HashMap::default(),
+            bulk_revision: 0,
+            store_revision: next_revision(),
+        }
+    }
 }
 
 /// A process-wide stamp for when the camera frame samples read last changed. Debug output omits
@@ -56,6 +68,12 @@ impl actor_animation::AnimatedActors for TrackedActors {
 }
 
 impl TrackedActors {
+    /// Process-unique aggregate revision; equal values guarantee no actor was added, removed,
+    /// reordered, or mutated in this store since the previous observation.
+    pub(super) fn store_revision(&self) -> u64 {
+        self.store_revision
+    }
+
     /// The actor's current presentation revision: equal values mean the snapshot is unchanged.
     pub(super) fn revision(&self, runtime_id: u64) -> Option<u64> {
         self.revisions
@@ -66,7 +84,9 @@ impl TrackedActors {
     /// Borrows one actor for mutation, assuming it changes.
     pub(super) fn get_mut(&mut self, runtime_id: &u64) -> Option<&mut ActorSnapshot> {
         let actor = self.actors.get_mut(runtime_id)?;
-        self.revisions.insert(*runtime_id, next_revision());
+        let revision = next_revision();
+        self.revisions.insert(*runtime_id, revision);
+        self.store_revision = revision;
         Some(actor)
     }
 
@@ -82,6 +102,7 @@ impl TrackedActors {
         if changed {
             let revision = next_revision();
             self.revisions.insert(runtime_id, revision);
+            self.store_revision = revision;
         }
         Some(result)
     }
@@ -92,11 +113,14 @@ impl TrackedActors {
         matches: impl Fn(&ActorSnapshot) -> bool,
     ) -> impl Iterator<Item = &mut ActorSnapshot> {
         let revisions = &mut self.revisions;
+        let store_revision = &mut self.store_revision;
         self.actors.iter_mut().filter_map(move |(id, actor)| {
             if !matches(actor) {
                 return None;
             }
-            revisions.insert(*id, next_revision());
+            let revision = next_revision();
+            revisions.insert(*id, revision);
+            *store_revision = revision;
             Some(actor)
         })
     }
@@ -108,7 +132,9 @@ impl TrackedActors {
 
     /// Borrows every actor for mutation, assuming each changes.
     pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&u64, &mut ActorSnapshot)> {
-        self.bulk_revision = next_revision();
+        let revision = next_revision();
+        self.bulk_revision = revision;
+        self.store_revision = revision;
         self.actors.iter_mut()
     }
 
@@ -119,16 +145,22 @@ impl TrackedActors {
     ) -> Option<ActorSnapshot> {
         let revision = next_revision();
         self.revisions.insert(runtime_id, revision);
+        self.store_revision = revision;
         self.actors.insert(runtime_id, actor)
     }
 
     pub(super) fn remove(&mut self, runtime_id: &u64) -> Option<ActorSnapshot> {
         self.revisions.remove(runtime_id);
-        self.actors.remove(runtime_id)
+        let removed = self.actors.remove(runtime_id);
+        if removed.is_some() {
+            self.store_revision = next_revision();
+        }
+        removed
     }
 
     pub(super) fn clear(&mut self) {
         self.revisions.clear();
         self.actors.clear();
+        self.store_revision = next_revision();
     }
 }

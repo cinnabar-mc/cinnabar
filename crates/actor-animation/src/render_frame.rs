@@ -17,7 +17,7 @@ mod visibility;
 #[cfg(test)]
 pub(crate) use visibility::{take_memo_hits, without_memo};
 
-use motion_endpoint::{MotionEndpoint, MotionEndpointState};
+use motion_endpoint::MotionEndpointState;
 pub use schedule::PacedSample;
 pub use schedule::lod::{AnimationLod, AnimationWork};
 
@@ -149,6 +149,8 @@ pub struct ActorRenderFrame<'a> {
     camera_position: [f32; 3],
     alpha: f32,
     remaining_ops: usize,
+    /// The current admission's spawn-checked inputs, borrowed only for this frame.
+    admitting: Option<(u64, &'a ActorRigState, &'a dyn AnimatedActor)>,
     /// One sample per actor, shared by every consumer of the frame.
     sampled_layers: HashMap<u64, Option<SharedRenderLayers<'a>>>,
     /// Controller-only samples must never answer a request for native bones.
@@ -177,6 +179,7 @@ impl<'a> ActorRenderFrame<'a> {
                 0.0
             },
             remaining_ops: MAX_MOLANG_OPS_PER_RENDER_FRAME,
+            admitting: None,
             sampled_layers: HashMap::new(),
             java_layers: HashMap::new(),
             pacing: None,
@@ -193,32 +196,47 @@ impl<'a> ActorRenderFrame<'a> {
         self.java_layers.reserve(players);
     }
 
-    fn samples_rig_scale(&self, runtime_id: u64) -> bool {
-        self.actors
-            .animated_actor(runtime_id)
-            .is_some_and(|actor| self.store.samples_rig_scale(actor))
-    }
-
-    /// Checks inactive material branches before spending the frame's sampling budget.
-    fn may_use_occlusion_bypass_material(&self, runtime_id: u64) -> bool {
-        self.actors
-            .animated_actor(runtime_id)
-            .is_some_and(|actor| self.store.may_use_occlusion_bypass_material(actor))
+    /// Checks for a live scale on the same spawn whose bounds are being tested.
+    pub fn samples_rig_scale(&self, runtime_id: u64) -> bool {
+        self.body_and_actor(runtime_id)
+            .is_some_and(|(state, actor)| {
+                state
+                    .render_frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.samples_rig_scale(actor))
+            })
     }
 
     /// Whether admission can spend this actor's frame budget before its body is sampled.
-    pub fn samples_during_admission(&self, runtime_id: u64) -> bool {
-        self.samples_rig_scale(runtime_id) || self.may_use_occlusion_bypass_material(runtime_id)
+    pub fn samples_during_admission(&mut self, runtime_id: u64) -> bool {
+        let Some((state, actor)) = self.body_and_actor(runtime_id) else {
+            return false;
+        };
+        self.admitting = Some((runtime_id, state, actor));
+        state.may_use_occlusion_bypass_material || self.samples_rig_scale(runtime_id)
     }
 
     /// Looks up the current lifetime without sampling any of its controllers.
     fn body_state(&self, runtime_id: u64) -> Option<&ActorRigState> {
+        self.body_and_actor(runtime_id).map(|(state, _)| state)
+    }
+
+    /// Resolves both admission inputs against the same spawn.
+    fn body_and_actor(
+        &self,
+        runtime_id: u64,
+    ) -> Option<(&'a ActorRigState, &'a dyn AnimatedActor)> {
+        if let Some((id, state, actor)) = self.admitting
+            && runtime_id == id
+        {
+            return Some((state, actor));
+        }
         let actor = self.actors.animated_actor(runtime_id)?;
-        self.store
-            .runtime_to_lifetime
-            .get(&runtime_id)
-            .filter(|lifetime| lifetime.spawn_revision == actor.spawn_revision())
-            .and_then(|lifetime| self.store.rigs.get(lifetime))
+        let lifetime = self.store.runtime_to_lifetime.get(&runtime_id)?;
+        if lifetime.spawn_revision != actor.spawn_revision() {
+            return None;
+        }
+        Some((self.store.rigs.get(lifetime)?, actor))
     }
 
     /// Returns the conservative union of all body choices, including inactive controller branches.
@@ -277,24 +295,21 @@ impl<'a> ActorRenderFrame<'a> {
         )
     }
 
-    fn cached_layers(&mut self, runtime_id: u64) -> Option<&SharedRenderLayers<'a>> {
-        self.cached_layers_for(runtime_id, layers::Request::Layers)
-    }
-
     /// Retains one body, render and persona result for every consumer of this frame.
-    fn cached_layers_for(
-        &mut self,
-        runtime_id: u64,
-        request: layers::Request,
-    ) -> Option<&SharedRenderLayers<'a>> {
-        let request = if self.sampled_layers.contains_key(&runtime_id) {
-            request
-        } else {
-            self.pace(runtime_id, request)
-        };
+    fn cached_layers(&mut self, runtime_id: u64) -> Option<&SharedRenderLayers<'a>> {
         self.sampled_layers
             .entry(runtime_id)
             .or_insert_with(|| {
+                let request = layers::Request::Layers;
+                let request = self.pacing.as_mut().map_or(request, |pacing| {
+                    pacing.request(
+                        self.store,
+                        self.actors,
+                        runtime_id,
+                        self.actors.animated_actor(runtime_id),
+                        request,
+                    )
+                });
                 Self::sample(
                     self.store,
                     self.actors,
@@ -397,7 +412,8 @@ impl<'a> ActorRenderFrame<'a> {
     /// Samples rigs that can pass behind terrain and retains their frame layers for drawing.
     /// Ordinary materials do not spend the shared frame budget during occlusion checks.
     pub fn has_occlusion_bypass_material(&mut self, runtime_id: u64) -> bool {
-        self.may_use_occlusion_bypass_material(runtime_id)
+        self.body_state(runtime_id)
+            .is_some_and(|state| state.may_use_occlusion_bypass_material)
             && self.cached_layers(runtime_id).is_some_and(|layers| {
                 layers.render.iter().any(|layer| {
                     layer
@@ -499,11 +515,13 @@ pub(crate) struct FrameSamplingCache {
     previous: evaluation::variables::frame::FrameVariables,
     current: evaluation::variables::frame::FrameVariables,
     layers: render::cache::RenderCache,
+    pass: Option<Box<render::Pass>>,
     compositions: composition::Compositions,
     mask: Vec<[u8; 3]>,
     mapped: Vec<tick::WeightedClip>,
-    /// Whether completed layers read live frame inputs, indexed by idle or moving.
-    layer_dependencies: [Option<bool>; 2],
+    replay: [clips::Replay; 2],
+    /// Timing of the completed tick's selected geometry and clips.
+    layer_timing: Option<camera::LayerTiming>,
     retained: Option<retained::Sample>,
     visibility: Option<visibility::Plan>,
     /// Survives ticks, so a held actor still wakes when its state changes.
@@ -513,7 +531,7 @@ pub(crate) struct FrameSamplingCache {
 impl FrameSamplingCache {
     /// A tick replaces frozen inputs while preserving storage and immutable expression plans.
     fn rebase(&mut self, sampling: Option<&motion_sampling::MotionSampling>) {
-        self.layer_dependencies = [None; 2];
+        self.layer_timing = None;
         self.variables.rebase();
         self.current.rebase();
         self.previous.rebase();
@@ -596,8 +614,8 @@ impl FrameState {
         self.previous_rotation = self.motion.input;
         self.previous_walk = self.motion.input;
         self.swelling[0] = self.swelling[1];
-        if let Some(previous) = self.previous_motion.as_mut() {
-            previous.clone_from(&self.motion);
+        // Missing history already samples the current endpoint on both sides.
+        if self.previous_motion.take().is_some() {
             self.cache.get_mut().unwrap().previous.rebase();
         }
         for poses in self
@@ -667,7 +685,7 @@ pub(super) fn carry_motion_history(
                 frame
                     .previous_motion
                     .take()
-                    .unwrap_or_else(|| frame.motion.clone())
+                    .unwrap_or_else(|| std::mem::take(&mut frame.motion))
             }
         });
     }
@@ -696,58 +714,51 @@ pub(super) fn carry_motion_history(
 }
 
 impl MotionPoses {
+    /// Reuses both sampled buffers. Only channels outside the live motion mask
+    /// return to their respective tick endpoints, including the rotation frame.
     fn sample(
         &self,
         current: &mut [pose::LocalDelta],
-        sampled_previous: &[pose::LocalDelta],
+        mut previous: pose::PoseBuffer,
         mask: Option<&[[u8; 3]]>,
     ) -> pose::PoseBuffer {
-        let mut previous = pose::PoseBuffer::copy_of(&self.previous);
-        for (
-            (((((sample, completed), previous), sampled_previous), sampled_mask), current_mask),
-            previous_mask,
-        ) in current
+        let channels = current
             .iter_mut()
             .zip(&self.current)
             .zip(previous.iter_mut())
-            .zip(sampled_previous)
+            .zip(&self.previous)
             .zip(mask.unwrap_or(&self.mask))
             .zip(&self.mask)
-            .zip(&self.previous_mask)
+            .zip(&self.previous_mask);
+        let covered = channels.len();
+        for (
+            (((((sample, completed), prior), baseline), sampled_mask), current_mask),
+            previous_mask,
+        ) in channels
         {
-            // Both endpoints compose their newly sampled attack delta.
-            previous.legacy_swing = sampled_previous.legacy_swing;
-            for (axis, bits) in sampled_mask.iter().enumerate() {
-                let bits = bits | current_mask[axis] | previous_mask[axis];
-                if bits & motion_sampling::TRANSLATION != 0 {
-                    previous.translation[axis] = sampled_previous.translation[axis];
-                } else {
+            let mut combined = 0;
+            for axis in 0..3 {
+                let bits = sampled_mask[axis] | current_mask[axis] | previous_mask[axis];
+                combined |= bits;
+                if bits & motion_sampling::TRANSLATION == 0 {
+                    prior.translation[axis] = baseline.translation[axis];
                     sample.translation[axis] = completed.translation[axis];
                 }
-                if bits & motion_sampling::ROTATION != 0 {
-                    previous.rotation[axis] = sampled_previous.rotation[axis];
-                } else {
+                if bits & motion_sampling::ROTATION == 0 {
+                    prior.rotation[axis] = baseline.rotation[axis];
                     sample.rotation[axis] = completed.rotation[axis];
                 }
-                if bits & motion_sampling::SCALE != 0 {
-                    previous.scale[axis] = sampled_previous.scale[axis];
-                } else {
+                if bits & motion_sampling::SCALE == 0 {
+                    prior.scale[axis] = baseline.scale[axis];
                     sample.scale[axis] = completed.scale[axis];
                 }
             }
-            if sampled_mask
-                .iter()
-                .zip(current_mask)
-                .zip(previous_mask)
-                .any(|((sampled, current), previous)| {
-                    (sampled | current | previous) & motion_sampling::ROTATION_FRAME != 0
-                })
-            {
-                previous.rotation_relative_to_entity = sampled_previous.rotation_relative_to_entity;
-            } else {
+            if combined & motion_sampling::ROTATION_FRAME == 0 {
+                prior.rotation_relative_to_entity = baseline.rotation_relative_to_entity;
                 sample.rotation_relative_to_entity = completed.rotation_relative_to_entity;
             }
         }
+        previous.restore_tail(covered, &self.previous);
         previous
     }
 }

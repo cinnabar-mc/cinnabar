@@ -156,7 +156,7 @@ fn assert_camera_endpoints(on_ground: [bool; 3], [previous, current]: [bool; 2])
             uuid: [1; 16],
             username: "player".into(),
         },
-        position: [60.0, 0.0, 0.0],
+        position: [90.0, 0.0, 0.0],
         ..Default::default()
     };
     store.insert(1, 0, &actor);

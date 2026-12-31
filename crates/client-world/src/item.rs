@@ -333,7 +333,14 @@ impl ItemStateStore {
         &mut self,
         timings: Arc<BTreeMap<Box<str>, protocol::ItemAttackTiming>>,
     ) {
-        self.attack_timings = Some(timings);
+        if !self
+            .attack_timings
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &timings))
+        {
+            self.attack_timings = Some(timings);
+            self.presentation_generation = Arc::new(());
+        }
     }
 
     /// Shares the same selected-item facts with packet admission and animation.

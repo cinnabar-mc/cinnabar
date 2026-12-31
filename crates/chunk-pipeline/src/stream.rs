@@ -432,6 +432,8 @@ struct PollBudget {
     ingress_draining: bool,
     /// Per-frame ingress, commit and scheduling allocation.
     poll_budget: Duration,
+    /// Foreground presentation work shares a shorter slice on fast displays.
+    presentation_budget: Duration,
     polling: bool,
     /// The poll's one heavy commit allowed past its deadline is still unspent.
     poll_heavy_guarantee: bool,

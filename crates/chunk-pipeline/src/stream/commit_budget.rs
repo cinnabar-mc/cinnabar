@@ -4,6 +4,8 @@ use super::*;
 pub(super) const WORLD_POLL_BUDGET: Duration = Duration::from_millis(3);
 /// High refresh rates get a smaller allocation so a streaming backlog cannot halve them.
 pub(super) const WORLD_POLL_BUDGET_FLOOR: Duration = Duration::from_millis(1);
+/// Uncapped and high-refresh frames reserve most of the interval for input and rendering.
+pub(super) const FAST_PRESENTATION_BUDGET: Duration = Duration::from_micros(500);
 /// The allocation never exceeds this fraction of the display interval, down to the floor.
 const WORLD_POLL_INTERVAL_SHARE: u32 = 2;
 /// Reserves half of the frame allocation for light and mesh service.
@@ -12,12 +14,17 @@ pub(super) const WORLD_SCHEDULING_SHARE: u32 = 2;
 pub(super) const WORLD_MESH_SHARE: u32 = 3;
 
 impl WorldStream {
-    /// Sizes the per-frame allocation to the display interval; zero keeps the default.
+    /// Keeps intake independent of the shorter foreground light and mesh slice.
     pub fn set_display_interval(&mut self, interval: Duration) {
         self.budget.poll_budget = if interval.is_zero() {
             WORLD_POLL_BUDGET
         } else {
             (interval / WORLD_POLL_INTERVAL_SHARE).clamp(WORLD_POLL_BUDGET_FLOOR, WORLD_POLL_BUDGET)
+        };
+        self.budget.presentation_budget = if interval <= Duration::from_secs(1) / 120 {
+            FAST_PRESENTATION_BUDGET
+        } else {
+            self.budget.poll_budget
         };
     }
 
@@ -338,13 +345,14 @@ mod tests {
             block_network_ids_are_hashes: false,
         });
         let hz = |rate: u64| Duration::from_nanos(1_000_000_000 / rate);
-        for (interval, expected) in [
-            (hz(240), hz(240) / 2),
-            (hz(60), WORLD_POLL_BUDGET),
-            (hz(1000), WORLD_POLL_BUDGET_FLOOR),
-            (Duration::ZERO, WORLD_POLL_BUDGET),
+        for (interval, expected, presentation) in [
+            (hz(240), hz(240) / 2, FAST_PRESENTATION_BUDGET),
+            (hz(60), WORLD_POLL_BUDGET, WORLD_POLL_BUDGET),
+            (hz(1000), WORLD_POLL_BUDGET_FLOOR, FAST_PRESENTATION_BUDGET),
+            (Duration::ZERO, WORLD_POLL_BUDGET, FAST_PRESENTATION_BUDGET),
         ] {
             stream.set_display_interval(interval);
+            assert_eq!(stream.budget.presentation_budget, presentation);
             let before = Instant::now();
             stream.begin_frame_work();
             let after = Instant::now();

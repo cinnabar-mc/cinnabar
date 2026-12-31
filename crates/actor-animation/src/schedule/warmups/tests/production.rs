@@ -227,7 +227,7 @@ fn hud_and_body_share_the_same_actor_and_world_allowance() {
 /// Interleaved noncandidates retain their contexts, history and state throughout a warm board.
 #[test]
 fn admission_is_frozen_and_non_candidates_are_untouched() {
-    with_jobs(clock_assets(None), 2 * RIGS_PER_HELPER, |jobs, catalogs| {
+    with_jobs(clock_assets(None), 8 + RIGS_PER_HELPER, |jobs, catalogs| {
         for (index, job) in jobs.iter_mut().enumerate() {
             match index % 4 {
                 0 => job.step = Step::Hold,

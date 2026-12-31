@@ -68,7 +68,11 @@ impl RenderCache {
             && cached.output.is_some();
         if !reusable {
             // A failed evaluation cannot make the previous result valid for the new inputs.
-            cached.output = None;
+            let layers = cached
+                .output
+                .take()
+                .map(|old| old.layers)
+                .unwrap_or_default();
             cached.color = color;
             cached.hurt = hurt;
             cached.fire = fire;
@@ -84,6 +88,7 @@ impl RenderCache {
                 color,
                 pass,
                 budget,
+                layers,
             )?;
             cached.camera_read = camera_read.get();
             cached.output = Some(output);

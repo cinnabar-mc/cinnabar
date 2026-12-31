@@ -8,7 +8,7 @@ const ARM_HEIGHT_STEP: f32 = 0.4;
 const ARM_SWAP_HEIGHT: f32 = 0.1;
 
 /// One worn armor stack as the armor queries read it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WornArmor {
     pub item: Arc<str>,
     pub fact: assets::facts::ItemFact,

@@ -41,19 +41,35 @@ impl Replay {
             &mut state.clips.clocks,
             std::mem::take(&mut evaluated.clip_clocks),
         );
+        let buffers = state.scratch.get();
         if !retain {
+            buffers.variables = Some(variables);
+            buffers.server = server_animations;
+            buffers.controllers = controllers;
+            buffers.clocks = clocks;
             state.replay = None;
             return;
         }
         if refresh && let Some(replay) = state.replay.as_mut().filter(|replay| replay.tick == tick)
         {
+            buffers.variables = Some(variables);
+            buffers.server = server_animations;
             if replay.geometry != state.geometry_binding {
                 replay.geometry = state.geometry_binding;
                 replay.controllers = controllers;
                 replay.reset = state.reset_pending;
                 replay.epoch = state.animation_epoch;
+            } else {
+                buffers.controllers = controllers;
             }
+            buffers.clocks = clocks;
             return;
+        }
+        if let Some(previous) = state.replay.take() {
+            buffers.variables = Some(previous.variables);
+            buffers.server = previous.server_animations;
+            buffers.controllers = previous.controllers;
+            buffers.clocks = previous.clocks;
         }
         state.replay = Some(Self {
             tick,

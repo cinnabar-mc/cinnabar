@@ -21,14 +21,14 @@ pub(super) struct WornSkin {
     pub(super) layers: Vec<SkinRenderLayer>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum SkinModel {
-    Parsed(SkinSkeleton),
+    Parsed(Arc<SkinSkeleton>),
     /// The default geometry applies to this source (none named, or it failed to resolve).
     Default(Arc<SkinGeometrySource>),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct SkinSkeleton {
     source: Arc<SkinGeometrySource>,
     pub(super) prepared: Arc<PreparedSkin>,
@@ -45,11 +45,22 @@ pub(super) struct SkinSkeleton {
 /// The skeleton a skin-modelled player's clips are sampled on. Vanilla animates the skin
 /// geometry itself, so channels naming bones only the skin defines must still pose them.
 /// The default rig keeps its indices; skin-only bones follow it, parented within this array.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct AnimatedSkeleton {
     bones: Vec<RuntimeBone>,
     names: Vec<Box<str>>,
     channels: Arc<pose::ChannelBindings>,
+}
+
+impl WornSkin {
+    /// Workers regenerate persona poses. Only publication needs the old layer endpoints.
+    pub(super) fn for_evaluation(&self) -> Self {
+        Self {
+            model: self.model.clone(),
+            clips: self.clips.clone(),
+            layers: Vec::new(),
+        }
+    }
 }
 
 impl SkinModel {
@@ -129,6 +140,7 @@ impl ActorRigState {
         if let Some(SkinModel::Parsed(skeleton)) = &mut self.skin.model
             && skeleton.driver_binding != binding
         {
+            let skeleton = Arc::make_mut(skeleton);
             (skeleton.driver, skeleton.animated) =
                 drivers(&skeleton.prepared, &self.bones, bone_names);
             skeleton.driver_binding = binding;
@@ -354,7 +366,7 @@ pub(super) fn sync_skin(
             .expect("the retained skin was inspected");
         if shares_preparation || cache.replaces_unchanged(source, model.source()) {
             match model {
-                SkinModel::Parsed(skeleton) => skeleton.source = Arc::clone(source),
+                SkinModel::Parsed(skeleton) => Arc::make_mut(skeleton).source = Arc::clone(source),
                 SkinModel::Default(previous) => *previous = Arc::clone(source),
             }
             return false;
@@ -372,14 +384,14 @@ pub(super) fn sync_skin(
         match prepared {
             Some(prepared) => {
                 let (driver, animated) = drivers(&prepared, &state.bones, &state.bone_names);
-                SkinModel::Parsed(SkinSkeleton {
+                SkinModel::Parsed(Arc::new(SkinSkeleton {
                     source: Arc::clone(source),
                     driver,
                     layer_drivers: layer_drivers(&prepared, animated.as_ref(), &state.bone_names),
                     animated,
                     driver_binding: state.geometry_binding,
                     prepared,
-                })
+                }))
             }
             None => SkinModel::Default(Arc::clone(source)),
         }

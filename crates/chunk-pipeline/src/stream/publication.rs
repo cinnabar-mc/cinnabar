@@ -59,6 +59,12 @@ impl WorldStream {
         &self.authority
     }
 
+    /// Whether a display frame can publish completed remote poses.
+    #[must_use]
+    pub fn has_ready_actor_visuals(&self) -> bool {
+        self.authority.has_ready_actor_visuals()
+    }
+
     /// Delivers each committed primitive-shape packet once in network order.
     pub fn pop_primitive_shapes(
         &mut self,
