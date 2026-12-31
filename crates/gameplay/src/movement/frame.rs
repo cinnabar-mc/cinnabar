@@ -801,12 +801,16 @@ impl LocomotionState {
             physics.deactivate();
             return SpanEnd::Failed;
         }
+        // The effect history already ends at the last tick of this span, even while the
+        // outbox is still admitting its first tick.
+        let completed = frame.samples.last().map_or(0, |sample| sample.tick);
         for sample in frame.samples {
             let admitted = if withhold_input {
                 movement_ticker.withhold_respawn_input(sample)
             } else {
                 let aim = assisted_aim.take().or(interaction_aim);
-                movement_ticker.enqueue_completed_physics_at(sample, Some(now), aim)
+                let (before, _) = movement_effects.mining_tick(sample.tick, completed);
+                movement_ticker.enqueue_completed_physics_at(sample, Some(now), aim, Some(before))
             };
             if let Err(fault) = admitted {
                 debug!(?fault, "local Physics movement authority failed closed");
