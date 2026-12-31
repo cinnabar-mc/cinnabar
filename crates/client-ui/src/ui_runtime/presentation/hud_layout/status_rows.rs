@@ -136,11 +136,17 @@ pub(in super::super) fn capture(
     if let Some(rows) = heart_rows(runtime) {
         paint.hearts = hearts(runtime, clock, &rows, now_tick);
         paint.armor = armor(runtime, &rows);
-        // The effect column's top band counts health and absorption at full maximum.
+        // The effect column's top band counts health and absorption at full maximum,
+        // plus the armor row only while armor is worn (empty icons draw regardless).
         paint.effects.status_rows = (rows.maximum + rows.absorption)
             .div_ceil(2)
             .div_ceil(HEART_COLUMNS)
-            + u32::from(!paint.armor.is_empty());
+            + u32::from(
+                runtime
+                    .hud()
+                    .armor()
+                    .is_some_and(|armor| armor.current() > 0),
+            );
     }
     match frame.mount_health {
         Some(health) => paint.mount_hearts = mount_hearts(health, frame.mount_flash),
@@ -259,15 +265,11 @@ fn hearts(
     paint
 }
 
-/// Armor sits one row above the highest heart row, only while armor is worn.
+/// Armor sits one row above the highest heart row; empty icons draw while no armor is worn.
 fn armor(runtime: &UiRuntime, rows: &HeartRows) -> Vec<Cell> {
-    let Some(armor) = runtime.hud().armor() else {
-        return Vec::new();
-    };
-    let points = u32::from(armor.current()).div_ceil(u32::from(armor.scale()).max(1));
-    if points == 0 {
-        return Vec::new();
-    }
+    let points = runtime.hud().armor().map_or(0, |armor| {
+        u32::from(armor.current()).div_ceil(u32::from(armor.scale()).max(1))
+    });
     let y = -((rows.rows - 1) as f32) * rows.pitch - 10.0;
     (0..10u32)
         .map(|index| {

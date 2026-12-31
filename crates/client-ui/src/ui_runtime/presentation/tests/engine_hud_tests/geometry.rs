@@ -36,8 +36,8 @@ fn java_pack_geometry_on_a_real_viewport() {
     let width = 1280.0 / 3.0;
     assert!(customs(nodes, HOTBAR_SLOTS).is_empty(), "no hotbar");
     assert!(named(nodes, "hotbar_slot_selected_image").is_empty());
-    // Armor's origin is covered by the json-ui placement test with armor worn.
     for (renderer, right) in [
+        ("armor_renderer", 40.0),
         ("heart_renderer", 30.0),
         ("hunger_renderer", 20.0),
         ("bubbles_renderer", 10.0),

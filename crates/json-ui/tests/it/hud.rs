@@ -651,6 +651,18 @@ fn java_pack_places_the_hud() {
     );
 }
 
+// The built-in pack shows the armor column even with no armor worn; vanilla hides it.
+#[test]
+fn java_pack_shows_the_armor_column_without_armor() {
+    let mut bare = model();
+    bare.armor_visible = false;
+    let (Some(java), Some(vanilla)) = (render_with(&bare, true), render_with(&bare, false)) else {
+        return;
+    };
+    assert_eq!(at(custom(&java, "armor_renderer")[0]), [440.0, 269.0]);
+    assert!(custom(&vanilla, "armor_renderer").is_empty());
+}
+
 // The Bedrock hotbar setting lifts the vertical columns, the XP bar and the chat by the
 // same distance, even though the built-in pack draws no hotbar.
 #[test]

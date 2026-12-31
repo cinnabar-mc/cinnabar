@@ -468,9 +468,21 @@ fn heart_variants_mount_rows_air_and_armor_follow_authoritative_state() {
         "bubbles while submerged"
     );
     runtime.set_derived_armor(Some(0));
+    let bare = paint(&runtime, &frame);
+    assert_eq!(
+        bare.armor.len(),
+        10,
+        "zero armor still draws its empty icons"
+    );
     assert!(
-        paint(&runtime, &frame).armor.is_empty(),
-        "zero armor stays hidden"
+        bare.armor
+            .iter()
+            .all(|cell| cell.texture == "textures/ui/armor_empty"),
+        "zero armor draws only empty icons"
+    );
+    assert_eq!(
+        bare.effects.status_rows, 1,
+        "no armor row joins the effect band"
     );
     runtime.set_derived_armor(Some(15));
     let armored = paint(&runtime, &frame);

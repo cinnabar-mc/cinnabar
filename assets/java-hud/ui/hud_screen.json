@@ -41,7 +41,13 @@
           "anchor_from": "bottom_right",
           "anchor_to": "top_left",
           "offset": [ -40, -1 ],
-          "orientation": "vertical"
+          "orientation": "vertical",
+          "bindings": [
+            {
+              "binding_name": "#show_survival_ui",
+              "binding_name_override": "#visible"
+            }
+          ]
         }
       },
       {
