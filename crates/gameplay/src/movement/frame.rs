@@ -3,8 +3,9 @@ use super::control_modes::{ControlModes, ControlObservation};
 use super::local_facts::LocalMovementFacts;
 use super::physics_authority_fault_for_frame;
 use super::{
-    LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController, ModeIntent,
-    MovementTicker, PhysicsSampleContext, physics_movement_input,
+    KeyboardCamera, LocalMovementEffectTimeline, LocalMovementSpeedAuthority,
+    LocalPhysicsController, ModeIntent, MovementTicker, PhysicsSampleContext,
+    physics_movement_input,
 };
 use protocol::ClientInputLock;
 use semantic_input::ActionPhase;
@@ -417,12 +418,35 @@ impl LocomotionState {
     /// Runs each fixed tick and admits its sample before any interaction producers run.
     pub fn advance(
         &mut self,
+        frame: PhysicsFrameInput,
+        physics: &mut LocalPhysicsController,
+        movement_ticker: &mut MovementTicker,
+        movement_effects: &mut LocalMovementEffectTimeline,
+        movement_speed: &mut LocalMovementSpeedAuthority,
+        world: &impl sim::CollisionWorld,
+    ) -> bool {
+        self.advance_with_keyboard_camera(
+            frame,
+            physics,
+            movement_ticker,
+            movement_effects,
+            movement_speed,
+            world,
+            None,
+        )
+    }
+
+    /// Runs the frame's ticks, routing any keyboard turns through the supplied camera rig.
+    #[allow(clippy::too_many_arguments)]
+    pub fn advance_with_keyboard_camera(
+        &mut self,
         mut frame: PhysicsFrameInput,
         physics: &mut LocalPhysicsController,
         movement_ticker: &mut MovementTicker,
         movement_effects: &mut LocalMovementEffectTimeline,
         movement_speed: &mut LocalMovementSpeedAuthority,
         world: &impl sim::CollisionWorld,
+        mut camera: Option<&mut dyn KeyboardCamera>,
     ) -> bool {
         movement_effects.begin_frame();
         self.observe_touch(&frame);
@@ -439,6 +463,7 @@ impl LocomotionState {
                 movement_effects,
                 movement_speed,
                 world,
+                &mut camera,
             ) {
                 SpanEnd::Failed => return false,
                 SpanEnd::RideEnded => {
@@ -458,10 +483,12 @@ impl LocomotionState {
             movement_effects,
             movement_speed,
             world,
+            &mut camera,
         ) != SpanEnd::Failed
     }
 
     /// Runs the ticks due in one uninterrupted part of a frame.
+    #[allow(clippy::too_many_arguments)]
     fn advance_span(
         &mut self,
         frame: PhysicsFrameInput,
@@ -470,6 +497,7 @@ impl LocomotionState {
         movement_effects: &mut LocalMovementEffectTimeline,
         movement_speed: &mut LocalMovementSpeedAuthority,
         world: &impl sim::CollisionWorld,
+        camera: &mut Option<&mut dyn KeyboardCamera>,
     ) -> SpanEnd {
         if frame.hold.is_none() && physics.ticks_due(frame.delta) > 0 {
             super::settle_server_writes(movement_ticker, physics, world);
@@ -628,7 +656,7 @@ impl LocomotionState {
                 delta,
                 input,
                 PhysicsSampleContext {
-                    keyboard_look: if active && !facts.input_locks.blocks(ClientInputLock::Camera) {
+                    keyboard_look: if active && !frame.input_authority_released {
                         frame.keyboard_look
                     } else {
                         Default::default()
@@ -709,6 +737,7 @@ impl LocomotionState {
                 },
                 world,
                 movement_effects,
+                camera,
             )
         };
         if let Some(sample) = frame.samples.last() {

@@ -623,40 +623,6 @@ impl ServerCameraView {
         self.active_base_preset_name.as_deref() != Some("minecraft:free")
     }
 
-    /// Follow-orbit consumes routed yaw/pitch deltas; fixed-boom retains its instructed direction.
-    pub fn apply_look_delta(&mut self, delta_radians: Vec2) -> Option<Quat> {
-        if self.active_base_preset_name.as_deref() != Some("minecraft:follow_orbit")
-            || !delta_radians.is_finite()
-        {
-            return None;
-        }
-        let Target::Orbit {
-            rotation: Some(rotation),
-            ..
-        } = &mut self.pose.as_mut()?.to
-        else {
-            return None;
-        };
-        let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
-        let mut yaw = yaw + delta_radians.x;
-        if let Some([low, high]) = self.yaw_limits {
-            let native_yaw = (std::f32::consts::PI - yaw + std::f32::consts::PI)
-                .rem_euclid(std::f32::consts::TAU)
-                - std::f32::consts::PI;
-            yaw = std::f32::consts::PI - native_yaw.clamp(low, high);
-        }
-        *rotation = Quat::from_euler(
-            EulerRot::YXZ,
-            yaw,
-            (pitch + delta_radians.y).clamp(-super::super::PITCH_LIMIT, super::super::PITCH_LIMIT),
-            0.0,
-        );
-        self.overrides
-            .get_mut(self.active_preset_index?)?
-            .orbit_rotation = Some(*rotation);
-        Some(*rotation)
-    }
-
     /// Returns the inherited listener selector; an omitted selector follows the camera.
     pub const fn active_listener(&self) -> Option<u8> {
         self.active_listener
@@ -976,4 +942,5 @@ mod options_tests;
 mod reanchor_tests;
 
 mod attachment;
+mod orbit_look;
 mod targeting;

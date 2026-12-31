@@ -1,6 +1,7 @@
 //! Fixed-tick advancement and completed movement samples.
 
 use super::*;
+use semantic_input::KeyboardLook;
 
 impl LocalPhysicsController {
     /// Advances fixed ticks with their controls, effects and completed samples.
@@ -12,10 +13,11 @@ impl LocalPhysicsController {
         world: &impl CollisionWorld,
         effects: &mut impl MovementEffectSource,
     ) -> LocalPhysicsFrame {
-        self.advance_with_speed_updates(elapsed, input, context, &[], world, effects)
+        self.advance_with_speed_updates(elapsed, input, context, &[], world, effects, &mut None)
     }
 
     /// Records accepted speed operations on the first successful tick of this frame.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::movement) fn advance_with_speed_updates(
         &mut self,
         elapsed: Duration,
@@ -24,6 +26,7 @@ impl LocalPhysicsController {
         updates: &[super::super::speed_authority::MovementSpeedUpdate],
         world: &impl CollisionWorld,
         effects: &mut impl MovementEffectSource,
+        camera: &mut Option<&mut dyn KeyboardCamera>,
     ) -> LocalPhysicsFrame {
         self.filter_input_requests(&mut input, &mut context);
         self.dimension_waiting = false;
@@ -168,11 +171,16 @@ impl LocalPhysicsController {
             // position this tick started at.
             let movement_lerp = self.easing.movement_lerp;
             let entry_aim = sim::upright_aim(rotation);
-            let mut tick_rotation = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
-            if context.keyboard_look != semantic_input::KeyboardLook::Idle {
-                let aim = tick_rotation.unwrap_or(rotation);
-                tick_rotation = Some(keyboard_aim(aim, context.keyboard_look));
-            }
+            let look = context.keyboard_look;
+            let rig_aim = match look {
+                KeyboardLook::Idle => None,
+                _ => camera
+                    .as_deref()
+                    .and_then(|camera| camera.preview_turn(look)),
+            };
+            let keyboard_turn = |aim| rig_aim.or_else(|| keyboard_aim(aim, look));
+            let eased = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
+            let mut tick_rotation = keyboard_turn(eased.unwrap_or(rotation)).or(eased);
             if rotation_changed {
                 turn(&mut input, &mut context, rotation);
             }
@@ -360,8 +368,12 @@ impl LocalPhysicsController {
                     self.easing.movement_lerp = movement_lerp;
                     self.easing.network_height = previous_height;
                 }
-                tick_rotation = None;
                 (input.yaw_degrees, input.pitch_degrees, context) = unturned;
+                // The server ease waits with travel, but the live device still turns.
+                tick_rotation = keyboard_turn(rotation);
+                if let Some(aim) = tick_rotation {
+                    turn(&mut input, &mut context, aim);
+                }
                 self.modes = previous_modes;
                 movement_speed = previous_speed;
                 // A respawn or reanchor changes only one of the tracker and the held controls.
@@ -389,6 +401,11 @@ impl LocalPhysicsController {
             }
             match predicted {
                 Ok(output) => {
+                    if let Some(aim) = rig_aim
+                        && let Some(camera) = camera.as_deref_mut()
+                    {
+                        camera.commit_turn(aim);
+                    }
                     self.easing.network_height = self
                         .easing
                         .network_height
@@ -682,18 +699,22 @@ impl LocalPhysicsController {
 }
 
 /// Turns both axes independently. Center levels pitch without changing the player's heading.
-fn keyboard_aim([yaw, pitch]: [f32; 2], look: semantic_input::KeyboardLook) -> [f32; 2] {
-    use semantic_input::KeyboardLook;
+fn keyboard_aim([yaw, pitch]: [f32; 2], look: KeyboardLook) -> Option<[f32; 2]> {
     match look {
-        KeyboardLook::Idle => [yaw, pitch],
-        KeyboardLook::Center => [yaw, 0.0],
+        KeyboardLook::Idle => None,
+        KeyboardLook::Center => Some([yaw, 0.0]),
         KeyboardLook::Turn { yaw: dx, pitch: dy } => {
             let yaw = if dx == 0.0 {
                 yaw
             } else {
                 sim::wrap_degrees(yaw + dx)
             };
-            [yaw, (pitch + dy).clamp(-90.0, 90.0)]
+            let pitch = if dy == 0.0 {
+                pitch
+            } else {
+                (pitch + dy).clamp(-90.0, 90.0)
+            };
+            Some([yaw, pitch])
         }
     }
 }

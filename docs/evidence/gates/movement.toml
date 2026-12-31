@@ -415,9 +415,9 @@ closes_when = "A retail stall capture sets the policy."
 id = "movement-full-keyboard"
 kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
-paths = ["crates/input/src/keyboard_look.rs", "crates/gameplay/src/movement/physics/advance.rs"]
-summary = "Full keyboard turns and item cycling lack a matched retail packet comparison on a physical mobile keyboard."
-closes_when = "A paired capture confirms movement and equipment packet bodies, order and tick timing during holds, releases and camera locks."
+paths = ["app/src/movement/runtime_system.rs", "crates/input/src/keyboard_look.rs", "crates/gameplay/src/movement/physics/advance.rs"]
+summary = "Full keyboard turns and item cycling lack a matched retail packet comparison on a physical mobile keyboard, including turns in follow-orbit, during terrain waits and during server rotation easing."
+closes_when = "A paired capture confirms movement and equipment packet bodies, order and tick timing during holds, releases, camera locks, follow-orbit, terrain waits and server rotation easing."
 
 [[gap]]
 id = "movement-view-bobbing"
