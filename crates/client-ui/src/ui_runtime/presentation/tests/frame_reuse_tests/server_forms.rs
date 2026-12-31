@@ -43,12 +43,21 @@ fn opened(
 
 /// Admit the menu without publishing it, so tests can observe its first frame.
 fn admit_menu(harness: &mut Harness, images: Vec<Option<FormButtonImage>>) {
+    admit_buttons(harness, ["A", "B", "C"].map(FormText::from).into(), images);
+}
+
+/// Opens an action form with the supplied wire-order labels and images.
+fn admit_buttons(
+    harness: &mut Harness,
+    buttons: Arc<[FormText]>,
+    images: Vec<Option<FormButtonImage>>,
+) {
     harness.change(|_, runtime| {
         let session = runtime.session_id();
         let model = ServerFormModel::TextMenu(TextMenuForm {
             title: FormText::from("Menu"),
             content: FormText::from(""),
-            buttons: ["A", "B", "C"].map(FormText::from).into(),
+            buttons,
             button_images: images.into(),
             omitted_images: 0,
         });
@@ -62,6 +71,29 @@ fn admit_menu(harness: &mut Harness, images: Vec<Option<FormButtonImage>>) {
         runtime.server_forms_mut().admit(event, 1, session, false);
         true
     });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_large_stock_icon_menu_prepares_before_exposing_hits() {
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    harness.frame();
+    let image = FormButtonImage::Path("textures/ui/icon_recipe_item".into());
+    let rows = 64;
+    admit_buttons(
+        &mut harness,
+        vec![FormText::from("Join game"); rows].into(),
+        vec![Some(image); rows],
+    );
+    let id = harness.runtime.server_forms().active().unwrap().identity;
+    assert!(harness.round(true).0.is_some());
+    assert!(harness.repeating.projections.form.preparing);
+    assert!(harness.repeating.form_engine_frame(id).is_none());
+    test_time::eventually("stock menu layout", || {
+        let published = harness.round(false).0.is_some();
+        published && harness.repeating.form_engine_frame(id).is_some()
+    });
+    assert_eq!(harness.hits().len(), rows);
 }
 
 /// A live pack may finish between publications. Input sees neither old nor partial

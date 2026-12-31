@@ -335,6 +335,8 @@ impl RetainedDraw {
                     new,
                     place.bounds,
                     &mut self.list.vertices[place.vertices.clone()],
+                    effects,
+                    self.frame.scale.get(),
                 );
             if patched {
                 update.vertices.push(place.vertices.clone());
@@ -367,8 +369,22 @@ impl RetainedDraw {
                 .filter_map(|(position, place)| obfuscated(&nodes[place.node]).then_some(position))
                 .collect()
         });
-        scratch.emitted.extend_from_slice(glyphs);
-        self.emit_dirty(nodes, effects, scratch, DrawUpdate::default())
+        let mut update = DrawUpdate::default();
+        for &position in glyphs.iter() {
+            let place = &self.placed[position];
+            if patch::reroll(
+                &nodes[place.node],
+                &self.runs[place.runs.clone()],
+                &mut self.list.vertices[place.vertices.clone()],
+                effects,
+            ) {
+                update.vertices.push(place.vertices.clone());
+            } else {
+                scratch.emitted.push(position);
+            }
+        }
+        update.emitted = update.vertices.len();
+        self.emit_dirty(nodes, effects, scratch, update)
     }
 
     /// Replaces the dirty emissions after placement, admitting their aggregate before drawing.

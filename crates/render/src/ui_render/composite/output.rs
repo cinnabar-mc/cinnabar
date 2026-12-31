@@ -226,6 +226,32 @@ fn needs_output_blit(
         && !native.is_some_and(NativeUiTarget::was_presented)
 }
 
+/// Follow the same per-view destination as ui_present. The fallback upscale has its own span.
+fn present_stage(world: &World) -> Option<render_scene::RuntimeStage> {
+    use render_scene::RuntimeStage::{GpuBlit, GpuUi};
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+    let view = world
+        .get_resource::<bevy::render::renderer::CurrentView>()?
+        .0;
+    let layer = world.get::<UiLayerTexture>(view);
+    let native = world
+        .get::<NativeUiTarget>(view)
+        .is_some_and(|target| target.is_ready());
+    let scene = world.get::<crate::scene_target::SceneTarget>(view);
+    if layer.is_some() && scene.and_then(|target| target.hud_output(native)).is_some() {
+        Some(GpuUi)
+    } else if native
+        || layer.is_some_and(|layer| layer.present.load(Ordering::Relaxed))
+        || scene.is_some_and(|target| target.pending_samples().is_some())
+    {
+        Some(GpuBlit)
+    } else {
+        None
+    }
+}
+
 /// Presents the HUD after post-processing, then blits only if direct output was unavailable.
 pub(crate) fn install_present_node(world: &mut World) {
     if world.contains_resource::<UiPresentInstalled>() {
@@ -242,13 +268,9 @@ pub(crate) fn install_present_node(world: &mut World) {
                 )
                 .expect("replace the output blit");
             schedule.add_systems((
-                crate::gpu_timing::profiled(
-                    ui_present,
-                    (!cfg!(target_os = "macos")).then_some(render_scene::RuntimeStage::GpuBlit),
-                    "UiPresent",
-                )
-                .after(Core3dSystems::PostProcess)
-                .after(super::overlay::UiOverlayLabel),
+                crate::gpu_timing::profiled_dynamic(ui_present, present_stage, "UiPresent")
+                    .after(Core3dSystems::PostProcess)
+                    .after(super::overlay::UiOverlayLabel),
                 crate::gpu_timing::profiled(
                     upscaling,
                     (!cfg!(target_os = "macos")).then_some(render_scene::RuntimeStage::GpuBlit),

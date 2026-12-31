@@ -169,6 +169,11 @@ impl UiPresentationRuntime {
         &mut self,
         snapshot: (Arc<SettingsOptions>, Option<u16>),
     ) -> bool {
+        // Only a mode override can change the live touch settings between snapshots.
+        if std::ptr::eq(self.gameplay_settings(), snapshot.0.as_ref()) {
+            let mode_changed = self.set_touch_control_mode(snapshot.0.touch_control_mode());
+            return self.screens.chat.settings.set_snapshot(snapshot) || mode_changed;
+        }
         let mut changed = false;
         if &self.screens.touch.saved != snapshot.0.touch_layout() {
             self.screens.touch.saved = snapshot.0.touch_layout().clone();

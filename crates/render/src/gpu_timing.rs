@@ -16,7 +16,7 @@ mod metal_frame;
 #[cfg(target_os = "macos")]
 mod metal_queue;
 mod systems;
-pub(crate) use systems::profiled;
+pub(crate) use systems::{profiled, profiled_dynamic};
 #[cfg(all(test, target_os = "macos"))]
 mod metal_tests;
 #[cfg(feature = "tracy")]

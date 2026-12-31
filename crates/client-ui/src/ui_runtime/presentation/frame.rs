@@ -8,6 +8,23 @@ use ui::RetainedDraw;
 /// Milliseconds `§k` text keeps its glyphs before it re-rolls them.
 pub(super) const OBFUSCATION_STEP_MILLIS: u64 = 10;
 
+/// Large stock forms have the same factory expansion cost as pack forms. This
+/// scheduling threshold leaves small dialogs inline without limiting their contents.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_form(runtime: &UiRuntime, model: &protocol::ServerFormModel) -> bool {
+    use protocol::ServerFormModel;
+    const WORKER_ROWS: usize = 16;
+    runtime
+        .server_ui()
+        .is_some_and(|pack| pack.catalog.is_some())
+        || match model {
+            ServerFormModel::TextMenu(menu) => menu.buttons.len() >= WORKER_ROWS,
+            ServerFormModel::ElementMenu(menu) => menu.elements.len() >= WORKER_ROWS,
+            ServerFormModel::Custom(form) => form.elements.len() >= WORKER_ROWS,
+            _ => false,
+        }
+}
+
 impl UiPresentationRuntime {
     /// Covers the previous scene while the loading panel stays inside the safe area.
     fn append_loading_backdrop(
@@ -169,17 +186,14 @@ impl UiPresentationRuntime {
                     [-safe_area.left(), -safe_area.top()],
                 )?;
             }
-            // Offline snapshots draw synchronously. A live pack's opening menu can prepare
+            // Offline snapshots draw synchronously. A live opening menu can prepare
             // while gameplay continues, without exposing partial or previous hit regions.
             #[cfg(not(target_arch = "wasm32"))]
             let prepare_menu = publication_changes.is_some()
-                && runtime
-                    .server_ui()
-                    .is_some_and(|pack| pack.catalog.is_some())
-                && runtime
-                    .server_forms()
-                    .active()
-                    .is_some_and(|entry| self.form_engine_frame(entry.identity).is_none());
+                && runtime.server_forms().active().is_some_and(|entry| {
+                    self.form_engine_frame(entry.identity).is_none()
+                        && prepare_form(runtime, &entry.model)
+                });
             self.begin_form_frame();
             #[cfg(not(target_arch = "wasm32"))]
             {

@@ -26,13 +26,13 @@ fn id(value: u32) -> UiNodeId {
 /// A two-page font: `A` on page 0, `B` on page 1, and an Arabic letter with a mark.
 fn font() -> CompiledFontCatalog {
     let page = |index: u8| {
-        let pixels = vec![255; 4].into_boxed_slice();
+        let pixels = vec![255; 8].into_boxed_slice();
         FontTexturePage {
             source_path: format!("font/page{index}.png").into(),
-            source_bytes: 4,
+            source_bytes: 8,
             source_sha256: [index + 1; 32],
             pixels_sha256: Sha256::digest(&pixels).into(),
-            width: 1,
+            width: 2,
             height: 1,
             pixels: FontPixels::Rgba8(pixels.into()),
         }
@@ -40,13 +40,18 @@ fn font() -> CompiledFontCatalog {
     let glyph = |codepoint, page| GlyphMetrics {
         codepoint,
         page,
-        uv: [0, 0, 1, 1],
+        uv: if codepoint == 'C' {
+            [1, 0, 2, 1]
+        } else {
+            [0, 0, 1, 1]
+        },
         bearing: [0, 0],
         advance_64: 64,
     };
     let glyphs = [
         ('A', 0),
         ('B', 1),
+        ('C', 0),
         ('ب', 0),
         ('\u{64e}', 0),
         ('\u{fffd}', 0),
@@ -203,6 +208,47 @@ fn assert_equal(retained: &Retained, nodes: &[UiNode]) {
 fn a_fresh_retained_list_equals_the_full_build() {
     let nodes = hud(&font());
     assert_equal(&retained(&nodes), &nodes);
+}
+
+#[test]
+fn same_width_score_and_tint_changes_preserve_shadow_batches() {
+    let font = font();
+    let mut nodes = hud(&font);
+    let mut draw = retained(&nodes);
+    for (score, color) in [("CB", [32, 64, 128, 203]), ("AB", [255; 4])] {
+        nodes[3] = nodes[3].clone().with_visual(UiVisual::Text {
+            layout: text(&font, score),
+            color,
+            shadow: TextShadow::Offset64(64),
+        });
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert!(!update.rebuilt);
+        assert_eq!(update.vertices.len(), 1);
+        assert_equal(&draw, &nodes);
+    }
+}
+
+#[test]
+fn transformed_hud_cells_slide_and_change_tint_without_drift() {
+    let mut nodes = hud(&font());
+    let mut draw = retained(&nodes);
+    for u in [8u16, 16, 0, 8] {
+        nodes[1] = nodes[1]
+            .clone()
+            .with_transform(UiTransform {
+                linear: [1., 0.25, -0.125, 1.],
+                translation: [f32::from(u) / 3., -0.75],
+            })
+            .with_visual(UiVisual::Sprite {
+                texture_page: 0,
+                uv: [u, 0, u + 8, 8],
+                color: [u as u8, 81, 37, 210],
+            });
+        let update = redraw(&mut draw, &nodes).unwrap();
+        assert!(!update.rebuilt);
+        assert_eq!(update.vertices.len(), 1);
+        assert_equal(&draw, &nodes);
+    }
 }
 
 #[test]

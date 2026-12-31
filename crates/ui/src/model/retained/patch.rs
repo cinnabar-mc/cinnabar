@@ -2,6 +2,69 @@
 
 use super::{Range, UiNode, UiRect, UiVertex, UiVisual, is_empty};
 
+/// Update a complete glyph stream in draw order. If a glyph switches atlas
+/// pages, the caller replaces this entire node with a fresh emission.
+pub(super) fn reroll(
+    node: &UiNode,
+    runs: &[super::UiDrawBatch],
+    vertices: &mut [UiVertex],
+    effects: super::TextEffects<'_>,
+) -> bool {
+    let (layout, shadow) = match &node.visual {
+        UiVisual::Text { layout, shadow, .. } | UiVisual::RotatedText { layout, shadow, .. } => {
+            (layout, shadow)
+        }
+        _ => return false,
+    };
+    if vertices.is_empty() || layout.glyphs().len() > vertices.len() / (4 * shadow.passes()) {
+        return false;
+    }
+    let quads = layout
+        .glyphs()
+        .iter()
+        .map(|glyph| 1 + usize::from(glyph.style.bold))
+        .sum::<usize>();
+    if vertices.len() != quads * 4 * shadow.passes() {
+        return false;
+    }
+    let mut batches = runs.iter().peekable();
+    let mut index = 0;
+    let mut stream = vertices.chunks_exact_mut(4);
+    for _ in 0..shadow.passes() {
+        for (slot, glyph) in layout.glyphs().iter().enumerate() {
+            let copies = 1 + usize::from(glyph.style.bold);
+            if glyph.style.obfuscated {
+                let (page, uv) = effects.glyph_raster(glyph, slot, layout.id());
+                while batches
+                    .next_if(|batch| batch.index_range.end <= index)
+                    .is_some()
+                {}
+                if batches
+                    .peek()
+                    .is_none_or(|batch| batch.texture_page != page)
+                {
+                    return false;
+                }
+                for quad in stream.by_ref().take(copies) {
+                    set_uv(quad, uv.map(f32::from));
+                }
+            } else {
+                let _ = stream.nth(copies - 1);
+            }
+            index += 6 * copies as u32;
+        }
+    }
+    true
+}
+
+/// Replace the atlas corners in the same winding as quad emission.
+fn set_uv(vertices: &mut [UiVertex], [u0, v0, u1, v1]: [f32; 4]) {
+    vertices[0].uv = [u0, v0];
+    vertices[1].uv = [u1, v0];
+    vertices[2].uv = [u1, v1];
+    vertices[3].uv = [u0, v1];
+}
+
 /// Coalesce neighbouring kept nodes even when a preceding layer changed length.
 pub(super) fn keep(runs: &mut Vec<(Range<usize>, usize)>, start: usize, old: &Range<usize>) {
     if old.is_empty() {
@@ -19,11 +82,15 @@ pub(super) fn keep(runs: &mut Vec<(Range<usize>, usize)>, start: usize, old: &Ra
 
 /// Patch a leaf after layout. The caller checked shape, including projection and viewport clip,
 /// and excluded inherited motion. Compute corners from the new bounds to avoid rounding drift.
-pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [UiVertex]) -> bool {
-    if vertices.is_empty()
-        || new.world_projection.is_some()
-        || new.transform != old.transform
-        || new.filter_group != old.filter_group
+pub(super) fn apply(
+    old: &UiNode,
+    new: &UiNode,
+    bounds: UiRect,
+    vertices: &mut [UiVertex],
+    effects: super::TextEffects<'_>,
+    scale: f32,
+) -> bool {
+    if vertices.is_empty() || new.world_projection.is_some() || new.filter_group != old.filter_group
     {
         return false;
     }
@@ -40,14 +107,54 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
                 shadow: sb,
             },
         ) if old.bounds == new.bounds
+            && old.transform == new.transform
             && sa == sb
-            && before[..3] == color[..3]
-            && !b.obfuscated()
-            && a == b =>
+            && !a.obfuscated()
+            && !b.obfuscated() =>
         {
-            // Formatting, shadows and private-use glyphs replace RGB but preserve alpha.
-            for vertex in vertices {
-                vertex.color[3] = color[3];
+            if before[..3] == color[..3] && a == b {
+                for vertex in vertices {
+                    vertex.color[3] = color[3];
+                }
+                return true;
+            }
+            // A clipped or truncated run needs the ordinary glyph iterator. Require
+            // one complete stream per pass before indexing vertices by glyph.
+            if a.key().scale_1024 != b.key().scale_1024
+                || a.key().wrap != b.key().wrap
+                || a.glyphs().len() != b.glyphs().len()
+                || b.glyphs().len() > vertices.len() / (4 * sb.passes())
+            {
+                return false;
+            }
+            let mut quads = 0;
+            for (left, right) in a.glyphs().iter().zip(b.glyphs()) {
+                if left.bounds_64 != right.bounds_64
+                    || left.page != right.page
+                    || left.pen_64 != right.pen_64
+                    || left.style.bold != right.style.bold
+                    || left.style.italic != right.style.italic
+                    || left.linear_sampling != right.linear_sampling
+                    || left.rendering != right.rendering
+                {
+                    return false;
+                }
+                quads += 1 + usize::from(right.style.bold);
+            }
+            if vertices.len() != quads * 4 * sb.passes() {
+                return false;
+            }
+            let mut stream = vertices.chunks_exact_mut(4);
+            for pass in 0..sb.passes() {
+                for glyph in b.glyphs() {
+                    let tint = effects.glyph_color(glyph, *color, pass + 1 < sb.passes());
+                    for quad in stream.by_ref().take(1 + usize::from(glyph.style.bold)) {
+                        set_uv(quad, glyph.uv.map(f32::from));
+                        for vertex in quad {
+                            vertex.color = tint;
+                        }
+                    }
+                }
             }
             return true;
         }
@@ -128,9 +235,7 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
         ) if a == b => ([255; 4], Some(uv.map(f32::from))),
         _ => return false,
     };
-    // A matching transform preserves a label's positions above. Sprite corners
-    // below are recomputed in untransformed coordinates.
-    if new.transform.is_some() || is_empty(bounds) || vertices.len() != 4 {
+    if is_empty(bounds) || vertices.len() != 4 {
         return false;
     }
     // Tile coordinates and the animated atlas region occupy separate vertex fields.
@@ -139,11 +244,8 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
             vertex.overlay_color = *source;
         }
     }
-    if let Some([u0, v0, u1, v1]) = uv {
-        vertices[0].uv = [u0, v0];
-        vertices[1].uv = [u1, v0];
-        vertices[2].uv = [u1, v1];
-        vertices[3].uv = [u0, v1];
+    if let Some(uv) = uv {
+        set_uv(vertices, uv);
     }
     let (left, top) = (bounds.min().x(), bounds.min().y());
     let (right, bottom) = (bounds.max().x(), bounds.max().y());
@@ -151,6 +253,9 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
     for (vertex, position) in vertices.iter_mut().zip(corners) {
         vertex.position = position;
         vertex.color = color;
+    }
+    if let Some(transform) = &new.transform {
+        super::super::draw::FrameAffine::for_node(transform, bounds, scale).apply(vertices);
     }
     true
 }
@@ -276,7 +381,14 @@ mod tests {
         let draw = |node| UiTree::new(vec![node]).unwrap().build_draw_list().unwrap();
         let (old, new) = (cell(0., 255), cell(1., 128));
         let mut patched = draw(old.clone());
-        assert!(apply(&old, &new, bounds, &mut patched.vertices));
+        assert!(apply(
+            &old,
+            &new,
+            bounds,
+            &mut patched.vertices,
+            Default::default(),
+            1.0
+        ));
         let fresh = draw(new);
         assert_eq!(patched.vertices, fresh.vertices);
         assert_eq!(patched.indices, fresh.indices);
