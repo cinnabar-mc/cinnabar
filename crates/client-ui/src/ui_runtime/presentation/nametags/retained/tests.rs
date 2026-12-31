@@ -67,6 +67,7 @@ fn moving_crowd_matches_full_assembly_and_only_allocates_owned_output() {
     for tag in &mut tags {
         tag.position.x += tag.runtime_id as f32;
         tag.position_remainder = Vec3::splat(0.0001);
+        tag.anchor_motion = [tag.runtime_id as f32, 0.25, -0.5, 0.75];
         tag.view_depth = (tag.runtime_id % 4) as f32;
         tag.camera_forward_y = if tag.runtime_id.is_multiple_of(2) {
             0.5

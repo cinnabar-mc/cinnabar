@@ -21,6 +21,18 @@ struct CachedBounds {
     annotation: Option<Arc<ui::mod_presentation::Spans>>,
     measured: Option<MeasuredBounds>,
     seen: bool,
+    projection: Projection,
+    visible: bool,
+}
+
+/// Inputs to the clip test that can change independently of local ink bounds.
+#[derive(PartialEq)]
+struct Projection {
+    clip: Mat4,
+    rotation: Quat,
+    position: Vec3,
+    facing: u32,
+    sneaking: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -64,11 +76,24 @@ impl BoundsCache {
         if anchor.lines.is_empty() {
             return false;
         }
-        let cached = self.entries.get_mut(&anchor.runtime_id).filter(|cached| {
+        let projection = Projection {
+            clip: clip_from_world,
+            rotation,
+            position: anchor.position,
+            facing: anchor.facing,
+            sneaking: anchor.sneaking,
+        };
+        let mut cached = self.entries.get_mut(&anchor.runtime_id).filter(|cached| {
             (Arc::ptr_eq(&cached.lines, &anchor.lines) || cached.lines == anchor.lines)
                 && cached.badge == anchor.cinnabar_badge.is_some()
                 && cached.annotation == anchor.annotation
         });
+        if let Some(entry) = cached.as_deref_mut() {
+            entry.seen = true;
+            if entry.projection == projection {
+                return entry.visible;
+            }
+        }
         // The first plate contains the ordinary label's unlifted anchor. An on-screen
         // anchor therefore intersects the conservative hull without measuring its text.
         if !anchor.sneaking
@@ -77,29 +102,30 @@ impl BoundsCache {
                 [anchor.position],
             )
         {
-            if let Some(cached) = cached {
-                cached.seen = true;
-            }
             return true;
         }
-        let measured = if let Some(cached) = cached {
-            cached.seen = true;
-            cached.measured
-        } else {
-            let measured = measure_bounds(anchor, font, layouts, style);
-            self.entries.insert(
-                anchor.runtime_id,
-                CachedBounds {
-                    lines: Arc::clone(&anchor.lines),
-                    badge: anchor.cinnabar_badge.is_some(),
-                    annotation: anchor.annotation.clone(),
-                    measured,
-                    seen: true,
-                },
-            );
-            measured
-        };
-        measured.is_none_or(|bounds| bounds.intersects_view(anchor, clip_from_world, rotation))
+        let project =
+            |bounds: MeasuredBounds| bounds.intersects_view(anchor, clip_from_world, rotation);
+        if let Some(cached) = cached {
+            cached.projection = projection;
+            cached.visible = cached.measured.is_none_or(project);
+            return cached.visible;
+        }
+        let measured = measure_bounds(anchor, font, layouts, style);
+        let visible = measured.is_none_or(project);
+        self.entries.insert(
+            anchor.runtime_id,
+            CachedBounds {
+                lines: Arc::clone(&anchor.lines),
+                badge: anchor.cinnabar_badge.is_some(),
+                annotation: anchor.annotation.clone(),
+                measured,
+                seen: true,
+                projection,
+                visible,
+            },
+        );
+        visible
     }
 }
 
@@ -151,7 +177,13 @@ fn measure_bounds(
     let mut widest = first_width;
     let mut bounds = Bounds { rect: None, style };
     for (index, text) in anchor.lines.iter().enumerate() {
-        let metrics = line_metrics(text, font, layouts)?;
+        let other;
+        let metrics = if index == 0 {
+            &name
+        } else {
+            other = line_metrics(text, font, layouts)?;
+            &other
+        };
         let width = if index == 0 {
             first_width
         } else {
@@ -231,6 +263,23 @@ impl MeasuredBounds {
             let drop = SNEAK_LABEL_DROP / render_model::NAMETAG_BLOCKS_PER_FONT_PIXEL * self.scale;
             rect[1] += drop;
             rect[3] += drop;
+        }
+        // A turned multiline label needs two sets of billboard axes plus its flat fallback.
+        // Behind the eye, first test a box enclosing both orientations and every line lift.
+        // Depth alone cannot reject a tilted plate, or an orthographic camera's label.
+        if anchor.facing != 0 && anchor.view_depth < 0.0 && rotation.is_normalized() {
+            let [left, top, right, bottom] = rect.map(f32::abs);
+            let reach =
+                (left.max(right) + top.max(bottom)) * render_model::NAMETAG_BLOCKS_PER_FONT_PIXEL;
+            // Twice the sum covers rounding of the separate lift and corner translations.
+            let radius = Vec3::splat(2.0 * (reach + self.lift.abs()));
+            if !render_model::visibility_bounds::box_intersects_view(
+                clip,
+                (anchor.position - radius).to_array(),
+                (anchor.position + radius).to_array(),
+            ) {
+                return false;
+            }
         }
         let record = NametagRecord {
             anchor: anchor.position.to_array(),

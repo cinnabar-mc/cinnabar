@@ -136,6 +136,7 @@ impl Quads {
                     .map(|record| NametagRecord {
                         anchor: tag.position.to_array(),
                         anchor_remainder: tag.position_remainder.to_array(),
+                        anchor_motion: tag.anchor_motion,
                         depth_tested: u32::from(tag.depth_tested),
                         facing: tag.facing,
                         ..*record

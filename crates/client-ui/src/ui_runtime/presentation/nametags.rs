@@ -72,6 +72,7 @@ pub struct NametagAnchor {
     pub(super) position: Vec3,
     /// What 32-bit rounding took from `position`, for drawing only.
     pub(super) position_remainder: Vec3,
+    pub(super) anchor_motion: [f32; 4],
     pub(super) facing: u32,
     pub(super) lines: Arc<[Arc<str>]>,
     pub(super) depth_tested: bool,
@@ -88,6 +89,21 @@ pub struct NametagAnchor {
 }
 
 impl NametagAnchor {
+    /// Sample the same linear feet path as the rig, including native height offsets.
+    fn sample_motion(&mut self, actor: &ActorSnapshot, alpha: f32) {
+        if alpha.is_finite()
+            && let (Some(start), Some(end)) = (
+                actor.interpolated_position(0.0),
+                actor.interpolated_position(1.0),
+            )
+        {
+            let delta = Vec3::from_array(end.into_inner()) - Vec3::from_array(start.into_inner());
+            if delta.is_finite() && delta != Vec3::ZERO {
+                self.anchor_motion = delta.extend(alpha.clamp(0.0, 1.0)).to_array();
+            }
+        }
+    }
+
     /// Attaches mod spans only after the actor passed ordinary nametag eligibility.
     /// A line of spans above or below the name makes a one-line tag face the eye of `view`.
     pub fn set_annotation(
@@ -170,6 +186,7 @@ struct ProjectionScratch {
 
 /// Reuse the pose that passed visibility and distance checks through nearest-first admission.
 struct Candidate {
+    mounted: bool,
     runtime_id: u64,
     actor_index: usize,
     name: Arc<str>,
@@ -220,7 +237,10 @@ impl NametagTextCache {
     ) -> Option<NametagAnchor> {
         let (position, distance_squared) =
             nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)?;
-        self.extract_at(actor, view, name, scoreboards, position, distance_squared)
+        let mut tag =
+            self.extract_at(actor, view, name, scoreboards, position, distance_squared)?;
+        tag.sample_motion(actor, partial_tick);
+        Some(tag)
     }
 
     /// Reuses unchanged text while refreshing the pose and camera depth.
@@ -380,12 +400,12 @@ fn nametag_geometry_at_feet(
     picked_actor: Option<u64>,
     feet: Vec3,
 ) -> Option<(Vec3, f32)> {
-    if !visible(actor, picked_actor) {
-        return None;
-    }
     let distance_squared = camera_position.distance_squared(feet);
     let maximum = render_distance(actor);
     if !distance_squared.is_finite() || distance_squared > maximum * maximum {
+        return None;
+    }
+    if !visible(actor, picked_actor) {
         return None;
     }
     let position = tag_world_position(actor, feet);
@@ -427,6 +447,7 @@ fn nametag_with_lines(
         runtime_id: actor.runtime_id,
         position,
         position_remainder: Vec3::ZERO,
+        anchor_motion: [0.0; 4],
         facing: 0,
         lines,
         sneaking,
@@ -456,7 +477,7 @@ pub fn extract_nametag(
             .interpolated_position(partial_tick.clamp(0.0, 1.0))?
             .into_inner(),
     );
-    extract_nametag_at_feet(
+    let mut tag = extract_nametag_at_feet(
         actor,
         view,
         picked_actor,
@@ -464,7 +485,9 @@ pub fn extract_nametag(
         &Default::default(),
         Some(scoreboards),
         feet,
-    )
+    )?;
+    tag.sample_motion(actor, partial_tick);
+    Some(tag)
 }
 
 /// Extracts a tag from the same render feet as its body, without interpolating the
@@ -567,20 +590,23 @@ pub fn project_nametags(
     // Keep borrows local to this projection. Larger crowds still admit in distance order,
     // looking up any candidate beyond the inline slots by its runtime ID.
     let mut actors = [None; MAX_PRESENTED_NAMETAGS];
+    let alpha = partial_tick.clamp(0.0, 1.0);
     for actor in authority.remote_actors() {
         // Hidden passengers also suppress their mount's score.
-        if let Some(mount) = authority.ridden_unique_id(actor.unique_id) {
+        let mount = authority.ridden_unique_id(actor.unique_id);
+        if let Some(mount) = mount {
             mounts.insert(mount);
         }
         if !show_players && matches!(actor.kind, ActorKind::Player { .. }) {
             continue;
         }
-        let Some(name) = authority.actor_name_tag(actor.unique_id) else {
-            continue;
-        };
         let Some((position, distance_squared)) =
             nametag_geometry(actor, view.camera_position, picked_actor, partial_tick)
         else {
+            continue;
+        };
+        // Resolving a name also checks player appearance readiness through the roster.
+        let Some(name) = authority.actor_name_tag(actor.unique_id) else {
             continue;
         };
         let actor_index = candidates.len();
@@ -588,6 +614,7 @@ pub fn project_nametags(
             *slot = Some(actor);
         }
         candidates.push(Candidate {
+            mounted: mount.is_some(),
             runtime_id: actor.runtime_id,
             actor_index,
             name,
@@ -628,9 +655,10 @@ pub fn project_nametags(
         ) else {
             continue;
         };
-        let alpha = partial_tick.clamp(0.0, 1.0);
-        let remainder = actor.interpolated_position_remainder(alpha).into();
-        anchor.set_position_remainder(remainder, view);
+        if !candidate.mounted {
+            anchor.sample_motion(actor, alpha);
+        }
+        anchor.set_position_remainder(actor.interpolated_position_remainder(alpha).into(), view);
         if !admit(&mut anchor) {
             continue;
         }
@@ -771,6 +799,7 @@ pub fn build_nametag_scene<'p>(
         let common = NametagRecord {
             anchor: anchor.position.to_array(),
             anchor_remainder: anchor.position_remainder.to_array(),
+            anchor_motion: anchor.anchor_motion,
             runtime_id: anchor.runtime_id,
             // The budget or atlas can leave one row of a taller tag, which draws as a single-row tag.
             facing: if rows > 1 { anchor.facing } else { 0 },
