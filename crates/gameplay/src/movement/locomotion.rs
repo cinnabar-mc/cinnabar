@@ -9,8 +9,8 @@ use sim::{CollisionWorld, MovementMode, SneakProfile, Vec3, WorldQueryError, pos
 mod sprint_trigger;
 mod swimming_trigger;
 
-/// A second jump press within this many ticks of the first toggles flight.
-const FLY_TRIGGER_TICKS: i32 = 7;
+/// Decremented before checking the next press, so ticks one through six qualify.
+const FLY_TRIGGER_TICKS: u8 = 7;
 /// Gliding ticks after which a fresh jump press ends the glide without Instabuild,
 /// and held jump makes an Instabuild glide climb.
 const GLIDE_CANCEL_TICKS: u32 = 11;
@@ -163,6 +163,13 @@ struct PoseChoice {
     swimming: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum FlightControl {
+    #[default]
+    Jump,
+    ChangeHeight,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct ModeTracker {
     mode: MovementMode,
@@ -186,8 +193,10 @@ pub(super) struct ModeTracker {
     pose_swift_sneak: u8,
     previous_feet: Option<Vec3>,
     sprint_trigger: sprint_trigger::SprintTrigger,
-    /// Ticks left for a second jump press to toggle flight; decremented every tick.
-    fly_countdown: i32,
+    /// The two controls share one window, but a pair must use the same control.
+    fly_countdown: u8,
+    fly_control: FlightControl,
+    previous_change_height: bool,
     /// Consecutive gliding ticks, including the one that started the glide.
     fall_fly_ticks: u32,
     /// A liquid stop released the latched sprint request. Until sprint restarts,
@@ -404,6 +413,7 @@ impl ModeTracker {
             self.last_flight = intent.flight;
             self.last_ability_sequence = intent.ability_sequence;
             self.fly_countdown = 0;
+            self.previous_change_height = false;
             self.fall_fly_ticks = 0;
             self.previous_feet = Some(observed.feet);
             self.sneaking = false;
@@ -435,7 +445,7 @@ impl ModeTracker {
         };
         let jumped = self.previous_jumping && !self.previous_flight;
         self.previous_flight = held_flight;
-        let fly_toggle = self.fly_trigger(intent, held_flight, observed.jump_down);
+        let fly_toggle = self.fly_trigger(intent, held_flight, observed);
         let flight_request = fly_toggle.then_some(!held_flight);
         self.flying = match intent.flight {
             FlightAuthority::Fixed(value) => value,
@@ -712,17 +722,28 @@ impl ModeTracker {
         pose_fits(world, feet, mode, sneaking, self.sneak_profile)
     }
 
-    /// Vanilla's flight double-tap: every tick shortens the window, a press opens it,
-    /// and a second press while it is open toggles and closes it. A press is `JumpDown`
-    /// after a tick without `Jumping`, so the server replays the same toggles.
-    fn fly_trigger(&mut self, intent: ModeIntent, flying: bool, jump_down: bool) -> bool {
-        self.fly_countdown = (self.fly_countdown - 1).max(0);
-        let eligible = flying || (intent.can_fly && intent.ride.is_none());
-        if !eligible || !jump_down || self.previous_jumping {
+    /// Counts rising edges on fixed ticks. Jump wins a tie, but both controls count as held.
+    fn fly_trigger(&mut self, intent: ModeIntent, flying: bool, observed: ModeObservation) -> bool {
+        self.fly_countdown = self.fly_countdown.saturating_sub(1);
+        let change_height = flying
+            && intent.ride.is_none()
+            && observed.input_mode == protocol::PlayerInputMode::Touch
+            && observed.sneaking;
+        let height_pressed = change_height && !self.previous_change_height;
+        self.previous_change_height = change_height;
+        let control = if observed.jump_down
+            && !self.previous_jumping
+            && (flying || (intent.can_fly && intent.ride.is_none()))
+        {
+            FlightControl::Jump
+        } else if height_pressed {
+            FlightControl::ChangeHeight
+        } else {
             return false;
-        }
-        if self.fly_countdown < 1 {
+        };
+        if self.fly_countdown == 0 || self.fly_control != control {
             self.fly_countdown = FLY_TRIGGER_TICKS;
+            self.fly_control = control;
             return false;
         }
         self.fly_countdown = 0;
