@@ -127,6 +127,7 @@ pub mod touch {
 mod touch_controls;
 pub use touch_controls::{
     ACTION_BUTTON_DRAG_DEADZONE, TouchBounds, TouchControlRegion, TouchControlState,
+    TouchSprintSteering,
 };
 mod touch_interact;
 pub use touch_interact::{TouchControlMode, TouchGesture, TouchGestures};

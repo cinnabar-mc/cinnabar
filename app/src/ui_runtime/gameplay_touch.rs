@@ -419,8 +419,10 @@ pub(crate) fn drive_gameplay_touch_targets(
     });
     // The knob draws the finger's own offset; only the routed sample carries its movement.
     let viewport = [window.physical_width(), window.physical_height()].map(|side| side as f32);
-    let sprint_button = locomotion.is_some_and(|state| state.sprint_button_down());
-    let routed = |sample| state.shape_stick(scale_touch_look(sample), viewport, sprint_button);
+    let sprint_steering = locomotion
+        .map(|state| state.touch_sprint_steering())
+        .unwrap_or_default();
+    let routed = |sample| state.shape_stick(scale_touch_look(sample), viewport, sprint_steering);
     for sample in held
         .iter()
         .filter(|sample| !sample.hit_id.is_some_and(bypasses_router))

@@ -8,7 +8,7 @@ use super::{
     physics_movement_input,
 };
 use protocol::ClientInputLock;
-use semantic_input::ActionPhase;
+use semantic_input::{ActionPhase, TouchSprintSteering};
 use std::time::Duration;
 use tracing::debug;
 
@@ -142,8 +142,7 @@ pub struct LocomotionState {
     /// produced; [`Self::decide_frame_ticks`] sets it once per frame, before anything that
     /// depends on whether a tick runs.
     holds_ticks: bool,
-    /// The last completed tick carried a sprint control's request, not Always Sprint's.
-    sprint_button_down: bool,
+    touch_sprint_steering: TouchSprintSteering,
     /// The client got the player off its mount and no controls were read since, so a sneak press
     /// still in the frame was the one that got off.
     got_off: bool,
@@ -220,21 +219,20 @@ impl LocomotionState {
         self.controls.reset();
         self.pending_dismount = None;
         self.holds_ticks = false;
-        self.sprint_button_down = false;
+        self.touch_sprint_steering = TouchSprintSteering::Off;
         self.got_off = false;
     }
 
-    /// Whether the last completed tick had the sprint button down, which steers the touch stick
-    /// from the next frame on.
+    /// The last completed tick's stick steering can apply before a sprint starts.
     #[must_use]
-    pub const fn sprint_button_down(&self) -> bool {
-        self.sprint_button_down
+    pub const fn touch_sprint_steering(&self) -> TouchSprintSteering {
+        self.touch_sprint_steering
     }
 
     /// Leaves the state a tick with the sprint button down does.
     #[cfg(any(test, feature = "test-support"))]
     pub fn testing_press_sprint_button(&mut self) {
-        self.sprint_button_down = true;
+        self.touch_sprint_steering = TouchSprintSteering::ForwardAndBackward;
     }
 
     /// Only a dismount can hold ticks. A retired request also needs one pass to release them.
@@ -743,7 +741,11 @@ impl LocomotionState {
             )
         };
         if let Some(sample) = frame.samples.last() {
-            self.sprint_button_down = sample.input.sprint_down && !always_sprint;
+            self.touch_sprint_steering = match (sample.input.sprint_down, always_sprint) {
+                (false, _) => TouchSprintSteering::Off,
+                (true, true) => TouchSprintSteering::Forward,
+                (true, false) => TouchSprintSteering::ForwardAndBackward,
+            };
             if let Some(mount) = facts.mount_runtime_id
                 && frame.ride_ended
             {
