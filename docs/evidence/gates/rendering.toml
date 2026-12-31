@@ -936,3 +936,10 @@ kind = "defect"
 paths = ["app/src/replay.rs", "crates/oreui/src/replays.rs"]
 summary = "Replays cannot be opened or exported on mobile or steered by touch, and no device is qualified."
 closes_when = "A phone opens, edits and exports a clip."
+
+[[gap]]
+id = "rendering-custom-block-culling"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler/culling.rs", "crates/meshing/src/chunk/build.rs"]
+summary = "Authored neighbor culling, including the built-in full block and cross models, lacks paired retail captures."
+closes_when = "Matching packs produce the same visible faces under rotation and for each neighbor condition."

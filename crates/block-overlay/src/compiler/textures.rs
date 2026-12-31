@@ -376,3 +376,18 @@ impl<'a> TextureCatalog<'a> {
 fn normalize_variant(variant: u32, count: u32) -> u32 {
     if variant < count { variant } else { 0 }
 }
+
+/// Generates the checkerboard pixels used when a terrain frame cannot be loaded.
+pub(super) fn diagnostic_pixels(tile: u32) -> Box<[u8]> {
+    let cell = (tile / 16).max(1);
+    (0..tile * tile)
+        .flat_map(|index| {
+            let (x, y) = (index % tile / cell, index / tile / cell);
+            if (x + y) % 2 == 0 {
+                [255, 0, 255, 255]
+            } else {
+                [0, 0, 0, 255]
+            }
+        })
+        .collect()
+}

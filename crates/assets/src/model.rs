@@ -542,6 +542,17 @@ pub const MODEL_QUAD_FLAG_INHERITED_SHADE: u32 = 1 << 7;
 pub const MODEL_QUAD_FLAG_WORLD_ALIGNED_UV: u32 = 1 << 8;
 /// Overlay quad generated to draw a terrain cube through the model stream.
 pub const MODEL_QUAD_FLAG_CUBE_LIGHTING: u32 = 1 << 9;
+/// Overlay quad condition, besides an opaque full neighbour, that hides it towards its cull face.
+pub const MODEL_QUAD_FLAG_CULL_CONDITION_MASK: u32 = 3 << 10;
+pub const MODEL_QUAD_FLAG_CULL_SAME_LAYER: u32 = 1 << 10;
+pub const MODEL_QUAD_FLAG_CULL_SAME_BLOCK: u32 = 2 << 10;
+pub const MODEL_QUAD_FLAG_CULL_SAME_STATE: u32 = 3 << 10;
+/// Overlay quad that stays drawn beside an opaque full neighbour.
+pub const MODEL_QUAD_FLAG_IGNORE_OPAQUE: u32 = 1 << 12;
+/// Flags only session overlays carry.
+pub(crate) const MODEL_QUAD_OVERLAY_FLAGS_MASK: u32 = MODEL_QUAD_FLAG_CUBE_LIGHTING
+    | MODEL_QUAD_FLAG_CULL_CONDITION_MASK
+    | MODEL_QUAD_FLAG_IGNORE_OPAQUE;
 pub(crate) const MODEL_QUAD_FLAGS_MASK: u32 = MODEL_QUAD_FLAG_FACE_MASK
     | MODEL_QUAD_FLAG_TWO_SIDED
     | MODEL_QUAD_FLAG_CULL_FACE_MASK

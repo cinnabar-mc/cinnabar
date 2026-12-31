@@ -447,7 +447,13 @@ fn mesh_sub_chunk_core<
                                     template.flags & assets::MODEL_TEMPLATE_FLAG_NETHER_PORTAL != 0
                                         && quad.flags & assets::MODEL_QUAD_FLAG_CULL_FACE_MASK == 0;
                                 if (neighbour.flags.contains(BlockFlags::OCCLUDES_FULL_FACE)
-                                    && !inset_portal_face)
+                                    && !inset_portal_face
+                                    && quad.flags & assets::MODEL_QUAD_FLAG_IGNORE_OPAQUE == 0)
+                                    || visuals.cull_condition_holds(
+                                        quad.flags,
+                                        entry.sequential_id,
+                                        neighbour.sequential_id,
+                                    )
                                     || equal_transparent_cube
                                     || equal_portal
                                     || snow_side_is_covered(visuals, entry, neighbour, cull_face)

@@ -131,6 +131,9 @@ pub struct CustomVisualComponents {
     pub geometry_use_block_type_light_absorption: bool,
     /// Geometry's `needsLegacyTopRotation` flag; absent means false.
     pub geometry_needs_legacy_top_rotation: bool,
+    /// The pack's culling rules and optional layer for the geometry component.
+    pub geometry_culling: Option<Arc<str>>,
+    pub geometry_culling_layer: Option<Arc<str>>,
     /// `bone_visibility` of the same geometry component: bone name and Molang expression.
     pub bone_visibility: Box<[(Arc<str>, Arc<str>)]>,
     pub materials: Option<Box<[CustomMaterialInstance]>>,
@@ -853,6 +856,13 @@ fn visual_descriptions(
                 .collect(),
             _ => Box::default(),
         };
+    let geometry_name = |field: &str| {
+        geometry_component
+            .and_then(|geometry| geometry.field(field))
+            .and_then(Nbt::as_str)
+            .filter(|name| !name.is_empty())
+            .map(Arc::from)
+    };
     let materials = materials::instances(material_component);
     let transformation = transformation_component(components);
     let nibble = |key: &str, field: &str| {
@@ -879,6 +889,9 @@ fn visual_descriptions(
             geometry_component.and_then(|geometry| geometry.field("needsLegacyTopRotation")),
             Some(Nbt::Byte(value)) if value != 0
         ),
+        geometry_culling: geometry_name("culling"),
+        geometry_culling_layer: geometry_name("culling_layer")
+            .filter(|layer: &Arc<str>| **layer != *"minecraft:culling_layer.undefined"),
         bone_visibility,
         materials,
         transformation,

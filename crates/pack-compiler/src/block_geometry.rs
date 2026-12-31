@@ -37,6 +37,8 @@ pub struct FaceUv {
 pub struct Cube {
     /// The bone that owns the cube, which bone visibility hides by name.
     pub bone: Arc<str>,
+    /// Position in the bone's authored cube list, shared by the parts of a built-in cross.
+    pub index: usize,
     /// Block-local pixel bounds in world orientation (0..16 spans the block).
     pub min: [f32; 3],
     pub max: [f32; 3],
@@ -64,7 +66,8 @@ impl Geometry {
         Self {
             texture_size: [16.0; 2],
             cubes: vec![Cube {
-                bone: Arc::default(),
+                bone: "block".into(),
+                index: 0,
                 min: [0.0; 3],
                 max: [16.0; 3],
                 faces: std::array::from_fn(|face| {
@@ -96,6 +99,8 @@ impl Geometry {
             cubes: [45.0, -45.0]
                 .map(|turn| Cube {
                     bone: "cube".into(),
+                    // Both rendered planes make up one built-in cross part.
+                    index: 0,
                     min: [-2.2, 0.0, 8.0],
                     max: [18.2, 16.0, 8.0],
                     faces: FACE_NAMES.map(|face| {
@@ -191,7 +196,8 @@ fn parse_bones(bones: &Value, texture_size: [f32; 2]) -> Geometry {
                 .and_then(|name| by_name.get(name).copied());
         }
         let name: Arc<str> = bone["name"].as_str().unwrap_or_default().into();
-        for cube in bone["cubes"].as_array().map_or(&[][..], Vec::as_slice) {
+        let cubes = bone["cubes"].as_array().map_or(&[][..], Vec::as_slice);
+        for (index, cube) in cubes.iter().enumerate() {
             if geometry.cubes.len() >= cube_budget(bones.len()) {
                 return geometry;
             }
@@ -209,6 +215,7 @@ fn parse_bones(bones: &Value, texture_size: [f32; 2]) -> Geometry {
                     .rotations
                     .push((world_pivot(pivot), world_angles(rotation)));
             }
+            parsed.index = index;
             parsed.rotations.extend(chain.iter().copied());
             geometry.cubes.push(parsed);
         }
@@ -281,6 +288,7 @@ fn parse_cube(cube: &Value, bone: &Arc<str>) -> Option<Cube> {
     };
     Some(Cube {
         bone: Arc::clone(bone),
+        index: 0,
         min,
         max,
         faces,
