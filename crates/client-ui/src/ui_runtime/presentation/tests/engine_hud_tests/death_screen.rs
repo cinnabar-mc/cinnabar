@@ -10,11 +10,13 @@ fn the_death_screen_hides_the_gameplay_hud() {
         return;
     };
     let mut player_runtime = player_state::PlayerState::new(1);
-    let runtime = UiRuntime::new(1);
+    let mut runtime = UiRuntime::new(1);
     player_runtime
         .facts
         .publish_player_game_mode(PlayerGameMode::Survival);
     player_runtime.inventory.set_local_selected_slot(0);
+    full_stats(&mut player_runtime, &mut runtime, 1);
+    runtime.session.hud.set_experience(3, 0.5);
     let shown = build(&player_runtime, &mut presentation, &runtime, 0);
 
     presentation.hud_frame_mut().death_screen = true;

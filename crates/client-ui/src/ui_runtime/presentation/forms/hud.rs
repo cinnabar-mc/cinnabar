@@ -73,7 +73,6 @@ impl UiPresentationRuntime {
     /// Selects the same placement for HUD visibility and paint.
     pub(super) fn hud_placement(&self) -> HudPlacement {
         HudPlacement::from_settings(self.gameplay_settings())
-            .with_touch_hotbar(self.screens.touch.enabled())
     }
 
     /// Hides this frame's crosshair, painted as `nodes`, where the HUD just painted a pack

@@ -681,12 +681,13 @@ fn script(harness: &mut Harness, carriers: bool) {
     });
     harness.assert_changes("sidebar", true);
 
-    // The hotbar shows with a selected slot, then its contents and selection change.
+    // Slot selection and contents draw nothing in the built-in pack (no hotbar);
+    // the selected item's name below is the visible effect of the selection.
     harness.change(|player, _| {
         player.inventory.set_local_selected_slot(0);
         true
     });
-    harness.assert_changes("hotbar shown", true);
+    harness.assert_changes("hotbar shown", false);
     harness.change(|player, runtime| {
         let mut slots = vec![NetworkItemStack::empty(); 36];
         (slots[0], slots[1]) = (item(1, 3), item(2, 64));
@@ -699,12 +700,12 @@ fn script(harness: &mut Harness, carriers: bool) {
             }));
         true
     });
-    harness.assert_changes("hotbar contents", true);
+    harness.assert_changes("hotbar contents", false);
     harness.change(|player, _| {
         player.inventory.set_local_selected_slot(1);
         true
     });
-    harness.assert_changes("selected slot", true);
+    harness.assert_changes("selected slot", false);
     // The selected item's name shows, then fades with no further input.
     harness.run(4_000, 50);
 

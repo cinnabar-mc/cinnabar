@@ -274,16 +274,17 @@ fn crosshair_aligns_to_pixels_across_scales_dpi_and_insets() {
     }
 }
 
-// Hotbar, status rows, and effects follow the authoritative game mode.
+// The status columns and effects follow the authoritative game mode; the built-in
+// pack draws no hotbar in any mode.
 #[test]
 fn game_mode_matrix_gates_each_surface_exactly() {
     let mut player_runtime = player_state::PlayerState::new(1);
 
-    for (mode, hotbar, stats) in [
-        (PlayerGameMode::Survival, true, true),
-        (PlayerGameMode::Adventure, true, true),
-        (PlayerGameMode::Creative, true, false),
-        (PlayerGameMode::Spectator, false, false),
+    for (mode, stats) in [
+        (PlayerGameMode::Survival, true),
+        (PlayerGameMode::Adventure, true),
+        (PlayerGameMode::Creative, false),
+        (PlayerGameMode::Spectator, false),
     ] {
         let Some(mut presentation) = engine_presentation() else {
             eprintln!(
@@ -299,11 +300,7 @@ fn game_mode_matrix_gates_each_surface_exactly() {
         *presentation.hud_frame_mut() = first_person();
         build(&player_runtime, &mut presentation, &runtime, 0);
         let nodes = presentation.hud_draw_nodes();
-        assert_eq!(
-            customs(nodes, HOTBAR_SLOTS).len(),
-            usize::from(hotbar),
-            "{mode:?}"
-        );
+        assert!(customs(nodes, HOTBAR_SLOTS).is_empty(), "{mode:?}");
         assert_eq!(
             !customs(nodes, "heart_renderer").is_empty(),
             stats,
@@ -329,14 +326,14 @@ fn game_mode_matrix_gates_each_surface_exactly() {
     }
 }
 
-// A retained slot prediction never keeps the hotbar once the mode is spectator.
+// A retained slot never keeps the status columns once the mode is spectator.
 #[test]
-fn live_spectator_switch_drops_the_hotbar_despite_a_retained_slot() {
+fn live_spectator_switch_drops_the_status_columns_despite_retained_state() {
     let mut player_runtime = player_state::PlayerState::new(1);
 
     let Some(mut presentation) = engine_presentation() else {
         eprintln!(
-            "skipping live_spectator_switch_drops_the_hotbar_despite_a_retained_slot: fixture unavailable; requires installed local carriers (make assets)"
+            "skipping live_spectator_switch_drops_the_status_columns_despite_retained_state: fixture unavailable; requires installed local carriers (make assets)"
         );
         return;
     };
@@ -345,18 +342,19 @@ fn live_spectator_switch_drops_the_hotbar_despite_a_retained_slot() {
         .facts
         .publish_player_game_mode(PlayerGameMode::Survival);
     player_runtime.inventory.set_local_selected_slot(2);
+    full_stats(&mut player_runtime, &mut runtime, 1);
     build(&player_runtime, &mut presentation, &runtime, 0);
-    assert_eq!(
-        customs(presentation.hud_draw_nodes(), HOTBAR_SLOTS).len(),
-        1
+    assert!(
+        !customs(presentation.hud_draw_nodes(), "heart_renderer").is_empty(),
+        "survival shows the health column"
     );
     runtime
         .apply(
             &mut player_runtime,
             SequencedUiEvent {
                 session_id: 1,
-                fifo_sequence: 1,
-                local_millis: 0,
+                fifo_sequence: 2,
+                local_millis: 20,
                 server_tick: None,
                 event: UiEvent::GameMode(protocol::GameModeEvent {
                     update: protocol::GameModeUpdate::Explicit(PlayerGameMode::Spectator),
@@ -370,23 +368,28 @@ fn live_spectator_switch_drops_the_hotbar_despite_a_retained_slot() {
         "slot retained"
     );
     build(&player_runtime, &mut presentation, &runtime, 0);
-    assert!(customs(presentation.hud_draw_nodes(), HOTBAR_SLOTS).is_empty());
+    assert!(
+        customs(presentation.hud_draw_nodes(), "heart_renderer").is_empty(),
+        "spectator drops the health column despite the retained slot"
+    );
 }
 
-// The hotbar keeps 182 GUI px at every auto scale, centred.
+// The vertical columns keep their corner offsets at every auto scale.
 #[test]
-fn hotbar_stays_bottom_centred_and_tracks_the_auto_scale() {
+fn status_columns_stay_bottom_right_and_track_the_auto_scale() {
     let mut player_runtime = player_state::PlayerState::new(1);
 
     for (physical, scale) in [([1280u32, 720u32], 2.0f64), ([2560, 1344], 5.0)] {
         let Some(mut presentation) = engine_presentation() else {
             eprintln!(
-                "skipping hotbar_stays_bottom_centred_and_tracks_the_auto_scale: fixture unavailable; requires installed local carriers (make assets)"
+                "skipping status_columns_stay_bottom_right_and_track_the_auto_scale: fixture unavailable; requires installed local carriers (make assets)"
             );
             return;
         };
         let mut runtime = UiRuntime::new(1);
         select_slot(&mut player_runtime, &mut runtime);
+        presentation
+            .set_chat_settings_snapshot((std::sync::Arc::new(java_hotbar_settings()), None));
         build_at(
             &player_runtime,
             &mut presentation,
@@ -396,19 +399,12 @@ fn hotbar_stays_bottom_centred_and_tracks_the_auto_scale() {
             1.5,
         );
         let nodes = presentation.hud_draw_nodes();
-        let caps = named(nodes, "start_cap_image");
-        let ends = named(nodes, "end_cap_image");
-        let left = caps
-            .iter()
-            .map(|node| node.dest.x)
-            .fold(f64::INFINITY, f64::min);
-        let right = ends
-            .iter()
-            .map(|node| node.dest.x + node.dest.w)
-            .fold(f64::NEG_INFINITY, f64::max);
         let width = f64::from(physical[0]) / scale;
-        assert!((right - left - 182.0).abs() < 1e-3);
-        assert!(((left + right) / 2.0 - width / 2.0).abs() < 1e-3);
+        let height = f64::from(physical[1]) / scale;
+        let hearts = customs(nodes, "heart_renderer")[0].dest;
+        assert!((hearts.x - (width - 30.0)).abs() < 1e-3, "{hearts:?}");
+        assert!((hearts.y - (height - 1.0)).abs() < 1e-3, "{hearts:?}");
+        assert!(customs(nodes, HOTBAR_SLOTS).is_empty());
     }
 }
 
@@ -509,15 +505,14 @@ fn nonstandard_health_maximum_renders_stacked_rows_like_the_reference() {
     assert_eq!(rows.into_iter().collect::<Vec<_>>(), [-10, 0]);
 }
 
-// The selected-item name, stack counts, and durability draw; the name leaves
-// after its two-second window.
+// The selected-item name draws even with no hotbar; it leaves after its window.
 #[test]
-fn selected_item_label_counts_and_durability_render_and_fade() {
+fn selected_item_name_renders_and_fades() {
     let mut player_runtime = player_state::PlayerState::new(1);
 
     let Some(mut presentation) = engine_presentation() else {
         eprintln!(
-            "skipping selected_item_label_counts_and_durability_render_and_fade: fixture unavailable; requires installed local carriers (make assets)"
+            "skipping selected_item_name_renders_and_fades: fixture unavailable; requires installed local carriers (make assets)"
         );
         return;
     };
@@ -555,12 +550,9 @@ fn selected_item_label_counts_and_durability_render_and_fade() {
     build(&player_runtime, &mut presentation, &runtime, 1_500);
     let nodes = presentation.hud_draw_nodes();
     assert!(texts(nodes).contains(&"Emerald"));
-    assert!(texts(nodes).contains(&"16"));
-    let durability = customs(nodes, "progress_bar_renderer");
-    assert!(durability.iter().any(|node| matches!(
-        &node.draw,
-        Draw::Custom { data, .. } if data.get("#touch_progress_bar_visible") == Some(&serde_json::Value::Bool(true))
-    )));
+    // Slot counts and durability belong to the hidden hotbar in the built-in pack.
+    assert!(!texts(nodes).contains(&"16"));
+    assert!(customs(nodes, HOTBAR_SLOTS).is_empty());
     // Java: the name stands 1.5 s, then fades out over 0.5 s.
     let name = text(nodes, "Emerald").unwrap();
     assert_eq!(presentation.hud_fade(name, 1.5), 1.0);
@@ -569,7 +561,6 @@ fn selected_item_label_counts_and_durability_render_and_fade() {
     build(&player_runtime, &mut presentation, &runtime, 3_100);
     let nodes = presentation.hud_draw_nodes();
     assert!(!texts(nodes).contains(&"Emerald"));
-    assert!(texts(nodes).contains(&"16"));
 }
 
 // Boss bars and chat stay visible in spectator.
@@ -1091,11 +1082,13 @@ fn settings_hide_hud_suppresses_the_rendered_overlay() {
         );
         return;
     };
-    let runtime = UiRuntime::new(1);
+    let mut runtime = UiRuntime::new(1);
     player_runtime
         .facts
         .publish_player_game_mode(PlayerGameMode::Survival);
     player_runtime.inventory.set_local_selected_slot(0);
+    full_stats(&mut player_runtime, &mut runtime, 1);
+    runtime.session.hud.set_experience(3, 0.5);
     let shown = build(&player_runtime, &mut presentation, &runtime, 0);
     let mut options = SettingsOptions::default();
     let index = SETTINGS_OPTIONS

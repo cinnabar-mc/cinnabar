@@ -7,6 +7,10 @@ use super::status_motion::{heart_lift, hearts_move, hunger_shake_offset, hunger_
 pub const HEART_COLUMNS: u32 = 10;
 /// GUI px between stacked heart rows.
 pub const HEART_ROW_PITCH: f32 = 10.0;
+/// GUI px between icons stacked in one vertical column.
+pub const COLUMN_PITCH: f32 = 8.0;
+/// GUI px a vertical column's first (bottom) icon rises from the control origin.
+pub const COLUMN_FIRST_RISE: f32 = 9.0;
 
 /// Compact heart state; cells are generated only for rows a renderer can see.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -106,9 +110,52 @@ impl HeartPaint {
         self.cells(indices)
     }
 
+    /// Rows intersecting the viewport for a vertical column growing upward from `origin`.
+    ///
+    /// The column's origin is its bottom edge; container `index` occupies
+    /// `[-COLUMN_FIRST_RISE - index * COLUMN_PITCH, ...]` in GUI px from it, plus lift.
+    pub fn visible_cells_vertical(
+        &self,
+        origin: [f32; 2],
+        px: f32,
+        bounds: [f32; 4],
+    ) -> impl Iterator<Item = Cell> + '_ {
+        let indices = if px.is_finite() && px > 0.0 && self.total > 0 {
+            let pitch = COLUMN_PITCH * px;
+            let height = self.sprites[0].as_ref().map_or(9.0, |cell| cell.size[1]) * px;
+            // One spare container below accounts for animated lift shifting cells upward.
+            let first = (((origin[1] - height - bounds[3]) / pitch).floor().max(0.0) as u32)
+                .saturating_sub(1);
+            let end = ((origin[1] - bounds[1]) / pitch).ceil().max(0.0) as u32;
+            first..end.min(self.total)
+        } else {
+            0..0
+        };
+        self.cells_vertical(indices)
+    }
+
+    /// Enumerates vertical-column cells for tests, preserving layer order.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn iter_vertical(&self) -> impl Iterator<Item = Cell> + '_ {
+        self.cells_vertical(0..self.total)
+    }
+
     /// Produces background, previous-health flash and current fill for each selected container.
     fn cells(&self, indices: std::ops::Range<u32>) -> impl Iterator<Item = Cell> + '_ {
-        indices.flat_map(|index| {
+        self.cells_oriented(indices, false)
+    }
+
+    /// The same containers stacked bottom-to-top in a single vertical column.
+    fn cells_vertical(&self, indices: std::ops::Range<u32>) -> impl Iterator<Item = Cell> + '_ {
+        self.cells_oriented(indices, true)
+    }
+
+    fn cells_oriented(
+        &self,
+        indices: std::ops::Range<u32>,
+        vertical: bool,
+    ) -> impl Iterator<Item = Cell> + '_ {
+        indices.flat_map(move |index| {
             let lift = heart_lift(
                 index,
                 self.health_hearts,
@@ -116,10 +163,14 @@ impl HeartPaint {
                 self.regenerating,
                 self.tick,
             );
-            let at = [
-                (index % HEART_COLUMNS) as f32 * 8.0,
-                -((index / HEART_COLUMNS) as f32) * HEART_ROW_PITCH - lift,
-            ];
+            let at = if vertical {
+                [0.0, -COLUMN_FIRST_RISE - index as f32 * COLUMN_PITCH - lift]
+            } else {
+                [
+                    (index % HEART_COLUMNS) as f32 * 8.0,
+                    -((index / HEART_COLUMNS) as f32) * HEART_ROW_PITCH - lift,
+                ]
+            };
             let (points, full, half) = if index < self.health_hearts {
                 (self.current.saturating_sub(index * 2), 1, 2)
             } else {
@@ -183,17 +234,30 @@ impl HungerPaint {
 
     /// Generate both layers at the same icon offset without allocating a row.
     pub fn cells(&self, updates: u64) -> impl Iterator<Item = Cell> + '_ {
+        self.cells_oriented(updates, false)
+    }
+
+    /// The same shanks stacked bottom-to-top; the shake moves sideways instead of up.
+    pub fn cells_vertical(&self, updates: u64) -> impl Iterator<Item = Cell> + '_ {
+        self.cells_oriented(updates, true)
+    }
+
+    fn cells_oriented(&self, updates: u64, vertical: bool) -> impl Iterator<Item = Cell> + '_ {
         let shaking = hunger_shakes(self.saturation_empty, self.current, updates);
         (0..10u32).flat_map(move |index| {
             let Some([background, full, half]) = &self.sprites else {
                 return [None, None].into_iter().flatten();
             };
-            let y = if shaking {
+            let shake = if shaking {
                 hunger_shake_offset(index, updates)
             } else {
                 0.0
             };
-            let at = [-8.0 - index as f32 * 8.0, y];
+            let at = if vertical {
+                [shake, -COLUMN_FIRST_RISE - index as f32 * COLUMN_PITCH]
+            } else {
+                [-8.0 - index as f32 * 8.0, shake]
+            };
             let foreground = match self.current.saturating_sub(index * 2) {
                 0 => None,
                 1 => Some(half),
@@ -215,5 +279,72 @@ impl HungerPaint {
     #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.sprites.is_none()
+    }
+}
+
+#[cfg(test)]
+mod vertical_tests {
+    use super::*;
+
+    fn paint(current: u32, total: u32) -> HeartPaint {
+        HeartPaint {
+            current,
+            health_hearts: total,
+            total,
+            sprites: [
+                Some(Cell::icon([0.0; 2], "bg")),
+                Some(Cell::icon([0.0; 2], "full")),
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// A vertical column stacks container zero at the bottom and rises by the icon pitch.
+    #[test]
+    fn vertical_hearts_stack_bottom_to_top() {
+        let cells: Vec<_> = paint(20, 10).iter_vertical().collect();
+        // Background only where empty plus fills: full hearts draw background and fill.
+        assert_eq!(cells[0].at, [0.0, -COLUMN_FIRST_RISE]);
+        assert_eq!(cells[2].at, [0.0, -COLUMN_FIRST_RISE - COLUMN_PITCH]);
+        assert!(cells.iter().all(|cell| cell.at[0] == 0.0));
+    }
+
+    /// Offscreen containers above the viewport are culled, visible ones are kept.
+    #[test]
+    fn vertical_hearts_cull_outside_the_viewport() {
+        let hearts = paint(120, 60);
+        let visible: Vec<_> = hearts
+            .visible_cells_vertical([450.0, 270.0], 1.0, [0.0, 0.0, 480.0, 270.0])
+            .collect();
+        assert!(!visible.is_empty());
+        assert!(visible.iter().all(|cell| {
+            let top = 270.0 + cell.at[1];
+            top < 270.0 && top + 9.0 > 0.0
+        }));
+        assert!(visible.len() < hearts.iter_vertical().count());
+    }
+
+    /// Hunger stacks upward and its shake moves sideways, never along the column.
+    #[test]
+    fn vertical_hunger_stacks_and_shakes_sideways() {
+        let hunger = HungerPaint {
+            current: 20,
+            saturation_empty: true,
+            sprites: Some(["bg", "full", "half"].map(|texture| Cell::icon([0.0; 2], texture))),
+        };
+        let cells: Vec<_> = hunger.cells_vertical(0).collect();
+        assert_eq!(cells[0].at[1], -COLUMN_FIRST_RISE);
+        assert_eq!(cells[2].at[1], -COLUMN_FIRST_RISE - COLUMN_PITCH);
+        assert!(
+            cells
+                .iter()
+                .all(|cell| cell.at[0] == -1.0 || cell.at[0] == 0.0)
+        );
+        assert!(cells.iter().all(|cell| cell.at[1] <= -COLUMN_FIRST_RISE));
     }
 }

@@ -423,7 +423,7 @@ fn popups_create_their_own_named_item_text_controls() {
 }
 
 #[test]
-fn java_selected_item_name_keeps_spawned_root_offset_above_the_hotbar() {
+fn java_selected_item_name_keeps_its_centred_place_above_the_screen_bottom() {
     let mut item = model();
     // The title and action bar draw the background the item name must not have.
     item.title = None;
@@ -439,9 +439,9 @@ fn java_selected_item_name_keeps_spawned_root_offset_above_the_hotbar() {
             return;
         };
         let name = text_node(&render.nodes, "Dirt");
-        let slots = custom(&render.nodes, "hotbar_slots_renderer");
-        let first = slots.first().expect("hotbar start");
-        let hotbar_bottom = first.dest.y + first.dest.h;
+        // The built-in pack draws no hotbar; the name keeps its place from the screen bottom.
+        assert!(custom(&render.nodes, "hotbar_slots_renderer").is_empty());
+        let screen_bottom = 270.0;
         let root = descendant(&render.bound, "item_name_text").expect("spawned item-name root");
         let label = descendant(root, "item_text_label").expect("native item-name label");
         assert_eq!(label.properties["localize"], serde_json::Value::Bool(false));
@@ -457,22 +457,17 @@ fn java_selected_item_name_keeps_spawned_root_offset_above_the_hotbar() {
         };
         let bottom = name.dest.y + name.dest.h;
         // Read the authored offset and padding; do not duplicate HUD constants.
-        assert_eq!(bottom, hotbar_bottom + dy - padding);
-        let icons = custom(&render.nodes, "inventory_item_renderer");
-        let left = icons.first().expect("first item").dest;
-        let right = icons.last().expect("last item").dest;
+        assert_eq!(bottom, screen_bottom + dy - padding);
         assert_eq!(
             name.dest.x + name.dest.w / 2.0,
-            (left.x + right.x + right.w) / 2.0
+            240.0,
+            "the name stays centred"
         );
         assert!(
-            bottom < first.dest.y,
-            "item name overlaps hotbar: {:?}",
+            bottom < screen_bottom,
+            "item name overlaps the screen bottom: {:?}",
             name.dest
         );
-        if survival {
-            assert!(bottom < custom(&render.nodes, "heart_renderer")[0].dest.y);
-        }
         assert!(
             name.anim
                 .as_ref()
@@ -490,9 +485,9 @@ fn java_selected_item_name_keeps_spawned_root_offset_above_the_hotbar() {
     );
 }
 
-/// The built-in level label leaves room for the paint inset and clears the XP bar.
+/// The built-in level label sits left of the vertical XP bar, bottom-aligned with it.
 #[test]
-fn built_in_level_aligns_with_health_and_hunger() {
+fn built_in_level_sits_beside_the_vertical_xp_bar() {
     for level in [2, 27, 123] {
         let mut hud = model();
         hud.level = level;
@@ -507,18 +502,15 @@ fn built_in_level_aligns_with_health_and_hunger() {
                 if value == &text && color[..3] != [0, 0, 0])
             })
             .expect("visible level label");
-        let hearts = custom(&nodes, "heart_renderer")[0];
-        let hunger = custom(&nodes, "hunger_renderer")[0];
-        // The painter starts text one GUI pixel below the label's layout top.
-        let text_y = label.dest.y + 1.0;
-        assert_eq!(text_y, hearts.dest.y, "level is not aligned with health");
-        assert_eq!(text_y, hunger.dest.y, "level is not aligned with hunger");
-        assert_eq!(label.dest.x + label.dest.w / 2.0, 240.0);
-        let bar = named(&nodes, "empty_progress_bar")
+        let bar_left = named(&nodes, "empty_progress_bar")
             .into_iter()
-            .find(|node| node.dest.y > 200.0)
-            .expect("xp bar");
-        assert!(label.dest.y + label.dest.h < bar.dest.y);
+            .filter(|node| node.dest.x > 400.0)
+            .map(|node| node.dest.x)
+            .fold(f64::INFINITY, f64::min);
+        assert!(bar_left.is_finite(), "vertical xp bar");
+        // The label's right edge stops 2 GUI px short of the bar, at any digit count.
+        assert_eq!(label.dest.x + label.dest.w, bar_left - 2.0, "level {level}");
+        assert_eq!(label.dest.y + label.dest.h, 269.0, "level {level} bottom");
     }
 }
 
@@ -529,40 +521,70 @@ fn java_pack_places_the_hud() {
         return;
     };
     dump(&nodes);
-    // Status rows: hearts from (c-91, H-39); hunger's right end at c+90.
-    assert_eq!(at(custom(&nodes, "heart_renderer")[0]), [149.0, 231.0]);
-    assert_eq!(at(custom(&nodes, "armor_renderer")[0]), [149.0, 231.0]);
-    assert_eq!(at(custom(&nodes, "hunger_renderer")[0]), [330.0, 231.0]);
-    // Hotbar cells from c-90 at H-22, the selection frame 1 px out.
-    let slots = custom(&nodes, "hotbar_slots_renderer");
-    assert_eq!(slots.len(), 1);
-    assert_eq!(at(slots[0]), [150.0, 248.0]);
-    let selected = named(&nodes, "hotbar_slot_selected_image");
-    assert_eq!(selected.len(), 1);
-    assert_eq!(at(selected[0]), [188.0, 247.0]);
-    let icons = custom(&nodes, "inventory_item_renderer");
-    assert_eq!(at(icons[0]), [152.0, 251.0]);
-    // XP bar 182x5 at H-29; level text shares the status row, outlined four ways.
-    let bar = named(&nodes, "empty_progress_bar")
+    // Vertical status columns in the bottom-right corner, left to right: armor,
+    // health, hunger, bubbles, every origin 1 px above the screen bottom.
+    assert_eq!(at(custom(&nodes, "armor_renderer")[0]), [440.0, 269.0]);
+    assert_eq!(at(custom(&nodes, "heart_renderer")[0]), [450.0, 269.0]);
+    assert_eq!(at(custom(&nodes, "hunger_renderer")[0]), [460.0, 269.0]);
+    assert_eq!(at(custom(&nodes, "bubbles_renderer")[0]), [470.0, 269.0]);
+    // The built-in pack never renders the hotbar, its selection frame, its items
+    // or the offhand slot.
+    assert!(custom(&nodes, "hotbar_slots_renderer").is_empty());
+    assert!(named(&nodes, "hotbar_slot_selected_image").is_empty());
+    assert!(custom(&nodes, "inventory_item_renderer").is_empty());
+    assert!(!nodes.iter().any(|node| matches!(
+        &node.draw,
+        Draw::Sprite { texture, .. } if texture.starts_with("textures/ui/hotbar_offhand")
+    )));
+    // The vertical XP bar is 5x182 at the corner's left; its slices union to it.
+    let bar_slices: Vec<_> = named(&nodes, "empty_progress_bar")
         .into_iter()
-        .find(|node| node.dest.y > 200.0)
-        .expect("xp bar");
-    assert_eq!([bar.dest.x, bar.dest.y], [149.0, 241.0]);
+        .filter(|node| node.dest.x > 400.0)
+        .collect();
+    assert!(!bar_slices.is_empty(), "vertical xp bar");
+    let bar_left = bar_slices
+        .iter()
+        .map(|node| node.dest.x)
+        .fold(f64::INFINITY, f64::min);
+    let bar_right = bar_slices
+        .iter()
+        .map(|node| node.dest.x + node.dest.w)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let bar_top = bar_slices
+        .iter()
+        .map(|node| node.dest.y)
+        .fold(f64::INFINITY, f64::min);
+    let bar_bottom = bar_slices
+        .iter()
+        .map(|node| node.dest.y + node.dest.h)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert_eq!(
+        [
+            bar_left,
+            bar_top,
+            bar_right - bar_left,
+            bar_bottom - bar_top
+        ],
+        [434.0, 88.0, 5.0, 182.0]
+    );
+    // Half progress fills the bar's bottom half.
+    let full_slices: Vec<_> = named(&nodes, "full_progress_bar")
+        .into_iter()
+        .filter(|node| node.dest.x > 400.0)
+        .collect();
+    let full_top = full_slices
+        .iter()
+        .map(|node| node.dest.y)
+        .fold(f64::INFINITY, f64::min);
+    assert_eq!(full_top, bar_top + 91.0);
+    // Level text left of the bar, outlined four ways, bottom at H-1.
     let level: Vec<_> = nodes
         .iter()
         .filter(|node| matches!(&node.draw, Draw::Text { text, .. } if text == "7"))
         .collect();
     assert_eq!(level.len(), 5);
-    assert_eq!(level[4].dest.x + level[4].dest.w / 2.0, 240.0);
-    // The layout box sits above the status row to leave room for the paint inset.
-    assert_eq!(
-        level[4].dest.y + 1.0,
-        custom(&nodes, "heart_renderer")[0].dest.y
-    );
-    // Count text right-aligned in the cell: right edge at cell + 19, top at +12.
-    let count = text_node(&nodes, "12");
-    assert_eq!(count.dest.x + count.dest.w, 169.0);
-    assert_eq!(count.dest.y, 260.0);
+    assert_eq!(level[4].dest.x + level[4].dest.w, bar_left - 2.0);
+    assert_eq!(level[4].dest.y + level[4].dest.h, 269.0);
     // Titles: 4x from H/2-40, subtitle 2x from H/2+10; the action bar where vanilla has it.
     let title = text_node(&nodes, "Title");
     assert_eq!([title.dest.y, title.dest.h], [95.0, 36.0]);
@@ -573,8 +595,17 @@ fn java_pack_places_the_hud() {
     // starts at the row's top, text x 4.
     let chat = text_node(&nodes, "hello");
     assert_eq!([chat.dest.x, chat.dest.y], [4.0, 230.0 - 8.0]);
-    let row = named(&nodes, "chat_background")[0];
-    assert_eq!([row.dest.y, row.dest.h], [230.0 - 8.0, 8.0]);
+    // The row background paints in nine-slice slices; their union is the row.
+    let row_slices = named(&nodes, "chat_background");
+    let row_top = row_slices
+        .iter()
+        .map(|node| node.dest.y)
+        .fold(f64::INFINITY, f64::min);
+    let row_bottom = row_slices
+        .iter()
+        .map(|node| node.dest.y + node.dest.h)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert_eq!([row_top, row_bottom - row_top], [230.0 - 8.0, 8.0]);
     // Boss bar: name from y 3, bar at y 12, both centred.
     assert_eq!(text_node(&nodes, "Wither").dest.y, 3.0);
     let boss = named(&nodes, "empty_progress_bar")
@@ -620,24 +651,26 @@ fn java_pack_places_the_hud() {
     );
 }
 
-// The Bedrock hotbar setting raises the built-in hotbar to vanilla's desktop height and lifts
-// everything stacked on it, and the chat, by the same distance.
+// The Bedrock hotbar setting lifts the vertical columns, the XP bar and the chat by the
+// same distance, even though the built-in pack draws no hotbar.
 #[test]
-fn bedrock_hotbar_flag_raises_the_java_hud_to_the_vanilla_hotbar() {
+fn bedrock_hotbar_flag_raises_the_vertical_java_hud() {
     let raised_context =
         hud_context(&Context::desktop()).with_flag("cinnabar_bedrock_hotbar", true);
-    let (Some(vanilla), Some(flush), Some(raised)) = (
-        render_with(&model(), false),
+    let (Some(flush), Some(raised)) = (
         render_with(&model(), true),
         render_in(&model(), true, &raised_context),
     ) else {
         return;
     };
     let raised = raised.nodes.to_vec();
-    let slot_y = |nodes: &[DrawNode]| custom(nodes, "hotbar_slots_renderer")[0].dest.y;
-    assert_eq!(slot_y(&flush) + 22.0, 270.0, "Java's hotbar is flush");
-    assert_eq!(slot_y(&raised), slot_y(&vanilla), "vanilla's hotbar height");
-    let lift = slot_y(&flush) - slot_y(&raised);
+    let column_y = |nodes: &[DrawNode]| custom(nodes, "heart_renderer")[0].dest.y;
+    assert_eq!(
+        column_y(&flush),
+        269.0,
+        "the columns sit 1 px above the bottom"
+    );
+    let lift = column_y(&flush) - column_y(&raised);
     assert!(lift > 0.0);
     let lifted = |flush: &DrawNode, raised: &DrawNode| {
         assert_eq!(
@@ -648,11 +681,10 @@ fn bedrock_hotbar_flag_raises_the_java_hud_to_the_vanilla_hotbar() {
         );
     };
     for renderer in [
-        "hotbar_slots_renderer",
         "heart_renderer",
         "armor_renderer",
         "hunger_renderer",
-        "inventory_item_renderer",
+        "bubbles_renderer",
     ] {
         let (flush, raised) = (custom(&flush, renderer), custom(&raised, renderer));
         assert_eq!(flush.len(), raised.len(), "{renderer}");
@@ -661,19 +693,19 @@ fn bedrock_hotbar_flag_raises_the_java_hud_to_the_vanilla_hotbar() {
             lifted(flush, raised);
         }
     }
-    for name in ["hotbar_slot_selected_image", "empty_progress_bar"] {
+    for name in ["empty_progress_bar", "full_progress_bar"] {
         let (flush, raised) = (named(&flush, name), named(&raised, name));
         assert_eq!(flush.len(), raised.len(), "{name}");
         for (flush, raised) in flush.into_iter().zip(raised) {
             // The boss bar shares the progress bar template from the top of the screen.
-            if flush.dest.y > 200.0 {
+            if flush.dest.x > 400.0 {
                 lifted(flush, raised);
             } else {
                 assert_eq!(flush.dest, raised.dest, "{}", flush.key);
             }
         }
     }
-    for text in ["7", "12", "hello"] {
+    for text in ["7", "hello"] {
         lifted(text_node(&flush, text), text_node(&raised, text));
     }
     for text in ["Title", "Sub", "bar", "Wither", "Kills"] {
@@ -685,11 +717,10 @@ fn bedrock_hotbar_flag_raises_the_java_hud_to_the_vanilla_hotbar() {
     }
 }
 
-// With the touch inventory button the hotbar is 20 GUI px wider. The status rows and the bars
-// stacked on it span that button too, as vanilla's touch layout does, instead of keeping the
-// nine slots' width around the hotbar's shifted centre.
+// The touch inventory button widens vanilla's hotbar stack, but the built-in pack draws
+// no hotbar and anchors its columns to the corner, so the touch placement moves nothing.
 #[test]
-fn touch_inventory_button_widens_the_java_status_rows_and_bars() {
+fn touch_inventory_button_does_not_move_the_vertical_java_status_columns() {
     let mut touch_model = model();
     touch_model.touch_inventory = true;
     let context = hud_context(&Context::desktop()).with_flag("cinnabar_touch_hotbar", true);
@@ -700,23 +731,24 @@ fn touch_inventory_button_widens_the_java_status_rows_and_bars() {
         return;
     };
     let touch = touch.nodes.to_vec();
-    let x = |nodes: &[DrawNode], renderer: &str| custom(nodes, renderer)[0].dest.x;
-    let slots = x(&touch, "hotbar_slots_renderer");
-    assert_eq!(slots, x(&plain, "hotbar_slots_renderer") - 10.0);
-    // Hearts and armour keep starting one px left of the first slot; hunger moves right.
-    for renderer in ["heart_renderer", "armor_renderer"] {
-        assert_eq!(x(&touch, renderer), slots - 1.0, "{renderer}");
+    for renderer in [
+        "heart_renderer",
+        "armor_renderer",
+        "hunger_renderer",
+        "bubbles_renderer",
+    ] {
+        assert_eq!(
+            at(custom(&touch, renderer)[0]),
+            at(custom(&plain, renderer)[0]),
+            "{renderer}"
+        );
     }
-    assert_eq!(
-        x(&touch, "hunger_renderer"),
-        x(&plain, "hunger_renderer") + 10.0
-    );
-    // The bar paints in slices; its extent is their union.
+    // The bar paints in slices; its extent is their union, corner-anchored either way.
     let bar = |nodes: &[DrawNode]| {
         let slices = || {
             named(nodes, "empty_progress_bar")
                 .into_iter()
-                .filter(|node| node.dest.y > 200.0)
+                .filter(|node| node.dest.x > 400.0)
         };
         let left = slices().map(|node| node.dest.x).fold(f64::MAX, f64::min);
         let right = slices()
@@ -724,8 +756,8 @@ fn touch_inventory_button_widens_the_java_status_rows_and_bars() {
             .fold(f64::MIN, f64::max);
         [left, right - left]
     };
-    assert_eq!(bar(&plain), [149.0, 182.0]);
-    assert_eq!(bar(&touch), [139.0, 202.0]);
+    assert_eq!(bar(&plain), [434.0, 5.0]);
+    assert_eq!(bar(&touch), bar(&plain));
 }
 
 // The tip text rides its own `hud_tip_text` slot: it draws beside, not over, the
