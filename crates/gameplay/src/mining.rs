@@ -152,18 +152,61 @@ pub(crate) fn can_destroy_in_creative(
         })
 }
 
+/// A hit reuses a fully verified value. The retained slice stays alive in the cached item,
+/// and exhaustive destructuring makes new stack fields require an explicit comparison.
+fn verified_item(stack: &protocol::NetworkItemStack) -> Option<VerifiedNetworkItemStack> {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<VerifiedNetworkItemStack>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        let protocol::NetworkItemStack {
+            network_id,
+            metadata,
+            stack_network_id,
+            count,
+            nbt_digest,
+            block_runtime_id,
+            extra_data,
+        } = stack;
+        if let Some(item) = last
+            && item.network_id() == *network_id
+            && item.metadata() == *metadata
+            && item.stack_network_id() == *stack_network_id
+            && item.count() == *count
+            && item.nbt_digest() == *nbt_digest
+            && item.block_runtime_id() == *block_runtime_id
+            && std::ptr::eq(item.extra_data(), extra_data.as_ref())
+        {
+            return Some(item.clone());
+        }
+        let item = VerifiedNetworkItemStack::try_new(stack.clone(), *nbt_digest).ok()?;
+        *last = Some(item.clone());
+        Some(item)
+    })
+}
+
+/// Bare hands share one validated empty value across inventory and hand actions.
+fn empty_hand() -> Option<VerifiedNetworkItemStack> {
+    static EMPTY: std::sync::LazyLock<Option<VerifiedNetworkItemStack>> =
+        std::sync::LazyLock::new(|| {
+            let stack = protocol::NetworkItemStack::empty();
+            let digest = stack.nbt_digest;
+            VerifiedNetworkItemStack::try_new(stack, digest).ok()
+        });
+    EMPTY.clone()
+}
+
 /// Freezes selected player backing when its inventory slot is known.
 pub fn verified_selection(player: &player_state::PlayerState) -> Option<FrozenMiningSelection> {
     let selected = player
         .inventory
         .selected_backing_stack_snapshot(player.facts.player_game_mode())?;
-    let stack = match selected.state {
+    let item = match selected.state {
         PlayerInventorySlot::Unknown => return None,
-        PlayerInventorySlot::Empty => protocol::NetworkItemStack::empty(),
-        PlayerInventorySlot::Present(stack) => stack.clone(),
+        PlayerInventorySlot::Empty => empty_hand()?,
+        PlayerInventorySlot::Present(stack) => verified_item(stack)?,
     };
-    let digest = stack.nbt_digest;
-    let item = VerifiedNetworkItemStack::try_new(stack, digest).ok()?;
     Some(FrozenMiningSelection {
         slot: selected.slot,
         item,
@@ -189,14 +232,10 @@ pub fn hand_interaction_selection(
     {
         return None;
     }
-    let stack = match selected.state {
-        PlayerInventorySlot::Unknown | PlayerInventorySlot::Empty => {
-            protocol::NetworkItemStack::empty()
-        }
-        PlayerInventorySlot::Present(stack) => stack.clone(),
+    let item = match selected.state {
+        PlayerInventorySlot::Unknown | PlayerInventorySlot::Empty => empty_hand()?,
+        PlayerInventorySlot::Present(stack) => verified_item(stack)?,
     };
-    let digest = stack.nbt_digest;
-    let item = VerifiedNetworkItemStack::try_new(stack, digest).ok()?;
     Some(FrozenMiningSelection {
         slot: selected.slot,
         item,

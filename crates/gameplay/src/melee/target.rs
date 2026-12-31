@@ -207,10 +207,14 @@ where
     Boxes: IntoIterator<Item = ([f32; 3], [f32; 3])>,
 {
     nearest_intercept(
-        actors
-            .filter(|actor| can_pick(actor, origin))
-            .map(|actor| (actor, hit_boxes(actor))),
-        |_| true,
+        actors.filter(|actor| can_pick(actor, origin)).map(|actor| {
+            (
+                actor.runtime_id,
+                actor.entity_fact.pick_radius,
+                hit_boxes(actor),
+            )
+        }),
+        Some,
         origin,
         direction,
         reach,
@@ -229,9 +233,35 @@ pub fn pick_observed_actors<'a, Boxes>(
 where
     Boxes: IntoIterator<Item = Observed<([f32; 3], [f32; 3])>>,
 {
+    pick_observed_geometry(
+        actors.map(|(actor, boxes)| (actor, actor.entity_fact.pick_radius, boxes)),
+        Some,
+        eligible,
+        origin,
+        direction,
+        reach,
+    )
+}
+
+/// Clips ordered simulation boxes with current pick radii before looking up live actors.
+/// Callers retaining geometry across mutations must refresh the radii before using this path.
+pub fn pick_observed_geometry<'a, Id, Boxes>(
+    actors: impl Iterator<Item = (Id, f32, Boxes)>,
+    lookup: impl Fn(Id) -> Option<&'a ActorSnapshot>,
+    eligible: impl Fn(&ActorSnapshot) -> bool,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<ActorHit>
+where
+    Boxes: IntoIterator<Item = Observed<([f32; 3], [f32; 3])>>,
+{
     nearest_intercept(
-        actors.map(|(actor, boxes)| (actor, boxes.into_iter().map(Observed::into_inner))),
-        |actor| can_pick(actor, origin) && eligible(actor),
+        actors.map(|(id, radius, boxes)| (id, radius, boxes.into_iter().map(Observed::into_inner))),
+        |id| {
+            let actor = lookup(id)?;
+            (can_pick(actor, origin) && eligible(actor)).then_some(actor.runtime_id)
+        },
         origin,
         direction,
         reach,
@@ -248,9 +278,9 @@ fn can_pick(actor: &ActorSnapshot, origin: [f32; 3]) -> bool {
 }
 
 /// Uses the first intersected box per actor and keeps actor order on equal squared distances.
-fn nearest_intercept<'a, Boxes>(
-    actors: impl Iterator<Item = (&'a ActorSnapshot, Boxes)>,
-    eligible: impl Fn(&ActorSnapshot) -> bool,
+fn nearest_intercept<Id, Boxes>(
+    actors: impl Iterator<Item = (Id, f32, Boxes)>,
+    admit: impl Fn(Id) -> Option<u64>,
     origin: [f32; 3],
     direction: [f32; 3],
     reach: f64,
@@ -265,14 +295,11 @@ where
     let end = std::array::from_fn(|axis| origin[axis] + direction[axis] * reach as f32);
     let bounds = segment_bounds(origin, end);
     actors
-        .filter_map(|(actor, boxes)| {
-            let (point, _) =
-                pick_box_normalized(boxes, actor.entity_fact.pick_radius, origin, end, bounds)?;
-            if !eligible(actor) {
-                return None;
-            }
+        .filter_map(|(id, radius, boxes)| {
+            let (point, _) = pick_box_normalized(boxes, radius, origin, end, bounds)?;
+            let runtime_id = admit(id)?;
             let distance_squared = pick_distance_squared(origin, point);
-            Some((actor.runtime_id, point, distance_squared))
+            Some((runtime_id, point, distance_squared))
         })
         .min_by(|(_, _, left), (_, _, right)| left.total_cmp(right))
         .map(|(runtime_id, point, squared)| ActorHit {

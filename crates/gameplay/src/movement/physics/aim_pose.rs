@@ -7,11 +7,17 @@ impl LocalPhysicsController {
     /// aim the last tick started from as the frame is into the next one.
     #[must_use]
     pub fn frame_aim(&self, live: [f32; 2]) -> [f32; 2] {
+        self.frame_aim_after(live, Duration::ZERO)
+    }
+
+    /// Previews the last drawn pick before the next frame spends its sub-tick debt.
+    #[must_use]
+    pub fn frame_aim_after(&self, live: [f32; 2], dt: Duration) -> [f32; 2] {
         let Some(previous) = self.view.previous_aim else {
             return live;
         };
         // Kept in 64 bits: just short of a tick, a 32-bit fraction rounds to the whole of it.
-        let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
+        let alpha = self.preview_alpha(dt);
         let blend = |from: f32, turn: f32| (f64::from(from) + f64::from(turn) * alpha) as f32;
         let turn = [
             sim::wrap_degrees(live[0] - previous[0]),

@@ -544,8 +544,14 @@ impl LocalPhysicsController {
 
     #[must_use]
     pub fn render_eye_position(&self) -> Option<[f32; 3]> {
-        let mut feet = self.render_feet_position()?;
-        feet[1] += self.view.eye_offset.height(self.tick_alpha());
+        self.render_eye_position_after(Duration::ZERO)
+    }
+
+    /// Keeps the same per-operation rounding as the interaction eye on a full frame.
+    #[must_use]
+    pub fn render_eye_position_after(&self, dt: Duration) -> Option<[f32; 3]> {
+        let mut feet = self.render_feet_position_after(dt)?;
+        feet[1] += self.view.eye_offset.height(self.partial_tick_after(dt));
         Some(feet)
     }
 
@@ -560,15 +566,37 @@ impl LocalPhysicsController {
     /// How far the frame sits between the last two completed ticks, `0..=1`.
     #[must_use]
     pub fn tick_alpha(&self) -> f32 {
-        (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0) as f32
+        self.partial_tick_after(Duration::ZERO)
+    }
+
+    /// Previews a sub-tick frame without spending the simulation clock's debt.
+    #[must_use]
+    pub fn partial_tick_after(&self, dt: Duration) -> f32 {
+        self.preview_alpha(dt) as f32
+    }
+
+    /// Keeps position interpolation in double precision until the camera is split.
+    fn preview_alpha(&self, dt: Duration) -> f64 {
+        let elapsed = if self.clock.discard_next_elapsed {
+            0.0
+        } else {
+            dt.as_secs_f64()
+        };
+        ((self.clock.accumulated_seconds + elapsed) / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0)
     }
 
     /// The interpolated actor origin, independent of the camera's stance offset. A steered
     /// boat's correction offset carries its rider.
     #[must_use]
     pub fn render_feet_position(&self) -> Option<[f32; 3]> {
+        self.render_feet_position_after(Duration::ZERO)
+    }
+
+    /// Previews the actor origin used by the next interaction sample.
+    #[must_use]
+    pub fn render_feet_position_after(&self, dt: Duration) -> Option<[f32; 3]> {
         let state = self.state.as_ref()?;
-        let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
+        let alpha = self.preview_alpha(dt);
         let feet = self.view.previous_position
             + (state.position - self.view.previous_position) * alpha
             + self.view.visual_correction.offset(alpha as f32)
@@ -580,16 +608,27 @@ impl LocalPhysicsController {
     /// ticks keep the rounded position, whose steps become visible far from the origin.
     #[must_use]
     pub fn exact_render_eye_position(&self) -> Option<[f64; 3]> {
-        let mut feet = self.exact_render_feet_position()?;
-        feet[1] += f64::from(self.view.eye_offset.height(self.tick_alpha()));
+        self.exact_render_eye_position_after(Duration::ZERO)
+    }
+
+    /// Previews the corrected eye while no new fixed tick is due.
+    #[must_use]
+    pub fn exact_render_eye_position_after(&self, dt: Duration) -> Option<[f64; 3]> {
+        let alpha = self.preview_alpha(dt);
+        let mut feet = self.exact_feet_at(alpha)?;
+        feet[1] += f64::from(self.view.eye_offset.height(alpha as f32));
         Some(feet)
     }
 
     /// [`Self::render_feet_position`] before 32-bit rounding, for drawing only.
     #[must_use]
     pub fn exact_render_feet_position(&self) -> Option<[f64; 3]> {
+        self.exact_feet_at(self.preview_alpha(Duration::ZERO))
+    }
+
+    /// Interpolates the actor origin with prediction and vehicle corrections.
+    fn exact_feet_at(&self, alpha: f64) -> Option<[f64; 3]> {
         let (from, to) = (self.view.previous_position, self.state.as_ref()?.position);
-        let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
         let correction = self.view.visual_correction.offset(alpha as f32)
             + self.vehicle.visual_offset(alpha as f32);
         // `sim::Vec3` arithmetic rounds each result to 32 bits, so this works on its components.
