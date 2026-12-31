@@ -12,16 +12,32 @@ pub(crate) fn patch() -> FastReplayPatch {
 
 #[test]
 fn unrecorded_passes_and_unsupported_targets_preserve_the_graph() {
+    use render_scene::RawHalMiss::*;
     use wgpu::Backend::*;
     for backend in [Vulkan, Dx12] {
-        assert!(eligible(backend, 1, false, true, false));
-        assert!(!eligible(backend, 1, true, true, false));
-        assert!(!eligible(backend, 2, false, true, false));
-        assert!(!eligible(backend, 1, false, false, false));
-        assert!(!eligible(backend, 1, false, true, true));
+        assert_eq!(eligible(backend, 1, false, Some(()), false), Ok(()));
+        assert_eq!(
+            eligible(backend, 1, true, Some(()), false),
+            Err(UnsupportedTarget)
+        );
+        assert_eq!(
+            eligible(backend, 2, false, Some(()), false),
+            Err(UnsupportedTarget)
+        );
+        assert_eq!(
+            eligible(backend, 1, false, None::<()>, false),
+            Err(NotDirectOutput)
+        );
+        assert_eq!(
+            eligible(backend, 1, false, Some(()), true),
+            Err(SkyUncaptured)
+        );
     }
     for backend in [Noop, Metal, BrowserWebGpu, Gl] {
-        assert!(!eligible(backend, 1, false, true, false));
+        assert_eq!(
+            eligible(backend, 1, false, Some(()), false),
+            Err(UnsupportedTarget)
+        );
     }
 }
 
@@ -52,4 +68,23 @@ fn steady_replay_preserves_the_configured_surface_until_a_real_resize() {
         .unwrap()
         .size_changed = true;
     assert!(world.run_system_once(need_surface_configuration).unwrap());
+}
+
+#[test]
+fn extracted_preparation_resumes_after_replay_and_requires_a_patch_to_skip() {
+    #[derive(Resource, Default)]
+    struct Publications(u32);
+    let mut world = World::new();
+    world.init_resource::<Publications>();
+    let mut schedule = Schedule::default();
+    schedule.add_systems((|mut count: ResMut<Publications>| count.0 += 1).run_if(full_frame));
+    schedule.run(&mut world);
+    world.insert_resource(FastRenderFrame(true));
+    schedule.run(&mut world);
+    world.insert_resource(patch());
+    schedule.run(&mut world);
+    assert_eq!(world.resource::<Publications>().0, 2);
+    world.insert_resource(FastRenderFrame(false));
+    schedule.run(&mut world);
+    assert_eq!(world.resource::<Publications>().0, 3);
 }

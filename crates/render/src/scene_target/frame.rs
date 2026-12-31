@@ -419,10 +419,8 @@ impl DepthUsers {
             blur: world.get::<CameraMotionBlur>(entity).is_some(),
             smaa: world.get::<Smaa>(entity).is_some(),
             pack: world.get::<ShaderPackRendering>(entity).is_some(),
-            // A prepared depth resolve can still run before the enabled-pass check.
-            mods: world.get_resource::<ModRenderScene>().is_some_and(|mods| {
-                !mods.passes.is_empty() || !mods.masks.is_empty() || !mods.retained.is_empty()
-            }),
+            // Mod preparation retires the depth resolve when its last enabled reader leaves.
+            mods: mod_color_consumers(world),
             viewmodel: world
                 .get_resource::<render_scene::ViewmodelScene>()
                 .is_some_and(|scene| scene.frame.is_some()),
@@ -532,3 +530,34 @@ pub(super) fn release(mut scenes: Query<&mut SceneTarget>) {
 #[cfg(test)]
 #[path = "frame_tests.rs"]
 mod tests;
+
+#[test]
+fn disabled_post_effect_releases_opaque_depth() {
+    let (mut world, entity, _, _) = super::tests::view_fixture();
+    let mut mods = ModRenderScene::default();
+    mods.passes = [::mod_render::Pass {
+        name: String::new(),
+        order: 0,
+        depth: true,
+        masks: vec![],
+        source: "".into(),
+        shader: "".into(),
+        revision: 1,
+        enabled: true,
+        params: default(),
+    }]
+    .into();
+    world.insert_resource(mods);
+    let writer = |world: &World| {
+        DepthUsers::for_view(
+            world,
+            entity,
+            world.get(entity).unwrap(),
+            BatchUse::default(),
+        )
+        .last_writer()
+    };
+    assert_eq!(writer(&world), None);
+    std::sync::Arc::make_mut(&mut world.resource_mut::<ModRenderScene>().passes)[0].enabled = false;
+    assert_eq!(writer(&world), Some(WorldPass::Opaque));
+}

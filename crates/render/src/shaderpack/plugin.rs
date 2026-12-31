@@ -834,7 +834,9 @@ pub(super) fn finish(app: &mut App) {
                 crate::chunk::shaderpack_sources::before_native_terrain_queues(
                     configure_replacement.after(prepare_views),
                 ),
-                super::lightmap::update_lightmap.in_set(RenderSystems::PrepareResources),
+                super::lightmap::update_lightmap
+                    .run_if(crate::fast_replay::full_frame)
+                    .in_set(RenderSystems::PrepareResources),
             )
                 .in_set(super::scheduling::ShaderPackSystems),
         );

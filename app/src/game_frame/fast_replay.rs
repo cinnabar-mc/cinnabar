@@ -4,13 +4,20 @@ use bevy::{
     math::DVec3,
     prelude::*,
     render::pipelined_rendering::{RenderAppChannels, run_fast_render_frame},
+    render::view::screenshot::{Captured, Capturing, Screenshot},
     time::{TimeSystems, TimeUpdateStrategy},
     window::{CursorOptions, PrimaryWindow},
 };
-use client_interaction::movement::LocalPhysicsController;
+use client_interaction::{
+    item_use::ItemUseRuntime, melee::SwingTracker, movement::LocalPhysicsController,
+};
 use client_packs::resource_packs::PackApplication;
 use client_presentation::{
-    camera::{AutoFly, CameraSettingsAuthority, FlyCamera, ServerCameraView},
+    camera::{
+        AutoFly, CameraFovInputs, CameraFovState, CameraHurtState, CameraSettingsAuthority,
+        FlyCamera, PortalProgress, ServerCameraView, VisionEffects, WalkBobState,
+        actor_effects::{PresentedDamageShake, compose_view_effect, preview_camera_bob},
+    },
     local_player::{
         InteractionOriginSnapshot, LocalPlayerFrameCarrier, LocalPlayerFrameSample, LocalViewPose,
     },
@@ -134,9 +141,8 @@ fn desktop_camera(
     windows: Query<Entity, With<PrimaryWindow>>,
     cameras: Query<Entity, (With<FlyCamera>, With<Camera3d>)>,
     gamepads: Query<(), With<Gamepad>>,
-    captures: Query<(), With<bevy::render::view::screenshot::Screenshot>>,
 ) -> Option<(Entity, Entity)> {
-    if !gamepads.is_empty() || !captures.is_empty() {
+    if !gamepads.is_empty() {
         return None;
     }
     Some((windows.single().ok()?, cameras.single().ok()?))
@@ -228,8 +234,82 @@ fn streaming(world: &World) -> bool {
             .is_some_and(|acks| !acks.is_empty())
 }
 
+type CaptureFilter = Or<(With<Screenshot>, With<Capturing>, With<Captured>)>;
+
+/// Capture can start after Last. The receiver cannot be inspected without consuming its image.
+fn capture_pending(captures: Query<(), CaptureFilter>) -> bool {
+    !captures.is_empty()
+}
+
+/// Check both endpoints so the last interval returning to rest still gets interpolated.
+fn hand_moving(hand: [actor_animation::HandPhase; 2]) -> bool {
+    hand != [actor_animation::HandPhase::default(); 2]
+}
+
+/// Retained hand bones and projection cannot follow discrete animations on a camera-only redraw.
+fn animating(world: &World, settings: &CameraSettingsAuthority, alpha: f32) -> bool {
+    let java = settings.feel().java_animations;
+    if let Some(stream) = world.resource::<ClientWorld>().stream() {
+        let id = stream.local_player_runtime_id();
+        if stream.authority().actor(id).is_some_and(|actor| {
+            actor.status.hurt_time > 0
+                || actor.status.death_time > 0
+                || actor.status.dead
+                || actor
+                    .attributes
+                    .get("minecraft:health")
+                    .is_some_and(|health| health.current <= 0.0)
+        }) || stream.authority().actor_rig(id).is_some_and(|rig| {
+            hand_moving(rig.hand)
+                || (java && (rig.java.equip != [1.0; 2] || rig.java.swing != [0.0; 2]))
+                || rig
+                    .off_hand_animation
+                    .iter()
+                    .any(|phase| phase.arm_height != 1.0)
+        }) {
+            return true;
+        }
+    }
+    world.get_resource::<SwingTracker>().is_some_and(|tracker| {
+        let progress = tracker.presentation_progress(settings.hand_motion().swing_speed, alpha);
+        let swing = if java {
+            progress.java
+        } else {
+            progress.bedrock
+        };
+        swing != [0.0; 2]
+    }) || world
+        .get_resource::<ItemUseRuntime>()
+        .is_some_and(|item| item.is_using() || item.reported_using_item() == Some(true))
+        || world
+            .get_resource::<CameraHurtState>()
+            .is_some_and(CameraHurtState::is_active)
+        || world
+            .get_resource::<PresentedDamageShake>()
+            .is_some_and(|shake| shake.0.is_some())
+        || world
+            .get_resource::<CameraFovInputs>()
+            .is_some_and(|inputs| {
+                inputs.death_ticks.is_some()
+                    || inputs.spyglass_scoping
+                    || inputs.bow_draw_seconds.is_some()
+                    || world.get_resource::<CameraFovState>().is_some_and(|state| {
+                        (state.modifier() - inputs.target_modifier()).abs() > 0.0001
+                    })
+            })
+        || world
+            .get_resource::<PortalProgress>()
+            .is_some_and(|portal| portal.value() > 0.0)
+        || world.get_resource::<VisionEffects>().is_some_and(|vision| {
+            vision.nausea > 0.0
+                || [vision.blindness, vision.darkness, vision.night_vision]
+                    .into_iter()
+                    .any(|strength| strength > 0.0 && strength < 1.0)
+        })
+}
+
 /// Reject camera owners and screen transitions whose updates need the complete schedule.
-fn settled(world: &World) -> bool {
+fn settled(world: &World, alpha: f32) -> bool {
     let Some(settings) = world.get_resource::<CameraSettingsAuthority>() else {
         return false;
     };
@@ -255,7 +335,8 @@ fn settled(world: &World) -> bool {
             .is_some_and(|fly| !fly.controls_acceptance_camera() && !fly.capture_pending())
         && !world
             .get_resource::<ServerCameraView>()
-            .is_some_and(ServerCameraView::is_active)
+            .is_some_and(|server| server.is_active() || server.fade_overlay().is_some())
+        && !animating(world, settings, alpha)
         && world.get_resource::<PlayerRuntime>().is_some_and(|player| {
             player.facts.player_game_mode() != Some(protocol::PlayerGameMode::Spectator)
         })
@@ -361,6 +442,9 @@ fn drive(
     submit: impl FnOnce(&mut World, FastReplayPatch, &RuntimeStageProfiler) -> bool,
 ) -> bool {
     let started = Instant::now();
+    if crate::ordered_interactions::run_cached(world, capture_pending, ()).unwrap_or(true) {
+        return miss(world, FastReplayMiss::NotSettled);
+    }
     let Some(replay) = world.get_resource::<Replay>() else {
         return miss(world, FastReplayMiss::NoOrigin);
     };
@@ -391,7 +475,7 @@ fn drive(
     {
         return miss(world, FastReplayMiss::SourceChanged);
     }
-    if !settled(world) {
+    if !settled(world, partial_tick) {
         return miss(world, FastReplayMiss::NotSettled);
     }
     if streaming(world) {
@@ -414,20 +498,43 @@ fn drive(
     profiler.trace_frame(true, false, elapsed.as_secs_f64());
     world.resource_mut::<Replay>().full = Some(full);
     world.resource_mut::<Time<Real>>().update_with_instant(now);
-    let rotation = world
-        .resource::<LocalViewPose>()
-        .camera_rotation(world.resource::<CameraSettingsAuthority>());
-    let remainder = CameraPositionRemainder::new(eye, translation);
-    let pose = Transform::from_translation(translation).with_rotation(rotation);
+    let settings = world.resource::<CameraSettingsAuthority>();
+    let rotation = world.resource::<LocalViewPose>().camera_rotation(settings);
+    let mut remainder = CameraPositionRemainder::new(eye, translation);
+    let mut pose = Transform::from_translation(translation).with_rotation(rotation);
+    let mut modern = world
+        .get_resource::<WalkBobState>()
+        .copied()
+        .unwrap_or_default();
+    if !settings.feel().java_animations
+        && settings.feel().combat_visuals == render_api::CombatVisuals::Modern
+    {
+        let grounded = world
+            .resource::<LocalPhysicsController>()
+            .state()
+            .is_some_and(|state| state.on_ground);
+        modern.advance(translation, grounded, true, dt.as_secs_f32());
+    }
+    let bob = preview_camera_bob(
+        settings,
+        world.resource::<ClientWorld>().stream().unwrap(),
+        world.get_resource(),
+        world.get_resource(),
+        modern,
+        partial_tick,
+    );
+    if bob != Mat4::IDENTITY && bob.is_finite() {
+        compose_view_effect(&mut pose, &mut remainder, bob.inverse());
+    }
     *world.get_mut::<Transform>(origin.camera).unwrap() = pose;
     *world.get_mut::<GlobalTransform>(origin.camera).unwrap() = GlobalTransform::from(pose);
     *world
         .get_mut::<CameraPositionRemainder>(origin.camera)
         .unwrap() = remainder;
     let patch = FastReplayPatch {
-        camera_translation: translation,
-        camera_rotation: rotation,
-        camera_remainder: remainder.at(translation),
+        camera_translation: pose.translation,
+        camera_rotation: pose.rotation,
+        camera_remainder: remainder.at(pose.translation),
         partial_tick,
         frame_nanos: elapsed.as_nanos() as u64,
     };

@@ -164,7 +164,9 @@ pub(crate) fn install_nametag_render(app: &mut App) {
                     .in_set(RenderSystems::Prepare),
                 overlay::release_disabled.in_set(RenderSystems::PrepareResources),
                 (
-                    prepare_nametags.in_set(RenderSystems::PrepareResources),
+                    prepare_nametags
+                        .run_if(crate::fast_replay::full_frame)
+                        .in_set(RenderSystems::PrepareResources),
                     overlay::prepare
                         .in_set(RenderSystems::PrepareResources)
                         .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),

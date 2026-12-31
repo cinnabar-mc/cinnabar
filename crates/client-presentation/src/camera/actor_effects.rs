@@ -175,9 +175,46 @@ pub fn apply_actor_damage_camera_rotation(
     }
 }
 
+/// Samples a first-person redraw between physics ticks after hurt, death and tilt are excluded.
+/// The caller advances a copy of the modern bob from the last presentation boundary.
+pub fn preview_camera_bob(
+    settings: &CameraSettingsAuthority,
+    stream: &chunk_pipeline::WorldStream,
+    legacy: Option<&super::legacy::LegacyCameraMotion>,
+    java: Option<&JavaCameraState>,
+    modern: super::WalkBobState,
+    alpha: f32,
+) -> Mat4 {
+    let feel = settings.feel();
+    if !feel.view_bobbing.camera_enabled() {
+        return Mat4::IDENTITY;
+    }
+    let java = java.filter(|_| feel.java_animations);
+    if java.is_none() && feel.combat_visuals == render_api::CombatVisuals::Modern {
+        return super::walk_bob_effect(modern.walk_distance(), modern.bob()).matrix();
+    }
+    let id = stream.local_player_runtime_id();
+    let Some(actor) = stream.authority().actor(id) else {
+        return Mat4::IDENTITY;
+    };
+    let geometry = stream
+        .authority()
+        .actor_rig(id)
+        .and_then(|rig| rig.skin_geometry)
+        .map(|geometry| geometry.as_ref());
+    if let Some(java) = java {
+        java_bob(actor, java, alpha, 1.0, geometry)
+    } else {
+        let endpoints = legacy
+            .map(|motion| motion.state.endpoints)
+            .unwrap_or_default();
+        legacy_bob(actor, endpoints, alpha, 1.0, geometry)
+    }
+}
+
 /// Moves the camera by `effect` in its own frame. The remainder keeps the exact result, so a bob
 /// smaller than a step of the 32-bit position still draws smoothly.
-fn compose_view_effect(
+pub fn compose_view_effect(
     camera: &mut Transform,
     remainder: &mut CameraPositionRemainder,
     effect: Mat4,

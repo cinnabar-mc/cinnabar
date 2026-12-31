@@ -64,18 +64,23 @@ pub(crate) mod native;
     target_os = "android"
 ))]
 /// Native replay needs a complete draw list for the acquired single-sample image.
-fn eligible(
+fn eligible<T>(
     backend: wgpu::Backend,
     samples: u32,
     shaderpack: bool,
-    direct: bool,
+    direct: Option<T>,
     uncaptured: bool,
-) -> bool {
-    matches!(backend, wgpu::Backend::Vulkan | wgpu::Backend::Dx12)
-        && samples == 1
-        && !shaderpack
-        && direct
-        && !uncaptured
+) -> std::result::Result<T, render_scene::RawHalMiss> {
+    use render_scene::RawHalMiss as Miss;
+    let output = direct.ok_or(Miss::NotDirectOutput)?;
+    if !matches!(backend, wgpu::Backend::Vulkan | wgpu::Backend::Dx12) || samples != 1 || shaderpack
+    {
+        return Err(Miss::UnsupportedTarget);
+    }
+    if uncaptured {
+        return Err(Miss::SkyUncaptured);
+    }
+    Ok(output)
 }
 
 #[cfg(test)]

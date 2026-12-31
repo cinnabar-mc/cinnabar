@@ -87,7 +87,9 @@ pub(crate) fn install_cloud_render(app: &mut App) {
                     .in_set(crate::world_passes::WorldPassSystems)
                     .after(RenderSystems::PrepareViews)
                     .before(RenderSystems::Queue),
-                prepare_cloud_colour.in_set(RenderSystems::PrepareResources),
+                prepare_cloud_colour
+                    .run_if(crate::fast_replay::full_frame)
+                    .in_set(RenderSystems::PrepareResources),
                 prepare_cloud_bind_group.in_set(RenderSystems::PrepareBindGroups),
                 queue_clouds
                     .in_set(crate::world_passes::WorldPassSystems)

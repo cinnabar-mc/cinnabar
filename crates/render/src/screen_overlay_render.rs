@@ -100,8 +100,11 @@ fn install(app: &mut App) {
         .add_systems(
             Render,
             (
-                prepare_overlay.in_set(RenderSystems::PrepareResources),
-                prepare_bind_group.in_set(RenderSystems::PrepareBindGroups),
+                (
+                    prepare_overlay.in_set(RenderSystems::PrepareResources),
+                    prepare_bind_group.in_set(RenderSystems::PrepareBindGroups),
+                )
+                    .run_if(crate::fast_replay::full_frame),
                 queue_overlay
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),

@@ -94,15 +94,22 @@ fn stream(entities: Arc<RuntimeEntityAssets>) -> WorldStream {
             })),
         )
         .unwrap();
+    spawn_player(&mut stream, 2);
+    stream.prepare_actor_appearance_fixture();
+    stream
+}
+
+/// Adds a player with a matching profile UUID when one is available.
+fn spawn_player(stream: &mut WorldStream, id: u8) {
     stream
         .submit(
-            2,
+            stream.committed_sequence() + 1,
             WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
                 dimension: 0,
-                unique_id: 2,
-                runtime_id: 2,
+                unique_id: id.into(),
+                runtime_id: id.into(),
                 kind: ActorKind::Player {
-                    uuid: [2; 16],
+                    uuid: [id; 16],
                     username: "fixture".into(),
                 },
                 position: [0.0; 3],
@@ -119,8 +126,72 @@ fn stream(entities: Arc<RuntimeEntityAssets>) -> WorldStream {
             })),
         )
         .unwrap();
+}
+
+#[test]
+fn moving_players_and_matching_layers_get_tick_bases_without_crowd_retention() {
+    let mut stream = stream(fixture(false));
+    spawn_player(&mut stream, 3);
     stream.prepare_actor_appearance_fixture();
-    stream
+    stream.advance_actor_interpolation_ticks(12);
+    for id in [2, 3] {
+        stream
+            .submit(
+                stream.committed_sequence() + 1,
+                WorldEvent::Actor(ActorEvent::Move(protocol::ActorMoveEvent {
+                    dimension: 0,
+                    runtime_id: id,
+                    position: [Some(0.75), None, None],
+                    position_origin: protocol::ActorPositionOrigin::NetworkOffset,
+                    pitch: None,
+                    yaw: Some(45.0),
+                    head_yaw: Some(45.0),
+                    on_ground: Some(true),
+                    teleported: false,
+                    force_local_move: false,
+                    player_mode: None,
+                    source_tick: None,
+                    interpolation: protocol::ActorInterpolation {
+                        ticks: 3,
+                        force_completion: false,
+                    },
+                })),
+            )
+            .unwrap();
+    }
+    stream.advance_actor_interpolation_ticks(1);
+    let authority = stream.authority();
+    let mut batch = crate::presentation::actors::ActorPresentationBatch::default();
+    for id in [2, 3] {
+        let rig = authority.actor_rig(id).unwrap();
+        let body = crate::presentation::actors::actor_rig_presentation(
+            &rig,
+            authority.actor(id).unwrap(),
+            None,
+            0.25,
+        )
+        .unwrap();
+        batch.submissions.push(body.submission);
+    }
+    let mut cape = batch.submissions[0].clone();
+    cape.input.identity.layer = crate::presentation::cape::ACTOR_LAYER_CAPE;
+    batch.submissions.push(cape.clone());
+    cape.input.identity.layer = crate::presentation::equipment::LAYER_MAIN_HAND;
+    cape.world_from_actor[0][3] += 1.0;
+    batch.submissions.push(cape);
+    let mut pending = commit::PendingActorPublication::new(batch, 0.25, 0);
+    let mut frame = authority.actor_render_frame(0.25);
+    pending.capture_placements(&stream, &mut frame, &Default::default());
+    assert_eq!(pending.bases.len(), 3);
+    for draw in &pending.batch.submissions[..3] {
+        let basis = pending.bases[&draw.input.identity];
+        assert_eq!(basis.motion[4], 0.0);
+        assert_ne!(basis.motion[0], 0.0);
+        assert_eq!(
+            basis.rows[0][3] + 0.25 * basis.motion[0],
+            draw.world_from_actor[0][3]
+        );
+    }
 }
 
 /// Reuses publication caches across controller changes and repeated draws of each sampled tick.

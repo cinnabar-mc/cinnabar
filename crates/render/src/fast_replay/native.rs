@@ -3,27 +3,12 @@ use super::*;
 use crate::hand_rig_render::node::{self as rig, ReplayHand};
 use crate::scene_target::WorldPass;
 use crate::ui_render::composite::{UiLayerTexture, sparse::ReplayHud};
-use RawHalSkipReason as Skip;
+use render_scene::RawHalMiss as Skip;
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RawHalOutcome {
     Submitted,
-    Skipped(RawHalSkipReason),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RawHalSkipReason {
-    NotFastFrame,
-    GpuTimingDetail,
-    PendingWork,
-    NotDirectOutput,
-    AlphaOrTransparent,
-    TerrainUnsupported,
-    CullViewChanged,
-    UiUnsupported,
-    HandActive,
-    SkyNotWitnessed,
-    RecordFailed,
+    Skipped(Skip),
 }
 
 use crate::chunk::pipeline::replay::{Terrain, terrain};
@@ -202,23 +187,7 @@ fn decide(world: &mut World, mut queries: Local<Queries>) {
             match outcome {
                 RawHalOutcome::Submitted => profiler.record_raw_hal_hit(),
                 RawHalOutcome::Skipped(Skip::NotFastFrame) => {}
-                RawHalOutcome::Skipped(reason) => {
-                    use render_scene::RawHalMiss as Miss;
-                    let miss = match reason {
-                        Skip::NotFastFrame => Miss::NotFastFrame,
-                        Skip::GpuTimingDetail => Miss::GpuTimingDetail,
-                        Skip::PendingWork => Miss::PendingCommandsOrStaging,
-                        Skip::NotDirectOutput => Miss::NotDirectOutput,
-                        Skip::AlphaOrTransparent => Miss::UnsupportedPhase,
-                        Skip::TerrainUnsupported => Miss::TerrainUnsupported,
-                        Skip::CullViewChanged => Miss::CullViewChanged,
-                        Skip::UiUnsupported => Miss::UiUnsupported,
-                        Skip::HandActive => Miss::HandActive,
-                        Skip::SkyNotWitnessed => Miss::SkyNotWitnessed,
-                        Skip::RecordFailed => Miss::RecordFailed,
-                    };
-                    profiler.record_raw_hal_miss(miss);
-                }
+                RawHalOutcome::Skipped(reason) => profiler.record_raw_hal_miss(reason),
             }
         }
     });
@@ -269,11 +238,11 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     } else if crate::gpu_timing::requires_graph(world) {
         Some(Skip::GpuTimingDetail)
     } else if crate::upload_staging::copies_pending(world) {
-        Some(Skip::PendingWork)
+        Some(Skip::PendingCommandsOrStaging)
     } else {
         None
     };
-    replay.reason = fast.then_some(Skip::PendingWork);
+    replay.reason = fast.then_some(Skip::PendingCommandsOrStaging);
     if world.contains_resource::<DiagnosticsRecorder>()
         || !world.get_resource::<PendingCommandBuffers>()?.is_empty()
         || queries
@@ -285,18 +254,37 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     {
         return None;
     }
-    replay.reason = fast.then_some(Skip::NotDirectOutput);
+    replay.reason = fast.then_some(Skip::SurfaceUnavailable);
     let views = queries.views.get_or_insert_with(|| world.query());
     let windows = queries.windows.get_or_insert_with(|| world.query());
     let (entity, view, scene, depth, target) = views.single(world).ok()?;
     let surface = windows.single(world).ok()?.swap_chain_texture.as_deref()?;
     let backend = world.get_resource::<RenderAdapterInfo>()?.backend;
+    let direct = match eligible(
+        backend,
+        scene.texture.sample_count(),
+        world
+            .get::<render_scene::shaderpack::ShaderPackRendering>(entity)
+            .is_some(),
+        scene.direct_output(),
+        sky_pass::host(world, entity) != sky_pass::SkyHost::Opaque
+            || sky_pass::precedes_geometry(world),
+    ) {
+        Ok(output) => output,
+        Err(reason) => {
+            replay.reason = fast.then_some(reason);
+            return None;
+        }
+    };
+    if crate::strict_webgpu::enabled() {
+        replay.reason = fast.then_some(Skip::UnsupportedTarget);
+        return None;
+    }
     let id = &view.retained_view_entity;
+    replay.reason = fast.then_some(Skip::UnsupportedPhase);
     let opaque = world
         .get_resource::<ViewBinnedRenderPhases<Opaque3d>>()?
         .get(id)?;
-    let direct = scene.direct_output()?;
-    replay.reason = fast.then_some(Skip::AlphaOrTransparent);
     if !world
         .get_resource::<ViewBinnedRenderPhases<AlphaMask3d>>()?
         .get(id)?
@@ -309,28 +297,18 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     {
         return None;
     }
-    replay.reason = fast.then_some(Skip::NotDirectOutput);
+    replay.reason = fast.then_some(Skip::DepthStoreRetained);
     let culled = crate::chunk::late_depth(world, entity);
     if !(scene.opaque_only_depth()
         || culled && scene.depth_store(WorldPass::LateCull) == wgpu::StoreOp::Discard)
     {
         return None;
     }
-    let uncaptured = sky_pass::host(world, entity) != sky_pass::SkyHost::Opaque
-        || sky_pass::precedes_geometry(world);
-    if !eligible(
-        backend,
-        scene.texture.sample_count(),
-        world
-            .get::<render_scene::shaderpack::ShaderPackRendering>(entity)
-            .is_some(),
-        scene.direct_output().is_some(),
-        uncaptured,
-    ) || !matches!(
+    replay.reason = fast.then_some(Skip::UnsupportedDepth);
+    if !matches!(
         world.get::<Camera3d>(entity)?.depth_load_op,
         bevy::camera::Camera3dDepthLoadOp::Clear(0.0)
     ) || depth.texture().format() != wgpu::TextureFormat::Depth32Float
-        || crate::strict_webgpu::enabled()
     {
         return None;
     }
@@ -351,19 +329,21 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     } else {
         Some(terrain(world, entity, opaque)?)
     };
+    replay.reason = fast.then_some(Skip::SurfaceUnavailable);
     let color: &wgpu::TextureView = scene.color_view(false);
     if color.texture() != &surface.texture {
         return None;
     }
     let depth: &wgpu::TextureView = crate::scene_sampling::view_depth(depth);
     let uniform: &wgpu::Buffer = world.get_resource::<ViewUniforms>()?.uniforms.buffer()?;
-    replay.reason = fast.then_some(Skip::SkyNotWitnessed);
+    replay.reason = fast.then_some(Skip::SkyUncaptured);
     let (pipeline, group, offset) = sky_pass::replay_sky(world, entity)?;
     let device = world.get_resource::<RenderDevice>()?.wgpu_device();
     // Queue texture writes can change lighting in place without replacing its bind group.
     let light_revision = world
         .get_resource_ref::<crate::lighting::LightmapGpu>()
         .map(|light| light.last_changed().get());
+    replay.reason = fast.then_some(Skip::SkyNotWitnessed);
     let matches = replay.sky.as_ref().is_some_and(|sky| {
         sky.entity == entity
             && sky.light_revision == light_revision

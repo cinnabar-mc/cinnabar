@@ -57,7 +57,9 @@ pub(crate) fn install_lightning_render(app: &mut App) {
         .add_systems(
             Render,
             (
-                prepare_lightning_records.in_set(RenderSystems::PrepareResources),
+                prepare_lightning_records
+                    .run_if(crate::fast_replay::full_frame)
+                    .in_set(RenderSystems::PrepareResources),
                 prepare_lightning_bind_group.in_set(RenderSystems::PrepareBindGroups),
                 queue_lightning
                     .in_set(crate::world_passes::WorldPassSystems)

@@ -205,10 +205,22 @@ fn install_ui_render(app: &mut App) {
 #[cfg(not(target_family = "wasm"))]
 fn prepare_this_frame(
     fast: Option<Res<bevy::render::pipelined_rendering::FastRenderFrame>>,
+    patch: Option<Res<render_scene::FastReplayPatch>>,
     gpu: Option<Res<UiGpu>>,
+    scene: Option<Res<UiRenderSceneResource>>,
+    layers: Query<&composite::UiLayerTexture>,
 ) -> bool {
-    !fast.is_some_and(|fast| fast.0)
+    crate::fast_replay::full_frame(fast, patch)
         || !gpu.is_some_and(|gpu| {
+            // A hidden HUD has no screen plan or vertex buffer. Its scratch layer still
+            // owns the output, and must be retried if allocation failed.
+            if gpu.batches.is_empty() {
+                return scene.is_some_and(|scene| {
+                    scene.input.as_ref().map(|input| input.revision) == gpu.accepted_revision
+                }) && layers
+                    .single()
+                    .is_ok_and(composite::UiLayerTexture::direct_output);
+            }
             gpu.accepted_revision.is_some()
                 && gpu
                     .screen

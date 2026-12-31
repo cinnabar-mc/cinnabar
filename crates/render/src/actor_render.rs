@@ -399,25 +399,8 @@ fn upload_actor_frame(
 ) -> bool {
     debug_assert_eq!(prepared.instances.len(), rig.instances.len());
     let reset = gpu.frame_generation == u64::MAX || gpu.instance_count == 0;
-    // Mark exceptions during the first mixed upload. Uniform frames can defer switching
-    // until the clock actually advances. Pack skinning always reads exact instance words.
-    let tick = prepared.shared_tick.filter(|fraction| {
-        if pack {
-            return false;
-        }
-        if reset {
-            return prepared.mixed;
-        }
-        gpu.shared_tick.is_some()
-            || gpu
-                .instances
-                .iter()
-                .zip(prepared.instances.iter())
-                .any(|(old, new)| {
-                    new.partial_tick.to_bits() == fraction.to_bits()
-                        && old.partial_tick.to_bits() != fraction.to_bits()
-                })
-    });
+    // A reset can be followed immediately by replay. Pack skinning reads exact instance words.
+    let tick = prepared.shared_tick.filter(|_| !pack);
     let clock = tick.map_or([0.0; 2], |fraction| [fraction, 1.0]);
     let write_clock = gpu.retained_clock.take().is_some()
         || reset
@@ -431,7 +414,7 @@ fn upload_actor_frame(
         tick,
     );
     gpu.shared_tick = tick;
-    gpu.clock_compatible = !pack && (!prepared.mixed || tick.is_some());
+    gpu.clock_compatible = tick.is_some();
     let writes = &gpu.instance_writes;
     let instance_writes = writes.len();
     let bone_writes = prepared.previous.len() + prepared.current.len();
@@ -552,6 +535,10 @@ fn prepare_actor_resources(
     }
     gpu.artwork.set_raw_views(raw_views);
     gpu.skins.set_raw_views(raw_views);
+    // Leaving pack skinning invalidates skin views even if the extraction is unchanged.
+    if !raw_views.0 && !gpu.clock_compatible && !gpu.skins.is_synced(&frame.skins) {
+        gpu.frame_generation = u64::MAX;
+    }
     if gpu.skins.failed(&frame.skins) {
         gpu.instance_count = 0;
         return;
@@ -559,6 +546,7 @@ fn prepare_actor_resources(
     let rig = &frame.rig;
     if let Some(tick) = frame.retained_clock
         && !raw_views.0
+        && gpu.clock_compatible
         && gpu.instance_count != 0
         && gpu.instances.len() == rig.instances.len()
         && gpu.bones.holds(rig, &gpu.manifest)
@@ -643,9 +631,6 @@ fn prepare_actor_resources(
             if !raw_views.0
                 && let Some(bases) = &frame.placement_bases
                 && let Some(tick) = prepared.shared_tick
-                && gpu.shared_tick.is_some()
-                && gpu.instance_count != 0
-                && gpu.frame_generation != u64::MAX
             {
                 for (entry, draw) in prepared
                     .manifest

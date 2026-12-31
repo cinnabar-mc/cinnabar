@@ -29,7 +29,12 @@ reasons!(RawHalMiss {
     NotFastFrame => "not_fast_frame",
     GpuTimingDetail => "gpu_timing_detail",
     PendingCommandsOrStaging => "pending_commands_or_staging",
+    SurfaceUnavailable => "surface_unavailable",
     NotDirectOutput => "not_direct_output",
+    DepthStoreRetained => "depth_store_retained",
+    SkyUncaptured => "sky_uncaptured",
+    UnsupportedTarget => "unsupported_target",
+    UnsupportedDepth => "unsupported_depth",
     UnsupportedPhase => "unsupported_phase",
     TerrainUnsupported => "terrain_unsupported",
     CullViewChanged => "cull_view_changed",
@@ -120,4 +125,26 @@ impl RuntimeStageProfiler {
             slow.replay.raw[1 + reason as usize].fetch_add(1, Ordering::Relaxed);
         }
     }
+}
+
+#[test]
+fn raw_report_separates_output_depth_and_sky_fallbacks() {
+    let counters = Counters::default();
+    let baseline = counters.snapshot();
+    for reason in [
+        RawHalMiss::NotDirectOutput,
+        RawHalMiss::DepthStoreRetained,
+        RawHalMiss::SkyUncaptured,
+    ] {
+        counters.raw[1 + reason as usize].fetch_add(1, Ordering::Relaxed);
+    }
+    let (_, raw) = counters.snapshot().since(baseline);
+    assert_eq!(
+        raw.misses,
+        [
+            ("not_direct_output", 1),
+            ("depth_store_retained", 1),
+            ("sky_uncaptured", 1),
+        ]
+    );
 }

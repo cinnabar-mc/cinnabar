@@ -70,7 +70,16 @@ pub(super) struct Retained {
     pub(super) rates: Vec<[f32; 4]>,
 }
 
-/// Only upright placements turn about the same origin throughout the tick.
+/// Upright placements turn about the same origin throughout the tick.
+fn linear(actor: &client_world::ActorSnapshot) -> bool {
+    actors::ModelFrame::of(actor).turns_about_feet(actor)
+        && !actor.is_gliding()
+        && !actor.is_spinning()
+        && actor.status.death_time == 0
+        && actor.painting.is_none()
+}
+
+/// Sample the same authored scale and axes used for body publication.
 fn placement(
     rig: &actor_animation::ActorRigSnapshot<'_>,
     actor: &client_world::ActorSnapshot,
@@ -87,6 +96,71 @@ fn placement(
             rig.axis_scale[2],
         ],
     )
+}
+
+impl commit::PendingActorPublication {
+    /// Native replay can move a draw even when its material or a neighbour needs fresh poses.
+    pub(super) fn capture_placements<'a>(
+        &mut self,
+        stream: &'a WorldStream,
+        frame: &mut actor_animation::ActorRenderFrame<'a>,
+        scratch: &bodies::BodyScratch,
+    ) {
+        let authority = stream.authority();
+        let rates = self.retention.as_ref().map(|held| held.rates.as_slice());
+        if rates.is_some_and(|rates| rates.is_empty()) {
+            return;
+        }
+        let mut index = 0;
+        for group in self
+            .batch
+            .submissions
+            .chunk_by(|a, b| a.input.identity.runtime_id == b.input.identity.runtime_id)
+        {
+            let draw = &group[0];
+            let id = draw.input.identity.runtime_id;
+            let held = rates.map(|rates| rates[index]);
+            index += group.len();
+            if id == stream.local_player_runtime_id() || held == Some([0.0; 4]) {
+                continue;
+            }
+            let Some(actor) = authority.actor(id).filter(|actor| linear(actor)) else {
+                continue;
+            };
+            let Some(rig) = authority.actor_rig(id) else {
+                continue;
+            };
+            let rate = held.or_else(|| {
+                if scratch.remote_equipment.replaying(id) {
+                    let base = scratch.remote_equipment.basis(draw, stream)?;
+                    let [x, y, z, yaw, _] = base.motion;
+                    Some([x, y, z, yaw])
+                } else {
+                    actors::placement_rate(&rig, actor)
+                }
+            });
+            let Some([x, y, z, yaw]) = rate.filter(|rate| *rate != [0.0; 4]) else {
+                continue;
+            };
+            let rig = frame.sample_rig_scale(rig);
+            let Some(current) = placement(&rig, actor, self.partial_tick) else {
+                continue;
+            };
+            let Some(start) = placement(&rig, actor, 0.0) else {
+                continue;
+            };
+            let base = render_scene::actor::PlacementBasis {
+                rows: start.world_from_model,
+                remainder: actor.interpolated_position_remainder(0.0),
+                motion: [x, y, z, yaw, 0.0],
+            };
+            for layer in group {
+                if layer.world_from_actor == current.world_from_model {
+                    self.bases.insert(layer.input.identity, base);
+                }
+            }
+        }
+    }
 }
 
 /// Only a geometric rejection can survive a held draw. Terrain can change independently.
@@ -180,12 +254,8 @@ impl Retained {
                 continue;
             }
             let actor = authority.actor(id)?;
-            if !actors::ModelFrame::of(actor).turns_about_feet(actor)
-                || actor.is_gliding()
-                || actor.is_spinning()
-                || actor.status.death_time != 0
+            if !linear(actor)
                 || actor.is_on_fire()
-                || actor.painting.is_some()
                 || !rig.skin_layers.is_empty()
                 || frame.samples_during_admission(id)
             {

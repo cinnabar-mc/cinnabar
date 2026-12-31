@@ -831,9 +831,24 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
 fn fast_replay_keeps_draw_plan_and_buffers_and_restores_the_extracted_clock() {
     use bevy::render::pipelined_rendering::FastRenderFrame;
     let mut app = fixture();
-    let frame = publication(1, &[20, 30], 1);
+    let mut frame = publication(1, &[20, 30], 1);
+    for draw in Arc::make_mut(&mut frame.rig.instances) {
+        draw.partial_tick = 0.25;
+    }
+    let mut rows = frame.rig.instances[0].world_from_actor;
+    rows[0][3] = 2.0;
+    let base = render_scene::actor::PlacementBasis {
+        rows,
+        remainder: [0.00001, 0.0, 0.0],
+        motion: [0.5, 0.0, 0.0, 0.25, 0.0],
+    };
+    frame.placement_bases = Some(Arc::new(std::collections::HashMap::from([(
+        frame.rig.manifest[0].identity,
+        base,
+    )])));
+    Arc::make_mut(&mut frame.rig.instances)[0].world_from_actor[0][3] = 2.125;
     app.sub_app_mut(RenderApp)
-        .insert_resource(FastRenderFrame(true))
+        .insert_resource(FastRenderFrame(false))
         .insert_resource(render_scene::FastReplayPatch {
             camera_translation: Vec3::ZERO,
             camera_rotation: bevy::math::Quat::IDENTITY,
@@ -853,9 +868,17 @@ fn fast_replay_keeps_draw_plan_and_buffers_and_restores_the_extracted_clock() {
     };
     let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
     assert_eq!(gpu.retained_clock, None);
+    assert_eq!(gpu.shared_tick, Some(0.25));
+    assert!(gpu.clock_compatible);
+    assert_eq!(gpu.instances[0].world_from_actor, base.rows);
+    assert_eq!(gpu.instances[0].position_remainder, base.remainder);
+    assert_eq!(gpu.instances[0].placement_motion, base.motion);
+    assert_eq!(gpu.instances[1].placement_motion, [0.0; 5]);
     let ids = buffers(gpu);
     let manifest = gpu.manifest.clone();
     let instances = gpu.instances.clone();
+    app.sub_app_mut(RenderApp)
+        .insert_resource(FastRenderFrame(true));
     assert_eq!(draw_frame(&mut app, &frame), spans);
     let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
     assert_eq!(gpu.retained_clock, Some(0.75));
@@ -866,11 +889,40 @@ fn fast_replay_keeps_draw_plan_and_buffers_and_restores_the_extracted_clock() {
     app.sub_app_mut(RenderApp)
         .insert_resource(FastRenderFrame(false));
     assert_eq!(draw_frame(&mut app, &frame), spans);
-    assert_eq!(
-        app.sub_app(RenderApp)
-            .world()
-            .resource::<ActorGpu>()
-            .retained_clock,
-        None
-    );
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.retained_clock, None);
+    assert_eq!(gpu.shared_tick, Some(0.25));
+    assert!(Arc::ptr_eq(&instances, &gpu.instances));
+
+    app.sub_app_mut(RenderApp)
+        .insert_resource(FastRenderFrame(true));
+    assert_eq!(draw_frame(&mut app, &frame), spans);
+    app.sub_app_mut(RenderApp)
+        .insert_resource(FastRenderFrame(false));
+    frame.rig.frame_generation += 1;
+    for draw in Arc::make_mut(&mut frame.rig.instances) {
+        draw.partial_tick = 0.875;
+    }
+    Arc::make_mut(&mut frame.rig.instances)[0].world_from_actor[0][3] = 2.4375;
+    assert_eq!(draw_frame(&mut app, &frame), spans);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.retained_clock, None);
+    assert_eq!(gpu.shared_tick, Some(0.875));
+    assert!(gpu.instance_writes.is_empty());
+    assert_eq!(gpu.instances[0].world_from_actor, base.rows);
+    assert_eq!(gpu.instances[0].placement_motion, base.motion);
+
+    app.sub_app_mut(RenderApp)
+        .insert_resource(crate::actor::gpu::ArtworkRawViews(true));
+    assert_eq!(draw_frame(&mut app, &frame), spans);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert!(!gpu.clock_compatible);
+    assert_eq!(gpu.instances[0].world_from_actor[0][3], 2.4375);
+    app.sub_app_mut(RenderApp)
+        .insert_resource(crate::actor::gpu::ArtworkRawViews(false));
+    assert_eq!(draw_frame(&mut app, &frame), spans);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.shared_tick, Some(0.875));
+    assert_eq!(gpu.instances[0].world_from_actor, base.rows);
+    assert_eq!(gpu.instances[0].placement_motion, base.motion);
 }

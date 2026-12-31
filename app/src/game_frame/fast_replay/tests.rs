@@ -235,3 +235,308 @@ fn queued_network_control_wakes_main_without_consuming_it() {
         1
     );
 }
+
+#[test]
+fn captures_started_after_last_keep_main_awake_through_completion() {
+    let start = Instant::now();
+    let mut app = fixture(start);
+    let world = app.world_mut();
+    let now = start + Duration::from_millis(5);
+    assert!(replay(world, now, true));
+    let entity = world.spawn(Screenshot::primary_window()).id();
+    let next = now + Duration::from_millis(1);
+    assert!(!replay(world, next, true));
+    world
+        .entity_mut(entity)
+        .remove::<Screenshot>()
+        .insert(Capturing);
+    assert!(!replay(world, next, true));
+    world
+        .entity_mut(entity)
+        .remove::<Capturing>()
+        .insert(Captured);
+    assert!(!replay(world, next, true));
+    world.despawn(entity);
+    assert!(replay(world, next, true));
+}
+
+#[test]
+fn local_animations_wake_main_until_they_settle() {
+    let start = Instant::now();
+    let mut app = fixture(start);
+    let world = app.world_mut();
+    let now = start + Duration::from_millis(10);
+    let mut swing = SwingTracker::default();
+    assert!(swing.try_swing(1, actor_animation::ACTOR_SWING_TICKS));
+    swing.published_progress(2);
+    world.insert_resource(swing);
+    assert!(!replay(world, now, true));
+    world.remove_resource::<SwingTracker>();
+
+    let mut item = ItemUseRuntime::default();
+    item.adopt_server_using_item(Some(true));
+    world.insert_resource(item);
+    assert!(!replay(world, now, true));
+    world
+        .resource_mut::<ItemUseRuntime>()
+        .adopt_server_using_item(Some(false));
+
+    let mut hurt = CameraHurtState::default();
+    hurt.register(default());
+    world.insert_resource(hurt);
+    assert!(!replay(world, now, true));
+    world.resource_mut::<CameraHurtState>().clear();
+
+    let inputs = CameraFovInputs {
+        flying: true,
+        ..default()
+    };
+    world.insert_resource(inputs);
+    world.init_resource::<CameraFovState>();
+    assert!(!replay(world, now, true));
+    world
+        .resource_mut::<CameraFovState>()
+        .advance(inputs.target_modifier(), 2.0);
+    let mut vision = VisionEffects {
+        blindness: 0.5,
+        ..default()
+    };
+    world.insert_resource(vision);
+    assert!(!replay(world, now, true));
+    vision.blindness = 1.0;
+    world.insert_resource(vision);
+    let mut portal = PortalProgress::default();
+    portal.advance(true, 0.15);
+    world.insert_resource(portal);
+    assert!(!replay(world, now, true));
+    world.remove_resource::<PortalProgress>();
+    assert!(replay(world, now, true));
+}
+
+#[test]
+fn hotbar_dip_and_final_raise_both_need_hand_interpolation() {
+    let rest = actor_animation::HandPhase::default();
+    let dip = actor_animation::HandPhase {
+        arm_height: 0.6,
+        ..rest
+    };
+    assert!(hand_moving([rest, dip]));
+    assert!(hand_moving([dip, rest]));
+    assert!(!hand_moving([rest; 2]));
+}
+
+struct Floor;
+
+impl sim::CollisionWorld for Floor {
+    /// Ground the moving player at y=1 without loading terrain.
+    fn collision_boxes(
+        &self,
+        query: sim::Aabb,
+    ) -> Result<sim::CollisionQuery<Vec<sim::Aabb>>, sim::WorldQueryError> {
+        let floor = sim::Aabb::new(
+            sim::Vec3::new(-64.0, 0.0, -64.0),
+            sim::Vec3::new(64.0, 1.0, 64.0),
+        );
+        Ok(sim::CollisionQuery::synthetic(
+            floor
+                .intersects(query)
+                .then_some(floor)
+                .into_iter()
+                .collect(),
+        ))
+    }
+}
+
+#[test]
+fn sub_tick_preview_matches_spending_elapsed_once_in_each_travel_mode() {
+    for input in [
+        sim::MovementInput::default(),
+        sim::MovementInput {
+            sprinting: true,
+            ..default()
+        },
+        sim::MovementInput {
+            jumping: true,
+            jump_pressed: true,
+            ..default()
+        },
+        sim::MovementInput {
+            mode: sim::MovementMode::Flying,
+            ..default()
+        },
+    ] {
+        let input = sim::MovementInput {
+            forward: 1.0,
+            ..input
+        };
+        let mut physics = LocalPhysicsController::default();
+        physics.reanchor_network_position(
+            [0.5, 1.0 + protocol::PLAYER_NETWORK_OFFSET, 0.5],
+            0,
+            true,
+        );
+        physics.advance(Duration::from_millis(100), input, &Floor);
+        assert!(physics.state().unwrap().tick > 0);
+        for millis in [1, 17, 43] {
+            let dt = Duration::from_millis(millis);
+            let mut full = physics.clone();
+            full.advance(dt, input, &Floor);
+            assert_eq!(
+                preview(&physics, dt),
+                Some((
+                    Vec3::from_array(full.render_eye_position().unwrap()),
+                    DVec3::from_array(full.exact_render_eye_position().unwrap()),
+                    full.tick_alpha(),
+                ))
+            );
+        }
+    }
+}
+
+use client_presentation::camera::{
+    FirstPersonHandMotion,
+    actor_effects::apply_actor_damage_camera_rotation,
+    java::{JavaCameraState, JavaCameraTick, TILT_FOLLOW},
+    legacy::LegacyCameraMotion,
+    walk_bob_effect,
+};
+
+/// Sample the full-frame camera pass at the same physics fraction, without ticking the actor.
+#[allow(clippy::too_many_arguments)]
+fn full_camera(
+    settings: Res<CameraSettingsAuthority>,
+    hand: ResMut<FirstPersonHandMotion>,
+    shake: ResMut<PresentedDamageShake>,
+    legacy: Res<LegacyCameraMotion>,
+    java: Res<JavaCameraState>,
+    server: Res<ServerCameraView>,
+    client: Res<ClientWorld>,
+    patch: Res<FastReplayPatch>,
+    cameras: Query<(&mut Transform, &mut CameraPositionRemainder), With<FlyCamera>>,
+) {
+    apply_actor_damage_camera_rotation(
+        settings,
+        hand,
+        shake,
+        Some(legacy),
+        Some(java),
+        server,
+        Some(client_presentation::observations::WorldObservation {
+            stream: client.stream(),
+        }),
+        0.0,
+        patch.partial_tick,
+        cameras,
+    );
+}
+
+/// Give the camera both a player subject and completed walking endpoints.
+fn walking_subject(world: &mut World) {
+    use protocol::{ActorEvent, ActorSpawnEvent, WorldEvent};
+    world
+        .resource_mut::<ClientWorld>()
+        .stream_mut()
+        .unwrap()
+        .submit(
+            1,
+            WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
+                dimension: 0,
+                unique_id: 1,
+                runtime_id: 1,
+                kind: protocol::ActorKind::Player {
+                    uuid: [1; 16],
+                    username: "fixture".into(),
+                },
+                position: [8.5; 3],
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                body_yaw: 0.0,
+                held_item: default(),
+                metadata: default(),
+                attributes: default(),
+                properties: default(),
+                links: default(),
+            })),
+        )
+        .unwrap();
+    let mut legacy = LegacyCameraMotion::default();
+    legacy.state.endpoints = render_model::legacy_combat::LegacyCameraEndpoints {
+        walked: [0.3, 0.6],
+        bob: [0.05, 0.1],
+    };
+    world.insert_resource(legacy);
+    let mut java = JavaCameraState::default();
+    for tick in 0..=2 {
+        java.advance(JavaCameraTick {
+            tick,
+            position: DVec3::X * (tick as f64 * 0.2),
+            velocity: DVec3::X * 0.2,
+            on_ground: true,
+            alive: true,
+            riding: false,
+            walks: true,
+            look: [0.0; 2],
+            tilt_follow: TILT_FOLLOW,
+        });
+    }
+    world.insert_resource(java);
+    world.init_resource::<ServerCameraView>();
+    world.init_resource::<FirstPersonHandMotion>();
+    world.init_resource::<PresentedDamageShake>();
+    remember_full_frame(world);
+}
+
+#[test]
+fn walking_replays_match_the_full_camera_without_spending_bob_state() {
+    use render_api::CombatVisuals::{Legacy112, Modern};
+    for (profile, java) in [(Legacy112, false), (Modern, true), (Modern, false)] {
+        let start = Instant::now();
+        let mut app = fixture(start);
+        let world = app.world_mut();
+        walking_subject(world);
+        let mut settings = ui::UserSettings::default();
+        settings.video.combat_visuals = profile;
+        settings.video.java_animations = java;
+        settings.video.view_bobbing = ui::ViewBobbing::Full;
+        world
+            .resource_mut::<CameraSettingsAuthority>()
+            .replace(1, &settings)
+            .unwrap();
+        let camera = world.resource::<Replay>().source.unwrap().camera;
+        let mut saved = WalkBobState::default();
+        saved.advance(Vec3::splat(8.5) - Vec3::X * 0.1, true, true, 0.05);
+        world.insert_resource(saved);
+        for millis in [8, 24, 41] {
+            let dt = Duration::from_millis(millis);
+            let (translation, exact, alpha) =
+                preview(world.resource::<LocalPhysicsController>(), dt).unwrap();
+            assert!(replay(world, start + dt, true));
+            assert_eq!(*world.resource::<WalkBobState>(), saved);
+            let mut bob = saved;
+            bob.advance(translation, true, true, dt.as_secs_f32());
+            world.resource_mut::<FirstPersonHandMotion>().bob =
+                walk_bob_effect(bob.walk_distance(), bob.bob());
+            let rotation = world.resource::<LocalViewPose>().rotation();
+            let base = Transform::from_translation(translation).with_rotation(rotation);
+            world
+                .entity_mut(camera)
+                .insert((base, CameraPositionRemainder::new(exact, translation)));
+            world.run_system_cached(full_camera).unwrap();
+            let pose = world.get::<Transform>(camera).unwrap();
+            assert_ne!(pose.translation, translation);
+            let patch = world.resource::<FastReplayPatch>();
+            assert_eq!(patch.partial_tick, alpha);
+            assert_eq!(patch.camera_translation, pose.translation);
+            assert_eq!(patch.camera_rotation, pose.rotation);
+            assert_eq!(
+                patch.camera_remainder,
+                world
+                    .get::<CameraPositionRemainder>(camera)
+                    .unwrap()
+                    .at(pose.translation)
+            );
+        }
+    }
+}

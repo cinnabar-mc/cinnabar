@@ -208,8 +208,12 @@ pub(crate) fn install(app: &mut App) {
         crate::shader_safety::from_wesl(crate::material_shader::source(source), path)
     });
     crate::world_projection::install_shader(app);
-    app.sub_app_mut(RenderApp)
-        .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources));
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        prepare
+            .run_if(crate::fast_replay::full_frame)
+            .in_set(RenderSystems::PrepareResources),
+    );
 }
 
 /// Rebuilds the small table only when an environment input changes.

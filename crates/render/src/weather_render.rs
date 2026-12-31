@@ -77,7 +77,9 @@ pub(crate) fn install_weather_render(app: &mut App) {
         .add_systems(
             Render,
             (
-                prepare_weather_records.in_set(RenderSystems::PrepareResources),
+                prepare_weather_records
+                    .run_if(crate::fast_replay::full_frame)
+                    .in_set(RenderSystems::PrepareResources),
                 prepare_weather_bind_group.in_set(RenderSystems::PrepareBindGroups),
                 queue_weather
                     .in_set(crate::world_passes::WorldPassSystems)

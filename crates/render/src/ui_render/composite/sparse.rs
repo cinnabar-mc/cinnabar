@@ -359,3 +359,28 @@ impl UiLayerTexture {
         self.content_presented.store(true, Ordering::Relaxed);
     }
 }
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn hidden_hud_reuses_only_a_resident_output_on_patched_frames() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::render::pipelined_rendering::FastRenderFrame;
+    let mut world = super::super::ordered_command_tests::binding_world();
+    world.insert_resource(FastRenderFrame(true));
+    world.insert_resource(crate::fast_replay::tests::patch());
+    let prepare = super::super::prepare_this_frame;
+    assert!(world.run_system_once(prepare).unwrap());
+    let layer = retained_layer(
+        world.resource::<RenderDevice>(),
+        Extent3d {
+            width: 128,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+    )
+    .unwrap();
+    world.spawn(frame_layer(&layer, true));
+    assert!(!world.run_system_once(prepare).unwrap());
+    world.insert_resource(FastRenderFrame(false));
+    assert!(world.run_system_once(prepare).unwrap());
+}

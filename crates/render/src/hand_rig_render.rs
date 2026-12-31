@@ -114,7 +114,12 @@ fn install(app: &mut App) {
     render_app
         .insert_resource(Installed)
         .add_systems(RenderStartup, init_gpu)
-        .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources));
+        .add_systems(
+            Render,
+            prepare
+                .run_if(crate::fast_replay::full_frame)
+                .in_set(RenderSystems::PrepareResources),
+        );
     install_graph(render_app.world_mut());
 }
 
