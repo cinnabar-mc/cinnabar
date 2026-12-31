@@ -6,7 +6,7 @@ use super::super::*;
 /// `(alias, animation)` pairs a skin's resource patch names, in alias order.
 pub(crate) type SkinAliases = Arc<[(Box<str>, Box<str>)]>;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct SkinClips {
     aliases: SkinAliases,
     /// Rig geometry `clips` fit; absent until the next evaluation after a skin change.
@@ -33,6 +33,11 @@ impl SkinClips {
         let changed = !clips.is_empty() || !self.clips.is_empty();
         self.clips = clips;
         changed
+    }
+
+    /// A newly worn alias table must update the live motion plan before detached sampling.
+    pub(crate) fn bound_to(&self, geometry: usize) -> bool {
+        self.bound == Some(geometry)
     }
 
     /// Every clip the skin can play.

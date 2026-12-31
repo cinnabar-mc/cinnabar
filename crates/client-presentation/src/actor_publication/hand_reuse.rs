@@ -477,6 +477,41 @@ pub(super) struct KeyedSource {
 }
 
 impl KeyedSource {
+    /// A late swing changes a single camera sprite's transform without changing its mesh.
+    /// Recheck the live owner gates before adopting the provisional draw.
+    pub(super) fn refresh_swing(
+        &mut self,
+        next: &ReuseKey,
+        source: &mut HandSource,
+        inputs: &HandInputs<'_>,
+        equipment: &mut EquipmentRuntime,
+        pose: &mut hand::NativePoseCache,
+    ) -> bool {
+        if !self.reusable
+            || self.key.samples_owner(source)
+            || self.key.stacks.input.off.is_some()
+            || source.body.is_some()
+            || source.native_sprite.is_none()
+            || !next.matches_presentation(source, &inputs.presentation)
+        {
+            return false;
+        }
+        self.key.revision = next.revision;
+        self.key.sample = next.sample;
+        if self.key != *next
+            || pose.visibility(inputs, true) != Some(source.visibility)
+            || next
+                .refresh(source, inputs, equipment, false, None)
+                .is_none()
+        {
+            return false;
+        }
+        source.presentation = inputs.presentation.clone();
+        source.motion = inputs.motion;
+        self.retained = false;
+        true
+    }
+
     /// Camera-space items compare their actual swing, equip, use and visibility separately.
     /// A late camera turn or physics fraction need not evict their checked artwork.
     pub(super) fn matches_ready(

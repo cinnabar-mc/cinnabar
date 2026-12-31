@@ -826,3 +826,51 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
         }
     }
 }
+
+#[test]
+fn fast_replay_keeps_draw_plan_and_buffers_and_restores_the_extracted_clock() {
+    use bevy::render::pipelined_rendering::FastRenderFrame;
+    let mut app = fixture();
+    let frame = publication(1, &[20, 30], 1);
+    app.sub_app_mut(RenderApp)
+        .insert_resource(FastRenderFrame(true))
+        .insert_resource(render_scene::FastReplayPatch {
+            camera_translation: Vec3::ZERO,
+            camera_rotation: bevy::math::Quat::IDENTITY,
+            camera_remainder: Vec3::ZERO,
+            partial_tick: 0.75,
+            frame_nanos: 1,
+        });
+    let spans = draw_frame(&mut app, &frame);
+    assert_eq!(spans.len(), 2);
+    let buffers = |gpu: &ActorGpu| {
+        [
+            gpu.instance_buffer.id(),
+            gpu.previous_bone_buffer.id(),
+            gpu.current_bone_buffer.id(),
+            gpu.clock_buffer.id(),
+        ]
+    };
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.retained_clock, None);
+    let ids = buffers(gpu);
+    let manifest = gpu.manifest.clone();
+    let instances = gpu.instances.clone();
+    assert_eq!(draw_frame(&mut app, &frame), spans);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.retained_clock, Some(0.75));
+    assert_eq!(buffers(gpu), ids);
+    assert!(gpu.instance_writes.is_empty());
+    assert!(Arc::ptr_eq(&manifest, &gpu.manifest));
+    assert!(Arc::ptr_eq(&instances, &gpu.instances));
+    app.sub_app_mut(RenderApp)
+        .insert_resource(FastRenderFrame(false));
+    assert_eq!(draw_frame(&mut app, &frame), spans);
+    assert_eq!(
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<ActorGpu>()
+            .retained_clock,
+        None
+    );
+}

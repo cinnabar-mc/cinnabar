@@ -1,4 +1,4 @@
-//! Detached evaluation of ordinary remote players. Motion stays on the tick thread.
+//! Detached evaluation of remote actors. Motion stays on the tick thread.
 //! A single outstanding batch owns its inputs. A late batch loses its publication
 //! slot before the next tick evaluates the missing poses from the same observations.
 use super::*;
@@ -29,6 +29,8 @@ struct Owner {
     revision: rig_map::Stamp,
     actor: Arc<dyn AnimatedActor>,
     context: Arc<ActorTickContext>,
+    step: Step,
+    view_changed: bool,
 }
 
 /// The worker reconstructs immutable geometry from the shared plan. It needs
@@ -36,10 +38,13 @@ struct Owner {
 struct Input {
     owner: Owner,
     binding: usize,
+    rig: EntityRigId,
+    skin: skin::WornSkin,
+    sampling: Option<Arc<render_frame::motion_sampling::MotionSampling>>,
     geometry: usize,
     epoch: u64,
     born: u64,
-    history: VecDeque<ActorTickInput>,
+    history: [Option<ActorTickInput>; 2],
     motion: crate::motion::MotionState,
     variables: MolangVariables,
     controllers: Vec<ControllerState>,
@@ -49,18 +54,16 @@ struct Input {
 }
 
 impl Input {
-    /// Keep first poses, resets, custom models and immediate action transitions synchronous.
+    /// Keep first poses, resets and immediate action transitions synchronous.
     fn eligible(job: &TickJob<'_>, catalogs: Catalogs<'_>) -> bool {
         let state = &*job.state;
         let actor = job.actor;
         let context = &job.context;
-        job.step == (Step::Evaluate { pack: false })
+        matches!(job.step, Step::Evaluate { pack } if pack == state.pack && (!pack || catalogs.pack.is_some()))
             && Some(job.lifetime.runtime_id) != catalogs.exempt
-            && matches!(actor.kind(), ActorKind::Player { .. })
             && state.initialized
             && !state.reset_pending
             && !state.culled
-            && !job.view_changed
             && !context.is_local
             && !context.is_local_player
             && !context.is_local_first_person
@@ -76,11 +79,7 @@ impl Input {
             && context.combat_visuals == state.query_context.combat_visuals
             && state.server_animations.is_empty()
             && !state.clips.held
-            && state.skin_skeleton().is_none()
-            && state.skin.layers.is_empty()
-            && skin::skin_identity(state).is_none()
-            && context.skin_geometry.is_none()
-            && context.block_tags.is_none()
+            && state.skin.clips.bound_to(state.geometry_binding)
     }
 
     /// Capture at admission, before the main thread can observe another packet.
@@ -89,20 +88,23 @@ impl Input {
         Self {
             owner: Owner {
                 lifetime: job.lifetime,
+                step: job.step,
+                view_changed: job.view_changed,
                 revision: state.presentation_revision,
                 actor: job.actor.to_shared(),
                 context: Arc::new(std::mem::take(&mut job.context)),
             },
             binding: state.rig_binding,
+            rig: state.rig,
+            skin: state.skin.for_evaluation(),
+            sampling: state.motion_sampling.clone(),
             geometry: state.geometry_binding,
             epoch: state.animation_epoch,
             born: state.lifetime_epoch,
-            history: state
-                .history
-                .iter()
-                .skip(state.history.len().saturating_sub(2))
-                .copied()
-                .collect(),
+            history: [
+                state.history.iter().rev().nth(1).copied(),
+                state.history.back().copied(),
+            ],
             motion: state.motion,
             variables: state.variables.clone(),
             controllers: state.controllers.clone(),
@@ -113,17 +115,26 @@ impl Input {
     }
 
     /// Run the same tick evaluator without borrowing the published rig or its scratch.
-    fn evaluate(self, catalogs: Catalogs<'_>) -> Option<Evaluation> {
-        let (assets, layout) = catalogs.vanilla;
+    fn evaluate(mut self, catalogs: Catalogs<'_>) -> Option<Evaluation> {
+        let pack = matches!(self.owner.step, Step::Evaluate { pack: true });
+        let (assets, layout) = if pack {
+            catalogs.pack?
+        } else {
+            catalogs.vanilla
+        };
         let mut state =
             geometry::resolve_binding(assets, layout, &*self.owner.actor, self.born, self.binding)?;
         if state.geometry_binding != self.geometry {
             return None;
         }
+        state.pack = pack;
+        state.rig = self.rig;
+        state.skin = self.skin;
+        state.motion_sampling = self.sampling;
         state.animation_epoch = self.epoch;
         state.completed_tick = catalogs.tick.saturating_sub(1);
         state.initialized = true;
-        state.history = self.history;
+        state.history.extend(self.history.into_iter().flatten());
         state.motion = self.motion;
         state.variables = self.variables;
         state.controllers = self.controllers;
@@ -132,21 +143,25 @@ impl Input {
         state.parent_setups = self.parents;
         let mut job = self.owner.job(&mut state);
         let mut left = job.molang_budget(catalogs);
-        Some(evaluate_job(&mut job, catalogs, &mut left))
+        let outcome = evaluate_job(&mut job, catalogs, &mut left);
+        // Geometry changes also replace live bindings and reset state on the tick thread.
+        (state.geometry_binding == self.geometry && !state.reset_pending).then_some(outcome)
     }
 }
 
 impl Owner {
     /// Reconstruct the borrowed call only for the duration of evaluation or ordered commit.
-    fn job<'a>(&'a self, state: &'a mut ActorRigState) -> TickJob<'a> {
+    fn job<'a>(&'a mut self, state: &'a mut ActorRigState) -> TickJob<'a> {
         TickJob {
             lifetime: self.lifetime,
             actor: &*self.actor,
             state,
-            context: (*self.context).clone(),
-            view_changed: false,
+            context: Arc::get_mut(&mut self.context)
+                .map(std::mem::take)
+                .unwrap_or_else(|| (*self.context).clone()),
+            view_changed: self.view_changed,
             refresh_view: false,
-            step: Step::Evaluate { pack: false },
+            step: self.step,
             warm_candidate: false,
             outcome: None,
         }
@@ -175,12 +190,14 @@ impl Pending {
                 return;
             };
             left = rest;
-            count += usize::from(Input::eligible(job, catalogs.view()));
+            if count < RIGS_PER_HELPER && Input::eligible(job, catalogs.view()) {
+                count += 1;
+            }
         }
         if count < RIGS_PER_HELPER {
             return;
         }
-        let mut inputs = Vec::with_capacity(count);
+        let mut inputs = Vec::with_capacity(jobs.len());
         jobs.retain_mut(|job| {
             if !Input::eligible(job, catalogs.view()) {
                 return true;
@@ -241,7 +258,7 @@ impl ActorAnimationStore {
             starved: None,
             clip_effects: Vec::new(),
         };
-        for owner in batch.owners {
+        for mut owner in batch.owners {
             let result = outputs.next().flatten();
             if !self
                 .rigs
@@ -260,7 +277,7 @@ impl ActorAnimationStore {
         }
         clip_events::publish(
             &batch.catalogs.vanilla.0,
-            None,
+            batch.catalogs.pack.as_ref().map(|(assets, _)| &**assets),
             ledger.clip_effects,
             &mut self.clip_effects,
         );

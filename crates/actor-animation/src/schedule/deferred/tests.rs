@@ -121,3 +121,135 @@ fn unavailable_result_does_not_block_and_clear_cancels_old_dimension() {
             );
         });
 }
+
+#[derive(Debug)]
+struct Blocks;
+impl ActorBlockTags for Blocks {
+    fn has_tag(&self, _: [i32; 3], _: &str) -> bool {
+        false
+    }
+}
+
+#[test]
+fn live_pack_players_keep_persona_layers_tags_and_view_resets_on_the_worker() {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap()
+        .install(check_live_pack_players);
+}
+
+/// Compare the same view transition with immediate and detached publication.
+fn check_live_pack_players() {
+    let (_, actors) = crowd();
+    let mut source = crate::test_support::skin_source(crate::test_support::SKIN_MODEL);
+    let skin = Arc::make_mut(&mut source);
+    skin.resource_patch =
+        r#"{"geometry":{"default":"geometry.skin_cache","animated_32x32":"geometry.skin_cache"}}"#
+            .into();
+    skin.animations = [render_api::SkinAnimation {
+        kind: render_api::SkinAnimationKind::Body32,
+        width: 32,
+        height: 64,
+        frames: 2,
+        blinking: false,
+        rgba8: vec![255; 32 * 64 * 4].into(),
+    }]
+    .into();
+    let tags: Arc<dyn ActorBlockTags> = Arc::new(Blocks);
+    let advance = |store: &mut ActorAnimationStore| {
+        store.advance_tick_in_parts(
+            &actors,
+            Some(&super::super::tests::near_view()),
+            Some(1),
+            true,
+            true,
+            Some(1),
+            |actor| {
+                (
+                    ActorTickContext {
+                        is_local: actor.runtime_id == 1,
+                        skin_geometry: Some(source.clone()),
+                        block_tags: Some(Arc::downgrade(&tags)),
+                        ..Default::default()
+                    },
+                    None,
+                    (),
+                )
+            },
+            |_, context, ()| context,
+        );
+    };
+    let [serial, mut worker] = [false, true].map(|deferred| {
+        let assets = crate::test_support::counting_random_assets_for("minecraft:player");
+        let mut store = ActorAnimationStore::with_assets(assets.clone());
+        store.set_pack(Some((assets, vec![0])));
+        store.request_skin_preparation(&source);
+        store.submit_skin_preparation();
+        store.finish_skin_fixture_batch();
+        for actor in actors.values() {
+            store.insert(1, 0, actor);
+        }
+        advance(&mut store);
+        let id = store.runtime_to_lifetime[&2];
+        let state = store.rigs.get_mut(&id).unwrap();
+        assert!(state.pack && !state.skin.layers.is_empty());
+        state.view_context = Some(true);
+        store.schedule.deferred = deferred;
+        advance(&mut store);
+        store
+    });
+    test_time::eventually("pack actor worker", || worker.pending_visuals.ready());
+    let batch = worker.pending_visuals.0.as_ref().unwrap();
+    let index = batch
+        .owners
+        .iter()
+        .position(|o| o.lifetime.runtime_id == 2)
+        .unwrap();
+    let owner = &batch.owners[index];
+    assert!(owner.view_changed && owner.context.block_tags.is_some());
+    assert!(batch.results.get().unwrap()[index].is_some());
+    worker.publish_visuals(false);
+    same(&serial, &worker);
+    let a = serial.get(2).unwrap();
+    let b = worker.get(2).unwrap();
+    assert_eq!(a.skin_layers[0].current, b.skin_layers[0].current);
+    assert_eq!(b.previous, b.current);
+}
+
+#[test]
+fn remote_mobs_use_the_worker_and_match_immediate_publication() {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap()
+        .install(|| {
+            let actors: Crowd = (1..=8)
+                .map(|runtime_id| {
+                    (
+                        runtime_id,
+                        TestActor {
+                            runtime_id,
+                            unique_id: runtime_id as i64,
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect();
+            let [serial, mut worker] = [false, true].map(|deferred| {
+                let mut store =
+                    ActorAnimationStore::with_assets(crate::test_support::counting_random_assets());
+                for actor in actors.values() {
+                    store.insert(1, 0, actor);
+                }
+                tick(&mut store, &actors);
+                store.schedule.deferred = deferred;
+                tick(&mut store, &actors);
+                store
+            });
+            assert!(worker.pending_visuals.0.is_some());
+            test_time::eventually("remote mob worker", || worker.pending_visuals.ready());
+            worker.publish_visuals(false);
+            same(&serial, &worker);
+        });
+}

@@ -141,6 +141,18 @@ pub(super) fn prepare(
                     source
                 });
             }
+            if key != *ready_hand_key
+                && let (Some(ready), Some(next), Some(source)) = (
+                    ready_keyed.as_mut(),
+                    reuse_key.as_ref(),
+                    ready_hand_source.as_mut(),
+                )
+                && ready.refresh_swing(next, source, &inputs, equipment, &mut java_hand.native_pose)
+            {
+                reused_hand = true;
+                final_keyed = ready_keyed.take();
+                return ready_hand_source.take();
+            }
             let source = hand::source(inputs, java_mode, equipment, java_hand);
             // Rebuilt after readiness, so the readiness result belongs to another source.
             final_keyed = reuse_key.map(|key| super::hand_reuse::KeyedSource {

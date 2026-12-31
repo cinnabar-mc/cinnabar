@@ -367,6 +367,20 @@ struct RetainedLayer {
 }
 
 impl RetainedLayer {
+    /// A sprite follows one composed hand bone. A swing in the opposite arm can
+    /// replace both pose allocations while leaving this grip unchanged.
+    fn follows_hand(&self, body: &ActorRigSubmission, hand: usize) -> bool {
+        self.owner
+            .iter()
+            .zip([&body.input.previous_bones, &body.input.current_bones])
+            .all(|(old, new)| {
+                Arc::ptr_eq(old, new)
+                    || old.get(hand).zip(new.get(hand)).is_some_and(|(a, b)| {
+                        render_equal(std::slice::from_ref(a), std::slice::from_ref(b))
+                    })
+            })
+    }
+
     /// Retained Arcs keep both allocation identities valid until eviction.
     fn follows(&self, body: &ActorRigSubmission) -> bool {
         Arc::ptr_eq(&self.owner[0], &body.input.previous_bones)
@@ -403,7 +417,7 @@ impl PoseCaches {
         {
             return None;
         }
-        if !entry.follows(body) {
+        if !entry.follows_hand(body, hand) {
             use render_model::equipment::attach_to_bone;
             let previous = attach_to_bone(*body.input.previous_bones.get(hand)?, *display)?;
             let current = attach_to_bone(*body.input.current_bones.get(hand)?, *display)?;
@@ -464,10 +478,10 @@ impl PoseCaches {
         use render_model::equipment::attach_to_bone;
         let key = (body.input.identity.runtime_id, layer);
         if let Some(entry) = self.attachments.layers.get_mut(&key)
-            && entry.follows(body)
             && let LayerPlan::Held(index, known, _) = &entry.plan
             && *index == hand
             && *known == display
+            && entry.follows_hand(body, hand)
         {
             entry.frame = self.memo.frame;
             return Some(entry.result.clone());

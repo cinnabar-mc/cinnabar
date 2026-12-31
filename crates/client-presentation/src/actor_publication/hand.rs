@@ -472,10 +472,10 @@ pub(super) fn vanilla_hand_source(
         rig.held_item_scale = native_pose.held_item_scale;
     }
     let offhand_consume = inputs.offhand_consume();
-    let mut map_inputs = inputs.clone();
+
     let HandInputs {
         stream,
-        presentation,
+        ref presentation,
         equipment_input,
         owner_equipment,
         item_animation,
@@ -602,13 +602,7 @@ pub(super) fn vanilla_hand_source(
         let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
         Some((layer, atlas))
     });
-    let maps = maps::layers(
-        &map_inputs,
-        equipment,
-        hand,
-        &mut native_pose.maps,
-        &mut items,
-    );
+    let maps = maps::layers(&inputs, equipment, hand, &mut native_pose.maps, &mut items);
     let arms = FirstPersonArms::for_hands(
         equipment_input
             .main
@@ -621,13 +615,11 @@ pub(super) fn vanilla_hand_source(
     )
     .with_undrawn_main(items[0].is_some() || hidden_items[0]);
     let held_models = models::take_held(&mut items);
-    let presentation = if unposed && (arms.right || arms.left) {
+    if unposed && (arms.right || arms.left) {
         // The main item has no artwork, so the posed arm shows in its place.
-        native_pose.apply(&mut map_inputs);
-        map_inputs.presentation
-    } else {
-        presentation
-    };
+        native_pose.apply(&mut inputs);
+    }
+    let presentation = inputs.presentation;
     let body = if bare {
         // The right arm uses rest geometry; offhand items retain their sampled native parent.
         let mut arm = presentation.submission.clone();

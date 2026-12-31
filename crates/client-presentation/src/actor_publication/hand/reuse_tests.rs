@@ -1033,12 +1033,16 @@ fn a_swinging_hand_is_sampled_once_and_draws_the_same() {
                     .readiness_hits
             };
             let before_hits = hits(&early);
+            let before_reuses = late.reuses();
             let before = [&early, &late].map(samples);
             early.swing_frame(millis, swing.clone(), true);
             late.swing_frame(millis, swing, false);
             let context = format!("{main:?} {visuals:?} frame {frame}");
             if main == Some("minecraft:diamond_sword") && frame >= 2 {
                 assert_eq!(hits(&early), before_hits + 1, "{context}");
+                if frame == 3 || frame == 5 {
+                    assert_eq!(late.reuses(), before_reuses + 1, "late swing {context}");
+                }
             }
             if frame >= 2 {
                 let taken = |frames: &Frames, before: [u64; 2]| {

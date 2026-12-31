@@ -181,3 +181,28 @@ fn ordinary_sprite_reuses_only_matching_equipment_and_owner_poses() {
             .is_none()
     );
 }
+
+#[test]
+fn an_opposite_arm_swing_keeps_the_stationary_grip_after_pose_memo_eviction() {
+    let (mut runtime, mut body, item) = two_hand_fixture(HeldKind::Sprite, true);
+    let first = third_person(&mut runtime, &body, &item);
+    runtime.poses.memo.entries.clear();
+    Arc::make_mut(&mut body.input.current_bones)[1].translation_scale[0] += 1.0;
+    let held = runtime
+        .poses
+        .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &first.submission.input.current_bones,
+        &held.submission.input.current_bones
+    ));
+    Arc::make_mut(&mut body.input.current_bones)[0].translation_scale[0] += 1.0;
+    let moved = runtime
+        .poses
+        .sprite(&body, LAYER_MAIN_HAND, 0, (&item, None), None, 1.0)
+        .unwrap();
+    assert_ne!(
+        first.submission.input.current_bones,
+        moved.submission.input.current_bones
+    );
+}
