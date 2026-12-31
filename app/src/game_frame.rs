@@ -20,6 +20,7 @@ use client_presentation::{
 };
 use client_state::ClientFrameSet;
 use render_scene::ChunkRenderApplySet;
+use session_scope::SessionScopeExt;
 pub(crate) mod interaction;
 
 /// Orders the common frame boundaries before either host adds its systems.
@@ -52,7 +53,7 @@ pub(crate) fn configure_client_frame_schedule(app: &mut App) {
 /// Registers the production actor observation and publication boundaries.
 pub(crate) fn configure_actor_render_systems(app: &mut App) {
     app.init_resource::<crate::block_entities::SpawnerDisplayPublisher>()
-        .init_resource::<client_presentation::actor_publication::ActorFrameState>()
+        .init_session_resource::<client_presentation::actor_publication::ActorFrameState>()
         .add_systems(
             Update,
             (
