@@ -48,7 +48,11 @@ impl HeldMining {
             )
             .any(|event| !event.pressed);
         let button = !released
-            && crate::ordered_interactions::build_held(ordered, &context.input, Action::Attack);
+            && crate::ordered_interactions::mining_held(
+                ordered,
+                &context.input,
+                context.touch.as_deref(),
+            );
         let request = context.mod_interaction.as_ref();
         // An item in use ignores a held Attack as it ignores a press, so no held mining starts
         // or continues; queued work already accepted still drains and an existing destroy aborts.

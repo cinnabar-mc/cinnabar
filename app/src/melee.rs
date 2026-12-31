@@ -122,6 +122,7 @@ pub(crate) fn complete_melee_actor_frame(
 #[derive(SystemParam)]
 pub(crate) struct MeleeContext<'w, 's> {
     pub(crate) input: Res<'w, SemanticInputSnapshot>,
+    touch: Option<Res<'w, crate::semantic_controls::SemanticTouchTargets>>,
     ordered: Option<Res<'w, crate::ordered_interactions::InteractionRuntime>>,
     #[cfg(not(target_arch = "wasm32"))]
     deferred: Option<Res<'w, crate::modding::inventory::DeferredSelection>>,

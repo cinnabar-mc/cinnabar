@@ -577,8 +577,16 @@ id = "movement-touch-slide-on"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/input/src/touch_controls.rs"]
-summary = "A finger that starts outside Attack or Use and slides onto it does not press it."
-closes_when = "Such a finger presses the button once nothing else holds it."
+summary = "Slide-on presses for Attack and Use are unsupported outside a direct slide from Attack to Place."
+closes_when = "Eligible slides onto free action buttons press them before camera capture."
+
+[[gap]]
+id = "movement-touch-attack-slide"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/touch_controls.rs", "app/src/ui_runtime/gameplay_touch.rs", "app/src/block_use/held.rs"]
+summary = "Direct slides from Attack to Jump or Place lack a paired Android check of packet bodies, order and timing."
+closes_when = "Matching Android runs confirm the jump and placement packets for both direct slides and intervening camera updates."
 
 [[gap]]
 id = "movement-touch-eating"

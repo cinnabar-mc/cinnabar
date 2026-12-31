@@ -123,7 +123,7 @@ fn dpad_direction([column, row]: [u8; 2], moving_forward: bool) -> [f32; 2] {
     }
 }
 
-/// The control under a finger when it went down.
+/// A control hit by a touch in the current layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchControlRegion {
     pub hit_id: u16,
@@ -144,6 +144,8 @@ struct CapturedContact {
     region: Option<TouchControlRegion>,
     /// Went down since [`TouchControlState::follow_fingers`] last ran.
     landed: bool,
+    /// Only the first update after pressing Attack can add a button before look takes over.
+    can_slide: bool,
     /// A D-pad finger's current direction, which latches forward for the diagonals.
     dpad: [f32; 2],
 }
@@ -167,7 +169,7 @@ enum Follow {
 /// belong to another touch in the same frame.
 const TAP_CONTACT_BITS: [u64; FOLLOWING_BUTTONS.len()] = [1 << 62, 1 << 61];
 
-/// Each finger keeps the control it pressed until release, so sliding never changes control.
+/// A finger retains its original control, even while pressing a second button.
 #[derive(Clone, Debug, Default)]
 pub struct TouchControlState {
     contacts: Vec<CapturedContact>,
@@ -218,6 +220,7 @@ impl TouchControlState {
             look_delta: [0.0; 2],
             region,
             landed: true,
+            can_slide: false,
             dpad: [0.0; 2],
         };
         contact.steer_dpad();
@@ -291,11 +294,18 @@ impl TouchControlState {
         }
     }
 
-    /// Settles which finger each Attack and Use button follows, once per frame after its touch
-    /// events, and returns the buttons that finger newly presses. A button ignores other fingers
-    /// until its own lifts and stays up for that frame; then a finger still on it presses it again,
-    /// even if another tapped it meanwhile.
+    /// Settles button ownership without a layout to slide onto.
     pub fn follow_fingers(&mut self) -> Vec<u16> {
+        self.follow_fingers_at(|_| None).0
+    }
+
+    /// Settles Attack and Use after this frame's events. Returns new presses and the extra
+    /// button held by the Attack finger, if it slid directly onto one.
+    pub fn follow_fingers_at(
+        &mut self,
+        region: impl FnOnce([f32; 2]) -> Option<TouchControlRegion>,
+    ) -> (Vec<u16>, Option<TouchContact>) {
+        let [_, previous_use] = self.follows;
         let mut pressed = Vec::new();
         for (hit_id, follow) in FOLLOWING_BUTTONS.into_iter().zip(&mut self.follows) {
             // The fingers that may take the button, as whether each is off it, has just landed,
@@ -321,10 +331,62 @@ impl TouchControlState {
                     }),
             };
         }
+        let slide = self.attack_slide(region, previous_use, &mut pressed);
+        let [attack, _] = self.follows;
         for contact in &mut self.contacts {
+            contact.can_slide = contact.landed && attack == Follow::Finger(contact.contact_id);
             contact.landed = false;
         }
-        pressed
+        (pressed, slide)
+    }
+
+    /// Reuses Use's finger lock until lift. Jump only takes the first eligible sample.
+    fn attack_slide(
+        &mut self,
+        region: impl FnOnce([f32; 2]) -> Option<TouchControlRegion>,
+        previous_use: Follow,
+        pressed: &mut Vec<u16>,
+    ) -> Option<TouchContact> {
+        let [attack, place] = &mut self.follows;
+        let Follow::Finger(id) = *attack else {
+            return None;
+        };
+        let index = self.contacts.iter().position(|c| c.contact_id == id)?;
+        let finger = &self.contacts[index];
+        let hit_id = if *place == *attack {
+            touch::USE
+        } else {
+            if !finger.can_slide || finger.position == finger.drag_origin {
+                return None;
+            }
+            let hit = region(finger.position)?;
+            let free = match hit.hit_id {
+                touch::USE => previous_use == Follow::Free && *place == Follow::Free,
+                touch::JUMP => !self
+                    .contacts
+                    .iter()
+                    .any(|contact| contact.region.is_some_and(|r| r.hit_id == touch::JUMP)),
+                _ => false,
+            };
+            if !free || !hit.bounds.contains(finger.position) {
+                return None;
+            }
+            if hit.hit_id == touch::USE {
+                *place = *attack;
+            }
+            pressed.push(hit.hit_id);
+            // The slide presses the destination before the camera can consume that motion.
+            self.contacts[index].look_delta = [0.; 2];
+            hit.hit_id
+        };
+        let finger = &self.contacts[index];
+        Some(TouchContact {
+            contact_id: id,
+            activity_sequence: finger.activity_sequence,
+            position: finger.position,
+            hit_id: Some(hit_id),
+            delta: [0.; 2],
+        })
     }
 
     /// Whether [`Self::follow_fingers`] decides this control's presses.

@@ -348,6 +348,8 @@ pub(crate) struct TouchFood {
 #[derive(Resource, Debug, Default)]
 pub struct SemanticTouchTargets {
     held: HashMap<u64, SemanticTouchTarget>,
+    /// The second button on a held Attack contact, with its physical finger id.
+    pub(crate) slide: Option<TouchContact>,
     pulses: Vec<TouchContact>,
     presses: Vec<u16>,
     pub(crate) food_hold: Option<TouchFood>,
@@ -364,6 +366,7 @@ impl SemanticTouchTargets {
     /// Whether no contact, delayed edge or held food remains for gameplay to retire.
     pub(crate) fn is_empty(&self) -> bool {
         self.held.is_empty()
+            && self.slide.is_none()
             && self.pulses.is_empty()
             && self.presses.is_empty()
             && self.food_hold.is_none()
@@ -438,6 +441,7 @@ impl SemanticTouchTargets {
 
     pub fn release_all(&mut self) {
         self.held.clear();
+        self.slide = None;
         self.pulses.clear();
         self.presses.clear();
         self.food_hold = None;

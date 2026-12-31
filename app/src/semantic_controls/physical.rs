@@ -412,6 +412,20 @@ fn translate_device_frame(
             }
         }
         contacts.extend(touch_targets.take_pulses());
+        if let Some(slide) = &touch_targets.slide
+            && touch_targets.target(slide.contact_id) == Some(semantic_input::touch::ATTACK)
+        {
+            // The router accepts one button per id. Keep the second distinct from physical
+            // fingers and taps, with no second copy of the finger's camera movement.
+            let mut contact_id = u64::MAX;
+            while contacts.iter().any(|c| c.contact_id == contact_id) {
+                contact_id -= 1;
+            }
+            contacts.push(TouchContact {
+                contact_id,
+                ..slide.clone()
+            });
+        }
         let bounded_contacts =
             select_lowest_by_key(contacts, MAX_TOUCH_CONTACTS, |contact| contact.contact_id);
         (
