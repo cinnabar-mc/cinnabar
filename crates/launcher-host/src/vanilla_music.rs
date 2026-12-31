@@ -13,8 +13,8 @@ mod android_extract;
 
 #[cfg(target_os = "android")]
 use android_extract::{
-    ExtractError, cache_current, cache_dir, checked_current, clear_checked, extract_archives,
-    source_stamp, write_checked,
+    ExtractError, cache_current, cache_dir, checked_current, clear_checked, clear_retry,
+    extract_archives, retry_waiting, source_stamp, write_checked, write_retry,
 };
 
 /// A pack already usable for a check without extracting or copying anything.
@@ -22,15 +22,10 @@ use android_extract::{
 pub fn locate(layout: &InstallLayout) -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     {
+        // Matches `prepare`'s fallback: any valid extracted cache is usable while a refresh
+        // is pending or has failed.
         let cache = cache_dir(layout);
-        let archives = apk_paths();
-        if cache_current(&cache, &archives) {
-            return Some(cache);
-        }
-        if checked_current(&cache, &archives) && assets::vanilla_music::is_pack_dir(&cache) {
-            return Some(cache);
-        }
-        None
+        assets::vanilla_music::is_pack_dir(&cache).then_some(cache)
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -63,6 +58,7 @@ pub fn prepare(layout: &InstallLayout, cancel: &AtomicBool) -> Option<PathBuf> {
         match extract_archives(&archives, &cache, &stamp, cancel) {
             Ok(()) => {
                 clear_checked(&cache);
+                clear_retry(&cache);
                 tracing::info!(
                     cache = %cache.display(),
                     "extracted local vanilla_music pack"
@@ -71,11 +67,13 @@ pub fn prepare(layout: &InstallLayout, cancel: &AtomicBool) -> Option<PathBuf> {
             }
             Err(ExtractError::NoPack) => {
                 write_checked(&cache, &stamp);
+                clear_retry(&cache);
                 existing
             }
             Err(ExtractError::Cancelled) => existing,
             Err(ExtractError::Failed(error)) => {
                 if !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    write_retry(&cache, &stamp, unix_now());
                     tracing::warn!(
                         error = %error,
                         "local vanilla_music pack unavailable"
@@ -108,7 +106,9 @@ pub fn needs_preparation(layout: &InstallLayout) -> bool {
             return false;
         }
         let cache = cache_dir(layout);
-        !cache_current(&cache, &archives) && !checked_current(&cache, &archives)
+        !cache_current(&cache, &archives)
+            && !checked_current(&cache, &archives)
+            && !retry_waiting(&cache, &archives, unix_now())
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -120,6 +120,13 @@ pub fn needs_preparation(layout: &InstallLayout) -> bool {
 #[cfg(target_os = "android")]
 fn apk_paths() -> Vec<PathBuf> {
     crate::ownership::android::package_apk_paths(launcher::ownership::android::PACKAGE)
+}
+
+#[cfg(target_os = "android")]
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 #[cfg(not(target_os = "android"))]

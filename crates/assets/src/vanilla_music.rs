@@ -417,7 +417,7 @@ mod tests {
             ..SearchEnvironment::default()
         };
         let found = discover_with(&environment).unwrap();
-        assert_eq!(found.path, pack);
+        assert_eq!(found.path, fs::canonicalize(&pack).unwrap());
         assert!(found.label.contains(ENV_OVERRIDE));
     }
 

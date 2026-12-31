@@ -15,6 +15,8 @@ use launcher::install_layout::InstallLayout;
 const CACHE_DIR: &str = "vanilla-music";
 /// Records the APK identity the cached pack came from.
 pub(super) const STAMP_FILE: &str = "source-stamp";
+/// Delay before retrying an APK identity whose extraction failed transiently.
+const RETRY_DELAY_SECS: u64 = 6 * 60 * 60;
 const MAX_FILES: usize = 4096;
 const MAX_BYTES: u64 = 1 << 30;
 const MAX_FILE_BYTES: u64 = assets::MAX_FSB_INPUT_BYTES as u64;
@@ -93,6 +95,38 @@ fn checked_path(cache: &Path) -> PathBuf {
     cache.with_extension("checked")
 }
 
+fn retry_path(cache: &Path) -> PathBuf {
+    cache.with_extension("retry")
+}
+
+/// Records a transient extraction failure so setup can finish and retry later.
+pub(super) fn write_retry(cache: &Path, stamp: &str, now: u64) {
+    let path = retry_path(cache);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let retry_at = now.saturating_add(RETRY_DELAY_SECS);
+    let _ = fs::write(path, format!("{retry_at}\n{stamp}"));
+}
+
+pub(super) fn clear_retry(cache: &Path) {
+    let _ = fs::remove_file(retry_path(cache));
+}
+
+/// Whether this exact APK set failed extraction recently and its retry delay has not elapsed.
+pub(super) fn retry_waiting(cache: &Path, archives: &[PathBuf], now: u64) -> bool {
+    let Some(stamp) = source_stamp(archives) else {
+        return false;
+    };
+    let Ok(saved) = fs::read_to_string(retry_path(cache)) else {
+        return false;
+    };
+    let Some((retry_at, saved_stamp)) = saved.split_once('\n') else {
+        return false;
+    };
+    saved_stamp == stamp && now < retry_at.parse().unwrap_or(0)
+}
+
 /// Whether this exact APK split set was already checked and shipped no music pack.
 pub(super) fn checked_current(cache: &Path, archives: &[PathBuf]) -> bool {
     let Some(stamp) = source_stamp(archives) else {
@@ -132,12 +166,44 @@ pub(super) fn extract_archives(
     if let Some(parent) = cache.parent() {
         fs::create_dir_all(parent).map_err(|error| failed("create", parent, error))?;
     }
-    fs::create_dir_all(&staging).map_err(|error| failed("create", &staging, error))?;
+    if let Err(error) = extract_into(archives, &staging, stamp, cancel) {
+        cleanup(&staging);
+        return Err(error);
+    }
+    let old = cache.with_extension("old");
+    let _ = fs::remove_dir_all(&old);
+    if cache.exists()
+        && let Err(error) = fs::rename(cache, &old)
+    {
+        cleanup(&staging);
+        return Err(failed("move aside", cache, error));
+    }
+    match fs::rename(&staging, cache) {
+        Ok(()) => {
+            let _ = fs::remove_dir_all(&old);
+            Ok(())
+        }
+        Err(error) => {
+            if old.exists() {
+                let _ = fs::rename(&old, cache);
+            }
+            cleanup(&staging);
+            Err(failed("publish", cache, error))
+        }
+    }
+}
+
+fn extract_into(
+    archives: &[PathBuf],
+    staging: &Path,
+    stamp: &str,
+    cancel: &AtomicBool,
+) -> Result<(), ExtractError> {
+    fs::create_dir_all(staging).map_err(|error| failed("create", staging, error))?;
     let mut files = 0usize;
     let mut total = 0u64;
     for archive_path in archives {
         if cancel.load(Ordering::Relaxed) {
-            cleanup(&staging);
             return Err(ExtractError::Cancelled);
         }
         let file = fs::File::open(archive_path)
@@ -146,7 +212,6 @@ pub(super) fn extract_archives(
             zip::ZipArchive::new(file).map_err(|error| failed("read APK", archive_path, error))?;
         for index in 0..archive.len() {
             if cancel.load(Ordering::Relaxed) {
-                cleanup(&staging);
                 return Err(ExtractError::Cancelled);
             }
             let mut entry = archive
@@ -178,14 +243,12 @@ pub(super) fn extract_archives(
             }
             files += 1;
             if files > MAX_FILES {
-                cleanup(&staging);
                 return Err(ExtractError::Failed(anyhow::anyhow!(
                     "vanilla_music pack has too many sound files"
                 )));
             }
             total = total.saturating_add(entry.size());
             if total > MAX_BYTES {
-                cleanup(&staging);
                 return Err(ExtractError::Failed(anyhow::anyhow!(
                     "vanilla_music pack exceeds its byte bound"
                 )));
@@ -201,7 +264,6 @@ pub(super) fn extract_archives(
             )
             .map_err(|error| failed("extract", &target, error))?;
             if copied > MAX_FILE_BYTES {
-                cleanup(&staging);
                 return Err(ExtractError::Failed(anyhow::anyhow!(
                     "vanilla_music sound file exceeds its byte bound"
                 )));
@@ -209,32 +271,10 @@ pub(super) fn extract_archives(
         }
     }
     if files == 0 {
-        cleanup(&staging);
         return Err(ExtractError::NoPack);
     }
     fs::write(staging.join(STAMP_FILE), stamp)
-        .map_err(|error| failed("write source stamp", &staging, error))?;
-    let old = cache.with_extension("old");
-    let _ = fs::remove_dir_all(&old);
-    if cache.exists()
-        && let Err(error) = fs::rename(cache, &old)
-    {
-        cleanup(&staging);
-        return Err(failed("move aside", cache, error));
-    }
-    match fs::rename(&staging, cache) {
-        Ok(()) => {
-            let _ = fs::remove_dir_all(&old);
-            Ok(())
-        }
-        Err(error) => {
-            if old.exists() {
-                let _ = fs::rename(&old, cache);
-            }
-            cleanup(&staging);
-            Err(failed("publish", cache, error))
-        }
-    }
+        .map_err(|error| failed("write source stamp", staging, error))
 }
 
 fn is_safe_relative(relative: &str) -> bool {
@@ -373,6 +413,45 @@ mod tests {
         ));
         assert!(!cache.exists());
         assert!(!cache.with_extension("partial").exists());
+    }
+
+    #[test]
+    fn failed_extraction_cleans_partial_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.apk");
+        write_apk(
+            &good,
+            &[(
+                "assets/assets/resource_packs/vanilla_music/sounds/music/game/calm1.ogg",
+                b"calm1",
+            )],
+        );
+        let bad = dir.path().join("bad.apk");
+        fs::write(&bad, b"not a zip").unwrap();
+        let archives = vec![good, bad];
+        let cache = dir.path().join("cache/vanilla-music");
+        let stamp = source_stamp(&archives).unwrap();
+        assert!(matches!(
+            extract_archives(&archives, &cache, &stamp, &AtomicBool::new(false)),
+            Err(ExtractError::Failed(_))
+        ));
+        assert!(!cache.exists());
+        assert!(!cache.with_extension("partial").exists());
+    }
+
+    #[test]
+    fn retry_marker_expires_transient_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let apk = dir.path().join("base.apk");
+        write_apk(&apk, &[("AndroidManifest.xml", b"manifest")]);
+        let archives = vec![apk];
+        let cache = dir.path().join("cache/vanilla-music");
+        let stamp = source_stamp(&archives).unwrap();
+        write_retry(&cache, &stamp, 1_000);
+        assert!(retry_waiting(&cache, &archives, 1_001));
+        assert!(!retry_waiting(&cache, &archives, 1_000 + RETRY_DELAY_SECS));
+        clear_retry(&cache);
+        assert!(!retry_waiting(&cache, &archives, 1_001));
     }
 
     #[test]

@@ -168,22 +168,31 @@ pub fn compile_audio_bank(
     if sounds_dir.is_dir() {
         collect(&root, &sounds_dir, 0, &mut files, &mut skipped)?;
     }
+    let sample_files = files.len();
     let mut music_files = 0;
     if let Some(music_pack) = music_pack
         && let Ok(music_root) = music_pack.canonicalize()
         && let Ok(extra) = collect_music_pack(&music_root, &mut skipped)
     {
-        let present: std::collections::HashSet<String> =
+        let mut present: std::collections::HashSet<String> =
             files.iter().map(|(stem, _)| stem.clone()).collect();
         let before = files.len();
         files.extend(
             extra
                 .into_iter()
-                .filter(|(stem, _)| !present.contains(stem)),
+                .filter(|(stem, _)| present.insert(stem.clone())),
         );
         music_files = files.len() - before;
     }
-    let bytes = assets::sound_bank::encode_sound_bank(&sounds, &materials, &music, &files)?;
+    let bytes = match assets::sound_bank::encode_sound_bank(&sounds, &materials, &music, &files) {
+        Ok(bytes) => bytes,
+        Err(_) if music_files > 0 => {
+            files.truncate(sample_files);
+            music_files = 0;
+            assets::sound_bank::encode_sound_bank(&sounds, &materials, &music, &files)?
+        }
+        Err(error) => return Err(error.into()),
+    };
     let prefix_len = assets::sound_bank::sound_bank_prefix_len(&bytes)?;
     let index = assets::sound_bank::SoundBankIndex::decode_prefix(&bytes[..prefix_len])?;
     let hex = |hash: [u8; 32]| -> Box<str> {
@@ -263,6 +272,7 @@ mod tests {
         fs::create_dir_all(music.join("sounds/music/game")).unwrap();
         fs::create_dir_all(music.join("sounds/ambient/nether")).unwrap();
         fs::write(music.join("sounds/music/game/calm1.ogg"), b"calm1").unwrap();
+        fs::write(music.join("sounds/music/game/calm1.fsb"), b"calm1-dup").unwrap();
         fs::write(music.join("sounds/music/game/shared.ogg"), b"music").unwrap();
         fs::write(
             music.join("sounds/ambient/nether/ambience.fsb"),
