@@ -72,6 +72,8 @@ pub enum RuntimeStage {
     /// Cosmetics, tints, visibility, flames, fishing lines and carried blocks, inside
     /// `ActorPreparation`.
     ActorEffects,
+    /// Cosmetic attachment preparation within actor effects.
+    ActorAttachments,
     /// Bone matrices and instance arena build, inside `ActorPublication`.
     ActorRigBuild,
     /// Local feed, shared players and pose synchronization before animation, inside
@@ -85,6 +87,8 @@ pub enum RuntimeStage {
     /// Placing name tags and rasterizing new ones, inside `UiPublication`.
     UiNametags,
     UiPreparation,
+    /// Personal-mod observations and guest callbacks, inside `MainUpdate`.
+    ModFrame,
     Particles,
     Audio,
     BlockEntities,
@@ -251,6 +255,7 @@ impl RuntimeStage {
         Self::ActorEquipment,
         Self::ActorLayers,
         Self::ActorEffects,
+        Self::ActorAttachments,
         Self::ActorRigBuild,
         Self::ActorInputs,
         Self::ActorHandReadiness,
@@ -258,6 +263,7 @@ impl RuntimeStage {
         Self::UiFrameBuild,
         Self::UiNametags,
         Self::UiPreparation,
+        Self::ModFrame,
         Self::Particles,
         Self::Audio,
         Self::BlockEntities,
@@ -472,6 +478,7 @@ impl RuntimeStage {
             Self::ActorEquipment => "actor_equipment",
             Self::ActorLayers => "actor_layers",
             Self::ActorEffects => "actor_effects",
+            Self::ActorAttachments => "actor_attachments",
             Self::ActorRigBuild => "actor_rig_build",
             Self::ActorInputs => "actor_inputs",
             Self::ActorHandReadiness => "actor_hand_readiness",
@@ -479,6 +486,7 @@ impl RuntimeStage {
             Self::UiFrameBuild => "ui_frame_build",
             Self::UiNametags => "ui_nametags",
             Self::UiPreparation => "ui_preparation",
+            Self::ModFrame => "mod_frame",
             Self::Particles => "particles",
             Self::Audio => "audio",
             Self::BlockEntities => "block_entities",

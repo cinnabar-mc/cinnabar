@@ -16,6 +16,7 @@ pub struct FrameMap {
     /// The main update on frames without and with a fixed-rate simulation tick.
     pub main_non_tick: Option<FrameTimes>,
     pub main_tick: Option<FrameTimes>,
+    pub tick_stages: Vec<(String, Duration)>,
     /// Each frame's interval less its main update.
     pub between_updates: Option<FrameTimes>,
     pub lanes: Vec<LaneStages>,
@@ -109,6 +110,15 @@ impl FrameMap {
             )
             .into(),
         );
+        if !self.tick_stages.is_empty() {
+            let stages = self
+                .tick_stages
+                .iter()
+                .map(|(name, mean)| format!("{name} {:.3} ms", mean.as_secs_f64() * 1000.0))
+                .collect::<Vec<_>>()
+                .join(", ");
+            lines.push(format!("Tick stages (mean per tick): {stages}").into());
+        }
         lines.push(
             format!(
                 "Between updates (frame - main): {}",

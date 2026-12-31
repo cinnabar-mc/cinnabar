@@ -142,15 +142,17 @@ fn tick_frames_are_measured_apart_from_the_rest() {
     let start = Instant::now();
     let mut history = started(start);
     let mut now = start;
+    let mut totals = NO_STAGES;
     for frame in 0..10 {
         let tick = frame % 5 == 0;
+        totals[RuntimeStage::ActorPreparation as usize] += if tick { 500_000 } else { 900_000 };
         if tick {
             history.mark_simulation_tick();
         }
         let main = Duration::from_millis(if tick { 6 } else { 2 });
         history.record(RuntimeStage::MainFrame, main);
         now += Duration::from_millis(8);
-        history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
+        history.begin_frame(now, true, &totals, SlowFrameCounts::default(), None);
     }
     let recent = history.summary().unwrap();
     let times = |frames, millis| {
@@ -166,6 +168,10 @@ fn tick_frames_are_measured_apart_from_the_rest() {
     };
     assert_eq!(recent.main_non_tick, times(8, 2));
     assert_eq!(recent.main_tick, times(2, 6));
+    assert_eq!(
+        recent.tick_stages,
+        [(RuntimeStage::ActorPreparation, Duration::from_micros(500))]
+    );
     assert_eq!(
         recent.between_updates,
         Some(FrameTimes {
@@ -374,6 +380,31 @@ fn refresh_cap_frames_describe_only_the_requested_stretch() {
 }
 
 #[test]
+fn replay_counters_share_render_results_and_expire_at_history_checkpoints() {
+    let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+    let start = Instant::now();
+    profiler.begin_frame_at(start, true, false);
+    let render = profiler.for_frame();
+    let (_, allocations) = test_alloc::count(|| {
+        profiler.record_fast_replay_hit();
+        profiler.record_fast_replay_miss(crate::FastReplayMiss::TickDue);
+        render.record_raw_hal_hit();
+        render.record_raw_hal_miss(crate::RawHalMiss::HandActive);
+    });
+    assert_eq!(allocations, 0);
+    profiler.begin_frame_at(start + CHECKPOINT_INTERVAL, true, false);
+    let recent = profiler.recent_performance().unwrap();
+    assert_eq!(recent.fast_replay.hits, 1);
+    assert_eq!(recent.fast_replay.misses, [("tick_due", 1)]);
+    assert_eq!(recent.raw_hal.hits, 1);
+    assert_eq!(recent.raw_hal.misses, [("hand_active", 1)]);
+    profiler.begin_frame_at(start + HISTORY_WINDOW + CHECKPOINT_INTERVAL, true, false);
+    let recent = profiler.recent_performance().unwrap();
+    assert_eq!(recent.fast_replay, ReplayCounts::default());
+    assert_eq!(recent.raw_hal, ReplayCounts::default());
+}
+
+#[test]
 fn a_gameplay_profiler_reports_recent_work() {
     let profiler = RuntimeStageProfiler::for_gameplay(false, None);
     assert!(profiler.recent_performance().is_none());
@@ -456,4 +487,75 @@ fn menu_and_loading_frames_are_summarised_apart_from_gameplay() {
     let menus = recent.menus.unwrap();
     assert_eq!(menus.covered, Duration::from_millis(1_802));
     assert_eq!(menus.intervals.times.median, Duration::from_millis(6));
+}
+
+#[test]
+fn render_tail_adds_to_render_frame_percentiles() {
+    let start = Instant::now();
+    let mut history = started(start);
+    let mut now = start;
+    // RenderFrame followed by RenderTail after the next frame opens still sums onto that sample.
+    history.record(RuntimeStage::RenderFrame, Duration::from_micros(150));
+    now += Duration::from_millis(1);
+    history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
+    history.record(RuntimeStage::RenderTail, Duration::from_micros(260));
+    // An unfocused RenderFrame clears awaiting tail so its tail does not corrupt the previous sample.
+    now += Duration::from_millis(1);
+    history.begin_frame(now, false, &NO_STAGES, SlowFrameCounts::default(), None);
+    history.record(RuntimeStage::RenderFrame, Duration::from_micros(500));
+    history.record(RuntimeStage::RenderTail, Duration::from_micros(900));
+
+    let render = history.summary().unwrap().render.unwrap();
+    assert_eq!(render.median, Duration::from_micros(410));
+    assert_eq!(render.p99, Duration::from_micros(410));
+    assert_eq!(
+        history.frame_means(start).unwrap().render,
+        Some(Duration::from_micros(150))
+    );
+    assert_eq!(
+        history.refresh_cap_frames(start).unwrap().render,
+        Some(Duration::from_micros(150))
+    );
+}
+
+#[test]
+fn checkpoint_window_tracks_sample_ring_when_capped() {
+    let start = Instant::now();
+    let mut history = started(start);
+    let mut now = start;
+    let mut counts = SlowFrameCounts::default();
+    let mut stages = NO_STAGES;
+    // A hitch inside the first checkpoint interval falls just outside the retained samples.
+    counts.slow += 1;
+    counts.hard_hitches += 1;
+    stages[RuntimeStage::PackReload as usize] += 20_000_000;
+    let hitch = HardHitch {
+        main: Duration::from_millis(20),
+        between_updates: Duration::ZERO,
+        surface_wait: Duration::ZERO,
+        stages,
+        stages_after_main: NO_STAGES,
+    };
+    history.record_ui_publication(UiPublication::PoseOnly);
+    now += Duration::from_millis(20);
+    history.begin_frame(now, true, &stages, counts, Some(&hitch));
+    for _ in 0..(SAMPLES + 100) {
+        history.record_ui_publication(UiPublication::Repeated);
+        history.record(RuntimeStage::MainFrame, Duration::from_micros(300));
+        now += Duration::from_micros(500);
+        history.begin_frame(now, true, &stages, counts, None);
+    }
+    let recent = history.summary().unwrap();
+    assert_eq!(recent.slow_frames.hard_hitches, 0);
+    assert_eq!(recent.hard_hitch_means, None);
+    assert_eq!(
+        recent.stage_means.get(RuntimeStage::PackReload),
+        Duration::ZERO
+    );
+    assert_eq!(recent.ui_publications.pose_only, 0);
+    let measured = recent.main_non_tick.unwrap().frames;
+    assert!(measured > SAMPLES - 2_000 && measured <= SAMPLES);
+    assert_eq!(recent.ui_publications.repeated as usize, measured);
+    assert_eq!(recent.between_updates.unwrap().frames, measured);
+    assert_eq!(recent.covered, Duration::from_micros(500 * measured as u64));
 }

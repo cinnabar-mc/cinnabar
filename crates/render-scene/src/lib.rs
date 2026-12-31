@@ -114,6 +114,7 @@ pub use runtime_profile::history::{
     FrameIntervals, FrameMeans, FrameTimes, HISTORY_WINDOW, HardHitchMeans, MenuFrames,
     Percentiles, RecentPerformance,
 };
+pub use runtime_profile::replay::{FastReplayMiss, RawHalMiss, ReplayCounts};
 pub use runtime_profile::sections::{RenderSections, UpdateSections};
 pub use runtime_profile::stage::RuntimeStage;
 pub use runtime_profile::{
