@@ -327,7 +327,7 @@ fn pack_outline_faces_inward_around_the_textured_cube() {
     // Both cubes are centered at the origin. A front face points away from it on
     // the textured cube and toward it on the single-texel outline.
     let mut outline_triangles = 0;
-    for triangle in built.vertices.chunks_exact(3) {
+    for triangle in built.vertices.as_chunks::<3>().0 {
         let [a, b, c] = [0, 1, 2].map(|i| glam::Vec3::from_array(triangle[i].position));
         let normal = (b - a).cross(c - a).normalize();
         let outline = triangle[0].uv[0] >= 63.0 / 64.0;
@@ -357,7 +357,7 @@ fn pack_signed_cube_box_uv_keeps_distinct_face_regions() {
             [0.0, 8.0, 8.0, 16.0],
             [16.0, 8.0, 24.0, 16.0],
         ];
-        for (face, expected) in built.vertices.chunks_exact(6).zip(regions) {
+        for (face, expected) in built.vertices.as_chunks::<6>().0.iter().zip(regions) {
             let mut bounds = [f32::INFINITY, f32::INFINITY, 0.0, 0.0];
             for vertex in face {
                 let [u, v] = vertex.uv.map(|coordinate| coordinate * 64.0);
