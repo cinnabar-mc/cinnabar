@@ -352,7 +352,7 @@ pub(crate) fn drive_gameplay_touch_targets(
                 touch::DISMISS_UTILITIES => {}
                 touch::COPY_PERFORMANCE_REPORT => {
                     if let Some(mut report) = report {
-                        report.0 = true;
+                        *report = ReportRequest::Touch;
                     }
                 }
                 _ => {

@@ -264,30 +264,53 @@ fn touch_performance_report_copies_once_on_release_in_gameplay() {
     assert!(ui.hud().toasts().is_empty());
 }
 
-/// Hiding chat must leave the result of the gem action visible, even if the clipboard fails.
+/// Paint with the same settings the report handler reads, including session overrides.
+fn paint_report_frame(app: &mut App, now: u64) {
+    app.world_mut().resource_scope(
+        |world, mut view: bevy::prelude::Mut<UiPresentationResource>| {
+            view.set_chat_settings_snapshot(world.resource::<MenuRuntime>().settings_snapshot());
+            view.build(
+                world.resource::<PlayerRuntime>(),
+                world.resource::<UiRuntimeResource>(),
+                now,
+                [1280, 720],
+                ui::DpiScale::new(1.0).unwrap(),
+            )
+            .unwrap();
+        },
+    );
+}
+
+/// Both settings suppress gameplay chat without hiding the gem or the toast screen.
 #[test]
 fn touch_performance_report_shows_a_toast_when_chat_is_hidden() {
     use launcher::menu::{MenuAction, settings_options::SettingId};
 
-    for copied in [true, false] {
-        let mut presentation = client_ui::test_support::mini_hud_presentation();
-        presentation.toggle_touch_utilities();
-        let (mut app, window) = touch_app(presentation);
-        crate::hud_tools::performance_report::configure(&mut app);
-        app.insert_resource(MenuClipboard::with_access(|_| None, move |_| copied));
-        app.world_mut()
-            .resource_mut::<MenuRuntime>()
-            .activate(MenuAction::SettingsOption(
-                SettingId::HideChat.index() as u16,
-                1,
-            ));
-        let (at, _) = painted_control(&app, semantic_input::touch::COPY_PERFORMANCE_REPORT);
-        touch(&mut app, window, TouchPhase::Started, at);
-        touch(&mut app, window, TouchPhase::Ended, at);
-        let toasts = app.world().resource::<UiRuntimeResource>().hud().toasts();
-        assert_eq!(toasts.len(), 1);
-        let expected = if copied { "copied" } else { "Could not copy" };
-        assert!(toasts[0].message.contains(expected));
+    for hidden in [SettingId::HideChat, SettingId::HideHud] {
+        for copied in [true, false] {
+            let mut presentation = client_ui::test_support::mini_hud_presentation();
+            presentation.toggle_touch_utilities();
+            let (mut app, window) = touch_app(presentation);
+            crate::hud_tools::performance_report::configure(&mut app);
+            app.insert_resource(MenuClipboard::with_access(|_| None, move |_| copied));
+            app.world_mut()
+                .resource_mut::<MenuRuntime>()
+                .activate(MenuAction::SettingsOption(hidden.index() as u16, 1));
+            paint_report_frame(&mut app, 0);
+            let (at, _) = painted_control(&app, semantic_input::touch::COPY_PERFORMANCE_REPORT);
+            touch(&mut app, window, TouchPhase::Started, at);
+            touch(&mut app, window, TouchPhase::Ended, at);
+            paint_report_frame(&mut app, ui::TOAST_SLIDE_IN_MILLIS);
+            let toasts = app.world().resource::<UiRuntimeResource>().hud().toasts();
+            assert_eq!(toasts.len(), 1, "{hidden:?}, copied={copied}");
+            let expected = if copied { "copied" } else { "Could not copy" };
+            assert!(toasts[0].message.contains(expected));
+            let view = app.world().resource::<UiPresentationResource>();
+            assert!(view.toast_draw_nodes().iter().any(|node| {
+                matches!(&node.draw, json_ui::Draw::Text { text, .. } if text == toasts[0].message.as_ref())
+                    && node.dest.y + node.dest.h > 0.0
+            }), "{hidden:?}, copied={copied}");
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 //! Java-style F3 diagnostics requested for Cinnabar. This is a developer tool,
 //! not a Bedrock parity screen; its visual reference is the supplied 19w05a image.
 
+use super::performance_report::ReportRequest;
 use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock};
 use client_runtime::network::NetworkHandle;
@@ -159,7 +160,7 @@ fn apply_debug_chords(
     mut state: ResMut<DebugOverlayState>,
     mut client_world: ResMut<ClientWorld>,
     mut ui: Option<ResMut<client_shell::ui_resources::UiRuntimeResource>>,
-    mut report: Option<ResMut<super::performance_report::ReportRequest>>,
+    mut report: Option<ResMut<ReportRequest>>,
 ) {
     let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let chords = state.chords;
@@ -189,8 +190,9 @@ fn apply_debug_chords(
             }
             // The report's own system confirms once the text is on the clipboard.
             bindings::DebugChord::CopyPerformanceReport => {
-                if let Some(report) = report.as_deref_mut() {
-                    report.0 = true;
+                // Keep the gem's feedback if both controls requested the same copy.
+                if let Some(report @ ReportRequest::Idle) = report.as_deref_mut() {
+                    *report = ReportRequest::Keyboard;
                 }
                 continue;
             }
