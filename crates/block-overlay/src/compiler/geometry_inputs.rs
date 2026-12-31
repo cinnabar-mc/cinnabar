@@ -4,6 +4,7 @@ use pack_compiler::block_geometry::{
 };
 use pack_json::normalize_jsonc;
 use resource_pack::LayeredPackView;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// Admits winning models and parent definitions before compiling requested block models.
@@ -18,17 +19,30 @@ pub(super) fn geometry_catalog(
 fn geometry_catalog_with_budget(
     view: &LayeredPackView,
     wanted: &HashSet<&str>,
-    mut remaining: usize,
+    remaining: usize,
 ) -> HashMap<String, Geometry> {
     if wanted.is_empty() {
         return HashMap::new();
     }
+    let mut catalog = BlockGeometryCatalog::default();
+    visit_documents(view, "models/", remaining, |root| {
+        catalog.insert_fallback(root);
+    });
+    catalog.compile(wanted)
+}
+
+/// Visits every JSON document under `directory`, strongest first, within a read budget.
+pub(super) fn visit_documents(
+    view: &LayeredPackView,
+    directory: &str,
+    mut remaining: usize,
+    mut visit: impl FnMut(&Value),
+) {
     let files = view
-        .list_with_suffixes("models/", &[".json"])
+        .list_with_suffixes(directory, &[".json"])
         .into_iter()
         .take(MAX_GEOMETRY_FILES)
         .collect::<Vec<_>>();
-    let mut catalog = BlockGeometryCatalog::default();
     // Later layers and file names win, so read them before spending the budget.
     for layer in view.layers().rev() {
         for path in files.iter().rev() {
@@ -37,7 +51,7 @@ fn geometry_catalog_with_budget(
                 continue;
             };
             let Some(next) = remaining.checked_sub(bytes.len()) else {
-                return catalog.compile(wanted);
+                return;
             };
             remaining = next;
             let Some(bytes) = normalize_jsonc(&bytes) else {
@@ -46,10 +60,9 @@ fn geometry_catalog_with_budget(
             let Ok(root) = serde_json::from_slice(&bytes) else {
                 continue;
             };
-            catalog.insert_fallback(&root);
+            visit(&root);
         }
     }
-    catalog.compile(wanted)
 }
 
 #[cfg(test)]

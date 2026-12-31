@@ -32,6 +32,9 @@ pub struct BlockOverlay {
     pub visuals: Vec<BlockVisual>,
     /// Carried unit-cube faces keyed by sorted session visual ids; independent of world offsets.
     pub carried_cube_faces: Vec<(u32, [u32; 6])>,
+    /// Block type and culling layer ids parallel to `visuals`, zero for no layer; empty when no
+    /// quad has a cull condition.
+    pub cull_groups: Vec<[u32; 2]>,
     pub light_properties: Vec<LightProperties>,
     pub materials: Vec<Material>,
     pub model_templates: Vec<ModelTemplate>,
@@ -76,6 +79,7 @@ impl Default for BlockOverlay {
         Self {
             visuals: Vec::new(),
             carried_cube_faces: Vec::new(),
+            cull_groups: Vec::new(),
             light_properties: Vec::new(),
             materials: Vec::new(),
             model_templates: Vec::new(),
@@ -422,9 +426,14 @@ impl RuntimeAssets {
                 ..*animation
             });
         }
+        if !overlay.cull_groups.is_empty() && overlay.cull_groups.len() != overlay.visuals.len() {
+            return Err(invalid("overlay cull groups do not match its visuals"));
+        }
         let mut model_quads = self.model_quads.to_vec();
         for quad in &overlay.model_quads {
-            if !model_quad_flags_are_valid(quad.flags & !crate::MODEL_QUAD_FLAG_CUBE_LIGHTING) {
+            if !model_quad_flags_are_valid(
+                quad.flags & !crate::model::MODEL_QUAD_OVERLAY_FLAGS_MASK,
+            ) {
                 return Err(invalid("overlay model quad flags are invalid"));
             }
             model_quads.push(ModelQuad {
@@ -511,7 +520,9 @@ impl RuntimeAssets {
                         !crate::model::unit_cube_quad_geometry_is_valid(
                             face,
                             quad.positions,
-                            quad.flags & !crate::MODEL_QUAD_FLAG_CUBE_LIGHTING,
+                            quad.flags
+                                & !(crate::model::MODEL_QUAD_OVERLAY_FLAGS_MASK
+                                    | crate::model::MODEL_QUAD_FLAG_CULL_FACE_MASK),
                         )
                     })
             {
@@ -609,6 +620,7 @@ impl RuntimeAssets {
         Ok(Self {
             visuals: visuals.into_boxed_slice(),
             light_properties: light_properties.into_boxed_slice(),
+            cull_groups: overlay.cull_groups.clone().into_boxed_slice(),
             hashed: self.hashed.with_overlay(&overlay.hashes, first_id),
             materials: materials.into_boxed_slice(),
             model_templates: model_templates.into_boxed_slice(),

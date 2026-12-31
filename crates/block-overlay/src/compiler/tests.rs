@@ -16,6 +16,7 @@ use crate::test_support::{
 mod alpha_masked_tint;
 mod capacity;
 mod connection;
+mod culling_rules;
 mod empty_geometry;
 mod flipbooks;
 mod hd_textures;
