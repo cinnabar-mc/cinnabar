@@ -98,6 +98,29 @@ fn a_quiet_menu_wakes_immediately_for_keys_clicks_and_screens() {
     assert_eq!(runs(&app), before + 1);
 }
 
+/// Several redraws can run between rotations of Bevy's message buffers.
+#[test]
+fn retained_messages_wake_once_per_batch() {
+    let mut app = app();
+    app.update();
+    for repeat in [false, true] {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyE,
+            logical_key: Key::Character("e".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat,
+            window: Entity::PLACEHOLDER,
+        });
+        app.world_mut().write_message(KeyboardFocusLost);
+        let before = runs(&app);
+        for _ in 0..3 {
+            app.world_mut().run_schedule(Update);
+        }
+        assert_eq!(runs(&app), before + 1);
+    }
+}
+
 /// Readers skip a frame without input and run on every frame that carries some.
 #[test]
 fn readers_run_only_on_frames_with_raw_input() {

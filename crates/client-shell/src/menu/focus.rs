@@ -171,7 +171,7 @@ impl MenuRuntime {
             self.preferences.settings_input.geometry = SettingsFocusGeometry::default();
             return;
         }
-        let previous = self.focus_actions().get(self.nav.focused).copied();
+        let previous = self.focus_order().get(self.nav.focused).copied();
         let picker = self.preferences.settings.dropdown.is_some();
         let mut visible = Vec::new();
         for action in actions {
@@ -380,7 +380,7 @@ impl MenuRuntime {
         if landmarks.is_empty() && !self.preferences.settings_input.geometry.native {
             return;
         }
-        let previous = self.focus_actions().get(self.nav.focused).copied();
+        let previous = self.focus_order().get(self.nav.focused).copied();
         let had_native_focus = self.preferences.settings_input.geometry.native;
         self.refresh_settings_focus(targets.iter().map(|target| target.action));
         if self.nav.screen != MenuScreen::Settings
@@ -429,7 +429,20 @@ impl MenuRuntime {
 
     /// The actions keyboard and gamepad focus cycles through on the layer that owns input.
     pub(super) fn focus_actions(&self) -> Vec<MenuAction> {
-        match self.input_owner() {
+        self.focus_order().into_owned()
+    }
+
+    /// Borrows the painted controls for read-only callers such as a menu redraw.
+    pub(super) fn focus_order(&self) -> std::borrow::Cow<'_, [MenuAction]> {
+        use std::borrow::Cow;
+        let owner = self.input_owner();
+        if matches!(owner, MenuInputOwner::Screen)
+            && self.uses_painted_focus()
+            && let Some(actions) = self.nav.navigation_focus.painted_actions(self.nav.screen)
+        {
+            return Cow::Borrowed(actions);
+        }
+        Cow::Owned(match owner {
             MenuInputOwner::ServerTrust => vec![
                 MenuAction::ServerTrust(true),
                 MenuAction::ServerTrust(false),
@@ -453,7 +466,7 @@ impl MenuRuntime {
                 .map(MenuAction::RealmMembership)
                 .collect(),
             MenuInputOwner::Screen => self.screen_focus_actions(),
-        }
+        })
     }
 
     /// The controls of an open dialog, in focus order.
@@ -587,11 +600,6 @@ impl MenuRuntime {
                 MenuAction::OpenExitDialog,
             ]
         };
-        if self.uses_painted_focus()
-            && let Some(actions) = self.nav.navigation_focus.painted_actions(self.nav.screen)
-        {
-            return actions.to_vec();
-        }
         match self.nav.screen {
             MenuScreen::Home => {
                 let mut actions = nav();

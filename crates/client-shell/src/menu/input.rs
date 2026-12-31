@@ -278,16 +278,12 @@ pub fn drive_menu_input(
         driven,
         owner,
     } = context;
-    let touch_events: Vec<_> = touch_messages
-        .as_deref()
-        .map(|messages| {
-            touch_cursor
-                .read(messages)
-                .filter(|event| event.window == window.0)
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+    let touch_events = context::menu_events(
+        menu.is_visible(),
+        touch_messages.as_deref(),
+        &mut touch_cursor,
+        |event| (event.window == window.0).then(|| event.clone()),
+    );
     let pack_cover = runtime
         .as_ref()
         .is_some_and(|runtime| runtime.resource_pack_loading());
@@ -347,15 +343,12 @@ pub fn drive_menu_input(
             }
         }
     }
-    let wheel: Vec<(f32, bool)> = wheel_messages
-        .as_deref()
-        .map(|messages| {
-            wheel_cursor
-                .read(messages)
-                .map(|wheel| (wheel.y, wheel.unit == MouseScrollUnit::Pixel))
-                .collect()
-        })
-        .unwrap_or_default();
+    let wheel = context::menu_events(
+        menu.is_visible(),
+        wheel_messages.as_deref(),
+        &mut wheel_cursor,
+        |wheel| Some((wheel.y, wheel.unit == MouseScrollUnit::Pixel)),
+    );
     if gui_scale_drag.observe_death(
         runtime.as_deref().map(|runtime| &runtime.0),
         &mut menu,
@@ -451,6 +444,9 @@ pub fn drive_menu_input(
     gui_scale_drag.editor_touch = None;
     gui_scale_drag.editor_mode = false;
     if !menu.is_visible()
+        && HOTKEY_OPTIONS
+            .iter()
+            .any(|(key, _)| keys.just_pressed(*key))
         && runtime
             .as_ref()
             .is_none_or(|runtime| !runtime.ui_focused(&player_runtime))

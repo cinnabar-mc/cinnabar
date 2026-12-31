@@ -30,6 +30,12 @@ impl MenuRuntime {
         self.play.join_requests.requests.push(user_id, name, now);
     }
 
+    /// Whether Discord needs to expire a request or deliver a queued answer.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(crate) fn has_join_request_work(&self) -> bool {
+        self.join_request_pending() || !self.play.join_requests.replies.is_empty()
+    }
+
     /// Drops the requests Discord has closed by `now`.
     pub fn expire_join_requests(&mut self, now: Duration) {
         self.play.join_requests.requests.expire(now);

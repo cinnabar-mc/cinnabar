@@ -61,6 +61,16 @@ pub fn publish_screen_focus(
     }: ScreenOwners,
     mut focus: ResMut<ScreenFocus>,
 ) {
+    // The first sample and optional-resource removal must both refresh ownership. The
+    // later semantic pass still checks for intervening changes on this same frame.
+    if !focus.is_changed()
+        && !player.is_changed()
+        && ui.as_ref().is_some_and(|ui| !ui.is_changed())
+        && menu.as_ref().is_some_and(|menu| !menu.is_changed())
+        && presentation.as_ref().is_some_and(|view| !view.is_changed())
+    {
+        return;
+    }
     let menu_scene = menu.as_deref().map(|menu| menu as &dyn MenuScene);
     focus.set_if_neq(ScreenFocus {
         menu_visible: menu.as_deref().is_some_and(MenuRuntime::is_visible),
