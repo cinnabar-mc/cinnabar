@@ -330,6 +330,14 @@ summary = "A block the server restores while Attack stays held is mined from zer
 closes_when = "The held ticks of the delay count toward the restored block."
 
 [[gap]]
+id = "gameplay-destroy-start-tick"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/survival_mining.rs", "crates/gameplay/src/melee/admission.rs"]
+summary = "The progress of a block's start tick, a release before that tick, and the start, continue and break sent in one input lack a matched retail capture."
+closes_when = "A retail capture matches the ticks and actions of all three."
+
+[[gap]]
 id = "gameplay-edit-rules"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

@@ -186,12 +186,17 @@ fn press_then_tick(block: &DestroyTarget, input: DestroyInput<'_>) -> MiningAdmi
 fn a_press_mines_its_first_tick_only_while_held_on_the_block() {
     let leaves = one_tick_leaves();
     let other = target([0, 0, 1], "minecraft:stone", None);
+    let replaced = DestroyTarget {
+        runtime_id: leaves.runtime_id + 1,
+        ..target([0, 0, 0], "minecraft:stone", None)
+    };
     let held = press_then_tick(&leaves, DestroyInput::Held(Some(&leaves)));
     assert_eq!(held.predictions, [[0, 0, 0]]);
     for input in [
         DestroyInput::Pressed(&leaves),
         DestroyInput::Released,
         DestroyInput::Held(Some(&other)),
+        DestroyInput::Held(Some(&replaced)),
         DestroyInput::Held(None),
     ] {
         let mut left = press_then_tick(&leaves, input);
@@ -232,19 +237,16 @@ fn a_press_that_breaks_on_its_first_tick_precedes_that_ticks_movement() {
             // An earlier swing blocked the press's own and ends before the tick.
             admission.swings = Default::default();
         }
-        let broken = crate::melee::predict_held_break(
-            &mut admission.melee,
-            &mut admission.mining,
-            &admission.ticker,
-            crate::melee::HeldBreakFrame {
-                mining_target: &block,
-                allow_mining_start: true,
-                authority: Server,
-                now_millis: 1,
-                on_ground: true,
-            },
+        // A block that replaced the pressed one never breaks at the pressed one's rate.
+        let replaced = DestroyTarget {
+            runtime_id: block.runtime_id + 1,
+            ..block.clone()
+        };
+        assert_eq!(admission.predict_tick(&replaced, Server), None);
+        assert_eq!(
+            admission.predict_tick(&block, Server),
+            breaks.then_some([0, 0, 0])
         );
-        assert_eq!(broken, breaks.then_some([0, 0, 0]));
         admission
             .ticker
             .enqueue_completed_physics(crate::test_support::survival_mining::completed(102))

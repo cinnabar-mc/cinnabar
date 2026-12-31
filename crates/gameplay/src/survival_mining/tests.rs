@@ -171,6 +171,26 @@ impl MiningAdmission {
         admitted.mining.settle_inventory(&mut self.inventory);
     }
 
+    /// Predicts the break the coming tick makes before it moves the player.
+    fn predict_tick(
+        &mut self,
+        block: &DestroyTarget,
+        authority: BlockBreakingAuthority,
+    ) -> Option<[i32; 3]> {
+        crate::melee::predict_held_break(
+            &mut self.melee,
+            &mut self.mining,
+            &self.ticker,
+            crate::melee::HeldBreakFrame {
+                mining_target: block,
+                allow_mining_start: true,
+                authority,
+                now_millis: self.now_millis,
+                on_ground: true,
+            },
+        )
+    }
+
     /// Publishes retained inputs and their preceding actions through the production guards.
     fn flush(&mut self) {
         crate::movement::flush_player_auth_inputs_guarded(

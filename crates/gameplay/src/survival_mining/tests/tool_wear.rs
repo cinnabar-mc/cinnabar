@@ -39,15 +39,15 @@ fn worn_sword() -> MiningAdmission {
     harness
 }
 
-/// Completes one break using the same current inventory facts as the edge producer.
-fn break_with_sword(harness: &mut MiningAdmission, position: [i32; 3]) {
+/// Aims at `block` with the slot's current inventory facts, as the edge producer does.
+fn worn_target(harness: &MiningAdmission, block: DestroyTarget) -> DestroyTarget {
     let stack = harness.inventory.displayed_stack(2).unwrap().clone();
     let damage = harness
         .inventory
         .predicted_slot_damage(2)
         .or_else(|| protocol::item_extra_damage(&stack.extra_data).map(|damage| damage as i32))
         .unwrap();
-    let target = DestroyTarget {
+    DestroyTarget {
         selection: FrozenMiningSelection {
             slot: 2,
             item: VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).unwrap(),
@@ -57,8 +57,14 @@ fn break_with_sword(harness: &mut MiningAdmission, position: [i32; 3]) {
             break_damage: 2,
             maximum: Some(250),
         }),
-        ..target(position, "minecraft:dirt", Some("minecraft:iron_sword"))
-    };
+        ..block
+    }
+}
+
+/// Completes one break with the sword.
+fn break_with_sword(harness: &mut MiningAdmission, position: [i32; 3]) {
+    let dirt = target(position, "minecraft:dirt", Some("minecraft:iron_sword"));
+    let target = worn_target(harness, dirt);
     let before = harness.predictions.len();
     for _ in 0..100 {
         let tick = harness.ticker.completed_tick() + 1;
@@ -145,6 +151,52 @@ fn consecutive_client_breaks_chain_the_exact_worn_slot_descriptors() {
         protocol::item_extra_damage(&harness.inventory.displayed_stack(2).unwrap().extra_data),
         Some(8)
     );
+}
+
+/// A press that waits for its tick and breaks its block there wears the tool once.
+#[test]
+fn a_waiting_press_that_breaks_on_its_first_tick_wears_the_tool_once() {
+    use protocol::test_support::transactions::observe_input_transaction;
+    let mut harness = worn_sword();
+    let tick = harness.ticker.completed_tick() + 1;
+    harness
+        .ticker
+        .enqueue_completed_physics(completed(tick))
+        .unwrap();
+    harness.frame(DestroyInput::Released, Client);
+    harness.flush();
+    let leaves = target(
+        [1, 2, 3],
+        "minecraft:oak_leaves",
+        Some("minecraft:golden_hoe"),
+    );
+    let leaves = worn_target(&harness, leaves);
+    let held = DestroyInput::Held(Some(&leaves));
+    harness.accept_block(&leaves);
+    harness.frame_with_attack(held, Client, None, false);
+    assert_eq!(harness.predict_tick(&leaves, Client), Some([1, 2, 3]));
+    harness
+        .ticker
+        .enqueue_completed_physics(completed(tick + 1))
+        .unwrap();
+    harness.frame_with_attack(held, Client, None, false);
+    harness.flush();
+    let transactions: Vec<_> = harness
+        .packets
+        .iter()
+        .filter_map(observe_input_transaction)
+        .collect();
+    let [transaction] = transactions.as_slice() else {
+        panic!("one break transaction, got {}", transactions.len());
+    };
+    assert!(protocol::is_legacy_request_id(
+        transaction.legacy_request_id
+    ));
+    assert_eq!(
+        protocol::item_extra_damage(&transaction.actions[0].to_item.user_data),
+        Some(6)
+    );
+    assert_eq!(harness.inventory.predicted_slot_damage(2), Some(6));
 }
 
 /// Replies to one recorded break using a server-owned stack name and durability.

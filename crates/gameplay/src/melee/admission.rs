@@ -3,7 +3,7 @@
 use super::{Crosshair, MeleeRuntime, PressContext, SwingTracker, queue::Work, resolve_and_send};
 use crate::{
     movement::MovementTicker,
-    survival_mining::{BlockBreakingAuthority, DestroyInput, SurvivalMiningRuntime},
+    survival_mining::{BlockBreakingAuthority, DestroyInput, DestroyTarget, SurvivalMiningRuntime},
 };
 use protocol::BatchSendError;
 
@@ -112,6 +112,11 @@ pub fn predict_held_break(
     mining.predict_held(movement, input, frame.on_ground, frame.authority)
 }
 
+/// Whether the player still aims at the block a press started on, not one that replaced it since.
+fn same_block(pressed: &DestroyTarget, aimed: &DestroyTarget) -> bool {
+    pressed.position == aimed.position && pressed.runtime_id == aimed.runtime_id
+}
+
 /// The block a press starts and finishes on the coming tick, while the button still holds it.
 fn predict_waiting_start(
     runtime: &mut MeleeRuntime,
@@ -131,7 +136,7 @@ fn predict_waiting_start(
     else {
         return None;
     };
-    if target.position != frame.mining_target.position {
+    if !same_block(target, frame.mining_target) {
         return None;
     }
     let payload = mining.predict_start(movement, *tick, target, frame.on_ground, *authority)?;
@@ -263,7 +268,7 @@ fn admit(
                 let mines = frame.attack_held
                     && frame
                         .mining_target
-                        .is_some_and(|aimed| aimed.position == target.position);
+                        .is_some_and(|aimed| same_block(&target, aimed));
                 let input = if mines {
                     DestroyInput::Held(Some(&target))
                 } else {
