@@ -9,6 +9,7 @@ struct Frames {
     world: World,
     stream: WorldStream,
     entities: Arc<assets::RuntimeEntityAssets>,
+    pack_entities: Option<Arc<assets::SessionEntityPack>>,
     input: ActorEquipmentInput,
     hand_use: (
         Option<u32>,
@@ -73,6 +74,7 @@ impl Frames {
             world,
             stream,
             entities,
+            pack_entities: None,
             input,
             hand_use: (None, None),
             params,
@@ -106,7 +108,7 @@ impl Frames {
                 stream: Some(&mut self.stream),
                 collisions: None,
                 entity_assets: Some(&self.entities),
-                pack_entities: None,
+                pack_entities: self.pack_entities.clone(),
                 session_items: None,
                 prepared_actor_artwork: &mut prepared_artwork,
             },
@@ -138,7 +140,7 @@ impl Frames {
                 stream: Some(&mut self.stream),
                 collisions: None,
                 entity_assets: Some(&self.entities),
-                pack_entities: None,
+                pack_entities: self.pack_entities.clone(),
                 session_items: None,
                 prepared_actor_artwork: &mut prepared_artwork,
             },
@@ -420,7 +422,15 @@ fn pack_player(main: Option<&str>, gates: bool) -> Frames {
             .iter()
             .any(|layer| layer.pack)
     );
-    Frames::with_fixture(((stream, equipment, pages, input), entities))
+    let mut frames = Frames::with_fixture(((stream, equipment, pages, input), Arc::clone(&entities)));
+    frames.pack_entities = Some(Arc::new(assets::SessionEntityPack {
+        assets: entities,
+        textures: Arc::from([]),
+        bindings: Arc::from([]),
+        equipment: None,
+        material_report: None,
+    }));
+    frames
 }
 
 /// A player controller may draw a skin with the weapon. Its bare arm remains controller-owned.
