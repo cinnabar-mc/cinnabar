@@ -207,11 +207,7 @@ fn versioned_cube_items_keep_thumbnails_and_held_sheets() {
 fn cube_items_keep_fallback_support_and_reshaped_cubes_draw_block_sheets() {
     use client_packs::item_icons::custom_block_icons;
 
-    let identity = CustomTransformation {
-        rotation: [0; 3],
-        scale: [1.0; 3],
-        translation: [0.0; 3],
-    };
+    let identity = CustomTransformation::default();
     let material = |render_method: Option<&str>,
                     tint_method: Option<&str>|
      -> Option<Box<[CustomMaterialInstance]>> {
@@ -453,6 +449,7 @@ fn authored_inventory_visuals_use_their_own_geometry_and_materials() {
                         rotation: [0, 1, 0],
                         scale: [0.5; 3],
                         translation: [0.25; 3],
+                        ..Default::default()
                     }),
                     ..Default::default()
                 },

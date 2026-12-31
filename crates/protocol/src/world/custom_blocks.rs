@@ -124,6 +124,12 @@ pub struct CustomVisualComponents {
     pub geometry_use_block_type_light_absorption: bool,
     /// Geometry's `needsLegacyTopRotation` flag; absent means false.
     pub geometry_needs_legacy_top_rotation: bool,
+    /// `uv_lock` of the same geometry component.
+    pub geometry_uv_lock: CustomUvLock,
+    /// `culling` of the same geometry component: the pack's culling rules to apply.
+    pub geometry_culling: Option<Arc<str>>,
+    /// `culling_layer` of the same geometry component, unless it is the undefined layer.
+    pub geometry_culling_layer: Option<Arc<str>>,
     /// `bone_visibility` of the same geometry component: bone name and Molang expression.
     pub bone_visibility: Box<[(Arc<str>, Arc<str>)]>,
     pub materials: Option<Box<[CustomMaterialInstance]>>,
@@ -132,6 +138,27 @@ pub struct CustomVisualComponents {
     pub light_dampening: Option<u8>,
     /// `minecraft:light_emission` (0..=15).
     pub light_emission: Option<u8>,
+}
+
+/// Bones whose textures keep their orientation when the block's transformation turns them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum CustomUvLock {
+    #[default]
+    None,
+    All,
+    Bones(Box<[Arc<str>]>),
+}
+
+impl CustomUvLock {
+    /// Whether the cubes of `bone` keep their texture orientation.
+    #[must_use]
+    pub fn locks(&self, bone: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::All => true,
+            Self::Bones(bones) => bones.iter().any(|locked| **locked == *bone),
+        }
+    }
 }
 
 impl CustomVisualComponents {
@@ -213,24 +240,49 @@ pub struct CustomTransformation {
     pub rotation: [i32; 3],
     pub scale: [f32; 3],
     pub translation: [f32; 3],
+    /// Points the turns and the scale leave fixed, in blocks from the block centre.
+    pub rotation_pivot: [f32; 3],
+    pub scale_pivot: [f32; 3],
+}
+
+impl Default for CustomTransformation {
+    fn default() -> Self {
+        Self {
+            rotation: [0; 3],
+            scale: [1.0; 3],
+            translation: [0.0; 3],
+            rotation_pivot: [0.0; 3],
+            scale_pivot: [0.0; 3],
+        }
+    }
 }
 
 impl CustomTransformation {
     /// Transforms a point given in pixels from the block centre; geometry and boxes share it.
     #[must_use]
     pub fn apply(&self, mut point: [f32; 3]) -> [f32; 3] {
-        for (value, scale) in point.iter_mut().zip(self.scale) {
-            *value *= scale;
+        for (axis, value) in point.iter_mut().enumerate() {
+            let pivot = self.scale_pivot[axis] * 16.0;
+            *value = (*value - pivot) * self.scale[axis] + pivot - self.rotation_pivot[axis] * 16.0;
         }
         for (axis, turns) in self.rotation.into_iter().enumerate() {
             for _ in 0..turns.rem_euclid(4) {
                 point = block_transform::rotation::rotate_quarter(point, axis);
             }
         }
-        for (value, offset) in point.iter_mut().zip(self.translation) {
-            *value += offset * 16.0;
+        for (axis, value) in point.iter_mut().enumerate() {
+            *value += (self.rotation_pivot[axis] + self.translation[axis]) * 16.0;
         }
         point
+    }
+
+    /// Whether an unscaled unit cube still fills the block afterwards.
+    #[must_use]
+    pub fn preserves_unit_cube(&self) -> bool {
+        let (low, high) = (self.apply([-8.0; 3]), self.apply([8.0; 3]));
+        self.scale == [1.0; 3]
+            && (0..3)
+                .all(|axis| low[axis].min(high[axis]) == -8.0 && low[axis].max(high[axis]) == 8.0)
     }
 }
 
@@ -837,6 +889,24 @@ fn visual_descriptions(
                 .collect(),
             _ => Box::default(),
         };
+    let geometry_uv_lock = match geometry_component.and_then(|geometry| geometry.field("uv_lock")) {
+        Some(Nbt::Byte(value)) if value != 0 => CustomUvLock::All,
+        Some(Nbt::List(bones)) => CustomUvLock::Bones(
+            bones
+                .iter()
+                .filter_map(Nbt::as_str)
+                .map(Arc::from)
+                .collect(),
+        ),
+        _ => CustomUvLock::None,
+    };
+    let geometry_name = |field: &str| {
+        geometry_component
+            .and_then(|geometry| geometry.field(field))
+            .and_then(Nbt::as_str)
+            .filter(|name| !name.is_empty())
+            .map(Arc::from)
+    };
     let materials = materials::instances(material_component);
     let transformation = transformation_component(components);
     let nibble = |key: &str, field: &str| {
@@ -861,6 +931,10 @@ fn visual_descriptions(
             geometry_component.and_then(|geometry| geometry.field("needsLegacyTopRotation")),
             Some(Nbt::Byte(value)) if value != 0
         ),
+        geometry_uv_lock,
+        geometry_culling: geometry_name("culling"),
+        geometry_culling_layer: geometry_name("culling_layer")
+            .filter(|layer: &Arc<str>| **layer != *"minecraft:culling_layer.undefined"),
         bone_visibility,
         materials,
         transformation,

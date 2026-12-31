@@ -210,7 +210,6 @@ pub use lang::{
     is_language_code,
 };
 pub use light_registry::{LightProperties, read_light_registry_for_protocol};
-pub use model::MODEL_QUAD_FLAG_CUBE_LIGHTING;
 pub use model::{
     ANIMATION_FLAG_BLEND, Animation, BLOCK_VISUAL_VARIANT_COVERED_GRASS,
     BLOCK_VISUAL_VARIANT_MATERIAL_MASK, BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF,
@@ -240,6 +239,11 @@ pub use model::{
     TextureRef, VisualKind, VisualSupport, bubble_column_quad_count, item_model_template,
     model_template_parts, model_template_span, scaffolding_is_supported,
     whole_sheet_model_template, world_aligned_uv,
+};
+pub use model::{
+    MODEL_QUAD_FLAG_CUBE_LIGHTING, MODEL_QUAD_FLAG_CULL_CONDITION_MASK,
+    MODEL_QUAD_FLAG_CULL_SAME_BLOCK, MODEL_QUAD_FLAG_CULL_SAME_LAYER,
+    MODEL_QUAD_FLAG_CULL_SAME_STATE, MODEL_QUAD_FLAG_IGNORE_OPAQUE,
 };
 pub use particle::{
     ACTOR_FLAME_TEXTURE, MAX_PARTICLE_CARRIER_BYTES, MAX_PARTICLE_EFFECT_BYTES,

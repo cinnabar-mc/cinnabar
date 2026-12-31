@@ -936,3 +936,10 @@ kind = "defect"
 paths = ["app/src/replay.rs", "crates/oreui/src/replays.rs"]
 summary = "Replays cannot be opened or exported on mobile or steered by touch, and no device is qualified."
 closes_when = "A phone opens, edits and exports a clip."
+
+[[gap]]
+id = "rendering-custom-geometry-comparison"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler", "crates/pack-compiler/src/block_geometry.rs", "crates/protocol/src/world/custom_blocks.rs"]
+summary = "Custom geometry pivots, bone inflation, UV locking and neighbor culling lack paired retail captures."
+closes_when = "Matching packs produce the same geometry, texture orientation and culled faces in both clients."

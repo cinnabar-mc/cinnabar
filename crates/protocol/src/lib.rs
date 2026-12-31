@@ -258,7 +258,7 @@ pub use world::{
     CustomBlockMining, CustomBlockPhysics, CustomBlockVisuals, CustomBlocks, CustomBox,
     CustomCollision, CustomHashedState, CustomMaterialInstance, CustomMiningItem,
     CustomMiningSpeed, CustomPermutation, CustomPhysicalComponents, CustomPlacement,
-    CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation,
+    CustomSelection, CustomStateAxis, CustomStateValue, CustomTransformation, CustomUvLock,
     CustomVisualComponents, DaylightCycleUpdateEvent, DimensionHeightDiagnostic, DimensionRange,
     END_DIMENSION_ID, GameRulesEvent, HeightmapDiagnostic, LEGACY_OVERWORLD_RANGE, LevelChunkEvent,
     LevelChunkMode, MAP_IMAGE_SIDE, MAX_BIOME_DEFINITIONS, MAX_BIOME_NAME_BYTES,

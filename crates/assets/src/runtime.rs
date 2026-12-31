@@ -142,6 +142,8 @@ pub struct RuntimeAssets {
     carrier_identity: Option<[u8; 32]>,
     visuals: Box<[BlockVisual]>,
     light_properties: Box<[LightProperties]>,
+    /// Block type and culling layer ids of the last visuals, which a session overlay added.
+    cull_groups: Box<[[u32; 2]]>,
     hashed: hashed_ids::HashedIds,
     materials: Box<[Material]>,
     model_templates: Box<[ModelTemplate]>,
@@ -190,6 +192,7 @@ impl RuntimeAssets {
         Self {
             visuals: vec![diagnostic_visual()].into_boxed_slice(),
             light_properties: vec![LightProperties::OPAQUE_DARK].into_boxed_slice(),
+            cull_groups: Box::new([]),
             hashed: hashed_ids::HashedIds::new(Box::new([])),
             materials: vec![Material {
                 texture: TextureRef::DIAGNOSTIC,
@@ -271,6 +274,7 @@ impl RuntimeAssets {
     pub fn has_same_geometry(&self, other: &Self) -> bool {
         self.visuals == other.visuals
             && self.hashed == other.hashed
+            && self.cull_groups == other.cull_groups
             && self.model_templates == other.model_templates
             && self.model_random_offsets == other.model_random_offsets
             && self.model_quads == other.model_quads
@@ -474,6 +478,32 @@ impl RuntimeAssets {
     pub const fn materials(&self) -> &[Material] {
         &self.materials
     }
+    /// Whether a quad's cull condition holds between its block's visual and the neighbour's.
+    #[must_use]
+    pub fn cull_condition_holds(
+        &self,
+        flags: u32,
+        own: Option<u32>,
+        neighbour: Option<u32>,
+    ) -> bool {
+        let condition = flags & crate::MODEL_QUAD_FLAG_CULL_CONDITION_MASK;
+        if condition == 0 {
+            return false;
+        }
+        let first = self.visuals.len() - self.cull_groups.len();
+        let group = |id: Option<u32>| self.cull_groups.get((id? as usize).checked_sub(first)?);
+        let (Some(own_group), Some(neighbour_group)) = (group(own), group(neighbour)) else {
+            return false;
+        };
+        match condition {
+            crate::MODEL_QUAD_FLAG_CULL_SAME_LAYER => {
+                own_group[1] != 0 && own_group[1] == neighbour_group[1]
+            }
+            crate::MODEL_QUAD_FLAG_CULL_SAME_BLOCK => own_group[0] == neighbour_group[0],
+            _ => own == neighbour,
+        }
+    }
+
     /// State-owned component for a template; ordinary carrier templates have no override.
     #[must_use]
     pub fn model_random_offset(

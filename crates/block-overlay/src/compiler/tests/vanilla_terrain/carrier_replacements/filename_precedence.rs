@@ -61,6 +61,7 @@ fn builder<'a>(
         texture_policy: policy,
         max_layers: layers,
         slots: Default::default(),
+        culling: Default::default(),
         materials: Default::default(),
         state_masks: Default::default(),
         legacy_faces: false,
