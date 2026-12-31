@@ -102,9 +102,9 @@ symlinks fail generation or compilation.
 | `assets/client/` | Client bundle only |
 | Other `assets/` paths | Both halves; use for block textures and item icons |
 
-`examples/mods/cosmic/assets/moon.png` and the terminal fixture's
-`examples/experiences/terminal-client/assets/terminal.png` are original sample art
-covered by this repository's license. Game assets are not included.
+`examples/mods/cosmic/assets/moon.png`, `examples/mods/theforest/assets/forest.png`
+and the terminal fixture's `examples/experiences/terminal-client/assets/terminal.png`
+are original sample art covered by this repository's license. Game assets are not included.
 
 ## Packaging and installation
 

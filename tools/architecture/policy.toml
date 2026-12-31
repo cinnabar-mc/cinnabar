@@ -116,6 +116,10 @@ path = "examples/mods/cosmic/assets/moon.png"
 ownership_record = "docs/modding/src/appendix/paired-projects.md"
 
 [[owned_artifacts]]
+path = "examples/mods/theforest/assets/forest.png"
+ownership_record = "docs/modding/src/appendix/paired-projects.md"
+
+[[owned_artifacts]]
 path = "examples/experiences/terminal-client/assets/terminal.png"
 ownership_record = "docs/modding/src/appendix/paired-projects.md"
 
@@ -652,6 +656,12 @@ forbidden_dependencies = ["protocol", "world"]
 [[crates]]
 name = "cosmic-mod"
 path = "examples/mods/cosmic"
+allowed_dependencies = ["experience-sdk"]
+forbidden_dependencies = ["protocol", "world"]
+
+[[crates]]
+name = "theforest-mod"
+path = "examples/mods/theforest"
 allowed_dependencies = ["experience-sdk"]
 forbidden_dependencies = ["protocol", "world"]
 
