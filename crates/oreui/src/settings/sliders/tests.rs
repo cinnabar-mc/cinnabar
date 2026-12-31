@@ -68,6 +68,7 @@ fn set(view: &mut MenuView, id: SettingId, value: i32) {
 fn every_slider_offers_a_readout_above_its_rail() {
     let mut view = MenuView::new(true, "Player".into());
     view.touch_available = true;
+    set(&mut view, SettingId::FullKeyboardGameplay, 1);
     let sliders = SETTINGS_OPTIONS
         .iter()
         .filter(|option| matches!(option.kind, SettingKind::Slider))
