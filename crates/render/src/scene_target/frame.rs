@@ -37,6 +37,11 @@ enum Output {
 }
 
 impl SceneTarget {
+    /// The actual image can lack the alternate view even when the adapter supports it.
+    pub(crate) fn supports_encoded_view(texture: &wgpu::Texture) -> bool {
+        encoded_format(texture).is_some()
+    }
+
     /// A deferred HUD draw must be able to reopen the same output as a single encoded image.
     pub(crate) fn encoded_output(
         target: &ViewTarget,

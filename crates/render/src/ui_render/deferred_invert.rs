@@ -48,6 +48,7 @@ pub(super) fn leading_invert<T: std::borrow::Borrow<UiRenderBatch>, L>(
     };
     let invert_batch = batches[invert].1.borrow();
     (plain(invert_batch)
+        && !invert_batch.linear_invert
         && !segments::invert_needs_depth(invert_batch)
         && batches[last.layered.clone()]
             .iter()

@@ -9,6 +9,29 @@ pub(super) struct UiPipeline {
     pub(super) bind_group_layout: BindGroupLayoutDescriptor,
 }
 
+/// Both views of the same resolved scene can be needed in one HUD.
+pub(super) struct HudInvertPipelines {
+    pub(super) encoded: CachedRenderPipelineId,
+    pub(super) linear: CachedRenderPipelineId,
+}
+
+impl UiPipeline {
+    /// Queue matching pipelines for the stored RGB channels and the normal scene view.
+    pub(super) fn hud_inverts(
+        &mut self,
+        cache: &PipelineCache,
+        format: TextureFormat,
+    ) -> Result<HudInvertPipelines, BevyError> {
+        let key = super::overlay::hud_invert_pipeline_key(format);
+        Ok(HudInvertPipelines {
+            encoded: self.variants.specialize(cache, key)?,
+            linear: self
+                .variants
+                .specialize(cache, UiPipelineKey { format, ..key })?,
+        })
+    }
+}
+
 impl FromWorld for UiPipeline {
     fn from_world(_world: &mut World) -> Self {
         let bind_group_layout = ui_bind_group_layout();
@@ -300,10 +323,9 @@ impl crate::pipeline_warmup::PrewarmPipelines for UiPipeline {
             attached_depth: false,
         };
         ids.push(self.variants.specialize(cache, hud)?);
-        ids.push(
-            self.variants
-                .specialize(cache, super::overlay::hud_invert_pipeline_key(view.format))?,
-        );
+        let invert = self.hud_inverts(cache, view.format)?;
+        ids.push(invert.encoded);
+        ids.push(invert.linear);
         for depth_test in [false, true] {
             for depth_write in [false, true] {
                 let model = UiPipelineKey {

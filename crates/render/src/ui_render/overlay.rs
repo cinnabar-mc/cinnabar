@@ -289,24 +289,20 @@ pub(super) fn queue_ui_overlay(
             complete = false;
             continue;
         };
-        let invert_pipeline_id = if needs_invert {
-            let Ok(id) = pipeline
-                .variants
-                .specialize(&pipeline_cache, hud_invert_pipeline_key(view.target_format))
-            else {
+        let inverts = if needs_invert {
+            let Ok(ids) = pipeline.hud_inverts(&pipeline_cache, view.target_format) else {
                 gpu.view_pipelines.remove(&view_entity);
                 complete = false;
                 continue;
             };
-            id
+            ids
         } else {
-            pipeline_id
+            pipeline::HudInvertPipelines {
+                encoded: pipeline_id,
+                linear: pipeline_id,
+            }
         };
-        cache_view_pipeline_pair(
-            &mut gpu.view_pipelines,
-            view_entity,
-            (pipeline_id, invert_pipeline_id),
-        );
+        cache_view_pipeline_pair(&mut gpu.view_pipelines, view_entity, (pipeline_id, inverts));
         match composite.view_pipelines(
             &pipeline_cache,
             view.target_format,
@@ -460,16 +456,16 @@ pub(super) fn queue_ui_overlay(
     queued.complete = complete;
 }
 
-pub(crate) fn retain_view_pipeline_entries(
-    entries: &mut BTreeMap<Entity, (CachedRenderPipelineId, CachedRenderPipelineId)>,
+pub(crate) fn retain_view_pipeline_entries<T>(
+    entries: &mut BTreeMap<Entity, T>,
     mut live: impl FnMut(Entity) -> bool,
 ) {
     entries.retain(|view, _| live(*view));
 }
-pub(crate) fn cache_view_pipeline_pair(
-    entries: &mut BTreeMap<Entity, (CachedRenderPipelineId, CachedRenderPipelineId)>,
+pub(crate) fn cache_view_pipeline_pair<T>(
+    entries: &mut BTreeMap<Entity, T>,
     view: Entity,
-    pair: (CachedRenderPipelineId, CachedRenderPipelineId),
+    pair: T,
 ) {
     if let Some(existing) = entries.get_mut(&view) {
         *existing = pair;
@@ -619,7 +615,9 @@ pub(crate) fn ui_overlay(
     let profile = world.get_resource::<super::profile::UiProfile>();
     // Leading inverts can draw in order on the acquired scene without an intermediate layer.
     let direct = scene.and_then(|scene| scene.hud_output(native.is_some()));
-    let postponed = if direct.is_some() {
+    let can_encode = direct.is_some()
+        || crate::scene_target::SceneTarget::supports_encoded_view(target.main_texture());
+    let postponed = if direct.is_some() || !can_encode {
         None
     } else {
         super::deferred_invert::plan(
@@ -633,7 +631,7 @@ pub(crate) fn ui_overlay(
                 layer,
                 gpu,
                 cache: pipeline_cache,
-                invert: *invert,
+                invert: invert.encoded,
                 publication: publication.as_deref(),
                 full_viewport: viewport.is_none(),
                 output_extent,
@@ -784,6 +782,11 @@ pub(crate) fn ui_overlay(
         frame_complete &= complete;
         frame_encoded |= nonempty;
         // Only draws with compatible colour and depth attachments can share the composite.
+        let encoded_rgb = can_encode
+            && view_target.main_texture_format().has_srgb_suffix()
+            && inverted.is_some_and(|(_, batch, _)| {
+                !batch.linear_invert && batch.isolated_depth_scope.is_none()
+            });
         let invert = match inverted {
             Some(inverted) => {
                 let batch = inverted.1;
@@ -795,7 +798,11 @@ pub(crate) fn ui_overlay(
                         .get(&(view_entity, batch.depth_test != 0, batch.depth_write != 0))
                         .map(|pair| pair.1)
                 } else {
-                    Some(*invert)
+                    Some(if encoded_rgb {
+                        invert.encoded
+                    } else {
+                        invert.linear
+                    })
                 };
                 match id
                     .filter(|_| !depth || model_depth.is_some())
@@ -819,8 +826,6 @@ pub(crate) fn ui_overlay(
         if composited || invert.is_some() {
             crate::scene_target::ensure_resolved(world, view_entity, context);
         }
-        let encoded_rgb = view_target.main_texture_format().has_srgb_suffix()
-            && inverted.is_some_and(|(_, batch, _)| batch.isolated_depth_scope.is_none());
         let shared = super::segments::invert_shares_composite(
             composited,
             encoded_rgb,

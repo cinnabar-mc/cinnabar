@@ -494,7 +494,7 @@ impl UiPresentationRuntime {
                     self.publication.last_input.as_ref(),
                     &mut self.publication.vertex_buffers,
                 ),
-                &self.images.textures,
+                &self.images,
                 &nodes,
                 frame,
                 (viewport, render_viewport),
@@ -537,9 +537,10 @@ impl UiPresentationRuntime {
                 dpi_scale.get(),
                 physical_size,
             );
-            let input = render_adapter::adapt_ui_draw_list_with_models(
+            let input = render_adapter::adapt_frame(
                 draw.draw_list(),
                 Arc::clone(&self.images.textures),
+                Some(self.images.solid_texture_page),
                 render_viewport,
                 models,
                 &mut self.publication.vertex_buffers,
@@ -602,9 +603,10 @@ impl UiPresentationRuntime {
                 dpi_scale: dpi,
                 safe_area,
             };
-            let input = render_adapter::adapt_ui_draw_list_with_models(
+            let input = render_adapter::adapt_frame(
                 last.draw.draw_list(),
                 Arc::clone(&previous.textures),
+                Some(self.images.solid_texture_page),
                 viewport,
                 Arc::clone(&previous.models),
                 &mut self.publication.vertex_buffers,
@@ -720,7 +722,7 @@ enum Redrawn {
 fn redraw_changed(
     last: Option<&mut BuiltFrame>,
     (previous, buffers): (Option<&UiRenderInput>, &mut render_model::UiVertexBuffers),
-    textures: &Arc<UiRenderTextureArray>,
+    images: &super::UiImages,
     nodes: &[UiNode],
     frame: ([u32; 2], f32, SafeArea),
     (viewport, render_viewport): (UiRect, UiRenderViewport),
@@ -752,11 +754,13 @@ fn redraw_changed(
         render_viewport.dpi_scale.get(),
         render_viewport.physical_size,
     );
+    let textures = &images.textures;
     let input = if update.rebuilt {
         Redrawn::Rebuilt(
-            render_adapter::adapt_ui_draw_list_with_models(
+            render_adapter::adapt_frame(
                 last.draw.draw_list(),
                 Arc::clone(textures),
+                Some(images.solid_texture_page),
                 render_viewport,
                 model_poses,
                 buffers,

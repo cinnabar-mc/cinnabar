@@ -57,6 +57,19 @@ pub fn adapt_ui_draw_list_with_models(
     models: Arc<[render_model::UiModelPose]>,
     buffers: &mut render_model::UiVertexBuffers,
 ) -> Result<UiRenderInput, UiRenderAdapterError> {
+    adapt_frame(draw_list, textures, None, viewport, models, buffers)
+}
+
+/// The presentation's solid page supplies text selection rectangles. Textured
+/// inverts such as crosshair art use the displayed colour channels.
+pub(super) fn adapt_frame(
+    draw_list: &UiDrawList,
+    textures: Arc<UiRenderTextureArray>,
+    solid_page: Option<u16>,
+    viewport: UiRenderViewport,
+    models: Arc<[render_model::UiModelPose]>,
+    buffers: &mut render_model::UiVertexBuffers,
+) -> Result<UiRenderInput, UiRenderAdapterError> {
     if draw_list.vertices.len() > UiLimits::MAX_UI_VERTICES {
         return Err(UiRenderAdapterError::VertexLimitExceeded);
     }
@@ -108,6 +121,9 @@ pub fn adapt_ui_draw_list_with_models(
                     ui::UiBlendMode::Backdrop => render_model::UI_BLEND_BACKDROP,
                     ui::UiBlendMode::Filter => render_model::UI_BLEND_FILTER,
                 },
+            )
+            .with_linear_invert(
+                batch.blend == ui::UiBlendMode::Invert && solid_page == Some(batch.texture_page),
             )
             .with_depth_test(batch.depth_test)
             .with_depth_write(batch.depth_write)

@@ -59,15 +59,16 @@ impl NativeUiTarget {
     fn new(
         device: &RenderDevice,
         extent: [u32; 2],
-        formats: (TextureFormat, TextureFormat, SurfaceColorSpace),
+        formats: (&ViewTarget, TextureFormat, SurfaceColorSpace),
         pipelines: (UpscalePipelines, CachedRenderPipelineId),
         blit: &BlitPipeline,
         cache: &PipelineCache,
     ) -> Option<Self> {
-        let (scene_format, output_format, display_color_space) = formats;
-        let encoded = scene_format
-            .has_srgb_suffix()
-            .then(|| scene_format.remove_srgb_suffix());
+        let (target, output_format, display_color_space) = formats;
+        let scene_format = target.main_texture_format();
+        let encoded = (scene_format.has_srgb_suffix()
+            && crate::scene_target::SceneTarget::supports_encoded_view(target.main_texture()))
+        .then(|| scene_format.remove_srgb_suffix());
         let bytes = u64::from(extent[0])
             * u64::from(extent[1])
             * u64::from(scene_format.block_copy_size(None)?);
@@ -509,7 +510,7 @@ pub(crate) fn prepare_native_ui_targets(
             NativeUiTarget::new(
                 &device,
                 extent,
-                (scene_format, output_format, display_color_space),
+                (target, output_format, display_color_space),
                 (seeds, present),
                 blit,
                 &cache,

@@ -263,7 +263,7 @@ pub(crate) struct UiGpu {
     index_count: usize,
     uploads: uploads::BufferUploads,
     view_pipelines:
-        std::collections::BTreeMap<Entity, (CachedRenderPipelineId, CachedRenderPipelineId)>,
+        std::collections::BTreeMap<Entity, (CachedRenderPipelineId, pipeline::HudInvertPipelines)>,
     /// Each view's UI-layer composite pipelines.
     composite_pipelines: std::collections::BTreeMap<Entity, composite::CompositePipelines>,
     pub(crate) world_view_pipelines: std::collections::BTreeMap<
