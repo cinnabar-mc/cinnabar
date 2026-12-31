@@ -82,6 +82,11 @@ pub(super) struct DebugOverlayState {
 }
 
 impl DebugOverlayState {
+    /// Keep diagnostic sampling and chord handling on full frames.
+    pub(super) fn active(&self) -> bool {
+        self.visible || self.show_chunk_borders || !self.chords.is_empty()
+    }
+
     /// Samples every frame without formatting or allocating.
     fn sample_frame(&mut self, delta: Duration) -> bool {
         if delta.is_zero() {

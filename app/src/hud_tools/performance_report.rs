@@ -32,7 +32,7 @@ const NOT_COPIED: &str = "Could not copy the performance report to the clipboard
 
 /// Set by the F3 chord; the settings button asks through the menu.
 #[derive(Resource, Default)]
-pub(super) struct ReportRequest(pub bool);
+pub(super) struct ReportRequest(pub bool, pub Option<Receiver<bool>>);
 
 impl session_scope::ProcessScoped for ReportRequest {}
 
@@ -72,15 +72,14 @@ fn answer_requests(
     mut request: ResMut<ReportRequest>,
     menu: Option<ResMut<MenuRuntime>>,
     mut commands: Commands,
-    mut pending: Local<Option<Receiver<bool>>>,
 ) {
-    if let Some(result) = pending.as_ref() {
+    if let Some(result) = request.1.as_ref() {
         let copied = match result.try_recv() {
             Ok(copied) => copied,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => false,
         };
-        *pending = None;
+        request.1 = None;
         commands.queue(move |world: &mut World| show_result(world, copied));
     }
     let pressed = menu.is_some_and(|mut menu| {
@@ -90,7 +89,7 @@ fn answer_requests(
     if pressed || request.0 {
         request.0 = false;
         let (send, receive) = crossbeam_channel::bounded(1);
-        *pending = Some(receive);
+        request.1 = Some(receive);
         commands.queue(move |world: &mut World| {
             let Some(mut writer) = world
                 .get_resource::<MenuClipboard>()
@@ -376,6 +375,11 @@ fn frame_map(recent: &RecentPerformance) -> FrameMap {
     FrameMap {
         main_non_tick: recent.main_non_tick.map(spread),
         main_tick: recent.main_tick.map(spread),
+        tick_stages: recent
+            .tick_stages
+            .iter()
+            .map(|(stage, mean)| (stage.name().to_owned(), *mean))
+            .collect(),
         between_updates: recent.between_updates.map(spread),
         lanes: FrameLane::ALL
             .into_iter()
@@ -900,6 +904,7 @@ mod tests {
         for expected in [
             "Render thread: 9.00 ms median | 9.00 ms p99",
             "Main (non-tick): none | Main (tick): 12.00 ms median / 12.00 ms p99 / 12.00 ms mean (1 frames)\n",
+            "Tick stages (mean per tick): main_update 10.000 ms, actor_preparation 6.000 ms",
             "Main stages (mean per frame)\n\
              - main_update 10.00 ms\n\
              \x20 - actor_preparation 6.00 ms\n\

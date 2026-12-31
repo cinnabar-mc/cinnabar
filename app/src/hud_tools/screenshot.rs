@@ -35,6 +35,11 @@ type CaptureConsumer = Box<dyn FnOnce(&ScreenshotCaptured) + Send + Sync>;
 pub(crate) struct FrameCapture(Vec<CaptureConsumer>);
 
 impl FrameCapture {
+    /// Whether a consumer is waiting for the next extraction.
+    pub(super) fn pending(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     /// Queues a consumer of this frame's shared readback.
     pub(crate) fn request(&mut self, consumer: impl FnOnce(&Image) + Send + Sync + 'static) {
         self.request_captured(move |captured| consumer(&captured.image));

@@ -1,0 +1,417 @@
+//! Desktop redraws between fixed ticks. Only full updates spend simulation time.
+use bevy::{
+    app::FastFrameHook,
+    math::DVec3,
+    prelude::*,
+    render::pipelined_rendering::{RenderAppChannels, run_fast_render_frame},
+    time::{TimeReceiver, TimeSystems, TimeUpdateStrategy},
+    window::{CursorOptions, PrimaryWindow},
+};
+use client_interaction::movement::LocalPhysicsController;
+use client_packs::resource_packs::PackApplication;
+use client_presentation::{
+    camera::{AutoFly, CameraSettingsAuthority, FlyCamera, ServerCameraView},
+    local_player::{
+        InteractionOriginSnapshot, LocalPlayerFrameCarrier, LocalPlayerFrameSample, LocalViewPose,
+    },
+};
+use client_runtime::network::NetworkHandle;
+use client_shell::{
+    menu::MenuRuntime,
+    ui_resources::{FrameInputOwner, UiPresentationResource, UiRuntimeResource},
+};
+use client_state::{CursorFocus, DrivenInput, PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
+use client_ui::ui_runtime::scene_stack::Scene;
+use render_scene::{
+    CameraPositionRemainder, ChunkRenderQueue, ChunkUploadAcknowledgements, FastReplayPatch,
+    PanoramaScene, RuntimeStage, RuntimeStageProfiler, shaderpack::ShaderPackStatus,
+};
+use session_world::{ClientWorld, FatalError};
+use std::time::{Duration, Instant};
+
+mod input;
+#[cfg(test)]
+mod tests;
+
+#[derive(Resource, Default)]
+struct Replay {
+    full: Option<Time<Real>>,
+    source: Option<Source>,
+    input: input::Pending,
+}
+
+impl session_scope::ProcessScoped for Replay {}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Source {
+    window: Entity,
+    camera: Entity,
+    size: UVec2,
+    session: u64,
+    dimension: i32,
+    sequence: u64,
+}
+
+/// Register on the native runner only, after the gameplay schedules are installed.
+pub(crate) fn install(app: &mut App) {
+    app.init_resource::<Replay>()
+        .insert_resource(FastFrameHook(try_fast_replay_frame))
+        .add_systems(First, restore_clock.before(TimeSystems))
+        .add_systems(Last, remember_full_frame);
+}
+
+/// TimePlugin must see the last simulation boundary even when winit skips the hook.
+fn restore_clock(world: &mut World) {
+    let full = world.resource_mut::<Replay>().full.take();
+    if let Some(full) = full {
+        let dt = world
+            .resource::<Time<Real>>()
+            .elapsed()
+            .saturating_sub(full.elapsed());
+        if world.contains_resource::<LocalPlayerFrameCarrier>() {
+            refresh_pick(world, dt);
+        }
+        *world.resource_mut::<Time<Real>>() = full;
+    }
+}
+
+/// Only the last drawn ray is consumed. Freeze it before ingress can edit the world or move actors.
+fn refresh_pick(world: &mut World, dt: Duration) {
+    world.resource_scope(|world, mut carrier: Mut<LocalPlayerFrameCarrier>| {
+        let Some(frame) = carrier.snapshot() else {
+            return;
+        };
+        let physics = world.resource::<LocalPhysicsController>();
+        let Some(eye) = physics.render_eye_position_after(dt) else {
+            return;
+        };
+        let Some(feet) = physics.render_feet_position_after(dt) else {
+            return;
+        };
+        let rotation = world.resource::<LocalViewPose>().rotation();
+        let eye = Vec3::from_array(eye);
+        let feet = Vec3::from_array(feet);
+        let sample = LocalPlayerFrameSample {
+            session_generation: frame.session_generation(),
+            actor_session_id: frame.actor_session_id(),
+            fifo_sequence: frame.fifo_sequence(),
+            physics_tick: frame.physics_tick(),
+            perspective: frame.perspective(),
+            world_collision_identity: frame.world_collision_identity().clone(),
+            pose: Transform::from_translation(eye).with_rotation(rotation),
+            eye,
+            feet,
+            rotation,
+        };
+        if carrier
+            .publish_picking(sample, |aim| physics.frame_aim_after(aim, dt))
+            .is_err()
+        {
+            world
+                .resource_mut::<InteractionOriginSnapshot>()
+                .invalidate();
+            return;
+        }
+        world
+            .resource_mut::<LocalViewPose>()
+            .set_subject_position(eye, feet);
+        world
+            .resource_mut::<InteractionOriginSnapshot>()
+            .publish_from_local_player_frame(&carrier);
+    });
+    if world.contains_resource::<crate::melee::MeleeTarget>() {
+        world.resource_scope(|world, mut target: Mut<crate::melee::MeleeTarget>| {
+            target.follow(world.resource::<InteractionOriginSnapshot>());
+        });
+    }
+    crate::ordered_interactions::run_cached(world, crate::block_use::retain_block_use_pick, ())
+        .expect("gameplay pick resources were available on the retained frame");
+}
+
+/// A connected controller can produce edges only when its polling system runs.
+fn desktop_camera(
+    windows: Query<Entity, With<PrimaryWindow>>,
+    cameras: Query<Entity, (With<FlyCamera>, With<Camera3d>)>,
+    gamepads: Query<(), With<Gamepad>>,
+    captures: Query<(), With<bevy::render::view::screenshot::Screenshot>>,
+) -> Option<(Entity, Entity)> {
+    if !gamepads.is_empty() || !captures.is_empty() {
+        return None;
+    }
+    Some((windows.single().ok()?, cameras.single().ok()?))
+}
+
+/// Cache entity identities only after the full schedule has published a gameplay frame.
+fn remember_full_frame(world: &mut World) {
+    // Bevy leaves this frame's sum in place until the next PreUpdate.
+    if let Some(mut motion) = world.get_resource_mut::<bevy::input::mouse::AccumulatedMouseMotion>()
+    {
+        motion.delta = Vec2::ZERO;
+    }
+    let source = crate::ordered_interactions::run_cached(world, desktop_camera, ())
+        .expect("desktop camera queries need no resources")
+        .and_then(|(window, camera)| source(world, window, camera));
+    let pending = input::Pending::baseline(world);
+    let mut replay = world.resource_mut::<Replay>();
+    replay.source = source;
+    replay.input = pending;
+}
+
+/// Verify the session and camera still match the retained render world.
+fn source(world: &World, window: Entity, camera: Entity) -> Option<Source> {
+    let client = world.get_resource::<ClientWorld>()?;
+    let session = client.session.as_ref()?;
+    let stream = client.stream()?;
+    let focus = world.get_resource::<ScreenFocus>()?;
+    let surface = world.get::<Window>(window)?;
+    if session.joining
+        || session.pending_surface_spawn.is_some()
+        || session.pending_digger_registry.is_some()
+        || client.dimension_transfer_active()
+        || client.connection.transfer_notice.is_some()
+        || focus.menu_visible
+        || focus.ui_focused
+        || focus.absorbs_input
+        || focus.draws_cursor
+        || focus.steals_mouse == Some(true)
+        || world.get_resource::<FrameInputOwner>()?.0 != Scene::Gameplay
+        || !surface.focused
+        || !surface.visible
+        || !crate::camera::mouse_input_active(
+            surface,
+            world.get::<CursorOptions>(window)?,
+            world.get_resource::<CursorFocus>(),
+            false,
+        )
+        || world.get::<GlobalTransform>(camera).is_none()
+        || world.get::<Transform>(camera).is_none()
+        || world.get::<CameraPositionRemainder>(camera).is_none()
+    {
+        return None;
+    }
+    Some(Source {
+        window,
+        camera,
+        size: surface.physical_size(),
+        session: stream.authority().actor_session_id(),
+        dimension: stream.current_dimension(),
+        sequence: stream.committed_sequence(),
+    })
+}
+
+/// Keep ingress, outstanding workers and GPU acknowledgements on their normal polling cadence.
+fn streaming(world: &World) -> bool {
+    let Some(network) = world.get_resource::<NetworkHandle<PackApplication>>() else {
+        return true;
+    };
+    let Some(stream) = world
+        .get_resource::<ClientWorld>()
+        .and_then(ClientWorld::stream)
+    else {
+        return true;
+    };
+    let stats = stream.stats();
+    network.pending_event_count() != 0
+        || network.pending_readiness_event_count() != 0
+        || stream.has_service_work()
+        || stats.awaiting_sub_chunk_responses != 0
+        || stats.pending_retry_requests != 0
+        || stream.pending_mesh_change_count() != 0
+        || stream.pending_request_work_count() != 0
+        || stream.unacknowledged_mesh_count() != 0
+        || world
+            .get_resource::<ChunkRenderQueue>()
+            .is_some_and(|queue| queue.retained_len() != 0)
+        || world
+            .get_resource::<ChunkUploadAcknowledgements>()
+            .is_some_and(|acks| !acks.is_empty())
+}
+
+/// Reject camera owners and screen transitions whose updates need the complete schedule.
+fn settled(world: &World) -> bool {
+    let Some(settings) = world.get_resource::<CameraSettingsAuthority>() else {
+        return false;
+    };
+    let Some(view) = world.get_resource::<LocalViewPose>() else {
+        return false;
+    };
+    settings.perspective() == semantic_input::PerspectiveMode::FirstPerson
+        && settings.view_aligned()
+        && settings.view_tilt().is_none()
+        && !settings.feel().cinematic_camera
+        && !settings.death_view()
+        && !settings.captures_look()
+        && settings.rig().is_none()
+        && settings.presented_view().is_none()
+        && !view.freelook_held()
+        && !world.contains_resource::<DrivenInput>()
+        && !world.contains_resource::<crate::modding::ModRuntime>()
+        && !world
+            .get_resource::<client_presentation::aim_assist::ServerAimAssist>()
+            .is_some_and(|aim| aim.settings().is_some())
+        && world
+            .get_resource::<AutoFly>()
+            .is_some_and(|fly| !fly.controls_acceptance_camera() && !fly.capture_pending())
+        && !world
+            .get_resource::<ServerCameraView>()
+            .is_some_and(ServerCameraView::is_active)
+        && world.get_resource::<PlayerRuntime>().is_some_and(|player| {
+            player.facts.player_game_mode() != Some(protocol::PlayerGameMode::Spectator)
+        })
+        && world
+            .resource::<ClientWorld>()
+            .stream()
+            .is_some_and(|stream| stream.authority().local_mount_unique_id().is_none())
+        && !world
+            .get_resource::<FatalError>()
+            .is_some_and(|error| error.0.is_some())
+        && !world
+            .get_resource::<PanoramaScene>()
+            .is_some_and(|scene| scene.view.is_some() || !scene.game_visible())
+        && matches!(
+            world.get_resource::<ShaderPackStatus>(),
+            None | Some(ShaderPackStatus::Idle)
+        )
+        && world
+            .get_resource::<MenuRuntime>()
+            .is_none_or(|menu| menu.content.mods.library.active.is_empty())
+        && !crate::hud_tools::pending(world)
+        && !crate::camera::warp_pending(world)
+        && world
+            .get_resource::<UiRuntimeResource>()
+            .is_some_and(|ui| !ui.local_sleeping())
+        && world
+            .get_resource::<SemanticInputSnapshot>()
+            .and_then(|input| input.snapshot())
+            .is_some_and(|input| {
+                !input.authority_released
+                    && input.input_mode == semantic_input::InputMode::KeyboardMouse
+            })
+        && !world
+            .get_resource::<client_state::ScreenInputConsumed>()
+            .is_some_and(|input| input.0)
+}
+
+/// Returns the eye only while the next simulation tick is still in the future.
+fn preview(physics: &LocalPhysicsController, dt: Duration) -> Option<(Vec3, DVec3, f32)> {
+    if !physics.is_active()
+        || physics.ticks_due(dt) != 0
+        || dt >= simulation_clock::MAX_FRAME_ELAPSED
+    {
+        return None;
+    }
+    Some((
+        Vec3::from_array(physics.render_eye_position_after(dt)?),
+        DVec3::from_array(physics.exact_render_eye_position_after(dt)?),
+        physics.partial_tick_after(dt),
+    ))
+}
+
+/// Offer only settled redraws to the render thread. Full updates retain their original clock.
+fn try_fast_replay_frame(world: &mut World) -> bool {
+    if !world.contains_resource::<RenderAppChannels>()
+        || !world
+            .get_resource::<LocalPlayerFrameCarrier>()
+            .is_some_and(|carrier| carrier.snapshot().is_some())
+        || !world.contains_resource::<client_interaction::movement::PhysicsCollisionRegistries>()
+    {
+        return false;
+    }
+    drive(
+        world,
+        Instant::now(),
+        |world, now| {
+            world
+                .get_resource::<UiPresentationResource>()
+                .is_some_and(|ui| ui.hud_settled_at(now))
+        },
+        handoff,
+    )
+}
+
+/// Use the same admission and clock path with a headless render sink in tests.
+fn drive(
+    world: &mut World,
+    now: Instant,
+    hud_ready: impl FnOnce(&World, u64) -> bool,
+    submit: impl FnOnce(&mut World, FastReplayPatch, &RuntimeStageProfiler) -> bool,
+) -> bool {
+    let started = Instant::now();
+    let Some(replay) = world.get_resource::<Replay>() else {
+        return false;
+    };
+    let Some(origin) = replay.source else {
+        return false;
+    };
+    let full = replay
+        .full
+        .unwrap_or_else(|| *world.resource::<Time<Real>>());
+    let Some(last) = full.last_update() else {
+        return false;
+    };
+    let dt = now.saturating_duration_since(last);
+    let Some((translation, eye, partial_tick)) = world
+        .get_resource::<LocalPhysicsController>()
+        .and_then(|physics| preview(physics, dt))
+    else {
+        return false;
+    };
+    let elapsed = full.elapsed() + dt;
+    if !matches!(
+        world.get_resource::<TimeUpdateStrategy>(),
+        Some(TimeUpdateStrategy::Automatic)
+    ) || source(world, origin.window, origin.camera) != Some(origin)
+        || !settled(world)
+        || streaming(world)
+        || !hud_ready(world, elapsed.as_millis() as u64)
+    {
+        return false;
+    }
+    let Some(motion) = replay.input.sample(world) else {
+        return false;
+    };
+    let profiler = world.resource::<RuntimeStageProfiler>().clone();
+    if !input::apply(world, motion) {
+        return false;
+    }
+    profiler.begin_frame_at(started, true, false);
+    profiler.trace_frame(true, false, elapsed.as_secs_f64());
+    // Match TimePlugin's single receive. Otherwise the bounded render clock fills on replay.
+    if let Some(receiver) = world.get_resource::<TimeReceiver>() {
+        let _ = receiver.0.try_recv();
+    }
+    world.resource_mut::<Replay>().full = Some(full);
+    world.resource_mut::<Time<Real>>().update_with_instant(now);
+    let rotation = world
+        .resource::<LocalViewPose>()
+        .camera_rotation(world.resource::<CameraSettingsAuthority>());
+    let remainder = CameraPositionRemainder::new(eye, translation);
+    let pose = Transform::from_translation(translation).with_rotation(rotation);
+    *world.get_mut::<Transform>(origin.camera).unwrap() = pose;
+    *world.get_mut::<GlobalTransform>(origin.camera).unwrap() = GlobalTransform::from(pose);
+    *world
+        .get_mut::<CameraPositionRemainder>(origin.camera)
+        .unwrap() = remainder;
+    let patch = FastReplayPatch {
+        camera_translation: translation,
+        camera_rotation: rotation,
+        camera_remainder: remainder.at(translation),
+        partial_tick,
+        frame_nanos: elapsed.as_nanos() as u64,
+    };
+    profiler.record(RuntimeStage::MainFrame, started, started.elapsed());
+    let _handoff = profiler.time(RuntimeStage::RenderHandoff);
+    submit(world, patch, &profiler)
+}
+
+/// Preserve the render recorder's identity without running its extraction system.
+fn handoff(world: &mut World, patch: FastReplayPatch, profiler: &RuntimeStageProfiler) -> bool {
+    run_fast_render_frame(world, |render_world| {
+        if let Some(mut copy) = render_world.get_resource_mut::<RuntimeStageProfiler>() {
+            copy.extract_frame_from(profiler);
+        } else {
+            render_world.insert_resource(profiler.for_frame());
+        }
+        render_world.insert_resource(patch);
+    })
+}

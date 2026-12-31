@@ -20,6 +20,8 @@ use client_presentation::{
 };
 use client_state::ClientFrameSet;
 use render_scene::ChunkRenderApplySet;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod fast_replay;
 pub(crate) mod interaction;
 pub(crate) mod non_tick;
 

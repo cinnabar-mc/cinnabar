@@ -749,6 +749,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         args.import_packs,
     );
     configure_client_production_frame_systems(&mut app);
+    crate::game_frame::fast_replay::install(&mut app);
     configure_client_runtime_frame_systems(&mut app);
     crate::replay::install(&mut app, replay_directory, world_assets);
     app.configure_sets(

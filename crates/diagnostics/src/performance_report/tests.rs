@@ -63,6 +63,7 @@ fn frame_map(frame: f64, main: f64) -> FrameMap {
     FrameMap {
         main_non_tick: spread(2_000, main),
         main_tick: spread(1_000, main * 2.0),
+        tick_stages: vec![("actor_preparation".into(), Duration::from_micros(851))],
         between_updates: spread(3_000, (frame - main).max(0.0)),
         lanes: vec![
             LaneStages {
@@ -239,6 +240,7 @@ fn the_frame_map_lists_each_lane_under_the_limiting_one() {
         MAIN-BOUND | main 18.00 ms | between updates 2.00 ms | render 5.00 ms | GPU 6.00 ms (medians)\n\
         Main (non-tick): 18.00 ms median / 36.00 ms p99 / 22.50 ms mean (2000 frames) | \
         Main (tick): 36.00 ms median / 72.00 ms p99 / 45.00 ms mean (1000 frames)\n\
+        Tick stages (mean per tick): actor_preparation 0.851 ms\n\
         Between updates (frame - main): 2.00 ms median / 4.00 ms p99 / 2.50 ms mean (3000 frames)\n\
         Main stages (mean per frame)\n\
         - main_update 3.00 ms\n\

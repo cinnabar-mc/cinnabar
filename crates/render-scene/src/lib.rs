@@ -11,6 +11,8 @@ pub mod device_memory;
 pub mod dropped_item;
 pub mod entity_shadow;
 pub mod far_terrain;
+mod fast_replay;
+pub use fast_replay::FastReplayPatch;
 pub mod formats;
 pub mod gpu_times;
 pub mod hand_rig;

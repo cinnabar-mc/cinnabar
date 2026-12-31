@@ -142,15 +142,17 @@ fn tick_frames_are_measured_apart_from_the_rest() {
     let start = Instant::now();
     let mut history = started(start);
     let mut now = start;
+    let mut totals = NO_STAGES;
     for frame in 0..10 {
         let tick = frame % 5 == 0;
+        totals[RuntimeStage::ActorPreparation as usize] += if tick { 500_000 } else { 900_000 };
         if tick {
             history.mark_simulation_tick();
         }
         let main = Duration::from_millis(if tick { 6 } else { 2 });
         history.record(RuntimeStage::MainFrame, main);
         now += Duration::from_millis(8);
-        history.begin_frame(now, true, &NO_STAGES, SlowFrameCounts::default(), None);
+        history.begin_frame(now, true, &totals, SlowFrameCounts::default(), None);
     }
     let recent = history.summary().unwrap();
     let times = |frames, millis| {
@@ -166,6 +168,10 @@ fn tick_frames_are_measured_apart_from_the_rest() {
     };
     assert_eq!(recent.main_non_tick, times(8, 2));
     assert_eq!(recent.main_tick, times(2, 6));
+    assert_eq!(
+        recent.tick_stages,
+        [(RuntimeStage::ActorPreparation, Duration::from_micros(500))]
+    );
     assert_eq!(
         recent.between_updates,
         Some(FrameTimes {

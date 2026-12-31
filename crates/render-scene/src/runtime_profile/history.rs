@@ -69,6 +69,8 @@ pub struct RecentPerformance {
     /// `main` split by whether the frame advanced the fixed-rate simulation.
     pub main_non_tick: Option<FrameTimes>,
     pub main_tick: Option<FrameTimes>,
+    /// Inclusive main-stage means over measured tick frames, slowest first.
+    pub tick_stages: Vec<(RuntimeStage, Duration)>,
     /// Each frame's interval less its main update.
     pub between_updates: Option<FrameTimes>,
     pub render: Option<Percentiles>,
@@ -238,6 +240,8 @@ fn frame_intervals(sorted: &[u32]) -> Option<FrameIntervals> {
 #[derive(Clone, Copy, Debug)]
 struct Totals {
     frames: u64,
+    tick_frames: u64,
+    tick_stages: [u64; STAGES],
     stages: [u64; STAGES],
     counts: SlowFrameCounts,
     hard_hitches: HardHitch,
@@ -302,6 +306,8 @@ impl Default for FrameHistory {
             context: FrameRateContext::Gameplay,
             focused: [Totals {
                 frames: 0,
+                tick_frames: 0,
+                tick_stages: [0; STAGES],
                 stages: [0; STAGES],
                 counts: SlowFrameCounts::default(),
                 hard_hitches: HardHitch::ZERO,
@@ -393,8 +399,14 @@ impl FrameHistory {
             }
             let focused = &mut self.focused[started.context as usize];
             focused.frames += 1;
+            let tick = started.tick && started.main.is_some();
+            focused.tick_frames += u64::from(tick);
             for (index, total) in focused.stages.iter_mut().enumerate() {
-                *total += stages[index].saturating_sub(started.stages[index]);
+                let delta = stages[index].saturating_sub(started.stages[index]);
+                *total += delta;
+                if tick {
+                    focused.tick_stages[index] += delta;
+                }
             }
             focused.counts.add(counts.since(started.counts));
             if let Some(hard_hitch) = hard_hitch {
@@ -530,6 +542,12 @@ impl FrameHistory {
             main: percentiles(&sorted(&self.main)),
             main_non_tick: main_split(false),
             main_tick: main_split(true),
+            tick_stages: slowest_stages(
+                &focused.tick_stages,
+                &base.tick_stages,
+                (focused.tick_frames - base.tick_frames).max(1),
+                |stage| stage.lane() == FrameLane::Main && stage != RuntimeStage::MainFrame,
+            ),
             between_updates,
             render: percentiles(&sorted(&self.render_thread)),
             gpu: percentiles(&sorted(&self.gpu)),

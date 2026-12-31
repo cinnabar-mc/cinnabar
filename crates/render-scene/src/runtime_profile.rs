@@ -196,6 +196,11 @@ impl RuntimeStageProfiler {
 
     /// Reports the preceding slow frame and starts a new attribution window.
     pub fn begin_frame(&self, focused: bool, occluded: bool) {
+        self.begin_frame_at(Instant::now(), focused, occluded);
+    }
+
+    /// Include speculative admission work only once the runner has accepted the redraw.
+    pub fn begin_frame_at(&self, started: Instant, focused: bool, occluded: bool) {
         crate::runtime_profile_uploads::finish_frame();
         let thread_cpu = self
             .state
@@ -208,7 +213,7 @@ impl RuntimeStageProfiler {
         allocations.plot();
         self.state.frame_id.fetch_add(1, Ordering::Relaxed);
         if let Some(slow) = &self.state.slow {
-            let (event, report) = slow.begin_frame(Instant::now(), focused, occluded);
+            let (event, report) = slow.begin_frame(started, focused, occluded);
             if let Some(event) = event
                 && let Some(trace) = &self.state.trace
             {

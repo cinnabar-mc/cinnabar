@@ -67,3 +67,19 @@ fn without_a_service_the_stream_stays_home_between_frames() {
     app.update();
     assert!(app.world().resource::<ClientWorld>().session.is_some());
 }
+
+#[test]
+fn replay_can_inspect_an_idle_session_between_full_updates() {
+    let mut app = serviced_app(Some(WorldServiceSlot {
+        service: WorldStreamService::spawn().unwrap(),
+    }));
+    app.insert_resource(bevy::app::FastFrameHook(|_| false));
+    app.update();
+    assert!(app.world().resource::<ClientWorld>().session.is_some());
+    assert!(
+        !app.world()
+            .resource::<WorldServiceSlot<WorldSession>>()
+            .service
+            .is_servicing()
+    );
+}
