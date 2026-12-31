@@ -159,12 +159,12 @@ fn locator_distance_dots_scale_with_native_extents() {
     });
     let near_color = [12, 200, 55, 255];
     let far_color = [200, 55, 12, 255];
-    let waypoint = |id, color, texture, size| LocatorEvent::Waypoint {
+    let waypoint = |id, color, texture, size, position| LocatorEvent::Waypoint {
         id: uuid::Uuid::from_u128(id),
         replace: true,
         update: Some(LocatorWaypointUpdate {
             visible: Some(true),
-            position: Some(([0.0, 0.0, 10.0], 0)),
+            position: Some((position, 0)),
             texture: Some(Arc::from(texture)),
             size: Some(size),
             color: Some(color),
@@ -180,8 +180,20 @@ fn locator_distance_dots_scale_with_native_extents() {
                 local_millis: 20,
                 server_tick: None,
                 event: protocol::UiEvent::Locator(vec![
-                    waypoint(1, near_color, "textures/ui/locator_bar_dot_1", [1.0, 1.0]),
-                    waypoint(2, far_color, "textures/ui/locator_bar_dot_3", [0.2, 0.2]),
+                    waypoint(
+                        1,
+                        near_color,
+                        "textures/ui/locator_bar_dot_1",
+                        [1.0, 1.0],
+                        [0.0, 0.0, 10.0],
+                    ),
+                    waypoint(
+                        2,
+                        far_color,
+                        "textures/ui/locator_bar_dot_3",
+                        [0.2, 0.2],
+                        [-3.0, 0.0, 10.0],
+                    ),
                 ]),
             },
         )
