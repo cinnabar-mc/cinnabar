@@ -3,6 +3,11 @@ use std::path::PathBuf;
 
 use crate::install_layout::InstallLayout;
 
+/// iOS has no in-app document picker and cannot run external dialog tools.
+pub const fn has_file_picker(platform: crate::graphics_backend::Platform) -> bool {
+    !matches!(platform, crate::graphics_backend::Platform::Ios)
+}
+
 pub const SECTION_INDEX: u8 = super::settings_sections::SettingSection::StorageManagement
     .definition()
     .index;

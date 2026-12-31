@@ -75,9 +75,10 @@ For frame drops, open **Settings > General** and scroll to **Advanced**. Tap **C
 
 The app's `Documents` folder appears in the Files app under **On My iPhone > Cinnabar**. Logs are
 in `data/logs`, settings and `servers.json` in `config`. Include the newest log when reporting a
-problem. The build includes the experimental Java shader-pack renderer: drop a pack's zip into
-`data/shaderpacks` and pick it in the Shaders tab. Packs render at the screen's native 3×
-resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles cost less.
+problem. To use the experimental Java shader-pack renderer, copy a pack's zip to
+`data/shaderpacks` in Files. Create the folder if needed, then open **Settings > Shaders** and
+select the pack. Packs render at the screen's native 3× resolution, so a heavy pack is GPU-bound
+on a phone. Its lower quality profiles cost less.
 
 ## Controls
 
@@ -107,5 +108,6 @@ code with the keyboard, then tap **Preview** and **Apply**.
 ## Not supported
 
 - Local worlds, mods and anything that needs JIT or a second process.
+- In-game file pickers, including resource pack imports in Global Resources.
 - The crash monitor and native crash dumps; Rust panics still write crash folders.
 - Clipboard access in text fields.

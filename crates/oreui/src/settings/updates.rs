@@ -14,9 +14,11 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     let group = SettingsGroup::Section(SettingSection::Updates);
     content.counted_heading("Updates", "", content.view.modified_in(group))?;
     app(content)?;
-    content.heading("Mods", "")?;
-    for option in SettingPanel::ModUpdates.options() {
-        content.option(option.id)?;
+    if content.view.settings_section_shown(SettingSection::Mods) {
+        content.heading("Mods", "")?;
+        for option in SettingPanel::ModUpdates.options() {
+            content.option(option.id)?;
+        }
     }
     Ok(())
 }
