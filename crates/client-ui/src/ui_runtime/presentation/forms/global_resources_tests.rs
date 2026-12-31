@@ -50,6 +50,7 @@ fn global_resources_screen_renders_actions_and_pack_settings() {
     let mut state = Snapshot {
         active: vec![pack.clone()],
         selection: vec![resource_pack::ActivePack {
+            settings: Default::default(),
             id: pack.id,
             subpack: "high".into(),
             revision: 0,

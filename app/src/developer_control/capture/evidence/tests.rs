@@ -251,6 +251,7 @@ fn a_pack_change_is_reported_when_applied_and_not_while_staged() {
         revision: 0,
     };
     let applied = resource_pack::ActivePack {
+        settings: Default::default(),
         id,
         subpack: String::new(),
         revision: 0,

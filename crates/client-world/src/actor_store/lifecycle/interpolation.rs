@@ -33,6 +33,14 @@ impl LocalHands {
 }
 
 impl ActorStore {
+    /// Replaces the level's pack values for subsequent animation ticks.
+    pub(crate) fn set_pack_settings(
+        &mut self,
+        settings: Option<std::sync::Arc<actor_animation::PackSettings>>,
+    ) {
+        self.view.pack_settings = settings;
+    }
+
     /// Whether the current server pack reads primary block tags from actor scripts.
     pub(crate) fn needs_actor_block_tags(&self) -> bool {
         self.animation.needs_block_tags()
@@ -288,6 +296,7 @@ impl ActorStore {
             let camera_rotation = self.view.camera_rotation;
             let camera_position = self.view.camera_position;
             let world_time = self.view.world_time;
+            let pack_settings = &self.view.pack_settings;
             let block_tags = self.animation.block_tags();
             let combat_visuals = self.view.combat_visuals;
             let property_registry = &self.facts.property_registry;
@@ -524,6 +533,7 @@ impl ActorStore {
                     air_block_network_id,
                     world_game_mode,
                     world_time,
+                    pack_settings: pack_settings.clone(),
                     block_tags: block_tags.clone(),
                     slot_items: is_local.then(|| std::sync::Arc::clone(&local_slot_items)),
                     armor: worn_armor(items, armor),

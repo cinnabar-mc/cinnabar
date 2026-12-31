@@ -73,7 +73,7 @@ impl GuiScaleDrag {
         self.editor_touch = None;
         menu.preferences.settings.slider_pointer = None;
         menu.preferences.settings_input.slider_drag = None;
-        menu.preferences.settings_input.shader_slider_drag = None;
+        menu.preferences.settings_input.pack_slider_drag = None;
     }
 
     /// Releases gestures and the held button when Back replaces the screen beneath the pointer.

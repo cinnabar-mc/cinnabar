@@ -741,7 +741,7 @@ pub fn drive_menu_input(
     {
         if native_settings {
             gui_scale_drag.pending_press = (menu.preferences.settings_input.slider_drag.is_none()
-                && menu.preferences.settings_input.shader_slider_drag.is_none())
+                && menu.preferences.settings_input.pack_slider_drag.is_none())
             .then_some(action);
             menu.nav.pressed = Some(action);
             if pointer_can_focus(action) {

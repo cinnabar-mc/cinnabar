@@ -2,6 +2,14 @@ use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration}
 use {super::*, render_api::PublicationAllowance};
 
 impl WorldStream {
+    /// Replaces the level's pack values for subsequent animation ticks.
+    pub fn set_pack_settings(
+        &mut self,
+        settings: Option<std::sync::Arc<actor_animation::PackSettings>>,
+    ) {
+        self.authority.set_pack_settings(settings);
+    }
+
     /// Supplies an immutable primary block view for the next actor evaluation.
     pub fn set_actor_block_tags(
         &mut self,

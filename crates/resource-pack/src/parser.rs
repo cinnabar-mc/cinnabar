@@ -1,7 +1,5 @@
-//! Bounded archive indexing and per-pack admission.
-//!
-//! Structural ZIP damage or a bad manifest drops one pack; odd entries inside an
-//! otherwise sound archive are skipped and counted instead.
+//! Archive admission drops packs with structural ZIP damage or a bad manifest.
+//! Odd entries inside sound archives are skipped and counted.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -414,6 +412,7 @@ fn admit_index(
         pack_id,
         version: identity.version_text().into(),
         cache_version: Box::default(),
+        settings: Arc::default(),
         sub_pack_name: sub_pack_name.into(),
         archive_bytes,
         declared_bytes: declared,
@@ -449,6 +448,7 @@ fn admit_index(
         .read_file(manifest_path)?
         .ok_or(AdmissionError::MissingManifest)?;
     let manifest = read_manifest_with_policy(&manifest_bytes, pack_id, &identity)?;
+    pack.settings = manifest.settings;
     pack.cache_version = identity.cache_version(&manifest_bytes)?.into();
     if matches!(identity, IdentityPolicy::Manifest(_)) {
         pack.version = pack.cache_version.clone();

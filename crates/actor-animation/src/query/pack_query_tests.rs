@@ -39,6 +39,39 @@ fn read_actor(
 }
 
 #[test]
+fn pack_settings_require_one_string_and_the_matching_setting_type() {
+    let mut context = ActorTickContext::default();
+    let slider = "query.get_pack_setting";
+    let toggle = "query.is_pack_setting_enabled";
+    let text = |key: &str| MolangValue::String(key.into());
+    for (speed, sway) in [(2.0, true), (3.5, false)] {
+        context.pack_settings = Some(Arc::new(PackSettings::from([
+            ("demo:speed".into(), PackSettingValue::Slider(speed)),
+            ("demo:sway".into(), PackSettingValue::Toggle(sway)),
+        ])));
+        assert_eq!(read(&context, slider, &[text("demo:speed")]), speed);
+        assert_eq!(
+            read(&context, toggle, &[text("demo:sway")]),
+            f32::from(sway)
+        );
+        for (query, key, wrong) in [
+            (slider, "demo:speed", "demo:sway"),
+            (toggle, "demo:sway", "demo:speed"),
+        ] {
+            for args in [
+                vec![],
+                vec![MolangValue::Number(1.0)],
+                vec![text(key), text(key)],
+                vec![text(wrong)],
+                vec![text("demo:missing")],
+            ] {
+                assert_eq!(read(&context, query, &args), 0.0);
+            }
+        }
+    }
+}
+
+#[test]
 fn camera_distance_ranges_clamp_reverse_and_jump_for_shared_endpoints() {
     let context = ActorTickContext {
         camera_position: [4.0, 6.0, 3.0],

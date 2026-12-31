@@ -35,6 +35,15 @@ const MAX_RUNTIME_POSE_WORK_PER_ACTOR_FRAME: usize =
     FRAME_PASSES_PER_ACTOR * MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK;
 const MAX_RUNTIME_BINDINGS_PER_RIG: usize = 4_096;
 
+/// A level's active resource pack values, shared across actor ticks.
+pub type PackSettings = BTreeMap<Box<str>, PackSettingValue>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PackSettingValue {
+    Slider(f32),
+    Toggle(bool),
+}
+
 /// Completed death ticks at which the Wither's overlay alpha reaches one.
 pub const WITHER_DEATH_TICKS: u16 = 200;
 

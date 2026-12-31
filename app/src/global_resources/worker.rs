@@ -457,6 +457,11 @@ fn act(
         }
         Action::Settings(index) => snapshot.settings = Some(index),
         Action::CloseSettings => snapshot.settings = None,
+        Action::Edit(index, row, change) => {
+            if let Some(setting) = snapshot.settings_for(index).get(row) {
+                library.edit_setting(index, setting, change);
+            }
+        }
         Action::Subpack(index) => {
             if let Some(pack) = snapshot
                 .settings

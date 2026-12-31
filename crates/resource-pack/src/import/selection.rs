@@ -99,6 +99,11 @@ pub fn merge_global_selection(
             continue;
         }
         ordered.push(crate::ActivePack {
+            settings: current
+                .iter()
+                .find(|old| old.id == entry.id)
+                .map(|old| old.settings.clone())
+                .unwrap_or_default(),
             id: entry.id,
             subpack: entry.subpack.clone(),
             revision: pack.revision,
@@ -125,6 +130,7 @@ mod tests {
     fn full_existing_selection_is_preserved_when_imported_additions_exceed_the_limit() {
         let current = (1..=MAX_PACKS)
             .map(|id| crate::ActivePack {
+                settings: Default::default(),
                 id: Uuid::from_u128(id as u128),
                 subpack: String::new(),
                 revision: 1,
@@ -182,6 +188,7 @@ mod tests {
             },
         ];
         let existing = vec![crate::ActivePack {
+            settings: Default::default(),
             id: old,
             subpack: String::new(),
             revision: 1,

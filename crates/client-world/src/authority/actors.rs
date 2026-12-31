@@ -2,6 +2,14 @@ use super::*;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
 impl WorldAuthority {
+    /// Replaces the level's pack values for subsequent animation ticks.
+    pub fn set_pack_settings(
+        &mut self,
+        settings: Option<std::sync::Arc<actor_animation::PackSettings>>,
+    ) {
+        self.actors.set_pack_settings(settings);
+    }
+
     /// Whether the current server pack reads primary block tags from actor scripts.
     pub fn needs_actor_block_tags(&self) -> bool {
         self.actors.needs_actor_block_tags()

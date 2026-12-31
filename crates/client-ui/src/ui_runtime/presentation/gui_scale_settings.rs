@@ -153,6 +153,40 @@ impl UiPresentationRuntime {
         )
     }
 
+    /// Maps a dragged resource pack slider to its nearest stop without enumerating the range.
+    pub fn pack_slider_drag_action(
+        &self,
+        pack: usize,
+        row: usize,
+        point: ui::UiPoint,
+    ) -> Option<launcher::menu::MenuAction> {
+        use launcher::{global_resources::Action, menu::MenuAction};
+        use resource_pack::{SettingControl, SettingEdit};
+        let snapshot = &self.menu.menu_view.as_ref()?.global_resources;
+        let SettingControl::Slider { min, max, step, .. } =
+            snapshot.settings_for(pack).get(row)?.control
+        else {
+            return None;
+        };
+        let edit = |input| MenuAction::GlobalResources(Action::Edit(pack, row, input));
+        let (_, track, _) = self
+            .projections
+            .oreui_slider_tracks
+            .iter()
+            .find(|(action, _, _)| *action == edit(SettingEdit::Step(0)))?;
+        if track.width() <= 0.0 || !point.x().is_finite() {
+            return None;
+        }
+        let fraction = ((point.x() - track.min().x()) / track.width()).clamp(0.0, 1.0);
+        let stops = (max - min) / step;
+        let nearest = if fraction == 1.0 {
+            stops.ceil()
+        } else {
+            (fraction * stops).round()
+        };
+        Some(edit(SettingEdit::Slide(nearest as u32)))
+    }
+
     /// A captured shader option follows its full track, clamping to the pack's choice range.
     pub fn shader_option_slider_drag_action(
         &self,

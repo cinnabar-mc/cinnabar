@@ -1,10 +1,12 @@
 //! Keyboard and gamepad focus: the actions each launcher screen cycles
 //! through, and moving or activating the focused one.
 
+use launcher::global_resources::Action as PackAction;
 use launcher::menu::server_list::{ServerGroup, ServerRow};
 use launcher::menu::settings_options::{SETTINGS_OPTIONS, SettingKind};
 use launcher::menu::settings_storage::has_file_picker;
 use launcher::menu::view::{SettingsFocusAxis, SettingsFocusLandmark, SettingsFocusTarget};
+use resource_pack::SettingEdit;
 use {
     super::*,
     launcher::menu::auth::AuthState,
@@ -23,7 +25,7 @@ pub(super) struct SettingsInput {
     pub(super) slider_drag: Option<u16>,
     /// The stop the mouse grabbed `slider_drag` on, until it reaches another one.
     pub(super) slider_rest: Option<MenuAction>,
-    pub(super) shader_slider_drag: Option<(u32, u16, u16)>,
+    pub(super) pack_slider_drag: Option<MenuAction>,
 }
 
 impl MenuRuntime {
@@ -243,6 +245,22 @@ impl MenuRuntime {
             return;
         }
         self.retain_settings_slider_selection();
+        if axis == SettingsFocusAxis::Horizontal
+            && self.nav.screen == MenuScreen::Settings
+            && self.nav.dialog.is_none()
+            && let Some(MenuAction::GlobalResources(PackAction::Edit(
+                pack,
+                row,
+                SettingEdit::Step(_),
+            ))) = self.focused_action()
+        {
+            self.activate_from_navigation(MenuAction::GlobalResources(PackAction::Edit(
+                pack,
+                row,
+                SettingEdit::Step(direction),
+            )));
+            return;
+        }
         if axis == SettingsFocusAxis::Horizontal && self.step_selected_gui_scale(direction) {
             return;
         }
@@ -873,6 +891,10 @@ pub(super) fn same_control(a: MenuAction, b: MenuAction) -> bool {
                     Some(SettingKind::Toggle | SettingKind::Slider)
                 )
         }
+        (
+            MenuAction::GlobalResources(PackAction::Edit(pack, row, _)),
+            MenuAction::GlobalResources(PackAction::Edit(other, at, _)),
+        ) => (pack, row) == (other, at),
         (MenuAction::SettingsFullscreen(_), MenuAction::SettingsFullscreen(_))
         | (MenuAction::SettingsScale(_), MenuAction::SettingsScale(_)) => true,
         (

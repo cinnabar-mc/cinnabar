@@ -4,13 +4,14 @@ use super::super::paint::{Bounds, Canvas};
 use super::super::theme::{self, BODY, CAPTION, EDGE, TEXT, TEXT_DIMMER};
 use super::super::transitions::resources::{Card, CardItem, Cards, Group, Resources};
 use super::super::widgets::{self, Variant};
-use super::{Content, picker};
+use super::{Content, controls, picker};
 use crate::images::{BASE_PACK_IMAGE, CHEVRON_DOWN_IMAGE, CHEVRON_UP_IMAGE, MISSING_PACK_IMAGE};
 use launcher::global_resources::{Action, Snapshot};
 use launcher::menu::{
     MenuAction, MenuView, settings_options::SettingsGroup, settings_sections::SettingSection,
     settings_storage::has_file_picker,
 };
+use resource_pack::{SettingControl, SettingEdit};
 use ui_engine::engine::screen::PaintError;
 
 #[cfg(test)]
@@ -578,6 +579,20 @@ fn pack_card(
         if !pack.description.is_empty() {
             caption(content, &pack.description)?;
         }
+        if active && let Some(selection) = snapshot.selection.get(index) {
+            for (row, setting) in snapshot.settings_for(index).iter().enumerate() {
+                let label = (content.translate)(&setting.text)
+                    .map_or_else(|| setting.text.clone(), |text| text.to_string());
+                pack_setting(
+                    content,
+                    &label,
+                    setting.resolved(selection),
+                    index,
+                    row,
+                    interactive && !snapshot.busy,
+                )?;
+            }
+        }
         if active && !pack.subpacks.is_empty() {
             let variant = snapshot
                 .selection
@@ -652,6 +667,90 @@ fn pack_card(
         }
         actions(content, &buttons)
     })
+}
+
+/// Paints one manifest row. A slider has one track regardless of the size of its range.
+fn pack_setting(
+    content: &mut Content<'_, '_>,
+    label: &str,
+    control: SettingControl,
+    pack: usize,
+    row: usize,
+    enabled: bool,
+) -> Result<(), PaintError> {
+    let [left, right] = content.inset();
+    let canvas = &mut content.canvas;
+    let top = content.y;
+    let edit = |change| command(Action::Edit(pack, row, change));
+    let width = right - left;
+    match control {
+        SettingControl::Label => {
+            content.y += canvas.text(
+                label,
+                [left, top],
+                width,
+                theme::SECTION_HEADER,
+                TEXT,
+                false,
+            )?;
+        }
+        SettingControl::Toggle { value } => {
+            let action = edit(SettingEdit::Toggle);
+            let height = canvas.text(
+                label,
+                [left, top + canvas.r(0.6)],
+                (width - canvas.r(7.2)).max(1.0),
+                BODY,
+                TEXT,
+                false,
+            )?;
+            content.y += (height + canvas.r(1.2)).max(canvas.r(3.2));
+            controls::toggle_control(
+                canvas,
+                content.view,
+                [
+                    right - canvas.r(6.0),
+                    (top + content.y) * 0.5 - canvas.r(1.6),
+                ],
+                value,
+                action,
+                enabled,
+            )?;
+            if enabled {
+                canvas.hit(action, [left, top, right, content.y])?;
+            }
+        }
+        SettingControl::Slider {
+            min, max, value, ..
+        } => {
+            content.y += canvas.text(
+                &format!("{label}  {value}"),
+                [left, top],
+                width,
+                BODY,
+                TEXT,
+                false,
+            )?;
+            let action = edit(SettingEdit::Step(0));
+            let bounds = [left, content.y, right, content.y + canvas.r(4.0)];
+            let fraction = if max > min {
+                (value - min) / (max - min)
+            } else {
+                0.0
+            };
+            let enabled = enabled && max > min;
+            let state = canvas.interaction(content.view, enabled.then_some(action));
+            let thumb = controls::slider_face(canvas, bounds, fraction, &[], state, enabled)?;
+            if enabled {
+                let [start, end] = controls::slider_travel(canvas, bounds);
+                canvas.slider_track(action, [start, bounds[1], end, bounds[3]], Some(thumb))?;
+                canvas.hit(action, bounds)?;
+            }
+            content.y = bounds[3];
+        }
+    }
+    content.y += canvas.r(0.8);
+    Ok(())
 }
 
 /// The empty-library panel: a title over a one-line explanation.

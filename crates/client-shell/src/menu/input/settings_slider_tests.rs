@@ -1,4 +1,5 @@
 mod favorite_star_tests;
+mod pack_settings_tests;
 mod typed_value_tests;
 
 use bevy::{
@@ -504,7 +505,7 @@ fn shader_slider_touch_drag_updates_steps_and_mouse_capture_rejects_new_screens(
     mouse(&mut app, window, end, None);
     let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
     assert!(menu.take_shader_option_actions().is_empty());
-    assert!(menu.preferences.settings_input.shader_slider_drag.is_none());
+    assert!(menu.preferences.settings_input.pack_slider_drag.is_none());
     assert_eq!(
         native_release_action(action(0), Some(action(3))),
         Some(action(3))

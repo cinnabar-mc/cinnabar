@@ -936,6 +936,7 @@ fn leaving_releases_all_decoded_outputs_but_keeps_the_archives() {
     ));
     application.prepare_actor_artwork(Some(&artwork), None);
     application.item_components = Some(Arc::default());
+    application.pack_settings = Some(Arc::default());
     application.extension_marker = Some(Arc::from([7u8]));
     application.aim_assist_textures = std::array::from_fn(|_| {
         Some(Arc::new(
@@ -952,6 +953,7 @@ fn leaving_releases_all_decoded_outputs_but_keeps_the_archives() {
         inputs: _,
         fancy_graphics: _,
         property_defaults: _,
+        pack_settings,
         extension_marker,
         server_lang,
         block_overlay,
@@ -968,6 +970,7 @@ fn leaving_releases_all_decoded_outputs_but_keeps_the_archives() {
     } = &application;
     let outputs = [
         released(extension_marker),
+        released(pack_settings),
         released(server_lang),
         released(block_overlay),
         released(item_icons),
@@ -1035,4 +1038,73 @@ fn required_stacks_suppress_globals_even_when_empty_or_reused() {
             assert_eq!(lookup("server"), has_server.then_some("kept"));
         }
     }
+}
+
+#[test]
+fn pack_settings_follow_the_active_stack_on_join_reload_and_removal() {
+    use actor_animation::PackSettingValue;
+    use resource_pack::{GlobalPackLibrary, SettingEdit};
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("motion");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("manifest.json"), r#"{
+        "format_version":3,
+        "header":{"uuid":"11111111-1111-4111-8111-111111111111","name":"Motion","version":"1.0.0"},
+        "modules":[{"type":"resources","version":"1.0.0","uuid":"22222222-2222-4222-8222-222222222222"}],
+        "settings":[{"type":"label","text":"Movement"},
+          {"type":"slider","name":"demo:speed","text":"Speed","min":1,"max":5,"step":0.5,"default":2},
+          {"type":"toggle","name":"demo:sway","text":"Sway","default":true}]
+    }"#).unwrap();
+    let mut library = GlobalPackLibrary::open(root.path(), [9, 0, 0]).unwrap();
+    let id = library.import(&folder).unwrap().imported[0].id;
+    library.activate(id).unwrap();
+    let globals = library.apply().unwrap();
+    let kept = CompiledStacks::new();
+    let server = crate::test_support::archive(123, &[]);
+    let start = join_over(
+        &kept,
+        &server,
+        JoinBases {
+            globals: Some(&globals),
+            ..Default::default()
+        },
+    );
+    let check = |app: &PackApplication, speed, sway| {
+        let values = app.pack_settings.as_ref().unwrap();
+        assert_eq!(values.len(), 2);
+        assert_eq!(values["demo:speed"], PackSettingValue::Slider(speed));
+        assert_eq!(values["demo:sway"], PackSettingValue::Toggle(sway));
+    };
+    check(&start, 2.0, true);
+    let settings = globals.packs()[0].settings();
+    library.edit_setting(0, &settings[1], SettingEdit::Step(1));
+    library.edit_setting(0, &settings[2], SettingEdit::Toggle);
+    let edited = library.apply().unwrap();
+    let updated = Arc::new(ValidatedPackStack::compose(&edited, &admitted(&server)).unwrap());
+    let reload = super::super::prepare_changed_application(
+        &kept,
+        updated,
+        start.inputs.clone(),
+        Some(&start),
+    );
+    check(&reload, 2.5, false);
+    check(
+        &join_over(
+            &kept,
+            &server,
+            JoinBases {
+                globals: Some(&edited),
+                ..Default::default()
+            },
+        ),
+        2.5,
+        false,
+    );
+    let removed = super::super::prepare_changed_application(
+        &kept,
+        admitted(&server),
+        start.inputs.clone(),
+        Some(&reload),
+    );
+    assert!(removed.pack_settings.is_none());
 }

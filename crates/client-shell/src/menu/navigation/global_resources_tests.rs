@@ -14,6 +14,7 @@ fn pending_menu() -> MenuRuntime {
     ));
     menu.content.global_resources = Arc::new(Snapshot {
         applied_selection: Some(vec![resource_pack::ActivePack {
+            settings: Default::default(),
             id: "11111111-1111-1111-1111-111111111111".parse().unwrap(),
             subpack: String::new(),
             revision: 0,

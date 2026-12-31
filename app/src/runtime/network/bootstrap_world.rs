@@ -137,6 +137,7 @@ pub(super) fn build(
                 .collect(),
         )
     }));
+    stream.set_pack_settings(packs.pack_settings.clone());
     stream.seed_property_defaults(&packs.property_defaults);
     if let (Some(mut scene), Some(art)) = (block_entity_scene, packs.block_entity_art.as_ref()) {
         scene.install_prepared_assets(art);

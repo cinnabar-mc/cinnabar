@@ -832,6 +832,7 @@ pub(crate) fn reload_resource_packs(
                 if let Some(tints) = biome_tints.as_mut() {
                     session_world::synchronize_biome_tints(stream, tints);
                 }
+                stream.set_pack_settings(packs.pack_settings.clone());
                 if entities_changed {
                     stream.set_pack_entities(packs.entities.as_ref().map(|pack| {
                         (

@@ -53,6 +53,7 @@ pub struct PackApplication {
     pub entity_artwork: Option<Arc<render_model::ActorArtworkPages>>,
     pub prepared_actor_artwork:
         Option<Arc<client_presentation::prepared_actor_artwork::PreparedActorArtwork>>,
+    pub pack_settings: Option<Arc<actor_animation::PackSettings>>,
     pub property_defaults: Vec<(Arc<str>, Vec<client_world::PropertyDefault>)>,
     pub server_ui: Option<Arc<ServerUiPack>>,
     /// Installed only once the session's Bootstrap is accepted.
@@ -81,6 +82,7 @@ impl Default for PackApplication {
             entity_artwork: None,
             prepared_actor_artwork: None,
             property_defaults: Vec::new(),
+            pack_settings: None,
             server_ui: None,
             server_sounds: None,
             aim_assist_textures: Default::default(),
@@ -542,11 +544,32 @@ pub fn compile_application(
         server_sounds,
         aim_assist_textures,
         server: PackAdmission::Validated(Arc::clone(&stack)),
+        pack_settings: animation_settings(&stack),
         admission: PackAdmission::Validated(stack),
         block_overlay,
         dependencies: Arc::new(dependencies),
         terrain_identity,
     })
+}
+
+/// Resolves level queries once on the pack worker. Higher layers replace lower names.
+fn animation_settings(
+    stack: &resource_pack::ValidatedPackStack,
+) -> Option<Arc<actor_animation::PackSettings>> {
+    use actor_animation::PackSettingValue;
+    use resource_pack::SettingControl;
+    let mut settings = actor_animation::PackSettings::new();
+    for pack in stack.packs() {
+        for row in pack.settings().iter() {
+            let value = match row.control {
+                SettingControl::Label => continue,
+                SettingControl::Slider { value, .. } => PackSettingValue::Slider(value),
+                SettingControl::Toggle { value } => PackSettingValue::Toggle(value),
+            };
+            settings.insert(row.name.as_str().into(), value);
+        }
+    }
+    (!settings.is_empty()).then(|| Arc::new(settings))
 }
 
 /// Identifies what decides how blocks look: the base pack and the block compiler's tracked reads.

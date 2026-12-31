@@ -42,7 +42,7 @@ impl GuiScaleDrag {
         presentation.drag_menu_scroll(None, false);
         menu.preferences.settings.slider_pointer = None;
         menu.preferences.settings_input.slider_drag = None;
-        menu.preferences.settings_input.shader_slider_drag = None;
+        menu.preferences.settings_input.pack_slider_drag = None;
         menu.nav.pressed = None;
         menu.nav.hovered = None;
         menu.nav.pointer_down = false;
