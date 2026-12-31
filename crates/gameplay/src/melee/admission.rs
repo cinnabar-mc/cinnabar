@@ -29,6 +29,15 @@ pub struct AttackEffects<Send, Duration, Request, Predict> {
     pub predict_break: Predict,
 }
 
+/// Keep the normal frame order. Only a full queue leaves a swing for the mining input.
+fn send_mining_swing(
+    send: &mut impl FnMut(Vec<protocol::Packet>) -> Result<(), BatchSendError>,
+    actor: u64,
+) -> Option<u64> {
+    let packet = protocol::swing_arm_packet(actor, protocol::SwingSource::Mine);
+    (send(vec![packet]) == Err(BatchSendError::Full)).then_some(actor)
+}
+
 /// Accepted press identity, action-facing tick and inventory requests no carrier accepted.
 #[derive(Debug, Default)]
 pub struct AttackAdmission {
@@ -169,11 +178,18 @@ fn admit(
                 }
                 runtime.queue.entries.pop_front();
             }
-            Work::Predicted { tick, payload } => {
+            Work::Predicted {
+                tick,
+                payload,
+                deferred_swing,
+            } => {
                 if movement.unsent_sample_at(tick).is_none()
                     || !payload.attach(movement, tick, &mut result.mining)
                 {
                     break;
+                }
+                if let Some(actor) = deferred_swing {
+                    movement.defer_mining_swing(tick, actor);
                 }
                 mining.carried_prediction(movement.completed_tick());
                 runtime.queue.entries.front_mut().unwrap().work = Work::Carrying { tick };
@@ -209,11 +225,12 @@ fn admit(
                     break;
                 }
                 mining.commit_press(machine, tick, movement.completed_tick(), &target, broken);
-                if swing && swings.try_swing(tick, (effects.swing_duration)(tick)) {
-                    let _ = (effects.send)(vec![protocol::swing_arm_packet(
-                        frame.local_runtime_id,
-                        protocol::SwingSource::Mine,
-                    )]);
+                if swing
+                    && swings.try_swing(tick, (effects.swing_duration)(tick))
+                    && let Some(actor) =
+                        send_mining_swing(&mut effects.send, frame.local_runtime_id)
+                {
+                    movement.defer_mining_swing(tick, actor);
                 }
                 broken.into_iter().for_each(&mut effects.predict_break);
                 runtime.queue.entries.front_mut().unwrap().work = Work::Carrying { tick };
@@ -226,14 +243,13 @@ fn admit(
                 if let Some((carrier, payload)) =
                     mining.predict_press(movement, target, frame.authority)
                 {
-                    if payload.swing
+                    let deferred_swing = if payload.swing
                         && swings.try_attack_swing(tick, (effects.swing_duration)(tick))
                     {
-                        let _ = (effects.send)(vec![protocol::swing_arm_packet(
-                            frame.local_runtime_id,
-                            protocol::SwingSource::Mine,
-                        )]);
-                    }
+                        send_mining_swing(&mut effects.send, frame.local_runtime_id)
+                    } else {
+                        None
+                    };
                     payload
                         .broken
                         .into_iter()
@@ -241,6 +257,7 @@ fn admit(
                     runtime.queue.entries.front_mut().unwrap().work = Work::Predicted {
                         tick: carrier,
                         payload: Box::new(payload),
+                        deferred_swing,
                     };
                 } else {
                     runtime.queue.entries.front_mut().unwrap().work = Work::Start {
@@ -313,21 +330,24 @@ fn admit(
     } else {
         DestroyInput::Released
     };
+    let mut deferred_swings = Vec::new();
     let admitted = mining.step_ticks(
         movement,
         input,
         frame.authority,
         |tick| {
-            if swings.try_swing(tick, (effects.swing_duration)(tick)) {
-                let _ = (effects.send)(vec![protocol::swing_arm_packet(
-                    frame.local_runtime_id,
-                    protocol::SwingSource::Mine,
-                )]);
+            if swings.try_swing(tick, (effects.swing_duration)(tick))
+                && let Some(actor) = send_mining_swing(&mut effects.send, frame.local_runtime_id)
+            {
+                deferred_swings.push((tick, actor));
             }
         },
         &mut effects.request_id,
         &mut effects.predict_break,
     );
+    for (tick, actor) in deferred_swings {
+        movement.defer_mining_swing(tick, actor);
+    }
     result.mining.extend(admitted);
     result
 }

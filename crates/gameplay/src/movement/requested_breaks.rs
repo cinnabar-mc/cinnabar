@@ -36,6 +36,7 @@ impl MovementTicker {
         let mining = sample
             .mining
             .get_or_insert_with(|| QueuedMiningInteraction {
+                deferred_swing: None,
                 creative_destroy: None,
                 requested_breaks: false,
                 requested_destroys: Vec::new(),
