@@ -508,6 +508,60 @@ fn resolver_substitutes_scores_translations_and_skips_selectors() {
 }
 
 #[test]
+fn marked_rawtext_translation_keys_localize_formatting_and_arguments() {
+    use std::sync::Arc;
+
+    let translate =
+        |key: &str| (key == "multiplayer.player.joined").then(|| Arc::from("%s joined the game"));
+    let resolver = protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    };
+    let document = parse_raw_text(
+        r#"{"rawtext":[{"translate":"§e%multiplayer.player.joined","with":{"rawtext":[{"text":"ThirteenALJ"}]}}]}"#,
+    )
+    .unwrap();
+    let resolved = document.resolve(&resolver);
+    assert_eq!(resolved.text, "§eThirteenALJ joined the game");
+    assert_eq!(resolved.unknown_translations, 0);
+
+    let unknown =
+        parse_raw_text(r#"{"rawtext":[{"translate":"§e%missing.player.joined"}]}"#).unwrap();
+    let resolved = unknown.resolve(&resolver);
+    assert_eq!(resolved.text, "§e%missing.player.joined");
+    assert_eq!(resolved.unknown_translations, 1);
+}
+
+#[test]
+fn marked_rawtext_translation_keys_stream_within_the_output_budget() {
+    use std::sync::Arc;
+
+    let document = parse_raw_text(&format!(
+        r#"{{"rawtext":[{{"translate":"{}"}}]}}"#,
+        "%k ".repeat(5_000)
+    ))
+    .unwrap();
+    let expanded: Arc<str> = "a".repeat(1024 * 1024).into();
+    let translate = |key: &str| (key == "k").then(|| Arc::clone(&expanded));
+    let resolver = protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    };
+    let (resolved, allocations) = test_alloc::measure(|| document.resolve(&resolver));
+    assert_eq!(resolved.text.len(), MAX_RAW_TEXT_OUTPUT_BYTES);
+    assert!(resolved.truncated);
+    assert_eq!(resolved.unknown_translations, 0);
+    assert!(
+        allocations.bytes <= MAX_RAW_TEXT_OUTPUT_BYTES * 8,
+        "{allocations:?}"
+    );
+}
+
+#[test]
 fn resolver_output_is_bounded_and_missing_scores_degrade_to_empty_counted_text() {
     use std::sync::Arc;
 

@@ -3,7 +3,7 @@
 //! and the local reader. Split from the runtime root to honor the
 //! production line budget.
 
-use std::{cell::Cell, sync::Arc};
+use std::sync::Arc;
 
 use super::UiRuntime;
 
@@ -149,34 +149,12 @@ impl UiRuntime {
         self.with_raw_text_resolver(|resolver| document.resolve(resolver))
     }
 
-    /// Resolves a rawtext translation key: exact keys first, then server-decorated
-    /// keys such as `§e%multiplayer.player.joined` through the active catalog.
-    fn raw_text_translation(&self, key: &str) -> Option<Arc<str>> {
-        if let Some(template) = self.translation(key) {
-            return Some(template);
-        }
-        if !key.contains('%') {
-            return None;
-        }
-        let resolved = Cell::new(false);
-        let translate = |token: &str| {
-            let value = self.translation(token);
-            resolved.set(resolved.get() || value.is_some());
-            value
-        };
-        let localized = json_ui::localize_text(key, &translate);
-        if !resolved.get() {
-            return None;
-        }
-        Some(Arc::from(localized.into_owned()))
-    }
-
     /// Lends the current authoritative identities and catalog to a text resolution pass.
     fn with_raw_text_resolver<T>(
         &self,
         resolve: impl FnOnce(&protocol::RawTextResolver<'_>) -> T,
     ) -> T {
-        let translate = |key: &str| -> Option<Arc<str>> { self.raw_text_translation(key) };
+        let translate = |key: &str| -> Option<Arc<str>> { self.translation(key) };
         let scoreboards = &self.session.scoreboards;
         let owner_names = &self.session.score_owner_names;
         let score = |owner: &str, objective: &str| {

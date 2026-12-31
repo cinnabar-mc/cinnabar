@@ -11,7 +11,12 @@ fn rawtext_translation_arguments_preserve_unmarked_and_unknown_keys() {
     runtime.set_lang_catalog(Arc::new(
         assets::RuntimeLangCatalog::decode(&bytes).unwrap(),
     ));
-    for argument in ["menu.play", "100% literal %menu.play", "%missing"] {
+    for argument in [
+        "menu.play",
+        "100% literal %menu.play",
+        "%missing",
+        "%%menu.play",
+    ] {
         let document = protocol::parse_raw_text(&format!(
             r#"{{"rawtext":[{{"translate":"wrap","with":["{argument}"]}}]}}"#
         ))

@@ -230,6 +230,7 @@ pub use session_transport::report_pack_application;
 pub use settings::request_chunk_radius_packet;
 pub use transfer::{MAX_TRANSFER_HOST_BYTES, ServerTransferEvent, ServerTransferRejection};
 pub use translation_parameter::localize_parameter_prefix;
+pub(crate) use translation_parameter::{localize_marked_text_chars, marked_text_resolves};
 pub use ui::{
     ALL_PLAYERS_MENTION, BlockCrackAction, BlockCrackEvent, BossAction, BossColor, BossEvent,
     BossOverlay, BossStyle, ChatAutocompleteAction, ChatAutocompleteCatalog,

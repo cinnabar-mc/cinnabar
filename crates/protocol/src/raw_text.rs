@@ -195,90 +195,94 @@ fn resolve_component(
             }
         }
         RawTextComponent::Translate { key, with } => {
-            match (resolver.translate)(key) {
-                Some(template) => {
-                    // Eager arguments and their formatted result spend the same allowance.
-                    let arguments: Vec<(String, bool)> = with
-                        .iter()
-                        .map(|argument| {
-                            let mut nested = ResolvedRawText::default();
-                            let mut sealed = resolve_component(
-                                argument,
-                                resolver,
-                                &mut nested,
-                                depth + 1,
-                                max_output_bytes,
-                                remaining,
-                            );
-                            let parameter_limit = max_output_bytes.min(*remaining);
-                            let clipped = Cell::new(false);
-                            let translate = |key: &str| {
-                                let value = (resolver.translate)(key);
-                                clipped.set(
-                                    value
-                                        .as_ref()
-                                        .is_some_and(|value| value.len() > parameter_limit),
-                                );
-                                value
-                            };
-                            if parameter_limit != 0
-                                && let Cow::Owned(localized) = crate::localize_parameter_prefix(
-                                    &nested.text,
-                                    &translate,
-                                    parameter_limit,
-                                )
-                            {
-                                *remaining -= localized.len();
-                                nested.text = localized;
-                                nested.truncated |= clipped.get();
-                                sealed |= clipped.get();
-                            }
-                            resolved.unknown_translations = resolved
-                                .unknown_translations
-                                .saturating_add(nested.unknown_translations);
-                            resolved.unresolved_scores = resolved
-                                .unresolved_scores
-                                .saturating_add(nested.unresolved_scores);
-                            resolved.skipped_selectors = resolved
-                                .skipped_selectors
-                                .saturating_add(nested.skipped_selectors);
-                            resolved.truncated |= nested.truncated;
-                            (nested.text, sealed)
-                        })
-                        .collect();
-                    let before = resolved.text.len();
-                    let prefix = TranslationPrefix {
-                        text: std::mem::take(&mut resolved.text),
-                        sealed: false,
-                        max_bytes: max_output_bytes
-                            .saturating_add(4)
-                            .min(before.saturating_add(*remaining)),
-                    };
-                    let mut formatted = format_translation_chars_into(
-                        template.chars(),
-                        |index| {
-                            arguments
-                                .get(index)
-                                .map(|(text, sealed)| (text.as_str(), *sealed))
-                        },
-                        prefix,
-                    );
-                    *remaining -= formatted.text.len() - before;
-                    let end = formatted
-                        .text
-                        .floor_char_boundary(max_output_bytes.min(formatted.text.len()));
-                    let omitted = end < formatted.text.len();
-                    formatted.text.truncate(end);
-                    resolved.text = formatted.text;
-                    resolved.truncated |= omitted || formatted.sealed;
-                    omitted || formatted.sealed
-                }
-                None => {
-                    // The vanilla client presents an unknown key verbatim.
-                    resolved.unknown_translations = resolved.unknown_translations.saturating_add(1);
-                    push_bounded(resolved, key, max_output_bytes, remaining)
-                }
+            let exact = (resolver.translate)(key);
+            let marked = exact.is_none()
+                && key.contains('%')
+                && crate::marked_text_resolves(key, resolver.translate);
+            if exact.is_none() && !marked {
+                // The vanilla client presents an unknown key verbatim.
+                resolved.unknown_translations = resolved.unknown_translations.saturating_add(1);
+                return push_bounded(resolved, key, max_output_bytes, remaining);
             }
+            // Eager arguments and their formatted result spend the same allowance.
+            let arguments: Vec<(String, bool)> = with
+                .iter()
+                .map(|argument| {
+                    let mut nested = ResolvedRawText::default();
+                    let mut sealed = resolve_component(
+                        argument,
+                        resolver,
+                        &mut nested,
+                        depth + 1,
+                        max_output_bytes,
+                        remaining,
+                    );
+                    let parameter_limit = max_output_bytes.min(*remaining);
+                    let clipped = Cell::new(false);
+                    let translate = |key: &str| {
+                        let value = (resolver.translate)(key);
+                        clipped.set(
+                            value
+                                .as_ref()
+                                .is_some_and(|value| value.len() > parameter_limit),
+                        );
+                        value
+                    };
+                    if parameter_limit != 0
+                        && let Cow::Owned(localized) = crate::localize_parameter_prefix(
+                            &nested.text,
+                            &translate,
+                            parameter_limit,
+                        )
+                    {
+                        *remaining -= localized.len();
+                        nested.text = localized;
+                        nested.truncated |= clipped.get();
+                        sealed |= clipped.get();
+                    }
+                    resolved.unknown_translations = resolved
+                        .unknown_translations
+                        .saturating_add(nested.unknown_translations);
+                    resolved.unresolved_scores = resolved
+                        .unresolved_scores
+                        .saturating_add(nested.unresolved_scores);
+                    resolved.skipped_selectors = resolved
+                        .skipped_selectors
+                        .saturating_add(nested.skipped_selectors);
+                    resolved.truncated |= nested.truncated;
+                    (nested.text, sealed)
+                })
+                .collect();
+            let before = resolved.text.len();
+            let prefix = TranslationPrefix {
+                text: std::mem::take(&mut resolved.text),
+                sealed: false,
+                max_bytes: max_output_bytes
+                    .saturating_add(4)
+                    .min(before.saturating_add(*remaining)),
+            };
+            let argument = |index: usize| {
+                arguments
+                    .get(index)
+                    .map(|(text, sealed)| (text.as_str(), *sealed))
+            };
+            let mut formatted = match exact.as_deref() {
+                Some(template) => format_translation_chars_into(template.chars(), argument, prefix),
+                None => format_translation_chars_into(
+                    crate::localize_marked_text_chars(key, resolver.translate),
+                    argument,
+                    prefix,
+                ),
+            };
+            *remaining -= formatted.text.len() - before;
+            let end = formatted
+                .text
+                .floor_char_boundary(max_output_bytes.min(formatted.text.len()));
+            let omitted = end < formatted.text.len();
+            formatted.text.truncate(end);
+            resolved.text = formatted.text;
+            resolved.truncated |= omitted || formatted.sealed;
+            omitted || formatted.sealed
         }
     }
 }
