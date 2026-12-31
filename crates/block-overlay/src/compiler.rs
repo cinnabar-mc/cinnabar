@@ -537,13 +537,7 @@ impl Builder<'_> {
         let shown = geometry
             .cubes
             .iter()
-            .filter(|cube| !hidden_bones.iter().any(|bone| **bone == *cube.bone))
-            .collect::<Vec<_>>();
-        // A geometry with no cubes draws nothing: pack-authored null markers
-        // pair cubeless geometry with a null texture to hide a state.
-        if shown.is_empty() {
-            return invisible_visual();
-        }
+            .filter(|cube| !hidden_bones.iter().any(|bone| **bone == *cube.bone));
         for cube in shown {
             for (mut face_quad, instance) in cube.quads() {
                 if components.geometry.as_deref() == Some(FULL_BLOCK_V1)
@@ -585,9 +579,12 @@ impl Builder<'_> {
                 }
             }
         }
-        let Some(material) = first_material.filter(|_| !quads.is_empty()) else {
-            return diagnostic_visual();
+        let Some(material) = first_material else {
+            return invisible_visual();
         };
+        if quads.is_empty() {
+            return diagnostic_visual();
+        }
         if failed {
             self.gaps.missing_textures += 1;
         }
@@ -837,7 +834,7 @@ fn diagnostic_visual() -> BlockVisual {
     BlockVisual::diagnostic(BlockFlags::empty(), ContributorRole::Primary)
 }
 
-/// A cubeless model or one whose bone visibility hides every cube draws nothing.
+/// A model without visible faces draws nothing.
 fn invisible_visual() -> BlockVisual {
     BlockVisual {
         kind: VisualKind::Invisible,
