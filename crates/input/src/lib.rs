@@ -110,6 +110,11 @@ pub mod touch {
             .filter(|id| MOD_BUTTONS.contains(id))
     }
 
+    /// Whether this HUD button changes the selected hotbar slot, which it does on release.
+    pub fn selects_slot(hit_id: u16) -> bool {
+        (HOTBAR_1..=HOTBAR_NEXT).contains(&hit_id)
+    }
+
     /// Whether dragging this control's finger past a deadzone also pans the camera.
     ///
     /// Excludes `JOYSTICK` (movement stick), `LOOK_SURFACE` (dedicated look surface),

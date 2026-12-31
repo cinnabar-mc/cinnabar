@@ -56,8 +56,8 @@ fn touch_app(mut presentation: UiPresentationRuntime) -> (App, Entity) {
     (app, window)
 }
 
-/// A pack's HUD button selects its slot and turns the camera when dragged only without
-/// `prevent_touch_input`, and a finger that starts in an area the pack keeps off the world neither
+/// A pack's HUD button selects its slot when the finger lifts over it, and turns the camera when
+/// dragged only without `prevent_touch_input`. Also, a finger that starts in an area the pack keeps off the world neither
 /// looks, attacks nor picks.
 #[test]
 fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
@@ -99,7 +99,15 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
         (Vec2::new(640., 715.), Action::Hotbar8, true),
     ] {
         touch(&mut app, window, TouchPhase::Started, button);
-        assert!(pressed(&app, slot), "{slot:?}");
+        assert!(!pressed(&app, slot), "{slot:?} on press");
+        app.update();
+        assert!(!pressed(&app, slot), "{slot:?} while held");
+        touch(&mut app, window, TouchPhase::Ended, button);
+        assert!(pressed(&app, slot), "{slot:?} on release");
+        app.update();
+        assert!(!pressed(&app, slot), "{slot:?} after the release");
+
+        touch(&mut app, window, TouchPhase::Started, button);
         let away = Vec2::new(400., 300.);
         // The first step passes the drag threshold and the second continues the drag.
         for position in [button - Vec2::new(60., 0.), away] {
@@ -108,7 +116,44 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
         }
         touch(&mut app, window, TouchPhase::Ended, away);
         assert_eq!(look(&app), [0.; 2], "{slot:?}");
+        assert!(!pressed(&app, slot), "{slot:?} released elsewhere");
+
+        touch(&mut app, window, TouchPhase::Started, button);
+        touch(&mut app, window, TouchPhase::Canceled, button);
+        assert!(!pressed(&app, slot), "{slot:?} cancelled");
     }
+
+    // One finger on each button: both select, each when its own finger lifts.
+    let (seven, eight) = (Vec2::new(640., 360.), Vec2::new(640., 715.));
+    let send = |app: &mut App, id, phase, position| {
+        app.world_mut().write_message(TouchInput {
+            window,
+            id,
+            phase,
+            position,
+            force: None,
+        });
+    };
+    send(&mut app, 1, TouchPhase::Started, seven);
+    send(&mut app, 2, TouchPhase::Started, eight);
+    app.update();
+    for (id, at, slot, other) in [
+        (1, seven, Action::Hotbar7, Action::Hotbar8),
+        (2, eight, Action::Hotbar8, Action::Hotbar7),
+    ] {
+        send(&mut app, id, TouchPhase::Ended, at);
+        app.update();
+        assert!(pressed(&app, slot) && !pressed(&app, other), "{slot:?}");
+    }
+
+    // A whole tap within one frame counts, also when the finger is already down again.
+    send(&mut app, 1, TouchPhase::Started, seven);
+    send(&mut app, 1, TouchPhase::Ended, seven);
+    send(&mut app, 1, TouchPhase::Started, eight);
+    app.update();
+    assert!(pressed(&app, Action::Hotbar7) && !pressed(&app, Action::Hotbar8));
+    touch(&mut app, window, TouchPhase::Ended, eight);
+    assert!(pressed(&app, Action::Hotbar8));
 
     for (phase, position) in [
         (TouchPhase::Started, Vec2::new(5., 5.)),

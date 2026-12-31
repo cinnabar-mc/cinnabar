@@ -362,10 +362,11 @@ impl TouchControlState {
 
     /// Frees a finger's id and returns its final sample. Action buttons only pulse for
     /// taps that ended before the first sample, never for a drag or an already routed hold.
+    /// Slot buttons act on release, so they always do.
     pub fn end(&mut self, contact_id: u64) -> Option<TouchContact> {
         let mut contact = self.remove(contact_id)?;
         let hit_id = contact.region?.hit_id;
-        if !contact.pulse_on_lift {
+        if !contact.pulse_on_lift && !touch::selects_slot(hit_id) {
             return None;
         }
         if let Some(index) = FOLLOWING_BUTTONS.iter().position(|id| *id == hit_id) {
@@ -379,7 +380,8 @@ impl TouchControlState {
     }
 
     /// Captured fingers as contacts; look motion is consumed once, stick deflection stays held.
-    /// A finger on a button that does not follow it only turns the camera.
+    /// A finger on a button that does not follow it, or that acts on release, only turns the
+    /// camera.
     pub fn sample(&mut self) -> Vec<TouchContact> {
         if self.contacts.iter().any(|held| {
             held.region
@@ -399,7 +401,7 @@ impl TouchControlState {
                         sample.hit_id == Some(*hit_id)
                             && follow != Follow::Finger(sample.contact_id)
                     });
-                if ignored {
+                if ignored || sample.hit_id.is_some_and(touch::selects_slot) {
                     if sample.delta == [0.0; 2] {
                         return None;
                     }
