@@ -424,20 +424,20 @@ impl Builder<'_> {
             return *visual;
         }
         let checkpoint = self.texture_checkpoint();
-        // Quarter turns keep a full cube; positive scale and translation move its faces. A
-        // reflecting or zero scale would turn model faces inside out, so it stays a cube.
-        let cube_transform = preserves_unit_cube(components)
-            || components
-                .transformation
-                .is_some_and(|transform| transform.scale.iter().any(|&axis| axis <= 0.0));
+        // Reflected or collapsed opaque cubes use the existing cube fallback, including
+        // when the pack names a geometry culling rule.
+        let cube_fallback = components
+            .transformation
+            .is_some_and(|transform| transform.scale.iter().any(|&axis| axis <= 0.0));
         let visual = match components.geometry.as_deref() {
             // Blending cubes take the model path: each face keeps its own render layer, and
             // blended faces stay drawn against identical neighbours.
             None | Some(FULL_BLOCK | FULL_BLOCK_V1)
                 if components.random_offset.is_none()
-                    && cube_transform
                     && !cube_blends(components)
-                    && !self.culling.applies_to_full_block(components) =>
+                    && (cube_fallback
+                        || (preserves_unit_cube(components)
+                            && !self.culling.applies_to_full_block(components))) =>
             {
                 self.cube(components)
             }

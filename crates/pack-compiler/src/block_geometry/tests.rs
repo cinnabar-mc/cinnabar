@@ -6,7 +6,7 @@ use super::{Cube, FaceQuad, Geometry, parse_bones, parse_cube};
 fn culling_keeps_the_authored_index_after_a_rejected_cube() {
     let bones = json!([{"name": "block", "cubes": [
         {"origin": [0, 0, 0]},
-        {"origin": [-4, 0, -4], "size": [8, 8, 8]}
+        {"origin": [-4, 0, -4], "size": [8, 8, 8], "uv": [0, 0]}
     ]}]);
     let geometry = parse_bones(&bones, [16.0; 2]);
     assert_eq!(geometry.skipped_cubes, 1);

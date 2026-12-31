@@ -520,7 +520,9 @@ impl RuntimeAssets {
                         !crate::model::unit_cube_quad_geometry_is_valid(
                             face,
                             quad.positions,
-                            quad.flags & !crate::model::MODEL_QUAD_OVERLAY_FLAGS_MASK,
+                            quad.flags
+                                & !(crate::model::MODEL_QUAD_OVERLAY_FLAGS_MASK
+                                    | crate::model::MODEL_QUAD_FLAG_CULL_FACE_MASK),
                         )
                     })
             {
