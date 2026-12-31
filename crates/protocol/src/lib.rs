@@ -172,8 +172,8 @@ pub use inventory::{
 pub use item::{
     ActorActionEvent, ActorActionKind, ActorHandedness, ArmorEquipmentEvent, ContainedItem,
     ContainedItems, CustomArmorTrim, DiggerBlock, DiggerSpeed, DiggerStates, EquipmentEvent,
-    FireworkExplosion, FoodProperties, HOTBAR_SLOT_COUNT, ItemActorEvent, ItemAnvilData,
-    ItemAttackCooldown, ItemAttackTiming, ItemBlockList, ItemBook, ItemComponents,
+    ExtraItemComponents, FireworkExplosion, FoodProperties, HOTBAR_SLOT_COUNT, ItemActorEvent,
+    ItemAnvilData, ItemAttackCooldown, ItemAttackTiming, ItemBlockList, ItemBook, ItemComponents,
     ItemCooldownEvent, ItemDigger, ItemDisplay, ItemFireworks, ItemLore, ItemNbtEdit,
     ItemPacketError, ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion, ItemSeed,
     ItemShooter, ItemStackFacts, ItemStackFactsCache, ItemUseCooldown, KineticWeaponTiming,

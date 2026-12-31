@@ -153,8 +153,7 @@ pub fn turn(quarters: i32) -> CustomVisualComponents {
     CustomVisualComponents {
         transformation: Some(CustomTransformation {
             rotation: [0, quarters, 0],
-            scale: [1.0; 3],
-            translation: [0.0; 3],
+            ..Default::default()
         }),
         ..CustomVisualComponents::default()
     }

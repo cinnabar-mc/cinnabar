@@ -1,4 +1,8 @@
-use std::{collections::HashSet, str};
+use std::{
+    collections::{HashMap, HashSet},
+    str,
+    sync::LazyLock,
+};
 
 use crate::AssetError;
 
@@ -28,6 +32,21 @@ use schema::{
     PREVIOUS_RECORD_HEADER_BYTES, PREVIOUS_REGISTRY_MAGIC, RECORD_HEADER_BYTES, REGISTRY_MAGIC,
     RecordHeader, read_collision_box, read_record_header, read_registry_metadata,
 };
+
+impl RegistryRecord {
+    /// Returns the server's sort name without granting reserved states a gameplay identity.
+    /// For reserved blocks only the first state of each run carries a sort boundary.
+    pub fn palette_sort_name(&self) -> Option<&str> {
+        if self.name.as_ref() != facts::block::RESERVED_BLOCK_NAME {
+            return Some(&self.name);
+        }
+        static RUNS: LazyLock<HashMap<u32, &str>> = LazyLock::new(|| {
+            serde_json::from_str(include_str!("../data/reserved-block-runs-v2259.json"))
+                .expect("valid generated reserved block runs")
+        });
+        RUNS.get(&self.network_hash).copied()
+    }
+}
 
 impl BlockFlags {
     #[must_use]

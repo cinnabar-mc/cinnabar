@@ -53,6 +53,34 @@ fn custom_blocks_predict_locally_in_both_palette_modes() {
 }
 
 #[test]
+fn held_custom_cube_before_a_reserved_block_places_as_itself() {
+    use super::super::palette_path::TOPAZ;
+
+    let mode = NetworkIdMode::Sequential;
+    let mut registry = fixtures().1.clone();
+    let blocks = CustomBlocks::from_definitions([(TOPAZ, [10, 0, 0].as_slice())]);
+    let (custom, remap) = registry.begin_session_custom_blocks(&blocks).unwrap();
+    let daisy = record("minecraft:oxeye_daisy", &[]).sequential_id;
+    let wire = remap.to_wire(daisy) + 1;
+    let held = remap.to_internal(wire);
+    let prediction = custom_predict(
+        &registry,
+        held,
+        mode,
+        &store(mode),
+        &context(&surroundings()),
+    );
+    assert_eq!(
+        prediction.map(|p| (p.position, p.block)),
+        Some(([8, 9, 8], custom.start)),
+        "held block resolved to {:?}",
+        registry.block_identifier(mode, held)
+    );
+    assert_eq!(remap.to_wire(held), wire);
+    assert_eq!(remap.to_internal(wire + 1), daisy + 1);
+}
+
+#[test]
 fn custom_mining_uncertainty_does_not_reject_known_placement_bounds() {
     for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
         for prepared in [false, true] {

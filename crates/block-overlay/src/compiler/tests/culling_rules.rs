@@ -138,9 +138,8 @@ fn ruled_full_blocks_keep_the_nonpositive_scale_fallback() {
                         geometry_culling: Some("test:block_faces".into()),
                         materials: materials("lucky"),
                         transformation: Some(CustomTransformation {
-                            rotation: [0; 3],
                             scale,
-                            translation: [0.0; 3],
+                            ..Default::default()
                         }),
                         ..Default::default()
                     },

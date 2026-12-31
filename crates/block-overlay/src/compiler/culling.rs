@@ -18,10 +18,9 @@ use resource_pack::LayeredPackView;
 use serde_json::Value;
 
 use super::{
-    MODEL_FACE_FLAGS,
     geometry::{Cube, FACE_NAMES},
     geometry_inputs::visit_documents,
-    preserves_unit_cube, rotate_face,
+    quads::{MODEL_FACE_FLAGS, preserves_unit_cube, rotate_face},
 };
 
 /// A later whole-bone rule replaces all earlier face overrides on that bone.

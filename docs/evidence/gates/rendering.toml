@@ -189,6 +189,13 @@ summary = "Hardware lightmap filtering lacks matched retail captures and target 
 closes_when = "Paired day, night and torchlight views confirm the filtered colours and record opaque terrain and actor GPU times on each backend."
 
 [[gap]]
+id = "rendering-custom-geometry-transforms"
+kind = "unverified"
+paths = ["crates/block-overlay/src/compiler", "crates/pack-compiler/src/block_geometry.rs", "crates/protocol/src/world/custom_blocks.rs"]
+summary = "Custom geometry pivots, inherited inflation and mirroring lack paired retail captures."
+closes_when = "Matching packs produce the same rendered bounds and texture orientation in both clients."
+
+[[gap]]
 id = "rendering-lighting-transfer"
 kind = "provisional"
 gate = "P2.7-ATMOSPHERE"

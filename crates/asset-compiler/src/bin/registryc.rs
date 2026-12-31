@@ -346,6 +346,7 @@ fn all(args: &Args, facts: &registry_policy::Facts) -> Result<()> {
             &PathBuf::from(registry_policy::identities::GENERATED_PATH),
             &PathBuf::from(registry_policy::presentation::GENERATED_PATH),
             &PathBuf::from("crates/assets/data/facts-expansion-v2259.tsv"),
+            &PathBuf::from("crates/assets/data/reserved-block-runs-v2259.json"),
             &PathBuf::from(assets::facts::BLOCK_PLACEMENT_SOURCE_PATH),
             &PathBuf::from("crates/assets/data/vocabulary-v2259.txt"),
             &item_path,

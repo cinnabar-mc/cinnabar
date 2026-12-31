@@ -12,6 +12,8 @@ use world::{ChunkKey, DecodedLevelChunk, SubChunkKey};
 use super::{BREG_V2259, active_content_registry_protocol, bind};
 
 const CUSTOM: &str = "test:palette";
+// This name sorts between oxeye daisy and the reserved camera state.
+pub(super) const TOPAZ: &str = "xm:topaz_block";
 const COLOURS: [[u8; 4]; 5] = [
     [255, 0, 255, 255],
     [166, 112, 62, 255],
@@ -22,16 +24,21 @@ const COLOURS: [[u8; 4]; 5] = [
 
 #[test]
 fn sequential_palette_decode_to_render_and_pick() {
-    palette_path(false);
+    palette_path(false, CUSTOM);
+}
+
+#[test]
+fn sequential_palette_renders_and_picks_custom_states_before_a_reserved_block() {
+    palette_path(false, TOPAZ);
 }
 
 #[test]
 fn hashed_palette_decode_to_render_and_pick() {
-    palette_path(true);
+    palette_path(true, CUSTOM);
 }
 
 /// Exercises full and omitted-definition palettes through the same session consumers.
-fn palette_path(hashed: bool) {
+fn palette_path(hashed: bool, custom: &str) {
     let version = active_content_registry_protocol();
     let records = assets::read_registry_for_protocol(BREG_V2259, version).unwrap();
     let mut registries = bind(
@@ -56,7 +63,7 @@ fn palette_path(hashed: bool) {
     let custom_nbt = two_state_definition();
     let empty_nbt = [10, 0, 0];
     for supply_vanilla in [true, false] {
-        let mut definitions = vec![("", empty_nbt.as_slice()), (CUSTOM, custom_nbt.as_slice())];
+        let mut definitions = vec![("", empty_nbt.as_slice()), (custom, custom_nbt.as_slice())];
         if supply_vanilla {
             for block in assets::server_defined_blocks() {
                 definitions.push(("", &empty_nbt));
@@ -97,11 +104,14 @@ fn palette_path(hashed: bool) {
             .filter(|r| supply_vanilla || !server_defined(r.sequential_id))
             .map(|r| (&*r.name, r.sequential_id, r.network_hash))
             .collect();
-        // Reserved carrier slots retain their positions; only named runs determine insertions.
-        let custom_key = (protocol::block_name_sort_key(CUSTOM), CUSTOM);
+        // The server sorts the camera by its original name even though the carrier hides it.
+        let camera = "minecraft:camera";
+        let camera_hash = protocol::block_state_network_hash(camera, []);
+        let custom_key = (protocol::block_name_sort_key(custom), custom);
         let insertion = palette
             .iter()
-            .position(|&(name, _, _)| {
+            .position(|&(name, _, hash)| {
+                let name = if hash == camera_hash { camera } else { name };
                 name != assets::facts::block::RESERVED_BLOCK_NAME
                     && (protocol::block_name_sort_key(name), name) > custom_key
             })
@@ -111,7 +121,7 @@ fn palette_path(hashed: bool) {
             custom_hashes
                 .iter()
                 .enumerate()
-                .map(|(index, state)| (CUSTOM, first_custom + index as u32, state.hash)),
+                .map(|(index, state)| (custom, first_custom + index as u32, state.hash)),
         );
         let wire_id = |internal| {
             let index = palette
@@ -132,8 +142,8 @@ fn palette_path(hashed: bool) {
         let cells = [
             ([4, 4, 4], plank.sequential_id, &*plank.name, COLOURS[1]),
             ([5, 4, 4], stone.sequential_id, &*stone.name, COLOURS[2]),
-            ([6, 4, 4], first_custom, CUSTOM, COLOURS[3]),
-            ([7, 4, 4], first_custom + 1, CUSTOM, COLOURS[4]),
+            ([6, 4, 4], first_custom, custom, COLOURS[3]),
+            ([7, 4, 4], first_custom + 1, custom, COLOURS[4]),
         ];
         let wire_palette: Vec<_> = std::iter::once(wire_id(air.sequential_id))
             .chain(cells.iter().map(|&(_, id, _, _)| wire_id(id)))
