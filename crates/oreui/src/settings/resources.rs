@@ -734,7 +734,8 @@ fn pack_setting(
             let action = edit(SettingEdit::Step(0));
             let bounds = [left, content.y, right, content.y + canvas.r(4.0)];
             let fraction = if max > min {
-                (value - min) / (max - min)
+                let min = f64::from(min);
+                ((f64::from(value) - min) / (f64::from(max) - min)) as f32
             } else {
                 0.0
             };

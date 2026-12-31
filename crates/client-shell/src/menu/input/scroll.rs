@@ -27,7 +27,9 @@ pub(super) fn drive(
             let position = touch.position();
             if let Ok(point) = UiPoint::new(position.x, position.y)
                 && presentation.settings_slider_thumb_hit_test(point).is_none()
-                && !shader_slider_at(presentation, point)
+                && !presentation.hit_test_menu(point).is_some_and(|action| {
+                    super::touch::is_captured_slider(presentation, action, point, None)
+                })
                 && !engine_slider_at(presentation, point)
                 && presentation.begin_menu_touch_scroll(point)
             {
@@ -48,17 +50,6 @@ pub(super) fn drive(
         *captured = None;
     }
     consumed.then_some(id)
-}
-
-/// Shader sliders own their whole track, independently of the built-in thumb hit regions.
-fn shader_slider_at(presentation: &UiPresentationRuntime, point: UiPoint) -> bool {
-    use launcher::{
-        menu::MenuAction,
-        shader_options::{Action, Input},
-    };
-    matches!(presentation.hit_test_menu(point), Some(MenuAction::ShaderOptions(Action::Element {
-        screen, index, input: Input::Select(_),
-    })) if presentation.shader_option_slider_drag_action(screen, index, point).is_some())
 }
 
 /// JSON-UI slider tracks retain the finger instead of starting a parent content pan.

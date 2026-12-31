@@ -442,6 +442,40 @@ fn regression_dimension_change_reuses_publication_ticks_and_fraction() {
 }
 
 #[test]
+fn pack_settings_drive_spawner_scale_and_layers_across_edits() {
+    use actor_animation::{PackSettingValue, PackSettings};
+    let mut world = system_fixture(
+        serde_json::json!({"scale": "1 + query.get_pack_setting('speed')"}),
+        "1 + query.is_pack_setting_enabled('sway')",
+    );
+    for (speed, sway) in [(2.0, true), (3.5, false), (0.0, false)] {
+        let settings = (speed != 0.0).then(|| {
+            Arc::new(PackSettings::from([
+                ("speed".into(), PackSettingValue::Slider(speed)),
+                ("sway".into(), PackSettingValue::Toggle(sway)),
+            ]))
+        });
+        world
+            .resource_mut::<ClientWorld>()
+            .stream_mut()
+            .unwrap()
+            .set_pack_settings(settings);
+        prepare_displays(&mut world, simulation_clock::TICK_DURATION);
+        let pool = world
+            .resource::<SpawnerDisplayPublisher>()
+            .0
+            .as_ref()
+            .unwrap();
+        assert_eq!(pool.actors.rig(1).unwrap().scale, 1.0 + speed);
+        let layers = pool.actors.frame(0.5).layers(1).unwrap();
+        assert_eq!(layers.len(), 2);
+        for layer in layers.iter() {
+            assert_eq!(layer.light_color_multiplier, 1.0 + f32::from(sway));
+        }
+    }
+}
+
+#[test]
 fn regression_display_queries_receive_resolved_camera_before_tick_and_frame_sampling() {
     let mut world = system_fixture(
         serde_json::json!({

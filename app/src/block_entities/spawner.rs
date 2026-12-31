@@ -483,6 +483,9 @@ pub(crate) fn prepare_spawner_actors(
         .retain(|position, _| scratch.positions.binary_search(position).is_ok());
     pool.actors
         .retain(|position| scratch.positions.binary_search(&position).is_ok());
+    stream
+        .authority()
+        .sync_display_pack_settings(&mut pool.actors);
     pool.actors.advance(step.ticks);
     let artwork = state.actor_artwork(&artwork.0);
     let batch = display_batch(pool, stream, artwork, step.partial_tick, &scratch.displays);

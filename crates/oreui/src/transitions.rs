@@ -22,6 +22,7 @@ const ICON_HIGHLIGHT_DURATION: f64 = 0.200;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Control {
     Setting(u16),
+    PackToggle(usize, usize),
     Fullscreen,
     Permission(u64, usize),
     ShowAllPermissions(u64),
@@ -32,6 +33,11 @@ impl Control {
     fn of(action: MenuAction) -> Option<Self> {
         match action {
             MenuAction::SettingsOption(index, _) => Some(Self::Setting(index)),
+            MenuAction::GlobalResources(launcher::global_resources::Action::Edit(
+                pack,
+                row,
+                resource_pack::SettingEdit::Toggle,
+            )) => Some(Self::PackToggle(pack, row)),
             MenuAction::SettingsFullscreen(_) => Some(Self::Fullscreen),
             MenuAction::Mods(launcher::mods::Action::Permission(id, capability, _)) => {
                 Some(Self::Permission(id, capability))

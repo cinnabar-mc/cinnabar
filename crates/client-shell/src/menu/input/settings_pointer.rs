@@ -172,7 +172,7 @@ fn pack_drag(
         MenuAction::GlobalResources(launcher::global_resources::Action::Edit(
             pack,
             row,
-            SettingEdit::Step(_) | SettingEdit::Slide(_),
+            SettingEdit::Step(_) | SettingEdit::Slide { .. },
         )) => presentation.pack_slider_drag_action(pack, row, point),
         _ => None,
     }
@@ -229,7 +229,7 @@ pub(super) fn pack_touch_drag(
             }) | MenuAction::GlobalResources(launcher::global_resources::Action::Edit(
                 _,
                 _,
-                resource_pack::SettingEdit::Slide(_)
+                resource_pack::SettingEdit::Slide { .. }
             ))
         );
     };

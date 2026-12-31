@@ -390,16 +390,24 @@ impl GlobalPackLibrary {
                 edit,
             ) => {
                 let next = match edit {
-                    SettingEdit::Slide(stop) => min + step * stop as f32,
+                    SettingEdit::Slide { value_bits } => {
+                        let value = f32::from_bits(value_bits);
+                        if !value.is_finite() {
+                            return;
+                        }
+                        value
+                    }
                     SettingEdit::Toggle | SettingEdit::Step(0) => return,
-                    SettingEdit::Step(direction) => value + step * direction.signum() as f32,
+                    SettingEdit::Step(direction) => {
+                        crate::settings::step_slider(value, step, direction)
+                    }
                 };
                 Value::from(next.clamp(min, max))
             }
             _ => return,
         };
         active.settings.insert(setting.name.clone(), next);
-        if setting.resolved(active) == setting.control {
+        if setting.resolved(active) == setting.definition {
             active.settings.remove(&setting.name);
         }
     }

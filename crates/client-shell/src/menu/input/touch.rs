@@ -314,7 +314,7 @@ fn slider_drag(
 }
 
 /// Distinguishes captured drag controls from ordinary taps before applying the movement slop.
-fn is_captured_slider(
+pub(super) fn is_captured_slider(
     presentation: &UiPresentationRuntime,
     action: launcher::menu::MenuAction,
     point: UiPoint,

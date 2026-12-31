@@ -61,6 +61,14 @@ impl DisplayActorStore {
         self.unrigged_order.clear();
     }
 
+    /// Shares the level's animation settings independently of entity asset replacement.
+    pub(crate) fn sync_pack_settings(&mut self, level: &ActorStore) {
+        self.store
+            .view
+            .pack_settings
+            .clone_from(&level.view.pack_settings);
+    }
+
     /// Lifetime namespace of every display actor this store publishes.
     pub fn session_id(&self) -> u64 {
         self.store.session_id

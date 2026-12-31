@@ -567,6 +567,51 @@ fn custom_pack_hotbar_toggle_renders_and_flips_persisted_option() {
 }
 
 #[test]
+fn pack_settings_wide_slider_keeps_the_card_interactive() {
+    let pack = pack();
+    let slider = resource_pack::PackSetting::new(
+        "Speed",
+        "speed",
+        SettingControl::Slider {
+            min: -3.0e38,
+            max: 3.0e38,
+            step: 1.0e38,
+            value: 2.0e38,
+        },
+    );
+    let (hits, _) = render(
+        &view(Snapshot {
+            active: vec![pack.clone()],
+            selection: vec![selection(&pack)],
+            definitions: [((pack.id.to_string(), pack.revision), Arc::from([slider]))].into(),
+            details_expanded: Some((true, 0)),
+            ..Snapshot::default()
+        }),
+        800.0,
+    );
+    for action in [
+        Action::Edit(0, 0, SettingEdit::Step(0)),
+        Action::Deactivate(0),
+    ] {
+        assert!(hits.iter().any(|(hit, _)| *hit == command(action)));
+    }
+}
+
+#[test]
+fn pack_settings_focus_highlights_only_the_selected_toggle() {
+    let toggle = |pack, row| command(Action::Edit(pack, row, SettingEdit::Toggle));
+    let mut view = view(Snapshot::default());
+    view.navigation_focus_visible = true;
+    view.focused_action = Some(toggle(0, 1));
+    let _ = paint(HashMap::new(), |canvas| {
+        let mut focused = |action| canvas.switch_interaction(&view, Some(action)).focused;
+        assert!(focused(toggle(0, 1)));
+        assert!(!focused(toggle(1, 1)));
+        assert!(!focused(toggle(0, 2)));
+    });
+}
+
+#[test]
 fn pack_settings_show_resolved_values_in_order_with_no_action_for_labels() {
     use resource_pack::PackSetting;
     let pack = pack();
@@ -586,11 +631,7 @@ fn pack_settings_show_resolved_values_in_order_with_no_action_for_labels() {
         ),
         ("Sway", "sway", SettingControl::Toggle { value: true }),
     ]
-    .map(|(text, name, control)| PackSetting {
-        text: text.into(),
-        name: name.into(),
-        control,
-    });
+    .map(|(text, name, control)| PackSetting::new(text, name, control));
     let (hits, nodes) = render(
         &view(Snapshot {
             active: vec![pack.clone()],

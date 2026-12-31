@@ -161,13 +161,9 @@ impl UiPresentationRuntime {
         point: ui::UiPoint,
     ) -> Option<launcher::menu::MenuAction> {
         use launcher::{global_resources::Action, menu::MenuAction};
-        use resource_pack::{SettingControl, SettingEdit};
+        use resource_pack::SettingEdit;
         let snapshot = &self.menu.menu_view.as_ref()?.global_resources;
-        let SettingControl::Slider { min, max, step, .. } =
-            snapshot.settings_for(pack).get(row)?.control
-        else {
-            return None;
-        };
+        let control = snapshot.settings_for(pack).get(row)?.control;
         let edit = |input| MenuAction::GlobalResources(Action::Edit(pack, row, input));
         let (_, track, _) = self
             .projections
@@ -178,13 +174,7 @@ impl UiPresentationRuntime {
             return None;
         }
         let fraction = ((point.x() - track.min().x()) / track.width()).clamp(0.0, 1.0);
-        let stops = (max - min) / step;
-        let nearest = if fraction == 1.0 {
-            stops.ceil()
-        } else {
-            (fraction * stops).round()
-        };
-        Some(edit(SettingEdit::Slide(nearest as u32)))
+        control.drag(fraction).map(edit)
     }
 
     /// A captured shader option follows its full track, clamping to the pack's choice range.

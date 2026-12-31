@@ -10,6 +10,11 @@ impl WorldAuthority {
         self.actors.set_pack_settings(settings);
     }
 
+    /// Supplies display actors with the pack values used by this level's mobs.
+    pub fn sync_display_pack_settings(&self, displays: &mut crate::DisplayActorStore) {
+        displays.sync_pack_settings(&self.actors);
+    }
+
     /// Whether the current server pack reads primary block tags from actor scripts.
     pub fn needs_actor_block_tags(&self) -> bool {
         self.actors.needs_actor_block_tags()

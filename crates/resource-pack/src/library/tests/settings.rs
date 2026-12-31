@@ -97,11 +97,59 @@ fn pack_settings_edits_apply_together_and_survive_restart() {
     let rows = preview.settings();
     library.edit_setting(0, &rows[0], SettingEdit::Toggle);
     assert!(library.active()[0].settings.is_empty());
-    library.edit_setting(0, &rows[1], SettingEdit::Slide(4));
+    library.edit_setting(0, &rows[1], rows[1].control.drag(0.5).unwrap());
     library.edit_setting(0, &rows[1], SettingEdit::Step(1));
     library.edit_setting(0, &rows[2], SettingEdit::Toggle);
     check(&original, 2.0, true);
     check(&fixture.library().preview().unwrap(), 2.0, true);
     check(&library.apply().unwrap(), 3.5, false);
     check(&fixture.library().preview().unwrap(), 3.5, false);
+}
+
+#[test]
+fn pack_settings_reverting_mounted_edits_keeps_saved_overrides() {
+    let fixture = Fixture::new();
+    let mut library = install(&fixture);
+    let defaults = library.preview().unwrap();
+    let rows = defaults.packs()[0].settings();
+    library.edit_setting(0, &rows[1], SettingEdit::Step(1));
+    library.edit_setting(0, &rows[2], SettingEdit::Toggle);
+    let applied = library.apply().unwrap();
+    let saved = library.active().to_vec();
+    let rows = applied.packs()[0].settings();
+    for direction in [1, -1] {
+        library.edit_setting(0, &rows[1], SettingEdit::Step(direction));
+        library.edit_setting(0, &rows[2], SettingEdit::Toggle);
+    }
+    assert_eq!(library.active(), saved);
+    check(&library.apply().unwrap(), 2.5, false);
+    check(&fixture.library().preview().unwrap(), 2.5, false);
+}
+
+#[test]
+fn pack_settings_decimal_steps_land_on_exact_zero() {
+    let fixture = Fixture::new();
+    let mut library = install(&fixture);
+    let slider = PackSetting::new(
+        "Speed",
+        "speed",
+        SettingControl::Slider {
+            min: -1.0,
+            max: 1.0,
+            step: 0.1,
+            value: 1.0,
+        },
+    );
+    for (edge, direction) in [(1.0, -1), (0.0, 1)] {
+        library.edit_setting(0, &slider, slider.control.drag(edge).unwrap());
+        for _ in 0..10 {
+            library.edit_setting(0, &slider, SettingEdit::Step(direction));
+        }
+        let current = slider.resolved(&library.active()[0]);
+        assert!(
+            matches!(current, SettingControl::Slider { value: 0.0, .. }),
+            "{current:?}"
+        );
+    }
+    assert_eq!(slider.control.drag(0.5), Some(SettingEdit::slide(0.0)));
 }

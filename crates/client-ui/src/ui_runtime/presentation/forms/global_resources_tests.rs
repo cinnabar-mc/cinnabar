@@ -34,6 +34,43 @@ fn fixture() -> resource_pack::InstalledPack {
 }
 
 #[test]
+fn pack_settings_fine_slider_distinguishes_the_midpoint_and_maximum() {
+    use crate::ui_runtime::presentation::{UiPresentationRuntime, rect};
+    use resource_pack::{PackSetting, SettingControl, SettingEdit};
+    let mut ui = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    let mut view = launcher::menu::MenuView::new(true, "Player".into());
+    let snapshot = Arc::make_mut(&mut view.global_resources);
+    let pack = fixture();
+    let slider = PackSetting::new(
+        "Speed",
+        "speed",
+        SettingControl::Slider {
+            min: 0.0,
+            max: 1.0,
+            step: 1e-10,
+            value: 0.0,
+        },
+    );
+    snapshot
+        .definitions
+        .insert((pack.id.to_string(), pack.revision), Arc::from([slider]));
+    snapshot.active.push(pack);
+    ui.set_menu_view(Some(view));
+    let action = |edit| MenuAction::GlobalResources(Action::Edit(0, 0, edit));
+    ui.projections.oreui_slider_tracks.push((
+        action(SettingEdit::Step(0)),
+        rect(0.0, 0.0, 200.0, 20.0).unwrap(),
+        None,
+    ));
+    let drag = |x| {
+        ui.pack_slider_drag_action(0, 0, ui::UiPoint::new(x, 10.0).unwrap())
+            .unwrap()
+    };
+    assert_eq!(drag(100.0), action(SettingEdit::slide(0.5)));
+    assert_eq!(drag(200.0), action(SettingEdit::slide(1.0)));
+}
+
+#[test]
 fn global_resources_screen_renders_actions_and_pack_settings() {
     let player_runtime = player_state::PlayerState::new(1);
 
