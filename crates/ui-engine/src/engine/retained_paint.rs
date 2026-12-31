@@ -186,6 +186,39 @@ impl RetainedPaint {
             && animator.pending_events() == events
     }
 
+    /// Advances a HUD paint whose only changed output is visible leaf opacity.
+    /// Rejecting a leaf invalidates the partial paint so a normal draw can replace it.
+    pub fn patch_fades(
+        &mut self,
+        engine: &super::FormEngine,
+        now: f64,
+        mut patch: impl FnMut(usize, &mut UiNode, u8, u8) -> bool,
+    ) -> bool {
+        let Some(last) = self.last.as_mut() else {
+            return false;
+        };
+        let mut animator = engine.animator();
+        let events = animator.pending_events();
+        if animator.events_fired() != last.events_fired
+            || !animator.can_replay(&last.animation)
+            || animator.replay(&last.animation, now)
+            || animator.pending_events() != events
+        {
+            return false;
+        }
+        let start = last.inputs.start.0;
+        let ok = animator.patch_fades(&mut last.animation, |index, before, after| {
+            index
+                .checked_sub(start)
+                .and_then(|offset| last.nodes.get_mut(offset))
+                .is_some_and(|node| patch(index, node, before, after))
+        });
+        if !ok {
+            drop(self.invalidate());
+        }
+        ok
+    }
+
     pub(super) fn clip(&self) -> Option<([f32; 4], ui::UiNodeId)> {
         self.last.as_ref()?.clip
     }

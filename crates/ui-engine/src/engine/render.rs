@@ -64,7 +64,30 @@ impl FormEngine {
         frame: &mut PaintFrame<'_>,
         draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
     ) -> Result<Option<EngineFrame>, PaintError> {
-        draw_reusing(self.art(), retained, reuse, art, frame, draw)
+        self.draw_retained_with_labels(retained, reuse, art, frame, None, draw)
+    }
+
+    /// Supplies worker-shaped labels as an optional cache for exact first-paint requests.
+    pub fn draw_retained_with_labels<R: Borrow<FormRender>>(
+        &self,
+        retained: &mut RetainedPaint,
+        reuse: bool,
+        art: ScreenArt<'_>,
+        frame: &mut PaintFrame<'_>,
+        prepared_labels: Option<&ui::TextLayoutCache>,
+        draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
+    ) -> Result<Option<EngineFrame>, PaintError> {
+        draw_reusing(
+            Art {
+                prepared_labels,
+                ..self.art()
+            },
+            retained,
+            reuse,
+            art,
+            frame,
+            draw,
+        )
     }
 }
 
@@ -429,6 +452,7 @@ fn paint_nodes(
         if !art.omits(node) && view.is_none_or(|view| node.shown(view)) {
             canvas.enter_filter(node)?;
             let start = canvas.nodes.len();
+            let fade = canvas.animator.fade_cursor();
             let slot = controls
                 .as_deref_mut()
                 .filter(|_| index < overlay_start)
@@ -456,6 +480,17 @@ fn paint_nodes(
                 }
             } else {
                 canvas.paint(node, renderers, slot, false)?;
+            }
+            if canvas.animator.fade_cursor() != fade
+                && art.opacity_scale.is_none()
+                && !matches!(node.draw, Draw::Custom { .. })
+            {
+                let leaves = &canvas.nodes[start..];
+                if matches!(leaves, [_])
+                    || matches!(leaves, [clip,_] if matches!(clip.visual(), ui::UiVisual::None))
+                {
+                    canvas.animator.fade_target(fade, canvas.nodes.len() - 1);
+                }
             }
             let lifted = index >= overlay_start
                 || matches!(&node.draw, Draw::Custom { renderer, .. } if renderer == tooltip::RENDERER);

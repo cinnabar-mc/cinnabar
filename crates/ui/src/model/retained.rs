@@ -70,6 +70,7 @@ pub struct RetainedDraw {
     kept: Vec<(Range<usize>, usize)>,
     /// Repeated updates retain storage for dirty nodes and their replacement emissions.
     scratch: UpdateScratch,
+    glyph_positions: Option<Vec<usize>>,
 }
 
 #[derive(Default)]
@@ -209,6 +210,7 @@ impl RetainedDraw {
                 batches: Vec::new(),
             },
             scratch: UpdateScratch::default(),
+            glyph_positions: None,
         };
         let mut scratch = Scratch::default();
         for position in 0..retained.placed.len() {
@@ -266,6 +268,7 @@ impl RetainedDraw {
         if frame != self.frame || last.len() != self.positions.len() {
             return None;
         }
+        self.glyph_positions = None;
         if nodes.len() != last.len() {
             return self.reshape(last, nodes, effects);
         }
@@ -357,12 +360,14 @@ impl RetainedDraw {
         }
         let mut scratch = std::mem::take(&mut self.scratch);
         scratch.emitted.clear();
-        scratch.emitted.extend(
+        let glyphs = self.glyph_positions.get_or_insert_with(|| {
             self.placed
                 .iter()
                 .enumerate()
-                .filter_map(|(position, place)| obfuscated(&nodes[place.node]).then_some(position)),
-        );
+                .filter_map(|(position, place)| obfuscated(&nodes[place.node]).then_some(position))
+                .collect()
+        });
+        scratch.emitted.extend_from_slice(glyphs);
         self.emit_dirty(nodes, effects, scratch, DrawUpdate::default())
     }
 

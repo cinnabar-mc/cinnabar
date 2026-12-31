@@ -77,6 +77,12 @@ const LARGE_CHEST: ContainerKind = kind(
     "container.chestDouble",
     CHEST_CELLS,
 );
+/// Default storage screens eligible for detached template preparation.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn chest_kinds() -> [&'static ContainerKind; 2] {
+    [&SMALL_CHEST, &LARGE_CHEST]
+}
+
 const BARREL: ContainerKind = kind("chest.barrel_screen", "container.barrel", CHEST_CELLS);
 const SHULKER_BOX: ContainerKind = kind(
     "chest.shulker_box_screen",

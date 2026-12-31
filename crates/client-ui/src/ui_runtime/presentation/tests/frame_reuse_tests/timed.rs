@@ -371,3 +371,24 @@ fn audited_combat_strip_only_changes_on_display_samples() {
     assert_eq!(harness.repeating.publication.tree_builds, trees);
     assert_eq!(harness.repeating.frame_reuse_mismatches(), 0);
 }
+
+#[test]
+fn visible_label_fades_patch_the_published_draw_without_assembly() {
+    let mut harness = on_display(
+        75,
+        &json!({"anim_type":"alpha","from":1,"to":0,"duration":0.971}),
+    );
+    let built = harness.repeating.frames_built();
+    let paints = harness.repeating.hud_paints();
+    let first = harness.published.clone().unwrap();
+    for _ in 0..6 {
+        harness.now = harness.repeating.time.clock.cadence().next(harness.now);
+        assert!(harness.frame());
+        let current = harness.published.as_ref().unwrap();
+        assert_ne!(current.vertices, first.vertices);
+        assert!(Arc::ptr_eq(&current.indices, &first.indices));
+        assert!(Arc::ptr_eq(&current.batches, &first.batches));
+    }
+    assert_eq!(harness.repeating.frames_built(), built);
+    assert_eq!(harness.repeating.hud_paints(), paints);
+}

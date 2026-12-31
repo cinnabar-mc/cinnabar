@@ -488,3 +488,56 @@ fn checked_patch_updates_only_the_merged_ranges_on_its_exact_base() {
     scene.input = Some(Arc::new((*next).clone()));
     assert!(scene.dirty_vertices(&old).is_none());
 }
+
+#[test]
+fn equal_patch_keeps_gpu_storage_for_the_next_fade_and_uv_change() {
+    let mut world = retained_world();
+    let stats = world.resource::<UiRenderStatsResource>().clone();
+    let mut buffers = render_model::UiVertexBuffers::default();
+    for revision in [2, 3] {
+        let old = world
+            .resource::<UiRenderSceneResource>()
+            .input
+            .clone()
+            .unwrap();
+        let vertices = buffers
+            .patch(&old.vertices, std::slice::from_ref(&(0..4)), |i| {
+                let mut v = old.vertices[i];
+                if revision == 3 {
+                    v.color[3] = 92;
+                    v.position[0] += 3.;
+                    v.uv[0] = 0.5;
+                }
+                Ok::<_, ()>(v)
+            })
+            .unwrap();
+        let input = UiRenderInput {
+            revision,
+            vertices,
+            ..(*old).clone()
+        };
+        world
+            .resource_mut::<UiRenderSceneResource>()
+            .publish_with(input, &stats, Some(&buffers))
+            .unwrap();
+        world.run_system_once(prepare_ui_resources).unwrap();
+        let gpu = world.resource::<UiGpu>();
+        assert_eq!(gpu.accepted_revision, Some(revision));
+        assert_eq!(stats.snapshot().uploaded_indices, 0);
+        assert_eq!(
+            stats.snapshot().uploaded_vertices,
+            if revision == 2 { 0 } else { 4 }
+        );
+        let current = world
+            .resource::<UiRenderSceneResource>()
+            .input
+            .as_ref()
+            .unwrap();
+        for i in 0..4 {
+            assert_eq!(
+                gpu.textures.fonts.previous_vertices[i].source,
+                current.vertices[i]
+            );
+        }
+    }
+}

@@ -244,6 +244,26 @@ pub(crate) fn prepare_ui_resources(
             return;
         }
     }
+    // A verified patch can re-emit the same glyphs. With identical poses the admitted
+    // endpoints already prove the resident geometry and bindings need no work.
+    if dirty.is_some_and(<[_]>::is_empty)
+        && previous
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(&old.models, &input.models))
+    {
+        gpu.accepted_revision = Some(input.revision);
+        gpu.last_admitted_revision = Some(input.revision);
+        gpu.last_admitted_publication = Arc::downgrade(input);
+        gpu.uploads.patch = None;
+        stats.update(|stats| {
+            stats.accepted_revision = Some(input.revision);
+            stats.uploaded_vertices = 0;
+            stats.uploaded_indices = 0;
+            stats.rejected_revision = None;
+            stats.rejected_reason = None;
+        });
+        return;
+    }
     if retained_geometry {
         let prepared = input
             .validate_update(previous.as_deref().expect("retained publication"))

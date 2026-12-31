@@ -155,10 +155,107 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
     true
 }
 
+impl super::RetainedDraw {
+    /// Updates both retained node copies and the emitted alpha of one matching HUD leaf.
+    /// Missing, filtered or independently recolored output falls back to ordinary drawing.
+    pub fn patch_alpha(
+        &mut self,
+        nodes: &mut [UiNode],
+        index: usize,
+        painted: &mut UiNode,
+        before: u8,
+        after: u8,
+    ) -> Option<Range<usize>> {
+        let node = nodes.get_mut(index)?;
+        if node != painted || node.world_projection.is_some() || node.filter_group.is_some() {
+            return None;
+        }
+        let place = self.placed.get(*self.positions.get(index)?)?;
+        let vertices = &mut self.list.vertices[place.vertices.clone()];
+        if vertices.is_empty() || vertices.iter().any(|v| v.color[3] != before) {
+            return None;
+        }
+        let color = match &mut node.visual {
+            UiVisual::Text { color, .. }
+            | UiVisual::Solid { color, .. }
+            | UiVisual::Sprite { color, .. }
+            | UiVisual::StyledSprite { color, .. }
+            | UiVisual::RepeatedSprite { color, .. }
+            | UiVisual::RgbCoverageSprite { color, .. }
+            | UiVisual::GlintSprite { color, .. } => color,
+            _ => return None,
+        };
+        if color[3] != before {
+            return None;
+        }
+        color[3] = after;
+        painted.clone_from(node);
+        for vertex in vertices {
+            vertex.color[3] = after;
+        }
+        Some(place.vertices.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{UiNodeId, UiPoint, UiTree};
+
+    #[test]
+    fn moving_tinted_flipbook_and_direct_alpha_match_fresh_vertices() {
+        let rect = |x| {
+            UiRect::new(
+                UiPoint::new(x, 0.).unwrap(),
+                UiPoint::new(x + 10., 10.).unwrap(),
+            )
+            .unwrap()
+        };
+        let sprite = |x, u, color| {
+            UiNode::new(UiNodeId::new(1), None, rect(x)).with_visual(UiVisual::Sprite {
+                texture_page: 1,
+                uv: [u, 0, u + 8, 8],
+                color,
+            })
+        };
+        let mut nodes = vec![sprite(0., 0, [255; 4])];
+        let viewport = UiRect::new(
+            UiPoint::new(0., 0.).unwrap(),
+            UiPoint::new(100., 100.).unwrap(),
+        )
+        .unwrap();
+        let draw = |nodes: &[UiNode]| {
+            crate::RetainedDraw::build(
+                nodes,
+                viewport,
+                Default::default(),
+                crate::SafeArea::ZERO,
+                Default::default(),
+            )
+            .unwrap()
+        };
+        let mut retained = draw(&nodes);
+        let next = [sprite(3., 8, [16, 40, 32, 180])];
+        let update = retained
+            .update(
+                &mut nodes,
+                &next,
+                viewport,
+                Default::default(),
+                crate::SafeArea::ZERO,
+                Default::default(),
+            )
+            .unwrap();
+        assert!(!update.rebuilt);
+        let mut painted = nodes[0].clone();
+        assert_eq!(
+            retained.patch_alpha(&mut nodes, 0, &mut painted, 180, 90),
+            Some(0..4)
+        );
+        let fresh = draw(&[sprite(3., 8, [16, 40, 32, 90])]);
+        assert_eq!(retained.draw_list().vertices, fresh.draw_list().vertices);
+        assert_eq!(retained.draw_list().indices, fresh.draw_list().indices);
+    }
 
     #[test]
     fn a_tiled_hud_fade_and_cell_change_patch_the_same_quad() {

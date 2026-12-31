@@ -615,6 +615,67 @@ impl UiPresentationRuntime {
 }
 
 impl UiPresentationRuntime {
+    /// Publishes a held HUD fade directly from its recorded node ranges. A rejected
+    /// partial update drops the draw so the fallback builds from the published revision.
+    pub(super) fn patch_hud_fades(
+        &mut self,
+        now: u64,
+        dpi: DpiScale,
+        seed: Option<u64>,
+        reposed: Option<&UiRenderInput>,
+    ) -> Option<UiRenderInput> {
+        if !self.hud.hud_painted[0] {
+            return None;
+        }
+        let engine = self.engine.as_deref()?;
+        let mut last = self.publication.last_frame.take()?;
+        let mut ranges = Vec::new();
+        let patched = self.screens.hud.patch_hud_fades(
+            engine,
+            now as f64 / 1000.,
+            |index, node, before, after| {
+                let Some(range) =
+                    last.draw
+                        .patch_alpha(&mut last.nodes, index, node, before, after)
+                else {
+                    return false;
+                };
+                ranges.push(range);
+                true
+            },
+        );
+        if ranges.is_empty() {
+            self.publication.last_frame = Some(last);
+            return None;
+        }
+        if !patched || !self.animations_hold_for_repeat(now) {
+            return None;
+        }
+        if let Some(seed) = seed {
+            let effects = TextEffects {
+                palette: self.formatting_palette(),
+                obfuscation_seed: seed,
+                obfuscation: Some(&self.text.obfuscation),
+            };
+            let roll = last.draw.reroll_text(&last.nodes, effects)?;
+            if roll.rebuilt {
+                return None;
+            }
+            ranges.extend(roll.vertices);
+        }
+        ranges.sort_unstable_by_key(|range| range.start);
+        let input = render_adapter::patch_ui_vertices(
+            reposed.or(self.publication.last_input.as_ref())?,
+            last.draw.draw_list(),
+            &ranges,
+            dpi,
+            &mut self.publication.vertex_buffers,
+        )
+        .ok()??;
+        self.publication.last_frame = Some(last);
+        Some(self.advance_revision(input))
+    }
+
     /// Advances only the glyph draw seed. A page change may need new batches. A rejected draw
     /// falls back to ordinary assembly with the stale draw discarded.
     pub(super) fn reroll_glyphs(

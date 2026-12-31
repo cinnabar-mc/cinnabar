@@ -399,8 +399,7 @@ pub struct Measure<'a, 'b> {
 impl Measure<'_, '_> {
     /// Shapes first-paint labels in the worker's bounded measurement cache. Animated
     /// destinations and live edits can miss safely when paint requests a different key.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn prepare_labels(
+    pub fn prepare_labels(
         &self,
         nodes: &[json_ui::DrawNode],
         view: &json_ui::ViewState,

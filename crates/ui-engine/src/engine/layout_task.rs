@@ -104,7 +104,7 @@ impl<T: Send + 'static> LayoutTask<T> {
     }
 
     /// Gives a form worker access to its own text cache for first-paint requests.
-    pub(super) fn spawn_measured(
+    pub fn spawn_measured(
         resources: LayoutResources,
         metrics: TextMetrics,
         content: [f32; 2],

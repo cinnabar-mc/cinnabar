@@ -1016,3 +1016,40 @@ fn a_repaint_reuses_each_slice_of_a_pack_panel() {
     assert_eq!(fixture.retained.rebuilt_controls(), 0);
     assert_eq!(fixture.frame(0.1, false, false), first);
 }
+
+#[test]
+fn held_label_fade_targets_the_emitted_leaf_and_replays_the_new_alpha() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({
+            "namespace":"fixture","fade":{"anim_type":"alpha","from":1,"to":0,"duration":1},
+            "root":{"type":"panel","size":[100,80],"controls":[
+                {"title":{"type":"label","size":[50,20],"text":"20","anims":["@fixture.fade"]}}
+            ]}
+        }),
+    );
+    fixture.engine.animator().hold_fades();
+    let (mut nodes, _) = fixture.frame(0., false, true);
+    let mut changes = 0;
+    assert!(
+        fixture
+            .retained
+            .patch_fades(&fixture.engine, 0.25, |index, node, before, after| {
+                assert_eq!(&nodes[index], node);
+                let mut visual = node.visual().clone();
+                let ui::UiVisual::Text { color, .. } = &mut visual else {
+                    return false;
+                };
+                assert_eq!(color[3], before);
+                assert!(after < before);
+                color[3] = after;
+                *node = node.clone().with_visual(visual);
+                nodes[index] = node.clone();
+                changes += 1;
+                true
+            })
+    );
+    assert_eq!(changes, 1);
+    assert!(fixture.repeat(0.25));
+    assert_eq!(nodes, fixture.frame(0.25, false, false).0);
+}

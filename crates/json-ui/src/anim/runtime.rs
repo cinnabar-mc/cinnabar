@@ -978,6 +978,7 @@ fn clock_millis(seconds: f64) -> u64 {
     ((seconds + END_SLACK) * 1_000.0) as u64
 }
 
+mod patches;
 mod preview;
 mod settled;
 #[cfg(test)]

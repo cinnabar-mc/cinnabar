@@ -83,6 +83,7 @@ impl ContainerScreen {
 
     /// Releases texture-dependent measurements and layout while retaining the bound screen.
     pub fn invalidate_textures(&mut self) {
+        self.cancel_opening();
         self.prewarmed = None;
         self.preparation_revision = self.preparation_revision.wrapping_add(1);
         if let Some(pending) = &mut self.preparing {
@@ -188,6 +189,7 @@ impl ContainerScreen {
     pub(super) fn install_prepared(&mut self, prepared: PreparedInventory) {
         self.resolves += usize::from(prepared.resolved);
         self.inventory = prepared.cache;
+        self.templates = prepared.templates;
     }
 
     /// Whether the personal inventory needs preparation for these sources. An inventory already
@@ -223,9 +225,11 @@ impl ContainerScreen {
     }
 
     /// Moves the retained tree to one worker; closed-screen frames never bind or place controls.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn start_preparing(
         &mut self,
         engine: &FormEngine,
+        source: &dyn ContainerSource,
         context: json_ui::Context,
         data: json_ui::DataSource,
         view: json_ui::ViewState,
@@ -241,7 +245,7 @@ impl ContainerScreen {
         // Browsers cannot start native threads. Keep their existing preparation path.
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = resources;
+            let _ = (resources, source);
             let before = cache.as_ref().map(|cache| Arc::as_ptr(&cache.resolved));
             let _ = engine.prepare(ScreenArt::default(), frame, |env, root| {
                 ScreenCache::render(
@@ -258,19 +262,24 @@ impl ContainerScreen {
                 )
             });
             let resolved = cache.as_ref().map(|cache| Arc::as_ptr(&cache.resolved)) != before;
-            self.install_prepared(PreparedInventory { cache, resolved });
+            self.install_prepared(PreparedInventory {
+                cache,
+                resolved,
+                templates: Vec::new(),
+            });
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let templates = self.chest_templates(engine, source);
             let task_catalog = Arc::clone(&catalog);
-            let task = LayoutTask::spawn(
+            let task = LayoutTask::spawn_measured(
                 resources,
                 frame.metrics,
                 frame.content,
                 engine.textures.metadata_revision(),
-                move |env, root| {
+                move |env, root, measure| {
                     let before = cache.as_ref().map(|cache| Arc::as_ptr(&cache.resolved));
-                    let _ = ScreenCache::render(
+                    let render = ScreenCache::render(
                         &mut cache,
                         &catalog,
                         &baseline,
@@ -282,9 +291,17 @@ impl ContainerScreen {
                         env,
                         text,
                     );
+                    if let (Some(cache), Some(render)) = (&mut cache, render) {
+                        cache.prepared_labels =
+                            Some(Box::new(measure.prepare_labels(&render.nodes, &view)));
+                    }
                     let resolved =
                         cache.as_ref().map(|cache| Arc::as_ptr(&cache.resolved)) != before;
-                    PreparedInventory { cache, resolved }
+                    PreparedInventory {
+                        cache,
+                        resolved,
+                        templates: templates(),
+                    }
                 },
             );
             self.preparing = task.map(|task| PendingInventory {
@@ -302,6 +319,7 @@ impl ContainerScreen {
 pub(super) struct PreparedInventory {
     pub(super) cache: Option<ScreenCache>,
     resolved: bool,
+    templates: Vec<super::opening::Template>,
 }
 
 /// A worker and the source identity that must still be compatible when it is collected.

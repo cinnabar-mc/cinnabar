@@ -73,6 +73,29 @@ pub fn render_prepared_ui(
     let check = reuses && glyph_seed.is_none() && presentation.checks_repeat();
     #[cfg(not(debug_assertions))]
     let check = false;
+    if !reuses
+        && (reuse == Reuse::Repeat || reposed.is_some())
+        && presentation.publication.frame_reuse == FrameReuse::Skip
+        && presentation.moved_animation() == UiRebuildCause::AnimFade
+        && let Some(input) = presentation.patch_hud_fades(
+            prepared.now_millis,
+            prepared.dpi_scale,
+            glyph_seed,
+            reposed.as_ref(),
+        )
+    {
+        presentation.repeat_built_frame(prepared.now_millis);
+        if reposed.is_some() {
+            presentation.remember_reposed(inputs);
+        }
+        if let Some(seed) = glyph_seed {
+            presentation.remember_glyph_seed(seed);
+        }
+        tracing::trace!(target: "ui_clock", "patched HUD fades without frame assembly");
+        presentation.publication.last_publication =
+            Some(UiPublication::Built(UiRebuildCause::AnimFade.into()));
+        return Ok(Some(input));
+    }
     if reuses && let Some(seed) = glyph_seed {
         if presentation.publication.frame_reuse == FrameReuse::Skip
             && let Some(input) =
@@ -127,7 +150,18 @@ pub fn render_prepared_ui(
         prepared,
         inputs_changed,
     ) {
-        Ok(input) => {
+        Ok(None) => {
+            presentation.forget_built_frame();
+            presentation.publication.last_publication = Some(UiPublication::Repeated);
+            Ok(None)
+        }
+        Ok(Some(input)) => {
+            if causes.contains(UiRebuildCause::AnimClock)
+                || causes.contains(UiRebuildCause::AnimFade)
+                || causes.contains(UiRebuildCause::AnimReplay)
+            {
+                tracing::trace!(target: "ui_clock", ?causes, ?glyph_seed, "assembled UI for animation");
+            }
             #[cfg(debug_assertions)]
             if check {
                 presentation.check_repeat(repeated.as_ref(), &input);
@@ -173,7 +207,7 @@ fn build_prepared_ui(
     presentation: &mut UiPresentationRuntime,
     prepared: PendingUiPublication,
     inputs_changed: bool,
-) -> Result<UiRenderInput, UiPresentationError> {
+) -> Result<Option<UiRenderInput>, UiPresentationError> {
     let preview = prepared.preview;
     sync_preview(presentation, &preview, prepared.now_millis);
     // A shown raster sways with the time; model geometry is reposed without a build instead.
@@ -194,14 +228,26 @@ fn build_prepared_ui(
             player_runtime,
             prepared.inventory,
             |runtime, player_runtime| {
-                presentation.build_frame(
-                    player_runtime,
-                    runtime,
-                    prepared.now_millis,
-                    prepared.physical_size,
-                    prepared.dpi_scale,
-                    Some(inputs_changed),
-                )
+                if presentation.publication.frame_reuse != FrameReuse::Off
+                    && presentation.opening_container(
+                        player_runtime,
+                        runtime,
+                        prepared.physical_size,
+                        prepared.dpi_scale,
+                    )
+                {
+                    return Ok(None);
+                }
+                presentation
+                    .build_frame(
+                        player_runtime,
+                        runtime,
+                        prepared.now_millis,
+                        prepared.physical_size,
+                        prepared.dpi_scale,
+                        Some(inputs_changed),
+                    )
+                    .map(Some)
             },
         )
         .inspect(|_| {

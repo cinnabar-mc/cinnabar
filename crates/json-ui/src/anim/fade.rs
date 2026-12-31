@@ -14,6 +14,8 @@ pub(super) fn stepped(elapsed: f64, now: f64, sample_millis: u64) -> f64 {
 /// One draw's running fade.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Fade {
+    /// Output leaf when a single node carries the sampled opacity.
+    pub(super) target: Option<usize>,
     /// Layout keys and static alphas of the controls fading the draw.
     controls: Vec<(String, f32)>,
     /// Product of the draw's other alphas.
@@ -27,6 +29,7 @@ impl Fade {
     /// `anim`'s draw of a colour with alpha `color`, painted at `opacity`.
     pub(super) fn new(anim: &NodeAnim, color: Option<u8>, opacity: f32) -> Self {
         Self {
+            target: None,
             controls: anim
                 .alpha
                 .iter()
@@ -36,6 +39,30 @@ impl Fade {
             color,
             opacity,
         }
+    }
+
+    /// Retargets a visible, singly tinted draw without changing its visibility or shape.
+    pub(super) fn patch(
+        &mut self,
+        written: impl Fn(&str) -> Option<Option<f32>>,
+        apply: impl FnOnce(usize, u8, u8) -> bool,
+    ) -> Option<()> {
+        let opacity = self
+            .controls
+            .iter()
+            .try_fold(self.alpha_static, |opacity, (key, rest)| {
+                Some(opacity * written(key)?.unwrap_or(*rest))
+            })?;
+        let color = self.color?;
+        let before = painted(color, self.opacity)?;
+        let after = painted(color, opacity)?;
+        if before != after {
+            if before == 0 || after == 0 || !apply(self.target?, before, after) {
+                return None;
+            }
+            self.opacity = opacity;
+        }
+        Some(())
     }
 
     /// Whether the draw would paint the same alpha now. `written` gives the alpha the component at
@@ -89,4 +116,24 @@ mod tests {
         assert_eq!(stepped(0.0, 1.015, 1_008), 0.0);
         assert_eq!(stepped(0.003, 1.015, 1_008), 0.0);
     }
+}
+
+#[test]
+fn a_patch_uses_the_painted_alpha_and_rejects_visibility_changes() {
+    let mut fade = Fade {
+        target: Some(4),
+        controls: vec![("title".into(), 1.)],
+        alpha_static: 0.5,
+        color: Some(201),
+        opacity: 0.5,
+    };
+    assert_eq!(
+        fade.patch(
+            |_| Some(Some(0.5)),
+            |node, old, new| (node, old, new) == (4, 101, 50)
+        ),
+        Some(())
+    );
+    assert!(fade.holds(|_| Some(Some(0.5))));
+    assert_eq!(fade.patch(|_| Some(Some(0.)), |_, _, _| panic!()), None);
 }

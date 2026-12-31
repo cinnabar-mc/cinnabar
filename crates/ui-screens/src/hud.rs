@@ -564,6 +564,16 @@ impl HudScreens {
         engine.repeat_retained(&self.retained(crosshair).paint, now)
     }
 
+    /// The main HUD paint owns the node indices recorded by its held fades.
+    pub fn patch_hud_fades(
+        &mut self,
+        engine: &FormEngine,
+        now: f64,
+        patch: impl FnMut(usize, &mut ui::UiNode, u8, u8) -> bool,
+    ) -> bool {
+        self.hud_paint.paint.patch_fades(engine, now, patch)
+    }
+
     /// Advances the hunger controls a reused paint of the HUD screen, or the crosshair overlay,
     /// would, for a frame that is not built.
     pub fn repeat_settled_hunger(&mut self, crosshair: bool) {

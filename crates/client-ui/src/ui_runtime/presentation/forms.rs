@@ -135,7 +135,7 @@ pub(super) struct ScreenStates {
     form_model: model::ModelCache,
     form_pointer: Option<(UiPoint, bool)>,
     /// The engine HUD's cached screens.
-    hud: ui_screens::hud::HudScreens,
+    pub(super) hud: ui_screens::hud::HudScreens,
     /// Whether the HUD of this catalog can show a player model of its own.
     hud_player_model: Option<(Arc<json_ui::Catalog>, bool)>,
     player_list: Option<ui_screens::player_list::PlayerList>,
