@@ -279,33 +279,27 @@ impl TouchControlState {
 
     /// Settles which finger each Attack and Use button follows, once per frame after its touch
     /// events, and returns the buttons that finger newly presses. A button ignores other fingers
-    /// until its own lifts and stays up for that frame; then a finger still on it presses it again.
+    /// until its own lifts and stays up for that frame; then a finger still on it presses it again,
+    /// even if another tapped it meanwhile.
     pub fn follow_fingers(&mut self) -> Vec<u16> {
         let mut pressed = Vec::new();
         for (hit_id, follow) in FOLLOWING_BUTTONS.into_iter().zip(&mut self.follows) {
+            // The fingers that may take the button, as whether each is off it, has just landed,
+            // and its id. One that landed and slid off still may, after any still on it.
+            let candidates = self.contacts.iter().filter_map(|contact| {
+                let region = contact.region.filter(|region| region.hit_id == hit_id)?;
+                let off = !region.bounds.contains(contact.position);
+                (contact.landed || !off).then_some((off, contact.landed, contact.contact_id))
+            });
             *follow = match *follow {
                 held @ Follow::Finger(_) => held,
                 Follow::Lifted => Follow::Free,
-                Follow::Tapped => {
+                Follow::Tapped if candidates.clone().all(|(_, landed, _)| landed) => {
                     pressed.push(hit_id);
                     Follow::Lifted
                 }
-                Follow::Free => self
-                    .contacts
-                    .iter()
-                    .filter(|contact| {
-                        contact.region.is_some_and(|region| {
-                            region.hit_id == hit_id
-                                && (contact.landed || region.bounds.contains(contact.position))
-                        })
-                    })
-                    // A finger still on the button goes before one that landed and slid off.
-                    .map(|contact| {
-                        let on_button = contact
-                            .region
-                            .is_some_and(|region| region.bounds.contains(contact.position));
-                        (!on_button, contact.contact_id)
-                    })
+                Follow::Tapped | Follow::Free => candidates
+                    .map(|(off, _, contact_id)| (off, contact_id))
                     .min()
                     .map_or(Follow::Free, |(_, contact_id)| {
                         pressed.push(hit_id);

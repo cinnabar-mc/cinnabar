@@ -37,28 +37,23 @@ fn one_reused_id_taps_attack_and_use_in_a_frame() {
     assert_ne!(frame.lifted[0].contact_id, frame.lifted[1].contact_id);
 }
 
-/// A second thumb that lands before the first lifts still clicks once the button has come up.
-#[test]
-fn overlapping_thumbs_each_click_the_attack_button() {
+type TouchEvents = Vec<(u64, TouchPhase, [f32; 2])>;
+
+/// Where every finger touches the button.
+const AT: [f32; 2] = [0.5, 0.5];
+
+/// Whether each frame of touch events on one Attack button presses and holds Attack.
+fn attack_clicks(frames: impl IntoIterator<Item = TouchEvents>) -> Vec<(bool, bool)> {
     use semantic_input::{Action, DeviceFrame, SemanticInputRouter};
 
-    let at = [0.5, 0.5];
     let attack = |_: [f32; 2]| button(touch::ATTACK);
     let mut state = TouchControlState::default();
     let mut router = SemanticInputRouter::default();
-    let mut clicks = Vec::new();
     let mut sequence = 0;
-    for events in [
-        vec![(1, TouchPhase::Started, at)],
-        vec![(2, TouchPhase::Started, at)],
-        vec![(1, TouchPhase::Ended, at)],
-        vec![],
-        vec![(1, TouchPhase::Started, at)],
-        vec![(2, TouchPhase::Ended, at)],
-        vec![],
-    ] {
+    let mut click = |events| {
         let frame = apply_touch_events(&mut state, events, attack).unwrap();
         let mut touches = state.sample();
+        touches.extend(frame.lifted);
         // Production stamps activity before routing; the router rejects sequence zero.
         for touch in &mut touches {
             sequence += 1;
@@ -72,8 +67,37 @@ fn overlapping_thumbs_each_click_the_attack_button() {
             })
             .unwrap();
         let phase = router.finalize().unwrap().phases[Action::Attack as usize];
-        clicks.push((phase.pressed, phase.held));
-    }
+        (phase.pressed, phase.held)
+    };
+    frames.into_iter().map(&mut click).collect()
+}
+
+/// A second thumb that lands before the first lifts still clicks once the button has come up.
+#[test]
+fn overlapping_thumbs_each_click_the_attack_button() {
+    let clicks = attack_clicks([
+        vec![(1, TouchPhase::Started, AT)],
+        vec![(2, TouchPhase::Started, AT)],
+        vec![(1, TouchPhase::Ended, AT)],
+        vec![],
+        vec![(1, TouchPhase::Started, AT)],
+        vec![(2, TouchPhase::Ended, AT)],
+        vec![],
+    ]);
     let (press, hold, up) = ((true, true), (false, true), (false, false));
     assert_eq!(clicks, [press, hold, up, press, hold, up, press]);
+}
+
+/// A tap as the waiting thumb takes the button clicks once and leaves that thumb holding it.
+#[test]
+fn a_tap_during_the_handoff_leaves_the_waiting_thumb_attacking() {
+    let clicks = attack_clicks([
+        vec![(1, TouchPhase::Started, AT), (2, TouchPhase::Started, AT)],
+        vec![(1, TouchPhase::Ended, AT)],
+        vec![(3, TouchPhase::Started, AT), (3, TouchPhase::Ended, AT)],
+        vec![],
+        vec![(2, TouchPhase::Ended, AT)],
+    ]);
+    let (press, hold, up) = ((true, true), (false, true), (false, false));
+    assert_eq!(clicks, [press, up, press, hold, up]);
 }

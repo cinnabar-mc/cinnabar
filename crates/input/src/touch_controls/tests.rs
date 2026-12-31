@@ -659,6 +659,43 @@ fn a_tap_within_one_frame_presses_a_free_button_only() {
     assert_eq!(frame(&mut state), (vec![], held));
 }
 
+/// A tap on the frame a waiting finger takes the button does not delay it, whether the tap is
+/// another finger's or a waiting finger's own lift. A finger that has left the button does not
+/// block the tap.
+#[test]
+fn a_tap_does_not_delay_a_waiting_finger() {
+    for hit_id in [touch::ATTACK, touch::USE] {
+        let button = Some(region(hit_id));
+        let mut handed_over = TouchControlState::default();
+        handed_over.begin(1, [0.2, 0.8], 1, button);
+        frame(&mut handed_over);
+        for id in [2, 4] {
+            handed_over.begin(id, [0.2, 0.8], id, button);
+        }
+        frame(&mut handed_over);
+        handed_over.end(1);
+        assert_eq!(frame(&mut handed_over), (vec![], vec![]));
+
+        let mut state = handed_over.clone();
+        state.begin(3, [0.2, 0.8], 5, button);
+        state.end(3);
+        assert_eq!(frame(&mut state), (vec![hit_id], vec![(2, hit_id)]));
+        assert_eq!(frame(&mut state), (vec![], vec![(2, hit_id)]));
+
+        let mut state = handed_over.clone();
+        state.end(2);
+        assert_eq!(frame(&mut state), (vec![hit_id], vec![(4, hit_id)]));
+
+        let mut state = handed_over;
+        state.begin(3, [0.2, 0.8], 5, button);
+        assert!(state.end(3).is_some());
+        state.release(2);
+        state.move_to(4, [0.8, 0.2], 6);
+        assert_eq!(frame(&mut state).0, [hit_id]);
+        assert_eq!(frame(&mut state), (vec![], vec![]));
+    }
+}
+
 /// Fingers on a control that goes away cannot take it afterwards, whether or not they held it.
 #[test]
 fn releasing_a_control_cancels_its_waiting_fingers() {
