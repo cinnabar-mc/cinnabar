@@ -74,7 +74,7 @@ pub(in crate::chunk) struct GpuCull {
     pub(super) kernels: CullKernels,
     pub(super) submission: GpuCullSubmission,
     storage: Option<CullStorage>,
-    uploaded_uniforms: [Option<CullViewUniform>; super::model::PHASE_COUNT],
+    pub(super) uploaded_uniforms: [Option<CullViewUniform>; super::model::PHASE_COUNT],
     pub(super) ready: bool,
     failed: crate::gpu_allocation::FailedRequests<u32>,
     args: Option<Buffer>,

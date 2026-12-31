@@ -280,6 +280,14 @@ impl GpuCullFeedback {
         sample.state.store(RECORDING, Ordering::Release);
     }
 
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+    /// A reserved sample must consume the current late dispatch before mapping.
+    pub(super) fn recording(&self) -> bool {
+        self.sample
+            .as_ref()
+            .is_some_and(|s| s.state.load(Ordering::Acquire) == RECORDING)
+    }
+
     /// Marks the late pass as encoded and copies decisions for any reserved sample.
     pub(super) fn encode(&self, encoder: &mut wgpu::CommandEncoder, decisions: &wgpu::Buffer) {
         self.encoded_frame

@@ -10,6 +10,7 @@ pub(super) fn record_raw<A: hal::Api>(
     device: &wgpu::Device,
     sky: &Sky,
     color: &wgpu::TextureView,
+    encoded: &wgpu::TextureView,
 ) -> Option<wgpu::CommandBuffer> {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("native stock sky"),
@@ -19,8 +20,6 @@ pub(super) fn record_raw<A: hal::Api>(
     // the last tracked draw. Only the acquired image and the freshly written view buffer
     // change state. Drop the HAL borrows before finishing or submitting the encoder.
     unsafe {
-        let pipeline = sky.pipeline.as_hal::<A>()?;
-        let layout = sky.layout.as_hal::<A>()?;
         // Resource guards precede the encoder lock in wgpu's lock order. Scope each
         // operation independently so two snatchable resources never lock recursively.
         macro_rules! encode {
@@ -73,106 +72,220 @@ pub(super) fn record_raw<A: hal::Api>(
         );
         // Only the render world owns this acquired output. It cannot present, reconfigure
         // or destroy the image during this exclusive system. Keep the strong view handle
-        // throughout, and hold the device's destruction lock via depth during begin.
-        let target = {
-            let view = color.as_hal::<A>()?;
-            std::ptr::from_ref(&*view)
-        };
-        let depth = sky.depth.as_hal::<A>()?;
-        encode!(raw, {
-            raw.begin_render_pass(&hal::RenderPassDescriptor {
-                label: Some("stock sky"),
-                extent,
-                sample_count: 1,
-                color_attachments: &[Some(hal::ColorAttachment {
-                    target: hal::Attachment {
-                        view: &*target,
-                        usage: TextureUses::COLOR_TARGET,
-                    },
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: AttachmentOps::LOAD_CLEAR | AttachmentOps::STORE,
-                    clear_value: wgpu::Color::BLACK,
-                })],
-                depth_stencil_attachment: Some(hal::DepthStencilAttachment {
-                    target: hal::Attachment {
-                        view: &*depth,
-                        usage: TextureUses::DEPTH_WRITE,
-                    },
-                    depth_ops: AttachmentOps::LOAD_CLEAR | AttachmentOps::STORE_DISCARD,
-                    stencil_ops: AttachmentOps::LOAD | AttachmentOps::STORE,
-                    depth_read_only: false,
-                    stencil_read_only: true,
-                    clear_value: (0.0, 0),
-                }),
-                multiview_mask: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            })
-            .ok()?;
-
-            raw.set_viewport(
-                &hal::Rect {
-                    x: 0.,
-                    y: 0.,
-                    w: extent.width as f32,
-                    h: extent.height as f32,
-                },
-                0.0..1.0,
-            );
-            raw.set_scissor_rect(&hal::Rect {
-                x: 0,
-                y: 0,
-                w: extent.width,
-                h: extent.height,
-            });
-        });
-        drop(depth);
-        if let Some(terrain) = &sky.terrain {
-            let layout = sky.terrain_layout.as_ref()?.as_hal::<A>()?;
-            let indices = terrain.indices.as_hal::<A>()?;
-            encode!(raw, {
-                raw.set_index_buffer(
-                    hal::BufferBinding::new_unchecked(&*indices, 0, terrain.indices.size()),
-                    wgpu::IndexFormat::Uint32,
-                );
-            });
-            drop(indices);
-            let offsets = terrain.offsets.as_hal::<A>()?;
-            encode!(raw, {
-                raw.set_vertex_buffer(
-                    0,
-                    hal::BufferBinding::new_unchecked(&*offsets, 0, terrain.offsets.size()),
-                );
-            });
-            drop(offsets);
-            for draw in &terrain.draws {
-                let pipeline = draw.pipeline.as_hal::<A>()?;
-                let group = terrain.group.as_hal::<A>()?;
+        // throughout. Depth passes reacquire the destruction lock through the depth view.
+        macro_rules! begin {
+            ($color:expr, $depth:expr, $ops:expr) => {{
+                if $ops == AttachmentOps::LOAD {
+                    barrier!(
+                        color.texture(),
+                        TextureUses::COLOR_TARGET,
+                        TextureUses::COLOR_TARGET
+                    );
+                }
+                let target = {
+                    let view = $color.as_hal::<A>()?;
+                    std::ptr::from_ref(&*view)
+                };
+                let depth: Option<&wgpu::TextureView> = $depth;
+                let depth = match depth {
+                    Some(view) => Some(view.as_hal::<A>()?),
+                    None => None,
+                };
+                encode!(raw, {
+                    raw.begin_render_pass(&hal::RenderPassDescriptor {
+                        label: Some("native replay"),
+                        extent,
+                        sample_count: 1,
+                        color_attachments: &[Some(hal::ColorAttachment {
+                            target: hal::Attachment {
+                                view: &*target,
+                                usage: TextureUses::COLOR_TARGET,
+                            },
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: $ops | AttachmentOps::STORE,
+                            clear_value: wgpu::Color::BLACK,
+                        })],
+                        depth_stencil_attachment: depth.as_deref().map(|view| {
+                            hal::DepthStencilAttachment {
+                                target: hal::Attachment {
+                                    view,
+                                    usage: TextureUses::DEPTH_WRITE,
+                                },
+                                depth_ops: AttachmentOps::LOAD_CLEAR | AttachmentOps::STORE_DISCARD,
+                                stencil_ops: AttachmentOps::LOAD | AttachmentOps::STORE,
+                                depth_read_only: false,
+                                stencil_read_only: true,
+                                clear_value: (0.0, 0),
+                            }
+                        }),
+                        multiview_mask: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    })
+                    .ok()?;
+                    raw.set_viewport(
+                        &hal::Rect {
+                            x: 0.,
+                            y: 0.,
+                            w: extent.width as f32,
+                            h: extent.height as f32,
+                        },
+                        0.0..1.0,
+                    );
+                    raw.set_scissor_rect(&hal::Rect {
+                        x: 0,
+                        y: 0,
+                        w: extent.width,
+                        h: extent.height,
+                    });
+                });
+            }};
+        }
+        macro_rules! bind {
+            ($pipeline:expr,$layout:expr,$group:expr,$offsets:expr) => {{
+                let pipeline = $pipeline.as_hal::<A>()?;
+                let layout = $layout.as_hal::<A>()?;
+                let group = $group.as_hal::<A>()?;
                 encode!(raw, {
                     raw.set_render_pipeline(&pipeline);
-                    raw.set_bind_group(&layout, 0, &group, &[sky.offset]);
+                    raw.set_bind_group(&layout, 0, &group, $offsets);
                 });
-                drop(group);
+            }};
+        }
+        macro_rules! vertex {
+            ($buf:expr,$offset:expr) => {{
+                let buffer = $buf.as_hal::<A>()?;
+                encode!(raw, {
+                    raw.set_vertex_buffer(
+                        0,
+                        hal::BufferBinding::new_unchecked(&*buffer, $offset, $buf.size() - $offset),
+                    );
+                });
+            }};
+        }
+        macro_rules! index {
+            ($buf:expr) => {{
+                let buffer = $buf.as_hal::<A>()?;
+                encode!(raw, {
+                    raw.set_index_buffer(
+                        hal::BufferBinding::new_unchecked(&*buffer, 0, $buf.size()),
+                        wgpu::IndexFormat::Uint32,
+                    );
+                });
+            }};
+        }
+        begin!(color, Some(&sky.depth), AttachmentOps::LOAD_CLEAR);
+        // Preserve the tracked order. The late phase only consumes already compacted arguments.
+        for late in [false, true] {
+            if late {
+                bind!(sky.pipeline, sky.layout, sky.group, &[sky.offset]);
+                encode!(raw, {
+                    raw.draw(0, 3, 0, 1);
+                });
+            }
+            let Some(terrain) = &sky.terrain else {
+                continue;
+            };
+            let layout = sky.terrain_layout.as_ref()?;
+            for draw in terrain.draws.iter().filter(|draw| draw.late == late) {
+                let indices = if draw.model {
+                    &terrain.model_indices
+                } else {
+                    &terrain.indices
+                };
+                index!(indices);
+                vertex!(terrain.offsets, 0);
+                bind!(draw.pipeline, layout, terrain.group, &[sky.offset]);
+                let layout = layout.as_hal::<A>()?;
                 let light = terrain.light.as_hal::<A>()?;
                 encode!(raw, {
                     raw.set_bind_group(&layout, 1, &light, &[]);
                 });
                 drop(light);
-                let args = terrain.args.as_hal::<A>()?;
-                encode!(raw, {
-                    raw.draw_indexed_indirect(&args, draw.offset, draw.count);
-                });
+                if let Some(offset) = draw.count_offset {
+                    // The retained arguments cannot be destroyed during exclusive recording.
+                    // Borrow the two buffers in sequence, just like the attachment views.
+                    let args = {
+                        let buffer = terrain.args.as_hal::<A>()?;
+                        std::ptr::from_ref(&*buffer)
+                    };
+                    let counts = terrain.counts.as_ref()?.as_hal::<A>()?;
+                    encode!(raw, {
+                        raw.draw_indexed_indirect_count(
+                            &*args,
+                            draw.offset,
+                            &counts,
+                            offset,
+                            draw.count,
+                        );
+                    });
+                } else {
+                    let args = terrain.args.as_hal::<A>()?;
+                    encode!(raw, {
+                        raw.draw_indexed_indirect(&args, draw.offset, draw.count);
+                    });
+                }
             }
         }
-        let group = sky.group.as_hal::<A>()?;
         encode!(raw, {
-            raw.set_render_pipeline(&pipeline);
-            raw.set_bind_group(&layout, 0, &group, &[sky.offset]);
-            raw.draw(0, 3, 0, 1);
             raw.end_render_pass();
         });
-        drop(group);
+        if let Some(hand) = &sky.hand {
+            barrier!(
+                hand.depth.texture(),
+                TextureUses::DEPTH_WRITE,
+                TextureUses::DEPTH_WRITE
+            );
+            let output = if hand.encoded { encoded } else { color };
+            begin!(output, Some(&hand.depth), AttachmentOps::LOAD);
+            let layout = sky.hand_layout.as_ref()?;
+            bind!(hand.pipeline, layout, hand.group, &[]);
+            let layout = layout.as_hal::<A>()?;
+            let light = hand.light.as_hal::<A>()?;
+            encode!(raw, {
+                raw.set_bind_group(&layout, 1, &light, &[]);
+                raw.draw(0, hand.vertices, 0, hand.instances);
+                raw.end_render_pass();
+            });
+        }
+        if let Some(hud) = &sky.hud {
+            if let Some(invert) = &hud.invert {
+                begin!(color, None, AttachmentOps::LOAD);
+                bind!(
+                    invert.pipeline,
+                    sky.invert_layout.as_ref()?,
+                    invert.group,
+                    &[]
+                );
+                vertex!(invert.vertices, 0);
+                index!(invert.indices);
+                let clip = invert.clip;
+                encode!(raw, {
+                    raw.set_scissor_rect(&hal::Rect {
+                        x: clip.x,
+                        y: clip.y,
+                        w: clip.width,
+                        h: clip.height,
+                    });
+                    raw.draw_indexed(
+                        invert.range.start,
+                        invert.range.end - invert.range.start,
+                        0,
+                        0,
+                        1,
+                    );
+                    raw.end_render_pass();
+                });
+            }
+            begin!(encoded, None, AttachmentOps::LOAD);
+            bind!(hud.pipeline, sky.hud_layout.as_ref()?, hud.group, &[]);
+            vertex!(hud.spans, hud.offset);
+            encode!(raw, {
+                raw.draw(0, 4, 0, hud.instances);
+                raw.end_render_pass();
+            });
+        }
         {
             let uniform = sky.uniform.as_hal::<A>()?;
             encode!(raw, {

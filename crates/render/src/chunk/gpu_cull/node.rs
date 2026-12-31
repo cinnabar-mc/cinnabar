@@ -345,6 +345,8 @@ pub(crate) fn late_cull(
                 .encode_cull(encoder, &groups[1], cull.slot_count(), late_time);
         });
     }
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+    crate::fast_replay::native::late_drawn(world);
     cull.encode_feedback(
         encoder,
         world.resource::<super::feedback::GpuCullFeedback>(),
@@ -423,4 +425,61 @@ fn empty_late_draws_must_keep_clears_and_discards() {
     ops.store = wgpu::StoreOp::Store;
     ops.load = wgpu::LoadOp::Clear(0.0_f32);
     assert!(!preserves_attachment(&ops));
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Snapshot both compacted regions in draw order, including the late draws outside the bins.
+pub(in crate::chunk) fn replay(
+    world: &World,
+    entity: Entity,
+    phase: &bevy::render::render_phase::BinnedRenderPhase<Opaque3d>,
+    terrain: &mut pipeline::replay::Terrain,
+) -> Option<()> {
+    let cull = world.get_resource::<GpuCull>()?;
+    if world
+        .get_resource::<super::feedback::GpuCullFeedback>()?
+        .recording()
+    {
+        return None;
+    }
+    let prepared = cull.prepared_draws(entity)?;
+    let view = world.get_resource::<GpuCullFrame>()?.view?;
+    if view.entity != entity || cull.raster_enabled || cull.bind_groups.is_none() {
+        return None;
+    }
+    let cache = world.get_resource::<PipelineCache>()?;
+    let functions = world.get_resource::<DrawFunctions<Opaque3d>>()?.read();
+    let ids = draw_function_ids(&functions, false);
+    let mut add = |phase, i: usize, id| -> Option<()> {
+        let stream = CullStream::ALL[i];
+        let count = culled_max_draw_count(prepared.draw_bounds, prepared.capacity, stream);
+        if count != 0 {
+            terrain.draws.push(pipeline::replay::Draw {
+                pipeline: (**cache.get_render_pipeline(id)?).clone(),
+                offset: u64::from(args_region(prepared.capacity, phase, stream)) * 4,
+                count,
+                count_offset: (prepared.submission == GpuCullSubmission::Count)
+                    .then(|| u64::from(count_index(phase, stream)) * 4),
+                model: stream == CullStream::Model,
+                late: phase == CullPhase::Late,
+            });
+        }
+        Some(())
+    };
+    for ((key, _), items) in &phase.non_mesh_items {
+        let i = ids.iter().position(|id| *id == key.draw_function)?;
+        for _ in items.entities.values() {
+            add(CullPhase::Early, i, key.pipeline)?;
+        }
+    }
+    for (i, id) in view.pipelines.into_iter().enumerate() {
+        add(CullPhase::Late, i, id)?;
+    }
+    let [early, late] = cull.uploaded_uniforms;
+    terrain.uniforms = Some([early?, late?]);
+    terrain.args = (**prepared.args).clone();
+    terrain.offsets = (**prepared.offsets).clone();
+    terrain.counts =
+        (prepared.submission == GpuCullSubmission::Count).then(|| (**prepared.counts).clone());
+    Some(())
 }

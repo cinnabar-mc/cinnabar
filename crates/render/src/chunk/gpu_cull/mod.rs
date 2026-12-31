@@ -18,6 +18,8 @@ pub(in crate::chunk) mod kernels;
 mod limits_tests;
 pub(in crate::chunk) mod model;
 mod node;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+pub(in crate::chunk) use node::replay;
 pub(in crate::chunk) mod occlusion;
 pub(in crate::chunk) mod order;
 #[cfg(test)]

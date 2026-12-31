@@ -24,7 +24,7 @@ pub(super) struct HandRigDepth {
 }
 
 pub(super) struct HandRigAtlas {
-    playback: Option<crate::held_flipbook::Playback>,
+    pub(super) playback: Option<crate::held_flipbook::Playback>,
     pub(super) _texture: Texture,
     pub(super) view: TextureView,
     pub(super) pixels: render_model::PagePixels,

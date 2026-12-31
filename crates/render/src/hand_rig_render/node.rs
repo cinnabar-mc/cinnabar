@@ -202,6 +202,8 @@ fn draw_rig(
     let vertices = 0..gpu.maximum_vertex_count;
     let instances = 0..gpu.instance_count.max(1);
     pass.draw(vertices.clone(), instances.clone());
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+    crate::fast_replay::native::hand_drawn(world);
     if let Some(frame) = capture {
         frame.draw = Some(hand::Draw::Rig {
             pipeline: id,
@@ -221,4 +223,79 @@ fn draw_rig(
     }
     depth.cleared.record(erase.is_some());
     true
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[derive(Clone, PartialEq)]
+pub(crate) struct ReplayHand {
+    pub(crate) pipeline: wgpu::RenderPipeline,
+    pub(crate) group: wgpu::BindGroup,
+    pub(crate) light: wgpu::BindGroup,
+    pub(crate) depth: wgpu::TextureView,
+    pub(crate) encoded: bool,
+    pub(crate) vertices: u32,
+    pub(crate) instances: u32,
+    publication: u64,
+    projection: [f32; 16],
+    lighting: render_model::HandRigLight,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// Only immutable opaque poses without model layers or flipbook writes can reuse their bindings.
+pub(crate) fn replay(
+    world: &World,
+    scene: &crate::scene_target::SceneTarget,
+) -> Option<Option<ReplayHand>> {
+    if !permits_direct(world, 1, scene.format()) {
+        return None;
+    }
+    let Some(frame) = world
+        .get_resource::<render_scene::HandRigScene>()
+        .and_then(|s| s.frame())
+    else {
+        return Some(None);
+    };
+    let gpu = world.get_resource::<HandRigGpu>()?;
+    let depth = gpu.depth.as_ref()?;
+    let extent = scene.texture.size();
+    if gpu.maximum_vertex_count == 0
+        || depth.samples != 1
+        || depth.size != [extent.width, extent.height]
+        || gpu.atlases.iter().flatten().any(|a| a.playback.is_some())
+    {
+        return None;
+    }
+    let (projection, light) = gpu.uniforms.as_ref()?;
+    let encoded =
+        super::bindings::hand_uses_encoded_color(light, !scene.format().has_srgb_suffix());
+    let id = gpu.pair(1, scene.format(), encoded).0?;
+    Some(Some(ReplayHand {
+        pipeline: (**world
+            .get_resource::<PipelineCache>()?
+            .get_render_pipeline(id)?)
+        .clone(),
+        group: (**gpu.bind_group.as_ref()?).clone(),
+        light: (*world
+            .get_resource::<crate::lighting::LightmapGpu>()?
+            .bind_group)
+            .clone(),
+        depth: (*depth.view).clone(),
+        encoded,
+        vertices: gpu.maximum_vertex_count,
+        instances: gpu.instance_count.max(1),
+        publication: frame.publication,
+        projection: *projection,
+        lighting: *light,
+    }))
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+/// The native draw discards private depth instead of encoding the optional erase.
+pub(crate) fn replayed(world: &World) {
+    if let Some(depth) = world
+        .get_resource::<HandRigGpu>()
+        .and_then(|gpu| gpu.depth.as_ref())
+    {
+        depth.cleared.record(false);
+    }
 }

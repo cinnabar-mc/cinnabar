@@ -1,5 +1,31 @@
 //! Replay a witnessed stock sky and retained terrain with unchanged bindings and depth ownership.
 use super::*;
+use crate::hand_rig_render::node::{self as rig, ReplayHand};
+use crate::scene_target::WorldPass;
+use crate::ui_render::composite::{UiLayerTexture, sparse::ReplayHud};
+use RawHalSkipReason as Skip;
+
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RawHalOutcome {
+    Submitted,
+    Skipped(RawHalSkipReason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RawHalSkipReason {
+    NotFastFrame,
+    GpuTimingDetail,
+    PendingWork,
+    NotDirectOutput,
+    AlphaOrTransparent,
+    TerrainUnsupported,
+    CullViewChanged,
+    UiUnsupported,
+    HandActive,
+    SkyNotWitnessed,
+    RecordFailed,
+}
+
 use crate::chunk::pipeline::replay::{Terrain, terrain};
 use crate::{atmosphere_render::sky_pass, scene_target::SceneTarget};
 use bevy::render::renderer::RenderContext;
@@ -23,12 +49,15 @@ mod record;
 #[derive(Resource, Default)]
 struct Replay {
     submitted: bool,
+    reason: Option<Skip>,
+    hand_drawn: AtomicBool,
+    late_drawn: AtomicBool,
     witnessed: AtomicBool,
-    sky: Option<Sky>,
+    sky: Option<std::sync::Arc<Sky>>,
 }
 
-#[derive(Clone)]
 struct Sky {
+    light_revision: Option<u32>,
     entity: Entity,
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::PipelineLayout,
@@ -37,12 +66,19 @@ struct Sky {
     depth: wgpu::TextureView,
     offset: u32,
     terrain: Option<Terrain>,
+    camera: Option<(Mat4, Mat4, Option<Mat4>)>,
+    hand: Option<ReplayHand>,
+    hand_layout: Option<wgpu::PipelineLayout>,
+    hud: Option<ReplayHud>,
+    hud_layout: Option<wgpu::PipelineLayout>,
+    invert_layout: Option<wgpu::PipelineLayout>,
     terrain_layout: Option<wgpu::PipelineLayout>,
 }
 
 /// Decide after direct-output planning. Keep graph finalization and Bevy presentation.
 pub(crate) fn install(app: &mut SubApp) {
-    app.init_resource::<Replay>()
+    app.insert_resource(RawHalOutcome::Skipped(Skip::NotFastFrame))
+        .init_resource::<Replay>()
         .add_systems(
             RenderGraph,
             decide
@@ -52,9 +88,7 @@ pub(crate) fn install(app: &mut SubApp) {
         .add_systems(
             RenderGraph,
             finish_capture
-                .run_if(|state: Res<Replay>| {
-                    state.sky.as_ref().is_some_and(|sky| sky.terrain.is_some())
-                })
+                .run_if(|state: Res<Replay>| state.sky.is_some())
                 .after(bevy::core_pipeline::schedule::camera_driver)
                 .in_set(RenderGraphSystems::Render),
         )
@@ -69,17 +103,52 @@ pub(crate) fn install(app: &mut SubApp) {
 
 /// Validation may have read indirect arguments as storage. End the tracked frame in
 /// the precise read state needed by native draws on the next queue submission.
-fn finish_capture(replay: Res<Replay>, mut context: RenderContext) {
-    if replay.witnessed.load(Ordering::Relaxed)
-        && let Some(terrain) = replay.sky.as_ref().and_then(|sky| sky.terrain.as_ref())
+fn finish_capture(replay: Res<Replay>, layers: Query<&UiLayerTexture>, mut context: RenderContext) {
+    let Some(sky) = &replay.sky else {
+        return;
+    };
+    if !replay.witnessed.load(Ordering::Relaxed) {
+        return;
+    }
+    if sky.hand.is_some() && !replay.hand_drawn.load(Ordering::Relaxed)
+        || sky.camera.is_some() && !replay.late_drawn.load(Ordering::Relaxed)
+        || sky.hud.as_ref().is_some_and(|hud| {
+            !layers
+                .get(sky.entity)
+                .is_ok_and(|layer| layer.replay_ready(hud))
+        })
     {
+        replay.witnessed.store(false, Ordering::Relaxed);
+        return;
+    }
+    if let Some(terrain) = &sky.terrain {
         context.command_encoder().transition_resources(
-            std::iter::once(wgpu::BufferTransition {
-                buffer: &terrain.args,
-                state: wgpu::BufferUses::INDIRECT,
-            }),
+            std::iter::once(&terrain.args)
+                .chain(terrain.counts.iter())
+                .map(|buffer| wgpu::BufferTransition {
+                    buffer,
+                    state: wgpu::BufferUses::INDIRECT,
+                })
+                .chain(std::iter::once(wgpu::BufferTransition {
+                    buffer: &terrain.offsets,
+                    state: wgpu::BufferUses::VERTEX,
+                })),
             std::iter::empty(),
         );
+    }
+}
+
+/// Mark the private hand depth and pose as consumed by the tracked pass.
+pub(crate) fn hand_drawn(world: &World) {
+    if let Some(r) = world.get_resource::<Replay>() {
+        r.hand_drawn.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Both compacted regions must be produced before the captured arguments can be reused.
+pub(crate) fn late_drawn(world: &World) {
+    if let Some(r) = world.get_resource::<Replay>() {
+        r.late_drawn.store(true, Ordering::Relaxed);
     }
 }
 
@@ -116,19 +185,97 @@ struct Queries {
 fn decide(world: &mut World, mut queries: Local<Queries>) {
     world.resource_scope(|world, mut replay: Mut<Replay>| {
         replay.submitted = false;
+        replay.reason = None;
+        replay.hand_drawn.store(false, Ordering::Relaxed);
+        replay.late_drawn.store(false, Ordering::Relaxed);
         if try_frame(world, &mut queries, &mut replay).is_none() {
             replay.sky = None;
             replay.witnessed.store(false, Ordering::Relaxed);
         }
+        let outcome = if replay.submitted {
+            RawHalOutcome::Submitted
+        } else {
+            RawHalOutcome::Skipped(replay.reason.unwrap_or(Skip::NotFastFrame))
+        };
+        *world.resource_mut::<RawHalOutcome>() = outcome;
+        if let Some(profiler) = world.get_resource::<render_scene::RuntimeStageProfiler>() {
+            match outcome {
+                RawHalOutcome::Submitted => profiler.record_raw_hal_hit(),
+                RawHalOutcome::Skipped(Skip::NotFastFrame) => {}
+                RawHalOutcome::Skipped(reason) => {
+                    use render_scene::RawHalMiss as Miss;
+                    let miss = match reason {
+                        Skip::NotFastFrame => Miss::NotFastFrame,
+                        Skip::GpuTimingDetail => Miss::GpuTimingDetail,
+                        Skip::PendingWork => Miss::PendingCommandsOrStaging,
+                        Skip::NotDirectOutput => Miss::NotDirectOutput,
+                        Skip::AlphaOrTransparent => Miss::UnsupportedPhase,
+                        Skip::TerrainUnsupported => Miss::TerrainUnsupported,
+                        Skip::CullViewChanged => Miss::CullViewChanged,
+                        Skip::UiUnsupported => Miss::UiUnsupported,
+                        Skip::HandActive => Miss::HandActive,
+                        Skip::SkyNotWitnessed => Miss::SkyNotWitnessed,
+                        Skip::RecordFailed => Miss::RecordFailed,
+                    };
+                    profiler.record_raw_hal_miss(miss);
+                }
+            }
+        }
     });
+}
+
+/// Retain layouts across camera changes and refreshed publications with the same pipelines.
+fn layout(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    light: bool,
+    old: Option<&Sky>,
+) -> wgpu::PipelineLayout {
+    if let Some(old) = old {
+        let terrain = old.terrain.as_ref().map(|t| &t.draws[0].pipeline);
+        let hand = old.hand.as_ref().map(|h| &h.pipeline);
+        let hud = old.hud.as_ref();
+        let invert = hud.and_then(|h| h.invert.as_ref()).map(|i| &i.pipeline);
+        for (prior, layout) in [
+            (Some(&old.pipeline), Some(&old.layout)),
+            (terrain, old.terrain_layout.as_ref()),
+            (hand, old.hand_layout.as_ref()),
+            (hud.map(|h| &h.pipeline), old.hud_layout.as_ref()),
+            (invert, old.invert_layout.as_ref()),
+        ] {
+            if prior == Some(pipeline)
+                && let Some(layout) = layout
+            {
+                return layout.clone();
+            }
+        }
+    }
+    let first = pipeline.get_bind_group_layout(0);
+    let second = light.then(|| pipeline.get_bind_group_layout(1));
+    let groups = [Some(&first), second.as_ref()];
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("resident replay"),
+        bind_group_layouts: &groups[..1 + usize::from(light)],
+        immediate_size: 0,
+    })
 }
 
 /// Capture a full frame or submit its matching replay. A miss invalidates the capture.
 fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> Option<()> {
-    if world.contains_resource::<crate::gpu_timing::GpuTimestamps>()
-        || world.contains_resource::<DiagnosticsRecorder>()
+    let fast = world.get_resource::<FastRenderFrame>().is_some_and(|f| f.0)
+        && world.contains_resource::<FastReplayPatch>();
+    let tracked = if !fast {
+        Some(Skip::NotFastFrame)
+    } else if crate::gpu_timing::requires_graph(world) {
+        Some(Skip::GpuTimingDetail)
+    } else if crate::upload_staging::copies_pending(world) {
+        Some(Skip::PendingWork)
+    } else {
+        None
+    };
+    replay.reason = fast.then_some(Skip::PendingWork);
+    if world.contains_resource::<DiagnosticsRecorder>()
         || !world.get_resource::<PendingCommandBuffers>()?.is_empty()
-        || crate::upload_staging::copies_pending(world)
         || queries
             .readbacks
             .get_or_insert_with(|| world.query_filtered())
@@ -138,6 +285,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     {
         return None;
     }
+    replay.reason = fast.then_some(Skip::NotDirectOutput);
     let views = queries.views.get_or_insert_with(|| world.query());
     let windows = queries.windows.get_or_insert_with(|| world.query());
     let (entity, view, scene, depth, target) = views.single(world).ok()?;
@@ -147,23 +295,29 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     let opaque = world
         .get_resource::<ViewBinnedRenderPhases<Opaque3d>>()?
         .get(id)?;
-    let uncaptured = !scene.opaque_only_depth()
-        || !world
-            .get_resource::<ViewBinnedRenderPhases<AlphaMask3d>>()?
-            .get(id)?
-            .is_empty()
+    let direct = scene.direct_output()?;
+    replay.reason = fast.then_some(Skip::AlphaOrTransparent);
+    if !world
+        .get_resource::<ViewBinnedRenderPhases<AlphaMask3d>>()?
+        .get(id)?
+        .is_empty()
         || !world
             .get_resource::<ViewSortedRenderPhases<Transparent3d>>()?
             .get(id)?
             .items
             .is_empty()
-        || world
-            .get_resource::<crate::ui_render::UiGpu>()
-            .is_some_and(|gpu| !gpu.batches.is_empty())
-        || world
-            .get_resource::<render_scene::HandRigScene>()
-            .is_some_and(|rig| rig.is_active())
-        || sky_pass::host(world, entity) != sky_pass::SkyHost::Opaque;
+    {
+        return None;
+    }
+    replay.reason = fast.then_some(Skip::NotDirectOutput);
+    let culled = crate::chunk::late_depth(world, entity);
+    if !(scene.opaque_only_depth()
+        || culled && scene.depth_store(WorldPass::LateCull) == wgpu::StoreOp::Discard)
+    {
+        return None;
+    }
+    let uncaptured = sky_pass::host(world, entity) != sky_pass::SkyHost::Opaque
+        || sky_pass::precedes_geometry(world);
     if !eligible(
         backend,
         scene.texture.sample_count(),
@@ -180,10 +334,22 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     {
         return None;
     }
-    let terrain = if opaque.is_empty() {
+    replay.reason = fast.then_some(Skip::HandActive);
+    let hand = rig::replay(world, scene)?;
+    replay.reason = fast.then_some(Skip::UiUnsupported);
+    let hud = direct.replay(world, entity)?;
+    replay.reason = fast.then_some(Skip::TerrainUnsupported);
+    let camera = culled.then(|| {
+        (
+            view.world_from_view.to_matrix(),
+            view.clip_from_view,
+            view.clip_from_world,
+        )
+    });
+    let terrain = if opaque.is_empty() && !culled {
         None
     } else {
-        Some(terrain(world, opaque)?)
+        Some(terrain(world, entity, opaque)?)
     };
     let color: &wgpu::TextureView = scene.color_view(false);
     if color.texture() != &surface.texture {
@@ -191,41 +357,69 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     }
     let depth: &wgpu::TextureView = crate::scene_sampling::view_depth(depth);
     let uniform: &wgpu::Buffer = world.get_resource::<ViewUniforms>()?.uniforms.buffer()?;
+    replay.reason = fast.then_some(Skip::SkyNotWitnessed);
     let (pipeline, group, offset) = sky_pass::replay_sky(world, entity)?;
     let device = world.get_resource::<RenderDevice>()?.wgpu_device();
-    let fast = world.get_resource::<FastRenderFrame>().is_some_and(|f| f.0)
-        && world.contains_resource::<FastReplayPatch>();
+    // Queue texture writes can change lighting in place without replacing its bind group.
+    let light_revision = world
+        .get_resource_ref::<crate::lighting::LightmapGpu>()
+        .map(|light| light.last_changed().get());
     let matches = replay.sky.as_ref().is_some_and(|sky| {
         sky.entity == entity
+            && sky.light_revision == light_revision
             && &sky.pipeline == pipeline
             && &sky.group == group
             && &sky.depth == depth
             && &sky.uniform == uniform
             && sky.offset == offset
+            && sky.camera == camera
+            && sky.hand == hand
+            && sky.hud == hud
             && sky.terrain == terrain
     });
-    if !fast {
+    if tracked.is_some() || !matches || !replay.witnessed.load(Ordering::Relaxed) {
+        if tracked.is_some() {
+            replay.reason = tracked;
+        } else if let Some(old) = &replay.sky {
+            replay.reason = Some(if old.camera != camera {
+                Skip::CullViewChanged
+            } else if old.hand != hand {
+                Skip::HandActive
+            } else if old.hud != hud {
+                Skip::UiUnsupported
+            } else if old.terrain != terrain {
+                Skip::TerrainUnsupported
+            } else {
+                Skip::SkyNotWitnessed
+            });
+        }
         replay.witnessed.store(false, Ordering::Relaxed);
         if !matches {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("stock sky replay"),
-                bind_group_layouts: &[Some(&pipeline.get_bind_group_layout(0))],
-                immediate_size: 0,
-            });
-            let terrain_layout = terrain.as_ref().map(|terrain| {
-                let pipeline = &terrain.draws[0].pipeline;
-                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("retained terrain replay"),
-                    bind_group_layouts: &[
-                        Some(&pipeline.get_bind_group_layout(0)),
-                        Some(&pipeline.get_bind_group_layout(1)),
-                    ],
-                    immediate_size: 0,
-                })
-            });
-            replay.sky = Some(Sky {
+            let old = replay.sky.as_deref();
+            let hand_layout = hand
+                .as_ref()
+                .map(|h| layout(device, &h.pipeline, true, old));
+            let hud_layout = hud
+                .as_ref()
+                .map(|h| layout(device, &h.pipeline, false, old));
+            let invert_layout = hud
+                .as_ref()
+                .and_then(|h| h.invert.as_ref())
+                .map(|i| layout(device, &i.pipeline, false, old));
+            let terrain_layout = terrain
+                .as_ref()
+                .map(|t| layout(device, &t.draws[0].pipeline, true, old));
+            let layout = layout(device, pipeline, false, old);
+            replay.sky = Some(std::sync::Arc::new(Sky {
+                light_revision,
                 terrain,
                 terrain_layout,
+                camera,
+                hand,
+                hand_layout,
+                hud,
+                hud_layout,
+                invert_layout,
                 entity,
                 pipeline: pipeline.clone(),
                 layout,
@@ -233,30 +427,42 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
                 uniform: uniform.clone(),
                 depth: depth.clone(),
                 offset,
-            });
+            }));
         }
         return Some(());
     }
-    if !matches || !replay.witnessed.load(Ordering::Relaxed) {
-        return None;
-    }
+    replay.reason = Some(Skip::RecordFailed);
+    let encoded: &wgpu::TextureView = &direct.encoded;
     let sky = replay.sky.as_ref()?;
     let queue = world.get_resource::<RenderQueue>()?;
     let commands = match backend {
-        wgpu::Backend::Vulkan => record::record_raw::<wgpu::hal::api::Vulkan>(device, sky, color),
+        wgpu::Backend::Vulkan => {
+            record::record_raw::<wgpu::hal::api::Vulkan>(device, sky, color, encoded)
+        }
         #[cfg(target_os = "windows")]
-        wgpu::Backend::Dx12 => record::record_raw::<wgpu::hal::api::Dx12>(device, sky, color),
+        wgpu::Backend::Dx12 => {
+            record::record_raw::<wgpu::hal::api::Dx12>(device, sky, color, encoded)
+        }
         _ => None,
     }?;
     // SAFETY: The sole acquired image is completely defined and returned to PRESENT.
     // The draw restores the view buffer state and retains its other bindings until retirement.
     let index = unsafe { queue.submit_raw_for_surface([commands], Some(surface)) }?;
-    let keep_alive = (sky.clone(), color.clone());
+    let keep_alive = (sky.clone(), color.clone(), encoded.clone());
     queue.on_submitted_work_done(move || drop(keep_alive));
     let _ = target.out_texture_color_attachment(None);
     world
         .resource_mut::<PendingCommandBuffers>()
         .record_external_submission(index);
+    if sky.hand.is_some() {
+        rig::replayed(world);
+    }
+    if sky.hud.is_some()
+        && let Some(layer) = world.get::<UiLayerTexture>(entity)
+    {
+        layer.replayed();
+    }
+    crate::gpu_timing::raw_submitted(world);
     replay.submitted = true;
     Some(())
 }

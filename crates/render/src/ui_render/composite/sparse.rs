@@ -248,3 +248,114 @@ impl DirectOutput {
 #[cfg(test)]
 #[path = "sparse_tests.rs"]
 mod tests;
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[derive(Clone, PartialEq)]
+pub(crate) struct ReplayHud {
+    pub(crate) pipeline: wgpu::RenderPipeline,
+    pub(crate) group: wgpu::BindGroup,
+    pub(crate) spans: wgpu::Buffer,
+    pub(crate) offset: u64,
+    pub(crate) instances: u32,
+    pub(crate) invert: Option<ReplayInvert>,
+    revision: u64,
+    generation: u64,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[derive(Clone, PartialEq)]
+pub(crate) struct ReplayInvert {
+    pub(crate) pipeline: wgpu::RenderPipeline,
+    pub(crate) group: wgpu::BindGroup,
+    pub(crate) vertices: wgpu::Buffer,
+    pub(crate) indices: wgpu::Buffer,
+    pub(crate) range: std::ops::Range<u32>,
+    pub(crate) clip: render_model::UiScissor,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+impl DirectOutput {
+    /// Reuse the exact gamma-space tile composite and optional depth-free leading crosshair.
+    pub(crate) fn replay(&self, world: &World, entity: Entity) -> Option<Option<ReplayHud>> {
+        let Some(gpu) = world
+            .get_resource::<UiGpu>()
+            .filter(|gpu| !gpu.batches.is_empty())
+        else {
+            return self.hud.is_none().then_some(None);
+        };
+        let draw = self.hud.as_ref()?;
+        let screen = gpu.screen.get()?.as_ref()?;
+        if gpu.animated
+            || !screen.complete
+            || screen.batches.len() != gpu.batches.len()
+            || gpu.viewport_size != crate::render_bounds::extent(&self.linear)
+            || screen
+                .animation
+                .iter()
+                .any(|d| *d != super::super::damage::UiDamage::Unchanged)
+            || screen.passes.layer_count() != 1
+            || !screen.passes.segments.last()?.present
+            || screen.passes.segments.len() != 1 + screen.inverts.len()
+            || screen.inverts.len() > 1
+        {
+            return None;
+        }
+        let invert = if let Some((_, state, range)) = screen.inverts.first() {
+            let id = gpu.view_pipelines.get(&entity)?.1;
+            Some(ReplayInvert {
+                pipeline: (**world
+                    .get_resource::<PipelineCache>()?
+                    .get_render_pipeline(id)?)
+                .clone(),
+                group: (**gpu.textures.bucket_binding(state.bucket)?).clone(),
+                vertices: (**gpu.vertex_buffer.as_ref()?).clone(),
+                indices: (**gpu.index_buffer.as_ref()?).clone(),
+                range: range.clone(),
+                clip: state.scissor,
+            })
+        } else {
+            None
+        };
+        Some(Some(ReplayHud {
+            pipeline: (*draw.pipeline).clone(),
+            group: (*draw.binding).clone(),
+            spans: (*draw.spans).clone(),
+            offset: size_of::<UiTiles>() as u64,
+            instances: draw.instances,
+            invert,
+            revision: gpu.accepted_revision?,
+            generation: gpu.textures.residency_generation,
+        }))
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+impl UiLayerTexture {
+    /// A tracked present must have consumed this complete raster without hand clipping.
+    pub(crate) fn replay_ready(&self, hud: &ReplayHud) -> bool {
+        self.present_deferred()
+            && self.complete_content()
+            && self.presented.load(Ordering::Relaxed)
+            && self
+                .held
+                .lock()
+                .expect("UI layer content lock")
+                .as_ref()
+                .is_some_and(|held| {
+                    held.encoded
+                        && held.nonempty
+                        && held.content.revision == hud.revision
+                        && held.content.texture_generation == hud.generation
+                        && held.content.skip.is_none()
+                        && held.content.viewport.is_none()
+                })
+    }
+
+    /// Publish the same successful content handoff as the tracked output pass.
+    pub(crate) fn replayed(&self) {
+        self.defer_present();
+        self.record_content_draw(true, true);
+        self.presented.store(true, Ordering::Relaxed);
+        self.content_presented.store(true, Ordering::Relaxed);
+    }
+}
