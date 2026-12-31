@@ -714,6 +714,14 @@ impl ActorRigFrameBuilder {
         published.maximum_vertex_count = maximum_vertex_count;
     }
 
+    /// Input slots in draw order for a complete build without rejected or filtered submissions.
+    pub fn draw_indices(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.scratch
+            .draw_order
+            .iter()
+            .map(|draw| draw.index as usize)
+    }
+
     /// The artwork location of each instance the last build drew, in instance order.
     pub fn instance_locations(&self) -> &[Option<ActorArtworkLocation>] {
         &self.scratch.instance_locations

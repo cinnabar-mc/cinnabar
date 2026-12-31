@@ -219,14 +219,20 @@ pub(crate) struct RemoteEquipment {
 }
 
 impl RemoteEquipment {
-    /// A held body without items stays eligible only while the same stack sources and
-    /// replication events still describe its empty equipment.
-    pub(crate) fn still_empty(&self, stream: &WorldStream, id: u64) -> bool {
+    /// Validates the resolved stack and its independently invalidated artwork.
+    pub(crate) fn can_hold(
+        &self,
+        stream: &WorldStream,
+        id: u64,
+        runtime: Option<&super::EquipmentRuntime>,
+    ) -> bool {
         self.sources
             .as_ref()
             .is_some_and(|sources| sources.are_current(stream))
             && self.entries.get(&id).is_some_and(|entry| {
-                entry.input.is_empty() && entry.key == RemoteInputKey::of(stream, id)
+                entry.key == RemoteInputKey::of(stream, id)
+                    && (entry.input.is_empty()
+                        || runtime.is_some_and(|runtime| entry.assembly.can_hold(runtime)))
             })
     }
 

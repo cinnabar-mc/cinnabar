@@ -246,6 +246,28 @@ impl ActorRenderFrame<'_> {
         }
     }
 
+    /// View-dependent tier boundaries for a held draw. A camera-driven controller
+    /// always uses the high tier and keeps its sample until that slot ends.
+    pub fn admission_tier_key(&self, id: u64) -> Option<[bool; 5]> {
+        let pacing = self.pacing.as_ref()?;
+        let (state, actor) = self.body_and_actor(id)?;
+        let frame = state.render_frame.as_ref()?;
+        let subject = subject(
+            actor,
+            state,
+            &frame.motion.context,
+            pacing.camera,
+            pacing.forward,
+        );
+        Some([
+            subject.urgent,
+            subject.follows_tick(),
+            subject.centred && pacing.lod.crowd > CROWD,
+            subject.distance_squared <= HIGH_BLOCKS * HIGH_BLOCKS,
+            subject.distance_squared <= MEDIUM_BLOCKS * MEDIUM_BLOCKS,
+        ])
+    }
+
     /// First time a paced actor may need a fresh sample with unchanged inputs.
     #[must_use]
     pub fn next_animation_wakeup(&self) -> Option<Duration> {

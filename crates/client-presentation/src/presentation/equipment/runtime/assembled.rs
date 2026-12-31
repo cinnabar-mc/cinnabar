@@ -42,6 +42,15 @@ pub(crate) struct Assembly {
     pub(in crate::presentation::equipment) hits: usize,
 }
 
+impl Assembly {
+    /// A stable assembly with no independently advancing dial or texture selection.
+    pub(crate) fn can_hold(&self, runtime: &EquipmentRuntime) -> bool {
+        self.retained.as_ref().is_some_and(|old| {
+            Arc::ptr_eq(&old.artwork, runtime.hand_artwork()) && old.dials == [None; 2]
+        })
+    }
+}
+
 impl EquipmentRuntime {
     /// A shared selection with one geometry and no frame-dependent controller or clip.
     /// The caller still checks the owner, equipment, use stage and parent placement.

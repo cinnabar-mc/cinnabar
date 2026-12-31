@@ -236,15 +236,47 @@ impl ActorRenderScene {
         self.rig_builder.contains_geometry(id)
     }
 
+    /// Associates upright placement rates with validated draws in submission order.
+    pub fn set_placement_motion(&mut self, rates: &[[f32; 4]]) {
+        let rig = &mut self.frame.rig;
+        let order = self.rig_builder.draw_indices();
+        rig.instances = self
+            .clock_instances
+            .publish_with(&rig.instances, |instances| {
+                for (instance, index) in instances.iter_mut().zip(order) {
+                    let [x, y, z, yaw] = rates[index];
+                    instance.placement_motion = [x, y, z, yaw, instance.partial_tick];
+                }
+            });
+    }
+
     /// Keeps CPU motion history and bone queries on the same fraction as the GPU.
     /// The rig builder owns its previous publication, so its diff baseline stays immutable.
     pub fn advance_clock(&mut self, partial_tick: f32, published: &mut ActorRenderFrame) {
+        self.advance_placed_clock(partial_tick, published, &[]);
+    }
+
+    /// Keeps the CPU mirror exact for motion history, pack transitions and missed uploads.
+    pub fn advance_placed_clock(
+        &mut self,
+        partial_tick: f32,
+        published: &mut ActorRenderFrame,
+        draws: &[ActorRigSubmission],
+    ) {
         let frame = &mut self.frame;
+        let mut order = self.rig_builder.draw_indices();
         frame.rig.instances =
             self.clock_instances
                 .publish_with(&frame.rig.instances, |instances| {
                     for instance in instances {
                         instance.partial_tick = partial_tick;
+                        if !draws.is_empty()
+                            && let Some(draw) = order.next().and_then(|index| draws.get(index))
+                        {
+                            instance.world_from_actor = draw.world_from_actor;
+                            instance.position_remainder = draw.position_remainder;
+                            instance.placement_motion[4] = partial_tick;
+                        }
                     }
                 });
         frame.retained_clock = Some(partial_tick);

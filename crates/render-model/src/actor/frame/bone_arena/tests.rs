@@ -250,6 +250,7 @@ fn complete_frames_match_reference_matrices_and_invalid_actors_leave_no_arena_ho
         current_bones.extend(reference_matrices(&input.input.current_bones, &pivots).unwrap());
         let instance_index = instances.len() as u32;
         instances.push(ActorGpuInstance {
+            placement_motion: [0.0; 5],
             glint: input.material.glint.parameters(),
             world_from_actor: input.world_from_actor,
             position_remainder: input.position_remainder,

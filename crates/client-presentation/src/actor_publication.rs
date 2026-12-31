@@ -342,27 +342,27 @@ pub fn prepare_actor_render_frame(
             equipment: input.local_equipment.clone(),
             lod: *params.animation_lod,
         });
-    let retained = params.prepared.retained.take().filter(|pending| {
+    let mut candidate = params.prepared.retained.take();
+    let keep = candidate.as_mut().is_some_and(|pending| {
         step.ticks == 0
             && epoch.as_ref().zip(stream).is_some_and(|(key, stream)| {
                 (input.hide_hand
-                    || (state.ready_revision
-                        == stream.authority().actor_presentation_revision(key.local)
-                        && stream
-                            .authority()
-                            .actor_rig(key.local)
-                            .is_none_or(|rig| rig.render.iter().all(|layer| !layer.pack))))
+                    || state.ready_revision
+                        == stream.authority().actor_presentation_revision(key.local))
                     && pending.retention.as_ref().is_some_and(|held| {
                         held.valid(
                             key,
                             stream,
-                            &pending.batch,
+                            &mut pending.batch,
                             &state.body_scratch,
+                            params.equipment.as_deref(),
+                            step.partial_tick,
                             &params.scene,
                         )
                     })
             })
     });
+    let retained = candidate.filter(|_| keep);
     if retained.is_none() {
         params.animation_lod.frame = params.animation_lod.frame.wrapping_add(1);
     }
@@ -676,10 +676,18 @@ pub fn prepare_actor_render_frame(
         && pending.closing_mask_riders.is_empty()
         && pending.independent_layers.is_empty()
         && !needs.burning
-        && !needs.carried_blocks
+        && carried_blocks.is_empty()
+        && fishing_line_anchors.is_empty()
     {
-        pending.retention =
-            retention::Retained::capture(epoch, stream, &pending.batch, frame, &state.body_scratch);
+        pending.retention = retention::Retained::capture(
+            epoch,
+            stream,
+            &pending.batch,
+            frame,
+            &state.body_scratch,
+            params.equipment.as_deref(),
+            step.partial_tick,
+        );
     }
     finish(
         params,

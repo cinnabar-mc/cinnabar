@@ -236,6 +236,14 @@ fn held_remote_batch_expires_on_camera_turn_tick_or_despawn() {
         &held.rig.current_bones,
         &initial.rig.current_bones
     ));
+    frames
+        .world
+        .get_mut::<Transform>(camera)
+        .unwrap()
+        .rotate_y(0.001);
+    let turned = draw(&mut frames, 0);
+    assert!(turned.retained_clock.is_some());
+    assert_eq!(turned.rig.frame_generation, held.rig.frame_generation);
     frames.ready(0, None);
     frames
         .world
@@ -447,6 +455,7 @@ fn camera_turns_and_late_still_swings_keep_checked_weapon_artwork() {
     for mut frames in [
         Frames::new(Some("minecraft:diamond_sword")),
         pack_player(Some("minecraft:compass"), false),
+        pack_player(Some("minecraft:diamond_sword"), false),
     ] {
         let still = |alpha| actor_animation::LocalSwingProgress {
             bedrock: [0.0; 2],
@@ -461,7 +470,7 @@ fn camera_turns_and_late_still_swings_keep_checked_weapon_artwork() {
             frames
                 .world
                 .insert_resource(crate::local_player::LocalViewPose::new(
-                    bevy::math::Vec3::new(0.0, 65.62, 0.0),
+                    bevy::math::Vec3::new(yaw, 65.62, -yaw),
                     bevy::math::Quat::from_rotation_y(yaw),
                 ));
             frames.ready(3, None);
@@ -1152,3 +1161,5 @@ fn eating_updates_either_grip_and_reloading_artwork_invalidates_the_source() {
         assert_eq!((frames.reuses(), frames.hits()), (3, 3));
     }
 }
+
+mod moving;

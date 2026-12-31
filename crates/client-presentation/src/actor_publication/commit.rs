@@ -119,7 +119,15 @@ pub fn publish_actor_render_frame(
         && retained.generation == Some((scene.frame().rig.frame_generation, scene.last_changed()))
         && Arc::ptr_eq(&scene.frame().rig.instances, &frame.rig.instances)
     {
-        scene.advance_clock(prepared.partial_tick, &mut frame);
+        if retained.rates.is_empty() {
+            scene.advance_clock(prepared.partial_tick, &mut frame);
+        } else {
+            scene.advance_placed_clock(
+                prepared.partial_tick,
+                &mut frame,
+                &prepared.batch.submissions,
+            );
+        }
         retained.generation = Some((frame.rig.frame_generation, scene.last_changed()));
         publication.retained = Some(prepared);
         return;
@@ -143,6 +151,18 @@ pub fn publish_actor_render_frame(
             std::mem::take(&mut prepared.batch),
         );
     }
+    if let Some(held) = &prepared.retention
+        && !held.rates.is_empty()
+    {
+        let rig = &scene.frame().rig;
+        if rig.rejects == Default::default()
+            && rig.manifest.len() == prepared.batch.submissions.len()
+        {
+            scene.set_placement_motion(&held.rates);
+        } else {
+            prepared.retention = None;
+        }
+    }
     scene.set_mask_only_except(
         std::mem::take(&mut prepared.mask_only_runtime_ids),
         &prepared.independent_layers,
@@ -159,7 +179,6 @@ pub fn publish_actor_render_frame(
     if let Some(retained) = &mut prepared.retention
         && rejects == Default::default()
         && !frame.rig.instances.is_empty()
-        && frame.instance_pages.iter().all(|page| *page == 0)
     {
         retained.generation = Some((frame.rig.frame_generation, scene.last_changed()));
         publication.retained = Some(prepared);

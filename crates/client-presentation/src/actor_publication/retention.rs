@@ -1,7 +1,9 @@
-//! Holds only fully admitted stationary players. Other placements and attachments can
-//! depend directly on the fraction even while their controller poses are held.
+//! Hold paced actor samples while rechecking placement, admission and lighting.
 use super::*;
-use crate::presentation::actors::{ActorPresentationBatch, body_light};
+use crate::presentation::{
+    actors::{self, ActorPresentationBatch, body_light},
+    equipment,
+};
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -21,16 +23,14 @@ pub(super) struct Epoch {
 }
 
 impl Epoch {
-    /// A view can cross an admission plane by less than a pixel. Require the same view
-    /// until admission can supply a conservative distance to each rejected bound.
+    /// View changes are checked against each admission decision separately.
     fn matches(&self, next: &Self, wakeup: Duration) -> bool {
         self.session == next.session
             && self.dimension == next.dimension
             && self.local == next.local
             && self.store == next.store
             && self.catalog == next.catalog
-            && self.view == next.view
-            && self.sampling == next.sampling
+            && self.view.is_some() == next.view.is_some()
             && self.distance == next.distance
             && self.combat == next.combat
             && self.style.as_ref().map(Arc::as_ptr) == next.style.as_ref().map(Arc::as_ptr)
@@ -42,119 +42,324 @@ impl Epoch {
     }
 }
 
-/// Only ordinary static skin pixels are independent of attachment and animation clocks.
-fn stationary_skin(stream: &WorldStream, id: u64) -> Option<&render_api::StandardSkin> {
+/// Standard skin pixels may change independently of the animation revision.
+fn retained_skin(stream: &WorldStream, id: u64) -> Option<&render_api::StandardSkin> {
     let profile = stream.authority().actor_player_profile(id)?;
     match &profile.skin {
-        protocol::PlayerSkin::Standard(skin) if skin.cape.is_none() && skin.geometry.is_none() => {
-            Some(skin)
-        }
+        protocol::PlayerSkin::Standard(skin) if skin.cape.is_none() => Some(skin),
         _ => None,
     }
 }
 
-struct Player {
-    skin: render_api::StandardSkin,
+struct Remote {
+    id: u64,
+    body: Option<usize>,
+    skin: Option<render_api::StandardSkin>,
     revision: client_world::ActorPresentationRevision,
     light: Option<(u8, u8)>,
+    tier: Option<[bool; 5]>,
+    moving: bool,
 }
 
 pub(super) struct Retained {
     pub generation: Option<(u64, bevy::ecs::change_detection::Tick)>,
     epoch: Epoch,
     wakeup: Duration,
-    players: Vec<Player>,
+    players: Vec<Remote>,
+    owners: Vec<usize>,
+    pub(super) rates: Vec<[f32; 4]>,
+}
+
+/// Only upright placements turn about the same origin throughout the tick.
+fn placement(
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
+    alpha: f32,
+) -> Option<actors::RigPlacement> {
+    actors::sampled_rig_placement(
+        rig,
+        actor,
+        alpha,
+        [
+            rig.scale,
+            rig.axis_scale[0],
+            rig.axis_scale[1],
+            rig.axis_scale[2],
+        ],
+    )
+}
+
+/// Only a geometric rejection can survive a held draw. Terrain can change independently.
+fn outside(
+    stream: &WorldStream,
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+    actor: &client_world::ActorSnapshot,
+    epoch: &Epoch,
+    alpha: f32,
+    frame: &mut actor_animation::ActorRenderFrame<'_>,
+) -> bool {
+    if !actors::actor_within_entity_distance(actor, alpha, epoch.view, epoch.distance)
+        || !actors::actor_is_render_candidate(actor, alpha, epoch.view)
+    {
+        return true;
+    }
+    let body_only = (matches!(actor.kind, protocol::ActorKind::Player { .. })
+        && !actors::rig_may_replace_geometry(rig, Some(frame)))
+        || {
+            let world = stream.authority();
+            let id = actor.runtime_id;
+            world.actor_armor(id).is_none()
+                && [
+                    protocol::ActorHandedness::Left,
+                    protocol::ActorHandedness::Right,
+                ]
+                .into_iter()
+                .all(|hand| world.actor_equipment_in_hand(id, hand).is_none())
+                && !world.has_fishing_hook(actor.unique_id)
+        };
+    body_only
+        && !actors::rig_may_be_visible(rig, actor, alpha, epoch.view, Some(frame), |_, _| false)
 }
 
 impl Retained {
-    /// Proves the batch contains one ordinary body per remote. In particular a terrain
-    /// occlusion result that might disappear between frames cannot enter this cache.
+    /// Capture one admission proof per remote and one placement rate per draw.
     pub fn capture(
         epoch: Epoch,
         stream: &WorldStream,
         batch: &ActorPresentationBatch,
         frame: &mut actor_animation::ActorRenderFrame<'_>,
         scratch: &bodies::BodyScratch,
+        runtime: Option<&EquipmentRuntime>,
+        alpha: f32,
     ) -> Option<Self> {
         let authority = stream.authority();
         let work = frame.animation_work();
         let wakeup = frame.next_animation_wakeup()?;
         if batch.submissions.is_empty()
-            || work.crowd() != batch.submissions.len()
-            || work.crowd()
-                != authority
-                    .actor_count()
-                    .saturating_sub(usize::from(authority.actor(epoch.local).is_some()))
+            || frame.samples_rig_scale(epoch.local)
             || epoch.lod.crowd != work.crowd()
             || wakeup <= epoch.lod.now
         {
             return None;
         }
-        let mut players = Vec::with_capacity(work.crowd());
-        for body in &batch.submissions {
-            let id = body.input.identity.runtime_id;
-            if id == epoch.local || body.input.identity.layer != render_model::ACTOR_LAYER_BODY {
+        let mut by_id =
+            bevy::platform::collections::HashMap::<u64, (usize, usize, [f32; 4])>::default();
+        for (i, body) in batch.submissions.iter().enumerate() {
+            let identity = body.input.identity;
+            if identity.runtime_id == epoch.local
+                || body.material.state.is_some_and(|state| state.glint)
+                || body.material.kind == assets::EntityRenderMaterial::Glint
+                || body.material.glint.texture == render_model::GlintTexture::Item
+            {
                 return None;
             }
+            if identity.layer == render_model::ACTOR_LAYER_BODY {
+                if by_id
+                    .insert(identity.runtime_id, (i, 0usize, [0.0; 4]))
+                    .is_some()
+                {
+                    return None;
+                }
+            } else if !equipment::is_armor_layer(identity.layer)
+                && !matches!(
+                    identity.layer,
+                    equipment::LAYER_MAIN_HAND | equipment::LAYER_OFF_HAND
+                )
+                && identity.layer < crate::presentation::entity_layers::ACTOR_LAYER_TEXTURE_BASE
+            {
+                return None;
+            }
+        }
+        if by_id.len() != work.crowd() {
+            return None;
+        }
+        let mut players = Vec::with_capacity(authority.actor_count());
+        for rig in authority.actor_rigs() {
+            let id = rig.actor.runtime_id;
+            if id == epoch.local {
+                continue;
+            }
             let actor = authority.actor(id)?;
-            let rig = authority.actor_rig(id)?;
-            if !matches!(actor.kind, protocol::ActorKind::Player { .. })
-                || actor.previous_pose.position != actor.position
-                || actor.interpolated_position(0.0)? != actor.interpolated_position(1.0)?
-                || rig.previous_body_yaw != rig.body_yaw
+            if !actors::ModelFrame::of(actor).turns_about_feet(actor)
                 || actor.is_gliding()
                 || actor.is_spinning()
                 || actor.status.death_time != 0
                 || actor.is_on_fire()
-                || rig.skin_geometry.is_some()
+                || actor.painting.is_some()
                 || !rig.skin_layers.is_empty()
-                || rig.render.iter().any(|layer| layer.pack)
-                || frame.sampled_layers(id).is_none()
                 || frame.samples_during_admission(id)
-                || !scratch.remote_equipment.still_empty(stream, id)
             {
                 return None;
             }
-            let skin = stationary_skin(stream, id)?;
-            players.push(Player {
-                skin: skin.clone(),
+            let skin = if matches!(actor.kind, protocol::ActorKind::Player { .. }) {
+                Some(retained_skin(stream, id)?.clone())
+            } else {
+                None
+            };
+            let mut player = Remote {
+                id,
+                body: None,
+                skin,
                 revision: authority.actor_presentation_revision(id)?,
-                light: body_light(body, stream),
-            });
+                light: None,
+                tier: None,
+                moving: false,
+            };
+            if let Some((index, owner, rate)) = by_id.get_mut(&id) {
+                let body = &batch.submissions[*index];
+                if frame.sampled_layers(id).is_none()
+                    || !scratch.remote_equipment.can_hold(stream, id, runtime)
+                {
+                    return None;
+                }
+                let from = actor.interpolated_position(0.0)?.into_inner();
+                let to = actor.interpolated_position(1.0)?.into_inner();
+                let [x, y, z] = std::array::from_fn(|i| to[i] - from[i]);
+                let yaw = |alpha| actors::sampled_yaw(&rig, actor, alpha);
+                *rate = [
+                    x,
+                    y,
+                    z,
+                    (2.0 * actors::wrap_degrees(yaw(0.5) - yaw(0.0))).to_radians(),
+                ];
+                if !rate.iter().all(|v| v.is_finite()) {
+                    return None;
+                }
+                player.moving = *rate != [0.0; 4];
+                if player.moving
+                    && placement(&rig, actor, alpha)?.world_from_model != body.world_from_actor
+                {
+                    return None;
+                }
+                *owner = players.len();
+                player.body = Some(*index);
+                player.light = body_light(body, stream);
+                player.tier = Some(frame.admission_tier_key(id)?);
+            } else if !outside(stream, &rig, actor, &epoch, alpha, frame) {
+                return None;
+            }
+            players.push(player);
+        }
+        if players.len()
+            != authority
+                .actor_count()
+                .saturating_sub(usize::from(authority.actor(epoch.local).is_some()))
+        {
+            return None;
+        }
+        let mut owners = Vec::with_capacity(batch.submissions.len());
+        let mut rates = Vec::with_capacity(batch.submissions.len());
+        for draw in &batch.submissions {
+            let &(index, owner, rate) = by_id.get(&draw.input.identity.runtime_id)?;
+            if players.get(owner)?.body != Some(index)
+                || draw.world_from_actor != batch.submissions[index].world_from_actor
+            {
+                return None;
+            }
+            owners.push(index);
+            rates.push(rate);
+        }
+        if !players.iter().any(|p| p.moving) {
+            rates.clear();
         }
         Some(Self {
             generation: None,
             epoch,
             wakeup,
             players,
+            owners,
+            rates,
         })
     }
 
-    /// The aggregate store stamp does not cover asynchronous rig readiness, replicated
-    /// equipment or newly solved lighting. Verify those separately before taking a hit.
+    /// Recheck the exact padded frustum and distance tests at the new camera and fraction.
+    #[allow(clippy::too_many_arguments)]
     pub fn valid(
         &self,
         next: &Epoch,
         stream: &WorldStream,
-        batch: &ActorPresentationBatch,
+        batch: &mut ActorPresentationBatch,
         scratch: &bodies::BodyScratch,
+        runtime: Option<&EquipmentRuntime>,
+        alpha: f32,
         scene: &ResMut<ActorRenderScene>,
     ) -> bool {
         use bevy::prelude::DetectChanges;
-        self.players.len() == batch.submissions.len()
-            && self.generation == Some((scene.frame().rig.frame_generation, scene.last_changed()))
-            && self.epoch.matches(next, self.wakeup)
-            && self
-                .players
-                .iter()
-                .zip(&batch.submissions)
-                .all(|(player, body)| {
-                    let id = body.input.identity.runtime_id;
-                    stream.authority().actor_presentation_revision(id) == Some(player.revision)
-                        && stationary_skin(stream, id) == Some(&player.skin)
-                        && scratch.remote_equipment.still_empty(stream, id)
-                        && body_light(body, stream) == player.light
-                })
+        if self.generation != Some((scene.frame().rig.frame_generation, scene.last_changed()))
+            || !self.epoch.matches(next, self.wakeup)
+        {
+            return false;
+        }
+        let authority = stream.authority();
+        let mut frame = authority.actor_render_frame(alpha);
+        let changed = self.epoch.sampling != next.sampling || self.epoch.view != next.view;
+        if changed {
+            frame.set_animation_lod(next.lod);
+        }
+        for p in &self.players {
+            let id = p.id;
+            if authority.actor_presentation_revision(id) != Some(p.revision)
+                || p.skin
+                    .as_ref()
+                    .is_some_and(|skin| retained_skin(stream, id) != Some(skin))
+            {
+                return false;
+            }
+            let Some(actor) = authority.actor(id) else {
+                return false;
+            };
+            let Some(index) = p.body else {
+                let Some(rig) = authority.actor_rig(id) else {
+                    return false;
+                };
+                if !outside(stream, &rig, actor, next, alpha, &mut frame) {
+                    return false;
+                }
+                continue;
+            };
+            let body = &mut batch.submissions[index];
+            if !scratch.remote_equipment.can_hold(stream, id, runtime)
+                || (changed && frame.admission_tier_key(id) != p.tier)
+            {
+                return false;
+            }
+            if p.moving {
+                let Some(sample) = authority
+                    .actor_rig(id)
+                    .and_then(|rig| placement(&rig, actor, alpha))
+                else {
+                    return false;
+                };
+                body.world_from_actor = sample.world_from_model;
+                body.position_remainder = actor.interpolated_position_remainder(alpha);
+            }
+            if (p.moving || changed)
+                && (!actors::actor_is_render_candidate(actor, alpha, next.view)
+                    || !actors::actor_within_entity_distance(
+                        actor,
+                        alpha,
+                        next.view,
+                        next.distance,
+                    )
+                    || !render_model::actor_rig_submission_is_visible(body, next.view))
+            {
+                return false;
+            }
+            if body_light(body, stream) != p.light {
+                return false;
+            }
+        }
+        if !self.rates.is_empty() {
+            for (i, &owner) in self.owners.iter().enumerate() {
+                if i != owner {
+                    batch.submissions[i].world_from_actor =
+                        batch.submissions[owner].world_from_actor;
+                    batch.submissions[i].position_remainder =
+                        batch.submissions[owner].position_remainder;
+                }
+            }
+        }
+        true
     }
 }
 
@@ -187,22 +392,18 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_view_roster_catalog_equipment_style_or_due_sample_ends_the_hold() {
+    fn missing_view_changed_roster_catalog_equipment_style_or_due_sample_ends_the_hold() {
         let start = epoch();
         let deadline = Duration::from_millis(2);
         let mut next = start.clone();
         next.lod.now = deadline - Duration::from_nanos(1);
         assert!(start.matches(&next, deadline));
-        let changes: [fn(&mut Epoch); 9] = [
+        let changes: [fn(&mut Epoch); 7] = [
             |key| key.session += 1,
             |key| key.dimension += 1,
             |key| key.store += 1,
             |key| key.catalog += 1,
-            |key| key.sampling += 1,
-            |key| key.view.as_mut().unwrap().camera_position.x += 1.0,
-            |key| {
-                key.view.as_mut().unwrap().clip_from_world = bevy::math::Mat4::from_rotation_y(1.0)
-            },
+            |key| key.view = None,
             |key| key.style = Some(Default::default()),
             |key| Arc::make_mut(&mut key.equipment).sneaking = true,
         ];
@@ -237,6 +438,8 @@ mod tests {
             epoch: epoch(),
             wakeup: Duration::MAX,
             players: Vec::new(),
+            owners: Vec::new(),
+            rates: Vec::new(),
         });
         world.insert_resource(PreparedActorPublication {
             pending: Some(pending),

@@ -52,6 +52,8 @@ pub struct ActorGpuInstance {
     pub mask_strength: f32,
     /// [`super::ActorRigSubmission::position_remainder`].
     pub position_remainder: [f32; 3],
+    /// Tick displacement, signed yaw in radians and fraction of the uploaded placement.
+    pub placement_motion: [f32; 5],
 }
 
 impl ActorGpuInstance {
@@ -95,6 +97,7 @@ impl ActorGpuInstance {
                 0.0
             },
             position_remainder: finite_or_zero(submission.position_remainder),
+            placement_motion: [0.0; 5],
             ..*self
         };
     }
@@ -112,3 +115,5 @@ impl Default for ActorGpuInstance {
 
 pub const ACTOR_GPU_INSTANCE_WORDS: usize = std::mem::size_of::<ActorGpuInstance>() / 4;
 const _: () = assert!(std::mem::size_of::<ActorGpuInstance>() == ACTOR_GPU_INSTANCE_WORDS * 4);
+
+const _: () = assert!(std::mem::offset_of!(ActorGpuInstance, placement_motion) == 43 * 4);

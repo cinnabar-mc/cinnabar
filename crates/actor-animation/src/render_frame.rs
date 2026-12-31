@@ -197,7 +197,7 @@ impl<'a> ActorRenderFrame<'a> {
     }
 
     /// Checks for a live scale on the same spawn whose bounds are being tested.
-    fn samples_rig_scale(&self, runtime_id: u64) -> bool {
+    pub fn samples_rig_scale(&self, runtime_id: u64) -> bool {
         self.body_and_actor(runtime_id)
             .is_some_and(|(state, actor)| {
                 state
@@ -614,8 +614,8 @@ impl FrameState {
         self.previous_rotation = self.motion.input;
         self.previous_walk = self.motion.input;
         self.swelling[0] = self.swelling[1];
-        if let Some(previous) = self.previous_motion.as_mut() {
-            previous.clone_from(&self.motion);
+        // Missing history already samples the current endpoint on both sides.
+        if self.previous_motion.take().is_some() {
             self.cache.get_mut().unwrap().previous.rebase();
         }
         for poses in self
@@ -685,7 +685,7 @@ pub(super) fn carry_motion_history(
                 frame
                     .previous_motion
                     .take()
-                    .unwrap_or_else(|| frame.motion.clone())
+                    .unwrap_or_else(|| std::mem::take(&mut frame.motion))
             }
         });
     }

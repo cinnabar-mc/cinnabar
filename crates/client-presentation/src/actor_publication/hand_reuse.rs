@@ -154,7 +154,13 @@ impl ReuseKey {
         // Pack masks and sampled scale can affect the bare arm itself.
         if main.is_none() && (pack || rig.held_item_scale.is_some() || java_mode != java_stack)
             || item_animation.is_some_and(|input| {
-                !input.owner_variables.is_empty()
+                // Without an attachable binding the camera sprite has no owner script.
+                (!input.owner_variables.is_empty()
+                    && (main.is_none()
+                        || [main, equipment.off.as_ref()]
+                            .into_iter()
+                            .flatten()
+                            .any(|item| !runtime.draws_in_camera_space(item))))
                     || input.worn
                     || input.is_paperdoll
                     || input.is_in_ui
@@ -415,14 +421,18 @@ impl ReuseKey {
                 } else {
                     render_api::CombatVisuals::Modern
                 };
-                unchanged &= equipment.update_main_pose(
-                    &inputs.presentation.submission,
-                    item,
-                    hand,
-                    profile,
-                    timing,
-                    layer,
-                )?;
+                let sprite = (hand, profile, timing.main_hand_scale().to_bits());
+                if source.native_sprite != Some(sprite) {
+                    unchanged &= equipment.update_main_pose(
+                        &inputs.presentation.submission,
+                        item,
+                        hand,
+                        profile,
+                        timing,
+                        layer,
+                    )?;
+                    source.native_sprite = Some(sprite);
+                }
             } else if self.stacks.input.main.is_none() {
                 source.body_camera = Some(render_model::legacy_combat::legacy_first_person_arm(
                     hand.swing, hand.equip,
@@ -726,14 +736,21 @@ impl HandReuse {
         let mut scale = None;
         let mut pack = None;
         let samples_owner = key.samples_owner(&source);
+        // A hidden pack body contributes neither its masks nor its controller models.
+        // Authored item parents and scale still require the full owner sample.
+        let hidden_sprite = key.pack
+            && source.visibility.hides_body()
+            && !authored
+            && !key.scaled
+            && !key.java_mode;
         if key.stacks.input.main.is_some()
-            && (samples_owner || changed || key.needs_visibility(inputs.stream))
+            && ((samples_owner && !hidden_sprite) || changed || key.needs_visibility(inputs.stream))
         {
             let unposed = key.java_mode || (!authored && !key.scaled);
             if pose.visibility(inputs, unposed) != Some(source.visibility) {
                 return None;
             }
-            if key.pack {
+            if key.pack && !source.visibility.hides_body() {
                 pack = pose.pack_layers(inputs);
             }
         }

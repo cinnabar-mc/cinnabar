@@ -33,7 +33,7 @@ impl ModelFrame {
     }
 
     /// Upright rigs rotate about the feet except boats, which rock about a raised pivot.
-    pub(super) fn turns_about_feet(self, actor: &ActorSnapshot) -> bool {
+    pub(crate) fn turns_about_feet(self, actor: &ActorSnapshot) -> bool {
         self == Self::Upright
             && actor.entity_fact.native_class != assets::facts::entity::NativeEntityClass::Boat
     }
@@ -105,7 +105,7 @@ impl RigPlacement {
 }
 
 /// The angle used by both an upright basis and a live placement.
-pub(super) fn sampled_yaw(rig: &ActorRigSnapshot<'_>, actor: &ActorSnapshot, alpha: f32) -> f32 {
+pub(crate) fn sampled_yaw(rig: &ActorRigSnapshot<'_>, actor: &ActorSnapshot, alpha: f32) -> f32 {
     if rig.placement_frame.placement() == Some(assets::placement::ActorYawFrame::Absolute) {
         0.0
     } else {

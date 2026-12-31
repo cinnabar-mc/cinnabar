@@ -289,6 +289,7 @@ fn reference(
         };
         let instance_index = instances.len() as u32;
         instances.push(ActorGpuInstance {
+            placement_motion: [0.0; 5],
             world_from_actor: submission.world_from_actor,
             position_remainder: submission.position_remainder,
             previous_bone_base,

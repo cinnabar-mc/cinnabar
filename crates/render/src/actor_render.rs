@@ -538,6 +538,10 @@ fn prepare_actor_resources(
         && gpu.artwork_current
         && gpu.artwork_identity == frame.artwork.identity()
     {
+        if let Some(clock) = clock {
+            gpu.artwork
+                .animate_blocks(&frame, *clock, &uploads.device, &uploads.queue);
+        }
         if gpu.retained_clock.map(f32::to_bits) != Some(tick.to_bits()) {
             uploads.queue.profiled_write_buffer(
                 &gpu.clock_buffer,

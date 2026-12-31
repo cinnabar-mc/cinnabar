@@ -1,5 +1,5 @@
 import bevy_render::view::View;
-import render::actor_rig::{BoneMatrix, transform_point, transform_direction, posed_point, posed_normal, placed_point, placed_normal};
+import render::actor_rig::{BoneMatrix, transform_point, transform_direction, posed_point, posed_normal, turn_placement, placed_point, placed_normal};
 import render::glint::glint_layer_uvs;
 import render::lighting::{actor_lighting, actor_distance_fog, point_light_actor_gain, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
 import render::world_projection::camera_offset_clip;
@@ -253,7 +253,7 @@ fn actor_vertex(
     let current_bone = previous_bones[ACTOR_COMPACT_CURRENT_BONE_BASE + current_bone_base + bone_index];
     let posed = posed_point(previous_bone, current_bone, local, partial_tick);
     let bone_normal = posed_normal(previous_bone, current_bone, local_normal, partial_tick);
-    let placement = BoneMatrix(
+    var placement = BoneMatrix(
         instance_row(instance_base, 0u),
         instance_row(instance_base, 1u),
         instance_row(instance_base, 2u),
@@ -265,7 +265,17 @@ fn actor_vertex(
         word_f32(instance_base + 41u),
         word_f32(instance_base + 42u),
     );
-    var offset = transform_direction(placement, posed) + (origin + remainder);
+    var relative = origin + remainder;
+    if (actor_clock.y != 0.0 && !local_clock) {
+        let elapsed = partial_tick - word_f32(instance_base + 47u);
+        let angle = word_f32(instance_base + 46u) * elapsed;
+        if (angle != 0.0) {
+            placement = turn_placement(placement, angle);
+        }
+        let travel = vec3(word_f32(instance_base + 43u), word_f32(instance_base + 44u), word_f32(instance_base + 45u));
+        relative += travel * elapsed;
+    }
+    var offset = transform_direction(placement, posed) + relative;
     var world_normal = placed_normal(placement, bone_normal);
     // A hand's layer is placed in the camera's space.
     let in_hand = placed_point(placement, posed);

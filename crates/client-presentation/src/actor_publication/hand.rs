@@ -264,6 +264,8 @@ pub(super) fn local_consume(
 /// What the first-person pass draws: arm-masked body pose and/or a held item with its atlas page
 /// and whether its bone is in camera space.
 pub(super) struct HandSource {
+    /// Last native sprite transform inputs. View motion is applied separately at publication.
+    pub(super) native_sprite: Option<(FirstPersonHand, render_api::CombatVisuals, u32)>,
     pub(super) presentation: ActorRigPresentation,
     pub(super) visibility: actor_animation::RenderVisibility,
     pub(super) body: Option<ActorRigSubmission>,
@@ -642,6 +644,7 @@ pub(super) fn vanilla_hand_source(
         || items.iter().any(Option::is_some)
         || maps.paper.iter().any(Option::is_some))
     .then_some(HandSource {
+        native_sprite: None,
         visibility: Default::default(),
         presentation,
         body,
@@ -769,6 +772,7 @@ pub(super) fn source(
         unmasked_source(inputs.clone(), java_mode, equipment, cache).or_else(|| {
             let empty = pack.is_some() || visibility.hides_body() || visibility.hides_held_items();
             empty.then_some(HandSource {
+                native_sprite: None,
                 presentation: inputs.presentation,
                 visibility,
                 body: None,

@@ -13,7 +13,9 @@ use super::*;
 
 mod offscreen;
 use offscreen::{hold_culled, hold_pose_history, initially_admitted, out_of_view};
+mod fanout;
 mod warmups;
+use fanout::current_helpers;
 
 /// What a rig does this tick once its motion has advanced.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -511,7 +513,7 @@ impl TickJob<'_> {
 /// Returning rigs' warm-ups spend at most this fraction of the tick's remaining world budget.
 const RESUME_WARMUP_SHARE: usize = 4;
 
-/// Rigs per helper for current ticks and previous-tick warmups.
+/// Minimum concurrent run and rigs per warm-up helper.
 const RIGS_PER_HELPER: usize = 4;
 /// Helpers beside the caller, shared by tick evaluation and render-frame sampling.
 pub const MAX_HELPERS: usize = 7;
@@ -613,9 +615,10 @@ impl Board {
 
     /// Evaluates claimed rigs until none are left or the caller has stopped waiting.
     fn help(&self) {
+        let catalogs = self.catalogs.view();
         self.help_with(|job| {
-            let mut own = job.molang_budget(self.catalogs.view());
-            self.pass.evaluate(job, self.catalogs.view(), &mut own);
+            let mut own = job.molang_budget(catalogs);
+            self.pass.evaluate(job, catalogs, &mut own);
         });
     }
 
@@ -655,11 +658,11 @@ impl Board {
 /// Evaluates a run's rigs on the calling thread while pool threads claim rigs beside it. The
 /// caller never waits for a helper that has not claimed a rig, so a busy pool costs it nothing.
 fn evaluate_concurrently(jobs: &mut [TickJob<'_>], evaluating: usize, catalogs: OwnedCatalogs) {
-    let helpers = helper_count(evaluating, rayon::current_num_threads().saturating_sub(1));
+    let helpers = current_helpers(evaluating, rayon::current_num_threads().saturating_sub(1));
     evaluate_with_helpers(jobs, catalogs, Pass::Current, helpers);
 }
 
-/// Applies the existing per-run helper formula within the supplied available quota.
+/// Bounds warm-up launches across budget-limited runs.
 fn helper_count(evaluating: usize, available: usize) -> usize {
     (evaluating / RIGS_PER_HELPER)
         .min(MAX_HELPERS)

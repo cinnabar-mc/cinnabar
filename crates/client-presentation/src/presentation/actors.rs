@@ -30,7 +30,8 @@ pub use admission::{rig_may_be_visible, within_actor_candidate_cube, within_enti
 use boat::boat_hurt_tilted;
 pub use model_frame::ModelFrame;
 pub(crate) use model_frame::RigPlacement;
-use model_frame::{basis_key, place_model, sampled_yaw};
+pub(crate) use model_frame::sampled_yaw;
+use model_frame::{basis_key, place_model};
 mod residency;
 pub use residency::BatchArtwork;
 pub(crate) use residency::select_admitted_bodies;

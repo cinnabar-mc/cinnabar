@@ -64,6 +64,7 @@ pub(in super::super) struct NativePoseCache {
     sampled: Option<SampledLayers>,
     render_scratch: Vec<actor_animation::RenderTextureLayer>,
     pose: Option<[RenderPose; 2]>,
+    conversions: crate::presentation::actors::PoseConversions,
     layer_poses: entity_layers::LayerPoseCache,
     skin_layers: Option<Arc<[actor_animation::SkinRenderLayer]>>,
     pub(in super::super) held_item_scale: Option<f32>,
@@ -318,10 +319,15 @@ impl NativePoseCache {
         let sampled = self.sampled.as_ref()?;
         self.held_item_scale = sampled.held_item_scale;
         self.skin_layers = sampled.skin.clone();
+        self.conversions.begin_frame();
         let pose = sampled
             .render
             .as_deref()
-            .and_then(|layers| body_bones(presentation, layers));
+            .and_then(|layers| body_layer(presentation, layers))
+            .and_then(|layer| {
+                self.conversions
+                    .convert_sampled(runtime_id, [&layer.previous_pose, &layer.pose])
+            });
         #[cfg(test)]
         {
             self.sample_work.0 += 1;
@@ -344,19 +350,4 @@ fn body_layer<'a>(
             && layer.previous_pose.len() == presentation.submission.input.previous_bones.len()
             && !layer.pose.is_empty()
     })
-}
-
-/// Converts only a matching runtime body's endpoints, borrowing sampled texture layers.
-fn body_bones(
-    presentation: &ActorRigPresentation,
-    layers: &[actor_animation::RenderTextureLayer],
-) -> Option<[RenderPose; 2]> {
-    let layer = body_layer(presentation, layers)?;
-    let current = crate::presentation::actors::convert_bones(&layer.pose)?;
-    let previous = if Arc::ptr_eq(&layer.previous_pose, &layer.pose) {
-        Arc::clone(&current)
-    } else {
-        crate::presentation::actors::convert_bones(&layer.previous_pose)?
-    };
-    Some([previous, current])
 }

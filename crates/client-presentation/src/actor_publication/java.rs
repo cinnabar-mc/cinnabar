@@ -887,6 +887,7 @@ pub(super) fn hand_source(
     let mut items = [main_layer, off_layer];
     let held_models = super::hand::take_held(&mut items);
     Some(HandSource {
+        native_sprite: None,
         models: Vec::new(),
         held_models,
         visibility: Default::default(),

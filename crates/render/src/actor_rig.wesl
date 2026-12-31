@@ -48,3 +48,14 @@ fn placed_point(placement: BoneMatrix, posed: vec3<f32>) -> vec3<f32> {
 fn placed_normal(placement: BoneMatrix, posed: vec3<f32>) -> vec3<f32> {
     return normalize(transform_direction(placement, posed));
 }
+
+// Rotate the scaled basis about the feet. Blending rows directly would shrink turning actors.
+fn turn_placement(base: BoneMatrix, angle: f32) -> BoneMatrix {
+    let c = cos(angle);
+    let s = sin(angle);
+    return BoneMatrix(
+        vec4(c * base.row_0.xyz - s * base.row_2.xyz, base.row_0.w),
+        base.row_1,
+        vec4(s * base.row_0.xyz + c * base.row_2.xyz, base.row_2.w),
+    );
+}
