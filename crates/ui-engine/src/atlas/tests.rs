@@ -227,6 +227,83 @@ fn icons_sheet_leaves_blank_status_regions_to_the_base_pack() {
     assert_eq!(atlas.placement(heart).unwrap().rect[2..], [9, 9]);
 }
 
+/// Checks the status sprites selected after both inline and background sheet loading.
+fn assert_crosshair_only_sheet(sheet: image::DynamicImage) {
+    let mut bytes = Cursor::new(Vec::new());
+    sheet.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let files = [(HudTextureRole::ICONS_SHEET.into(), bytes.into_inner())];
+    let base = Arc::new(MemoryPack::default());
+    let keys = HudTextureRole::STATUS_ICONS.map(|(role, _)| {
+        let [w, h] = role.expected_size();
+        base.write(role.source_path(), png(w, h));
+        crate::textures::texture_key(role.source_path())
+    });
+    for mut atlas in [
+        ServerAtlas::new(&files, None, 1).with_image_work(ImageWork::inline()),
+        ServerAtlas::new(&[], Some(pack_view(&files)), 1),
+    ] {
+        atlas = atlas.with_fallbacks(Some(base.clone()), None);
+        test_time::eventually("status sprites become resident", || {
+            atlas.require(keys);
+            keys.iter().all(|key| atlas.placement(key).is_some())
+        });
+        for key in keys {
+            assert!(!atlas.has_image(key), "crosshair background replaced {key}");
+        }
+        assert!(atlas.has_image(crate::textures::texture_key(HudTextureRole::ICONS_SHEET)));
+    }
+}
+
+#[test]
+fn icons_sheet_rgb_crosshair_keeps_base_status_icons() {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    for scale in [1, 2] {
+        let mut sheet = image::RgbImage::new(w * scale, h * scale);
+        sheet.put_pixel(7 * scale, 7 * scale, image::Rgb([255; 3]));
+        assert_crosshair_only_sheet(sheet.into());
+    }
+}
+
+#[test]
+fn icons_sheet_black_crosshair_background_can_have_transparent_padding() {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    for scale in [1, 2] {
+        for (cursor_tile, black_rows) in [(0, h), (16, h), (0, 64), (16, 64)] {
+            let mut sheet = image::RgbaImage::from_fn(w * scale, h * scale, |x, y| {
+                if x.max(y) < cursor_tile * scale || y >= black_rows * scale {
+                    image::Rgba([0; 4])
+                } else {
+                    image::Rgba([0, 0, 0, 255])
+                }
+            });
+            sheet.put_pixel(7 * scale, 7 * scale, image::Rgba([255; 4]));
+            assert_crosshair_only_sheet(sheet.into());
+        }
+    }
+}
+
+#[test]
+fn icons_sheet_keeps_black_status_art_on_a_transparent_background() {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    let mut sheet = image::RgbaImage::new(w, h);
+    sheet.put_pixel(7, 7, image::Rgba([255; 4]));
+    let (role, [x, y]) = HudTextureRole::STATUS_ICONS[0];
+    let [width, height] = role.expected_size();
+    let art = image::RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 0, 255]));
+    image::imageops::replace(&mut sheet, &art, x.into(), y.into());
+    let mut bytes = Cursor::new(Vec::new());
+    sheet.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let files = [(HudTextureRole::ICONS_SHEET.into(), bytes.into_inner())];
+    let atlas = ServerAtlas::new(&files, None, 1).with_image_work(ImageWork::inline());
+    let crop = atlas
+        .image(crate::textures::texture_key(role.source_path()))
+        .unwrap();
+    assert_eq!(
+        image::load_from_memory(&crop.bytes).unwrap().into_rgba8(),
+        art
+    );
+}
+
 #[test]
 fn icons_sheet_and_hotbar_publish_together_and_keep_direct_overrides() {
     let [w, h] = HudTextureRole::GUI_SHEET_SIZE;

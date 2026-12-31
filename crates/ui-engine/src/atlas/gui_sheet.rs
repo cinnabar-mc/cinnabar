@@ -12,7 +12,7 @@ use std::{
 use assets::HudTextureRole;
 use crossbeam_channel::{Receiver, Sender, TrySendError};
 use image::{
-    Limits,
+    GenericImageView, Limits,
     codecs::png::{CompressionType, FilterType, PngEncoder},
     imageops,
 };
@@ -205,17 +205,30 @@ fn slice_sheet(kind: Sheet, bytes: &[u8], cancelled: &AtomicBool) -> Completed {
     let scale_y = |v: u32| {
         ((u64::from(v) * u64::from(height) + u64::from(base_h / 2)) / u64::from(base_h)) as u32
     };
-    let mut crops = BTreeMap::new();
-    for (role, [cx, cy, cw, ch]) in kind.regions() {
-        if cancelled.load(Ordering::Acquire) {
-            return None;
-        }
+    let crop = |[cx, cy, cw, ch]: [u32; 4]| {
         let x0 = scale_x(cx).min(width.saturating_sub(1));
         let x1 = scale_x(cx + cw).clamp(x0 + 1, width);
         let y0 = scale_y(cy).min(height.saturating_sub(1));
         let y1 = scale_y(cy + ch).clamp(y0 + 1, height);
-        let region = imageops::crop_imm(&sheet, x0, y0, x1 - x0, y1 - y0).to_image();
-        // A crosshair-only pack can leave the status regions empty.
+        imageops::crop_imm(&sheet, x0, y0, x1 - x0, y1 - y0)
+    };
+    let mut crops = BTreeMap::new();
+    // Black has zero crosshair coverage. Check the status slots together so
+    // transparent sheet padding and individual black sprites both work.
+    if matches!(kind, Sheet::Icons)
+        && kind.regions().all(|(_, rect)| {
+            crop(rect)
+                .pixels()
+                .all(|(_, _, pixel)| pixel.0 == [0, 0, 0, 255])
+        })
+    {
+        return Some(crops);
+    }
+    for (role, rect) in kind.regions() {
+        if cancelled.load(Ordering::Acquire) {
+            return None;
+        }
+        let region = crop(rect).to_image();
         if matches!(kind, Sheet::Icons) && region.pixels().all(|pixel| pixel[3] == 0) {
             continue;
         }
