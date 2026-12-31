@@ -173,6 +173,35 @@ fn metal_fallback_restores_the_drawable_before_acquisition() {
     }
 }
 
+/// Like WebGPU, this fixture exposes a texture without a native descriptor.
+#[test]
+fn webgpu_main_texture_can_blend_encoded_rgb_without_a_core_descriptor() {
+    let mut world = World::new();
+    crate::swap_chain::tests::surface::open_window(
+        &mut world,
+        Entity::PLACEHOLDER,
+        [32, 32],
+        || {},
+    );
+    let data = world.query::<&SurfaceData>().single(&world).unwrap();
+    let surface = data.surface().unwrap();
+    let mut config = data.configuration().clone();
+    config.view_formats.push(config.format.remove_srgb_suffix());
+    world
+        .resource::<RenderDevice>()
+        .configure_surface(surface, &config);
+    let wgpu::CurrentSurfaceTexture::Success(frame) = surface.get_current_texture() else {
+        panic!("expected a texture");
+    };
+    let texture = &frame.texture;
+    assert!(texture.format().has_srgb_suffix());
+    let adapter = world.get_resource::<RenderAdapter>();
+    assert!(SceneTarget::main_supports_encoded_view(texture, adapter));
+    assert!(!SceneTarget::main_supports_encoded_view(texture, None));
+    // An arbitrary output with the same format has no such guarantee.
+    assert_eq!(encoded_format(texture, None), None);
+}
+
 /// A native sRGB image can blend encoded bytes only with an explicit raw view.
 #[test]
 fn acquired_image_must_expose_the_encoded_view() {
@@ -195,7 +224,7 @@ fn acquired_image_must_expose_the_encoded_view() {
                 texture_binding_view_dimension: None,
                 view_formats: alternate.as_slice(),
             });
-            assert_eq!(encoded_format(&texture), expected);
+            assert_eq!(encoded_format(&texture, None), expected);
         }
     }
 }

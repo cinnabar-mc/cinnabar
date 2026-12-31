@@ -37,9 +37,12 @@ enum Output {
 }
 
 impl SceneTarget {
-    /// The actual image can lack the alternate view even when the adapter supports it.
-    pub(crate) fn supports_encoded_view(texture: &wgpu::Texture) -> bool {
-        encoded_format(texture).is_some()
+    /// Only Bevy's main pair has a known view configuration on WebGPU.
+    pub(crate) fn main_supports_encoded_view(
+        texture: &wgpu::Texture,
+        adapter: Option<&RenderAdapter>,
+    ) -> bool {
+        encoded_format(texture, adapter).is_some()
     }
 
     /// A deferred HUD draw must be able to reopen the same output as a single encoded image.
@@ -48,7 +51,7 @@ impl SceneTarget {
         scene: TextureFormat,
     ) -> Option<TextureFormat> {
         let texture = target.out_texture()?.texture();
-        let format = encoded_format(texture)?;
+        let format = encoded_format(texture, None)?;
         (texture.mip_level_count() == 1
             && texture.sample_count() == 1
             && texture.depth_or_array_layers() == 1
@@ -268,18 +271,23 @@ pub(super) fn configure_surface(
     }
 }
 
-/// Check the acquired image itself because Bevy can recreate the surface without the extra view.
-fn encoded_format(texture: &wgpu::Texture) -> Option<TextureFormat> {
+/// Prefer the actual descriptor. WebGPU doesn't expose it, so only Bevy's main pair
+/// can use its allocation rules. Acquired outputs may lack the alternate view.
+fn encoded_format(
+    texture: &wgpu::Texture,
+    main_adapter: Option<&RenderAdapter>,
+) -> Option<TextureFormat> {
     let format = texture.format();
     let raw = format.remove_srgb_suffix();
     if raw == format {
         return Some(raw);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if texture.as_core()?.descriptor().view_formats.contains(&raw) {
-        return Some(raw);
+    if let Some(core) = texture.as_core() {
+        return core.descriptor().view_formats.contains(&raw).then_some(raw);
     }
-    None
+    let flags = main_adapter?.get_downlevel_capabilities().flags;
+    reuse::main_has_encoded_view(format, texture.usage(), flags).then_some(raw)
 }
 
 /// Both the raw attachment and the output view must match the scene.

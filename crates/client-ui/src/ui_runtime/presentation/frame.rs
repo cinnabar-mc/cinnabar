@@ -537,7 +537,7 @@ impl UiPresentationRuntime {
                 dpi_scale.get(),
                 physical_size,
             );
-            let input = render_adapter::adapt_frame(
+            let input = render_adapter::adapt_ui_draw_list_with_models(
                 draw.draw_list(),
                 Arc::clone(&self.images.textures),
                 Some(self.images.solid_texture_page),
@@ -603,7 +603,7 @@ impl UiPresentationRuntime {
                 dpi_scale: dpi,
                 safe_area,
             };
-            let input = render_adapter::adapt_frame(
+            let input = render_adapter::adapt_ui_draw_list_with_models(
                 last.draw.draw_list(),
                 Arc::clone(&previous.textures),
                 Some(self.images.solid_texture_page),
@@ -757,7 +757,7 @@ fn redraw_changed(
     let textures = &images.textures;
     let input = if update.rebuilt {
         Redrawn::Rebuilt(
-            render_adapter::adapt_frame(
+            render_adapter::adapt_ui_draw_list_with_models(
                 last.draw.draw_list(),
                 Arc::clone(textures),
                 Some(images.solid_texture_page),

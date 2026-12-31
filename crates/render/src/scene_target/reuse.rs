@@ -40,9 +40,20 @@ impl MainColour {
     }
 }
 
-/// Whether `target`'s scene may draw into its main texture. The format, `flags` and transient
-/// conditions are those under which Bevy lets an sRGB main texture have an encoded view; the copy
-/// usages let the scene follow a main texture that post-processing swapped mid-frame.
+/// Mirrors the alternate view Bevy requests for its sRGB main textures.
+pub(super) fn main_has_encoded_view(
+    format: TextureFormat,
+    usage: TextureUsages,
+    flags: DownlevelFlags,
+) -> bool {
+    matches!(
+        format,
+        TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb
+    ) && flags.contains(DownlevelFlags::VIEW_FORMATS)
+        && !usage.contains(TextureUsages::TRANSIENT_ATTACHMENT)
+}
+
+/// The copy usages let the scene follow a main texture swapped by post-processing mid-frame.
 pub(super) fn allowed(
     target: &ViewTarget,
     flags: DownlevelFlags,
@@ -52,12 +63,7 @@ pub(super) fn allowed(
     let usage = target.main_texture().usage();
     samples == 1
         && effects == (false, false)
-        && matches!(
-            target.main_texture_format(),
-            TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb
-        )
-        && flags.contains(DownlevelFlags::VIEW_FORMATS)
-        && !usage.contains(TextureUsages::TRANSIENT_ATTACHMENT)
+        && main_has_encoded_view(target.main_texture_format(), usage, flags)
         && usage.contains(TextureUsages::COPY_SRC | TextureUsages::COPY_DST)
 }
 

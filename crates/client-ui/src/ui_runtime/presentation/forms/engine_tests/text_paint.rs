@@ -152,6 +152,7 @@ fn paint(
     let input = adapt_ui_draw_list(
         &tree.build_draw_list().unwrap(),
         Arc::clone(textures),
+        None,
         UiRenderViewport {
             physical_size: physical,
             dpi_scale: dpi,

@@ -3,7 +3,7 @@
 use super::{
     UiPresentationError, forms::oreui_runtime::with_oreui_pages, texture_atlas::font_texture_array,
 };
-use crate::ui_runtime::render_adapter::{UiRenderViewport, adapt_frame};
+use crate::ui_runtime::render_adapter::{UiRenderViewport, adapt_ui_draw_list};
 use assets::RuntimeFontCatalog;
 use oreui::{Look, OreUiScreen, Originals, images::OreUiImages};
 use render_model::{UiRenderInput, UiRenderTextureArray};
@@ -109,13 +109,11 @@ impl StandalonePainter {
         )
         .map_err(UiPresentationError::Tree)?;
         let list = tree.build_draw_list().map_err(UiPresentationError::Tree)?;
-        let mut input = adapt_frame(
+        let mut input = adapt_ui_draw_list(
             &list,
             Arc::clone(&self.textures),
             Some(self.solid_page),
             viewport,
-            Default::default(),
-            &mut Default::default(),
         )
         .map_err(UiPresentationError::Adapter)?;
         self.revision += 1;

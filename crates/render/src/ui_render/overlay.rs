@@ -615,8 +615,7 @@ pub(crate) fn ui_overlay(
     let profile = world.get_resource::<super::profile::UiProfile>();
     // Leading inverts can draw in order on the acquired scene without an intermediate layer.
     let direct = scene.and_then(|scene| scene.hud_output(native.is_some()));
-    let can_encode = direct.is_some()
-        || crate::scene_target::SceneTarget::supports_encoded_view(target.main_texture());
+    let can_encode = direct.is_some() || target.supports_encoded_view(world);
     let postponed = if direct.is_some() || !can_encode {
         None
     } else {

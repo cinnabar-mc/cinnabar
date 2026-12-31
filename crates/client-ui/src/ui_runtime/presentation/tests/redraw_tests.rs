@@ -391,6 +391,7 @@ fn installed_retained_hud_matches_fresh_pixels_at_both_dpi_scales() {
         let fresh = adapt_ui_draw_list(
             &draw,
             Arc::clone(&full.images.textures),
+            Some(full.images.solid_texture_page),
             UiRenderViewport {
                 physical_size: size,
                 dpi_scale: scale,
