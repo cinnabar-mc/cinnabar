@@ -134,6 +134,8 @@ pub struct CustomVisualComponents {
     /// The pack's culling rules and optional layer for the geometry component.
     pub geometry_culling: Option<Arc<str>>,
     pub geometry_culling_layer: Option<Arc<str>>,
+    /// `uv_lock` of the same geometry component.
+    pub geometry_uv_lock: CustomUvLock,
     /// `bone_visibility` of the same geometry component: bone name and Molang expression.
     pub bone_visibility: Box<[(Arc<str>, Arc<str>)]>,
     pub materials: Option<Box<[CustomMaterialInstance]>>,
@@ -142,6 +144,27 @@ pub struct CustomVisualComponents {
     pub light_dampening: Option<u8>,
     /// `minecraft:light_emission` (0..=15).
     pub light_emission: Option<u8>,
+}
+
+/// Bones whose textures keep their orientation when the block's transformation turns them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum CustomUvLock {
+    #[default]
+    None,
+    All,
+    Bones(Box<[Arc<str>]>),
+}
+
+impl CustomUvLock {
+    /// Whether the cubes of `bone` keep their texture orientation.
+    #[must_use]
+    pub fn locks(&self, bone: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::All => true,
+            Self::Bones(bones) => bones.iter().any(|locked| **locked == *bone),
+        }
+    }
 }
 
 impl CustomVisualComponents {
@@ -895,6 +918,17 @@ fn visual_descriptions(
             .filter(|name| !name.is_empty())
             .map(Arc::from)
     };
+    let geometry_uv_lock = match geometry_component.and_then(|geometry| geometry.field("uv_lock")) {
+        Some(Nbt::Byte(value)) if value != 0 => CustomUvLock::All,
+        Some(Nbt::List(bones)) => CustomUvLock::Bones(
+            bones
+                .iter()
+                .filter_map(Nbt::as_str)
+                .map(Arc::from)
+                .collect(),
+        ),
+        _ => CustomUvLock::None,
+    };
     let materials = materials::instances(material_component);
     let transformation = transformation_component(components);
     let nibble = |key: &str, field: &str| {
@@ -924,6 +958,7 @@ fn visual_descriptions(
         geometry_culling: geometry_name("culling"),
         geometry_culling_layer: geometry_name("culling_layer")
             .filter(|layer: &Arc<str>| **layer != *"minecraft:culling_layer.undefined"),
+        geometry_uv_lock,
         bone_visibility,
         materials,
         transformation,

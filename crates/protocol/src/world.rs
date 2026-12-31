@@ -52,6 +52,7 @@ pub use self::clocks::{
     OVERWORLD_CLOCK_ID, OVERWORLD_CLOCK_NAME, WorldClockDefinition, WorldClockState,
     WorldClockUpdateEvent,
 };
+pub use self::custom_blocks::CustomUvLock;
 pub(crate) use self::custom_blocks::VANILLA_NAMESPACE;
 pub use self::custom_blocks::{
     CustomBlock, CustomBlockMining, CustomBlockPhysics, CustomBlockVisuals, CustomBlocks,

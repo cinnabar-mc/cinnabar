@@ -325,6 +325,22 @@ fn box_uv(offset: [f32; 2], size: [f32; 3]) -> [Option<FaceUv>; 6] {
     ]
 }
 
+/// A face's corners between `min` and `max`, counter-clockwise from outside.
+pub fn face_corners<T: Copy>(
+    face: usize,
+    [x0, y0, z0]: [T; 3],
+    [x1, y1, z1]: [T; 3],
+) -> [[T; 3]; 4] {
+    match face {
+        0 => [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
+        1 => [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
+        2 => [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+        3 => [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
+        4 => [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]],
+        _ => [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+    }
+}
+
 impl Cube {
     /// Flips every face horizontally and swaps the west and east faces, as `mirror` does.
     fn mirror(&mut self) {
@@ -346,14 +362,7 @@ impl Cube {
             let Some(uv) = uv else {
                 continue;
             };
-            let mut positions = match face {
-                0 => [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
-                1 => [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
-                2 => [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
-                3 => [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
-                4 => [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]],
-                _ => [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
-            };
+            let mut positions = face_corners(face, self.min, self.max);
             let degenerate = match face {
                 0 | 1 => y0 == y1 || z0 == z1,
                 2 | 3 => x0 == x1 || z0 == z1,

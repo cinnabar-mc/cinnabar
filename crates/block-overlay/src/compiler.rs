@@ -11,6 +11,7 @@ mod fences;
 mod items;
 pub use items::compile_block_item_overlay;
 mod geometry_inputs;
+mod uv_lock;
 use pack_compile_input::CROSS_IDENTIFIER as CROSS;
 use pack_compiler::block_geometry as geometry;
 mod legacy;
@@ -556,6 +557,7 @@ impl Builder<'_> {
                 {
                     face_quad.uvs.rotate_left(2);
                 }
+                uv_lock::apply(&mut face_quad, cube, geometry.texture_size, components);
                 let (material, flags, two_sided) =
                     self.face_material(components, FACE_NAMES[face_quad.face], instance, 0);
                 opaque &= flags == 0;

@@ -30,6 +30,7 @@ mod shared_catalog;
 mod texture_budget;
 mod texture_variations;
 mod top_rotation;
+mod uv_lock;
 mod vanilla_terrain;
 
 mod vanilla_fallback;
