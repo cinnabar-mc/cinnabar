@@ -24,10 +24,9 @@ use client_shell::{
 use ui_screens::hud::HudTouchPhase;
 
 pub(crate) mod world_gestures;
-use world_gestures::{WorldTarget, WorldTouches};
+use world_gestures::{TouchViewport, WorldTarget, WorldTouches};
 
-/// Look strength per viewport fraction dragged, wider across for a landscape screen.
-/// Provisional until measured against the native touch look curve.
+/// Look input per viewport fraction dragged, before sensitivity and Y inversion.
 const LOOK_GAIN: [f32; 2] = [4.0, 2.0];
 
 /// One frame of touch events applied to the captured fingers.
@@ -249,7 +248,7 @@ pub(crate) fn drive_gameplay_touch_targets(
 ) {
     targets.release_all();
     // Every event is consumed each frame, so none replays once gameplay regains input.
-    let events: Vec<_> = touch_input
+    let raw_events: Vec<_> = touch_input
         .as_deref()
         .map(|messages| touch_cursor.read(messages).cloned().collect())
         .unwrap_or_default();
@@ -290,7 +289,7 @@ pub(crate) fn drive_gameplay_touch_targets(
         state.release_controls(|id| presentation.touch_control_hidden(id));
     }
     let size = [window.width().max(1.0), window.height().max(1.0)];
-    let events: Vec<_> = events
+    let events: Vec<_> = raw_events
         .iter()
         .filter(|event| {
             event.phase != TouchPhase::Started
@@ -391,7 +390,10 @@ pub(crate) fn drive_gameplay_touch_targets(
         }
     }
     let mut held = state.sample();
-    if presentation.touch_control_mode().interacts_by_touch() {
+    let viewport =
+        [window.physical_width(), window.physical_height()].map(|side| side.max(1) as f32);
+    let mode = presentation.touch_control_mode();
+    if mode.interacts_by_touch() {
         let target = world_touches.target();
         for id in cancelled {
             world_touches.touches.cancel(id);
@@ -399,9 +401,16 @@ pub(crate) fn drive_gameplay_touch_targets(
         let food = world
             .as_deref()
             .and_then(|world| edible_food(&held, &player, world.stream()?));
+        let view = TouchViewport {
+            mode,
+            size: viewport,
+            offset: &|id, lifted| {
+                world_gestures::offset(&touches, &raw_events, window.scale_factor(), id, lifted)
+            },
+        };
         let frame = world_touches
             .touches
-            .apply(&mut held, &mut lifted, now, size, target, food);
+            .apply(&mut held, &mut lifted, now, view, target, food);
         targets.food_hold = frame.food_hold;
         for hit_id in frame.pressed {
             targets.press(hit_id);
@@ -418,7 +427,6 @@ pub(crate) fn drive_gameplay_touch_targets(
         presentation.set_touch_contacts(held.clone())
     });
     // The knob draws the finger's own offset; only the routed sample carries its movement.
-    let viewport = [window.physical_width(), window.physical_height()].map(|side| side as f32);
     let sprint_steering = locomotion
         .map(|state| state.touch_sprint_steering())
         .unwrap_or_default();

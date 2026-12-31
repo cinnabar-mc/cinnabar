@@ -123,6 +123,60 @@ fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
 }
 
 #[test]
+fn world_drags_scale_both_axes_and_respect_touch_inversion() {
+    use semantic_input::{MAX_LOOK_DELTA_PER_FRAME, TouchControlMode};
+    for mode in [TouchControlMode::Classic, TouchControlMode::Touch] {
+        for invert in [false, true] {
+            let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+            let mut user = ui::UserSettings::default();
+            user.controls.invert_touch_y = invert;
+            app.world_mut()
+                .resource_mut::<RuntimeSettings>()
+                .replace_user_settings(user);
+            app.world_mut()
+                .resource_mut::<UiPresentationResource>()
+                .set_touch_control_mode(mode);
+            app.update();
+
+            let start = Vec2::new(640., 360.);
+            let mut step = |phase, x, y, expected: [f32; 2]| {
+                touch(&mut app, window, phase, start + Vec2::new(x, y));
+                let look = app.world().resource::<SemanticInputSnapshot>().look_delta();
+                for (actual, value) in look.into_iter().zip(expected) {
+                    assert!(
+                        (actual / MAX_LOOK_DELTA_PER_FRAME - value).abs() < 1e-6,
+                        "{mode:?} {phase:?} at {x}, {y} yields {look:?}"
+                    );
+                }
+            };
+            let sign = if invert { -1. } else { 1. };
+            let classic = mode == TouchControlMode::Classic;
+            step(TouchPhase::Started, 0., 0., [0.; 2]);
+            step(
+                TouchPhase::Moved,
+                8.,
+                6.,
+                if classic {
+                    [32. / 1280., sign * 12. / 720.]
+                } else {
+                    [0.; 2]
+                },
+            );
+            step(
+                TouchPhase::Ended,
+                9.,
+                6.,
+                if classic {
+                    [4. / 1280., 0.]
+                } else {
+                    [36. / 1280., sign * 12. / 720.]
+                },
+            );
+        }
+    }
+}
+
+#[test]
 fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
     let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
     let center = Vec2::new(640., 360.);

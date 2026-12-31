@@ -557,12 +557,12 @@ summary = "For touch and classic controls, third-person camera-origin picks, the
 closes_when = "Each picks as native."
 
 [[gap]]
-id = "movement-touch-view-threshold"
-kind = "defect"
+id = "movement-touch-view-comparison"
+kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
-paths = ["crates/input/src/touch_controls.rs"]
-summary = "World fingers other than mining drags turn the view only past a travel threshold and end a use hold there; vanilla turns from the first movement and keeps the hold."
-closes_when = "Turning and holds follow vanilla."
+paths = ["crates/input/src/touch_interact.rs", "app/src/ui_runtime/gameplay_touch/world_gestures.rs"]
+summary = "Small swipes and held turns in Classic and joystick Touch lack a live, version-matched retail comparison."
+closes_when = "The same gestures with both Y settings match retail camera rotation, hold actions, packet bodies, order and timing."
 
 [[gap]]
 id = "movement-touch-press-stream"

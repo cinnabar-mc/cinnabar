@@ -85,6 +85,7 @@ impl SettingsOptions {
             / SettingId::TouchSensitivity.definition().default as f32)
             .max(0.01);
         settings.controls.invert_gamepad_y = self.value(SettingId::ControllerInvertYAxis) != 0;
+        settings.controls.invert_touch_y = self.value(SettingId::TouchInvertYAxis) != 0;
         settings.video.camera_shake = self.value(SettingId::CameraShake) != 0;
         settings.video.damage_bob = self.value(SettingId::DamageBob) as f32 / 100.0;
         settings.video.frame_rate_limit = frame_rate_limit(self.value(SettingId::MaxFramerate));
@@ -229,6 +230,17 @@ mod tests {
             let controls = options.user_settings().controls;
             assert_eq!(controls.gamepad_look_sensitivity, option);
         }
+    }
+
+    #[test]
+    fn touch_inversion_is_saved_independently_of_mouse_and_controller() {
+        let mut options = SettingsOptions::default();
+        assert!(!options.user_settings().controls.invert_touch_y);
+        assert!(options.set(SettingId::TouchInvertYAxis.index(), 1));
+        let restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        let controls = restored.user_settings().controls;
+        assert!(controls.invert_touch_y);
+        assert!(!controls.invert_mouse_y && !controls.invert_gamepad_y);
     }
 
     /// Touch sensitivity survives a save and changes only the touch look multiplier.
