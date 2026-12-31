@@ -912,16 +912,20 @@ fn android_and_ios_gamepads_switch_the_touch_overlay_and_gameplay_together() {
             expect_mode(&mut app, InputMode::Touch);
         }
 
-        app.world_mut()
-            .write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+        let trigger = |value| {
+            RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
                 pad,
                 GamepadButton::RightTrigger2,
-                0.4,
-            )));
+                value,
+            ))
+        };
+        app.world_mut().write_message(trigger(0.4));
         expect_mode(&mut app, InputMode::GamePad);
         app.world_mut().write_message(gameplay_touch_start(35));
         expect_mode(&mut app, InputMode::Touch);
         lift_gameplay_finger(&mut app, 35);
+        app.world_mut().write_message(trigger(0.2));
+        expect_mode(&mut app, InputMode::Touch);
         app.world_mut()
             .write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
                 pad,

@@ -81,17 +81,23 @@ pub struct PlatformMouseActivity(pub bool);
 #[derive(Clone, Debug, Default, PartialEq, Resource)]
 pub struct PlatformButtonModifiers(pub Vec<(MouseButtonInput, semantic_input::ModifierChord)>);
 
-/// The previous frame's device counts and gameplay ownership, to detect arrivals and returns.
+/// The previous frame's devices, trigger values and gameplay ownership, to detect what is new.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub struct PreviousDeviceState {
     pub mice: u32,
     pub keyboards: u32,
     gameplay_active: bool,
+    triggers: std::collections::HashMap<(Entity, GamepadButton), f32>,
 }
 
 /// A held stick or trigger must not reclaim input when an unrelated control changes.
 #[cfg(not(target_arch = "wasm32"))]
-fn gamepad_used(pads: &Query<Ref<Gamepad>>, events: &mut MessageReader<GamepadEvent>) -> bool {
+fn gamepad_used(
+    pads: &Query<Ref<Gamepad>>,
+    events: &mut MessageReader<GamepadEvent>,
+    triggers: &mut std::collections::HashMap<(Entity, GamepadButton), f32>,
+) -> bool {
     let mut used = pads
         .iter()
         .any(|pad| pad.is_added() || pad.get_just_pressed().next().is_some());
@@ -101,8 +107,12 @@ fn gamepad_used(pads: &Query<Ref<Gamepad>>, events: &mut MessageReader<GamepadEv
                 matches!(
                     button.button,
                     GamepadButton::LeftTrigger2 | GamepadButton::RightTrigger2
-                ) && button.value > 0.0
-                    && pads.contains(button.entity)
+                ) && pads.contains(button.entity)
+                    && {
+                        // Easing off a trigger is not new input.
+                        let last = triggers.insert((button.entity, button.button), button.value);
+                        button.value > last.unwrap_or(0.0)
+                    }
             }
             GamepadEvent::Axis(axis) => pads.get(axis.entity).is_ok_and(|pad| {
                 let stick = match axis.axis {
@@ -184,7 +194,7 @@ pub(crate) fn arbitrate_gameplay_input_mode(
             keys.get_just_pressed()
                 .any(|key| client_shell::input_activity::physical_key(*key, typed_backspace))
         });
-    let gamepad_active = gamepad_used(&pads, &mut pad_events);
+    let gamepad_active = gamepad_used(&pads, &mut pad_events, &mut previous.triggers);
 
     let devices = devices.as_deref().copied().unwrap_or_default();
     let mice_arrived = previous.mice == 0 && devices.mice > 0;
