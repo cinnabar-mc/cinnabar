@@ -1,7 +1,6 @@
 //! Skin selection work stays outside the frame loop; results publish atomically.
 
 use launcher::dressing_room::{Action, DressingRoomView, SkinModel};
-use launcher::menu::settings_storage::has_file_picker;
 use std::sync::Arc;
 use {super::*, launcher::install_layout::InstallLayout, launcher::menu::MenuAction};
 
@@ -656,12 +655,11 @@ impl MenuRuntime {
                 .filter(|section| *section != self.skins.dressing_room.section)
                 .map(|section| MenuAction::DressingRoom(Action::SetSection(section))),
         );
-        let can_import = has_file_picker(self.preferences.settings_options.platform());
         if self.skins.dressing_room.section == launcher::dressing_room::DressingRoomSection::Capes {
-            if can_import {
-                actions.push(MenuAction::DressingRoom(Action::ImportCape));
-            }
-            actions.push(MenuAction::DressingRoom(Action::SelectCape(None)));
+            actions.extend([
+                MenuAction::DressingRoom(Action::ImportCape),
+                MenuAction::DressingRoom(Action::SelectCape(None)),
+            ]);
             actions.extend(
                 (0..self.skins.dressing_room.capes.len())
                     .map(|index| MenuAction::DressingRoom(Action::SelectCape(Some(index)))),
@@ -692,9 +690,7 @@ impl MenuRuntime {
             );
             return actions;
         }
-        if can_import {
-            actions.push(MenuAction::DressingRoom(Action::Import));
-        }
+        actions.push(MenuAction::DressingRoom(Action::Import));
         actions.extend(
             (0..self.skins.dressing_room.skins.len())
                 .map(|index| MenuAction::DressingRoom(Action::Select(index))),

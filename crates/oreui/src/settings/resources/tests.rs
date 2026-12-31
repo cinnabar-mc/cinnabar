@@ -141,29 +141,6 @@ fn labels(nodes: &[ui::UiNode]) -> Vec<String> {
 }
 
 #[test]
-fn ios_keeps_apply_without_offering_the_resource_pack_picker() {
-    use launcher::graphics_backend::Platform;
-    let mut view = view(Snapshot {
-        applied_selection: Some(vec![selection(&pack())]),
-        ..Snapshot::default()
-    });
-    for (platform, import) in [(Platform::Ios, false), (Platform::Android, true)] {
-        Arc::make_mut(&mut view.settings_options).set_platform(platform);
-        let (hits, nodes) = render(&view, 800.0);
-        let has = |action| hits.iter().any(|(hit, _)| *hit == command(action));
-        assert_eq!(has(Action::Import), import, "{platform:?}");
-        assert!(has(Action::Apply));
-        if !import {
-            let text = labels(&nodes).join(" ");
-            assert!(
-                text.contains("iOS") && !text.contains("Import a .mcpack"),
-                "{text}"
-            );
-        }
-    }
-}
-
-#[test]
 fn active_pack_details_expand_without_giving_the_base_pack_remove_or_sort_actions() {
     let pack = pack();
     let mut snapshot = Snapshot {
@@ -563,4 +540,26 @@ fn custom_pack_hotbar_toggle_renders_and_flips_persisted_option() {
             .any(|(action, _)| *action == MenuAction::SettingsOption(id.index() as u16, 1)),
         "expected toggle action to enable when disabled"
     );
+}
+
+/// A platform without a working picker needs one. Hiding the button only hides the bug.
+#[test]
+fn every_platform_offers_the_resource_pack_import() {
+    use launcher::graphics_backend::Platform;
+    let mut view = view(Snapshot::default());
+    for platform in [
+        Platform::Android,
+        Platform::Ios,
+        Platform::Linux,
+        Platform::Macos,
+        Platform::Windows,
+    ] {
+        Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        let (hits, _) = render(&view, 800.0);
+        assert!(
+            hits.iter()
+                .any(|(action, _)| *action == command(Action::Import)),
+            "{platform:?}"
+        );
+    }
 }

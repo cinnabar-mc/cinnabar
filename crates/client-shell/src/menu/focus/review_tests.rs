@@ -4,37 +4,6 @@ use {
     launcher::menu::{MenuAction, MenuScreen},
 };
 
-#[test]
-fn world_and_wardrobe_import_focus_requires_a_file_picker() {
-    use launcher::dressing_room::{Action, DressingRoomSection};
-    use launcher::graphics_backend::Platform;
-    use std::sync::Arc;
-
-    for (platform, can_import) in [(Platform::Android, true), (Platform::Ios, false)] {
-        let mut menu = MenuRuntime::new(true, 2, "Player".into());
-        Arc::make_mut(&mut menu.preferences.settings_options).set_platform(platform);
-
-        menu.nav.screen = MenuScreen::Play;
-        let worlds = menu.focus_actions();
-        assert!(worlds.contains(&MenuAction::LocalWorld(LocalWorldAction::BeginCreate)));
-
-        menu.nav.screen = MenuScreen::DressingRoom;
-        let skins = menu.focus_actions();
-        Arc::make_mut(&mut menu.skins.dressing_room).section = DressingRoomSection::Capes;
-        let capes = menu.focus_actions();
-        assert!(capes.contains(&MenuAction::DressingRoom(Action::SelectCape(None))));
-        assert_eq!(
-            [
-                worlds.contains(&MenuAction::LocalWorld(LocalWorldAction::Import)),
-                skins.contains(&MenuAction::DressingRoom(Action::Import)),
-                capes.contains(&MenuAction::DressingRoom(Action::ImportCape)),
-            ],
-            [can_import; 3],
-            "{platform:?}"
-        );
-    }
-}
-
 fn native_rows(menu: &mut MenuRuntime, rows: &[(MenuAction, [f32; 4])]) {
     let rect = |[left, top, right, bottom]: [f32; 4]| {
         ui::UiRect::new(
@@ -63,6 +32,34 @@ fn native_rows(menu: &mut MenuRuntime, rows: &[(MenuAction, [f32; 4])]) {
         focus_control_disabled: false,
     }];
     menu.refresh_settings_focus_geometry(&targets, &landmarks);
+}
+
+/// Hiding an import that doesn't work on a platform only hides the bug.
+#[test]
+fn phones_keep_the_world_and_wardrobe_imports() {
+    use launcher::dressing_room::{Action, DressingRoomSection};
+    use launcher::graphics_backend::Platform;
+    use std::sync::Arc;
+
+    for platform in [Platform::Android, Platform::Ios] {
+        let mut menu = MenuRuntime::new(true, 2, "Player".into());
+        Arc::make_mut(&mut menu.preferences.settings_options).set_platform(platform);
+        menu.nav.screen = MenuScreen::Play;
+        let worlds = menu.focus_actions();
+        menu.nav.screen = MenuScreen::DressingRoom;
+        let skins = menu.focus_actions();
+        Arc::make_mut(&mut menu.skins.dressing_room).section = DressingRoomSection::Capes;
+        let capes = menu.focus_actions();
+        assert_eq!(
+            [
+                worlds.contains(&MenuAction::LocalWorld(LocalWorldAction::Import)),
+                skins.contains(&MenuAction::DressingRoom(Action::Import)),
+                capes.contains(&MenuAction::DressingRoom(Action::ImportCape)),
+            ],
+            [true; 3],
+            "{platform:?}"
+        );
+    }
 }
 
 #[test]

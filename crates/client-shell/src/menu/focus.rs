@@ -3,7 +3,6 @@
 
 use launcher::menu::server_list::{ServerGroup, ServerRow};
 use launcher::menu::settings_options::{SETTINGS_OPTIONS, SettingKind};
-use launcher::menu::settings_storage::has_file_picker;
 use launcher::menu::view::{SettingsFocusAxis, SettingsFocusLandmark, SettingsFocusTarget};
 use {
     super::*,
@@ -614,10 +613,8 @@ impl MenuRuntime {
                 actions.extend([
                     MenuAction::LocalWorld(LocalWorldAction::BeginCreate),
                     MenuAction::LocalWorld(LocalWorldAction::OpenTemplates),
+                    MenuAction::LocalWorld(LocalWorldAction::Import),
                 ]);
-                if has_file_picker(self.preferences.settings_options.platform()) {
-                    actions.push(MenuAction::LocalWorld(LocalWorldAction::Import));
-                }
                 for index in 0..self.worlds.local_worlds.len() {
                     actions.extend([
                         MenuAction::PlayLocalWorld(index),

@@ -10,7 +10,7 @@ use super::super::{
 use super::{PreviewArea, command, enabled};
 use launcher::dressing_room::{Action, CosmeticCategory, DressingRoomSection};
 use launcher::dressing_room::{cape_thumbnail_key, thumbnail_key};
-use launcher::menu::{MenuView, settings_storage::has_file_picker};
+use launcher::menu::MenuView;
 use ui::IconRef;
 use ui_engine::engine::screen::PaintError;
 
@@ -37,27 +37,26 @@ pub(super) fn toolbar(
     b: Bounds,
 ) -> Result<f32, PaintError> {
     let [left, mut y, right, _] = b;
-    let cosmetics = view.dressing_room.section == DressingRoomSection::Cosmetics;
-    let can_import = has_file_picker(view.settings_options.platform());
-    let control_width = if cosmetics || can_import {
-        canvas.r(16.0)
-    } else {
-        0.0
-    };
-    let width = right - left - control_width;
-    canvas.text_line("WARDROBE", [left, y + canvas.r(0.2)], width, HEADER5, TEXT)?;
+    let width = right - left;
+    let cape_tab = view.dressing_room.section == DressingRoomSection::Capes;
+    canvas.text_line(
+        "WARDROBE",
+        [left, y + canvas.r(0.2)],
+        width - canvas.r(16.0),
+        HEADER5,
+        TEXT,
+    )?;
     let description_height = canvas.text(
         "Choose your skin, cape and cosmetics.",
         [left, y + canvas.r(3.0)],
-        width,
+        width - canvas.r(16.0),
         CAPTION,
         TEXT_DIMMER,
         false,
     )?;
-    if cosmetics {
-        owned_switch(canvas, view, [right - control_width, y, right])?;
-    } else if can_import {
-        let cape_tab = view.dressing_room.section == DressingRoomSection::Capes;
+    if view.dressing_room.section == DressingRoomSection::Cosmetics {
+        owned_switch(canvas, view, [right - canvas.r(16.0), y, right])?;
+    } else {
         let import_bounds = [right - canvas.r(14.8), y, right, y + canvas.r(4.4)];
         let import_action = command(if cape_tab {
             Action::ImportCape
@@ -98,7 +97,7 @@ pub(super) fn toolbar(
             .unwrap_or_default(),
     )?;
     y += canvas.r(6.2);
-    if cosmetics {
+    if view.dressing_room.section == DressingRoomSection::Cosmetics {
         y = category_tabs(canvas, view, [left, y, right])?;
     }
     Ok(y)
@@ -274,9 +273,6 @@ pub(super) fn collection(
                 .filter(|entry| entry.imported == imported)
                 .count()
         };
-        if imported && count == 0 && !has_file_picker(view.settings_options.platform()) {
-            continue;
-        }
         let title = match (cape_tab, imported) {
             (false, false) => "THE CLASSICS",
             (false, true) => "YOUR SKINS",
@@ -432,9 +428,6 @@ fn empty(
         BODY,
         TEXT,
     )?;
-    if !has_file_picker(view.settings_options.platform()) {
-        return Ok(());
-    }
     canvas.text_line(
         if cape {
             "Import a PNG cape to complete your look."
