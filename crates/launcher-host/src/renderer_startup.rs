@@ -76,6 +76,8 @@ pub struct StartupGuard {
     owner: Owner,
     pub recovery: Recovery,
     pub interrupted: Option<Attempt>,
+    /// The API that Auto avoids from this launch on, because it crashed in the previous one.
+    pub crashed: Option<Backend>,
     pending: Option<Attempt>,
     completed: Option<Attempt>,
     retried: bool,
@@ -119,6 +121,7 @@ impl StartupGuard {
             interrupted = None;
             session = None;
         }
+        let avoided = recovery.failed.clone();
         if let Some(session) = &session {
             let exit = previous(&root.join(SESSION_FILE), session.owner.as_ref());
             recovery.session_ended(&session.attempt, session.environment_override, exit);
@@ -130,12 +133,14 @@ impl StartupGuard {
                 interrupted = None;
             }
         }
+        let crashed = recovery
+            .failed
+            .iter()
+            .copied()
+            .find(|backend| !avoided.contains(backend));
         save(&root.join(CHOICE_FILE), &recovery)?;
-        for file in [SENTINEL_FILE, SESSION_FILE] {
-            if root.join(file).exists() {
-                fs::remove_file(root.join(file))?;
-            }
-        }
+        remove(&root.join(SENTINEL_FILE))?;
+        remove(&root.join(SESSION_FILE))?;
         active.register(&root.join(SENTINEL_FILE), &lock);
         Ok(Self {
             root: root.to_owned(),
@@ -143,6 +148,7 @@ impl StartupGuard {
             owner,
             recovery,
             interrupted: interrupted.map(|sentinel| sentinel.attempt),
+            crashed,
             pending: None,
             completed: None,
             retried: false,
@@ -175,6 +181,7 @@ impl StartupGuard {
             } else {
                 self.recovery.reset();
                 self.interrupted = None;
+                self.crashed = None;
             }
             self.recovery.graphics_api_revision = revision;
             save(&self.root.join(CHOICE_FILE), &self.recovery)?;
@@ -217,13 +224,17 @@ impl StartupGuard {
         Ok(())
     }
 
-    /// Cancels a controlled exit without marking an unfinished backend as working or failed.
+    /// Cancels a controlled exit without marking an unfinished backend as working or failed. The
+    /// session ends here too, so a driver that faults while the process shuts down is not a crash.
     pub fn cancel(&mut self) -> Result<()> {
         if self.lock.is_some() {
             self.failed()?;
             self.lock = None;
         }
-        self.completed = None;
+        if self.completed.take().is_some() && self.watch_session {
+            let _active = termination::active()?;
+            remove(&self.root.join(SESSION_FILE)).context("clear finished renderer session")?;
+        }
         Ok(())
     }
 
@@ -288,6 +299,14 @@ fn lease(root: &Path) -> Result<Arc<termination::Lease>> {
         fs::TryLockError::Error(error) => error,
     })?;
     Ok(Arc::new(termination::Lease(lock)))
+}
+
+/// Deletes a local state file that may not exist.
+fn remove(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Reads a bounded local state file, treating an absent file as a fresh install.

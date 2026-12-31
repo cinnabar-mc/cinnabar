@@ -649,6 +649,48 @@ fn backend_mask_uses_the_policy_order() {
     assert_eq!(backends(wgpu::Backends::GL), [Backend::Gl]);
 }
 
+/// Android's fallback is slower, so the player hears why it runs; expected APIs need no notice.
+#[test]
+fn a_launch_explains_an_api_the_player_did_not_expect() {
+    let android = |fallback, turnip, crashed, chosen| {
+        launch_notice(fallback, turnip, crashed, chosen, Platform::Android)
+    };
+    let saved = VideoFallback {
+        requested: Backend::Vulkan,
+        reason: "device rejected".into(),
+    };
+    let vulkan = Some(Backend::Vulkan);
+    for (notice, expected) in [
+        (
+            android(None, Some("no supported GPU"), None, Backend::Gl),
+            vec!["Turnip", "GLES", "no supported GPU"],
+        ),
+        (
+            android(Some(&saved), Some("no supported GPU"), None, Backend::Gl),
+            vec!["Turnip", "GLES", "no supported GPU"],
+        ),
+        (
+            android(Some(&saved), None, None, Backend::Gl),
+            vec!["Vulkan", "GLES", "device rejected"],
+        ),
+        (
+            android(None, None, vulkan, Backend::Gl),
+            vec!["stopped unexpectedly on Vulkan", "uses GLES"],
+        ),
+    ] {
+        let notice = notice.unwrap();
+        for expected in expected {
+            assert!(notice.contains(expected), "{notice}");
+        }
+    }
+    assert_eq!(android(None, None, None, Backend::Gl), None);
+    assert_eq!(android(None, None, vulkan, Backend::Vulkan), None);
+    let retried = Some("first adapter failed");
+    assert_eq!(android(None, retried, None, Backend::Vulkan), None);
+    let windows = launch_notice(None, None, vulkan, Backend::Dx12, Platform::Windows);
+    assert_eq!(windows, None, "Windows falls back to its default API");
+}
+
 #[test]
 fn fallback_notice_waits_for_a_visible_menu_and_opens_once() {
     let message = notice(

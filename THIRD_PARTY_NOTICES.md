@@ -6,10 +6,14 @@ files are not distributed here.
 
 ## Android replacement Vulkan driver
 
-Android builds that package a Turnip driver also include
-[libadrenotools](https://github.com/bylaws/libadrenotools) and its liblinkernsbypass, copyright (c)
-2021 Billy Laws, under the BSD 2-Clause license in `assets/licenses/libadrenotools-BSD-2-Clause.txt`.
-Turnip is part of [Mesa](https://mesa3d.org), whose core is under the MIT license.
+Android builds package Turnip, part of [Mesa](https://mesa3d.org), under the MIT license in
+`assets/licenses/Mesa-MIT.txt`. The binary pinned in `packaging/android/runtime.json` comes from
+[Banners-Turnip](https://github.com/The412Banner/Banners-Turnip), which builds Mesa's main branch with
+small additions; that repository is under GPL-3.0.
+
+They also include [libadrenotools](https://github.com/bylaws/libadrenotools) and its
+liblinkernsbypass, copyright (c) 2021 Billy Laws, under the BSD 2-Clause license in
+`assets/licenses/libadrenotools-BSD-2-Clause.txt`.
 
 ## Android dedicated-server runtime
 

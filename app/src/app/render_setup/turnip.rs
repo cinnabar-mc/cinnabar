@@ -5,21 +5,51 @@ use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use ash::vk;
 use bevy::render::settings::WgpuSettings;
-use wgpu::hal::{api::Vulkan, vulkan};
+use wgpu::{
+    hal::{api::Vulkan, vulkan},
+    wgc,
+};
 
 use super::device::instance_flags;
 
-/// Names shared with `packaging/android/build-adrenotools.sh`.
-const DRIVER: &str = "libvulkan_turnip.so";
-const TOOLS: &str = "libadrenotools.so";
+/// The GPU device Turnip opens. Only Qualcomm's kernel driver creates it.
+const ADRENO_DEVICE: &str = "/dev/kgsl-3d0";
 /// `ADRENOTOOLS_DRIVER_CUSTOM`.
 const CUSTOM_DRIVER: c_int = 1 << 0;
+
+/// What `packaging/android/build-adrenotools.sh` packaged, read from the manifest both share.
+#[derive(serde::Deserialize)]
+struct Runtime {
+    adrenotools: Adrenotools,
+    turnip: Turnip,
+}
+
+#[derive(serde::Deserialize)]
+struct Adrenotools {
+    library: String,
+    hooks: Vec<String>,
+    /// The first Android API level that always lets adrenotools load its patched copy from memory.
+    min_sdk: u32,
+}
+
+#[derive(serde::Deserialize)]
+struct Turnip {
+    library: String,
+}
+
+fn runtime() -> &'static Runtime {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../packaging/android/runtime.json"))
+            .expect("the tracked Android runtime manifest parses")
+    })
+}
 
 /// `adrenotools_open_libvulkan` from `adrenotools/driver.h`.
 type OpenLibvulkan = unsafe extern "C" fn(
@@ -43,14 +73,22 @@ fn library_dir() -> Result<PathBuf> {
     Ok(directory.to_owned())
 }
 
-/// Whether this APK ships both the driver and its loader.
-pub(super) fn packaged() -> bool {
-    library_dir().is_ok_and(|directory| packaged_in(&directory))
+/// Whether this APK ships the driver with its loader, and this device can run them.
+pub(super) fn available() -> bool {
+    sdk_version() >= runtime().adrenotools.min_sdk
+        && Path::new(ADRENO_DEVICE).exists()
+        && library_dir().is_ok_and(|directory| packaged_in(&directory))
 }
 
 fn packaged_in(directory: &Path) -> bool {
-    [DRIVER, TOOLS]
+    let Runtime {
+        adrenotools,
+        turnip,
+    } = runtime();
+    adrenotools
+        .hooks
         .iter()
+        .chain([&adrenotools.library, &turnip.library])
         .all(|library| directory.join(library).is_file())
 }
 
@@ -77,17 +115,18 @@ pub(super) fn instance(settings: &WgpuSettings) -> Result<wgpu::Instance> {
 
 /// Opens a Vulkan loader whose driver is the packaged one and returns its entry point.
 fn load(directory: &Path) -> Result<vk::PFN_vkGetInstanceProcAddr> {
-    let tools = CString::new(directory.join(TOOLS).as_os_str().as_bytes())?;
+    let library = &runtime().adrenotools.library;
+    let tools = CString::new(directory.join(library).as_os_str().as_bytes())?;
     // SAFETY: The path is a valid C string, and the library is deliberately never closed.
     let tools = unsafe { libc::dlopen(tools.as_ptr(), libc::RTLD_NOW) };
-    ensure!(!tools.is_null(), "{TOOLS}: {}", loader_error());
+    ensure!(!tools.is_null(), "{library}: {}", loader_error());
     let open = symbol(tools, c"adrenotools_open_libvulkan")?;
     // SAFETY: The signature matches the header of the revision packaged with this client.
     let open = unsafe { std::mem::transmute::<*mut c_void, OpenLibvulkan>(open) };
     let hooks = CString::new(directory.as_os_str().as_bytes())?;
     // adrenotools appends the driver's name directly, so its directory needs the separator.
     let drivers = CString::new([directory.as_os_str().as_bytes(), b"/"].concat())?;
-    let driver = CString::new(DRIVER)?;
+    let driver = CString::new(runtime().turnip.library.as_str())?;
     // SAFETY: Every argument is null, where the header allows it, or a string that outlives the
     // call; adrenotools copies what its hooks keep.
     let vulkan = unsafe {
@@ -102,10 +141,7 @@ fn load(directory: &Path) -> Result<vk::PFN_vkGetInstanceProcAddr> {
             std::ptr::null_mut(),
         )
     };
-    ensure!(
-        !vulkan.is_null(),
-        "adrenotools could not open Vulkan (Android 9 or later is required)"
-    );
+    ensure!(!vulkan.is_null(), "{library} could not open Vulkan");
     let entry = symbol(vulkan, c"vkGetInstanceProcAddr")?;
     // SAFETY: The Vulkan specification fixes this symbol's signature.
     Ok(unsafe { std::mem::transmute::<*mut c_void, vk::PFN_vkGetInstanceProcAddr>(entry) })
@@ -146,9 +182,10 @@ fn create(entry: ash::Entry, settings: &WgpuSettings) -> Result<wgpu::Instance> 
     let extensions = vulkan::Instance::desired_extensions(&entry, version, flags)
         .context("choose Vulkan extensions")?;
     let names: Vec<_> = extensions.iter().map(|name| name.as_ptr()).collect();
+    let name = CString::new(launcher::PRODUCT_NAME)?;
     // wgpu-hal supports Vulkan up to 1.3.
     let application = vk::ApplicationInfo::default()
-        .application_name(c"cinnabar")
+        .application_name(&name)
         .engine_name(c"wgpu-hal")
         .api_version(vk::API_VERSION_1_3);
     let info = vk::InstanceCreateInfo::default()
@@ -180,8 +217,20 @@ fn create(entry: ash::Entry, settings: &WgpuSettings) -> Result<wgpu::Instance> 
         )
     }
     .context("adopt the Turnip instance")?;
-    // SAFETY: wgpu owns the valid instance created above.
-    Ok(unsafe { wgpu::Instance::from_hal::<Vulkan>(instance) })
+    Ok(adopt(instance, flags))
+}
+
+/// Hands wgpu the instance with the flags it was created for. Adopted instances otherwise get
+/// wgpu's defaults, which validate every indirect draw on the GPU even in release builds.
+fn adopt(instance: vulkan::Instance, flags: wgpu::InstanceFlags) -> wgpu::Instance {
+    let mut core = wgc::instance::Instance::from_hal_instance::<Vulkan>(
+        launcher::PRODUCT_NAME.to_owned(),
+        instance,
+    );
+    Arc::get_mut(&mut core)
+        .expect("a new instance has one owner")
+        .flags = flags;
+    wgpu::Instance::from_core(core)
 }
 
 /// Rejects an instance on another driver: adrenotools falls back to the device's own silently.
@@ -230,22 +279,55 @@ fn sdk_version() -> u32 {
 mod tests {
     use super::*;
 
+    /// Leaving out any one library, hooks included, would only fail once the player restarts.
     #[test]
-    fn a_build_offers_turnip_only_with_its_driver_and_loader() {
+    fn a_build_offers_turnip_only_with_every_library() {
+        let Runtime {
+            adrenotools,
+            turnip,
+        } = runtime();
         let dir = tempfile::tempdir().unwrap();
-        assert!(!packaged_in(dir.path()));
-        std::fs::write(dir.path().join(DRIVER), b"").unwrap();
-        assert!(!packaged_in(dir.path()));
-        std::fs::write(dir.path().join(TOOLS), b"").unwrap();
+        for library in adrenotools
+            .hooks
+            .iter()
+            .chain([&adrenotools.library, &turnip.library])
+        {
+            assert!(!packaged_in(dir.path()), "{library} is missing");
+            std::fs::write(dir.path().join(library), b"").unwrap();
+        }
         assert!(packaged_in(dir.path()));
+        assert!(!available(), "this host is not an Adreno phone");
     }
 
     #[test]
     fn a_broken_loader_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(TOOLS), b"not a library").unwrap();
+        let library = &runtime().adrenotools.library;
+        std::fs::write(dir.path().join(library), b"not a library").unwrap();
         let error = load(dir.path()).unwrap_err();
-        assert!(error.to_string().starts_with(TOOLS), "{error:#}");
+        assert!(error.to_string().starts_with(library), "{error:#}");
+        assert!(instance(&WgpuSettings::default()).is_err());
+    }
+
+    /// wgpu gives adopted instances its default flags, which add GPU work to every indirect draw.
+    #[test]
+    fn an_adopted_instance_keeps_its_flags() {
+        let flags = wgpu::InstanceFlags::empty();
+        let descriptor = wgpu::hal::InstanceDescriptor {
+            name: launcher::PRODUCT_NAME,
+            flags,
+            memory_budget_thresholds: Default::default(),
+            backend_options: Default::default(),
+            telemetry: None,
+            display: None,
+        };
+        // SAFETY: Loading the host's Vulkan library runs only its initializers.
+        let instance = unsafe { <vulkan::Instance as wgpu::hal::Instance>::init(&descriptor) };
+        let Ok(instance) = instance else {
+            eprintln!("missing fixture: host Vulkan loader");
+            return;
+        };
+        assert_eq!(adopt(instance, flags).as_core().unwrap().flags, flags);
     }
 
     /// The host's own Vulkan driver is never Turnip, so it stands in for a silent fallback.

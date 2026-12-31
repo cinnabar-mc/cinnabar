@@ -91,7 +91,8 @@ pub struct PendingRestart {
     /// The API the next launch tries first; `None` is Auto.
     pub target: Option<Backend>,
     pub active: Backend,
-    /// The driver the next launch loads and the one in use, when only the driver changes.
+    /// The driver the next launch loads and the one this launch requested, when the API choice
+    /// stays the same.
     pub driver: Option<[VulkanDriver; 2]>,
     /// Changes with every choice, so an answer covers one change.
     pub revision: u64,
@@ -100,7 +101,7 @@ pub struct PendingRestart {
 impl PendingRestart {
     pub fn target_label(&self, platform: Platform) -> &'static str {
         match (self.driver, self.target) {
-            (Some([target, _]), _) => target.label(),
+            (Some([target, _]), _) => target.api_label(),
             (None, Some(backend)) => backend.label(platform),
             (None, None) => "Auto",
         }
@@ -108,8 +109,8 @@ impl PendingRestart {
 
     pub fn active_label(&self, platform: Platform) -> &'static str {
         match self.driver {
-            Some([_, active]) => active.label(),
-            None => self.active.label(platform),
+            Some([_, active]) if self.active == Backend::Vulkan => active.api_label(),
+            _ => self.active.label(platform),
         }
     }
 }
@@ -157,7 +158,9 @@ impl SettingsOptions {
             .vulkan_driver
             .map(|active| [self.vulkan_driver(), active])
             .filter(|[next, active]| {
-                !differs && next != active && matches!(target, None | Some(Backend::Vulkan))
+                // Any driver chosen while another API stands in for Vulkan asks to try it again.
+                let changes = next != active || renderer.active != Backend::Vulkan;
+                !differs && changes && matches!(target, None | Some(Backend::Vulkan))
             });
         (revision != renderer.launch_revision
             && (differs || driver.is_some())

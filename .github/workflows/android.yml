@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       turnip_url:
-        description: Optional Turnip driver to package (AdrenoTools ZIP URL)
+        description: Turnip driver to package instead of the pinned one (AdrenoTools ZIP URL)
         type: string
       turnip_sha256:
         description: SHA-256 of that file
@@ -101,6 +101,7 @@ jobs:
           TURNIP_URL: ${{ inputs.turnip_url }}
           TURNIP_SHA256: ${{ inputs.turnip_sha256 }}
         run: |
+          [[ "$TURNIP_SHA256" =~ ^[0-9a-fA-F]{64}$ ]] || { echo '::error::turnip_sha256 must hold the 64-digit SHA-256 of the turnip_url file'; exit 1; }
           driver="$RUNNER_TEMP/turnip.zip"
           curl --fail --location --proto '=https' --proto-redir '=https' --output "$driver" "$TURNIP_URL"
           echo "$TURNIP_SHA256  $driver" | sha256sum --check --strict

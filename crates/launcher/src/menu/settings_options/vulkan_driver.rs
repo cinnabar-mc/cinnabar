@@ -1,7 +1,7 @@
 //! The Vulkan driver Android loads for the renderer; it applies at startup like the Graphics API.
 
 use super::{SettingId, SettingsOptions, definitions::SettingChoice};
-use crate::graphics_backend::Platform;
+use crate::graphics_backend::{Backend, Platform};
 
 /// Which Vulkan implementation the next launch loads.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -21,6 +21,23 @@ impl VulkanDriver {
     pub const fn label(self) -> &'static str {
         CHOICES[self as usize].label
     }
+
+    /// The driver together with its API, for text that may also name another API.
+    pub const fn api_label(self) -> &'static str {
+        match self {
+            Self::System => "Vulkan (System)",
+            Self::Turnip => "Vulkan (Turnip)",
+        }
+    }
+}
+
+/// Explains why `chosen` runs although the player saved Turnip, and how to leave it.
+pub fn failure_notice(chosen: Backend, platform: Platform, reason: &str) -> String {
+    format!(
+        "Turnip could not start, so this launch uses {}. To use your device's own driver, choose {} under Vulkan Driver in Video settings. Reason: {reason}",
+        chosen.label(platform),
+        VulkanDriver::System.label(),
+    )
 }
 
 /// Labels in [`VulkanDriver::ALL`] order.
@@ -58,7 +75,6 @@ impl SettingsOptions {
 #[cfg(test)]
 mod tests {
     use super::{super::SettingsGroup, super::restart::RendererState, *};
-    use crate::graphics_backend::Backend;
 
     /// Android options that launched on Vulkan with the system driver, and that launch.
     fn launched() -> (SettingsOptions, RendererState) {
@@ -100,8 +116,8 @@ mod tests {
         assert_ne!(options.graphics_api_revision(), 0);
         let pending = options.pending_restart(&renderer).unwrap();
         assert_eq!(pending.setting, SettingId::VulkanDriver);
-        assert_eq!(pending.target_label(Platform::Android), "Turnip");
-        assert_eq!(pending.active_label(Platform::Android), "System");
+        assert_eq!(pending.target_label(Platform::Android), "Vulkan (Turnip)");
+        assert_eq!(pending.active_label(Platform::Android), "Vulkan (System)");
         options.set(SettingId::VulkanDriver.index(), VulkanDriver::System as i32);
         assert_eq!(options.pending_restart(&renderer), None);
     }
@@ -115,6 +131,30 @@ mod tests {
         renderer.vulkan_driver = Some(VulkanDriver::System);
         options.set(SettingId::VulkanDriver.index(), VulkanDriver::Turnip as i32);
         assert_eq!(options.pending_restart(&renderer), None);
+    }
+
+    /// After a crash the launch runs GLES with the driver unchanged, so picking the same one again is
+    /// how the player asks for another try.
+    #[test]
+    fn choosing_the_same_driver_after_a_fallback_offers_the_restart_that_retries_it() {
+        let (mut options, _) = launched();
+        options.set(SettingId::VulkanDriver.index(), VulkanDriver::Turnip as i32);
+        let revision = options.graphics_api_revision();
+        let mut renderer = RendererState::new(Backend::Gl, None, revision, false);
+        renderer.vulkan_driver = Some(VulkanDriver::Turnip);
+        assert_eq!(options.pending_restart(&renderer), None);
+        options.set(SettingId::VulkanDriver.index(), VulkanDriver::Turnip as i32);
+        let pending = options.pending_restart(&renderer).unwrap();
+        assert_eq!(pending.target_label(Platform::Android), "Vulkan (Turnip)");
+        assert_eq!(pending.active_label(Platform::Android), "GLES");
+    }
+
+    #[test]
+    fn a_failed_turnip_names_the_api_in_use_the_way_back_and_the_reason() {
+        let notice = failure_notice(Backend::Gl, Platform::Android, "no supported GPU");
+        for expected in ["Turnip", "GLES", "System", "no supported GPU"] {
+            assert!(notice.contains(expected), "{notice}");
+        }
     }
 
     /// Both renderer choices share one revision, so a group reset and its undo move it once.

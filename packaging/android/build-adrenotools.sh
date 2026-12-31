@@ -1,35 +1,43 @@
 #!/usr/bin/env bash
 # Sourced by build-apk.sh with its NDK, staging paths and runtime manifest lookup.
 
-# Package the optional Turnip driver and the libadrenotools loader that replaces the system driver.
-# CINNABAR_ANDROID_TURNIP names an arm64 Turnip library or an AdrenoTools driver ZIP; without it the
-# APK ships neither, and Settings hides the choice. File names are shared with render_setup/turnip.rs.
+# Package the Turnip driver that runtime.json pins and libadrenotools, which loads it in place of the
+# system driver. CINNABAR_ANDROID_TURNIP names another arm64 Turnip library or AdrenoTools driver ZIP;
+# `none` ships neither, and Settings then hides the choice.
 build_adrenotools() {
     local driver="${CINNABAR_ANDROID_TURNIP:-}"
-    [[ -n "$driver" ]] || return 0
-    [[ -f "$driver" ]] || { echo "CINNABAR_ANDROID_TURNIP is not a file: $driver" >&2; exit 1; }
-    python3 "$here/turnip.py" "$driver" "$libs/libvulkan_turnip.so"
+    [[ "$driver" != none ]] || return 0
+    python3 "$here/turnip.py" "$libs" "$out/turnip" ${driver:+"$driver"}
 
-    local source="$out/adrenotools" build="$out/adrenotools-build" repository revision
-    read -r repository revision < <(python3 -c 'import json,sys; tools = json.load(open(sys.argv[1]))["adrenotools"]; print(tools["repository"], tools["revision"])' "$here/runtime.json")
+    local repository revision platform libraries
+    read -r repository revision platform libraries < <(python3 -c '
+import json, sys
+tools = json.load(open(sys.argv[1]))["adrenotools"]
+print(tools["repository"], tools["revision"], tools["min_sdk"], tools["library"], *tools["hooks"])
+' "$here/runtime.json")
+    local source="$out/adrenotools" build="$out/adrenotools-build"
     rm -rf "$source"
     git init -q "$source"
     git -C "$source" fetch -q --depth 1 "$repository" "$revision"
     git -C "$source" checkout -q FETCH_HEAD
     # The commit records its one submodule's revision, so both sources are pinned.
     git -C "$source" submodule update -q --init
+    # Its CMake files read CMAKE_ANDROID_ARCH_ABI before the toolchain sets it.
     cmake -S "$source" -B "$build" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
-        -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$min_sdk" -DANDROID_STL=c++_static \
+        -DANDROID_ABI="$abi" -DCMAKE_ANDROID_ARCH_ABI="$abi" \
+        -DANDROID_PLATFORM="android-$platform" -DANDROID_STL=c++_static \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
         -DCMAKE_SHARED_LINKER_FLAGS="$page_flags"
-    cmake --build "$build" --parallel "${CARGO_BUILD_JOBS:-4}"
-    local library
-    while IFS= read -r library; do
-        "$toolchain/bin/llvm-strip" --strip-unneeded -o "$libs/$(basename "$library")" "$library"
-        chmod 0755 "$libs/$(basename "$library")"
-    done < <(find "$build" -name '*.so' -type f)
-    for library in adrenotools hook_impl main_hook; do
-        [[ -f "$libs/lib$library.so" ]] || { echo "lib$library.so was not built" >&2; exit 1; }
+    local library targets=()
+    for library in $libraries; do
+        library="${library#lib}"
+        targets+=("${library%.so}")
+    done
+    cmake --build "$build" --target "${targets[@]}" --parallel "${CARGO_BUILD_JOBS:-4}"
+    for library in $libraries; do
+        "$toolchain/bin/llvm-strip" --strip-unneeded -o "$libs/$library" \
+            "$(find "$build" -name "$library" -type f)"
+        chmod 0755 "$libs/$library"
     done
 }

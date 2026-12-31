@@ -79,7 +79,11 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Attention : OpenGL sous Windows est expérimental et peut réduire les IPS ou causer des instabilités. Utilisez Auto sauf en cas de dépannage."
         }
         notes::TURNIP_ON_ANDROID => {
-            "Attention : Turnip est expérimental. S’il ne démarre pas, choisissez System et redémarrez."
+            "Attention : Turnip est expérimental. S’il ne démarre pas, choisissez Système et redémarrez."
+        }
+        notes::DRIVER_NEEDS_VULKAN => "Sans effet tant que l’API graphique est %1$s.",
+        notes::DRIVER_NOT_IN_USE => {
+            "Sans effet : %1$s est utilisé pour ce lancement. Choisissez de nouveau un pilote et redémarrez pour réessayer Vulkan."
         }
         notes::GLES_ON_ANDROID => {
             "Attention : OpenGL ES est plus lent et n’a pas le cache de shaders de Vulkan. Utilisez Auto sauf en cas de dépannage."
@@ -136,6 +140,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Les packs de shaders sont expérimentaux, réduisent les IPS et utilisent plus de mémoire graphique. Si un pack ne se charge pas, %1$s revient au rendu Vanilla."
         }
         "Renderer" => "Moteur de rendu",
+        "Vulkan Driver" => "Pilote Vulkan",
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
         "options.cloudDistance.description" => {

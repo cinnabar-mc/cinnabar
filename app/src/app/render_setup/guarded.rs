@@ -30,7 +30,10 @@ use bevy::{
 };
 use launcher::{
     graphics_backend::{Backend, Platform, candidates},
-    menu::settings_options::{restart::RendererState, vulkan_driver::VulkanDriver},
+    menu::settings_options::{
+        restart::RendererState,
+        vulkan_driver::{self, VulkanDriver},
+    },
 };
 use launcher_host::renderer_startup::StartupGuard;
 use session_world::FatalError;
@@ -104,10 +107,12 @@ pub(super) fn render_plugin(
     if let Some(previous) = &guard.interrupted {
         log(format_args!("Renderer startup interrupted: {previous:?}"));
     }
-    // A build without a packaged Turnip hides the choice, so a saved one cannot apply either.
-    let driver_choice = turnip_packaged().then_some(saved_driver);
+    // Settings hides the choice where Turnip cannot run, so a saved one cannot apply there either.
+    let driver_choice = turnip_available().then_some(saved_driver);
     let driver = driver_choice.unwrap_or_default();
-    log(format_args!("Renderer Vulkan driver: {}", driver.label()));
+    if driver_choice.is_some() {
+        log(format_args!("Renderer Vulkan driver: {}", driver.label()));
+    }
     // Only Windows has a bundled DXC location; DX12 runs nowhere else.
     if let (wgpu::Dx12Compiler::Fxc, Some(dxc)) = (
         &settings.dx12_shader_compiler,
@@ -144,6 +149,12 @@ pub(super) fn render_plugin(
     let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
     let probed = std::cell::RefCell::new(ProbedAdapters::default());
     let policy = std::cell::RefCell::new(AutoPolicy::default());
+    let turnip_failure = std::cell::RefCell::new(None::<String>);
+    let turnip_failed = |backend, error: &dyn std::fmt::Display| {
+        if uses_turnip(backend, driver) {
+            turnip_failure.replace(Some(format!("{error:#}")));
+        }
+    };
     let ((creation, chosen, info, selected), fallback) = with_video_fallback(
         environment.is_some(),
         video,
@@ -206,6 +217,7 @@ pub(super) fn render_plugin(
                             if let Err(error) = meets_requirements(&adapter) {
                                 let failure =
                                     format!("{} ({backend:?}): {error:#}", adapter.get_info().name);
+                                turnip_failed(backend, &failure);
                                 policy.borrow_mut().unusable(&failure);
                                 failures.push(failure);
                                 log(format_args!(
@@ -236,6 +248,7 @@ pub(super) fn render_plugin(
                     match found {
                         Ok(found) => adapters.extend(found),
                         Err(error) => {
+                            turnip_failed(backend, &error);
                             let failure = format!("{backend:?}: {error:#}");
                             policy.borrow_mut().unusable(&failure);
                             failures.push(failure);
@@ -264,6 +277,7 @@ pub(super) fn render_plugin(
                         ));
                     }
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
+                        .inspect_err(|error| turnip_failed(backend, error))
                         .map(|creation| (creation, backend, info, selected))
                 })
                 })
@@ -301,6 +315,13 @@ pub(super) fn render_plugin(
         reason,
         state,
     });
+    let notice = launch_notice(
+        fallback.as_ref(),
+        turnip_failure.into_inner().as_deref(),
+        guard.crashed.filter(|_| video.is_none()),
+        chosen,
+        platform,
+    );
     install_recovery(
         app,
         guard,
@@ -309,8 +330,8 @@ pub(super) fn render_plugin(
         fallback.as_ref(),
         (platform, chosen),
     );
-    if let Some(fallback) = fallback {
-        install_notice(app, notice(&fallback, chosen, platform));
+    if let Some(notice) = notice {
+        install_notice(app, notice);
     }
     Ok(RenderPlugin {
         render_creation: creation,
@@ -319,12 +340,17 @@ pub(super) fn render_plugin(
     })
 }
 
-/// Whether this build ships a Turnip driver the player can choose.
-fn turnip_packaged() -> bool {
+/// Whether this build ships a Turnip driver that can run on this device.
+fn turnip_available() -> bool {
     #[cfg(target_os = "android")]
-    return super::turnip::packaged();
+    return super::turnip::available();
     #[cfg(not(target_os = "android"))]
     false
+}
+
+/// Whether `backend` runs on Turnip when the player chose `driver`.
+fn uses_turnip(backend: Backend, driver: VulkanDriver) -> bool {
+    (backend, driver) == (Backend::Vulkan, VulkanDriver::Turnip)
 }
 
 /// Builds one API's instance on the display winit opened, so surfaces share its connection.
@@ -337,7 +363,7 @@ fn backend_instance(
     settings: &WgpuSettings,
     compiler: wgpu::Dx12Compiler,
 ) -> Result<wgpu::Instance> {
-    if (backend, driver) == (Backend::Vulkan, VulkanDriver::Turnip) {
+    if uses_turnip(backend, driver) {
         #[cfg(target_os = "android")]
         return super::turnip::instance(settings);
         #[cfg(not(target_os = "android"))]
@@ -394,6 +420,26 @@ fn notice(fallback: &VideoFallback, chosen: Backend, platform: Platform) -> Stri
         platform,
         &fallback.reason,
     )
+}
+
+/// What to tell the player when this launch runs another API than they expect: Turnip or a saved
+/// choice failed, or Auto on Android left an API that just crashed for the slower GLES.
+fn launch_notice(
+    fallback: Option<&VideoFallback>,
+    turnip_failure: Option<&str>,
+    crashed: Option<Backend>,
+    chosen: Backend,
+    platform: Platform,
+) -> Option<String> {
+    if let Some(reason) = turnip_failure.filter(|_| chosen != Backend::Vulkan) {
+        return Some(vulkan_driver::failure_notice(chosen, platform, reason));
+    }
+    if let Some(fallback) = fallback {
+        return Some(notice(fallback, chosen, platform));
+    }
+    crashed
+        .filter(|crashed| platform == Platform::Android && *crashed != chosen)
+        .map(|crashed| launcher::graphics_backend::crash_notice(crashed, chosen, platform))
 }
 
 /// Queues the fallback notice for the menu.

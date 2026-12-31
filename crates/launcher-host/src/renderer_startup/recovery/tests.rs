@@ -132,33 +132,76 @@ fn legacy_identity_fields_are_discarded_on_version_migration() {
     assert_eq!(guard.recovery.version, launcher::PRODUCT_VERSION);
 }
 
-/// Runs one Android session that reached the world on `attempt`, then reports how it ended.
-fn after_session(attempt: Attempt, exit: Exit) -> Recovery {
-    let root = tempfile::tempdir().unwrap();
-    let mut session = StartupGuard::open(root.path()).unwrap();
+/// Starts an Android session in `root` that reached the world on `attempt`.
+fn session(root: &Path, attempt: Attempt) -> StartupGuard {
+    let mut session = StartupGuard::open(root).unwrap();
     session.watch_session = true;
     session.begin(attempt).unwrap();
     session.presented().unwrap();
-    drop(session);
+    session
+}
+
+/// The launch after a session on `attempt` that ended with `exit`.
+fn after_session(attempt: Attempt, exit: Exit) -> StartupGuard {
+    let root = tempfile::tempdir().unwrap();
+    drop(session(root.path(), attempt));
     let next = StartupGuard::open_after(root.path(), launcher::PRODUCT_VERSION, |file, owner| {
         assert!(file.exists() && owner.is_some());
         exit
     })
     .unwrap();
     assert!(!root.path().join(SESSION_FILE).exists());
-    next.recovery.clone()
+    next
 }
 
 #[test]
 fn a_crash_long_after_startup_leaves_vulkan_for_gles() {
-    let recovery = after_session(attempt(Backend::Vulkan), Exit::Crashed);
-    assert_eq!(recovery.failed_backends(), [Backend::Vulkan]);
+    let next = after_session(attempt(Backend::Vulkan), Exit::Crashed);
+    assert_eq!(next.recovery.failed_backends(), [Backend::Vulkan]);
+    assert_eq!(next.crashed, Some(Backend::Vulkan));
     let saved = Attempt {
         explicit: true,
         ..attempt(Backend::Vulkan)
     };
-    let recovery = after_session(saved, Exit::Crashed);
-    assert_eq!(recovery.crashed_choice(), Some(Backend::Vulkan));
+    let next = after_session(saved, Exit::Crashed);
+    assert_eq!(next.recovery.crashed_choice(), Some(Backend::Vulkan));
+    assert_eq!(
+        next.crashed, None,
+        "a saved choice reports its own fallback"
+    );
+}
+
+/// The player hears about a crash once, and not at all after asking to try the API again.
+#[test]
+fn only_the_launch_after_a_crash_reports_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut first = StartupGuard::open(root.path()).unwrap();
+    first.begin(attempt(Backend::Vulkan)).unwrap();
+    drop(first);
+    let mut next = StartupGuard::open(root.path()).unwrap();
+    assert_eq!(next.crashed, Some(Backend::Vulkan));
+    next.refresh_settings(1, false).unwrap();
+    assert_eq!(next.crashed, None);
+    next.begin(attempt(Backend::Vulkan)).unwrap();
+    drop(next);
+    drop(StartupGuard::open(root.path()).unwrap());
+    let later = StartupGuard::open(root.path()).unwrap();
+    assert_eq!(later.recovery.failed_backends(), [Backend::Vulkan]);
+    assert_eq!(later.crashed, None);
+}
+
+/// Drivers can fault in their own teardown after the client has already left cleanly.
+#[test]
+fn a_fault_after_an_orderly_exit_does_not_count_as_a_crash() {
+    let root = tempfile::tempdir().unwrap();
+    let mut session = session(root.path(), attempt(Backend::Vulkan));
+    assert!(root.path().join(SESSION_FILE).exists());
+    session.cancel().unwrap();
+    drop(session);
+    let next =
+        StartupGuard::open_after(root.path(), launcher::PRODUCT_VERSION, |_, _| Exit::Crashed)
+            .unwrap();
+    assert!(next.recovery.failed_backends().is_empty());
 }
 
 #[test]
@@ -168,12 +211,13 @@ fn closing_a_session_or_crashing_on_gles_keeps_the_api() {
         (Backend::Vulkan, Exit::Unknown),
         (Backend::Gl, Exit::Crashed),
     ] {
-        let recovery = after_session(attempt(backend), exit);
+        let next = after_session(attempt(backend), exit);
         assert!(
-            recovery.failed_backends().is_empty(),
+            next.recovery.failed_backends().is_empty(),
             "{backend:?} {exit:?}"
         );
-        assert_eq!(recovery.crashed_choice(), None);
+        assert_eq!(next.recovery.crashed_choice(), None);
+        assert_eq!(next.crashed, None);
     }
 }
 

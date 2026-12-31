@@ -48,6 +48,16 @@ pub fn fallback_notice(
         reason
     )
 }
+
+/// Explains why Auto left an API that crashed in the last launch and how to try it again.
+pub fn crash_notice(crashed: Backend, chosen: Backend, platform: Platform) -> String {
+    format!(
+        "The game stopped unexpectedly on {crashed}, so this launch uses {}. To try {crashed} again, choose Auto or {crashed} under Graphics API in Video settings, then restart.",
+        chosen.label(platform),
+        crashed = crashed.label(platform),
+    )
+}
+
 // Keep the enum, names and complete registry together so a new API cannot be omitted.
 macro_rules! backends {
     ($($variant:ident => ($name:literal, $label:literal)),+ $(,)?) => {

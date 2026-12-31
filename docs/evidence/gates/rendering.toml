@@ -98,7 +98,7 @@ open = ["native bucket composition", "full-frame acceptance"]
 
 [[area]]
 title = "Graphics API startup recovery"
-built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. Android and Windows Vulkan stay under crash recovery until the world pipelines compile. `WGPU_BACKEND` stays strict."
+built = "Backend policy, driver blocklist, crash sentinel, restart-only Video override and a menu notice on fallback. Windows offers OpenGL explicitly, Linux requires Vulkan, and Android Auto tries Vulkan before GLES. Android and Windows Vulkan stay under crash recovery until the world pipelines compile, and Android Vulkan until the app closes. Adreno phones can run Vulkan on a packaged Turnip driver. `WGPU_BACKEND` stays strict."
 open = [
     "OpenGL on Windows hardware",
     "hardware crash reproduction, Android lifecycle and rendered Video acceptance",
@@ -699,8 +699,15 @@ closes_when = "Indices are bounded, EGL failures recover, and the reporting Adre
 id = "rendering-android-api-fallback"
 kind = "unverified"
 paths = ["crates/launcher/src/graphics_backend.rs", "crates/launcher-host/src/renderer_startup/recovery.rs"]
-summary = "Android Auto's switch to GLES after a crash during warm-up is unverified on phones, including the closes and low-memory kills that must not switch, and Android 8 to 10's two-unfinished-starts rule."
+summary = "Android's switch to GLES after a crash during warm-up or play is unverified on phones, including its notice, the closes and low-memory kills that must not switch, and Android 8 to 10's two-unfinished-starts rule."
 closes_when = "Each case behaves on a phone."
+
+[[gap]]
+id = "rendering-android-turnip"
+kind = "unverified"
+paths = ["app/src/app/render_setup/turnip.rs", "packaging/android/build-adrenotools.sh"]
+summary = "The packaged Turnip driver and its loader are unverified on phones, including a failed load and a crash."
+closes_when = "Adreno 6xx and 7xx phones play in-world on Turnip, and both failures lead to GLES."
 
 [[gap]]
 id = "rendering-windows-opengl"

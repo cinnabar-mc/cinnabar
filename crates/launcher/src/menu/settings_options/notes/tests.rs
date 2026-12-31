@@ -132,6 +132,7 @@ fn every_caution_says_so() {
     for text in [
         OPENGL_ON_WINDOWS,
         GLES_ON_ANDROID,
+        TURNIP_ON_ANDROID,
         VULKAN_ON_WINDOWS,
         DRIVER_RULE,
         FAR_RENDER_DISTANCE,
@@ -162,6 +163,46 @@ fn explicit_graphics_apis_explain_their_cost_on_each_platform() {
             "{backend:?} on {platform:?}"
         );
     }
+}
+
+/// The driver row says why a chosen driver does nothing before it warns about Turnip.
+#[test]
+fn the_vulkan_driver_explains_when_it_is_not_in_use() {
+    let mut settings = settings_on(Platform::Android, (Low, 10, 51));
+    let mut session = launched(&settings, Backend::Vulkan);
+    assert_eq!(shown(&settings, SettingId::VulkanDriver, &session), None);
+    set(
+        &mut settings,
+        SettingId::VulkanDriver,
+        VulkanDriver::Turnip as i32,
+    );
+    session = launched(&settings, Backend::Vulkan);
+    session.renderer.as_mut().unwrap().vulkan_driver = Some(VulkanDriver::Turnip);
+    assert_eq!(
+        shown(&settings, SettingId::VulkanDriver, &session),
+        Some((NoteKind::Caution, TURNIP_ON_ANDROID.to_owned()))
+    );
+    session.renderer.as_mut().unwrap().active = Backend::Gl;
+    assert_eq!(
+        shown(&settings, SettingId::VulkanDriver, &session),
+        Some((
+            NoteKind::NoEffect,
+            DRIVER_NOT_IN_USE.replace("%1$s", "GLES")
+        ))
+    );
+    set(
+        &mut settings,
+        SettingId::GraphicsApi,
+        Backend::Gl as i32 + 1,
+    );
+    let session = launched(&settings, Backend::Gl);
+    assert_eq!(
+        shown(&settings, SettingId::VulkanDriver, &session),
+        Some((
+            NoteKind::NoEffect,
+            DRIVER_NEEDS_VULKAN.replace("%1$s", "GLES")
+        ))
+    );
 }
 
 /// Auto itself starts such a GPU on Vulkan, so recommending DirectX 12 there would be wrong.

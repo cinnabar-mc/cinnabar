@@ -4,7 +4,8 @@ The Android client is the desktop client built for arm64-v8a Android 8+ devices.
 Auto considers Vulkan first and also supports OpenGL ES 3.2. Select **GLES** in
 **Settings → Video → Display → Graphics API** and restart to request it explicitly.
 If the app crashes natively while it uses Vulkan, during startup or later, the next launch uses GLES
-until the app updates or a renderer setting changes. This covers Auto and a saved Vulkan choice.
+until the app updates or a renderer setting changes, and says so in the menu. This covers Auto and a
+saved Vulkan choice. To try Vulkan again, choose Auto, Vulkan or a Vulkan driver and restart.
 Detecting a crash after startup needs Android 11; closing the app never counts. GLES requires
 `GL_OES_texture_view` or `GL_EXT_texture_view` plus sufficient vertex and fragment storage.
 The APK cannot express that choice of drivers as a single install requirement. Startup
@@ -58,24 +59,25 @@ Android CI workflow builds a test APK for pull requests that change `packaging/a
 release workflow, every six hours and on manual runs, and attaches it to the run. Each run uses its own key, so
 uninstall an earlier build (which clears its data) before installing a newer one.
 
-## Package a Turnip driver
+## Turnip driver
 
 Adreno devices can run Vulkan on [Turnip](https://docs.mesa3d.org/drivers/freedreno.html), Mesa's
-open-source driver, instead of the one the device ships. Point `CINNABAR_ANDROID_TURNIP` at an arm64
-Turnip library or an AdrenoTools driver ZIP when building:
+open-source driver, instead of the one the device ships. Select **Turnip** in
+**Settings → Video → Display → Vulkan Driver** and restart. The row appears on Adreno devices with
+Android 10 or newer. [libadrenotools](https://github.com/bylaws/libadrenotools) loads the driver for
+this app only and needs no root. If Turnip cannot start, the launch uses GLES and the menu names the
+reason. Device acceptance is still missing.
+
+`packaging/android/runtime.json` pins the driver and loader that every build packages. To try another
+arm64 Turnip library or AdrenoTools driver ZIP, name it when building; `none` leaves Turnip out:
 
 ```sh
 ANDROID_HOME=/path/to/sdk CINNABAR_ANDROID_TURNIP=/path/to/turnip.zip \
   bash packaging/android/build-apk.sh
 ```
 
-A manual run of the Android workflow takes the same ZIP as `turnip_url` with its `turnip_sha256`.
-The build adds [libadrenotools](https://github.com/bylaws/libadrenotools), pinned in `runtime.json`,
-which loads the driver for this app only and needs no root. Select **Turnip** in
-**Settings → Video → Display → Vulkan Driver** and restart. The row appears only in builds that
-package a driver. Turnip needs Android 9 and an Adreno GPU that the packaged version supports.
-If it cannot load, startup uses GLES; the client log names the reason. Drivers run native code
-inside the app, so package only ones you trust. Device acceptance is still missing.
+A manual run of the Android workflow takes such a ZIP as `turnip_url` with its `turnip_sha256`.
+Drivers run native code inside the app, so package only ones you trust.
 
 ## Profile an optimized APK
 

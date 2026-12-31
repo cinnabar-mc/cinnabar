@@ -20,6 +20,9 @@ pub const OPENGL_ON_WINDOWS: &str = "Caution: OpenGL on Windows is experimental 
 pub const GLES_ON_ANDROID: &str = "Caution: OpenGL ES is slower and lacks Vulkan shader caching. Use Auto unless troubleshooting.";
 pub const TURNIP_ON_ANDROID: &str =
     "Caution: Turnip is experimental. If it fails to start, choose System and restart.";
+pub const DRIVER_NEEDS_VULKAN: &str = "No effect while Graphics API is %1$s.";
+pub const DRIVER_NOT_IN_USE: &str =
+    "No effect: this launch uses %1$s. Choose a driver again and restart to retry Vulkan.";
 pub const VULKAN_ON_WINDOWS: &str = "Caution: DirectX 12 (Auto) is recommended on Windows. Vulkan lacks GPU frame pacing and can lower FPS.";
 /// The driver rule itself stays in English, as in the logs.
 pub const DRIVER_RULE: &str =
@@ -292,7 +295,8 @@ impl SettingsOptions {
         Some(Note::new(NoteKind::Caution, text))
     }
 
-    /// Asks for a restart after a driver change, and otherwise warns that Turnip can fail here.
+    /// Asks for a restart after a driver change, explains a driver that no launch or this one does
+    /// not use, and otherwise warns that Turnip can fail.
     fn vulkan_driver_note(&self, renderer: Option<&RendererState>) -> Option<Note> {
         let platform = self.platform();
         if let Some(pending) = renderer
@@ -304,6 +308,19 @@ impl SettingsOptions {
                 pending.active_label(platform).to_owned(),
             ];
             return Some(Note::with(NoteKind::Restart, RESTART, labels));
+        }
+        let unused = |text, backend: Backend| {
+            Some(Note::with(
+                NoteKind::NoEffect,
+                text,
+                [backend.label(platform).to_owned()],
+            ))
+        };
+        if let Some(api) = self.graphics_api().filter(|api| *api != Backend::Vulkan) {
+            return unused(DRIVER_NEEDS_VULKAN, api);
+        }
+        if let Some(renderer) = renderer.filter(|renderer| renderer.active != Backend::Vulkan) {
+            return unused(DRIVER_NOT_IN_USE, renderer.active);
         }
         (self.vulkan_driver() == VulkanDriver::Turnip)
             .then(|| Note::new(NoteKind::Caution, TURNIP_ON_ANDROID))

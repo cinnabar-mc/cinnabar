@@ -8,7 +8,8 @@
 # target, cargo-ndk, Go, a JDK, zip and librsvg or ImageMagick for the launcher icon.
 # CINNABAR_ANDROID_PROFILE picks the Cargo profile (release).
 # CINNABAR_ANDROID_PROFILEABLE=true permits shell profiling and retains native debug symbols.
-# CINNABAR_ANDROID_TURNIP packages a Turnip Vulkan driver, a library or an AdrenoTools ZIP.
+# CINNABAR_ANDROID_TURNIP replaces the pinned Turnip driver with a library or AdrenoTools ZIP, or
+# leaves it out with `none`.
 # Signing uses CINNABAR_ANDROID_KEYSTORE and CINNABAR_ANDROID_KEY_ALIAS with passwords in
 # CINNABAR_ANDROID_STORE_PASSWORD and CINNABAR_ANDROID_KEY_PASSWORD, else a generated test key.
 set -euo pipefail

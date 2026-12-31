@@ -81,7 +81,18 @@
   },
   "adrenotools": {
     "repository": "https://github.com/bylaws/libadrenotools",
-    "revision": "8fae8ce254dfc1344527e05301e43f37dea2df80"
+    "revision": "8fae8ce254dfc1344527e05301e43f37dea2df80",
+    "min_sdk": 29,
+    "library": "libadrenotools.so",
+    "hooks": [
+      "libhook_impl.so",
+      "libmain_hook.so"
+    ]
+  },
+  "turnip": {
+    "library": "libvulkan_turnip.so",
+    "url": "https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20261229/Turnip-v27.0.0-20261229.zip",
+    "sha256": "64e2cfcb3783f47b48afee63134a8ce9ab6f632c2a12f3589abc23f3feefc528"
   },
   "compiler_library": "libassetc.so",
   "shaderpack_worker_library": "libshaderpack_worker.so"
