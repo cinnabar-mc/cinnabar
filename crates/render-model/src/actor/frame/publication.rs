@@ -72,26 +72,75 @@ impl BuildScratch {
         }
     }
 
-    /// A catalog publication owns its pivots. A pose revision alone cannot prove identical bones.
-    pub(super) fn reuses_pose(
+    /// A stable layout lets a changed pose replace just its own matrices. On a mismatch or
+    /// invalid bone the caller rebuilds both arenas and counts rejections before publication.
+    pub(super) fn refresh_poses(
         &mut self,
         catalog: &GeometryCatalog,
-        last: &ActorRigRenderFrame,
+        last: &mut ActorRigRenderFrame,
     ) -> bool {
-        Arc::ptr_eq(&last.geometry_spans, &catalog.published_spans)
-            && self.draw_order.len() == last.manifest.len()
-            && self.draw_order.iter().enumerate().all(|(i, draw)| {
-                let submission = &self.submissions[draw.index as usize];
-                let input = &submission.input;
-                let entry = &last.manifest[i];
-                let instance = &last.instances[i];
-                entry.rig == input.rig
-                    && entry.route == submission.route
-                    && entry.reset_generation == input.reset_generation
-                    && last.rasters[instance.raster as usize] == submission.material.raster()
-                    && same_pose(&mut self.poses[i][0], &input.previous_bones)
-                    && same_pose(&mut self.poses[i][1], &input.current_bones)
-            })
+        if !Arc::ptr_eq(&last.geometry_spans, &catalog.published_spans)
+            || self.draw_order.len() != last.manifest.len()
+        {
+            return false;
+        }
+        let mut previous_changed = false;
+        let mut current_changed = false;
+        for (i, draw) in self.draw_order.iter().enumerate() {
+            let submission = &self.submissions[draw.index as usize];
+            let input = &submission.input;
+            let entry = &last.manifest[i];
+            let instance = &last.instances[i];
+            if entry.rig != input.rig
+                || entry.route != submission.route
+                || entry.reset_generation != input.reset_generation
+                || last.rasters[instance.raster as usize] != submission.material.raster()
+            {
+                return false;
+            }
+            let [previous, current] = &mut self.poses[i];
+            let update_previous = !same_pose(previous, &input.previous_bones);
+            let update_current = !same_pose(current, &input.current_bones);
+            if !update_previous && !update_current {
+                continue;
+            }
+            let count = entry.bone_count as usize;
+            if input.previous_bones.len() != count || input.current_bones.len() != count {
+                return false;
+            }
+            // The same catalog, route and rig name the already admitted geometry and pivots.
+            let Some(id) = eligibility::geometry_id(submission) else {
+                return false;
+            };
+            let pivots = &catalog.geometries[&id].bone_pivots;
+            let start = entry.previous_bone_base as usize;
+            let before = &mut self.previous_bones[start..start + count];
+            if update_previous {
+                if !bone_arena::replace_pose_matrices(before, &input.previous_bones, pivots) {
+                    return false;
+                }
+                *previous = Arc::clone(&input.previous_bones);
+                previous_changed = true;
+            }
+            if update_current {
+                let start = entry.current_bone_base as usize;
+                let after = &mut self.current_bones[start..start + count];
+                if Arc::ptr_eq(previous, &input.current_bones) {
+                    after.copy_from_slice(before);
+                } else if !bone_arena::replace_pose_matrices(after, &input.current_bones, pivots) {
+                    return false;
+                }
+                *current = Arc::clone(&input.current_bones);
+                current_changed = true;
+            }
+        }
+        if previous_changed {
+            last.previous_bones = Arc::from(self.previous_bones.as_slice());
+        }
+        if current_changed {
+            last.current_bones = Arc::from(self.current_bones.as_slice());
+        }
+        true
     }
 
     /// Keeps exact receipt identities even when movement advances independently of both poses.

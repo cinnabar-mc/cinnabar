@@ -138,7 +138,7 @@ impl ActorAnimationStore {
             camera_position,
         };
         let life_tick = self.completed_tick.saturating_sub(state.lifetime_epoch);
-        // Pacing already excludes local, camera-pose, urgent, and frame-dependent worn paths.
+        // The idle shortcut excludes local, camera-pose, urgent and frame-dependent worn paths.
         // Retain the lock on a miss so a changing player still takes it only once.
         let mut locked = None;
         let request = if let Request::Idle(stamp) = request {

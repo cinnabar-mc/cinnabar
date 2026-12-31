@@ -579,6 +579,10 @@ fn remote_pose_rates_follow_elapsed_time_even_inside_the_alpha_reuse_window() {
         (900, 360, 8.0, 360),
         (900, 360, 20.0, 30),
         (900, 360, 60.0, 12),
+        // Looking straight at a distant player keeps the combat cadence beyond the near tier.
+        (1_100, 75, -60.0, 240),
+        (1_100, 240, -60.0, 240),
+        (1_100, 360, -60.0, 360),
     ] {
         let (mut store, actors) = moving_fixture();
         store.advance_tick(&actors, None, None, true, false, |_| {
@@ -820,7 +824,7 @@ fn remote_batch_reuses_an_idle_players_spear_and_shield_pose() {
 }
 
 #[test]
-fn urgent_remote_batches_sample_every_frame_at_900_fps() {
+fn urgent_remote_batches_hold_between_combat_samples_but_local_draws_stay_exact() {
     use protocol_ids::{ActorDataKey, ActorFlag};
 
     for action in [
@@ -859,6 +863,8 @@ fn urgent_remote_batches_sample_every_frame_at_900_fps() {
         let camera = [0.0, 0.0, if action == "targeted" { -60.0 } else { 60.0 }];
         let local = matches!(action, "local" | "local player" | "first person");
         let frames = 900 / simulation_clock::TICKS_PER_SECOND;
+        let mut last_alpha = None;
+        let mut samples = 0;
         for index in 0..frames {
             let alpha = (index + 1) as f32 / (frames + 1) as f32;
             let mut frame = ActorRenderFrame::new(&store, &tracked, [0.0; 2], camera, alpha);
@@ -866,12 +872,21 @@ fn urgent_remote_batches_sample_every_frame_at_900_fps() {
             frame.sample_remote_players(&[1]);
             let work = frame.animation_work();
             assert_eq!(work.high, usize::from(!local), "{action}");
-            assert_eq!(work.held, 0, "{action}, frame {index}");
+            if work.held == 0 {
+                last_alpha = Some(alpha);
+                samples += 1;
+            } else {
+                assert!(!local, "{action}, frame {index}");
+                assert_eq!(frame.remaining_ops(), MAX_MOLANG_OPS_PER_RENDER_FRAME);
+            }
             assert_eq!(
                 frame.layers_with_skin(1).unwrap().render[0].color[0],
-                alpha,
+                last_alpha.unwrap(),
                 "{action}, frame {index}"
             );
+        }
+        if !local {
+            assert!((12..=13).contains(&samples), "{action}: {samples} samples");
         }
     }
 }

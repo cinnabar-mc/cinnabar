@@ -606,6 +606,49 @@ fn steady_poses_share_publications_while_instances_and_receipts_advance() {
 }
 
 #[test]
+fn a_resampled_player_keeps_the_unchanged_arena_and_refreshes_held_instances() {
+    let mut builder = ActorRigFrameBuilder::new(geometries()).unwrap();
+    let mut actors = [
+        submission(1, 0, 3, [pose(1, 4), pose(2, 4)]),
+        submission(2, 0, 4, [pose(3, 6), pose(4, 6)]),
+    ];
+    let first = builder.build(0.25, None, actors.clone());
+    actors[0].world_from_actor[0][3] += 0.5;
+    actors[0].position_remainder = [0.125; 3];
+    actors[0].overlay_rgba8 = 42;
+    actors[0].light = 11;
+    actors[0].input.identity.movement_revision += 1;
+    actors[1].input.current_bones = pose(5, 6);
+    let check = |actual: &ActorRigRenderFrame, actors: &[ActorRigSubmission]| {
+        let mut fresh = ActorRigFrameBuilder::new(geometries()).unwrap();
+        let expected = fresh.build(0.5, None, actors.iter().cloned());
+        assert_eq!(actual.previous_bones, expected.previous_bones);
+        assert_eq!(actual.current_bones, expected.current_bones);
+        assert_eq!(actual.manifest, expected.manifest);
+        assert_eq!(actual.instances, expected.instances);
+        assert_eq!(actual.rejects, expected.rejects);
+    };
+    let second = builder.build(0.5, None, actors.clone());
+    check(&second, &actors);
+    assert!(Arc::ptr_eq(&first.previous_bones, &second.previous_bones));
+    assert_ne!(first.current_bones, second.current_bones);
+    actors[1].input.previous_bones = Arc::clone(&actors[1].input.current_bones);
+    let third = builder.build(0.5, None, actors.clone());
+    check(&third, &actors);
+    assert!(Arc::ptr_eq(&second.current_bones, &third.current_bones));
+    assert_ne!(second.previous_bones, third.previous_bones);
+
+    // A late rejection after a successful span update must leave no stale matrices or holes.
+    actors[0].input.previous_bones = pose(6, 4);
+    Arc::make_mut(&mut actors[1].input.current_bones)[5].rotation = [0.0; 4];
+    let rejected = builder.build(0.5, None, actors.clone());
+    check(&rejected, &actors);
+    assert_eq!(rejected.rejects.non_finite_pose, 1);
+    actors[1].input.current_bones = pose(7, 6);
+    check(&builder.build(0.5, None, actors.clone()), &actors);
+}
+
+#[test]
 fn changed_draw_keys_and_rejections_match_a_fresh_publication() {
     let mut builder = ActorRigFrameBuilder::new(geometries()).unwrap();
     let first = submission(1, 0, 3, [pose(1, 4), pose(2, 4)]);

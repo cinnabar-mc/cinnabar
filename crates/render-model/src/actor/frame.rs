@@ -572,7 +572,7 @@ impl ActorRigFrameBuilder {
         );
         // A rejected reset can still contribute to the preceding frame's vertex maximum.
         if self.published.rejects.invalid_identity == 0
-            && scratch.reuses_pose(&self.catalog, &self.published)
+            && scratch.refresh_poses(&self.catalog, &mut self.published)
         {
             scratch.refresh_instances(&mut self.published, partial_tick);
         } else {

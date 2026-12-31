@@ -27,9 +27,8 @@ impl<'a> ActorRenderFrame<'a> {
     /// may reuse recent remote player poses.
     pub fn pace_remote(&mut self, id: u64) -> PacedSample {
         let actors = self.actors;
-        let request = if actors
-            .animated_actor(id)
-            .is_some_and(|actor| matches!(actor.kind(), ActorKind::Player { .. }))
+        let actor = actors.animated_actor(id);
+        let request = if actor.is_some_and(|actor| matches!(actor.kind(), ActorKind::Player { .. }))
         {
             actors
                 .snapshot_revision(id)
@@ -39,7 +38,9 @@ impl<'a> ActorRenderFrame<'a> {
         };
         PacedSample {
             id,
-            request: self.pace(id, request),
+            request: self.pacing.as_mut().map_or(request, |pacing| {
+                pacing.request(self.store, actors, id, actor, request)
+            }),
         }
     }
 

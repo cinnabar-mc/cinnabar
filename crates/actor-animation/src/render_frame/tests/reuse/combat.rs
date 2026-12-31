@@ -1,7 +1,6 @@
 use super::*;
 
-/// A targeted swing is due on each draw. Moving the camera alone changes
-/// only a layer that actually samples it.
+/// Across combat slots, moving the camera alone changes only a layer that samples it.
 #[test]
 fn targeted_swing_reuses_exact_inputs_but_tracks_motion_and_camera_queries() {
     for (query, camera_dependent) in [
@@ -35,10 +34,14 @@ fn targeted_swing_reuses_exact_inputs_but_tracks_motion_and_camera_queries() {
             assert_eq!(pose::work::take(), (0, 0));
             assert_eq!(evaluation::take_query_work(), 0);
         }
-        let (later, _) = draw(3, -5.0, 0.27);
+        if camera_dependent {
+            let (turned, _) = draw(3, -6.0, 0.25);
+            assert_ne!(turned.render[0].color, moved.render[0].color);
+        }
+        let (later, _) = draw(6, -5.0, 0.27);
         assert_ne!(later.render[0].pose, moved.render[0].pose);
         for (alpha, sampled) in [(0.25, moved), (0.27, later)] {
-            let (exact, _) = cache::uncached(|| draw(4, -5.0, alpha));
+            let (exact, _) = cache::uncached(|| draw(10, -5.0, alpha));
             assert_eq!(sampled.render, exact.render);
             assert_eq!(sampled.visibility, exact.visibility);
             assert_eq!(sampled.held_item_scale, exact.held_item_scale);

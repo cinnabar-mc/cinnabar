@@ -289,24 +289,21 @@ impl<'a> ActorRenderFrame<'a> {
         )
     }
 
-    fn cached_layers(&mut self, runtime_id: u64) -> Option<&SharedRenderLayers<'a>> {
-        self.cached_layers_for(runtime_id, layers::Request::Layers)
-    }
-
     /// Retains one body, render and persona result for every consumer of this frame.
-    fn cached_layers_for(
-        &mut self,
-        runtime_id: u64,
-        request: layers::Request,
-    ) -> Option<&SharedRenderLayers<'a>> {
-        let request = if self.sampled_layers.contains_key(&runtime_id) {
-            request
-        } else {
-            self.pace(runtime_id, request)
-        };
+    fn cached_layers(&mut self, runtime_id: u64) -> Option<&SharedRenderLayers<'a>> {
         self.sampled_layers
             .entry(runtime_id)
             .or_insert_with(|| {
+                let request = layers::Request::Layers;
+                let request = self.pacing.as_mut().map_or(request, |pacing| {
+                    pacing.request(
+                        self.store,
+                        self.actors,
+                        runtime_id,
+                        self.actors.animated_actor(runtime_id),
+                        request,
+                    )
+                });
                 Self::sample(
                     self.store,
                     self.actors,

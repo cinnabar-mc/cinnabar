@@ -19,6 +19,8 @@ const CROWD: usize = 24;
 const CENTRE_COSINE: f32 = 0.866;
 /// An actor whose centre is this near the view ray counts as targeted.
 const AIM_BLOCKS: f32 = 1.5;
+/// Minimum combat cadence, also used when the display refresh is unknown.
+const FAST_HZ: u32 = 240;
 /// Actors per tier before the rest, sampled later and so farther away, drop a tier.
 const HIGH_BUDGET: usize = 20;
 const MEDIUM_BUDGET: usize = 32;
@@ -39,7 +41,7 @@ impl AnimationTier {
     /// Samples per second. The high tier follows the display, or assumes a fast one.
     fn hertz(self, lod: &AnimationLod) -> f64 {
         match self {
-            Self::High => lod.refresh.map_or(240.0, |rate| {
+            Self::High => lod.refresh.map_or(f64::from(FAST_HZ), |rate| {
                 (f64::from(rate.millihertz()) / 1_000.0).max(60.0)
             }),
             Self::Medium => 30.0,
@@ -137,6 +139,7 @@ impl AnimationLod {
 /// One frame's pacing inputs and running tier counts.
 pub(in super::super) struct Pacing {
     lod: AnimationLod,
+    camera: [f32; 3],
     forward: [f32; 3],
     work: AnimationWork,
 }
@@ -148,8 +151,8 @@ pub(in super::super) struct Paced {
     now: Duration,
     slot: u64,
     tier: AnimationTier,
-    /// High always samples new ticks and snapshots. Other tiers can draw the new tick's pose pair.
-    fresh: Option<(u64, Option<u64>)>,
+    /// High wakes on a new tick, source or combat cadence, even inside the same slot.
+    fresh: Option<(u64, bool)>,
     state: u64,
     /// The actor snapshot and rig revisions behind `state`; absent when snapshots are untracked.
     source: Option<(u64, rig_map::Stamp)>,
@@ -163,6 +166,7 @@ impl ActorRenderFrame<'_> {
         let [pitch, yaw] = self.camera_rotation.map(f32::to_radians);
         self.pacing = Some(Pacing {
             lod,
+            camera: self.camera_position,
             forward: [
                 -yaw.sin() * pitch.cos(),
                 -pitch.sin(),
@@ -183,11 +187,30 @@ impl ActorRenderFrame<'_> {
 
     /// Decides once per actor and frame whether `request` samples now or reuses a pose.
     pub(in super::super) fn pace(&mut self, id: u64, request: layers::Request) -> layers::Request {
-        let (store, actors) = (self.store, self.actors);
-        let Some(pacing) = self.pacing.as_mut() else {
+        let Some(pacing) = &mut self.pacing else {
             return request;
         };
-        let Some(actor) = actors.animated_actor(id) else {
+        pacing.request(
+            self.store,
+            self.actors,
+            id,
+            self.actors.animated_actor(id),
+            request,
+        )
+    }
+}
+
+impl Pacing {
+    /// Borrows only pacing state so a vacant layer entry can schedule its own sample.
+    pub(in super::super) fn request(
+        &mut self,
+        store: &ActorAnimationStore,
+        actors: &dyn AnimatedActors,
+        id: u64,
+        actor: Option<&dyn AnimatedActor>,
+        request: layers::Request,
+    ) -> layers::Request {
+        let Some(actor) = actor else {
             return request;
         };
         let Some(state) = store
@@ -225,20 +248,18 @@ impl ActorRenderFrame<'_> {
         if layers_follow_frame(store, state, frame, actor, &mut cache.layer_dependencies) {
             return exact;
         }
-        let subject = subject(actor, state, context, self.camera_position, pacing.forward);
-        let tier = pacing.lod.tier(subject, &pacing.work);
+        let subject = subject(actor, state, context, self.camera, self.forward);
+        let tier = self.lod.tier(subject, &self.work);
         match tier {
-            AnimationTier::High => pacing.work.high += 1,
-            AnimationTier::Medium => pacing.work.medium += 1,
-            AnimationTier::LowFrequency => pacing.work.low_frequency += 1,
+            AnimationTier::High => self.work.high += 1,
+            AnimationTier::Medium => self.work.medium += 1,
+            AnimationTier::LowFrequency => self.work.low_frequency += 1,
         }
+        // Combat stays High even beyond the crowd budget. Only pace the draws between
+        // transitions, at the display rate or faster on slower displays.
+        let mut lod = self.lod;
         if subject.urgent {
-            // Keep the snapshot for exact validation without holding an action
-            // or advancing the cadence used after the player leaves the crosshair.
-            return match request {
-                layers::Request::Remote(stamp) => layers::Request::Paced(Some(stamp)),
-                _ => exact,
-            };
+            lod.refresh = lod.refresh.max(FrameRate::from_hz(FAST_HZ));
         }
         let remote = match request {
             layers::Request::Remote(revision) => Some(revision),
@@ -252,11 +273,11 @@ impl ActorRenderFrame<'_> {
         let known = paced.filter(|last| source.is_some() && last.source == source);
         let drawn = Paced {
             java: request == layers::Request::Java,
-            frame: pacing.lod.frame,
-            now: pacing.lod.now,
-            slot: tier.slot(id, &pacing.lod),
+            frame: lod.frame,
+            now: lod.now,
+            slot: tier.slot(id, &lod),
             tier,
-            fresh: (tier == AnimationTier::High).then_some((state.completed_tick, remote)),
+            fresh: (tier == AnimationTier::High).then_some((state.completed_tick, subject.urgent)),
             state: known.map_or_else(digest, |last| last.state),
             source,
         };
@@ -267,12 +288,13 @@ impl ActorRenderFrame<'_> {
             last.frame.wrapping_add(1) == drawn.frame
                 && last.java == drawn.java
                 && last.fresh == drawn.fresh
+                && (drawn.fresh.is_none() || last.source == drawn.source)
                 && last.state == drawn.state
                 && last.tier == drawn.tier
                 && last.slot == drawn.slot
-                && tier.may_hold(drawn.now.saturating_sub(last.now), &pacing.lod)
+                && tier.may_hold(drawn.now.saturating_sub(last.now), &lod)
         }) {
-            pacing.work.held += 1;
+            self.work.held += 1;
             return if drawn.java {
                 layers::Request::HeldJava
             } else {
@@ -283,10 +305,11 @@ impl ActorRenderFrame<'_> {
         match request {
             layers::Request::Java => request,
             layers::Request::Remote(stamp)
-                if cache
-                    .retained
-                    .as_ref()
-                    .is_some_and(|sample| sample.likely_idle_hit(stamp)) =>
+                if !subject.urgent
+                    && cache
+                        .retained
+                        .as_ref()
+                        .is_some_and(|sample| sample.likely_idle_hit(stamp)) =>
             {
                 layers::Request::Idle(stamp)
             }
@@ -371,8 +394,10 @@ fn pose_state(actor: &dyn AnimatedActor, state: &ActorRigState, context: &ActorT
             .hash(&mut hasher);
     }
     actor.is_sleeping().hash(&mut hasher);
+    actor.on_ground().hash(&mut hasher);
+    actor.is_using_item().hash(&mut hasher);
     actor.is_dead().hash(&mut hasher);
-    actor.shows_damage().hash(&mut hasher);
+    actor.overlay_alpha().to_bits().hash(&mut hasher);
     actor.hurt_time().hash(&mut hasher);
     context.is_riding.hash(&mut hasher);
     state.motion.swing_start().hash(&mut hasher);

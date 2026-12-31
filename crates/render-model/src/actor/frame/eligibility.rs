@@ -53,6 +53,15 @@ pub(super) fn validate_input(submission: &ActorRigSubmission) -> Result<(), Reje
     Ok(())
 }
 
+/// Resolves the catalog key used by both new and retained draw layouts.
+pub(super) fn geometry_id(submission: &ActorRigSubmission) -> Option<EntityRigId> {
+    match submission.route {
+        ActorRigRoute::Compiled | ActorRigRoute::StaticFallback => Some(submission.input.rig),
+        ActorRigRoute::Diagnostic => Some(DIAGNOSTIC_RIG_ID),
+        ActorRigRoute::NoDraw => None,
+    }
+}
+
 /// Resolves a geometry for matrix validation. Callers validate both poses while
 /// building or checking their matrices, so a drawable rig needs no preliminary scan.
 pub(super) fn geometry<'a>(
@@ -68,11 +77,7 @@ pub(super) fn geometry<'a>(
     if previous.is_empty() || previous.len() > MAX_RENDER_BONES_PER_ACTOR {
         return Err(Rejection::Capacity);
     }
-    let id = match submission.route {
-        ActorRigRoute::Compiled | ActorRigRoute::StaticFallback => Some(submission.input.rig),
-        ActorRigRoute::Diagnostic => Some(DIAGNOSTIC_RIG_ID),
-        ActorRigRoute::NoDraw => None,
-    };
+    let id = geometry_id(submission);
     let rejection = match id {
         None => Rejection::NoDraw,
         Some(id) => match geometries.get(&id) {

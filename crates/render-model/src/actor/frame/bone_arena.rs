@@ -66,9 +66,7 @@ impl PoseMatrixCache {
         {
             return true;
         }
-        pose.iter().enumerate().all(|(index, transform)| {
-            affine_matrix(*transform, pivots.get(index).copied().unwrap_or([0.0; 3])).is_some()
-        })
+        pose_matrices(pose, pivots).all(|matrix| matrix.is_some())
     }
 
     /// Whether `pose` already has cached matrices for `geometry`. Only finite poses are ever
@@ -123,6 +121,35 @@ impl PoseMatrixCache {
     }
 }
 
+/// Composes each endpoint about the authored pivot or the origin for extra bones.
+fn pose_matrices<'a>(
+    transforms: &'a [RenderBoneTransform],
+    pivots: &'a [[f32; 3]],
+) -> impl Iterator<Item = Option<[[f32; 4]; 3]>> + 'a {
+    transforms
+        .iter()
+        .enumerate()
+        .map(move |(index, transform)| {
+            affine_matrix(*transform, pivots.get(index).copied().unwrap_or([0.0; 3]))
+        })
+}
+
+/// Writes one admitted span. Failure leaves scratch unpublished for a full rebuild.
+pub(super) fn replace_pose_matrices(
+    span: &mut [[[f32; 4]; 3]],
+    transforms: &[RenderBoneTransform],
+    pivots: &[[f32; 3]],
+) -> bool {
+    debug_assert_eq!(span.len(), transforms.len());
+    for (slot, matrix) in span.iter_mut().zip(pose_matrices(transforms, pivots)) {
+        let Some(matrix) = matrix else {
+            return false;
+        };
+        *slot = matrix;
+    }
+    true
+}
+
 /// Appends one pose to its final arena; an invalid bone restores the original length.
 pub(super) fn append_pose_matrices(
     arena: &mut Vec<[[f32; 4]; 3]>,
@@ -131,10 +158,8 @@ pub(super) fn append_pose_matrices(
 ) -> bool {
     let start = arena.len();
     arena.reserve(transforms.len());
-    for (index, transform) in transforms.iter().enumerate() {
-        let Some(matrix) =
-            affine_matrix(*transform, pivots.get(index).copied().unwrap_or([0.0; 3]))
-        else {
+    for matrix in pose_matrices(transforms, pivots) {
+        let Some(matrix) = matrix else {
             arena.truncate(start);
             return false;
         };

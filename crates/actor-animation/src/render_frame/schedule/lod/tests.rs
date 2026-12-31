@@ -825,13 +825,16 @@ fn a_high_crowd_samples_new_ticks_and_snapshots_at_once_then_spreads_its_slots()
     assert_eq!(lobby.store.frame_fallbacks(), 0);
 }
 
-/// Draws sharing a display slot stay live through a fight, then pace once it ends.
+/// Each change wakes on its own draw, while the following sub-millisecond draw holds.
 #[test]
-fn targeted_players_sample_every_draw_through_combat_transitions() {
+fn targeted_players_wake_through_combat_transitions_and_hold_between_them() {
     let mut lobby = Lobby::new(1, |_| 60.0);
     lobby.camera[0] = lobby.actors[&1].position[0];
     let work = |lobby: &Lobby, index| {
-        let frame = lobby.frame(Some(fast_draw(index)), 0.2);
+        let frame = lobby.frame(Some(fast_draw(index)), index as f32 / 75.0);
+        if frame.animation_work().held != 0 {
+            assert_eq!(spent(&frame), 0);
+        }
         (frame.animation_work().high, frame.animation_work().held)
     };
     type Change = fn(&mut Lobby);
@@ -848,11 +851,68 @@ fn targeted_players_sample_every_draw_through_combat_transitions() {
     for (index, change) in (5..).step_by(2).zip(changes) {
         change(&mut lobby);
         assert_eq!(work(&lobby, index), (1, 0), "frame {index}");
-        assert_eq!(work(&lobby, index + 1), (1, 0), "frame {}", index + 1);
+        assert_eq!(work(&lobby, index + 1), (1, 1), "frame {}", index + 1);
     }
     lobby.camera[0] = 0.0;
     assert_eq!(work(&lobby, 15), (0, 0), "leaving the crosshair samples");
     assert_eq!(work(&lobby, 16), (0, 1));
+}
+
+/// At 1,500 FPS draws 10 through 14 share a combat slot. Even a snapshot with
+/// unchanged flags must wake the pose, including Java controller sampling.
+#[test]
+fn combat_wakes_on_snapshot_and_mode_changes_within_one_slot() {
+    let mut lobby = Lobby::new(1, |_| 4.0);
+    lobby.camera[0] = lobby.actors[&1].position[0];
+    let held = |index, stamp, java| {
+        let actors = crate::render_frame::tests::Snapshots(&lobby.actors, stamp);
+        let mut frame = ActorRenderFrame::new(
+            &lobby.store,
+            &actors,
+            [0.0; 2],
+            lobby.camera,
+            index as f32 / 75.0,
+        );
+        frame.set_animation_lod(fast_draw(index));
+        if java {
+            frame.java_layers(1).unwrap();
+        } else {
+            frame.sample_remote_players(&[1]);
+        }
+        assert_eq!(frame.animation_work().high, 1);
+        frame.animation_work().held
+    };
+    assert_eq!(held(10, 1, false), 0);
+    assert_eq!(held(11, 1, false), 1);
+    assert_eq!(held(12, 2, false), 0);
+    assert_eq!(held(13, 2, true), 0);
+    assert_eq!(held(14, 3, true), 0);
+}
+
+#[test]
+fn a_targeted_player_wakes_on_flags_ground_contact_and_equipment_within_one_slot() {
+    let mut lobby = Lobby::new(1, |_| 4.0);
+    lobby.camera[0] = lobby.actors[&1].position[0];
+    lobby.actors.get_mut(&1).unwrap().on_ground = Some(true);
+    let held = |lobby: &Lobby, index| {
+        let frame = lobby.frame(Some(fast_draw(index)), index as f32 / 75.0);
+        assert_eq!(frame.animation_work().high, 1);
+        frame.animation_work().held
+    };
+    assert_eq!(held(&lobby, 9), 0);
+    assert_eq!(held(&lobby, 10), 1);
+    for (index, flag) in [(11, ActorFlag::Sprinting), (12, ActorFlag::Sneaking)] {
+        lobby.actors.get_mut(&1).unwrap().metadata.insert(
+            ActorDataKey::Flags.wire_value(),
+            ActorMetadataValue::Flags(1 << flag.wire_value()),
+        );
+        assert_eq!(held(&lobby, index), 0);
+    }
+    lobby.actors.get_mut(&1).unwrap().on_ground = Some(false);
+    assert_eq!(held(&lobby, 13), 0);
+    lobby.main_hand = Some("minecraft:diamond_sword".into());
+    lobby.tick();
+    assert_eq!(held(&lobby, 14), 0);
 }
 
 #[test]
@@ -913,7 +973,12 @@ fn stamped_players_wake_on_swing_start_and_reset_before_the_next_tick() {
                 lobby.tick();
             }
             let swinging = work(&lobby, index);
-            assert_eq!((swinging.high, swinging.held), (1, 0), "frame {index}");
+            assert_eq!(swinging.high, 1);
+            assert_eq!(
+                swinging.held,
+                usize::from(index == 8 || index == 10),
+                "frame {index}"
+            );
         }
     }
 }
