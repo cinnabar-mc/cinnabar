@@ -35,11 +35,6 @@ type CaptureConsumer = Box<dyn FnOnce(&ScreenshotCaptured) + Send + Sync>;
 pub(crate) struct FrameCapture(Vec<CaptureConsumer>);
 
 impl FrameCapture {
-    /// Whether a consumer is waiting for the next extraction.
-    pub(super) fn pending(&self) -> bool {
-        !self.0.is_empty()
-    }
-
     /// Queues a consumer of this frame's shared readback.
     pub(crate) fn request(&mut self, consumer: impl FnOnce(&Image) + Send + Sync + 'static) {
         self.request_captured(move |captured| consumer(&captured.image));
@@ -73,12 +68,7 @@ pub(crate) fn configure_frame_capture(app: &mut App) {
     app.init_resource::<FrameCapture>()
         .init_resource::<offscreen::FrameTarget>()
         .add_systems(bevy::prelude::PreUpdate, offscreen::prepare)
-        .add_systems(
-            Last,
-            spawn_frame_capture
-                .in_set(FrameCaptureSet)
-                .run_if(|capture: Res<FrameCapture>| !capture.0.is_empty()),
-        );
+        .add_systems(Last, spawn_frame_capture.in_set(FrameCaptureSet));
 }
 
 fn spawn_frame_capture(
@@ -86,6 +76,9 @@ fn spawn_frame_capture(
     target: Res<offscreen::FrameTarget>,
     mut commands: Commands,
 ) {
+    if capture.0.is_empty() {
+        return;
+    }
     let mut consumers = std::mem::take(&mut capture.0);
     let screenshot = target
         .0
@@ -126,7 +119,7 @@ pub(super) fn configure(app: &mut App, dir: PathBuf) {
         Update,
         (
             capture_on_key.in_set(client_shell::input_activity::RawInputReaders),
-            report_saved.run_if(|channel: Res<ScreenshotChannel>| !channel.receiver.is_empty()),
+            report_saved,
         )
             .chain()
             .before(client_state::ClientFrameSet::UiPreparation),
