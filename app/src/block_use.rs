@@ -102,6 +102,27 @@ pub(crate) fn produce_block_use(
         &mut windows,
     );
     if !crate::ordered_interactions::pending(world) {
+        // The ordered cursor still advances each frame. Only bypass a neutral hand after
+        // its release, stops and deferred presses have settled. Picks stay buffered until tick.
+        if world
+            .get_resource::<crate::game_frame::non_tick::NonTickFrameGate>()
+            .is_some_and(|gate| gate.idle)
+        {
+            let runtime = world.resource::<BlockUseRuntime>();
+            if !runtime.press_pending()
+                && !runtime.stopping()
+                && runtime.last_success_destination().is_none()
+                && !runtime.suppresses_held_pose()
+                && !runtime.press_consumed()
+                && !crate::ordered_interactions::held(
+                    world.get_resource(),
+                    world.resource(),
+                    Action::Use,
+                )
+            {
+                return;
+            }
+        }
         crate::ordered_interactions::run_cached(world, maintain_block_use, ())
             .expect("block maintenance resources");
     } else {

@@ -57,6 +57,7 @@ pub(crate) fn receive_network_events(
     acknowledgements: Res<ChunkUploadAcknowledgements>,
     publication: Res<PublicationController>,
     mut local_player: NetworkLocalPlayerState,
+    mut gate: Option<ResMut<crate::game_frame::non_tick::NonTickFrameGate>>,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let _join_profile = network.enter_join_profile();
@@ -73,10 +74,12 @@ pub(crate) fn receive_network_events(
     // Controls establish or retire the session before world ingress. Bootstrap publishes
     // the stream before releasing equipment; each world event then sees the preceding commit.
     let mut terminal = None;
+    let mut received = false;
     for control in drain_network_controls(
         network.control_events_mut(),
         NETWORK_CONTROL_BUDGET_PER_FRAME,
     ) {
+        received = true;
         if matches!(control, NetworkControlEvent::Bootstrap { .. }) {
             bridge::join_profile::JoinProfile::current().mark("bootstrap_received");
             bootstrap::apply(
@@ -131,6 +134,9 @@ pub(crate) fn receive_network_events(
         ));
     }
     if let Some((cause, decode_error_count)) = terminal {
+        if let Some(gate) = gate.as_deref_mut() {
+            gate.received = true;
+        }
         EndingSession {
             resource_packs: &mut resource_pack_admission,
             pack_reload: pack_reload.as_deref_mut(),
@@ -148,7 +154,7 @@ pub(crate) fn receive_network_events(
         // World data queued behind the end belongs to a session that is already over.
         return;
     }
-    world_ingress::drain(
+    received |= world_ingress::drain(
         &mut network,
         &mut state.client_world,
         &mut state.fatal_error.0,
@@ -157,6 +163,9 @@ pub(crate) fn receive_network_events(
         #[cfg(feature = "acceptance")]
         &mut acceptance,
     );
+    if let Some(mut gate) = gate {
+        gate.received = received;
+    }
 }
 
 mod bootstrap;

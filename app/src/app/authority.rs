@@ -41,7 +41,9 @@ pub(super) struct WorldIngress;
 /// finger lifts, on a frame that may carry no raw input, and the reader must still see that press.
 pub(crate) fn world_inventory_keys()
 -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
-    drive_world_inventory_keys.in_set(OrdinaryInputSet)
+    drive_world_inventory_keys
+        .in_set(OrdinaryInputSet)
+        .in_set(IdleScreenReaders)
 }
 
 pub(crate) fn configure_client_authority_systems(app: &mut App) {
@@ -116,7 +118,9 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
             drive_command_block
                 .in_set(OrdinaryInputSet)
                 .in_set(IdleScreenReaders),
-            drive_server_form_input.in_set(OrdinaryInputSet),
+            drive_server_form_input
+                .in_set(OrdinaryInputSet)
+                .in_set(IdleScreenReaders),
             // Runs while consent owns input too, to drain the ordered events it must not replay.
             crate::ui_runtime::data_driven::drive_data_driven_input,
             crate::ui_runtime::emotes::drive_emote_input.in_set(IdleScreenReaders),
@@ -128,7 +132,9 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
             drive_chat_keyboard_input
                 .in_set(OrdinaryInputSet)
                 .before(client_state::ShellFrameSet::MenuInput),
-            drive_inventory_ui_actions.after(client_state::ShellFrameSet::MenuInput),
+            drive_inventory_ui_actions
+                .in_set(IdleScreenReaders)
+                .after(client_state::ShellFrameSet::MenuInput),
             drive_menu_services,
             crate::session::hide_window_before_exit,
             drive_session.in_set(client_state::ShellFrameSet::Session),

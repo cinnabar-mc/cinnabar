@@ -39,6 +39,19 @@ fn runs(app: &App) -> u32 {
 }
 
 #[test]
+fn delayed_touch_use_wakes_inventory_without_a_raw_contact() {
+    let mut app = app();
+    app.init_resource::<crate::semantic_controls::SemanticTouchTargets>();
+    app.update();
+    assert_eq!(runs(&app), 0);
+    app.world_mut()
+        .resource_mut::<crate::semantic_controls::SemanticTouchTargets>()
+        .press(semantic_input::touch::USE);
+    app.update();
+    assert_eq!(runs(&app), 1);
+}
+
+#[test]
 fn focus_loss_settles_once_while_the_message_is_retained() {
     let mut app = app();
     app.update();

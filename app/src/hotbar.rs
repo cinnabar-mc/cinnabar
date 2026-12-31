@@ -23,15 +23,17 @@ pub(crate) fn flush_hotbar_selection(
     block_use: Option<Res<client_interaction::block_use::BlockUseRuntime>>,
     melee: Option<Res<client_interaction::melee::MeleeRuntime>>,
 ) {
+    if player_runtime
+        .inventory
+        .pending_hotbar_selection()
+        .is_none()
+    {
+        return;
+    }
     let Some(input) = input.as_ref().and_then(|input| input.snapshot()) else {
         return;
     };
-    if input.ordered.is_some()
-        || player_runtime
-            .inventory
-            .pending_hotbar_selection()
-            .is_none()
-    {
+    if input.ordered.is_some() {
         return;
     }
     // The screen can report a pick independently of the semantic action.

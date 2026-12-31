@@ -169,8 +169,20 @@ pub(crate) fn drive_local_motion(
     mut engine: ResMut<AudioEngine>,
     motion: Local<LocalMotion>,
     last_tick: Local<Option<u64>>,
+    gate: Option<Res<crate::game_frame::non_tick::NonTickFrameGate>>,
+    mut was_gliding: Local<bool>,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
+    let gliding = physics.mode() == sim::MovementMode::Gliding;
+    if !std::mem::replace(&mut *was_gliding, gliding)
+        && !gliding
+        && gate.is_some_and(|gate| gate.idle)
+        && physics
+            .state()
+            .is_some_and(|state| *last_tick == Some(state.tick))
+    {
+        return;
+    }
     let flight = elytra_motion(&world, &physics);
     if flight.is_none()
         && world.stream().is_some()

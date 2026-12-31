@@ -46,7 +46,9 @@ use {
 mod actor_sources;
 mod brush_dust;
 mod idle;
+mod mining;
 pub(crate) use brush_dust::LocalBrushDust;
+use mining::spawn_mining_cracks;
 
 #[cfg(test)]
 #[path = "drive/baby_age_tests.rs"]
@@ -653,34 +655,6 @@ fn local_bite_position(
     Some(bevy::math::Vec3::from_array(actor.eating_position()))
 }
 
-/// Hit pieces on the local player's target and on the nearest server-reported cracks.
-fn spawn_mining_cracks(
-    system: &mut ParticleSystem,
-    routing: &Routing<'_, '_>,
-    local_target: Option<([i32; 3], u8)>,
-    camera: [f32; 3],
-) {
-    if let Some((block, face)) = local_target {
-        spawn_crack(system, routing, block, face);
-    }
-    let snapshot = routing.stream.block_crack_snapshot();
-    let mut blocks: Vec<[i32; 3]> = snapshot
-        .entries
-        .iter()
-        .map(|crack| crack.position)
-        .filter(|block| local_target.is_none_or(|(local, _)| local != *block))
-        .collect();
-    let distance = |block: &[i32; 3]| -> f32 {
-        (0..3)
-            .map(|i| (block[i] as f32 + 0.5 - camera[i]).powi(2))
-            .sum()
-    };
-    blocks.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
-    for block in blocks.into_iter().take(MAX_CRACKING_BLOCKS) {
-        spawn_crack(system, routing, block, face_toward(block, camera));
-    }
-}
-
 /// Moves actor-bound emitters with their actors; an emitter whose actor vanished stops.
 fn follow_bound_emitters(system: &mut ParticleSystem, stream: &WorldStream) {
     system.update_bound_emitters(|runtime_id| {
@@ -717,6 +691,7 @@ type ParticleFrameContext<'w, 's> = (
 fn drive_particles(
     frame_time: (
         Res<Time>,
+        crate::game_frame::non_tick::VisualClock,
         Option<Res<client_presentation::actor_publication::ActorFramePartialTick>>,
     ),
     mut inbox: ResMut<ParticleInbox>,
@@ -750,7 +725,27 @@ fn drive_particles(
         hand,
     ): ParticleFrameContext<'_, '_>,
 ) {
-    let (time, actor_alpha) = frame_time;
+    let (time, mut clock, actor_alpha) = frame_time;
+    // Animation can emit after ingress, including on a zero-tick frame.
+    if let Some(stream) = client_world.bypass_change_detection().stream_mut() {
+        drain_committed_particles(stream, inbox.bypass_change_detection());
+    }
+    let wake = !block_cues.is_empty()
+        || !eating_cues.is_empty()
+        || !brush_strokes.is_empty()
+        || splashes
+            .as_ref()
+            .is_some_and(|queue| !queue.positions.is_empty())
+        || !inbox.notices.is_empty()
+        || !inbox.clip_effects.is_empty()
+        || inbox.events.bounded_events().next().is_some()
+        || inbox
+            .checked_sources
+            .is_none_or(|(_, id)| id != system.instance());
+    let Some(delta) = clock.advance(time.delta(), wake) else {
+        return;
+    };
+    let seconds = delta.as_secs_f32();
     // Timed inside the system: a span around it would also count systems ordered in between.
     let _timer = profiler
         .as_deref()
@@ -767,7 +762,6 @@ fn drive_particles(
         cosmetics.reset();
         return;
     };
-    drain_committed_particles(stream, &mut inbox);
     let Ok((transform, camera_remainder, projection)) = cameras.single() else {
         return;
     };
@@ -804,14 +798,7 @@ fn drive_particles(
         server_camera.as_deref(),
     );
     system.set_camera(camera_position);
-    ambient.drive(
-        time.delta(),
-        &view,
-        stream,
-        &world,
-        &collisions,
-        &mut system,
-    );
+    ambient.drive(delta, &view, stream, &world, &collisions, &mut system);
 
     // Vanilla emits local destruction effects before a server echo. The cue carries the
     // destroyed id because the world already predicts air; a missing local texture must not
@@ -834,9 +821,7 @@ fn drive_particles(
     for stroke in brush_strokes.read() {
         brush_dust::spawn_brush_dust(&mut system, &routing, stroke);
     }
-    let mut ready = inbox
-        .events
-        .take_ready(system.actor_tick_slots(time.delta_secs()));
+    let mut ready = inbox.events.take_ready(system.actor_tick_slots(seconds));
     for committed in ready.drain() {
         match &committed.event {
             ParticleEvent::Level(level) => {
@@ -880,7 +865,7 @@ fn drive_particles(
             system.spawn(&named_request(RAIN_SPLASH_EFFECT, position, None));
         }
     }
-    if crack_cadence_due(&mut crack_timer, time.delta_secs()) {
+    if crack_cadence_due(&mut crack_timer, seconds) {
         let local_target = mining
             .as_ref()
             .and_then(|mining| mining.destroying_target());
@@ -929,13 +914,13 @@ fn drive_particles(
         &world,
         stream,
         ground_wearers.as_deref().map_or(&[], |wearers| &wearers.0),
-        time.delta_secs(),
+        seconds,
         actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0),
     );
     if idle::already_empty(&mut system, &frame) {
         idle::trim(&mut system, frame.bypass_change_detection());
         system.set_camera(view.position.map(|value| value as f32));
-        system.tick(time.delta_secs(), &world);
+        system.tick(seconds, &world);
         *scratch = world.into_scratch();
         return;
     }
@@ -946,7 +931,7 @@ fn drive_particles(
     let changed = update_particle_frame(
         &mut system,
         frame.bypass_change_detection(),
-        time.delta_secs(),
+        seconds,
         &view,
         &world,
         super::world_adapter::particle_visibility(&cave, camera, generation, |key| {

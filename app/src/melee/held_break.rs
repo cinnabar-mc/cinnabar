@@ -139,13 +139,15 @@ pub(super) fn allows_start(
 
 /// Checks the same tick decision as movement after block use has settled dismount holds.
 pub(crate) fn prediction_due(
+    gate: Option<Res<crate::game_frame::non_tick::NonTickFrameGate>>,
     collisions: Option<Res<client_interaction::movement::PhysicsCollisionRegistries>>,
     physics: Option<Res<client_interaction::movement::LocalPhysicsController>>,
     movement: Res<MovementTicker>,
     locomotion: Res<LocomotionState>,
     time: Res<bevy::prelude::Time<bevy::prelude::Real>>,
 ) -> bool {
-    collisions.is_some()
+    !gate.is_some_and(|gate| gate.idle)
+        && collisions.is_some()
         && physics.as_deref().is_some_and(|physics| {
             gameplay::movement::frame_simulates_tick(physics, &movement, &locomotion, time.delta())
         })

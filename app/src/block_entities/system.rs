@@ -1,10 +1,12 @@
 //! The per-frame system, carrier loading and the caches behind them.
 
 use bevy::platform::collections::HashMap;
-use bevy::prelude::IntoScheduleConfigs;
-use std::{path::Path, sync::Arc};
+use bevy::prelude::{DetectChanges, IntoScheduleConfigs};
+use std::sync::Arc;
 
-use assets::{RuntimeBlockEntityAssets, RuntimeFontCatalog};
+#[cfg(test)]
+use assets::RuntimeBlockEntityAssets;
+use assets::RuntimeFontCatalog;
 use bevy::prelude::{
     App, Has, Mat4, Projection, Query, Real, Res, ResMut, Resource, Time, Transform, Update, Vec3,
     With,
@@ -46,6 +48,8 @@ mod beacon;
 #[cfg(test)]
 mod beacon_tests;
 mod bed;
+mod carrier;
+pub(crate) use carrier::{block_entity_scene, load_block_entity_carrier};
 mod bell_rings;
 mod piston_arms;
 use bell_rings::{BELL_RING_EVENT_TYPE, bell_elapsed, prune_bell_rings};
@@ -64,54 +68,6 @@ use placement::{held_placement, overlay_item_placements};
 
 #[cfg(test)]
 mod beacon_tint_tests;
-
-/// Reads the optional block-entity carrier next to the world carrier, which the block-entity
-/// scene and worn heads share; on absence or corruption logs once and returns `None`.
-pub(crate) fn load_block_entity_carrier(
-    world_asset_path: &Path,
-) -> Option<Arc<RuntimeBlockEntityAssets>> {
-    let path = world_asset_path.with_file_name(BLOCK_ENTITY_ASSETS_FILENAME);
-    let bytes = match diagnostics::bounded_file::read(
-        &path,
-        assets::MAX_BLOCK_ENTITY_CARRIER_BYTES as u64,
-    ) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            bevy::log::warn!(
-                "block-entity carrier {} unavailable ({error}); block-entity models, sign text, break cracks and worn heads are not drawn; rebuild with: make block-entity-assets",
-                path.display()
-            );
-            return None;
-        }
-    };
-    match RuntimeBlockEntityAssets::decode(&bytes) {
-        Ok(assets) => {
-            bevy::log::info!(
-                "loaded block-entity carrier from {} ({} textures, atlas {:?})",
-                path.display(),
-                assets.placements().len(),
-                assets.atlas_size()
-            );
-            Some(Arc::new(assets))
-        }
-        Err(error) => {
-            bevy::log::warn!(
-                "block-entity carrier {} is invalid ({error}); block-entity models, sign text, break cracks and worn heads are not drawn; rebuild with: make block-entity-assets",
-                path.display()
-            );
-            None
-        }
-    }
-}
-
-/// A scene drawing `assets`, or nothing without them.
-pub(crate) fn block_entity_scene(assets: Option<&RuntimeBlockEntityAssets>) -> BlockEntityScene {
-    let mut scene = BlockEntityScene::default();
-    if let Some(assets) = assets {
-        scene.install_assets(assets);
-    }
-    scene
-}
 
 /// The UI font used to rasterize sign text.
 #[derive(Resource)]
@@ -143,6 +99,8 @@ pub(crate) struct BlockEntityRuntime {
     piston_motions: HashMap<[i32; 3], piston_arms::PistonMotion>,
     /// Framed map ids seen this frame without an image.
     missing_maps: Vec<i64>,
+    /// Keep scanning while camera distance can admit a framed map request.
+    has_maps: bool,
     /// Session and dimension the runtime-id keyed caches were filled from.
     session: Option<(u64, i32)>,
     beam_source: Option<(Arc<assets::RuntimeAssets>, Option<protocol::DimensionRange>)>,
@@ -185,6 +143,7 @@ impl BlockEntityRuntime {
             bell_rings: HashMap::new(),
             piston_motions: HashMap::new(),
             missing_maps: Vec::new(),
+            has_maps: false,
             session: None,
             beam_source: None,
             books: books::TableBooks::default(),
@@ -306,6 +265,7 @@ pub(crate) fn update_block_entity_scene(
     view: Res<LocalViewPose>,
     ui: Res<UiRuntimeResource>,
     time: Res<Time<Real>>,
+    mut visual: crate::game_frame::non_tick::VisualClock,
     font: Res<BlockEntityFont>,
     mut runtime: ResMut<BlockEntityRuntime>,
     mut scene: ResMut<render_scene::BlockEntitySceneResource>,
@@ -315,6 +275,11 @@ pub(crate) fn update_block_entity_scene(
     cave: Option<Res<CaveVisibilityCache>>,
     settings: Option<Res<client_presentation::camera::CameraSettingsAuthority>>,
 ) {
+    let wake =
+        scene.is_changed() || scene.has_assets() && (runtime.settled.is_none() || runtime.has_maps);
+    let Some(delta) = visual.advance(time.delta(), wake) else {
+        return;
+    };
     let camera = camera.single().ok();
     let entity_distance = settings
         .map(|settings| settings.actor_distance())
@@ -364,7 +329,7 @@ pub(crate) fn update_block_entity_scene(
     let store = stream.collision_store();
     let mode = stream.network_id_mode();
     let eye = view.eye_translation();
-    let delta = time.delta_secs();
+    let delta = delta.as_secs_f32();
     let camera_position = camera.map(|(transform, ..)| transform.translation);
     let eye_column = [eye.x, eye.z].map(|axis| (axis / SUB_CHUNK_SIDE as f32).floor() as i32);
     let chunk_range = |center: f32| {
@@ -476,6 +441,9 @@ pub(crate) fn update_block_entity_scene(
             }))
     };
     let mut settled = true;
+    if !reuse {
+        runtime.has_maps = false;
+    }
     let active = reuse.then(|| std::mem::take(&mut runtime.active_columns));
     runtime.active_columns.clear();
     #[cfg(feature = "tracy")]
@@ -554,6 +522,15 @@ pub(crate) fn update_block_entity_scene(
                 continue;
             };
             settled &= scan.is_current(chunk);
+            runtime.has_maps |= scan.entities.iter().any(|entity| {
+                matches!(
+                    entity.template.as_ref(),
+                    Some(Template::ItemFrame {
+                        map_id: Some(_),
+                        ..
+                    })
+                )
+            });
             scan.seen_frame = frame_stamp;
             if scan.active() {
                 runtime.active_columns.push(chunk_key);

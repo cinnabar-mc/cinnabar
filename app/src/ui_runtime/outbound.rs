@@ -68,6 +68,12 @@ pub(crate) fn flush_chat_network(
     network: Res<NetworkHandle<PackApplication>>,
     mut fatal_error: ResMut<session_world::FatalError>,
 ) {
+    if !runtime.chat_autocomplete_requested()
+        && !runtime.wake_requested()
+        && runtime.pending_chat_sends().is_empty()
+    {
+        return;
+    }
     if runtime.chat_autocomplete_requested() {
         runtime.service_pending_chat_autocomplete(&player_runtime);
     }

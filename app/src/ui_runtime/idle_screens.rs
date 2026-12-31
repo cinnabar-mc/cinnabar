@@ -10,8 +10,8 @@ use session_world::ClientWorld;
 /// Screen drivers whose work on a frame without raw input, with gameplay on top, the menu
 /// hidden and no editor, emote or mob effects screen open, requested or playing, is only to
 /// settle what the frame before left: the emote wheel, the mob effects screen, the sign and
-/// command block editors and the chat pointer actions. Once a whole such frame has passed they
-/// would do nothing, so the set runs only under [`screen_readers_due`].
+/// command block editors, forms, inventory and chat pointer actions. A delayed touch Use
+/// still reaches the held-book reader even after the contact has lifted.
 #[derive(bevy::prelude::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct IdleScreenReaders;
 
@@ -24,6 +24,8 @@ pub(crate) struct IdleScreenReaders;
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn screen_readers_due(
     input: RawInput,
+    pointer: client_shell::input_activity::PointerMessages,
+    touch: Option<Res<crate::semantic_controls::SemanticTouchTargets>>,
     player: Res<client_state::PlayerRuntime>,
     runtime: Res<UiRuntimeResource>,
     menu: Option<Res<MenuRuntime>>,
@@ -38,6 +40,12 @@ pub(crate) fn screen_readers_due(
     let identity_changed = *emote_identity != identity;
     *emote_identity = identity;
     let busy = input.active()
+        || pointer.buffered()
+        || touch.is_some_and(|targets| targets.pressed(semantic_input::touch::USE))
+        || runtime.inventory_open()
+        || runtime.inventory_keys().has_presses()
+        || runtime.server_forms().handoff_pending()
+        || runtime.server_forms().owns_input()
         || identity_changed
         || menu.as_deref().is_some_and(MenuRuntime::is_visible)
         || consent.is_some_and(|consent| consent.0)

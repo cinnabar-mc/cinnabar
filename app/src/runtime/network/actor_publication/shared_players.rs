@@ -38,6 +38,7 @@ pub(crate) struct State {
     uuids: Vec<String>,
     by_identity: HashMap<String, usize>,
     resolved: Option<Resolved>,
+    last_updates: Updates,
 }
 
 struct Resolved {
@@ -47,7 +48,7 @@ struct Resolved {
 }
 
 /// Presentation observations resolved to the current world actor lifetimes.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Updates {
     pub emotes: Vec<RemoteEmote>,
     pub hats: RemoteHats,
@@ -154,6 +155,32 @@ impl State {
 
 /// Exchanges only nearby player identities, clearing subscriptions and playback on leaving a world.
 pub(super) fn exchange(
+    stream: Option<&WorldStream>,
+    ui: Option<&UiRuntime>,
+    cosmetics: &[cosmetics::Item],
+    account: Option<&LauncherAccount>,
+    time: &Time<Real>,
+    state: &mut State,
+    reuse: bool,
+) -> Updates {
+    if reuse
+        && state.session == stream.map(|stream| stream.authority().actor_session_id())
+        && cosmetics == state.cosmetics
+        && state.playback
+            == ui
+                .and_then(|ui| ui.emotes().playback())
+                .map(|clip| (clip.emote, clip.revision))
+        && account.is_some()
+    {
+        return state.last_updates.clone();
+    }
+    let updates = refresh(stream, ui, cosmetics, account, time, state);
+    state.last_updates.clone_from(&updates);
+    updates
+}
+
+/// Resolves the latest remote loadouts and emotes against live spawn revisions.
+fn refresh(
     stream: Option<&WorldStream>,
     ui: Option<&UiRuntime>,
     cosmetics: &[cosmetics::Item],

@@ -21,6 +21,7 @@ use client_presentation::{
 use client_state::ClientFrameSet;
 use render_scene::ChunkRenderApplySet;
 pub(crate) mod interaction;
+pub(crate) mod non_tick;
 
 /// Orders the common frame boundaries before either host adds its systems.
 pub(crate) fn configure_client_frame_schedule(app: &mut App) {
@@ -58,7 +59,7 @@ pub(crate) fn configure_actor_render_systems(app: &mut App) {
             (
                 advance_actor_frame,
                 crate::runtime::network::complete_actor_motion_trace,
-                crate::runtime::network::publish_local_actor_damage,
+                crate::runtime::network::publish_local_actor_damage.in_set(non_tick::OnActivity),
             )
                 .chain()
                 .in_set(ClientFrameSet::ActorPreparation),
@@ -90,6 +91,7 @@ pub(crate) fn configure_actor_render_systems(app: &mut App) {
 
 /// Registers the existing world and player systems once for native and browser hosts.
 pub(crate) fn configure_world(app: &mut App) {
+    non_tick::configure(app);
     configure_pack_publication(app);
     configure_actor_render_systems(app);
     interaction::configure(app);

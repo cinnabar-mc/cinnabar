@@ -173,7 +173,7 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
         )
         .add_systems(
             Update,
-            advance_dials
+            advance_dials.in_set(crate::game_frame::non_tick::OnActivity)
                 .after(ClientFrameSet::Camera)
                 .before(ClientFrameSet::ActorPreparation),
         )
@@ -231,7 +231,8 @@ pub(crate) fn configure_client_runtime_frame_systems(app: &mut App) {
                 update_camera_medium,
                 update_atmosphere_frame,
                 update_seasonal_foliage,
-                crate::environment::log_world_lighting,
+                crate::environment::log_world_lighting
+                    .in_set(crate::game_frame::non_tick::OnActivity),
                 update_precipitation_scene,
                 update_lightning,
                 refresh_cave_visibility,
