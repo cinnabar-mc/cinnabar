@@ -332,6 +332,9 @@ impl ContainerScreen {
                 )
             })
             .unwrap_or_default();
+        let bundle_nodes = overlay.len();
+        // Where the overlay, which the bundle's tooltip starts, follows the screen's own nodes.
+        let overlay_start = std::cell::Cell::new(0);
         overlay.extend(held_stack(
             ledger.cursor_stack(),
             items.cursor_icon,
@@ -351,8 +354,9 @@ impl ContainerScreen {
         // The tooltip's bounds, then those of the hover text a bundle's tooltip replaces.
         let bounds: [ui_engine::engine::PaintBounds; 2] = Default::default();
         let hide = (self.hide_item_tooltip, bundle.is_some());
-        let select = |_, node: &json_ui::DrawNode| {
-            if bundle_tooltip::owns(node) {
+        let select = |index: usize, node: &json_ui::DrawNode| {
+            let start = overlay_start.get();
+            if (start..start + bundle_nodes).contains(&index) {
                 return Some((0, hide.0?));
             }
             matches!(&node.draw, json_ui::Draw::Custom { renderer, .. } if renderer == ui_engine::engine::tooltip::RENDERER)
@@ -408,6 +412,7 @@ impl ContainerScreen {
                 let animator = &mut engine.animator();
                 let render = cache.as_mut()?.animate(env, animator, now, Some(clocks));
                 animator.join_layout(&bundle_animation);
+                overlay_start.set(render.as_ref()?.nodes.len());
                 render
             };
             let reusable = self.painted_hide == hide

@@ -452,6 +452,30 @@ summary = "The bundle tooltip's place at the pointer and screen edges, cells, se
 closes_when = "Matched retail captures settle each."
 
 [[gap]]
+id = "gameplay-bundle-tooltip-edges"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-screens/src/containers/bundle_tooltip.rs"]
+summary = "The bundle tooltip moves back inside the screen where it would leave it; native handling of the edges is unread."
+closes_when = "The tooltip meets the edges as native."
+
+[[gap]]
+id = "gameplay-bundle-tooltip-once"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-screens/src/containers/bundle_tooltip.rs"]
+summary = "A pack's `once` bindings in the bundle tooltip run again when its data changes; how long native keeps their value is unread."
+closes_when = "They keep their value as long as native."
+
+[[gap]]
+id = "gameplay-bundle-overfull"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-screens/src/containers/bundle_tooltip.rs"]
+summary = "A bundle holding more than its limit reads as full, where native requires the held weight to equal the limit."
+closes_when = "An overfull bundle shows its tooltip as native."
+
+[[gap]]
 id = "gameplay-bundle-open-slot"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

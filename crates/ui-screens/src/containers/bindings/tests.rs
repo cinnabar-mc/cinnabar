@@ -354,32 +354,10 @@ fn a_bundle_tooltip_draws_its_icons_at_the_pointer() {
     assert_eq!(corners(&mut screen, &tooltip, [100.0, 50.0]), [None, None]);
 }
 
-/// What a panel holds is sized from it, so the tooltip must be laid out again as a pack grows the
-/// panel from nothing, though its data and the pointer stay the same. Frames are painted only when
-/// the host would paint them: when the tooltip changed or the last paint no longer holds.
-#[test]
-fn a_bundle_tooltip_follows_its_size_animations() {
+/// A bundle's tooltip whose last cell shows `icon`.
+fn one_icon_tooltip(icon: IconRef) -> bundle_tooltip::BundleTooltip {
     use crate::containers::bundle_tooltip::{BundleCell, BundleTooltip};
-    let engine = engine_with(|catalog| {
-        catalog.overlay_text(
-            "ui/gameplay_common.json",
-            r##"{"namespace":"gameplay","bundle_slot":{"type":"panel","size":[20,20],"controls":[
-                {"grown":{"type":"panel",
-                    "size":{"anim_type":"size","from":[0,0],"to":[20,20],"duration":1},"controls":[
-                    {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":["100%","100%"],
-                        "bindings":[{"binding_type":"collection","binding_collection_name":"bundle_items",
-                            "binding_name":"#item_renderer_data"}]}}
-                ]}}
-            ]}}"##,
-        );
-    });
-    let icon = IconRef {
-        page: 1,
-        color_mask: None,
-        glint: false,
-        uv: [1, 0, 2, 1],
-    };
-    let mut tooltip = BundleTooltip {
+    BundleTooltip {
         name: "Bundle".to_owned(),
         grid: inventory::inventory_ledger::BundleGrid {
             columns: 4,
@@ -400,7 +378,35 @@ fn a_bundle_tooltip_follows_its_size_animations() {
         caption: String::new(),
         fill: (1, 64),
         empty_description: String::new(),
+    }
+}
+
+/// What a panel holds is sized from it, so the tooltip must be laid out again as a pack grows the
+/// panel from nothing, though its data and the pointer stay the same. Frames are painted only when
+/// the host would paint them: when the tooltip changed or the last paint no longer holds.
+#[test]
+fn a_bundle_tooltip_follows_its_size_animations() {
+    use crate::containers::bundle_tooltip::BundleTooltip;
+    let engine = engine_with(|catalog| {
+        catalog.overlay_text(
+            "ui/gameplay_common.json",
+            r##"{"namespace":"gameplay","bundle_slot":{"type":"panel","size":[20,20],"controls":[
+                {"grown":{"type":"panel",
+                    "size":{"anim_type":"size","from":[0,0],"to":[20,20],"duration":1},"controls":[
+                    {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":["100%","100%"],
+                        "bindings":[{"binding_type":"collection","binding_collection_name":"bundle_items",
+                            "binding_name":"#item_renderer_data"}]}}
+                ]}}
+            ]}}"##,
+        );
+    });
+    let icon = IconRef {
+        page: 1,
+        color_mask: None,
+        glint: false,
+        uv: [1, 0, 2, 1],
     };
+    let mut tooltip = one_icon_tooltip(icon);
     let (source, inputs) = (source(), Inputs::default());
     let (mut screen, mut paint) = (ContainerScreen::default(), painter_of(&engine));
     let mut width = |tooltip: &BundleTooltip, changed: bool, now| {
@@ -438,6 +444,43 @@ fn a_bundle_tooltip_follows_its_size_animations() {
     tooltip.grid.rows = 2;
     tooltip.cells[0].index = 7;
     grows_from(&tooltip, 2.0);
+}
+
+/// A pack's animation may remove what it animates; the paint after its last one leaves it out.
+#[test]
+fn a_bundle_tooltip_drops_what_its_animations_destroy() {
+    let engine = engine_with(|catalog| {
+        catalog.overlay_text(
+            "ui/gameplay_common.json",
+            r##"{"namespace":"gameplay","bundle_slot":{"type":"panel","size":[20,20],"controls":[
+                {"icon":{"type":"custom","renderer":"inventory_item_renderer","size":[20,20],
+                    "alpha":{"anim_type":"alpha","from":1,"to":1,"duration":1,"destroy_at_end":"icon"},
+                    "bindings":[{"binding_type":"collection","binding_collection_name":"bundle_items",
+                        "binding_name":"#item_renderer_data"}]}}
+            ]}}"##,
+        );
+    });
+    let icon = IconRef {
+        page: 1,
+        color_mask: None,
+        glint: false,
+        uv: [1, 0, 2, 1],
+    };
+    let tooltip = one_icon_tooltip(icon);
+    let (source, inputs) = (source(), Inputs::default());
+    let (mut screen, mut paint) = (ContainerScreen::default(), painter_of(engine));
+    let shown = [0.0, 0.5, 1.0, 1.5].map(|now| {
+        let input = ContainerInput {
+            pointer: Some([100.0, 50.0]),
+            bundle: Some(&tooltip),
+            ..inputs.input(ScreenLayout::Personal { book: false })
+        };
+        let (nodes, _) = paint(&mut screen, &source, &inputs.items(), input, now);
+        nodes
+            .iter()
+            .any(|node| node.visual() == &icon.visual([255; 4]))
+    });
+    assert_eq!(shown, [true, true, true, false]);
 }
 
 /// Stationary and pointer-only frames rebuild no rows. A server correction replaces just one.

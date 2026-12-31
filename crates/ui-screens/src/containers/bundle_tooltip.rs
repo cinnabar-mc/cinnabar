@@ -16,8 +16,6 @@ use super::{Cells, ContainerFrame, ScreenCache, pack_fallback::FailedScreens};
 
 /// The screen definition the tooltip draws.
 pub const TOOLTIP: &str = Reference::GameplayBundleTooltip.as_str();
-/// Prefixes the layout keys of the tooltip's nodes, which the screen under it may share.
-const ROOT: &str = "bundle_tooltip:";
 
 /// One filled cell of the tooltip's grid.
 #[derive(Clone, Debug, PartialEq)]
@@ -160,11 +158,6 @@ impl BundleTooltip {
     }
 }
 
-/// Whether `node` belongs to the tooltip.
-pub(super) fn owns(node: &DrawNode) -> bool {
-    node.key.starts_with(ROOT)
-}
-
 /// `render`'s nodes moved so the root's corner meets `pointer`, then back inside the screen where
 /// they would leave it.
 fn at_pointer(render: &json_ui::FormRender, view: &ViewState, pointer: [f32; 2]) -> Vec<DrawNode> {
@@ -192,7 +185,6 @@ fn at_pointer(render: &json_ui::FormRender, view: &ViewState, pointer: [f32; 2])
         (rect.y, rect.h)
     });
     for node in &mut nodes {
-        node.key.insert_str(0, ROOT);
         // Filtered above; the screen's own interaction state must not judge them again.
         node.gates.clear();
         // A clip as large as the screen is the screen's own and stays put.
