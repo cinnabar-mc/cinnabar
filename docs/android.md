@@ -164,8 +164,10 @@ outside the inventory. Swipe Settings content or drag its scrollbar to scroll. T
 still activates it; a swipe does not. Settings > Touch adjusts look sensitivity and explains
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
 
-For frame drops, open **Settings > General** and scroll to **Advanced**. Tap **Copy** beside
-**Copy performance report**, then paste the result into your bug report.
+For frame drops during play, tap the gem beside chat and choose **Copy Performance Report**.
+Check chat for the result, or look for a notification if chat is hidden. Paste the report into
+your bug report.
+You can also tap **Copy** beside **Copy performance report** in **Settings > General > Advanced**.
 
 In **Settings > Touch**, choose Survival, PvP or Bridging for the two-, three- or
 four-finger starting layouts. **Edit layout** saves your changes to the active slot.

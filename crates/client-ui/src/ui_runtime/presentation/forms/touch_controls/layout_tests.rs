@@ -297,12 +297,7 @@ fn dropdown_choices_are_reachable_and_outside_taps_cannot_drive_gameplay() {
         );
         p.toggle_touch_utilities();
         paint_touch(&mut p, &runtime, size);
-        for id in [
-            touch::DEBUG_OVERLAY,
-            touch::PLAYER_LIST,
-            touch::EMOTE,
-            touch::UTILITIES,
-        ] {
+        for id in touch::UTILITY_CHOICES.into_iter().chain([touch::UTILITIES]) {
             assert_eq!(hit_center(&p, id, size).hit_id, id);
         }
         assert_eq!(
@@ -326,20 +321,21 @@ fn dropdown_choices_are_reachable_and_outside_taps_cannot_drive_gameplay() {
 fn dropdown_follows_saved_trigger_and_fits_safe_area_at_screen_edges() {
     let mut p = crate::test_support::mini_engine_presentation();
     let runtime = UiRuntime::new(1);
-    let size = [854, 480];
     p.set_safe_area(ui::SafeArea::new(25., 12., 30., 18.).unwrap());
     p.enable_touch_controls(true);
     p.toggle_touch_utilities();
-    for at in [[0., 0.], [1., 0.], [0., 1.], [1., 1.]] {
-        p.screens.touch.saved.set("utilities", at);
-        paint_touch(&mut p, &runtime, size);
-        for id in [touch::DEBUG_OVERLAY, touch::PLAYER_LIST, touch::EMOTE] {
-            let hit = hit_center(&p, id, size);
-            assert_eq!(hit.hit_id, id);
-            assert!(hit.bounds.min[0] * size[0] as f32 >= 24.99);
-            assert!(hit.bounds.max[0] * size[0] as f32 <= size[0] as f32 - 29.99);
-            assert!(hit.bounds.min[1] * size[1] as f32 >= 11.99);
-            assert!(hit.bounds.max[1] * size[1] as f32 <= size[1] as f32 - 17.99);
+    for size in [[854, 480], [720, 1600]] {
+        for at in [[0., 0.], [1., 0.], [0., 1.], [1., 1.]] {
+            p.screens.touch.saved.set("utilities", at);
+            paint_touch(&mut p, &runtime, size);
+            for id in touch::UTILITY_CHOICES {
+                let hit = hit_center(&p, id, size);
+                assert_eq!(hit.hit_id, id);
+                assert!(hit.bounds.min[0] * size[0] as f32 >= 24.99);
+                assert!(hit.bounds.max[0] * size[0] as f32 <= size[0] as f32 - 29.99);
+                assert!(hit.bounds.min[1] * size[1] as f32 >= 11.99);
+                assert!(hit.bounds.max[1] * size[1] as f32 <= size[1] as f32 - 17.99);
+            }
         }
     }
 }

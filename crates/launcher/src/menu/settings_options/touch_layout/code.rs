@@ -248,6 +248,7 @@ mod tests {
             "emote",
             "debug_overlay",
             "player_list",
+            "copy_performance_report",
             "dismiss_utilities",
         ] {
             assert!(authored.remove(fixed), "{fixed}");
