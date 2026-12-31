@@ -410,9 +410,7 @@ fn display_period(world: &World) -> Duration {
     let millihertz = world
         .get_resource::<crate::present_mode::DisplayRefresh>()
         .and_then(|display| display.0.refresh)
-        .map_or(120_000, |rate| {
-            rate.millihertz().saturating_mul(2).clamp(120_000, 240_000)
-        });
+        .map_or(120_000, actor_animation::AnimationLod::sample_millihertz);
     Duration::from_secs_f64(1000.0 / f64::from(millihertz))
 }
 

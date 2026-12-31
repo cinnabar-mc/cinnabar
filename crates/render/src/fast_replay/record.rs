@@ -15,6 +15,43 @@ pub(super) fn record_raw<A: hal::Api>(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("native stock sky"),
     });
+    encode::<A>(Encoder::Tracked(&mut encoder), sky, color, encoded)?;
+    Some(encoder.finish())
+}
+
+/// Record directly into the standalone encoder owned by a reusable command buffer.
+pub(super) fn encode_raw_commands<A: hal::Api>(
+    raw: &mut A::CommandEncoder,
+    sky: &Sky,
+    color: &wgpu::TextureView,
+    encoded: &wgpu::TextureView,
+) -> Option<()> {
+    encode::<A>(Encoder::Standalone(raw), sky, color, encoded)
+}
+
+enum Encoder<'a, A: hal::Api> {
+    Tracked(&'a mut wgpu::CommandEncoder),
+    Standalone(&'a mut A::CommandEncoder),
+}
+
+impl<A: hal::Api> Encoder<'_, A> {
+    /// Acquire the tracked encoder only after the caller has borrowed its HAL resources.
+    fn with(&mut self, work: impl FnOnce(&mut A::CommandEncoder) -> Option<()>) -> Option<()> {
+        match self {
+            Self::Standalone(raw) => work(raw),
+            // SAFETY: This encoder is private to record_raw and contains only HAL commands.
+            Self::Tracked(encoder) => unsafe { encoder.as_hal_mut::<A, _, _>(|raw| work(raw?)) },
+        }
+    }
+}
+
+/// Emit the same barriers and draws for tracked and standalone encoders.
+fn encode<A: hal::Api>(
+    mut encoder: Encoder<'_, A>,
+    sky: &Sky,
+    color: &wgpu::TextureView,
+    encoded: &wgpu::TextureView,
+) -> Option<()> {
     let extent = color.texture().size();
     // SAFETY: The producer witnessed the same pipeline, dynamic binding and depth view on
     // the last tracked draw. Only the acquired image and the freshly written view buffer
@@ -24,8 +61,7 @@ pub(super) fn record_raw<A: hal::Api>(
         // operation independently so two snatchable resources never lock recursively.
         macro_rules! encode {
             ($raw:ident, $body:block) => {
-                encoder.as_hal_mut::<A, _, _>(|encoder| {
-                    let $raw = encoder?;
+                encoder.with(|$raw| {
                     $body
                     Some(())
                 })?
@@ -143,13 +179,14 @@ pub(super) fn record_raw<A: hal::Api>(
             }};
         }
         macro_rules! bind {
-            ($pipeline:expr,$layout:expr,$group:expr,$offsets:expr) => {{
+            ($pipeline:expr,$layout:expr,$group:expr,$offsets:expr $(, $first:expr, $count:expr)?) => {{
                 let pipeline = $pipeline.as_hal::<A>()?;
                 let layout = $layout.as_hal::<A>()?;
                 let group = $group.as_hal::<A>()?;
                 encode!(raw, {
                     raw.set_render_pipeline(&pipeline);
                     raw.set_bind_group(&layout, 0, &group, $offsets);
+                    $(raw.draw($first, $count, 0, 1);)?
                 });
             }};
         }
@@ -180,10 +217,7 @@ pub(super) fn record_raw<A: hal::Api>(
         for late in [false, true] {
             if sky.layers.before_phase(late) {
                 for (pipeline, first, count) in sky.layers.draws() {
-                    bind!(pipeline, sky.layout, sky.group, &[sky.offset]);
-                    encode!(raw, {
-                        raw.draw(first, count, 0, 1);
-                    });
+                    bind!(pipeline, sky.layout, sky.group, &[sky.offset], first, count);
                 }
             }
             let Some(terrain) = &sky.terrain else {
@@ -306,5 +340,5 @@ pub(super) fn record_raw<A: hal::Api>(
             TextureUses::PRESENT
         );
     }
-    Some(encoder.finish())
+    Some(())
 }

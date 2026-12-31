@@ -104,16 +104,19 @@ impl RigPlacement {
     }
 }
 
+/// Absolute rigs turn in their bones. Predicted vehicles already have a frame yaw.
+fn fixed_yaw(rig: &ActorRigSnapshot<'_>, actor: &ActorSnapshot) -> Option<f32> {
+    if rig.placement_frame.placement() == Some(assets::placement::ActorYawFrame::Absolute) {
+        Some(0.0)
+    } else {
+        actor.status.predicted_render_yaw
+    }
+}
+
 /// The angle used by both an upright basis and a live placement.
 pub(crate) fn sampled_yaw(rig: &ActorRigSnapshot<'_>, actor: &ActorSnapshot, alpha: f32) -> f32 {
-    if rig.placement_frame.placement() == Some(assets::placement::ActorYawFrame::Absolute) {
-        0.0
-    } else {
-        actor
-            .status
-            .predicted_render_yaw
-            .unwrap_or_else(|| lerp_degrees(rig.previous_body_yaw, rig.body_yaw, alpha))
-    }
+    fixed_yaw(rig, actor)
+        .unwrap_or_else(|| lerp_degrees(rig.previous_body_yaw, rig.body_yaw, alpha))
 }
 
 /// Per-fraction translation and signed rotation of an upright rig.
@@ -124,13 +127,13 @@ pub(crate) fn placement_rate(
     let from = actor.interpolated_position(0.0)?.into_inner();
     let to = actor.interpolated_position(1.0)?.into_inner();
     let [x, y, z] = std::array::from_fn(|i| to[i] - from[i]);
-    let yaw = |alpha| sampled_yaw(rig, actor, alpha);
-    let rate = [
-        x,
-        y,
-        z,
-        (2.0 * super::wrap_degrees(yaw(0.5) - yaw(0.0))).to_radians(),
-    ];
+    // Use lerp_degrees' signed arc directly. A rounded midpoint can erase a small turn.
+    let yaw = match fixed_yaw(rig, actor) {
+        Some(angle) if !angle.is_finite() => return None,
+        Some(_) => 0.0,
+        None => super::wrap_degrees(rig.body_yaw - rig.previous_body_yaw).to_radians(),
+    };
+    let rate = [x, y, z, yaw];
     if !rate.iter().all(|v| v.is_finite()) {
         return None;
     }

@@ -1,6 +1,6 @@
 use super::*;
 
-/// A distant camera-driven bone follows the latest view once per display slot.
+/// A distant camera-driven bone follows the latest view once per high slot.
 #[test]
 fn camera_pose_holds_stationary_and_moving_views_until_refresh() {
     let (mut store, actors) = moving_fixture_with("query.frame_alpha", |compiled| {
@@ -14,7 +14,7 @@ fn camera_pose_holds_stationary_and_moving_views_until_refresh() {
     let draw = |index, z| {
         let mut frame = ActorRenderFrame::new(&store, &snapshots, [0.0, z], [0.0, 0.0, z], 0.5);
         frame.set_animation_lod(AnimationLod {
-            refresh: render_model::FrameRate::from_hz(120),
+            refresh: render_model::FrameRate::from_hz(60),
             ..AnimationLod::at_fps(index, 1, 1_500)
         });
         frame.sample_remote_players(&[1]);

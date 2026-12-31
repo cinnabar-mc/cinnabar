@@ -11,8 +11,8 @@ use std::{
 
 /// Actors this close keep the high tier regardless of view and crowd size.
 const CLOSE_BLOCKS: f32 = 8.0;
-const HIGH_BLOCKS: f32 = 16.0;
-const MEDIUM_BLOCKS: f32 = 36.0;
+const HIGH_BLOCKS: f32 = 48.0;
+const MEDIUM_BLOCKS: f32 = 80.0;
 /// Above this many sampled actors, near ones outside the central view drop to medium.
 const CROWD: usize = 24;
 /// Cosine of the central view cone's half angle, 30 degrees.
@@ -24,8 +24,8 @@ const FAST_HZ: u32 = 240;
 /// Allow jitter around a half-refresh draw without repeating its predecessor's pose.
 const HIGH_HOLD_FRACTION: f64 = 0.45;
 /// Actors per tier before the rest, sampled later and so farther away, drop a tier.
-const HIGH_BUDGET: usize = 20;
-const MEDIUM_BUDGET: usize = 32;
+const HIGH_BUDGET: usize = 64;
+const MEDIUM_BUDGET: usize = 64;
 /// Half height assumed for an actor without a collision box.
 const DEFAULT_HALF_HEIGHT: f32 = 0.9;
 /// 2^64 over the golden ratio: spreads runs of ids evenly, whatever their step.
@@ -40,21 +40,21 @@ enum AnimationTier {
 }
 
 impl AnimationTier {
-    /// Samples per second. The high tier follows the display, or assumes a fast one.
+    /// Samples per second. The high tier follows the replay cadence, or assumes a fast display.
     fn hertz(self, lod: &AnimationLod) -> f64 {
         match self {
             Self::High => lod.refresh.map_or(f64::from(FAST_HZ), |rate| {
-                f64::from(rate.millihertz()) / 1_000.0
+                f64::from(AnimationLod::sample_millihertz(rate)) / 1_000.0
             }),
-            Self::Medium => 30.0,
-            Self::LowFrequency => 12.0,
+            Self::Medium => 60.0,
+            Self::LowFrequency => 30.0,
         }
     }
 
     /// Whether a draw this soon after the last may hold its pose. Near the refresh rate, jitter
     /// puts two draws in one high slot, and holding the second would repeat a refresh.
     fn may_hold(self, elapsed: Duration, lod: &AnimationLod) -> bool {
-        self != Self::High || elapsed.as_secs_f64() * self.hertz(lod) < HIGH_HOLD_FRACTION
+        self != Self::High || elapsed.as_secs_f64() * lod.guard_hertz() < HIGH_HOLD_FRACTION
     }
 
     /// Absolute slots avoid drift from late frames. Each id keeps its phase across ticks.
@@ -70,11 +70,11 @@ impl AnimationTier {
     }
 
     /// Conservative end of this slot, including the high-tier jitter guard.
-    fn wakeup(self, id: u64, lod: &AnimationLod, slot: u64, live: bool) -> Duration {
+    fn wakeup(self, id: u64, lod: &AnimationLod, slot: u64) -> Duration {
         let hz = self.hertz(lod);
         let boundary = (slot as f64 + 1.0 - Self::phase(id)) / hz;
-        let end = if !live && self == Self::High {
-            boundary.min(lod.now.as_secs_f64() + HIGH_HOLD_FRACTION / hz)
+        let end = if self == Self::High {
+            boundary.min(lod.now.as_secs_f64() + HIGH_HOLD_FRACTION / lod.guard_hertz())
         } else {
             boundary
         };
@@ -130,6 +130,26 @@ impl Subject {
 }
 
 impl AnimationLod {
+    /// Sample twice per refresh on unsynchronized displays, bounded by the replay cadence.
+    #[must_use]
+    pub fn sample_millihertz(refresh: FrameRate) -> u32 {
+        refresh
+            .millihertz()
+            .saturating_mul(2)
+            .clamp(120_000, FAST_HZ * 1_000)
+    }
+
+    /// Guard short draws even when the display exceeds the sampling ceiling.
+    fn guard_hertz(&self) -> f64 {
+        let hz = AnimationTier::High.hertz(self);
+        self.refresh
+            .map_or(hz, |rate| hz.max(f64::from(rate.millihertz()) / 1_000.0))
+    }
+
+    /// Crowd fixtures can place an actor immediately past the high tier.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const HIGH_CAPACITY: usize = HIGH_BUDGET;
+
     /// Fixed-rate presentation time for deterministic frame sequences.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -349,13 +369,11 @@ impl Pacing {
             AnimationTier::Medium => self.work.medium += 1,
             AnimationTier::LowFrequency => self.work.low_frequency += 1,
         }
-        // Ordinary poses keep their minimum cadence on slower displays.
+        // Combat poses keep their minimum cadence on slower displays.
         let mut lod = self.lod;
         let urgent = subject.is_some_and(|subject| subject.urgent);
-        if !live && lod.refresh.is_some() {
-            lod.refresh = lod
-                .refresh
-                .max(FrameRate::from_hz(if urgent { FAST_HZ } else { 60 }));
+        if urgent && !live && lod.refresh.is_some() {
+            lod.refresh = lod.refresh.max(FrameRate::from_hz(FAST_HZ));
         }
         let remote = match request {
             layers::Request::Remote(revision) => Some(revision),
@@ -383,7 +401,7 @@ impl Pacing {
             source,
             recheck: false,
         };
-        self.wakeup = self.wakeup.min(tier.wakeup(id, &lod, drawn.slot, live));
+        self.wakeup = self.wakeup.min(tier.wakeup(id, &lod, drawn.slot));
         debug_assert_eq!(drawn.state, digest(), "a reused pose digest went stale");
         #[cfg(test)]
         tests::REUSED_DIGESTS.set(tests::REUSED_DIGESTS.get() + usize::from(known.is_some()));
@@ -396,13 +414,12 @@ impl Pacing {
                 && last.state == drawn.state
                 && last.tier == drawn.tier
                 && last.slot == drawn.slot
-                && (live
-                    || tier.may_hold(
-                        drawn
-                            .now
-                            .saturating_sub(self.last_held_draw.unwrap_or(last.now)),
-                        &lod,
-                    ))
+                && tier.may_hold(
+                    drawn
+                        .now
+                        .saturating_sub(self.last_held_draw.unwrap_or(last.now)),
+                    &lod,
+                )
         }) {
             self.work.held += 1;
             return if drawn.java {

@@ -8,16 +8,16 @@ use crate::presentation::equipment::{
 const PLAYERS: u64 = 48;
 /// Players within eight blocks, always in the high tier.
 const CLOSE: std::ops::RangeInclusive<u64> = 1..=8;
-/// Players 18 to 25 blocks away, who sample every second frame at 60 Hz.
+/// Players in the medium tier, who sample every second frame at 120 FPS.
 const MID: std::ops::RangeInclusive<u64> = 9..=24;
-/// Players past 40 blocks, who sample every fifth frame at 60 Hz.
+/// Players in the low tier, who sample every fourth frame at 120 FPS.
 const FAR: std::ops::RangeInclusive<u64> = 25..=48;
 /// Distant players who keep attacking and so sample every frame.
 const SWINGING: [u64; 12] = [9, 10, 11, 12, 25, 26, 27, 28, 29, 30, 31, 32];
-/// Rendered frames between ticks. Steps this wide outlast the tick's own sample reuse.
-const ALPHAS: [f32; 3] = [0.1, 0.5, 0.9];
+/// Six draws per tick at 120 FPS.
+const ALPHAS: [f32; 6] = [0.08, 0.25, 0.42, 0.58, 0.75, 0.92];
 /// A whole number of ticks, and of every tier's sampling stride.
-const FRAMES: usize = 30;
+const FRAMES: usize = 60;
 const ARMOR: [&str; 4] = [
     "minecraft:iron_helmet",
     CHESTPLATE,
@@ -31,9 +31,9 @@ fn feet(id: u64, tick: u32) -> [f32; 3] {
     let (aside, ahead) = if CLOSE.contains(&id) {
         (2.6, 3.5 + pair(CLOSE.start()) * 0.9)
     } else if MID.contains(&id) {
-        (4.0, 18.0 + pair(MID.start()))
+        (4.0, 52.0 + pair(MID.start()))
     } else {
-        (6.0, 40.0 + pair(FAR.start()) * 0.5)
+        (6.0, 84.0 + pair(FAR.start()) * 0.5)
     };
     let side = if id.is_multiple_of(2) { 1.0 } else { -1.0 };
     [side * (aside + tick as f32 * 0.05), 0.0, -ahead]
@@ -361,8 +361,8 @@ impl Arena {
 #[test]
 fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
     let (mut paced, mut exact) = (Arena::new(), Arena::new());
-    let first = paced.frame(ALPHAS[2], Some(60));
-    exact.frame(ALPHAS[2], None);
+    let first = paced.frame(ALPHAS[ALPHAS.len() - 1], Some(120));
+    exact.frame(ALPHAS[ALPHAS.len() - 1], None);
     assert_eq!(first.work.held, 0, "players never drawn before all sample");
     assert_eq!(u64::from(first.resolutions), PLAYERS);
 
@@ -374,7 +374,7 @@ fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
             paced.tick();
             exact.tick();
         }
-        let (actual, expected) = (paced.frame(alpha, Some(60)), exact.frame(alpha, None));
+        let (actual, expected) = (paced.frame(alpha, Some(120)), exact.frame(alpha, None));
         assert_eq!(
             actual.observed, expected.observed,
             "frame {index}: pacing moved a root, pick or hit box"
@@ -407,7 +407,7 @@ fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
         } else if MID.contains(&id) {
             FRAMES / 2
         } else {
-            FRAMES / 5
+            FRAMES / 4
         };
         assert_eq!(count, expected, "player {id} at {:?}", feet(id, 0));
     }
@@ -423,8 +423,8 @@ fn fast_frames_preserve_crowd_motion_and_combat() {
     const FPS: u32 = 900;
     const STEPS: u32 = FPS / simulation_clock::TICKS_PER_SECOND;
     let (mut paced, mut exact) = (Arena::new(), Arena::new());
-    paced.frame(ALPHAS[2], Some(FPS));
-    exact.frame(ALPHAS[2], None);
+    paced.frame(ALPHAS[ALPHAS.len() - 1], Some(FPS));
+    exact.frame(ALPHAS[ALPHAS.len() - 1], None);
     let mut samples = [0_u32; PLAYERS as usize];
     for _ in 0..2 {
         paced.tick();
@@ -442,12 +442,12 @@ fn fast_frames_preserve_crowd_motion_and_combat() {
     }
     for (id, count) in (1..=PLAYERS).zip(samples) {
         if SWINGING.contains(&id) || CLOSE.contains(&id) {
-            // Combat and close players pace at max(240 Hz, refresh), plus immediate tick wakeups.
+            // Combat and close players pace at 240 Hz without a known refresh, plus immediate tick wakeups.
             assert!((24..=26).contains(&count), "player {id}: {count}");
         } else if MID.contains(&id) {
-            assert_eq!(count, 3, "player {id}");
+            assert_eq!(count, 6, "player {id}");
         } else {
-            assert!((1..=2).contains(&count), "player {id}: {count}");
+            assert_eq!(count, 3, "player {id}");
         }
     }
 }

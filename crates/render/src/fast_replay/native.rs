@@ -13,20 +13,30 @@ pub(crate) enum RawHalOutcome {
 
 use crate::chunk::pipeline::replay::{Terrain, terrain};
 use crate::{atmosphere_render::sky_pass, scene_target::SceneTarget};
-use bevy::render::renderer::RenderContext;
 use bevy::{
     app::SubApp,
     render::{
+        Render, RenderSystems,
         diagnostic::DiagnosticsRecorder,
         gpu_readback::Readback,
         renderer::{
-            PendingCommandBuffers, RenderAdapterInfo, RenderDevice, RenderGraph,
-            RenderGraphSystems, RenderQueue,
+            PendingCommandBuffers, RenderAdapterInfo, RenderContext, RenderDevice, RenderGraph,
+            RenderGraphSystems, RenderQueue, frame_tail_submission,
         },
-        view::{ViewDepthStencilTexture, ViewTarget, ViewUniforms, window::ExtractedWindow},
+        view::{
+            ViewDepthStencilTexture, ViewTarget, ViewUniforms,
+            window::{ExtractedWindow, create_surfaces, need_surface_configuration},
+        },
     },
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use wgpu::hal::api::Vulkan;
 
 #[path = "record.rs"]
 mod record;
@@ -39,7 +49,102 @@ struct Replay {
     late_drawn: AtomicBool,
     witnessed: AtomicBool,
     rgb_only: AtomicBool,
-    sky: Option<std::sync::Arc<Sky>>,
+    recordings: Vec<(ImageKey, Arc<wgpu::ReusableRawCommandBuffer>)>,
+    retirement: Option<Arc<Mutex<Retirement>>>,
+    sky: Option<Arc<Sky>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ImageKey {
+    pub(super) image: u64,
+    pub(super) color: u64,
+    pub(super) encoded: u64,
+    pub(super) extent: wgpu::Extent3d,
+    pub(super) format: wgpu::TextureFormat,
+}
+
+impl ImageKey {
+    /// Bevy creates new wrappers each acquire. The Vulkan swapchain owns the underlying
+    /// image views until reconfiguration, including the encoded HUD attachment.
+    fn new(color: &wgpu::TextureView, encoded: &wgpu::TextureView) -> Option<Self> {
+        let texture = color.texture();
+        // SAFETY: ash represents these non-dispatchable handles as transparent u64s.
+        // Read identity only, releasing each snatch guard before borrowing the next.
+        unsafe {
+            let image = std::mem::transmute::<_, u64>(texture.as_hal::<Vulkan>()?.raw_handle());
+            let color = std::mem::transmute::<_, u64>(color.as_hal::<Vulkan>()?.raw_handle());
+            let encoded = std::mem::transmute::<_, u64>(encoded.as_hal::<Vulkan>()?.raw_handle());
+            Some(Self {
+                image,
+                color,
+                encoded,
+                extent: texture.size(),
+                format: texture.format(),
+            })
+        }
+    }
+}
+
+pub(super) const CACHE_CAPACITY: usize = 8;
+
+/// Reuse only an exact attachment match within the current sky and swapchain generation.
+pub(super) fn cached<T: Clone>(
+    entries: &mut Vec<(ImageKey, T)>,
+    key: ImageKey,
+    record: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if let Some((_, commands)) = entries.iter().find(|(prior, _)| *prior == key) {
+        return Some(commands.clone());
+    }
+    let commands = record()?;
+    if entries.len() == CACHE_CAPACITY {
+        entries.remove(0);
+    }
+    entries.push((key, commands.clone()));
+    Some(commands)
+}
+
+enum CommandsForFrame {
+    Reusable(Arc<wgpu::ReusableRawCommandBuffer>),
+    Once(wgpu::CommandBuffer),
+}
+
+struct KeepAlive {
+    _commands: Option<Arc<wgpu::ReusableRawCommandBuffer>>,
+    _sky: Arc<Sky>,
+    _color: wgpu::TextureView,
+    _encoded: wgpu::TextureView,
+}
+
+struct Retirement {
+    device: wgpu::Device,
+    frames: VecDeque<KeepAlive>,
+}
+
+impl Drop for Retirement {
+    fn drop(&mut self) {
+        // Repair and teardown may precede the polls which would normally retire these frames.
+        if !self.frames.is_empty() {
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        }
+    }
+}
+
+pub(super) const RETAINED_FRAMES: usize = crate::device_poll::MAX_FRAMES_IN_FLIGHT + 2;
+
+/// The preceding frame's poll bounded outstanding submissions before this render began.
+/// One replay per frame means skipped frames can only delay retirement.
+pub(super) fn retain_frame<T>(frames: &mut VecDeque<T>, frame: T) {
+    if frames.len() == RETAINED_FRAMES {
+        frames.pop_front();
+    }
+    frames.push_back(frame);
+}
+
+/// Vulkan may recycle numeric image and view handles after the old swapchain is released.
+fn release_surface(mut replay: ResMut<Replay>) {
+    replay.recordings.clear();
+    replay.retirement = None;
 }
 
 struct Sky {
@@ -63,8 +168,18 @@ struct Sky {
 
 /// Decide after direct-output planning. Keep graph finalization and Bevy presentation.
 pub(crate) fn install(app: &mut SubApp) {
+    crate::device_poll::install(app);
     app.insert_resource(RawHalOutcome::Skipped(Skip::NotFastFrame))
         .init_resource::<Replay>()
+        .add_systems(
+            Render,
+            release_surface
+                .run_if(need_surface_configuration)
+                .in_set(RenderSystems::PrepareViews)
+                .after(crate::present_mode::SurfaceLatencySet)
+                .after(crate::present_mode::PresentModePolicySet)
+                .before(create_surfaces),
+        )
         .add_systems(
             RenderGraph,
             decide
@@ -184,6 +299,7 @@ fn decide(world: &mut World, mut queries: Local<Queries>) {
         replay.hand_drawn.store(false, Ordering::Relaxed);
         replay.late_drawn.store(false, Ordering::Relaxed);
         if try_frame(world, &mut queries, &mut replay).is_none() {
+            replay.recordings.clear();
             replay.sky = None;
             replay.witnessed.store(false, Ordering::Relaxed);
         }
@@ -403,6 +519,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
         }
         replay.witnessed.store(false, Ordering::Relaxed);
         if !matches {
+            replay.recordings.clear();
             let old = replay.sky.as_deref();
             let hand_layout = hand
                 .as_ref()
@@ -418,7 +535,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
                 .as_ref()
                 .map(|t| layout(device, &t.draws[0].pipeline, true, old));
             let layout = layout(device, &layers.stock, false, old);
-            replay.sky = Some(std::sync::Arc::new(Sky {
+            replay.sky = Some(Arc::new(Sky {
                 light_revision,
                 terrain,
                 terrain_layout,
@@ -441,27 +558,94 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     }
     replay.reason = Some(Skip::RecordFailed);
     let encoded: &wgpu::TextureView = &direct.encoded;
+    if encoded.texture() != &surface.texture {
+        return None;
+    }
     let sky = replay.sky.as_ref()?;
-    let queue = world.get_resource::<RenderQueue>()?;
+    let queue = world.get_resource::<RenderQueue>()?.clone();
     let commands = match backend {
-        wgpu::Backend::Vulkan => {
-            record::record_raw::<wgpu::hal::api::Vulkan>(device, sky, color, encoded)
-        }
+        wgpu::Backend::Vulkan => ImageKey::new(color, encoded)
+            .and_then(|key| {
+                cached(&mut replay.recordings, key, || {
+                    // SAFETY: These views belong to the acquired swapchain. Configuration and
+                    // sky replacement invalidate the recordings before another lookup.
+                    unsafe {
+                        device.create_reusable_raw_command_buffer::<Vulkan>(
+                            Some("reusable native replay"),
+                            |raw| {
+                                record::encode_raw_commands::<Vulkan>(raw, sky, color, encoded)
+                                    .is_some()
+                            },
+                        )
+                    }
+                    .map(Arc::new)
+                })
+            })
+            .map(CommandsForFrame::Reusable)
+            .or_else(|| {
+                record::record_raw::<Vulkan>(device, sky, color, encoded)
+                    .map(CommandsForFrame::Once)
+            }),
         #[cfg(target_os = "windows")]
         wgpu::Backend::Dx12 => {
             record::record_raw::<wgpu::hal::api::Dx12>(device, sky, color, encoded)
+                .map(CommandsForFrame::Once)
         }
         _ => None,
     }?;
-    // SAFETY: The sole acquired image is completely defined and returned to PRESENT.
-    // The draw restores the view buffer state and retains its other bindings until retirement.
-    let index = unsafe { queue.submit_raw_for_surface([commands], Some(surface)) }?;
-    let keep_alive = (sky.clone(), color.clone(), encoded.clone());
-    queue.on_submitted_work_done(move || drop(keep_alive));
-    let _ = target.out_texture_color_attachment(None);
-    world
-        .resource_mut::<PendingCommandBuffers>()
-        .record_external_submission(index);
+    let retirement = replay
+        .retirement
+        .get_or_insert_with(|| {
+            Arc::new(Mutex::new(Retirement {
+                device: device.clone(),
+                frames: VecDeque::with_capacity(RETAINED_FRAMES),
+            }))
+        })
+        .clone();
+    let (bindings, color, encoded) = (sky.clone(), color.clone(), encoded.clone());
+    let submit = move || {
+        // SAFETY: The retained color view owns the current acquisition's texture. Both
+        // paths define it completely, return it to PRESENT and restore shared states.
+        // Reacquisition orders image access on the GPU. The Vulkan recording requires
+        // SIMULTANEOUS_USE because the host may still see its last submission as pending.
+        let surface = Some(color.texture());
+        let (index, reusable) = unsafe {
+            match commands {
+                CommandsForFrame::Reusable(buffer) => (
+                    queue.submit_reusable_raw_for_surface(&buffer, surface)?,
+                    Some(buffer),
+                ),
+                CommandsForFrame::Once(buffer) => {
+                    (queue.submit_raw_for_surface([buffer], surface)?, None)
+                }
+            }
+        };
+        let mut retirement = retirement.lock().unwrap_or_else(PoisonError::into_inner);
+        retain_frame(
+            &mut retirement.frames,
+            KeepAlive {
+                _commands: reusable,
+                _sky: bindings,
+                _color: color,
+                _encoded: encoded,
+            },
+        );
+        Some(index)
+    };
+    if let Some((tail, submission)) = frame_tail_submission(world) {
+        let _ = target.out_texture_color_attachment(None);
+        world
+            .resource_mut::<PendingCommandBuffers>()
+            .mark_external_deferred();
+        // Bevy queues presentation after this job and consumes its index in the tail poll.
+        submission.defer_submit(&tail, submit);
+    } else {
+        let index = submit()?;
+        let _ = target.out_texture_color_attachment(None);
+        world
+            .resource_mut::<PendingCommandBuffers>()
+            .record_external_submission(index);
+    }
     if sky.hand.is_some() {
         rig::replayed(world);
     }

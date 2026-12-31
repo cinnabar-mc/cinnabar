@@ -1,5 +1,77 @@
 use super::*;
 
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn replay_reuses_only_matching_swapchain_attachments() {
+    use native::{CACHE_CAPACITY, ImageKey, cached};
+    let key = ImageKey {
+        image: 1,
+        color: 2,
+        encoded: 3,
+        extent: wgpu::Extent3d {
+            width: 800,
+            height: 600,
+            depth_or_array_layers: 1,
+        },
+        format: wgpu::TextureFormat::Bgra8Unorm,
+    };
+    let mut entries = Vec::new();
+    assert_eq!(cached(&mut entries, key, || Some(42)), Some(42));
+    for different in [
+        ImageKey { image: 4, ..key },
+        ImageKey { color: 5, ..key },
+        ImageKey { encoded: 6, ..key },
+        ImageKey {
+            extent: wgpu::Extent3d {
+                width: 801,
+                ..key.extent
+            },
+            ..key
+        },
+        ImageKey {
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            ..key
+        },
+    ] {
+        assert_eq!(cached(&mut entries, different, || None), None);
+    }
+    assert_eq!(
+        cached(&mut entries, key, || panic!("re-recorded a hit")),
+        Some(42)
+    );
+    for image in 2..=CACHE_CAPACITY as u64 + 1 {
+        assert_eq!(
+            cached(&mut entries, ImageKey { image, ..key }, || Some(image)),
+            Some(image)
+        );
+    }
+    assert_eq!(entries.len(), CACHE_CAPACITY);
+    assert_eq!(cached(&mut entries, key, || Some(99)), Some(99));
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn replay_keeps_outstanding_frames_and_retires_oldest_first() {
+    use native::{RETAINED_FRAMES, retain_frame};
+    use std::{collections::VecDeque, sync::Arc};
+    let mut frames = VecDeque::with_capacity(RETAINED_FRAMES);
+    let capacity = frames.capacity();
+    let mut probes = Vec::new();
+    for id in 0..3 * RETAINED_FRAMES {
+        let frame = Arc::new(id);
+        probes.push(Arc::downgrade(&frame));
+        retain_frame(&mut frames, frame);
+        assert_eq!(frames.capacity(), capacity);
+        for (prior, probe) in probes.iter().enumerate() {
+            let age = id - prior;
+            assert_eq!(probe.upgrade().is_some(), age < RETAINED_FRAMES);
+            if age <= crate::device_poll::MAX_FRAMES_IN_FLIGHT {
+                assert!(probe.upgrade().is_some());
+            }
+        }
+    }
+}
+
 pub(crate) fn patch() -> FastReplayPatch {
     FastReplayPatch {
         camera_translation: Vec3::new(120000., 64., -110000.),

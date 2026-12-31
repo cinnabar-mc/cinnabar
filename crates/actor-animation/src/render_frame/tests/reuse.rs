@@ -572,17 +572,18 @@ fn remote_pose_rates_follow_elapsed_time_even_inside_the_alpha_reuse_window() {
         (240, 240, 8.0, 240),
         (360, 360, 8.0, 360),
         (900, 0, 8.0, 240),
-        (900, 30, 8.0, 60),
-        (900, 75, 8.0, 75),
-        (900, 144, 8.0, 144),
+        (900, 30, 8.0, 120),
+        (900, 75, 8.0, 150),
+        (900, 144, 8.0, 240),
         (900, 240, 8.0, 240),
-        (900, 360, 8.0, 360),
-        (900, 360, 20.0, 30),
-        (900, 360, 60.0, 12),
+        (900, 360, 8.0, 240),
+        (900, 360, 24.0, 240),
+        (900, 360, 60.0, 60),
+        (900, 360, 90.0, 30),
         // Looking straight at a distant player keeps the combat cadence beyond the near tier.
         (1_100, 75, -60.0, 240),
         (1_100, 240, -60.0, 240),
-        (1_100, 360, -60.0, 360),
+        (1_100, 360, -60.0, 240),
     ] {
         let (mut store, actors) = moving_fixture();
         store.advance_tick(&actors, None, None, true, false, |_| {

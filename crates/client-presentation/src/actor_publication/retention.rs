@@ -70,9 +70,18 @@ pub(super) struct Retained {
     pub(super) rates: Vec<[f32; 4]>,
 }
 
-/// Upright placements turn about the same origin throughout the tick.
+/// A boat turns about its raised pivot only while the hurt animation can rock it.
 fn linear(actor: &client_world::ActorSnapshot) -> bool {
-    actors::ModelFrame::of(actor).turns_about_feet(actor)
+    use protocol::ActorMetadataValue::{Byte, Int, Long, Short};
+    let rocking = actor.entity_fact.native_class == assets::facts::entity::NativeEntityClass::Boat
+        && matches!(
+            actor
+                .metadata
+                .get(&protocol_ids::ActorDataKey::Hurt.wire_value()),
+            Some(Byte(1..) | Short(1..) | Int(1..) | Long(1..))
+        );
+    actors::ModelFrame::of(actor) == actors::ModelFrame::Upright
+        && !rocking
         && !actor.is_gliding()
         && !actor.is_spinning()
         && actor.status.death_time == 0
@@ -426,6 +435,23 @@ mod tests {
     use super::*;
     use bevy::prelude::World;
     use render_scene::ActorRenderFrame;
+
+    #[test]
+    fn boats_resume_linear_replay_when_the_hurt_timer_expires() {
+        use super::super::cape_tests::{fixture, stream};
+        use protocol::ActorMetadataValue::Int;
+        use protocol_ids::ActorDataKey::{Hurt, HurtDirection};
+
+        let world = stream(fixture(false));
+        let mut boat = world.authority().actor(2).unwrap().clone();
+        boat.entity_fact = assets::facts::entity::EntityFacts::pinned()
+            .get(assets::facts::VanillaEntity::Boat.identifier());
+        boat.metadata.insert(HurtDirection.wire_value(), Int(1));
+        boat.metadata.insert(Hurt.wire_value(), Int(1));
+        assert!(!linear(&boat));
+        boat.metadata.insert(Hurt.wire_value(), Int(0));
+        assert!(linear(&boat));
+    }
 
     /// An unchanged world just before the next slot.
     fn epoch() -> Epoch {
