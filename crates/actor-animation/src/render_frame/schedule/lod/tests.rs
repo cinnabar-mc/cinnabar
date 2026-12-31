@@ -715,7 +715,7 @@ fn stamped_pose_digest_refreshes_on_actor_revision_and_tick_equipment() {
         frame.sample_remote_players(&[1]);
         frame.animation_work().held
     };
-    for distance in [4.0, 60.0] {
+    for distance in [4.0, 10.0, 60.0] {
         let mut lobby = Lobby::new(1, |_| distance);
         assert_eq!(held(&lobby, 5, 10), 0);
         assert_eq!(held(&lobby, 6, 10), 1);
@@ -750,17 +750,86 @@ fn stamped_pose_digest_refreshes_on_actor_revision_and_tick_equipment() {
 }
 
 #[test]
-fn a_high_tier_tick_wakes_even_within_one_sample_interval() {
-    let mut lobby = Lobby::new(1, |_| 10.0);
+fn only_close_and_targeted_high_actors_follow_ticks_within_a_slot() {
     let sample = |lobby: &Lobby, index, alpha| {
         lobby
             .frame(Some(AnimationLod::at_fps(index, 1, 900)), alpha)
             .animation_work()
     };
-    assert_eq!(sample(&lobby, 2, 0.96).high, 1);
-    assert_eq!(sample(&lobby, 3, 0.98).held, 1);
+    for (distance, targeted, held) in [(4.0, false, 0), (10.0, true, 0), (10.0, false, 1)] {
+        let mut lobby = Lobby::new(1, |_| distance);
+        if targeted {
+            lobby.camera[0] = lobby.actors[&1].position[0];
+        }
+        assert_eq!(sample(&lobby, 2, 0.96).high, 1);
+        assert_eq!(sample(&lobby, 3, 0.98).held, 1);
+        lobby.tick();
+        assert_eq!(sample(&lobby, 4, 0.01).held, held, "{distance}, {targeted}");
+    }
+}
+
+/// The live store advances both bulk stamps on a fixed tick. Only due slots need a sample.
+#[test]
+fn a_high_crowd_spreads_bulk_tick_work_and_wakes_on_individual_edits() {
+    use crate::render_frame::tests::Snapshots;
+
+    let mut lobby = Lobby::new(HIGH_BUDGET as u64, |_| 10.0);
+    let ids = lobby.ids();
+    let work = |lobby: &Lobby, index, stamp| {
+        let actors = Snapshots(&lobby.actors, stamp);
+        let mut frame = ActorRenderFrame::new(&lobby.store, &actors, [0.0; 2], lobby.camera, 0.1);
+        frame.set_animation_lod(fast_draw(index));
+        frame.sample_remote_players(&ids);
+        let work = frame.animation_work();
+        assert_eq!(work.high, ids.len());
+        work.high - work.held
+    };
+    let boundary = 75;
+    assert_eq!(work(&lobby, boundary - 1, 1), ids.len());
+    lobby.store.advance_tick_in_parts(
+        &lobby.actors,
+        None,
+        None,
+        true,
+        true,
+        Some(2),
+        |_| (ActorTickContext::default(), None, ()),
+        |_, context, ()| context,
+    );
+    for index in boundary..boundary + 12 {
+        let slot = |id, index| AnimationTier::High.slot(id, &fast_draw(index));
+        let due = ids
+            .iter()
+            .filter(|&&id| slot(id, index - 1) != slot(id, index))
+            .count();
+        assert_eq!(work(&lobby, index, 2), due, "draw {index}");
+        assert!(due < ids.len() / 4);
+    }
+    assert_eq!(work(&lobby, boundary + 12, 3), ids.len(), "new snapshots");
+}
+
+#[test]
+fn a_high_actor_wakes_on_rig_edits_and_hurt_inside_a_slot() {
+    use crate::render_frame::tests::Snapshots;
+
+    let mut lobby = Lobby::new(1, |_| 10.0);
+    let held = |lobby: &Lobby, index| {
+        let actors = Snapshots(&lobby.actors, 1);
+        let mut frame = ActorRenderFrame::new(&lobby.store, &actors, [0.0; 2], lobby.camera, 0.1);
+        frame.set_animation_lod(fast_draw(index));
+        frame.sample_remote_players(&[1]);
+        frame.animation_work().held
+    };
+    assert_eq!(held(&lobby, 5), 0);
     lobby.tick();
-    assert_eq!(sample(&lobby, 4, 0.01).held, 0);
+    assert_eq!(held(&lobby, 6), 1);
+    let lifetime = lobby.store.runtime_to_lifetime[&1];
+    lobby.store.rigs.get_mut(&lifetime).unwrap();
+    assert_eq!(held(&lobby, 7), 0, "independent rig revision");
+    assert_eq!(held(&lobby, 8), 1);
+    lobby.actors.get_mut(&1).unwrap().status.hurt_time = 3;
+    lobby.tick();
+    assert_eq!(held(&lobby, 9), 0, "damage on the next tick");
 }
 
 /// Nearby players never draw a stale tick or snapshot, and their slots spread the samples between.

@@ -67,8 +67,12 @@ pub(super) fn out_of_view(
         }
     }
     let bounds = crate::actor_culling_bounds(bounds, actor, scale);
-    !view.admits(actor.position(), scale, player, bounds)
-        && !view.admits(actor.previous_position(), scale, player, bounds)
+    let position = actor.position();
+    if view.admits(position, scale, player, bounds) {
+        return false;
+    }
+    let previous = actor.previous_position();
+    previous == position || !view.admits(previous, scale, player, bounds)
 }
 
 /// What a rig outside the view still evaluates; `None` holds all of it, as it does for every rig

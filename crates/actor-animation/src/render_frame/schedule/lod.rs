@@ -99,6 +99,15 @@ struct Subject {
     urgent: bool,
 }
 
+impl Subject {
+    /// Combat and close poses follow tick boundaries even inside a display slot.
+    fn follows_tick(self) -> bool {
+        self.urgent
+            || !self.distance_squared.is_finite()
+            || self.distance_squared <= CLOSE_BLOCKS * CLOSE_BLOCKS
+    }
+}
+
 impl AnimationLod {
     /// Fixed-rate presentation time for deterministic frame sequences.
     #[cfg(any(test, feature = "test-support"))]
@@ -115,7 +124,7 @@ impl AnimationLod {
     /// Picks a tier given the actors already assigned, which the caller orders nearest first.
     fn tier(self, subject: Subject, work: &AnimationWork) -> AnimationTier {
         let distance = subject.distance_squared;
-        if subject.urgent || !distance.is_finite() || distance <= CLOSE_BLOCKS * CLOSE_BLOCKS {
+        if subject.follows_tick() {
             return AnimationTier::High;
         }
         let mut tier =
@@ -151,12 +160,33 @@ pub(in super::super) struct Paced {
     now: Duration,
     slot: u64,
     tier: AnimationTier,
-    /// High wakes on a new tick, source or combat cadence, even inside the same slot.
+    /// Crossing into close range or changing combat cadence also wakes the pose.
     fresh: Option<(u64, bool)>,
     state: u64,
-    /// The actor snapshot and rig revisions behind `state`; absent when snapshots are untracked.
+    /// Expected snapshot and rig revisions, absent when snapshots are untracked.
     source: Option<(u64, rig_map::Stamp)>,
+    /// A bulk stamp advanced without refreshing the pose digest.
+    recheck: bool,
     java: bool,
+}
+
+impl ActorRigState {
+    /// A fixed tick stamps the whole world. Recheck the digest on the next draw, but only
+    /// an independent snapshot or rig edit should interrupt an ordinary High actor's slot.
+    pub(crate) fn expect_tick_source(&mut self, motion_revision: Option<u64>) {
+        if let Some(frame) = &mut self.render_frame
+            && let Some(last) = &mut frame.cache.get_mut().unwrap().paced
+            && last.tier == AnimationTier::High
+            && last.fresh.is_none()
+            && let Some((snapshot, _)) = last.source
+        {
+            last.source = Some((
+                motion_revision.unwrap_or(snapshot),
+                self.presentation_revision,
+            ));
+            last.recheck = true;
+        }
+    }
 }
 
 impl ActorRenderFrame<'_> {
@@ -270,16 +300,19 @@ impl Pacing {
             .map(|snapshot| (snapshot, state.presentation_revision));
         let paced = &mut cache.paced;
         let digest = || pose_state(actor, state, context);
-        let known = paced.filter(|last| source.is_some() && last.source == source);
+        let known = paced.filter(|last| !last.recheck && source.is_some() && last.source == source);
         let drawn = Paced {
             java: request == layers::Request::Java,
             frame: lod.frame,
             now: lod.now,
             slot: tier.slot(id, &lod),
             tier,
-            fresh: (tier == AnimationTier::High).then_some((state.completed_tick, subject.urgent)),
+            fresh: subject
+                .follows_tick()
+                .then_some((state.completed_tick, subject.urgent)),
             state: known.map_or_else(digest, |last| last.state),
             source,
+            recheck: false,
         };
         debug_assert_eq!(drawn.state, digest(), "a reused pose digest went stale");
         #[cfg(test)]
@@ -288,7 +321,7 @@ impl Pacing {
             last.frame.wrapping_add(1) == drawn.frame
                 && last.java == drawn.java
                 && last.fresh == drawn.fresh
-                && (drawn.fresh.is_none() || last.source == drawn.source)
+                && (tier != AnimationTier::High || last.source == drawn.source)
                 && last.state == drawn.state
                 && last.tier == drawn.tier
                 && last.slot == drawn.slot

@@ -1,5 +1,5 @@
 //! Process thread budget. World streaming sizes its own pool in chunk-pipeline; these
-//! pools stay small so the frame and world workers are not oversubscribed.
+//! pools leave small machines to the frame and world workers.
 
 use bevy::app::{TaskPoolOptions, TaskPoolPlugin, TaskPoolThreadAssignmentPolicy};
 
@@ -31,10 +31,11 @@ pub(crate) struct ThreadBudget {
 
 impl ThreadBudget {
     pub(crate) fn for_cores(cores: usize) -> Self {
-        // Add one helper per pair of cores above six. Keep one worker for sorts and drops.
-        let helpers = (cores.saturating_sub(6) / 2).min(actor_animation::MAX_HELPERS);
+        // Burst helpers share cores with background world work on larger machines.
+        // Leave one Rayon worker for sorts and drops even without animation helpers.
+        let spare_pairs = cores.saturating_sub(6) / 2;
         Self {
-            rayon: helpers + 1,
+            rayon: 1 + spare_pairs.min(actor_animation::MAX_HELPERS),
             compute: (cores / 2).clamp(2, 4),
             async_compute: if cores > 4 { 2 } else { 1 },
             io: 1,
@@ -119,9 +120,9 @@ fn prepare_schedule_thread(_world: &mut bevy::prelude::World) {
 mod tests {
     use super::*;
 
-    /// Shared pools stay small at every size instead of scaling with the core count.
+    /// Animation keeps one worker free and grows independently of the frame pools.
     #[test]
-    fn shared_pools_stop_growing_at_twelve_cores() {
+    fn animation_helpers_scale_in_pairs_up_to_the_shared_cap() {
         let budget = |rayon, compute, async_compute| ThreadBudget {
             rayon,
             compute,
@@ -131,27 +132,43 @@ mod tests {
         for cores in [1, 2, 4] {
             assert_eq!(ThreadBudget::for_cores(cores), budget(1, 2, 1), "{cores}");
         }
-        assert_eq!(ThreadBudget::for_cores(6), budget(1, 3, 2));
+        assert_eq!(ThreadBudget::for_cores(5), budget(1, 2, 2));
+        for cores in [6, 7] {
+            assert_eq!(ThreadBudget::for_cores(cores), budget(1, 3, 2), "{cores}");
+        }
         for cores in [8, 9] {
             assert_eq!(ThreadBudget::for_cores(cores), budget(2, 4, 2), "{cores}");
         }
         for cores in [10, 11] {
             assert_eq!(ThreadBudget::for_cores(cores), budget(3, 4, 2), "{cores}");
         }
-        for cores in [12, 15, 16, 24, 32] {
-            assert_eq!(ThreadBudget::for_cores(cores), budget(4, 4, 2), "{cores}");
+        for (cores, rayon) in [
+            (12, 4),
+            (15, 5),
+            (16, 6),
+            (18, 7),
+            (20, 8),
+            (24, 8),
+            (32, 8),
+        ] {
+            assert_eq!(
+                ThreadBudget::for_cores(cores),
+                budget(rayon, 4, 2),
+                "{cores}"
+            );
         }
     }
 
-    /// A crowded tick's helpers fit beside the main and render threads and a full world pool.
+    /// A full world pool fits alongside the frame and the first three animation helpers.
+    /// Only additional burst helpers on larger machines may overlap world workers.
     #[test]
-    fn actor_helpers_fit_beside_the_frame_threads_and_world_pool() {
+    fn only_extra_crowd_helpers_share_cores_with_world_workers() {
         const MAIN_AND_RENDER: usize = 2;
-        for cores in 8..=64 {
+        for cores in 6..=64 {
             let helpers = ThreadBudget::for_cores(cores).rayon - 1;
             let world = chunk_pipeline::world_worker_threads(cores);
             assert!(helpers <= actor_animation::MAX_HELPERS, "{cores}");
-            assert!(MAIN_AND_RENDER + world + helpers <= cores, "{cores}");
+            assert!(MAIN_AND_RENDER + world + helpers.min(3) <= cores, "{cores}");
         }
     }
 }

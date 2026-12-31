@@ -85,6 +85,7 @@ impl ActorAnimationStore {
     /// [`Self::advance_tick`] with each context built in two parts, so a rig outside the view
     /// pays only for the first. `motion` returns a context holding the facts motion, seeding and
     /// culling read, the skin model inputs, and lookups `complete` reuses to fill in the rest.
+    /// `motion_revision` is the shared snapshot stamp from advancing the world's motion.
     pub fn advance_tick_in_parts<'a, A: AnimatedActor, S>(
         &mut self,
         actors: &HashMap<u64, A>,
@@ -92,6 +93,7 @@ impl ActorAnimationStore {
         exempt: Option<u64>,
         evaluate: bool,
         reset_motion_history: bool,
+        motion_revision: Option<u64>,
         motion: impl Fn(
             &A,
         ) -> (
@@ -109,6 +111,7 @@ impl ActorAnimationStore {
                 evaluate,
                 reset_motion_history,
             },
+            motion_revision,
             motion,
             complete,
         );
@@ -128,6 +131,7 @@ impl ActorAnimationStore {
             view,
             exempt,
             step,
+            None,
             |actor| (context(actor), None, ()),
             |_, context, ()| context,
         );
@@ -139,6 +143,7 @@ impl ActorAnimationStore {
         view: Option<&ActorAnimationView>,
         exempt: Option<u64>,
         step: PoseStep,
+        motion_revision: Option<u64>,
         motion: impl Fn(
             &A,
         ) -> (
@@ -229,6 +234,7 @@ impl ActorAnimationStore {
         let mut jobs = recycle(std::mem::take(&mut tick_scratch.visible));
         jobs.reserve(ordered.len());
         let mut offscreen_jobs = recycle(std::mem::take(&mut tick_scratch.offscreen));
+        let mut returning = false;
         for (lifetime, state) in ordered.drain(..) {
             let Some(owned) = actors.get(&lifetime.runtime_id) else {
                 continue;
@@ -272,6 +278,7 @@ impl ActorAnimationStore {
                 stats.invalid_skin_geometries = stats.invalid_skin_geometries.saturating_add(1);
             }
             if !refresh_view {
+                state.expect_tick_source(motion_revision);
                 advance_motion(state, actor, &context, reset_motion_history);
             } else if initial {
                 super::tick::seed_presentation_input(state, actor, &context);
@@ -311,7 +318,10 @@ impl ActorAnimationStore {
                             }
                         }
                     }
-                    Some(_) => Step::Evaluate { pack: state.pack },
+                    Some(_) => {
+                        returning |= state.culled;
+                        Step::Evaluate { pack: state.pack }
+                    }
                 }
             };
             queue.push(TickJob {
@@ -330,11 +340,11 @@ impl ActorAnimationStore {
         let in_view = jobs.len();
         jobs.append(&mut offscreen_jobs);
         let parallel =
-            parallel && jobs.len() >= MIN_PARALLEL_RIGS && rayon::current_num_threads() > 1;
+            parallel && jobs.len() >= RIGS_PER_HELPER && rayon::current_num_threads() > 1;
         tick_scratch.ordered = recycle(ordered);
         tick_scratch.offscreen = recycle(offscreen_jobs);
         let catalogs = OwnedCatalogs {
-            vanilla: (Arc::clone(&assets), Arc::clone(layout)),
+            vanilla: (assets, Arc::clone(layout)),
             pack: pack
                 .as_ref()
                 .map(|pack| (Arc::clone(&pack.assets), Arc::clone(&pack.layout))),
@@ -351,7 +361,7 @@ impl ActorAnimationStore {
         };
         // A rig back in view first evaluates its previous tick, so its first frame blends. These
         // warm-ups share a capped slice of the world budget, and one that fails is not retried.
-        let warm_failed = if refresh_view {
+        let warm_failed = if refresh_view || !returning {
             Vec::new()
         } else {
             warmups::run(
@@ -379,7 +389,7 @@ impl ActorAnimationStore {
                     end += 1;
                 }
             }
-            if evaluating < MIN_PARALLEL_RIGS {
+            if evaluating < RIGS_PER_HELPER {
                 let end = end.max(next + 1);
                 for job in &mut jobs[next..end] {
                     if job.evaluates() && world_left > 0 {
@@ -406,7 +416,7 @@ impl ActorAnimationStore {
         rigs.retire_presented();
         let starved = ledger.starved;
         clip_events::publish(
-            &assets,
+            &catalogs.vanilla.0,
             pack.as_ref().map(|pack| &*pack.assets),
             ledger.clip_effects,
             clip_effects,
@@ -490,12 +500,10 @@ impl TickJob<'_> {
 /// Returning rigs' warm-ups spend at most this fraction of the tick's remaining world budget.
 const RESUME_WARMUP_SHARE: usize = 4;
 
-/// A small combat group can overlap the local rig's extra HUD evaluations with remote poses.
-const MIN_PARALLEL_RIGS: usize = 4;
-/// Additional helpers and previous-tick warmups still need a full batch.
-const RIGS_PER_HELPER: usize = 8;
-/// Helpers beside the calling thread; the world pool already holds most cores.
-pub const MAX_HELPERS: usize = 3;
+/// Rigs per helper for current ticks and previous-tick warmups.
+const RIGS_PER_HELPER: usize = 4;
+/// Helpers beside the caller, shared by tick evaluation and render-frame sampling.
+pub const MAX_HELPERS: usize = 7;
 
 /// Catalogs a helper holds past the caller's borrow.
 #[derive(Clone)]
@@ -637,7 +645,7 @@ impl Board {
 /// caller never waits for a helper that has not claimed a rig, so a busy pool costs it nothing.
 fn evaluate_concurrently(jobs: &mut [TickJob<'_>], evaluating: usize, catalogs: OwnedCatalogs) {
     let helpers = helper_count(evaluating, rayon::current_num_threads().saturating_sub(1));
-    evaluate_with_helpers(jobs, catalogs, Pass::Current, helpers.max(1));
+    evaluate_with_helpers(jobs, catalogs, Pass::Current, helpers);
 }
 
 /// Applies the existing per-run helper formula within the supplied available quota.

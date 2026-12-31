@@ -71,6 +71,15 @@ fn wander(rng: &mut Rng, actors: &mut HashMap<u64, TestActor>) {
     }
 }
 
+#[test]
+fn combat_helpers_scale_with_evaluating_rigs_and_available_workers() {
+    for (rigs, helpers) in [(3, 0), (4, 1), (8, 2), (12, 3), (20, 5), (32, 7)] {
+        assert_eq!(helper_count(rigs, 16), helpers);
+        assert_eq!(helper_count(rigs, 2), helpers.min(2));
+        assert_eq!(helper_count(rigs, 0), 0);
+    }
+}
+
 /// Every rig's full retained state plus the store-wide counters.
 pub(super) fn fingerprint(store: &ActorAnimationStore) -> String {
     format!(
@@ -631,6 +640,7 @@ fn culled_rigs_skip_the_full_context_and_split_ticks_match_whole_ones() {
             None,
             true,
             true,
+            None,
             |actor| (motion(actor), None, actor.runtime_id),
             |actor, context, found| {
                 assert_eq!(found, actor.runtime_id, "each lookup returns to its actor");
