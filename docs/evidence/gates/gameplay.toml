@@ -314,6 +314,14 @@ summary = "Sword and shears speeds, effective durability and the full mining cal
 closes_when = "Live mining of each tool family matches."
 
 [[gap]]
+id = "gameplay-destroy-restored-block"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/survival_mining.rs"]
+summary = "A block the server restores while Attack stays held is mined from zero after the break delay, without credit for the ticks held since it broke."
+closes_when = "The held ticks of the delay count toward the restored block."
+
+[[gap]]
 id = "gameplay-edit-rules"
 kind = "defect"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

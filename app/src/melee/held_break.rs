@@ -157,7 +157,7 @@ pub(crate) fn predict_held_break(
     player: Res<client_state::PlayerRuntime>,
     mut context: MeleeContext,
     target: Res<MeleeTarget>,
-    runtime: Res<MeleeRuntime>,
+    mut runtime: ResMut<MeleeRuntime>,
     item_use: Res<ItemUseRuntime>,
     movement: Res<MovementTicker>,
     mut mining: ResMut<SurvivalMiningRuntime>,
@@ -195,7 +195,7 @@ pub(crate) fn predict_held_break(
         return;
     }
     let broken = gameplay::melee::predict_held_break(
-        &runtime,
+        &mut runtime,
         &mut mining,
         &movement,
         gameplay::melee::HeldBreakFrame {

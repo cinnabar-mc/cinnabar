@@ -155,3 +155,104 @@ fn an_instant_press_after_a_tick_rides_the_next_one() {
     assert_eq!(tick, 102);
     assert_eq!(payload.broken, Some([0, 0, 0]));
 }
+
+/// Leaves a golden hoe mines in one held tick.
+fn one_tick_leaves() -> DestroyTarget {
+    target(
+        [0, 0, 0],
+        "minecraft:oak_leaves",
+        Some("minecraft:golden_hoe"),
+    )
+}
+
+/// Presses on `block` between ticks, then steps the next tick with `input` as its button state.
+fn press_then_tick(block: &DestroyTarget, input: DestroyInput<'_>) -> MiningAdmission {
+    let mut admission =
+        MiningAdmission::new(crate::test_support::survival_mining::ticker_with_ticks(1));
+    admission.frame(DestroyInput::Released, Server);
+    admission.flush();
+    admission.accept_block(block);
+    admission
+        .ticker
+        .enqueue_completed_physics(crate::test_support::survival_mining::completed(102))
+        .unwrap();
+    admission.frame_with_attack(input, Server, None, false);
+    admission
+}
+
+/// A press mines for its whole first tick only while the button still holds that block.
+#[test]
+fn a_press_mines_its_first_tick_only_while_held_on_the_block() {
+    let leaves = one_tick_leaves();
+    let other = target([0, 0, 1], "minecraft:stone", None);
+    let held = press_then_tick(&leaves, DestroyInput::Held(Some(&leaves)));
+    assert_eq!(held.predictions, [[0, 0, 0]]);
+    for input in [
+        DestroyInput::Pressed(&leaves),
+        DestroyInput::Released,
+        DestroyInput::Held(Some(&other)),
+        DestroyInput::Held(None),
+    ] {
+        let mut left = press_then_tick(&leaves, input);
+        assert!(left.predictions.is_empty(), "{input:?}");
+        assert_eq!(
+            left.mining.destroying_target(),
+            Some(([0, 0, 0], 1)),
+            "{input:?}"
+        );
+        let abort = left
+            .mining
+            .machine
+            .step(DestroyInput::Released, STILL, Server);
+        assert_eq!(kinds(&abort), [(AbortDestroy, [0, 0, 0], 0)], "{input:?}");
+    }
+}
+
+/// A press between ticks that breaks its block on the coming tick removes it before that tick
+/// moves the player, and the tick carries the break once.
+#[test]
+fn a_press_that_breaks_on_its_first_tick_precedes_that_ticks_movement() {
+    for (block, breaks) in [
+        (one_tick_leaves(), true),
+        (target([0, 0, 0], "minecraft:stone", None), false),
+    ] {
+        let mut admission =
+            MiningAdmission::new(crate::test_support::survival_mining::ticker_with_ticks(1));
+        let input = DestroyInput::Held(Some(&block));
+        admission.frame(DestroyInput::Released, Server);
+        admission.flush();
+        admission.accept_block(&block);
+        admission.frame_with_attack(input, Server, None, false);
+        let broken = crate::melee::predict_held_break(
+            &mut admission.melee,
+            &mut admission.mining,
+            &admission.ticker,
+            crate::melee::HeldBreakFrame {
+                mining_target: &block,
+                allow_mining_start: true,
+                authority: Server,
+                now_millis: 1,
+                on_ground: true,
+            },
+        );
+        assert_eq!(broken, breaks.then_some([0, 0, 0]));
+        admission
+            .ticker
+            .enqueue_completed_physics(crate::test_support::survival_mining::completed(102))
+            .unwrap();
+        admission.frame_with_attack(input, Server, None, false);
+        assert!(admission.predictions.is_empty(), "nothing breaks twice");
+        assert_eq!(
+            admission.mining.take_break_cues().len(),
+            usize::from(breaks)
+        );
+        admission.packets.clear();
+        admission.flush();
+        let carried: Vec<_> = admission
+            .packets
+            .iter()
+            .flat_map(protocol::test_support::packets::predicted_block_breaks)
+            .collect();
+        assert_eq!(carried, vec![[0, 0, 0]; usize::from(breaks)]);
+    }
+}

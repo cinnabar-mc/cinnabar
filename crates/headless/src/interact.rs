@@ -258,7 +258,7 @@ impl Interactions {
             return Ok(());
         };
         let broken = gameplay::melee::predict_held_break(
-            &self.melee,
+            &mut self.melee,
             &mut self.mining,
             &scene.motion.ticker,
             HeldBreakFrame {

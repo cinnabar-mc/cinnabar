@@ -268,6 +268,8 @@ pub enum DestroyInput<'a> {
     Held(Option<&'a DestroyTarget>),
     /// Held input may continue the current block, but cannot start or retarget mining.
     Continue(Option<&'a DestroyTarget>),
+    /// A press whose button is already up or aims elsewhere: it starts without mining yet.
+    Pressed(&'a DestroyTarget),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -332,7 +334,9 @@ impl DestroyMachine {
         let remaining = self.delay;
         self.delay = remaining.saturating_sub(1);
         let target = match input {
-            DestroyInput::Held(Some(target)) | DestroyInput::Continue(Some(target))
+            DestroyInput::Held(Some(target))
+            | DestroyInput::Continue(Some(target))
+            | DestroyInput::Pressed(target)
                 if !matches!(input, DestroyInput::Continue(_))
                     || self
                         .destroying_target()
@@ -341,7 +345,10 @@ impl DestroyMachine {
                 payload.swing = true;
                 target
             }
-            DestroyInput::Released | DestroyInput::Held(_) | DestroyInput::Continue(_) => {
+            DestroyInput::Released
+            | DestroyInput::Held(_)
+            | DestroyInput::Continue(_)
+            | DestroyInput::Pressed(_) => {
                 if input == DestroyInput::Released {
                     // Releasing clears the destroy delay, as in vanilla.
                     self.delay = 0;
@@ -356,7 +363,8 @@ impl DestroyMachine {
                 return payload;
             }
         };
-        self.advance(&mut payload, target, motion, authority, remaining);
+        let mines = !matches!(input, DestroyInput::Pressed(_));
+        self.advance(&mut payload, target, motion, authority, remaining, mines);
         if authority == BlockBreakingAuthority::Client && self.destroying.is_some() {
             // Every held tick that keeps a client-authoritative destroy reports its target once,
             // after any start, stop or retarget, including delay and completion ticks.
@@ -366,7 +374,8 @@ impl DestroyMachine {
     }
 
     /// Advances a held destroy on `target`, after any pending abort. `remaining` is the
-    /// delay counter before this tick stepped it.
+    /// delay counter before this tick stepped it; `mines` is whether the button still holds
+    /// the target, so this tick earns progress.
     fn advance(
         &mut self,
         payload: &mut SurvivalTickPayload,
@@ -374,6 +383,7 @@ impl DestroyMachine {
         motion: TickMotion,
         authority: BlockBreakingAuthority,
         remaining: u8,
+        mines: bool,
     ) {
         let creative_continue = target.instant && self.destroying.is_some();
         // A survival start may land on the deadline tick; a held Creative destroy repeats
@@ -389,17 +399,21 @@ impl DestroyMachine {
         match self.destroying {
             None => {
                 payload.push(BlockActionKind::StartDestroy, target.position, target.face);
-                self.destroying = Some(Destroying {
+                let started = Destroying {
                     position: target.position,
                     face: target.face,
                     progress: 0.0,
                     completed: false,
-                });
-                // Only zero hardness breaks on the start tick, then delays.
+                };
+                self.destroying = Some(started);
+                // Zero hardness breaks by starting, then delays. Anything else already mines
+                // for the whole tick it starts on, which can be enough to break it.
                 if target.instant || target.block.is_some_and(|block| block.hardness == 0.0) {
                     self.complete(payload, target, authority, false);
                     self.delay = DESTROY_DELAY_TICKS;
                     self.travel = 0.0;
+                } else if mines {
+                    self.mine(payload, started, target, motion, authority);
                 }
             }
             Some(_) if target.instant => {
@@ -419,17 +433,8 @@ impl DestroyMachine {
                 self.delay = DESTROY_DELAY_TICKS;
             }
             Some(destroying) if destroying.position == target.position => {
-                let rate = target.rate(motion.on_ground);
-                let progress = destroying.progress + rate;
-                if progress >= COMPLETION_THRESHOLD {
-                    self.complete(payload, target, authority, true);
-                    self.delay = if rate < 1.0 { DESTROY_DELAY_TICKS } else { 0 };
-                } else {
-                    self.destroying = Some(Destroying {
-                        progress,
-                        completed: false,
-                        ..destroying
-                    });
+                if mines {
+                    self.mine(payload, destroying, target, motion, authority);
                 }
             }
             Some(destroying) => {
@@ -455,6 +460,29 @@ impl DestroyMachine {
                     completed: false,
                 });
             }
+        }
+    }
+
+    /// Adds one tick of progress to `destroying` and breaks the block once that is enough.
+    fn mine(
+        &mut self,
+        payload: &mut SurvivalTickPayload,
+        destroying: Destroying,
+        target: &DestroyTarget,
+        motion: TickMotion,
+        authority: BlockBreakingAuthority,
+    ) {
+        let rate = target.rate(motion.on_ground);
+        let progress = destroying.progress + rate;
+        if progress >= COMPLETION_THRESHOLD {
+            self.complete(payload, target, authority, true);
+            self.delay = if rate < 1.0 { DESTROY_DELAY_TICKS } else { 0 };
+        } else {
+            self.destroying = Some(Destroying {
+                progress,
+                completed: false,
+                ..destroying
+            });
         }
     }
 
@@ -660,12 +688,12 @@ impl SurvivalMiningRuntime {
     /// Previews a queued mining start without committing work before its carrier accepts it.
     pub(crate) fn preview_press(
         &self,
-        target: &DestroyTarget,
+        input: DestroyInput<'_>,
         motion: TickMotion,
         authority: BlockBreakingAuthority,
     ) -> (DestroyMachine, SurvivalTickPayload) {
         let mut machine = self.machine.clone();
-        let payload = machine.step(DestroyInput::Held(Some(target)), motion, authority);
+        let payload = machine.step(input, motion, authority);
         (machine, payload)
     }
 
@@ -726,6 +754,38 @@ impl SurvivalMiningRuntime {
         Some(position)
     }
 
+    /// Predicts a waiting start that breaks its block on `tick`, the next movement tick, so that
+    /// tick already moves without the block. Any other start waits for its tick.
+    pub(crate) fn predict_start(
+        &mut self,
+        ticker: &MovementTicker,
+        tick: u64,
+        target: &DestroyTarget,
+        on_ground: bool,
+        authority: BlockBreakingAuthority,
+    ) -> Option<SurvivalTickPayload> {
+        if self.predicted.is_some()
+            || ticker.next_break_tick() != Some(tick)
+            || !ticker
+                .unstepped_interaction_ticks(self.last_stepped_tick)
+                .is_empty()
+        {
+            return None;
+        }
+        let motion = ticker.motion_before_tick(tick, on_ground);
+        let (machine, payload) =
+            self.preview_press(DestroyInput::Held(Some(target)), motion, authority);
+        payload.broken?;
+        self.commit_press(
+            machine,
+            tick,
+            ticker.completed_tick(),
+            target,
+            payload.broken,
+        );
+        Some(payload)
+    }
+
     /// Predicts an admitted instant start ahead of the next movement tick; its queue entry
     /// retains the payload.
     pub(crate) fn predict_press(
@@ -739,7 +799,7 @@ impl SurvivalMiningRuntime {
         }
         let tick = ticker.next_break_tick()?;
         let (machine, payload) = self.preview_press(
-            target,
+            DestroyInput::Pressed(target),
             TickMotion {
                 on_ground: true,
                 moved: 0.0,
