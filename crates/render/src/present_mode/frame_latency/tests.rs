@@ -136,6 +136,35 @@ fn adaptive_feedback_preserves_display_link_and_unsynchronized_latency() {
     }
 }
 
+#[test]
+fn immediate_reduces_only_the_default_windows_surface_depth() {
+    let default_depth = Some(frame_latency_for_vsync(false));
+    for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Dx12] {
+        for depth in [None, default_depth, NonZeroU32::new(1)] {
+            assert_eq!(
+                surface_latency(backend, PresentMode::Immediate, depth),
+                NonZeroU32::new(1)
+            );
+        }
+        let deeper = NonZeroU32::new(3);
+        assert_eq!(
+            surface_latency(backend, PresentMode::Immediate, deeper),
+            deeper
+        );
+        for mode in [
+            PresentMode::Fifo,
+            PresentMode::Mailbox,
+            PresentMode::AutoNoVsync,
+        ] {
+            assert_eq!(surface_latency(backend, mode, default_depth), default_depth);
+        }
+    }
+    assert_eq!(
+        surface_latency(wgpu::Backend::Gl, PresentMode::Immediate, default_depth),
+        default_depth
+    );
+}
+
 /// Bevy reconfigures the surface in place, so a live change must not cost any view target.
 #[test]
 fn a_live_frame_latency_change_keeps_view_targets() {

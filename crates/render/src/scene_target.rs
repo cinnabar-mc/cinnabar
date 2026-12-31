@@ -315,6 +315,7 @@ pub(crate) fn install(app: &mut App) {
                             pending.0 = needed
                         },
                     )
+                    .after(crate::present_mode::SurfaceLatencySet)
                     .after(RenderSystems::ExtractCommands)
                     .before(create_surfaces),
                 frame::configure_surface

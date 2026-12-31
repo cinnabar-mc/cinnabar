@@ -86,9 +86,12 @@ impl CullSlots {
             self.records.resize(index + 1, CullRecord::default());
             self.owners.resize(index + 1, None);
         }
-        self.write_record(slot, record);
+        // A newly occupied slot can still contain bytes from before a trim.
+        if self.owners[index].is_none() || self.records[index] != record {
+            self.write_record(slot, record);
+            self.dirty.push(slot);
+        }
         self.owners[index] = Some(SlotOwner { entity, tint });
-        self.dirty.push(slot);
         self.refresh(slot, hidden);
     }
 

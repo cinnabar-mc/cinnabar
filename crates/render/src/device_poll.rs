@@ -307,26 +307,51 @@ pub(crate) fn poll_device(
         Some(state) => (None, Some((state.clone(), queue.clone()))),
         None => (submitted.or_else(|| queue.submit([])), None),
     };
+    let Some(tail) = tail else {
+        finish_submission(
+            device.wgpu_device(),
+            &frames,
+            &submitted_hooks,
+            submission,
+            #[cfg(test)]
+            &polls,
+        );
+        return;
+    };
     let (device, frames) = (device.wgpu_device().clone(), frames.clone());
     #[cfg(test)]
     let polls = polls.clone();
     let submitted_hooks = submitted_hooks.clone();
-    let poll = move || {
-        #[cfg(feature = "tracy")]
-        let _span = bevy::log::info_span!("render.device_poll").entered();
+    tail.defer(move || {
         let submission = match deferred {
             Some((state, queue)) => state.take_index().or_else(|| queue.submit([])),
             None => submission,
         };
-        submitted_hooks.notify();
-        if let Err(error) = frames.finish_frame(&device, submission) {
-            warn!(?error, "could not poll the render device");
-        }
-        #[cfg(test)]
-        polls.0.fetch_add(1, Ordering::Relaxed);
-    };
-    match tail {
-        Some(tail) => tail.defer(poll),
-        None => poll(),
+        finish_submission(
+            &device,
+            &frames,
+            &submitted_hooks,
+            submission,
+            #[cfg(test)]
+            &polls,
+        );
+    });
+}
+
+/// Inline frames borrow their owners. Only the deferred tail needs owned handles.
+fn finish_submission(
+    device: &wgpu::Device,
+    frames: &FramesInFlight,
+    hooks: &FrameSubmitted,
+    submission: Option<wgpu::SubmissionIndex>,
+    #[cfg(test)] polls: &DevicePolls,
+) {
+    #[cfg(feature = "tracy")]
+    let _span = bevy::log::info_span!("render.device_poll").entered();
+    hooks.notify();
+    if let Err(error) = frames.finish_frame(device, submission) {
+        warn!(?error, "could not poll the render device");
     }
+    #[cfg(test)]
+    polls.0.fetch_add(1, Ordering::Relaxed);
 }

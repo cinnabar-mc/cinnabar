@@ -26,7 +26,10 @@ type SelectionViewComponents = (
 );
 
 /// Keeps a matching prefix in place and replaces only the first differing suffix.
-fn replace_order(target: &mut Vec<u32>, mut slots: impl Iterator<Item = u32>) -> bool {
+pub(super) fn replace_order<T: PartialEq>(
+    target: &mut Vec<T>,
+    mut slots: impl Iterator<Item = T>,
+) -> bool {
     for index in 0..target.len() {
         let Some(slot) = slots.next() else {
             target.truncate(index);

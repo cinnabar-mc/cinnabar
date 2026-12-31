@@ -206,6 +206,7 @@ pub(crate) fn install(app: &mut SubApp) {
             (
                 begin_frame.before(RenderSystems::ExtractCommands),
                 discard_reconfigured_frame
+                    .after(crate::present_mode::SurfaceLatencySet)
                     .after(RenderSystems::ExtractCommands)
                     .before(create_surfaces),
                 end_frame.after(RenderSystems::PostCleanup),

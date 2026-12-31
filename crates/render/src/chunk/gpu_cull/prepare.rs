@@ -346,7 +346,10 @@ pub(super) fn upload_gpu_cull(
         cull.table.refresh_entity(entity, &hidden.hidden);
     }
     cull.table.trim();
-    cull.ready = upload_records(cull, &device, &queue).is_ok();
+    // Drain edits even while hidden, so dirty records cannot accumulate behind a disabled stream.
+    cull.ready = cull.slot_count() != 0
+        && upload_records(cull, &device, &queue).is_ok()
+        && cull.table.draw_bounds() != [0; STREAM_COUNT];
 }
 
 /// Prepares the selected view after queueing has confirmed usable cull storage.

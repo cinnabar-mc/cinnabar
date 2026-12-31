@@ -181,7 +181,7 @@ struct TerrainPassPlan {
     view: Entity,
     solid_pipeline: CachedRenderPipelineId,
     solid_draw: DrawFunctionId,
-    solid: Vec<(Entity, MainEntity)>,
+    solid: Arc<[(Entity, MainEntity)]>,
     verdict: Option<usize>,
     slots: u32,
     encoded: AtomicBool,
@@ -273,7 +273,7 @@ impl DirectOcclusion {
         self.plan
             .as_ref()
             .filter(|p| self.same_frame && p.view == view)
-            .map(|p| p.solid.as_slice())
+            .map(|p| p.solid.as_ref())
     }
 
     /// Current early-pass solid order, after applying this frame's occlusion verdicts.
@@ -281,7 +281,7 @@ impl DirectOcclusion {
         self.plan
             .as_ref()
             .filter(|plan| !self.same_frame && plan.view == view)
-            .map(|plan| plan.solid.as_slice())
+            .map(|plan| plan.solid.as_ref())
     }
     fn new(device: &RenderDevice) -> Self {
         Self {
@@ -431,7 +431,8 @@ fn upload_direct_occlusion(
         biome_tints.table_identity(),
         &hidden,
     );
-    occlusion.ready = occlusion.upload(&device, &queue).is_ok();
+    occlusion.ready =
+        occlusion.table.slot_count() != 0 && occlusion.upload(&device, &queue).is_ok();
     // Readbacks mapped by the previous frame's device poll.
     occlusion.apply_verdicts();
 }
@@ -452,6 +453,7 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
     mut occlusion: ResMut<DirectOcclusion>,
     frame: Res<DirectOcclusionFrame>,
     allocations: Query<(&GpuChunkAllocation, &MainEntity)>,
+    mut order: Local<upload::SolidOrder>,
     views: Query<CullViewComponents>,
     uploads: crate::upload_staging::FrameUploads,
     cache: Res<PipelineCache>,
@@ -460,6 +462,9 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
     let device = &uploads.device;
     let occlusion = &mut *occlusion;
     occlusion.last_view = None;
+    occlusion.stats.candidates = 0;
+    occlusion.stats.skipped = 0;
+    occlusion.stats.solid_drawn = 0;
     let Some(queued) = frame.view.filter(|_| occlusion.ready) else {
         return;
     };
@@ -483,37 +488,35 @@ pub(in crate::chunk) fn prepare_direct_occlusion(
         &occlusion.history,
         &current,
     ) {
-        occlusion.stats.skipped = 0;
-        occlusion.stats.solid_drawn = 0;
         return;
     }
-    let mut solid = Vec::new();
-    for &(entity, has_solid) in &frame.candidates {
-        let Ok((allocation, _)) = allocations.get(entity) else {
-            continue;
-        };
+    let candidates = frame.candidates.iter().filter_map(|&(entity, has_solid)| {
+        let (allocation, main) = allocations.get(entity).ok()?;
         if !occlusion.same_frame && occlusion.history.skips(allocation.metadata_index, &current) {
             occlusion.skipped.insert(entity);
-        } else if has_solid && queued.terrain_pass {
-            solid.push((entity, allocation.key));
+            return None;
         }
-    }
+        (has_solid && queued.terrain_pass).then_some((entity, allocation.key, *main))
+    });
+    let solid = order.update(
+        candidates,
+        super::order::eye_sub_chunk(extracted.world_from_view.translation()),
+    );
     occlusion.stats.skipped = occlusion.skipped.len() as u32;
     occlusion.stats.solid_drawn = solid.len() as u32;
-    if !queued.terrain_pass || occlusion.table.slot_count() == 0 {
+    // Without occluders the current-frame path can clear masks and draw normally.
+    if !queued.terrain_pass
+        || (occlusion.same_frame
+            && solid.is_empty()
+            && !occlusion.capture_masks
+            && !occlusion.adaptive)
+    {
         return;
     }
     // Newly queued variants have no readable descriptor until the cache processes them.
     if occlusion.same_frame && cache.get_render_pipeline(queued.solid_pipeline).is_none() {
         return;
     }
-    let solid = front_to_back_cube_entities(
-        solid,
-        super::order::eye_sub_chunk(extracted.world_from_view.translation()),
-    )
-    .into_iter()
-    .filter_map(|entity| Some((entity, *allocations.get(entity).ok()?.1)))
-    .collect();
     prepare_pyramid(
         &mut occlusion.pyramid,
         &occlusion.kernels,
@@ -748,7 +751,7 @@ pub(crate) fn terrain_pass(
                 entity,
                 &occlusion.masks,
                 world.resource::<RenderDevice>().wgpu_device(),
-                context.command_encoder(),
+                context,
                 bits,
             );
     };
@@ -785,15 +788,11 @@ fn encode_terrain_pass<'a>(
     {
         return None;
     }
-    let color = if occlusion.same_frame {
-        Vec::new()
-    } else {
-        vec![Some(scene_target.color_attachment(target, false))]
-    };
+    let color = (!occlusion.same_frame).then(|| Some(scene_target.color_attachment(target, false)));
     {
         let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("terrain solid pass"),
-            color_attachments: &color,
+            color_attachments: color.as_slice(),
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             timestamp_writes: crate::gpu_timing::render_pass_timestamps(
                 world,

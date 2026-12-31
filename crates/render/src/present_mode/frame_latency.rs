@@ -24,6 +24,42 @@ pub fn frame_latency_for_vsync(vsync: bool) -> NonZeroU32 {
     frame_latency(vsync, presentation_holds_a_drawable())
 }
 
+/// Applies the Windows Immediate default before surface checks and Reflex withdrawal.
+#[cfg(any(target_os = "windows", test))]
+fn surface_latency(
+    backend: wgpu::Backend,
+    mode: bevy::window::PresentMode,
+    requested: Option<NonZeroU32>,
+) -> Option<NonZeroU32> {
+    if matches!(backend, wgpu::Backend::Vulkan | wgpu::Backend::Dx12)
+        && mode == bevy::window::PresentMode::Immediate
+        && requested.is_none_or(|depth| depth == frame_latency_for_vsync(false))
+    {
+        Some(NonZeroU32::MIN)
+    } else {
+        requested
+    }
+}
+
+/// Extraction copies the application's fixed queue depth again on each frame.
+#[cfg(target_os = "windows")]
+pub(super) fn apply_surface_latency(
+    info: Option<bevy::prelude::Res<bevy::render::renderer::RenderAdapterInfo>>,
+    mut windows: bevy::prelude::Query<
+        &mut bevy::render::view::window::ExtractedWindow,
+        bevy::prelude::With<bevy::window::PrimaryWindow>,
+    >,
+) {
+    let (Some(info), Ok(mut window)) = (info, windows.single_mut()) else {
+        return;
+    };
+    let requested = window.desired_maximum_frame_latency;
+    let latency = surface_latency(info.backend, window.present_mode, requested);
+    if latency != requested {
+        window.desired_maximum_frame_latency = latency;
+    }
+}
+
 /// Display timing and queue depth exchanged between the window owner and the renderer.
 #[derive(Clone, Debug)]
 pub(super) struct FrameLatencyFeedback {

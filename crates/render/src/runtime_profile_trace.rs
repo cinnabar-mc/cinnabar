@@ -135,6 +135,7 @@ fn time_surface_creation(world: &mut bevy::prelude::World) {
             render_scene::begin_stage_span::<CREATE>
                 .pipe(create_surfaces)
                 .pipe(render_scene::end_stage_span::<CREATE>)
+                .after(crate::present_mode::SurfaceLatencySet)
                 .run_if(need_surface_configuration)
                 .before(prepare_windows),
         );

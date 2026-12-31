@@ -290,7 +290,11 @@ pub(super) fn upload_uniforms(
     light: HandRigLight,
 ) {
     let projection = projection.to_cols_array();
-    if gpu.uniforms.as_ref().is_none_or(|old| old.0 != projection) {
+    if gpu
+        .uniforms
+        .as_ref()
+        .is_none_or(|old| bytemuck::bytes_of(&old.0) != bytemuck::bytes_of(&projection))
+    {
         #[cfg(feature = "tracy")]
         let _span = bevy::log::info_span!(
             "hand.projection_write",
@@ -303,7 +307,11 @@ pub(super) fn upload_uniforms(
             gpu.uniform_uploads[0] += 1;
         }
     }
-    if gpu.uniforms.as_ref().is_none_or(|old| old.1 != light) {
+    if gpu
+        .uniforms
+        .as_ref()
+        .is_none_or(|old| bytemuck::bytes_of(&old.1) != bytemuck::bytes_of(&light))
+    {
         #[cfg(feature = "tracy")]
         let _span =
             bevy::log::info_span!("hand.light_write", bytes = std::mem::size_of_val(&light))

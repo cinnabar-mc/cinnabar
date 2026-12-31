@@ -44,6 +44,10 @@ mod material_shader;
 #[path = "../src/pipeline_warmup.rs"]
 #[allow(dead_code, reason = "shared pipeline warmup")]
 mod pipeline_warmup;
+mod present_mode {
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, bevy::ecs::schedule::SystemSet)]
+    pub(crate) struct SurfaceLatencySet;
+}
 #[path = "../src/render_bounds.rs"]
 mod render_bounds;
 #[path = "../src/render_scale.rs"]

@@ -278,6 +278,7 @@ pub(super) fn install(render: &mut SubApp) {
         Render,
         (
             withdraw_before_configure
+                .after(crate::present_mode::SurfaceLatencySet)
                 .after(RenderSystems::ExtractCommands)
                 .before(create_surfaces)
                 .run_if(need_surface_configuration),

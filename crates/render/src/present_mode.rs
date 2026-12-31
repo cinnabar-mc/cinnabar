@@ -261,6 +261,14 @@ impl Plugin for PresentModePolicyPlugin {
         #[cfg(target_os = "windows")]
         render_app.add_systems(
             Render,
+            frame_latency::apply_surface_latency
+                .in_set(SurfaceLatencySet)
+                .after(RenderSystems::ExtractCommands)
+                .before(create_surfaces),
+        );
+        #[cfg(target_os = "windows")]
+        render_app.add_systems(
+            Render,
             apply_dx12_present_mode_policy
                 .in_set(PresentModePolicySet)
                 .after(crate::surface_capabilities::SurfaceCapabilitiesSet)
@@ -272,6 +280,10 @@ impl Plugin for PresentModePolicyPlugin {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
 pub(crate) struct PresentModePolicySet;
+
+/// Surface consumers must see the backend-specific request before deciding to reconfigure.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct SurfaceLatencySet;
 
 #[cfg(target_os = "windows")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

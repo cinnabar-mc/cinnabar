@@ -417,7 +417,7 @@ pub(crate) fn prepare_shadow_buffers(
         }
     }
     let params = shadow_params(&atmosphere.map(|frame| *frame).unwrap_or_default());
-    if gpu.params_value != Some(params) {
+    if gpu.params_value.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&params)) {
         uploads.write(&gpu.params, 0, bytemuck::bytes_of(&params));
         gpu.params_value = Some(params);
         gpu.uploads += 1;

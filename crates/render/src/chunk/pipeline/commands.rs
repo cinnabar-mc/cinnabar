@@ -221,10 +221,10 @@ pub(in crate::chunk) fn sorted_visible_entities<T>(
 }
 
 /// Draws nearby cubes first, with stable entity ties across camera turns.
-pub(in crate::chunk) fn front_to_back_cube_entities(
-    visible: impl IntoIterator<Item = (Entity, SubChunkKey)>,
+pub(in crate::chunk) fn front_to_back_cube_entities<T: Ord>(
+    visible: impl IntoIterator<Item = (T, SubChunkKey)>,
     [x, y, z]: [i32; 3],
-) -> Vec<Entity> {
+) -> Vec<T> {
     let mut visible = visible
         .into_iter()
         .map(|(entity, key)| {

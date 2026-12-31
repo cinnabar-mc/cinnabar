@@ -404,6 +404,9 @@ fn slot_table_tracks_moves_removals_cave_visibility_and_tint() {
     assert!(slot_enabled(table.enabled(), 2) && slot_enabled(table.enabled(), 0));
     assert_eq!(table.take_dirty(), [0, 1, 2]);
 
+    table.update(entity(1), 0, tint, live, &hidden);
+    assert!(table.take_dirty().is_empty());
+
     // A replacement allocation moves the entity; the old slot is cleared and re-uploaded.
     table.update(entity(0), 1, tint, live, &hidden);
     assert!(!slot_enabled(table.enabled(), 2) && !table.records()[2].is_live());

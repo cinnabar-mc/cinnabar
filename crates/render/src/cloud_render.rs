@@ -291,7 +291,7 @@ fn prepare_cloud_colour(
         CLOUD_TOP_Y,
         CLOUD_WORLD_PERIOD,
     ];
-    if gpu.colour == native {
+    if bytemuck::bytes_of(&gpu.colour) == bytemuck::bytes_of(&native) {
         return;
     }
     uploads.write(&gpu.colour_buffer, 0, bytemuck::cast_slice(&native));

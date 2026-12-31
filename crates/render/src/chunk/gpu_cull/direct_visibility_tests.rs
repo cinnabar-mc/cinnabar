@@ -3,6 +3,27 @@ use crate::chunk::gpu_cull::app_tests::{
     KEYS, camera_transform, chunk_app, frame, insert_meshes, noop_render_plugin,
 };
 
+#[test]
+fn direct_terrain_order_reuses_matching_inputs_and_refreshes_changed_owners() {
+    let mut order = upload::SolidOrder::default();
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let mut candidates = [(a, KEYS[0], a.into()), (b, KEYS[1], b.into())];
+    let first = order.update(candidates.into_iter(), [0, 0, 0]);
+    assert_eq!(first[0].0, a);
+    let same = order.update(candidates.into_iter(), [0, 0, 0]);
+    assert!(Arc::ptr_eq(&first, &same));
+    let moved = order.update(candidates.into_iter(), [1, 0, 0]);
+    assert_eq!(moved[0].0, b);
+    candidates[1].2 = a.into();
+    assert_eq!(
+        order.update(candidates.into_iter(), [1, 0, 0])[0],
+        (b, a.into())
+    );
+    assert!(order.update(std::iter::empty(), [1, 0, 0]).is_empty());
+}
+
 /// Records encoded work before the submission system consumes the plan.
 #[derive(Resource, Default)]
 struct EncodedWork {

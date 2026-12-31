@@ -48,7 +48,7 @@ pub(crate) fn sort(
             .and_then(|pending| pending.0.get_mut(view))
         {
             draws.merge(phase);
-        } else {
+        } else if phase.items.len() > 1 {
             phase.sort();
         }
     }

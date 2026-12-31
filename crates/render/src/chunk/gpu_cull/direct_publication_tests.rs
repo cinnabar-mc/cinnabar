@@ -60,7 +60,7 @@ fn cancelled_direct_plans_return_their_readback_slots() {
                 view: Entity::PLACEHOLDER,
                 solid_pipeline: CachedRenderPipelineId::INVALID,
                 solid_draw,
-                solid: Vec::new(),
+                solid: Arc::default(),
                 verdict: Some(verdict),
                 slots: 1,
                 encoded: AtomicBool::new(false),

@@ -44,6 +44,13 @@ pub(crate) fn entity_shadows(
         return Ok(());
     };
     let colour = scene.color_attachment(target, true);
+    let viewport = camera
+        .viewport
+        .as_ref()
+        .map(|v| crate::render_bounds::viewport(v, extent));
+    if matches!(viewport, Some(None)) && matches!(colour.ops.load, LoadOp::Load) {
+        return Ok(());
+    }
     let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("entity shadows"),
         color_attachments: &[Some(colour)],
@@ -62,8 +69,8 @@ pub(crate) fn entity_shadows(
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    if let Some(viewport) = camera.viewport.as_ref() {
-        let Some(viewport) = crate::render_bounds::viewport(viewport, extent) else {
+    if let Some(viewport) = viewport {
+        let Some(viewport) = viewport else {
             return Ok(());
         };
         pass.set_camera_viewport(&viewport);
