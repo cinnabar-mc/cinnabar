@@ -415,6 +415,15 @@ impl SemanticInputRouter {
         self.pending_release_barrier |= self.physical_down.iter().any(|down| *down)
             || self.quarantined_controls.len() > previous_quarantine_len
             || pending_mouse_motion;
+        if reason == ReleaseReason::UiFocusTaken {
+            // Keep the transition frame neutral, then sample the stick again.
+            // An earlier release (e.g. a session change) still requires centering.
+            self.quarantined_controls
+                .extract_if(previous_quarantine_len.., |control| {
+                    control.is_movement_stick(&self.settings)
+                })
+                .for_each(drop);
+        }
         for action in Action::ALL {
             let index = action as usize;
             if self.physical_down[index] && !action.is_one_shot() {

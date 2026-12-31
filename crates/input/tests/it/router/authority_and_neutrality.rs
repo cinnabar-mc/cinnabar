@@ -65,6 +65,114 @@ fn authority_release_publishes_neutral_and_quarantines_held_movement_until_neutr
     assert!(rearmed.phases[Action::MoveForward as usize].pressed);
 }
 
+/// A connected controller holding its movement stick at the given deflection.
+fn stick_frame(x: f32, y: f32) -> DeviceFrame {
+    DeviceFrame {
+        controllers: vec![ControllerFrame {
+            activity_sequence: 1,
+            axes: [x, y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn held_movement_stick_resumes_after_closing_a_menu_without_recentering() {
+    let mut router = SemanticInputRouter::default();
+    let mut frame = stick_frame(0.4, 0.6);
+    router.route(frame.clone()).unwrap();
+    let walking = router.finalize().unwrap();
+    assert!(walking.movement[0] > 0.0 && walking.movement[1] > 0.0);
+
+    router.route(frame.clone()).unwrap();
+    router.set_context(InputContext::UiFocused);
+    let opening = router.finalize().unwrap();
+    assert_eq!(opening.movement, [0.0; 2]);
+    assert!(opening.phases[Action::MoveForward as usize].released);
+    router.route(frame.clone()).unwrap();
+    assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+
+    // Close with Cancel while holding the Use trigger.
+    frame.controllers[0].activity_sequence = 2;
+    frame.controllers[0].buttons.push(1);
+    frame.controllers[0].axes[4] = 1.0;
+    router.route(frame.clone()).unwrap();
+    assert!(router.preview_ui_phase(Action::UiCancel).unwrap().pressed);
+    router.set_context(InputContext::Gameplay);
+    assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+
+    router.route(frame).unwrap();
+    let resumed = router.finalize().unwrap();
+    assert_eq!(resumed.movement, walking.movement);
+    assert_eq!(resumed.raw_movement, walking.raw_movement);
+    assert_eq!(resumed.analogue_movement, walking.analogue_movement);
+    assert!(resumed.phases[Action::MoveForward as usize].held);
+    assert!(!resumed.phases[Action::MoveForward as usize].pressed);
+    assert_eq!(resumed.phases[Action::Sneak as usize], Default::default());
+    assert_eq!(resumed.phases[Action::Use as usize], Default::default());
+}
+
+#[test]
+fn stick_held_in_a_menu_resumes_after_the_transition_unless_the_session_changed() {
+    for session_changed in [false, true] {
+        let mut router = SemanticInputRouter::default();
+        let frame = stick_frame(0.0, 1.0);
+        router.set_context(InputContext::UiFocused);
+        router.route(frame.clone()).unwrap();
+        router.finalize().unwrap();
+        if session_changed {
+            router.release_all(ReleaseReason::SessionReplaced);
+            router.route(frame.clone()).unwrap();
+            router.finalize().unwrap();
+        }
+
+        router.set_context(InputContext::Gameplay);
+        router.route(frame.clone()).unwrap();
+        assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+        router.route(frame).unwrap();
+        let expected = if session_changed {
+            [0.0; 2]
+        } else {
+            [0.0, 1.0]
+        };
+        assert_eq!(router.finalize().unwrap().movement, expected);
+    }
+}
+
+#[test]
+fn stick_deflected_in_a_menu_resumes_only_movement_axes() {
+    let mut bindings = ControlSettings::default().bindings().to_vec();
+    bindings.push(ActionBinding {
+        action: Action::Use,
+        context: InputContext::Gameplay,
+        chord: empty_chord(PhysicalControl::GamepadAxis {
+            axis: 0,
+            direction: AxisDirection::Positive,
+        }),
+    });
+    let settings = ControlSettings::new(bindings, 1.0, 1.0, 1.0, false, false, 0.0, 0.0).unwrap();
+    let mut router = SemanticInputRouter::default();
+    router.replace_bindings(settings).unwrap();
+    router.set_context(InputContext::UiFocused);
+    let mut frame = stick_frame(0.5, 0.5);
+    frame.controllers[0].axes[2] = 0.5;
+    router.route(frame.clone()).unwrap();
+    assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+    router.route(frame.clone()).unwrap();
+    router.set_context(InputContext::Gameplay);
+    assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+
+    // The first gameplay sample has reversed direction without crossing a sampled neutral.
+    frame.controllers[0].activity_sequence = 2;
+    frame.controllers[0].axes[1] = -0.75;
+    router.route(frame).unwrap();
+    let resumed = router.finalize().unwrap();
+    assert_eq!(resumed.movement, [0.0, -0.75]);
+    assert_eq!(resumed.look_delta, [0.0; 2]);
+    assert_eq!(resumed.phases[Action::Use as usize], Default::default());
+}
+
 #[test]
 fn held_ui_accept_cannot_become_gameplay_jump_after_context_return() {
     let mut router = SemanticInputRouter::default();

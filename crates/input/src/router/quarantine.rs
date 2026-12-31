@@ -12,6 +12,30 @@ pub(super) enum QuarantinedControl {
 }
 
 impl QuarantinedControl {
+    /// A left-stick axis can resume after a menu if it controls only movement.
+    pub(super) fn is_movement_stick(self, settings: &ControlSettings) -> bool {
+        use Action::{MoveBackward, MoveForward, MoveLeft, MoveRight};
+
+        let axis = match self {
+            Self::ControllerAxis { axis, .. } if axis < 2 => axis,
+            _ => return false,
+        };
+        let mut bound_to_movement = false;
+        for binding in settings.bindings() {
+            if let PhysicalControl::GamepadAxis { axis: bound, .. } = binding.chord.control
+                && bound == axis
+            {
+                match (binding.context, binding.action) {
+                    (InputContext::Gameplay, MoveForward | MoveBackward | MoveLeft | MoveRight) => {
+                        bound_to_movement = true;
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        bound_to_movement
+    }
+
     /// Names a desktop key or button; other controls are not consumed one at a time.
     pub(super) fn desktop(control: PhysicalControl) -> Option<Self> {
         match control {

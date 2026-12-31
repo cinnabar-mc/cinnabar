@@ -637,6 +637,14 @@ summary = "The raw, analogue and processed vectors match retail for a scripted s
 closes_when = "Per-device retail captures match."
 
 [[gap]]
+id = "movement-controller-menu-return"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/router.rs", "crates/input/src/router/quarantine.rs"]
+summary = "Movement with the stick held through menu close lacks a matched retail packet comparison."
+closes_when = "Movement vectors and the first moving tick match retail after closing the menu."
+
+[[gap]]
 id = "movement-controller-look"
 kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
