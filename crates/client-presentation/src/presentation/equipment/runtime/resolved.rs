@@ -52,6 +52,8 @@ struct HandDraw {
 
 #[derive(Default)]
 pub(super) struct Draws {
+    /// Also fences assembled draws held outside the runtime, including across replacement.
+    pub(super) artwork: Arc<()>,
     hands: [Option<HandDraw>; 2],
     layers: bevy::platform::collections::HashMap<(u64, u8, bool), Draw>,
     #[cfg(test)]
@@ -59,8 +61,14 @@ pub(super) struct Draws {
 }
 
 impl Draws {
+    /// Retire assemblies without discarding independent mesh and atlas lookups.
+    pub(super) fn renew_artwork(&mut self) {
+        self.artwork = Arc::new(());
+    }
+
     /// Releases references to a replaced catalog before its geometry slots are reused.
     pub(super) fn clear(&mut self) {
+        self.renew_artwork();
         self.layers.clear();
         self.hands = Default::default();
     }

@@ -91,6 +91,32 @@ fn is_pack_body_key(key: u32) -> bool {
 }
 
 impl EquipmentRuntime {
+    /// Applies the current video preference to the frame's held-item model selection.
+    pub fn set_show_custom_item_models(&mut self, enabled: bool) {
+        if self.show_custom_item_models != enabled {
+            self.show_custom_item_models = enabled;
+            self.poses.resolved.renew_artwork();
+            self.worn.frame_reaches.clear();
+        }
+    }
+
+    /// Returns only a player selection the resolver proved independent of frame queries.
+    pub(super) fn shared_player_selection(
+        &self,
+        item: &WornItem,
+        worn: bool,
+    ) -> Option<Option<&BindingSource>> {
+        let selected = self
+            .rigs
+            .selections
+            .items
+            .get(&(None, Arc::clone(&item.identifier)))?;
+        match selected[usize::from(worn)].as_ref()? {
+            OwnerSelection::Shared(source) => Some(source.as_ref()),
+            OwnerSelection::PerOwner => None,
+        }
+    }
+
     /// Selects worn equipment for its owner, admitting only ordinary definitions without one.
     pub(super) fn worn_binding_source(
         &mut self,

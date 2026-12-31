@@ -4,6 +4,151 @@ use serde_json::{Value, json};
 
 const HEAD: usize = 2;
 
+/// A live replicated equipment entry, with the fixture helmet and a sword in its registry.
+fn remote_player() -> chunk_pipeline::WorldStream {
+    let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        local_player_unique_id: 1,
+        local_player_runtime_id: 1,
+        dimension: 0,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    });
+    assert!(stream.seed_item_registry(protocol::ItemRegistryEvent {
+        entries: protocol::vanilla_item_registry(),
+    }));
+    stream
+        .submit(
+            1,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
+                dimension: 0,
+                unique_id: 2,
+                runtime_id: 2,
+                kind: owner().kind,
+                position: [0.0; 3],
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                body_yaw: 0.0,
+                held_item: Default::default(),
+                metadata: Arc::from([]),
+                attributes: Arc::from([]),
+                properties: Arc::from([]),
+                links: Arc::from([]),
+            })),
+        )
+        .unwrap();
+    stream
+}
+
+/// A one-item network stack from the test registry.
+fn stack(name: &str) -> protocol::NetworkItemStack {
+    protocol::NetworkItemStack {
+        network_id: protocol::vanilla_item_registry()
+            .iter()
+            .find(|entry| entry.identifier.as_ref() == name)
+            .unwrap()
+            .network_id,
+        count: 1,
+        ..Default::default()
+    }
+}
+
+/// Reused layers draw exactly like the uncached builder, including after a style change.
+#[test]
+fn remote_assembly_follows_movement_and_expires_with_pose_pack_and_slots() {
+    use crate::presentation::equipment::RemoteEquipment;
+    use protocol::{ArmorEquipmentEvent, EquipmentEvent, WorldEvent};
+    let mut stream = remote_player();
+    let armor = |helmet| {
+        WorldEvent::ArmorEquipment(Box::new(ArmorEquipmentEvent {
+            actor_runtime_id: 2,
+            helmet,
+            chestplate: Default::default(),
+            leggings: Default::default(),
+            boots: Default::default(),
+            body: Default::default(),
+        }))
+    };
+    stream
+        .submit(2, armor(stack("minecraft:iron_helmet")))
+        .unwrap();
+    let mut remote = RemoteEquipment::default();
+    let (mut runtime, pages) = startup_runtime(stock_shaped_pack());
+    let mut body = player_body(&mut runtime);
+    let names = [
+        "root",
+        "body",
+        "head",
+        "rightArm",
+        "leftArm",
+        "rightItem",
+        "leftItem",
+    ]
+    .map(Box::<str>::from);
+    let mut draw = |runtime: &mut EquipmentRuntime,
+                    stream: &chunk_pipeline::WorldStream,
+                    body: &render_model::ActorRigSubmission,
+                    alpha| {
+        remote.begin_frame(Some(stream));
+        runtime.begin_frame();
+        let (input, cache) = remote.resolve_for_draw(stream, 2);
+        let owner = stream.authority().actor(2).unwrap();
+        let rig = owner_rig(owner, &names, 3);
+        let animation = EquipmentAnimation {
+            owner,
+            rig: &rig,
+            frame_alpha: alpha,
+            delta_seconds: 0.001,
+        };
+        let profile = render_api::CombatVisuals::Legacy112;
+        let revision = stream.authority().actor_presentation_revision(2).unwrap();
+        let selected = runtime.remote_layers(cache, body, input, profile, animation, revision);
+        let fresh = runtime.layers_for_profile(body, input, profile, Some(animation));
+        assert!(selected.layers == fresh.layers);
+        let count = selected.layers.len();
+        for layer in selected.layers {
+            layer.submission.material.glint.strength = 0.125;
+        }
+        (cache.hits, count)
+    };
+    assert_eq!(draw(&mut runtime, &stream, &body, 0.1), (0, 1));
+    body.world_from_actor[0][3] = 3.5;
+    body.position_remainder = [0.0001; 3];
+    body.input.identity.movement_revision += 1;
+    body.overlay_rgba8 = 0xff00_00ff;
+    body.light = render_model::pack_actor_light(4, 9);
+    assert_eq!(draw(&mut runtime, &stream, &body, 0.3), (1, 1));
+    body.overlay_rgba8 = 0;
+    assert_eq!(draw(&mut runtime, &stream, &body, 0.5), (2, 1));
+    Arc::make_mut(&mut body.input.current_bones)[HEAD].translation_scale[0] += 0.5;
+    assert_eq!(draw(&mut runtime, &stream, &body, 0.6), (2, 1));
+    assert_eq!(draw(&mut runtime, &stream, &body, 0.7), (3, 1));
+    let (entities, catalog) = pack_catalog(stock_shaped_pack());
+    let (_, locations) = pages.with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
+    runtime.set_pack_layer(Some((entities, Some(catalog), locations)));
+    assert_eq!(draw(&mut runtime, &stream, &body, 0.8), (3, 1));
+    stream
+        .submit(
+            3,
+            WorldEvent::Equipment(EquipmentEvent {
+                actor_runtime_id: 2,
+                stack: stack("minecraft:diamond_sword"),
+                inventory_slot: 0,
+                selected_slot: 0,
+                window_id: 0,
+                handedness: Some(protocol::ActorHandedness::Right),
+            }),
+        )
+        .unwrap();
+    let (hits, equipped) = draw(&mut runtime, &stream, &body, 0.9);
+    assert_eq!(hits, 0);
+    stream.submit(4, armor(Default::default())).unwrap();
+    assert_eq!(draw(&mut runtime, &stream, &body, 1.0), (0, equipped - 1));
+}
+
 /// The fixture helmet authored as stock armour is: a definition only players select, an always
 /// playing offset clip and a texture that gives way to a trim.
 fn stock_shaped_pack() -> Vec<(Box<str>, Vec<u8>)> {

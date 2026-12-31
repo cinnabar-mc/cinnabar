@@ -92,7 +92,9 @@ impl NativePoseCache {
     ) -> Option<actor_animation::RenderVisibility> {
         let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
         let rig = inputs.stream.authority().actor_rig(runtime_id)?;
-        let visibility_only = unposed
+        // A pack still draws its player layers over a camera-space item. One full
+        // sample supplies both its visibility gates and the subsequent pack draw.
+        let visibility_only = (unposed && !rig.render.iter().any(|layer| layer.pack))
             || (inputs.equipment_input.main.is_none()
                 && inputs.equipment_input.off.is_none()
                 && inputs
@@ -176,7 +178,7 @@ impl NativePoseCache {
 
     /// What a pack's own player controllers draw at the captured frame, at the sampled pose;
     /// `None` leaves the built-in arms.
-    pub(super) fn pack_layers(
+    pub(in super::super) fn pack_layers(
         &mut self,
         inputs: &HandInputs<'_>,
     ) -> Option<entity_layers::FirstPersonLayers> {

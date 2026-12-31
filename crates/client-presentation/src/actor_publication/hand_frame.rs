@@ -74,16 +74,19 @@ pub(super) fn prepare(
             );
             // A recipe hit still needs the sampled clocks to agree after interaction admission.
             let same_recipe = ready_keyed.as_ref().is_some_and(|ready| {
-                ready.reusable
-                    && Some(&ready.key) == reuse_key.as_ref()
+                Some(&ready.key) == reuse_key.as_ref()
                     && ready_hand_source
                         .as_ref()
                         .is_some_and(|source| ready.key.matches_presentation(source, presentation))
             });
+            // A provisional model can commit once even when its own clock prevents reuse
+            // next frame. The sample key includes the camera and both local frame clocks.
             if same_recipe
                 && let Some(ready) = &ready_keyed
+                && let Some(source) = ready_hand_source.as_ref()
+                && (ready.reusable || source.draws_models())
                 && (!ready.key.dynamic
-                    || (!ready.key.needs_visibility(stream)
+                    || ((ready.key.samples_owner(source) || !ready.key.needs_visibility(stream))
                         && hand::source_key(stream, consume_ticks, item_animation, partial_tick)
                             == *ready_hand_key))
             {
@@ -124,6 +127,9 @@ pub(super) fn prepare(
                 && !samples_item_scale
                 && !holds_map
                 && let Some(ready) = ready_hand_source.as_ref()
+                && !ready_keyed
+                    .as_ref()
+                    .is_some_and(|selected| !same_recipe && selected.key.samples_owner(ready))
                 && java_hand.native_pose.visibility(&inputs, true) == Some(ready.visibility)
                 && !ready.draws_models()
             {

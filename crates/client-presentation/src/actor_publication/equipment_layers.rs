@@ -24,15 +24,16 @@ pub(super) fn attach(
     let mut wearing_elytra = std::collections::BTreeSet::new();
     crate::presentation::actors::attach_layers(
         batch,
-        equipment,
-        |equipment, body, runtime_skin| {
+        &mut (equipment, remote_equipment),
+        |(equipment, remote_equipment), body, runtime_skin| {
             let runtime_id = body.input.identity.runtime_id;
             let mut local;
-            let input = if runtime_id == poses.local_runtime_id {
+            let (input, assembly) = if runtime_id == poses.local_runtime_id {
                 local = local_equipment(stream, runtime_id, poses.local_equipment);
-                &mut local
+                (&mut local, None)
             } else {
-                remote_equipment.resolve(stream, runtime_id)
+                let (input, assembly) = remote_equipment.resolve_for_draw(stream, runtime_id);
+                (input, Some(assembly))
             };
             if input.is_empty() {
                 return &mut [];
@@ -126,19 +127,30 @@ pub(super) fn attach(
                 light: style.light,
                 ..body.clone()
             });
-            let selected = equipment.layers_for_profile(
-                styled_body.as_ref().unwrap_or(body),
-                input,
-                poses.combat_visuals,
-                animation.as_ref().map(|(owner, rig)| {
-                    crate::presentation::equipment::EquipmentAnimation {
-                        owner,
-                        rig,
-                        frame_alpha: partial_tick,
-                        delta_seconds,
-                    }
-                }),
-            );
+            let body = styled_body.as_ref().unwrap_or(body);
+            let animation = animation.as_ref().map(|(owner, rig)| {
+                crate::presentation::equipment::EquipmentAnimation {
+                    owner,
+                    rig,
+                    frame_alpha: partial_tick,
+                    delta_seconds,
+                }
+            });
+            let selected = if let (Some(assembly), Some(animation)) = (assembly, animation)
+                && emote.is_none()
+                && let Some(revision) = stream.authority().actor_presentation_revision(runtime_id)
+            {
+                equipment.remote_layers(
+                    assembly,
+                    body,
+                    input,
+                    poses.combat_visuals,
+                    animation,
+                    revision,
+                )
+            } else {
+                equipment.layers_for_profile(body, input, poses.combat_visuals, animation)
+            };
             if selected.wearing_elytra {
                 wearing_elytra.insert(runtime_id);
             }

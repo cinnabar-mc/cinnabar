@@ -162,9 +162,9 @@ impl EquipmentRuntime {
         item: &WornItem,
         hand: FirstPersonHand,
         profile: render_api::CombatVisuals,
+        input: actor_animation::AttachableAnimationInput<'_>,
         layer: &mut FirstPersonItem,
     ) -> Option<bool> {
-        let input = Default::default();
         let poses = self.main_poses(
             body,
             item,

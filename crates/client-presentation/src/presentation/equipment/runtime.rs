@@ -19,6 +19,7 @@ use render_model::{
 };
 
 mod alpha;
+pub(super) mod assembled;
 mod attack;
 mod block_items;
 mod body;
@@ -242,14 +243,6 @@ pub struct EquipmentRuntime {
 }
 
 impl EquipmentRuntime {
-    /// Applies the current video preference to the frame's held-item model selection.
-    pub fn set_show_custom_item_models(&mut self, enabled: bool) {
-        if self.show_custom_item_models != enabled {
-            self.show_custom_item_models = enabled;
-            self.worn.frame_reaches.clear();
-        }
-    }
-
     /// Releases poses no recent frame drew.
     pub fn begin_frame(&mut self) {
         self.poses.memo.begin_frame();
@@ -700,7 +693,10 @@ impl EquipmentRuntime {
     /// Records the bones of a skin model registered under `rig`, replacing any earlier model.
     pub fn register_skin_rig(&mut self, rig: EntityRigId, names: Vec<Box<str>>) {
         self.worn.armor_maps.retain(|(body, _), _| *body != rig.0);
-        self.bones.skin.insert(rig, Arc::new(body_bones(names)));
+        let bones = Arc::new(body_bones(names));
+        if self.bones.skin.insert(rig, bones).is_some() {
+            self.poses.resolved.renew_artwork();
+        }
     }
 
     fn body_bones_for(&mut self, rig: EntityRigId) -> Option<(u32, Arc<BodyBones>)> {

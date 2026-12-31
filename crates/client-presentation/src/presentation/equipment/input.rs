@@ -202,6 +202,7 @@ impl RemoteInputKey {
 struct RemoteEntry {
     key: RemoteInputKey,
     input: ActorEquipmentInput,
+    assembly: super::runtime::assembled::Assembly,
     /// The last frame that resolved it.
     frame: u64,
 }
@@ -244,10 +245,23 @@ impl RemoteEquipment {
         stream: &WorldStream,
         runtime_id: u64,
     ) -> &mut ActorEquipmentInput {
+        self.resolve_for_draw(stream, runtime_id).0
+    }
+
+    /// The assembly expires with the replicated stacks, palette, registry and posture.
+    pub(crate) fn resolve_for_draw(
+        &mut self,
+        stream: &WorldStream,
+        runtime_id: u64,
+    ) -> (
+        &mut ActorEquipmentInput,
+        &mut super::runtime::assembled::Assembly,
+    ) {
         let frame = self.frame;
         let resolve = || RemoteEntry {
             key: RemoteInputKey::of(stream, runtime_id),
             input: remote_input(stream, runtime_id),
+            assembly: Default::default(),
             frame,
         };
         let entry = self.entries.entry(runtime_id).or_insert_with(resolve);
@@ -267,7 +281,7 @@ impl RemoteEquipment {
                 *entry = resolve();
             }
         }
-        &mut entry.input
+        (&mut entry.input, &mut entry.assembly)
     }
 }
 

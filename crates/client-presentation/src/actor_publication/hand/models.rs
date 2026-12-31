@@ -35,7 +35,7 @@ impl HandSource {
 
     /// Draws what the pack's controllers draw instead of the built-in arms. An arm posed in its
     /// own camera frame, as the 1.12 and Java hands are, keeps that pose and the bones they show.
-    pub(super) fn apply_pack(&mut self, pack: FirstPersonLayers, empty_handed: bool) {
+    pub(in super::super) fn apply_pack(&mut self, pack: FirstPersonLayers, empty_handed: bool) {
         if self.body_camera.is_some()
             && let Some(arm) = self.body.take()
         {

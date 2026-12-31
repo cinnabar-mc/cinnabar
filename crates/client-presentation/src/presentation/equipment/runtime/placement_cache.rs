@@ -71,6 +71,14 @@ pub(super) struct PlacementCache {
 }
 
 impl PlacementCache {
+    /// A worn root following interpolated owner bones must be placed again at the next fraction.
+    pub(super) fn worn_reads_fraction(&self, id: u64, slot: u8) -> bool {
+        self.entries
+            .get(&(id, true, slot))
+            .and_then(|entry| entry.owner.as_ref())
+            .is_some_and(|owner| owner.alpha.is_some())
+    }
+
     /// Session icons may replace the same identifier and mesh slot in place.
     pub(super) fn forget_sprites(&mut self) {
         for entry in self.layers.values_mut() {
@@ -269,7 +277,7 @@ fn local_equal(a: BoneTransform, b: BoneTransform) -> bool {
 }
 
 /// Compares owner endpoints without requiring stable allocation identities.
-fn render_equal(a: &[RenderBoneTransform], b: &[RenderBoneTransform]) -> bool {
+pub(super) fn render_equal(a: &[RenderBoneTransform], b: &[RenderBoneTransform]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
             let RenderBoneTransform {
@@ -548,6 +556,7 @@ impl PoseCaches {
 /// Item-use clocks observable by a worn definition. Unknown scripts keep all inputs.
 #[derive(Clone, Copy, Default)]
 pub(in crate::presentation::equipment) struct WornClocks {
+    once: bool,
     using: bool,
     elapsed: bool,
     duration: bool,
@@ -555,6 +564,11 @@ pub(in crate::presentation::equipment) struct WornClocks {
 }
 
 impl WornClocks {
+    /// A completed one-shot can disappear, and use durations can include the frame fraction.
+    pub(super) fn holds_between_frames(self) -> bool {
+        !self.once && !self.elapsed
+    }
+
     /// Only plain, single-geometry armor can omit clocks from the evaluator's static key.
     pub(in crate::presentation::equipment) fn inspect(
         assets: &RuntimeEntityAssets,
@@ -596,6 +610,7 @@ impl WornClocks {
                 return None;
             }
             let clip = &assets.animation_clips()[animation.clip as usize];
+            clocks.once |= clip.loop_mode == assets::EntityAnimationLoop::Once;
             if clip.anim_time_update.is_some()
                 || assets
                     .clip_for_geometry(clip.symbol, model.geometry)

@@ -376,14 +376,118 @@ fn a_retained_sword_rechecks_invalid_placements_and_projection() {
     assert!(!check(&source, Some(1.0)));
 }
 
-/// A held item's source samples the native parent pose at the frame fraction and is rebuilt.
+/// Without animation inputs the shield falls back to its icon. A later model selection
+/// still has to sample the native parent, so the fallback cannot stand in for the shield.
 #[test]
-fn authored_shields_are_rebuilt_every_frame() {
+fn shield_icon_fallback_is_not_reused_as_an_authored_draw() {
     let mut frames = Frames::new(Some("minecraft:shield"));
     for millis in [7, 3, 11] {
         frames.frame(millis, None);
     }
     assert_eq!(frames.reuses(), 0);
+}
+
+/// Installs the synthetic player's controller as a server override with independent hand gates.
+fn pack_player(main: Option<&str>, gates: bool) -> Frames {
+    let ((mut stream, equipment, pages, input), entities, _) =
+        native_tests::fixture_with_files(main, false, false, true, false, false, |files| {
+            if gates {
+                let (_, bytes) = files
+                    .iter_mut()
+                    .find(|(path, _)| path.as_ref() == "entity/player.json")
+                    .unwrap();
+                let mut json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+                let description = &mut json["minecraft:client_entity"]["description"];
+                description["hide_held_items"] = "query.mark_variant == 1".into();
+                description["held_item_scale"] = "query.mark_variant == 2 ? 2.0 : 1.0".into();
+                *bytes = serde_json::to_vec(&json).unwrap();
+            }
+        });
+    let ids = (0..entities.rig_geometries().len() as u32).collect();
+    stream.set_pack_entities(Some((Arc::clone(&entities), ids)));
+    let mut feed = native_tests::player_feed();
+    feed.first_person = true;
+    feed.main_hand = main.map(Arc::from);
+    stream.sync_local_player_pose(&feed);
+    stream.prepare_actor_appearance_fixture();
+    stream.advance_actor_interpolation_frame(6);
+    assert!(
+        stream
+            .authority()
+            .actor_rig(1)
+            .unwrap()
+            .render
+            .iter()
+            .any(|layer| layer.pack)
+    );
+    Frames::with_fixture(((stream, equipment, pages, input), entities))
+}
+
+/// A player controller may draw a skin with the weapon. Its bare arm remains controller-owned.
+#[test]
+fn pack_player_reuses_the_sword_and_admission_but_not_the_bare_arm() {
+    for java in [false, true] {
+        for main in [Some("minecraft:diamond_sword"), None] {
+            let mut frames = pack_player(main, false);
+            let mut user = ui::UserSettings::default();
+            user.gameplay.default_perspective = semantic_input::PerspectiveMode::FirstPerson;
+            user.video.java_animations = java;
+            frames
+                .world
+                .resource_mut::<crate::camera::CameraSettingsAuthority>()
+                .replace(2, &user)
+                .unwrap();
+            frames.frame(7, None);
+            frames.frame(3, None);
+            if main.is_some() {
+                assert!(frames.drawn());
+                assert_eq!((frames.reuses(), frames.hits()), (1, 1), "java={java}");
+            } else {
+                assert_eq!(frames.reuses(), 0);
+            }
+        }
+    }
+}
+
+/// A retained sword follows a sampled scale change and disappears immediately at the hide gate.
+#[test]
+fn pack_player_resamples_held_scale_and_visibility() {
+    let mut frames = pack_player(Some("minecraft:diamond_sword"), true);
+    let mut sample = |variant| {
+        mark(&mut frames, variant);
+        frames.ready(50, None);
+        let state = frames.world.resource::<super::super::ActorFrameState>();
+        let source = state.hand_source.as_ref().unwrap();
+        let scale = source.items[0].as_ref().map(|(item, _)| {
+            item.presentation.submission.input.current_bones[0].translation_scale[3]
+        });
+        assert_eq!(source.visibility.hides_held_items(), variant == 1);
+        frames.finish(None);
+        scale
+    };
+    let regular = sample(0).unwrap();
+    assert_eq!(sample(2), Some(regular * 2.0));
+    assert_eq!(sample(1), None);
+    assert_eq!(sample(0), Some(regular));
+}
+
+/// A stationary parent can keep a rigid shield, while a running clip advances on each draw.
+#[test]
+fn authored_shield_reuse_requires_a_stateless_model() {
+    for clock in [false, true] {
+        let mut frames = Frames::with_fixture(fixture_with_clock(Some("minecraft:shield"), clock));
+        frames.hand_use.1 = Some(actor_animation::AttachableAnimationInput {
+            first_person: true,
+            is_local_player: true,
+            ..Default::default()
+        });
+        for millis in [7, 3, 5] {
+            frames.frame(millis, None);
+            assert!(frames.drawn());
+        }
+        assert_eq!(frames.reuses() > 0, !clock);
+        assert!(frames.hits() > 0);
+    }
 }
 
 /// An empty hand whose render controller is drawn only past a camera pitch threshold hides on

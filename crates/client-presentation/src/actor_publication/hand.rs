@@ -288,8 +288,16 @@ pub(super) struct HandSource {
 }
 
 impl HandSource {
+    /// Actor-pass models and intentional suppression need no near-camera geometry.
+    pub(super) fn ready_without_builder(&self) -> bool {
+        self.draws_models()
+            || self.hides_empty_hand
+            || self.visibility.hides_body()
+            || self.visibility.hides_held_items()
+    }
+
     /// Applies the owner's render policy to every held representation, including map paper.
-    fn apply_visibility(&mut self, visibility: actor_animation::RenderVisibility) {
+    pub(super) fn apply_visibility(&mut self, visibility: actor_animation::RenderVisibility) {
         self.visibility = visibility;
         if visibility.hides_body() {
             self.body = None;
@@ -378,10 +386,7 @@ pub(super) fn is_ready(
         return false;
     };
     HandRigScene::accepts_skin_and_fov(skin, fov)
-        && (source.draws_models()
-            || source.hides_empty_hand
-            || source.visibility.hides_body()
-            || source.visibility.hides_held_items()
+        && (source.ready_without_builder()
             || source
                 .all_submissions()
                 .any(|draw| builder.can_draw_submission(&draw)))
@@ -421,7 +426,7 @@ impl HandInputs<'_> {
 
 /// Whether the camera alone places everything this hand shows, so no sampled bone reaches a draw.
 /// An ordinary main item also hides the arms, unless it turns out to have no artwork.
-fn draws_in_camera_space(
+pub(super) fn draws_in_camera_space(
     rig: &actor_animation::ActorRigSnapshot<'_>,
     input: &ActorEquipmentInput,
     equipment: &EquipmentRuntime,
