@@ -561,8 +561,16 @@ id = "movement-touch-press-stream"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/input/src/touch_controls.rs"]
-summary = "A control pressed twice in one frame presses once, and a control passed between fingers stays held instead of releasing."
+summary = "A control pressed twice in one frame presses once, and any control but Attack and Use stays held when it passes between fingers."
 closes_when = "Touch has an ordered event stream like desktop."
+
+[[gap]]
+id = "movement-touch-slide-on"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/touch_controls.rs"]
+summary = "A finger that starts outside Attack or Use and slides onto it does not press it."
+closes_when = "Such a finger presses the button once nothing else holds it."
 
 [[gap]]
 id = "movement-touch-eating"
