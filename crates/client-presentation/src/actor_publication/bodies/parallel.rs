@@ -2,10 +2,9 @@
 use super::*;
 
 /// One admitted remote body, held so the queue publishes in admission order.
-pub(super) struct RemoteBody<'a> {
+pub(super) struct RemoteBody {
     pub presentation: ActorRigPresentation,
-    pub rig: actor_animation::ActorRigSnapshot<'a>,
-    pub actor: &'a client_world::ActorSnapshot,
+    pub index: usize,
     /// Whether equipment alone keeps the body in view, for one awaiting its sample. Absent once
     /// the body was posed and admitted, and only waits for nearer ones to register their models.
     pub unsampled: Option<bool>,
@@ -24,7 +23,8 @@ thread_local! {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn publish(
     (stream, stacks, paced, artwork): (&WorldStream, &mut RemoteEquipment, bool, [u8; 32]),
-    pending: &mut Vec<RemoteBody<'_>>,
+    pending: &mut Vec<RemoteBody>,
+    rigs: &[AdmittedRig<'_>],
     alpha: f32,
     samples: &[actor_animation::PacedSample],
     frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
@@ -52,11 +52,11 @@ pub(super) fn publish(
     drop(sampling);
     for RemoteBody {
         mut presentation,
-        rig,
-        actor,
+        index,
         unsampled,
     } in pending.drain(..)
     {
+        let (actor, ref rig) = rigs[index];
         let id = rig.actor.runtime_id;
         if let Some(equipment_in_view) = unsampled {
             let skin = if matches!(actor.kind, protocol::ActorKind::Player { .. }) {
@@ -64,15 +64,12 @@ pub(super) fn publish(
             } else {
                 None
             };
-            let admission_rig = emote_geometry::skin_layer_snapshot(
-                rig,
-                None,
-                None,
-                skin.as_ref().map(AsRef::as_ref),
-            );
+            let admission_rig = skin.as_ref().map(|layers| {
+                emote_geometry::skin_layer_snapshot(*rig, None, None, Some(layers.as_ref()))
+            });
             if !crate::presentation::actors::admit_frame_bounds(
                 &mut presentation,
-                &admission_rig,
+                admission_rig.as_ref().unwrap_or(rig),
                 actor,
                 cull_view,
                 Some(frame),
@@ -84,9 +81,10 @@ pub(super) fn publish(
                 remote_skin_layers.insert(id, skin);
             }
         }
+        let emote_rig = emotes.get(&id).map(|pose| pose.snapshot(*rig));
         preparation::register_player_skin(
             &mut presentation,
-            &emotes.get(&id).map_or(rig, |pose| pose.snapshot(rig)),
+            emote_rig.as_ref().unwrap_or(rig),
             skin_rigs,
             equipment.as_deref_mut(),
             new_geometries,

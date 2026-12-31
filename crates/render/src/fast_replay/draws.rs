@@ -64,6 +64,7 @@ pub(crate) struct Capture<'a> {
     offset: u32,
     device: &'a wgpu::Device,
     old: Option<&'a Draws>,
+    pub(super) opaque_rejected: bool,
     pub(super) early: Option<usize>,
     pub(super) target: Option<TransparentPassTarget>,
 }
@@ -82,6 +83,7 @@ impl<'a> Capture<'a> {
             offset: world.get::<ViewUniformOffset>(entity)?.offset,
             device: world.get_resource::<RenderDevice>()?.wgpu_device(),
             old,
+            opaque_rejected: false,
             early: None,
             target: None,
         })
@@ -145,6 +147,7 @@ impl<'a> Capture<'a> {
         early: usize,
         functions: &DrawFunctionsInternal<Opaque3d>,
     ) -> Option<()> {
+        self.opaque_rejected = true;
         if item != self.entity {
             return None;
         }
@@ -158,7 +161,9 @@ impl<'a> Capture<'a> {
         } else {
             let blocks = self.world.get_resource::<BlockEntityGpu>()?;
             blocks.capture(self, key.draw_function, functions, pipeline)
-        }
+        }?;
+        self.opaque_rejected = false;
+        Some(())
     }
 
     /// Classify with the tracked pass and keep the sorted phase's exact iteration order.
@@ -175,12 +180,17 @@ impl<'a> Capture<'a> {
                 return None;
             }
             let id = Some(item.draw_function);
-            let pipeline = self.cache.get_render_pipeline(item.pipeline)?;
             self.target = Some(if modes.encoded(item.draw_function) {
                 TransparentPassTarget::EncodedSrgb
             } else {
                 TransparentPassTarget::LinearColor
             });
+            // Mixed terrain can use a ready batch pipeline while the ordinary one compiles.
+            if item.indexed {
+                crate::chunk::pipeline::replay::transparent(self, item, &functions)?;
+                continue;
+            }
+            let pipeline = self.cache.get_render_pipeline(item.pipeline)?;
             if id == names {
                 let gpu = world.get_resource::<nametag_render::NametagGpu>()?;
                 let (group, vertices, instances) = gpu.replay(item.batch_range.start)?;
@@ -198,7 +208,8 @@ impl<'a> Capture<'a> {
             {
                 self.push(pipeline, &[group, self.light?], 0..6, range);
             } else {
-                crate::chunk::pipeline::replay::transparent(self, item, &functions)?;
+                let blocks = world.get_resource::<BlockEntityGpu>()?;
+                blocks.capture_transparent(self, item.draw_function, &functions, pipeline)?;
             }
         }
         Some(())

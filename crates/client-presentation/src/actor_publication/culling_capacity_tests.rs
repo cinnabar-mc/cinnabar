@@ -10,7 +10,7 @@ use render_model::{ActorArtworkPages, ActorRigFrameBuilder, ActorRigRoute};
 use std::sync::Arc;
 
 /// Original narrow and wide models share one frame-conditional controller.
-fn catalog(
+pub(super) fn catalog(
     layer_condition: Option<&str>,
     wide_bounds: bool,
     choice: &str,

@@ -380,3 +380,75 @@ fn direct_replay_rejects_cull_view_changes_before_patching() {
     assert!(patched_camera(lens, &input, captured).is_none());
     assert!(patched_camera(lens, &input, None).is_some());
 }
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn shadow_replay_retains_opaque_depth_and_writes_only_stencil() {
+    use native::record::{opaque_ops, stencil_usage};
+    use wgpu::{TextureUses, hal::AttachmentOps as Ops};
+    for (shadow, transparent) in [(true, false), (true, true), (false, true)] {
+        assert_eq!(
+            opaque_ops(shadow, transparent),
+            Ops::LOAD_CLEAR | Ops::STORE
+        );
+    }
+    assert_eq!(
+        opaque_ops(false, false),
+        Ops::LOAD_CLEAR | Ops::STORE_DISCARD
+    );
+    assert_eq!(
+        stencil_usage(),
+        TextureUses::DEPTH_READ | TextureUses::STENCIL_WRITE
+    );
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn replay_expands_selection_edges_and_clips_overlay_runs() {
+    use crate::block_entity::BlockEntityGpu;
+    use render_model::block_entity::draw_ranges::DrawRun;
+    let runs = [
+        DrawRun {
+            vertices: 0..12,
+            low: [0.0; 3],
+            high: [0.5; 3],
+        },
+        DrawRun {
+            vertices: 12..18,
+            low: [2.0; 3],
+            high: [3.0; 3],
+        },
+    ];
+    let mut ranges = Vec::new();
+    for (outline, keep) in [(true, 0..4), (false, 0..18), (false, 0..6), (false, 6..18)] {
+        BlockEntityGpu::replay_ranges(&runs, Mat4::IDENTITY, outline, keep, |range| {
+            ranges.push(range)
+        });
+    }
+    assert_eq!(
+        ranges,
+        [
+            0..2 * render_model::BLOCK_SELECTION_VERTICES_PER_EDGE,
+            0..12,
+            0..6,
+            6..12
+        ]
+    );
+}
+
+#[test]
+fn replay_shadow_capture_clips_to_the_attachment_and_rejects_hidden_views() {
+    use crate::entity_shadow_render::shadow_rect;
+    let mut world = World::new();
+    let bounds = [30, 20, 90, 70];
+    assert_eq!(
+        shadow_rect(&world, bounds, [64, 48]),
+        Some(render_model::UiScissor::new(30, 20, 34, 28))
+    );
+    assert_eq!(shadow_rect(&world, bounds, [30, 48]), None);
+    world.init_resource::<render_scene::PanoramaScene>();
+    world
+        .resource_mut::<render_scene::PanoramaScene>()
+        .set_game_visible(false);
+    assert_eq!(shadow_rect(&world, bounds, [64, 48]), None);
+}

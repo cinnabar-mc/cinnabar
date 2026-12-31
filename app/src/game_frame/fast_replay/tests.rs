@@ -95,6 +95,85 @@ fn replay(world: &mut World, now: Instant, ready: bool) -> bool {
 }
 
 #[test]
+fn idle_gamepad_allows_desktop_replay() {
+    let now = Instant::now();
+    let mut app = fixture(now);
+    let world = app.world_mut();
+    let mut pad = Gamepad::default();
+    pad.analog_mut().set(
+        GamepadAxis::LeftStickX,
+        semantic_input::DEFAULT_GAMEPAD_DEADZONE,
+    );
+    world.spawn(pad);
+    remember_full_frame(world);
+    assert!(replay(world, now + Duration::from_millis(1), true));
+}
+
+#[test]
+fn held_controls_on_a_second_gamepad_keep_main_awake() {
+    let now = Instant::now();
+    let mut app = fixture(now);
+    let world = app.world_mut();
+    world.spawn(Gamepad::default());
+    let mut button = Gamepad::default();
+    button.digital_mut().press(GamepadButton::South);
+    let mut stick = Gamepad::default();
+    let component = semantic_input::DEFAULT_GAMEPAD_DEADZONE * 0.8;
+    stick.analog_mut().set(GamepadAxis::RightStickX, component);
+    stick.analog_mut().set(GamepadAxis::RightStickY, component);
+    let mut trigger = Gamepad::default();
+    trigger.analog_mut().set(GamepadButton::LeftTrigger2, 0.1);
+    for pad in [button, stick, trigger] {
+        let entity = world.spawn(pad).id();
+        remember_full_frame(world);
+        assert!(!replay(world, now + Duration::from_millis(1), true));
+        world.despawn(entity);
+    }
+}
+
+#[test]
+fn fresh_gamepad_events_wake_main_and_remain_available() {
+    use bevy::input::gamepad::{
+        GamepadAxisChangedEvent, GamepadButtonChangedEvent, GamepadConnection,
+        GamepadConnectionEvent, GamepadEvent,
+    };
+
+    let now = Instant::now();
+    let mut app = fixture(now);
+    app.add_message::<GamepadEvent>();
+    let world = app.world_mut();
+    let pad = world.spawn(Gamepad::default()).id();
+    remember_full_frame(world);
+    assert!(replay(world, now + Duration::from_millis(1), true));
+    for event in [
+        GamepadEvent::Axis(GamepadAxisChangedEvent::new(
+            pad,
+            GamepadAxis::LeftStickX,
+            0.5,
+        )),
+        GamepadEvent::Button(GamepadButtonChangedEvent::new(
+            pad,
+            GamepadButton::South,
+            ButtonState::Pressed,
+            1.0,
+        )),
+        GamepadEvent::Connection(GamepadConnectionEvent::new(
+            pad,
+            GamepadConnection::Disconnected,
+        )),
+    ] {
+        let mut reader = world
+            .resource::<Messages<GamepadEvent>>()
+            .get_cursor_current();
+        world.write_message(event.clone());
+        assert!(!replay(world, now + Duration::from_millis(2), true));
+        let messages = world.resource::<Messages<GamepadEvent>>();
+        assert!(reader.read(messages).eq([&event]));
+        remember_full_frame(world);
+    }
+}
+
+#[test]
 fn gameplay_capture_admits_locked_cursor_positions_but_release_blocks_replay() {
     let start = Instant::now();
     let mut app = fixture(start);

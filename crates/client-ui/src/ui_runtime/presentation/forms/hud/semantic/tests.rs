@@ -693,6 +693,35 @@ fn chat_expiry_wakes_only_on_the_first_absent_millisecond() {
 }
 
 #[test]
+fn rolling_chat_resolves_only_new_rows_and_keeps_survivors_on_expiry() {
+    let mut fixture = Fixture::default();
+    let mut cache = SemanticHud::default();
+    for line in 0..MAX_CHAT_LINES {
+        fixture.chat(&format!("Line {line}"), if line == 1 { 0 } else { 500 });
+    }
+    fixture.check(&mut cache);
+    assert_eq!(cache.chat_resolutions, MAX_CHAT_LINES);
+    let survivor = cache.model.chat[2].text.as_ptr();
+    fixture.chat("Newest", 500);
+    assert!(fixture.check(&mut cache).chat);
+    assert_eq!(cache.chat_resolutions, MAX_CHAT_LINES + 1);
+    assert_eq!(cache.model.chat[1].text.as_ptr(), survivor);
+
+    fixture.now = ((fixture.settings.chat_lifetime() + 1.0) * 1_000.0) as u64 + 1;
+    assert!(fixture.check(&mut cache).chat);
+    assert_eq!(cache.model.chat.len(), MAX_CHAT_LINES - 1);
+    assert_eq!(cache.model.chat[0].text.as_ptr(), survivor);
+    assert_eq!(cache.chat_resolutions, MAX_CHAT_LINES + 1);
+
+    fixture.now = 500;
+    assert!(fixture.check(&mut cache).chat);
+    assert_eq!(cache.model.chat[1].text.as_ptr(), survivor);
+    assert_eq!(cache.chat_resolutions, MAX_CHAT_LINES + 2);
+    assert!(!fixture.check(&mut cache).chat);
+    assert_eq!(cache.chat_resolutions, MAX_CHAT_LINES + 2);
+}
+
+#[test]
 fn chat_membership_tracks_future_timestamps_settings_and_both_clock_directions() {
     let mut fixture = Fixture::default();
     fixture.chat("Past", 0);

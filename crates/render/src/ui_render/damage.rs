@@ -264,7 +264,7 @@ impl UiTiles {
         self.tile_spans(extent, false)
     }
 
-    /// A dense HUD can blend the complete transparent-cleared raster directly.
+    /// Dense HUDs use full-width spans only on rows with possible coverage.
     pub(super) fn direct_spans(&self, extent: [u32; 2]) -> Option<Vec<[u8; 4]>> {
         self.tile_spans(extent, true)
     }
@@ -277,7 +277,13 @@ impl UiTiles {
         }
         let occupied = self.0.iter().map(|row| row.count_ones()).sum::<u32>();
         if occupied * 100 > cols * rows * 35 {
-            return dense.then(|| (0..rows).map(|y| [0, cols as u8, y as u8, 0]).collect());
+            let mask = u64::MAX >> (Self::SIDE - cols);
+            return dense.then(|| {
+                (0..rows)
+                    .filter(|&y| u64::from_le(self.0[y as usize]) & mask != 0)
+                    .map(|y| [0, cols as u8, y as u8, 0])
+                    .collect()
+            });
         }
         let mut spans = Vec::with_capacity(occupied as usize);
         for (y, row) in self.0[..rows as usize].iter().enumerate() {
@@ -911,3 +917,15 @@ mod tests;
 #[cfg(test)]
 #[path = "damage/raster_tests.rs"]
 mod raster_tests;
+
+#[test]
+fn dense_hud_skips_empty_rows_and_preserves_the_last_partial_row() {
+    let mut tiles = UiTiles::EMPTY;
+    tiles.mark(UiScissor::new(0, 0, 640, 64));
+    tiles.mark(UiScissor::new(639, 128, 1, 1));
+    assert_eq!(tiles.sparse_spans([640, 129]), None);
+    assert_eq!(
+        tiles.direct_spans([640, 129]).unwrap(),
+        [[0, 10, 0, 0], [0, 10, 2, 0]]
+    );
+}

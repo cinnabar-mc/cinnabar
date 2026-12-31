@@ -144,13 +144,34 @@ fn refresh_pick(world: &mut World, dt: Duration) {
         .expect("gameplay pick resources were available on the retained frame");
 }
 
-/// A connected controller can produce edges only when its polling system runs.
+/// Gilrs polls in PreUpdate. Keep polling at full rate while a control remains active.
+fn gamepad_active(pad: &Gamepad) -> bool {
+    use bevy::input::gamepad::GamepadInput;
+    use semantic_input::DEFAULT_GAMEPAD_DEADZONE;
+
+    pad.get_pressed().next().is_some()
+        || pad.left_stick().length() > DEFAULT_GAMEPAD_DEADZONE
+        || pad.right_stick().length() > DEFAULT_GAMEPAD_DEADZONE
+        || pad.get_analog_axes().any(|&input| match input {
+            GamepadInput::Button(GamepadButton::LeftTrigger2 | GamepadButton::RightTrigger2) => {
+                pad.get(input).is_some_and(|value| value > 0.0)
+            }
+            GamepadInput::Axis(
+                GamepadAxis::LeftZ | GamepadAxis::RightZ | GamepadAxis::Other(_),
+            ) => pad
+                .get(input)
+                .is_some_and(|value| value.abs() > DEFAULT_GAMEPAD_DEADZONE),
+            _ => false,
+        })
+}
+
+/// Retain the desktop camera only when connected controllers are idle.
 fn desktop_camera(
     windows: Query<Entity, With<PrimaryWindow>>,
     cameras: Query<Entity, (With<FlyCamera>, With<Camera3d>)>,
-    gamepads: Query<(), With<Gamepad>>,
+    gamepads: Query<&Gamepad>,
 ) -> Option<(Entity, Entity)> {
-    if !gamepads.is_empty() {
+    if gamepads.iter().any(gamepad_active) {
         return None;
     }
     Some((windows.single().ok()?, cameras.single().ok()?))

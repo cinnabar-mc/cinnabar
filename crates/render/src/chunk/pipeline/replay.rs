@@ -65,10 +65,11 @@ pub(crate) fn terrain(
     let functions = world.get_resource::<DrawFunctions<Opaque3d>>()?.read();
     let solid = functions.get_id::<solid::DrawSolidChunkIndirectCommands>();
     let cutout = functions.get_id::<DrawChunkIndirectCommands>();
+    let model = functions.get_id::<DrawModelIndirectCommands>();
+    let liquid = functions.get_id::<DrawDepthLiquidIndirectCommands>();
     let cache = world.get_resource::<PipelineCache>()?;
 
     for ((key, _), items) in &phase.non_mesh_items {
-        let pipeline = cache.get_render_pipeline(key.pipeline)?;
         for entity in items.entities.values() {
             let batch = if Some(key.draw_function) == solid {
                 &world
@@ -79,6 +80,16 @@ pub(crate) fn terrain(
             } else if Some(key.draw_function) == cutout {
                 world
                     .get_resource::<ChunkIndirectBatches>()?
+                    .0
+                    .get(entity)?
+            } else if Some(key.draw_function) == model {
+                world
+                    .get_resource::<ChunkModelIndirectBatches>()?
+                    .0
+                    .get(entity)?
+            } else if Some(key.draw_function) == liquid {
+                world
+                    .get_resource::<ChunkDepthLiquidIndirectBatches>()?
                     .0
                     .get(entity)?
             } else {
@@ -94,12 +105,12 @@ pub(crate) fn terrain(
                     terrain = Some(bindings(world, phase.non_mesh_items.len())?);
                 }
                 terrain.as_mut()?.draws.push(Draw {
-                    pipeline: (**pipeline).clone(),
+                    pipeline: (**cache.get_render_pipeline(key.pipeline)?).clone(),
                     offset: batch.indirect_offset,
                     count: batch.command_count,
                     count_offset: None,
                     late: false,
-                    model: false,
+                    model: Some(key.draw_function) == model,
                 });
             }
         }
@@ -119,6 +130,12 @@ pub(crate) fn transparent(
     }
     let arena = world.get_resource::<ChunkGpuArena>()?;
     let id = Some(item.draw_function);
+    use crate::chunk::transparent::mixed::{DrawMixedTerrainCommands, MixedTerrainRuntime};
+    if id == functions.get_id::<DrawMixedTerrainCommands>() {
+        return world
+            .get_resource::<MixedTerrainRuntime>()?
+            .capture(out, item, arena);
+    }
     let allocation = || world.get::<GpuChunkAllocation>(item.entity());
     let slots = arena.transparent_slot_refs;
     let args = if id == functions.get_id::<DrawTransparentModelCommands>() {

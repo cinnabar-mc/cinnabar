@@ -164,6 +164,10 @@ pub(crate) fn reads_depth(world: &World, view: Entity) -> bool {
 
 mod gpu;
 mod node;
+#[cfg(test)]
+pub(crate) use node::shadow_rect;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+pub(crate) use node::{ReplayShadow, replay};
 mod view;
 use gpu::*;
 use view::*;

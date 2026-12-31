@@ -6,6 +6,21 @@ use wgpu::{
     hal::{self, AttachmentOps, CommandEncoder as _, StateTransition},
 };
 
+/// The Stencil8 attachment has a read-only absent depth channel in wgpu-core.
+pub(in crate::fast_replay) fn stencil_usage() -> TextureUses {
+    TextureUses::DEPTH_READ | TextureUses::STENCIL_WRITE
+}
+
+/// Opaque depth must survive until the last sampled or attached reader.
+pub(in crate::fast_replay) fn opaque_ops(shadow: bool, transparent: bool) -> AttachmentOps {
+    AttachmentOps::LOAD_CLEAR
+        | if shadow || transparent {
+            AttachmentOps::STORE
+        } else {
+            AttachmentOps::STORE_DISCARD
+        }
+}
+
 /// Record opaque terrain and sky on one acquired image, restoring shared resource states.
 pub(super) fn record_raw<A: hal::Api>(
     device: &wgpu::Device,
@@ -110,7 +125,10 @@ fn encode<A: hal::Api>(
         // or destroy the image during this exclusive system. Keep the strong view handle
         // throughout. Depth passes reacquire the destruction lock through the depth view.
         macro_rules! begin {
-            ($color:expr, $depth:expr, $ops:expr, $depth_ops:expr) => {{
+            ($color:expr, $depth:expr, $ops:expr, $depth_ops:expr) => {
+                begin!($color, $depth, $ops, $depth_ops, false)
+            };
+            ($color:expr, $depth:expr, $ops:expr, $depth_ops:expr, $stencil:expr) => {{
                 if $ops == AttachmentOps::LOAD {
                     barrier!(
                         color.texture(),
@@ -146,12 +164,20 @@ fn encode<A: hal::Api>(
                             hal::DepthStencilAttachment {
                                 target: hal::Attachment {
                                     view,
-                                    usage: TextureUses::DEPTH_WRITE,
+                                    usage: if $stencil {
+                                        stencil_usage()
+                                    } else {
+                                        TextureUses::DEPTH_WRITE
+                                    },
                                 },
                                 depth_ops: $depth_ops,
-                                stencil_ops: AttachmentOps::LOAD | AttachmentOps::STORE,
-                                depth_read_only: false,
-                                stencil_read_only: true,
+                                stencil_ops: if $stencil {
+                                    AttachmentOps::LOAD_CLEAR | AttachmentOps::STORE_DISCARD
+                                } else {
+                                    AttachmentOps::LOAD | AttachmentOps::STORE
+                                },
+                                depth_read_only: $stencil,
+                                stencil_read_only: !$stencil,
                                 clear_value: (0.0, 0),
                             }
                         }),
@@ -250,7 +276,7 @@ fn encode<A: hal::Api>(
         let transparent = &sky.draws.transparent;
         let clear = AttachmentOps::LOAD_CLEAR | AttachmentOps::STORE_DISCARD;
         let store = |last| [AttachmentOps::STORE, AttachmentOps::STORE_DISCARD][usize::from(last)];
-        let ops = AttachmentOps::LOAD_CLEAR | store(transparent.is_empty());
+        let ops = opaque_ops(sky.shadow.is_some(), !transparent.is_empty());
         begin!(color, Some(&sky.depth), AttachmentOps::LOAD_CLEAR, ops);
         let mut opaque = sky.draws.opaque.iter().peekable();
         // Preserve the tracked order. The late phase only consumes already compacted arguments.
@@ -318,6 +344,46 @@ fn encode<A: hal::Api>(
         encode!(raw, {
             raw.end_render_pass();
         });
+        if let Some(shadow) = &sky.shadow {
+            barrier!(
+                sky.depth.texture(),
+                TextureUses::DEPTH_WRITE,
+                TextureUses::RESOURCE
+            );
+            barrier!(shadow.stencil.texture(), stencil_usage(), stencil_usage());
+            begin!(
+                encoded,
+                Some(&shadow.stencil),
+                AttachmentOps::LOAD,
+                AttachmentOps::LOAD | AttachmentOps::STORE,
+                true
+            );
+            bind!(
+                shadow.pipeline,
+                shadow.layout,
+                shadow.bind_group,
+                &[shadow.offset]
+            );
+            vertex!(shadow.mesh, 0, 0);
+            index!(shadow.indices, 0, wgpu::IndexFormat::Uint16);
+            let clip = shadow.scissor;
+            encode!(raw, {
+                raw.set_scissor_rect(&hal::Rect {
+                    x: clip.x,
+                    y: clip.y,
+                    w: clip.width,
+                    h: clip.height,
+                });
+                raw.set_stencil_reference(1);
+                raw.draw_indexed(0, shadow.index_count, 0, 0, shadow.instances);
+                raw.end_render_pass();
+            });
+            barrier!(
+                sky.depth.texture(),
+                TextureUses::RESOURCE,
+                TextureUses::DEPTH_WRITE
+            );
+        }
         use crate::chunk::transparent::gamma_pass::contiguous_ranges;
         for (range, target) in contiguous_ranges(transparent.iter(), |d| d.0) {
             let output = match target {
@@ -325,7 +391,9 @@ fn encode<A: hal::Api>(
                 TransparentPassTarget::EncodedSrgb => encoded,
             };
             let depth = TextureUses::DEPTH_WRITE;
-            barrier!(sky.depth.texture(), depth, depth);
+            if range.start != 0 || sky.shadow.is_none() {
+                barrier!(sky.depth.texture(), depth, depth);
+            }
             let ops = AttachmentOps::LOAD | store(range.end == transparent.len());
             begin!(output, Some(&sky.depth), AttachmentOps::LOAD, ops);
             for (_, draw) in &transparent[range] {

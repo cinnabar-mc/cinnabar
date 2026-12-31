@@ -41,22 +41,83 @@ impl BlockEntityGpu {
         f: &bevy::render::render_phase::DrawFunctionsInternal<Opaque3d>,
         pipeline: &RenderPipeline,
     ) -> Option<()> {
-        use render_model::block_entity::draw_ranges::visible_ranges;
         let lists = [
             (f.get_id::<DrawSolidCommands>(), &self.solid),
             (f.get_id::<DrawDecalCommands>(), &self.decal),
             (f.get_id::<DrawPortalCommands>(), &self.portal),
         ];
         let (_, list) = lists.into_iter().find(|(draw, _)| *draw == Some(id))?;
+        Self::capture_list(out, pipeline, list, false, 0..list.count)
+    }
+
+    /// Selection edges expand in the vertex shader. Damage and highlight share storage.
+    pub(crate) fn capture_transparent(
+        &self,
+        out: &mut crate::fast_replay::draws::Capture,
+        id: DrawFunctionId,
+        f: &bevy::render::render_phase::DrawFunctionsInternal<Transparent3d>,
+        pipeline: &RenderPipeline,
+    ) -> Option<()> {
+        let id = Some(id);
+        let outline = id == f.get_id::<DrawOutlineCommands>();
+        let highlight = id == f.get_id::<DrawHighlightCommands>();
+        let crack = highlight || id == f.get_id::<DrawCrackCommands>();
+        let list = if outline {
+            &self.outline
+        } else if id == f.get_id::<DrawOverlayCommands>() {
+            &self.overlay
+        } else if id == f.get_id::<DrawAdditiveCommands>() {
+            &self.additive
+        } else if crack {
+            &self.crack
+        } else {
+            return None;
+        };
+        let keep = if crack {
+            crack_vertices(list.count, self.frame_crack_count, highlight)
+        } else {
+            0..list.count
+        };
+        Self::capture_list(out, pipeline, list, outline, keep)
+    }
+
+    /// Use the same fallback matrix as DrawList when extraction omitted the combined matrix.
+    fn capture_list(
+        out: &mut crate::fast_replay::draws::Capture,
+        pipeline: &RenderPipeline,
+        list: &VertexList,
+        outline: bool,
+        keep: Range<u32>,
+    ) -> Option<()> {
         let view = out.world.get::<ExtractedView>(out.entity)?;
         let groups: [&wgpu::BindGroup; 2] = [list.bind_group.as_ref()?, out.light?];
-        for mut range in visible_ranges(&list.runs, view.clip_from_world?) {
-            range.end = range.end.min(list.count);
+        let matrix = view
+            .clip_from_world
+            .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
+        Self::replay_ranges(&list.runs, matrix, outline, keep, |range| {
+            out.push(pipeline, &groups, range, 0..1);
+        });
+        Some(())
+    }
+
+    /// Preserve shader-expanded outlines and clip visible runs to the selected sublist.
+    pub(crate) fn replay_ranges(
+        runs: &[render_model::block_entity::draw_ranges::DrawRun],
+        matrix: bevy::math::Mat4,
+        outline: bool,
+        keep: Range<u32>,
+        mut emit: impl FnMut(Range<u32>),
+    ) {
+        if outline {
+            emit(0..keep.end / 2 * BLOCK_SELECTION_VERTICES_PER_EDGE);
+            return;
+        }
+        for range in render_model::block_entity::draw_ranges::visible_ranges(runs, matrix) {
+            let range = range.start.max(keep.start)..range.end.min(keep.end);
             if !range.is_empty() {
-                out.push(pipeline, &groups, range, 0..1);
+                emit(range);
             }
         }
-        Some(())
     }
 }
 

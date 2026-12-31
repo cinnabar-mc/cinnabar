@@ -45,6 +45,8 @@ pub(in crate::ui_runtime::presentation) struct SemanticHud {
     // Keep the language tables alive so their addresses cannot be reused under this key.
     _translator: Translator,
     chat_rows: Vec<u64>,
+    #[cfg(test)]
+    chat_resolutions: usize,
     chat_options: Option<(f64, char, char, bool)>,
     sidebar_key: Option<(u64, u64, bool)>,
     pub(super) bosses: Vec<BossBarView>,
@@ -449,8 +451,7 @@ impl SemanticHud {
             &mut self.model.chat_local_player,
             Arc::clone(&runtime.session.local_player_display_name),
         );
-        // Check row identity and advance future timestamps in the same pass. A mismatch
-        // replaces the entire list, including any clocks already advanced in its prefix.
+        // Check row identity and advance future timestamps in the same pass.
         let mut retained = self.chat_rows.iter().zip(&mut self.model.chat);
         let reuse = !reset
             && self.chat_options == Some(options)
@@ -466,17 +467,34 @@ impl SemanticHud {
             })
             && retained.next().is_none();
         if !reuse {
-            self.chat_rows.clear();
-            self.model.chat.clear();
-            self.model.chat.extend(rows().map(|(id, line)| {
+            // Both windows are ordered by immutable row id, even when timestamps go
+            // backwards. Merge them once so a new line only resolves its own text.
+            let mut previous = self
+                .chat_rows
+                .drain(..)
+                .zip(self.model.chat.drain(..))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .peekable();
+            for (id, line) in rows() {
                 let born = born(clock, line.received_millis);
+                while previous.next_if(|(old, _)| *old < id).is_some() {}
+                let text = match previous.next_if(|(old, _)| *old == id) {
+                    Some((_, message)) if !reset => message.text,
+                    _ => {
+                        #[cfg(test)]
+                        {
+                            self.chat_resolutions += 1;
+                        }
+                        resolve_chat_line(line, |key| runtime.translation(key)).into_owned()
+                    }
+                };
                 self.chat_rows.push(id);
-                let text = resolve_chat_line(line, |key| runtime.translation(key));
-                Timed {
-                    text: text.into_owned(),
+                self.model.chat.push(Timed {
+                    text,
                     born: seconds(born),
-                }
-            }));
+                });
+            }
             self.chat_options = Some(options);
             changed = true;
         }

@@ -42,13 +42,14 @@ use wgpu::hal::api::Vulkan;
 pub(super) mod direct;
 
 #[path = "record.rs"]
-mod record;
+pub(super) mod record;
 
 #[derive(Resource, Default)]
 struct Replay {
     direct: direct::State,
     submitted: bool,
     reason: Option<Skip>,
+    shadow_drawn: AtomicBool,
     hand_drawn: AtomicBool,
     late_drawn: AtomicBool,
     witnessed: AtomicBool,
@@ -164,6 +165,7 @@ struct Sky {
     offset: u32,
     terrain: Option<Terrain>,
     camera: Option<(Mat4, Mat4, Option<Mat4>)>,
+    shadow: Option<crate::entity_shadow_render::ReplayShadow>,
     hand: Option<ReplayHand>,
     hand_layout: Option<wgpu::PipelineLayout>,
     hud: Option<ReplayHud>,
@@ -232,7 +234,8 @@ fn finish_capture(
     if !replay.witnessed.load(Ordering::Relaxed) {
         return;
     }
-    if sky.hand.is_some() && !replay.hand_drawn.load(Ordering::Relaxed)
+    if sky.shadow.is_some() && !replay.shadow_drawn.load(Ordering::Relaxed)
+        || sky.hand.is_some() && !replay.hand_drawn.load(Ordering::Relaxed)
         || sky
             .terrain
             .as_ref()
@@ -254,7 +257,12 @@ fn finish_capture(
             buffer,
             state: wgpu::BufferUses::COPY_DST,
         }),
-        std::iter::empty(),
+        // A shadow-only frame ends with sampled depth. Restore the raw entry state.
+        sky.shadow.iter().map(|_| wgpu::TextureTransition {
+            texture: sky.depth.texture(),
+            selector: None,
+            state: wgpu::TextureUses::DEPTH_WRITE,
+        }),
     );
     if let Some(terrain) = &sky.terrain {
         context.command_encoder().transition_resources(
@@ -270,6 +278,17 @@ fn finish_capture(
                 })),
             std::iter::empty(),
         );
+    }
+}
+
+/// Only the captured camera's completed draw establishes stencil ownership.
+pub(crate) fn shadow_drawn(world: &World, entity: Entity) {
+    if let Some(r) = world.get_resource::<Replay>()
+        && r.sky
+            .as_ref()
+            .is_some_and(|sky| sky.entity == entity && sky.shadow.is_some())
+    {
+        r.shadow_drawn.store(true, Ordering::Relaxed);
     }
 }
 
@@ -330,6 +349,7 @@ fn decide(world: &mut World, mut queries: Local<Queries>) {
     world.resource_scope(|world, mut replay: Mut<Replay>| {
         replay.submitted = false;
         replay.reason = None;
+        replay.shadow_drawn.store(false, Ordering::Relaxed);
         replay.hand_drawn.store(false, Ordering::Relaxed);
         replay.late_drawn.store(false, Ordering::Relaxed);
         if try_frame(world, &mut queries, &mut replay).is_none() {
@@ -367,6 +387,10 @@ fn layout(
         let invert = hud.and_then(|h| h.invert.as_ref()).map(|i| &i.pipeline);
         for (prior, layout) in [
             (Some(&old.layers.stock), Some(&old.layout)),
+            (
+                old.shadow.as_ref().map(|s| &s.pipeline),
+                old.shadow.as_ref().map(|s| &s.layout),
+            ),
             (terrain, old.terrain_layout.as_ref()),
             (hand, old.hand_layout.as_ref()),
             (hud.map(|h| &h.pipeline), old.hud_layout.as_ref()),
@@ -451,7 +475,6 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
         .get_resource::<ViewBinnedRenderPhases<AlphaMask3d>>()?
         .get(id)?
         .is_empty()
-        || crate::entity_shadow_render::reads_depth(world, entity)
         || crate::far_terrain::node::reads_depth(world, entity)
         || world
             .get_resource::<crate::actor::gpu::ArtworkRawViews>()
@@ -459,10 +482,37 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     {
         return None;
     }
+    let device = world.get_resource::<RenderDevice>()?.wgpu_device();
+    let shadow = if crate::entity_shadow_render::reads_depth(world, entity) {
+        if backend != wgpu::Backend::Vulkan
+            || !world
+                .get_resource::<bevy::render::renderer::RenderAdapter>()?
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::READ_ONLY_DEPTH_STENCIL)
+        {
+            return None;
+        }
+        Some(crate::entity_shadow_render::replay(
+            world,
+            entity,
+            |pipeline| layout(device, pipeline, false, replay.sky.as_deref()),
+        )?)
+    } else {
+        None
+    };
     replay.reason = fast.then_some(Skip::DepthStoreRetained);
     let culled = crate::chunk::late_depth(world, entity);
     let final_depth = if transparent.items.is_empty() {
         scene.opaque_only_depth()
+            || shadow.is_some()
+                && scene.depth_store(WorldPass::Opaque) == wgpu::StoreOp::Store
+                && scene.depth_store(WorldPass::WorldUi) == wgpu::StoreOp::Store
+                && !crate::chunk::direct_depth(world, entity)
+                && !crate::chunk::blocks::drawing::contains(world, entity, None, None)
+                && world
+                    .get_resource::<render_scene::ViewmodelScene>()
+                    .is_none_or(|v| v.frame.is_none())
             || culled && scene.depth_store(WorldPass::LateCull) == wgpu::StoreOp::Discard
     } else {
         scene.depth_store(WorldPass::Transparent) == wgpu::StoreOp::Discard
@@ -482,16 +532,21 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     let hand = rig::replay(world, scene)?;
     replay.reason = fast.then_some(Skip::UiUnsupported);
     let hud = direct.replay(world, entity)?;
-    replay.reason = fast.then_some(Skip::TerrainUnsupported);
+    replay.reason = fast.then_some(Skip::UnsupportedPhase);
     let mut capture = draws::Capture::new(world, entity, replay.sky.as_ref().map(|s| &s.draws))?;
     let terrain = if opaque.is_empty() && !culled {
         None
     } else {
-        terrain(world, entity, opaque, &mut capture)?
+        let Some(terrain) = terrain(world, entity, opaque, &mut capture) else {
+            if !capture.opaque_rejected {
+                replay.reason = fast.then_some(Skip::TerrainUnsupported);
+            }
+            return None;
+        };
+        terrain
     };
-    replay.reason = fast.then_some(Skip::UnsupportedPhase);
     capture.transparent(transparent)?;
-    let extra = capture.early.is_some() || !transparent.items.is_empty();
+    let extra = shadow.is_some() || capture.early.is_some() || !transparent.items.is_empty();
     if !capture.admitted(backend)
         || fast
             && !capture
@@ -501,7 +556,8 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
         return None;
     }
     let draws = capture.draws;
-    let camera = (extra || culled && terrain.is_some()).then(|| {
+    // CPU indirect batches also depend on the eye through solid-face selection.
+    let camera = (extra || terrain.is_some()).then(|| {
         (
             view.world_from_view.to_matrix(),
             view.clip_from_view,
@@ -536,7 +592,6 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
             }
         };
     replay.reason = fast.then_some(Skip::SurfaceUnavailable);
-    let device = world.get_resource::<RenderDevice>()?.wgpu_device();
     // Queue texture writes can change lighting in place without replacing its bind group.
     let light_revision = world
         .get_resource_ref::<crate::lighting::LightmapGpu>()
@@ -551,6 +606,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
             && &sky.uniform == uniform
             && sky.offset == offset
             && sky.camera == camera
+            && sky.shadow == shadow
             && sky.hand == hand
             && sky.hud == hud
             && sky.terrain == terrain
@@ -596,6 +652,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
                 terrain,
                 terrain_layout,
                 camera,
+                shadow,
                 hand,
                 hand_layout,
                 hud,
