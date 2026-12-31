@@ -11,6 +11,15 @@ const STICK_DEAD_ZONE: f32 = 25.0;
 /// Share of each stick axis that follows the drag's direction instead of its distance.
 const STICK_BEND: f32 = 0.3;
 
+/// Which stick directions get full deflection from a sprint request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TouchSprintSteering {
+    #[default]
+    Off,
+    Forward,
+    ForwardAndBackward,
+}
+
 /// A control's activation rectangle in normalized viewport coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchBounds {
@@ -47,13 +56,13 @@ impl TouchBounds {
     }
 
     /// The movement a stick finger at `position` asks for on a `viewport` of physical pixels,
-    /// positive X right and positive Y forward; it can exceed unit length. The sprint button
-    /// makes any forward or backward drag full, which keeps it within 45 degrees of straight.
+    /// positive X right and positive Y forward; it can exceed unit length. Sprint steering
+    /// fills the affected axis to keep the drag within 45 degrees of straight.
     fn stick_movement(
         self,
         position: [f32; 2],
         viewport: [f32; 2],
-        sprint_button: bool,
+        sprint_steering: TouchSprintSteering,
     ) -> [f32; 2] {
         let length = |[x, y]: [f32; 2]| (x * x + y * y).sqrt();
         let [right, down]: [f32; 2] = std::array::from_fn(|axis| {
@@ -71,7 +80,12 @@ impl TouchBounds {
             let past = distance.min(radius) - STICK_DEAD_ZONE;
             tilt = tilt.map(|axis| axis * past / travel);
         }
-        if sprint_button && tilt[1] != 0.0 {
+        let steer = match sprint_steering {
+            TouchSprintSteering::Off => false,
+            TouchSprintSteering::Forward => tilt[1] > 0.0,
+            TouchSprintSteering::ForwardAndBackward => tilt[1] != 0.0,
+        };
+        if steer {
             tilt[1] = tilt[1].signum();
         }
         let magnitude = length(tilt);
@@ -215,17 +229,17 @@ impl TouchControlState {
     }
 
     /// Replaces a stick sample's drawn deflection with the movement to route, on a `viewport`
-    /// of physical pixels. `sprint_button` is the state the last movement tick used.
+    /// of physical pixels, using sprint steering from the last completed movement tick.
     #[must_use]
     pub fn shape_stick(
         &self,
         sample: TouchContact,
         viewport: [f32; 2],
-        sprint_button: bool,
+        sprint_steering: TouchSprintSteering,
     ) -> TouchContact {
         match self.stick {
             Some(stick) if sample.hit_id == Some(touch::JOYSTICK) => TouchContact {
-                delta: stick.stick_movement(sample.position, viewport, sprint_button),
+                delta: stick.stick_movement(sample.position, viewport, sprint_steering),
                 ..sample
             },
             _ => sample,

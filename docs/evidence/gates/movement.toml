@@ -610,7 +610,7 @@ kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/input/src/touch_controls.rs", "crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/movement/encoding.rs"]
 summary = "Stick movement and sprint steering lack a retail phone packet comparison. The stick cannot float to the finger, steering can start a frame early on a new drag, finger positions retain subpixel precision, and a second normalization in the packet encoder can change the main vector's last bit."
-closes_when = "Matched drags on a retail phone send the same vectors and flags."
+closes_when = "Matched drags on a retail phone, including light backward drags, send the same vectors and flags."
 
 [[gap]]
 id = "movement-touch-control-modes"

@@ -478,10 +478,15 @@ fn route_stick(offset: [f32; 2], sprint_button: bool) -> crate::ActionSnapshot {
     ];
     assert!(state.move_to(1, position, 2));
     let sample = state.sample().remove(0);
+    let sprint_steering = if sprint_button {
+        TouchSprintSteering::ForwardAndBackward
+    } else {
+        TouchSprintSteering::Off
+    };
     let mut router = crate::SemanticInputRouter::default();
     router
         .route(crate::DeviceFrame {
-            touches: vec![state.shape_stick(sample, viewport, sprint_button)],
+            touches: vec![state.shape_stick(sample, viewport, sprint_steering)],
             ..Default::default()
         })
         .unwrap();
@@ -573,12 +578,15 @@ fn shaping_leaves_the_drawn_deflection_and_other_controls_alone() {
     let samples = state.sample();
     approximately(samples[0].delta, [0.1, 0.0]);
     let viewport = [1000.0, 500.0];
+    let sprint_steering = TouchSprintSteering::ForwardAndBackward;
     assert_eq!(
-        state.shape_stick(samples[0].clone(), viewport, true).delta,
+        state
+            .shape_stick(samples[0].clone(), viewport, sprint_steering)
+            .delta,
         [0.0; 2]
     );
     assert_eq!(
-        state.shape_stick(samples[1].clone(), viewport, true),
+        state.shape_stick(samples[1].clone(), viewport, sprint_steering),
         samples[1]
     );
 }
