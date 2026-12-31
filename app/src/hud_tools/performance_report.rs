@@ -10,12 +10,13 @@ use bevy::{
 use client_shell::{
     fullscreen::NativeFullscreen,
     menu::{MenuClipboard, MenuRuntime},
-    ui_resources::UiRuntimeResource,
+    ui_resources::{UiPresentationResource, UiRuntimeResource},
 };
 use diagnostics::performance_report::{
     Adapter, Build, Display, FrameMap, FrameTimes, HardHitchMeans, Hardware, LaneStages,
     MenuFrames, Percentiles, PerformanceReport, Recent, Settings, StageRow,
 };
+use launcher::menu::settings_options::SettingId;
 use render_scene::{
     ChunkOcclusionCulling, FrameLane, GpuFrameTimes, RecentPerformance, RuntimeStage,
     RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::GraphicsMemory,
@@ -70,8 +71,17 @@ fn copy_report(world: &mut World) {
     let now = world.get_resource::<Time<Real>>().map_or(0, |time| {
         u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)
     });
+    let touch_chat_hidden = world
+        .get_resource::<UiPresentationResource>()
+        .is_some_and(|view| view.touch_controls_enabled())
+        && world
+            .get_resource::<MenuRuntime>()
+            .is_some_and(|menu| menu.settings_snapshot().0.value(SettingId::HideChat) != 0);
     if let Some(mut ui) = world.get_resource_mut::<UiRuntimeResource>() {
         ui.push_local_chat_line(Arc::from(format!("[Debug] {outcome}")), now);
+        if touch_chat_hidden {
+            ui.push_client_toast(launcher::PRODUCT_NAME.into(), outcome.into(), now);
+        }
     }
 }
 

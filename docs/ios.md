@@ -71,7 +71,8 @@ assets that another commit's compiler made and runs setup instead.
 ## Logs and configuration
 
 For frame drops during play, tap the gem beside chat and choose **Copy Performance Report**.
-Chat tells you whether the copy worked. Paste the report into your bug report.
+Check chat for the result, or look for a notification if chat is hidden. Paste the report into
+your bug report.
 You can also tap **Copy** beside **Copy performance report** in **Settings > General > Advanced**.
 
 The app's `Documents` folder appears in the Files app under **On My iPhone > Cinnabar**. Logs are

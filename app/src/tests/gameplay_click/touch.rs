@@ -261,6 +261,34 @@ fn touch_performance_report_copies_once_on_release_in_gameplay() {
     let ui = app.world().resource::<UiRuntimeResource>();
     assert_eq!(ui.chat().messages().len(), 1);
     assert!(ui.chat().messages()[0].message.contains("copied"));
+    assert!(ui.hud().toasts().is_empty());
+}
+
+/// Hiding chat must leave the result of the gem action visible, even if the clipboard fails.
+#[test]
+fn touch_performance_report_shows_a_toast_when_chat_is_hidden() {
+    use launcher::menu::{MenuAction, settings_options::SettingId};
+
+    for copied in [true, false] {
+        let mut presentation = client_ui::test_support::mini_hud_presentation();
+        presentation.toggle_touch_utilities();
+        let (mut app, window) = touch_app(presentation);
+        crate::hud_tools::performance_report::configure(&mut app);
+        app.insert_resource(MenuClipboard::with_access(|_| None, move |_| copied));
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::SettingsOption(
+                SettingId::HideChat.index() as u16,
+                1,
+            ));
+        let (at, _) = painted_control(&app, semantic_input::touch::COPY_PERFORMANCE_REPORT);
+        touch(&mut app, window, TouchPhase::Started, at);
+        touch(&mut app, window, TouchPhase::Ended, at);
+        let toasts = app.world().resource::<UiRuntimeResource>().hud().toasts();
+        assert_eq!(toasts.len(), 1);
+        let expected = if copied { "copied" } else { "Could not copy" };
+        assert!(toasts[0].message.contains(expected));
+    }
 }
 
 #[test]

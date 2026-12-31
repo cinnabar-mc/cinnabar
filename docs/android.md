@@ -162,7 +162,8 @@ still activates it; a swipe does not. Settings > Touch adjusts look sensitivity 
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
 
 For frame drops during play, tap the gem beside chat and choose **Copy Performance Report**.
-Chat tells you whether the copy worked. Paste the report into your bug report.
+Check chat for the result, or look for a notification if chat is hidden. Paste the report into
+your bug report.
 You can also tap **Copy** beside **Copy performance report** in **Settings > General > Advanced**.
 
 In **Settings > Touch**, choose Survival, PvP or Bridging for the two-, three- or
