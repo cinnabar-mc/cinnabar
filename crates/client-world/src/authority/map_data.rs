@@ -68,16 +68,18 @@ impl MapImages {
         let has_pixels = event.width != 0 && event.height != 0;
         let has_initialized = !event.initialized_ids.is_empty();
         let has_image = self.maps.get(&event.map_id).is_some_and(Option::is_some);
-        if !has_pixels && !has_initialized && !has_image {
-            if let Some(decorations) = &event.decorations {
-                if decorations.is_empty() {
-                    self.pending_decorations.remove(&event.map_id);
-                } else {
-                    self.pending_decorations
-                        .insert(event.map_id, Arc::clone(decorations));
-                }
-                return;
+        if !has_pixels
+            && !has_initialized
+            && !has_image
+            && let Some(decorations) = &event.decorations
+        {
+            if decorations.is_empty() {
+                self.pending_decorations.remove(&event.map_id);
+            } else {
+                self.pending_decorations
+                    .insert(event.map_id, Arc::clone(decorations));
             }
+            return;
         }
         for &id in event.initialized_ids.iter() {
             self.saved(id);
