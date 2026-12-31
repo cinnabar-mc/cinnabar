@@ -84,6 +84,10 @@ pub mod touch {
     pub const HUD_AREA: u16 = 42;
     /// A finger on a button that follows another finger; only its drag counts, as button look.
     pub const BUTTON_LOOK: u16 = 43;
+    pub const COPY_PERFORMANCE_REPORT: u16 = 44;
+    /// Dropdown buttons that act on release inside the same row.
+    pub const UTILITY_CHOICES: [u16; 4] =
+        [DEBUG_OVERLAY, PLAYER_LIST, EMOTE, COPY_PERFORMANCE_REPORT];
     /// Mod-registered buttons, one per presented slot. They complete as taps in the app and
     /// never enter the gameplay router's layout.
     pub const MOD_BUTTONS: std::ops::Range<u16> = 64..80;

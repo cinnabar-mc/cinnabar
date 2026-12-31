@@ -91,9 +91,9 @@ closes_when = "Phone captures show inset controls and edge-to-edge backdrops at 
 [[gap]]
 id = "platform-mobile-diagnostics"
 kind = "unverified"
-paths = ["app/src/hud_tools/debug_overlay/details.rs", "app/src/hud_tools/performance_report.rs", "crates/client-shell/src/menu/input/clipboard.rs"]
-summary = "The F3 driver line on OpenGL and GLES and copying performance reports from Settings on Android and iOS lack device verification."
-closes_when = "F3 shows the GL version when the driver name is missing and one tap on each phone copies a report that pastes into another app."
+paths = ["app/src/hud_tools/debug_overlay/details.rs", "app/src/hud_tools/performance_report.rs", "app/src/ui_runtime/gameplay_touch.rs", "crates/client-shell/src/menu/input/clipboard.rs"]
+summary = "The F3 driver line on OpenGL and GLES and copying performance reports from Settings and the touch gem menu on Android and iOS lack device verification."
+closes_when = "F3 shows the GL version when the driver name is missing and each copy action on both phones produces a report that pastes into another app."
 
 [[gap]]
 id = "platform-touch-layout-sharing"

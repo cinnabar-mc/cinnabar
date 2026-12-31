@@ -266,12 +266,7 @@ fn dropdown_choices_are_reachable_and_outside_taps_cannot_drive_gameplay() {
         );
         p.toggle_touch_utilities();
         paint_touch(&mut p, &runtime, size);
-        for id in [
-            touch::DEBUG_OVERLAY,
-            touch::PLAYER_LIST,
-            touch::EMOTE,
-            touch::UTILITIES,
-        ] {
+        for id in touch::UTILITY_CHOICES.into_iter().chain([touch::UTILITIES]) {
             assert_eq!(hit_center(&p, id, size).hit_id, id);
         }
         assert_eq!(
@@ -302,7 +297,7 @@ fn dropdown_follows_saved_trigger_and_fits_safe_area_at_screen_edges() {
     for at in [[0., 0.], [1., 0.], [0., 1.], [1., 1.]] {
         p.screens.touch.saved.set("utilities", at);
         paint_touch(&mut p, &runtime, size);
-        for id in [touch::DEBUG_OVERLAY, touch::PLAYER_LIST, touch::EMOTE] {
+        for id in touch::UTILITY_CHOICES {
             let hit = hit_center(&p, id, size);
             assert_eq!(hit.hit_id, id);
             assert!(hit.bounds.min[0] * size[0] as f32 >= 24.99);

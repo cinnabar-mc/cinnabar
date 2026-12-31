@@ -26,13 +26,13 @@ use std::{sync::Arc, time::Duration};
 const COPIED: &str = "Performance report copied to the clipboard";
 const NOT_COPIED: &str = "Could not copy the performance report to the clipboard";
 
-/// Set by the F3 chord; the settings button asks through the menu.
+/// F3+P and the touch utilities request a copy during gameplay. Settings asks through the menu.
 #[derive(Resource, Default)]
-pub(super) struct ReportRequest(pub bool);
+pub(crate) struct ReportRequest(pub bool);
 
 impl session_scope::ProcessScoped for ReportRequest {}
 
-pub(super) fn configure(app: &mut App) {
+pub(crate) fn configure(app: &mut App) {
     app.init_resource::<ReportRequest>()
         .add_systems(Last, answer_requests);
 }

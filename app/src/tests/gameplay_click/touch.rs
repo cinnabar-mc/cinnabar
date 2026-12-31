@@ -233,6 +233,36 @@ fn painted_control(app: &App, control: u16) -> (Vec2, semantic_input::TouchBound
         .expect("the painted control takes touches")
 }
 
+/// A tap in the open gem menu copies one report without taking the player to Settings.
+#[test]
+fn touch_performance_report_copies_once_on_release_in_gameplay() {
+    let mut presentation = client_ui::test_support::mini_hud_presentation();
+    presentation.toggle_touch_utilities();
+    let (mut app, window) = touch_app(presentation);
+    crate::hud_tools::performance_report::configure(&mut app);
+    let (writer, copies) = std::sync::mpsc::channel();
+    app.insert_resource(MenuClipboard::with_access(
+        |_| None,
+        move |text| writer.send(text).is_ok(),
+    ));
+    let (at, _) = painted_control(&app, semantic_input::touch::COPY_PERFORMANCE_REPORT);
+    touch(&mut app, window, TouchPhase::Started, at);
+    assert!(copies.try_recv().is_err());
+    touch(&mut app, window, TouchPhase::Ended, at);
+    app.update();
+    assert!(copies.try_recv().unwrap().contains("performance report"));
+    assert!(copies.try_recv().is_err());
+    assert!(!app.world().resource::<MenuRuntime>().is_visible());
+    assert!(
+        !app.world_mut()
+            .resource_mut::<UiPresentationResource>()
+            .close_touch_utilities()
+    );
+    let ui = app.world().resource::<UiRuntimeResource>();
+    assert_eq!(ui.chat().messages().len(), 1);
+    assert!(ui.chat().messages()[0].message.contains("copied"));
+}
+
 #[test]
 fn touch_movement_buttons_toggle_once_per_tap() {
     use client_interaction::movement::{LocalPhysicsController, LocomotionState};

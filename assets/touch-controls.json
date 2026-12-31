@@ -676,7 +676,7 @@
           "anchor_from": "top_left",
           "anchor_to": "top_left",
           "size": [
-            116,
+            152,
             "100%c"
           ],
           "layer": 21,
@@ -705,6 +705,13 @@
               "emote@cinnabar_touch.utility_menu_item": {
                 "$control": "cinnabar.touch.emote",
                 "$text": "Emotes",
+                "$active": "#touch_never_active"
+              }
+            },
+            {
+              "copy_performance_report@cinnabar_touch.utility_menu_item": {
+                "$control": "cinnabar.touch.copy_performance_report",
+                "$text": "Copy Performance Report",
                 "$active": "#touch_never_active"
               }
             }

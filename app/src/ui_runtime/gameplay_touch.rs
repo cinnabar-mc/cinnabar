@@ -15,6 +15,7 @@ use semantic_input::{TouchContact, TouchControlRegion, TouchControlState, touch}
 
 use crate::{
     camera::freeform_pick::FreeformPickPoint,
+    hud_tools::performance_report::ReportRequest,
     semantic_controls::{SemanticTouchTargets, TouchFood},
 };
 use client_shell::{
@@ -43,18 +44,12 @@ struct TouchFrame {
     cancelled: Vec<u64>,
 }
 
-/// Dropdown choices retain their contact for pressed feedback until a completed tap.
-fn utility_choice(hit_id: u16) -> bool {
-    matches!(
-        hit_id,
-        touch::EMOTE | touch::DEBUG_OVERLAY | touch::PLAYER_LIST
-    )
-}
-
 /// Controls that hold their finger without reaching the gameplay router: dropdown choices and mod
 /// buttons, which complete on release, and HUD areas.
 fn bypasses_router(hit_id: u16) -> bool {
-    utility_choice(hit_id) || touch::mod_button_slot(hit_id).is_some() || hit_id == touch::HUD_AREA
+    touch::UTILITY_CHOICES.contains(&hit_id)
+        || touch::mod_button_slot(hit_id).is_some()
+        || hit_id == touch::HUD_AREA
 }
 
 /// The HUD's name for a finger's `phase`.
@@ -111,7 +106,10 @@ fn apply_touch_events(
             TouchPhase::Ended => {
                 state.move_to(id, position, 0);
                 if let Some(sample) = state.end(id) {
-                    if let Some(hit_id) = sample.hit_id.filter(|id| utility_choice(*id)) {
+                    if let Some(hit_id) = sample
+                        .hit_id
+                        .filter(|id| touch::UTILITY_CHOICES.contains(id))
+                    {
                         if region(position).map(|hit| hit.hit_id) == Some(hit_id) {
                             return Err(hit_id);
                         }
@@ -239,6 +237,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     mut targets: ResMut<SemanticTouchTargets>,
     player: Option<ResMut<client_state::PlayerRuntime>>,
     mut menu: Option<ResMut<MenuRuntime>>,
+    report: Option<ResMut<ReportRequest>>,
     presentation: Option<ResMut<UiPresentationResource>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut state: Local<TouchControlState>,
@@ -331,6 +330,9 @@ pub(crate) fn drive_gameplay_touch_targets(
     }) {
         Ok(frame) => frame,
         Err(hit_id) => {
+            if touch::UTILITY_CHOICES.contains(&hit_id) || hit_id == touch::DISMISS_UTILITIES {
+                presentation.close_touch_utilities();
+            }
             match hit_id {
                 touch::INVENTORY => {
                     let authority = world
@@ -344,20 +346,14 @@ pub(crate) fn drive_gameplay_touch_targets(
                     ui.open_chat(&mut player);
                 }
                 touch::UTILITIES => presentation.toggle_touch_utilities(),
-                touch::DEBUG_OVERLAY => {
-                    presentation.request_touch_debug_toggle();
-                    presentation.close_touch_utilities();
-                }
-                touch::PLAYER_LIST => {
-                    ui.toggle_touch_player_list();
-                    presentation.close_touch_utilities();
-                }
-                touch::DISMISS_UTILITIES => {
-                    presentation.close_touch_utilities();
-                }
-                touch::EMOTE => {
-                    ui.emotes_mut().open();
-                    presentation.close_touch_utilities();
+                touch::DEBUG_OVERLAY => presentation.request_touch_debug_toggle(),
+                touch::PLAYER_LIST => ui.toggle_touch_player_list(),
+                touch::EMOTE => ui.emotes_mut().open(),
+                touch::DISMISS_UTILITIES => {}
+                touch::COPY_PERFORMANCE_REPORT => {
+                    if let Some(mut report) = report {
+                        report.0 = true;
+                    }
                 }
                 _ => {
                     if let Some(menu) = menu.as_mut() {
@@ -672,7 +668,7 @@ mod tests {
 
     #[test]
     fn utility_choices_hold_until_release_and_cancel_outside_or_on_focus_loss() {
-        for hit_id in [touch::EMOTE, touch::DEBUG_OVERLAY, touch::PLAYER_LIST] {
+        for hit_id in touch::UTILITY_CHOICES {
             let region = |position: [f32; 2]| {
                 (position[0] < 0.5).then_some(TouchControlRegion {
                     hit_id,
