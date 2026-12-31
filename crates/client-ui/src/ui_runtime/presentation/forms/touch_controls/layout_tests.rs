@@ -506,6 +506,7 @@ fn imported_bridging_layout_keeps_four_controls_reachable_across_safe_areas() {
             };
             assert!(contacts.begin(index as u64, centre, index as u64, Some(region)));
         }
+        assert_eq!(contacts.follow_fingers(), [touch::USE]);
         assert_eq!(contacts.sample().len(), 4);
         if size[0] < size[1] {
             let frame = presentation.screens.touch.frame.as_ref().unwrap();

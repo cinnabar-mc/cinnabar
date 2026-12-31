@@ -629,7 +629,7 @@ fn a_waiting_finger_takes_the_button_only_while_on_it() {
     state.move_to(2, [0.8, 0.2], 4);
     assert_eq!(
         frame(&mut state).1,
-        [(1, touch::ATTACK), (2, touch::LOOK_SURFACE)],
+        [(1, touch::ATTACK), (2, touch::BUTTON_LOOK)],
         "a waiting finger still turns the camera"
     );
     state.release(1);
@@ -672,4 +672,56 @@ fn releasing_a_control_cancels_its_waiting_fingers() {
     for _ in 0..2 {
         assert_eq!(frame(&mut state), (vec![], vec![(3, touch::JUMP)]));
     }
+}
+
+/// A finger that lands and slides off within the frame presses a free button, but a finger still
+/// on the button takes it first.
+#[test]
+fn a_finger_on_the_button_takes_it_before_one_that_slid_off() {
+    let attack = Some(region(touch::ATTACK));
+    let mut state = TouchControlState::default();
+    state.begin(9, [0.2, 0.8], 1, attack);
+    frame(&mut state);
+    state.begin(4, [0.2, 0.8], 2, attack);
+    state.end(9);
+    frame(&mut state);
+    state.begin(2, [0.2, 0.8], 3, attack);
+    state.move_to(2, [0.8, 0.2], 4);
+    let (pressed, held) = frame(&mut state);
+    assert_eq!(pressed, [touch::ATTACK]);
+    assert!(held.contains(&(4, touch::ATTACK)), "{held:?}");
+
+    let mut state = TouchControlState::default();
+    state.begin(2, [0.2, 0.8], 1, attack);
+    state.move_to(2, [0.8, 0.2], 2);
+    assert_eq!(
+        frame(&mut state),
+        (vec![touch::ATTACK], vec![(2, touch::ATTACK)])
+    );
+}
+
+/// The finger holding the button and one waiting on it both turn the camera.
+#[test]
+fn a_waiting_finger_adds_to_the_holding_fingers_look() {
+    use crate::{Action, DeviceFrame, SemanticInputRouter};
+
+    let attack = Some(region(touch::ATTACK));
+    let mut state = TouchControlState::default();
+    state.begin(1, [0.2, 0.8], 1, attack);
+    frame(&mut state);
+    state.begin(2, [0.2, 0.8], 2, attack);
+    frame(&mut state);
+    state.move_to(1, [0.3, 0.8], 3);
+    state.move_to(2, [0.2, 0.7], 4);
+    state.follow_fingers();
+    let mut router = SemanticInputRouter::default();
+    router
+        .route(DeviceFrame {
+            touches: state.sample(),
+            ..DeviceFrame::default()
+        })
+        .unwrap();
+    let snapshot = router.finalize().unwrap();
+    assert!(snapshot.phases[Action::Attack as usize].held);
+    assert!(snapshot.look_delta[0] > 0.0 && snapshot.look_delta[1] < 0.0);
 }

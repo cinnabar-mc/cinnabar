@@ -149,6 +149,10 @@ enum Follow {
     Lifted,
 }
 
+/// Marks a routed tap of each button in [`FOLLOWING_BUTTONS`], as its finger's id may already
+/// belong to another touch in the same frame.
+const TAP_CONTACT_BITS: [u64; FOLLOWING_BUTTONS.len()] = [1 << 62, 1 << 61];
+
 /// Each finger keeps the control it pressed until release, so sliding never changes control.
 #[derive(Clone, Debug, Default)]
 pub struct TouchControlState {
@@ -295,9 +299,15 @@ impl TouchControlState {
                                 && (contact.landed || region.bounds.contains(contact.position))
                         })
                     })
-                    .map(|contact| contact.contact_id)
+                    // A finger still on the button goes before one that landed and slid off.
+                    .map(|contact| {
+                        let on_button = contact
+                            .region
+                            .is_some_and(|region| region.bounds.contains(contact.position));
+                        (!on_button, contact.contact_id)
+                    })
                     .min()
-                    .map_or(Follow::Free, |contact_id| {
+                    .map_or(Follow::Free, |(_, contact_id)| {
                         pressed.push(hit_id);
                         Follow::Finger(contact_id)
                     }),
@@ -355,6 +365,7 @@ impl TouchControlState {
                 return None;
             }
             self.follows[index] = Follow::Tapped;
+            contact.contact_id |= TAP_CONTACT_BITS[index];
         }
         sample_contact(&mut contact)
     }
@@ -384,7 +395,7 @@ impl TouchControlState {
                     if sample.delta == [0.0; 2] {
                         return None;
                     }
-                    sample.hit_id = Some(touch::LOOK_SURFACE);
+                    sample.hit_id = Some(touch::BUTTON_LOOK);
                 }
                 Some(sample)
             })
