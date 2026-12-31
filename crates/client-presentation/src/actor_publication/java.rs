@@ -738,7 +738,8 @@ pub(super) fn hand_source(
         cache.native_pose.apply(&mut inputs);
         rig.held_item_scale = cache.native_pose.held_item_scale;
     }
-    if render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0)) && !has_biped(&rig) {
+    let pack = render_model::is_pack_rig_id(render_model::EntityRigId(rig.rig.0));
+    if pack && !has_biped(&rig) {
         return None;
     }
     let actor = authority.actor(runtime_id)?;
@@ -918,11 +919,11 @@ pub(super) fn hand_source(
         Some((layer, atlas))
     });
     // A missing held-item image does not make the hand empty. The empty arm's fixed pose is
-    // retargeted once per rig.
+    // retargeted once per rig, but a pack may animate the arm's scale.
     let key = (rig.actor, rig.rig.0, rig.rest_reset_generation);
     let arm = main.is_none().then(|| {
         let bones = match &cache.arm {
-            Some((cached, bones)) if *cached == key => Arc::clone(bones),
+            Some((cached, bones)) if !pack && *cached == key => Arc::clone(bones),
             _ => {
                 let pose = java::java_biped(&JavaBipedInput::default());
                 let bones = retargeted(stream, &rig, &pose, &[RIGHT_ARM], alpha)?;

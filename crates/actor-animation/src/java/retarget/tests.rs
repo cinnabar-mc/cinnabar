@@ -44,7 +44,8 @@ fn retarget_carries_children_with_their_animated_offsets() {
     assert_eq!(posed[1].rotation, half_turn);
 }
 
-/// A target that keeps its bone's animated scale hides or resizes the part and what hangs from it.
+/// A target that keeps its bone's animated scale hides or resizes the part and what hangs from it
+/// alike, also while the tick takes it away or brings it back.
 #[test]
 fn kept_scale_resizes_a_target_and_its_children() {
     let bones = vec![
@@ -63,7 +64,13 @@ fn kept_scale_resizes_a_target_and_its_children() {
     };
     let half_turn = [0.0, 0.0, 1.0, 0.0];
     let target = root(half_turn, [1.0, 20.0, 0.0]);
-    for (previous, current, scale) in [(1.0, 1.0, 1.0), (0.0, 0.0, 0.0), (1.0, 0.0, 0.75)] {
+    for (previous, current, scale) in [
+        (1.0, 1.0, 1.0),
+        (0.0, 0.0, 0.0),
+        (1.0, 0.0, 0.75),
+        (0.0, 1.0, 0.25),
+        (2.0, 1.0, 1.75),
+    ] {
         let (previous, current) = (pose(previous), pose(current));
         let mut targets = [Some(target), None];
         keep_scale(&mut targets, [&previous, &current], 0.25);
@@ -71,7 +78,8 @@ fn kept_scale_resizes_a_target_and_its_children() {
         assert_eq!(posed[0].rotation, half_turn);
         assert_eq!(translation(posed[0]), [1.0, 20.0, 0.0]);
         assert_eq!(total_scale(&posed[0]), [scale; 3]);
-        assert_eq!(total_scale(&posed[1])[0] == 0.0, scale == 0.0);
+        assert_eq!(translation(posed[1]), [1.0, 20.0, 3.0 * scale]);
+        assert_eq!(total_scale(&posed[1]), [scale; 3]);
     }
 }
 
@@ -118,11 +126,8 @@ fn reference_bone(
         (Some(target), _) => target,
         (None, None) => blend(previous[index], current[index], alpha),
         (None, Some(parent)) => {
-            let local = blend(
-                relative(previous[parent], previous[index]),
-                relative(current[parent], current[index]),
-                alpha,
-            );
+            let [from, to] = relative_ends([previous, current], parent, index);
+            let local = blend(from, to, alpha);
             let parent = reference_bone(
                 parent,
                 bones,

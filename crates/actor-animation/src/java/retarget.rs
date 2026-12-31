@@ -75,10 +75,9 @@ impl TickLocals {
             .extend(bones.iter().enumerate().map(|(index, bone)| {
                 let sides = match bone.parent {
                     None => Some([previous[index], current[index]]),
-                    Some(parent) if parent < bones.len() => Some([
-                        relative(previous[parent], previous[index]),
-                        relative(current[parent], current[index]),
-                    ]),
+                    Some(parent) if parent < bones.len() => {
+                        Some(relative_ends([previous, current], parent, index))
+                    }
                     Some(_) => None,
                 };
                 let settled = sides
@@ -385,17 +384,17 @@ impl Frame<'_> {
         match (local.sides, parent) {
             (Some([from, to]), _) => blend(from, to, self.alpha),
             (None, None) => blend(previous[index], current[index], self.alpha),
-            (None, Some(parent)) => blend(
-                relative(previous[parent], previous[index]),
-                relative(current[parent], current[index]),
-                self.alpha,
-            ),
+            (None, Some(parent)) => {
+                let [from, to] = relative_ends(self.poses, parent, index);
+                blend(from, to, self.alpha)
+            }
         }
     }
 }
 
 impl ActorAnimationStore {
-    /// The rig's pose at `alpha` with `targets` replacing their joints in model space.
+    /// The rig's pose at `alpha` with `targets` replacing their joints in model space. Those of a
+    /// pack's rig keep the scale it animates.
     pub fn retargeted_pose(
         &self,
         runtime_id: u64,
@@ -403,17 +402,16 @@ impl ActorAnimationStore {
         targets: &[Option<BoneTransform>],
     ) -> Option<Vec<BoneTransform>> {
         let state = self.rigs.get(self.runtime_to_lifetime.get(&runtime_id)?)?;
-        retarget(
-            state.posed_bones(),
-            &state.previous,
-            &state.current,
-            alpha.clamp(0.0, 1.0),
-            targets,
-        )
+        let [previous, current] = [&*state.previous, &*state.current];
+        let alpha = alpha.clamp(0.0, 1.0);
+        let mut targets = targets.to_vec();
+        if state.pack {
+            keep_scale(&mut targets, [previous, current], alpha);
+        }
+        retarget(state.posed_bones(), previous, current, alpha, &targets)
     }
 
-    /// [`Self::retargeted_pose`] reusing the rig's tick transforms retained in `cache`. The
-    /// targets of a pack's rig keep the scale it animates.
+    /// [`Self::retargeted_pose`] reusing the rig's tick transforms retained in `cache`.
     pub fn retargeted_pose_cached<'c>(
         &self,
         runtime_id: u64,
@@ -502,17 +500,38 @@ pub(super) fn translation(bone: BoneTransform) -> [f32; 3] {
     ]
 }
 
+/// Whether a parent at `scale` leaves anything of its children on that axis.
+fn shows(scale: f32) -> bool {
+    scale.abs() > f32::EPSILON
+}
+
+/// Bone `index` relative to `parent` at both ends of a tick. A parent scaled away takes its
+/// child's own offset and scale with it, so an end where only it is hidden has the other's.
+fn relative_ends(poses: [&[BoneTransform]; 2], parent: usize, index: usize) -> [BoneTransform; 2] {
+    let ends = poses.map(|pose| relative(pose[parent], pose[index]));
+    let shown = poses.map(|pose| total_scale(&pose[parent]).map(shows));
+    [0, 1].map(|end| {
+        let (own, other) = (ends[end], ends[1 - end]);
+        let lost: [bool; 3] = std::array::from_fn(|axis| !shown[end][axis] && shown[1 - end][axis]);
+        if lost == [false; 3] {
+            return own;
+        }
+        let restored = |own: [f32; 3], other: [f32; 3]| -> [f32; 3] {
+            std::array::from_fn(|axis| if lost[axis] { other[axis] } else { own[axis] })
+        };
+        with_scale(
+            own.rotation,
+            restored(translation(own), translation(other)),
+            restored(total_scale(&own), total_scale(&other)),
+        )
+    })
+}
+
 /// `child` in `parent`'s frame, matching the pose composer's scale handling.
 fn relative(parent: BoneTransform, child: BoneTransform) -> BoneTransform {
     let inverse = conjugate(parent.rotation);
     // A parent hidden by a zero scale leaves its children's offsets unscaled.
-    let parent_scale = total_scale(&parent).map(|scale| {
-        if scale.abs() > f32::EPSILON {
-            scale
-        } else {
-            1.0
-        }
-    });
+    let parent_scale = total_scale(&parent).map(|scale| if shows(scale) { scale } else { 1.0 });
     let offset: [f32; 3] =
         std::array::from_fn(|axis| translation(child)[axis] - translation(parent)[axis]);
     let local = rotate_vector(inverse, offset);

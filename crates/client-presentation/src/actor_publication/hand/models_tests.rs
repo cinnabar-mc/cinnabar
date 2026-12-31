@@ -240,6 +240,41 @@ fn pack_controllers_hide_a_camera_posed_arm() {
     }
 }
 
+/// Applies `change` to the JSON fixture file at `path`.
+fn edit_json(
+    files: &mut [(Box<str>, Vec<u8>)],
+    path: &str,
+    change: impl FnOnce(&mut serde_json::Value),
+) {
+    let (_, file) = files.iter_mut().find(|(name, _)| &**name == path).unwrap();
+    let mut json = serde_json::from_slice(file).unwrap();
+    change(&mut json);
+    *file = serde_json::to_vec(&json).unwrap();
+}
+
+/// Draws the first-person player holding `main` from `entities` as a server's pack.
+fn wear_pack(
+    stream: &mut WorldStream,
+    equipment: &mut EquipmentRuntime,
+    entities: Arc<assets::RuntimeEntityAssets>,
+    main: Option<&str>,
+) -> client_world::LocalPlayerFeed {
+    let rigs = (0..entities.rig_geometries().len() as u32).collect();
+    equipment.set_pack_layer(Some((Arc::clone(&entities), None, Vec::new())));
+    stream.set_pack_entities(Some((entities, rigs)));
+    let mut feed = native_tests::player_feed();
+    feed.first_person = true;
+    feed.main_hand = main.map(Arc::from);
+    stream.sync_local_player_pose(&feed);
+    stream.prepare_actor_appearance_fixture();
+    stream.advance_actor_interpolation_frame(6);
+    let rig = stream.authority().actor_rig(1).unwrap().rig;
+    assert!(render_model::is_pack_rig_id(render_model::EntityRigId(
+        rig.0
+    )));
+    feed
+}
+
 /// A server's player model takes Java's first-person hand like any other. Without every part Java
 /// poses, its hand stays native with its body.
 #[test]
@@ -251,20 +286,14 @@ fn a_pack_player_takes_the_java_hand_with_its_body() {
     ] {
         let ((mut stream, mut equipment, artwork, input), entities, _) =
             native_tests::fixture_with_files(main, false, false, true, false, false, |files| {
-                let mut edit = |path: &str, change: &dyn Fn(&mut serde_json::Value)| {
-                    let (_, file) = files.iter_mut().find(|(name, _)| &**name == path).unwrap();
-                    let mut json = serde_json::from_slice(file).unwrap();
-                    change(&mut json);
-                    *file = serde_json::to_vec(&json).unwrap();
-                };
-                edit("models/entity/player.geo.json", &|json| {
+                edit_json(files, "models/entity/player.geo.json", |json| {
                     json["minecraft:geometry"][0]["bones"]
                         .as_array_mut()
                         .unwrap()
                         .retain(|bone| whole || bone["name"] != "leftleg");
                 });
                 // Vanilla's controller shows the arm of an empty hand only.
-                edit("render_controllers/test.json", &|json| {
+                edit_json(files, "render_controllers/test.json", |json| {
                     json["render_controllers"]["controller.render.test"]["part_visibility"] = serde_json::json!([
                         {"*": false}, {"rightarm": "query.get_equipped_item_name == ''"}
                     ]);
@@ -282,19 +311,7 @@ fn a_pack_player_takes_the_java_hand_with_its_body() {
             )
         };
         let ordinary = sample(&stream, &mut equipment);
-        let rigs = (0..entities.rig_geometries().len() as u32).collect();
-        equipment.set_pack_layer(Some((Arc::clone(&entities), None, Vec::new())));
-        stream.set_pack_entities(Some((entities, rigs)));
-        let mut feed = native_tests::player_feed();
-        feed.first_person = true;
-        feed.main_hand = main.map(Arc::from);
-        stream.sync_local_player_pose(&feed);
-        stream.prepare_actor_appearance_fixture();
-        stream.advance_actor_interpolation_frame(6);
-        let rig = stream.authority().actor_rig(1).unwrap().rig;
-        assert!(render_model::is_pack_rig_id(render_model::EntityRigId(
-            rig.0
-        )));
+        wear_pack(&mut stream, &mut equipment, entities, main);
         let packed = sample(&stream, &mut equipment);
         let item_camera = |source: &HandSource| {
             source.items[0]
@@ -310,6 +327,38 @@ fn a_pack_player_takes_the_java_hand_with_its_body() {
             assert!(packed.body_camera.is_none(), "the native arm moves alone");
         }
         assert_eq!(packed.body.is_some(), main.is_none());
+    }
+}
+
+/// The empty arm keeps the size a pack animates, also when it changes on a hand already drawn.
+#[test]
+fn a_pack_resizes_the_java_arm() {
+    let ((mut stream, mut equipment, artwork, input), entities, _) =
+        native_tests::fixture_with_files(None, false, false, true, false, false, |files| {
+            edit_json(files, "animations/player.animation.json", |json| {
+                json["animations"]["animation.player_test.swing"]["bones"]["rightarm"] =
+                    serde_json::json!({"scale": "query.is_sneaking ? 0.5 : 1.0"});
+            });
+        });
+    let mut feed = wear_pack(&mut stream, &mut equipment, entities, None);
+    let mut cache = java::HandCache::default();
+    for (sneaking, scale) in [(false, 1.0), (true, 0.5)] {
+        feed.sneaking = sneaking;
+        stream.sync_local_player_pose(&feed);
+        stream.advance_actor_interpolation_frame(6);
+        let hand = native_tests::hand_source_for_mode(
+            &stream,
+            &mut equipment,
+            &artwork,
+            &input,
+            &mut cache,
+            0.5,
+            true,
+        );
+        assert!(hand.body_camera.is_some(), "Java's own camera pose");
+        let bones = hand.body.unwrap().input.current_bones;
+        let scales = bones.iter().map(|bone| bone.translation_scale[3]);
+        assert!(scales.filter(|shown| *shown != 0.0).eq([scale]));
     }
 }
 

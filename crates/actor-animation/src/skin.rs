@@ -95,6 +95,30 @@ impl ActorRigState {
         }
     }
 
+    /// Which animated bones carry a standard body part: each part's own and those it hangs from
+    /// in the posed skeleton, where a worn skin may parent them differently.
+    pub(super) fn biped_slots(&self) -> Vec<bool> {
+        let bones = self.posed_bones();
+        let mut walked = vec![false; bones.len()];
+        let mut slots = vec![false; self.animated_skeleton().0.len()];
+        for part in render_model::BipedBones::new(self.posed_bone_names()).0 {
+            let mut bone = part;
+            while let Some(index) = bone
+                && let Some(walked) = walked.get_mut(index)
+                && !std::mem::replace(walked, true)
+            {
+                let slot = self
+                    .skin_skeleton()
+                    .map_or(Some(index), |skeleton| skeleton.driver[index]);
+                if let Some(slot) = slot.and_then(|slot| slots.get_mut(slot)) {
+                    *slot = true;
+                }
+                bone = bones[index].parent;
+            }
+        }
+        slots
+    }
+
     /// Writes the selected skeleton into caller-owned storage without composition allocations.
     pub(super) fn compose_into(
         &self,

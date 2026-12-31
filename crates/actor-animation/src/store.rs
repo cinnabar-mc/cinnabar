@@ -579,7 +579,7 @@ impl ActorAnimationStore {
             && self
                 .pack
                 .as_ref()
-                .is_some_and(|pack| state.server_poses_biped(&pack.assets));
+                .is_some_and(|pack| server_animation::poses_biped(state, &pack.assets));
         Some(ActorRigSnapshot {
             placement_frame: state.placement_frame,
             actor,

@@ -300,6 +300,24 @@ fn a_server_animation_poses_the_body_only_while_it_plays() {
     assert_eq!(posed.bones[arm].translation_scale[3], 0.5);
 }
 
+/// An uploaded model may hang the body from a bone the pack hangs from the body.
+#[test]
+fn a_server_animation_poses_the_body_as_the_uploaded_skeleton_hangs_it() {
+    let mut feed = super::tests::uploaded_skin_feed(false);
+    let protocol::PlayerSkin::Standard(skin) = &mut feed.skin else {
+        unreachable!("an uploaded skin")
+    };
+    let source = Arc::make_mut(skin.geometry.as_mut().unwrap());
+    let body = r#"{"name":"body","#;
+    assert!(source.geometry_data.contains(body));
+    let hung = r#"{"name":"tail","pivot":[0,12,2]},{"name":"body","parent":"tail","#;
+    source.geometry_data = source.geometry_data.replace(body, hung).into();
+    let mut stream = walking(&pack(BODY, native_pose()), true, feed);
+    assert!(takes_java(&stream));
+    play(&mut stream, 1, "animation.wag");
+    assert!(!takes_java(&stream), "the tail turns the body it carries");
+}
+
 /// The models a pack draws beside the body.
 struct Models<'a> {
     assets: &'a assets::RuntimeEntityAssets,

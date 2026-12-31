@@ -114,7 +114,7 @@ impl ActorAnimationStore {
             return;
         };
         let symbol = clip.symbol;
-        let poses_biped = state.clip_poses_biped(assets, clip);
+        let poses_biped = clip_poses_biped(state, assets, clip);
         let now = self.completed_tick.saturating_sub(state.lifetime_epoch);
         let controllers = &mut state.server_animations;
         let find_controller =
@@ -184,47 +184,37 @@ impl ActorAnimationStore {
     }
 }
 
-impl ActorRigState {
-    /// Whether `clip` moves or turns a standard body part, or a bone one hangs from. Scaling
-    /// alone hides or resizes a part without posing it.
-    fn clip_poses_biped(
-        &self,
-        assets: &RuntimeEntityAssets,
-        clip: &assets::EntityAnimationClip,
-    ) -> bool {
-        let (bones, names, bound) = self.animated_skeleton();
-        let mut body = vec![false; bones.len()];
-        for part in render_model::BipedBones::new(names).0 {
-            let mut bone = part;
-            while let Some(index) = bone
-                && !std::mem::replace(&mut body[index], true)
-            {
-                bone = bones[index].parent;
-            }
-        }
-        let first = clip.first_channel as usize;
-        let channels = first..first.saturating_add(clip.channel_count as usize);
-        let mut channel_bones = pose::ChannelBones::bound(names, bound);
-        assets
-            .animation_channels()
-            .get(channels)
-            .is_some_and(|channels| {
-                channels.iter().any(|channel| {
-                    channel.property != assets::EntityAnimationProperty::Scale
-                        && channel_bones
-                            .resolve(channel)
-                            .is_some_and(|bone| body.get(bone) == Some(&true))
-                })
+/// Whether `clip` moves or turns a standard body part, or a bone one hangs from. Scaling alone
+/// hides or resizes a part without posing it.
+fn clip_poses_biped(
+    state: &ActorRigState,
+    assets: &RuntimeEntityAssets,
+    clip: &assets::EntityAnimationClip,
+) -> bool {
+    let body = state.biped_slots();
+    let (_, names, bound) = state.animated_skeleton();
+    let first = clip.first_channel as usize;
+    let channels = first..first.saturating_add(clip.channel_count as usize);
+    let mut channel_bones = pose::ChannelBones::bound(names, bound);
+    assets
+        .animation_channels()
+        .get(channels)
+        .is_some_and(|channels| {
+            channels.iter().any(|channel| {
+                channel.property != assets::EntityAnimationProperty::Scale
+                    && channel_bones
+                        .resolve(channel)
+                        .is_some_and(|bone| body.get(bone) == Some(&true))
             })
-    }
-
-    /// Whether an animation the server started poses the body at the completed tick.
-    pub(super) fn server_poses_biped(&self, assets: &RuntimeEntityAssets) -> bool {
-        let now = self.completed_tick.saturating_sub(self.lifetime_epoch);
-        self.server_animations.iter().any(|controller| {
-            controller.poses_biped(assets, self.geometry_binding, &self.clips.clocks, now)
         })
-    }
+}
+
+/// Whether an animation the server started poses `state`'s body at its completed tick.
+pub(super) fn poses_biped(state: &ActorRigState, assets: &RuntimeEntityAssets) -> bool {
+    let now = state.completed_tick.saturating_sub(state.lifetime_epoch);
+    state.server_animations.iter().any(|controller| {
+        controller.poses_biped(assets, state.geometry_binding, &state.clips.clocks, now)
+    })
 }
 
 impl Controller {
