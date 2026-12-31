@@ -97,7 +97,7 @@ pub(crate) fn configure_world(app: &mut App) {
     app.add_systems(
         Update,
         (
-            crate::item_use::adopt_server_item_use,
+            crate::item_use::adopt_server_item_use.run_if(crate::item_use::adoption_due),
             advance_local_physics,
             crate::movement::record_simulation_tick,
         )

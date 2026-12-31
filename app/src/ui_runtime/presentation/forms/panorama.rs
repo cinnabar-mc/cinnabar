@@ -28,7 +28,7 @@ pub(crate) fn drive_menu_panorama(
     };
     // The scene is extracted whenever it counts as changed, so it is marked only when what it
     // publishes differs; an unchanged in-world frame rewrites nothing.
-    let before = scene.clone();
+    let before = scene.publication();
     follow_screen(
         scene.bypass_change_detection(),
         &player_runtime,
@@ -38,7 +38,7 @@ pub(crate) fn drive_menu_panorama(
         &windows,
         &mut state,
     );
-    if !scene.publishes_same(&before) {
+    if scene.publication() != before {
         scene.set_changed();
     }
 }
@@ -87,11 +87,6 @@ fn follow_screen(
         .loading_stage()
         .is_some_and(ui::LoadingStage::is_world_entry)
         || menu.is_some_and(MenuRuntime::uses_panorama);
-    let aspect = windows
-        .iter()
-        .next()
-        .map(|window| window.width() / window.height().max(1.0))
-        .unwrap_or(16.0 / 9.0);
     let Some(state) = state.as_mut() else {
         return;
     };
@@ -102,7 +97,14 @@ fn follow_screen(
     state.seconds += now.duration_since(state.last).as_secs_f32() * speed;
     state.last = now;
     let has_faces = scene.has_faces();
-    scene.show((shown && has_faces).then(|| launcher_view(state.seconds, aspect, state.tint)));
+    scene.show((shown && has_faces).then(|| {
+        let aspect = windows
+            .iter()
+            .next()
+            .map(|window| window.width() / window.height().max(1.0))
+            .unwrap_or(16.0 / 9.0);
+        launcher_view(state.seconds, aspect, state.tint)
+    }));
 }
 
 /// Retains the carrier owner so its shared file identity cannot be reused while cached.

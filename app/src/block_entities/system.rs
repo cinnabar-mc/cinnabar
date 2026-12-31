@@ -310,8 +310,7 @@ pub(crate) fn update_block_entity_scene(
     mut runtime: ResMut<BlockEntityRuntime>,
     mut scene: ResMut<render_scene::BlockEntitySceneResource>,
     mut frame: ResMut<render_scene::BlockEntityFrameResource>,
-    mut placements: ResMut<render_scene::StaticItemPlacementsResource>,
-    mut culled_placements: ResMut<render_scene::CulledItemPlacementsResource>,
+    mut placements: placement::Placements,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
     cave: Option<Res<CaveVisibilityCache>>,
     settings: Option<Res<client_presentation::camera::CameraSettingsAuthority>>,
@@ -341,9 +340,9 @@ pub(crate) fn update_block_entity_scene(
     };
     let Some(stream) = client_world.stream() else {
         runtime.bind_session(None);
-        placements.0.0.clear();
-        culled_placements.begin(None);
-        frame.0 = scene.update(clock, &[], &[]).clone();
+        placements.begin(None);
+        placements.publish();
+        render_scene::BlockEntityFrameResource::publish(&mut frame, scene.update(clock, &[], &[]));
         return;
     };
     let runtime = &mut *runtime;
@@ -464,9 +463,7 @@ pub(crate) fn update_block_entity_scene(
     let frame_stamp = runtime.frame;
     // Moved out so `resolve` can borrow a template while mutating the rest of the runtime.
     let mut scans = std::mem::take(&mut runtime.columns);
-    let mut held = std::mem::take(&mut placements.0.0);
-    held.clear();
-    culled_placements.begin(clip_from_world);
+    let (held, culled_placements) = placements.begin(clip_from_world);
     runtime.lids.begin();
     let mut rescans_left = columns::MAX_COLUMN_RESCANS_PER_FRAME;
     let selected = if reuse {
@@ -640,7 +637,7 @@ pub(crate) fn update_block_entity_scene(
                     &context,
                     runtime,
                     &mut scene,
-                    &mut held,
+                    held,
                     hidden,
                 )
             };
@@ -740,7 +737,7 @@ pub(crate) fn update_block_entity_scene(
         camera_position,
         light,
     );
-    placements.0.0 = held;
+    placements.publish();
     // Profiler-only spans: an enabled span is formatted for the log on every frame.
     #[cfg(feature = "tracy")]
     let global = (submissions.len() - submitted) as u32;

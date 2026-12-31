@@ -36,7 +36,33 @@ pub(super) struct ReportRequest(pub bool);
 
 impl session_scope::ProcessScoped for ReportRequest {}
 
+/// Last configured primary surface depth, or zero before configuration.
+#[derive(Resource, Clone, Default)]
+struct SurfaceLatency(Arc<std::sync::atomic::AtomicU32>);
+
+impl session_scope::ProcessScoped for SurfaceLatency {}
+
+/// Reads back the configuration after surface overrides and acquisition.
+fn record_surface_latency(
+    windows: Query<&bevy::render::view::window::SurfaceData, With<PrimaryWindow>>,
+    latency: Res<SurfaceLatency>,
+) {
+    let depth = windows.single().map_or(0, |surface| {
+        surface.configuration().desired_maximum_frame_latency
+    });
+    latency.0.store(depth, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub(super) fn configure(app: &mut App) {
+    use bevy::render::{Render, RenderApp, RenderSystems};
+    if let Some(renderer) = app.get_sub_app_mut(RenderApp) {
+        let latency = SurfaceLatency::default();
+        renderer.insert_resource(latency.clone()).add_systems(
+            Render,
+            record_surface_latency.in_set(RenderSystems::Cleanup),
+        );
+        app.insert_resource(latency);
+    }
     app.init_resource::<ReportRequest>()
         .add_systems(Last, answer_requests);
 }
@@ -217,7 +243,16 @@ fn display(world: &mut World) -> Display {
         present_mode: window
             .map_or_else(String::new, |window| format!("{:?}", window.present_mode)),
         frame_latency: window
-            .and_then(|window| window.desired_maximum_frame_latency)
+            .and_then(|window| {
+                world
+                    .get_resource::<SurfaceLatency>()
+                    .and_then(|depth| {
+                        std::num::NonZeroU32::new(
+                            depth.0.load(std::sync::atomic::Ordering::Relaxed),
+                        )
+                    })
+                    .or(window.desired_maximum_frame_latency)
+            })
             .map(std::num::NonZeroU32::get),
         vrr: format!("{} (setting {vrr:?})", timing.vrr.label()),
         frame_cap: timing
@@ -422,6 +457,27 @@ mod tests {
     use super::*;
     use launcher::menu::{MenuAction, settings_support::SupportAction};
     use std::sync::Mutex;
+
+    #[test]
+    fn report_prefers_configured_depth_and_tracks_withdrawal() {
+        let mut world = World::new();
+        world.spawn((
+            PrimaryWindow,
+            Window {
+                present_mode: bevy::window::PresentMode::Immediate,
+                desired_maximum_frame_latency: std::num::NonZeroU32::new(2),
+                ..default()
+            },
+        ));
+        let depth = SurfaceLatency::default();
+        world.insert_resource(depth.clone());
+        for (configured, expected) in [(0, 2), (1, 1), (3, 3), (2, 2)] {
+            depth
+                .0
+                .store(configured, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(display(&mut world).frame_latency, Some(expected));
+        }
+    }
 
     /// An Auto launch; the report never reads it.
     fn renderer_state() -> launcher::menu::settings_options::restart::RendererState {

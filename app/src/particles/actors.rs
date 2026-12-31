@@ -67,19 +67,33 @@ impl<'a> ActorParticleFrame<'a> {
     }
 }
 
-/// Queues each pending state-entry occurrence only after its placement becomes available.
+/// Exercises the controller pass without constructing the rest of a particle drive.
+#[cfg(test)]
 pub(super) fn queue_actor_particles(
     frame: &mut ActorParticleFrame<'_>,
     system: &mut ParticleSystem,
     queue: &mut Vec<ActorParticleCommand>,
 ) {
-    let stream = frame.stream;
-    if !system.actor_emitters.begin_if_changed(
+    if begin_controllers(frame.stream, system) {
+        queue_changed_controllers(frame, system, queue);
+    }
+}
+
+/// Opens a controller pass only for new actor state, bindings or a pending locator retry.
+pub(super) fn begin_controllers(stream: &WorldStream, system: &mut ParticleSystem) -> bool {
+    system.actor_emitters.begin_if_changed(
         stream.authority().particle_controller_revision(),
         system.actor_bindings.revision(),
-    ) {
-        return;
-    }
+    )
+}
+
+/// Completes an opened pass, retiring emitters whose controller exited.
+pub(super) fn queue_changed_controllers(
+    frame: &mut ActorParticleFrame<'_>,
+    system: &mut ParticleSystem,
+    queue: &mut Vec<ActorParticleCommand>,
+) {
+    let stream = frame.stream;
     let controllers = system
         .actor_bindings
         .has_controller_effects()

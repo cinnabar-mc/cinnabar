@@ -85,6 +85,30 @@ pub(crate) fn produce_item_use(
         .expect("item maintenance resources");
 }
 
+/// A stop, local write or server flag must cross the handoff even between ticks.
+fn writes_pending(
+    runtime: &ItemUseRuntime,
+    physics: Option<&client_interaction::movement::LocalPhysicsController>,
+) -> bool {
+    runtime.has_local_using_item_write()
+        || physics.is_some_and(|physics| physics.has_server_item_use_write())
+}
+
+/// Without a tick or a pending write the pre-physics handoff has no button work.
+/// Frame presses still run in the ordered drain and item maintenance.
+pub(crate) fn adoption_due(
+    runtime: Res<ItemUseRuntime>,
+    physics: Option<Res<client_interaction::movement::LocalPhysicsController>>,
+    movement: Res<MovementTicker>,
+    locomotion: Res<client_interaction::movement::LocomotionState>,
+    time: Res<Time<Real>>,
+) -> bool {
+    writes_pending(&runtime, physics.as_deref())
+        || physics.as_deref().is_some_and(|physics| {
+            gameplay::movement::frame_simulates_tick(physics, &movement, &locomotion, time.delta())
+        })
+}
+
 /// Reconciles item use with a server `UsingItem` write just before physics
 /// simulates a movement tick, as vanilla's movement-tick start-or-stop system
 /// does; frames without a tick leave the write pending.
@@ -109,7 +133,9 @@ pub(crate) fn adopt_server_item_use(
     }) {
         return;
     }
-    take_server_item_use(&mut runtime, context.physics.as_deref_mut());
+    if writes_pending(&runtime, context.physics.as_deref()) {
+        take_server_item_use(&mut runtime, context.physics.as_deref_mut());
+    }
     let ticks = context.physics.as_deref().is_some_and(|physics| {
         gameplay::movement::frame_simulates_tick(
             physics,
@@ -253,7 +279,9 @@ fn produce_use(
     }
     // The latest server write waits in the owner, where a local start or end
     // supersedes it before the next movement tick reconciles.
-    take_server_item_use(&mut runtime, context.physics.as_deref_mut());
+    if writes_pending(&runtime, context.physics.as_deref()) {
+        take_server_item_use(&mut runtime, context.physics.as_deref_mut());
+    }
     movement.send_held_release(|packets| context.network.send_inventory_packets(packets));
     swings.sync_ticks_for_item(
         movement.interaction_authority_identity(),

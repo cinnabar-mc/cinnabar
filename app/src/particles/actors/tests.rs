@@ -131,6 +131,35 @@ fn variant(stream: &mut WorldStream, sequence: u64, value: i32) {
 }
 
 #[test]
+fn idle_controller_pass_wakes_on_metadata_and_animation_step() {
+    let mut stream = stream();
+    let mut system = particle_system(CONTROLLER);
+    let mut queue = Vec::new();
+    queue_actor_particles(
+        &mut ActorParticleFrame::new(&stream, 0.0),
+        &mut system,
+        &mut queue,
+    );
+    route_actor_particles(&mut system, &mut queue);
+    // The first pass retains a locator retry until the spawn result has been observed.
+    queue_actor_particles(
+        &mut ActorParticleFrame::new(&stream, 0.0),
+        &mut system,
+        &mut queue,
+    );
+    assert!(!begin_controllers(&stream, &mut system));
+    variant(&mut stream, 2, 1);
+    assert!(begin_controllers(&stream, &mut system));
+    queue_changed_controllers(
+        &mut ActorParticleFrame::new(&stream, 0.5),
+        &mut system,
+        &mut queue,
+    );
+    assert!(matches!(queue.as_slice(), [ActorParticleCommand::Stop(_)]));
+    assert!(!begin_controllers(&stream, &mut system));
+}
+
+#[test]
 fn authored_controller_particles_reach_draws_once_and_stop_on_state_exit() {
     let mut stream = stream();
     let mut system = ParticleSystem::default();

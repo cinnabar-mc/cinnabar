@@ -26,8 +26,8 @@ use render_scene::{
 use session_scope::{SessionScopeExt, SessionScoped};
 
 use super::actors::{
-    ActorParticleCommand, ActorParticleFrame, follow_actor_particles, play_clip_effects,
-    queue_actor_particles, route_actor_particles,
+    ActorParticleCommand, ActorParticleFrame, begin_controllers, follow_actor_particles,
+    play_clip_effects, queue_changed_controllers, route_actor_particles,
 };
 use super::{
     ambient::AmbientParticles,
@@ -886,22 +886,31 @@ fn drive_particles(
             .and_then(|mining| mining.destroying_target());
         spawn_mining_cracks(&mut system, &routing, local_target, camera_position);
     }
-    let mut actor_frame =
-        ActorParticleFrame::new(stream, actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0));
-    if first_person
-        && let Some(actors) = actors.as_deref()
-        && let Some(fov) = hand
-            .as_deref()
-            .and_then(render_scene::HandRigScene::model_layers)
+    let controllers = begin_controllers(stream, &mut system);
+    if controllers
+        || !inbox.clip_effects.is_empty()
+        || !inbox.actor_commands.is_empty()
+        || system.emitter_count() != 0
     {
-        actor_frame.set_hand(&actors.rig, view, projection, fov);
-    }
-    queue_actor_particles(&mut actor_frame, &mut system, &mut inbox.actor_commands);
-    route_actor_particles(&mut system, &mut inbox.actor_commands);
-    play_clip_effects(&mut actor_frame, &mut system, inbox.clip_effects.drain(..));
-    if system.emitter_count() != 0 {
-        follow_bound_emitters(&mut system, stream);
-        follow_actor_particles(&mut system, &mut actor_frame);
+        let mut actor_frame =
+            ActorParticleFrame::new(stream, actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0));
+        if first_person
+            && let Some(actors) = actors.as_deref()
+            && let Some(fov) = hand
+                .as_deref()
+                .and_then(render_scene::HandRigScene::model_layers)
+        {
+            actor_frame.set_hand(&actors.rig, view, projection, fov);
+        }
+        if controllers {
+            queue_changed_controllers(&mut actor_frame, &mut system, &mut inbox.actor_commands);
+        }
+        route_actor_particles(&mut system, &mut inbox.actor_commands);
+        play_clip_effects(&mut actor_frame, &mut system, inbox.clip_effects.drain(..));
+        if system.emitter_count() != 0 {
+            follow_bound_emitters(&mut system, stream);
+            follow_actor_particles(&mut system, &mut actor_frame);
+        }
     }
     cosmetics.sync(
         &mut system,

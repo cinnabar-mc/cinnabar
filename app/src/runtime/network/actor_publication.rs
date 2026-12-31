@@ -8,7 +8,9 @@ use bevy::prelude::{App, Mut, Resource, Update};
 use bevy::time::Real;
 use bevy::{
     ecs::system::SystemParam,
-    prelude::{Local, Projection, Query, Res, ResMut, Time, Transform, Vec3, With},
+    prelude::{
+        DetectChangesMut, Local, Projection, Query, Res, ResMut, Time, Transform, Vec3, With,
+    },
 };
 use client_presentation::actor_publication::ActorFramePartialTick;
 use client_presentation::actor_publication::{ActorFrameInput, ActorWorld, LocalSwingFrame};
@@ -91,7 +93,9 @@ pub(crate) fn advance_actor_motion(
     // and picks resolve; its ticked seat would hold until the next tick and then step.
     if let Some(mut view) = view {
         let offset = streamed_ride_offset(&world, &state, physics.as_deref());
-        view.set_ride_offset(offset.unwrap_or(Vec3::ZERO));
+        let mut next = *view;
+        next.set_ride_offset(offset.unwrap_or(Vec3::ZERO));
+        view.set_if_neq(next);
     }
 }
 

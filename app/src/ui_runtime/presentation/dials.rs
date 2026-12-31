@@ -127,17 +127,12 @@ pub(crate) fn advance_dials(
     } = resources;
     let local = client_world.stream().and_then(|stream| {
         let authority = stream.authority();
-        let actor = authority.actor(stream.local_player_runtime_id())?;
-        let last_death = actor
-            .last_death()
-            .map(|(position, dimension)| (position.map(|axis| axis.floor() as i32), dimension));
         Some((
-            authority.current_dimension(),
-            authority.world_spawn(),
-            last_death,
+            authority,
+            authority.actor(stream.local_player_runtime_id())?,
         ))
     });
-    let Some((dimension, world_spawn, last_death)) = local else {
+    let Some((authority, actor)) = local else {
         *needles = DialNeedles::default();
         *frames = DialFrames::default();
         publish(&mut presentation, equipment, *frames);
@@ -150,14 +145,27 @@ pub(crate) fn advance_dials(
     {
         needles.advanced_tick = None;
     }
-    let celestial_angle = render_model::celestial_angle(
-        client_presentation::environment::visual_world_time(*clock, time.elapsed_secs_f64()),
-    );
-    let (yaw, _, _) = view.player_camera_rotation().to_euler(EulerRot::YXZ);
-    let yaw = (180.0 - yaw.to_degrees()).rem_euclid(360.0);
+    let reading = std::cell::LazyCell::new(|| {
+        let celestial_angle = render_model::celestial_angle(
+            client_presentation::environment::visual_world_time(*clock, time.elapsed_secs_f64()),
+        );
+        let (yaw, _, _) = view.player_camera_rotation().to_euler(EulerRot::YXZ);
+        let yaw = (180.0 - yaw.to_degrees()).rem_euclid(360.0);
+        let last_death = actor
+            .last_death()
+            .map(|(position, dimension)| (position.map(|axis| axis.floor() as i32), dimension));
+        (
+            authority.current_dimension(),
+            authority.world_spawn(),
+            last_death,
+            yaw,
+            celestial_angle,
+        )
+    });
     let after = needles.advanced_tick;
     physics.visit_completed_ticks(after, &mut |sample, _, _| {
         if let Some(next) = needles.advance_tick(sample.tick, |needles| {
+            let (dimension, world_spawn, last_death, yaw, celestial_angle) = *reading;
             needles.advance(
                 dimension,
                 world_spawn,

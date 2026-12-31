@@ -83,16 +83,20 @@ impl PanoramaScene {
     /// renderer's acknowledgement, not published state, so it is not compared.
     #[must_use]
     pub fn publishes_same(&self, other: &Self) -> bool {
-        let faces = match (&self.faces, &other.faces) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        faces
-            && self.faces_revision == other.faces_revision
-            && self.view == other.view
-            && self.game_hidden == other.game_hidden
-            && self.has_faces == other.has_faces
+        self.publication() == other.publication()
+    }
+
+    /// Captures the published values across a screen update without retaining the pixels or
+    /// upload marker. Replacing faces advances the revision even when an address is reused.
+    #[must_use]
+    pub fn publication(&self) -> impl PartialEq + use<> {
+        (
+            self.faces.as_ref().map(Arc::as_ptr),
+            self.faces_revision,
+            self.view,
+            self.game_hidden,
+            self.has_faces,
+        )
     }
 }
 
