@@ -562,6 +562,37 @@ fn marked_rawtext_translation_keys_stream_within_the_output_budget() {
 }
 
 #[test]
+fn marked_rawtext_translation_keys_bound_empty_substitution_work() {
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    let document = parse_raw_text(&format!(
+        r#"{{"rawtext":[{{"translate":"{}"}}]}}"#,
+        "%k ".repeat(5_000)
+    ))
+    .unwrap();
+    let template: Arc<str> = "%s".repeat(512).into();
+    let lookups = Cell::new(0);
+    let translate = |key: &str| {
+        (key == "k").then(|| {
+            lookups.set(lookups.get() + 1);
+            Arc::clone(&template)
+        })
+    };
+    let resolved = document.resolve(&protocol::RawTextResolver {
+        reader_name: "Reader",
+        translate: &translate,
+        score: &|_, _| None,
+        selector: &|_| None,
+    });
+    let max_tokens = protocol::MAX_RAW_TEXT_EXPANSION_BYTES.div_ceil(512) + 2;
+    assert!(lookups.get() <= max_tokens, "{} lookups", lookups.get());
+    assert!(resolved.truncated);
+    assert!(resolved.text.chars().all(|character| character == ' '));
+    assert_eq!(resolved.unknown_translations, 0);
+}
+
+#[test]
 fn resolver_output_is_bounded_and_missing_scores_degrade_to_empty_counted_text() {
     use std::sync::Arc;
 

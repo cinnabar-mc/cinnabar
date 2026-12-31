@@ -6,7 +6,7 @@ use budget::{TranslationPrefix, push_bounded};
 use fixed_float::FixedFloatText;
 #[cfg(test)]
 use fixed_float::MAX_FIXED_FLOAT_BYTES;
-use std::{borrow::Cow, cell::Cell, sync::Arc};
+use std::{borrow::Cow, cell::Cell, rc::Rc, sync::Arc};
 
 use serde::{
     Deserialize, Deserializer,
@@ -266,10 +266,15 @@ fn resolve_component(
                     .get(index)
                     .map(|(text, sealed)| (text.as_str(), *sealed))
             };
+            let marked_truncated = Rc::new(Cell::new(false));
             let mut formatted = match exact.as_deref() {
                 Some(template) => format_translation_chars_into(template.chars(), argument, prefix),
                 None => format_translation_chars_into(
-                    crate::localize_marked_text_chars(key, resolver.translate),
+                    BoundedTemplate {
+                        template: crate::localize_marked_text_chars(key, resolver.translate),
+                        remaining: MAX_RAW_TEXT_EXPANSION_BYTES.saturating_add(1),
+                        truncated: Rc::clone(&marked_truncated),
+                    },
                     argument,
                     prefix,
                 ),
@@ -281,9 +286,34 @@ fn resolve_component(
             let omitted = end < formatted.text.len();
             formatted.text.truncate(end);
             resolved.text = formatted.text;
-            resolved.truncated |= omitted || formatted.sealed;
-            omitted || formatted.sealed
+            let truncated = omitted || formatted.sealed || marked_truncated.get();
+            resolved.truncated |= truncated;
+            truncated
         }
+    }
+}
+
+/// Bounds a lazy template to one expansion allowance while reporting omitted scalars.
+#[derive(Clone)]
+struct BoundedTemplate<I> {
+    template: I,
+    remaining: usize,
+    truncated: Rc<Cell<bool>>,
+}
+
+impl<I: Iterator> Iterator for BoundedTemplate<I> {
+    type Item = I::Item;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        let item = self.template.next()?;
+        if self.remaining == 1 {
+            self.truncated.set(true);
+        }
+        self.remaining -= 1;
+        Some(item)
     }
 }
 
