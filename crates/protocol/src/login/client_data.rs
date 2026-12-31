@@ -226,10 +226,13 @@ pub(crate) fn login_client_data(
 /// A LAN world has no host or port to name, so its login reports an empty host and port zero.
 const LAN_SERVER_ADDRESS: &str = ":0";
 
-/// Normalizes login hosts and leaves the resolved featured endpoint to the dialer.
+/// Normalizes login hosts. Experiences and invites leave the resolved endpoint to the dialer, so a
+/// host never learns an invite's ID.
 fn login_server_address(address: &str) -> Cow<'_, str> {
     let address = address.trim();
-    if address.starts_with(bridge::contract::GATHERING_TARGET_PREFIX) {
+    if address.starts_with(bridge::contract::GATHERING_TARGET_PREFIX)
+        || address.starts_with(bridge::contract::WORLD_INVITE_TARGET_PREFIX)
+    {
         return Cow::Borrowed("");
     }
     if address.starts_with(bridge::contract::LAN_TARGET_PREFIX) {
@@ -320,16 +323,25 @@ mod tests {
     }
 
     #[test]
-    fn featured_login_leaves_the_server_address_for_the_dialer() {
-        let settings = LoginSettings {
-            server_address: format!(
+    fn experience_and_invite_logins_leave_the_server_address_for_the_dialer() {
+        for address in [
+            format!(
                 " {}5b0f2bd4-8a8e-4a6e-9d3c-0a1b2c3d4e5f ",
                 bridge::contract::GATHERING_TARGET_PREFIX
             ),
-            ..Default::default()
-        };
-        let claims = login_client_data("Fixture", ClientRandomId::new(1).unwrap(), None, &settings);
-        assert_eq!(claims["ServerAddress"], "");
+            format!(
+                "{}0123456789abcdef",
+                bridge::contract::WORLD_INVITE_TARGET_PREFIX
+            ),
+        ] {
+            let settings = LoginSettings {
+                server_address: address,
+                ..Default::default()
+            };
+            let claims =
+                login_client_data("Fixture", ClientRandomId::new(1).unwrap(), None, &settings);
+            assert_eq!(claims["ServerAddress"], "");
+        }
     }
 
     /// Leaving the claim empty would make the dialer fill in the network ID.

@@ -59,6 +59,9 @@ type launcherControl struct {
 	lan *lanworlds.Service
 }
 
+// The service answers these methods in the bridge contract's own types.
+var _ control.WorldInviteServices = launcherControl{}
+
 // LANWorlds lists the worlds found on the local network; it needs no account.
 func (s launcherControl) LANWorlds(context.Context) ([]bridgecontract.LANWorld, error) {
 	return s.lan.Worlds()

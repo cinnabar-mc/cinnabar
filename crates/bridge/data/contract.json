@@ -50,6 +50,7 @@
     {"rust_name": "REALM_TARGET_PREFIX", "go_name": "RealmTargetPrefix", "value": "realm_id/", "rust_type": "str", "doc": "Prefix for a Realm id target."},
     {"rust_name": "REALM_CODE_PREFIX", "go_name": "RealmCodePrefix", "value": "realm/", "rust_type": "str", "doc": "Prefix for a Realm invitation code target."},
     {"rust_name": "FRIEND_TARGET_PREFIX", "go_name": "FriendTargetPrefix", "value": "friend_xuid/", "rust_type": "str", "doc": "Prefix for a friend world target."},
+    {"rust_name": "WORLD_INVITE_TARGET_PREFIX", "go_name": "WorldInviteTargetPrefix", "value": "world_invite/", "rust_type": "str", "doc": "Prefix for an incoming Xbox world invite target, followed by its opaque ID."},
     {"rust_name": "LAN_TARGET_PREFIX", "go_name": "LANTargetPrefix", "value": "lan/", "rust_type": "str", "doc": "Prefix for a LAN world target, followed by its NetherNet network ID."},
     {"rust_name": "GATHERING_TARGET_PREFIX", "go_name": "GatheringTargetPrefix", "value": "gathering/", "rust_type": "str", "doc": "Prefix for an experience target."},
     {"rust_name": "NETHERNET_TARGET_PREFIX", "go_name": "NetherNetTargetPrefix", "value": "nethernet/", "rust_type": "str", "doc": "Prefix for a NetherNet signaling target."},
@@ -78,6 +79,8 @@
     {"rust_name": "METHOD_PRESENCE", "go_name": "MethodPresence", "value": "presence.v1", "rust_type": "str", "doc": "Control method for presence."},
     {"rust_name": "METHOD_LOCAL_WORLD", "go_name": "MethodLocalWorld", "value": "local_world.v1", "rust_type": "str", "doc": "Control method for local world."},
     {"rust_name": "METHOD_WORLD_INVITE", "go_name": "MethodWorldInvite", "value": "world_invite.v1", "rust_type": "str", "doc": "Control method for world invite."},
+    {"rust_name": "METHOD_WORLD_INVITES", "go_name": "MethodWorldInvites", "value": "world_invites.v1", "rust_type": "str", "doc": "Control method listing the account's incoming Xbox world invites."},
+    {"rust_name": "METHOD_DISMISS_WORLD_INVITE", "go_name": "MethodDismissWorldInvite", "value": "dismiss_world_invite.v1", "rust_type": "str", "doc": "Control method dismissing one incoming Xbox world invite."},
     {"rust_name": "METHOD_LAN_WORLDS", "go_name": "MethodLANWorlds", "value": "lan_worlds.v1", "rust_type": "str", "doc": "Control method for LAN worlds."},
     {"rust_name": "RPC_PARSE_ERROR", "go_name": "RPCParseError", "value": -32700, "rust_type": "i64", "doc": "Control error code for parse error."},
     {"rust_name": "RPC_INVALID_REQUEST", "go_name": "RPCInvalidRequest", "value": -32600, "rust_type": "i64", "doc": "Control error code for invalid request."},
@@ -294,7 +297,18 @@
         {"rust_name": "Realm", "go_name": "TargetRealm", "value": "realm", "doc": "A Realm id from the Realm target (`realm_id/<id>` \u2192 `<id>`)."},
         {"rust_name": "Friend", "go_name": "TargetFriend", "value": "friend", "doc": "A friend's XUID from the friend XUID."},
         {"rust_name": "Gathering", "go_name": "TargetGathering", "value": "gathering", "doc": "A featured experience's ID, from a `gathering/<id>` featured server address."},
-        {"rust_name": "Lan", "go_name": "TargetLAN", "value": "lan", "doc": "A LAN world's NetherNet network ID, from a `lan/<network id>` address."}
+        {"rust_name": "Lan", "go_name": "TargetLAN", "value": "lan", "doc": "A LAN world's NetherNet network ID, from a `lan/<network id>` address."},
+        {"rust_name": "WorldInvite", "go_name": "TargetWorldInvite", "value": "world_invite", "doc": "An incoming Xbox world invite's opaque ID, from a `world_invite/<id>` address."}
+      ]
+    },
+    {
+      "rust_name": "FriendDestination",
+      "doc": "What joining a friend's card leads to.",
+      "derive": ["Clone", "Copy", "Debug", "Default", "Deserialize", "Eq", "PartialEq", "Serialize"],
+      "variants": [
+        {"rust_name": "World", "go_name": "FriendDestinationWorld", "value": "world", "default": true, "doc": "A world a player hosts."},
+        {"rust_name": "Experience", "go_name": "FriendDestinationExperience", "value": "experience", "doc": "A featured experience."},
+        {"rust_name": "Realm", "go_name": "FriendDestinationRealm", "value": "realm", "doc": "A Realm."}
       ]
     },
     {
@@ -600,6 +614,16 @@
         {"name": "players", "go_name": "Players", "type": "u32", "doc": "Players in the world."},
         {"name": "max_players", "go_name": "MaxPlayers", "type": "u32", "doc": "Player limit."},
         {"name": "version", "go_name": "Version", "type": "string", "doc": "Game version the host advertises."}
+      ]
+    },{
+      "rust_name": "WorldInvite", "go_name": "WorldInvite",
+      "derive": ["Clone", "Debug", "Default", "Deserialize", "Eq", "PartialEq", "Serialize"],
+      "doc": "One pending Xbox invite to a player's world.",
+      "fields": [
+        {"name": "id", "go_name": "ID", "type": "string", "doc": "Opaque ID, 16 lower-case hex digits, meaningful only to the invited account."},
+        {"name": "gamertag", "go_name": "Gamertag", "type": "string", "doc": "Sender's gamertag."},
+        {"name": "xuid", "go_name": "XUID", "type": "string", "doc": "Sender's XUID; empty when Xbox named none."},
+        {"name": "expires_at", "go_name": "ExpiresAt", "type": "u64", "doc": "Unix time in seconds when the invite expires; zero when Xbox set none."}
       ]
     }
   ],

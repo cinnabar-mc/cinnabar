@@ -9,6 +9,7 @@ import (
 
 	"github.com/df-mc/go-xsapi/v2"
 	"github.com/google/uuid"
+	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 	"github.com/hashimthearab/rust-mcbe/core/internal/testxbox"
 	"github.com/sandertv/gophertunnel/minecraft/p2p"
 )
@@ -37,13 +38,14 @@ func TestFriendCardsPreferRealmThenExperienceThenPeer(t *testing.T) {
 		BroadcastSetting: p2p.BroadcastSettingFriendsOfFriends,
 	}
 	for _, tt := range []struct {
-		want   p2p.World
-		worlds []p2p.World
+		want        p2p.World
+		destination string
+		worlds      []p2p.World
 	}{
-		{realm, []p2p.World{peer, experience, realm}},
-		{realm, []p2p.World{realm, experience, peer}},
-		{experience, []p2p.World{peer, experience}},
-		{peer, []p2p.World{peer}},
+		{realm, bridgecontract.FriendDestinationRealm, []p2p.World{peer, experience, realm}},
+		{realm, bridgecontract.FriendDestinationRealm, []p2p.World{realm, experience, peer}},
+		{experience, bridgecontract.FriendDestinationExperience, []p2p.World{peer, experience}},
+		{peer, bridgecontract.FriendDestinationWorld, []p2p.World{peer}},
 	} {
 		t.Run(tt.want.WorldName, func(t *testing.T) {
 			cards, err := fetchFriends(t.Context(), activityClient(t, people, tt.worlds...))
@@ -52,7 +54,7 @@ func TestFriendCardsPreferRealmThenExperienceThenPeer(t *testing.T) {
 			}
 			card := cards[0]
 			if card.XUID != "456" || card.Gamertag != "Player" || card.WorldName != tt.want.WorldName ||
-				card.Members != tt.want.MemberCount || card.MaxMembers != tt.want.MaxMemberCount || card.HandleID == "" {
+				card.Destination != tt.destination || card.Members != tt.want.MemberCount || card.MaxMembers != tt.want.MaxMemberCount || card.HandleID == "" {
 				t.Fatalf("wrong friend card %+v", card)
 			}
 			var address string

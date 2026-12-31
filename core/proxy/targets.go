@@ -37,10 +37,11 @@ const (
 )
 
 const (
-	netherNetHTTPPrefix = NetherNetTargetPrefix + NetherNetSignalingHTTP + "/"
-	friendTargetPrefix  = bridgecontract.FriendTargetPrefix
-	realmTargetPrefix   = bridgecontract.RealmTargetPrefix
-	realmCodePrefix     = bridgecontract.RealmCodePrefix
+	netherNetHTTPPrefix     = NetherNetTargetPrefix + NetherNetSignalingHTTP + "/"
+	friendTargetPrefix      = bridgecontract.FriendTargetPrefix
+	worldInviteTargetPrefix = bridgecontract.WorldInviteTargetPrefix
+	realmTargetPrefix       = bridgecontract.RealmTargetPrefix
+	realmCodePrefix         = bridgecontract.RealmCodePrefix
 )
 
 // remoteServerNetwork is the network for a server named by host:port rather than found on the
@@ -239,6 +240,8 @@ func resolveUpstreamTarget(ctx context.Context, address string, account *authcac
 	switch {
 	case strings.HasPrefix(lower, friendTargetPrefix):
 		return withRelay(services.resolveFriendTarget(resolveContext, address, account, logger, trust, relay))
+	case strings.HasPrefix(lower, worldInviteTargetPrefix):
+		return withRelay(services.resolveWorldInviteTarget(resolveContext, address, account, logger))
 	case strings.HasPrefix(lower, realmTargetPrefix), strings.HasPrefix(lower, realmCodePrefix):
 		return withRelay(services.resolveRealmTarget(resolveContext, address, account, logger))
 	case strings.HasPrefix(lower, NetherNetTargetPrefix):
@@ -354,16 +357,45 @@ func (s targetServices) resolveFriendTarget(ctx context.Context, address string,
 	if err != nil {
 		return nil, fmt.Errorf("join friend world %q: %w", xuid, err)
 	}
+	target, err := joinedWorldTarget(session, xbl, account, logger)
+	if err != nil {
+		return nil, fmt.Errorf("join friend world %q: %w", xuid, err)
+	}
+	retained = true
+	return target, nil
+}
+
+// joinedWorldTarget dials a joined session's host with the login nonce it issued. The target then owns
+// the session and xbl; on failure only the session is closed.
+func joinedWorldTarget(session *p2p.Session, xbl *xsapi.Client, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
 	joined, err := p2p.ClientTargetFromSession(session)
 	if err != nil {
 		_ = session.Close()
-		return nil, fmt.Errorf("join friend world %q: %w", xuid, err)
+		return nil, err
 	}
 	target := newNetherNetTarget(joined.DialAddress(), account, logger)
 	target.clientData = joined.ApplyClientData
 	target.friend = joined
 	target.xbox = xbl
-	retained = true
+	return target, nil
+}
+
+// resolveWorldInviteTarget joins the invited session, which needs no listing and so reaches
+// invite-only worlds.
+func (s targetServices) resolveWorldInviteTarget(ctx context.Context, address string, account *authcache.Account, logger *slog.Logger) (*resolvedUpstreamTarget, error) {
+	xbl, err := s.xbox(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	session, err := catalog.JoinWorldInvite(ctx, account, xbl, strings.TrimSpace(address[len(worldInviteTargetPrefix):]))
+	var target *resolvedUpstreamTarget
+	if err == nil {
+		target, err = joinedWorldTarget(session, xbl, account, logger)
+	}
+	if err != nil {
+		_ = xbl.Close()
+		return nil, fmt.Errorf("join world invite: %w", err)
+	}
 	return target, nil
 }
 
@@ -463,7 +495,8 @@ func newNetherNetTarget(address string, account *authcache.Account, logger *slog
 
 // requiresAccount excludes HTTP targets because signed-out sessions can follow transfers.
 func requiresAccount(lower string) bool {
-	return strings.HasPrefix(lower, friendTargetPrefix) || strings.HasPrefix(lower, realmTargetPrefix) ||
+	return strings.HasPrefix(lower, friendTargetPrefix) || strings.HasPrefix(lower, worldInviteTargetPrefix) ||
+		strings.HasPrefix(lower, realmTargetPrefix) ||
 		strings.HasPrefix(lower, realmCodePrefix) ||
 		strings.HasPrefix(lower, NetherNetTargetPrefix) && !strings.HasPrefix(lower, netherNetHTTPPrefix)
 }

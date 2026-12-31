@@ -46,6 +46,7 @@ fn extra_large_friends_keeps_close_and_scrolled_friends_reachable_in_small_windo
                         members: String::new(),
                         xuid: (index + 1).to_string(),
                         max_members: 0,
+                        destination: Default::default(),
                     })
                     .collect();
                 let social = Arc::make_mut(&mut view.social);

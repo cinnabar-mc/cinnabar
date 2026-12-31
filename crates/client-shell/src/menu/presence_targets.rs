@@ -1,6 +1,6 @@
 //! What the menu knows about a destination that Discord's card shows: art and player limits.
 
-use bridge::ConnectTarget;
+use bridge::{ConnectTarget, FriendDestination};
 
 use super::{MenuRuntime, target_for};
 use crate::presence_target::presence_target;
@@ -16,10 +16,31 @@ impl MenuRuntime {
         }
         target.badge = self.featured_badge(address).or(target.badge);
         target.max_players = self.destination_max_players(address);
+        // A friend's card joins their Realm or experience by the same address as their own world.
+        match self.friend_destination(address) {
+            Some(FriendDestination::Realm) => {
+                target.destination = rich_presence::Destination::Realm;
+                target.join = None;
+            }
+            Some(FriendDestination::Experience) => {
+                target.destination = rich_presence::Destination::Experience;
+            }
+            Some(FriendDestination::World) | None => {}
+        }
         if let rich_presence::Destination::Server(endpoint) = &target.destination {
             target.join = self.public_endpoint(endpoint);
         }
         target
+    }
+
+    /// What joining the listed friend at `address` leads to; `None` for any other address.
+    fn friend_destination(&self, address: &str) -> Option<FriendDestination> {
+        let ConnectTarget::Friend(xuid) = target_for(address) else {
+            return None;
+        };
+        let mut friends = self.catalog.friends.iter();
+        let friend = friends.find(|friend| friend.xuid == xuid)?;
+        Some(friend.destination)
     }
 
     /// The published address of the featured or listed server at `endpoint`. Within a listed
@@ -88,7 +109,9 @@ impl MenuRuntime {
                 .iter()
                 .find(|friend| &friend.xuid == xuid)
                 .map(|friend| friend.max_members),
-            ConnectTarget::Gathering(_) | ConnectTarget::Lan(_) => None,
+            ConnectTarget::Gathering(_) | ConnectTarget::Lan(_) | ConnectTarget::WorldInvite(_) => {
+                None
+            }
         };
         max.filter(|max| *max > 0)
     }
@@ -141,6 +164,7 @@ mod tests {
             members: String::new(),
             xuid: "2535".into(),
             max_members: 8,
+            destination: Default::default(),
         });
         let friend = format!("{}2535", launcher::menu::FRIEND_ADDRESS_PREFIX);
         assert_eq!(
@@ -195,6 +219,35 @@ mod tests {
             assert!(payload.get("secrets").is_none(), "{address}: {text}");
             assert!(payload["party"].get("id").is_none(), "{address}: {text}");
         }
+    }
+
+    /// Realms are never joinable from Discord, however the player reached one.
+    #[test]
+    fn a_friends_realm_and_a_private_invite_publish_no_join_secret() {
+        let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
+        let friend = format!("{}2535", launcher::menu::FRIEND_ADDRESS_PREFIX);
+        for (destination, text, joinable) in [
+            (FriendDestination::World, "friend", true),
+            (FriendDestination::Experience, "experience", true),
+            (FriendDestination::Realm, "Realm", false),
+        ] {
+            menu.catalog.friends.replace(vec![MenuFriendCard {
+                gamertag: "Alex".into(),
+                world_name: "Base".into(),
+                members: String::new(),
+                xuid: "2535".into(),
+                max_members: 8,
+                destination,
+            }]);
+            let payload = payload(&menu, &friend);
+            let state = payload["state"].as_str().unwrap();
+            assert!(state.contains(text), "{destination:?}: {state}");
+            assert_eq!(payload.get("secrets").is_some(), joinable, "{payload}");
+            assert_eq!(payload["party"].get("id").is_some(), joinable, "{payload}");
+        }
+        let payload = payload(&menu, &launcher::menu::social::WorldInvite::address(7));
+        assert!(payload.get("secrets").is_none(), "{payload}");
+        assert!(payload["party"].get("id").is_none(), "{payload}");
     }
 
     /// Friends can still follow to a public server, by the address its listing publishes.

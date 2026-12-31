@@ -245,6 +245,7 @@ impl MenuRuntime {
         self.sync_website_link(control);
         self.sync_invites(control);
         self.sync_social(control);
+        self.sync_world_invites(control);
         self.sync_realm_membership(control);
         self.sync_realm_leave(control);
     }
@@ -567,6 +568,7 @@ mod tests {
                 members: "1 players".into(),
                 xuid: "1".into(),
                 max_members: 0,
+                destination: Default::default(),
             }])
         }
         fn sign_out(&mut self) -> bool {

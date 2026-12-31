@@ -35,6 +35,7 @@ fn friends_view() -> MenuView {
             members: "1/8".into(),
             xuid: index.to_string(),
             max_members: 8,
+            destination: Default::default(),
         })
         .collect();
     view
@@ -156,6 +157,7 @@ fn review_lan_worlds_list_after_friends_and_before_local_worlds() {
         members: "1/8 players".into(),
         xuid: "1".into(),
         max_members: 8,
+        destination: Default::default(),
     }]
     .into();
     view.lan_worlds = vec![MenuLanCard {

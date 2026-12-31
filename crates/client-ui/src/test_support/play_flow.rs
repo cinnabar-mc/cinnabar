@@ -105,6 +105,7 @@ pub fn fixture_view(dir: &std::path::Path) -> MenuView {
             members: "2/8 players".to_owned(),
             xuid: "2535400000000001".to_owned(),
             max_members: 8,
+            destination: Default::default(),
         },
         MenuFriendCard {
             gamertag: "Notch".to_owned(),
@@ -112,6 +113,7 @@ pub fn fixture_view(dir: &std::path::Path) -> MenuView {
             members: "1/8 players".to_owned(),
             xuid: "2535400000000002".to_owned(),
             max_members: 8,
+            destination: Default::default(),
         },
     ]
     .into();

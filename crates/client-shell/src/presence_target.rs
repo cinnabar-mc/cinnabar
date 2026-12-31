@@ -66,7 +66,8 @@ fn resolve_server_badge(address: &str) -> Option<rich_presence::Badge> {
 /// Where a join to `address` plays and, for experiences and friends' worlds, the address a Discord
 /// invite joins; a friend's world still needs the joiner to see it through Xbox. A server's
 /// endpoint can be private, so only `crate::menu::MenuRuntime::session_presence` adds an invite,
-/// and only to a public one. Realms carry none, and no identifier is ever shown on the card.
+/// and only to a public one. Realms and worlds joined by a private invite carry none, and no
+/// identifier is ever shown on the card.
 pub fn presence_target(address: &str, local_world: bool) -> rich_presence::Target {
     use bridge::ConnectTarget;
     use rich_presence::{Destination, Target};
@@ -89,6 +90,8 @@ pub fn presence_target(address: &str, local_world: bool) -> rich_presence::Targe
         ConnectTarget::Realm(_) => (Destination::Realm, None),
         // A LAN world is only reachable on its own network, so it is never offered to follow.
         ConnectTarget::Lan(_) => (Destination::FriendWorld, None),
+        // The invite was for this player alone.
+        ConnectTarget::WorldInvite(_) => (Destination::FriendWorld, None),
     };
     let badge = match &destination {
         Destination::Server(_) => resolve_server_badge(address),
@@ -161,6 +164,12 @@ mod tests {
                 None
             )
         );
+        let invite = launcher::menu::social::WorldInvite::address(7);
+        assert_eq!(
+            presence_target(&invite, false),
+            private(Destination::FriendWorld, None)
+        );
+        assert!(invite_destination(&invite).is_none());
         let experience = format!("{}fixture", launcher::menu::EXPERIENCE_ADDRESS_PREFIX);
         assert_eq!(
             presence_target(&experience, false),

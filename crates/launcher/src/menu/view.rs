@@ -424,6 +424,7 @@ pub struct MenuFriendCard {
     pub xuid: String,
     /// The world's player limit; zero when the host did not publish one.
     pub max_members: u32,
+    pub destination: bridge::contract::FriendDestination,
 }
 
 /// One world found on the local network.
@@ -666,6 +667,8 @@ pub struct CatalogFriend {
     pub xuid: String,
     pub members: i32,
     pub max_members: i32,
+    #[serde(default)]
+    pub destination: bridge::contract::FriendDestination,
 }
 
 impl From<CatalogFriend> for MenuFriendCard {
@@ -681,6 +684,7 @@ impl From<CatalogFriend> for MenuFriendCard {
             members,
             xuid: friend.xuid,
             max_members: u32::try_from(friend.max_members).unwrap_or(0),
+            destination: friend.destination,
         }
     }
 }

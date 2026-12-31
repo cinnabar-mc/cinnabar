@@ -133,6 +133,13 @@ summary = "Friend cards, friends-only filtering, Realm joins and Featured Experi
 closes_when = "Matched accounts see the same cards and join the same worlds with matching errors, packet bodies, order and timing."
 
 [[gap]]
+id = "networking-world-invites"
+kind = "unverified"
+paths = ["core/catalog/world_invites.go", "core/proxy/targets.go", "crates/launcher-host/src/launcher_account/world_invites.rs"]
+summary = "What Xbox's notification inbox returns to the Android title Cinnabar signs in with, and an invite's arrival, expiry, dismissal and join packets, lack a live retail comparison."
+closes_when = "Invites from each platform reach Cinnabar and retail alike, and both join the same world with matching packet bodies, order and timing."
+
+[[gap]]
 id = "networking-loopback-trust"
 kind = "unverified"
 paths = ["core/proxy/targets.go", "core/proxy/session_conn.go", "crates/client-session/src/connection.rs", "crates/client-shell/src/menu/reconnect.rs", "crates/client-shell/src/discord_presence.rs"]

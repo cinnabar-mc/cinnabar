@@ -15,6 +15,7 @@ fn social_search_only_offers_the_first_resolvable_world_per_host() {
         gamertag: "Host".into(),
         members: String::new(),
         max_members: 0,
+        destination: Default::default(),
     });
     let signed_in = AuthState::Authenticated;
     assert_eq!(
@@ -59,6 +60,7 @@ fn view() -> MenuView {
         world_name: "Arena".into(),
         members: String::new(),
         max_members: 0,
+        destination: Default::default(),
     }]
     .into();
     std::sync::Arc::make_mut(&mut view.social).set_people(Some(vec![
@@ -122,4 +124,45 @@ fn a_failed_request_keeps_the_friends_until_an_answer_replaces_them() {
     social.set_people(Some(Vec::new()));
     assert_eq!(social.people_status, FeedStatus::Ready);
     assert_eq!(social.picture("8"), "");
+}
+
+fn invite(id: u64, gamertag: &str) -> WorldInvite {
+    WorldInvite {
+        id,
+        gamertag: gamertag.into(),
+        xuid: String::new(),
+        expires: None,
+    }
+}
+
+#[test]
+fn invites_share_the_drawers_search_and_sign_in_filter() {
+    let mut view = view();
+    std::sync::Arc::make_mut(&mut view.social).invites =
+        vec![invite(1, "Alex"), invite(2, "River")];
+    let shown = |view: &MenuView| -> Vec<u64> {
+        view.pending_world_invites()
+            .map(|invite| invite.id)
+            .collect()
+    };
+    assert_eq!((shown(&view), view.social_count()), (vec![1, 2], 3));
+    view.friend_query = " riv ".into();
+    assert_eq!((shown(&view), view.social_count()), (vec![2], 3));
+    view.auth_state = AuthState::Failed("Sign in again.".into());
+    assert_eq!((shown(&view), view.social_count()), (vec![], 0));
+}
+
+#[test]
+fn invite_ids_round_trip_only_in_the_cores_spelling() {
+    assert_eq!(WorldInvite::parse_id("00000000000000ff"), Some(255));
+    assert_eq!(WorldInvite::address(255), "world_invite/00000000000000ff");
+    for bad in [
+        "",
+        "ff",
+        "00000000000000FF",
+        "+0000000000000ff",
+        "000000000000000ff",
+    ] {
+        assert_eq!(WorldInvite::parse_id(bad), None, "{bad:?}");
+    }
 }

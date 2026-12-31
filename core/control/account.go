@@ -45,6 +45,8 @@ const (
 	TargetFriend    = bridgecontract.TargetFriend
 	TargetGathering = bridgecontract.TargetGathering // an experience ID, joined when the connect is selected
 	TargetLAN       = bridgecontract.TargetLAN       // a listed NetherNet LAN world's network ID
+	// TargetWorldInvite is a listed Xbox world invite's opaque ID.
+	TargetWorldInvite = bridgecontract.TargetWorldInvite
 )
 
 var (
@@ -88,6 +90,8 @@ type Friend struct {
 	MaxMembers int    `json:"max_members"`
 	HandleID   string `json:"handle_id,omitempty"`
 	Address    string `json:"address,omitempty"`
+	// Destination is one of the bridge contract's FriendDestination values.
+	Destination string `json:"destination,omitempty"`
 }
 
 // AuthV1 is the sign-in state; secrets and raw errors never appear in it.
@@ -159,7 +163,7 @@ type emptyResultV1 struct {
 
 func isServiceMethod(method string) bool {
 	switch method {
-	case methodRealmMembership, methodRealmLeave, methodRealmsList, methodFriendsList, methodFriendsPeople, methodLANWorlds, methodConnect, methodAccountStatus, methodSignOut, methodEvents, methodServerTrust:
+	case methodRealmMembership, methodRealmLeave, methodRealmsList, methodFriendsList, methodFriendsPeople, methodLANWorlds, methodConnect, methodAccountStatus, methodSignOut, methodEvents, methodServerTrust, methodWorldInvites, methodDismissWorldInvite:
 		return true
 	}
 	return isScreenMethod(method)
@@ -332,6 +336,19 @@ func (server *Server) serveService(conn net.Conn, id uint64, method string, raw 
 			return failService(err)
 		}
 		return reply.ok(result)
+	case methodWorldInvites, methodDismissWorldInvite:
+		invites, supported := services.(WorldInviteServices)
+		if !supported {
+			return reply.fail(codeServicesDisabled, "Launcher services unavailable")
+		}
+		result, err := worldInviteResult(ctx, invites, method, raw)
+		if errors.Is(err, errInvalidParams) {
+			return reply.invalid()
+		}
+		if err != nil {
+			return failService(err)
+		}
+		return reply.ok(result)
 	case methodRealmsList:
 		if len(raw) != 0 {
 			return reply.invalid()
@@ -398,7 +415,7 @@ func (server *Server) serveService(conn net.Conn, id uint64, method string, raw 
 			return reply.fail(codeInvalidTarget, "Invalid target")
 		}
 		switch *params.Kind {
-		case TargetServer, TargetRealm, TargetFriend, TargetGathering, TargetLAN:
+		case TargetServer, TargetRealm, TargetFriend, TargetGathering, TargetLAN, TargetWorldInvite:
 		default:
 			return reply.fail(codeInvalidTarget, "Invalid target")
 		}

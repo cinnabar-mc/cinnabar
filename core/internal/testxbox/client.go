@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -96,6 +97,38 @@ func Activities(w http.ResponseWriter, owner string, worlds ...p2p.World) {
 		})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"results": handles})
+}
+
+// Invite is one game invite in a served notification inbox.
+type Invite struct {
+	Handle       uuid.UUID
+	Sender       string // XUID, also the suffix of the gamertag
+	Title        string
+	Sent, Expiry time.Time // a zero Expiry is left out
+}
+
+// Inbox serves one notification per group, each holding its invites as separate actions.
+func Inbox(w http.ResponseWriter, groups ...[]Invite) {
+	items := []map[string]any{}
+	for i, group := range groups {
+		var actions []map[string]any
+		for _, invite := range group {
+			launch := map[string]any{"mpsdHandleId": invite.Handle}
+			if !invite.Expiry.IsZero() {
+				launch["expirationTime"] = invite.Expiry
+			}
+			actions = append(actions, map[string]any{
+				"ActionId": uuid.New(), "ActionTime": invite.Sent, "LaunchInfo": launch,
+				"Actor": map[string]any{"Id": invite.Sender, "ClassicGamertag": "Player" + invite.Sender},
+			})
+		}
+		items = append(items, map[string]any{
+			"SubscriptionCategory": "Microsoft.Xbox.Multiplayer", "SubscriptionType": "GameInvites",
+			"SubscriptionId": fmt.Sprint("group-", i), "Actions": actions,
+			"NotificationOptions": map[string]any{"Location": map[string]any{"Id": group[0].Title}},
+		})
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
 }
 
 // Peer includes the connection and nonce returned when the host accepts the join.

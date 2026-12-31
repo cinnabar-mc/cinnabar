@@ -19,10 +19,11 @@ While you play on a featured or listed server, an experience, a friend's world o
 world, Discord friends can join you from your profile or a chat invite. The destination travels only
 in Discord's join secret; for a listed network it is the listing's public address. Any other server
 sends Discord no address, join secret or party ID, so friends join it another way. A friend's world
-still needs the joiner to see it through Xbox, as in vanilla. Realms and Flat worlds are not
-joinable. Cinnabar registers itself with Discord on each launch (`discord-<id>` in
-`HKCU\Software\Classes` on Windows, a `.desktop` handler on Linux, Discord's `games` folder on
-macOS) so an accepted invite starts the game when it is closed.
+still needs the joiner to see it through Xbox, as in vanilla. Realms, including one joined from a
+friend's card, worlds joined by an Xbox invite, and Flat worlds are not joinable. Cinnabar registers
+itself with Discord on each launch (`discord-<id>` in `HKCU\Software\Classes` on Windows, a
+`.desktop` handler on Linux, Discord's `games` folder on macOS) so an accepted invite starts the
+game when it is closed.
 
 When a Discord user asks to join, a toast names them while you play and stays until you answer or
 Discord closes the request, giving way to server toasts in between. Press **Open Notification**

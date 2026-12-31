@@ -101,6 +101,8 @@ const (
 	RealmCodePrefix = "realm/"
 	// FriendTargetPrefix: Prefix for a friend world target.
 	FriendTargetPrefix = "friend_xuid/"
+	// WorldInviteTargetPrefix: Prefix for an incoming Xbox world invite target, followed by its opaque ID.
+	WorldInviteTargetPrefix = "world_invite/"
 	// LANTargetPrefix: Prefix for a LAN world target, followed by its NetherNet network ID.
 	LANTargetPrefix = "lan/"
 	// GatheringTargetPrefix: Prefix for an experience target.
@@ -157,6 +159,10 @@ const (
 	MethodLocalWorld = "local_world.v1"
 	// MethodWorldInvite: Control method for world invite.
 	MethodWorldInvite = "world_invite.v1"
+	// MethodWorldInvites: Control method listing the account's incoming Xbox world invites.
+	MethodWorldInvites = "world_invites.v1"
+	// MethodDismissWorldInvite: Control method dismissing one incoming Xbox world invite.
+	MethodDismissWorldInvite = "dismiss_world_invite.v1"
 	// MethodLANWorlds: Control method for LAN worlds.
 	MethodLANWorlds = "lan_worlds.v1"
 	// RPCParseError: Control error code for parse error.
@@ -361,6 +367,14 @@ const (
 	TargetGathering = "gathering"
 	// TargetLAN: Where the next client connection goes. Lan.
 	TargetLAN = "lan"
+	// TargetWorldInvite: Where the next client connection goes. WorldInvite.
+	TargetWorldInvite = "world_invite"
+	// FriendDestinationWorld: What joining a friend's card leads to. World.
+	FriendDestinationWorld = "world"
+	// FriendDestinationExperience: What joining a friend's card leads to. Experience.
+	FriendDestinationExperience = "experience"
+	// FriendDestinationRealm: What joining a friend's card leads to. Realm.
+	FriendDestinationRealm = "realm"
 	// AuthOffline: Sign-in state of the core. Offline.
 	AuthOffline = "offline"
 	// AuthSignedOut: Sign-in state of the core. SignedOut.
@@ -529,6 +543,18 @@ type LANWorld struct {
 	MaxPlayers uint32 `json:"max_players"`
 	// Version: Game version the host advertises.
 	Version string `json:"version"`
+}
+
+// WorldInvite: One pending Xbox invite to a player's world.
+type WorldInvite struct {
+	// ID: Opaque ID, 16 lower-case hex digits, meaningful only to the invited account.
+	ID string `json:"id"`
+	// Gamertag: Sender's gamertag.
+	Gamertag string `json:"gamertag"`
+	// XUID: Sender's XUID; empty when Xbox named none.
+	XUID string `json:"xuid"`
+	// ExpiresAt: Unix time in seconds when the invite expires; zero when Xbox set none.
+	ExpiresAt uint64 `json:"expires_at"`
 }
 
 // InboxCategories: Inbox category names in display order.

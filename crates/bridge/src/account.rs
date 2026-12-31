@@ -263,6 +263,8 @@ pub struct Friend {
     pub handle_id: Option<String>,
     #[serde(default)]
     pub address: Option<String>,
+    #[serde(default)]
+    pub destination: crate::contract::FriendDestination,
 }
 
 /// The server's own reason for ending a session; `sequence` grows with every disconnect.

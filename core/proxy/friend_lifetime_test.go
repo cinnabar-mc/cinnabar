@@ -29,10 +29,11 @@ import (
 )
 
 type friendService struct {
-	mu     sync.Mutex
-	events []string
-	worlds []p2p.World
-	fail   bool
+	mu      sync.Mutex
+	events  []string
+	worlds  []p2p.World
+	invites []testxbox.Invite
+	fail    bool
 }
 
 // record stores lifecycle events in service-observed order.
@@ -64,6 +65,10 @@ func (s *friendService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		testxbox.Activities(w, "456", s.worlds...)
+	case r.URL.Path == "/users/123/inbox":
+		testxbox.Inbox(w, s.invites)
+	case s.fail && strings.HasPrefix(r.URL.Path, "/handles/"):
+		http.Error(w, "fixture failed", http.StatusNotFound)
 	case r.URL.Path == "/handles" && r.Method == http.MethodPost:
 		w.WriteHeader(http.StatusCreated)
 	case r.Method == http.MethodPut:

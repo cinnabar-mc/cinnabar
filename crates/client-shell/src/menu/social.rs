@@ -1,12 +1,12 @@
-//! Cinnabar Social's lists: installs the core's answers and shares the Xbox friends with the invite
-//! screen, since each answer is delivered once.
+//! Cinnabar Social's friend lists: installs the core's answers and shares the Xbox friends with the
+//! invite screen, since each answer is delivered once.
 
 use std::sync::Arc;
 
 use launcher::menu::{
     MenuAction, MenuFriendCard, MenuScreen,
     invite::Section,
-    social::{FeedStatus, SocialState, matching_friend_worlds, matching_people},
+    social::{FeedStatus, SocialState, WorldInvite, matching_friend_worlds, matching_people},
 };
 use launcher_host::account_control::AccountControl;
 
@@ -17,6 +17,8 @@ pub(super) struct SocialLists {
     pub(super) state: Arc<SocialState>,
     /// The core's account generation the lists belong to; `None` without a launcher core.
     generation: Option<u64>,
+    /// World invites the player dismissed, until the core hears of them.
+    pub(super) dismissals: Vec<WorldInvite>,
 }
 
 impl SocialLists {
@@ -27,8 +29,9 @@ impl SocialLists {
                 worlds_status,
                 people_status: FeedStatus::Failed,
                 people: Vec::new(),
+                invites: Vec::new(),
             }),
-            generation: None,
+            ..Self::default()
         };
     }
 }
@@ -44,7 +47,7 @@ impl MenuRuntime {
         }
     }
 
-    /// Drops everything that names the account's friends: worlds, people, and invite picks.
+    /// Drops everything that names the account's friends: worlds, people, world invites and picks.
     pub(super) fn drop_friends(&mut self) {
         self.catalog.friends.replace(Vec::new());
         self.catalog.social = SocialLists::default();
@@ -76,7 +79,8 @@ impl MenuRuntime {
         matching_friend_worlds(&self.catalog.friends, &self.presented_auth(), query)
     }
 
-    /// The drawer's rows in reading order: joinable worlds, then online and offline friends.
+    /// The drawer's rows in reading order: world invites, joinable worlds, then online and offline
+    /// friends.
     pub(super) fn social_focus_actions(&self) -> impl Iterator<Item = MenuAction> {
         let query = self.text.friend_query.as_str();
         let people = [Section::Online, Section::Offline]
@@ -90,8 +94,17 @@ impl MenuRuntime {
                     section,
                 )
             });
-        self.social_friend_worlds(query)
-            .map(|(xuid, _)| MenuAction::JoinSocialFriend(xuid))
+        self.shown_world_invites(query)
+            .flat_map(|invite| {
+                [
+                    MenuAction::JoinWorldInvite(invite.id),
+                    MenuAction::DismissWorldInvite(invite.id),
+                ]
+            })
+            .chain(
+                self.social_friend_worlds(query)
+                    .map(|(xuid, _)| MenuAction::JoinSocialFriend(xuid)),
+            )
             .chain(people.map(|(xuid, _)| MenuAction::SocialFriend(xuid)))
     }
 }
