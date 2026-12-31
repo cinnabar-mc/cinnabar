@@ -213,6 +213,10 @@ fn hud_flip_books_repaint_only_on_an_actual_frame_change() {
     let mut paints = Vec::new();
     for ms in [0, 50, 124, 125, 150, 250, 875, 876, 877, 878, 879, 880] {
         let now = f64::from(ms) / 1000.0;
+        if ms == 50 {
+            assert!(retained.hud_quiet_at(124));
+            assert!(!retained.hud_quiet_at(125));
+        }
         let holds = last
             .as_ref()
             .is_some_and(|(record, _)| retained.can_replay(record) && retained.replay(record, now));

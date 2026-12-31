@@ -27,6 +27,20 @@ impl Animator {
 }
 
 impl Component {
+    /// A flipbook accumulates per tick, so wake before consuming a cell even if the
+    /// display grid would delay its write. Shared instances require ordered stepping.
+    pub(super) fn flip_holds(&self, index: usize, dt: f64) -> bool {
+        let instance = &self.instances[index];
+        let node = &self.anims.graph.nodes[index];
+        self.active
+            .iter()
+            .filter(|chain| chain.node == index)
+            .count()
+            == 1
+            && (node.looping || node.frame_count as f32 > instance.frame + 1.0)
+            && instance.accum + (dt as f32) < flip_period(node)
+    }
+
     /// Advances every chain, retaining only continuous visual writes between motion samples.
     /// A chain turn always publishes its exact endpoint and the next node's first write.
     pub(super) fn advance(
@@ -278,6 +292,11 @@ impl Component {
     }
 }
 
+/// Time needed to consume the next cell.
+fn flip_period(node: &AnimNode) -> f32 {
+    1.0 / node.fps.max(MIN_FPS)
+}
+
 /// Flipbook stepping: at most one frame per tick, the remainder kept.
 fn flip_step(
     node: &AnimNode,
@@ -294,7 +313,7 @@ fn flip_step(
         instance.state = State::Waiting;
         return None;
     }
-    let spf = 1.0 / node.fps.max(MIN_FPS);
+    let spf = flip_period(node);
     instance.accum += dt as f32;
     if spf <= instance.accum {
         instance.accum -= spf;

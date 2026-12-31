@@ -193,6 +193,8 @@ struct UiText {
 
 /// Built frames, what later frames reuse from them, and the counters over both.
 struct FramePublication {
+    gameplay_only: bool,
+    preview_visible: bool,
     rejected_frames: u64,
     revision: u64,
     last_input: Option<UiRenderInput>, // last built frame; see `stabilize_revision`

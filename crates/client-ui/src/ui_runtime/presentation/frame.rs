@@ -98,6 +98,8 @@ impl UiPresentationRuntime {
         publication_changes: Option<bool>,
     ) -> Result<UiRenderInput, UiPresentationError> {
         let inputs_changed = publication_changes.unwrap_or(true);
+        self.publication.gameplay_only = false;
+        self.publication.preview_visible = false;
         self.time.clock.restart(now_millis);
         self.sync_hotbar_texture_setting();
         // A texture change while this frame paints, such as a decode a later request collects,
@@ -470,6 +472,10 @@ impl UiPresentationRuntime {
                 && scenes
                     .iter()
                     .all(|scene| matches!(scene, Scene::Gameplay | Scene::Crosshair | Scene::Hud));
+            self.publication.gameplay_only = over_gameplay
+                && gameplay_input
+                && !runtime.ui_focused(player_runtime)
+                && !runtime.player_list_held();
             self.append_experience_modal(
                 player_runtime,
                 runtime,
@@ -510,7 +516,7 @@ impl UiPresentationRuntime {
             // Every screen has painted: retire animation state nothing touched.
             self.append_oreui_motion(&mut nodes, &mut next_id, content, inputs_changed)?;
             self.end_animation_frame();
-            self.sync_visible_cosmetic_previews(&nodes);
+            self.publication.preview_visible = self.sync_visible_cosmetic_previews(&nodes);
             let palette = self.formatting_palette().copied();
             let glyph_seed = nodes
                 .iter()

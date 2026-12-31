@@ -181,6 +181,14 @@ fn repeated_invert_keeps_its_resolved_clip_and_index_range() {
     let writes = gpu.geometry_writes;
     world.run_system_once(prepare_ui_resources).unwrap();
     world.run_system_once(prepare_ui_bind_group).unwrap();
+    #[cfg(not(target_family = "wasm"))]
+    {
+        world.insert_resource(bevy::render::pipelined_rendering::FastRenderFrame(true));
+        let mut schedule = Render::base_schedule();
+        schedule.add_systems(super::ui_systems());
+        world.resource_mut::<UiRenderSceneResource>().input = None;
+        schedule.run(&mut world);
+    }
     let gpu = world.resource::<UiGpu>();
     assert_eq!(gpu.geometry_writes, writes);
     assert_eq!(

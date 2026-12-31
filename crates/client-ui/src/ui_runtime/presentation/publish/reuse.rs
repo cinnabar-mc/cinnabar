@@ -121,6 +121,8 @@ pub(in crate::ui_runtime::presentation) struct BuiltFrame {
     inputs: CapturedInputs,
     skin: Option<Arc<[u8]>>,
     clock: FrameClock,
+    /// Shader motion needs the viewport uniform refreshed, but no UI rebuild.
+    next_glint: Option<u64>,
     /// The player model it drew, when it drew one.
     player_model: Option<DrawnModel>,
 }
@@ -132,6 +134,43 @@ struct DrawnModel {
 }
 
 impl UiPresentationRuntime {
+    /// Whether the retained gameplay HUD frame is completely settled at `now_millis` (no animations,
+    /// fades, obfuscated glyph rolls, toasts, active overlays, or pending background layouts due),
+    /// allowing a fast-replay frame to skip Main UI publication safely.
+    ///
+    /// The caller checks external revisions, input and viewport changes as for normal reuse.
+    pub fn hud_settled_at(&self, now_millis: u64) -> bool {
+        let Some(built) = self.publication.built_frame.as_ref() else {
+            return false;
+        };
+        self.publication.frame_reuse != FrameReuse::Off
+            && self.publication.gameplay_only
+            && self.menu.menu_view.is_none()
+            && self.loading_stage.is_none()
+            && !self.screens.mod_ui.mod_panel_painting()
+            && !self.screens.mod_ui.experience_modal_open()
+            && !self.projections.form.preparing
+            && !self.projections.preparing_inventory
+            && !self.engine_inventory_preparation_pending()
+            && built.clock.holds_at(now_millis)
+            && built.next_glint.is_none_or(|next| now_millis < next)
+            && self.pending_glyph_seed(now_millis).is_none()
+            && built.player_model.as_ref().is_none_or(|model| {
+                !built.inputs.preview_sways()
+                    && model.revision == self.preview.player_model_revision
+            })
+            && !self.preview.preview_dirty
+            && !self.menu.menu_artwork_dirty
+            && !self.gui_models.shield_icons.dirty()
+            && !self.gui_models.trim_icons.dirty()
+            && !self.images.session_icons.packing_pending()
+            && !self.menu.menu_artwork_loader.results_waiting()
+            && self.native_pixels_hold_at(now_millis)
+            && self.engine.as_deref().is_none_or(|engine| {
+                !engine.texture_completions_waiting() && engine.animator().hud_quiet_at(now_millis)
+            })
+    }
+
     /// Sets whether publication skips repeated frames.
     pub fn set_frame_reuse(&mut self, reuse: FrameReuse) {
         self.publication.frame_reuse = reuse;
@@ -250,11 +289,28 @@ impl UiPresentationRuntime {
     }
 
     /// Records the frame just built from `inputs` for later repeats.
-    pub(super) fn remember_built(&mut self, inputs: CapturedInputs, skin: Option<Arc<[u8]>>) {
+    pub(super) fn remember_built(
+        &mut self,
+        inputs: CapturedInputs,
+        skin: Option<Arc<[u8]>>,
+        now_millis: u64,
+    ) {
+        let next_glint = self
+            .publication
+            .last_input
+            .as_ref()
+            .filter(|input| {
+                input
+                    .vertices
+                    .iter()
+                    .any(|v| v.style_flags & render_model::UI_STYLE_GLINT != 0)
+            })
+            .map(|_| self.time.clock.cadence().next(now_millis));
         self.publication.built_frame = Some(BuiltFrame {
             inputs,
             skin,
             clock: self.time.clock.clone(),
+            next_glint,
             player_model: self.player_model_drawn().then(|| DrawnModel {
                 revision: self.preview.player_model_revision,
                 gear: self.preview.player_preview_gear.clone(),
@@ -296,6 +352,11 @@ impl UiPresentationRuntime {
 
     /// Finishes the bookkeeping a repeated frame at `now_millis` would have done besides drawing.
     pub(super) fn repeat_built_frame(&mut self, now_millis: u64) {
+        if let Some(built) = &mut self.publication.built_frame
+            && let Some(next) = &mut built.next_glint
+        {
+            *next = built.clock.cadence().next(now_millis);
+        }
         self.finish_repeated_hud_paints();
         // The replay touched the paints' animation components as their paints would; a build
         // ends its frame by retiring what nothing touched, and so does a repeat.

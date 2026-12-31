@@ -200,9 +200,47 @@ fn install_ui_render(app: &mut App) {
     install_overlay_graph(app.sub_app_mut(RenderApp).world_mut());
 }
 
+/// Fast handoff bypasses extraction. Keep the previous view plans and resident buffers
+/// together while the render graph draws them onto the newly acquired output.
+#[cfg(not(target_family = "wasm"))]
+fn prepare_this_frame(
+    fast: Option<Res<bevy::render::pipelined_rendering::FastRenderFrame>>,
+    gpu: Option<Res<UiGpu>>,
+) -> bool {
+    !fast.is_some_and(|fast| fast.0)
+        || !gpu.is_some_and(|gpu| {
+            gpu.accepted_revision.is_some()
+                && gpu
+                    .screen
+                    .get()
+                    .and_then(Option::as_ref)
+                    .is_some_and(|plan| plan.complete)
+                && gpu.vertex_buffer.is_some()
+                && (gpu.index_count == 0 || gpu.index_buffer.is_some())
+        })
+}
+
+/// Clear frame-local output flags without re-planning the retained draw.
+#[cfg(not(target_family = "wasm"))]
+fn restart_replay(
+    layers: Query<&composite::UiLayerTexture>,
+    targets: Query<&target::NativeUiTarget>,
+    coverage: Option<Res<UiHandCoverage>>,
+) {
+    for layer in &layers {
+        layer.restart_replay();
+    }
+    for target in &targets {
+        target.restart_replay();
+    }
+    if let Some(coverage) = coverage {
+        coverage.clear();
+    }
+}
+
 /// Prepares accepted UI resources, attachments, bindings and view pipelines each frame.
 fn ui_systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
-    (
+    let systems = (
         resources::prepare_ui_resources.in_set(RenderSystems::PrepareResources),
         target::prepare_native_ui_targets
             .in_set(RenderSystems::PrepareResources)
@@ -222,7 +260,19 @@ fn ui_systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::Sched
             .in_set(RenderSystems::PrepareBindGroups)
             .after(prepare_ui_bind_group),
     )
-        .into_configs()
+        .into_configs();
+    #[cfg(not(target_family = "wasm"))]
+    let systems = (
+        systems.run_if(prepare_this_frame),
+        restart_replay
+            .in_set(RenderSystems::PrepareResources)
+            .before(resources::prepare_ui_resources)
+            .run_if(bevy::ecs::schedule::common_conditions::not(
+                prepare_this_frame,
+            )),
+    )
+        .into_configs();
+    systems
 }
 
 #[derive(Resource)]

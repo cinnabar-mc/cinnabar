@@ -75,14 +75,14 @@ impl Previews {
 }
 
 impl UiPresentationRuntime {
-    /// Advances character motion only when a painted menu renderer actually exposes its carrier.
+    /// Advances visible cosmetic motion and reports whether a node draws the player carrier.
     pub(in crate::ui_runtime::presentation) fn sync_visible_cosmetic_previews(
         &mut self,
         nodes: &[UiNode],
-    ) {
+    ) -> bool {
         let player_shown = self.preview.player_preview_icon.is_some_and(|icon| {
             nodes.iter().any(|node| {
-                matches!(node.visual(), UiVisual::Sprite {texture_page, uv, ..}
+                matches!(node.visual(), UiVisual::Sprite {texture_page, uv, ..} | UiVisual::GlintSprite {texture_page, uv, ..}
                 if (*texture_page, *uv) == (icon.page, icon.uv))
             })
         });
@@ -92,6 +92,7 @@ impl UiPresentationRuntime {
                     != super::super::player_preview::PreviewView::Hud,
         );
         self.sync_player_particles(player_shown);
+        player_shown
     }
 
     /// Keeps equipped previews running outside a world and limits tile work to the visible gallery.

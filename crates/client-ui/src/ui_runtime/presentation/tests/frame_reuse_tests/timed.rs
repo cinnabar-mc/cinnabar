@@ -17,6 +17,50 @@ fn builds(harness: &mut Harness, frames: usize, step: u64) -> usize {
         .count()
 }
 
+/// The capture may request a paper doll that the pack does not paint.
+#[test]
+fn an_omitted_raster_preview_does_not_wake_the_idle_hud() {
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    harness.preview.ready = true;
+    harness.preview.shown = true;
+    harness.present(|p| {
+        p.gui_models.enabled = false;
+        p.set_hud_refresh(FrameRate::from_hz(144))
+    });
+    assert!(!harness.repeating.hud_settled_at(harness.now));
+    harness.frame();
+    harness.run(1000, 20);
+    let builds_before = harness.repeating.frames_built();
+    for _ in 0..12 {
+        harness.now += 8;
+        assert!(harness.repeating.hud_settled_at(harness.now));
+        assert!(!harness.frame());
+    }
+    assert_eq!(harness.repeating.frames_built(), builds_before);
+    harness.repeating.forget_built_frame();
+    assert!(!harness.repeating.hud_settled_at(harness.now));
+}
+
+#[test]
+fn replay_probes_do_not_consume_motion_fades_or_toast_edges() {
+    let motion = on_display(
+        75,
+        &json!({"anim_type":"offset","from":[0,0],"to":[100,0],"duration":10}),
+    );
+    let fade = on_display(
+        75,
+        &json!({"anim_type":"alpha","from":1,"to":0,"duration":0.971}),
+    );
+    for mut harness in [motion, fade, toasted(&json!([]))] {
+        let edge = harness.repeating.time.clock.cadence().next(harness.now);
+        assert!(harness.repeating.hud_settled_at(edge - 1));
+        assert!(!harness.repeating.hud_settled_at(edge));
+        assert!(harness.repeating.hud_settled_at(edge - 1));
+        harness.now = edge;
+        assert!(harness.frame());
+    }
+}
+
 /// Compare every publication with an unconditional build, including duplicate milliseconds.
 #[test]
 fn display_paces_motion_and_glyphs_together_without_delaying_input() {
@@ -91,6 +135,8 @@ fn a_staggered_hud_fade_starts_and_finishes_between_refreshes() {
     harness.present(|p| p.set_hud_refresh(FrameRate::from_hz(75)));
     harness.frame();
     harness.run(200, 1);
+    assert!(harness.repeating.hud_settled_at(1_206));
+    assert!(!harness.repeating.hud_settled_at(1_207));
     let mut wakes = Vec::new();
     for _ in 0..50 {
         harness.now += 1;
@@ -173,6 +219,7 @@ fn obfuscated_text_builds_only_when_it_re_rolls() {
     for _ in 0..100 {
         harness.now += 1;
         let rolls = harness.now.is_multiple_of(OBFUSCATION_STEP_MILLIS);
+        assert_eq!(harness.repeating.hud_settled_at(harness.now), !rolls);
         assert_eq!(harness.frame(), rolls, "at {} ms", harness.now);
     }
     assert_eq!(

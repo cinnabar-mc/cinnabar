@@ -143,6 +143,8 @@ pub fn render_prepared_ui(
     let inputs_changed = !changed.is_empty() || presentation.publication.built_frame.is_none();
     // Repeats and pose-only frames already matched the retained skin by identity or bytes.
     let skin = prepared.preview.skin.clone();
+    let now_millis = prepared.now_millis;
+    let previous_revision = presentation.publication.revision;
     match build_prepared_ui(
         player_runtime,
         runtime,
@@ -160,13 +162,13 @@ pub fn render_prepared_ui(
                 || causes.contains(UiRebuildCause::AnimFade)
                 || causes.contains(UiRebuildCause::AnimReplay)
             {
-                tracing::trace!(target: "ui_clock", ?causes, ?glyph_seed, "assembled UI for animation");
+                tracing::trace!(target: "ui_clock", ?causes, ?glyph_seed, changed = input.revision != previous_revision, "assembled UI for animation");
             }
             #[cfg(debug_assertions)]
             if check {
                 presentation.check_repeat(repeated.as_ref(), &input);
             }
-            presentation.remember_built(inputs, skin);
+            presentation.remember_built(inputs, skin, now_millis);
             presentation.publication.frames_built += 1;
             presentation.publication.last_publication = Some(UiPublication::Built(causes));
             Ok(Some(input))
@@ -210,7 +212,6 @@ fn build_prepared_ui(
 ) -> Result<Option<UiRenderInput>, UiPresentationError> {
     let preview = prepared.preview;
     sync_preview(presentation, &preview, prepared.now_millis);
-    // A shown raster sways with the time; model geometry is reposed without a build instead.
     let raster_sways = preview.ready && preview.shown && !presentation.gui_models.enabled;
     let icon = presentation.player_preview_icon();
     let (left, right) = presentation.player_hand_icons();
@@ -251,7 +252,8 @@ fn build_prepared_ui(
             },
         )
         .inspect(|_| {
-            if raster_sways {
+            // A pack can omit the paper doll even when capture requested it.
+            if raster_sways && presentation.publication.preview_visible {
                 presentation.time.clock.hud_millis();
             }
         })

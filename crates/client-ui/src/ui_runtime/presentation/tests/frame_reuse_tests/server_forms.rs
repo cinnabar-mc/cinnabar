@@ -88,12 +88,14 @@ fn a_large_stock_icon_menu_prepares_before_exposing_hits() {
     let id = harness.runtime.server_forms().active().unwrap().identity;
     assert!(harness.round(true).0.is_some());
     assert!(harness.repeating.projections.form.preparing);
+    assert!(!harness.repeating.hud_settled_at(harness.now));
     assert!(harness.repeating.form_engine_frame(id).is_none());
     test_time::eventually("stock menu layout", || {
         let published = harness.round(false).0.is_some();
         published && harness.repeating.form_engine_frame(id).is_some()
     });
     assert_eq!(harness.hits().len(), rows);
+    assert!(!harness.repeating.hud_settled_at(harness.now));
 }
 
 /// A live pack may finish between publications. Input sees neither old nor partial

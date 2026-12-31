@@ -17,6 +17,11 @@ pub(super) struct Settled {
 }
 
 impl Settled {
+    /// A complete replay validated the records and found no running chains.
+    pub(super) fn idle(&self) -> bool {
+        self.last.is_some() && self.active.is_empty() && !self.dirty
+    }
+
     /// A validated record needs only its active samples, in original event order.
     pub(super) fn active(&self, record: &AnimationRecord) -> Option<&[usize]> {
         self.last?;

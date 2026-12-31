@@ -194,6 +194,11 @@ impl ArtworkLoader {
         let _ = self.requests.try_send(request);
     }
 
+    /// Whether publication needs to collect or install artwork.
+    pub(super) fn results_waiting(&self) -> bool {
+        self.ready.is_some() || !self.results.is_empty()
+    }
+
     /// Whether an atlas for the latest request (or a partial one) is ready to install.
     pub(super) fn poll(&mut self) -> bool {
         while let Ok(packed) = self.results.try_recv() {

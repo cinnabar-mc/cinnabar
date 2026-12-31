@@ -124,7 +124,7 @@ impl UiLayerTexture {
     }
 
     /// Resets what one frame records about its presentation.
-    fn clear_frame_state(&mut self) {
+    fn clear_frame_state(&self) {
         for flag in [
             &self.present,
             &self.content_drawn,
@@ -133,6 +133,15 @@ impl UiLayerTexture {
             &self.presented,
         ] {
             flag.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// Reuse resident tiles, clearing only the presentation flags for this output.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn restart_replay(&self) {
+        self.clear_frame_state();
+        for segment in &self.segments {
+            segment.clear_frame_state();
         }
     }
 

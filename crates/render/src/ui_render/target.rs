@@ -118,6 +118,11 @@ impl NativeUiTarget {
                 && cache.get_render_pipeline(self.present_pipeline).is_some(),
             Ordering::Relaxed,
         );
+        self.restart_replay();
+    }
+
+    /// A new output needs a fresh world seed even when the HUD is unchanged.
+    pub(super) fn restart_replay(&self) {
         self.current.store(0, Ordering::Relaxed);
         self.ready.store(false, Ordering::Relaxed);
         self.presented.store(false, Ordering::Relaxed);

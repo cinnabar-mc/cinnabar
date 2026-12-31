@@ -65,6 +65,18 @@ impl ServerAtlas {
         collected
     }
 
+    /// Whether native image collection has work in addition to regular atlas completions.
+    pub(crate) fn native_poll_due(&self) -> bool {
+        self.metadata.dirty
+            || self.native.completion_waiting()
+            || self.fallbacks.local_reads.completion_waiting()
+            || self.fallbacks.gui_sheet_slices.completion_waiting()
+            || self
+                .pack
+                .as_ref()
+                .is_some_and(|pack| pack.reads.completion_waiting())
+    }
+
     /// Whether decode work a later require would collect, or a decode left for a later frame,
     /// is waiting: a frame drawn without it may draw differently once it lands.
     /// A download a paint found still loading counts once it settles, ready or failed; one the

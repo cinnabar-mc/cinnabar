@@ -401,14 +401,21 @@ impl UiPresentationRuntime {
     /// Whether the last build's HUD paints, painted again at `now_millis`, would step their
     /// hunger rows and vignette without drawing them differently.
     pub(in super::super) fn native_hud_holds(&mut self, now_millis: u64) -> bool {
-        let [hud, crosshair] = self.hud.hud_painted;
+        let [hud, _] = self.hud.hud_painted;
         let next = hud.then(|| self.next_vignette(now_millis)).flatten();
         self.hud.hud_renderers[0].predicted_light = next.map(|(light, _)| light);
-        (!hud
-            || self
-                .screens
-                .hud
-                .native_paint_holds(false, next.map(|(_, value)| value)))
+        self.native_pixels_hold(next.map(|(_, value)| value))
+    }
+
+    /// Predict native output without committing a skipped frame's light or hunger.
+    pub(in super::super) fn native_pixels_hold_at(&self, now_millis: u64) -> bool {
+        self.native_pixels_hold(self.next_vignette(now_millis).map(|(_, value)| value))
+    }
+
+    /// Compares the predicted light and hunger with both retained paints.
+    fn native_pixels_hold(&self, light: Option<f32>) -> bool {
+        let [hud, crosshair] = self.hud.hud_painted;
+        (!hud || self.screens.hud.native_paint_holds(false, light))
             && (!crosshair || self.screens.hud.native_paint_holds(true, None))
     }
 

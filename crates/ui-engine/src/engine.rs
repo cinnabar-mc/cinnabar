@@ -270,7 +270,8 @@ impl FormEngine {
     /// Whether texture decodes the next paint would collect are waiting; see
     /// [`ServerAtlas::completions_waiting`](crate::atlas::ServerAtlas::completions_waiting).
     pub fn texture_completions_waiting(&self) -> bool {
-        self.textures.lock().completions_waiting()
+        let atlas = self.textures.lock();
+        atlas.completions_waiting() || atlas.native_poll_due()
     }
 
     /// See [`ServerAtlas::image_work_in_flight`](crate::atlas::ServerAtlas::image_work_in_flight).
