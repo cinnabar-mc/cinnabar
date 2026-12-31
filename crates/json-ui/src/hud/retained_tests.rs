@@ -4,6 +4,41 @@ use super::*;
 use std::sync::Arc;
 
 #[test]
+fn gamepad_helpers_hide_unbound_actions_and_retire_with_the_device() {
+    let mut model = HudModel {
+        hotbar_visible: true,
+        gamepad: Some(HudGamepad {
+            inventory: Some("inventory_button"),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut bindings = HudBindings::default();
+    let data = bindings.update(&model, HudChanges::ALL);
+    assert_eq!(
+        data.global_value("#is_gamepad_tip"),
+        Some(&Scalar::Bool(true))
+    );
+    let left = &data.collections["left_helper_collection"];
+    let right = &data.collections["right_helper_collection"];
+    assert_eq!(
+        left.get(1).unwrap().values["#tooltip_visible"],
+        Scalar::Bool(false)
+    );
+    assert_eq!(
+        right.get(1).unwrap().values["#gamepad_button_icon"],
+        Scalar::Text("textures/ui/inventory_button".into())
+    );
+
+    model.gamepad = None;
+    let changes = HudChanges {
+        hotbar: true,
+        ..Default::default()
+    };
+    assert_eq!(*bindings.update(&model, changes), hud_data_source(&model));
+}
+
+#[test]
 fn independent_updates_match_fresh_bindings_and_remove_retired_inputs() {
     let mut model = HudModel::default();
     let mut bindings = HudBindings::default();

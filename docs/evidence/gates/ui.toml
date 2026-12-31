@@ -459,6 +459,14 @@ closes_when = "Both match retail."
 
 # HUD
 [[gap]]
+id = "ui-hud-gamepad-prompts"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/hud.rs", "crates/client-ui/src/ui_runtime/presentation/forms/hud/semantic.rs"]
+summary = "Emote, Inventory and Drop lack a matched mobile controller capture, and prompts for targeting, offhand swaps and riding remain absent."
+closes_when = "Matched retail captures confirm the actions, icons and visibility after device, binding and context changes."
+
+[[gap]]
 id = "ui-hud-acceptance"
 kind = "unverified"
 gate = "P5.2-HUD"
