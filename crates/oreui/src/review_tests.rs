@@ -1,7 +1,9 @@
 //! Small in-memory fixtures for overflow and scrolling review regressions.
 use super::paint::Canvas;
+use launcher::graphics_backend::Platform;
 use launcher::menu::{InboxItem, LocalWorldCard, MenuFriendCard, MenuLanCard, MenuRealmCard};
 use std::collections::HashMap;
+use std::sync::Arc;
 use ui_engine::scroll::ScrollArea;
 use ui_engine::test_support::fixture_font;
 use {
@@ -41,9 +43,8 @@ fn friends_view() -> MenuView {
 }
 
 #[test]
-fn touch_hosts_keep_picker_actions_for_resources_mods_skins_and_worlds() {
-    use launcher::menu::{LocalWorldAction, settings_sections::SettingSection};
-    use std::sync::Arc;
+fn android_keeps_picker_actions_for_resources_and_mods() {
+    use launcher::menu::settings_sections::SettingSection;
 
     for (section, import) in [
         (
@@ -56,6 +57,7 @@ fn touch_hosts_keep_picker_actions_for_resources_mods_skins_and_worlds() {
         ),
     ] {
         let mut view = crate::test_support::settings_view(section.definition().name);
+        Arc::make_mut(&mut view.settings_options).set_platform(Platform::Android);
         let storage = Arc::make_mut(&mut view.storage);
         storage.accepts_file_drops = false;
         storage.opens_folders = false;
@@ -72,21 +74,70 @@ fn touch_hosts_keep_picker_actions_for_resources_mods_skins_and_worlds() {
         });
         assert!(hits.iter().any(|(action, _)| *action == import));
     }
-    let view = crate::test_support::dressing_room_view(0);
-    let (_, hits, _) = paint(HashMap::new(), |canvas| {
-        dressing_room::draw(canvas, &view, [1280.0, 720.0]).unwrap();
-    });
-    assert!(hits.iter().any(|(action, _)| {
-        *action == MenuAction::DressingRoom(launcher::dressing_room::Action::Import)
-    }));
-    let view = MenuView::new(true, "Test".into());
-    let (_, hits, _) = paint(HashMap::new(), |canvas| {
-        play::draw_tab(canvas, &view, [1280.0, 720.0], &HashMap::new(), 0).unwrap();
-    });
-    assert!(
-        hits.iter()
-            .any(|(action, _)| *action == MenuAction::LocalWorld(LocalWorldAction::Import))
-    );
+}
+
+#[test]
+fn world_import_requires_a_file_picker() {
+    use launcher::menu::LocalWorldAction;
+
+    for (platform, can_import) in [(Platform::Android, true), (Platform::Ios, false)] {
+        let mut view = MenuView::new(true, "Test".into());
+        Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        let (_, hits, _) = paint(HashMap::new(), |canvas| {
+            play::draw_tab(canvas, &view, [1280.0, 720.0], &HashMap::new(), 0).unwrap();
+        });
+        let has = |action| {
+            hits.iter()
+                .any(|(hit, _)| *hit == MenuAction::LocalWorld(action))
+        };
+        assert!(has(LocalWorldAction::BeginCreate));
+        assert!(has(LocalWorldAction::OpenTemplates));
+        assert_eq!(has(LocalWorldAction::Import), can_import, "{platform:?}");
+    }
+}
+
+#[test]
+fn wardrobe_imports_require_a_file_picker() {
+    use launcher::dressing_room::{Action, DressingRoomSection, STARTER_SKIN_NAMES};
+
+    for (platform, imported, imports) in [
+        (Platform::Android, false, 2),
+        (Platform::Ios, false, 0),
+        (Platform::Ios, true, 0),
+    ] {
+        let mut view = crate::test_support::dressing_room_view(
+            STARTER_SKIN_NAMES.len() + usize::from(imported),
+        );
+        Arc::make_mut(&mut view.settings_options).set_platform(platform);
+        if imported {
+            crate::test_support::add_capes(&mut view);
+        }
+        for (section, import, select) in [
+            (
+                DressingRoomSection::Skins,
+                Action::Import,
+                Action::Select(view.dressing_room.skins.len() - 1),
+            ),
+            (
+                DressingRoomSection::Capes,
+                Action::ImportCape,
+                Action::SelectCape(view.dressing_room.capes.len().checked_sub(1)),
+            ),
+        ] {
+            Arc::make_mut(&mut view.dressing_room).section = section;
+            // Fit the toolbar and the empty collection's second import button.
+            let (_, hits, _) = paint(HashMap::new(), |canvas| {
+                dressing_room::draw(canvas, &view, [1280.0, 1600.0]).unwrap();
+            });
+            let count = |action| {
+                hits.iter()
+                    .filter(|(hit, _)| *hit == MenuAction::DressingRoom(action))
+                    .count()
+            };
+            assert!(count(select) > 0);
+            assert_eq!(count(import), imports, "{platform:?} {section:?}");
+        }
+    }
 }
 
 #[test]

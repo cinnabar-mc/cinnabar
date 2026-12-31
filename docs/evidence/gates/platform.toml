@@ -63,9 +63,18 @@ closes_when = "Each works on a device."
 [[gap]]
 id = "platform-ios-imports"
 kind = "unverified"
-paths = ["crates/launcher-host/src/desktop/picker.rs", "app/src/app.rs", "app/src/modding.rs", "docs/ios.md"]
-summary = "The iOS picker fallback, shader selection from Files and startup with previously enabled personal mods lack device verification."
-closes_when = "An iPhone or iPad skips those mods, offers no desktop picker and lists shader packs copied through Files."
+paths = [
+    "crates/launcher-host/src/desktop/picker.rs",
+    "crates/oreui/src/play.rs",
+    "crates/oreui/src/dressing_room/library.rs",
+    "crates/client-shell/src/menu/focus.rs",
+    "crates/client-shell/src/menu/dressing_room.rs",
+    "app/src/app.rs",
+    "app/src/modding.rs",
+    "docs/ios.md",
+]
+summary = "The iOS picker fallback, world and wardrobe import controls, shader selection from Files and startup with previously enabled personal mods lack device verification."
+closes_when = "An iPhone or iPad skips those mods, offers no desktop picker, omits world, skin and cape imports from touch and focus navigation and lists shader packs copied through Files."
 
 [[gap]]
 id = "platform-ios-first-run"

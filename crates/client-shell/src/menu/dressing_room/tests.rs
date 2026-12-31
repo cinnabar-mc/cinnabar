@@ -151,6 +151,8 @@ fn skin_editor_traps_input_and_saves_the_same_bounded_draft() {
 fn cape_section_selection_and_editor_target_preserve_active_skin() {
     use launcher::dressing_room::{DressingRoomSection, SkinEditorTarget};
     let mut menu = MenuRuntime::new(false, 2, "cape editor".to_owned());
+    Arc::make_mut(&mut menu.preferences.settings_options)
+        .set_platform(launcher::graphics_backend::Platform::Android);
     let mut local = menu.skins.player_skin.clone();
     let mut world = None;
     menu.activate(MenuAction::Navigate(MenuScreen::DressingRoom));

@@ -19,7 +19,9 @@ use super::widgets::{
     FOCUS_RING, TAB_HEIGHT, Variant, button, header, panel, row, screen_overlay, tag,
 };
 use super::{play_realms, play_servers};
-use launcher::menu::{LocalWorldAction, MenuAction, MenuScreen, MenuView};
+use launcher::menu::{
+    LocalWorldAction, MenuAction, MenuScreen, MenuView, settings_storage::has_file_picker,
+};
 use ui::IconRef;
 use ui_engine::engine::screen::PaintError;
 
@@ -118,7 +120,7 @@ fn draw_fitted(
 
 fn worlds_tab(canvas: &mut Canvas<'_>, view: &MenuView, body: Bounds) -> Result<(), PaintError> {
     // Create and import buttons, right-aligned, each at most 25.6rem.
-    let buttons = [
+    let create = [
         (
             Variant::Primary,
             "Create new world",
@@ -129,11 +131,15 @@ fn worlds_tab(canvas: &mut Canvas<'_>, view: &MenuView, body: Bounds) -> Result<
             "Create from template",
             LocalWorldAction::OpenTemplates,
         ),
-        (Variant::Secondary, "Import world", LocalWorldAction::Import),
     ];
+    let import = has_file_picker(view.settings_options.platform()).then_some((
+        Variant::Secondary,
+        "Import world",
+        LocalWorldAction::Import,
+    ));
     let button_height = canvas.r(CREATE_HEIGHT);
     let gap = space(canvas, 2);
-    let count = buttons.len() as f32;
+    let count = (create.len() + usize::from(import.is_some())) as f32;
     let button_width = canvas
         .r(25.6)
         .min((body[2] - body[0] - gap * (count - 1.0)) / count);
@@ -144,7 +150,7 @@ fn worlds_tab(canvas: &mut Canvas<'_>, view: &MenuView, body: Bounds) -> Result<
         None,
         true,
     )?;
-    for (variant, label, action) in buttons {
+    for (variant, label, action) in create.into_iter().chain(import) {
         button(
             canvas,
             view,
