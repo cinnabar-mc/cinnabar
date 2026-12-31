@@ -68,6 +68,11 @@ fn cancel_mod_button_contacts(state: &mut TouchControlState) {
     state.release_controls(|id| touch::mod_button_slot(id).is_some());
 }
 
+/// Keep drag samples on the surface even when a finger moves beyond the window.
+fn clamped_position(position: [f32; 2]) -> [f32; 2] {
+    position.map(|axis| axis.clamp(0., 1.))
+}
+
 /// Applies touch events in arrival order, so an id Android reuses after a lift starts a fresh
 /// contact. A press on a screen-opening control stops and returns that control.
 fn apply_touch_events(
@@ -76,10 +81,18 @@ fn apply_touch_events(
     region: impl Fn([f32; 2]) -> Option<TouchControlRegion>,
 ) -> Result<TouchFrame, u16> {
     let mut frame = TouchFrame::default();
-    for (id, phase, position) in events {
+    for (id, phase, raw) in events {
+        let position = clamped_position(raw);
+        // Clamping an off-window tap can put it on a utility row at the edge.
+        let hit_region = || {
+            region(position).filter(|hit| {
+                !touch::UTILITY_CHOICES.contains(&hit.hit_id)
+                    || raw.iter().all(|axis| (0.0..1.0).contains(axis))
+            })
+        };
         match phase {
             TouchPhase::Started => {
-                let region = region(position);
+                let region = hit_region();
                 if let Some(hit_id) = region.map(|region| region.hit_id).filter(|hit_id| {
                     matches!(
                         *hit_id,
@@ -110,7 +123,7 @@ fn apply_touch_events(
                         .hit_id
                         .filter(|id| touch::UTILITY_CHOICES.contains(id))
                     {
-                        if region(position).map(|hit| hit.hit_id) == Some(hit_id) {
+                        if hit_region().map(|hit| hit.hit_id) == Some(hit_id) {
                             return Err(hit_id);
                         }
                         continue;
@@ -298,10 +311,7 @@ pub(crate) fn drive_gameplay_touch_targets(
                     .is_some_and(|claimed| claimed.0.contains(&event.id))
         })
         .map(|event| {
-            let position = [
-                (event.position.x / size[0]).clamp(0.0, 1.0),
-                (event.position.y / size[1]).clamp(0.0, 1.0),
-            ];
+            let position = [event.position.x / size[0], event.position.y / size[1]];
             (event.id, event.phase, position)
         })
         .collect();
@@ -314,6 +324,7 @@ pub(crate) fn drive_gameplay_touch_targets(
             return presentation.cancel_hud_touch();
         }
         events.iter().fold(false, |changed, &(id, phase, at)| {
+            let at = clamped_position(at);
             presentation.touch_hud(id, hud_phase(phase), at, size, now.as_secs_f64()) | changed
         })
     });

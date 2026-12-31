@@ -264,6 +264,38 @@ fn touch_performance_report_copies_once_on_release_in_gameplay() {
     assert!(ui.hud().toasts().is_empty());
 }
 
+#[test]
+fn touch_performance_report_rejects_a_lift_beyond_the_window_edge() {
+    use launcher::menu::settings_options::{SettingsOptions, touch_layout::TouchLayout};
+
+    let mut layout = TouchLayout::default();
+    layout.set("utilities", [0., 0.]);
+    let mut settings = SettingsOptions::default();
+    settings.set_touch_layout(layout);
+    let mut presentation = client_ui::test_support::mini_hud_presentation();
+    presentation.set_chat_settings_snapshot((settings.into(), None));
+    presentation.toggle_touch_utilities();
+    let (mut app, window) = touch_app(presentation);
+    crate::hud_tools::performance_report::configure(&mut app);
+    let (writer, copies) = std::sync::mpsc::channel();
+    app.insert_resource(MenuClipboard::with_access(
+        |_| None,
+        move |text| writer.send(text).is_ok(),
+    ));
+    let (edge, _) = painted_control(&app, semantic_input::touch::COPY_PERFORMANCE_REPORT);
+    assert_eq!(edge.x, 0.);
+    let inside = edge + Vec2::X * 10.;
+    let outside = edge - Vec2::X;
+    touch(&mut app, window, TouchPhase::Started, inside);
+    touch(&mut app, window, TouchPhase::Moved, outside);
+    touch(&mut app, window, TouchPhase::Ended, outside);
+    assert!(copies.try_recv().is_err());
+
+    touch(&mut app, window, TouchPhase::Started, inside);
+    touch(&mut app, window, TouchPhase::Ended, edge);
+    assert!(copies.try_recv().is_ok());
+}
+
 /// Paint with the same settings the report handler reads, including session overrides.
 fn paint_report_frame(app: &mut App, now: u64) {
     app.world_mut().resource_scope(
