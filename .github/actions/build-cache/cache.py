@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 
 
@@ -325,6 +326,53 @@ def live_units(messages):
         for path in paths:
             hashes.update(UNIT_HASH.findall(path))
     return hashes or None
+
+
+def validated_cargo_units(path):
+    """Extract cache inputs from a complete, successful Cargo JSONL stream."""
+    with Path(path).open(encoding="utf-8", newline="\n") as stream:
+        records = [json.loads(line) for line in stream]
+    if not records or not all(isinstance(record, dict) for record in records):
+        return None
+    reasons = [record.get("reason") for record in records]
+    if (reasons[-1] != "build-finished" or "build-finished" in reasons[:-1]
+            or records[-1].get("success") is not True):
+        return None
+
+    outputs = []
+    for reason, record in zip(reasons[:-1], records[:-1]):
+        if reason == "compiler-artifact":
+            filenames = record.get("filenames")
+            executable = record.get("executable")
+            if (not isinstance(filenames, list) or not filenames
+                    or not all(isinstance(name, str) and name for name in filenames)
+                    or (executable is not None and not isinstance(executable, str))):
+                return None
+            outputs.append({"reason": reason, "filenames": filenames, "executable": executable})
+        elif reason == "build-script-executed":
+            out_dir = record.get("out_dir")
+            if not isinstance(out_dir, str) or not UNIT_HASH.search(out_dir):
+                return None
+            outputs.append({"reason": reason, "out_dir": out_dir})
+
+    messages = "\n".join(json.dumps(output) for output in outputs)
+    if live_units(messages) is None:
+        return None
+    return messages + "\n"
+
+
+def install_cargo_units(debug_path, perf_path, output_path):
+    """Publish both profiles' cache inputs atomically or leave no pruning file."""
+    output = Path(output_path)
+    output.unlink(missing_ok=True)
+    debug, perf = (validated_cargo_units(path) for path in (debug_path, perf_path))
+    if debug is None or perf is None:
+        return False
+    with tempfile.TemporaryDirectory(dir=output.parent) as directory:
+        staged = Path(directory) / output.name
+        staged.write_text(debug + perf, encoding="utf-8")
+        staged.replace(output)
+    return True
 
 
 def read_live_units(env):
@@ -735,6 +783,13 @@ def main():
         restore_inputs(root)
     elif action == "verify-inputs":
         verify_inputs(root)
+    elif action == "install-cargo-units":
+        try:
+            installed = install_cargo_units(*sys.argv[2:])
+        except (OSError, ValueError):
+            installed = False
+        if not installed:
+            sys.exit(1)
     elif action == "drop-linked-outputs":
         drop_linked_outputs(env["CACHE_PATHS"].splitlines(), read_live_units(env), pinned_revisions(root))
     elif action == "make-room":
