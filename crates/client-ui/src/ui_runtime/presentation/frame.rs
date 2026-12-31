@@ -8,6 +8,23 @@ use ui::RetainedDraw;
 /// Milliseconds `§k` text keeps its glyphs before it re-rolls them.
 pub(super) const OBFUSCATION_STEP_MILLIS: u64 = 10;
 
+/// Large stock forms have the same factory expansion cost as pack forms. This
+/// scheduling threshold leaves small dialogs inline without limiting their contents.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_form(runtime: &UiRuntime, model: &protocol::ServerFormModel) -> bool {
+    use protocol::ServerFormModel;
+    const WORKER_ROWS: usize = 16;
+    runtime
+        .server_ui()
+        .is_some_and(|pack| pack.catalog.is_some())
+        || match model {
+            ServerFormModel::TextMenu(menu) => menu.buttons.len() >= WORKER_ROWS,
+            ServerFormModel::ElementMenu(menu) => menu.elements.len() >= WORKER_ROWS,
+            ServerFormModel::Custom(form) => form.elements.len() >= WORKER_ROWS,
+            _ => false,
+        }
+}
+
 impl UiPresentationRuntime {
     /// Covers the previous scene while the loading panel stays inside the safe area.
     fn append_loading_backdrop(
@@ -66,7 +83,7 @@ impl UiPresentationRuntime {
             now_millis,
             physical_size,
             dpi_scale,
-            true,
+            None,
         )
     }
 
@@ -78,8 +95,11 @@ impl UiPresentationRuntime {
         now_millis: u64,
         physical_size: [u32; 2],
         dpi_scale: DpiScale,
-        inputs_changed: bool,
+        publication_changes: Option<bool>,
     ) -> Result<UiRenderInput, UiPresentationError> {
+        let inputs_changed = publication_changes.unwrap_or(true);
+        self.publication.gameplay_only = false;
+        self.publication.preview_visible = false;
         self.time.clock.restart(now_millis);
         self.sync_hotbar_texture_setting();
         // A texture change while this frame paints, such as a decode a later request collects,
@@ -92,6 +112,8 @@ impl UiPresentationRuntime {
         self.hud.hud_elements.hide_all();
         #[cfg(feature = "tracy")]
         let _build_span = tracing::info_span!("ui.build").entered();
+        #[cfg(feature = "tracy")]
+        let artwork = tracing::info_span!("ui.session_artwork").entered();
         dynamic_textures::observe_session(self, runtime.session_id());
         self.publish_shield_icons();
         session_icons::observe(self, runtime.session_icons());
@@ -100,9 +122,7 @@ impl UiPresentationRuntime {
             .observe_session_items(runtime.session_items());
         self.observe_server_ui(runtime.server_ui());
         if let Some(engine) = self.engine.as_deref() {
-            engine
-                .animator()
-                .set_hud_step_millis(self.time.clock.hud_step_millis);
+            engine.animator().set_hud_cadence(self.time.clock.cadence());
         }
         self.publish_local_player_identity(runtime.session_id());
         if let Some(engine) = self.engine.as_deref() {
@@ -112,6 +132,8 @@ impl UiPresentationRuntime {
         // Install artwork before any screen resolves its pixel UVs.
         self.poll_menu_artwork();
         self.poll_server_ui_images();
+        #[cfg(feature = "tracy")]
+        drop(artwork);
         self.configure_oreui_settings();
         if let Some(view) = &self.menu.menu_view {
             self.menu.menu_scrolls.configure_motion(
@@ -152,7 +174,8 @@ impl UiPresentationRuntime {
             }
             // Every cursor style belongs to gameplay input, including pack image
             // replacements. Personal modal surfaces own input outside the scene stack.
-            let crosshair_visible = stack.receives_input(Scene::Gameplay)
+            let gameplay_input = stack.receives_input(Scene::Gameplay);
+            let crosshair_visible = gameplay_input
                 && !self.touch_hides_crosshair()
                 && !self.screens.mod_ui.mod_panel_open()
                 && !self.screens.mod_ui.experience_modal_open();
@@ -165,7 +188,19 @@ impl UiPresentationRuntime {
                     [-safe_area.left(), -safe_area.top()],
                 )?;
             }
+            // Offline snapshots draw synchronously. A live opening menu can prepare
+            // while gameplay continues, without exposing partial or previous hit regions.
+            #[cfg(not(target_arch = "wasm32"))]
+            let prepare_menu = publication_changes.is_some()
+                && runtime.server_forms().active().is_some_and(|entry| {
+                    self.form_engine_frame(entry.identity).is_none()
+                        && prepare_form(runtime, &entry.model)
+                });
             self.begin_form_frame();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.projections.form.prepare_menu = prepare_menu;
+            }
             let open: Vec<Scene> = stack.scenes().iter().map(|scene| scene.key).collect();
             // Entrance timestamps are discrete inputs. The paint reports any ensuing motion.
             self.time
@@ -176,6 +211,7 @@ impl UiPresentationRuntime {
             let animated = self.gameplay_settings().value(SettingId::ScreenAnimations) != 0;
             let mut menu_hit_targets = Vec::new();
             // The HUD's own player doll keeps its pose while a screen shows another one.
+            let mut native_hud = None;
             let mut crosshair_nodes = 0..0;
             let mut hud_nodes = 0..0;
             for scene in &scenes {
@@ -188,18 +224,26 @@ impl UiPresentationRuntime {
                 match scene {
                     Scene::Gameplay => {
                         self.append_java_hud(player_runtime, nodes, next, hud_geometry)?;
-                        self.prewarm_engine_inventory(
-                            player_runtime,
-                            runtime,
-                            metrics,
-                            [content_width, content_height],
-                        );
+                        // An overlay opening over gameplay gets first use of the frame.
+                        // Keep servicing work already submitted to the inventory worker.
+                        if gameplay_input || self.engine_inventory_preparation_pending() {
+                            #[cfg(feature = "tracy")]
+                            let _span = tracing::info_span!("ui.inventory_prewarm").entered();
+                            self.prewarm_engine_inventory(
+                                player_runtime,
+                                runtime,
+                                metrics,
+                                [content_width, content_height],
+                            );
+                        }
                     }
                     Scene::Crosshair | Scene::Hud => {
                         let crosshair = *scene == Scene::Crosshair;
                         if crosshair && !crosshair_visible {
                             continue;
                         }
+                        #[cfg(feature = "tracy")]
+                        let _span = tracing::info_span!("ui.hud", crosshair = crosshair).entered();
                         let hud_start = nodes.len();
                         self.append_engine_hud(
                             player_runtime,
@@ -213,6 +257,7 @@ impl UiPresentationRuntime {
                                 content
                             },
                             crosshair,
+                            &mut native_hud,
                         )?;
                         if crosshair {
                             crosshair_nodes = hud_start..nodes.len();
@@ -277,6 +322,8 @@ impl UiPresentationRuntime {
                         )?;
                     }
                     Scene::Container => {
+                        #[cfg(feature = "tracy")]
+                        let _span = tracing::info_span!("ui.container").entered();
                         let container_start = nodes.len();
                         self.append_container_scene(
                             player_runtime,
@@ -364,6 +411,8 @@ impl UiPresentationRuntime {
                         )?;
                     }
                     Scene::ServerForm | Scene::ServerSettingsForm => {
+                        #[cfg(feature = "tracy")]
+                        let _span = tracing::info_span!("ui.server_form").entered();
                         self.append_server_form(
                             runtime,
                             runtime
@@ -423,6 +472,10 @@ impl UiPresentationRuntime {
                 && scenes
                     .iter()
                     .all(|scene| matches!(scene, Scene::Gameplay | Scene::Crosshair | Scene::Hud));
+            self.publication.gameplay_only = over_gameplay
+                && gameplay_input
+                && !runtime.ui_focused(player_runtime)
+                && !runtime.player_list_held();
             self.append_experience_modal(
                 player_runtime,
                 runtime,
@@ -463,23 +516,23 @@ impl UiPresentationRuntime {
             // Every screen has painted: retire animation state nothing touched.
             self.append_oreui_motion(&mut nodes, &mut next_id, content, inputs_changed)?;
             self.end_animation_frame();
-            self.sync_visible_cosmetic_previews(&nodes);
+            self.publication.preview_visible = self.sync_visible_cosmetic_previews(&nodes);
             let palette = self.formatting_palette().copied();
             let glyph_seed = nodes
                 .iter()
                 .any(obfuscated)
-                .then_some(now_millis / self.time.clock.glyph_step());
+                .then(|| self.time.clock.glyph_roll(now_millis));
             let effects = TextEffects {
                 palette: palette.as_ref(),
                 obfuscation_seed: glyph_seed.unwrap_or(0),
                 obfuscation: Some(&self.text.obfuscation),
             };
             self.apply_gui_models_in(&mut nodes, viewport, safe_area, effects, hud_nodes);
-            if glyph_seed.is_some() {
+            if let Some(seed) = glyph_seed {
                 if over_gameplay || scenes.contains(&Scene::Chat) {
                     self.time.clock.glyph_seed = glyph_seed;
                 } else {
-                    self.time.clock.steps_since(0, self.time.clock.glyph_step());
+                    self.time.clock.watch_glyphs(seed);
                 }
             }
             let render_viewport = UiRenderViewport {
@@ -501,10 +554,6 @@ impl UiPresentationRuntime {
                 (effects, self.gui_models.skinned_models()),
             )
             .inspect_err(|_| self.publication.last_frame = None)?;
-            if redrawn.is_none() {
-                // A declined redraw leaves the retained frame stale.
-                self.publication.last_frame = None;
-            }
             if let Some(redrawn) = redrawn {
                 #[cfg(test)]
                 {
@@ -519,6 +568,13 @@ impl UiPresentationRuntime {
                 self.remember_menu(runtime, frame);
                 return Ok(input);
             }
+            // A declined redraw leaves the retained draw stale. Recycle its node buffer.
+            let mut retained_nodes = self
+                .publication
+                .last_frame
+                .take()
+                .map(|last| last.nodes)
+                .unwrap_or_default();
             #[cfg(feature = "tracy")]
             let _span = tracing::info_span!("ui.geometry_rebuild").entered();
             #[cfg(test)]
@@ -545,8 +601,9 @@ impl UiPresentationRuntime {
                 &mut self.publication.vertex_buffers,
             )
             .map_err(UiPresentationError::Adapter)?;
+            retained_nodes.clone_from(&nodes);
             self.publication.last_frame = Some(BuiltFrame {
-                nodes: nodes.clone(),
+                nodes: retained_nodes,
                 frame,
                 draw,
             });
@@ -578,6 +635,67 @@ impl UiPresentationRuntime {
 }
 
 impl UiPresentationRuntime {
+    /// Publishes a held HUD fade directly from its recorded node ranges. A rejected
+    /// partial update drops the draw so the fallback builds from the published revision.
+    pub(super) fn patch_hud_fades(
+        &mut self,
+        now: u64,
+        dpi: DpiScale,
+        seed: Option<u64>,
+        reposed: Option<&UiRenderInput>,
+    ) -> Option<UiRenderInput> {
+        if !self.hud.hud_painted[0] {
+            return None;
+        }
+        let engine = self.engine.as_deref()?;
+        let mut last = self.publication.last_frame.take()?;
+        let mut ranges = Vec::new();
+        let patched = self.screens.hud.patch_hud_fades(
+            engine,
+            now as f64 / 1000.,
+            |index, node, before, after| {
+                let Some(range) =
+                    last.draw
+                        .patch_alpha(&mut last.nodes, index, node, before, after)
+                else {
+                    return false;
+                };
+                ranges.push(range);
+                true
+            },
+        );
+        if ranges.is_empty() {
+            self.publication.last_frame = Some(last);
+            return None;
+        }
+        if !patched || !self.animations_hold_for_repeat(now) {
+            return None;
+        }
+        if let Some(seed) = seed {
+            let effects = TextEffects {
+                palette: self.formatting_palette(),
+                obfuscation_seed: seed,
+                obfuscation: Some(&self.text.obfuscation),
+            };
+            let roll = last.draw.reroll_text(&last.nodes, effects)?;
+            if roll.rebuilt {
+                return None;
+            }
+            ranges.extend(roll.vertices);
+        }
+        ranges.sort_unstable_by_key(|range| range.start);
+        let input = render_adapter::patch_ui_vertices(
+            reposed.or(self.publication.last_input.as_ref())?,
+            last.draw.draw_list(),
+            &ranges,
+            dpi,
+            &mut self.publication.vertex_buffers,
+        )
+        .ok()??;
+        self.publication.last_frame = Some(last);
+        Some(self.advance_revision(input))
+    }
+
     /// Advances only the glyph draw seed. A page change may need new batches. A rejected draw
     /// falls back to ordinary assembly with the stale draw discarded.
     pub(super) fn reroll_glyphs(
@@ -602,8 +720,9 @@ impl UiPresentationRuntime {
                 dpi_scale: dpi,
                 safe_area,
             };
-            let input = render_adapter::adapt_ui_draw_list_with_models(
-                last.draw.draw_list(),
+            let input = render_adapter::adapt_rebuilt(
+                &last.draw,
+                previous,
                 Arc::clone(&previous.textures),
                 viewport,
                 Arc::clone(&previous.models),
@@ -735,6 +854,8 @@ fn redraw_changed(
     if last.frame != frame {
         return Ok(None);
     }
+    #[cfg(feature = "tracy")]
+    let _span = tracing::info_span!("ui.redraw", nodes = nodes.len()).entered();
     let Some(update) = last.draw.update(
         &mut last.nodes,
         nodes,
@@ -752,10 +873,18 @@ fn redraw_changed(
         render_viewport.dpi_scale.get(),
         render_viewport.physical_size,
     );
+    #[cfg(feature = "tracy")]
+    let _adapter = tracing::info_span!(
+        "ui.adapt",
+        rebuilt = update.rebuilt,
+        emitted = update.emitted
+    )
+    .entered();
     let input = if update.rebuilt {
         Redrawn::Rebuilt(
-            render_adapter::adapt_ui_draw_list_with_models(
-                last.draw.draw_list(),
+            render_adapter::adapt_rebuilt(
+                &last.draw,
+                previous,
                 Arc::clone(textures),
                 render_viewport,
                 model_poses,
@@ -764,18 +893,30 @@ fn redraw_changed(
             .map_err(UiPresentationError::Adapter)?,
         )
     } else {
-        let mut posed = previous.clone();
-        posed.models = Arc::clone(&model_poses);
+        let posed;
+        let models_changed = previous.models != model_poses;
+        let base = if models_changed {
+            posed = UiRenderInput {
+                models: Arc::clone(&model_poses),
+                ..previous.clone()
+            };
+            &posed
+        } else {
+            previous
+        };
         let patched = render_adapter::patch_ui_vertices(
-            &posed,
+            base,
             last.draw.draw_list(),
             &update.vertices,
             render_viewport.dpi_scale,
             buffers,
         )
         .map_err(UiPresentationError::Adapter)?;
-        if previous.textures.as_ref() != textures.as_ref() || previous.models != model_poses {
-            let mut input = patched.unwrap_or_else(|| previous.clone());
+        if (!Arc::ptr_eq(&previous.textures, textures)
+            && previous.textures.as_ref() != textures.as_ref())
+            || models_changed
+        {
+            let mut input = patched.unwrap_or_else(|| base.clone());
             input.textures = Arc::clone(textures);
             input.models = model_poses;
             input

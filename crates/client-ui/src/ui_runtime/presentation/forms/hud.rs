@@ -155,6 +155,7 @@ impl UiPresentationRuntime {
         metrics: TextMetrics,
         content: [f32; 2],
         crosshair: bool,
+        native: &mut Option<ui_screens::hud_renderers::HudPaint>,
     ) -> Result<bool, UiPresentationError> {
         let pair = self.live_pair_bounds();
         let Some(renderer) = self.engine.as_deref() else {
@@ -231,14 +232,17 @@ impl UiPresentationRuntime {
             self.screens
                 .hud
                 .begin(model, &self.time.scene_clock, runtime.session_id(), catalog);
-        let mut paint = hud_layout::capture_hud_paint(
-            player_runtime,
-            runtime,
-            frame,
-            clock,
-            self.hud.hud_textures.as_ref(),
-            self.screens.chat.settings.options(),
-        );
+        // A pack can place native controls on either screen. Both read the same frame.
+        let paint = native.get_or_insert_with(|| {
+            hud_layout::capture_hud_paint(
+                player_runtime,
+                runtime,
+                frame,
+                clock,
+                self.hud.hud_textures.as_ref(),
+                self.screens.chat.settings.options(),
+            )
+        });
         let player_preview = frame.player_preview;
         // Packs may replace the native cursor renderer with ordinary image controls.
         // Gate the whole overlay so these controls obey the same camera and HUD settings.
@@ -248,7 +252,9 @@ impl UiPresentationRuntime {
                 .observe_crosshair(&[], None, false, [0., 0.]);
             return Ok(true);
         }
-        let drawn_elements = Drawn::of(&paint, sidebar_shown, position_shown);
+        let drawn_elements = (!crosshair).then(|| Drawn::of(paint, sidebar_shown, position_shown));
+        let cursor = paint.crosshair;
+        let light = paint.vignette;
         if !crosshair {
             // The separate overlay draws the crosshair; a HUD cursor can only hide it, in
             // `hide_cancelled_crosshair`.
@@ -257,13 +263,15 @@ impl UiPresentationRuntime {
         // The HUD screen owns the vignette, so only its paint steps the light.
         let light_target = paint.vignette.filter(|_| !crosshair);
         paint.vignette = light_target.map(|target| self.hud.hud_vignette.advance(target));
-        if hidden.contains(VanillaElement::StatusEffects) {
-            paint.effects.clear();
-            paint.java_effects.clear();
-        }
-        if hidden.contains(VanillaElement::Hunger) {
-            paint.hunger.sprites = None;
-        }
+        let effects = hidden.contains(VanillaElement::StatusEffects).then(|| {
+            (
+                std::mem::take(&mut paint.effects.icons),
+                std::mem::take(&mut paint.java_effects),
+            )
+        });
+        let hunger = hidden
+            .contains(VanillaElement::Hunger)
+            .then(|| paint.hunger.sprites.take());
         // A hidden crosshair still lays out, for its bounds, but none of its draws are kept.
         let hide_crosshair = crosshair && hidden.contains(VanillaElement::Crosshair);
         let rollback = (nodes.len(), *next);
@@ -303,7 +311,7 @@ impl UiPresentationRuntime {
                 catalog,
                 context: &context,
                 data,
-                paint: &paint,
+                paint,
                 icons: if crosshair {
                     &[]
                 } else {
@@ -312,6 +320,16 @@ impl UiPresentationRuntime {
             },
             &mut paint_frame,
         )?;
+        // A draws-last overlay can also follow the main HUD.
+        paint.crosshair = cursor;
+        paint.vignette = light;
+        if let Some((icons, java)) = effects {
+            paint.effects.icons = icons;
+            paint.java_effects = java;
+        }
+        if let Some(sprites) = hunger {
+            paint.hunger.sprites = sprites;
+        }
         let screen = if crosshair {
             &self.screens.hud.crosshair
         } else {
@@ -337,13 +355,13 @@ impl UiPresentationRuntime {
                 true,
                 hud_origin,
             );
-        } else {
+        } else if let Some(drawn_elements) = drawn_elements {
             let main = VanillaElement::Health.index()..=VanillaElement::Actionbar.index();
             self.hud.hud_elements.states[main.clone()]
                 .copy_from_slice(&self.screens.hud.elements[main]);
             let effects = self.screens.hud.effect_bounds();
             self.hud.hud_elements.observe_hud(
-                self.screens.hud.hud.nodes(),
+                self.screens.hud.hud.shared_nodes(),
                 &drawn_elements,
                 effects.map(|bounds| bounds.map(|edge| edge / px)),
             );
@@ -382,13 +400,23 @@ impl UiPresentationRuntime {
 
     /// Whether the last build's HUD paints, painted again at `now_millis`, would step their
     /// hunger rows and vignette without drawing them differently.
-    pub(in super::super) fn native_hud_holds(&self, now_millis: u64) -> bool {
+    pub(in super::super) fn native_hud_holds(&mut self, now_millis: u64) -> bool {
+        let [hud, _] = self.hud.hud_painted;
+        let next = hud.then(|| self.next_vignette(now_millis)).flatten();
+        self.hud.hud_renderers[0].predicted_light = next.map(|(light, _)| light);
+        self.native_pixels_hold(next.map(|(_, value)| value))
+    }
+
+    /// Predict native output without committing a skipped frame's light or hunger.
+    pub(in super::super) fn native_pixels_hold_at(&self, now_millis: u64) -> bool {
+        self.native_pixels_hold(self.next_vignette(now_millis).map(|(_, value)| value))
+    }
+
+    /// Compares the predicted light and hunger with both retained paints.
+    fn native_pixels_hold(&self, light: Option<f32>) -> bool {
         let [hud, crosshair] = self.hud.hud_painted;
-        let hud_holds = || {
-            let light = self.next_vignette(now_millis).map(|(_, light)| light);
-            self.screens.hud.native_paint_holds(false, light)
-        };
-        (!hud || hud_holds()) && (!crosshair || self.screens.hud.native_paint_holds(true, None))
+        (!hud || self.screens.hud.native_paint_holds(false, light))
+            && (!crosshair || self.screens.hud.native_paint_holds(true, None))
     }
 
     /// Whether the last build kept each HUD paint to repeat; one drawing an animation that changes
@@ -438,19 +466,15 @@ impl UiPresentationRuntime {
         true
     }
 
-    /// Advances per-frame HUD renderers (hunger and vignette) for a frame at `now_millis` that is
-    /// repeated rather than built; call only once [`Self::hud_animations_hold`] succeeded and no
-    /// build will follow.
-    pub(in super::super) fn finish_repeated_hud_paints(&mut self, now_millis: u64) {
-        let painted = [false, true].map(|crosshair| self.hud.hud_painted[usize::from(crosshair)]);
+    /// Commit the native updates predicted for this repeat after replay succeeds.
+    pub(in super::super) fn finish_repeated_hud_paints(&mut self) {
+        let painted = self.hud.hud_painted;
         for crosshair in [false, true] {
             if painted[usize::from(crosshair)] {
                 self.screens.hud.repeat_settled_hunger(crosshair);
             }
         }
-        if painted[0]
-            && let Some((light, _)) = self.next_vignette(now_millis)
-        {
+        if let Some(light) = self.hud.hud_renderers[0].predicted_light.take() {
             self.hud.hud_vignette = light;
         }
     }
@@ -460,6 +484,7 @@ impl UiPresentationRuntime {
 /// player renderer asked for, so an unchanged paint can be reused.
 #[derive(Default)]
 pub(in crate::ui_runtime::presentation) struct HudRendererInputs {
+    predicted_light: Option<VignetteLight>,
     preview: Option<ui::IconRef>,
     pub(in crate::ui_runtime::presentation) pair:
         Option<super::super::player_preview::fitting::OrbitBounds>,

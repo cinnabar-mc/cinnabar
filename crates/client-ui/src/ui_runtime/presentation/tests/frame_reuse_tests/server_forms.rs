@@ -35,12 +35,29 @@ fn opened(
     let mut harness = Harness::new(presentation, FrameReuse::Skip).unwrap();
     harness.frame();
     harness.run(1_000, 100);
+    admit_menu(&mut harness, images);
+    assert!(harness.frame(), "the opened form builds");
+    assert_eq!(harness.hits().len(), 3, "the engine draws the form");
+    harness
+}
+
+/// Admit the menu without publishing it, so tests can observe its first frame.
+fn admit_menu(harness: &mut Harness, images: Vec<Option<FormButtonImage>>) {
+    admit_buttons(harness, ["A", "B", "C"].map(FormText::from).into(), images);
+}
+
+/// Opens an action form with the supplied wire-order labels and images.
+fn admit_buttons(
+    harness: &mut Harness,
+    buttons: Arc<[FormText]>,
+    images: Vec<Option<FormButtonImage>>,
+) {
     harness.change(|_, runtime| {
         let session = runtime.session_id();
         let model = ServerFormModel::TextMenu(TextMenuForm {
             title: FormText::from("Menu"),
             content: FormText::from(""),
-            buttons: ["A", "B", "C"].map(FormText::from).into(),
+            buttons,
             button_images: images.into(),
             omitted_images: 0,
         });
@@ -54,9 +71,62 @@ fn opened(
         runtime.server_forms_mut().admit(event, 1, session, false);
         true
     });
-    assert!(harness.frame(), "the opened form builds");
-    assert_eq!(harness.hits().len(), 3, "the engine draws the form");
-    harness
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_large_stock_icon_menu_prepares_before_exposing_hits() {
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    harness.frame();
+    let image = FormButtonImage::Path("textures/ui/icon_recipe_item".into());
+    let rows = 64;
+    admit_buttons(
+        &mut harness,
+        vec![FormText::from("Join game"); rows].into(),
+        vec![Some(image); rows],
+    );
+    let id = harness.runtime.server_forms().active().unwrap().identity;
+    assert!(harness.round(true).0.is_some());
+    assert!(harness.repeating.projections.form.preparing);
+    assert!(!harness.repeating.hud_settled_at(harness.now));
+    assert!(harness.repeating.form_engine_frame(id).is_none());
+    test_time::eventually("stock menu layout", || {
+        let published = harness.round(false).0.is_some();
+        published && harness.repeating.form_engine_frame(id).is_some()
+    });
+    assert_eq!(harness.hits().len(), rows);
+    assert!(!harness.repeating.hud_settled_at(harness.now));
+}
+
+/// A live pack may finish between publications. Input sees neither old nor partial
+/// geometry, and the completed layout wakes publication even with a stationary clock.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_live_action_menu_wakes_a_repeating_frame_with_current_hits() {
+    let mut harness = Harness::new(fixture_presentation, FrameReuse::Skip).unwrap();
+    let catalog = Arc::clone(harness.repeating.engine.as_ref().unwrap().catalog());
+    harness.runtime.set_server_ui(Some(Arc::new(ServerUiPack {
+        catalog: Some(catalog),
+        ..Default::default()
+    })));
+    harness.frame();
+    harness.run(1000, 100);
+    admit_menu(&mut harness, Vec::new());
+    let id = harness.runtime.server_forms().active().unwrap().identity;
+    assert!(harness.round(true).0.is_some());
+    assert!(harness.repeating.projections.form.preparing);
+    assert!(harness.repeating.form_engine_frame(id).is_none());
+    assert!(harness.repeating.form_button_count(id).is_none());
+    test_time::eventually("live menu hit regions", || {
+        let published = harness.round(false).0.is_some();
+        if harness.repeating.form_engine_frame(id).is_none() {
+            return false;
+        }
+        assert!(published);
+        true
+    });
+    assert!(!harness.repeating.projections.form.preparing);
+    assert_eq!(harness.hits().len(), 3);
 }
 
 impl Harness {
@@ -133,6 +203,28 @@ fn an_animated_form_builds_every_frame_until_it_settles() {
     }
     harness.run(300, 100);
     harness.assert_form_repeats("the settled form");
+}
+
+#[test]
+fn a_combat_overlay_fade_does_not_wake_between_display_samples() {
+    let button = json!({"propagate_alpha":true,"anims":["@server_form.entrance"]});
+    let entrance = json!({"entrance":{"anim_type":"alpha","from":0,"to":1,"duration":1}});
+    let mut harness = opened(|| restyled(&button, &entrance), Vec::new());
+    harness.present(|p| p.set_hud_refresh(render_model::FrameRate::from_hz(75)));
+    harness.run(100, 10);
+    let mut wakes = 0;
+    for _ in 0..400 {
+        harness.now += 1;
+        if harness.frame() {
+            assert_eq!(
+                harness.now,
+                harness.repeating.time.clock.hud_sample(harness.now)
+            );
+            wakes += 1;
+        }
+        assert!(!harness.frame(), "duplicate millisecond");
+    }
+    assert_eq!(wakes, 30);
 }
 
 #[test]

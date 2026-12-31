@@ -57,6 +57,40 @@ pub fn adapt_ui_draw_list_with_models(
     models: Arc<[render_model::UiModelPose]>,
     buffers: &mut render_model::UiVertexBuffers,
 ) -> Result<UiRenderInput, UiRenderAdapterError> {
+    adapt_segments(draw_list, textures, viewport, models, buffers, &[], &[])
+}
+
+/// Adapts a topology change at fixed DPI. Retained layers can shift when an earlier
+/// widget grows, but their physical vertices still match the preceding publication.
+pub(super) fn adapt_rebuilt(
+    draw: &ui::RetainedDraw,
+    previous: &UiRenderInput,
+    textures: Arc<UiRenderTextureArray>,
+    viewport: UiRenderViewport,
+    models: Arc<[render_model::UiModelPose]>,
+    buffers: &mut render_model::UiVertexBuffers,
+) -> Result<UiRenderInput, UiRenderAdapterError> {
+    adapt_segments(
+        draw.draw_list(),
+        textures,
+        viewport,
+        models,
+        buffers,
+        &previous.vertices,
+        draw.kept_vertices(),
+    )
+}
+
+/// Copy previously admitted spans and transform the gaps, then validate the new batch stream.
+fn adapt_segments(
+    draw_list: &UiDrawList,
+    textures: Arc<UiRenderTextureArray>,
+    viewport: UiRenderViewport,
+    models: Arc<[render_model::UiModelPose]>,
+    buffers: &mut render_model::UiVertexBuffers,
+    previous: &[UiRenderVertex],
+    kept: &[(std::ops::Range<usize>, usize)],
+) -> Result<UiRenderInput, UiRenderAdapterError> {
     if draw_list.vertices.len() > UiLimits::MAX_UI_VERTICES {
         return Err(UiRenderAdapterError::VertexLimitExceeded);
     }
@@ -71,7 +105,21 @@ pub fn adapt_ui_draw_list_with_models(
     }
     let scale = viewport.dpi_scale.get();
     let vertices = buffers.write(draw_list.vertices.len(), |output| {
-        for (target, vertex) in output.iter_mut().zip(&draw_list.vertices) {
+        let mut cursor = 0;
+        for (range, start) in kept {
+            for (target, vertex) in output[cursor..range.start]
+                .iter_mut()
+                .zip(&draw_list.vertices[cursor..range.start])
+            {
+                *target = adapt_vertex(vertex, scale)?;
+            }
+            output[range.clone()].copy_from_slice(&previous[*start..*start + range.len()]);
+            cursor = range.end;
+        }
+        for (target, vertex) in output[cursor..]
+            .iter_mut()
+            .zip(&draw_list.vertices[cursor..])
+        {
             *target = adapt_vertex(vertex, scale)?;
         }
         Ok::<_, UiRenderAdapterError>(())
@@ -251,6 +299,86 @@ fn scaled_u32(value: f32, scale: f32, round: fn(f32) -> f32) -> Result<u32, UiRe
 mod tests {
     use super::*;
     use ui::{UiDrawBatch, UiPoint, UiVertex};
+
+    #[test]
+    fn a_shifted_clipped_layer_and_a_patched_leaf_match_full_adaptation() {
+        let logical = rect(0.0, 0.0, 64.0, 64.0);
+        let viewport = UiRenderViewport {
+            physical_size: [96, 96],
+            dpi_scale: DpiScale::new(1.5).unwrap(),
+            safe_area: SafeArea::ZERO,
+        };
+        let textures = Arc::new(
+            UiRenderTextureArray::new(
+                vec![render_model::UiTexturePage::owned([1, 1], vec![255; 4].into()).unwrap()],
+                1,
+            )
+            .unwrap(),
+        );
+        let build = |nodes: &[ui::UiNode]| {
+            ui::RetainedDraw::build(
+                nodes,
+                logical,
+                ui::UiScale::default(),
+                SafeArea::ZERO,
+                ui::TextEffects::default(),
+            )
+            .unwrap()
+        };
+        let solid = |alpha| ui::UiVisual::Solid {
+            texture_page: 0,
+            color: [100, 40, 60, alpha],
+        };
+        let mut nodes: Vec<_> = (1..=4)
+            .map(|id| {
+                let x = id as f32 * 7.25;
+                ui::UiNode::new(ui::UiNodeId::new(id), None, rect(x, 0.0, x + 10.0, 8.0))
+                    .with_viewport_clip(rect(x, 0.0, x + 8.5, 7.0))
+                    .with_visual(solid(255))
+            })
+            .collect();
+        let mut draw = build(&nodes);
+        let mut last = nodes.clone();
+        let mut previous =
+            adapt_ui_draw_list(draw.draw_list(), textures.clone(), viewport).unwrap();
+        let mut buffers = render_model::UiVertexBuffers::default();
+        for reshape in [false, true] {
+            if reshape {
+                nodes.remove(0);
+            } else {
+                nodes[1] = nodes[1].clone().with_visual(ui::UiVisual::None);
+                nodes[2] = nodes[2]
+                    .clone()
+                    .with_visual(solid(64))
+                    .with_bounds(rect(21.0, 1.0, 30.0, 9.0));
+            }
+            let update = draw
+                .update(
+                    &mut last,
+                    &nodes,
+                    logical,
+                    ui::UiScale::default(),
+                    SafeArea::ZERO,
+                    ui::TextEffects::default(),
+                )
+                .unwrap();
+            assert!(update.rebuilt);
+            assert!(!draw.kept_vertices().is_empty());
+            let actual = adapt_rebuilt(
+                &draw,
+                &previous,
+                textures.clone(),
+                viewport,
+                Default::default(),
+                &mut buffers,
+            )
+            .unwrap();
+            let fresh =
+                adapt_ui_draw_list(build(&nodes).draw_list(), textures.clone(), viewport).unwrap();
+            assert_eq!(actual, fresh);
+            previous = actual;
+        }
+    }
 
     #[test]
     fn patched_vertex_publications_reuse_released_storage_and_keep_readers_immutable() {

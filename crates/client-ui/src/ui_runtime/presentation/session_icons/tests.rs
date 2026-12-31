@@ -1,5 +1,27 @@
 use {super::*, ui::IconRef};
 
+#[test]
+fn pending_icon_work_wakes_only_for_a_result_or_disconnect() {
+    for send in [false, true] {
+        let (sender, done) = crossbeam_channel::bounded(1);
+        let mut page = SessionIconPage {
+            packing: Some(Packing {
+                source: Arc::default(),
+                done,
+                ready: std::task::Poll::Pending,
+            }),
+            ..Default::default()
+        };
+        assert!(!page.packing_ready());
+        if send {
+            sender.send(None).unwrap();
+            assert!(page.packing_ready());
+        }
+        drop(sender);
+        assert!(page.packing_ready());
+    }
+}
+
 /// Distinct colored variants let packing tests detect accidental key collapse.
 fn sprite(metadata: u32) -> SessionIcon {
     SessionIcon {
@@ -197,6 +219,23 @@ fn block_sheet_items_draw_the_gui_cube_over_their_thumbnail() {
         "the cube samples the sheet, not the thumbnail"
     );
     assert!(matches!(nodes[1].visual(), UiVisual::Sprite { .. }));
+    let page = session_page(&presentation);
+    let packed = pack(&icons, page).unwrap();
+    let prepared = packed.models[&icon_key(controller)].clone();
+    install(&mut presentation, Some(&icons), Some(packed));
+    assert!(Arc::ptr_eq(
+        &prepared,
+        &presentation.images.session_icons.models[&icon_key(controller)]
+    ));
+    let moved = pack(&icons, page.wrapping_add(1)).unwrap();
+    install(&mut presentation, Some(&icons), Some(moved));
+    let rebased = &presentation.images.session_icons.models[&icon_key(controller)];
+    assert!(
+        rebased
+            .batches()
+            .iter()
+            .all(|batch| batch.texture_page == page)
+    );
 }
 
 #[test]

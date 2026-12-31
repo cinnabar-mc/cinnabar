@@ -3,6 +3,18 @@
 use super::*;
 
 impl UiPresentationRuntime {
+    /// Whether the drawn HUD player model uses the captured live actor (updated on ticks)
+    /// rather than the continuously bobbing fallback rig.
+    pub(in crate::ui_runtime::presentation) fn hud_doll_settled_between_ticks(&self) -> bool {
+        self.gui_models.enabled
+            && self.preview.hud_preview_view == PreviewView::Hud
+            && !self
+                .gui_models
+                .screen_model_drawn
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && self.doll_draws_captured_actor(PreviewView::Hud, true)
+    }
+
     /// Draws the HUD doll from the live actor.
     #[cfg(test)]
     pub(in super::super) fn hud_player_mesh(

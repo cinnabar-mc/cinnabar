@@ -57,6 +57,7 @@ fn idle_workbench_repeats_and_inventory_preparation_resumes_on_close() {
     .unwrap();
     assert!(harness.round(true).0.is_some());
     assert!(harness.repeating.engine_inventory_preparation_pending());
+    assert!(!harness.repeating.hud_settled_at(harness.now));
 
     let open = InventoryEvent::Open(protocol::ContainerOpenEvent {
         container: ContainerIdentity::window(7),
@@ -71,6 +72,7 @@ fn idle_workbench_repeats_and_inventory_preparation_resumes_on_close() {
     harness.runtime.drain_pending_inventory(&mut harness.player);
     assert!(harness.round(true).0.is_some());
     assert!(harness.repeating.engine_container_frame().is_some());
+    assert!(!harness.repeating.hud_settled_at(harness.now));
     test_time::eventually("the idle workbench repeats", || {
         harness.round(false).0.is_none()
     });

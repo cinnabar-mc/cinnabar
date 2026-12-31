@@ -54,6 +54,22 @@ fn a_steady_survival_or_adventure_hud_builds_nothing_across_game_ticks() {
     }
 }
 
+/// Idle creative gameplay crosses display slots and simulation ticks without a clock build.
+#[test]
+fn steady_creative_hud_replays_across_display_slots() {
+    let mut harness = settled(PlayerGameMode::Creative, 20);
+    harness.present(|p| p.set_hud_refresh(render_model::FrameRate::from_hz(144)));
+    harness.frame();
+    let start = harness.now;
+    let built = harness.repeating.frames_built();
+    for frame in 1..=144 {
+        harness.now = start + frame * 1000 / 144;
+        assert!(harness.repeating.hud_settled_at(harness.now));
+        assert!(!harness.frame(), "at {} ms", harness.now);
+    }
+    assert_eq!(harness.repeating.frames_built(), built);
+}
+
 #[test]
 fn low_hearts_build_every_tick_until_healed() {
     let mut harness = settled(PlayerGameMode::Survival, 3);

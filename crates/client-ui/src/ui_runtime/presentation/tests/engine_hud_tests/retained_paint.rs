@@ -115,6 +115,33 @@ fn a_settled_hud_paints_and_uploads_nothing() {
 }
 
 #[test]
+fn a_sidebar_rename_matches_full_geometry_beside_a_settled_hud() {
+    let Some(mut fixture) = Fixture::settled() else {
+        eprintln!("skipping sidebar rename: missing local UI carriers (make assets)");
+        return;
+    };
+    let mut sidebar = UiRuntime::new(1);
+    super::super::retained_hud_tests::install_mixed_scoreboard_slot(
+        &mut fixture.player,
+        &mut sidebar,
+        "sidebar",
+        &[
+            (3, ProtocolScoreIdentity::Player(17), 3),
+            (4, ProtocolScoreIdentity::Entity(23), 2),
+        ],
+    );
+    fixture.runtime.session.scoreboards = sidebar.session.scoreboards;
+    for name in ["Alex", "Alec", "Alex"] {
+        for presentation in [&mut fixture.presentation, &mut fixture.full] {
+            presentation
+                .set_scoreboard_owner_names([(17, Arc::from(name)), (23, Arc::from("Bee"))]);
+        }
+        fixture.next();
+        assert!(texts(fixture.presentation.hud_draw_nodes()).contains(&name));
+    }
+}
+
+#[test]
 fn each_visible_hud_change_paints_once() {
     let Some(mut fixture) = Fixture::settled() else {
         eprintln!(

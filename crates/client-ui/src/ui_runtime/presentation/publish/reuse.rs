@@ -48,7 +48,6 @@ impl Default for FrameReuse {
 
 /// The captured publication values a build reads besides its revisioned inputs.
 pub(in crate::ui_runtime::presentation) struct CapturedInputs {
-    skin: Option<Arc<[u8]>>,
     /// The pose is `None` while neither the preview nor the hands show, as nothing draws it.
     preview: (bool, Option<player_preview::PlayerPreviewPose>, bool, bool),
     item_icons: (Option<IconRef>, Option<IconRef>),
@@ -61,7 +60,6 @@ impl CapturedInputs {
         let preview = &prepared.preview;
         let pose = (preview.shown || preview.hands).then_some(preview.pose);
         Self {
-            skin: preview.skin.clone(),
             preview: (preview.ready, pose, preview.shown, preview.hands),
             item_icons: prepared.item_icons,
             physical_size: prepared.physical_size,
@@ -70,7 +68,12 @@ impl CapturedInputs {
     }
 
     /// What differs first besides the preview's pose, or `None` when at most the pose does.
-    fn change_besides_pose(&self, other: &Self) -> Option<UiRebuildCause> {
+    fn change_besides_pose(
+        &self,
+        other: &Self,
+        skin: &Option<Arc<[u8]>>,
+        next_skin: &Option<Arc<[u8]>>,
+    ) -> Option<UiRebuildCause> {
         let ((ready, _, shown, hands), (other_ready, _, other_shown, other_hands)) =
             (self.preview, other.preview);
         if self.physical_size != other.physical_size || self.dpi_scale != other.dpi_scale {
@@ -78,7 +81,11 @@ impl CapturedInputs {
         } else if self.item_icons != other.item_icons {
             Some(UiRebuildCause::ItemIcons)
         } else if (ready, shown, hands) != (other_ready, other_shown, other_hands)
-            || self.skin != other.skin
+            || match (skin, next_skin) {
+                (Some(a), Some(b)) => !Arc::ptr_eq(a, b) && a != b,
+                (None, None) => false,
+                _ => true,
+            }
         {
             Some(UiRebuildCause::PlayerPreview)
         } else {
@@ -112,7 +119,10 @@ pub(super) enum Reuse {
 /// The last successfully built frame's captured inputs and the clock it read.
 pub(in crate::ui_runtime::presentation) struct BuiltFrame {
     inputs: CapturedInputs,
+    skin: Option<Arc<[u8]>>,
     clock: FrameClock,
+    /// Shader motion needs the viewport uniform refreshed, but no UI rebuild.
+    next_glint: Option<u64>,
     /// The player model it drew, when it drew one.
     player_model: Option<DrawnModel>,
 }
@@ -124,6 +134,43 @@ struct DrawnModel {
 }
 
 impl UiPresentationRuntime {
+    /// Whether the retained gameplay HUD frame is completely settled at `now_millis` (no animations,
+    /// fades, obfuscated glyph rolls, toasts, active overlays, or pending background layouts due),
+    /// allowing a fast-replay frame to skip Main UI publication safely.
+    ///
+    /// The caller checks external revisions, input and viewport changes as for normal reuse.
+    pub fn hud_settled_at(&self, now_millis: u64) -> bool {
+        let Some(built) = self.publication.built_frame.as_ref() else {
+            return false;
+        };
+        self.publication.frame_reuse != FrameReuse::Off
+            && self.publication.gameplay_only
+            && self.menu.menu_view.is_none()
+            && self.loading_stage.is_none()
+            && !self.screens.mod_ui.mod_panel_painting()
+            && !self.screens.mod_ui.experience_modal_open()
+            && !self.projections.form.preparing
+            && !self.projections.preparing_inventory
+            && !self.engine_inventory_preparation_pending()
+            && built.clock.holds_at(now_millis)
+            && built.next_glint.is_none_or(|next| now_millis < next)
+            && self.pending_glyph_seed(now_millis).is_none()
+            && built.player_model.as_ref().is_none_or(|model| {
+                (!built.inputs.preview_sways() || self.hud_doll_settled_between_ticks())
+                    && model.revision == self.preview.player_model_revision
+            })
+            && !self.preview.preview_dirty
+            && !self.menu.menu_artwork_dirty
+            && !self.gui_models.shield_icons.dirty()
+            && !self.gui_models.trim_icons.dirty()
+            && !self.images.session_icons.packing_pending()
+            && !self.menu.menu_artwork_loader.results_waiting()
+            && self.native_pixels_hold_at(now_millis)
+            && self.engine.as_deref().is_none_or(|engine| {
+                !engine.texture_completions_waiting() && engine.animator().hud_quiet_at(now_millis)
+            })
+    }
+
     /// Sets whether publication skips repeated frames.
     pub fn set_frame_reuse(&mut self, reuse: FrameReuse) {
         self.publication.frame_reuse = reuse;
@@ -148,7 +195,12 @@ impl UiPresentationRuntime {
 
     /// How the last built frame serves `inputs` at `now_millis`, given unchanged revisioned
     /// inputs. Collects completed asynchronous work first, as a build would.
-    pub(super) fn reuse_for(&mut self, inputs: &CapturedInputs, now_millis: u64) -> Reuse {
+    pub(super) fn reuse_for(
+        &mut self,
+        inputs: &CapturedInputs,
+        prepared: &PendingUiPublication,
+    ) -> Reuse {
+        let now_millis = prepared.now_millis;
         let build = |cause: UiRebuildCause| Reuse::Build(cause.into());
         let first = build(UiRebuildCause::FirstFrame);
         let reuse = self
@@ -163,7 +215,11 @@ impl UiPresentationRuntime {
                         UiRebuildCause::AnimReplay
                     });
                 }
-                if let Some(cause) = built.inputs.change_besides_pose(inputs) {
+                if let Some(cause) =
+                    built
+                        .inputs
+                        .change_besides_pose(inputs, &built.skin, &prepared.preview.skin)
+                {
                     return build(cause);
                 }
                 // Skin bytes and all other fields have already been compared above.
@@ -175,7 +231,8 @@ impl UiPresentationRuntime {
                     }
                     Some(model)
                         if same_pose
-                            && !inputs.preview_sways()
+                            && (!inputs.preview_sways()
+                                || self.hud_doll_settled_between_ticks())
                             && model.revision == self.preview.player_model_revision =>
                     {
                         Reuse::Repeat
@@ -200,7 +257,7 @@ impl UiPresentationRuntime {
     pub(super) fn pending_glyph_seed(&self, now_millis: u64) -> Option<u64> {
         let built = self.publication.built_frame.as_ref()?;
         let last = built.clock.glyph_seed?;
-        let seed = now_millis / built.clock.glyph_step();
+        let seed = built.clock.glyph_roll(now_millis);
         (seed != last).then_some(seed)
     }
 
@@ -211,16 +268,20 @@ impl UiPresentationRuntime {
         }
     }
 
-    /// Collects finished background work a build reads; whether any arrived, waits or still
-    /// needs builds to finish.
+    /// Services background requests and wakes publication for results ready to install.
     fn collect_async_work(&mut self) -> bool {
         // Evaluated in full: each poll installs what it collected, as the build would.
         let artwork = self.menu.menu_artwork_loader.poll();
         let images = self.poll_server_ui_images();
         artwork
             || images
-            || self.projections.preparing_inventory
-            || self.images.session_icons.packing()
+            || self.form_download_finished()
+            || (self.projections.preparing_inventory
+                && self
+                    .engine
+                    .as_deref()
+                    .is_some_and(|engine| self.screens.containers.preparation_ready(engine)))
+            || self.images.session_icons.packing_ready()
             || self.player_list_portraits_waiting()
             || self
                 .engine
@@ -229,10 +290,28 @@ impl UiPresentationRuntime {
     }
 
     /// Records the frame just built from `inputs` for later repeats.
-    pub(super) fn remember_built(&mut self, inputs: CapturedInputs) {
+    pub(super) fn remember_built(
+        &mut self,
+        inputs: CapturedInputs,
+        skin: Option<Arc<[u8]>>,
+        now_millis: u64,
+    ) {
+        let next_glint = self
+            .publication
+            .last_input
+            .as_ref()
+            .filter(|input| {
+                input
+                    .vertices
+                    .iter()
+                    .any(|v| v.style_flags & render_model::UI_STYLE_GLINT != 0)
+            })
+            .map(|_| self.time.clock.cadence().next(now_millis));
         self.publication.built_frame = Some(BuiltFrame {
             inputs,
+            skin,
             clock: self.time.clock.clone(),
+            next_glint,
             player_model: self.player_model_drawn().then(|| DrawnModel {
                 revision: self.preview.player_model_revision,
                 gear: self.preview.player_preview_gear.clone(),
@@ -258,7 +337,7 @@ impl UiPresentationRuntime {
     /// Whether held HUD and server form animations still draw the same pixels at `now_millis`,
     /// evaluated before audit/verify checks so frames whose fades changed build normally instead
     /// of failing a check.
-    pub(super) fn animations_hold_for_repeat(&self, now_millis: u64) -> bool {
+    pub(in super::super) fn animations_hold_for_repeat(&self, now_millis: u64) -> bool {
         self.hud_animations_hold(now_millis) && self.form_animations_hold(now_millis)
     }
 
@@ -274,7 +353,12 @@ impl UiPresentationRuntime {
 
     /// Finishes the bookkeeping a repeated frame at `now_millis` would have done besides drawing.
     pub(super) fn repeat_built_frame(&mut self, now_millis: u64) {
-        self.finish_repeated_hud_paints(now_millis);
+        if let Some(built) = &mut self.publication.built_frame
+            && let Some(next) = &mut built.next_glint
+        {
+            *next = built.clock.cadence().next(now_millis);
+        }
+        self.finish_repeated_hud_paints();
         // The replay touched the paints' animation components as their paints would; a build
         // ends its frame by retiring what nothing touched, and so does a repeat.
         self.screens.mod_ui.repeat_panel(now_millis as f64 / 1000.0);

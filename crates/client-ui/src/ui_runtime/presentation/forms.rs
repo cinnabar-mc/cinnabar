@@ -135,14 +135,14 @@ pub(super) struct ScreenStates {
     form_model: model::ModelCache,
     form_pointer: Option<(UiPoint, bool)>,
     /// The engine HUD's cached screens.
-    hud: ui_screens::hud::HudScreens,
+    pub(super) hud: ui_screens::hud::HudScreens,
     /// Whether the HUD of this catalog can show a player model of its own.
     hud_player_model: Option<(Arc<json_ui::Catalog>, bool)>,
     player_list: Option<ui_screens::player_list::PlayerList>,
     /// Every mod- and experience-owned surface.
     pub(super) mod_ui: mod_ui::ModUi,
     /// The container screens' layout and recipe rows.
-    containers: ui_screens::containers::ContainerScreen,
+    pub(super) containers: ui_screens::containers::ContainerScreen,
     /// The blink of the container screens' search or anvil name caret.
     container_caret: menu_caret::CaretBlink,
     /// The menu text caret's blink and its boxes' text.
@@ -177,7 +177,7 @@ type ContainerCells = std::sync::OnceLock<(
 #[derive(Default)]
 pub(super) struct FrameProjections {
     chat_painted: bool,
-    /// Only frames that service the closed inventory need another build to continue it.
+    /// Only poll the closed inventory while the current scene services it.
     pub(super) preparing_inventory: bool,
     /// A hidden player list needs no build for heads that finish.
     player_list_painted: bool,
@@ -205,6 +205,9 @@ pub(super) struct FrameProjections {
 /// The server form a build drew: the fallback dialog's rows, or the engine frame.
 #[derive(Default)]
 pub(super) struct FormProjection {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) prepare_menu: bool,
+    pub(super) preparing: bool,
     /// The form the fallback dialog drew.
     identity: Option<ServerFormIdentity>,
     pub(super) hits: Vec<(LocalFormAction, UiRect)>,
@@ -496,10 +499,23 @@ impl UiPresentationRuntime {
         }
     }
 
+    /// Check pending image sources even before a form binds their atlas keys.
+    pub(super) fn form_download_finished(&self) -> bool {
+        self.projections.form.frame.is_some()
+            && self.engine.as_ref().is_some_and(|engine| {
+                self.screens
+                    .form_model
+                    .download_finished(|url| engine.textures.remote.state(url))
+            })
+    }
+
     /// Retire animation state no paint touched this frame, so a control that
     /// comes back starts its animations afresh.
     pub(super) fn end_animation_frame(&mut self) {
-        if self.projections.form.frame.is_none() {
+        if !self.projections.form.preparing && self.projections.form.frame.is_none() {
+            if let Some(engine) = self.engine.as_deref_mut() {
+                engine.cancel_form_layout();
+            }
             self.screens.form_model = model::ModelCache::default();
         }
         if let Some(engine) = self.engine.as_ref() {
@@ -799,6 +815,16 @@ impl UiPresentationRuntime {
                             next: &mut *next,
                             renderers: &mut [&mut items],
                         };
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.projections.form.prepare_menu
+                            && renderer.preparing_server_form(form, &state.view, &frame, || {
+                                layout_resources(runtime, &self.text.font)
+                            })
+                        {
+                            self.projections.form.preparing = true;
+                            time.holds_until(Some(f64::INFINITY));
+                            return Ok(());
+                        }
                         let catalog = renderer.catalog_label();
                         let reuse = !self.screens.form_drew_item;
                         let scale = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
@@ -839,11 +865,12 @@ impl UiPresentationRuntime {
                         self.screens.form_drew_item = drew_item.get();
                         match drawn {
                             Ok(Some(frame)) => {
-                                // Only a build sees a download finish, and an edited box's caret
-                                // blinks.
-                                let live =
-                                    loading || state.view.components.edit_activation().is_some();
-                                time.holds_until(renderer.form_holds_until().filter(|_| !live));
+                                // Poll live controls on the display grid. Input, downloads and
+                                // discrete animation deadlines can still wake the frame earlier.
+                                if loading || state.view.components.edit_activation().is_some() {
+                                    self.time.clock.hud_millis();
+                                }
+                                time.holds_until(renderer.form_holds_until());
                                 self.projections.form.frame = Some((entry.identity, frame));
                                 log_path(
                                     &mut self.screens.logged,
@@ -878,6 +905,19 @@ impl UiPresentationRuntime {
         );
         self.time.clock.changes_every_frame();
         self.append_fallback_form(runtime, nodes, next, metrics, width, height)
+    }
+}
+
+/// A detached translator and measurement cache for inventory and server form layouts.
+fn layout_resources(
+    runtime: &UiRuntime,
+    font: &Arc<assets::RuntimeFontCatalog>,
+) -> ui_engine::engine::layout_task::LayoutResources {
+    let translator = runtime.translator();
+    ui_engine::engine::layout_task::LayoutResources {
+        font: Arc::clone(font),
+        layouts: ui::TextLayoutCache::new(super::TEXT_CACHE_ENTRIES, super::TEXT_CACHE_BYTES),
+        translate: Arc::new(move |key| translator.lookup(key)),
     }
 }
 

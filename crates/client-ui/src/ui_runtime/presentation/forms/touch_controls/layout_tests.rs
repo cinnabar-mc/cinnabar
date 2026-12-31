@@ -17,7 +17,7 @@ fn paint(
     presentation.screens.touch.begin_frame();
     presentation
         .append_engine_hud(
-            player, runtime, &mut nodes, &mut next, metrics, content, false,
+            player, runtime, &mut nodes, &mut next, metrics, content, false, &mut None,
         )
         .unwrap();
     presentation
