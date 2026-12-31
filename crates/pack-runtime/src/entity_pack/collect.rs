@@ -189,11 +189,19 @@ pub(super) fn collect_files_for_graphics_unless(
     }
     let mut report = assets::EntityMaterialDiagnostics::default();
     let mut files = Vec::new();
+    let definitions = DEFINITION_FAMILIES
+        .map(|(prefix, key, merged)| (key, merged, merged_definitions(view, prefix, key)));
+    // A server may select any pack animation on any actor, the player included, even when the
+    // pack names no player definition. Keeping the vanilla player alongside those clips lets a
+    // player ride the pack catalog instead of losing them to the base one.
+    let pack_adds_animations = definitions
+        .iter()
+        .any(|(key, _, definitions)| *key == "animations" && !definitions.is_empty());
     let vanilla_entities = entities::VanillaEntities::new(view, vanilla, vanilla_pack_dir);
     let CollectedEntities {
         files: mut entities,
         mut references,
-    } = entities::layered_entities(view, &vanilla_entities);
+    } = entities::layered_entities(view, &vanilla_entities, pack_adds_animations);
     collect_material_binding_entities(view, &mut entities, &mut references, &vanilla_entities);
     let mut geometry = unshadowed_geometry(view);
     let mut pack_geometry = BTreeSet::new();
@@ -204,8 +212,6 @@ pub(super) fn collect_files_for_graphics_unless(
                 .flat_map_iter(|(_, bytes)| geometry_identifiers(bytes)),
         );
     }
-    let definitions = DEFINITION_FAMILIES
-        .map(|(prefix, key, merged)| (key, merged, merged_definitions(view, prefix, key)));
     let mut overrides = pack_geometry.clone();
     for (_, _, definitions) in &definitions {
         overrides.extend(definitions.keys().cloned());

@@ -210,8 +210,8 @@ impl EntityCache {
 fn disk_key(inputs: &EntityInputs) -> [u8; 32] {
     use crate::compile_cache::{cache_key, part};
     use sha2::Digest;
-    // Version 3 stores the compile's entity material diagnostics and provenance.
-    let mut key = cache_key("entities-v3");
+    // Version 4 adds vanilla's player to stacks that add animations.
+    let mut key = cache_key("entities-v4");
     for (id, version, subpack, content) in &inputs.stack {
         for bytes in [
             id.as_bytes(),
