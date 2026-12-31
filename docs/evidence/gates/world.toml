@@ -393,6 +393,13 @@ summary = "Static and non-cube models, blended blocks and flipbooks are not qual
 closes_when = "Matched native views pass, and unsupported states are named before new work starts."
 
 [[gap]]
+id = "world-custom-block-reserved-order"
+kind = "unverified"
+paths = ["crates/gameplay/src/movement/collision_registries.rs"]
+summary = "Custom blocks sorted before reserved states in sequential palettes lack a matched retail rendering and placement comparison."
+closes_when = "The same custom cube renders and places at the same position on both clients."
+
+[[gap]]
 id = "world-custom-block-state-coverage"
 kind = "unverified"
 paths = ["crates/protocol/src/world/custom_blocks.rs", "crates/pack-runtime/src/block_physics.rs", "crates/pack-runtime/src/block_mining.rs"]
