@@ -7,31 +7,22 @@ impl Animator {
     /// changes have their own deadlines.
     pub const HUD_STEP_MILLIS: u64 = 8;
 
-    /// Updates retained HUD paints as well as future recordings when the display changes.
+    /// Uses a fixed sample interval for callers without a measured refresh rate.
     pub fn set_hud_step_millis(&mut self, millis: u64) {
-        let step = millis.max(1);
-        if self.hud_step_millis != step {
-            self.hud_step_millis = step;
+        self.set_hud_cadence(HudCadence::fixed(millis));
+    }
+
+    /// Updates retained HUD paints as well as future recordings when the display changes.
+    pub fn set_hud_cadence(&mut self, cadence: HudCadence) {
+        if self.hud_cadence != Some(cadence) {
+            self.hud_cadence = Some(cadence);
             for component in self.components.values_mut() {
-                if component.hud_step_millis.is_some() {
-                    component.hud_step_millis = Some(step);
+                if component.hud_cadence.is_some() {
+                    component.hud_cadence = Some(cadence);
                     component.pace_cells = true;
                 }
             }
         }
-    }
-
-    /// The display's cadence, or the default until one arrives.
-    pub(super) fn motion_step(&self) -> u64 {
-        match self.hud_step_millis {
-            0 => Self::HUD_STEP_MILLIS,
-            step => step,
-        }
-    }
-
-    /// Index of the HUD motion sample containing this animation timestamp.
-    pub(super) fn hud_step(time: f64, step: u64) -> f64 {
-        ((time + END_SLACK) * 1_000.0 / step as f64).floor()
     }
 }
 
@@ -45,11 +36,15 @@ impl Component {
         events: &mut Vec<AnimEvent>,
         destroyed: &mut BTreeMap<String, DestroyedRoot>,
     ) {
-        let Some(step) = self.hud_step_millis else {
+        if self.active.is_empty() {
+            return;
+        }
+        let Some(cadence) = self.hud_cadence else {
             self.tick(dt, events, destroyed);
             return;
         };
-        let same_sample = Animator::hud_step(previous, step) == Animator::hud_step(self.last, step);
+        let same_sample =
+            cadence.index(clock_millis(previous)) == cadence.index(clock_millis(self.last));
         let hold_cells = same_sample && self.pace_cells;
         if !self.active.iter().any(|chain| {
             matches!(
@@ -239,10 +234,14 @@ impl Component {
         }
         instance.elapsed += dt;
         let finished = remaining(node, instance.elapsed) <= 0.0;
-        let elapsed = if let Some(step) = self.hud_step_millis
+        let elapsed = if let Some(cadence) = self.hud_cadence
             && node.kind == AnimKind::Alpha
         {
-            fade::stepped(instance.elapsed, self.last, step)
+            fade::stepped(
+                instance.elapsed,
+                self.last,
+                cadence.sample(clock_millis(self.last)),
+            )
         } else {
             instance.elapsed
         };

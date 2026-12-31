@@ -103,9 +103,7 @@ impl UiPresentationRuntime {
             .observe_session_items(runtime.session_items());
         self.observe_server_ui(runtime.server_ui());
         if let Some(engine) = self.engine.as_deref() {
-            engine
-                .animator()
-                .set_hud_step_millis(self.time.clock.hud_step_millis);
+            engine.animator().set_hud_cadence(self.time.clock.cadence());
         }
         self.publish_local_player_identity(runtime.session_id());
         if let Some(engine) = self.engine.as_deref() {
@@ -503,18 +501,18 @@ impl UiPresentationRuntime {
             let glyph_seed = nodes
                 .iter()
                 .any(obfuscated)
-                .then_some(now_millis / self.time.clock.glyph_step());
+                .then(|| self.time.clock.glyph_roll(now_millis));
             let effects = TextEffects {
                 palette: palette.as_ref(),
                 obfuscation_seed: glyph_seed.unwrap_or(0),
                 obfuscation: Some(&self.text.obfuscation),
             };
             self.apply_gui_models_in(&mut nodes, viewport, safe_area, effects, hud_nodes);
-            if glyph_seed.is_some() {
+            if let Some(seed) = glyph_seed {
                 if over_gameplay || scenes.contains(&Scene::Chat) {
                     self.time.clock.glyph_seed = glyph_seed;
                 } else {
-                    self.time.clock.steps_since(0, self.time.clock.glyph_step());
+                    self.time.clock.watch_glyphs(seed);
                 }
             }
             let render_viewport = UiRenderViewport {

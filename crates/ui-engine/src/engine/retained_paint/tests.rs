@@ -156,6 +156,17 @@ impl Fixture {
 
     /// Draws and ends one frame at `now`, through the retained paint when `retained`.
     fn frame(&mut self, now: f64, reuse: bool, retained: bool) -> (Vec<UiNode>, u32) {
+        self.formatted_frame(now, reuse, retained, None)
+    }
+
+    /// Draw with the HUD's post-localization formatting hook, which can change without layout.
+    fn formatted_frame(
+        &mut self,
+        now: f64,
+        reuse: bool,
+        retained: bool,
+        text_format: Option<crate::engine::TextFormat<'_>>,
+    ) -> (Vec<UiNode>, u32) {
         let metrics = TextMetrics::for_viewport([400, 320], DpiScale::new(1.0).unwrap(), Some(1));
         let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let mut nodes = Vec::new();
@@ -189,6 +200,7 @@ impl Fixture {
         let context = Context::desktop();
         let at = |root| (root, px, [0; 3]);
         let art = ScreenArt {
+            text_format,
             opacity_scale: *opacity_scale,
             ..ScreenArt::default()
         };
@@ -904,6 +916,56 @@ fn fading_labels_reuse_layout_and_keep_current_text_and_color() {
         assert!(!actual.0.is_empty());
         assert_eq!(fixture.retained.rebuilt_controls(), rebuilt);
         assert_eq!(actual, fixture.frame(now, false, false));
+    }
+}
+
+/// A scoreboard update beside a fading pack image keeps the image's atlas region and
+/// the unchanged label's layout, while the fade still reaches the emitted color.
+#[test]
+fn a_pack_fade_and_score_change_rebuild_only_the_changed_label() {
+    let mut fixture = Fixture::showing(
+        ImageWork::inline(),
+        json!({"namespace":"fixture",
+        "fade":{"anim_type":"alpha","from":1,"to":0,"duration":1},
+        "root":{"type":"panel","size":[100,80],"controls":[
+            {"panel":{"type":"panel","propagate_alpha":true,"anims":["@fixture.fade"],
+                "controls":[
+                    {"icon":{"type":"image","texture":"textures/fixture","size":[16,16]}},
+                    {"title":{"type":"label","text":"Score","size":[50,20]}}
+                ]}},
+            {"score":{"type":"label","size":[50,20],"text":"#text",
+                "bindings":[{"binding_name":"#score","binding_name_override":"#text"}]}}
+        ]}}),
+    );
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    fixture.engine.set_server_atlas(
+        ServerAtlas::new(&[("textures/fixture.png".into(), png)], None, 1)
+            .with_image_work(ImageWork::inline()),
+        1,
+    );
+    for (now, score, heading, rebuilt, alpha) in [
+        (0.0, "10", "Score", 3, 255),
+        (0.25, "10", "Score", 0, 191),
+        (0.5, "11", "Score", 1, 128),
+        (0.75, "11", "Points", 1, 64),
+    ] {
+        Arc::make_mut(&mut fixture.data).set_global("#score", json_ui::Scalar::Text(score.into()));
+        let format =
+            |node: &json_ui::DrawNode, _: &str| (node.name == "title").then(|| heading.to_owned());
+        let actual = fixture.formatted_frame(now, false, true, Some(&format));
+        assert_eq!(fixture.retained.rebuilt_controls(), rebuilt);
+        assert!(actual.0.iter().any(|node| matches!(
+            node.visual(),
+            ui::UiVisual::Sprite { color, .. } | ui::UiVisual::StyledSprite { color, .. }
+                if color[3] == alpha
+        )));
+        assert_eq!(
+            actual,
+            fixture.formatted_frame(now, false, false, Some(&format))
+        );
     }
 }
 

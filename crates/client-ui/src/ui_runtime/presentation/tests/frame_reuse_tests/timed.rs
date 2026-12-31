@@ -23,13 +23,17 @@ fn display_paces_motion_and_glyphs_together_without_delaying_input() {
     let hud = json!({"namespace":"hud",
         "move":{"anim_type":"offset","from":[0,0],"to":[100,0],"duration":10},
         "fade":{"anim_type":"alpha","from":1,"to":0.25,"duration":10},
+        "late":{"anim_type":"wait","duration":0.003,"next":"@hud.fade"},
+        "later":{"anim_type":"wait","duration":0.009,"next":"@hud.move"},
         "hud_screen":{"type":"screen","controls":[
+            {"chat":{"type":"label","text":"Chat","anims":["@hud.late"]}},
+            {"notice":{"type":"label","text":"Notice","anims":["@hud.later"]}},
             {"secret":{"type":"label","text":"§kSecret","localize":false,
                 "anims":["@hud.move","@hud.fade"]}}]}});
     let mut harness = Harness::new(|| showing(&hud), FrameReuse::Skip).unwrap();
     for (hz, step) in [
         (0, 8),
-        (30, 16),
+        (30, 33),
         (60, 16),
         (90, 11),
         (120, 8),
@@ -40,8 +44,8 @@ fn display_paces_motion_and_glyphs_together_without_delaying_input() {
     ] {
         harness.present(|p| p.set_hud_refresh(FrameRate::from_hz(hz)));
         let clock = &harness.repeating.time.clock;
-        assert_eq!(clock.hud_step_millis, step);
-        assert_eq!(clock.glyph_step(), step.max(OBFUSCATION_STEP_MILLIS));
+        assert_eq!(clock.cadence().next(0), step);
+        assert_eq!(clock.glyph_roll(step.max(OBFUSCATION_STEP_MILLIS) - 1), 0);
     }
     assert!(harness.frame());
     harness.run(200, 10);
@@ -50,14 +54,17 @@ fn display_paces_motion_and_glyphs_together_without_delaying_input() {
     for frame in 1..=1_500 {
         let previous = harness.now;
         harness.now = start + frame * 1_000 / 1_500;
-        let due = previous / 13 != harness.now / 13;
+        let due = previous != harness.now && harness.now == start + (wakes as u64 + 1) * 1_000 / 75;
         let published = harness.frame();
         assert_eq!(published, due, "at {} ms", harness.now);
         wakes += usize::from(published);
     }
-    assert!((76..=77).contains(&wakes), "{wakes} publications");
+    assert_eq!(wakes, 75);
     harness.now += 1;
-    assert!(!harness.now.is_multiple_of(13));
+    assert_eq!(
+        harness.repeating.time.clock.hud_sample(harness.now),
+        start + 1_000
+    );
     harness.change(|_, runtime| {
         runtime.session.hud.set_experience(17, 0.25);
         true
@@ -69,7 +76,29 @@ fn display_paces_motion_and_glyphs_together_without_delaying_input() {
         harness.frame(),
         "changing displays retires the old deadline"
     );
-    assert_eq!(harness.repeating.time.clock.hud_step_millis, 8);
+    assert_eq!(harness.repeating.time.clock.cadence().next(0), 8);
+}
+
+/// One-shot chain boundaries keep their own time between display samples.
+#[test]
+fn a_staggered_hud_fade_starts_and_finishes_between_refreshes() {
+    let hud = json!({"namespace":"hud",
+        "wait":{"anim_type":"wait","duration":0.207,"next":"@hud.fade"},
+        "fade":{"anim_type":"alpha","from":1,"to":0,"duration":0.031},
+        "hud_screen":{"type":"screen","controls":[
+            {"notice":{"type":"label","text":"Notice","anims":["@hud.wait"]}}]}});
+    let mut harness = Harness::new(|| showing(&hud), FrameReuse::Skip).unwrap();
+    harness.present(|p| p.set_hud_refresh(FrameRate::from_hz(75)));
+    harness.frame();
+    harness.run(200, 1);
+    let mut wakes = Vec::new();
+    for _ in 0..50 {
+        harness.now += 1;
+        if harness.frame() {
+            wakes.push(harness.now);
+        }
+    }
+    assert_eq!(wakes, [1_207, 1_213, 1_226, 1_238]);
 }
 
 /// A HUD label playing `animation` from its first frame, on a display refreshing at `hz`.
@@ -91,6 +120,8 @@ fn fast_displays_move_hud_motion_on_every_refresh() {
             hz,
             &json!({"anim_type":"offset","from":[0,0],"to":[100,0],"duration":10}),
         );
+        harness.now = 2_000;
+        harness.frame();
         let start = harness.now;
         for refresh in 1..=u64::from(hz) / 2 {
             harness.now = start + refresh * 1_000 / u64::from(hz);
@@ -99,7 +130,7 @@ fn fast_displays_move_hud_motion_on_every_refresh() {
         // Rendering faster than the display adds no builds between its samples.
         for _ in 0..step * 4 {
             harness.now += 1;
-            let due = harness.now.is_multiple_of(step);
+            let due = harness.repeating.time.clock.hud_sample(harness.now) == harness.now;
             assert_eq!(harness.frame(), due, "{hz} Hz at {} ms", harness.now);
         }
     }
@@ -111,13 +142,13 @@ fn held_fades_step_on_every_display_sample() {
     // An odd duration in milliseconds keeps each sampled alpha off a rounding boundary.
     let fade = json!({"anim_type":"alpha","from":1,"to":0,"duration":0.971});
     let mut slower = 0;
-    for (hz, step) in [(60, 16), (90, 11), (120, 8), (144, 6), (240, 4)] {
+    for hz in [30, 60, 75, 90, 120, 144, 240] {
         let mut harness = on_display(hz, &fade);
         let mut steps = 0;
         for _ in 0..240 {
             harness.now += 1;
             let moved = harness.frame();
-            let due = harness.now.is_multiple_of(step);
+            let due = harness.repeating.time.clock.hud_sample(harness.now) == harness.now;
             assert_eq!(moved, due, "{hz} Hz at {} ms", harness.now);
             steps += usize::from(moved);
         }
@@ -267,7 +298,7 @@ fn audited_display_fades_patch_vertices_without_rebinding() {
     let mut changed = 0;
     for _ in 0..12 {
         let old = harness.revision();
-        harness.now += harness.repeating.time.clock.hud_step_millis;
+        harness.now = harness.repeating.time.clock.cadence().next(harness.now);
         assert!(harness.frame());
         changed += usize::from(harness.revision() != old);
         let period = crate::ui_runtime::presentation::publish::reuse::AUDIT_PERIOD;
@@ -324,16 +355,19 @@ fn audited_combat_strip_only_changes_on_display_samples() {
     harness.run(200, 1);
     let trees = harness.repeating.publication.tree_builds;
     let mut changes = 0;
-    for _ in 0..130 {
+    for _ in 0..400 {
         let before = harness.revision();
         harness.now += 1;
         harness.frame();
         if before != harness.revision() {
-            assert!(harness.now.is_multiple_of(13), "unpaced at {}", harness.now);
+            assert_eq!(
+                harness.now,
+                harness.repeating.time.clock.hud_sample(harness.now)
+            );
             changes += 1;
         }
     }
-    assert_eq!(changes, 10);
+    assert_eq!(changes, 30);
     assert_eq!(harness.repeating.publication.tree_builds, trees);
     assert_eq!(harness.repeating.frame_reuse_mismatches(), 0);
 }

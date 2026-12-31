@@ -204,7 +204,7 @@ impl UiPresentationRuntime {
     pub(super) fn pending_glyph_seed(&self, now_millis: u64) -> Option<u64> {
         let built = self.publication.built_frame.as_ref()?;
         let last = built.clock.glyph_seed?;
-        let seed = now_millis / built.clock.glyph_step();
+        let seed = built.clock.glyph_roll(now_millis);
         (seed != last).then_some(seed)
     }
 

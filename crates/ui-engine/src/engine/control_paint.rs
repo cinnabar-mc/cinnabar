@@ -4,11 +4,12 @@ use std::sync::{Arc, Weak};
 
 use assets::FontCatalogIdentity;
 use json_ui::{Draw, DrawNode};
-use ui::{SafeArea, UiNode};
+use ui::{SafeArea, UiNode, UiVisual};
 
 use super::{
-    Canvas, ScreenArt,
+    Canvas, ScreenArt, paint_transform, pixel_snap,
     screen::{PaintError, PaintFrame},
+    text_paint,
 };
 use crate::{text_metrics::TextMetrics, textures::TextureRevision};
 
@@ -69,14 +70,17 @@ impl Leaf {
         }
         let id = canvas.id();
         let mut node = self.painted.clone().with_identity(id, Some(parent));
-        if let Some(color) = tint
-            && let ui::UiVisual::Text { layout, shadow, .. } = self.painted.visual()
-        {
-            node = node.with_visual(ui::UiVisual::Text {
-                layout: std::sync::Arc::clone(layout),
-                shadow: *shadow,
-                color,
-            });
+        if let Some(tint) = tint {
+            let mut visual = self.painted.visual().clone();
+            match &mut visual {
+                UiVisual::Text { color, .. }
+                | UiVisual::Solid { color, .. }
+                | UiVisual::Sprite { color, .. }
+                | UiVisual::StyledSprite { color, .. }
+                | UiVisual::RepeatedSprite { color, .. } => *color = tint,
+                _ => unreachable!("only text, solid and image draws have retained tints"),
+            }
+            node = node.with_visual(visual);
         }
         canvas.nodes.push(node);
         Ok(())
@@ -149,8 +153,7 @@ impl Controls {
     pub(super) fn slot(&mut self, index: usize, node: &DrawNode) -> Option<Slot<'_>> {
         if matches!(node.draw, Draw::Custom { .. })
             || node.anim.as_ref().is_some_and(|anim| {
-                !matches!(node.draw, Draw::Text { .. })
-                    || !anim.movers.is_empty()
+                !anim.movers.is_empty()
                     || !anim.clip_movers.is_empty()
                     || anim.transform.is_some()
                     || anim.filter.is_some()
@@ -171,22 +174,40 @@ pub(super) struct Slot<'a> {
 }
 
 impl Slot<'_> {
-    /// A plain label depends only on its node and the frame's language and font generation.
+    /// A stable label keeps its face and snapped bounds. A HUD formatter may still change
+    /// the displayed text independently of the layout or the language generation.
     pub(super) fn replay_label(
         &self,
         canvas: &mut Canvas<'_>,
-        node: &DrawNode,
         clip: [f32; 4],
+        formatted: Option<&str>,
+        tint: Option<[u8; 4]>,
     ) -> Result<bool, PaintError> {
-        let Some(leaf) = self
-            .entry
-            .as_ref()
-            .filter(|leaf| node.anim.is_none() && leaf.label.is_some())
-        else {
+        let Some(leaf) = self.entry.as_ref().filter(|leaf| {
+            leaf.label
+                .as_ref()
+                .is_some_and(|(text, _)| formatted.is_none_or(|current| current == text))
+        }) else {
             return Ok(false);
         };
-        leaf.replay(canvas, clip, None)?;
+        leaf.replay(canvas, clip, tint)?;
         Ok(true)
+    }
+
+    /// A sprite can reuse its atlas lookup while its source region and geometry stay authored.
+    pub(super) fn sprite_tint(node: &DrawNode, drawn: &json_ui::Animated) -> Option<[u8; 4]> {
+        match &node.draw {
+            Draw::Solid { color } => Some(*color),
+            Draw::Sprite {
+                color, uv, repeat, ..
+            } if drawn.dest == node.dest
+                && drawn.repeat == *repeat
+                && drawn.uv.is_none_or(|current| current == *uv) =>
+            {
+                Some(drawn.color.unwrap_or(*color))
+            }
+            _ => None,
+        }
     }
 
     /// Rejoins the live clip group with a fresh id. Multi-leaf sprites fall back to normal paint.
@@ -195,7 +216,8 @@ impl Slot<'_> {
         canvas: &mut Canvas<'a>,
         node: &DrawNode,
         clip: [f32; 4],
-        label: Option<(&str, FontCatalogIdentity, [u8; 4])>,
+        label: Option<(&str, FontCatalogIdentity)>,
+        tint: [u8; 4],
         paint: impl FnOnce(&mut Canvas<'a>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError> {
         if let Some(leaf) = self.entry.as_ref()
@@ -203,15 +225,9 @@ impl Slot<'_> {
                 .label
                 .as_ref()
                 .map(|(text, face)| (text.as_str(), *face))
-                == label.map(|(text, face, _)| (text, face))
+                == label
         {
-            leaf.replay(
-                canvas,
-                clip,
-                label
-                    .filter(|_| node.anim.is_some())
-                    .map(|(_, _, color)| color),
-            )?;
+            leaf.replay(canvas, clip, node.anim.is_some().then_some(tint))?;
             return Ok(());
         }
         *self.rebuilt += 1;
@@ -232,7 +248,7 @@ impl Slot<'_> {
         };
         *self.entry = Some(Box::new(Leaf {
             node: node.clone(),
-            label: label.map(|(text, face, _)| (text.to_owned(), face)),
+            label: label.map(|(text, face)| (text.to_owned(), face)),
             painted: leaf.clone(),
         }));
         Ok(())
@@ -240,6 +256,42 @@ impl Slot<'_> {
 }
 
 impl Canvas<'_> {
+    /// Snap a live draw to its label or image grid before applying the control transform.
+    pub(super) fn draw_bounds(
+        &mut self,
+        node: &DrawNode,
+        drawn: &json_ui::Animated,
+        face: Option<&assets::RuntimeFontCatalog>,
+    ) -> Option<[f32; 4]> {
+        let dest = if let Some(face) = face {
+            pixel_snap::translated(
+                [drawn.dest.x, drawn.dest.y, drawn.dest.w, drawn.dest.h],
+                self.art.pixel_snap_offset,
+                self.px,
+                |rect| text_paint::label_positioned(rect, face, self.metrics.gui_scale, self.px),
+            )
+        } else if let Some(parent) = &drawn.slice {
+            self.snapped_slice(&drawn.dest, parent)
+        } else {
+            self.snapped(&drawn.dest)
+        };
+        let dest = match &drawn.transform {
+            Some(transform) => {
+                let placement = paint_transform::place(&node.draw, transform, dest, self.px)?;
+                self.residual = placement.residual;
+                self.length_scale = placement.length_scale;
+                placement.dest
+            }
+            None => dest,
+        };
+        // Custom renderers can use a point or line as their painting origin.
+        if !matches!(&node.draw, Draw::Custom { .. }) && (dest[2] <= dest[0] || dest[3] <= dest[1])
+        {
+            return None;
+        }
+        Some(dest)
+    }
+
     /// Hold a flip-book until its first visible cell can actually be drawn.
     pub(super) fn waiting_for_sprite(&self, node: &DrawNode) -> bool {
         matches!(&node.draw, Draw::Sprite { texture, .. } if

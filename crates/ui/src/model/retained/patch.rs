@@ -104,6 +104,20 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
             },
         ) if a == b && sa == sb => (*color, Some(*uv)),
         (
+            UiVisual::RepeatedSprite {
+                texture_page: a,
+                style: sa,
+                ..
+            },
+            UiVisual::RepeatedSprite {
+                texture_page: b,
+                tile_uv,
+                style: sb,
+                color,
+                ..
+            },
+        ) if a == b && sa == sb => (*color, Some(*tile_uv)),
+        (
             UiVisual::InvertedSprite {
                 texture_page: a, ..
             },
@@ -119,6 +133,12 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
     if new.transform.is_some() || is_empty(bounds) || vertices.len() != 4 {
         return false;
     }
+    // Tile coordinates and the animated atlas region occupy separate vertex fields.
+    if let UiVisual::RepeatedSprite { source, .. } = &new.visual {
+        for vertex in &mut *vertices {
+            vertex.overlay_color = *source;
+        }
+    }
     if let Some([u0, v0, u1, v1]) = uv {
         vertices[0].uv = [u0, v0];
         vertices[1].uv = [u1, v0];
@@ -133,4 +153,36 @@ pub(super) fn apply(old: &UiNode, new: &UiNode, bounds: UiRect, vertices: &mut [
         vertex.color = color;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{UiNodeId, UiPoint, UiTree};
+
+    #[test]
+    fn a_tiled_hud_fade_and_cell_change_patch_the_same_quad() {
+        let bounds = UiRect::new(
+            UiPoint::new(0., 0.).unwrap(),
+            UiPoint::new(40., 20.).unwrap(),
+        )
+        .unwrap();
+        let cell = |offset, alpha| {
+            UiNode::new(UiNodeId::new(1), None, bounds).with_visual(UiVisual::RepeatedSprite {
+                texture_page: 2,
+                tile_uv: [offset, 0., offset + 5., 2.5],
+                source: [offset * 8., 0., 8., 8.],
+                color: [255, 255, 255, alpha],
+                style: render_api::ui_repeat::UI_STYLE_REPEAT_X,
+            })
+        };
+        let draw = |node| UiTree::new(vec![node]).unwrap().build_draw_list().unwrap();
+        let (old, new) = (cell(0., 255), cell(1., 128));
+        let mut patched = draw(old.clone());
+        assert!(apply(&old, &new, bounds, &mut patched.vertices));
+        let fresh = draw(new);
+        assert_eq!(patched.vertices, fresh.vertices);
+        assert_eq!(patched.indices, fresh.indices);
+        assert_eq!(patched.batches, fresh.batches);
+    }
 }

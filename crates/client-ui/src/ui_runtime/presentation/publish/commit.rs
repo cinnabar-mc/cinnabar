@@ -41,7 +41,7 @@ pub fn render_prepared_ui(
     presentation
         .nametags
         .nametag_atlas
-        .set_animation_seed(prepared.now_millis / presentation.time.clock.glyph_step());
+        .set_animation_seed(presentation.time.clock.glyph_roll(prepared.now_millis));
     presentation.publication.last_publication = None;
     let inputs = CapturedInputs::of(&prepared);
     // Poll once before deciding whether to audit a repeat. A result arriving during

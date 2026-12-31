@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use super::HudCadence;
 use super::def::{AnimKind, AnimNode};
 use super::fade::{self, Fade};
 use super::paint::{ControlAnims, Motion, NodeAnim};
@@ -114,7 +115,7 @@ struct Component {
     born: Option<f64>,
     last: f64,
     /// Motion cadence for a component held by its last paint, including replay.
-    hud_step_millis: Option<u64>,
+    hud_cadence: Option<HudCadence>,
     /// A live display samples looping sprite cells together with other HUD motion.
     pace_cells: bool,
     touched: bool,
@@ -137,8 +138,8 @@ struct DestroyedRoot {
 /// Retained animation state for the controls a caller paints.
 #[derive(Default)]
 pub struct Animator {
-    /// Zero until a display supplies a cadence.
-    hud_step_millis: u64,
+    /// Absent for standalone paints without a display clock.
+    hud_cadence: Option<HudCadence>,
     components: HashMap<String, Component>,
     events: Vec<AnimEvent>,
     /// Button events fired this frame, replayed to components created after them.
@@ -396,11 +397,11 @@ impl Animator {
             .or(anims.born)
             .or(self.origin);
         self.uses = self.uses.wrapping_add(1);
-        let hud_step_millis = self
+        let hud_cadence = self
             .recording
             .as_ref()
             .is_some_and(|record| record.holds_fades)
-            .then(|| self.motion_step());
+            .then(|| self.hud_cadence.unwrap_or_default());
         // A re-laid control keeps its instances while its program is the same.
         if let Some(component) = self.components.get_mut(anims.key.as_str())
             && component.born == born
@@ -409,8 +410,8 @@ impl Animator {
             if !Arc::ptr_eq(&component.anims, anims) {
                 component.anims = Arc::clone(anims);
             }
-            component.hud_step_millis = hud_step_millis;
-            component.pace_cells = self.hud_step_millis != 0 && hud_step_millis.is_some();
+            component.hud_cadence = hud_cadence;
+            component.pace_cells = self.hud_cadence.is_some() && hud_cadence.is_some();
             component.sample(
                 now,
                 !self.fired.is_empty(),
@@ -426,8 +427,8 @@ impl Animator {
             return component.written;
         }
         let mut component = Component::new(Arc::clone(anims), born, now);
-        component.hud_step_millis = hud_step_millis;
-        component.pace_cells = self.hud_step_millis != 0 && hud_step_millis.is_some();
+        component.hud_cadence = hud_cadence;
+        component.pace_cells = self.hud_cadence.is_some() && hud_cadence.is_some();
         for event in &self.fired {
             component.fire(event);
         }
@@ -543,7 +544,7 @@ impl Animator {
     /// Applies HUD pacing to a paint-only overlay when its host supplies a display clock.
     /// Standalone renders continue to use the exact requested time.
     pub fn hold_display_fades(&mut self) {
-        if self.hud_step_millis != 0 {
+        if self.hud_cadence.is_some() {
             self.hold_fades();
         }
     }
@@ -798,11 +799,9 @@ fn note_sample(
         return;
     };
     if record.holds_fades && !component.rendered && component.held() {
-        let step = component
-            .hud_step_millis
-            .unwrap_or(Animator::HUD_STEP_MILLIS);
+        let cadence = component.hud_cadence.unwrap_or_default();
         // Removed controls keep their last layout without ticking. Its timestamp may be stale.
-        let retry = (Animator::hud_step(now, step) + 1.0) * step as f64 / 1_000.0;
+        let retry = cadence.next(clock_millis(now)) as f64 / 1_000.0;
         record.render_retry = Some(record.render_retry.map_or(retry, |old| old.min(retry)));
     }
     if quiet {
@@ -849,7 +848,7 @@ impl Component {
             turns: 0,
             born,
             last: now,
-            hud_step_millis: None,
+            hud_cadence: None,
             pace_cells: false,
             touched: true,
             first_replay: 0,
@@ -972,6 +971,11 @@ impl Component {
             _ => {}
         }
     }
+}
+
+/// Recover the caller's millisecond clock at floating-point grid edges.
+fn clock_millis(seconds: f64) -> u64 {
+    ((seconds + END_SLACK) * 1_000.0) as u64
 }
 
 mod preview;

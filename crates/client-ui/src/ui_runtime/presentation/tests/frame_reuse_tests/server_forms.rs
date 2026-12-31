@@ -179,15 +179,18 @@ fn a_combat_overlay_fade_does_not_wake_between_display_samples() {
     harness.present(|p| p.set_hud_refresh(render_model::FrameRate::from_hz(75)));
     harness.run(100, 10);
     let mut wakes = 0;
-    for _ in 0..130 {
+    for _ in 0..400 {
         harness.now += 1;
         if harness.frame() {
-            assert!(harness.now.is_multiple_of(13), "at {} ms", harness.now);
+            assert_eq!(
+                harness.now,
+                harness.repeating.time.clock.hud_sample(harness.now)
+            );
             wakes += 1;
         }
         assert!(!harness.frame(), "duplicate millisecond");
     }
-    assert_eq!(wakes, 10);
+    assert_eq!(wakes, 30);
 }
 
 #[test]

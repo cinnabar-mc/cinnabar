@@ -35,9 +35,7 @@ impl UiPresentationRuntime {
         let hud = runtime.hud();
         // A step a millisecond is the time itself.
         let clock = &self.time.clock;
-        let now = clock.steps_until(0, 1, |now| {
-            next_toast_change(hud, now, clock.hud_step_millis)
-        });
+        let now = clock.steps_until(0, 1, |now| next_toast_change(hud, now, clock.cadence()));
         let Some(toast) = sampled_toast(hud, now, clock.hud_sample(now)) else {
             return Ok(());
         };
@@ -93,18 +91,14 @@ fn sampled_toast(hud: &ui::HudStore, now: u64, sample: u64) -> Option<ui::ShownT
 }
 
 /// When the toast `hud` shows at `now` may next move, appear or leave; none once nothing is due.
-fn next_toast_change(hud: &ui::HudStore, now: u64, step: u64) -> Option<u64> {
+fn next_toast_change(hud: &ui::HudStore, now: u64, cadence: json_ui::HudCadence) -> Option<u64> {
     let slide = hud.showing_toast(now).into_iter().flat_map(|toast| {
         let moving = toast.slide < 1.0 || hud.showing_toast(now.saturating_add(1)) != Some(toast);
         [
             toast
                 .started_millis
                 .saturating_add(ui::TOAST_SLIDE_IN_MILLIS),
-            if moving {
-                now.saturating_add(step - now % step)
-            } else {
-                now
-            },
+            if moving { cadence.next(now) } else { now },
         ]
     });
     // A toast starts leaving one slide before it ends, a standing one also before the next starts.
@@ -177,17 +171,14 @@ mod tests {
             {
                 change = now + 1;
             }
-            let until = next_toast_change(&hud, now, clock.hud_step_millis).unwrap_or(u64::MAX);
+            let until = next_toast_change(&hud, now, clock.cadence()).unwrap_or(u64::MAX);
             assert!(
                 now < until && until <= change,
                 "at {now}: {until} is not by {change}"
             );
         }
         // The standing toast rests until it makes way for the first queued one.
-        assert_eq!(
-            next_toast_change(&hud, 1_000, clock.hud_step_millis),
-            Some(2_000)
-        );
-        assert_eq!(next_toast_change(&hud, END, clock.hud_step_millis), None);
+        assert_eq!(next_toast_change(&hud, 1_000, clock.cadence()), Some(2_000));
+        assert_eq!(next_toast_change(&hud, END, clock.cadence()), None);
     }
 }
