@@ -520,7 +520,7 @@ id = "gameplay-quick-move-order"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/quick_move.rs"]
-summary = "Retail checks are incomplete for Shift-click destination order, station roles and hotbar transfers with a full chest-style menu open."
+summary = "Retail checks are incomplete for Shift-click destination order, station roles and hotbar transfers with a full chest-style or virtual menu open."
 closes_when = "Each screen matches a retail run, including the transfer request, order and timing for a full menu."
 
 [[gap]]

@@ -72,13 +72,36 @@ fn chest_with_contents(
 
 #[test]
 fn full_shop_quick_move_stays_between_hotbar_and_main_inventory() {
+    check_full_shop_quick_move(chest_with_contents);
+}
+
+#[test]
+fn full_virtual_shop_quick_move_stays_between_hotbar_and_main_inventory() {
+    check_full_shop_quick_move(|slots, shop| {
+        let mut ledger = known_ledger(slots);
+        ledger.apply(&InventoryEvent::VirtualOpen(
+            protocol::VirtualContainerOpenEvent {
+                container: ContainerIdentity::window(7),
+                session_id: 1,
+                title: "Shop".into(),
+                slots: shop.into(),
+            },
+        ));
+        ledger
+    });
+}
+
+/// Checks both transfer directions and the request sent while the shop is full.
+fn check_full_shop_quick_move(
+    open_shop: impl Fn(&[(usize, NetworkItemStack)], Vec<NetworkItemStack>) -> PlayerInventoryLedger,
+) {
     let main = protocol::HOTBAR_SLOT_COUNT;
     for (from, to) in [(0, main), (main, 0)] {
         let mut shop: Vec<_> = (0..SMALL_STORAGE_SLOT_COUNT)
             .map(|slot| stack(8, 100 + slot as i32, 1))
             .collect();
         shop[0] = stack(6, 100, 64);
-        let mut ledger = chest_with_contents(&[(usize::from(from), stack(6, 10, 3))], shop.clone());
+        let mut ledger = open_shop(&[(usize::from(from), stack(6, 10, 3))], shop.clone());
 
         ledger
             .begin_quick_move(InventoryTarget::Player(from))

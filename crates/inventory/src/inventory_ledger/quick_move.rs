@@ -353,9 +353,9 @@ impl PlayerInventoryLedger {
             !matches!(cell, Cell::Storage(slot) if !permits_storage(*slot))
                 && self.placement_capacity(*cell, stack) != Some(0)
         });
-        // A chest-style menu can have confirmed slots but no room for this stack.
+        // A shop can have confirmed slots but no room for this stack.
         let has_destination = match window {
-            Some(WindowKind::Storage) => cells
+            Some(WindowKind::Storage | WindowKind::VirtualContainer) => cells
                 .iter()
                 .any(|&cell| self.has_quick_move_room(cell, from)),
             _ => !cells.is_empty(),
