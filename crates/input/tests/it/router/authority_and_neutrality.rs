@@ -114,6 +114,40 @@ fn held_movement_stick_resumes_after_closing_a_menu_without_recentering() {
 }
 
 #[test]
+fn idle_cursor_recapture_keeps_the_held_stick_until_keyboard_input() {
+    let mut router = SemanticInputRouter::default();
+    let mut frame = stick_frame(0.0, -1.0);
+    router.set_context(InputContext::UiFocused);
+    router.route(frame.clone()).unwrap();
+    router.finalize().unwrap();
+    router.route(frame.clone()).unwrap();
+    router.set_context(InputContext::Gameplay);
+    assert_eq!(router.finalize().unwrap().movement, [0.0; 2]);
+
+    // Recapture restores the desktop sample with a fresh stamp but no input.
+    frame.keyboard_mouse = Some(KeyboardMouseFrame {
+        activity_sequence: 2,
+        ..Default::default()
+    });
+    frame.desktop_events = Some(Default::default());
+    for _ in 0..2 {
+        router.route(frame.clone()).unwrap();
+        let resumed = router.finalize().unwrap();
+        assert_eq!(resumed.movement, [0.0, -1.0]);
+        assert_eq!(resumed.input_mode, InputMode::GamePad);
+    }
+
+    let keyboard = frame.keyboard_mouse.as_mut().unwrap();
+    keyboard.activity_sequence = 3;
+    keyboard.keys.push(0x1a);
+    keyboard.key_edges.pressed.push(0x1a);
+    router.route(frame).unwrap();
+    let walking = router.finalize().unwrap();
+    assert_eq!(walking.input_mode, InputMode::KeyboardMouse);
+    assert_eq!(walking.movement, [0.0, 1.0]);
+}
+
+#[test]
 fn stick_held_in_a_menu_resumes_after_the_transition_unless_the_session_changed() {
     for session_changed in [false, true] {
         let mut router = SemanticInputRouter::default();

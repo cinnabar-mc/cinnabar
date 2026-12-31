@@ -436,8 +436,8 @@ impl SemanticInputRouter {
         }
     }
 
-    /// Test physical input before movement overrides can replace the player's axes or buttons.
-    fn non_touch_devices_idle(&self, frame: &DeviceFrame) -> bool {
+    /// Checks physical keyboard and mouse input, including taps and ordered events.
+    fn desktop_idle(frame: &DeviceFrame) -> bool {
         frame.keyboard_mouse.as_ref().is_none_or(|keyboard| {
             keyboard.keys.is_empty()
                 && keyboard.mouse_buttons.is_empty()
@@ -448,7 +448,6 @@ impl SemanticInputRouter {
             .desktop_events
             .as_ref()
             .is_none_or(|events| events.events().is_empty() && !events.overflowed())
-            && evaluate_controller_state(frame.controllers.iter(), &self.settings).is_neutral()
     }
 
     fn selected_input_mode(&self, frame: &DeviceFrame) -> (InputMode, u64) {
@@ -464,13 +463,17 @@ impl SemanticInputRouter {
         if self.input_mode == InputMode::Touch
             && self.preferred_input_mode != Some(InputMode::KeyboardMouse)
             && frame.touches.is_empty()
-            && self.non_touch_devices_idle(frame)
+            && Self::desktop_idle(frame)
+            && evaluate_controller_state(frame.controllers.iter(), &self.settings).is_neutral()
         {
             return (InputMode::Touch, self.input_activity_sequence);
         }
+        // Cursor recapture gives an idle desktop sample a newer stamp than a held stick.
+        let pad_active = self.input_mode == InputMode::GamePad && !frame.controllers.is_empty();
         let keyboard = frame
             .keyboard_mouse
             .as_ref()
+            .filter(|_| !pad_active || !Self::desktop_idle(frame))
             .map(|sample| (InputMode::KeyboardMouse, sample.activity_sequence));
         let gamepad = frame
             .controllers
