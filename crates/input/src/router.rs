@@ -737,7 +737,10 @@ impl SemanticInputRouter {
         let (sensitivity, invert_y) = match input_mode {
             InputMode::KeyboardMouse => (1.0, self.settings.invert_mouse_y),
             InputMode::GamePad => (1.0, self.settings.invert_gamepad_y),
-            InputMode::Touch => (self.settings.touch_look_sensitivity, false),
+            InputMode::Touch => (
+                self.settings.touch_look_sensitivity,
+                self.settings.invert_touch_y,
+            ),
         };
         if invert_y {
             raw_look[1] = -raw_look[1];

@@ -80,6 +80,7 @@ pub struct ControlSettings {
     pub touch_look_sensitivity: f32,
     pub invert_mouse_y: bool,
     pub invert_gamepad_y: bool,
+    pub invert_touch_y: bool,
     pub gamepad_move_deadzone: f32,
     pub gamepad_look_deadzone: f32,
 }
@@ -163,6 +164,7 @@ impl ControlSettings {
         let settings = Self {
             bindings: bindings.into_boxed_slice(),
             keyboard_look_sensitivity: DEFAULT_KEYBOARD_SENSITIVITY,
+            invert_touch_y: false,
             mouse_sensitivity,
             gamepad_look_sensitivity,
             touch_look_sensitivity,

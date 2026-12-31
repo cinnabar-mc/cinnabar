@@ -695,5 +695,7 @@ settings! {
         [(SettingPanel::Touch, 4)], None, None;
     RenderFog => "render_fog", toggle("options.renderFog", true),
         [(SettingPanel::VideoClouds, 5)], None, None;
+    TouchInvertYAxis => "touch_invert_y_axis", toggle("options.invertYAxis", false),
+        [(SettingPanel::Touch, 6)], None, Some("options.invertYAxis.name");
 
 }

@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use crate::TouchContact;
+
 /// Bedrock's touch control mode, which a touch client also reports as its interaction model.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TouchControlMode {
@@ -28,8 +30,10 @@ impl TouchControlMode {
     }
 }
 
-/// Travel, in screen widths, that turns a pending touch into a camera drag.
-const TURN_THRESHOLD: f32 = 0.05;
+/// Travel in screen widths that disqualifies a Classic tap or pending hold.
+const CLASSIC_DRAG_TRAVEL: f32 = 0.05;
+/// Distance from touchdown through which joystick Touch waits before turning.
+const TOUCH_DRAG_PIXELS: f32 = 10.0;
 /// A single movement step longer than this many pixels is a jump in the reported position
 /// rather than finger travel.
 const MAX_STEP_PIXELS: f32 = 200.0;
@@ -38,25 +42,22 @@ const HOLD_AFTER: Duration = Duration::from_millis(400);
 /// A still finger lifted within this long is a tap.
 const TAP_WITHIN: Duration = Duration::from_millis(250);
 
-/// What a world touch is currently doing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Phase {
-    /// Not yet classified; neither looks nor interacts.
-    Pending,
-    /// Dragging the camera.
-    Turning,
-    /// Held still past the hold time; interacts until it lifts or starts turning.
-    Holding,
+/// Classic classifies cumulative travel. Joystick Touch measures from the last turn,
+/// keeping touchdown as its origin until the first turn.
+#[derive(Clone, Copy, Debug)]
+enum Motion {
+    Classic { travel: f32 },
+    Touch { last_turn: Option<[f32; 2]> },
 }
 
 /// A world touch's classified gesture this frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TouchGesture {
-    /// Lifted quickly without moving.
+    /// Lifted quickly before starting a drag.
     Tap,
     /// Became a hold this frame.
     HoldStarted,
-    /// A hold ended by lifting or by starting to turn.
+    /// A holding finger lifted.
     HoldEnded,
 }
 
@@ -64,71 +65,87 @@ pub enum TouchGesture {
 struct Gesture {
     contact_id: u64,
     started: Duration,
-    travel: f32,
-    phase: Phase,
+    motion: Motion,
+    holding: bool,
 }
 
-/// Classifies fingers on the world as taps, holds or camera drags, as the touch and classic
-/// modes do. The caller supplies `now` and each finger's movement in screen widths.
+impl Gesture {
+    /// A drag prevents a new tap or hold, but does not interrupt a hold in progress.
+    fn dragging(&self) -> bool {
+        match self.motion {
+            Motion::Classic { travel } => travel >= CLASSIC_DRAG_TRAVEL,
+            Motion::Touch { last_turn } => last_turn.is_some(),
+        }
+    }
+
+    /// Classifies travel separately from look motion. Classic always passes its delta through.
+    fn apply_motion(&mut self, sample: &mut TouchContact, size: [f32; 2], offset: [f32; 2]) {
+        match &mut self.motion {
+            Motion::Classic { travel } => {
+                let step = (sample.delta[0] * size[0]).hypot(sample.delta[1] * size[1]);
+                if step <= MAX_STEP_PIXELS {
+                    *travel += step / size[0];
+                }
+            }
+            Motion::Touch { last_turn } => {
+                if last_turn.is_none() && offset[0].hypot(offset[1]) <= TOUCH_DRAG_PIXELS {
+                    sample.delta = [0.0; 2];
+                    return;
+                }
+                let previous = last_turn.replace(offset).unwrap_or_default();
+                sample.delta = std::array::from_fn(|i| (offset[i] - previous[i]) / size[i]);
+            }
+        }
+    }
+}
+
+/// Classifies taps and holds and filters look motion for world touches.
 #[derive(Clone, Debug, Default)]
 pub struct TouchGestures {
     gestures: Vec<Gesture>,
 }
 
 impl TouchGestures {
-    /// Starts classifying a finger that pressed the world.
-    pub fn begin(&mut self, contact_id: u64, now: Duration) {
-        self.gestures
-            .retain(|gesture| gesture.contact_id != contact_id);
-        self.gestures.push(Gesture {
-            contact_id,
-            started: now,
-            travel: 0.0,
-            phase: Phase::Pending,
-        });
-    }
-
-    /// Advances a held finger by `step`, its movement since the last call in screen widths, with
-    /// `width` the screen width in pixels. Returns whether the finger now turns the camera and
-    /// any gesture it completed.
+    /// Updates a world contact in viewport fractions, leaving this frame's look movement in
+    /// `sample.delta`. Both the viewport size and signed offset from touchdown are in pixels.
     pub fn advance(
         &mut self,
-        contact_id: u64,
-        step: f32,
-        width: f32,
+        sample: &mut TouchContact,
+        mode: TouchControlMode,
+        size: [f32; 2],
+        offset: [f32; 2],
         now: Duration,
-    ) -> (bool, Option<TouchGesture>) {
-        let Some(gesture) = self.find(contact_id) else {
-            return (false, None);
+    ) -> Option<TouchGesture> {
+        let contact_id = sample.contact_id;
+        let gesture = match self
+            .gestures
+            .iter_mut()
+            .find(|g| g.contact_id == contact_id)
+        {
+            Some(gesture) => gesture,
+            None => {
+                let motion = if mode == TouchControlMode::Classic {
+                    Motion::Classic { travel: 0.0 }
+                } else {
+                    Motion::Touch { last_turn: None }
+                };
+                self.gestures.push_mut(Gesture {
+                    contact_id,
+                    started: now,
+                    motion,
+                    holding: false,
+                })
+            }
         };
-        if step.is_finite() && step * width.max(1.0) <= MAX_STEP_PIXELS {
-            gesture.travel += step.abs();
+        gesture.apply_motion(sample, size, offset);
+        if !gesture.holding
+            && !gesture.dragging()
+            && now.saturating_sub(gesture.started) >= HOLD_AFTER
+        {
+            gesture.holding = true;
+            return Some(TouchGesture::HoldStarted);
         }
-        let moved = gesture.travel >= TURN_THRESHOLD;
-        let event = match gesture.phase {
-            Phase::Pending if moved => {
-                gesture.phase = Phase::Turning;
-                None
-            }
-            Phase::Pending if now.saturating_sub(gesture.started) >= HOLD_AFTER => {
-                gesture.phase = Phase::Holding;
-                Some(TouchGesture::HoldStarted)
-            }
-            Phase::Holding if moved => {
-                gesture.phase = Phase::Turning;
-                Some(TouchGesture::HoldEnded)
-            }
-            _ => None,
-        };
-        (gesture.phase == Phase::Turning, event)
-    }
-
-    /// Whether a finger is being classified.
-    #[must_use]
-    pub fn contains(&self, contact_id: u64) -> bool {
-        self.gestures
-            .iter()
-            .any(|gesture| gesture.contact_id == contact_id)
+        None
     }
 
     /// Forgets fingers that `keep` rejects without completing a gesture, as on a cancelled touch.
@@ -143,15 +160,12 @@ impl TouchGestures {
             .iter()
             .position(|gesture| gesture.contact_id == contact_id)?;
         let gesture = self.gestures.remove(index);
-        match gesture.phase {
-            Phase::Pending
-                if gesture.travel <= TURN_THRESHOLD
-                    && now.saturating_sub(gesture.started) <= TAP_WITHIN =>
-            {
-                Some(TouchGesture::Tap)
-            }
-            Phase::Holding => Some(TouchGesture::HoldEnded),
-            _ => None,
+        if gesture.holding {
+            Some(TouchGesture::HoldEnded)
+        } else if !gesture.dragging() && now.saturating_sub(gesture.started) <= TAP_WITHIN {
+            Some(TouchGesture::Tap)
+        } else {
+            None
         }
     }
 
@@ -159,19 +173,34 @@ impl TouchGestures {
     pub fn clear(&mut self) {
         self.gestures.clear();
     }
-
-    fn find(&mut self, contact_id: u64) -> Option<&mut Gesture> {
-        self.gestures
-            .iter_mut()
-            .find(|gesture| gesture.contact_id == contact_id)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const WIDTH: f32 = 1000.0;
+    use TouchControlMode::{Classic, Touch};
+
+    const SIZE: [f32; 2] = [1000.0, 500.0];
+
+    /// Samples one finger on a rectangular screen, in pixels relative to touchdown.
+    fn drag(
+        gestures: &mut TouchGestures,
+        mode: TouchControlMode,
+        from: [f32; 2],
+        to: [f32; 2],
+        at: u64,
+    ) -> ([f32; 2], Option<TouchGesture>) {
+        let mut sample = TouchContact {
+            contact_id: 1,
+            activity_sequence: 0,
+            position: std::array::from_fn(|i| 0.5 + to[i] / SIZE[i]),
+            delta: std::array::from_fn(|i| (to[i] - from[i]) / SIZE[i]),
+            hit_id: Some(crate::touch::LOOK_SURFACE),
+        };
+        let event = gestures.advance(&mut sample, mode, SIZE, to, ms(at));
+        (sample.delta, event)
+    }
 
     fn ms(value: u64) -> Duration {
         Duration::from_millis(value)
@@ -184,50 +213,90 @@ mod tests {
     }
 
     #[test]
-    fn a_quick_still_lift_taps_and_a_slow_one_does_nothing() {
+    fn joystick_touch_turns_just_beyond_ten_pixels() {
         let mut gestures = TouchGestures::default();
-        gestures.begin(1, ms(0));
-        assert_eq!(gestures.advance(1, 0.01, WIDTH, ms(100)), (false, None));
-        assert_eq!(gestures.end(1, ms(250)), Some(TouchGesture::Tap));
-        gestures.begin(2, ms(0));
-        assert_eq!(gestures.end(2, ms(300)), None);
-    }
-
-    #[test]
-    fn a_still_finger_holds_until_it_lifts_or_turns() {
-        let mut gestures = TouchGestures::default();
-        gestures.begin(1, ms(0));
-        assert_eq!(gestures.advance(1, 0.0, WIDTH, ms(399)), (false, None));
+        let start = [0.; 2];
+        let edge = [10., 0.];
+        let turn = [11., 0.];
+        assert_eq!(drag(&mut gestures, Touch, start, edge, 16), ([0.; 2], None));
         assert_eq!(
-            gestures.advance(1, 0.0, WIDTH, ms(400)),
-            (false, Some(TouchGesture::HoldStarted))
+            drag(&mut gestures, Touch, edge, turn, 32),
+            ([0.011, 0.], None)
         );
-        assert_eq!(gestures.end(1, ms(900)), Some(TouchGesture::HoldEnded));
-        gestures.begin(2, ms(0));
-        gestures.advance(2, 0.0, WIDTH, ms(500));
         assert_eq!(
-            gestures.advance(2, 0.06, WIDTH, ms(520)),
-            (true, Some(TouchGesture::HoldEnded))
+            drag(&mut gestures, Touch, turn, edge, 48),
+            ([-0.001, 0.], None)
         );
-        assert_eq!(gestures.end(2, ms(600)), None);
+        assert_eq!(gestures.end(1, ms(64)), None);
     }
 
     #[test]
-    fn travel_past_the_threshold_turns_and_never_taps() {
+    fn joystick_touch_measures_displacement_in_pixels_not_path_length() {
         let mut gestures = TouchGestures::default();
-        gestures.begin(1, ms(0));
-        assert_eq!(gestures.advance(1, 0.03, WIDTH, ms(16)), (false, None));
-        assert_eq!(gestures.advance(1, 0.03, WIDTH, ms(32)), (true, None));
-        assert_eq!(gestures.advance(1, 0.0, WIDTH, ms(800)), (true, None));
-        assert_eq!(gestures.end(1, ms(810)), None);
+        let mut from = [0.; 2];
+        for to in [[8., 6.], [-6., -8.], [0., 10.]] {
+            assert_eq!(drag(&mut gestures, Touch, from, to, 0).0, [0.; 2]);
+            from = to;
+        }
+        assert_eq!(
+            drag(&mut gestures, Touch, from, [6., 9.], 16).0,
+            [0.006, 0.018]
+        );
     }
 
     #[test]
-    fn a_position_jump_is_not_travel() {
+    fn a_quick_lift_can_tap_after_small_movements_and_a_slow_one_does_nothing() {
+        for mode in [Touch, Classic] {
+            let mut gestures = TouchGestures::default();
+            let (look, _) = drag(&mut gestures, mode, [0.; 2], [1., 1.], 0);
+            assert_eq!(
+                look,
+                if mode == Classic {
+                    [0.001, 0.002]
+                } else {
+                    [0.; 2]
+                }
+            );
+            assert_eq!(gestures.end(1, ms(250)), Some(TouchGesture::Tap));
+            drag(&mut gestures, mode, [0.; 2], [0.; 2], 0);
+            assert_eq!(gestures.end(1, ms(300)), None);
+        }
+    }
+
+    #[test]
+    fn a_still_finger_holds_until_lift_even_when_turning() {
+        for mode in [Touch, Classic] {
+            let mut gestures = TouchGestures::default();
+            let mut advance = |from, to, at| drag(&mut gestures, mode, [from, 0.], [to, 0.], at);
+            assert_eq!(advance(0., 0., 0), ([0.; 2], None));
+            assert_eq!(advance(0., 0., 399), ([0.; 2], None));
+            assert_eq!(
+                advance(0., 0., 400),
+                ([0.; 2], Some(TouchGesture::HoldStarted))
+            );
+            if mode == Classic {
+                assert_eq!(advance(0., 1., 410), ([0.001, 0.], None));
+                assert_eq!(advance(1., 0., 420), ([-0.001, 0.], None));
+            }
+            assert_eq!(advance(0., 60., 520), ([0.06, 0.], None));
+            assert_eq!(gestures.end(1, ms(600)), Some(TouchGesture::HoldEnded));
+        }
+    }
+
+    #[test]
+    fn classic_travel_disqualifies_a_tap_even_after_reversing() {
         let mut gestures = TouchGestures::default();
-        gestures.begin(1, ms(0));
-        // 0.3 screen widths of a 1000-pixel screen is a 300-pixel step.
-        assert_eq!(gestures.advance(1, 0.3, WIDTH, ms(16)), (false, None));
+        let start = [0.; 2];
+        let away = [30., 0.];
+        assert_eq!(drag(&mut gestures, Classic, start, away, 0).0, [0.03, 0.]);
+        assert_eq!(drag(&mut gestures, Classic, away, start, 16).0, [-0.03, 0.]);
+        assert_eq!(gestures.end(1, ms(32)), None);
+    }
+
+    #[test]
+    fn a_position_jump_is_not_classic_travel() {
+        let mut gestures = TouchGestures::default();
+        drag(&mut gestures, Classic, [0.; 2], [300., 0.], 0);
         assert_eq!(gestures.end(1, ms(100)), Some(TouchGesture::Tap));
     }
 }
