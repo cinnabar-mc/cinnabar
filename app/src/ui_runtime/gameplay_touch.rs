@@ -11,7 +11,7 @@ use bevy::{
     prelude::{Local, Query, Real, Res, ResMut, Time, With},
     window::{PrimaryWindow, Window},
 };
-use semantic_input::{TouchContact, TouchControlRegion, TouchControlState, touch};
+use semantic_input::{Action, TouchContact, TouchControlRegion, TouchControlState, touch};
 
 use crate::{
     camera::freeform_pick::FreeformPickPoint,
@@ -321,20 +321,40 @@ pub(crate) fn drive_gameplay_touch_targets(
         .time
         .as_ref()
         .map_or(Duration::ZERO, |time| time.elapsed());
-    let frame = apply_touch_events(&mut state, events.iter().copied(), |position| {
+    let mut pending = events.iter().copied();
+    let frame = apply_touch_events(&mut state, &mut pending, |position| {
         // Hiding takes effect before the next paint retires the controls' regions.
         presentation
             .gameplay_touch_region(position, size)
             .filter(|region| !presentation.touch_control_hidden(region.hit_id))
     });
+    // A screen-opening press ends gameplay input, but earlier releases still count.
+    let handled = &events[..events.len() - pending.len()];
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         if mod_buttons_covered {
             return presentation.cancel_hud_touch();
         }
-        let mut tap = |hit_id, position| {
-            if targets.pressed(hit_id) {
-                return;
+        let mut changed = false;
+        let mut tap = None;
+        let mut slot = player.selected_hotbar_slot().unwrap_or(0);
+        for &(id, phase, position) in handled {
+            let (redraw, hotbar) =
+                presentation.touch_hud(id, hud_phase(phase), position, size, now.as_secs_f64());
+            changed |= redraw;
+            if let Some(hit) = hotbar {
+                let action = match hit {
+                    touch::HOTBAR_NEXT => Action::HotbarNext,
+                    touch::HOTBAR_PREVIOUS => Action::HotbarPrevious,
+                    _ => semantic_input::HOTBAR_DIGIT_ACTIONS[usize::from(hit - touch::HOTBAR_1)],
+                };
+                slot = client_interaction::hotbar::slot_for_action(action, slot)
+                    .expect("hotbar action");
+                // A snapshot carries one press per action. Fold multiple taps in release order.
+                let target = tap.map_or(hit, |_| touch::HOTBAR_1 + u16::from(slot));
+                tap = Some((target, position));
             }
+        }
+        if let Some((hit_id, position)) = tap {
             targets.press(hit_id);
             targets.pulse(TouchContact {
                 contact_id: HUD_TAP_CONTACT_BIT | u64::from(hit_id),
@@ -343,24 +363,6 @@ pub(crate) fn drive_gameplay_touch_targets(
                 delta: [0.; 2],
                 hit_id: Some(hit_id),
             });
-        };
-        let mut changed = false;
-        let mut last_slot = None;
-        for (id, phase, position) in events {
-            let (redraw, hotbar) =
-                presentation.touch_hud(id, hud_phase(phase), position, size, now.as_secs_f64());
-            changed |= redraw;
-            match hotbar.filter(|_| frame.is_ok()) {
-                Some(slot @ touch::HOTBAR_1..=touch::HOTBAR_9) => {
-                    last_slot = Some((slot, position))
-                }
-                Some(cycle) => tap(cycle, position),
-                None => {}
-            }
-        }
-        // The gameplay snapshot loses release order, so resolve competing slot taps here.
-        if let Some((slot, position)) = last_slot {
-            tap(slot, position);
         }
         changed
     });

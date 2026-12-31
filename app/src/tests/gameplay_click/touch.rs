@@ -56,7 +56,7 @@ fn touch_app(mut presentation: UiPresentationRuntime) -> (App, Entity) {
     (app, window)
 }
 
-/// Gameplay with two custom hotbar buttons and the selection queue active.
+/// Gameplay with custom hotbar buttons and the selection queue active.
 fn pack_hud_app() -> (App, Entity) {
     let mut presentation = client_ui::test_support::mini_engine_presentation();
     presentation.set_server_ui_pack(&client_ui::ui_runtime::presentation::ServerUiPack {
@@ -75,6 +75,12 @@ fn pack_hud_app() -> (App, Entity) {
                         "anchor_from":"bottom_middle","anchor_to":"bottom_middle",
                         "button_mappings":[{"from_button_id":"button.menu_select",
                             "to_button_id":"button.slot_8","mapping_type":"pressed"}]}},
+                    {"next":{"type":"button","size":[40,20],"offset":[-60,0],
+                        "button_mappings":[{"from_button_id":"button.menu_select",
+                            "to_button_id":"button.hotbar_inventory_right","mapping_type":"pressed"}]}},
+                    {"previous":{"type":"button","size":[40,20],"offset":[60,0],
+                        "button_mappings":[{"from_button_id":"button.menu_select",
+                            "to_button_id":"button.hotbar_inventory_left","mapping_type":"pressed"}]}},
                     {"area":{"type":"input_panel","size":[20,20],"prevent_touch_input":true,
                         "anchor_from":"top_left","anchor_to":"top_left"}}
                 ]}}"#
@@ -105,24 +111,57 @@ fn selection(app: &App) -> (Option<u8>, Option<u8>) {
     )
 }
 
+/// Taps using the same finger id between two gameplay samples.
+fn tap_in_one_frame(app: &mut App, window: Entity, positions: &[Vec2]) {
+    for &position in positions {
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            app.world_mut().write_message(TouchInput {
+                window,
+                id: 1,
+                phase,
+                position,
+                force: None,
+            });
+        }
+    }
+    app.update();
+}
+
+#[test]
+fn pack_hud_releases_before_opening_utilities_count() {
+    let (mut app, window) = pack_hud_app();
+    let utilities = Vec2::new(600., 24.);
+    let seven = Vec2::new(640., 360.);
+    let eight = Vec2::new(640., 715.);
+    tap_in_one_frame(&mut app, window, &[seven, utilities, eight]);
+    assert!(
+        app.world_mut()
+            .resource_mut::<UiPresentationResource>()
+            .close_touch_utilities()
+    );
+    assert_eq!(selection(&app), (Some(6), Some(6)));
+}
+
+#[test]
+fn pack_hud_cycles_in_release_order_within_a_frame() {
+    let (mut app, window) = pack_hud_app();
+    let next = painted_control(&app, semantic_input::touch::HOTBAR_NEXT).0;
+    let previous = painted_control(&app, semantic_input::touch::HOTBAR_PREVIOUS).0;
+    tap_in_one_frame(&mut app, window, &[next, next]);
+    assert_eq!(selection(&app), (Some(2), Some(2)));
+    tap_in_one_frame(&mut app, window, &[previous, previous, previous]);
+    assert_eq!(selection(&app), (Some(8), Some(8)));
+    tap_in_one_frame(&mut app, window, &[Vec2::new(640., 360.), next]);
+    assert_eq!(selection(&app), (Some(7), Some(7)));
+}
+
 #[test]
 fn pack_hud_last_slot_released_in_a_frame_wins() {
     let (mut app, window) = pack_hud_app();
     let seven = Vec2::new(640., 360.);
     let eight = Vec2::new(640., 715.);
     for (first, last, index) in [(eight, seven, 6), (seven, eight, 7)] {
-        for position in [first, last] {
-            for phase in [TouchPhase::Started, TouchPhase::Ended] {
-                app.world_mut().write_message(TouchInput {
-                    window,
-                    id: 1,
-                    phase,
-                    position,
-                    force: None,
-                });
-            }
-        }
-        app.update();
+        tap_in_one_frame(&mut app, window, &[first, last]);
         assert_eq!(selection(&app), (Some(index), Some(index)));
     }
 }

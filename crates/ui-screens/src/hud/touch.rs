@@ -2,8 +2,8 @@
 //! each press goes through its control's button mappings, as on any other screen.
 
 use json_ui::{
-    ButtonEvent, ButtonInput, Dispatcher, HitKind, HitRegion, InputMode, MappingType, PointerInput,
-    ScreenEvent, ViewState, vanilla::Button,
+    ButtonEvent, ButtonInput, Dispatcher, HitKind, HitRegion, InputMode, Mapping, MappingType,
+    PointerInput, ScreenEvent, ViewState, vanilla::Button,
 };
 use protocol::HOTBAR_SLOT_COUNT;
 use std::collections::HashMap;
@@ -38,16 +38,16 @@ impl HudAction {
                 && mapping.kind == MappingType::Pressed
                 && mapping.input_mode_condition.admits(InputMode::Touch)
         })?;
-        Self::mapped(
-            &mapping.to,
-            region.collection.as_ref().and(region.collection_index),
-        )
+        Self::from_mapping(region, mapping)
     }
 
     /// Global mappings can share a slot's target even when the finger is on another control.
     pub fn on_release(button: &ButtonEvent) -> Option<Self> {
         if !button.interacted
-            || button.mapping_type != Some(MappingType::Pressed)
+            || !matches!(
+                button.mapping_type,
+                Some(MappingType::Pressed | MappingType::DoublePressed)
+            )
             || button.from != Button::MenuSelect.as_str()
         {
             return None;
@@ -55,6 +55,26 @@ impl HudAction {
         Self::mapped(
             &button.id,
             button.collection.as_ref().and(button.collection_index),
+        )
+    }
+
+    /// A direct hotbar press takes priority over its global mapping. A slot listening
+    /// outside its bounds must not take another control's tap.
+    fn accepts_mapping(hit: &HitRegion, mapping: &Mapping, targeted: bool) -> bool {
+        match mapping.kind {
+            MappingType::Global => !targeted,
+            MappingType::Pressed | MappingType::DoublePressed if mapping.ignore_input_scope => {
+                targeted || Self::from_mapping(hit, mapping).is_none()
+            }
+            _ => true,
+        }
+    }
+
+    /// Resolves a control's mapping using its collection binding.
+    fn from_mapping(hit: &HitRegion, mapping: &Mapping) -> Option<Self> {
+        Self::mapped(
+            &mapping.to,
+            hit.collection.as_ref().and(hit.collection_index),
         )
     }
 
@@ -206,7 +226,13 @@ impl HudTouch {
                 mode: InputMode::Touch,
                 now,
             };
-            events.extend(self.dispatcher.button(hits, &mut self.view, edge).events);
+            let dispatch = self.dispatcher.button_with_mapping_filter(
+                hits,
+                &mut self.view,
+                edge,
+                HudAction::accepts_mapping,
+            );
+            events.extend(dispatch.events);
         }
         if phase == HudTouchPhase::Up {
             self.pointer = None;

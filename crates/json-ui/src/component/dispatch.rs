@@ -102,6 +102,19 @@ impl Dispatcher {
         input: ButtonInput<'_>,
         eligible_focus: impl Fn(&HitRegion) -> bool,
     ) -> Dispatch {
+        self.button_with_mapping_filter(regions, view, input, |region, mapping, _| {
+            mapping.kind != MappingType::Focused || eligible_focus(region)
+        })
+    }
+
+    /// Filters mappings before one consumes the edge. The flag identifies the direct touch target.
+    pub fn button_with_mapping_filter(
+        &mut self,
+        regions: &[HitRegion],
+        view: &mut ViewState,
+        input: ButtonInput<'_>,
+        accepts_mapping: impl Fn(&HitRegion, &Mapping, bool) -> bool,
+    ) -> Dispatch {
         if input.mode == InputMode::Touch && input.down {
             self.finish_touch(input.id);
         }
@@ -114,6 +127,7 @@ impl Dispatcher {
                 )));
             }
             let double = self.double_press(region, &input);
+            let targeted = self.touch_target.as_ref() == Some(&region.key);
             let Some((index, mapping)) = region
                 .input
                 .mappings
@@ -121,9 +135,7 @@ impl Dispatcher {
                 .enumerate()
                 .filter(|(_, mapping)| mapping.from == input.id)
                 .filter(|(_, mapping)| double == (mapping.kind == MappingType::DoublePressed))
-                .filter(|(_, mapping)| {
-                    mapping.kind != MappingType::Focused || eligible_focus(region)
-                })
+                .filter(|(_, mapping)| accepts_mapping(region, mapping, targeted))
                 .find(|(index, mapping)| self.eligible(region, *index, mapping, view, &input))
             else {
                 self.forget_edges(region, input.id);

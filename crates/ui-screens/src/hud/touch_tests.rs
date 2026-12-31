@@ -182,6 +182,64 @@ fn a_global_mapping_with_the_same_target_as_a_slot_is_not_a_slot_press() {
 }
 
 #[test]
+fn a_slot_ignoring_input_scope_does_not_take_a_toggle_tap() {
+    let mut hud = Hud::new(&json!([
+        {"switch":{"type":"toggle", "size":[20,20], "toggle_name":"switch",
+            "button_mappings":[{"from_button_id":"button.menu_select",
+                "to_button_id":"button.menu_select", "mapping_type":"pressed"}]}},
+        {"seven":{"type":"button", "size":[20,20], "offset":[40,0], "button_mappings":[
+            {"from_button_id":"button.menu_select", "to_button_id":"button.slot_7",
+                "mapping_type":"pressed", "ignore_input_scope":true}
+        ]}}
+    ]));
+    hud.touch("switch", 1, HudTouchPhase::Down);
+    let tap = hud.interact("switch", 1, HudTouchPhase::Up);
+    assert!(!tap.events.iter().any(|event| matches!(event,
+        json_ui::ScreenEvent::Button(button) if HudAction::on_release(button).is_some()
+    )));
+    assert!(
+        tap.events
+            .iter()
+            .any(|event| matches!(event, json_ui::ScreenEvent::Toggle { checked: true, .. }))
+    );
+    hud.touch("seven", 1, HudTouchPhase::Down);
+    assert_eq!(hud.release("seven", 0.1), [HudAction::SelectSlot(6)]);
+}
+
+#[test]
+fn a_direct_slot_press_works_after_a_global_mapping() {
+    let mut hud = Hud::new(&json!([
+        {"seven":{"type":"button", "size":[20,20], "button_mappings":[
+            {"from_button_id":"button.menu_select", "to_button_id":"button.slot_8",
+                "mapping_type":"global", "consume_event":false},
+            {"from_button_id":"button.menu_select", "to_button_id":"button.slot_7",
+                "mapping_type":"pressed", "button_up_right_of_first_refusal":true}
+        ]}},
+        {"away":{"type":"input_panel", "size":[20,20], "offset":[40,0], "prevent_touch_input":true}}
+    ]));
+    for release in ["seven", "away"] {
+        hud.touch("seven", 1, HudTouchPhase::Down);
+        assert_eq!(hud.release(release, 0.1), [HudAction::SelectSlot(6)]);
+    }
+}
+
+#[test]
+fn a_touch_double_press_completes_the_second_cycle_on_release() {
+    let mut hud = Hud::new(&json!([
+        {"next":{"type":"button", "size":[20,20], "button_mappings":[
+            {"from_button_id":"button.menu_select", "to_button_id":"button.hotbar_inventory_right",
+                "mapping_type":"pressed"},
+            {"from_button_id":"button.menu_select", "to_button_id":"button.hotbar_inventory_right",
+                "mapping_type":"double_pressed", "input_mode_condition":"not_gamepad"}
+        ]}}
+    ]));
+    for now in [0., 0.2] {
+        hud.interact_at("next", 1, HudTouchPhase::Down, now);
+        assert_eq!(hud.release("next", now + 0.05), [HudAction::NextSlot]);
+    }
+}
+
+#[test]
 fn a_hover_only_panel_leaves_the_slot_under_it_pressable() {
     let mut hud = Hud::new(&json!([
         {"seven@hud.pack_button":{"$hotbar_select":"button.slot_7"}},
