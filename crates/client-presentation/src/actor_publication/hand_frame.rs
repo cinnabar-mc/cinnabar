@@ -59,25 +59,37 @@ pub(super) fn prepare(
     }
     let mut reused_hand = false;
     let hand_source: Option<HandSource> = if first_person && input.renders_game {
-        canonical_local.clone().and_then(|presentation| {
+        canonical_local.as_ref().and_then(|presentation| {
             let stream = stream?;
             let equipment = equipment.as_deref_mut()?;
-            let equipment_input = local_equipment(stream, local_runtime_id, &input.local_equipment);
             let (consume_ticks, item_animation) = hand_use;
             let motion = hand_motion.map_or(Mat4::IDENTITY, hand_motion_matrix);
             let reuse_key = super::hand_reuse::ReuseKey::new(
                 stream,
-                &presentation,
-                &equipment_input,
+                presentation,
+                &input.local_equipment,
+                equipment,
                 hand_use,
                 (partial_tick, aspect, java_mode, session),
             );
-            // A frame-independent ready source whose inputs are unchanged since readiness
-            // needs neither a second visibility read nor a rebuild.
-            if ready_keyed
-                .as_ref()
-                .is_some_and(|ready| ready.reusable && Some(&ready.key) == reuse_key.as_ref())
-                && ready_hand_source.is_some()
+            // A recipe hit still needs the sampled clocks to agree after interaction admission.
+            let same_recipe = ready_keyed
+                .as_mut()
+                .zip(reuse_key.as_ref())
+                .zip(ready_hand_source.as_ref())
+                .is_some_and(|((ready, next), source)| {
+                    ready.matches_ready(next, source, presentation)
+                });
+            // A provisional model can commit once even when its own clock prevents reuse
+            // next frame. The sample key includes the camera and both local frame clocks.
+            if same_recipe
+                && let Some(ready) = &ready_keyed
+                && let Some(source) = ready_hand_source.as_ref()
+                && (ready.reusable || source.draws_models())
+                && (!ready.key.dynamic
+                    || ((ready.key.samples_owner(source) || !ready.key.needs_visibility(stream))
+                        && hand::source_key(stream, consume_ticks, item_animation, partial_tick)
+                            == *ready_hand_key))
             {
                 reused_hand = true;
                 final_keyed = ready_keyed.take();
@@ -86,6 +98,7 @@ pub(super) fn prepare(
                     source
                 });
             }
+            let equipment_input = local_equipment(stream, local_runtime_id, &input.local_equipment);
             let key = hand::source_key(stream, consume_ticks, item_animation, partial_tick);
             let samples_item_scale = stream
                 .authority()
@@ -97,7 +110,7 @@ pub(super) fn prepare(
                 .any(|item| item.identifier.as_ref() == assets::facts::FILLED_MAP_IDENTIFIER);
             let inputs = hand::HandInputs {
                 stream,
-                presentation,
+                presentation: presentation.clone(),
                 equipment_input: &equipment_input,
                 owner_equipment: &equipment_input,
                 consume_ticks,
@@ -115,17 +128,30 @@ pub(super) fn prepare(
                 && !samples_item_scale
                 && !holds_map
                 && let Some(ready) = ready_hand_source.as_ref()
+                && !ready_keyed
+                    .as_ref()
+                    .is_some_and(|selected| !same_recipe && selected.key.samples_owner(ready))
                 && java_hand.native_pose.visibility(&inputs, true) == Some(ready.visibility)
                 && !ready.draws_models()
             {
                 reused_hand = true;
-                final_keyed = ready_keyed
-                    .take()
-                    .filter(|ready| Some(&ready.key) == reuse_key.as_ref());
+                final_keyed = ready_keyed.take().filter(|_| same_recipe);
                 return ready_hand_source.take().map(|mut source| {
                     source.motion = motion;
                     source
                 });
+            }
+            if key != *ready_hand_key
+                && let (Some(ready), Some(next), Some(source)) = (
+                    ready_keyed.as_mut(),
+                    reuse_key.as_ref(),
+                    ready_hand_source.as_mut(),
+                )
+                && ready.refresh_swing(next, source, &inputs, equipment, &mut java_hand.native_pose)
+            {
+                reused_hand = true;
+                final_keyed = ready_keyed.take();
+                return ready_hand_source.take();
             }
             let source = hand::source(inputs, java_mode, equipment, java_hand);
             // Rebuilt after readiness, so the readiness result belongs to another source.
@@ -134,7 +160,7 @@ pub(super) fn prepare(
                 readiness_checked: false,
                 reusable: source
                     .as_ref()
-                    .is_some_and(|source| key.reusable(stream, source)),
+                    .is_some_and(|source| key.reusable(stream, source, equipment)),
                 key,
             });
             source

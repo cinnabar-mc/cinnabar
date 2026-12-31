@@ -45,7 +45,7 @@ fn fixture_files(controlled: bool) -> Vec<(Box<str>, Vec<u8>)> {
 }
 
 /// Compiles an original body, cape and optional sneaking-dependent visibility controller.
-fn fixture(controlled: bool) -> Arc<RuntimeEntityAssets> {
+pub(super) fn fixture(controlled: bool) -> Arc<RuntimeEntityAssets> {
     let pack = pack_entity_compiler::compile_actor_pack(fixture_files(controlled))
         .unwrap()
         .unwrap();
@@ -53,7 +53,7 @@ fn fixture(controlled: bool) -> Arc<RuntimeEntityAssets> {
 }
 
 /// Publishes an original player profile and spawn into the same stream used by layer assembly.
-fn stream(entities: Arc<RuntimeEntityAssets>) -> WorldStream {
+pub(super) fn stream(entities: Arc<RuntimeEntityAssets>) -> WorldStream {
     let mut stream = WorldStream::new_with_asset_sets(
         WorldBootstrap {
             local_player_unique_id: 1,
@@ -94,17 +94,33 @@ fn stream(entities: Arc<RuntimeEntityAssets>) -> WorldStream {
             })),
         )
         .unwrap();
+    spawn_player(&mut stream, 2);
+    stream.prepare_actor_appearance_fixture();
+    stream
+}
+
+/// Adds a player with a matching profile UUID when one is available.
+fn spawn_player(stream: &mut WorldStream, id: u8) {
+    spawn_actor(
+        stream,
+        id,
+        ActorKind::Player {
+            uuid: [id; 16],
+            username: "fixture".into(),
+        },
+    );
+}
+
+/// Adds an actor at the origin before applying interpolated motion.
+fn spawn_actor(stream: &mut WorldStream, id: u8, kind: ActorKind) {
     stream
         .submit(
-            2,
+            stream.committed_sequence() + 1,
             WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
                 dimension: 0,
-                unique_id: 2,
-                runtime_id: 2,
-                kind: ActorKind::Player {
-                    uuid: [2; 16],
-                    username: "fixture".into(),
-                },
+                unique_id: id.into(),
+                runtime_id: id.into(),
+                kind,
                 position: [0.0; 3],
                 velocity: [0.0; 3],
                 pitch: 0.0,
@@ -119,8 +135,162 @@ fn stream(entities: Arc<RuntimeEntityAssets>) -> WorldStream {
             })),
         )
         .unwrap();
-    stream.prepare_actor_appearance_fixture();
+}
+
+/// Starts a three-tick translation and turn, optionally changing altitude.
+fn move_actor(stream: &mut WorldStream, id: u64, y: Option<f32>) {
     stream
+        .submit(
+            stream.committed_sequence() + 1,
+            WorldEvent::Actor(ActorEvent::Move(protocol::ActorMoveEvent {
+                dimension: 0,
+                runtime_id: id,
+                position: [Some(0.75), y, None],
+                position_origin: protocol::ActorPositionOrigin::NetworkOffset,
+                pitch: None,
+                yaw: Some(45.0),
+                head_yaw: Some(45.0),
+                on_ground: Some(true),
+                teleported: false,
+                force_local_move: false,
+                player_mode: None,
+                source_tick: None,
+                interpolation: protocol::ActorInterpolation {
+                    ticks: 3,
+                    force_completion: false,
+                },
+            })),
+        )
+        .unwrap();
+}
+
+#[test]
+fn moving_scaled_pack_entity_replays_from_the_start_of_its_turn() {
+    let mut stream = stream(fixture(false));
+    let mut files = fixture_files(false);
+    let identifier = "fixture:hover";
+    let (_, entity) = files
+        .iter_mut()
+        .find(|(path, _)| path.as_ref() == "entity/player.json")
+        .unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(entity).unwrap();
+    let description = &mut json["minecraft:client_entity"]["description"];
+    description["identifier"] = identifier.into();
+    description["scripts"] = serde_json::json!({"scale": "1.5"});
+    *entity = serde_json::to_vec(&json).unwrap();
+    let pack = pack_entity_compiler::compile_actor_pack(files)
+        .unwrap()
+        .unwrap();
+    let entities = Arc::new(RuntimeEntityAssets::from_compiled(pack.entities).unwrap());
+    let ids = (0..entities.rig_geometries().len() as u32).collect();
+    stream.set_pack_entities(Some((entities, ids)));
+    spawn_actor(
+        &mut stream,
+        3,
+        ActorKind::Entity {
+            identifier: identifier.into(),
+        },
+    );
+    stream.advance_actor_interpolation_ticks(12);
+    move_actor(&mut stream, 3, Some(0.6));
+    stream.advance_actor_interpolation_ticks(1);
+    let authority = stream.authority();
+    let mut frame = authority.actor_render_frame(0.25);
+    let actor = authority.actor(3).unwrap();
+    let rig = frame.sample_rig_scale(authority.actor_rig(3).unwrap());
+    assert_eq!(rig.scale, 1.5);
+    let draw = |alpha| {
+        crate::presentation::actors::actor_rig_presentation(&rig, actor, None, alpha)
+            .unwrap()
+            .submission
+    };
+    let mut batch = crate::presentation::actors::ActorPresentationBatch::default();
+    batch.submissions.push(draw(0.25));
+    let mut pending = commit::PendingActorPublication::new(batch, 0.25, 0);
+    pending.capture_placements(&stream, &mut frame, &Default::default());
+    let start = draw(0.0);
+    let basis = pending.bases[&start.input.identity];
+    assert_eq!(basis.rows, start.world_from_actor);
+    assert_eq!(basis.remainder, start.position_remainder);
+    let [x, y, _, yaw, anchor] = basis.motion;
+    assert_eq!(anchor, 0.0);
+    assert!(x > 0.0 && y > 0.0 && yaw > 0.0);
+    assert!((yaw - (rig.body_yaw - rig.previous_body_yaw).to_radians()).abs() < 1e-5);
+}
+
+#[test]
+fn replay_preserves_small_turns_and_uses_the_live_shortest_arc() {
+    use crate::presentation::actors::placement_rate;
+    let mut world = stream(fixture(false));
+    world.advance_actor_interpolation_ticks(1);
+    let authority = world.authority();
+    let mut actor = authority.actor(2).unwrap().clone();
+    let mut rig = authority.actor_rig(2).unwrap();
+    rig.previous_body_yaw = 0.0;
+    // One representable step at the 180-degree offset used to wrap yaw.
+    rig.body_yaw = 180.0_f32.next_up() - 180.0;
+    assert_eq!(
+        placement_rate(&rig, &actor).unwrap()[3],
+        rig.body_yaw.to_radians()
+    );
+    rig.previous_body_yaw = 170.0;
+    rig.body_yaw = -170.0;
+    assert_eq!(
+        placement_rate(&rig, &actor).unwrap()[3],
+        20.0_f32.to_radians()
+    );
+    actor.status.predicted_render_yaw = Some(45.0);
+    assert_eq!(placement_rate(&rig, &actor).unwrap()[3], 0.0);
+    actor.status.predicted_render_yaw = None;
+    rig.placement_frame = assets::placement::EntityPlacementFrame::Provisional {
+        placement: assets::placement::ActorYawFrame::Absolute,
+        target_rotation: assets::placement::ActorYawFrame::Body,
+    };
+    assert_eq!(placement_rate(&rig, &actor).unwrap()[3], 0.0);
+}
+
+#[test]
+fn moving_players_and_matching_layers_get_tick_bases_without_crowd_retention() {
+    let mut stream = stream(fixture(false));
+    spawn_player(&mut stream, 3);
+    stream.prepare_actor_appearance_fixture();
+    stream.advance_actor_interpolation_ticks(12);
+    for id in [2, 3] {
+        move_actor(&mut stream, id, None);
+    }
+    stream.advance_actor_interpolation_ticks(1);
+    let authority = stream.authority();
+    let mut batch = crate::presentation::actors::ActorPresentationBatch::default();
+    for id in [2, 3] {
+        let rig = authority.actor_rig(id).unwrap();
+        let body = crate::presentation::actors::actor_rig_presentation(
+            &rig,
+            authority.actor(id).unwrap(),
+            None,
+            0.25,
+        )
+        .unwrap();
+        batch.submissions.push(body.submission);
+    }
+    let mut cape = batch.submissions[0].clone();
+    cape.input.identity.layer = crate::presentation::cape::ACTOR_LAYER_CAPE;
+    batch.submissions.push(cape.clone());
+    cape.input.identity.layer = crate::presentation::equipment::LAYER_MAIN_HAND;
+    cape.world_from_actor[0][3] += 1.0;
+    batch.submissions.push(cape);
+    let mut pending = commit::PendingActorPublication::new(batch, 0.25, 0);
+    let mut frame = authority.actor_render_frame(0.25);
+    pending.capture_placements(&stream, &mut frame, &Default::default());
+    assert_eq!(pending.bases.len(), 3);
+    for draw in &pending.batch.submissions[..3] {
+        let basis = pending.bases[&draw.input.identity];
+        assert_eq!(basis.motion[4], 0.0);
+        assert_ne!(basis.motion[0], 0.0);
+        assert_eq!(
+            basis.rows[0][3] + 0.25 * basis.motion[0],
+            draw.world_from_actor[0][3]
+        );
+    }
 }
 
 /// Reuses publication caches across controller changes and repeated draws of each sampled tick.

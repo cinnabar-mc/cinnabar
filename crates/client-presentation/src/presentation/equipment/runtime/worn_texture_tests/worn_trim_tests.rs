@@ -155,3 +155,85 @@ fn a_trim_advances_authored_clocks_once_per_draw() {
     assert_ne!(plain[0], plain[1], "the crest spins");
     assert_eq!(crest(&trimmed_helmet()), plain);
 }
+
+/// A retained base draw still takes the current head pose, light, damage and trim.
+#[test]
+fn moving_enchanted_helmet_keeps_its_mesh_and_refreshes_the_draw() {
+    let files = trim_pack(
+        json!(["controller.render.base"]),
+        json!({"controller.render.base": controller(json!([TRIMMED]))}),
+    );
+    let (mut runtime, pages) = startup_runtime(files);
+    let mut body = player_body(&mut runtime);
+    let mut input = trimmed_helmet();
+    input.armor[0].as_mut().unwrap().enchanted = true;
+    let owner = owner();
+    let names = [Box::<str>::from("head")];
+    let rig = owner_rig(&owner, &names, 12);
+    let draw = |runtime: &mut EquipmentRuntime,
+                body: &render_model::ActorRigSubmission,
+                input: &ActorEquipmentInput,
+                frame_alpha| {
+        runtime.begin_frame();
+        runtime.begin_shield_frame();
+        runtime
+            .layers_for_profile(
+                body,
+                input,
+                render_api::CombatVisuals::Legacy112,
+                Some(EquipmentAnimation {
+                    owner: &owner,
+                    rig: &rig,
+                    frame_alpha,
+                    delta_seconds: 0.001,
+                }),
+            )
+            .layers
+            .to_vec()
+    };
+    let first = draw(&mut runtime, &body, &input, 0.25);
+    assert_eq!(first.len(), 1);
+    body.world_from_actor[0][3] += 2.0;
+    body.light = render_model::pack_actor_light(3, 9);
+    body.overlay_rgba8 = render_model::pack_overlay_rgba8(render_api::BEDROCK_112.hurt_overlay);
+    Arc::make_mut(&mut body.input.current_bones)[2].translation_scale[0] += 1.0;
+    let moved = draw(&mut runtime, &body, &input, 0.75);
+    assert_eq!(runtime.armor_draw_hits(), 1);
+    let worn = &moved[0].submission;
+    assert_eq!(worn.world_from_actor, body.world_from_actor);
+    assert_eq!(worn.light, body.light);
+    assert_eq!(worn.overlay_rgba8, body.overlay_rgba8);
+    assert_eq!(worn.input.current_bones[0], body.input.current_bones[2]);
+    assert_eq!(worn.material.kind, assets::EntityRenderMaterial::Glint);
+    assert!(worn.material.glint.time_seconds > first[0].submission.material.glint.time_seconds);
+    let (trim, _) = runtime
+        .trim_raster(
+            input.armor[0].as_ref().unwrap(),
+            &pages,
+            moved[0].location,
+            worn.input.rig,
+            None,
+            Some(worn.input.identity),
+        )
+        .unwrap();
+    assert_eq!(&trim.rgba8[..4], &GOLD);
+
+    input.armor[0].as_mut().unwrap().trim = None;
+    let plain = draw(&mut runtime, &body, &input, 0.8);
+    assert_eq!(selected_pixel(&pages, &plain[0]), PLAIN);
+    assert_eq!(
+        runtime.armor_draw_hits(),
+        1,
+        "the controller left the trimmed texture"
+    );
+    input.armor[0].as_mut().unwrap().identifier = "fixture:missing_helmet".into();
+    assert!(draw(&mut runtime, &body, &input, 0.9).is_empty());
+    runtime.set_pack_layer(None);
+    let reloaded = draw(&mut runtime, &body, &helmet(), 0.95);
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(
+        runtime.armor_draw_hits(),
+        1,
+        "pack replacement discards prior selections"
+    );
+}

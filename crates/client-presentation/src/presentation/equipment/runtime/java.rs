@@ -94,6 +94,17 @@ impl EquipmentRuntime {
         self.first_person_java_item_with_use(body, item, hand, Default::default())
     }
 
+    /// The camera for an ordinary mesh under the current Java hand stack.
+    pub(crate) fn java_item_camera(
+        hand: JavaHand,
+        block: bool,
+        item: &WornItem,
+        scale: f32,
+    ) -> Mat4 {
+        java::first_person_item(hand, mesh_kind(block), item.grip.mirrored_art())
+            * Mat4::from_scale(bevy::math::Vec3::splat(scale))
+    }
+
     /// Uses native stage artwork with Java's first-person swing and use transforms.
     pub fn first_person_java_item_with_use(
         &mut self,
@@ -102,15 +113,15 @@ impl EquipmentRuntime {
         hand: JavaHand,
         input: actor_animation::AttachableAnimationInput<'_>,
     ) -> Option<FirstPersonItem> {
-        let (mesh, location, block, span) = self.held_mesh_with_use(item, input)?;
-        let camera = java::first_person_item(hand, mesh_kind(block), item.grip.mirrored_art())
-            * bevy::math::Mat4::from_scale(bevy::math::Vec3::splat(input.main_hand_scale()));
+        let (mesh, location, block, span) = self.hand_mesh(item, input)?;
+        let camera = Self::java_item_camera(hand, block, item, input.main_hand_scale());
         let rest = [rest_bone([0.0; 3])];
         let poses = self
             .poses
             .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&rest, &rest]);
         Some(FirstPersonItem {
+            ordinary_block: Some(block),
             presentation: super::push::held_glint(
                 layer_presentation(body, LAYER_MAIN_HAND, mesh, poses, location, 0),
                 item,
@@ -135,14 +146,14 @@ impl EquipmentRuntime {
         input: actor_animation::AttachableAnimationInput<'_>,
     ) -> Option<FirstPersonItem> {
         let (mesh, location, span) = self.held_icon_mesh(item)?;
-        let camera = java::first_person_item(hand, JavaItemMesh::Sprite, item.grip.mirrored_art())
-            * bevy::math::Mat4::from_scale(bevy::math::Vec3::splat(input.main_hand_scale()));
+        let camera = Self::java_item_camera(hand, false, item, input.main_hand_scale());
         let rest = [rest_bone([0.0; 3])];
         let poses = self
             .poses
             .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&rest, &rest]);
         Some(FirstPersonItem {
+            ordinary_block: Some(false),
             presentation: super::push::held_glint(
                 layer_presentation(body, FIRST_PERSON_ITEM_LAYER, mesh, poses, location, 0),
                 item,

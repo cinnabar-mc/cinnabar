@@ -8,16 +8,16 @@ use crate::presentation::equipment::{
 const PLAYERS: u64 = 48;
 /// Players within eight blocks, always in the high tier.
 const CLOSE: std::ops::RangeInclusive<u64> = 1..=8;
-/// Players 18 to 25 blocks away, who sample every second frame at 60 Hz.
+/// Players in the medium tier, who sample every second frame at 120 FPS.
 const MID: std::ops::RangeInclusive<u64> = 9..=24;
-/// Players past 40 blocks, who sample every fifth frame at 60 Hz.
+/// Players in the low tier, who sample every fourth frame at 120 FPS.
 const FAR: std::ops::RangeInclusive<u64> = 25..=48;
 /// Distant players who keep attacking and so sample every frame.
 const SWINGING: [u64; 12] = [9, 10, 11, 12, 25, 26, 27, 28, 29, 30, 31, 32];
-/// Rendered frames between ticks. Steps this wide outlast the tick's own sample reuse.
-const ALPHAS: [f32; 3] = [0.1, 0.5, 0.9];
+/// Six draws per tick at 120 FPS.
+const ALPHAS: [f32; 6] = [0.08, 0.25, 0.42, 0.58, 0.75, 0.92];
 /// A whole number of ticks, and of every tier's sampling stride.
-const FRAMES: usize = 30;
+const FRAMES: usize = 60;
 const ARMOR: [&str; 4] = [
     "minecraft:iron_helmet",
     CHESTPLATE,
@@ -31,9 +31,9 @@ fn feet(id: u64, tick: u32) -> [f32; 3] {
     let (aside, ahead) = if CLOSE.contains(&id) {
         (2.6, 3.5 + pair(CLOSE.start()) * 0.9)
     } else if MID.contains(&id) {
-        (4.0, 18.0 + pair(MID.start()))
+        (4.0, 52.0 + pair(MID.start()))
     } else {
-        (6.0, 40.0 + pair(FAR.start()) * 0.5)
+        (6.0, 84.0 + pair(FAR.start()) * 0.5)
     };
     let side = if id.is_multiple_of(2) { 1.0 } else { -1.0 };
     [side * (aside + tick as f32 * 0.05), 0.0, -ahead]
@@ -139,10 +139,17 @@ struct Frame {
     work: actor_animation::AnimationWork,
     ops: usize,
     resolutions: u32,
+    reused: Vec<u64>,
+    draws: Vec<render_model::ActorRigSubmission>,
 }
 
 impl Arena {
     fn new() -> Self {
+        Self::with_skins(|id| skin(id, false))
+    }
+
+    /// Allow a cape wearer to share the same movement and equipment fixture.
+    fn with_skins(skins: impl Fn(u64) -> protocol::PlayerSkin) -> Self {
         let pack = pack_entity_compiler::compile_actor_pack(pack_files())
             .unwrap()
             .unwrap();
@@ -169,7 +176,7 @@ impl Arena {
         );
         // A server pack owns the player rig, while equipment stays built in.
         equipment.set_pack_layer(Some((Arc::clone(&entities), None, Vec::new())));
-        let mut stream = crowd_world(&entities, PLAYERS, |id| skin(id, false), |id| feet(id, 0));
+        let mut stream = crowd_world(&entities, PLAYERS, skins, |id| feet(id, 0));
         stream.set_actor_camera_position(Vec3::Y.to_array());
         stream.set_actor_camera_rotation([0.0, 180.0]);
         let entries: Vec<_> = protocol::vanilla_item_registry()
@@ -330,6 +337,9 @@ impl Arena {
         let sampled_at = (1..=PLAYERS)
             .map(|id| render_frame.layers(id).unwrap()[0].overlay[0])
             .collect();
+        let reused = (1..=PLAYERS)
+            .filter(|&id| sampled.remote_equipment.replaying(id))
+            .collect();
         self.caches.scratch.recycle(
             sampled.java_posed,
             sampled.remote_skin_layers,
@@ -337,6 +347,8 @@ impl Arena {
             sampled.remotes,
         );
         Frame {
+            reused,
+            draws: batch.submissions,
             observed,
             sampled_at,
             work,
@@ -349,8 +361,8 @@ impl Arena {
 #[test]
 fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
     let (mut paced, mut exact) = (Arena::new(), Arena::new());
-    let first = paced.frame(ALPHAS[2], Some(60));
-    exact.frame(ALPHAS[2], None);
+    let first = paced.frame(ALPHAS[ALPHAS.len() - 1], Some(120));
+    exact.frame(ALPHAS[ALPHAS.len() - 1], None);
     assert_eq!(first.work.held, 0, "players never drawn before all sample");
     assert_eq!(u64::from(first.resolutions), PLAYERS);
 
@@ -362,7 +374,7 @@ fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
             paced.tick();
             exact.tick();
         }
-        let (actual, expected) = (paced.frame(alpha, Some(60)), exact.frame(alpha, None));
+        let (actual, expected) = (paced.frame(alpha, Some(120)), exact.frame(alpha, None));
         assert_eq!(
             actual.observed, expected.observed,
             "frame {index}: pacing moved a root, pick or hit box"
@@ -395,7 +407,7 @@ fn a_fighting_crowd_paces_far_poses_and_keeps_unchanged_equipment() {
         } else if MID.contains(&id) {
             FRAMES / 2
         } else {
-            FRAMES / 5
+            FRAMES / 4
         };
         assert_eq!(count, expected, "player {id} at {:?}", feet(id, 0));
     }
@@ -411,8 +423,8 @@ fn fast_frames_preserve_crowd_motion_and_combat() {
     const FPS: u32 = 900;
     const STEPS: u32 = FPS / simulation_clock::TICKS_PER_SECOND;
     let (mut paced, mut exact) = (Arena::new(), Arena::new());
-    paced.frame(ALPHAS[2], Some(FPS));
-    exact.frame(ALPHAS[2], None);
+    paced.frame(ALPHAS[ALPHAS.len() - 1], Some(FPS));
+    exact.frame(ALPHAS[ALPHAS.len() - 1], None);
     let mut samples = [0_u32; PLAYERS as usize];
     for _ in 0..2 {
         paced.tick();
@@ -429,15 +441,13 @@ fn fast_frames_preserve_crowd_motion_and_combat() {
         }
     }
     for (id, count) in (1..=PLAYERS).zip(samples) {
-        if SWINGING.contains(&id) {
-            assert_eq!(count, 2 * STEPS, "player {id}");
-        } else if CLOSE.contains(&id) {
-            // Each new tick can wake a player before its next slot.
+        if SWINGING.contains(&id) || CLOSE.contains(&id) {
+            // Combat and close players pace at 240 Hz without a known refresh, plus immediate tick wakeups.
             assert!((24..=26).contains(&count), "player {id}: {count}");
         } else if MID.contains(&id) {
-            assert_eq!(count, 3, "player {id}");
+            assert_eq!(count, 6, "player {id}");
         } else {
-            assert!((1..=2).contains(&count), "player {id}: {count}");
+            assert_eq!(count, 3, "player {id}");
         }
     }
 }
@@ -548,4 +558,32 @@ fn remote_equipment_is_rebuilt_only_when_something_it_reads_changes() {
         .set_sequential_id_remap(assets::SequentialIdRemap::default());
     assert_eq!(resolve(&arena).0, 1, "a new palette rebuilds the equipment");
     assert_eq!(resolve(&arena).0, 0);
+}
+
+#[test]
+fn equipped_movers_replay_independently_of_a_cape_and_match_fresh_assembly() {
+    let mut arena = Arena::with_skins(|id| {
+        let mut skin = skin(id, false);
+        if id == 1
+            && let protocol::PlayerSkin::Standard(skin) = &mut skin
+        {
+            skin.cape = Some(render_api::CapeImage {
+                width: 64,
+                height: 32,
+                rgba8: [28, 49, 92, 255].repeat(64 * 32).into(),
+            });
+        }
+        skin
+    });
+    arena.frame(0.1, Some(100000));
+    let held = arena.frame(0.25, Some(100000));
+    assert!(!held.reused.contains(&1));
+    assert!(held.reused.len() >= 10, "held players {:?}", held.reused);
+    assert_eq!(held.resolutions, 0);
+    arena.caches.scratch.remote_equipment = Default::default();
+    let rebuilt = arena.frame(0.25, Some(100000));
+    assert!(rebuilt.reused.is_empty());
+    assert_eq!(held.draws, rebuilt.draws);
+    arena.tick();
+    assert!(arena.frame(0.4, Some(100000)).reused.is_empty());
 }

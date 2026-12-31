@@ -49,6 +49,20 @@ fn view(direction: Vec3) -> ActorCullView {
 }
 
 #[test]
+fn admitted_bodies_match_general_selection_and_retain_the_crowd_buffer() {
+    let local = presentation(1, [0.0; 3]);
+    let mut remotes = vec![pack_actor(3, [1.0; 3]), presentation(2, [2.0; 3])];
+    let storage = remotes.as_ptr();
+    let expected = select_actor_presentations(1, true, Some(local.clone()), remotes.clone());
+    let actual = select_admitted_bodies(1, true, Some(local), &mut remotes);
+    assert_eq!(actual.submissions, expected.submissions);
+    assert_eq!(actual.skin_layers, expected.skin_layers);
+    assert_eq!(actual.artwork, expected.artwork);
+    assert!(remotes.is_empty());
+    assert_eq!(remotes.as_ptr(), storage);
+}
+
+#[test]
 fn camera_turn_admitting_map_actors_does_not_evict_a_visible_late_actor() {
     let entity_id = MAX_RENDERED_PLAYERS as u64 + 2;
     let remotes = || {

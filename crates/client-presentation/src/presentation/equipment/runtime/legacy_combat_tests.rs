@@ -535,3 +535,37 @@ fn visibility_hides_both_held_slots_and_keeps_all_worn_armor() {
         }
     }
 }
+
+/// The ordinary weapon keeps its geometry when the owner moves, and removing the
+/// other hand leaves the four independently admitted armor layers intact.
+#[test]
+fn moving_weapon_and_offhand_swap_keep_the_worn_draws() {
+    let (mut runtime, pages) = pack_runtime(armor_pack(false));
+    let mut body = player_body(&mut runtime);
+    let icons = session_items(vec![("test:gem", Default::default())], vec!["test:gem"]);
+    let staged = StagedSessionIcons::stage(Some(&icons)).unwrap();
+    let (_, locations) = pages.with_equipment_rasters(staged.rasters());
+    runtime.set_session_items(Some(&icons), Some(staged), locations);
+    let mut held = stack("test:gem", false, true);
+    held.kind = HeldKind::Sprite;
+    let mut input = ActorEquipmentInput {
+        main: Some(held.clone()),
+        off: Some(held),
+        armor: ["helmet", "chestplate", "leggings", "boots"]
+            .map(|slot| Some(stack(&format!("minecraft:iron_{slot}"), false, true))),
+        ..Default::default()
+    };
+    let first = runtime.layers_for(&body, &input, None).to_vec();
+    assert_eq!(first.len(), 6);
+    input.off = None;
+    Arc::make_mut(&mut body.input.current_bones)[5].translation_scale[0] += 1.0;
+    let moved = runtime.layers_for(&body, &input, None).to_vec();
+    assert_eq!(moved.len(), 5);
+    assert_eq!(runtime.armor_draw_hits(), 4);
+    assert_eq!(moved[0].submission.input.rig, first[0].submission.input.rig);
+    assert_ne!(
+        moved[0].submission.input.current_bones,
+        first[0].submission.input.current_bones
+    );
+    assert!(moved[1..] == first[2..]);
+}

@@ -264,6 +264,8 @@ pub(super) fn local_consume(
 /// What the first-person pass draws: arm-masked body pose and/or a held item with its atlas page
 /// and whether its bone is in camera space.
 pub(super) struct HandSource {
+    /// Last native sprite transform inputs. View motion is applied separately at publication.
+    pub(super) native_sprite: Option<(FirstPersonHand, render_api::CombatVisuals, u32)>,
     pub(super) presentation: ActorRigPresentation,
     pub(super) visibility: actor_animation::RenderVisibility,
     pub(super) body: Option<ActorRigSubmission>,
@@ -288,8 +290,16 @@ pub(super) struct HandSource {
 }
 
 impl HandSource {
+    /// Actor-pass models and intentional suppression need no near-camera geometry.
+    pub(super) fn ready_without_builder(&self) -> bool {
+        self.draws_models()
+            || self.hides_empty_hand
+            || self.visibility.hides_body()
+            || self.visibility.hides_held_items()
+    }
+
     /// Applies the owner's render policy to every held representation, including map paper.
-    fn apply_visibility(&mut self, visibility: actor_animation::RenderVisibility) {
+    pub(super) fn apply_visibility(&mut self, visibility: actor_animation::RenderVisibility) {
         self.visibility = visibility;
         if visibility.hides_body() {
             self.body = None;
@@ -378,10 +388,7 @@ pub(super) fn is_ready(
         return false;
     };
     HandRigScene::accepts_skin_and_fov(skin, fov)
-        && (source.draws_models()
-            || source.hides_empty_hand
-            || source.visibility.hides_body()
-            || source.visibility.hides_held_items()
+        && (source.ready_without_builder()
             || source
                 .all_submissions()
                 .any(|draw| builder.can_draw_submission(&draw)))
@@ -421,14 +428,14 @@ impl HandInputs<'_> {
 
 /// Whether the camera alone places everything this hand shows, so no sampled bone reaches a draw.
 /// An ordinary main item also hides the arms, unless it turns out to have no artwork.
-fn draws_in_camera_space(
+pub(super) fn draws_in_camera_space(
     rig: &actor_animation::ActorRigSnapshot<'_>,
     input: &ActorEquipmentInput,
     equipment: &EquipmentRuntime,
 ) -> bool {
     let ordinary = |item: &crate::presentation::equipment::WornItem| {
         item.identifier.as_ref() != assets::facts::FILLED_MAP_IDENTIFIER
-            && equipment.draws_in_camera_space(item)
+            && (equipment.draws_in_camera_space(item) || equipment.stable_player_icon(item))
     };
     rig.held_item_scale.is_none()
         && input.main.as_ref().is_some_and(ordinary)
@@ -465,10 +472,10 @@ pub(super) fn vanilla_hand_source(
         rig.held_item_scale = native_pose.held_item_scale;
     }
     let offhand_consume = inputs.offhand_consume();
-    let mut map_inputs = inputs.clone();
+
     let HandInputs {
         stream,
-        presentation,
+        ref presentation,
         equipment_input,
         owner_equipment,
         item_animation,
@@ -491,36 +498,43 @@ pub(super) fn vanilla_hand_source(
             return None;
         }
         let mut icon_fallback = false;
-        let modern = item_animation.and_then(|mut render_input| {
-            render_input.frame_alpha = alpha;
-            let render_input =
-                attachable_hand_input(equipment_input, owner_equipment, render_input, index == 1);
-            let actor = stream.authority().actor(runtime_id)?;
-            let selection;
-            let (selected, selected_input) = if let Some(retained) =
-                main_selection.filter(|_| index == 0)
-            {
-                retained
-            } else {
-                selection = equipment.select_held_item(item, actor, &rig, render_input, java_mode);
-                (&selection, render_input)
-            };
-            icon_fallback = selected.uses_icon_fallback();
-            if icon_fallback {
-                return None;
-            }
-            let layer = equipment.first_person_selected_attachable(
-                &presentation.submission,
-                item,
-                selected,
-                actor,
-                &rig,
-                selected_input,
-                None,
-            );
-            hidden_items[index] = matches!(layer, Err(Undrawn::Hidden));
-            layer.ok()
-        });
+        // A disabled pack model still selects its icon instead of the ordinary block mesh.
+        let modern = item_animation
+            .filter(|_| !unposed || !equipment.draws_in_camera_space(item))
+            .and_then(|mut render_input| {
+                render_input.frame_alpha = alpha;
+                let render_input = attachable_hand_input(
+                    equipment_input,
+                    owner_equipment,
+                    render_input,
+                    index == 1,
+                );
+                let actor = stream.authority().actor(runtime_id)?;
+                let selection;
+                let (selected, selected_input) =
+                    if let Some(retained) = main_selection.filter(|_| index == 0) {
+                        retained
+                    } else {
+                        selection =
+                            equipment.select_held_item(item, actor, &rig, render_input, java_mode);
+                        (&selection, render_input)
+                    };
+                icon_fallback = selected.uses_icon_fallback();
+                if !selected.has_model() {
+                    return None;
+                }
+                let layer = equipment.first_person_selected_attachable(
+                    &presentation.submission,
+                    item,
+                    selected,
+                    actor,
+                    &rig,
+                    selected_input,
+                    None,
+                );
+                hidden_items[index] = matches!(layer, Err(Undrawn::Hidden));
+                layer.ok()
+            });
         if hidden_items[index] {
             return None;
         }
@@ -588,13 +602,7 @@ pub(super) fn vanilla_hand_source(
         let atlas = decorated_item_atlas(equipment, item, &mut layer, artwork)?;
         Some((layer, atlas))
     });
-    let maps = maps::layers(
-        &map_inputs,
-        equipment,
-        hand,
-        &mut native_pose.maps,
-        &mut items,
-    );
+    let maps = maps::layers(&inputs, equipment, hand, &mut native_pose.maps, &mut items);
     let arms = FirstPersonArms::for_hands(
         equipment_input
             .main
@@ -607,13 +615,11 @@ pub(super) fn vanilla_hand_source(
     )
     .with_undrawn_main(items[0].is_some() || hidden_items[0]);
     let held_models = models::take_held(&mut items);
-    let presentation = if unposed && (arms.right || arms.left) {
+    if unposed && (arms.right || arms.left) {
         // The main item has no artwork, so the posed arm shows in its place.
-        native_pose.apply(&mut map_inputs);
-        map_inputs.presentation
-    } else {
-        presentation
-    };
+        native_pose.apply(&mut inputs);
+    }
+    let presentation = inputs.presentation;
     let body = if bare {
         // The right arm uses rest geometry; offhand items retain their sampled native parent.
         let mut arm = presentation.submission.clone();
@@ -630,6 +636,7 @@ pub(super) fn vanilla_hand_source(
         || items.iter().any(Option::is_some)
         || maps.paper.iter().any(Option::is_some))
     .then_some(HandSource {
+        native_sprite: None,
         visibility: Default::default(),
         presentation,
         body,
@@ -757,6 +764,7 @@ pub(super) fn source(
         unmasked_source(inputs.clone(), java_mode, equipment, cache).or_else(|| {
             let empty = pack.is_some() || visibility.hides_body() || visibility.hides_held_items();
             empty.then_some(HandSource {
+                native_sprite: None,
                 presentation: inputs.presentation,
                 visibility,
                 body: None,
@@ -793,6 +801,20 @@ pub(super) fn source(
     Some(source)
 }
 
+/// Samples the acting hand from the local use clock and the rig's independent swing clock.
+pub(super) fn native_progress(
+    inputs: &HandInputs<'_>,
+    rig: &actor_animation::ActorRigSnapshot<'_>,
+) -> FirstPersonHand {
+    let main_consume = inputs.consumption_for(false);
+    let mut hand = hand_progress(rig.hand, main_consume, inputs.alpha);
+    let alpha = rig.java.local_swing_alpha.unwrap_or(inputs.alpha);
+    hand.swing = hand_progress(rig.hand, None, alpha).swing;
+    hand.consume = local_consume(inputs.item_animation.as_ref(), main_consume).or(hand.consume);
+    hand.aspect = inputs.aspect;
+    hand
+}
+
 /// Selects artwork before applying the owner's independent body and held-item visibility.
 fn unmasked_source(
     inputs: HandInputs<'_>,
@@ -815,16 +837,13 @@ fn unmasked_source(
     {
         return Some(source);
     }
-    let main_consume = inputs.consumption_for(false);
-    let mut hand = hand_progress(rig.hand, main_consume, inputs.alpha);
-    let alpha = rig.java.local_swing_alpha.unwrap_or(inputs.alpha);
-    hand.swing = hand_progress(rig.hand, None, alpha).swing;
-    hand.consume = local_consume(inputs.item_animation.as_ref(), main_consume).or(hand.consume);
-    hand.aspect = inputs.aspect;
+    let mut hand = native_progress(&inputs, &rig);
     let rendered = ActorEquipmentInput {
         main: cache
             .native_displayed_main(rig.main_hand_equipped, inputs.equipment_input.main.as_ref()),
-        ..inputs.equipment_input.clone()
+        off: inputs.equipment_input.off.clone(),
+        is_local_player: inputs.equipment_input.is_local_player,
+        ..Default::default()
     };
     if rendered.main.as_ref().map(|item| &item.identifier)
         != inputs

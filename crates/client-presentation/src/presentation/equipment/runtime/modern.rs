@@ -47,6 +47,11 @@ impl HeldSelection {
             })
     }
 
+    /// Whether a model can consume the sampled parent bones.
+    pub(crate) fn has_model(&self) -> bool {
+        self.source.is_some() && !self.icon_fallback
+    }
+
     /// Whether the selected server-pack model must fall back to the ordinary item sprite.
     pub(crate) const fn uses_icon_fallback(&self) -> bool {
         self.icon_fallback
@@ -235,19 +240,7 @@ impl EquipmentRuntime {
                             paired: !input.first_person,
                             hidden: &layer.hidden_bones,
                             scale: model_scale,
-                            alpha: input
-                                .first_person
-                                .then(|| {
-                                    placement_cache::alpha(
-                                        body,
-                                        owner_rig.render,
-                                        &evaluated,
-                                        geometry_index,
-                                        pose.len(),
-                                        input.frame_alpha,
-                                    )
-                                })
-                                .flatten(),
+                            alpha: input.first_person.then_some(input.frame_alpha),
                         },
                         |endpoint, bone| {
                             if layer.hidden_bones.contains(&(bone as u32)) {
@@ -325,14 +318,17 @@ impl EquipmentRuntime {
         }: HeldDraw,
     ) -> Option<FirstPersonItem> {
         let from_pack = source.from_pack;
-        let texture_source = assets.sources().get(texture as usize)?;
-        let texture_identifier = texture_source
-            .path
-            .strip_suffix(".png")
-            .or_else(|| texture_source.path.strip_suffix(".tga"))
-            .unwrap_or(&texture_source.path);
-        let (artwork, texture_index, location) = self.draw_artwork(texture_identifier, source)?;
-        let texture = &artwork.textures()[texture_index];
+        let layer = held_layer(input.off_hand, index);
+        let mesh = self.held_draw_mesh(
+            body,
+            (layer, input.first_person),
+            source,
+            assets,
+            geometry_index,
+            texture,
+        )?;
+        let location = mesh.location;
+        let texture = &mesh.artwork.textures()[mesh.texture];
         let key = (
             from_pack,
             geometry_index,
@@ -378,17 +374,11 @@ impl EquipmentRuntime {
             }
             None => (None, placed, bevy::math::Vec3::Z),
         };
-        let rig = self.attachable_mesh(assets, key, texture)?;
-        let mut presentation = layer_presentation(
-            body,
-            held_layer(input.off_hand, index),
-            rig,
-            placed,
-            location,
-            0,
-        );
+
+        let mut presentation = layer_presentation(body, layer, mesh.rig, placed, location, 0);
         style.apply_held(&mut presentation.submission);
         Some(FirstPersonItem {
+            ordinary_block: None,
             presentation: super::push::attachable_glint(presentation, item),
             camera_space: java_camera.is_some(),
             alpha_mode: render_model::HandItemAlphaMode::Cutout,

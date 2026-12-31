@@ -10,7 +10,7 @@ use render_model::{ActorArtworkPages, ActorRigFrameBuilder, ActorRigRoute};
 use std::sync::Arc;
 
 /// Original narrow and wide models share one frame-conditional controller.
-fn catalog(
+pub(super) fn catalog(
     layer_condition: Option<&str>,
     wide_bounds: bool,
     choice: &str,
@@ -1067,6 +1067,41 @@ fn translated_coverage_prepares_remote_sources_outside_the_live_view_or_behind_t
         assert_eq!(sampled.remotes.len(), 1, "source at {feet:?}");
         assert_eq!(sampled.mask_only_runtime_ids, [1]);
     }
+}
+
+/// Empty spawn hands should not force equipment resolution for a rejected layered crowd.
+#[test]
+fn offscreen_controller_unions_skip_equipment_and_keep_requested_coverage() {
+    use crate::presentation::equipment::REMOTE_RESOLUTIONS;
+    let (assets, artwork) = catalog(
+        None,
+        true,
+        "query.frame_alpha > 0.75 ? Geometry.wide : Geometry.default",
+    );
+    let stream = crowd_world(
+        &assets,
+        3,
+        |id| skin(id, false),
+        |id| match id {
+            1 => OFFSCREEN_FEET,
+            2 => [0.0, 0.0, 30.0],
+            _ => [0.0, 0.0, -5.0],
+        },
+    );
+    let mut caches = Caches::default();
+    let before = REMOTE_RESOLUTIONS.get();
+    let (sampled, _) = caches.sample(&stream, &artwork, 0.5);
+    assert_eq!(REMOTE_RESOLUTIONS.get(), before);
+    assert_eq!(sampled.remotes.len(), 1);
+    assert_eq!(sampled.remotes[0].submission.input.identity.runtime_id, 3);
+    assert_eq!(caches.proofs.get(), 1);
+    caches.coverage.push(2);
+    let (covered, _) = caches.sample(&stream, &artwork, 0.5);
+    assert_eq!(covered.mask_only_runtime_ids, [2]);
+    assert_eq!(covered.remotes.len(), 2);
+    assert!(covered.remotes.contains(&sampled.remotes[0]));
+    let (unculled, _) = caches.sample_with_view(&stream, &artwork, 0.5, None);
+    assert_eq!(unculled.remotes.len(), 3);
 }
 
 /// The early box includes an inactive wide model and can still reject the whole player.

@@ -81,7 +81,7 @@ pub(super) fn layers(
     cache: &mut MapCache,
     items: &mut [Option<(FirstPersonItem, HandItemAtlas)>; 2],
 ) -> MapLayers {
-    let background = equipment.map_background();
+    let background = std::cell::OnceCell::new();
     let mut paper = [None, None];
     for (index, item) in [
         inputs.equipment_input.main.as_ref(),
@@ -97,6 +97,7 @@ pub(super) fn layers(
             continue;
         }
         items[index] = None;
+        let background = background.get_or_init(|| equipment.map_background());
         let Some(atlas) = atlas.filter(|_| background.is_some()) else {
             continue;
         };
@@ -145,6 +146,7 @@ pub(super) fn layers(
         submission.input.identity.layer += 1;
         items[index] = Some((
             FirstPersonItem {
+                ordinary_block: None,
                 presentation: crate::presentation::equipment::EquipmentPresentation {
                     submission,
                     location: render_model::ActorArtworkLocation {
@@ -165,7 +167,10 @@ pub(super) fn layers(
             atlas,
         ));
     }
-    MapLayers { paper, background }
+    MapLayers {
+        paper,
+        background: background.into_inner().flatten(),
+    }
 }
 
 /// Places a map's pixel coordinate plane in the native first-person camera frame.

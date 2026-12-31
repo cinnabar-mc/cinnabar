@@ -19,6 +19,7 @@ use render_model::{
 };
 
 mod alpha;
+pub(super) mod assembled;
 mod attack;
 mod block_items;
 mod body;
@@ -40,6 +41,7 @@ pub(super) mod placement_cache;
 mod push;
 mod reach;
 mod readiness;
+mod resolved;
 mod routing;
 mod session;
 mod shield;
@@ -174,6 +176,8 @@ struct ItemFacts {
 struct MeshSlots {
     /// Next startup item mesh index; session icons use their own range.
     next: u32,
+    /// Sprite and block mesh provenance for shield and trim composition.
+    owners: BTreeMap<EntityRigId, MeshKey>,
     maps: Option<[EntityRigId; maps::MAP_MESH_COUNT]>,
     /// Retired pack slots, reused only after replacement geometry is queued.
     free: Vec<EntityRigId>,
@@ -183,6 +187,7 @@ struct MeshSlots {
 #[derive(Default)]
 struct PoseCaches {
     memo: PoseMemo,
+    resolved: resolved::Draws,
     attachments: placement_cache::PlacementCache,
     /// Storage for the controllers of the held model being drawn; empty between models.
     held: Vec<modern::HeldDraw>,
@@ -238,17 +243,10 @@ pub struct EquipmentRuntime {
 }
 
 impl EquipmentRuntime {
-    /// Applies the current video preference to the frame's held-item model selection.
-    pub fn set_show_custom_item_models(&mut self, enabled: bool) {
-        if self.show_custom_item_models != enabled {
-            self.show_custom_item_models = enabled;
-            self.worn.frame_reaches.clear();
-        }
-    }
-
     /// Releases poses no recent frame drew.
     pub fn begin_frame(&mut self) {
         self.poses.memo.begin_frame();
+        self.poses.resolved.retain(self.poses.memo.frame);
         self.poses.attachments.retain(self.poses.memo.frame);
     }
 
@@ -695,7 +693,10 @@ impl EquipmentRuntime {
     /// Records the bones of a skin model registered under `rig`, replacing any earlier model.
     pub fn register_skin_rig(&mut self, rig: EntityRigId, names: Vec<Box<str>>) {
         self.worn.armor_maps.retain(|(body, _), _| *body != rig.0);
-        self.bones.skin.insert(rig, Arc::new(body_bones(names)));
+        let bones = Arc::new(body_bones(names));
+        if self.bones.skin.insert(rig, bones).is_some() {
+            self.poses.resolved.renew_artwork();
+        }
     }
 
     fn body_bones_for(&mut self, rig: EntityRigId) -> Option<(u32, Arc<BodyBones>)> {
@@ -754,6 +755,9 @@ impl EquipmentRuntime {
         }
         let entry = self.build_mesh(key, placement_index, placement);
         self.meshes.insert(key, entry);
+        if let Some(rig) = entry {
+            self.mesh_slots.owners.insert(rig, key);
+        }
         entry
     }
 
@@ -924,14 +928,24 @@ impl PoseMemo {
         poses: [&[RenderBoneTransform]; 2],
     ) -> [Arc<[RenderBoneTransform]>; 2] {
         let key = (body.input.identity.runtime_id, layer);
-        let old = self.entries.get(&key).map(|entry| entry.0.clone());
-        let shared = poses.map(|pose| {
+        let (old, frame) = self.entries.entry(key).or_default();
+        *frame = self.frame;
+        if *old[0] == *poses[0] && *old[1] == *poses[1] {
+            return old.clone();
+        }
+        let resolve = |pose: &[RenderBoneTransform]| {
             old.iter()
-                .flatten()
                 .find(|known| ***known == *pose)
                 .map_or_else(|| Arc::from(pose), Arc::clone)
-        });
-        self.entries.insert(key, (shared.clone(), self.frame));
+        };
+        let previous = resolve(poses[0]);
+        let current = if poses[0] == poses[1] {
+            Arc::clone(&previous)
+        } else {
+            resolve(poses[1])
+        };
+        let shared = [previous, current];
+        *old = shared.clone();
         shared
     }
 }

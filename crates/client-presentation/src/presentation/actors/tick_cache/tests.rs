@@ -18,6 +18,31 @@ const PLAYER: u64 = 2;
 const MOB: u64 = 3;
 
 #[test]
+fn shared_sampled_endpoints_convert_once_and_survive_a_failed_replacement() {
+    let mut poses = PoseConversions::default();
+    let source: Arc<[_]> = Arc::from([actor_animation::BoneTransform::default()]);
+    let original = poses.convert_sampled(PLAYER, [&source, &source]).unwrap();
+    assert!(Arc::ptr_eq(&original[0], &original[1]));
+    let mut changed = source.clone();
+    Arc::make_mut(&mut changed)[0].translation_scale[0] = 16.0;
+    let next = poses.convert_sampled(PLAYER, [&source, &changed]).unwrap();
+    assert!(Arc::ptr_eq(&next[0], &original[0]));
+    assert_eq!(next[1][0].translation_scale[0], 1.0);
+    let mut invalid = changed.clone();
+    Arc::make_mut(&mut invalid)[0].rotation[0] = f32::NAN;
+    assert!(
+        poses
+            .convert_sampled(PLAYER, [&invalid, &changed])
+            .is_none()
+    );
+    let before = test_alloc::thread_allocations();
+    let repeated = poses.convert_sampled(PLAYER, [&source, &changed]).unwrap();
+    assert_eq!(test_alloc::thread_allocations(), before);
+    assert!(Arc::ptr_eq(&next[0], &repeated[0]));
+    assert!(Arc::ptr_eq(&next[1], &repeated[1]));
+}
+
+#[test]
 fn unevaluated_animated_pose_is_not_published() {
     let mut world = world();
     let artwork = ActorArtworkPages::default();
@@ -216,6 +241,43 @@ fn step(runtime_id: u64, x: f32, yaw: f32) -> WorldEvent {
         source_tick: None,
         interpolation: Default::default(),
     }))
+}
+
+/// Reusing an upright basis keeps signed axes and follows a live controller scale change.
+#[test]
+fn cached_upright_basis_matches_fresh_placement_bit_for_bit() {
+    let mut world = world();
+    world.advance_actor_interpolation_frame(1);
+    let mut poses = PoseConversions::default();
+    let mut rig = world.actor_rig(PLAYER).unwrap();
+    let actor = world.actor(PLAYER).unwrap();
+    let profile = world.actor_player_profile(PLAYER);
+    rig.previous_body_yaw = 37.0;
+    rig.body_yaw = 37.0;
+    for (alpha, scale, axes) in [
+        (0.1, 1.0, [-1.0, 1.0, 1.0]),
+        (0.3, 1.0, [-1.0, 1.0, 1.0]),
+        (0.5, 1.0, [-0.0, 1.5, 1.0]),
+        (0.8, 1.5, [-1.0, 1.0, 1.0]),
+    ] {
+        poses.begin_frame();
+        rig.scale = scale;
+        rig.axis_scale = axes;
+        let cached =
+            actor_rig_presentation_cached(&rig, actor, profile, alpha, &mut poses).unwrap();
+        let fresh = actor_rig_presentation(&rig, actor, profile, alpha).unwrap();
+        assert_eq!(
+            cached
+                .submission
+                .world_from_actor
+                .map(|row| row.map(f32::to_bits)),
+            fresh
+                .submission
+                .world_from_actor
+                .map(|row| row.map(f32::to_bits)),
+        );
+    }
+    assert_eq!(poses.presentation_builds(), 2);
 }
 
 /// Every frame of a tick reuses one presentation and re-places it, matching an uncached build

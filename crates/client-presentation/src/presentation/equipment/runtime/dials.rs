@@ -8,6 +8,12 @@ impl EquipmentRuntime {
         self.dial_frames = frames;
     }
 
+    /// The strip frame capable of changing this item's mesh, atlas selection and grip.
+    pub(crate) fn dial_frame(&self, item: &WornItem) -> Option<u32> {
+        assets::icon::dial::dial_strip(&item.identifier)
+            .and_then(|strip| self.dial_frames.frame(strip.kind))
+    }
+
     /// The session icon identity a held `item` draws: the current frame of a pack's own complete
     /// strip when it carries one, else the item's own identity.
     pub(super) fn session_icon_key<'a>(&self, item: &'a WornItem) -> (&'a str, u32) {

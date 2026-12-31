@@ -24,18 +24,29 @@ pub(super) fn attach(
     let mut wearing_elytra = std::collections::BTreeSet::new();
     crate::presentation::actors::attach_layers(
         batch,
-        equipment,
-        |equipment, body, runtime_skin| {
+        &mut (equipment, remote_equipment),
+        |(equipment, remote_equipment), body, runtime_skin| {
             let runtime_id = body.input.identity.runtime_id;
+            let held = remote_equipment.check_admission(body);
             let mut local;
-            let input = if runtime_id == poses.local_runtime_id {
+            let (input, assembly) = if runtime_id == poses.local_runtime_id {
                 local = local_equipment(stream, runtime_id, poses.local_equipment);
-                &mut local
+                (&mut local, None)
             } else {
-                remote_equipment.resolve(stream, runtime_id)
+                let (input, assembly) = remote_equipment.resolve_for_draw(stream, runtime_id);
+                (input, Some(assembly))
             };
             if input.is_empty() {
                 return &mut [];
+            }
+            if held {
+                let layers = assembly
+                    .expect("only remote players replay")
+                    .held_layers(body, partial_tick);
+                for layer in layers.iter_mut() {
+                    animate_glint(&mut layer.submission, partial_tick, glint_settings);
+                }
+                return layers;
             }
             let owner = stream.authority().actor(runtime_id);
             // Occlusion may have measured this actor in a grip its pose did not take.
@@ -57,8 +68,8 @@ pub(super) fn attach(
             // One lookup serves both the roots and the style below.
             let frame_layers = render_frame
                 .as_mut()
-                .filter(|frame| {
-                    !local_rig && poses.reads_equipment_layers(frame, runtime_id, runtime_skin)
+                .filter(|_| {
+                    !local_rig && (follows_frame || (runtime_skin.is_some() && emote.is_none()))
                 })
                 .and_then(|frame| {
                     if input.java.is_some() && runtime_skin == Some(true) {
@@ -68,8 +79,19 @@ pub(super) fn attach(
                     }
                 });
             let animation = owner.zip(stream.authority().actor_rig(runtime_id).map(|rig| {
-                let mut rig = if local_rig {
+                let mut rig = if local_rig
+                    || (rig.held_item_scale.is_none() && rig.visibility.hide_held_items.is_none())
+                {
                     rig
+                } else if let Some(layers) =
+                    frame_layers.as_deref().filter(|_| input.java.is_none())
+                {
+                    // Native roots, style and held-item gates read the same sample.
+                    actor_animation::ActorRigSnapshot {
+                        held_item_scale: layers.held_item_scale,
+                        visibility: layers.visibility,
+                        ..rig
+                    }
                 } else {
                     render_frame
                         .as_mut()
@@ -115,19 +137,30 @@ pub(super) fn attach(
                 light: style.light,
                 ..body.clone()
             });
-            let selected = equipment.layers_for_profile(
-                styled_body.as_ref().unwrap_or(body),
-                input,
-                poses.combat_visuals,
-                animation.as_ref().map(|(owner, rig)| {
-                    crate::presentation::equipment::EquipmentAnimation {
-                        owner,
-                        rig,
-                        frame_alpha: partial_tick,
-                        delta_seconds,
-                    }
-                }),
-            );
+            let body = styled_body.as_ref().unwrap_or(body);
+            let animation = animation.as_ref().map(|(owner, rig)| {
+                crate::presentation::equipment::EquipmentAnimation {
+                    owner,
+                    rig,
+                    frame_alpha: partial_tick,
+                    delta_seconds,
+                }
+            });
+            let selected = if let (Some(assembly), Some(animation)) = (assembly, animation)
+                && emote.is_none()
+                && let Some(revision) = stream.authority().actor_presentation_revision(runtime_id)
+            {
+                equipment.remote_layers(
+                    assembly,
+                    body,
+                    input,
+                    poses.combat_visuals,
+                    animation,
+                    revision,
+                )
+            } else {
+                equipment.layers_for_profile(body, input, poses.combat_visuals, animation)
+            };
             if selected.wearing_elytra {
                 wearing_elytra.insert(runtime_id);
             }

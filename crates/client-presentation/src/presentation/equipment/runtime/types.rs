@@ -48,7 +48,7 @@ pub(super) struct JavaRasterFrame {
 }
 
 /// One stack an actor wears or holds, reduced to what drawing needs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WornItem {
     pub trim: Option<render_api::ItemTrim>,
     /// Image identity a held map samples, independent of its atlas icon variant.
@@ -108,7 +108,7 @@ pub(super) enum MeshKey {
     SessionBlock(usize),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ActorEquipmentInput {
     /// The equipment belongs to the player in this game window.
     pub is_local_player: bool,
@@ -132,7 +132,7 @@ pub struct JavaGrip {
 }
 
 /// One extra instance plus the artwork page/layer its texture lives on.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct EquipmentPresentation {
     pub submission: ActorRigSubmission,
     pub location: ActorArtworkLocation,
@@ -145,7 +145,10 @@ pub struct EquipmentLayers<'a> {
 }
 
 /// An ordinary item already in camera space, or an attachable on the avatar skeleton.
+#[derive(PartialEq)]
 pub struct FirstPersonItem {
+    /// Whether the ordinary mesh is a block. Authored and map layers have no reusable placement.
+    pub(crate) ordinary_block: Option<bool>,
     pub presentation: EquipmentPresentation,
     pub camera_space: bool,
     pub alpha_mode: render_model::HandItemAlphaMode,

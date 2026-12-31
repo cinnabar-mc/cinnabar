@@ -63,13 +63,11 @@ impl Attachments<'_> {
             .iter()
             .map(|&hat| render_model::hats::rig(hat).reach())
             .fold(0.0, f32::max);
-        let has_cape = stream
-            .authority()
-            .actor_player_profile(runtime_id)
-            .is_some_and(
-                |p| matches!(&p.skin, protocol::PlayerSkin::Standard(skin) if skin.cape.is_some()),
-            );
-        let cape = if has_cape { self.cape_reach } else { 0.0 };
+        let cape = if has_cape(stream, runtime_id) {
+            self.cape_reach
+        } else {
+            0.0
+        };
         worn.java = (self.java_mode && matches!(actor.kind, protocol::ActorKind::Player { .. }))
             .then(Default::default);
         let equipment = self
@@ -80,14 +78,56 @@ impl Attachments<'_> {
     }
 }
 
-/// Avoids resolving bare mobs' equipment outside the frustum.
-pub(super) fn mob_has_equipment(stream: &WorldStream, runtime_id: u64) -> bool {
+/// Measures only actors whose extra draws can keep a model in view. A spawn records an
+/// empty hand too, so a snapshot's presence alone does not require resolving its stack.
+pub(super) fn frustum_reach(
+    stream: &WorldStream,
+    input: &ActorFrameInput,
+    actor: &client_world::ActorSnapshot,
+    cape_reach: f32,
+    emoting: bool,
+    measure: impl FnOnce() -> f32,
+) -> Option<f32> {
     use protocol::ActorHandedness::{Left, Right};
+    let id = actor.runtime_id;
     let world = stream.authority();
-    world.actor_armor(runtime_id).is_some()
-        || [Right, Left]
-            .into_iter()
-            .any(|hand| world.actor_equipment_in_hand(runtime_id, hand).is_some())
+    let armor = world.actor_armor(id);
+    let hands = [Right, Left].map(|hand| world.actor_equipment_in_hand(id, hand));
+    if matches!(actor.kind, protocol::ActorKind::Entity { .. })
+        && armor.is_none()
+        && hands.iter().all(Option::is_none)
+    {
+        return None;
+    }
+    Some(
+        if emoting
+            || armor.is_some_and(|armor| armor.equipment_count() != 0)
+            || hands
+                .into_iter()
+                .flatten()
+                .any(|held| !held.item.identity.is_empty())
+            || world.has_fishing_hook(actor.unique_id)
+            || !input
+                .remote_hats
+                .for_actor(id, actor.spawn_revision)
+                .is_empty()
+            || (cape_reach > 0.0 && has_cape(stream, id))
+        {
+            measure()
+        } else {
+            0.0
+        },
+    )
+}
+
+/// Whether the current player profile supplies cape artwork.
+fn has_cape(stream: &WorldStream, runtime_id: u64) -> bool {
+    stream
+        .authority()
+        .actor_player_profile(runtime_id)
+        .is_some_and(
+            |p| matches!(&p.skin, protocol::PlayerSkin::Standard(skin) if skin.cape.is_some()),
+        )
 }
 
 /// Only measured equipment can extend a mob's frustum bounds beyond its body.

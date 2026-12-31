@@ -35,6 +35,8 @@ pub struct ActorFrameState {
     pub(super) input: Option<ActorFrameInput>,
     pub(super) step: Option<crate::actor_clock::ActorFrameStep>,
     motion_step: Option<crate::actor_clock::ActorFrameStep>, // Taken by early remote motion.
+    pub(super) ready_local: Option<ActorRigPresentation>,
+    pub(super) ready_revision: Option<client_world::ActorPresentationRevision>,
     pub(super) hand_source: Option<HandSource>,
     pub(super) hand_key: Option<hand::SourceKey>,
     /// The readiness source's reuse key, and the published source kept for the next frame.
@@ -137,6 +139,7 @@ pub fn advance_actor_frame(
         time,
         world_clock,
         mut scene,
+        prepared: mut publication,
         mut state,
         presentation,
         artwork,
@@ -166,6 +169,8 @@ pub fn advance_actor_frame(
         java_hand,
         java_poses,
         body_scratch,
+        ready_local,
+        ready_revision,
         hand_source,
         hand_key,
         ready_keyed,
@@ -249,6 +254,7 @@ pub fn advance_actor_frame(
         let _setup = profiler
             .as_deref()
             .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorSessionSetup));
+        publication.retained = None;
         hand_reuse.invalidate();
         *published_pack = pack.clone();
         *published_items = items.clone();
@@ -296,6 +302,9 @@ pub fn advance_actor_frame(
     let artwork = session_artwork.as_ref().unwrap_or(&artwork);
     let step = early.unwrap_or_else(|| actor_clock.advance(time.delta()));
     partial_tick.0 = step.partial_tick;
+    if step.ticks != 0 {
+        publication.retained = None;
+    }
     skin_rigs.begin_frame();
     poses.begin_frame();
     coverage_poses.begin_frame();
@@ -468,18 +477,36 @@ pub fn advance_actor_frame(
                 )?;
                 presentation.submission.overlay_rgba8 =
                     crate::presentation::combat::overlay(actor, combat_visuals);
-                register_player_skin(
-                    &mut presentation,
-                    &rig,
-                    skin_rigs,
-                    equipment.as_deref_mut(),
-                    &mut geometries,
-                );
+                if let Some(geometry) = rig.skin_geometry
+                    && let Some(id) = hand_reuse.skin_rig()
+                    && skin_rigs.touch_registered(id, geometry)
+                {
+                    presentation.submission.input.rig = id;
+                } else {
+                    register_player_skin(
+                        &mut presentation,
+                        &rig,
+                        skin_rigs,
+                        equipment.as_deref_mut(),
+                        &mut geometries,
+                    );
+                }
                 java_hand.remember(&rig, input.local_equipment.main.as_ref());
                 Some(presentation)
             })
         })
         .flatten();
+    *ready_revision = publication.retained.as_ref().and_then(|_| {
+        let stream = client_world.stream.as_ref()?;
+        stream
+            .authority()
+            .actor_presentation_revision(stream.local_player_runtime_id())
+    });
+    *ready_local = publication
+        .retained
+        .as_ref()
+        .and(canonical_local.as_ref())
+        .cloned();
     let motion = hand_motion
         .as_deref()
         .map_or(Mat4::IDENTITY, hand_motion_matrix);
@@ -489,11 +516,8 @@ pub fn advance_actor_frame(
         canonical_local.and_then(|presentation| {
             let stream = client_world.stream.as_ref()?;
             let equipment = equipment.as_deref_mut()?;
-            let equipment_input = local_equipment(
-                stream,
-                stream.local_player_runtime_id(),
-                &input.local_equipment,
-            );
+            // Hand selection reads the captured stacks. Pose flags come from the live owner.
+            let equipment_input = &input.local_equipment;
             let (consume_ticks, item_animation) = hand_use(stream, step.partial_tick);
             let item_animation =
                 item_animation.map(|input| actor_animation::AttachableAnimationInput {
@@ -504,15 +528,16 @@ pub fn advance_actor_frame(
             let key = super::hand_reuse::ReuseKey::new(
                 stream,
                 &presentation,
-                &equipment_input,
+                equipment_input,
+                equipment,
                 (consume_ticks, item_animation),
                 (step.partial_tick, aspect, java_mode, hand_reuse.session),
             );
-            let inputs = hand::HandInputs {
+            let mut inputs = hand::HandInputs {
                 stream,
                 presentation,
-                equipment_input: &equipment_input,
-                owner_equipment: &equipment_input,
+                equipment_input,
+                owner_equipment: equipment_input,
                 consume_ticks,
                 item_animation,
                 alpha: step.partial_tick,
@@ -522,7 +547,12 @@ pub fn advance_actor_frame(
                 motion,
             };
             if let Some(reuse_key) = key.as_ref()
-                && let Some(source) = hand_reuse.take(reuse_key, motion)
+                && let Some((source, unchanged)) = hand_reuse.take(
+                    reuse_key,
+                    &mut inputs,
+                    equipment,
+                    &mut java_hand.native_pose,
+                )
             {
                 reused_source = true;
                 #[cfg(any(test, debug_assertions))]
@@ -537,11 +567,15 @@ pub fn advance_actor_frame(
                         "a reused first-person source must match a fresh build"
                     );
                 }
-                *hand_key = None;
+                *hand_key = if reuse_key.dynamic {
+                    hand::source_key(stream, consume_ticks, item_animation, step.partial_tick)
+                } else {
+                    None
+                };
                 *ready_keyed = key.map(|key| super::hand_reuse::KeyedSource {
+                    retained: unchanged,
                     key,
                     reusable: true,
-                    retained: true,
                     readiness_checked: true,
                 });
                 return Some(source);
@@ -555,7 +589,7 @@ pub fn advance_actor_frame(
                 readiness_checked: true,
                 reusable: source
                     .as_ref()
-                    .is_some_and(|source| key.reusable(stream, source)),
+                    .is_some_and(|source| key.reusable(stream, source, equipment)),
                 key,
             });
             source
@@ -567,31 +601,21 @@ pub fn advance_actor_frame(
     if let Some(equipment) = equipment.as_deref_mut() {
         geometries.extend(equipment.take_pending_geometries());
     }
-    register_geometries(&mut hand_builder.0, &mut scene, geometries, None);
+    if !geometries.is_empty() {
+        publication.retained = None;
+        register_geometries(&mut hand_builder.0, &mut scene, geometries, None);
+    }
     let fov = camera
         .single()
         .ok()
         .and_then(|(_, projection)| crate::camera::first_person_hand_fov(projection));
-    // A reused source draws exactly what the last checked one drew, so its admission only
-    // changes with the geometry catalog, the projection or the hand motion its draws compose.
-    let ready_key = (
-        hand_builder.0.geometry_revision(),
-        fov.map(f32::to_bits),
-        motion.to_cols_array().map(f32::to_bits),
+    *hand_ready = hand_reuse.check(
+        &hand_builder.0,
+        hand_source.as_ref(),
+        ready_keyed.as_ref(),
+        reused_source,
+        fov,
     );
-    *hand_ready = match hand_reuse.ready {
-        Some((key, ready)) if reused_source && key == ready_key => {
-            #[cfg(any(test, debug_assertions))]
-            assert_eq!(
-                ready,
-                hand::is_ready(&hand_builder.0, hand_source.as_ref(), fov),
-                "a reused source's readiness must match a fresh check"
-            );
-            ready
-        }
-        _ => hand::is_ready(&hand_builder.0, hand_source.as_ref(), fov),
-    };
-    hand_reuse.ready = Some((ready_key, *hand_ready));
     drop(readying);
     *captured_view = *view;
     *captured_sampling_camera = sampling_camera;

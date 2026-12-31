@@ -277,7 +277,7 @@ fn assert_native_body_sample(equipment_parent: bool, case: BodyCase) {
                 if case == BodyCase::PackShadow {
                     let pending = world
                         .resource::<super::super::PreparedActorPublication>()
-                        .0
+                        .pending
                         .as_ref()
                         .unwrap();
                     assert!(
@@ -354,7 +354,7 @@ fn assert_native_body_sample(equipment_parent: bool, case: BodyCase) {
                 .captured_sampling_camera;
             let mut reference = NativePoseCache::default();
             let [previous, current] = reference
-                .sample(&stream, &presentation, None, None, actor_alpha, camera)
+                .sample(&stream, &presentation, actor_alpha, camera)
                 .unwrap();
             let arm = rig
                 .bone_names
