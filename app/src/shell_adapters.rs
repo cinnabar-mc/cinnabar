@@ -86,6 +86,41 @@ pub(crate) fn drive_menu_services(
         launcher_account,
         local_worlds.as_deref_mut(),
     );
+    let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
+    announce_world_invites(&client_world, &mut menu, &mut runtime, now_millis);
+}
+
+/// Whether the player is in a loaded world with no menu over it, so HUD text can be read.
+fn hud_readable(world: &ClientWorld, menu: &MenuRuntime, runtime: &UiRuntimeResource) -> bool {
+    world
+        .session
+        .as_ref()
+        .is_some_and(|session| !session.joining)
+        && !runtime.resource_pack_loading()
+        && !menu.is_visible()
+}
+
+/// Toasts each world invite once, when the player can first read it; those a full queue would push
+/// out wait for room. One already seen in the Social drawer, dismissed or expired by then never
+/// shows.
+fn announce_world_invites(
+    world: &ClientWorld,
+    menu: &mut MenuRuntime,
+    runtime: &mut impl std::ops::DerefMut<Target = UiRuntimeResource>,
+    now_millis: u64,
+) {
+    if !hud_readable(world, menu, runtime) {
+        return;
+    }
+    while runtime.hud().toasts().len() < ui::MAX_TOASTS
+        && let Some(sender) = menu.take_world_invite_notice()
+    {
+        runtime.push_client_toast(
+            "World invite".into(),
+            format!("{sender} invited you to play. Open Cinnabar Social to join.").into(),
+            now_millis,
+        );
+    }
 }
 
 /// Adds a server upgrade to chat once a local world's host has loaded in and nothing covers chat.
@@ -97,13 +132,7 @@ fn announce_upgrade(
     now_millis: u64,
     take_notice: impl FnOnce() -> Option<String>,
 ) {
-    let readable = menu.playing_local_world().is_some()
-        && world
-            .session
-            .as_ref()
-            .is_some_and(|session| !session.joining)
-        && !runtime.resource_pack_loading()
-        && !menu.is_visible();
+    let readable = menu.playing_local_world().is_some() && hud_readable(world, menu, runtime);
     if readable && let Some(notice) = take_notice() {
         runtime.push_local_chat_line(notice.into(), now_millis);
     }
@@ -206,13 +235,10 @@ fn server_kind(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use client_shell::menu::test_support::set_playing_local_world;
+    use client_shell::menu::test_support::{set_playing_local_world, set_world_invites};
 
-    /// A notice taken behind a cover would expire before the host could read it.
-    #[test]
-    fn a_server_upgrade_stays_untaken_until_its_host_can_read_chat() {
-        const NOTICE: &str = "Unastar updated to 2.0.0";
-        let stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    fn loaded_world() -> ClientWorld {
+        ClientWorld::with_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -220,8 +246,68 @@ mod tests {
             world_spawn_position: [0; 3],
             air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             block_network_ids_are_hashes: false,
-        });
-        let mut world = ClientWorld::with_stream(stream);
+        }))
+    }
+
+    /// A toast behind the pause menu or a loading screen would expire unread.
+    #[test]
+    fn a_world_invite_toasts_once_when_the_player_can_read_it() {
+        let mut world = loaded_world();
+        let mut menu = MenuRuntime::new(false, 2, "Player".to_owned());
+        let mut ui = UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1));
+        set_world_invites(&mut menu, &["Alex"]);
+        let toasted = |world: &ClientWorld, menu: &mut MenuRuntime, ui: &mut UiRuntimeResource| {
+            announce_world_invites(world, menu, &mut &mut *ui, 1);
+            let toasts = ui.hud().toasts().iter();
+            toasts
+                .map(|toast| toast.message.to_string())
+                .collect::<Vec<_>>()
+        };
+        world.session_mut().joining = true;
+        assert!(toasted(&world, &mut menu, &mut ui).is_empty(), "loading in");
+        world.session_mut().joining = false;
+        menu.set_visible(true);
+        assert!(toasted(&world, &mut menu, &mut ui).is_empty(), "paused");
+        menu.set_visible(false);
+        for _ in 0..2 {
+            let shown = toasted(&world, &mut menu, &mut ui);
+            assert_eq!(shown.len(), 1);
+            assert!(shown[0].contains("Alex invited you"), "{shown:?}");
+        }
+    }
+
+    /// The queue drops its oldest toast when full, which would lose invites marked as announced.
+    #[test]
+    fn more_invites_than_the_toast_queue_holds_wait_for_room() {
+        let world = loaded_world();
+        let mut menu = MenuRuntime::new(false, 2, "Player".to_owned());
+        let mut ui = UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1));
+        let senders: Vec<_> = (0..ui::MAX_TOASTS + 3)
+            .map(|sender| format!("Player{sender}"))
+            .collect();
+        let names: Vec<_> = senders.iter().map(String::as_str).collect();
+        set_world_invites(&mut menu, &names);
+        let mut shown = std::collections::BTreeSet::new();
+        let mut now = 1;
+        for expected in [ui::MAX_TOASTS, 3, 0] {
+            announce_world_invites(&world, &mut menu, &mut &mut ui, now);
+            assert_eq!(ui.hud().toasts().len(), expected);
+            shown.extend(ui.hud().toasts().iter().map(|toast| toast.message.clone()));
+            now = ui
+                .hud()
+                .toasts()
+                .back()
+                .map_or(now, |last| last.expires_millis);
+            ui.expire_hud(now);
+        }
+        assert_eq!(shown.len(), senders.len());
+    }
+
+    /// A notice taken behind a cover would expire before the host could read it.
+    #[test]
+    fn a_server_upgrade_stays_untaken_until_its_host_can_read_chat() {
+        const NOTICE: &str = "Unastar updated to 2.0.0";
+        let mut world = loaded_world();
         let mut menu = MenuRuntime::new(false, 2, "Player".to_owned());
         let mut ui = UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1));
         let mut notice = Some(NOTICE.to_owned());

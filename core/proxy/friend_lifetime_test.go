@@ -21,6 +21,7 @@ import (
 	"github.com/df-mc/go-xsapi/v2"
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
+	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 	"github.com/hashimthearab/rust-mcbe/core/internal/testxbox"
 	"github.com/sandertv/gophertunnel/minecraft/p2p"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
@@ -29,10 +30,11 @@ import (
 )
 
 type friendService struct {
-	mu     sync.Mutex
-	events []string
-	worlds []p2p.World
-	fail   bool
+	mu      sync.Mutex
+	events  []string
+	worlds  []p2p.World
+	invites []testxbox.Invite
+	fail    bool
 }
 
 // record stores lifecycle events in service-observed order.
@@ -64,6 +66,10 @@ func (s *friendService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		testxbox.Activities(w, "456", s.worlds...)
+	case r.URL.Path == "/users/123/inbox":
+		testxbox.Inbox(w, r, s.invites)
+	case s.fail && strings.HasPrefix(r.URL.Path, "/handles/"):
+		http.Error(w, "fixture failed", http.StatusNotFound)
 	case r.URL.Path == "/handles" && r.Method == http.MethodPost:
 		w.WriteHeader(http.StatusCreated)
 	case r.Method == http.MethodPut:
@@ -149,6 +155,9 @@ func TestFriendTargetRetainsXboxUntilAfterLeaving(t *testing.T) {
 				if data.Nonce != "fixture-nonce" || target.address != peer.SupportedConnections[0].Address() {
 					t.Errorf("wrong login nonce %q or address %q", data.Nonce, target.address)
 				}
+				if target.friendDestination != bridgecontract.FriendDestinationWorld {
+					t.Errorf("friend destination = %q", target.friendDestination)
+				}
 				if got := fmt.Sprint(service.observed()); got != "[subscribe join]" {
 					t.Fatalf("resolved lifecycle = %s", got)
 				}
@@ -195,7 +204,7 @@ func TestFriendRealmUsesMemberXUIDAndPreservesRealmErrors(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || !target.realm || target.address != "121" || target.xbox != nil || target.friend != nil {
+			if err != nil || !target.realm || target.friendDestination != bridgecontract.FriendDestinationRealm || target.address != "121" || target.xbox != nil || target.friend != nil {
 				t.Fatalf("Realm target = %+v, err = %v", target, err)
 			}
 		})
@@ -258,7 +267,7 @@ func TestFriendExperienceUsesTheAdvertisedDestination(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || target.address != tt.address || target.realm || target.friend != nil || target.xbox != nil {
+			if err != nil || target.friendDestination != bridgecontract.FriendDestinationExperience || target.address != tt.address || target.realm || target.friend != nil || target.xbox != nil {
 				t.Fatalf("experience target = %+v, err = %v", target, err)
 			}
 			if tt.name == "HTTP" {

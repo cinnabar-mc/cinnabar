@@ -149,6 +149,9 @@ pub const REALM_CODE_PREFIX: &str = "realm/";
 /// Prefix for a friend world target.
 pub const FRIEND_TARGET_PREFIX: &str = "friend_xuid/";
 
+/// Prefix for an incoming Xbox world invite target, followed by its opaque ID.
+pub const WORLD_INVITE_TARGET_PREFIX: &str = "world_invite/";
+
 /// Prefix for a LAN world target, followed by its NetherNet network ID.
 pub const LAN_TARGET_PREFIX: &str = "lan/";
 
@@ -232,6 +235,12 @@ pub const METHOD_LOCAL_WORLD: &str = "local_world.v1";
 
 /// Control method for world invite.
 pub const METHOD_WORLD_INVITE: &str = "world_invite.v1";
+
+/// Control method listing the account's incoming Xbox world invites.
+pub const METHOD_WORLD_INVITES: &str = "world_invites.v1";
+
+/// Control method dismissing one incoming Xbox world invite.
+pub const METHOD_DISMISS_WORLD_INVITE: &str = "dismiss_world_invite.v1";
 
 /// Control method for LAN worlds.
 pub const METHOD_LAN_WORLDS: &str = "lan_worlds.v1";
@@ -581,6 +590,24 @@ pub enum ConnectTarget {
     /// A LAN world's NetherNet network ID, from a `lan/<network id>` address.
     #[serde(rename = "lan")]
     Lan(String),
+    /// An incoming Xbox world invite's opaque ID, from a `world_invite/<id>` address.
+    #[serde(rename = "world_invite")]
+    WorldInvite(String),
+}
+
+/// What a joined friend was playing.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum FriendDestination {
+    /// A world a player hosts.
+    #[default]
+    #[serde(rename = "world")]
+    World,
+    /// A featured experience.
+    #[serde(rename = "experience")]
+    Experience,
+    /// A Realm.
+    #[serde(rename = "realm")]
+    Realm,
 }
 
 /// Sign-in state of the core.
@@ -780,4 +807,17 @@ pub struct LanWorld {
     pub max_players: u32,
     /// Game version the host advertises.
     pub version: String,
+}
+
+/// One pending Xbox invite to a player's world.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WorldInvite {
+    /// Opaque ID, 16 lower-case hex digits, meaningful only to the invited account.
+    pub id: String,
+    /// Sender's gamertag.
+    pub gamertag: String,
+    /// Sender's XUID; empty when Xbox named none.
+    pub xuid: String,
+    /// Unix time in seconds when the invite expires; zero when Xbox set none.
+    pub expires_at: u64,
 }

@@ -62,6 +62,8 @@ type Config struct {
 	Home                      func(ctx context.Context, src *authcache.Account, session *catalog.MessagingSession, artworkDir string) (catalog.Home, error)
 	Report                    func(ctx context.Context, src *authcache.Account, session *catalog.MessagingSession, event catalog.MessageEvent) error
 	JoinGathering             func(context.Context, *authcache.Account, uuid.UUID) (*gatherings.Address, error)
+	WorldInvites              func(context.Context, *authcache.Account) ([]bridgecontract.WorldInvite, error)
+	DismissWorldInvite        func(context.Context, *authcache.Account, string) error
 }
 
 // Service is the launcher backend behind the control plane's account, catalog and screen methods.
@@ -137,6 +139,12 @@ func New(cfg Config) *Service {
 	}
 	if cfg.JoinGathering == nil {
 		cfg.JoinGathering = catalog.JoinGathering
+	}
+	if cfg.WorldInvites == nil {
+		cfg.WorldInvites = catalog.ListWorldInvites
+	}
+	if cfg.DismissWorldInvite == nil {
+		cfg.DismissWorldInvite = catalog.DismissWorldInvite
 	}
 	s := &Service{cfg: cfg, logger: cfg.Logger, messaging: catalog.NewMessagingSession(cfg.Language)}
 	if s.logger == nil {
@@ -296,6 +304,11 @@ func upstreamTarget(kind, value string) (string, error) {
 			return "", control.ErrInvalidTarget
 		}
 		return bridgecontract.FriendTargetPrefix + value, nil
+	case control.TargetWorldInvite:
+		if !catalog.ValidWorldInviteID(value) {
+			return "", control.ErrInvalidTarget
+		}
+		return bridgecontract.WorldInviteTargetPrefix + value, nil
 	case control.TargetLAN:
 		if _, ok := lanworlds.ParseTarget(value); !ok {
 			return "", control.ErrInvalidTarget

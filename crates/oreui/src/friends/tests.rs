@@ -329,3 +329,83 @@ fn focusing_a_friend_below_the_fold_scrolls_their_row_into_view() {
     assert!(offset > 0.0);
     assert!(text.contains("Player49"), "{text}");
 }
+
+fn invites(count: u64) -> Vec<WorldInvite> {
+    (1..=count)
+        .map(|id| WorldInvite {
+            id,
+            gamertag: format!("Sender{id}"),
+            xuid: String::new(),
+            expires: None,
+        })
+        .collect()
+}
+
+#[test]
+fn invites_lead_the_drawer_with_join_and_dismiss_targets() {
+    let mut view = mixed();
+    Arc::make_mut(&mut view.social).invites = invites(2);
+    let shown = text(&view);
+    let order = [
+        "Worldinvites(2)",
+        "Sender1",
+        "Sender2",
+        "Joinableworlds(2)",
+        "Online(",
+    ];
+    let found: Vec<_> = order.iter().map(|part| shown.find(part)).collect();
+    assert!(
+        found.iter().all(Option::is_some) && found.is_sorted(),
+        "{found:?}: {shown}"
+    );
+    assert!(
+        shown.contains("Invitedyou") && shown.contains("Dismiss"),
+        "{shown}"
+    );
+
+    let (_, hits, _) = paint(HashMap::new(), |canvas| {
+        draw(canvas, &view, [1920.0, 1080.0]).unwrap();
+    });
+    let bounds = |action| hits.iter().find(|(found, _)| *found == action).unwrap().1;
+    let join = bounds(MenuAction::JoinWorldInvite(2));
+    let dismiss = bounds(MenuAction::DismissWorldInvite(2));
+    assert!(join.max().x() < dismiss.min().x());
+    assert_eq!(join.min().y(), dismiss.min().y());
+
+    view.friend_query = "sender2".into();
+    assert!(text(&view).contains("Worldinvites(1)"));
+    view.friend_query = "nobody".into();
+    let shown = text(&view);
+    assert!(
+        shown.contains("Nomatching") && !shown.contains("Worldinvites"),
+        "{shown}"
+    );
+    view.friend_query.clear();
+    view.auth_state = AuthState::SignedOut;
+    assert!(!text(&view).contains("Sender"));
+}
+
+/// Invites past the fold must stay reachable without a pointer.
+#[test]
+fn every_invite_is_a_focus_target_above_the_worlds() {
+    let mut view = mixed();
+    Arc::make_mut(&mut view.social).invites = invites(40);
+    let mut focused = Vec::new();
+    paint(HashMap::new(), |canvas| {
+        canvas.capture_focus = true;
+        draw(canvas, &view, [1280.0, 720.0]).unwrap();
+        focused.extend(canvas.focus_hits.iter().map(|(action, _)| *action));
+    });
+    let first = focused
+        .iter()
+        .position(|action| *action == MenuAction::JoinWorldInvite(1))
+        .unwrap();
+    let expected = (1..=40).flat_map(|id| {
+        [
+            MenuAction::JoinWorldInvite(id),
+            MenuAction::DismissWorldInvite(id),
+        ]
+    });
+    assert!(focused[first..].iter().copied().take(80).eq(expected));
+    assert_eq!(focused[first + 80], MenuAction::JoinSocialFriend(1));
+}

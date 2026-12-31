@@ -179,6 +179,9 @@ pub enum MenuAction {
     ConfirmLeaveRealm(u32),
     PlayFriend(usize),
     JoinSocialFriend(u64),
+    /// Joins the pending Xbox world invite with this ID.
+    JoinWorldInvite(u64),
+    DismissWorldInvite(u64),
     /// Reads an Xbox friend's row in Social; activating it does nothing.
     SocialFriend(u64),
     PlayLan(usize),

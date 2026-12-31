@@ -437,6 +437,8 @@ type preparedConnection struct {
 	packStack     *selectedResourcePackStack
 	managedChat   *managedChatConfig
 
+	friendDestination string // resolvedUpstreamTarget.friendDestination
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -771,6 +773,8 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		packAdmission: packAdmission,
 		packStack:     packStack,
 		managedChat:   captureManagedChat(upstream, target.loginTokens, connections.httpClient, connections.logger),
+
+		friendDestination: target.friendDestination,
 	}
 	return result, nil
 }

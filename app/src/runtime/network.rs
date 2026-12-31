@@ -57,6 +57,9 @@ pub(crate) fn receive_network_events(
     acknowledgements: Res<ChunkUploadAcknowledgements>,
     publication: Res<PublicationController>,
     mut local_player: NetworkLocalPlayerState,
+    #[cfg(not(target_arch = "wasm32"))] mut session: Option<
+        ResMut<crate::session::SessionController>,
+    >,
     profiler: Option<Res<RuntimeStageProfiler>>,
 ) {
     let _join_profile = network.enter_join_profile();
@@ -78,6 +81,17 @@ pub(crate) fn receive_network_events(
         NETWORK_CONTROL_BUDGET_PER_FRAME,
     ) {
         if matches!(control, NetworkControlEvent::Bootstrap { .. }) {
+            // A browser joins no friends and publishes no Discord presence.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let NetworkControlEvent::Bootstrap {
+                session_generation,
+                friend_destination: Some(found),
+                ..
+            } = &control
+                && let Some(session) = &mut session
+            {
+                session.confirm_friend(session_generation.get(), *found);
+            }
             bridge::join_profile::JoinProfile::current().mark("bootstrap_received");
             bootstrap::apply(
                 control,

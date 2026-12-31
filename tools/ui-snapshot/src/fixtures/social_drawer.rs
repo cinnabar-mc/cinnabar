@@ -5,7 +5,7 @@ use launcher::menu::{
     MenuFriendCard,
     auth::AuthState,
     invite::Friend,
-    social::{FeedStatus, SocialState},
+    social::{FeedStatus, SocialState, WorldInvite},
 };
 
 fn drawer(worlds: Vec<MenuFriendCard>, social: SocialState) -> MenuView {
@@ -56,7 +56,20 @@ fn listed(worlds_status: FeedStatus) -> SocialState {
         worlds_status,
         people_status: FeedStatus::Ready,
         people: people(),
+        invites: Vec::new(),
     }
+}
+
+/// Invites from a friend with a gamerpic and from a player without one.
+fn invites() -> Vec<WorldInvite> {
+    [(1, "AmberFox", "2"), (2, "MapleHarbor", "")]
+        .map(|(id, gamertag, xuid)| WorldInvite {
+            id,
+            gamertag: gamertag.into(),
+            xuid: xuid.into(),
+            expires: None,
+        })
+        .into()
 }
 
 pub(super) const STATES: &[State] = &[
@@ -68,6 +81,32 @@ pub(super) const STATES: &[State] = &[
             let mut view = drawer(vec![world()], listed(FeedStatus::Ready));
             view.over_world = true;
             view.hosting = true;
+            Fixture::Menu(Box::new(view))
+        },
+    },
+    State {
+        name: "cinnabar-social-world-invites",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut social = listed(FeedStatus::Ready);
+            social.invites = invites();
+            let mut view = drawer(vec![world()], social);
+            view.over_world = true;
+            view.hosting = true;
+            Fixture::Menu(Box::new(view))
+        },
+    },
+    State {
+        name: "cinnabar-social-pause-invites",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || {
+            let mut social = listed(FeedStatus::Ready);
+            social.invites = invites();
+            let mut view = drawer(vec![world()], social);
+            view.screen = MenuScreen::Pause;
+            view.over_world = true;
             Fixture::Menu(Box::new(view))
         },
     },

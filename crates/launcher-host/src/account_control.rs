@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use launcher::menu::{
     auth::AuthState,
-    social::FeedStatus,
+    social::{FeedStatus, WorldInvite},
     view::{
         JoinStage, MenuFriendCard, MenuHome, MenuLanCard, MenuProfile, MenuRealmCard,
         MenuServerCard, ServerDetails, ServerTrustPrompt,
@@ -121,6 +121,12 @@ pub trait AccountControl {
     }
     /// Sends each friend an invite to the hosted world through `world_invite.v1`, off the frame.
     fn send_invites(&mut self, _xuids: Vec<String>) {}
+    /// `world_invites.v1`: the pending invites, newest first, delivered once per answer.
+    fn world_invites(&mut self) -> Option<Vec<WorldInvite>> {
+        None
+    }
+    /// Hides an invite at once and dismisses it on Xbox off the frame.
+    fn dismiss_world_invite(&mut self, _invite: &WorldInvite) {}
     /// Queues invitation preview or acceptance on the dedicated account worker.
     fn request_realm_membership(&mut self, _ticket: u64, _code: String, _accept: bool) -> bool {
         false
