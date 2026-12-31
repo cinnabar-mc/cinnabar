@@ -154,6 +154,7 @@ impl LocalPhysicsController {
                 break;
             };
             state.tick = tick;
+            self.modes.wait_flight_tick();
             let poses = self.modes.pose_flags();
             let held = client_world::MovementFlagUpdate {
                 sprinting: Some(self.modes.sprinting()),

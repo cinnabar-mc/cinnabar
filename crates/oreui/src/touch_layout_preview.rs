@@ -219,6 +219,7 @@ mod tests {
             "menu",
             "chat",
             "utilities",
+            "perspective",
         ] {
             layout.set_scaled(name, [0.13, 0.5], 2.);
         }

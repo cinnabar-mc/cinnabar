@@ -10,7 +10,7 @@ use client_presentation::{
 
 const EYE: [f32; 3] = [4.5, 2.620_01, 8.5];
 /// Blocks in a row beside the fixture's chest, which a turning crosshair crosses.
-const ROW: [[i32; 3]; 5] = [[2, 2, 6], [3, 2, 6], [4, 2, 6], [5, 2, 6], [6, 2, 6]];
+pub(super) const ROW: [[i32; 3]; 5] = [[2, 2, 6], [3, 2, 6], [4, 2, 6], [5, 2, 6], [6, 2, 6]];
 
 /// Adds what world reconciliation reads besides the interaction fixtures.
 fn reconciliation_resources(world: &mut World) {
@@ -27,7 +27,7 @@ fn reconciliation_resources(world: &mut World) {
 }
 
 /// A player on a floor facing the fixture's actor, with production physics, camera and picks.
-fn turning_fixture(actor: bool) -> (World, client_session::CapturedPackets) {
+pub(super) fn turning_fixture(actor: bool) -> (World, client_session::CapturedPackets) {
     let (mut world, mut captured) = mouse_fixture();
     let mut blocks: Vec<_> = (0..=9)
         .flat_map(|x| (3..=12).map(move |z| ([x, 0, z], "minecraft:stone")))
@@ -191,7 +191,7 @@ fn frame_dispatching(
     world.resource_mut::<Messages<WindowEvent>>().clear();
 }
 
-fn frame(
+pub(super) fn frame(
     world: &mut World,
     millis: u64,
     aim: [f32; 2],

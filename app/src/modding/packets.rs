@@ -7,6 +7,7 @@ use super::{
 use crate::runtime::network::session::packet_capture_choice;
 use bevy::prelude::*;
 use client_extensions::modding::packet_relay::{PacketModLoader, PacketModSelection};
+use launcher::graphics_backend::Platform;
 use launcher::menu::settings_options::{SETTINGS_FILE, SettingsOptions};
 use mod_host::{ModGrants, packet_mod::CompiledPacketMod};
 use std::{
@@ -120,20 +121,25 @@ impl PacketMods {
         cache.for_session(mod_host::ModGrants::enables_upstream_client_cache(&grants))
     }
 
-    /// Reads startup consent before the registration worker and direct connection are running.
+    /// Reads startup consent on platforms that run mods, then applies packet capture settings.
     pub(crate) fn startup_cache(
         &self,
         cache: &client_runtime::blob_cache::ClientBlobCacheOwner,
         config: &Path,
+        platform: Platform,
     ) -> client_runtime::blob_cache::ClientBlobCacheOwner {
-        let cache = Self::connection_cache(
-            cache,
-            Some(self),
-            super::registration::selection::registered(config)
-                .into_iter()
-                .filter(|registered| registered.entry.enabled)
-                .map(|registered| registered.entry.applicable_grants()),
-        );
+        let cache = if launcher::mods::supported(platform) {
+            Self::connection_cache(
+                cache,
+                Some(self),
+                super::registration::selection::registered(config)
+                    .into_iter()
+                    .filter(|registered| registered.entry.enabled)
+                    .map(|registered| registered.entry.applicable_grants()),
+            )
+        } else {
+            cache.clone()
+        };
         let settings = SettingsOptions::load(&config.join(SETTINGS_FILE));
         complete_chunk_cache(&cache, settings.record_network_session())
     }

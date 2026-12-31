@@ -187,11 +187,12 @@ fn custom_lucky_block_with_odd_entries_and_absent_states_breaks_at_its_value() {
                 local_runtime_id: 1,
             };
             let motion = TickMotion {
+                effects: None,
                 on_ground: true,
                 moved: 0.0,
             };
             let mut machine = DestroyMachine::default();
-            let predicted = (0..=15).position(|_| {
+            let predicted = (1..=15).position(|_| {
                 machine
                     .step(
                         DestroyInput::Held(Some(&target)),
@@ -202,7 +203,7 @@ fn custom_lucky_block_with_odd_entries_and_absent_states_breaks_at_its_value() {
                     .iter()
                     .any(|action| action.kind == protocol::BlockActionKind::PredictDestroy)
             });
-            assert_eq!(predicted, Some(15), "hashed {hashed}");
+            assert_eq!(predicted, Some(14), "hashed {hashed}");
         }
     }
 }
@@ -241,14 +242,10 @@ fn custom_mining_wire_seconds_complete_after_the_expected_ticks() {
     };
     let mut machine = DestroyMachine::default();
     let motion = TickMotion {
+        effects: None,
         on_ground: true,
         moved: 0.0,
     };
-    machine.step(
-        DestroyInput::Held(Some(&target)),
-        motion,
-        BlockBreakingAuthority::Server,
-    );
     for tick in 1..=60 {
         let payload = machine.step(
             DestroyInput::Held(Some(&target)),

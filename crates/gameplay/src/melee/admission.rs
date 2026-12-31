@@ -3,7 +3,7 @@
 use super::{Crosshair, MeleeRuntime, PressContext, SwingTracker, queue::Work, resolve_and_send};
 use crate::{
     movement::MovementTicker,
-    survival_mining::{BlockBreakingAuthority, DestroyInput, SurvivalMiningRuntime},
+    survival_mining::{BlockBreakingAuthority, DestroyInput, DestroyTarget, SurvivalMiningRuntime},
 };
 use protocol::BatchSendError;
 
@@ -92,15 +92,16 @@ pub struct HeldBreakFrame<'a> {
 }
 
 /// The block held mining finishes before the coming movement tick, which the caller removes
-/// at once. Its actions join that tick through [`admit_attack_frame`].
+/// at once. Its actions join that tick through [`admit_attack_frame`]. A press waiting for that
+/// tick may finish its block there too.
 pub fn predict_held_break(
-    runtime: &MeleeRuntime,
+    runtime: &mut MeleeRuntime,
     mining: &mut SurvivalMiningRuntime,
     movement: &MovementTicker,
     frame: HeldBreakFrame<'_>,
 ) -> Option<[i32; 3]> {
     if runtime.has_queued_work(movement) {
-        return None;
+        return predict_waiting_start(runtime, mining, movement, &frame);
     }
     let input = held_input(
         runtime,
@@ -109,6 +110,47 @@ pub fn predict_held_break(
         frame.now_millis,
     );
     mining.predict_held(movement, input, frame.on_ground, frame.authority)
+}
+
+/// The pressed block as its first tick mines it: from the pressed side, with the tool and effects
+/// of now. `None` once the player aims elsewhere or another block has replaced it.
+fn still_mined(pressed: &DestroyTarget, aimed: &DestroyTarget) -> Option<DestroyTarget> {
+    let same = pressed.position == aimed.position && pressed.runtime_id == aimed.runtime_id;
+    same.then(|| DestroyTarget {
+        face: pressed.face,
+        relative_hit: pressed.relative_hit,
+        ..aimed.clone()
+    })
+}
+
+/// The block a press starts and finishes on the coming tick, while the button still holds it.
+fn predict_waiting_start(
+    runtime: &mut MeleeRuntime,
+    mining: &mut SurvivalMiningRuntime,
+    movement: &MovementTicker,
+    frame: &HeldBreakFrame<'_>,
+) -> Option<[i32; 3]> {
+    let identity = movement.interaction_authority_identity();
+    runtime.synchronize(identity);
+    mining.synchronize(identity);
+    let entry = runtime.queue.entries.front_mut()?;
+    let Work::Start {
+        tick,
+        target,
+        authority,
+    } = &entry.work
+    else {
+        return None;
+    };
+    let target = still_mined(target, frame.mining_target)?;
+    let payload = mining.predict_start(movement, *tick, &target, frame.on_ground, *authority)?;
+    let broken = payload.broken;
+    entry.work = Work::Predicted {
+        tick: *tick,
+        payload: Box::new(payload),
+        deferred_swing: None,
+    };
+    broken
 }
 
 /// Retry a latched press after movement drains. Held mining already advanced this frame,
@@ -180,14 +222,24 @@ fn admit(
             }
             Work::Predicted {
                 tick,
-                payload,
+                mut payload,
                 deferred_swing,
             } => {
-                if movement.unsent_sample_at(tick).is_none()
-                    || !payload.attach(movement, tick, &mut result.mining)
-                {
+                if movement.unsent_sample_at(tick).is_none() {
                     break;
                 }
+                payload.assign_request(&mut effects.request_id);
+                let swing = payload.swing;
+                if !payload.attach(movement, tick, &mut result.mining) {
+                    break;
+                }
+                // A press swung when it was predicted; a waiting start swings with its carrier.
+                let deferred_swing =
+                    if swing && swings.try_swing(tick, (effects.swing_duration)(tick)) {
+                        send_mining_swing(&mut effects.send, frame.local_runtime_id)
+                    } else {
+                        deferred_swing
+                    };
                 if let Some(actor) = deferred_swing {
                     movement.defer_mining_swing(tick, actor);
                 }
@@ -217,7 +269,15 @@ fn admit(
                 else {
                     break;
                 };
-                let (machine, mut payload) = mining.preview_press(&target, motion, authority);
+                let mined = frame
+                    .mining_target
+                    .filter(|_| frame.attack_held)
+                    .and_then(|aimed| still_mined(&target, aimed));
+                let input = match &mined {
+                    Some(mined) => DestroyInput::Held(Some(mined)),
+                    None => DestroyInput::Pressed(&target),
+                };
+                let (machine, mut payload) = mining.preview_press(input, motion, authority);
                 payload.assign_request(&mut effects.request_id);
                 let broken = payload.broken;
                 let swing = payload.swing;
@@ -240,10 +300,11 @@ fn admit(
                     runtime.queue.entries.pop_front();
                     continue;
                 };
-                if let Some((carrier, payload)) =
+                if let Some((carrier, mut payload)) =
                     mining.predict_press(movement, target, frame.authority)
                 {
-                    let deferred_swing = if payload.swing
+                    // The press itself swings, so its carrier does not.
+                    let deferred_swing = if std::mem::take(&mut payload.swing)
                         && swings.try_attack_swing(tick, (effects.swing_duration)(tick))
                     {
                         send_mining_swing(&mut effects.send, frame.local_runtime_id)

@@ -48,26 +48,25 @@ pub struct ScrollMotion {
 }
 
 impl ViewState {
-    /// A touch lands on the view (its `scrollbar_touch_button` goes down).
+    /// A touch lands on the view at the offset that was laid out for hit-testing.
     pub fn begin_scroll_touch(&mut self, key: &str, metrics: &ScrollMetrics) {
-        let offset = self.scroll_offset(key);
         let retained = self.scroll_state.entry(key.to_owned()).or_default();
         if metrics.touch_mode {
             retained.bar_fade = Some(1.0);
         }
-        let motion = retained.motion.get_or_insert_with(|| ScrollMotion {
-            position: offset,
-            target: offset,
-            ..ScrollMotion::default()
-        });
-        if !motion.touching {
-            *motion = ScrollMotion {
+        if retained
+            .motion
+            .as_ref()
+            .is_none_or(|motion| !motion.touching)
+        {
+            // The fling may have stepped since layout. Grab the content the finger actually hit.
+            self.scroll.insert(key.to_owned(), metrics.offset);
+            retained.motion = Some(ScrollMotion {
                 touching: true,
-                position: motion.position,
-                target: motion.position,
-                velocity: motion.velocity,
+                position: metrics.offset,
+                target: metrics.offset,
                 ..ScrollMotion::default()
-            };
+            });
         }
     }
 
@@ -260,6 +259,10 @@ impl ScrollMotion {
             self.released = false;
         }
         self.pending = 0.0;
+        // Even rubber-banded content stays under a stationary finger until it moves or lifts.
+        if self.touching && self.distance == 0.0 {
+            return;
+        }
         let (hard_low, hard_high) = (-slack, max + slack);
         let mut remaining = frame;
         while remaining > 0.0 {
@@ -339,6 +342,33 @@ mod tests {
         let rest = state.scroll_offset("v");
         assert!(rest > held && rest <= 300.0, "fling carries on: {rest}");
         assert!(state.scroll_state["v"].motion.is_none(), "settles");
+    }
+
+    #[test]
+    fn a_new_tap_holds_the_scroll_at_the_displayed_offset() {
+        let mut metrics = metrics();
+        let mut state = ViewState::default();
+        let swipe_layout = report(&metrics);
+        state.begin_scroll_touch("v", &metrics);
+        for _ in 0..20 {
+            state.scroll_touch_moved("v", &metrics, [0.0, -5.0]);
+            state.step_scrolls(&swipe_layout, 1.0 / 60.0);
+        }
+        assert!(!state.end_scroll_touch("v"), "a swipe must not select");
+        state.step_scrolls(&swipe_layout, 1.0 / 60.0);
+        metrics.offset = state.scroll_offset("v");
+        assert!(metrics.offset > 0.0, "the swipe reveals lower choices");
+        let displayed = report(&metrics);
+
+        // Input advances the fling before routing the press against the displayed rows.
+        state.step_scrolls(&displayed, 1.0 / 60.0);
+        assert!(state.scroll_offset("v") > metrics.offset);
+        state.begin_scroll_touch("v", &metrics);
+        assert_eq!(state.scroll_offset("v"), metrics.offset);
+
+        state.step_scrolls(&displayed, 1.0 / 60.0);
+        assert_eq!(state.scroll_offset("v"), metrics.offset);
+        assert!(state.end_scroll_touch("v"), "the new tap can select");
     }
 
     // Past an end the rubber band pulls the offset back inside.

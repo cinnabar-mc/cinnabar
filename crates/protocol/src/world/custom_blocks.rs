@@ -131,6 +131,9 @@ pub struct CustomVisualComponents {
     pub geometry_use_block_type_light_absorption: bool,
     /// Geometry's `needsLegacyTopRotation` flag; absent means false.
     pub geometry_needs_legacy_top_rotation: bool,
+    /// The pack's culling rules and optional layer for the geometry component.
+    pub geometry_culling: Option<Arc<str>>,
+    pub geometry_culling_layer: Option<Arc<str>>,
     /// `uv_lock` of the same geometry component.
     pub geometry_uv_lock: CustomUvLock,
     /// `bone_visibility` of the same geometry component: bone name and Molang expression.
@@ -908,6 +911,13 @@ fn visual_descriptions(
                 .collect(),
             _ => Box::default(),
         };
+    let geometry_name = |field: &str| {
+        geometry_component
+            .and_then(|geometry| geometry.field(field))
+            .and_then(Nbt::as_str)
+            .filter(|name| !name.is_empty())
+            .map(Arc::from)
+    };
     let geometry_uv_lock = match geometry_component.and_then(|geometry| geometry.field("uv_lock")) {
         Some(Nbt::Byte(value)) if value != 0 => CustomUvLock::All,
         Some(Nbt::List(bones)) => CustomUvLock::Bones(
@@ -945,6 +955,9 @@ fn visual_descriptions(
             geometry_component.and_then(|geometry| geometry.field("needsLegacyTopRotation")),
             Some(Nbt::Byte(value)) if value != 0
         ),
+        geometry_culling: geometry_name("culling"),
+        geometry_culling_layer: geometry_name("culling_layer")
+            .filter(|layer: &Arc<str>| **layer != *"minecraft:culling_layer.undefined"),
         geometry_uv_lock,
         bone_visibility,
         materials,

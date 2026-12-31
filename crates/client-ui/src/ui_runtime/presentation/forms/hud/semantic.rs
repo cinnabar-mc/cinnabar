@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use json_ui::{Catalog, HudChanges, HudModel, HudSlot, HudText, HudTitle, Timed};
-use launcher::menu::settings_options::{SettingId, SettingsOptions};
+use json_ui::{Catalog, HudChanges, HudGamepad, HudModel, HudSlot, HudText, HudTitle, Timed};
+use launcher::menu::settings_options::{BindingId, SettingId, SettingsOptions, control_emoticon};
+use semantic_input::PhysicalControl;
 use ui::{BossBarView, IconRef, MAX_SHOWN_BOSS_BARS, TimedText};
 use ui_screens::text::bounded_text;
 
@@ -13,6 +14,34 @@ use crate::ui_runtime::{Translator, UiRuntime, presentation::frame_clock::FrameC
 
 mod components;
 use components::{boss_model, sidebar_model, world_text_input, world_text_lines};
+
+/// Resolves the active controller layout, including remaps and physical button swaps.
+pub(super) fn gamepad_buttons(
+    runtime: &UiRuntime,
+    settings: &SettingsOptions,
+) -> Option<HudGamepad> {
+    if runtime.input_mode() != semantic_input::InputMode::GamePad {
+        return None;
+    }
+    let icon = |binding: BindingId| {
+        let control = settings.key_control(binding.row(true)?)?;
+        Some(match control {
+            PhysicalControl::GamepadButton(6) => "xbox_select_button",
+            PhysicalControl::GamepadButton(7) => "xbox_start_button",
+            // The two trigger textures use a different word order from their text glyphs.
+            _ => match control_emoticon(control)? {
+                "xbox_trigger_left" => "xbox_left_trigger",
+                "xbox_trigger_right" => "xbox_right_trigger",
+                name => name,
+            },
+        })
+    };
+    Some(HudGamepad {
+        emote: icon(BindingId::Emote),
+        drop_item: icon(BindingId::Drop),
+        inventory: icon(BindingId::Inventory),
+    })
+}
 
 /// Creative hides durability on the HUD but keeps it in containers. Only chemistry sticks
 /// opt in to the HUD bar, and they have no durability maximum here.
@@ -121,6 +150,7 @@ impl SemanticHud {
             changes.hotbar = true;
         }
         changes.hotbar |= old_hotbar_visible != self.model.hotbar_visible;
+        changes.hotbar |= replace(&mut self.model.gamepad, gamepad_buttons(runtime, settings));
         changes.text = self.refresh_text(player, runtime, frame, clock) || reset;
         // Item-name controls bind survival padding at creation.
         changes.text |= old_survival != self.model.survival_ui;

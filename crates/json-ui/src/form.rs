@@ -254,9 +254,14 @@ pub fn form_data_source(model: &FormModel, context: &Context) -> DataSource {
     let mut data = DataSource::new();
     // Server packs may inherit the shared container-only overlay in form content.
     data.set_global(Binding::IsContainerScreen.as_str(), Scalar::Bool(false));
+    let mode = context.input_mode();
     data.set_global(
         Binding::IsUsingGamepad.as_str(),
-        Scalar::Bool(context.input_mode() == InputMode::Gamepad),
+        Scalar::Bool(mode == InputMode::Gamepad),
+    );
+    data.set_global(
+        Binding::GestureControlEnabled.as_str(),
+        Scalar::Bool(mode == InputMode::Touch),
     );
     match model {
         FormModel::Action(form) => long_form_source(&mut data, form),

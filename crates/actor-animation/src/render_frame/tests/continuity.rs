@@ -110,6 +110,72 @@ fn drawn_pose(previous: &[BoneTransform], current: &[BoneTransform], alpha: f32)
         .collect()
 }
 
+/// At 7.5 blocks the spear arm reaches the side of its walk cycle (4.5 half-turns).
+#[test]
+fn installed_wooden_spear_walk_reaches_one_smooth_peak_with_bobbing_enabled() {
+    let Some(assets) = crate::test_support::installed_entity_assets("wooden spear walk") else {
+        return;
+    };
+    let spear = "minecraft:wooden_spear";
+    let fact = *assets::facts::ItemFacts::builtin()
+        .unwrap()
+        .by_identifier(spear)
+        .unwrap();
+    for enabled in [false, true] {
+        let mut store = ActorAnimationStore::with_assets(Arc::clone(&assets));
+        let mut actors = HashMap::from([(LOCAL, player(LOCAL))]);
+        store.insert(1, 0, &actors[&LOCAL]);
+        let context = ActorTickContext {
+            is_local: true,
+            is_local_player: true,
+            is_local_first_person: true,
+            view_bobbing: Some(enabled),
+            main_hand: Some(spear.into()),
+            held_item_facts: [fact, Default::default()],
+            main_hand_is_spear: true,
+            ..Default::default()
+        };
+        let mut x = Vec::new();
+        for step in 0..=31 {
+            let actor = actors.get_mut(&LOCAL).unwrap();
+            actor.previous_position = actor.position;
+            actor.position[2] = step as f32 * 0.25;
+            store.advance_tick(&actors, None, Some(LOCAL), true, step == 0, |_| {
+                context.clone()
+            });
+            if step < 30 {
+                continue;
+            }
+            let rig = store.get(LOCAL).unwrap();
+            let arm = rig
+                .bone_names
+                .iter()
+                .position(|name| name.as_ref() == "rightarm")
+                .unwrap();
+            for alpha in [0.0, 0.5, 1.0] {
+                let mut frame = ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], alpha);
+                let layers = frame.layers_with_skin(LOCAL).unwrap();
+                let body = layers
+                    .render
+                    .iter()
+                    .find(|layer| layer.geometry.is_none() && !layer.pose.is_empty());
+                let pose = match body {
+                    Some(body) => drawn_pose(&body.previous_pose, &body.pose, alpha),
+                    None => drawn_pose(rig.previous, rig.current, alpha),
+                };
+                x.push(pose[arm][4]);
+            }
+        }
+        if enabled {
+            assert!(x[0] < x[1] && x[1] < x[2], "arm approaches its peak: {x:?}");
+            assert!((x[2] - x[3]).abs() < 1e-4, "tick edge: {x:?}");
+            assert!(x[3] > x[4] && x[4] > x[5], "arm returns: {x:?}");
+        } else {
+            assert_eq!(x, [x[0]; 6]);
+        }
+    }
+}
+
 /// Walks `players` (the first local, in third person) for 20 sampled ticks and returns every
 /// bone whose drawn pose jumps at a tick edge far beyond its in-tick motion.
 fn tick_steps(assets: &Arc<RuntimeEntityAssets>, players: u64, look: f32) -> Vec<(u64, usize)> {

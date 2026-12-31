@@ -38,6 +38,7 @@ impl PlayerInputFlags {
     pub const DESCEND: Self = Self(1 << 1);
     pub const JUMP_DOWN: Self = Self(1 << 3);
     pub const SPRINT_DOWN: Self = Self(1 << 4);
+    pub const CHANGE_HEIGHT: Self = Self(1 << 5);
     pub const JUMPING: Self = Self(1 << 6);
     pub const SNEAKING: Self = Self(1 << 8);
     pub const SNEAK_DOWN: Self = Self(1 << 9);
@@ -475,6 +476,7 @@ mod locomotion_flag_tests {
             (PlayerInputFlags::PADDLING_RIGHT, "PaddlingRight"),
             (PlayerInputFlags::ASCEND, "Ascend"),
             (PlayerInputFlags::DESCEND, "Descend"),
+            (PlayerInputFlags::CHANGE_HEIGHT, "ChangeHeight"),
             (PlayerInputFlags::WANT_UP, "WantUp"),
             (PlayerInputFlags::WANT_DOWN, "WantDown"),
             (PlayerInputFlags::WANT_DOWN_SLOW, "WantDownSlow"),

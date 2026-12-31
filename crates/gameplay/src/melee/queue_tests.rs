@@ -214,7 +214,7 @@ impl Harness {
                 attack,
                 mining_target: match input {
                     DestroyInput::Held(target) | DestroyInput::Continue(target) => target,
-                    DestroyInput::Released => None,
+                    DestroyInput::Released | DestroyInput::Pressed(_) => None,
                 },
                 allow_mining_start: true,
                 attack_held: held,

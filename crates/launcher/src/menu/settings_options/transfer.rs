@@ -1,7 +1,7 @@
 //! Moves preferences between installs without the state that belongs to one of them.
 
 use super::{
-    SETTINGS_SCHEMA, SettingId, SettingsOptions, command_macros::MACRO_KEY_PREFIX,
+    SETTINGS_SCHEMA, SettingId, SettingsOptions, command_macros::is_macro,
     persistence::profile_bytes,
 };
 use serde::Deserialize;
@@ -36,7 +36,7 @@ fn strip_local_fields(fields: &mut Map<String, Value>) {
         list.remove("pinned_catalog");
     }
     if let Some(keys) = fields.get_mut("keys").and_then(Value::as_object_mut) {
-        keys.retain(|name, _| !name.starts_with(MACRO_KEY_PREFIX));
+        keys.retain(|name, _| !is_macro(name));
     }
     if let Some(values) = fields.get_mut("values").and_then(Value::as_object_mut) {
         for option in LOCAL_OPTIONS {
@@ -109,10 +109,9 @@ impl SettingsOptions {
             .pinned_catalog
             .clone_from(&current.server_list.pinned_catalog);
         self.command_macros.clone_from(&current.command_macros);
-        self.keys
-            .retain(|name, _| !name.starts_with(MACRO_KEY_PREFIX));
+        self.keys.retain(|name, _| !is_macro(name));
         for (name, &code) in &current.keys {
-            if name.starts_with(MACRO_KEY_PREFIX) {
+            if is_macro(name) {
                 self.keys.insert(name.clone(), code);
             }
         }

@@ -6,6 +6,7 @@ use assets::material_keys::MaterialKeys;
 
 mod bindings;
 mod condition;
+mod culling;
 mod fences;
 mod items;
 pub use items::compile_block_item_overlay;
@@ -166,6 +167,7 @@ pub fn compile_block_overlay_with_textures(
     let texture_policy = terrain_texture_policy();
     let mut catalog = TextureCatalog::reusing(view, vanilla_keys, shared);
     catalog.texture_policy = texture_policy;
+    let culling = culling::CullingRules::new(view, blocks);
     let geometries = geometry_catalog(view, &wanted);
     let mut builder = Builder {
         catalog,
@@ -188,6 +190,7 @@ pub fn compile_block_overlay_with_textures(
         texture_policy,
         max_layers,
         slots: TextureSlots::default(),
+        culling,
         materials: HashMap::new(),
         state_masks: bindings::StateMasks::default(),
         legacy_faces: false,
@@ -208,6 +211,7 @@ pub fn compile_block_overlay_with_textures(
         ..assets::Material::unvaried()
     });
     for (block_index, block) in blocks.blocks.iter().enumerate() {
+        builder.culling.enter_block();
         if block.visual.materialization_disabled {
             builder.gaps.incomplete_state_identities += (blocks.blocks.len() - block_index) as u32;
             break;
@@ -348,6 +352,7 @@ struct Builder<'a> {
     texture_policy: TexturePolicy,
     max_layers: usize,
     slots: TextureSlots,
+    culling: culling::CullingRules,
     /// Admitted materials by texture key, flags, AO exponent bits and raw mask references.
     materials: HashMap<(String, u32, u32, [u32; 3]), u32>,
     /// Mask textures bindings assign to the state being pushed.
@@ -404,6 +409,9 @@ impl Builder<'_> {
             }
         }
         self.overlay.visuals.push(visual);
+        self.overlay
+            .cull_groups
+            .extend(self.culling.group(&state.components));
         self.overlay.light_properties.push(light);
     }
 
@@ -422,19 +430,20 @@ impl Builder<'_> {
             return *visual;
         }
         let checkpoint = self.texture_checkpoint();
-        // Quarter turns keep a full cube; positive scale and translation move its faces. A
-        // reflecting or zero scale would turn model faces inside out, so it stays a cube.
-        let cube_transform = preserves_unit_cube(components)
-            || components
-                .transformation
-                .is_some_and(|transform| transform.scale.iter().any(|&axis| axis <= 0.0));
+        // Reflected or collapsed opaque cubes use the existing cube fallback, including
+        // when the pack names a geometry culling rule.
+        let cube_fallback = components
+            .transformation
+            .is_some_and(|transform| transform.scale.iter().any(|&axis| axis <= 0.0));
         let visual = match components.geometry.as_deref() {
             // Blending cubes take the model path: each face keeps its own render layer, and
             // blended faces stay drawn against identical neighbours.
             None | Some(FULL_BLOCK | FULL_BLOCK_V1)
                 if components.random_offset.is_none()
-                    && cube_transform
-                    && !cube_blends(components) =>
+                    && !cube_blends(components)
+                    && (cube_fallback
+                        || (preserves_unit_cube(components)
+                            && !self.culling.applies_to_full_block(components))) =>
             {
                 self.cube(components)
             }
@@ -527,6 +536,7 @@ impl Builder<'_> {
         let mut quads = Vec::new();
         let mut first_material = None;
         let mut failed = false;
+        let mut opaque = true;
         let shown = geometry
             .cubes
             .iter()
@@ -548,14 +558,18 @@ impl Builder<'_> {
                     face_quad.uvs.rotate_left(2);
                 }
                 uv_lock::apply(&mut face_quad, cube, geometry.texture_size, components);
-                let (material, _, two_sided) =
+                let (material, flags, two_sided) =
                     self.face_material(components, FACE_NAMES[face_quad.face], instance, 0);
+                opaque &= flags == 0;
                 // Failed quads keep the diagnostic material so the model
                 // still renders; one missing texture never sinks the mesh.
                 failed |= material == DIAGNOSTIC_MATERIAL;
                 first_material.get_or_insert(material);
-                if let Some(quad) = quantize(&face_quad, geometry, components, material, two_sided)
+                if let Some(mut quad) =
+                    quantize(&face_quad, geometry, components, material, two_sided)
                 {
+                    self.culling
+                        .apply(&mut quad, components, cube, face_quad.face);
                     quads.push(quad);
                 }
             }
@@ -593,7 +607,7 @@ impl Builder<'_> {
         BlockVisual {
             native_material: assets::native_material::NativeMaterialFacts::Unresolved,
             faces: [material; 6],
-            flags: BlockFlags::empty(),
+            flags: self.culling.full_block_flags(components, opaque),
             kind: VisualKind::Model,
             support: VisualSupport::VanillaFallback,
             contributor_role: ContributorRole::Primary,

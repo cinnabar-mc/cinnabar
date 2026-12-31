@@ -15,6 +15,7 @@ use semantic_input::{TouchContact, TouchControlRegion, TouchControlState, touch}
 
 use crate::{
     camera::freeform_pick::FreeformPickPoint,
+    hud_tools::performance_report::ReportRequest,
     semantic_controls::{SemanticTouchTargets, TouchFood},
 };
 use client_shell::{
@@ -43,18 +44,12 @@ struct TouchFrame {
     cancelled: Vec<u64>,
 }
 
-/// Dropdown choices retain their contact for pressed feedback until a completed tap.
-fn utility_choice(hit_id: u16) -> bool {
-    matches!(
-        hit_id,
-        touch::EMOTE | touch::DEBUG_OVERLAY | touch::PLAYER_LIST
-    )
-}
-
 /// Controls that hold their finger without reaching the gameplay router: dropdown choices and mod
 /// buttons, which complete on release, and HUD areas.
 fn bypasses_router(hit_id: u16) -> bool {
-    utility_choice(hit_id) || touch::mod_button_slot(hit_id).is_some() || hit_id == touch::HUD_AREA
+    touch::UTILITY_CHOICES.contains(&hit_id)
+        || touch::mod_button_slot(hit_id).is_some()
+        || hit_id == touch::HUD_AREA
 }
 
 /// The HUD's name for a finger's `phase`.
@@ -73,6 +68,11 @@ fn cancel_mod_button_contacts(state: &mut TouchControlState) {
     state.release_controls(|id| touch::mod_button_slot(id).is_some());
 }
 
+/// Keep drag samples on the surface even when a finger moves beyond the window.
+fn clamped_position(position: [f32; 2]) -> [f32; 2] {
+    position.map(|axis| axis.clamp(0., 1.))
+}
+
 /// Applies touch events in arrival order, so an id Android reuses after a lift starts a fresh
 /// contact. A press on a screen-opening control stops and returns that control.
 fn apply_touch_events(
@@ -81,10 +81,18 @@ fn apply_touch_events(
     region: impl Fn([f32; 2]) -> Option<TouchControlRegion>,
 ) -> Result<TouchFrame, u16> {
     let mut frame = TouchFrame::default();
-    for (id, phase, position) in events {
+    for (id, phase, raw) in events {
+        let position = clamped_position(raw);
+        // Clamping an off-window tap can put it on a utility row at the edge.
+        let hit_region = || {
+            region(position).filter(|hit| {
+                !touch::UTILITY_CHOICES.contains(&hit.hit_id)
+                    || raw.iter().all(|axis| (0.0..1.0).contains(axis))
+            })
+        };
         match phase {
             TouchPhase::Started => {
-                let region = region(position);
+                let region = hit_region();
                 if let Some(hit_id) = region.map(|region| region.hit_id).filter(|hit_id| {
                     matches!(
                         *hit_id,
@@ -111,8 +119,11 @@ fn apply_touch_events(
             TouchPhase::Ended => {
                 state.move_to(id, position, 0);
                 if let Some(sample) = state.end(id) {
-                    if let Some(hit_id) = sample.hit_id.filter(|id| utility_choice(*id)) {
-                        if region(position).map(|hit| hit.hit_id) == Some(hit_id) {
+                    if let Some(hit_id) = sample
+                        .hit_id
+                        .filter(|id| touch::UTILITY_CHOICES.contains(id))
+                    {
+                        if hit_region().map(|hit| hit.hit_id) == Some(hit_id) {
                             return Err(hit_id);
                         }
                         continue;
@@ -239,6 +250,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     mut targets: ResMut<SemanticTouchTargets>,
     player: Option<ResMut<client_state::PlayerRuntime>>,
     mut menu: Option<ResMut<MenuRuntime>>,
+    report: Option<ResMut<ReportRequest>>,
     presentation: Option<ResMut<UiPresentationResource>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut state: Local<TouchControlState>,
@@ -299,10 +311,7 @@ pub(crate) fn drive_gameplay_touch_targets(
                     .is_some_and(|claimed| claimed.0.contains(&event.id))
         })
         .map(|event| {
-            let position = [
-                (event.position.x / size[0]).clamp(0.0, 1.0),
-                (event.position.y / size[1]).clamp(0.0, 1.0),
-            ];
+            let position = [event.position.x / size[0], event.position.y / size[1]];
             (event.id, event.phase, position)
         })
         .collect();
@@ -315,6 +324,7 @@ pub(crate) fn drive_gameplay_touch_targets(
             return presentation.cancel_hud_touch();
         }
         events.iter().fold(false, |changed, &(id, phase, at)| {
+            let at = clamped_position(at);
             presentation.touch_hud(id, hud_phase(phase), at, size, now.as_secs_f64()) | changed
         })
     });
@@ -331,6 +341,9 @@ pub(crate) fn drive_gameplay_touch_targets(
     }) {
         Ok(frame) => frame,
         Err(hit_id) => {
+            if touch::UTILITY_CHOICES.contains(&hit_id) || hit_id == touch::DISMISS_UTILITIES {
+                presentation.close_touch_utilities();
+            }
             match hit_id {
                 touch::INVENTORY => {
                     let authority = world
@@ -344,20 +357,14 @@ pub(crate) fn drive_gameplay_touch_targets(
                     ui.open_chat(&mut player);
                 }
                 touch::UTILITIES => presentation.toggle_touch_utilities(),
-                touch::DEBUG_OVERLAY => {
-                    presentation.request_touch_debug_toggle();
-                    presentation.close_touch_utilities();
-                }
-                touch::PLAYER_LIST => {
-                    ui.toggle_touch_player_list();
-                    presentation.close_touch_utilities();
-                }
-                touch::DISMISS_UTILITIES => {
-                    presentation.close_touch_utilities();
-                }
-                touch::EMOTE => {
-                    ui.emotes_mut().open();
-                    presentation.close_touch_utilities();
+                touch::DEBUG_OVERLAY => presentation.request_touch_debug_toggle(),
+                touch::PLAYER_LIST => ui.toggle_touch_player_list(),
+                touch::EMOTE => ui.emotes_mut().open(),
+                touch::DISMISS_UTILITIES => {}
+                touch::COPY_PERFORMANCE_REPORT => {
+                    if let Some(mut report) = report {
+                        *report = ReportRequest::Touch;
+                    }
                 }
                 _ => {
                     if let Some(menu) = menu.as_mut() {
@@ -419,8 +426,10 @@ pub(crate) fn drive_gameplay_touch_targets(
     });
     // The knob draws the finger's own offset; only the routed sample carries its movement.
     let viewport = [window.physical_width(), window.physical_height()].map(|side| side as f32);
-    let sprint_button = locomotion.is_some_and(|state| state.sprint_button_down());
-    let routed = |sample| state.shape_stick(scale_touch_look(sample), viewport, sprint_button);
+    let sprint_steering = locomotion
+        .map(|state| state.touch_sprint_steering())
+        .unwrap_or_default();
+    let routed = |sample| state.shape_stick(scale_touch_look(sample), viewport, sprint_steering);
     for sample in held
         .iter()
         .filter(|sample| !sample.hit_id.is_some_and(bypasses_router))
@@ -672,7 +681,7 @@ mod tests {
 
     #[test]
     fn utility_choices_hold_until_release_and_cancel_outside_or_on_focus_loss() {
-        for hit_id in [touch::EMOTE, touch::DEBUG_OVERLAY, touch::PLAYER_LIST] {
+        for hit_id in touch::UTILITY_CHOICES {
             let region = |position: [f32; 2]| {
                 (position[0] < 0.5).then_some(TouchControlRegion {
                     hit_id,

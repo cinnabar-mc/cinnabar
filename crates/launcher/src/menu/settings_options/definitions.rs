@@ -450,7 +450,7 @@ macro_rules! settings {
 
 settings! {
     MacroModifier => "macro_modifier", dropdown("Macro Modifier", super::macro_modifier::MacroModifier::CHOICES, super::macro_modifier::MacroModifier::Alt as i32),
-        [(SettingPanel::Keyboard, 5)], None, None;
+        [(SettingPanel::Keyboard, 7)], None, None;
     CinnabarChatPosition => "cinnabar_chat_position", dropdown("Chat Position", super::chat::CHAT_POSITIONS, super::chat::ChatDefaults::CURRENT.top as i32),
         [(SettingPanel::Chat, 5)], None, None;
     CinnabarChatInput => "cinnabar_chat_input", dropdown("Chat Input", super::chat::CHAT_INPUTS, super::chat::ChatDefaults::CURRENT.bedrock_input as i32),
@@ -555,6 +555,10 @@ settings! {
         [(SettingPanel::Keyboard, 1)], None, Some("options.spyglassdampen.name");
     KeyboardMouseInvertYAxis => "keyboard_mouse_invert_y_axis", toggle("options.invertYAxis", false),
         [(SettingPanel::Keyboard, 2)], None, Some("options.invertYAxis.name");
+    FullKeyboardGameplay => "full_keyboard_gameplay", toggle("options.fullKeyboardGameplay", false),
+        [(SettingPanel::Keyboard, 3)], None, Some("options.fullKeyboardGameplay.name");
+    SmoothRotationSpeed => "smooth_rotation_speed", slider("options.smoothRotationSpeed", 0, 100, (semantic_input::DEFAULT_KEYBOARD_SENSITIVITY * 100.0) as i32),
+        [(SettingPanel::Keyboard, 4)], None, Some("options.smoothRotationSpeed.name");
     MainVolume => "main_volume", slider("soundCategory.main", 0, 100, 100),
         [(SettingPanel::Audio, 0)], Some(AudioCategory::Master), None;
     MusicVolume => "music_volume", slider("soundCategory.music", 0, 100, 100),
@@ -626,9 +630,9 @@ settings! {
     ChatLineSpacing => "chat_line_spacing", slider("chat.settings.lineSpacing", 0, 100, 0),
         [(SettingPanel::Chat, 4)], None, None;
     AlwaysSprint => "always_sprint", toggle("Always Sprint", false),
-        [(SettingPanel::Keyboard, 3)], None, None;
+        [(SettingPanel::Keyboard, 5)], None, None;
     MouseWheelHotbarScrolling => "mouse_wheel_hotbar_scrolling", toggle("mouse_wheel_hotbar_scrolling", ui::DEFAULT_MOUSE_WHEEL_HOTBAR_SCROLLING),
-        [(SettingPanel::Keyboard, 4)], None, None;
+        [(SettingPanel::Keyboard, 6)], None, None;
     ShowExactServerPing => "show_exact_server_ping", toggle("options.showExactServerPing", false),
         [(SettingPanel::VideoHud, 7)], None, None;
     OreuiDarkMode => "oreui_dark_mode", toggle("options.oreuiDarkMode", false),

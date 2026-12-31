@@ -86,8 +86,8 @@ pub use form::{
     render_form, render_form_with, single_button_modal,
 };
 pub use hud::{
-    BossBar, ChatText, HudBindings, HudChanges, HudModel, HudSlot, HudText, HudTitle, Sidebar,
-    Timed, hud_clocks, hud_context, hud_data_source,
+    BossBar, ChatText, HudBindings, HudChanges, HudGamepad, HudModel, HudSlot, HudText, HudTitle,
+    Sidebar, Timed, hud_clocks, hud_context, hud_data_source,
 };
 pub use input::{
     ControlSound, HitKind, HitRegion, InputComponent, InputMode, InputModeCondition, Mapping,

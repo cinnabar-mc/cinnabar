@@ -212,6 +212,7 @@ impl EntityGeometryScalar {
 #[serde(deny_unknown_fields)]
 pub struct EntityGeometryCube {
     pub origin: [EntityGeometryScalar; 3],
+    /// Signed offsets from the origin. Reversing an odd number of axes turns the faces inward.
     pub size: [EntityGeometryScalar; 3],
     pub pivot: [EntityGeometryScalar; 3],
     pub rotation: [EntityGeometryScalar; 3],
@@ -757,9 +758,6 @@ fn validate_geometry_bones(
             validate_scalars(&cube.rotation)?;
             geometry::validate_uv(&cube.uv)?;
             validate_geometry_scalar(cube.inflate)?;
-            if cube.size.iter().any(|value| value.get() < 0.0) {
-                return Err(invalid("entity geometry cube size is negative"));
-            }
         }
     }
 

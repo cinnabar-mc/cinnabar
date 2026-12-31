@@ -19,6 +19,7 @@ use {
     client_shell::menu::MenuRuntime,
     client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource},
     client_state::ClientFrameSet,
+    launcher::graphics_backend::Platform,
     mod_host::{ModGrants, ModHost},
     std::{path::Path, time::Duration},
 };
@@ -273,8 +274,11 @@ pub(crate) fn developer_state(world: &World) -> Option<serde_json::Value> {
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct DrawingPublication;
 
-/// Installs the developer extension only when its component path is explicit.
-pub(crate) fn configure_from_environment(app: &mut App) {
+/// Starts the personal mod library and any explicitly selected developer components.
+pub(crate) fn configure_from_environment(app: &mut App, platform: Platform) {
+    if !launcher::mods::supported(platform) {
+        return;
+    }
     let package = std::env::var_os(PACKAGE_ENV);
     let path = std::env::var_os(COMPONENT_ENV);
     if let Some(set) = std::env::var_os(multi::SET_ENV) {
@@ -684,6 +688,16 @@ mod tests {
     use client_ui::ui_runtime::UiRuntime;
 
     #[test]
+    fn ios_skips_the_installed_mod_watcher_and_runtime() {
+        let mut app = App::new();
+        app.init_resource::<packets::PacketMods>();
+        configure_from_environment(&mut app, Platform::Ios);
+        assert!(!app.world().contains_resource::<registration::Watcher>());
+        assert!(!app.world().contains_resource::<ModRuntime>());
+        app.update();
+    }
+
+    #[test]
     fn no_mod_path_registers_no_runtime_or_systems() {
         let mut app = App::new();
         configure(&mut app, None);
@@ -804,7 +818,7 @@ mod tests {
             .spawn((Window::default(), PrimaryWindow))
             .id();
         let vanilla = sample_frame(&mut app);
-        configure_from_environment(&mut app);
+        configure_from_environment(&mut app, Platform::current());
         assert!(app.world().contains_resource::<ModRuntime>());
         app.update();
         let initial = sample_frame(&mut app);

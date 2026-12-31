@@ -260,7 +260,7 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             _ => continue,
         };
         let options = &content.view.settings_options;
-        for (index, key) in sections::binding_rows(panel == SettingPanel::Controller) {
+        for (index, key) in options.binding_labels(panel == SettingPanel::Controller) {
             if filter == SettingsFilter::Modified && !options.key_modified(index) {
                 continue;
             }

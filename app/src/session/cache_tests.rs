@@ -97,6 +97,7 @@ fn an_ordinary_session_does_not_restore_a_withheld_cache() {
 /// A direct `--address` launch reads the saved setting before the menu exists.
 #[test]
 fn a_saved_record_setting_withholds_the_startup_cache() {
+    use launcher::graphics_backend::Platform;
     use launcher::menu::settings_options::{
         SETTINGS_FILE, SETTINGS_OPTIONS, SettingId, SettingsOptions,
     };
@@ -110,8 +111,13 @@ fn a_saved_record_setting_withholds_the_startup_cache() {
         let mut saved = SettingsOptions::default();
         saved.set(index, i32::from(record));
         saved.save(&config.path().join(SETTINGS_FILE)).unwrap();
-        let cache = crate::modding::packets::PacketMods::default()
-            .startup_cache(&BlobCache::default(), config.path());
-        assert_eq!(cache.cache().is_some(), !record);
+        for platform in [Platform::Linux, Platform::Ios] {
+            let cache = crate::modding::packets::PacketMods::default().startup_cache(
+                &BlobCache::default(),
+                config.path(),
+                platform,
+            );
+            assert_eq!(cache.cache().is_some(), !record, "{platform:?}");
+        }
     }
 }

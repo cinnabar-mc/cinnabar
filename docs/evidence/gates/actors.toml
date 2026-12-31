@@ -421,6 +421,22 @@ closes_when = "Native poses replace them."
 
 # Rigs, controllers and animation
 [[gap]]
+id = "actors-inverted-cube-outline"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/sanitize.rs", "crates/render-model/src/actor/geometry.rs"]
+summary = "A one-sided negative-size outline around a textured entity cube lacks a matched retail capture."
+closes_when = "Matched views show the inner texture and the outer rim."
+
+[[gap]]
+id = "actors-signed-cube-uv-and-inflate"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/render-model/src/actor/geometry.rs"]
+summary = "Signed-size box UVs and the omission of cubes collapsed by inflation lack matched retail captures."
+closes_when = "Matched views compare mirrored and unmirrored box UVs and show what draws when inflation cancels two axes."
+
+[[gap]]
 id = "actors-entity-symbol-bound"
 kind = "provisional"
 gate = "P4.3-RIGS"
@@ -987,8 +1003,8 @@ closes_when = "Each matches native."
 id = "actors-held-spears"
 kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"
-paths = ["crates/actor-animation/src/spear.rs", "docs/reference/spear-actions.md"]
-summary = "Held spears' attack and charge poses, sampled between ticks, have no retail comparison."
+paths = ["crates/actor-animation/src/spear.rs", "crates/actor-animation/src/motion.rs", "docs/reference/spear-actions.md"]
+summary = "Held spears' attack and charge poses and the first-person walk bob interpolated across completed steps lack a matched retail comparison."
 closes_when = "A matched capture passes in both perspectives."
 
 [[gap]]

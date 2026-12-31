@@ -1,6 +1,7 @@
 //! Fixed-tick advancement and completed movement samples.
 
 use super::*;
+use semantic_input::KeyboardLook;
 
 impl LocalPhysicsController {
     /// Advances fixed ticks with their controls, effects and completed samples.
@@ -12,10 +13,11 @@ impl LocalPhysicsController {
         world: &impl CollisionWorld,
         effects: &mut impl MovementEffectSource,
     ) -> LocalPhysicsFrame {
-        self.advance_with_speed_updates(elapsed, input, context, &[], world, effects)
+        self.advance_with_speed_updates(elapsed, input, context, &[], world, effects, &mut None)
     }
 
     /// Records accepted speed operations on the first successful tick of this frame.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::movement) fn advance_with_speed_updates(
         &mut self,
         elapsed: Duration,
@@ -24,6 +26,7 @@ impl LocalPhysicsController {
         updates: &[super::super::speed_authority::MovementSpeedUpdate],
         world: &impl CollisionWorld,
         effects: &mut impl MovementEffectSource,
+        camera: &mut Option<&mut dyn KeyboardCamera>,
     ) -> LocalPhysicsFrame {
         self.filter_input_requests(&mut input, &mut context);
         self.dimension_waiting = false;
@@ -84,7 +87,6 @@ impl LocalPhysicsController {
         }
         movement_speed.adopt_server_sprinting(Some(self.modes.sprinting()));
         let sneak_request = input.sneaking;
-        input.sneak_control = Some(sneak_request);
         input.descent_request = Some(input_requests::descent_request(
             context.input_mode,
             sneak_request,
@@ -137,6 +139,11 @@ impl LocalPhysicsController {
                 .filter(|captured| captured.fall_distance() != state.fall_distance())
                 .map(|_| state.fall_distance());
             let mut context = context.for_tick(tick_index);
+            let touch_descend_held = context
+                .input
+                .touch_descend_held
+                .filter(|_| context.input_mode == PlayerInputMode::Touch)
+                .map(|_| context.input.touch_descend_down());
             input.item_use_movement_modifier = context
                 .release_use_modifier
                 .filter(|(through_tick, _)| state.tick < *through_tick)
@@ -168,12 +175,23 @@ impl LocalPhysicsController {
             // position this tick started at.
             let movement_lerp = self.easing.movement_lerp;
             let entry_aim = sim::upright_aim(rotation);
-            let mut eased_rotation = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
+            let look = context.keyboard_look;
+            let preview_orbit = |eased| match look {
+                KeyboardLook::Idle => None,
+                _ => camera
+                    .as_deref()
+                    .and_then(|camera| camera.preview_turn(look, eased)),
+            };
+            let eased = movement_lerp.and_then(|lerp| lerp.step_rotation(rotation));
+            let mut rig_aim = preview_orbit(eased);
+            let mut tick_rotation = rig_aim
+                .or_else(|| keyboard_aim(eased.unwrap_or(rotation), look))
+                .or(eased);
             if rotation_changed {
                 turn(&mut input, &mut context, rotation);
             }
             let unturned = (input.yaw_degrees, input.pitch_degrees, context);
-            if let Some(eased) = eased_rotation {
+            if let Some(eased) = tick_rotation {
                 turn(&mut input, &mut context, eased);
             }
             let previous_height = self.easing.network_height;
@@ -243,6 +261,7 @@ impl LocalPhysicsController {
                 liquid_contact_height: input.liquid_contact_height,
                 jump_edge: self.jump.jump_edge_pending,
                 jump_down: context.input.jump_down() || self.jump.jump_pulse_pending,
+                touch_descend_down: context.input.touch_descend_down(),
                 spinning: state.spins_through(&input),
             };
             match self.modes.select(context.mode_intent, observed, world) {
@@ -266,6 +285,7 @@ impl LocalPhysicsController {
                 Err(_) if input.immobile => {
                     // Missing terrain cannot turn an authoritative freeze into a blocked tick.
                     self.modes = previous_modes;
+                    self.modes.wait_flight_tick();
                     input.mode = self.modes.mode();
                     input.travel_mode = None;
                     input.glide_ascent = false;
@@ -273,6 +293,7 @@ impl LocalPhysicsController {
                 }
                 Err(error) => mode_error = Some(error),
             }
+            input_requests::apply_sneak_control(&mut input, sneak_request, touch_descend_held);
             if input.skip_travel {
                 self.modes.keep_sprint_origin(&previous_modes);
             }
@@ -356,9 +377,16 @@ impl LocalPhysicsController {
                     self.easing.movement_lerp = movement_lerp;
                     self.easing.network_height = previous_height;
                 }
-                eased_rotation = None;
                 (input.yaw_degrees, input.pitch_degrees, context) = unturned;
+                // Travel and its ease wait together. Turn from the unstepped physical
+                // aim, since the orbit's upright view loses pitch past vertical.
+                rig_aim = preview_orbit(eased.map(|_| rotation));
+                tick_rotation = rig_aim.or_else(|| keyboard_aim(rotation, look));
+                if let Some(aim) = tick_rotation {
+                    turn(&mut input, &mut context, aim);
+                }
                 self.modes = previous_modes;
+                self.modes.wait_flight_tick();
                 movement_speed = previous_speed;
                 // A respawn or reanchor changes only one of the tracker and the held controls.
                 // Replays read the tracker, so it takes the sprint this tick reports.
@@ -385,11 +413,16 @@ impl LocalPhysicsController {
             }
             match predicted {
                 Ok(output) => {
+                    if let Some(aim) = rig_aim
+                        && let Some(camera) = camera.as_deref_mut()
+                    {
+                        camera.commit_turn(aim);
+                    }
                     self.easing.network_height = self
                         .easing
                         .network_height
                         .filter(|height| height.matches(state.position.y));
-                    if let Some(eased) = eased_rotation {
+                    if let Some(eased) = tick_rotation {
                         rotation = self.easing.carried_aim(eased);
                         rotation_changed = true;
                         self.easing.eased_rotation = Some(rotation);
@@ -445,6 +478,7 @@ impl LocalPhysicsController {
                         touch_auto_jump,
                         requested_sneak: sneak_request,
                         sneak_down: context.input.sneak_down,
+                        touch_descend_held,
                         requested_sprint: sprint_request,
                         sprint_down: context.input.sprint_down,
                         server_sprinting: tick_input.server_sprinting.or(self
@@ -492,6 +526,7 @@ impl LocalPhysicsController {
                         input.sprinting,
                     );
                     processed.mode = input.mode;
+                    processed.spectator = input.spectator;
                     processed.pose_flags = Some(self.modes.pose_flags());
                     processed.spinning = state.spin_attack_ticks.is_some();
                     processed.spin_started = input.riptide.is_some()
@@ -677,7 +712,28 @@ impl LocalPhysicsController {
     }
 }
 
-/// Points a tick's body, head and camera along an eased `[yaw, pitch]`.
+/// Turns both axes independently. Center levels pitch without changing the player's heading.
+fn keyboard_aim([yaw, pitch]: [f32; 2], look: KeyboardLook) -> Option<[f32; 2]> {
+    match look {
+        KeyboardLook::Idle => None,
+        KeyboardLook::Center => Some([yaw, 0.0]),
+        KeyboardLook::Turn { yaw: dx, pitch: dy } => {
+            let yaw = if dx == 0.0 {
+                yaw
+            } else {
+                sim::wrap_degrees(yaw + dx)
+            };
+            let pitch = if dy == 0.0 {
+                pitch
+            } else {
+                (pitch + dy).clamp(-90.0, 90.0)
+            };
+            Some([yaw, pitch])
+        }
+    }
+}
+
+/// Points a tick's body, head and camera along a `[yaw, pitch]`.
 fn turn(input: &mut MovementInput, context: &mut PhysicsSampleContext, [yaw, pitch]: [f32; 2]) {
     input.yaw_degrees = f64::from(yaw);
     input.pitch_degrees = f64::from(pitch);

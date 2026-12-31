@@ -18,6 +18,8 @@ pub struct TickInput {
     pub kept_sprint: bool,
     /// Sneak control after the hold/toggle setting, before forced-pose admission.
     pub sneak_down: bool,
+    /// Held touch button before applying the walking crouch latch, when sampled by the router.
+    pub touch_descend_held: Option<bool>,
     /// The sneak control is held while it acts as the toggle-sneak control:
     /// always on a gamepad, otherwise under the toggle-sneak setting.
     pub sneak_toggle_down: bool,
@@ -52,6 +54,12 @@ pub struct TerrainWaitInput {
 }
 
 impl TickInput {
+    /// Ordinary touch flight uses the held button. Direct callers supply their resolved control.
+    pub(super) fn touch_descend_down(&self) -> bool {
+        self.touch_descend_held.unwrap_or(self.sneak_down)
+            && !self.locks.blocks(protocol::ClientInputLock::Sneak)
+    }
+
     /// This tick's controls over the raw buttons, `facing`, camera and analogue stick that
     /// `live` observed without terrain.
     pub(super) fn held_through_terrain_wait(
