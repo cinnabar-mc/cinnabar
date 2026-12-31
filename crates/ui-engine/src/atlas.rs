@@ -572,10 +572,7 @@ impl ServerAtlas {
         if self.hotbar_pack_blocked(key) {
             return None;
         }
-        if self.has_direct_image(key) {
-            return self.direct_image(key);
-        }
-        self.gui_sheet_image(key)
+        self.direct_image(key).or_else(|| self.gui_sheet_image(key))
     }
 
     /// A declared server source waits for its read instead of caching a lower layer under its key.

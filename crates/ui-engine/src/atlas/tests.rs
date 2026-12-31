@@ -283,6 +283,33 @@ fn icons_sheet_black_crosshair_background_can_have_transparent_padding() {
 }
 
 #[test]
+fn icons_sheet_crosshair_padding_can_cut_through_status_sprites() {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    let mut sheet = image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 0, 255]));
+    sheet.put_pixel(7, 7, image::Rgba([255; 4]));
+    for y in 0..h {
+        sheet.put_pixel(16, y, image::Rgba([0; 4]));
+    }
+    let [x, y, _, _] = HudTextureRole::ExperienceBarProgress182
+        .source_crop()
+        .unwrap();
+    sheet.put_pixel(x, y, image::Rgba([0, 255, 0, 255]));
+    assert_crosshair_only_sheet(sheet.into());
+}
+
+#[test]
+fn icons_sheet_crosshair_black_rows_can_end_inside_the_status_area() {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    for rows in [18, 16] {
+        let mut sheet = image::RgbaImage::from_fn(w, h, |_, y| {
+            image::Rgba([0, 0, 0, if y < rows { 255 } else { 0 }])
+        });
+        sheet.put_pixel(7, 7, image::Rgba([255; 4]));
+        assert_crosshair_only_sheet(sheet.into());
+    }
+}
+
+#[test]
 fn icons_sheet_keeps_black_status_art_on_a_transparent_background() {
     let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
     let mut sheet = image::RgbaImage::new(w, h);
@@ -302,6 +329,74 @@ fn icons_sheet_keeps_black_status_art_on_a_transparent_background() {
         image::load_from_memory(&crop.bytes).unwrap().into_rgba8(),
         art
     );
+}
+
+#[test]
+fn icons_sheet_keeps_separate_black_sprites_in_the_same_row() {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    let mut sheet = image::RgbaImage::new(w, h);
+    for (_, [x, y]) in HudTextureRole::STATUS_ICONS {
+        for i in 1..8 {
+            sheet.put_pixel(x + i, y + 4, image::Rgba([0, 0, 0, 255]));
+            sheet.put_pixel(x + 4, y + i, image::Rgba([0, 0, 0, 255]));
+        }
+    }
+    let mut bytes = Cursor::new(Vec::new());
+    sheet.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let files = [(HudTextureRole::ICONS_SHEET.into(), bytes.into_inner())];
+    let atlas = ServerAtlas::new(&files, None, 1).with_image_work(ImageWork::inline());
+    for (role, _) in HudTextureRole::STATUS_ICONS {
+        let key = crate::textures::texture_key(role.source_path());
+        let sprite = atlas.image(key).expect(key);
+        let pixels = image::load_from_memory(&sprite.bytes).unwrap().into_rgba8();
+        assert_eq!(pixels.get_pixel(4, 4).0, [0, 0, 0, 255]);
+        assert_eq!(pixels.get_pixel(0, 0)[3], 0);
+    }
+}
+
+#[test]
+fn icons_sheet_supplies_a_heart_when_the_individual_file_is_unreadable() {
+    let heart = "textures/ui/heart";
+    let pack = pack_view(&[
+        (HudTextureRole::ICONS_SHEET.into(), icons_sheet(2)),
+        (format!("{heart}.png"), b"bad png".to_vec()),
+    ]);
+    let base = Arc::new(MemoryPack::default());
+    base.write(HudTextureRole::HeartFull.source_path(), png(9, 9));
+    let reads = preread::PrereadTextures::read(&pack, &[heart.to_owned()].into());
+    for atlas in [
+        ServerAtlas::new(&[], Some(pack.clone()), 1).with_image_work(ImageWork::inline()),
+        ServerAtlas::new(&[], Some(pack), 1).with_preread(Some(&reads)),
+    ] {
+        let mut atlas = atlas.with_fallbacks(Some(base.clone()), None);
+        test_time::eventually("heart becomes resident", || {
+            atlas.require([heart]);
+            atlas.placement(heart).is_some()
+        });
+        assert_eq!(atlas.placement(heart).unwrap().rect[2..], [18, 18]);
+    }
+}
+
+#[test]
+fn icons_sheet_waits_for_a_large_individual_heart() {
+    let heart = "textures/ui/heart";
+    let mut direct = png(27, 27);
+    direct.resize(MAX_INLINE_TEXTURE_BYTES as usize + 1, 0);
+    let pack = pack_view(&[
+        (HudTextureRole::ICONS_SHEET.into(), icons_sheet(2)),
+        (format!("{heart}.png"), direct),
+    ]);
+    let mut atlas = ServerAtlas::new(&[], Some(pack), 1).with_native_sheets(true);
+    test_time::eventually("another sprite loads the sheet", || {
+        atlas.require(["textures/ui/hunger_full"]);
+        atlas.placement("textures/ui/hunger_full").is_some()
+    });
+    assert_eq!(atlas.image_size(heart), None);
+    test_time::eventually("the individual heart wins once readable", || {
+        atlas.require([heart]);
+        atlas.placement(heart).is_some()
+    });
+    assert_eq!(atlas.placement(heart).unwrap().rect[2..], [27, 27]);
 }
 
 #[test]

@@ -212,24 +212,42 @@ fn slice_sheet(kind: Sheet, bytes: &[u8], cancelled: &AtomicBool) -> Completed {
         let y1 = scale_y(cy + ch).clamp(y0 + 1, height);
         imageops::crop_imm(&sheet, x0, y0, x1 - x0, y1 - y0)
     };
+    // A crosshair background can end partway through a row. In a padded
+    // slot, look for black continuing past the edge to distinguish it from art.
+    let black_status_row = |y| {
+        kind.regions()
+            .filter(|(_, rect)| rect[1] == y)
+            .all(|(_, rect)| {
+                let slot = crop(rect);
+                let (left, top) = slot.offsets();
+                let right = left + slot.width();
+                let mut solid = true;
+                let mut extends = false;
+                for (x, y, pixel) in slot.pixels() {
+                    if pixel[3] == 0 {
+                        solid = false;
+                        continue;
+                    }
+                    if pixel.0 != [0, 0, 0, 255] {
+                        return false;
+                    }
+                    extends |= x == 0 && left > 0 && sheet[(left - 1, top + y)] == pixel
+                        || x + 1 == slot.width()
+                            && right < width
+                            && sheet[(right, top + y)] == pixel;
+                }
+                solid || extends
+            })
+    };
     let mut crops = BTreeMap::new();
-    // Black has zero crosshair coverage. Check the status slots together so
-    // transparent sheet padding and individual black sprites both work.
-    if matches!(kind, Sheet::Icons)
-        && kind.regions().all(|(_, rect)| {
-            crop(rect)
-                .pixels()
-                .all(|(_, _, pixel)| pixel.0 == [0, 0, 0, 255])
-        })
-    {
-        return Some(crops);
-    }
     for (role, rect) in kind.regions() {
         if cancelled.load(Ordering::Acquire) {
             return None;
         }
         let region = crop(rect).to_image();
-        if matches!(kind, Sheet::Icons) && region.pixels().all(|pixel| pixel[3] == 0) {
+        if matches!(kind, Sheet::Icons)
+            && (region.pixels().all(|pixel| pixel[3] == 0) || black_status_row(rect[1]))
+        {
             continue;
         }
         let mut encoded = Vec::new();
@@ -307,9 +325,14 @@ impl ServerAtlas {
         }
     }
 
-    /// Returns the pack sheet for a sprite unless its read or crop already failed.
+    /// A failed status file can use the sheet. A pending read still takes priority.
     pub(super) fn gui_sheet_fallback(&self, key: &str) -> Option<(Sheet, &'static str)> {
         let (sheet, canonical) = Sheet::for_sprite(key)?;
+        if self.has_direct_image(key)
+            && (!matches!(sheet, Sheet::Icons) || !self.direct_image_failed(key))
+        {
+            return None;
+        }
         (self.has_direct_image(sheet.key())
             && !self.direct_image_failed(sheet.key())
             && self
@@ -324,7 +347,6 @@ impl ServerAtlas {
     /// A pending sheet read or crop must not let a lower layer become resident first.
     pub(super) fn gui_sheet_read_pending(&self, key: &str) -> bool {
         !self.hotbar_pack_blocked(key)
-            && !self.has_direct_image(key)
             && self.gui_sheet_fallback(key).is_some_and(|(_, canonical)| {
                 !self
                     .fallbacks
