@@ -50,8 +50,15 @@ closes_when = "One owner captures and each device passes."
 id = "platform-android-gestures"
 kind = "defect"
 paths = ["crates/client-shell/src/touch_travel.rs", "app/src/ui_runtime/gameplay_touch.rs", "docs/android.md"]
-summary = "Android lacks touch scrolling in some menus, item drop, pick block and perspective by touch, text field clipboard access, links and background sign-in; the touch emote and player-list controls lack device acceptance, and finger-drag scrolling is uncalibrated."
+summary = "Android lacks touch scrolling in some menus, item drop and pick block by touch, text field clipboard access, links and background sign-in, while the touch emote and player-list controls lack device acceptance and finger-drag scrolling is uncalibrated."
 closes_when = "Each works on a phone."
+
+[[gap]]
+id = "platform-touch-perspective"
+kind = "unverified"
+paths = ["assets/touch-controls.json", "crates/client-ui/src/ui_runtime/presentation/forms/touch_controls.rs"]
+summary = "The touch perspective button lacks a device check and a comparison with retail Bedrock."
+closes_when = "A phone test confirms one view change per tap through first person, third person back and third person front, with a matched retail comparison."
 
 [[gap]]
 id = "platform-ios-support"

@@ -40,7 +40,7 @@ impl UiPresentationRuntime {
             for hit in frame.hits.iter() {
                 if !matches!(
                     control_id(hit.pressed.as_deref()),
-                    Some(touch::UTILITIES | touch::CHAT | touch::MENU)
+                    Some(touch::PERSPECTIVE | touch::UTILITIES | touch::CHAT | touch::MENU)
                 ) {
                     continue;
                 }

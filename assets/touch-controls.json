@@ -594,16 +594,35 @@
           "type": "stack_panel",
           "orientation": "horizontal",
           "size": [
-            58,
+            78,
             18
           ],
           "anchor_from": "top_middle",
           "anchor_to": "top_middle",
           "offset": [
-            0,
+            -10,
             3
           ],
           "controls": [
+            {
+              "perspective@cinnabar_touch.utility_button": {
+                "$control": "cinnabar.touch.perspective",
+                "$texture": "textures/ui/perspective",
+                "$uv": [
+                  0,
+                  0
+                ]
+              }
+            },
+            {
+              "gap_before_utilities": {
+                "type": "panel",
+                "size": [
+                  2,
+                  18
+                ]
+              }
+            },
             {
               "utilities@cinnabar_touch.utilities_button": {
                 "$control": "cinnabar.touch.utilities",

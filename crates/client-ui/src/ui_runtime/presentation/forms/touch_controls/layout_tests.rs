@@ -26,7 +26,7 @@ fn paint(
     nodes
 }
 
-/// Utility buttons keep one centered row and use their painted bounds for input at both scales.
+/// The utility row keeps chat centered and uses the painted bounds for input at both scales.
 #[test]
 fn utility_row_keeps_chat_between_utilities_and_pause() {
     let Some(mut presentation) = pack_harness::engine_presentation() else {
@@ -41,6 +41,7 @@ fn utility_row_keeps_chat_between_utilities_and_pause() {
         let window = size.map(|value| value as f32);
         let px = TextMetrics::for_viewport(size, ui::DpiScale::new(1.0).unwrap(), None).gui_scale;
         for (id, offset) in [
+            (touch::PERSPECTIVE, -40.0),
             (touch::UTILITIES, -20.0),
             (touch::CHAT, 0.0),
             (touch::MENU, 20.0),
@@ -232,7 +233,7 @@ fn hit_center(p: &UiPresentationRuntime, id: u16, size: [u32; 2]) -> TouchContro
         .hits
         .iter()
         .find(|hit| control_id(hit.pressed.as_deref()) == Some(id))
-        .unwrap();
+        .unwrap_or_else(|| panic!("missing touch control {id}"));
     let window = size.map(|v| v as f32);
     let midpoint = [hit.rect.x + hit.rect.w / 2., hit.rect.y + hit.rect.h / 2.];
     let midpoint = hit.transform.map_or(midpoint, |map| map.apply(midpoint));
@@ -241,6 +242,36 @@ fn hit_center(p: &UiPresentationRuntime, id: u16, size: [u32; 2]) -> TouchContro
         (frame.origin[1] + midpoint[1] as f32 * frame.scale) / window[1],
     ];
     p.gameplay_touch_region(center, window).unwrap()
+}
+
+#[test]
+fn perspective_button_cycles_once_per_press_in_each_touch_mode() {
+    use launcher::menu::settings_options::touch_control_mode::TOUCH_CONTROL_MODES;
+    use semantic_input::{Action, DeviceFrame, SemanticInputRouter, TouchControlState};
+
+    let mut p = crate::test_support::mini_engine_presentation();
+    let runtime = UiRuntime::new(1);
+    let size = [854, 480];
+    p.enable_touch_controls(true);
+    for mode in TOUCH_CONTROL_MODES {
+        p.set_touch_control_mode(mode);
+        paint_touch(&mut p, &runtime, size);
+        let region = hit_center(&p, touch::PERSPECTIVE, size);
+        let center = std::array::from_fn(|i| (region.bounds.min[i] + region.bounds.max[i]) / 2.);
+        let mut contacts = TouchControlState::default();
+        assert!(contacts.begin(1, center, 1, Some(region)));
+        let mut router = SemanticInputRouter::default();
+        for pressed in [true, false] {
+            router
+                .route(DeviceFrame {
+                    touches: contacts.sample(),
+                    ..Default::default()
+                })
+                .unwrap();
+            let phase = router.finalize().unwrap().phases[Action::CyclePerspective as usize];
+            assert_eq!(phase.pressed, pressed, "{mode:?}");
+        }
+    }
 }
 
 #[test]

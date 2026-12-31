@@ -37,6 +37,7 @@ const CONTROLS: &[(&str, u16)] = &[
     ("menu", touch::MENU),
     ("chat", touch::CHAT),
     ("utilities", touch::UTILITIES),
+    ("perspective", touch::PERSPECTIVE),
 ];
 const UTILITY_ACTIONS: &[(&str, u16)] = &[
     ("emote", touch::EMOTE),
