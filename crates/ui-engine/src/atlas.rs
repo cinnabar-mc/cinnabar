@@ -564,7 +564,7 @@ impl ServerAtlas {
     /// Whether the pack has an image at `key`, without reading it.
     pub fn has_image(&self, key: &str) -> bool {
         !self.hotbar_pack_blocked(key)
-            && (self.has_direct_image(key) || self.has_gui_hotbar_fallback(key))
+            && (self.has_direct_image(key) || self.gui_sheet_fallback(key).is_some())
     }
 
     /// The pack's image at `key`, read on first use.
@@ -575,7 +575,7 @@ impl ServerAtlas {
         if self.has_direct_image(key) {
             return self.direct_image(key);
         }
-        self.gui_hotbar_image(key)
+        self.gui_sheet_image(key)
     }
 
     /// A declared server source waits for its read instead of caching a lower layer under its key.

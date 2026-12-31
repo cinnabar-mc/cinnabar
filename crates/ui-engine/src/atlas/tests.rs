@@ -1,5 +1,6 @@
 use super::*;
 use crate::sources::RemoteImage;
+use assets::HudTextureRole;
 use resource_pack::test_support::{layered_pack_view, pack_view};
 use std::sync::Mutex;
 
@@ -132,6 +133,132 @@ fn png(width: u32, height: u32) -> Vec<u8> {
         .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
         .unwrap();
     bytes
+}
+
+/// Encodes the source coordinates into each pixel so a wrong crop reads a different color.
+fn icons_sheet(scale: u32) -> Vec<u8> {
+    let [width, height] = assets::HUD_ICONS_SHEET_SIZE;
+    let image = image::RgbaImage::from_fn(width * scale, height * scale, |x, y| {
+        image::Rgba([(x / scale) as u8, (y / scale) as u8, 100, 255])
+    });
+    let mut bytes = Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn icons_sheet_supplies_missing_status_sprites_at_pack_scale() {
+    for scale in [1, 2, 16] {
+        let pack = pack_view(&[(HudTextureRole::ICONS_SHEET.into(), icons_sheet(scale))]);
+        let mut atlas = ServerAtlas::new(&[], Some(pack), 3).with_image_work(ImageWork::inline());
+        for (key, x, y) in [
+            ("textures/ui/heart", 52, 0),
+            ("textures/ui/hunger_half", 61, 27),
+            ("textures/ui/armor_empty", 16, 9),
+        ] {
+            assert!(atlas.has_image(key), "missing pack artwork for {key}");
+            atlas.require([key]);
+            let sprite = atlas.placement(key).expect(key);
+            let [left, top, width, height] = sprite.rect;
+            assert_eq!([width, height], [9 * scale as u16; 2], "{key}");
+            let page = &atlas.images()[usize::from(sprite.page)];
+            let offset = ((u32::from(top) * page.dimensions()[0] + u32::from(left)) * 4) as usize;
+            assert_eq!(
+                &page.pixels()[offset..offset + 4],
+                &[x, y, 100, 255],
+                "{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn icons_sheet_regions_match_the_installed_status_textures() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(assets::vanilla_source().resource_pack_dir());
+    let sheet = root.join(HudTextureRole::ICONS_SHEET);
+    if !sheet.is_file()
+        || HudTextureRole::STATUS_ICONS
+            .iter()
+            .any(|(role, _)| !root.join(role.source_path()).is_file())
+    {
+        eprintln!(
+            "skipping icons_sheet_regions_match_the_installed_status_textures: missing pinned HUD textures (make assets)"
+        );
+        return;
+    }
+    let files = [(
+        HudTextureRole::ICONS_SHEET.into(),
+        std::fs::read(sheet).unwrap(),
+    )];
+    let atlas = ServerAtlas::new(&files, None, 1).with_image_work(ImageWork::inline());
+    for (role, _) in HudTextureRole::STATUS_ICONS {
+        let path = role.source_path();
+        let key = crate::textures::texture_key(path);
+        let crop = atlas.image(key).expect(key);
+        let actual = image::load_from_memory(&crop.bytes).unwrap().into_rgba8();
+        let expected = image::open(root.join(path)).unwrap().into_rgba8();
+        assert_eq!(actual.dimensions(), expected.dimensions(), "{key}");
+        for (a, b) in actual.pixels().zip(expected.pixels()) {
+            if a[3] != 0 || b[3] != 0 {
+                assert_eq!(a, b, "{key}");
+            }
+        }
+    }
+}
+
+#[test]
+fn icons_sheet_leaves_blank_status_regions_to_the_base_pack() {
+    let [w, h] = assets::HUD_ICONS_SHEET_SIZE;
+    let mut sheet = image::RgbaImage::new(w, h);
+    sheet.put_pixel(7, 7, image::Rgba([255; 4]));
+    let mut bytes = Cursor::new(Vec::new());
+    sheet.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let files = [(HudTextureRole::ICONS_SHEET.into(), bytes.into_inner())];
+    let vanilla = Arc::new(MemoryPack::default());
+    vanilla.write("textures/ui/heart.png", png(9, 9));
+    let mut atlas = ServerAtlas::new(&files, None, 1)
+        .with_image_work(ImageWork::inline())
+        .with_fallbacks(Some(vanilla), None);
+    let heart = "textures/ui/heart";
+    atlas.require([heart]);
+    assert!(!atlas.has_image(heart));
+    assert_eq!(atlas.placement(heart).unwrap().rect[2..], [9, 9]);
+}
+
+#[test]
+fn icons_sheet_and_hotbar_publish_together_and_keep_direct_overrides() {
+    let [w, h] = HudTextureRole::GUI_SHEET_SIZE;
+    let pack = pack_view(&[
+        (HudTextureRole::ICONS_SHEET.into(), icons_sheet(2)),
+        (HudTextureRole::GUI_SHEET.into(), png(w, h)),
+        ("textures/ui/heart.png".into(), png(27, 27)),
+    ]);
+    let heart = "textures/ui/heart";
+    let food = "textures/ui/hunger_full";
+    let slot = "textures/ui/hotbar_0";
+    let keys = [heart, food, slot];
+    let requested = keys.map(str::to_owned).into();
+    let reads = preread::PrereadTextures::read(&pack, &requested);
+    let mut atlas = ServerAtlas::new(&[], Some(pack), 1).with_preread(Some(&reads));
+    test_time::eventually("both sheets supply their own sprites", || {
+        atlas.require(keys);
+        keys.iter().all(|key| atlas.placement(key).is_some())
+    });
+    assert_eq!(atlas.image_size(heart), Some([27.0; 2]));
+    assert_eq!(atlas.image_size(food), Some([18.0; 2]));
+    assert_eq!(atlas.image_size(slot), Some([20.0, 22.0]));
+    atlas.set_skip_hotbar_pack_overrides(true);
+    test_time::eventually(
+        "the hotbar preference leaves status sprites enabled",
+        || {
+            atlas.require(keys);
+            atlas.placement(food).is_some()
+        },
+    );
+    assert!(!atlas.has_image(slot));
+    assert_eq!(atlas.image_size(food), Some([18.0; 2]));
 }
 
 /// Encodes a deterministic TGA fixture.

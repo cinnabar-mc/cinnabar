@@ -21,8 +21,6 @@ const HASH_BYTES: usize = 32;
 const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 // The widest carried texture is the classic-sheet 182x5 bar strip.
 const MAX_TEXTURE_SIDE: u32 = 256;
-/// The classic `textures/gui/icons.png` sheet several roles crop from.
-const CLASSIC_ICONS_SHEET: &str = "textures/gui/icons.png";
 /// Native dimensions of the classic icons sheet, before resource-pack scaling.
 pub const HUD_ICONS_SHEET_SIZE: [u32; 2] = [256, 256];
 
@@ -121,6 +119,23 @@ pub enum HudTextureRole {
 }
 
 impl HudTextureRole {
+    /// Classic sheet used by the crosshair and bars, and by packs without separate status icons.
+    pub const ICONS_SHEET: &str = "textures/gui/icons.png";
+
+    /// Status sprite origins on the classic icons sheet, in unscaled pixels.
+    /// The carrier still takes each sprite from its individual UI texture.
+    pub const STATUS_ICONS: [(Self, [u32; 2]); 9] = [
+        (Self::HeartBackground, [16, 0]),
+        (Self::HeartFull, [52, 0]),
+        (Self::HeartHalf, [61, 0]),
+        (Self::ArmorEmpty, [16, 9]),
+        (Self::ArmorHalf, [25, 9]),
+        (Self::ArmorFull, [34, 9]),
+        (Self::HungerBackground, [16, 27]),
+        (Self::HungerFull, [52, 27]),
+        (Self::HungerHalf, [61, 27]),
+    ];
+
     pub const ALL: [Self; 89] = [
         Self::HeartBackground,
         Self::HeartFull,
@@ -288,7 +303,7 @@ impl HudTextureRole {
             | Self::MountJumpBackground
             | Self::MountJumpProgress
             | Self::ExperienceBarBackground182
-            | Self::ExperienceBarProgress182 => CLASSIC_ICONS_SHEET,
+            | Self::ExperienceBarProgress182 => Self::ICONS_SHEET,
             Self::HeartFlashFull => "textures/ui/heart_flash.png",
             Self::HeartFlashHalf => "textures/ui/heart_flash_half.png",
             Self::AbsorptionHeartFull => "textures/ui/absorption_heart.png",

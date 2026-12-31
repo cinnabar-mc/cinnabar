@@ -47,15 +47,15 @@ impl PrereadTextures {
             .iter()
             .map(|&key| (key.to_owned(), pack.read_image(key)))
             .collect();
-        if pack.images.contains_key(super::gui_sheet::KEY)
-            && keys.iter().any(|key| {
-                assets::HudTextureRole::is_hotbar_texture_key(key)
-                    && !pack.images.contains_key(*key)
-            })
-        {
-            images
-                .entry(super::gui_sheet::KEY.to_owned())
-                .or_insert_with(|| pack.read_image(super::gui_sheet::KEY));
+        for &key in &keys {
+            if !pack.images.contains_key(key)
+                && let Some((sheet, _)) = super::gui_sheet::Sheet::for_sprite(key)
+                && pack.images.contains_key(sheet.key())
+            {
+                images
+                    .entry(sheet.key().to_owned())
+                    .or_insert_with(|| pack.read_image(sheet.key()));
+            }
         }
         Self {
             images,
