@@ -118,6 +118,17 @@ pub(super) fn disconnect_login_unanswered() -> Fixture {
     Fixture::Menu(view)
 }
 
+/// Shows a Realm that refused the join until the member opts in to Realms Stories.
+pub(super) fn disconnect_realm_stories_opt_in() -> Fixture {
+    let Fixture::Menu(mut view) = disconnect() else {
+        unreachable!()
+    };
+    view.disconnect_message = Some(launcher::menu::disconnect::from_server(
+        bridge::contract::DISCONNECT_KEY_REALM_STORIES_OPT_IN,
+    ));
+    Fixture::Menu(view)
+}
+
 /// Shows an unreachable destination under the failed-connection title.
 pub(super) fn connect_failed() -> Fixture {
     let Fixture::Menu(mut view) = disconnect() else {

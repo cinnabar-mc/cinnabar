@@ -281,6 +281,8 @@ const (
 	DisconnectKeyLocalWorldOffline = "cinnabar.disconnect.localWorldOffline"
 	// DisconnectKeyLoginUnanswered: Core disconnect message: The server accepted the connection but stopped answering before the login finished.
 	DisconnectKeyLoginUnanswered = "cinnabar.disconnect.loginUnanswered"
+	// DisconnectKeyRealmStoriesOptIn: Core disconnect message: The Realm admits only members who opted in to its Realms Stories timeline.
+	DisconnectKeyRealmStoriesOptIn = "cinnabar.disconnect.realmStoriesOptIn"
 	// RelayRefusalResume: A safe relay refusal code; unrecognized codes use the generic refusal. ResumeRefused.
 	RelayRefusalResume = "resume_refused"
 	// RelayRefusalAdmission: A safe relay refusal code; unrecognized codes use the generic refusal. AdmissionRefused.
@@ -564,4 +566,4 @@ var InboxCategories = [...]string{"News", "Realms", "Invites", "Feedback"}
 var MessageEventTypes = [...]string{"Impression", "DeleteAllRead", "ReadAll", "Delete", "Click", "Dismiss", "ControlImpression"}
 
 // CoreDisconnectKeys: Every lang key the core sends as a whole disconnect message.
-var CoreDisconnectKeys = [...]string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "disconnectionScreen.outdatedClient", "disconnectionScreen.outdatedServer", "disconnectionScreen.invalidSkin", "disconnectionScreen.invalidName", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline", "cinnabar.disconnect.loginUnanswered"}
+var CoreDisconnectKeys = [...]string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "disconnectionScreen.outdatedClient", "disconnectionScreen.outdatedServer", "disconnectionScreen.invalidSkin", "disconnectionScreen.invalidName", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline", "cinnabar.disconnect.loginUnanswered", "cinnabar.disconnect.realmStoriesOptIn"}

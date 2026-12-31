@@ -404,6 +404,9 @@ pub const DISCONNECT_KEY_LOCAL_WORLD_OFFLINE: &str = "cinnabar.disconnect.localW
 /// Core disconnect message: The server accepted the connection but stopped answering before the login finished.
 pub const DISCONNECT_KEY_LOGIN_UNANSWERED: &str = "cinnabar.disconnect.loginUnanswered";
 
+/// Core disconnect message: The Realm admits only members who opted in to its Realms Stories timeline.
+pub const DISCONNECT_KEY_REALM_STORIES_OPT_IN: &str = "cinnabar.disconnect.realmStoriesOptIn";
+
 /// Inbox category names in display order.
 pub const INBOX_CATEGORIES: [&str; 4] = ["News", "Realms", "Invites", "Feedback"];
 
@@ -419,7 +422,7 @@ pub const MESSAGE_EVENT_TYPES: [&str; 7] = [
 ];
 
 /// Every lang key the core sends as a whole disconnect message.
-pub const CORE_DISCONNECT_KEYS: [&str; 10] = [
+pub const CORE_DISCONNECT_KEYS: [&str; 11] = [
     "disconnectionScreen.cantConnect",
     "disconnectionScreen.cantConnectToRealm",
     "disconnectionScreen.resourcePack",
@@ -430,6 +433,7 @@ pub const CORE_DISCONNECT_KEYS: [&str; 10] = [
     "cinnabar.disconnect.deviceClock",
     "cinnabar.disconnect.localWorldOffline",
     "cinnabar.disconnect.loginUnanswered",
+    "cinnabar.disconnect.realmStoriesOptIn",
 ];
 
 /// A safe relay refusal code; unrecognized codes use the generic refusal.

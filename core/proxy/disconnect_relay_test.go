@@ -15,6 +15,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"github.com/sandertv/gophertunnel/minecraft/realms"
 )
 
 // Successful flushes and downstream failures must not allocate an upstream error inspection target.
@@ -203,7 +204,7 @@ func TestRelayPreLoginDisconnectForwardsServerReason(t *testing.T) {
 
 // A failed join reads as vanilla's lang key, a clock key when the local clock rejects the sign-in
 // token, an offline key when the local server offers no route, or an unanswered key when the server stops
-// answering; a cancelled one gets no packet.
+// answering, or an opt-in key when a Realm requires its Stories timeline; a cancelled one gets no packet.
 func TestRelayPreLoginDisconnectWordsJoinFailuresAsVanilla(t *testing.T) {
 	var rec recordingDisconnecter
 	relayPreLoginDisconnect(&rec, errors.New("dial nethernet: i/o timeout"))
@@ -212,13 +213,15 @@ func TestRelayPreLoginDisconnectWordsJoinFailuresAsVanilla(t *testing.T) {
 	relayPreLoginDisconnect(&rec, &net.OpError{Op: "dial", Net: "minecraft", Err: fmt.Errorf("validate ID token: %w", jwt.ErrIssuedInTheFuture)})
 	relayPreLoginDisconnect(&rec, &net.OpError{Op: "dial", Net: "minecraft", Err: fmt.Errorf("signal offer: %w", errLocalServerNoRoute)})
 	relayPreLoginDisconnect(&rec, &realmJoinError{err: &net.OpError{Op: "dial", Net: "minecraft", Err: errLoginUnanswered}})
+	relayPreLoginDisconnect(&rec, &realmJoinError{err: fmt.Errorf("resolve realm: %w", &realms.ResponseError{StatusCode: 403, ErrorCode: 6015, Reason: "opt_in_required"})})
+	relayPreLoginDisconnect(&rec, &realmJoinError{err: fmt.Errorf("resolve realm: %w", &realms.ResponseError{StatusCode: 403, ErrorCode: 403})})
 	relayPreLoginDisconnect(&rec, &preparationCancellationError{cause: context.Canceled})
 	relayPreLoginDisconnect(&rec, nil)
 	var got []string
 	for _, pk := range rec.got {
 		got = append(got, pk.Message)
 	}
-	want := []string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline", "cinnabar.disconnect.loginUnanswered"}
+	want := []string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline", "cinnabar.disconnect.loginUnanswered", "cinnabar.disconnect.realmStoriesOptIn", "disconnectionScreen.cantConnectToRealm"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("messages = %q, want %q", got, want)
 	}
