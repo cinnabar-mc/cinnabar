@@ -49,6 +49,12 @@ fn lock(quad: &mut FaceQuad, cube: &Cube, turns: [i32; 3], texture_size: [f32; 2
         quad.uvs.rotate_left(turn);
         return;
     }
+    // A mirrored UV rectangle winds in the opposite direction from the face.
+    // Reverse the texture-space turn to keep the corner order used for square UVs.
+    let [origin, next, _, previous] = quad.uvs;
+    let [au, av] = [next[0] - origin[0], next[1] - origin[1]];
+    let [bu, bv] = [previous[0] - origin[0], previous[1] - origin[1]];
+    let turn = if au * bv > av * bu { 4 - turn } else { turn };
     for uv in &mut quad.uvs {
         let [u, v] = [uv[0] / texture_size[0], uv[1] / texture_size[1]];
         let turned = match turn {
