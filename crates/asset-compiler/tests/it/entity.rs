@@ -649,14 +649,20 @@ fn compiler_rejects_unknown_geometry_fields_invalid_hierarchy_and_unbounded_numb
         br#"{"format_version":"1.21.0","minecraft:geometry":[{"description":{"identifier":"geometry.allay","texture_width":32,"texture_height":32},"bones":[{"name":"root","pivot":[1e100,0,0]}]}]}"#,
     );
     assert!(compile_entity_assets(unbounded.path(), MANIFEST).is_err());
+}
 
+#[test]
+fn compiler_preserves_signed_cube_dimensions_and_centers_the_pivot() {
     let negative_size = synthetic_pack();
     write(
         negative_size.path(),
         "models/entity/allay.geo.json",
         br#"{"format_version":"1.21.0","minecraft:geometry":[{"description":{"identifier":"geometry.allay"},"bones":[{"name":"root","cubes":[{"origin":[0,0,0],"size":[1,-1,1]}]}]}]}"#,
     );
-    assert!(compile_entity_assets(negative_size.path(), MANIFEST).is_err());
+    let compiled = compile_entity_assets(negative_size.path(), MANIFEST).unwrap();
+    let cube = &compiled.geometries[0].bones[0].cubes[0];
+    assert_eq!(cube.size.map(|v| v.get()), [1.0, -1.0, 1.0]);
+    assert_eq!(cube.pivot.map(|v| v.get()), [0.5, -0.5, 0.5]);
 }
 
 #[test]

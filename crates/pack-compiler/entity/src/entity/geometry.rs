@@ -389,9 +389,6 @@ fn parse_geometry_cubes(
                 &["origin", "size"],
             )?;
             let size = required_vec(cube, "size", path)?;
-            if size.iter().any(|value| value.get() < 0.0) {
-                return Err(invalid("entity geometry cube size is negative"));
-            }
             let origin = required_vec(cube, "origin", path)?;
             let pivot = optional_vec(cube, "pivot", path)?
                 .or_else(|| EntityGeometryCube::default_rotation_pivot(origin, size))

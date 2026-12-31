@@ -421,6 +421,14 @@ closes_when = "Native poses replace them."
 
 # Rigs, controllers and animation
 [[gap]]
+id = "actors-inverted-cube-outline"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/sanitize.rs", "crates/render-model/src/actor/geometry.rs"]
+summary = "A one-sided negative-size outline around a textured entity cube lacks a matched retail capture."
+closes_when = "Matched views show the inner texture and the outer rim."
+
+[[gap]]
 id = "actors-entity-symbol-bound"
 kind = "provisional"
 gate = "P4.3-RIGS"

@@ -78,7 +78,6 @@ fn append_cube_vertices(
         .chain(size.iter())
         .chain([inflate].iter())
         .any(|value| !value.is_finite())
-        || size.iter().any(|value| *value < 0.0)
         || texture_size.0 == 0
         || texture_size.1 == 0
     {
@@ -134,7 +133,7 @@ fn append_cube_vertices(
             face
         }
     });
-    // Mirroring authored X flips handedness, so the unreflected winding already faces out.
+    // Compensate for the X reflection while preserving the winding from signed cube dimensions.
     let order = if mirror {
         [0, 2, 3, 0, 1, 2]
     } else {
@@ -558,9 +557,21 @@ mod tests {
     }
 
     #[test]
-    fn planar_geometry_rejects_lines_points_and_negative_size() {
+    fn reversing_a_second_axis_restores_outward_faces_even_with_mirroring() {
+        for mirror in [false, true] {
+            for (height, normal_z) in [(2.0, 1.0), (-2.0, -1.0)] {
+                let vertices = build(&cube([0.0; 3], [-1.0, height, 3.0], mirror));
+                let north = face(&vertices, [0.0, 0.0, normal_z]);
+                assert_eq!(north.len(), 6);
+                assert!(north.iter().all(|vertex| vertex.position[2] == 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn planar_geometry_rejects_lines_and_points() {
         let mut cube = plane(0, false);
-        for size in [[0.0, 0.0, 3.0], [0.0; 3], [-1.0, 2.0, 3.0]] {
+        for size in [[0.0, 0.0, 3.0], [0.0; 3], [-1.0, 0.0, 0.0]] {
             cube.size = size.map(scalar);
             assert!(
                 append_entity_cube_vertices(&mut Vec::new(), &cube, 0, (16, 16), false, 0.0)
