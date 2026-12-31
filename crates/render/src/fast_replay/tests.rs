@@ -204,3 +204,48 @@ fn empty_cull_streams_require_known_bins_and_zero_late_bounds() {
         Some(false)
     );
 }
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn direct_replay_requires_witnessed_vulkan_without_graph_work() {
+    use native::direct::admitted;
+    use wgpu::Backend::{Dx12, Vulkan};
+    let patch = patch();
+    let fast = Some(&FastRenderFrame(true));
+    let input = Some(&patch);
+    assert!(admitted(Vulkan, fast, input, true, false, false));
+    assert!(!admitted(Dx12, fast, input, true, false, false));
+    assert!(!admitted(Vulkan, fast, input, false, false, false));
+    assert!(!admitted(
+        Vulkan,
+        Some(&FastRenderFrame(false)),
+        input,
+        true,
+        false,
+        false,
+    ));
+    assert!(!admitted(Vulkan, None, input, true, false, false));
+    assert!(!admitted(Vulkan, fast, None, true, false, false));
+    assert!(!admitted(Vulkan, fast, input, true, true, false));
+    assert!(!admitted(Vulkan, fast, input, true, false, true));
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+#[test]
+fn direct_replay_rejects_cull_view_changes_before_patching() {
+    use native::direct::patched_camera;
+    let lens = Mat4::perspective_infinite_reverse_rh(1.2, 1.6, 0.1);
+    let mut input = patch();
+    let (transform, projection, clip) = patched_camera(lens, &input, None).unwrap();
+    let captured = Some((transform.to_matrix(), projection, Some(clip)));
+    assert_ne!(lens, projection);
+    assert!(patched_camera(lens, &input, captured).is_some());
+    let missing_clip = Some((transform.to_matrix(), projection, None));
+    assert!(patched_camera(lens, &input, missing_clip).is_none());
+    input.camera_remainder.x += 0.001;
+    assert!(patched_camera(lens, &input, captured).is_none());
+    input = patch();
+    input.camera_translation.y += 1.0;
+    assert!(patched_camera(lens, &input, captured).is_none());
+    assert!(patched_camera(lens, &input, None).is_some());
+}

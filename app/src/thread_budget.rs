@@ -83,6 +83,9 @@ impl ThreadBudget {
         };
         #[cfg(any(target_os = "android", windows))]
         app.add_systems(bevy::app::Startup, prepare_schedule_thread);
+        #[cfg(windows)]
+        app.init_resource::<windows::ProcessPerformanceBoost>()
+            .add_systems(bevy::app::Update, windows::sync_process_performance_boost);
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(
                 Render,

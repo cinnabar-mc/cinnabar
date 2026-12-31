@@ -38,11 +38,15 @@ use std::{
 };
 use wgpu::hal::api::Vulkan;
 
+#[path = "direct.rs"]
+pub(super) mod direct;
+
 #[path = "record.rs"]
 mod record;
 
 #[derive(Resource, Default)]
 struct Replay {
+    direct: direct::State,
     submitted: bool,
     reason: Option<Skip>,
     hand_drawn: AtomicBool,
@@ -169,6 +173,7 @@ struct Sky {
 /// Decide after direct-output planning. Keep graph finalization and Bevy presentation.
 pub(crate) fn install(app: &mut SubApp) {
     crate::device_poll::install(app);
+    direct::install(app);
     app.insert_resource(RawHalOutcome::Skipped(Skip::NotFastFrame))
         .init_resource::<Replay>()
         .add_systems(
@@ -564,23 +569,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
     let sky = replay.sky.as_ref()?;
     let queue = world.get_resource::<RenderQueue>()?.clone();
     let commands = match backend {
-        wgpu::Backend::Vulkan => ImageKey::new(color, encoded)
-            .and_then(|key| {
-                cached(&mut replay.recordings, key, || {
-                    // SAFETY: These views belong to the acquired swapchain. Configuration and
-                    // sky replacement invalidate the recordings before another lookup.
-                    unsafe {
-                        device.create_reusable_raw_command_buffer::<Vulkan>(
-                            Some("reusable native replay"),
-                            |raw| {
-                                record::encode_raw_commands::<Vulkan>(raw, sky, color, encoded)
-                                    .is_some()
-                            },
-                        )
-                    }
-                    .map(Arc::new)
-                })
-            })
+        wgpu::Backend::Vulkan => reusable(&mut replay.recordings, device, sky, color, encoded)
             .map(CommandsForFrame::Reusable)
             .or_else(|| {
                 record::record_raw::<Vulkan>(device, sky, color, encoded)
@@ -593,8 +582,66 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
         }
         _ => None,
     }?;
-    let retirement = replay
-        .retirement
+    let submit = submission_job(
+        &mut replay.retirement,
+        device,
+        queue,
+        commands,
+        sky.clone(),
+        color.clone(),
+        encoded.clone(),
+    );
+    if let Some((tail, submission)) = frame_tail_submission(world) {
+        let _ = target.out_texture_color_attachment(None);
+        world
+            .resource_mut::<PendingCommandBuffers>()
+            .mark_external_deferred();
+        // Bevy queues presentation after this job and consumes its index in the tail poll.
+        submission.defer_submit(&tail, submit);
+    } else {
+        let index = submit()?;
+        let _ = target.out_texture_color_attachment(None);
+        world
+            .resource_mut::<PendingCommandBuffers>()
+            .record_external_submission(index);
+    }
+    mark_submitted(world, sky);
+    replay.submitted = true;
+    Some(())
+}
+
+/// Record once per swapchain image while the witnessed bindings remain valid.
+fn reusable(
+    recordings: &mut Vec<(ImageKey, Arc<wgpu::ReusableRawCommandBuffer>)>,
+    device: &wgpu::Device,
+    sky: &Sky,
+    color: &wgpu::TextureView,
+    encoded: &wgpu::TextureView,
+) -> Option<Arc<wgpu::ReusableRawCommandBuffer>> {
+    cached(recordings, ImageKey::new(color, encoded)?, || {
+        // SAFETY: Both views belong to this acquisition. Reconfiguration and sky
+        // replacement invalidate recordings before the next lookup.
+        unsafe {
+            device.create_reusable_raw_command_buffer::<Vulkan>(
+                Some("reusable native replay"),
+                |raw| record::encode_raw_commands::<Vulkan>(raw, sky, color, encoded).is_some(),
+            )
+        }
+        .map(Arc::new)
+    })
+}
+
+/// Keep the recording and its borrowed GPU resources alive through retirement.
+fn submission_job(
+    retirement: &mut Option<Arc<Mutex<Retirement>>>,
+    device: &wgpu::Device,
+    queue: RenderQueue,
+    commands: CommandsForFrame,
+    sky: Arc<Sky>,
+    color: wgpu::TextureView,
+    encoded: wgpu::TextureView,
+) -> impl FnOnce() -> Option<wgpu::SubmissionIndex> + Send + 'static {
+    let retirement = retirement
         .get_or_insert_with(|| {
             Arc::new(Mutex::new(Retirement {
                 device: device.clone(),
@@ -602,8 +649,7 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
             }))
         })
         .clone();
-    let (bindings, color, encoded) = (sky.clone(), color.clone(), encoded.clone());
-    let submit = move || {
+    move || {
         // SAFETY: The retained color view owns the current acquisition's texture. Both
         // paths define it completely, return it to PRESENT and restore shared states.
         // Reacquisition orders image access on the GPU. The Vulkan recording requires
@@ -625,36 +671,24 @@ fn try_frame(world: &mut World, queries: &mut Queries, replay: &mut Replay) -> O
             &mut retirement.frames,
             KeepAlive {
                 _commands: reusable,
-                _sky: bindings,
+                _sky: sky,
                 _color: color,
                 _encoded: encoded,
             },
         );
         Some(index)
-    };
-    if let Some((tail, submission)) = frame_tail_submission(world) {
-        let _ = target.out_texture_color_attachment(None);
-        world
-            .resource_mut::<PendingCommandBuffers>()
-            .mark_external_deferred();
-        // Bevy queues presentation after this job and consumes its index in the tail poll.
-        submission.defer_submit(&tail, submit);
-    } else {
-        let index = submit()?;
-        let _ = target.out_texture_color_attachment(None);
-        world
-            .resource_mut::<PendingCommandBuffers>()
-            .record_external_submission(index);
     }
+}
+
+/// Publish the retained draw to its hand, HUD and timing owners.
+fn mark_submitted(world: &mut World, sky: &Sky) {
     if sky.hand.is_some() {
         rig::replayed(world);
     }
     if sky.hud.is_some()
-        && let Some(layer) = world.get::<UiLayerTexture>(entity)
+        && let Some(layer) = world.get::<UiLayerTexture>(sky.entity)
     {
         layer.replayed();
     }
     crate::gpu_timing::raw_submitted(world);
-    replay.submitted = true;
-    Some(())
 }

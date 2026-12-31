@@ -355,3 +355,37 @@ fn finish_submission(
     #[cfg(test)]
     polls.0.fetch_add(1, Ordering::Relaxed);
 }
+
+/// Hold worker submissions behind the direct frame, then poll after its presentation.
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+pub(crate) fn defer_direct_poll(
+    world: &bevy::prelude::World,
+    tail: &RenderFrameTail,
+    submission: FrameSubmission,
+    (gate, completion): (Res<WorkerSubmitGate>, FrameCompletion),
+    enqueue: impl FnOnce(),
+    after_poll: impl FnOnce(web_time::Instant) + Send + 'static,
+) {
+    let queue = completion.queue.clone();
+    worker_gate::close_worker_submissions(Res::clone(&gate));
+    enqueue();
+    worker_gate::open_worker_submissions(gate, completion);
+    let device = world.resource::<RenderDevice>().wgpu_device().clone();
+    let frames = world.resource::<FramesInFlight>().clone();
+    let hooks = world.resource::<FrameSubmitted>().clone();
+    #[cfg(test)]
+    let polls = world.resource::<DevicePolls>().clone();
+    tail.defer(move || {
+        let index = submission.take_index().or_else(|| queue.submit([]));
+        let started = web_time::Instant::now();
+        finish_submission(
+            &device,
+            &frames,
+            &hooks,
+            index,
+            #[cfg(test)]
+            &polls,
+        );
+        after_poll(started);
+    });
+}
